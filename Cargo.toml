@@ -7,7 +7,14 @@ version = "0.0.1"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
-rust-version = "1.80"
+# redb 5 exige 1.90, ed25519-dalek 3 exige 1.85 (voir docs/PLAN.md §3).
+rust-version = "1.90"
+
+# Dépendances internes : chaque crate les reprend avec `nom.workspace = true`. Une ligne
+# n'est ajoutée ici que lorsqu'un crate s'en sert (Cargo signale les entrées inutilisées).
+# Le graphe autorisé est décrit dans docs/ARCHITECTURE.md §4.1.
+[workspace.dependencies]
+mx-model = { path = "crates/mx-model" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -15,3 +22,6 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
