@@ -1,0 +1,24 @@
+# CI locale (PowerShell) : même séquence que scripts/ci.sh.
+# Usage : powershell -File scripts/ci.ps1
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+}
+
+function Invoke-Step {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    Write-Host "`n==> cargo $($Arguments -join ' ')"
+    & cargo @Arguments
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+$env:RUSTDOCFLAGS = '-D warnings'
+
+Invoke-Step @('fmt', '--all', '--check')
+Invoke-Step @('clippy', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings')
+Invoke-Step @('test', '--workspace', '--all-features')
+Invoke-Step @('doc', '--workspace', '--no-deps', '--all-features')
+
+Write-Host "`nCI locale : OK"

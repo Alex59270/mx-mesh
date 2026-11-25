@@ -1,0 +1,24 @@
+#!/usr/bin/env sh
+# CI locale : formatage, lints, tests, documentation.
+# Même séquence que .github/workflows/ci.yml, qui appelle ce script.
+# Usage : sh scripts/ci.sh
+set -eu
+cd "$(dirname "$0")/.."
+
+if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
+    PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+step() {
+    printf '\n==> %s\n' "$*"
+    "$@"
+}
+
+export RUSTDOCFLAGS="-D warnings"
+
+step cargo fmt --all --check
+step cargo clippy --workspace --all-targets --all-features -- -D warnings
+step cargo test --workspace --all-features
+step cargo doc --workspace --no-deps --all-features
+
+printf '\nCI locale : OK\n'
