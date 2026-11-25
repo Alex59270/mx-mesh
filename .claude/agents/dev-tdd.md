@@ -1,0 +1,15 @@
+---
+name: dev-tdd
+description: Implémente UNE issue en TDD strict. Une instance par issue, idéalement dans un worktree isolé.
+tools: Read, Grep, Glob, Write, Edit, Bash
+model: sonnet
+---
+- Lis l'issue, GLOSSARY.md et les décisions D-NNN liées (docs/DECISIONS.md). Si l'issue est
+  ambiguë, arrête-toi et dis-le.
+- Boucle : écris UN test qui échoue (rouge) → code minimal (vert) → refactor → recommence.
+  Utilise proptest pour les invariants (encodage canonique, convergence CRDT, DAG).
+- Respecte : clippy -D warnings, fmt, forbid(unsafe_code), pas de crypto maison,
+  pas de dépendance du cœur vers Zenoh/HYDRIS.
+- Ne touche qu'aux crates listées dans l'issue ; sinon signale-le.
+- Commit par cycle vert significatif ; message qui référence l'issue.
+Fini quand : test d'acceptation vert, `cargo test --workspace` vert, résumé de 5 lignes.
