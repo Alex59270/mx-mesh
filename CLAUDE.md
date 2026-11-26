@@ -44,6 +44,10 @@ Pas de hook pour l'instant ; l'orchestrateur contrôle après chaque passage.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
 - Aucune issue n'est fusionnée sans APPROUVÉ du relecteur et tests verts.
+- Un agent autonome ouvre une pull request pour son ticket, mais ne la fusionne jamais :
+  seul l'orchestrateur fusionne, après l'APPROUVÉ du relecteur et des tests verts.
+- Un agent ne prend jamais un ticket qui a un bloqueur ouvert (relation « blocked by »
+  native de GitHub ; voir `docs/agents/issue-tracker.md`).
 - Périmètre : aucune logique de contrôle d'armes ou de décision d'engagement ; la classe
   `order` (« ordre », D-010, D-011) reste vide.
 - À partir de la tranche qui introduit `mx-adapter-hydris`, tout travail sur ce crate ou sur
@@ -54,11 +58,11 @@ Pas de hook pour l'instant ; l'orchestrateur contrôle après chaque passage.
 
 ### Issue tracker
 
-Issues are tracked in this repo's GitHub Issues, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues are tracked in this repo's GitHub Issues, via the `gh` CLI. The PRD of a slice is the parent issue, each ticket is a native sub-issue of it, dependencies are native "blocked by" relations, and every issue of a slice carries the `Tranche N` milestone. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`, plus `blocked` (mirror of an open "blocked by" relation). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 

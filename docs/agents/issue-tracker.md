@@ -1,18 +1,58 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues in `Alex59270/mx-mesh`. Use the `gh`
+CLI (2.103+) for all operations. Infer the repo from `git remote -v`; `gh` does this
+automatically when run inside a clone.
 
-## Conventions
+## Structure : PRD, tickets, dépendances
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
-- **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
-- **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
-- **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
-- **Comment on an issue**: `gh issue comment <number> --body "..."`
-- **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Close**: `gh issue close <number> --comment "..."`
+These four rules are mandatory. They override any skill default.
 
-Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
+1. **The PRD is the parent issue.** A slice (« tranche ») gets one PRD issue: problem,
+   expected behaviour, out of scope, measurable acceptance criteria, measurement to
+   produce. It carries the `Tranche N` milestone and no triage label of its own except
+   `needs-triage` while being written.
+2. **Each ticket is a native sub-issue of its PRD.** Never a task list, never a
+   `Part of #n` line instead of the native link. Every ticket carries the same
+   `Tranche N` milestone as its PRD.
+3. **Dependencies use GitHub's native "blocked by" relations.** Never a `Blocked by:`
+   line in the body as the source of truth. The `blocked` label mirrors the relation for
+   visibility: set it when a ticket gets an open blocker, remove it when its last blocker
+   closes. If the label and the relation disagree, the relation wins.
+4. **An agent never takes a ticket that has an open blocker.** Before claiming, check
+   `issue_dependencies_summary.blocked_by` (see **Check blockers**); if it is greater
+   than 0, pick another ticket or stop and report. This holds even if the ticket is
+   labelled `ready-for-agent`.
+
+## Commands
+
+- **Create a PRD (parent)**:
+  `gh issue create --title "PRD tranche N : <titre>" --milestone "Tranche N" --label needs-triage --body-file <file>`
+- **Create a ticket (sub-issue)**:
+  `gh issue create --parent <prd> --milestone "Tranche N" --label needs-triage --title "..." --body-file <file>`.
+  To attach an existing issue: `gh issue edit <prd> --add-sub-issue <n>`.
+- **Add a dependency**: `gh issue edit <ticket> --add-blocked-by <blocker>` (several:
+  `--add-blocked-by 12,13`), then `gh issue edit <ticket> --add-label blocked` if a
+  blocker is open. Remove: `--remove-blocked-by <blocker>`.
+- **Check blockers** (open blockers only, the live gate):
+  `gh api repos/{owner}/{repo}/issues/<n> --jq .issue_dependencies_summary.blocked_by`.
+  List them: `gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by --jq '.[] | {number, state, title}'`.
+- **List a PRD's tickets**: `gh api repos/{owner}/{repo}/issues/<prd>/sub_issues --jq '.[] | {number, state, title, labels: [.labels[].name]}'`.
+- **Read an issue**: `gh issue view <number> --json number,title,body,labels,milestone,comments`.
+- **List issues of a slice**: `gh issue list --milestone "Tranche N" --state open --json number,title,labels`.
+- **Comment**: `gh issue comment <number> --body "..."`.
+- **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`.
+- **Close**: `gh issue close <number> --comment "..."`. When a blocker closes, remove the
+  `blocked` label from every ticket it was the last open blocker of.
+
+## Taking a ticket (agent)
+
+1. The ticket is labelled `ready-for-agent`.
+2. **Check blockers** returns `0`. Otherwise, do not take it (rule 4).
+3. It has no assignee. Claim it: `gh issue edit <n> --add-assignee @me`.
+4. Work in its own branch or worktree; finish by opening a pull request that references
+   the ticket (`Closes #<n>`). **Never merge it**: the orchestrator merges after the
+   reviewer's APPROUVÉ and green tests (CLAUDE.md).
 
 ## Pull requests as a triage surface
 
@@ -28,19 +68,21 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue.
+Create a GitHub issue, following **Structure** above (PRD as parent, tickets as
+sub-issues, milestone `Tranche N`).
 
 ## When a skill says "fetch the relevant ticket"
 
-Read it as in **Read an issue** above.
+Read it as in **Read an issue** above, and **Check blockers**.
 
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
+Used by `/wayfinder`. The **map** plays the role of the PRD: a single parent issue with
+**child** tickets as native sub-issues. The rules of **Structure** apply unchanged.
 
-- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
-- **Child ticket**: an issue linked to the map as a GitHub sub-issue (see **Make an issue a sub-issue of a parent**). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
-- **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). GitHub reports `issue_dependencies_summary.blocked_by` (open blockers only, the live gate). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
-- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
+- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map --milestone "Tranche N"`.
+- **Child ticket**: a native sub-issue of the map (`gh issue create --parent <map>`). Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
+- **Blocking**: native "blocked by" relations only (`gh issue edit <child> --add-blocked-by <blocker>`), mirrored by the `blocked` label. A ticket is unblocked when every blocker is closed.
+- **Frontier query**: list the map's open sub-issues, drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`) or an assignee; first in map order wins.
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
