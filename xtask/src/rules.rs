@@ -81,10 +81,13 @@ pub fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, S
         if core {
             check_core(workspace, member, &mut violations);
         }
-        for (finding, place) in calls::forbidden(krate, &member.root, core)? {
+        for (finding, place) in calls::forbidden(krate, &member.root, &member.sources, core)? {
             let what = match finding {
                 Finding::Call => "appel hors de `mx-crypto` et du code de test",
                 Finding::PathAttribute => "`#[path]` hors du code de test",
+                Finding::IncludeMacro => "`include!` hors du code de test",
+                Finding::UncheckedTarget => "source de cible hors des fichiers contrôlés :",
+                Finding::UncheckedModule => "module hors des fichiers contrôlés dans",
             };
             violations.push(format!(
                 "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \

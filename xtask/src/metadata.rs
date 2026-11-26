@@ -33,6 +33,8 @@ pub struct Member {
     pub name: String,
     /// Répertoire du `Cargo.toml` du crate.
     pub root: PathBuf,
+    /// Sources racines des cibles hors tests et bancs d'essai (`targets[].src_path`).
+    pub sources: Vec<PathBuf>,
     pub dependencies: Vec<Dependency>,
     /// Valeurs de la section `[features]`, toutes features confondues.
     pub enables: Vec<String>,
@@ -92,11 +94,19 @@ impl Workspace {
             for values in package["features"].as_object().into_iter().flatten() {
                 enables.extend(strings(values.1)?);
             }
+            let mut sources = Vec::new();
+            for target in array(&package["targets"])? {
+                let kinds = strings(&target["kind"])?;
+                if !kinds.iter().any(|kind| kind == "test" || kind == "bench") {
+                    sources.push(PathBuf::from(string(&target["src_path"])?));
+                }
+            }
             let manifest = PathBuf::from(string(&package["manifest_path"])?);
             members.push(Member {
                 root: manifest.parent().unwrap_or(Path::new("")).to_path_buf(),
                 id: string(&package["id"])?,
                 name: string(&package["name"])?,
+                sources,
                 dependencies,
                 enables,
             });

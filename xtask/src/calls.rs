@@ -1,8 +1,10 @@
 //! Appelants de `VerifiedOp::assume_verified` (D-025) : permis dans `mx-crypto/src` et dans
 //! le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
 //!
-//! Dans les crates du cœur, `#[path]` est de plus refusé hors du code de test : il peut
-//! compiler un fichier que ce contrôle ne lit pas, par exemple sous `tests/`.
+//! Dans les crates du cœur, tout ce qui peut compiler, hors du code de test, un fichier que
+//! ce contrôle ne lit pas (par exemple sous `tests/`) est de plus refusé : `#[path]`,
+//! `include!`, une cible autre qu'un test ou un banc dont la source n'est pas lue
+//! (`[lib] path`, `build`…), un `mod` qui se résout vers un fichier non lu.
 //!
 //! Les sources sont analysées par `syn` : commentaires et chaînes ne comptent pas, la
 //! définition de la fonction non plus. Tout élément nommé `assume_verified` utilisé dans une
@@ -15,6 +17,7 @@ use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 
 const TARGET: &str = "assume_verified";
+const INCLUDE: &str = "include";
 
 /// Ce que le contrôle refuse dans une source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,10 +26,22 @@ pub enum Finding {
     Call,
     /// Attribut `#[path]` dans un crate du cœur.
     PathAttribute,
+    /// Macro `include!`, appelée ou importée, dans un crate du cœur.
+    IncludeMacro,
+    /// Cible de production d'un crate du cœur dont la source n'est pas lue.
+    UncheckedTarget,
+    /// `mod` d'un crate du cœur, hors du code de test, qui compile un fichier non lu.
+    UncheckedModule,
 }
 
-/// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne`.
-pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, String)>, String> {
+/// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne` (sans
+/// ligne pour une cible). `sources` : racines des cibles hors tests et bancs d'essai.
+pub fn forbidden(
+    krate: &str,
+    root: &Path,
+    sources: &[PathBuf],
+    core: bool,
+) -> Result<Vec<(Finding, String)>, String> {
     let mut files = Vec::new();
     for entry in entries(root)? {
         let name = entry.file_name().and_then(|name| name.to_str());
@@ -49,8 +64,15 @@ pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, S
         if in_test {
             test_paths.push(file.clone());
         }
+        // Une racine de cible cherche ses modules à côté d'elle, quel que soit son nom.
+        let module_dir = if sources.contains(file) {
+            file.parent().unwrap_or(root).to_path_buf()
+        } else {
+            module_dir(file)
+        };
         let mut scan = Scan {
-            module_dir: module_dir(file),
+            module_dir,
+            files: &files,
             in_test,
             found: Vec::new(),
             test_paths: &mut test_paths,
@@ -59,6 +81,11 @@ pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, S
         found.extend(scan.found.into_iter().map(|finding| (file, finding)));
     }
 
+    let unchecked = sources
+        .iter()
+        .filter(|source| core && !files.contains(source))
+        .map(|source| (Finding::UncheckedTarget, relative(root, source)));
+
     // Pour `mx-crypto`, `src/` est l'appelant légitime.
     let caller = (krate == "mx-crypto").then(|| root.join("src"));
     Ok(found
@@ -66,14 +93,20 @@ pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, S
         .filter(|(file, _)| !test_paths.iter().any(|test| file.starts_with(test)))
         .filter(|(file, (finding, _))| match finding {
             Finding::Call => !caller.as_ref().is_some_and(|src| file.starts_with(src)),
-            Finding::PathAttribute => core,
+            Finding::PathAttribute
+            | Finding::IncludeMacro
+            | Finding::UncheckedTarget
+            | Finding::UncheckedModule => core,
         })
-        .map(|(file, (finding, line))| {
-            let relative = file.strip_prefix(root).unwrap_or(file);
-            let relative = relative.to_string_lossy().replace('\\', "/");
-            (finding, format!("{relative}:{line}"))
-        })
+        .map(|(file, (finding, line))| (finding, format!("{}:{line}", relative(root, file))))
+        .chain(unchecked)
         .collect())
+}
+
+/// Chemin relatif au crate, séparé par des `/`.
+fn relative(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -159,9 +192,103 @@ fn sets_path(attribute: &syn::Meta) -> bool {
         && arguments.any(sets_path)
 }
 
+/// Attributs d'un élément, quel que soit son genre.
+fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
+    use syn::Item;
+    match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::ExternCrate(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::ForeignMod(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Macro(item) => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::TraitAlias(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn impl_item_attributes(item: &syn::ImplItem) -> &[syn::Attribute] {
+    use syn::ImplItem;
+    match item {
+        ImplItem::Const(item) => &item.attrs,
+        ImplItem::Fn(item) => &item.attrs,
+        ImplItem::Type(item) => &item.attrs,
+        ImplItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn trait_item_attributes(item: &syn::TraitItem) -> &[syn::Attribute] {
+    use syn::TraitItem;
+    match item {
+        TraitItem::Const(item) => &item.attrs,
+        TraitItem::Fn(item) => &item.attrs,
+        TraitItem::Type(item) => &item.attrs,
+        TraitItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+/// Attributs d'une expression, quel que soit son genre.
+fn expr_attributes(expression: &syn::Expr) -> &[syn::Attribute] {
+    use syn::Expr;
+    match expression {
+        Expr::Array(e) => &e.attrs,
+        Expr::Assign(e) => &e.attrs,
+        Expr::Async(e) => &e.attrs,
+        Expr::Await(e) => &e.attrs,
+        Expr::Binary(e) => &e.attrs,
+        Expr::Block(e) => &e.attrs,
+        Expr::Break(e) => &e.attrs,
+        Expr::Call(e) => &e.attrs,
+        Expr::Cast(e) => &e.attrs,
+        Expr::Closure(e) => &e.attrs,
+        Expr::Const(e) => &e.attrs,
+        Expr::Continue(e) => &e.attrs,
+        Expr::Field(e) => &e.attrs,
+        Expr::ForLoop(e) => &e.attrs,
+        Expr::Group(e) => &e.attrs,
+        Expr::If(e) => &e.attrs,
+        Expr::Index(e) => &e.attrs,
+        Expr::Infer(e) => &e.attrs,
+        Expr::Let(e) => &e.attrs,
+        Expr::Lit(e) => &e.attrs,
+        Expr::Loop(e) => &e.attrs,
+        Expr::Macro(e) => &e.attrs,
+        Expr::Match(e) => &e.attrs,
+        Expr::MethodCall(e) => &e.attrs,
+        Expr::Paren(e) => &e.attrs,
+        Expr::Path(e) => &e.attrs,
+        Expr::Range(e) => &e.attrs,
+        Expr::RawAddr(e) => &e.attrs,
+        Expr::Reference(e) => &e.attrs,
+        Expr::Repeat(e) => &e.attrs,
+        Expr::Return(e) => &e.attrs,
+        Expr::Struct(e) => &e.attrs,
+        Expr::Try(e) => &e.attrs,
+        Expr::TryBlock(e) => &e.attrs,
+        Expr::Tuple(e) => &e.attrs,
+        Expr::Unary(e) => &e.attrs,
+        Expr::Unsafe(e) => &e.attrs,
+        Expr::While(e) => &e.attrs,
+        Expr::Yield(e) => &e.attrs,
+        _ => &[],
+    }
+}
+
 struct Scan<'a> {
     /// Répertoire des sous-modules à l'endroit visité.
     module_dir: PathBuf,
+    /// Fichiers lus par ce contrôle.
+    files: &'a [PathBuf],
     in_test: bool,
     /// Trouvailles hors code de test, avec leur ligne.
     found: Vec<(Finding, usize)>,
@@ -193,10 +320,18 @@ impl Scan<'_> {
     fn tokens(&mut self, tokens: TokenStream) {
         let mut defines = false;
         let mut attribute = false;
+        // Les deux jetons précédents, pour reconnaître `include!(…)`.
+        let mut previous: [Option<TokenTree>; 2] = [None, None];
         for token in tokens {
             match &token {
                 TokenTree::Ident(ident) if !defines => self.record(ident),
                 TokenTree::Group(group) => {
+                    if let [Some(TokenTree::Ident(name)), Some(TokenTree::Punct(bang))] = &previous
+                    {
+                        if name == INCLUDE && bang.as_char() == '!' {
+                            self.report(Finding::IncludeMacro, name.span());
+                        }
+                    }
                     if attribute && group.delimiter() == Delimiter::Bracket {
                         self.attribute_tokens(group);
                     }
@@ -205,7 +340,14 @@ impl Scan<'_> {
                 _ => {}
             }
             defines = matches!(&token, TokenTree::Ident(ident) if ident == "fn");
-            attribute = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '#');
+            // `#[…]` ou `#![…]`.
+            attribute = match &token {
+                TokenTree::Punct(punct) => {
+                    punct.as_char() == '#' || (attribute && punct.as_char() == '!')
+                }
+                _ => false,
+            };
+            previous = [previous[1].take(), Some(token)];
         }
     }
 
@@ -222,43 +364,86 @@ impl Scan<'_> {
 }
 
 impl<'ast> Visit<'ast> for Scan<'_> {
-    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-        self.scoped(&item.attrs, |scan| visit::visit_item_fn(scan, item));
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        self.scoped(item_attributes(item), |scan| visit::visit_item(scan, item));
     }
 
-    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-        self.scoped(&item.attrs, |scan| visit::visit_item_impl(scan, item));
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        self.scoped(impl_item_attributes(item), |scan| {
+            visit::visit_impl_item(scan, item);
+        });
     }
 
-    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-        self.scoped(&item.attrs, |scan| visit::visit_impl_item_fn(scan, item));
+    fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
+        self.scoped(trait_item_attributes(item), |scan| {
+            visit::visit_trait_item(scan, item);
+        });
     }
 
-    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
-        self.scoped(&item.attrs, |scan| visit::visit_item_trait(scan, item));
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        self.scoped(&local.attrs, |scan| visit::visit_local(scan, local));
     }
 
-    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
-        self.scoped(&item.attrs, |scan| visit::visit_trait_item_fn(scan, item));
+    fn visit_stmt_macro(&mut self, statement: &'ast syn::StmtMacro) {
+        self.scoped(&statement.attrs, |scan| {
+            visit::visit_stmt_macro(scan, statement);
+        });
+    }
+
+    fn visit_expr(&mut self, expression: &'ast syn::Expr) {
+        self.scoped(expr_attributes(expression), |scan| {
+            visit::visit_expr(scan, expression);
+        });
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        self.scoped(&arm.attrs, |scan| visit::visit_arm(scan, arm));
+    }
+
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        self.scoped(&field.attrs, |scan| visit::visit_field_value(scan, field));
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        self.scoped(&item.attrs, |scan| {
-            for attribute in &item.attrs {
-                if sets_path(&attribute.meta) {
-                    scan.report(Finding::PathAttribute, attribute.pound_token.span);
-                }
+        for attribute in &item.attrs {
+            if sets_path(&attribute.meta) {
+                self.report(Finding::PathAttribute, attribute.pound_token.span);
             }
-            let name = item.ident.to_string();
-            if item.content.is_none() && scan.in_test {
-                scan.test_paths
-                    .push(scan.module_dir.join(format!("{name}.rs")));
-                scan.test_paths.push(scan.module_dir.join(&name));
+        }
+        let name = item.ident.to_string();
+        if item.content.is_none() && self.in_test {
+            self.test_paths
+                .push(self.module_dir.join(format!("{name}.rs")));
+            self.test_paths.push(self.module_dir.join(&name));
+        }
+        if item.content.is_none() && !self.in_test {
+            let candidates = [
+                self.module_dir.join(format!("{name}.rs")),
+                self.module_dir.join(&name).join("mod.rs"),
+            ];
+            if candidates
+                .iter()
+                .any(|file| file.is_file() && !self.files.contains(file))
+            {
+                self.report(Finding::UncheckedModule, item.ident.span());
             }
-            scan.module_dir.push(&name);
-            visit::visit_item_mod(scan, item);
-            scan.module_dir.pop();
-        });
+        }
+        self.module_dir.push(&name);
+        visit::visit_item_mod(self, item);
+        self.module_dir.pop();
+    }
+
+    /// `use std::include as autre;` rendrait l'appel méconnaissable : l'import compte.
+    fn visit_use_name(&mut self, name: &'ast syn::UseName) {
+        if name.ident == INCLUDE {
+            self.report(Finding::IncludeMacro, name.ident.span());
+        }
+    }
+
+    fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
+        if rename.ident == INCLUDE {
+            self.report(Finding::IncludeMacro, rename.ident.span());
+        }
     }
 
     fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
@@ -274,6 +459,11 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_macro(&mut self, invocation: &'ast syn::Macro) {
+        if let Some(segment) = invocation.path.segments.last() {
+            if segment.ident == INCLUDE {
+                self.report(Finding::IncludeMacro, segment.ident.span());
+            }
+        }
         self.tokens(invocation.tokens.clone());
     }
 }

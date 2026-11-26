@@ -406,7 +406,7 @@ fn both_ci_scripts_run_the_check() {
 }
 
 /// Noms des paquets du graphe résolu de `manifest` qui ont une arête, de quelque genre que
-/// ce soit, vers `xtask`.
+/// ce soit, vers le membre `xtask` du workspace (reconnu à son identifiant, pas à son nom).
 fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--all-features"])
@@ -426,8 +426,14 @@ fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
             (text("id"), text("name"))
         })
         .collect();
-    // Sans paquet `xtask` dans le graphe, le contrôle ne prouverait rien.
-    assert!(names.values().any(|name| *name == "xtask"), "xtask absent");
+    // Sans membre `xtask`, le contrôle ne prouverait rien.
+    let xtask = metadata["workspace_members"]
+        .as_array()
+        .expect("workspace_members")
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|id| names.get(id) == Some(&"xtask"))
+        .expect("membre xtask absent");
     metadata["resolve"]["nodes"]
         .as_array()
         .expect("resolve")
@@ -437,7 +443,7 @@ fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
                 .as_array()
                 .expect("deps")
                 .iter()
-                .any(|edge| edge["pkg"].as_str().and_then(|id| names.get(id)) == Some(&"xtask"))
+                .any(|edge| edge["pkg"].as_str() == Some(xtask))
         })
         .map(|node| names[node["id"].as_str().expect("id")].to_owned())
         .collect()
@@ -453,18 +459,44 @@ fn nothing_depends_on_xtask() {
 #[test]
 fn a_renamed_dependency_on_xtask_is_detected() {
     let renamed = "[dev-dependencies]
-outil = { package = \"xtask\", path = \"../../ext/xtask\" }
+outil = { package = \"xtask\", path = \"../xtask\" }
 ";
     let manifest = fixture(
         "depends-on-xtask",
         &[
             ("crates/mx-sim/Cargo.toml", &package("mx-sim", renamed)),
             ("crates/mx-sim/src/lib.rs", ""),
-            ("ext/xtask/Cargo.toml", &package("xtask", "")),
-            ("ext/xtask/src/lib.rs", ""),
+            ("crates/xtask/Cargo.toml", &package("xtask", "")),
+            ("crates/xtask/src/lib.rs", ""),
         ],
     );
     assert_eq!(dependents_of_xtask(Path::new(&manifest)), ["mx-sim"]);
+}
+
+/// Un paquet externe qui s'appelle aussi `xtask` n'est pas l'outil du workspace.
+#[test]
+fn a_dependency_on_a_namesake_of_xtask_is_not_counted() {
+    let namesake = "[dependencies]
+xtask = { path = \"../../ext/xtask\" }
+";
+    let external = "[package]
+name = \"xtask\"
+version = \"9.0.0\"
+edition = \"2021\"
+";
+    let manifest = fixture(
+        "depends-on-namesake",
+        &[
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", namesake)),
+            ("crates/mx-sim/src/lib.rs", ""),
+            ("crates/xtask/Cargo.toml", &package("xtask", "")),
+            ("crates/xtask/src/lib.rs", ""),
+            ("ext/xtask/Cargo.toml", external),
+            ("ext/xtask/src/lib.rs", ""),
+        ],
+    );
+    let dependents = dependents_of_xtask(Path::new(&manifest));
+    assert!(dependents.is_empty(), "{dependents:?}");
 }
 
 /// Workspace d'essai où `mx-crypto` déclare `ed25519-dalek` avec la ligne donnée ;
@@ -621,6 +653,318 @@ fn ed25519_dalek_listed_features_pass() {
         "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", default-features = false, \
          features = [\"batch\", \"fast\", \"zeroize\"] }",
         "",
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Un workspace d'essai à un crate `mx-dag` de source `source` passe le contrôle.
+fn assert_dag_passes(case: &str, source: &str) {
+    let manifest = fixture(
+        case,
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", source),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{case} : {}", stderr(&output));
+}
+
+/// Le même, mais le contrôle échoue en nommant la règle 4 à la ligne 1.
+fn assert_dag_call_fails(case: &str, source: &str) {
+    let manifest = fixture(
+        case,
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", source),
+        ],
+    );
+    assert_violation(
+        &manifest,
+        &["mx-dag", "règle 4", "assume_verified", "src/lib.rs:1"],
+    );
+}
+
+#[test]
+fn rule_4_allows_cfg_test_constants_and_statics() {
+    for (case, source) in [
+        (
+            "const",
+            "#[cfg(test)] const A: Op = VerifiedOp::assume_verified();",
+        ),
+        (
+            "static",
+            "#[cfg(test)] static A: Op = VerifiedOp::assume_verified();",
+        ),
+        (
+            "impl-const",
+            "impl S { #[cfg(test)] const A: Op = VerifiedOp::assume_verified(); }",
+        ),
+        (
+            "trait-const",
+            "trait T { #[cfg(test)] const A: Op = VerifiedOp::assume_verified(); }",
+        ),
+    ] {
+        assert_dag_passes(&format!("cfg-{case}"), source);
+    }
+}
+
+#[test]
+fn rule_4_still_refuses_constants_outside_test_code() {
+    for (case, source) in [
+        ("const", "const A: Op = VerifiedOp::assume_verified();"),
+        (
+            "static",
+            "#[cfg(not(test))] static A: Op = VerifiedOp::assume_verified();",
+        ),
+        (
+            "impl-const",
+            "impl S { #[cfg(any(test, unix))] const A: Op = VerifiedOp::assume_verified(); }",
+        ),
+    ] {
+        assert_dag_call_fails(&format!("nocfg-{case}"), source);
+    }
+}
+
+#[test]
+fn rule_4_allows_cfg_test_statements_and_expressions() {
+    let call = "VerifiedOp::assume_verified()";
+    for (case, body) in [
+        ("let", format!("#[cfg(test)] let _a = {call};")),
+        ("call", format!("#[cfg(test)] {call};")),
+        ("method", "#[cfg(test)] op.assume_verified();".to_owned()),
+        ("block", format!("#[cfg(test)] {{ {call}; }}")),
+        ("if", format!("#[cfg(test)] if x {{ {call}; }}")),
+        ("macro", format!("#[cfg(test)] assert!({call}.ok());")),
+        ("element", format!("let _a = [#[cfg(test)] {call}];")),
+        ("argument", format!("g(#[cfg(test)] {call});")),
+        (
+            "arm",
+            format!("match x {{ #[cfg(test)] 0 => {call}, _ => {{}} }}"),
+        ),
+        ("field", format!("let _s = S {{ #[cfg(test)] a: {call} }};")),
+    ] {
+        assert_dag_passes(&format!("cfg-body-{case}"), &format!("fn f() {{ {body} }}"));
+    }
+}
+
+/// Seul l'élément marqué est du code de test, pas ce qui le suit.
+#[test]
+fn rule_4_cfg_test_does_not_leak_to_the_next_statement() {
+    let call = "VerifiedOp::assume_verified()";
+    for (case, body) in [
+        ("let", format!("#[cfg(test)] let _a = 0; {call};")),
+        ("element", format!("let _a = [#[cfg(test)] 0, {call}];")),
+        (
+            "arm",
+            format!("match x {{ #[cfg(test)] 0 => {{}} _ => {call} }}"),
+        ),
+        ("not-test", format!("#[cfg(not(test))] {{ {call}; }}")),
+    ] {
+        assert_dag_call_fails(&format!("leak-{case}"), &format!("fn f() {{ {body} }}"));
+    }
+}
+
+/// `include!` peut compiler un fichier de `tests/`, que la règle 4 ne lit pas.
+#[test]
+fn include_macro_in_core_code_fails() {
+    for (case, krate, source) in [
+        ("item", "mx-dag", "include!(\"../tests/helper.rs\");"),
+        (
+            "expr",
+            "mx-dag",
+            "fn f() -> Op { include!(\"../tests/helper.rs\") }",
+        ),
+        (
+            "qualified",
+            "mx-dag",
+            "::core::include!(\"../tests/helper.rs\");",
+        ),
+        (
+            "macro",
+            "mx-dag",
+            "macro_rules! m { () => { include!(\"../tests/helper.rs\"); } }",
+        ),
+        (
+            "renamed",
+            "mx-dag",
+            "use std::{include as inc}; inc!(\"../tests/helper.rs\");",
+        ),
+        // `mx-crypto` peut appeler `assume_verified`, pas sortir de `src/`.
+        ("crypto", "mx-crypto", "include!(\"../tests/helper.rs\");"),
+    ] {
+        let cargo_toml = format!("crates/{krate}/Cargo.toml");
+        let lib = format!("crates/{krate}/src/lib.rs");
+        let manifest = fixture(
+            &format!("include-{case}"),
+            &[(&cargo_toml, &package(krate, "")), (&lib, source)],
+        );
+        assert_violation(&manifest, &[krate, "règle 4", "include!", "src/lib.rs:1"]);
+    }
+}
+
+#[test]
+fn include_macro_is_allowed_in_test_code_and_outside_the_core() {
+    let include = "include!(\"../tests/helper.rs\");";
+    // Les données incluses ne sont pas compilées comme du code.
+    let lib = format!(
+        "#[cfg(test)] {include}\n#[cfg(test)] mod tests {{ {include} }}\n\
+         #[test] fn t() {{ {include} }}\n\
+         const TEXT: &str = include_str!(\"x.txt\");\n\
+         macro_rules! include_all {{ () => {{ include_bytes!(\"x.bin\") }} }}"
+    );
+    let manifest = fixture(
+        "include-allowed",
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", &lib),
+            ("crates/mx-dag/tests/it.rs", include),
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", "")),
+            ("crates/mx-sim/src/lib.rs", include),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Le `!` de `#![…]` ne doit pas faire perdre l'attribut écrit dans une macro.
+#[test]
+fn inner_path_attribute_in_a_macro_fails() {
+    for (case, source) in [
+        (
+            "rules",
+            "macro_rules! m { () => { mod x { #![path = \"../tests\"] mod helper; } } }",
+        ),
+        (
+            "call",
+            "m! { mod x { #![cfg_attr(unix, path = \"../tests\")] } }",
+        ),
+    ] {
+        let manifest = fixture(
+            &format!("inner-path-{case}"),
+            &[
+                ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+                ("crates/mx-dag/src/lib.rs", source),
+            ],
+        );
+        assert_violation(&manifest, &["mx-dag", "règle 4", "#[path]", "src/lib.rs:1"]);
+    }
+}
+
+/// Une cible de production dont la source n'est pas lue échappe à la règle 4.
+#[test]
+fn production_target_outside_the_checked_files_fails() {
+    for (case, section, file) in [
+        (
+            "lib-tests",
+            "[lib]\npath = \"tests/lib.rs\"\n",
+            "tests/lib.rs",
+        ),
+        (
+            "bin-benches",
+            "[[bin]]\nname = \"b\"\npath = \"benches/main.rs\"\n",
+            "benches/main.rs",
+        ),
+        (
+            "outside",
+            "[lib]\npath = \"../shared.rs\"\n",
+            "../shared.rs",
+        ),
+        ("extension", "[lib]\npath = \"src/lib.in\"\n", "src/lib.in"),
+        ("build", "build = \"tests/build.rs\"\n", "tests/build.rs"),
+    ] {
+        // `build` est une clé de `[package]` : la section suit directement l'en-tête.
+        let cargo_toml = package("mx-dag", section);
+        let source = format!("crates/mx-dag/{file}");
+        let manifest = fixture(
+            &format!("target-{case}"),
+            &[
+                ("crates/mx-dag/Cargo.toml", &cargo_toml),
+                ("crates/mx-dag/src/lib.rs", ""),
+                (&source, "fn main() {}"),
+            ],
+        );
+        assert_violation(&manifest, &["mx-dag", "règle 4", "cible", file]);
+    }
+}
+
+#[test]
+fn production_targets_in_checked_files_and_test_targets_pass() {
+    let call = "fn f() { VerifiedOp::assume_verified(); }";
+    let outside_core = package("mx-sim", "[lib]\npath = \"tests/lib.rs\"\n");
+    let manifest = fixture(
+        "target-allowed",
+        &[
+            (
+                "crates/mx-dag/Cargo.toml",
+                &package(
+                    "mx-dag",
+                    "[lib]\npath = \"./src/entry.rs\"\n\
+                     [[test]]\nname = \"t\"\npath = \"tests/it.rs\"\n\
+                     [[bench]]\nname = \"b\"\npath = \"benches/b.rs\"\n",
+                ),
+            ),
+            // `entry.rs` est une racine : ses modules sont à côté de lui.
+            ("crates/mx-dag/src/entry.rs", "#[cfg(test)] mod support;"),
+            ("crates/mx-dag/src/support.rs", call),
+            ("crates/mx-dag/tests/it.rs", call),
+            ("crates/mx-dag/benches/b.rs", call),
+            ("crates/mx-sim/Cargo.toml", &outside_core),
+            ("crates/mx-sim/tests/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Sans `#[path]`, un `mod` peut viser un fichier non lu : depuis une racine placée à côté
+/// de `tests/`, ou dans un répertoire qui porte son propre `Cargo.toml`.
+#[test]
+fn module_resolving_to_an_unchecked_file_fails() {
+    let root_lib = "[lib]\npath = \"lib.rs\"\n";
+    for (case, section, lib, source, module) in [
+        ("mod-rs", root_lib, "lib.rs", "mod tests;", "tests/mod.rs"),
+        (
+            "file",
+            root_lib,
+            "lib.rs",
+            "mod benches {\n mod b; }",
+            "benches/b.rs",
+        ),
+        ("nested", "", "src/lib.rs", "mod sub;", "src/sub/mod.rs"),
+    ] {
+        let cargo_toml = package("mx-dag", section);
+        let lib_path = format!("crates/mx-dag/{lib}");
+        let module_path = format!("crates/mx-dag/{module}");
+        let mut files = vec![
+            ("crates/mx-dag/Cargo.toml", cargo_toml.as_str()),
+            (lib_path.as_str(), source),
+            (module_path.as_str(), ""),
+        ];
+        if case == "nested" {
+            files.push(("crates/mx-dag/src/sub/Cargo.toml", ""));
+        }
+        let manifest = fixture(&format!("module-{case}"), &files);
+        assert_violation(&manifest, &["mx-dag", "règle 4", "module", lib]);
+    }
+}
+
+#[test]
+fn test_module_resolving_to_the_tests_directory_passes() {
+    let manifest = fixture(
+        "module-allowed",
+        &[
+            (
+                "crates/mx-dag/Cargo.toml",
+                &package("mx-dag", "[lib]\npath = \"lib.rs\"\n"),
+            ),
+            ("crates/mx-dag/lib.rs", "#[cfg(test)] mod tests;"),
+            (
+                "crates/mx-dag/tests/mod.rs",
+                "fn f() { VerifiedOp::assume_verified(); }",
+            ),
+        ],
     );
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));
