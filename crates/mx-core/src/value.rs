@@ -9,7 +9,7 @@ use minicbor::encode::{Encoder, Error};
 
 use crate::CodecError;
 
-/// Profondeur maximale d'une valeur générique, au décodage comme à l'encodage (D-046).
+/// Profondeur maximale d'une valeur générique, au décodage comme à l'encodage (D-050).
 ///
 /// Un scalaire est à la profondeur 0 ; un tableau ou une map, à 1 plus la plus grande
 /// profondeur de ses éléments, clés comprises, et à 1 s'il est vide : `[[5]]` est à 2. La
@@ -18,7 +18,7 @@ pub const MAX_DEPTH: usize = 32;
 
 /// Valeur CBOR générique des contenus définis par mx : ni flottant ni étiquette (D-021).
 ///
-/// Une valeur plus profonde que [`MAX_DEPTH`] se construit, mais ne s'encode pas (D-046).
+/// Une valeur plus profonde que [`MAX_DEPTH`] se construit, mais ne s'encode pas (D-050).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     /// Entier positif ou nul.

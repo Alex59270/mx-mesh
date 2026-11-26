@@ -8,7 +8,7 @@
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
 //! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023), HLC (D-008,
-//! D-022, D-042) et forme canonique des valeurs génériques (D-021, D-046) en place ; le reste n'est
+//! D-022, D-042) et forme canonique des valeurs génériques (D-021, D-050) en place ; le reste n'est
 //! que déclarations. Le codec de l'opération et de l'enveloppe arrive avec les issues de la
 //! tranche 1.
 #![forbid(unsafe_code)]
@@ -398,7 +398,7 @@ pub enum CodecError {
     /// Version de format inconnue.
     #[error("version inconnue : {0}")]
     UnsupportedVersion(u8),
-    /// Valeur générique de profondeur supérieure à [`MAX_DEPTH`] (D-046).
+    /// Valeur générique de profondeur supérieure à [`MAX_DEPTH`] (D-050).
     #[error("profondeur supérieure à {MAX_DEPTH}")]
     TooDeep,
 }
