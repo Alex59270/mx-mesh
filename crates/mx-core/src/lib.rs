@@ -7,8 +7,8 @@
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
-//! Statut : **déclarations seulement**. La validation (grammaire des noms, D-015), l'HLC
-//! (D-008, D-022), `UnixMillis`, les codes sur le fil (D-023) et le codec canonique
+//! Statut : validation des noms d'entité (D-015) et codes sur le fil (D-023) en place ; le
+//! reste n'est que déclarations. L'HLC (D-008, D-022), `UnixMillis` et le codec canonique
 //! arrivent avec les issues de la tranche 1.
 #![forbid(unsafe_code)]
 
@@ -159,6 +159,35 @@ pub enum DataClass {
     Order,
 }
 
+impl DataClass {
+    /// Code sur le fil (D-023).
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Obs => 0,
+            Self::State => 1,
+            Self::Order => 2,
+        }
+    }
+}
+
+impl TryFrom<u8> for DataClass {
+    type Error = UnknownCode;
+
+    fn try_from(code: u8) -> Result<Self, Self::Error> {
+        match code {
+            0 => Ok(Self::Obs),
+            1 => Ok(Self::State),
+            2 => Ok(Self::Order),
+            _ => Err(UnknownCode(code)),
+        }
+    }
+}
+
+/// Code sur le fil qui ne désigne aucune valeur connue (D-023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("code sur le fil inconnu : {0}")]
+pub struct UnknownCode(pub u8);
+
 /// Priorité de transmission.
 ///
 /// L'ordre dérivé suit la déclaration : `Routine` < `Immediate` < `Flash`.
@@ -170,6 +199,30 @@ pub enum Priority {
     Immediate,
     /// Passe avant tout le reste ; promeut ses parents encore en attente (D-013).
     Flash,
+}
+
+impl Priority {
+    /// Code sur le fil (D-023).
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Routine => 0,
+            Self::Immediate => 1,
+            Self::Flash => 2,
+        }
+    }
+}
+
+impl TryFrom<u8> for Priority {
+    type Error = UnknownCode;
+
+    fn try_from(code: u8) -> Result<Self, Self::Error> {
+        match code {
+            0 => Ok(Self::Routine),
+            1 => Ok(Self::Immediate),
+            2 => Ok(Self::Flash),
+            _ => Err(UnknownCode(code)),
+        }
+    }
 }
 
 /// Clé publique Ed25519, d'un nœud ou d'administration : auteur d'une opération, signataire
