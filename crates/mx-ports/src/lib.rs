@@ -124,22 +124,26 @@ pub struct EntityUpdate {
 // ---------------------------------------------------------------------------------------
 
 /// Échec du stockage.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
     /// Données relues incohérentes.
+    #[error("données relues incohérentes")]
     Corrupted,
     /// Erreur du moteur de stockage sous-jacent.
+    #[error("erreur du moteur de stockage : {0}")]
     Backend(String),
 }
 
 /// Échec d'émission.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TransportError {
     /// Destinataire injoignable pour l'instant.
+    #[error("destinataire injoignable")]
     Unreachable,
     /// Trame plus grande que ce que le lien accepte.
+    #[error("trame de {len} octets, le lien en accepte {max}")]
     FrameTooLarge {
         /// Taille de la trame refusée.
         len: usize,
@@ -147,17 +151,20 @@ pub enum TransportError {
         max: usize,
     },
     /// Transport fermé.
+    #[error("transport fermé")]
     Closed,
 }
 
 /// Échec d'un pas de réconciliation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReconcileError {
     /// Message du pair illisible.
+    #[error("message de réconciliation illisible")]
     Malformed,
     /// Le stockage a échoué pendant la réconciliation.
-    Store(StoreError),
+    #[error("le stockage a échoué pendant la réconciliation")]
+    Store(#[source] StoreError),
 }
 
 // ---------------------------------------------------------------------------------------
