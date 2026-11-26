@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# CI locale : formatage, lints, tests, documentation.
+# CI locale : formatage, lints, tests, règle de dépendance, documentation.
 # Même séquence que .github/workflows/ci.yml, qui appelle ce script.
 # Usage : sh scripts/ci.sh
 set -eu
@@ -19,6 +19,7 @@ export RUSTDOCFLAGS="-D warnings"
 step cargo fmt --all --check
 step cargo clippy --workspace --all-targets --all-features -- -D warnings
 step cargo test --workspace --all-features
+step cargo run -p xtask -- check-deps
 step cargo doc --workspace --no-deps --all-features
 
 printf '\nCI locale : OK\n'

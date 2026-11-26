@@ -69,7 +69,8 @@ pub fn check(workspace: &Workspace) -> Result<Vec<String>, String> {
         }
         for call in calls::forbidden_calls(krate, &member.root)? {
             violations.push(format!(
-                "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \n                 appel hors de `mx-crypto` et du code de test dans {call}"
+                "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \
+                 appel hors de `mx-crypto` et du code de test dans {call}"
             ));
         }
     }

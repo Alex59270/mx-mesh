@@ -374,3 +374,45 @@ fn rule_4_allows_mx_crypto_and_test_code() {
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+/// Racine du vrai workspace.
+fn repository() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("racine du dépôt")
+}
+
+#[test]
+fn both_ci_scripts_run_the_check() {
+    for (script, command) in [
+        ("scripts/ci.sh", "step cargo run -p xtask -- check-deps"),
+        (
+            "scripts/ci.ps1",
+            "Invoke-Step @('run', '-p', 'xtask', '--', 'check-deps')",
+        ),
+    ] {
+        let content = fs::read_to_string(repository().join(script)).expect("script de CI");
+        assert!(
+            content.lines().any(|line| line.trim() == command),
+            "{script} ne lance pas le contrôle"
+        );
+    }
+}
+
+#[test]
+fn nothing_depends_on_xtask() {
+    let manifests = fs::read_dir(repository().join("crates"))
+        .expect("crates/")
+        .map(|entry| entry.expect("entrée").path().join("Cargo.toml"))
+        .chain([repository().join("Cargo.toml")]);
+    for manifest in manifests {
+        let content = fs::read_to_string(&manifest).expect("Cargo.toml");
+        assert!(
+            !content
+                .lines()
+                .any(|line| line.starts_with("xtask") || line.contains("dependencies.xtask")),
+            "{} dépend de xtask",
+            manifest.display()
+        );
+    }
+}

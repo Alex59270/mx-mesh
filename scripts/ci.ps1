@@ -19,6 +19,7 @@ $env:RUSTDOCFLAGS = '-D warnings'
 Invoke-Step @('fmt', '--all', '--check')
 Invoke-Step @('clippy', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings')
 Invoke-Step @('test', '--workspace', '--all-features')
+Invoke-Step @('run', '-p', 'xtask', '--', 'check-deps')
 Invoke-Step @('doc', '--workspace', '--no-deps', '--all-features')
 
 Write-Host "`nCI locale : OK"
