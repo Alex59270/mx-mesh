@@ -21,11 +21,13 @@
 //!   [`Adapter`] touchent au monde extérieur, et ils ne doivent pas bloquer longtemps.
 //! - **Budgets en octets** : tout ce qui produit des octets pour le fil reçoit le budget
 //!   d'une trame et ne le dépasse jamais.
-//! - Statut : contrat **provisoire**, figé à la tranche 1. Les erreurs recevront leur
-//!   `Display` et `std::error::Error` à ce moment-là.
+//! - Statut : contrat **figé** (D-031, D-045) : tout changement passe par une décision
+//!   D-NNN. Les erreurs implémentent `Display` et `std::error::Error`.
 #![forbid(unsafe_code)]
 
-use mx_core::{EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, Signature, VerifiedOp};
+use mx_core::{
+    EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, PublicKey, Signature, VerifiedOp,
+};
 
 // ---------------------------------------------------------------------------------------
 // Types échangés à travers les ports
@@ -52,7 +54,7 @@ pub enum Destination {
 pub struct Outgoing {
     /// Métadonnées utilisées pour l'ordonnancement et la coalescence.
     pub meta: OpMeta,
-    /// Opération signée, encodée.
+    /// Enveloppe encodée ([`mx_core::Envelope`]) : l'opération et son attestation (D-045).
     pub bytes: Vec<u8>,
 }
 
@@ -102,7 +104,8 @@ pub struct LocalWrite {
     pub entity: EntityName,
     /// Priorité de transmission demandée.
     pub priority: Priority,
-    /// Contenu propre à la classe (valeur pour `obs`, delta pour `state`).
+    /// Contenu propre à la classe : valeur pour `obs`, opaque pour mx ; delta sous forme
+    /// canonique pour `state` (D-004, D-021).
     pub payload: Vec<u8>,
 }
 
@@ -122,22 +125,26 @@ pub struct EntityUpdate {
 // ---------------------------------------------------------------------------------------
 
 /// Échec du stockage.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
     /// Données relues incohérentes.
+    #[error("données relues incohérentes")]
     Corrupted,
     /// Erreur du moteur de stockage sous-jacent.
+    #[error("erreur du moteur de stockage : {0}")]
     Backend(String),
 }
 
 /// Échec d'émission.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TransportError {
     /// Destinataire injoignable pour l'instant.
+    #[error("destinataire injoignable")]
     Unreachable,
     /// Trame plus grande que ce que le lien accepte.
+    #[error("trame de {len} octets, le lien en accepte {max}")]
     FrameTooLarge {
         /// Taille de la trame refusée.
         len: usize,
@@ -145,17 +152,20 @@ pub enum TransportError {
         max: usize,
     },
     /// Transport fermé.
+    #[error("transport fermé")]
     Closed,
 }
 
 /// Échec d'un pas de réconciliation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReconcileError {
     /// Message du pair illisible.
+    #[error("message de réconciliation illisible")]
     Malformed,
     /// Le stockage a échoué pendant la réconciliation.
-    Store(StoreError),
+    #[error("le stockage a échoué pendant la réconciliation")]
+    Store(#[source] StoreError),
 }
 
 // ---------------------------------------------------------------------------------------
@@ -166,11 +176,13 @@ pub enum ReconcileError {
 ///
 /// La vérification n'est pas un port : c'est une fonction pure de `mx-crypto`.
 pub trait Signer {
-    /// Identité du nœud : sa clé publique.
-    fn node_id(&self) -> NodeId;
+    /// Clé publique du signataire : l'auteur de ses opérations (D-036).
+    fn public_key(&self) -> PublicKey;
 
-    /// Signe un message. Le moteur ne signe que `contexte_sig ‖ OpId` (séparation de
-    /// domaine, docs/ARCHITECTURE.md §3.2).
+    /// Signe un message. Seuls deux messages sont signés, séparés par domaine (D-039) :
+    ///
+    /// - signature unitaire : `"mx/v1/sig-op" ‖ OpId` ;
+    /// - racine d'un lot : `"mx/v1/sig-batch-root" ‖ N (u32 gros-boutiste) ‖ racine`.
     fn sign(&self, msg: &[u8]) -> Signature;
 }
 

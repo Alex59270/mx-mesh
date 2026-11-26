@@ -1,14 +1,15 @@
 //! Types du domaine et leur forme sur le fil (D-017) : noms d'entité, opérations,
-//! horloge logique hybride, classes et priorités ; encodage et décodage canoniques de
-//! l'opération, de l'enveloppe et des valeurs génériques (D-004, D-019, D-021).
+//! horloge logique hybride, classes et priorités, clés publiques, attestations et
+//! enveloppe ; encodage et décodage canoniques de l'opération, de l'enveloppe et des
+//! valeurs génériques (D-004, D-019, D-021).
 //!
 //! Remplace `mx-model` et `mx-codec-cbor`. L'encodage est un ensemble de fonctions, pas un
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
 //! Statut : **déclarations seulement**. La validation (grammaire des noms, D-015), l'HLC
-//! (D-008, D-022), l'`Envelope`, `UnixMillis`, les codes sur le fil (D-023) et le codec
-//! canonique arrivent avec les issues de la tranche 1.
+//! (D-008, D-022), `UnixMillis`, les codes sur le fil (D-023) et le codec canonique
+//! arrivent avec les issues de la tranche 1.
 #![forbid(unsafe_code)]
 
 /// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id` (D-015).
@@ -79,7 +80,14 @@ pub enum Priority {
     Flash,
 }
 
-/// Identité d'un nœud : sa clé publique Ed25519.
+/// Clé publique Ed25519, d'un nœud ou d'administration : auteur d'une opération, signataire
+/// local, clés du registre (D-036).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PublicKey(pub [u8; 32]);
+
+/// Voisin : un nœud vu du réseau, désigné par sa clé publique (D-036).
+///
+/// Ne désigne jamais l'auteur d'une opération, qui est une [`PublicKey`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub [u8; 32]);
 
@@ -105,38 +113,107 @@ pub struct Operation {
     /// Horodatage logique hybride de l'écriture.
     pub hlc: Hlc,
     /// Clé publique de l'auteur.
-    pub author: NodeId,
+    pub author: PublicKey,
     /// Classe de donnée ; égale au segment `class` de `id`.
     pub class: DataClass,
     /// Priorité de transmission.
     pub priority: Priority,
-    /// Contenu propre à la classe, lui-même en CBOR déterministe.
+    /// Contenu propre à la classe. Opaque pour une `obs` écrite par l'hôte ; sous forme
+    /// canonique pour les contenus définis par mx (D-004, D-021).
     pub payload: Vec<u8>,
 }
 
-/// Opération accompagnée de la signature de son auteur.
-///
-/// Les trois formes de signature (unitaire, lot entier, lot avec preuve, D-018) et
-/// l'`Envelope` (D-019) seront définies à la tranche 1.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignedOp {
-    /// L'opération signée.
-    pub op: Operation,
-    /// Signature Ed25519 de l'auteur.
-    pub signature: Signature,
+/// Ce qui prouve qu'une opération vient de son auteur (D-018, D-041).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Attestation {
+    /// Signature unitaire de l'opération.
+    Unit(Signature),
+    /// Preuve d'inclusion dans un lot et signature de la racine du lot (D-020).
+    BatchProof {
+        /// Position de la feuille dans le lot, à partir de 0.
+        position: u32,
+        /// Nombre d'opérations du lot (`N`).
+        batch_size: u32,
+        /// Hachages frères qui permettent de recalculer la racine.
+        siblings: Vec<[u8; 32]>,
+        /// Signature de la racine du lot.
+        root_signature: Signature,
+    },
 }
 
-/// Opération dont la signature a été vérifiée et dont l'identifiant a été calculé.
+/// Unité sur le fil qui porte une opération ou un lot avec son attestation, sous trois
+/// formes (D-018, D-019, D-040). Rien n'y est vérifié : `mx-crypto` en tire des
+/// [`VerifiedOp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Envelope {
+    /// Signature unitaire (forme 0).
+    Unit {
+        /// L'opération.
+        op: Operation,
+        /// Signature de l'opération.
+        signature: Signature,
+    },
+    /// Lot entier (forme 1) : aucune preuve ne circule.
+    Batch {
+        /// Les opérations du lot, dans l'ordre des feuilles.
+        ops: Vec<Operation>,
+        /// Signature de la racine du lot.
+        root_signature: Signature,
+    },
+    /// Lot avec preuve (forme 2) : une opération voyage seule.
+    BatchProof {
+        /// L'opération.
+        op: Operation,
+        /// Position de la feuille dans le lot, à partir de 0.
+        position: u32,
+        /// Nombre d'opérations du lot (`N`).
+        batch_size: u32,
+        /// Hachages frères qui permettent de recalculer la racine.
+        siblings: Vec<[u8; 32]>,
+        /// Signature de la racine du lot.
+        root_signature: Signature,
+    },
+}
+
+/// Opération dont l'attestation a été vérifiée et dont l'identifiant a été calculé.
 ///
-/// Seul ce type entre dans le `Store` : rien n'est stocké ni relayé sans vérification.
-/// Invariant : construit uniquement par la vérification de `mx-crypto`, via
-/// `VerifiedOp::assume_verified` (D-025, tranche 1).
+/// Seul ce type entre dans le `Store` : rien n'est stocké ni relayé sans vérification. Les
+/// champs sont privés : le seul constructeur est [`VerifiedOp::assume_verified`] (D-025).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedOp {
+    id: OpId,
+    op: Operation,
+    attestation: Attestation,
+}
+
+impl VerifiedOp {
+    /// Construit une opération vérifiée **sans rien vérifier**.
+    ///
+    /// L'appelant s'engage sur deux points : `id` est l'identifiant calculé de `op`
+    /// (D-005), et `attestation` a été vérifiée pour cet identifiant et pour l'auteur de
+    /// `op`. Réservé à `mx-crypto` et au code de test (D-025).
+    pub fn assume_verified(id: OpId, op: Operation, attestation: Attestation) -> Self {
+        Self {
+            id,
+            op,
+            attestation,
+        }
+    }
+
     /// Identifiant calculé de l'opération.
-    pub id: OpId,
-    /// L'opération et sa signature.
-    pub signed: SignedOp,
+    pub fn id(&self) -> OpId {
+        self.id
+    }
+
+    /// L'opération.
+    pub fn op(&self) -> &Operation {
+        &self.op
+    }
+
+    /// L'attestation vérifiée, conservée pour pouvoir relayer l'opération (D-018).
+    pub fn attestation(&self) -> &Attestation {
+        &self.attestation
+    }
 }
 
 /// Métadonnées d'une opération, sans son contenu : ce dont l'ordonnanceur et la garde ont
@@ -154,8 +231,8 @@ pub struct OpMeta {
     /// Horodatage logique hybride.
     pub hlc: Hlc,
     /// Auteur.
-    pub author: NodeId,
-    /// Taille encodée, signature comprise, en octets.
+    pub author: PublicKey,
+    /// Taille en octets de l'enveloppe entière : opération et attestation (D-045).
     pub encoded_len: usize,
 }
 
