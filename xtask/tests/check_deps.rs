@@ -102,7 +102,10 @@ fn build_dependency_outside_whitelist_fails() {
             ("ext/cc/src/lib.rs", ""),
         ],
     );
-    assert_violation(&manifest, &["mx-ports", "règle 1", "cc"]);
+    assert_violation(
+        &manifest,
+        &["mx-ports", "règle 1", "dépendance de construction `cc`"],
+    );
 }
 
 /// Un workspace qui déclare tout ce que D-035 autorise, et un crate hors du cœur libre de
