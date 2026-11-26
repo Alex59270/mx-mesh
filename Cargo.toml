@@ -17,6 +17,8 @@ rust-version = "1.90"
 [workspace.dependencies]
 mx-core = { path = "crates/mx-core" }
 thiserror = "2"
+# Encodage CBOR (D-004, D-021).
+minicbor = { version = "2.3", features = ["alloc"] }
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
 

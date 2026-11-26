@@ -13,8 +13,10 @@
 #![forbid(unsafe_code)]
 
 mod hlc;
+mod value;
 
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
+pub use value::Value;
 
 use std::cmp::Ordering;
 use std::str::FromStr;
