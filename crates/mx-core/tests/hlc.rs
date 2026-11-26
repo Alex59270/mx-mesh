@@ -90,3 +90,43 @@ fn receive_yields_an_hlc_above_both_the_local_and_the_remote_one() {
         Ok(hlc(NOW + 1, 0))
     );
 }
+
+#[test]
+fn received_hlc_is_accepted_up_to_the_drift_ceiling_and_refused_beyond() {
+    assert_eq!(DEFAULT_MAX_DRIFT_MS, 5_000);
+    let now = UnixMillis(NOW);
+    for drift in [0, 250, DEFAULT_MAX_DRIFT_MS] {
+        // Au plafond, compteur au maximum compris : le plafond porte sur les millisecondes.
+        let at_ceiling = hlc(NOW + drift, u16::MAX);
+        assert_eq!(
+            Hlc::default().receive(at_ceiling, now, drift),
+            Ok(hlc(NOW + drift + 1, 0))
+        );
+        let beyond = hlc(NOW + drift + 1, 0);
+        assert_eq!(
+            Hlc::default().receive(beyond, now, drift),
+            Err(HlcError::DriftExceeded {
+                remote: beyond,
+                now,
+                max_drift_ms: drift
+            })
+        );
+    }
+}
+
+#[test]
+fn receive_refuses_a_physical_time_out_of_range() {
+    let now = UnixMillis(1 << 48);
+    assert_eq!(
+        Hlc::default().receive(hlc(NOW, 0), now, DEFAULT_MAX_DRIFT_MS),
+        Err(HlcError::PhysicalTimeOutOfRange(now))
+    );
+}
+
+#[test]
+fn an_unbounded_drift_does_not_overflow() {
+    assert_eq!(
+        Hlc::default().receive(hlc(NOW, 0), UnixMillis(NOW), u64::MAX),
+        Ok(hlc(NOW, 1))
+    );
+}

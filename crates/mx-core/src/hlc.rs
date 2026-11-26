@@ -47,14 +47,31 @@ impl Hlc {
     }
 
     /// HLC du nœud après réception de `remote`, `self` étant son dernier HLC.
+    ///
+    /// Le résultat est strictement supérieur à `self` et à `remote`. La dérive porte sur les
+    /// seules millisecondes de `remote` ; `max_drift_ms` vaut [`DEFAULT_MAX_DRIFT_MS`] sauf
+    /// configuration contraire. En cas d'erreur, l'appelant garde `self`.
+    ///
+    /// # Errors
+    ///
+    /// [`HlcError::DriftExceeded`] si `remote` dépasse `now + max_drift_ms` ;
+    /// [`HlcError::PhysicalTimeOutOfRange`] si `now` ne tient pas sur 48 bits ;
+    /// [`HlcError::Exhausted`] s'il n'existe pas d'HLC supérieur.
     pub fn receive(
         self,
         remote: Self,
         now: UnixMillis,
         max_drift_ms: u64,
     ) -> Result<Self, HlcError> {
-        let _ = max_drift_ms;
-        Self::successor(self.max(remote), Self::at(now)?)
+        let physical = Self::at(now)?;
+        if remote.0 >> COUNTER_BITS > now.0.saturating_add(max_drift_ms) {
+            return Err(HlcError::DriftExceeded {
+                remote,
+                now,
+                max_drift_ms,
+            });
+        }
+        Self::successor(self.max(remote), physical)
     }
 
     /// Premier HLC de la milliseconde `now`, compteur à 0.
@@ -80,6 +97,16 @@ pub enum HlcError {
     /// Le temps physique ne tient pas sur les 48 bits de l'HLC (D-042).
     #[error("temps physique hors des 48 bits : {} ms", .0.0)]
     PhysicalTimeOutOfRange(UnixMillis),
+    /// L'HLC reçu dépasse le plafond de dérive (D-008, D-022).
+    #[error("HLC reçu au-delà de {} ms + {max_drift_ms} ms de dérive", .now.0)]
+    DriftExceeded {
+        /// HLC refusé.
+        remote: Hlc,
+        /// Temps physique local à la réception.
+        now: UnixMillis,
+        /// Plafond appliqué.
+        max_drift_ms: u64,
+    },
     /// Aucun HLC n'est supérieur : les 64 bits sont épuisés.
     #[error("HLC épuisé : aucune valeur supérieure sur 64 bits")]
     Exhausted,
