@@ -887,3 +887,40 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   dispersées.
 - **Conséquences** : chaque critère est couvert par au moins une issue du PRD de la
   tranche 1.
+
+## D-046 : profondeur maximale d'une valeur générique : 32, au décodage et à l'encodage
+
+- **Statut** : acceptée (tranché par l'utilisateur, revue de la PR #31, issue #5 ; complète
+  D-021 et D-038)
+- **Contexte** : une valeur générique (D-021) peut imbriquer tableaux et maps sans limite.
+  Un décodeur récursif exposé à une entrée hostile (par exemple des milliers de `0x81`
+  consécutifs) peut déborder la pile. Si un nœud accepte une profondeur qu'un autre refuse,
+  la même opération est valide chez l'un et invalide chez l'autre : la convergence casse.
+  Et si l'encodage accepte ce que le décodage refuse, l'aller-retour de D-021 n'est plus
+  garanti.
+- **Décision** :
+  - **comptage** : une valeur scalaire (entier, octets, texte, booléen, `null`) est à la
+    profondeur 0 ; un tableau ou une map a la profondeur 1 + la plus grande profondeur de
+    ses éléments (clés et valeurs pour une map), et 1 s'il est vide. Ainsi `5` a la
+    profondeur 0, `[]` et `{}` la profondeur 1, `[[5]]` la profondeur 2 ;
+  - **borne** : `MAX_DEPTH = 32`. Une valeur de profondeur ≤ 32 est valide ; au-delà, elle
+    est invalide ;
+  - **décodage** : une valeur de profondeur > 32 est une `CodecError`, sans panique ni
+    débordement de pile ; le décodeur s'arrête dès qu'il ouvre le 33ᵉ conteneur imbriqué,
+    sans lire la suite ;
+  - **encodage** : `encode` rend un `Result` et échoue pour une valeur de profondeur > 32 ;
+  - la borne fait partie du format sur le fil (version d'opération 1, D-019, D-038) : tous
+    les nœuds appliquent la même ; la changer change le format.
+- **Alternatives écartées** : pas de borne (débordement de pile sur entrée hostile) ; une
+  borne au décodage seulement, avec un `encode` infaillible (une valeur encodée pourrait ne
+  pas se décoder, l'aller-retour serait conditionnel) ; une borne configurable par nœud
+  (divergence entre nœuds).
+- **Conséquences** :
+  - toute valeur qui s'encode se décode : l'aller-retour de D-021 est garanti sans
+    condition ; le proptest d'aller-retour porte sur les valeurs que `encode` accepte, et un
+    test couvre les profondeurs 32 (accepté) et 33 (refusé) dans les deux sens ;
+  - la récursion est bornée à 32 niveaux : la pile utilisée est bornée et connue ;
+  - les appelants de `encode` (registre, D-043 ; plus tard les deltas CRDT) traitent le
+    `Result` ; leurs contenus, peu profonds, ne l'atteignent pas ;
+  - `CodecError` suit la convention des erreurs du cœur : dérive `thiserror::Error`, avec
+    `Display` et `std::error::Error`.
