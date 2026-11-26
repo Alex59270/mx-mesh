@@ -238,3 +238,75 @@ proptest! {
         prop_assert_eq!(Value::decode(&bytes), Err(CodecError::NonCanonical));
     }
 }
+
+#[track_caller]
+fn assert_refused(bytes: &[u8], error: CodecError) {
+    assert_eq!(Value::decode(bytes), Err(error), "{bytes:02x?}");
+}
+
+#[test]
+fn floats_are_refused() {
+    // 1.5 sur 16, 32 et 64 bits, seul puis dans un tableau.
+    let floats: [&[u8]; 3] = [
+        &[0xf9, 0x3e, 0x00],
+        &[0xfa, 0x3f, 0xc0, 0x00, 0x00],
+        &[0xfb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0],
+    ];
+    for float in floats {
+        assert_refused(float, CodecError::NonCanonical);
+        assert_refused(&[&[0x81], float].concat(), CodecError::NonCanonical);
+    }
+}
+
+#[test]
+fn tags_are_refused() {
+    // Étiquette 0 (date en texte), puis étiquette 2 (grand entier) dans une map.
+    assert_refused(b"\xc0\x61a", CodecError::NonCanonical);
+    assert_refused(&[0xa1, 0x00, 0xc2, 0x41, 0x01], CodecError::NonCanonical);
+}
+
+#[test]
+fn duplicate_keys_are_refused() {
+    // `{1: null, 1: null}`, puis `{1: false, 1: true}`.
+    assert_refused(&[0xa2, 0x01, 0xf6, 0x01, 0xf6], CodecError::NonCanonical);
+    assert_refused(&[0xa2, 0x01, 0xf4, 0x01, 0xf5], CodecError::NonCanonical);
+}
+
+#[test]
+fn bytes_that_are_not_one_value_are_refused() {
+    // Rien, tête coupée, octets annoncés absents, texte non UTF-8, `undefined`, valeur
+    // simple, `break` isolé.
+    let cases: [&[u8]; 7] = [
+        &[],
+        &[0x19, 0x01],
+        &[0x42, 0x00],
+        &[0x61, 0xff],
+        &[0xf7],
+        &[0xf0],
+        &[0xff],
+    ];
+    for bytes in cases {
+        assert_refused(bytes, CodecError::Malformed);
+    }
+    // Un octet de trop après une valeur canonique.
+    assert_refused(&[0x00, 0x00], CodecError::NonCanonical);
+}
+
+#[test]
+fn announced_lengths_are_not_trusted() {
+    // Tableau, map et suite d'octets de 2⁶⁴ − 1 éléments, sans contenu.
+    for head in [0x9b, 0xbb, 0x5b] {
+        let mut bytes = vec![head];
+        bytes.extend([0xff; 8]);
+        assert_refused(&bytes, CodecError::Malformed);
+    }
+}
+
+proptest! {
+    #[test]
+    fn arbitrary_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..200)) {
+        if let Ok(value) = Value::decode(&bytes) {
+            prop_assert_eq!(value.encode(), bytes);
+        }
+    }
+}

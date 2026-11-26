@@ -46,7 +46,7 @@ impl Value {
     ///
     /// [`CodecError::NonCanonical`] si les octets ne sont pas la forme canonique de la
     /// valeur lue (taille non minimale, clés non triées ou en double, longueur indéfinie,
-    /// octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas une valeur.
+    /// flottant, étiquette, octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas une valeur.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let value = Self::read(&mut Decoder::new(bytes))?;
         if value.encode() != bytes {
@@ -89,9 +89,15 @@ impl Value {
                 d.null().map_err(malformed)?;
                 Self::Null
             }
-            Type::BytesIndef | Type::StringIndef | Type::ArrayIndef | Type::MapIndef => {
-                return Err(CodecError::NonCanonical)
-            }
+            // Formes CBOR bien formées que la forme canonique exclut (D-021).
+            Type::F16
+            | Type::F32
+            | Type::F64
+            | Type::Tag
+            | Type::BytesIndef
+            | Type::StringIndef
+            | Type::ArrayIndef
+            | Type::MapIndef => return Err(CodecError::NonCanonical),
             _ => return Err(CodecError::Malformed),
         })
     }

@@ -388,9 +388,9 @@ pub struct OpMeta {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CodecError {
-    /// Les octets ne forment pas une opération.
+    /// Les octets ne forment pas une opération, ou pas une valeur générique.
     Malformed,
-    /// Opération valide mais pas sous sa forme canonique : rejetée (D-004).
+    /// CBOR lisible mais pas sous la forme canonique : rejeté (D-004, D-021).
     NonCanonical,
     /// Version de format inconnue.
     UnsupportedVersion(u8),
