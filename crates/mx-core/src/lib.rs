@@ -7,10 +7,14 @@
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
-//! Statut : validation des noms d'entité (D-015) et codes sur le fil (D-023) en place ; le
-//! reste n'est que déclarations. L'HLC (D-008, D-022), `UnixMillis` et le codec canonique
-//! arrivent avec les issues de la tranche 1.
+//! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023) et HLC (D-008,
+//! D-022, D-042) en place ; le reste n'est que déclarations. Le codec canonique arrive avec
+//! les issues de la tranche 1.
 #![forbid(unsafe_code)]
+
+mod hlc;
+
+pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 
 use std::cmp::Ordering;
 use std::str::FromStr;
@@ -135,25 +139,6 @@ pub enum NameError {
     /// Le troisième segment n'est ni `obs`, ni `state`, ni `order`.
     #[error("classe inconnue : obs, state ou order attendu")]
     UnknownClass,
-}
-
-/// Horodatage logique hybride sur 64 bits : 48 bits de millisecondes Unix, puis 16 bits de
-/// compteur (D-008).
-///
-/// L'ordre total des opérations départage les égalités d'HLC par `author`, puis par `OpId`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct Hlc(u64);
-
-impl Hlc {
-    /// Construit un HLC à partir de sa représentation brute sur le fil.
-    pub const fn from_raw(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    /// Représentation brute sur le fil.
-    pub const fn to_raw(self) -> u64 {
-        self.0
-    }
 }
 
 /// Temps local monotone, en millisecondes, fourni par le pilote du cœur.
