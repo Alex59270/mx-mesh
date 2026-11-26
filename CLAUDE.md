@@ -1,7 +1,7 @@
 ## Orchestration
 
 La session principale est l'orchestrateur. Elle lance les agents, relaie les questions,
-contrôle, fusionne. Elle ne code pas les issues elle-même.
+contrôle et prépare la fusion. Elle ne code pas les issues elle-même et ne fusionne jamais.
 
 ### Cycle d'une tranche
 
@@ -20,8 +20,9 @@ contrôle, fusionne. Elle ne code pas les issues elle-même.
 6. **Correction** : retour à 3 avec les remarques du relecteur, puis nouvelle relecture.
 7. **mesures** : si la tranche annonce une mesure, mise à jour de `docs/RESULTATS.md`
    (ligne de base vs méthode, plusieurs graines, médiane et p99).
-8. **Fusion** par l'orchestrateur : tests et clippy verts sur la branche principale après
-   fusion, suppression du worktree.
+8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR « prête à fusionner »
+   (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
+   Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
 9. **Fin de tranche** : résumé (fait, chiffres, risques, décision à valider) et **ARRÊT**
    jusqu'à validation par l'utilisateur.
 
@@ -44,8 +45,8 @@ Pas de hook pour l'instant ; l'orchestrateur contrôle après chaque passage.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
 - Aucune issue n'est fusionnée sans APPROUVÉ du relecteur et tests verts.
-- Un agent autonome ouvre une pull request pour son ticket, mais ne la fusionne jamais :
-  seul l'orchestrateur fusionne, après l'APPROUVÉ du relecteur et des tests verts.
+- Seul l'utilisateur fusionne. Ni l'orchestrateur ni aucun agent ne fusionne une pull
+  request ni ne pousse sur `main` (`gh pr merge` est refusé par `.claude/settings.json`).
 - Un agent ne prend jamais un ticket qui a un bloqueur ouvert (relation « blocked by »
   native de GitHub ; voir `docs/agents/issue-tracker.md`).
 - Périmètre : aucune logique de contrôle d'armes ou de décision d'engagement ; la classe
