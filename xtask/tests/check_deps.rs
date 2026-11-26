@@ -1,9 +1,12 @@
 //! `check-deps` jugé sur son code de sortie, contre le vrai workspace et contre des
 //! workspaces d'essai qui violent chacun une règle (D-035).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
+
+use serde_json::Value;
 
 /// Lance `xtask check-deps` avec les arguments donnés.
 fn check_deps(args: &[&str]) -> Output {
@@ -99,7 +102,10 @@ fn build_dependency_outside_whitelist_fails() {
             ("ext/cc/src/lib.rs", ""),
         ],
     );
-    assert_violation(&manifest, &["mx-ports", "règle 1", "cc"]);
+    assert_violation(
+        &manifest,
+        &["mx-ports", "règle 1", "dépendance de construction `cc`"],
+    );
 }
 
 /// Un workspace qui déclare tout ce que D-035 autorise, et un crate hors du cœur libre de
@@ -116,7 +122,7 @@ fn d035_dependencies_pass() {
     );
     let crypto = format!(
         "[dependencies]\n{}{}{}{}ed25519-dalek = {{ path = \"../../ext/ed25519-dalek\", \
-         features = [\"batch\", \"zeroize\"] }}\n[dev-dependencies]\n{}{}",
+         default-features = false, features = [\"batch\", \"zeroize\"] }}\n[dev-dependencies]\n{}{}",
         internal("mx-core"),
         internal("mx-ports"),
         ext("blake3"),
@@ -399,20 +405,210 @@ fn both_ci_scripts_run_the_check() {
     }
 }
 
+/// Noms des paquets du graphe résolu de `manifest` qui ont une arête, de quelque genre que
+/// ce soit, vers `xtask`.
+fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--all-features"])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .output()
+        .expect("lancement de cargo metadata");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let metadata: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+
+    let names: HashMap<&str, &str> = metadata["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .map(|package| {
+            let text = |key: &str| package[key].as_str().expect("texte");
+            (text("id"), text("name"))
+        })
+        .collect();
+    // Sans paquet `xtask` dans le graphe, le contrôle ne prouverait rien.
+    assert!(names.values().any(|name| *name == "xtask"), "xtask absent");
+    metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("resolve")
+        .iter()
+        .filter(|node| {
+            node["deps"]
+                .as_array()
+                .expect("deps")
+                .iter()
+                .any(|edge| edge["pkg"].as_str().and_then(|id| names.get(id)) == Some(&"xtask"))
+        })
+        .map(|node| names[node["id"].as_str().expect("id")].to_owned())
+        .collect()
+}
+
 #[test]
 fn nothing_depends_on_xtask() {
-    let manifests = fs::read_dir(repository().join("crates"))
-        .expect("crates/")
-        .map(|entry| entry.expect("entrée").path().join("Cargo.toml"))
-        .chain([repository().join("Cargo.toml")]);
-    for manifest in manifests {
-        let content = fs::read_to_string(&manifest).expect("Cargo.toml");
-        assert!(
-            !content
-                .lines()
-                .any(|line| line.starts_with("xtask") || line.contains("dependencies.xtask")),
-            "{} dépend de xtask",
-            manifest.display()
+    let dependents = dependents_of_xtask(&repository().join("Cargo.toml"));
+    assert!(dependents.is_empty(), "dépendent de xtask : {dependents:?}");
+}
+
+/// Le contrôle ci-dessus voit une dépendance cachée sous un autre nom.
+#[test]
+fn a_renamed_dependency_on_xtask_is_detected() {
+    let renamed = "[dev-dependencies]
+outil = { package = \"xtask\", path = \"../../ext/xtask\" }
+";
+    let manifest = fixture(
+        "depends-on-xtask",
+        &[
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", renamed)),
+            ("crates/mx-sim/src/lib.rs", ""),
+            ("ext/xtask/Cargo.toml", &package("xtask", "")),
+            ("ext/xtask/src/lib.rs", ""),
+        ],
+    );
+    assert_eq!(dependents_of_xtask(Path::new(&manifest)), ["mx-sim"]);
+}
+
+/// Workspace d'essai où `mx-crypto` déclare `ed25519-dalek` avec la ligne donnée ;
+/// `rest` complète son `Cargo.toml`.
+fn dalek_fixture(name: &str, declaration: &str, rest: &str) -> String {
+    let crypto = format!("[dependencies]\n{declaration}\n{rest}");
+    let dalek = package(
+        "ed25519-dalek",
+        "[features]\ndefault = [\"fast\"]\nfast = []\nbatch = []\nzeroize = []\nhazmat = []\n",
+    );
+    fixture(
+        name,
+        &[
+            (
+                "crates/mx-crypto/Cargo.toml",
+                &package("mx-crypto", &crypto),
+            ),
+            ("crates/mx-crypto/src/lib.rs", ""),
+            ("ext/ed25519-dalek/Cargo.toml", &dalek),
+            ("ext/ed25519-dalek/src/lib.rs", ""),
+        ],
+    )
+}
+
+#[test]
+fn ed25519_dalek_extra_feature_fails() {
+    let manifest = dalek_fixture(
+        "dalek-extra",
+        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", default-features = false, \
+         features = [\"batch\", \"hazmat\"] }",
+        "",
+    );
+    assert_violation(
+        &manifest,
+        &["mx-crypto", "règle 1", "ed25519-dalek", "hazmat"],
+    );
+}
+
+/// Les features par défaut dépassent `batch` et `zeroize` (`fast`) : elles sont refusées.
+#[test]
+fn ed25519_dalek_default_features_fail() {
+    let manifest = dalek_fixture(
+        "dalek-default",
+        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", features = [\"batch\"] }",
+        "",
+    );
+    assert_violation(&manifest, &["mx-crypto", "règle 1", "features par défaut"]);
+}
+
+/// La section `[features]` du crate ne doit pas contourner la limite, même sous un nom de
+/// dépendance changé.
+#[test]
+fn ed25519_dalek_feature_enabled_through_features_table_fails() {
+    for (case, enabled) in [("slash", "dalek/hazmat"), ("weak", "dalek?/hazmat")] {
+        let manifest = dalek_fixture(
+            &format!("dalek-forward-{case}"),
+            "dalek = { package = \"ed25519-dalek\", path = \"../../ext/ed25519-dalek\", \
+             default-features = false, optional = true }",
+            &format!("[features]\nextra = [\"{enabled}\"]\n"),
+        );
+        assert_violation(
+            &manifest,
+            &["mx-crypto", "règle 1", "ed25519-dalek", "hazmat"],
         );
     }
+}
+
+/// Un crate du cœur renommé ou retiré ne doit pas sortir du contrôle sans bruit.
+#[test]
+fn missing_core_crate_fails_when_required() {
+    let manifest = fixture(
+        "missing-core",
+        &[
+            ("crates/mx-core/Cargo.toml", &package("mx-core", "")),
+            ("crates/mx-core/src/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest, "--require-core"]);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("`mx-engine`"), "{stderr}");
+    assert!(stderr.contains("absent du workspace"), "{stderr}");
+    assert!(!stderr.contains("`mx-core`"), "{stderr}");
+}
+
+/// `#[path]` peut compiler un fichier de `tests/`, que la règle 4 ne lit pas.
+#[test]
+fn path_attribute_in_core_code_fails() {
+    for (case, krate, source) in [
+        (
+            "file",
+            "mx-dag",
+            "#[path = \"../tests/helper.rs\"] mod helper;",
+        ),
+        ("inline", "mx-dag", "#[path = \"other\"] mod outer {}"),
+        (
+            "nested",
+            "mx-dag",
+            "mod outer { #[path = \"x.rs\"] mod inner; }",
+        ),
+        (
+            "cfg-attr",
+            "mx-dag",
+            "#[cfg_attr(unix, path = \"../tests/helper.rs\")] mod helper;",
+        ),
+        (
+            "macro",
+            "mx-dag",
+            "macro_rules! m { () => { #[path = \"../tests/helper.rs\"] mod helper; } }",
+        ),
+        // `mx-crypto` peut appeler `assume_verified`, pas sortir de `src/`.
+        (
+            "crypto",
+            "mx-crypto",
+            "#[path = \"../tests/helper.rs\"] mod helper;",
+        ),
+    ] {
+        let cargo_toml = format!("crates/{krate}/Cargo.toml");
+        let lib = format!("crates/{krate}/src/lib.rs");
+        let manifest = fixture(
+            &format!("path-{case}"),
+            &[(&cargo_toml, &package(krate, "")), (&lib, source)],
+        );
+        assert_violation(&manifest, &[krate, "règle 4", "#[path]", "src/lib.rs:1"]);
+    }
+}
+
+#[test]
+fn path_attribute_is_allowed_in_test_code_and_outside_the_core() {
+    let path = "#[path = \"support.rs\"] mod support;";
+    let lib = format!(
+        "#[cfg(test)] {path}\n#[cfg(test)] mod tests {{ {path} }}\n\
+         #[cfg_attr(test, path = \"x.rs\")] mod x {{}}"
+    );
+    let manifest = fixture(
+        "path-allowed",
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", &lib),
+            ("crates/mx-dag/tests/it.rs", path),
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", "")),
+            ("crates/mx-sim/src/lib.rs", path),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
 }

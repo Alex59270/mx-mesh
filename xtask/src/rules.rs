@@ -1,7 +1,7 @@
 //! La règle de dépendance du cœur (D-035).
 
-use crate::calls;
-use crate::metadata::{Kind, Member, Workspace};
+use crate::calls::{self, Finding};
+use crate::metadata::{Dependency, Kind, Member, Workspace};
 
 /// Crates du cœur (docs/ARCHITECTURE.md §4.1).
 const CORE: [&str; 10] = [
@@ -37,6 +37,10 @@ const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
 ];
 
+/// Dépendances dont D-035 fixe aussi les features : au plus celles-ci, donc sans les
+/// features par défaut (celles d'`ed25519-dalek` ajoutent `fast`).
+const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["batch", "zeroize"])];
+
 fn whitelist(krate: &str) -> &'static [&'static str] {
     WHITELIST
         .iter()
@@ -60,17 +64,31 @@ fn blacklisted(name: &str) -> bool {
 }
 
 /// Rend un message par violation, nommant le crate et la règle.
-pub fn check(workspace: &Workspace) -> Result<Vec<String>, String> {
+pub fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
+    if require_core {
+        for name in CORE {
+            if !workspace.members.iter().any(|member| member.name == name) {
+                violations.push(format!(
+                    "crate `{name}` : crate du cœur absent du workspace"
+                ));
+            }
+        }
+    }
     for member in &workspace.members {
         let krate = member.name.as_str();
-        if CORE.contains(&krate) {
+        let core = CORE.contains(&krate);
+        if core {
             check_core(workspace, member, &mut violations);
         }
-        for call in calls::forbidden_calls(krate, &member.root)? {
+        for (finding, place) in calls::forbidden(krate, &member.root, core)? {
+            let what = match finding {
+                Finding::Call => "appel hors de `mx-crypto` et du code de test",
+                Finding::PathAttribute => "`#[path]` hors du code de test",
+            };
             violations.push(format!(
                 "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \
-                 appel hors de `mx-crypto` et du code de test dans {call}"
+                 {what} dans {place}"
             ));
         }
     }
@@ -82,21 +100,23 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
     let krate = member.name.as_str();
     for dependency in &member.dependencies {
         let name = dependency.name.as_str();
-        let (allowed, rule) = match dependency.kind {
-            Kind::Normal => (
-                whitelist(krate).contains(&name),
-                "règle 1 (liste blanche des dépendances directes)",
-            ),
+        let in_whitelist = whitelist(krate).contains(&name);
+        let direct = "règle 1 (liste blanche des dépendances directes)";
+        let (allowed, rule, what) = match dependency.kind {
+            Kind::Normal => (in_whitelist, direct, ""),
+            Kind::Build => (in_whitelist, direct, "dépendance de construction "),
             Kind::Test => (
                 allowed_in_tests(krate, name),
                 "règle 2 (liste blanche des dépendances de test)",
+                "",
             ),
         };
         if !allowed {
             violations.push(format!(
-                "crate `{krate}` : {rule} : `{name}` n'y figure pas"
+                "crate `{krate}` : {rule} : {what}`{name}` n'y figure pas"
             ));
         }
+        check_features(member, dependency, violations);
     }
     for (name, path) in workspace.tree(member) {
         if blacklisted(name) {
@@ -104,6 +124,40 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
                 "crate `{krate}` : règle 3 (liste noire de l'arbre complet) : `{name}` \
                  (chemin : {})",
                 path.join(" -> ")
+            ));
+        }
+    }
+}
+
+/// Complément de la règle 1 : les features déclarées sur la dépendance et celles que la
+/// section `[features]` du crate lui ajoute.
+fn check_features(member: &Member, dependency: &Dependency, violations: &mut Vec<String>) {
+    let Some((name, allowed)) = FEATURES.iter().find(|(name, _)| *name == dependency.name) else {
+        return;
+    };
+    let prefix = format!(
+        "crate `{}` : règle 1 (liste blanche des dépendances directes) : `{name}`",
+        member.name
+    );
+    if dependency.default_features {
+        violations.push(format!(
+            "{prefix} garde les features par défaut (`default-features = false` exigé)"
+        ));
+    }
+    let forwarded = member.enables.iter().filter_map(|value| {
+        let (target, feature) = value.split_once('/')?;
+        (target.trim_end_matches('?') == dependency.alias).then_some(feature)
+    });
+    for feature in dependency
+        .features
+        .iter()
+        .map(String::as_str)
+        .chain(forwarded)
+    {
+        if !allowed.contains(&feature) {
+            violations.push(format!(
+                "{prefix} : feature `{feature}` hors de la liste ({})",
+                allowed.join(", ")
             ));
         }
     }

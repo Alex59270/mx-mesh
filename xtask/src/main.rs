@@ -12,22 +12,43 @@ use std::process::ExitCode;
 
 use metadata::Workspace;
 
-const USAGE: &str = "usage : cargo run -p xtask -- check-deps [--manifest-path <Cargo.toml>]";
+const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
+                     [--manifest-path <Cargo.toml>] [--require-core]";
+
+struct Options {
+    manifest: PathBuf,
+    /// Exige que chaque crate du cœur soit membre : toujours vrai pour le workspace par
+    /// défaut, sur demande pour un autre.
+    require_core: bool,
+}
+
+fn parse(args: &[&str]) -> Option<Options> {
+    let (manifest, require_core) = match args {
+        ["check-deps"] => (
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"),
+            true,
+        ),
+        ["check-deps", "--manifest-path", path] => (PathBuf::from(path), false),
+        ["check-deps", "--manifest-path", path, "--require-core"] => (PathBuf::from(path), true),
+        _ => return None,
+    };
+    Some(Options {
+        manifest,
+        require_core,
+    })
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let manifest = match args.as_slice() {
-        ["check-deps"] => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"),
-        ["check-deps", "--manifest-path", path] => PathBuf::from(path),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        }
+    let Some(options) = parse(&args) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
     };
 
-    let violations = match Workspace::load(&manifest).and_then(|workspace| rules::check(&workspace))
-    {
+    let checked = Workspace::load(&options.manifest)
+        .and_then(|workspace| rules::check(&workspace, options.require_core));
+    let violations = match checked {
         Ok(violations) => violations,
         Err(error) => {
             eprintln!("check-deps : {error}");
@@ -43,4 +64,16 @@ fn main() -> ExitCode {
     }
     eprintln!("check-deps : {} violation(s)", violations.len());
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_workspace_requires_every_core_crate() {
+        assert!(parse(&["check-deps"]).expect("usage").require_core);
+        let other = parse(&["check-deps", "--manifest-path", "x/Cargo.toml"]).expect("usage");
+        assert!(!other.require_core);
+    }
 }
