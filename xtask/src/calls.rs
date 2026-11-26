@@ -309,7 +309,13 @@ impl Scan<'_> {
                 _ => {}
             }
             defines = matches!(&token, TokenTree::Ident(ident) if ident == "fn");
-            attribute = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '#');
+            // `#[…]` ou `#![…]`.
+            attribute = match &token {
+                TokenTree::Punct(punct) => {
+                    punct.as_char() == '#' || (attribute && punct.as_char() == '!')
+                }
+                _ => false,
+            };
             previous = [previous[1].take(), Some(token)];
         }
     }

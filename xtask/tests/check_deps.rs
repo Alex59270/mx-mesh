@@ -795,3 +795,27 @@ fn include_macro_is_allowed_in_test_code_and_outside_the_core() {
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+/// Le `!` de `#![…]` ne doit pas faire perdre l'attribut écrit dans une macro.
+#[test]
+fn inner_path_attribute_in_a_macro_fails() {
+    for (case, source) in [
+        (
+            "rules",
+            "macro_rules! m { () => { mod x { #![path = \"../tests\"] mod helper; } } }",
+        ),
+        (
+            "call",
+            "m! { mod x { #![cfg_attr(unix, path = \"../tests\")] } }",
+        ),
+    ] {
+        let manifest = fixture(
+            &format!("inner-path-{case}"),
+            &[
+                ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+                ("crates/mx-dag/src/lib.rs", source),
+            ],
+        );
+        assert_violation(&manifest, &["mx-dag", "règle 4", "#[path]", "src/lib.rs:1"]);
+    }
+}
