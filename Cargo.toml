@@ -17,6 +17,8 @@ rust-version = "1.90"
 [workspace.dependencies]
 mx-core = { path = "crates/mx-core" }
 thiserror = "2"
+# Tests de propriété (D-035 : dépendance de test admise partout).
+proptest = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

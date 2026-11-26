@@ -1,6 +1,7 @@
 //! Noms d'entité (D-015), vus par l'API publique de `mx-core`.
 
 use mx_core::{DataClass, EntityName, NameError};
+use proptest::prelude::*;
 
 fn refusal(name: &str) -> NameError {
     name.parse::<EntityName>().expect_err(name)
@@ -105,5 +106,26 @@ fn refuses_an_unknown_class() {
     for class in ["etat", "ordre", "observation", "_mx"] {
         let name = with_segment(2, class);
         assert_eq!(refusal(&name), NameError::UnknownClass, "{name}");
+    }
+}
+
+/// Nom généré selon la grammaire de D-015.
+fn any_name() -> impl Strategy<Value = (String, String, String)> {
+    let segment = "[a-z0-9_-]{1,64}";
+    let class = prop::sample::select(vec!["obs", "state", "order"]);
+    (segment, segment, class, segment, segment).prop_map(|(theatre, cell, class, kind, id)| {
+        let name = format!("/{theatre}/{cell}/{class}/{kind}/{id}");
+        (name, theatre, cell)
+    })
+}
+
+proptest! {
+    #[test]
+    fn accepts_every_name_of_the_grammar_and_reads_it_back((text, theatre, cell) in any_name()) {
+        let name: EntityName = text.parse().unwrap();
+        prop_assert_eq!(name.as_str(), text.as_str());
+        prop_assert_eq!(name.theatre(), theatre);
+        prop_assert_eq!(name.cell(), cell);
+        prop_assert_eq!(name.as_str().parse::<EntityName>(), Ok(name.clone()));
     }
 }
