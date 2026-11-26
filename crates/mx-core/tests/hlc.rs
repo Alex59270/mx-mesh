@@ -1,0 +1,46 @@
+//! HLC vu par l'API publique de `mx-core` : écriture locale, réception, saturation et dérive
+//! (D-008, D-022, D-042).
+
+use mx_core::{Hlc, UnixMillis};
+
+#[test]
+fn first_local_write_takes_the_physical_time_with_counter_zero() {
+    let hlc = Hlc::default()
+        .local_write(UnixMillis(1_700_000_000_000))
+        .unwrap();
+    assert_eq!(hlc.to_raw(), 1_700_000_000_000 << 16);
+}
+
+/// Temps physique de référence des tests.
+const NOW: u64 = 1_700_000_000_000;
+
+/// HLC d'une milliseconde et d'un compteur donnés.
+fn hlc(millis: u64, counter: u16) -> Hlc {
+    Hlc::from_raw(millis << 16 | u64::from(counter))
+}
+
+#[test]
+fn local_writes_increase_when_physical_time_stalls_or_recedes() {
+    let first = Hlc::default().local_write(UnixMillis(NOW)).unwrap();
+    let stalled = first.local_write(UnixMillis(NOW)).unwrap();
+    assert_eq!(stalled, hlc(NOW, 1));
+    let receded = stalled.local_write(UnixMillis(NOW - 60_000)).unwrap();
+    assert_eq!(receded, hlc(NOW, 2));
+    let advanced = receded.local_write(UnixMillis(NOW + 1)).unwrap();
+    assert_eq!(advanced, hlc(NOW + 1, 0));
+}
+
+#[test]
+fn saturated_counter_advances_the_millisecond() {
+    let mut last = Hlc::default().local_write(UnixMillis(NOW)).unwrap();
+    for _ in 0..u16::MAX {
+        last = last.local_write(UnixMillis(NOW)).unwrap();
+    }
+    assert_eq!(last, hlc(NOW, u16::MAX));
+
+    let next = last.local_write(UnixMillis(NOW)).unwrap();
+    assert_eq!(next, hlc(NOW + 1, 0));
+    // Le temps physique rattrape ensuite l'avance prise.
+    let caught_up = next.local_write(UnixMillis(NOW + 1)).unwrap();
+    assert_eq!(caught_up, hlc(NOW + 1, 1));
+}
