@@ -1,6 +1,9 @@
 //! Appelants de `VerifiedOp::assume_verified` (D-025) : permis dans `mx-crypto/src` et dans
 //! le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
 //!
+//! Dans les crates du cœur, `#[path]` est de plus refusé hors du code de test : il peut
+//! compiler un fichier que ce contrôle ne lit pas, par exemple sous `tests/`.
+//!
 //! Les sources sont analysées par `syn` : commentaires et chaînes ne comptent pas, la
 //! définition de la fonction non plus. Tout élément nommé `assume_verified` utilisé dans une
 //! expression ou dans les jetons d'une macro compte, quel que soit son type.
@@ -8,26 +11,33 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 
 const TARGET: &str = "assume_verified";
 
-/// Rend les appels interdits d'un crate, sous la forme `chemin/relatif.rs:ligne`.
-pub fn forbidden_calls(krate: &str, root: &Path) -> Result<Vec<String>, String> {
+/// Ce que le contrôle refuse dans une source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finding {
+    /// Appel de `assume_verified`.
+    Call,
+    /// Attribut `#[path]` dans un crate du cœur.
+    PathAttribute,
+}
+
+/// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne`.
+pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, String)>, String> {
     let mut files = Vec::new();
     for entry in entries(root)? {
         let name = entry.file_name().and_then(|name| name.to_str());
-        // Tests et bancs d'essai ; pour `mx-crypto`, `src/` est l'appelant légitime.
-        let exempt = matches!(name, Some("tests" | "benches" | "target"))
-            || (krate == "mx-crypto" && name == Some("src"));
-        if !exempt {
+        // Tests et bancs d'essai.
+        if !matches!(name, Some("tests" | "benches" | "target")) {
             rust_files(&entry, &mut files)?;
         }
     }
     files.sort();
 
-    let mut calls = Vec::new();
+    let mut found = Vec::new();
     // Modules `#[cfg(test)]` écrits dans leur propre fichier : fichiers et répertoires.
     let mut test_paths = Vec::new();
     for file in &files {
@@ -42,20 +52,26 @@ pub fn forbidden_calls(krate: &str, root: &Path) -> Result<Vec<String>, String> 
         let mut scan = Scan {
             module_dir: module_dir(file),
             in_test,
-            lines: Vec::new(),
+            found: Vec::new(),
             test_paths: &mut test_paths,
         };
         scan.visit_file(&syntax);
-        calls.extend(scan.lines.into_iter().map(|line| (file, line)));
+        found.extend(scan.found.into_iter().map(|finding| (file, finding)));
     }
 
-    Ok(calls
+    // Pour `mx-crypto`, `src/` est l'appelant légitime.
+    let caller = (krate == "mx-crypto").then(|| root.join("src"));
+    Ok(found
         .into_iter()
         .filter(|(file, _)| !test_paths.iter().any(|test| file.starts_with(test)))
-        .map(|(file, line)| {
+        .filter(|(file, (finding, _))| match finding {
+            Finding::Call => !caller.as_ref().is_some_and(|src| file.starts_with(src)),
+            Finding::PathAttribute => core,
+        })
+        .map(|(file, (finding, line))| {
             let relative = file.strip_prefix(root).unwrap_or(file);
             let relative = relative.to_string_lossy().replace('\\', "/");
-            format!("{relative}:{line}")
+            (finding, format!("{relative}:{line}"))
         })
         .collect())
 }
@@ -122,19 +138,46 @@ fn requires_test(predicate: &syn::Meta) -> bool {
     }
 }
 
+/// Vrai si cet attribut change le fichier d'un module hors du code de test : `path = …`,
+/// seul ou sous un `cfg_attr`.
+fn sets_path(attribute: &syn::Meta) -> bool {
+    if attribute.path().is_ident("path") {
+        return true;
+    }
+    let syn::Meta::List(list) = attribute else {
+        return false;
+    };
+    let arguments = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated;
+    let Ok(arguments) = list.parse_args_with(arguments) else {
+        return false;
+    };
+    let mut arguments = arguments.iter();
+    list.path.is_ident("cfg_attr")
+        && arguments
+            .next()
+            .is_some_and(|predicate| !requires_test(predicate))
+        && arguments.any(sets_path)
+}
+
 struct Scan<'a> {
     /// Répertoire des sous-modules à l'endroit visité.
     module_dir: PathBuf,
     in_test: bool,
-    /// Lignes des appels hors code de test.
-    lines: Vec<usize>,
+    /// Trouvailles hors code de test, avec leur ligne.
+    found: Vec<(Finding, usize)>,
     test_paths: &'a mut Vec<PathBuf>,
 }
 
 impl Scan<'_> {
     fn record(&mut self, ident: &proc_macro2::Ident) {
-        if !self.in_test && ident == TARGET {
-            self.lines.push(ident.span().start().line);
+        if ident == TARGET {
+            self.report(Finding::Call, ident.span());
+        }
+    }
+
+    fn report(&mut self, finding: Finding, span: proc_macro2::Span) {
+        if !self.in_test {
+            self.found.push((finding, span.start().line));
         }
     }
 
@@ -149,13 +192,31 @@ impl Scan<'_> {
     /// Les jetons d'une macro ne sont pas analysés par `syn` : on les parcourt.
     fn tokens(&mut self, tokens: TokenStream) {
         let mut defines = false;
+        let mut attribute = false;
         for token in tokens {
             match &token {
                 TokenTree::Ident(ident) if !defines => self.record(ident),
-                TokenTree::Group(group) => self.tokens(group.stream()),
+                TokenTree::Group(group) => {
+                    if attribute && group.delimiter() == Delimiter::Bracket {
+                        self.attribute_tokens(group);
+                    }
+                    self.tokens(group.stream());
+                }
                 _ => {}
             }
             defines = matches!(&token, TokenTree::Ident(ident) if ident == "fn");
+            attribute = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '#');
+        }
+    }
+
+    /// Attribut écrit dans une macro ; sa valeur peut être une métavariable.
+    fn attribute_tokens(&mut self, group: &Group) {
+        let named_path = matches!(
+            group.stream().into_iter().next(),
+            Some(TokenTree::Ident(ident)) if ident == "path"
+        );
+        if named_path || syn::parse2::<syn::Meta>(group.stream()).is_ok_and(|m| sets_path(&m)) {
+            self.report(Finding::PathAttribute, group.span());
         }
     }
 }
@@ -183,6 +244,11 @@ impl<'ast> Visit<'ast> for Scan<'_> {
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         self.scoped(&item.attrs, |scan| {
+            for attribute in &item.attrs {
+                if sets_path(&attribute.meta) {
+                    scan.report(Finding::PathAttribute, attribute.pound_token.span);
+                }
+            }
             let name = item.ident.to_string();
             if item.content.is_none() && scan.in_test {
                 scan.test_paths

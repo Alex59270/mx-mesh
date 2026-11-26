@@ -1,6 +1,6 @@
 //! La règle de dépendance du cœur (D-035).
 
-use crate::calls;
+use crate::calls::{self, Finding};
 use crate::metadata::{Dependency, Kind, Member, Workspace};
 
 /// Crates du cœur (docs/ARCHITECTURE.md §4.1).
@@ -77,13 +77,18 @@ pub fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, S
     }
     for member in &workspace.members {
         let krate = member.name.as_str();
-        if CORE.contains(&krate) {
+        let core = CORE.contains(&krate);
+        if core {
             check_core(workspace, member, &mut violations);
         }
-        for call in calls::forbidden_calls(krate, &member.root)? {
+        for (finding, place) in calls::forbidden(krate, &member.root, core)? {
+            let what = match finding {
+                Finding::Call => "appel hors de `mx-crypto` et du code de test",
+                Finding::PathAttribute => "`#[path]` hors du code de test",
+            };
             violations.push(format!(
                 "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \
-                 appel hors de `mx-crypto` et du code de test dans {call}"
+                 {what} dans {place}"
             ));
         }
     }
