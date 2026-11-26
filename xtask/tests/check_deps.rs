@@ -406,7 +406,7 @@ fn both_ci_scripts_run_the_check() {
 }
 
 /// Noms des paquets du graphe résolu de `manifest` qui ont une arête, de quelque genre que
-/// ce soit, vers `xtask`.
+/// ce soit, vers le membre `xtask` du workspace (reconnu à son identifiant, pas à son nom).
 fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--all-features"])
@@ -426,8 +426,14 @@ fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
             (text("id"), text("name"))
         })
         .collect();
-    // Sans paquet `xtask` dans le graphe, le contrôle ne prouverait rien.
-    assert!(names.values().any(|name| *name == "xtask"), "xtask absent");
+    // Sans membre `xtask`, le contrôle ne prouverait rien.
+    let xtask = metadata["workspace_members"]
+        .as_array()
+        .expect("workspace_members")
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|id| names.get(id) == Some(&"xtask"))
+        .expect("membre xtask absent");
     metadata["resolve"]["nodes"]
         .as_array()
         .expect("resolve")
@@ -437,7 +443,7 @@ fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
                 .as_array()
                 .expect("deps")
                 .iter()
-                .any(|edge| edge["pkg"].as_str().and_then(|id| names.get(id)) == Some(&"xtask"))
+                .any(|edge| edge["pkg"].as_str() == Some(xtask))
         })
         .map(|node| names[node["id"].as_str().expect("id")].to_owned())
         .collect()
@@ -453,18 +459,44 @@ fn nothing_depends_on_xtask() {
 #[test]
 fn a_renamed_dependency_on_xtask_is_detected() {
     let renamed = "[dev-dependencies]
-outil = { package = \"xtask\", path = \"../../ext/xtask\" }
+outil = { package = \"xtask\", path = \"../xtask\" }
 ";
     let manifest = fixture(
         "depends-on-xtask",
         &[
             ("crates/mx-sim/Cargo.toml", &package("mx-sim", renamed)),
             ("crates/mx-sim/src/lib.rs", ""),
-            ("ext/xtask/Cargo.toml", &package("xtask", "")),
-            ("ext/xtask/src/lib.rs", ""),
+            ("crates/xtask/Cargo.toml", &package("xtask", "")),
+            ("crates/xtask/src/lib.rs", ""),
         ],
     );
     assert_eq!(dependents_of_xtask(Path::new(&manifest)), ["mx-sim"]);
+}
+
+/// Un paquet externe qui s'appelle aussi `xtask` n'est pas l'outil du workspace.
+#[test]
+fn a_dependency_on_a_namesake_of_xtask_is_not_counted() {
+    let namesake = "[dependencies]
+xtask = { path = \"../../ext/xtask\" }
+";
+    let external = "[package]
+name = \"xtask\"
+version = \"9.0.0\"
+edition = \"2021\"
+";
+    let manifest = fixture(
+        "depends-on-namesake",
+        &[
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", namesake)),
+            ("crates/mx-sim/src/lib.rs", ""),
+            ("crates/xtask/Cargo.toml", &package("xtask", "")),
+            ("crates/xtask/src/lib.rs", ""),
+            ("ext/xtask/Cargo.toml", external),
+            ("ext/xtask/src/lib.rs", ""),
+        ],
+    );
+    let dependents = dependents_of_xtask(Path::new(&manifest));
+    assert!(dependents.is_empty(), "{dependents:?}");
 }
 
 /// Workspace d'essai où `mx-crypto` déclare `ed25519-dalek` avec la ligne donnée ;
