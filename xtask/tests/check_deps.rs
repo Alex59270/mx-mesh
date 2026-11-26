@@ -1,6 +1,8 @@
 //! `check-deps` jugé sur son code de sortie, contre le vrai workspace et contre des
 //! workspaces d'essai qui violent chacun une règle (D-035).
 
+use std::fs;
+use std::path::Path;
 use std::process::{Command, Output};
 
 /// Lance `xtask check-deps` avec les arguments donnés.
@@ -20,4 +22,167 @@ fn stderr(output: &Output) -> String {
 fn current_workspace_passes() {
     let output = check_deps(&[]);
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Écrit un workspace d'essai sous le répertoire temporaire de Cargo et rend son
+/// `Cargo.toml`. Les crates sous `crates/` en sont membres ; ceux sous `ext/` jouent les
+/// crates externes (dépendances par chemin : aucun accès réseau).
+fn fixture(name: &str, files: &[(&str, &str)]) -> String {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if root.exists() {
+        fs::remove_dir_all(&root).expect("nettoyage du workspace d'essai");
+    }
+    let manifest = "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\nexclude = [\"ext\"]\n";
+    for (path, content) in [("Cargo.toml", manifest)].iter().chain(files) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("répertoire");
+        fs::write(path, content).expect("écriture");
+    }
+    root.join("Cargo.toml")
+        .to_str()
+        .expect("chemin UTF-8")
+        .to_owned()
+}
+
+/// `Cargo.toml` d'un crate d'essai ; `rest` reçoit les sections de dépendances.
+fn package(name: &str, rest: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.0.1\"\nedition = \"2021\"\n{rest}")
+}
+
+/// Le contrôle échoue et son message nomme chacun des fragments attendus.
+fn assert_violation(manifest: &str, expected: &[&str]) {
+    let output = check_deps(&["--manifest-path", manifest]);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    for fragment in expected {
+        assert!(
+            stderr.contains(fragment),
+            "`{fragment}` absent de :\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn rule_1_dependency_outside_whitelist_fails() {
+    let manifest = fixture(
+        "rule1",
+        &[
+            (
+                "crates/mx-core/Cargo.toml",
+                &package(
+                    "mx-core",
+                    "[dependencies]\nserde = { path = \"../../ext/serde\" }\n",
+                ),
+            ),
+            ("crates/mx-core/src/lib.rs", ""),
+            ("ext/serde/Cargo.toml", &package("serde", "")),
+            ("ext/serde/src/lib.rs", ""),
+        ],
+    );
+    assert_violation(&manifest, &["mx-core", "règle 1", "serde"]);
+}
+
+#[test]
+fn build_dependency_outside_whitelist_fails() {
+    let manifest = fixture(
+        "rule1-build",
+        &[
+            (
+                "crates/mx-ports/Cargo.toml",
+                &package(
+                    "mx-ports",
+                    "[build-dependencies]\ncc = { path = \"../../ext/cc\" }\n",
+                ),
+            ),
+            ("crates/mx-ports/src/lib.rs", ""),
+            ("ext/cc/Cargo.toml", &package("cc", "")),
+            ("ext/cc/src/lib.rs", ""),
+        ],
+    );
+    assert_violation(&manifest, &["mx-ports", "règle 1", "cc"]);
+}
+
+/// Un workspace qui déclare tout ce que D-035 autorise, et un crate hors du cœur libre de
+/// ses dépendances.
+#[test]
+fn d035_dependencies_pass() {
+    let ext = |name: &str| format!("{name} = {{ path = \"../../ext/{name}\" }}\n");
+    let internal = |name: &str| format!("{name} = {{ path = \"../{name}\" }}\n");
+    let core = format!("[dependencies]\n{}{}", ext("minicbor"), ext("thiserror"));
+    let ports = format!(
+        "[dependencies]\n{}{}",
+        internal("mx-core"),
+        ext("thiserror")
+    );
+    let crypto = format!(
+        "[dependencies]\n{}{}{}{}ed25519-dalek = {{ path = \"../../ext/ed25519-dalek\", \
+         features = [\"batch\", \"zeroize\"] }}\n[dev-dependencies]\n{}{}",
+        internal("mx-core"),
+        internal("mx-ports"),
+        ext("blake3"),
+        ext("thiserror"),
+        ext("proptest"),
+        ext("criterion"),
+    );
+    let registry = format!(
+        "[dependencies]\n{}{}{}[dev-dependencies]\n{}",
+        internal("mx-core"),
+        internal("mx-crypto"),
+        ext("thiserror"),
+        ext("proptest"),
+    );
+    let tool = format!("[dependencies]\n{}", ext("serde"));
+    let dalek = package("ed25519-dalek", "[features]\nbatch = []\nzeroize = []\n");
+    let manifest = fixture(
+        "conforming",
+        &[
+            ("crates/mx-core/Cargo.toml", &package("mx-core", &core)),
+            ("crates/mx-core/src/lib.rs", ""),
+            ("crates/mx-ports/Cargo.toml", &package("mx-ports", &ports)),
+            ("crates/mx-ports/src/lib.rs", ""),
+            (
+                "crates/mx-crypto/Cargo.toml",
+                &package("mx-crypto", &crypto),
+            ),
+            ("crates/mx-crypto/src/lib.rs", ""),
+            (
+                "crates/mx-registry/Cargo.toml",
+                &package("mx-registry", &registry),
+            ),
+            ("crates/mx-registry/src/lib.rs", ""),
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", &tool)),
+            ("crates/mx-sim/src/lib.rs", ""),
+            ("ext/minicbor/Cargo.toml", &package("minicbor", "")),
+            ("ext/minicbor/src/lib.rs", ""),
+            ("ext/thiserror/Cargo.toml", &package("thiserror", "")),
+            ("ext/thiserror/src/lib.rs", ""),
+            ("ext/blake3/Cargo.toml", &package("blake3", "")),
+            ("ext/blake3/src/lib.rs", ""),
+            ("ext/ed25519-dalek/Cargo.toml", &dalek),
+            ("ext/ed25519-dalek/src/lib.rs", ""),
+            ("ext/proptest/Cargo.toml", &package("proptest", "")),
+            ("ext/proptest/src/lib.rs", ""),
+            ("ext/criterion/Cargo.toml", &package("criterion", "")),
+            ("ext/criterion/src/lib.rs", ""),
+            ("ext/serde/Cargo.toml", &package("serde", "")),
+            ("ext/serde/src/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn rule_2_dev_dependency_outside_test_list_fails() {
+    let criterion = "[dev-dependencies]\ncriterion = { path = \"../../ext/criterion\" }\n";
+    let manifest = fixture(
+        "rule2",
+        &[
+            ("crates/mx-core/Cargo.toml", &package("mx-core", criterion)),
+            ("crates/mx-core/src/lib.rs", ""),
+            ("ext/criterion/Cargo.toml", &package("criterion", "")),
+            ("ext/criterion/src/lib.rs", ""),
+        ],
+    );
+    assert_violation(&manifest, &["mx-core", "règle 2", "criterion"]);
 }
