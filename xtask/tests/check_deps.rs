@@ -528,3 +528,21 @@ fn ed25519_dalek_feature_enabled_through_features_table_fails() {
         );
     }
 }
+
+/// Un crate du cœur renommé ou retiré ne doit pas sortir du contrôle sans bruit.
+#[test]
+fn missing_core_crate_fails_when_required() {
+    let manifest = fixture(
+        "missing-core",
+        &[
+            ("crates/mx-core/Cargo.toml", &package("mx-core", "")),
+            ("crates/mx-core/src/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest, "--require-core"]);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("`mx-engine`"), "{stderr}");
+    assert!(stderr.contains("absent du workspace"), "{stderr}");
+    assert!(!stderr.contains("`mx-core`"), "{stderr}");
+}

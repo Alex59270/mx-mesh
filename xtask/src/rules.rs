@@ -64,8 +64,17 @@ fn blacklisted(name: &str) -> bool {
 }
 
 /// Rend un message par violation, nommant le crate et la règle.
-pub fn check(workspace: &Workspace) -> Result<Vec<String>, String> {
+pub fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
+    if require_core {
+        for name in CORE {
+            if !workspace.members.iter().any(|member| member.name == name) {
+                violations.push(format!(
+                    "crate `{name}` : crate du cœur absent du workspace"
+                ));
+            }
+        }
+    }
     for member in &workspace.members {
         let krate = member.name.as_str();
         if CORE.contains(&krate) {
