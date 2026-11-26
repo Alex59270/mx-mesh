@@ -1,9 +1,10 @@
 //! Appelants de `VerifiedOp::assume_verified` (D-025) : permis dans `mx-crypto/src` et dans
 //! le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
 //!
-//! Dans les crates du cœur, `#[path]` et `include!` sont de plus refusés hors du code de
-//! test : ils peuvent compiler un fichier que ce contrôle ne lit pas, par exemple sous
-//! `tests/`.
+//! Dans les crates du cœur, tout ce qui peut compiler, hors du code de test, un fichier que
+//! ce contrôle ne lit pas (par exemple sous `tests/`) est de plus refusé : `#[path]`,
+//! `include!`, une cible autre qu'un test ou un banc dont la source n'est pas lue
+//! (`[lib] path`, `build`…), un `mod` qui se résout vers un fichier non lu.
 //!
 //! Les sources sont analysées par `syn` : commentaires et chaînes ne comptent pas, la
 //! définition de la fonction non plus. Tout élément nommé `assume_verified` utilisé dans une
@@ -29,6 +30,8 @@ pub enum Finding {
     IncludeMacro,
     /// Cible de production d'un crate du cœur dont la source n'est pas lue.
     UncheckedTarget,
+    /// `mod` d'un crate du cœur, hors du code de test, qui compile un fichier non lu.
+    UncheckedModule,
 }
 
 /// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne` (sans
@@ -69,6 +72,7 @@ pub fn forbidden(
         };
         let mut scan = Scan {
             module_dir,
+            files: &files,
             in_test,
             found: Vec::new(),
             test_paths: &mut test_paths,
@@ -89,7 +93,10 @@ pub fn forbidden(
         .filter(|(file, _)| !test_paths.iter().any(|test| file.starts_with(test)))
         .filter(|(file, (finding, _))| match finding {
             Finding::Call => !caller.as_ref().is_some_and(|src| file.starts_with(src)),
-            Finding::PathAttribute | Finding::IncludeMacro | Finding::UncheckedTarget => core,
+            Finding::PathAttribute
+            | Finding::IncludeMacro
+            | Finding::UncheckedTarget
+            | Finding::UncheckedModule => core,
         })
         .map(|(file, (finding, line))| (finding, format!("{}:{line}", relative(root, file))))
         .chain(unchecked)
@@ -280,6 +287,8 @@ fn expr_attributes(expression: &syn::Expr) -> &[syn::Attribute] {
 struct Scan<'a> {
     /// Répertoire des sous-modules à l'endroit visité.
     module_dir: PathBuf,
+    /// Fichiers lus par ce contrôle.
+    files: &'a [PathBuf],
     in_test: bool,
     /// Trouvailles hors code de test, avec leur ligne.
     found: Vec<(Finding, usize)>,
@@ -406,6 +415,18 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             self.test_paths
                 .push(self.module_dir.join(format!("{name}.rs")));
             self.test_paths.push(self.module_dir.join(&name));
+        }
+        if item.content.is_none() && !self.in_test {
+            let candidates = [
+                self.module_dir.join(format!("{name}.rs")),
+                self.module_dir.join(&name).join("mod.rs"),
+            ];
+            if candidates
+                .iter()
+                .any(|file| file.is_file() && !self.files.contains(file))
+            {
+                self.report(Finding::UncheckedModule, item.ident.span());
+            }
         }
         self.module_dir.push(&name);
         visit::visit_item_mod(self, item);

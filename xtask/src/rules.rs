@@ -87,6 +87,7 @@ pub fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, S
                 Finding::PathAttribute => "`#[path]` hors du code de test",
                 Finding::IncludeMacro => "`include!` hors du code de test",
                 Finding::UncheckedTarget => "source de cible hors des fichiers contrôlés :",
+                Finding::UncheckedModule => "module hors des fichiers contrôlés dans",
             };
             violations.push(format!(
                 "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \

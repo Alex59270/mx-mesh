@@ -885,3 +885,55 @@ fn production_targets_in_checked_files_and_test_targets_pass() {
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+/// Sans `#[path]`, un `mod` peut viser un fichier non lu : depuis une racine placée à côté
+/// de `tests/`, ou dans un répertoire qui porte son propre `Cargo.toml`.
+#[test]
+fn module_resolving_to_an_unchecked_file_fails() {
+    let root_lib = "[lib]\npath = \"lib.rs\"\n";
+    for (case, section, lib, source, module) in [
+        ("mod-rs", root_lib, "lib.rs", "mod tests;", "tests/mod.rs"),
+        (
+            "file",
+            root_lib,
+            "lib.rs",
+            "mod benches {\n mod b; }",
+            "benches/b.rs",
+        ),
+        ("nested", "", "src/lib.rs", "mod sub;", "src/sub/mod.rs"),
+    ] {
+        let cargo_toml = package("mx-dag", section);
+        let lib_path = format!("crates/mx-dag/{lib}");
+        let module_path = format!("crates/mx-dag/{module}");
+        let mut files = vec![
+            ("crates/mx-dag/Cargo.toml", cargo_toml.as_str()),
+            (lib_path.as_str(), source),
+            (module_path.as_str(), ""),
+        ];
+        if case == "nested" {
+            files.push(("crates/mx-dag/src/sub/Cargo.toml", ""));
+        }
+        let manifest = fixture(&format!("module-{case}"), &files);
+        assert_violation(&manifest, &["mx-dag", "règle 4", "module", lib]);
+    }
+}
+
+#[test]
+fn test_module_resolving_to_the_tests_directory_passes() {
+    let manifest = fixture(
+        "module-allowed",
+        &[
+            (
+                "crates/mx-dag/Cargo.toml",
+                &package("mx-dag", "[lib]\npath = \"lib.rs\"\n"),
+            ),
+            ("crates/mx-dag/lib.rs", "#[cfg(test)] mod tests;"),
+            (
+                "crates/mx-dag/tests/mod.rs",
+                "fn f() { VerifiedOp::assume_verified(); }",
+            ),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
