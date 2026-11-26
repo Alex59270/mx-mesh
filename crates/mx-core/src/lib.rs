@@ -18,16 +18,42 @@ use std::str::FromStr;
 ///
 /// Exemple : `/t1/c42/state/track/7f3a`.
 ///
-/// Invariant, vérifié à la construction (tranche 1) : exactement 5 segments
-/// `[a-z0-9_-]{1,64}`, le troisième étant `obs`, `state` ou `order`. Le champ est privé pour
-/// qu'aucun nom invalide ne puisse exister.
+/// Invariant, vérifié à la construction : exactement 5 segments `[a-z0-9_-]{1,64}`, le
+/// troisième étant `obs`, `state` ou `order`. Les champs sont privés pour qu'aucun nom
+/// invalide ne puisse exister.
+///
+/// Se construit par [`str::parse`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct EntityName(String);
+pub struct EntityName {
+    // `text` en premier : l'ordre dérivé reste celui du texte, dont la classe découle.
+    text: String,
+    class: DataClass,
+}
 
 impl EntityName {
     /// Forme textuelle du nom, `/` initial compris.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// Théâtre : premier segment du nom.
+    pub fn theatre(&self) -> &str {
+        self.segment(0)
+    }
+
+    /// Cellule : deuxième segment du nom.
+    pub fn cell(&self) -> &str {
+        self.segment(1)
+    }
+
+    /// Classe de donnée, lue dans le troisième segment.
+    pub fn class(&self) -> DataClass {
+        self.class
+    }
+
+    fn segment(&self, index: usize) -> &str {
+        // Cinq segments garantis à la construction ; le `/` initial en précède un vide.
+        self.text.split('/').nth(index + 1).unwrap_or_default()
     }
 }
 
@@ -52,18 +78,30 @@ impl FromStr for EntityName {
                 return Err(NameError::SegmentLength { index, len });
             }
         }
-        Ok(Self(name.to_owned()))
+        let class = match segments[2] {
+            "obs" => DataClass::Obs,
+            "state" => DataClass::State,
+            "order" => DataClass::Order,
+            _ => return Err(NameError::UnknownClass),
+        };
+        Ok(Self {
+            text: name.to_owned(),
+            class,
+        })
     }
 }
 
 /// Raison du refus d'un nom d'entité (D-015).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
     /// Le nom ne commence pas par `/`.
+    #[error("le nom ne commence pas par `/`")]
     MissingLeadingSlash,
     /// Le nom n'a pas cinq segments ; porte le nombre trouvé.
+    #[error("{0} segments au lieu de 5")]
     SegmentCount(usize),
     /// Un segment est vide ou dépasse 64 caractères.
+    #[error("segment {index} : {len} octets, hors de 1 à 64")]
     SegmentLength {
         /// Position du segment, à partir de 0.
         index: usize,
@@ -71,12 +109,16 @@ pub enum NameError {
         len: usize,
     },
     /// Un segment porte un caractère hors de `[a-z0-9_-]`, majuscules comprises.
+    #[error("segment {index} : caractère {character:?} hors de [a-z0-9_-]")]
     InvalidCharacter {
         /// Position du segment, à partir de 0.
         index: usize,
         /// Premier caractère refusé.
         character: char,
     },
+    /// Le troisième segment n'est ni `obs`, ni `state`, ni `order`.
+    #[error("classe inconnue : obs, state ou order attendu")]
+    UnknownClass,
 }
 
 /// Horodatage logique hybride sur 64 bits : 48 bits de millisecondes Unix, puis 16 bits de
@@ -107,7 +149,7 @@ impl Hlc {
 pub struct Millis(pub u64);
 
 /// Classe de donnée, troisième segment du nom d'entité (D-010).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DataClass {
     /// Observation : dernière valeur par entité, perte acceptable, hors DAG (D-007).
     Obs,

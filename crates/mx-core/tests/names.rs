@@ -1,6 +1,6 @@
 //! Noms d'entité (D-015), vus par l'API publique de `mx-core`.
 
-use mx_core::{EntityName, NameError};
+use mx_core::{DataClass, EntityName, NameError};
 
 fn refusal(name: &str) -> NameError {
     name.parse::<EntityName>().expect_err(name)
@@ -83,5 +83,27 @@ fn refuses_a_character_outside_the_grammar() {
             let expected = NameError::InvalidCharacter { index, character };
             assert_eq!(refusal(&name), expected, "{name:?}");
         }
+    }
+}
+
+#[test]
+fn reads_the_theatre_the_cell_and_the_class() {
+    for (segment, class) in [
+        ("obs", DataClass::Obs),
+        ("state", DataClass::State),
+        ("order", DataClass::Order),
+    ] {
+        let name: EntityName = format!("/t1/c42/{segment}/track/7f3a").parse().unwrap();
+        assert_eq!(name.theatre(), "t1");
+        assert_eq!(name.cell(), "c42");
+        assert_eq!(name.class(), class);
+    }
+}
+
+#[test]
+fn refuses_an_unknown_class() {
+    for class in ["etat", "ordre", "observation", "_mx"] {
+        let name = with_segment(2, class);
+        assert_eq!(refusal(&name), NameError::UnknownClass, "{name}");
     }
 }

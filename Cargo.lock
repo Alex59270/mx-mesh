@@ -25,6 +25,9 @@ version = "0.0.1"
 [[package]]
 name = "mx-core"
 version = "0.0.1"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "mx-crdt"
