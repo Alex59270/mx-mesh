@@ -76,3 +76,7 @@ version = "0.0.1"
 [[package]]
 name = "mx-transport-zenoh"
 version = "0.0.1"
+
+[[package]]
+name = "xtask"
+version = "0.0.1"
