@@ -9,7 +9,14 @@ use minicbor::encode::{Encoder, Error};
 
 use crate::CodecError;
 
+/// Nombre maximal de tableaux et de maps emboîtés qu'accepte [`Value::decode`] : borne la
+/// pile qu'une entrée hostile peut consommer.
+pub const MAX_VALUE_DEPTH: usize = 32;
+
 /// Valeur CBOR générique des contenus définis par mx : ni flottant ni étiquette (D-021).
+///
+/// [`encode`](Value::encode) ne borne pas l'imbrication : au-delà de [`MAX_VALUE_DEPTH`],
+/// les octets produits sont refusés au décodage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     /// Entier positif ou nul.
@@ -46,16 +53,18 @@ impl Value {
     ///
     /// [`CodecError::NonCanonical`] si les octets ne sont pas la forme canonique de la
     /// valeur lue (taille non minimale, clés non triées ou en double, longueur indéfinie,
-    /// flottant, étiquette, octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas une valeur.
+    /// flottant, étiquette, octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas une valeur ou emboîtent plus de
+    /// [`MAX_VALUE_DEPTH`] tableaux et maps.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let value = Self::read(&mut Decoder::new(bytes))?;
+        let value = Self::read(&mut Decoder::new(bytes), MAX_VALUE_DEPTH)?;
         if value.encode() != bytes {
             return Err(CodecError::NonCanonical);
         }
         Ok(value)
     }
 
-    fn read(d: &mut Decoder<'_>) -> Result<Self, CodecError> {
+    /// `depth` : nombre de tableaux et de maps qui peuvent encore s'ouvrir.
+    fn read(d: &mut Decoder<'_>, depth: usize) -> Result<Self, CodecError> {
         Ok(match d.datatype().map_err(malformed)? {
             Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
                 Self::Unsigned(d.u64().map_err(malformed)?)
@@ -67,20 +76,22 @@ impl Value {
             Type::Bytes => Self::Bytes(d.bytes().map_err(malformed)?.to_vec()),
             Type::String => Self::Text(d.str().map_err(malformed)?.to_owned()),
             Type::Array => {
+                let depth = depth.checked_sub(1).ok_or(CodecError::Malformed)?;
                 let len = d.array().map_err(malformed)?.ok_or(CodecError::Malformed)?;
                 // Rien n'est réservé d'avance : la longueur annoncée peut mentir.
                 let mut items = Vec::new();
                 for _ in 0..len {
-                    items.push(Self::read(d)?);
+                    items.push(Self::read(d, depth)?);
                 }
                 Self::Array(items)
             }
             Type::Map => {
+                let depth = depth.checked_sub(1).ok_or(CodecError::Malformed)?;
                 let len = d.map().map_err(malformed)?.ok_or(CodecError::Malformed)?;
                 let mut map = Map::new();
                 for _ in 0..len {
-                    let key = Self::read(d)?;
-                    map.insert(key, Self::read(d)?);
+                    let key = Self::read(d, depth)?;
+                    map.insert(key, Self::read(d, depth)?);
                 }
                 Self::Map(map)
             }

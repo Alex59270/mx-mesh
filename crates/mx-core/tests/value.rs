@@ -1,6 +1,6 @@
 //! Valeurs génériques canoniques vues par l'API publique de `mx-core` (D-021).
 
-use mx_core::{CodecError, Map, Value};
+use mx_core::{CodecError, Map, Value, MAX_VALUE_DEPTH};
 use proptest::prelude::*;
 
 /// Vecteurs de la RFC 8949, annexe A.
@@ -309,4 +309,18 @@ proptest! {
             prop_assert_eq!(value.encode(), bytes);
         }
     }
+}
+
+#[test]
+fn nesting_is_bounded() {
+    // `depth` tableaux ou maps emboîtés autour de `null`.
+    let arrays = |depth| [vec![0x81; depth], vec![0xf6]].concat();
+    let maps = |depth| [[0xa1, 0x00].repeat(depth), vec![0xf6]].concat();
+
+    assert!(Value::decode(&arrays(MAX_VALUE_DEPTH)).is_ok());
+    assert!(Value::decode(&maps(MAX_VALUE_DEPTH)).is_ok());
+    assert_refused(&arrays(MAX_VALUE_DEPTH + 1), CodecError::Malformed);
+    assert_refused(&maps(MAX_VALUE_DEPTH + 1), CodecError::Malformed);
+    // Sans borne, la pile déborderait.
+    assert_refused(&arrays(1_000_000), CodecError::Malformed);
 }

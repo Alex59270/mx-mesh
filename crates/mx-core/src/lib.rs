@@ -7,16 +7,17 @@
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
-//! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023) et HLC (D-008,
-//! D-022, D-042) en place ; le reste n'est que déclarations. Le codec canonique arrive avec
-//! les issues de la tranche 1.
+//! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023), HLC (D-008,
+//! D-022, D-042) et forme canonique des valeurs génériques (D-021) en place ; le reste n'est
+//! que déclarations. Le codec de l'opération et de l'enveloppe arrive avec les issues de la
+//! tranche 1.
 #![forbid(unsafe_code)]
 
 mod hlc;
 mod value;
 
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
-pub use value::{Map, Value};
+pub use value::{Map, Value, MAX_VALUE_DEPTH};
 
 use std::cmp::Ordering;
 use std::str::FromStr;
