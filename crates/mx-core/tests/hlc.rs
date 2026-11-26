@@ -1,7 +1,7 @@
 //! HLC vu par l'API publique de `mx-core` : écriture locale, réception, saturation et dérive
 //! (D-008, D-022, D-042).
 
-use mx_core::{Hlc, HlcError, UnixMillis};
+use mx_core::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 
 #[test]
 fn first_local_write_takes_the_physical_time_with_counter_zero() {
@@ -64,5 +64,29 @@ fn no_successor_to_the_largest_hlc() {
     assert_eq!(
         largest.local_write(UnixMillis(NOW)),
         Err(HlcError::Exhausted)
+    );
+}
+
+#[test]
+fn receive_yields_an_hlc_above_both_the_local_and_the_remote_one() {
+    let local = hlc(NOW, 7);
+    let now = UnixMillis(NOW);
+    let drift = DEFAULT_MAX_DRIFT_MS;
+    // Reçu en avance : on repart juste après lui.
+    assert_eq!(
+        local.receive(hlc(NOW + 10, 3), now, drift),
+        Ok(hlc(NOW + 10, 4))
+    );
+    // Reçu en retard : on avance depuis le local.
+    assert_eq!(local.receive(hlc(NOW - 10, 9), now, drift), Ok(hlc(NOW, 8)));
+    // Temps physique au-delà des deux : compteur à 0.
+    assert_eq!(
+        local.receive(hlc(NOW - 10, 9), UnixMillis(NOW + 1), drift),
+        Ok(hlc(NOW + 1, 0))
+    );
+    // Compteur reçu saturé : la milliseconde avance.
+    assert_eq!(
+        local.receive(hlc(NOW, u16::MAX), now, drift),
+        Ok(hlc(NOW + 1, 0))
     );
 }

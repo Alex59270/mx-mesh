@@ -7,6 +7,9 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Hlc(u64);
 
+/// Plafond de dérive par défaut, en millisecondes (D-022).
+pub const DEFAULT_MAX_DRIFT_MS: u64 = 5_000;
+
 /// Largeur du compteur, sous les millisecondes.
 const COUNTER_BITS: u32 = 16;
 
@@ -41,6 +44,17 @@ impl Hlc {
     /// [`HlcError::Exhausted`] si `self` est le plus grand HLC.
     pub fn local_write(self, now: UnixMillis) -> Result<Self, HlcError> {
         Self::successor(self, Self::at(now)?)
+    }
+
+    /// HLC du nœud après réception de `remote`, `self` étant son dernier HLC.
+    pub fn receive(
+        self,
+        remote: Self,
+        now: UnixMillis,
+        max_drift_ms: u64,
+    ) -> Result<Self, HlcError> {
+        let _ = max_drift_ms;
+        Self::successor(self.max(remote), Self::at(now)?)
     }
 
     /// Premier HLC de la milliseconde `now`, compteur à 0.
