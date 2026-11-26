@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+# `xtask` est un outil de développement : hors du cœur et hors de l'architecture (D-035).
+members = ["crates/*", "xtask"]
 
 [workspace.package]
 version = "0.0.1"
