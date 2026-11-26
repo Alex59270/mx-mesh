@@ -1,7 +1,7 @@
 //! Lecture du workspace par `cargo metadata`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -25,6 +25,8 @@ pub struct Dependency {
 pub struct Member {
     id: String,
     pub name: String,
+    /// Répertoire du `Cargo.toml` du crate.
+    pub root: PathBuf,
     pub dependencies: Vec<Dependency>,
 }
 
@@ -73,7 +75,9 @@ impl Workspace {
                     },
                 });
             }
+            let manifest = PathBuf::from(string(&package["manifest_path"])?);
             members.push(Member {
+                root: manifest.parent().unwrap_or(Path::new("")).to_path_buf(),
                 id: string(&package["id"])?,
                 name: string(&package["name"])?,
                 dependencies,

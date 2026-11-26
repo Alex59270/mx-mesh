@@ -8,6 +8,9 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Analyse des sources pour le contrôle des appels (D-025) ; `span-locations` donne la ligne.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit"] }
 # Lecture de `cargo metadata` (D-035 : crates de lecture admis dans `xtask`).
 serde_json = "1"
 

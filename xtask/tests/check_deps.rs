@@ -254,3 +254,123 @@ fn rule_3_ignores_dev_dependencies_of_the_tree() {
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+/// La définition dans `mx-core` n'est pas un appel.
+const DEFINITION: &str = "
+pub struct VerifiedOp;
+impl VerifiedOp {
+    /// Voir `VerifiedOp::assume_verified`.
+    pub fn assume_verified() -> Self { VerifiedOp }
+}
+";
+
+#[test]
+fn rule_4_call_outside_mx_crypto_fails() {
+    // Appel direct, fonction passée comme valeur, appel caché dans une macro, et code qui
+    // n'est de test qu'en apparence.
+    for (case, file, source) in [
+        (
+            "call",
+            "src/lib.rs",
+            "fn f() { VerifiedOp::assume_verified(); }",
+        ),
+        (
+            "value",
+            "src/lib.rs",
+            "fn f() { g(VerifiedOp::assume_verified); }",
+        ),
+        (
+            "method",
+            "src/lib.rs",
+            "fn f(op: Op) { op.assume_verified(); }",
+        ),
+        (
+            "macro",
+            "src/lib.rs",
+            "fn f() { vec![VerifiedOp::assume_verified()]; }",
+        ),
+        (
+            "macro-def",
+            "src/lib.rs",
+            "macro_rules! m { () => { VerifiedOp::assume_verified() } }",
+        ),
+        (
+            "not-test",
+            "src/lib.rs",
+            "#[cfg(not(test))] fn f() { VerifiedOp::assume_verified(); }",
+        ),
+        (
+            "example",
+            "examples/demo.rs",
+            "fn main() { VerifiedOp::assume_verified(); }",
+        ),
+        (
+            "build",
+            "build.rs",
+            "fn main() { VerifiedOp::assume_verified(); }",
+        ),
+        (
+            "src-tests",
+            "src/tests/helper.rs",
+            "fn f() { VerifiedOp::assume_verified(); }",
+        ),
+    ] {
+        let path = format!("crates/mx-dag/{file}");
+        let mut files = vec![
+            ("crates/mx-dag/Cargo.toml", package("mx-dag", "")),
+            (path.as_str(), source.to_owned()),
+        ];
+        if file != "src/lib.rs" {
+            files.push(("crates/mx-dag/src/lib.rs", String::new()));
+        }
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+        let manifest = fixture(&format!("rule4-{case}"), &files);
+        assert_violation(&manifest, &["mx-dag", "règle 4", "assume_verified", file]);
+    }
+}
+
+#[test]
+fn rule_4_allows_mx_crypto_and_test_code() {
+    let call = "fn f() { VerifiedOp::assume_verified(); }";
+    let lib = "
+        // VerifiedOp::assume_verified() en commentaire
+        const TEXT: &str = \"assume_verified\";
+        #[cfg(test)]
+        mod tests {
+            fn f() { VerifiedOp::assume_verified(); }
+        }
+        #[cfg(all(test, unix))]
+        fn helper() { VerifiedOp::assume_verified(); }
+        #[test]
+        fn unit() { VerifiedOp::assume_verified(); }
+        #[cfg(test)]
+        mod support;
+        mod inner;
+    ";
+    let manifest = fixture(
+        "rule4-allowed",
+        &[
+            ("crates/mx-core/Cargo.toml", &package("mx-core", "")),
+            ("crates/mx-core/src/lib.rs", DEFINITION),
+            ("crates/mx-crypto/Cargo.toml", &package("mx-crypto", "")),
+            ("crates/mx-crypto/src/lib.rs", call),
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", lib),
+            ("crates/mx-dag/src/support.rs", "mod deeper;"),
+            ("crates/mx-dag/src/support/deeper.rs", call),
+            (
+                "crates/mx-dag/src/inner/mod.rs",
+                "#[cfg(test)] mod fixtures;",
+            ),
+            ("crates/mx-dag/src/inner/fixtures.rs", call),
+            (
+                "crates/mx-dag/src/whole.rs",
+                &format!("#![cfg(test)]\n{call}"),
+            ),
+            ("crates/mx-dag/tests/it.rs", call),
+            ("crates/mx-dag/benches/bench.rs", call),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

@@ -1,6 +1,7 @@
 //! La règle de dépendance du cœur (D-035).
 
-use crate::metadata::{Kind, Workspace};
+use crate::calls;
+use crate::metadata::{Kind, Member, Workspace};
 
 /// Crates du cœur (docs/ARCHITECTURE.md §4.1).
 const CORE: [&str; 10] = [
@@ -59,42 +60,52 @@ fn blacklisted(name: &str) -> bool {
 }
 
 /// Rend un message par violation, nommant le crate et la règle.
-pub fn check(workspace: &Workspace) -> Vec<String> {
+pub fn check(workspace: &Workspace) -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
     for member in &workspace.members {
         let krate = member.name.as_str();
-        if !CORE.contains(&krate) {
-            continue;
+        if CORE.contains(&krate) {
+            check_core(workspace, member, &mut violations);
         }
-        for dependency in &member.dependencies {
-            let name = dependency.name.as_str();
-            let (allowed, rule) = match dependency.kind {
-                Kind::Normal => (
-                    whitelist(krate).contains(&name),
-                    "règle 1 (liste blanche des dépendances directes)",
-                ),
-                Kind::Test => (
-                    allowed_in_tests(krate, name),
-                    "règle 2 (liste blanche des dépendances de test)",
-                ),
-            };
-            if !allowed {
-                violations.push(format!(
-                    "crate `{krate}` : {rule} : `{name}` n'y figure pas"
-                ));
-            }
-        }
-        for (name, path) in workspace.tree(member) {
-            if blacklisted(name) {
-                violations.push(format!(
-                    "crate `{krate}` : règle 3 (liste noire de l'arbre complet) : `{name}` \
-                     (chemin : {})",
-                    path.join(" -> ")
-                ));
-            }
+        for call in calls::forbidden_calls(krate, &member.root)? {
+            violations.push(format!(
+                "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \n                 appel hors de `mx-crypto` et du code de test dans {call}"
+            ));
         }
     }
-    violations
+    Ok(violations)
+}
+
+/// Règles 1 à 3, propres aux crates du cœur.
+fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<String>) {
+    let krate = member.name.as_str();
+    for dependency in &member.dependencies {
+        let name = dependency.name.as_str();
+        let (allowed, rule) = match dependency.kind {
+            Kind::Normal => (
+                whitelist(krate).contains(&name),
+                "règle 1 (liste blanche des dépendances directes)",
+            ),
+            Kind::Test => (
+                allowed_in_tests(krate, name),
+                "règle 2 (liste blanche des dépendances de test)",
+            ),
+        };
+        if !allowed {
+            violations.push(format!(
+                "crate `{krate}` : {rule} : `{name}` n'y figure pas"
+            ));
+        }
+    }
+    for (name, path) in workspace.tree(member) {
+        if blacklisted(name) {
+            violations.push(format!(
+                "crate `{krate}` : règle 3 (liste noire de l'arbre complet) : `{name}` \
+                 (chemin : {})",
+                path.join(" -> ")
+            ));
+        }
+    }
 }
 
 #[cfg(test)]

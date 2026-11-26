@@ -3,6 +3,7 @@
 //! l'architecture et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
+mod calls;
 mod metadata;
 mod rules;
 
@@ -25,7 +26,8 @@ fn main() -> ExitCode {
         }
     };
 
-    let violations = match Workspace::load(&manifest).map(|workspace| rules::check(&workspace)) {
+    let violations = match Workspace::load(&manifest).and_then(|workspace| rules::check(&workspace))
+    {
         Ok(violations) => violations,
         Err(error) => {
             eprintln!("check-deps : {error}");
