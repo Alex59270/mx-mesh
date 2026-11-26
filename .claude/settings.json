@@ -7,8 +7,8 @@
       "Bash(gh pr merge:*)",
       "Bash(git push origin main:*)",
       "Bash(git push origin HEAD:main:*)",
-      "Bash(git push --force:*)",
-      "Bash(git push -f:*)",
+      "Bash(git push --force origin main:*)",
+      "Bash(git push -f origin main:*)",
       "PowerShell(gh pr merge:*)",
       "PowerShell(git push origin main:*)"
     ]
