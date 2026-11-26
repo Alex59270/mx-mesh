@@ -1,5 +1,6 @@
 //! Valeurs génériques et leur forme canonique (D-021).
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use minicbor::data::Int;
@@ -16,6 +17,10 @@ pub enum Value {
     Bytes(Vec<u8>),
     /// Texte UTF-8.
     Text(String),
+    /// Tableau.
+    Array(Vec<Value>),
+    /// Map.
+    Map(Map),
     /// Booléen.
     Bool(bool),
     /// `null`.
@@ -37,10 +42,69 @@ impl Value {
             Self::Negative(n) => e.int(negative(*n))?,
             Self::Bytes(bytes) => e.bytes(bytes)?,
             Self::Text(text) => e.str(text)?,
+            Self::Array(items) => {
+                e.array(items.len() as u64)?;
+                for item in items {
+                    item.write(e)?;
+                }
+                e
+            }
+            Self::Map(map) => {
+                e.map(map.len() as u64)?;
+                for (key, (_, value)) in &map.0 {
+                    e.writer_mut().extend_from_slice(key);
+                    value.write(e)?;
+                }
+                e
+            }
             Self::Bool(b) => e.bool(*b)?,
             Self::Null => e.null()?,
         };
         Ok(())
+    }
+}
+
+/// Map à clés uniques, rangées dans l'ordre de leur forme canonique (RFC 8949 §4.2.1) :
+/// l'ordre d'insertion ne se voit pas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Map(BTreeMap<Vec<u8>, (Value, Value)>);
+
+impl Map {
+    /// Map vide.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Associe `value` à `key` et rend la valeur remplacée, s'il y en avait une.
+    pub fn insert(&mut self, key: Value, value: Value) -> Option<Value> {
+        self.0
+            .insert(key.encode(), (key, value))
+            .map(|(_, replaced)| replaced)
+    }
+
+    /// Valeur associée à `key`.
+    pub fn get(&self, key: &Value) -> Option<&Value> {
+        self.0.get(&key.encode()).map(|(_, value)| value)
+    }
+
+    /// Nombre d'entrées.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Vrai si la map n'a aucune entrée.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FromIterator<(Value, Value)> for Map {
+    fn from_iter<I: IntoIterator<Item = (Value, Value)>>(entries: I) -> Self {
+        let mut map = Self::new();
+        for (key, value) in entries {
+            map.insert(key, value);
+        }
+        map
     }
 }
 
