@@ -79,7 +79,14 @@ pub enum Priority {
     Flash,
 }
 
-/// Identité d'un nœud : sa clé publique Ed25519.
+/// Clé publique Ed25519, d'un nœud ou d'administration : auteur d'une opération, signataire
+/// local, clés du registre (D-036).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PublicKey(pub [u8; 32]);
+
+/// Voisin : un nœud vu du réseau, désigné par sa clé publique (D-036).
+///
+/// Ne désigne jamais l'auteur d'une opération, qui est une [`PublicKey`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub [u8; 32]);
 
@@ -105,7 +112,7 @@ pub struct Operation {
     /// Horodatage logique hybride de l'écriture.
     pub hlc: Hlc,
     /// Clé publique de l'auteur.
-    pub author: NodeId,
+    pub author: PublicKey,
     /// Classe de donnée ; égale au segment `class` de `id`.
     pub class: DataClass,
     /// Priorité de transmission.
@@ -154,7 +161,7 @@ pub struct OpMeta {
     /// Horodatage logique hybride.
     pub hlc: Hlc,
     /// Auteur.
-    pub author: NodeId,
+    pub author: PublicKey,
     /// Taille encodée, signature comprise, en octets.
     pub encoded_len: usize,
 }
