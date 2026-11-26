@@ -549,3 +549,66 @@ fn missing_core_crate_fails_when_required() {
     assert!(stderr.contains("absent du workspace"), "{stderr}");
     assert!(!stderr.contains("`mx-core`"), "{stderr}");
 }
+
+/// `#[path]` peut compiler un fichier de `tests/`, que la règle 4 ne lit pas.
+#[test]
+fn path_attribute_in_core_code_fails() {
+    for (case, krate, source) in [
+        (
+            "file",
+            "mx-dag",
+            "#[path = \"../tests/helper.rs\"] mod helper;",
+        ),
+        ("inline", "mx-dag", "#[path = \"other\"] mod outer {}"),
+        (
+            "nested",
+            "mx-dag",
+            "mod outer { #[path = \"x.rs\"] mod inner; }",
+        ),
+        (
+            "cfg-attr",
+            "mx-dag",
+            "#[cfg_attr(unix, path = \"../tests/helper.rs\")] mod helper;",
+        ),
+        (
+            "macro",
+            "mx-dag",
+            "macro_rules! m { () => { #[path = \"../tests/helper.rs\"] mod helper; } }",
+        ),
+        // `mx-crypto` peut appeler `assume_verified`, pas sortir de `src/`.
+        (
+            "crypto",
+            "mx-crypto",
+            "#[path = \"../tests/helper.rs\"] mod helper;",
+        ),
+    ] {
+        let cargo_toml = format!("crates/{krate}/Cargo.toml");
+        let lib = format!("crates/{krate}/src/lib.rs");
+        let manifest = fixture(
+            &format!("path-{case}"),
+            &[(&cargo_toml, &package(krate, "")), (&lib, source)],
+        );
+        assert_violation(&manifest, &[krate, "règle 4", "#[path]", "src/lib.rs:1"]);
+    }
+}
+
+#[test]
+fn path_attribute_is_allowed_in_test_code_and_outside_the_core() {
+    let path = "#[path = \"support.rs\"] mod support;";
+    let lib = format!(
+        "#[cfg(test)] {path}\n#[cfg(test)] mod tests {{ {path} }}\n\
+         #[cfg_attr(test, path = \"x.rs\")] mod x {{}}"
+    );
+    let manifest = fixture(
+        "path-allowed",
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", &lib),
+            ("crates/mx-dag/tests/it.rs", path),
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", "")),
+            ("crates/mx-sim/src/lib.rs", path),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
