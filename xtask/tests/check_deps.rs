@@ -503,7 +503,7 @@ fn ed25519_dalek_extra_feature_fails() {
     );
 }
 
-/// Les features par défaut dépassent `batch` et `zeroize` (`fast`) : elles sont refusées.
+/// Les features par défaut sont refusées même quand elles sont toutes listées (D-035).
 #[test]
 fn ed25519_dalek_default_features_fail() {
     let manifest = dalek_fixture(
@@ -608,6 +608,19 @@ fn path_attribute_is_allowed_in_test_code_and_outside_the_core() {
             ("crates/mx-sim/Cargo.toml", &package("mx-sim", "")),
             ("crates/mx-sim/src/lib.rs", path),
         ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// L'ensemble complet que D-035 amendée permet, `fast` comprise.
+#[test]
+fn ed25519_dalek_listed_features_pass() {
+    let manifest = dalek_fixture(
+        "dalek-listed",
+        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", default-features = false, \
+         features = [\"batch\", \"fast\", \"zeroize\"] }",
+        "",
     );
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));

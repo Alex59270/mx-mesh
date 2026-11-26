@@ -37,9 +37,9 @@ const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
 ];
 
-/// Dépendances dont D-035 fixe aussi les features : au plus celles-ci, donc sans les
-/// features par défaut (celles d'`ed25519-dalek` ajoutent `fast`).
-const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["batch", "zeroize"])];
+/// Dépendances dont D-035 fixe aussi les features : au plus celles-ci, et toujours
+/// `default-features = false`, pour que chaque feature soit nommée.
+const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["batch", "fast", "zeroize"])];
 
 fn whitelist(krate: &str) -> &'static [&'static str] {
     WHITELIST
