@@ -286,6 +286,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - `mx-core` porte deux sujets proches (les types et leur forme sur le fil). Si le crate
     grossit au point de mélanger d'autres responsabilités (par exemple des formats de
     deltas CRDT), la revue d'architecture de la tranche 3 réexaminera son découpage.
+- **Amendée par D-035** : la règle de dépendance est vérifiée par un crate `xtask` à la
+  racine, outil de développement hors du cœur et hors de l'architecture. Le workspace
+  compte 19 crates : les 18 crates de l'architecture (sous `crates/`) et `xtask`. La liste
+  blanche exacte est celle de D-035.
 
 ## D-018 : trois formes de signature ; l'unitaire par défaut ; la preuve sert au relais
 
@@ -313,7 +317,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : l'opération vérifiée conserve sa forme d'attestation (signature
   unitaire, ou preuve et signature de racine) pour pouvoir être relayée ; le `Store`
   (tranche 3) la stocke. Une opération reçue en lot entier peut donc être stockée et
-  relayée seule.
+  relayée seule. Types exacts : D-041 ; disposition sur le fil : D-040.
 
 ## D-019 : enveloppe versionnée, distincte de la version de l'opération
 
@@ -431,7 +435,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   vérification par la visibilité Rust.
 - **Décision** : le constructeur public s'appelle `VerifiedOp::assume_verified` et sa
   documentation dit l'engagement pris. Le test de règle de dépendance vérifie qu'il n'est
-  appelé que par `mx-crypto` et par du code de test.
+  appelé que par `mx-crypto` et par du code de test. Ce contrôle est fait par `xtask`
+  (D-035).
 - **Alternative écartée** : définir `VerifiedOp` dans `mx-crypto`. `mx-ports` dépendrait
   alors d'une bibliothèque cryptographique.
 - **Conséquences** : à la tranche 7, un `Store` persistant qui relit son propre journal
@@ -535,7 +540,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     opérations de cette entité ;
   - classe `state` (DAG, garde et réconciliation sans code spécifique), priorité `Flash` ;
   - contenu en forme canonique (D-021) : l'enrôlement, ou la révocation avec son horizon ;
-    disposition exacte fixée par les vecteurs de référence de la tranche ;
+    disposition exacte fixée par D-043 et par les vecteurs de référence de la tranche ;
   - la cellule `_mx` est réservée : une écriture de l'hôte sous `_mx` est refusée, comme
     `order` ; seule une clé d'administration de l'ancre peut être auteur d'une opération
     sous `_mx`.
@@ -567,6 +572,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   budget, `Store` sans invariant de vérification).
 - **Conséquences** : `mx-ports` est figé à la fin de la tranche 1 ; `Signer` y reste,
   implémenté par `mx-crypto`.
+- **Précisée par D-036 et D-045** : `Signer::node_id` devient `Signer::public_key() ->
+  PublicKey` (D-036). « Figé » veut dire (D-045) : `Display` et `std::error::Error`
+  (`thiserror`) sur les erreurs ; documentation alignée (`Signer::sign` signe aussi la
+  racine d'un lot, `Outgoing.bytes` est une enveloppe encodée, `OpMeta.encoded_len` compte
+  l'enveloppe entière) ; tout changement ultérieur des ports passe par une décision D-NNN.
 
 ## D-032 : `rust-version` 1.90, édition 2021 (P-8)
 
@@ -603,6 +613,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (trois tranches bâties sur un format qui ne tient pas dans une trame).
 - **Conséquences** : tant que le format est « v1 provisoire », il peut changer sans
   compatibilité ; il est figé à la fin de la tranche des leviers (D-034).
+- **Complétée par D-037** : ligne de base, statistiques et emplacement du code de mesure.
 
 ## D-034 : découpage : tranche 1 = modèle, codec, crypto et registre ; tranche 2 = leviers de surcoût
 
@@ -623,4 +634,244 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternative écartée** : renuméroter toutes les tranches ; les références existantes
   (D-016, R-1 à R-13) deviendraient fausses.
 - **Conséquences** : `docs/PLAN.md` (tableau §1, R-1, R-2, R-8) et `docs/ARCHITECTURE.md`
-  (§3.2, §4, §4.1, §4.2) sont à mettre à jour.
+  (§3.2, §4, §4.1, §4.2) sont à mettre à jour (fait aux commits 5550ff9 et 5d98e86 ; restes
+  relevés en passe pré-PRD, questions/02).
+- **Précisée par D-045** : critères de fin de la tranche 1.
+
+---
+
+## D-035 : règle de dépendance vérifiée par un crate `xtask`, liste blanche et liste noire
+
+- **Statut** : acceptée (questions/02, Q1)
+- **Contexte** : D-017 fait de la règle de dépendance une liste blanche de crates externes
+  par crate du cœur ; D-025 demande de contrôler les appelants de
+  `VerifiedOp::assume_verified`. `cargo deny` ne sait pas faire ce second contrôle et
+  demande un outil installé sur chaque poste. La liste blanche d'ARCHITECTURE §4.1 était
+  incomplète (`thiserror`, dépendances de test) et ne disait pas si elle portait sur les
+  dépendances directes ou sur tout l'arbre.
+- **Décision** :
+  - un crate `xtask`, à la racine du dépôt (`xtask/`, hors de `crates/`), non publié,
+    **outil de développement** : il n'appartient ni au cœur ni à l'architecture et n'est
+    dépendance d'aucun crate. `scripts/ci.sh` et `scripts/ci.ps1` l'appellent
+    (`cargo run -p xtask -- check-deps`) ;
+  - à partir de `cargo metadata`, il vérifie :
+    1. les dépendances **directes normales** de chaque crate du cœur contre la liste
+       blanche ci-dessous ;
+    2. les dépendances **de test** contre la liste blanche de test ;
+    3. l'**arbre complet** de chaque crate du cœur contre une liste noire : `tokio`,
+       `async-std`, `zenoh*`, `redb`, `sled`, `rocksdb`, tout crate HYDRIS, `getrandom` ;
+    4. les appels à `assume_verified` hors de `crates/mx-crypto/src` et hors du code de
+       test (`tests/`, `benches/`, modules `#[cfg(test)]`) ;
+  - liste blanche de la tranche 1 (dépendances directes normales) :
+
+    | Crate | Internes | Externes |
+    |---|---|---|
+    | `mx-core` | — | `minicbor`, `thiserror` |
+    | `mx-ports` | `mx-core` | `thiserror` |
+    | `mx-crypto` | `mx-core`, `mx-ports` | `blake3`, `ed25519-dalek` (`batch`, `zeroize`), `thiserror` |
+    | `mx-registry` | `mx-core`, `mx-crypto` | `thiserror` |
+
+  - dépendances de test : `proptest` partout ; `criterion` dans `mx-crypto` seulement.
+- **Alternatives écartées** : `cargo deny` plus un script pour D-025 (outil externe, règle
+  en deux langages) ; un test d'intégration dans `mx-core` (responsabilité étrangère au
+  crate).
+- **Conséquences** :
+  - le workspace compte 19 crates, dont 18 d'architecture (D-017 amendée) ; `members`
+    du `Cargo.toml` racine ajoute `xtask` ;
+  - `xtask` peut dépendre de crates externes de lecture (`cargo metadata`, JSON) sans
+    toucher au cœur ;
+  - un crate des tranches suivantes ajoute sa ligne à la liste blanche quand il déclare sa
+    première dépendance ; un crate externe nouveau dans le cœur demande une décision
+    D-NNN ;
+  - `getrandom` en liste noire : aucun aléa du système dans le cœur (D-002, D-044).
+
+## D-036 : `PublicKey` pour l'auteur et le signataire, `NodeId` pour le voisin
+
+- **Statut** : acceptée (questions/02, Q2)
+- **Contexte** : `author` était typé `NodeId` et le glossaire disait « clé de nœud =
+  `NodeId` ». D-027 rend les clés d'administration distinctes des clés de nœud ; ce sont
+  elles qui signent les opérations de registre (D-029). Un même nom désignait donc deux
+  choses. `mx-ports` est figé à la fin de la tranche 1 (D-031).
+- **Décision** :
+  - `mx-core` définit `PublicKey` (32 octets) : toute clé publique Ed25519, de nœud ou
+    d'administration. `Operation.author`, le registre (clés enrôlées, révoquées, ancre)
+    et la vérification utilisent `PublicKey` ;
+  - `Signer::node_id()` devient `Signer::public_key() -> PublicKey` ;
+  - `NodeId` désigne un **voisin** (un nœud vu du réseau) : émetteur de
+    `Transport::poll_recv`, `Destination::Peer`, `CustodyPolicy`, `Reconciler`. Un nœud a
+    pour identité `NodeId(sa PublicKey)`.
+- **Alternatives écartées** : garder `NodeId` partout en élargissant sa définition (nom
+  trompeur pour une clé d'administration) ; renommer `NodeId` en `PublicKey` partout (perd
+  l'information « ceci est un voisin » dans les ports réseau).
+- **Conséquences** : `OpMeta.author` passe aussi en `PublicKey`. L'index court d'auteur de
+  la tranche 2 (D-034) ne change que l'encodage sur le fil, pas ce type en mémoire.
+
+## D-037 : rapport de la mesure de la tranche 1
+
+- **Statut** : acceptée (questions/02, Q3 ; complète D-033)
+- **Contexte** : la règle générale de mesure demande « ligne de base vs méthode, plusieurs
+  graines, médiane et p99 ». Les tailles sont déterministes ; seuls les temps varient. « Tient
+  dans 200 o » n'avait pas de sens pour un lot entier.
+- **Décision** :
+  - **ligne de base** = signature unitaire (forme par défaut, D-018) ; méthodes comparées :
+    lot entier et lot avec preuve ;
+  - **tailles** : valeurs exactes, une seule exécution ; pour le lot avec preuve, médiane et
+    maximum sur les positions (D-020) ;
+  - **temps** : chaque opération chronométrée seule, 5 exécutions d'au moins 1 000
+    opérations, médiane et p99 ; machine et commit notés ;
+  - **« tient »** : l'enveloppe entière fait au plus 200 o ; pour un lot entier, on rapporte
+    en plus le nombre de trames de 200 o qu'il occupe ;
+  - **emplacement** : `crates/mx-crypto/examples/surcout.rs` produit le tableau des
+    tailles ; `crates/mx-crypto/benches/` mesure les temps. Les deux opérations de
+    référence et leurs contenus sont des constantes partagées, pour que la tranche 2
+    rejoue la même mesure.
+- **Alternatives écartées** : une ligne de base naïve (map CBOR via `serde`/`ciborium`),
+  déjà écartée par D-004 et sans intérêt pour le choix des leviers ; graines et p99 sur des
+  tailles déterministes.
+- **Conséquences** : le verdict « bon / mauvais » de D-033 se lit directement dans
+  `docs/RESULTATS.md`. Les graines n'interviennent qu'avec la simulation (tranche 6).
+
+## D-038 : encodage exact de l'opération et règles de validité au décodage
+
+- **Statut** : proposée (questions/02, T-1 et T-2, tranché sans question ; précise D-004)
+- **Décision** :
+  - l'opération est un tableau CBOR de 8 éléments, dans cet ordre : `[version: uint, id:
+    tstr, parents: [bstr(32)…], hlc: uint, author: bstr(32), class: uint, priority: uint,
+    payload: bstr]` ; `id` est le nom d'entité complet, `/` initial compris ; version
+    d'opération = 1 ;
+  - au décodage, toute violation est une `CodecError`, jamais une panique : forme non
+    canonique (D-004) ; nom non conforme (D-015) ; classe différente du segment de classe
+    du nom, code de classe ou de priorité inconnu (D-023) ; `parents` non **triés par octets
+    strictement croissants** ; `parents` non vide pour une `obs` (D-007) ;
+  - une opération `order` se décode (le code 2 existe) ; elle est rejetée à l'ingestion
+    (D-011, tranche 3).
+- **Alternative écartée** : laisser l'ordre des parents libre. Une même opération aurait
+  plusieurs encodages, donc plusieurs `OpId` (D-005).
+- **Conséquences** : le moteur (tranche 3) trie les têtes avant d'écrire une opération.
+
+## D-039 : contextes de séparation de domaine
+
+- **Statut** : proposée (questions/02, T-3, tranché sans question ; précise D-005, D-019,
+  D-020)
+- **Décision** (chaînes ASCII exactes) :
+
+  | Usage | Construction |
+  |---|---|
+  | `OpId` | `blake3::derive_key("mx/v1/op-id", encodage canonique de l'opération)` |
+  | feuille de Merkle | `blake3::derive_key("mx/v1/merkle-leaf", OpId)` |
+  | nœud de Merkle | `blake3::derive_key("mx/v1/merkle-node", gauche ‖ droite)` |
+  | signature unitaire | Ed25519 sur `"mx/v1/sig-op" ‖ OpId` |
+  | signature de racine | Ed25519 sur `"mx/v1/sig-batch-root" ‖ N (u32 gros-boutiste) ‖ racine` |
+
+  Pour N = 1, la racine est la feuille et la preuve est vide.
+- **Alternative écartée** : un hachage de la concaténation `contexte ‖ données`
+  (notation d'ARCHITECTURE §3.2). `derive_key` est la séparation de domaine native de
+  BLAKE3 et fixe sans ambiguïté les vecteurs de référence.
+- **Conséquences** : changer une de ces chaînes change le format (version d'opération pour
+  `OpId` et Merkle, version d'enveloppe pour les signatures, D-019).
+
+## D-040 : disposition exacte de l'enveloppe
+
+- **Statut** : proposée (questions/02, T-4, tranché sans question ; précise D-018, D-019)
+- **Décision** :
+  - version d'enveloppe = 1 ; codes de forme : 0 signature unitaire, 1 lot entier, 2 lot
+    avec preuve ; l'opération est imbriquée comme tableau CBOR, pas en octet-chaîne ;
+  - forme 0 : `[1, 0, opération, signature: bstr(64)]` ;
+  - forme 1 : `[1, 1, [opération…], signature de racine: bstr(64)]`, 1 ≤ N ≤ 1 024 ;
+  - forme 2 : `[1, 2, opération, position: uint, N: uint, [frère: bstr(32)…], signature de
+    racine: bstr(64)]`, position < N ≤ 1 024, nombre de frères égal à la longueur du chemin
+    RFC 9162 pour (position, N) ;
+  - rejets : lot à plusieurs auteurs (D-019) ; même `OpId` deux fois dans un lot ; version
+    ou forme inconnue.
+- **Alternative écartée** : l'opération en octet-chaîne dans l'enveloppe. Le hachage se
+  ferait sur les octets reçus sans ré-encodage, mais au prix de 1 à 2 octets par opération,
+  alors que la canonicité est vérifiée de toute façon.
+- **Conséquences** : une preuve fait au plus 10 frères (N ≤ 1 024).
+
+## D-041 : `Attestation` ; `VerifiedOp` porte l'opération et son attestation ; `SignedOp` disparaît
+
+- **Statut** : proposée (questions/02, T-5, tranché sans question ; suite de D-018)
+- **Décision** :
+  - `mx-core` définit `Attestation` : `Unit(signature)` ou `BatchProof { position, N,
+    frères, signature de racine }` ;
+  - `VerifiedOp` = `{ id: OpId, op: Operation, attestation: Attestation }` ;
+  - `mx-core` définit `Envelope` (les trois formes de D-040) et la décode ; `mx-crypto`
+    transforme une `Envelope` en une ou N `VerifiedOp`, ou en erreur ;
+  - une opération reçue en lot entier est conservée avec la preuve que le récepteur a
+    calculée (`BatchProof`) : elle peut être relayée seule, en forme 2, sans re-signer ;
+  - `SignedOp` est supprimé, remplacé par `Envelope` et `Attestation`.
+- **Alternative écartée** : garder `SignedOp { op, signature }`. Il ne représente que la
+  signature unitaire et ne permet pas de relayer une opération reçue en lot.
+- **Conséquences** : le `Store` (tranche 3) stocke l'attestation avec l'opération.
+
+## D-042 : HLC : saturation du compteur et bornes
+
+- **Statut** : proposée (questions/02, T-6, tranché sans question ; précise D-008, D-022)
+- **Décision** : quand le compteur atteint 65 535 dans la même milliseconde, la partie
+  milliseconde avance de 1 et le compteur repart à 0 ; un temps physique ≥ 2⁴⁸ ms est une
+  erreur ; la fonction de réception de `mx-core` rejette un HLC au-delà de `maintenant +
+  dérive` (dérive en paramètre, 5 000 ms par défaut).
+- **Alternative écartée** : refuser d'écrire quand le compteur sature. Cela bloquerait une
+  écriture `Flash` à cause d'une rafale.
+- **Conséquences** : la monotonie stricte est garantie dans tous les cas ; l'avance prise
+  sur le temps physique reste d'une milliseconde par tranche de 65 536 écritures.
+
+## D-043 : registre : entrée, contenu, évaluation et requête
+
+- **Statut** : proposée (questions/02, T-7, tranché sans question ; précise D-026 à D-029)
+- **Décision** :
+  - construction : théâtre et liste des clés d'administration de l'ancre, en paramètres ;
+  - entrée : une `VerifiedOp` (signature déjà vérifiée par `mx-crypto`). Le registre
+    contrôle : nom `/{théâtre}/_mx/state/key/{64 hexadécimaux minuscules}` de son théâtre ;
+    classe `state` ; priorité `Flash` ; auteur dans l'ancre ; contenu valide ; clé visée non
+    faible (D-024) ; clé visée qui n'est pas une clé d'administration (D-027). Toute
+    violation est une erreur et rien n'est retenu ;
+  - contenu, en forme canonique (D-021), map à clés entières : enrôlement `{0: 0}` ;
+    révocation `{0: 1, 1: horizon}` (HLC brut, uint). Clé ou valeur inconnue : rejet ;
+  - le registre conserve toutes les opérations de registre bien formées et évalue la
+    validité à la requête : un enrôlement compte si son auteur n'est pas révoqué à son HLC ;
+    une révocation compte toujours ; plusieurs révocations : plus petit horizon ;
+    révocation définitive ;
+  - requête : « la clé K est-elle autorisée pour une opération d'HLC h ? ». Pas de borne
+    inférieure liée à l'HLC de l'enrôlement. Pour une clé d'administration, la réponse est
+    non : ses opérations de registre passent par l'entrée, pas par la requête ;
+  - les `parents` des opérations de registre sont ignorés par le registre (ils servent au
+    DAG, tranche 3).
+- **Alternatives écartées** : un registre qui vérifie lui-même les signatures (doublon de
+  `mx-crypto`) ; une borne inférieure à l'HLC d'enrôlement (un nœud écrit souvent avant
+  d'apprendre son enrôlement, à travers une partition) ; un contenu en tableau (moins
+  extensible, et la map exerce le codec de D-021).
+- **Conséquences** : l'évaluation à la requête rend la fusion triviale (union) et
+  indépendante de l'ordre de réception ; le proptest de convergence porte sur la réponse à la
+  requête.
+
+## D-044 : clés construites à partir d'une graine ; aucun aléa dans le cœur
+
+- **Statut** : proposée (questions/02, T-8, tranché sans question)
+- **Décision** : `mx-crypto` construit un signataire à partir d'une graine de 32 octets ; le
+  cœur ne génère aucune clé et ne lit aucun aléa du système. La génération de clé arrive avec
+  la façade (`matrix::identity::generate`, tranche 9). Les tests dérivent leurs clés de
+  graines fixes ; les vecteurs de clés faibles viennent des points d'ordre faible
+  d'Ed25519.
+- **Alternative écartée** : une génération de clé dans `mx-crypto` via `getrandom`. Ce
+  serait une entrée-sortie dans le cœur (D-002) et un test non déterministe.
+- **Conséquences** : `getrandom` est en liste noire (D-035).
+
+## D-045 : critères de fin de la tranche 1 et gel de `mx-ports`
+
+- **Statut** : proposée (questions/02, T-10 et T-11, tranché sans question)
+- **Décision** : en plus des critères communs (PLAN §1), la tranche 1 est finie quand :
+  - les vecteurs de référence sont commités : opération, enveloppe des trois formes, `OpId`,
+    racine et preuves pour N = 1, 2, 3, 5, 8, 10, 50, opérations de registre ;
+  - les proptest sont verts : aller-retour, rejet du non canonique, indépendance à l'ordre
+    d'insertion des maps, monotonie de l'HLC (temps physique qui recule compris), toute
+    preuve produite se vérifie et toute preuve altérée échoue, aucune signature refusée par
+    `verify_strict` n'est acceptée par la vérification groupée, convergence du registre
+    quel que soit l'ordre de réception ;
+  - le contrôle `xtask` est vert (D-035) ;
+  - `mx-ports` est figé au sens de D-031 précisée ;
+  - `docs/RESULTATS.md` est rempli selon D-033 et D-037, avec le verdict « bon / mauvais ».
+- **Alternative écartée** : laisser le planificateur déduire ces critères des décisions
+  dispersées.
+- **Conséquences** : chaque critère est couvert par au moins une issue du PRD de la
+  tranche 1.
