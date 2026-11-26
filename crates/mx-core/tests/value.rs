@@ -274,6 +274,16 @@ fn tags_are_refused() {
 }
 
 #[test]
+fn undefined_and_simple_values_are_refused() {
+    // `undefined`, `simple(16)`, `simple(255)`, seuls puis dans un tableau.
+    let items: [&[u8]; 3] = [&[0xf7], &[0xf0], &[0xf8, 0xff]];
+    for item in items {
+        assert_refused(item, CodecError::NonCanonical);
+        assert_refused(&[&[0x81], item].concat(), CodecError::NonCanonical);
+    }
+}
+
+#[test]
 fn duplicate_keys_are_refused() {
     // `{1: null, 1: null}`, puis `{1: false, 1: true}`.
     assert_refused(&[0xa2, 0x01, 0xf6, 0x01, 0xf6], CodecError::NonCanonical);
@@ -282,15 +292,14 @@ fn duplicate_keys_are_refused() {
 
 #[test]
 fn bytes_that_are_not_one_value_are_refused() {
-    // Rien, tête coupée, octets annoncés absents, texte non UTF-8, `undefined`, valeur
-    // simple, `break` isolé.
-    let cases: [&[u8]; 7] = [
+    // Rien, tête coupée, octets annoncés absents, texte non UTF-8, tête réservée, `break`
+    // isolé.
+    let cases: [&[u8]; 6] = [
         &[],
         &[0x19, 0x01],
         &[0x42, 0x00],
         &[0x61, 0xff],
-        &[0xf7],
-        &[0xf0],
+        &[0x1c],
         &[0xff],
     ];
     for bytes in cases {

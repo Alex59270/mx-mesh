@@ -84,9 +84,11 @@ impl Value {
     ///
     /// [`CodecError::NonCanonical`] si les octets ne sont pas la forme canonique de la
     /// valeur lue (taille non minimale, clés non triées ou en double, longueur indéfinie,
-    /// flottant, étiquette, octets en trop) ; [`CodecError::TooDeep`] dès qu'un conteneur
-    /// ouvre une profondeur au-delà de [`MAX_DEPTH`], sans lire la suite ;
-    /// [`CodecError::Malformed`] s'ils ne forment pas une valeur.
+    /// flottant, étiquette, `undefined` ou autre valeur simple que les booléens et `null`,
+    /// octets en trop) ; [`CodecError::TooDeep`] dès qu'un conteneur ouvre une profondeur
+    /// au-delà de [`MAX_DEPTH`], sans lire la suite ; [`CodecError::Malformed`] s'ils ne se
+    /// lisent pas comme du CBOR (entrée vide, type admis coupé, texte non UTF-8, tête
+    /// réservée, `break` isolé). Un type exclu est refusé sur sa tête, coupé ou non.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let value = Self::read(&mut Decoder::new(bytes), MAX_DEPTH)?;
         if value.bytes() != bytes {
@@ -133,7 +135,9 @@ impl Value {
                 Self::Null
             }
             // Formes CBOR bien formées que la forme canonique exclut (D-021).
-            Type::F16
+            Type::Undefined
+            | Type::Simple
+            | Type::F16
             | Type::F32
             | Type::F64
             | Type::Tag
