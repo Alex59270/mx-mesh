@@ -12,6 +12,8 @@
 //! arrivent avec les issues de la tranche 1.
 #![forbid(unsafe_code)]
 
+use std::str::FromStr;
+
 /// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id` (D-015).
 ///
 /// Exemple : `/t1/c42/state/track/7f3a`.
@@ -28,6 +30,18 @@ impl EntityName {
         &self.0
     }
 }
+
+impl FromStr for EntityName {
+    type Err = NameError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Ok(Self(name.to_owned()))
+    }
+}
+
+/// Raison du refus d'un nom d'entité (D-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameError {}
 
 /// Horodatage logique hybride sur 64 bits : 48 bits de millisecondes Unix, puis 16 bits de
 /// compteur (D-008).
