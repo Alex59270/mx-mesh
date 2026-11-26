@@ -21,8 +21,8 @@
 //!   [`Adapter`] touchent au monde extérieur, et ils ne doivent pas bloquer longtemps.
 //! - **Budgets en octets** : tout ce qui produit des octets pour le fil reçoit le budget
 //!   d'une trame et ne le dépasse jamais.
-//! - Statut : contrat **provisoire**, figé à la tranche 1. Les erreurs recevront leur
-//!   `Display` et `std::error::Error` à ce moment-là.
+//! - Statut : contrat **figé** (D-031, D-045) : tout changement passe par une décision
+//!   D-NNN. Les erreurs implémentent `Display` et `std::error::Error`.
 #![forbid(unsafe_code)]
 
 use mx_core::{
@@ -54,7 +54,7 @@ pub enum Destination {
 pub struct Outgoing {
     /// Métadonnées utilisées pour l'ordonnancement et la coalescence.
     pub meta: OpMeta,
-    /// Opération signée, encodée.
+    /// Enveloppe encodée ([`mx_core::Envelope`]) : l'opération et son attestation (D-045).
     pub bytes: Vec<u8>,
 }
 
@@ -104,7 +104,8 @@ pub struct LocalWrite {
     pub entity: EntityName,
     /// Priorité de transmission demandée.
     pub priority: Priority,
-    /// Contenu propre à la classe (valeur pour `obs`, delta pour `state`).
+    /// Contenu propre à la classe : valeur pour `obs`, opaque pour mx ; delta sous forme
+    /// canonique pour `state` (D-004, D-021).
     pub payload: Vec<u8>,
 }
 

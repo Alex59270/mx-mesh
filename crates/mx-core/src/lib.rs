@@ -118,7 +118,8 @@ pub struct Operation {
     pub class: DataClass,
     /// Priorité de transmission.
     pub priority: Priority,
-    /// Contenu propre à la classe, lui-même en CBOR déterministe.
+    /// Contenu propre à la classe. Opaque pour une `obs` écrite par l'hôte ; sous forme
+    /// canonique pour les contenus définis par mx (D-004, D-021).
     pub payload: Vec<u8>,
 }
 
@@ -231,7 +232,7 @@ pub struct OpMeta {
     pub hlc: Hlc,
     /// Auteur.
     pub author: PublicKey,
-    /// Taille encodée, signature comprise, en octets.
+    /// Taille en octets de l'enveloppe entière : opération et attestation (D-045).
     pub encoded_len: usize,
 }
 
