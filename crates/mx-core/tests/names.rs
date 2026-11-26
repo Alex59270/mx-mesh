@@ -1,6 +1,10 @@
 //! Noms d'entité (D-015), vus par l'API publique de `mx-core`.
 
-use mx_core::EntityName;
+use mx_core::{EntityName, NameError};
+
+fn refusal(name: &str) -> NameError {
+    name.parse::<EntityName>().expect_err(name)
+}
 
 #[test]
 fn accepts_the_names_of_the_glossary_and_of_d033() {
@@ -12,5 +16,72 @@ fn accepts_the_names_of_the_glossary_and_of_d033() {
     ] {
         let parsed: EntityName = name.parse().expect(name);
         assert_eq!(parsed.as_str(), name);
+    }
+}
+
+#[test]
+fn refuses_a_name_without_leading_slash() {
+    let error = refusal("t1/c42/obs/track/7f3a");
+    assert_eq!(error, NameError::MissingLeadingSlash);
+}
+
+#[test]
+fn refuses_other_than_five_segments() {
+    for (name, count) in [
+        ("/", 1),
+        ("/t1/c42/obs/track", 4),
+        ("/t1/c42/obs/track/7f3a/x", 6),
+        ("/t1/c42/obs/track/7f3a/", 6),
+    ] {
+        assert_eq!(refusal(name), NameError::SegmentCount(count), "{name}");
+    }
+}
+
+/// Nom valide dont le segment `index` est remplacé par `segment`.
+fn with_segment(index: usize, segment: &str) -> String {
+    let mut segments = ["t1", "c42", "obs", "track", "7f3a"];
+    segments[index] = segment;
+    format!("/{}", segments.join("/"))
+}
+
+#[test]
+fn refuses_an_empty_or_too_long_segment() {
+    let too_long = "a".repeat(65);
+    for index in 0..5 {
+        for (segment, len) in [("", 0), (too_long.as_str(), 65)] {
+            let name = with_segment(index, segment);
+            let expected = NameError::SegmentLength { index, len };
+            assert_eq!(refusal(&name), expected, "{name}");
+        }
+    }
+}
+
+#[test]
+fn accepts_segments_of_64_characters() {
+    let longest = "a".repeat(64);
+    for index in [0, 1, 3, 4] {
+        let name = with_segment(index, &longest);
+        assert!(name.parse::<EntityName>().is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn refuses_a_character_outside_the_grammar() {
+    for (segment, character) in [
+        ("Track", 'T'),
+        ("a.b", '.'),
+        ("a b", ' '),
+        ("a*", '*'),
+        ("$a", '$'),
+        ("a?", '?'),
+        ("a#", '#'),
+        ("été", 'é'),
+        ("a\0", '\0'),
+    ] {
+        for index in 0..5 {
+            let name = with_segment(index, segment);
+            let expected = NameError::InvalidCharacter { index, character };
+            assert_eq!(refusal(&name), expected, "{name:?}");
+        }
     }
 }

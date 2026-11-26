@@ -35,13 +35,49 @@ impl FromStr for EntityName {
     type Err = NameError;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
+        let path = name
+            .strip_prefix('/')
+            .ok_or(NameError::MissingLeadingSlash)?;
+        let segments: Vec<&str> = path.split('/').collect();
+        if segments.len() != 5 {
+            return Err(NameError::SegmentCount(segments.len()));
+        }
+        for (index, segment) in segments.iter().enumerate() {
+            let allowed = |c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-');
+            if let Some(character) = segment.chars().find(|&c| !allowed(c)) {
+                return Err(NameError::InvalidCharacter { index, character });
+            }
+            let len = segment.len();
+            if !(1..=64).contains(&len) {
+                return Err(NameError::SegmentLength { index, len });
+            }
+        }
         Ok(Self(name.to_owned()))
     }
 }
 
 /// Raison du refus d'un nom d'entité (D-015).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NameError {}
+pub enum NameError {
+    /// Le nom ne commence pas par `/`.
+    MissingLeadingSlash,
+    /// Le nom n'a pas cinq segments ; porte le nombre trouvé.
+    SegmentCount(usize),
+    /// Un segment est vide ou dépasse 64 caractères.
+    SegmentLength {
+        /// Position du segment, à partir de 0.
+        index: usize,
+        /// Longueur du segment en octets.
+        len: usize,
+    },
+    /// Un segment porte un caractère hors de `[a-z0-9_-]`, majuscules comprises.
+    InvalidCharacter {
+        /// Position du segment, à partir de 0.
+        index: usize,
+        /// Premier caractère refusé.
+        character: char,
+    },
+}
 
 /// Horodatage logique hybride sur 64 bits : 48 bits de millisecondes Unix, puis 16 bits de
 /// compteur (D-008).
