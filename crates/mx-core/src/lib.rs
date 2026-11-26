@@ -1,14 +1,15 @@
 //! Types du domaine et leur forme sur le fil (D-017) : noms d'entité, opérations,
-//! horloge logique hybride, classes et priorités ; encodage et décodage canoniques de
-//! l'opération, de l'enveloppe et des valeurs génériques (D-004, D-019, D-021).
+//! horloge logique hybride, classes et priorités, clés publiques, attestations et
+//! enveloppe ; encodage et décodage canoniques de l'opération, de l'enveloppe et des
+//! valeurs génériques (D-004, D-019, D-021).
 //!
 //! Remplace `mx-model` et `mx-codec-cbor`. L'encodage est un ensemble de fonctions, pas un
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
 //! Statut : **déclarations seulement**. La validation (grammaire des noms, D-015), l'HLC
-//! (D-008, D-022), l'`Envelope`, `UnixMillis`, les codes sur le fil (D-023) et le codec
-//! canonique arrivent avec les issues de la tranche 1.
+//! (D-008, D-022), `UnixMillis`, les codes sur le fil (D-023) et le codec canonique
+//! arrivent avec les issues de la tranche 1.
 #![forbid(unsafe_code)]
 
 /// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id` (D-015).
@@ -128,6 +129,40 @@ pub enum Attestation {
     Unit(Signature),
     /// Preuve d'inclusion dans un lot et signature de la racine du lot (D-020).
     BatchProof {
+        /// Position de la feuille dans le lot, à partir de 0.
+        position: u32,
+        /// Nombre d'opérations du lot (`N`).
+        batch_size: u32,
+        /// Hachages frères qui permettent de recalculer la racine.
+        siblings: Vec<[u8; 32]>,
+        /// Signature de la racine du lot.
+        root_signature: Signature,
+    },
+}
+
+/// Unité sur le fil qui porte une opération ou un lot avec son attestation, sous trois
+/// formes (D-018, D-019, D-040). Rien n'y est vérifié : `mx-crypto` en tire des
+/// [`VerifiedOp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Envelope {
+    /// Signature unitaire (forme 0).
+    Unit {
+        /// L'opération.
+        op: Operation,
+        /// Signature de l'opération.
+        signature: Signature,
+    },
+    /// Lot entier (forme 1) : aucune preuve ne circule.
+    Batch {
+        /// Les opérations du lot, dans l'ordre des feuilles.
+        ops: Vec<Operation>,
+        /// Signature de la racine du lot.
+        root_signature: Signature,
+    },
+    /// Lot avec preuve (forme 2) : une opération voyage seule.
+    BatchProof {
+        /// L'opération.
+        op: Operation,
         /// Position de la feuille dans le lot, à partir de 0.
         position: u32,
         /// Nombre d'opérations du lot (`N`).

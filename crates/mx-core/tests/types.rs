@@ -3,7 +3,7 @@
 //! `EntityName` n'a pas encore de constructeur (issue #6) : ce qui demande une `Operation`
 //! ou un `OpMeta` est vérifié à la compilation, par des fonctions jamais exécutées.
 
-use mx_core::{Attestation, OpId, OpMeta, Operation, PublicKey, Signature, VerifiedOp};
+use mx_core::{Attestation, Envelope, OpId, OpMeta, Operation, PublicKey, Signature, VerifiedOp};
 
 #[test]
 fn authors_are_public_keys() {
@@ -36,5 +36,26 @@ fn verified_op_carries_id_operation_and_attestation() {
         let _: OpId = verified.id();
         let _: &Operation = verified.op();
         let _: &Attestation = verified.attestation();
+    }
+}
+
+#[test]
+fn envelope_has_the_three_forms() {
+    // L'exhaustivité du `match` prouve qu'il n'y a que trois formes (D-040).
+    fn _operations(envelope: &Envelope) -> Vec<&Operation> {
+        match envelope {
+            Envelope::Unit { op, signature: _ } => vec![op],
+            Envelope::Batch {
+                ops,
+                root_signature: _,
+            } => ops.iter().collect(),
+            Envelope::BatchProof {
+                op,
+                position: _,
+                batch_size: _,
+                siblings: _,
+                root_signature: _,
+            } => vec![op],
+        }
     }
 }
