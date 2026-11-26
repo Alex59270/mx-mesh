@@ -1,7 +1,7 @@
 //! La règle de dépendance du cœur (D-035).
 
 use crate::calls;
-use crate::metadata::{Kind, Member, Workspace};
+use crate::metadata::{Dependency, Kind, Member, Workspace};
 
 /// Crates du cœur (docs/ARCHITECTURE.md §4.1).
 const CORE: [&str; 10] = [
@@ -36,6 +36,10 @@ const WHITELIST: [(&str, &[&str]); 4] = [
     ),
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
 ];
+
+/// Dépendances dont D-035 fixe aussi les features : au plus celles-ci, donc sans les
+/// features par défaut (celles d'`ed25519-dalek` ajoutent `fast`).
+const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["batch", "zeroize"])];
 
 fn whitelist(krate: &str) -> &'static [&'static str] {
     WHITELIST
@@ -97,6 +101,7 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
                 "crate `{krate}` : {rule} : `{name}` n'y figure pas"
             ));
         }
+        check_features(member, dependency, violations);
     }
     for (name, path) in workspace.tree(member) {
         if blacklisted(name) {
@@ -104,6 +109,40 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
                 "crate `{krate}` : règle 3 (liste noire de l'arbre complet) : `{name}` \
                  (chemin : {})",
                 path.join(" -> ")
+            ));
+        }
+    }
+}
+
+/// Complément de la règle 1 : les features déclarées sur la dépendance et celles que la
+/// section `[features]` du crate lui ajoute.
+fn check_features(member: &Member, dependency: &Dependency, violations: &mut Vec<String>) {
+    let Some((name, allowed)) = FEATURES.iter().find(|(name, _)| *name == dependency.name) else {
+        return;
+    };
+    let prefix = format!(
+        "crate `{}` : règle 1 (liste blanche des dépendances directes) : `{name}`",
+        member.name
+    );
+    if dependency.default_features {
+        violations.push(format!(
+            "{prefix} garde les features par défaut (`default-features = false` exigé)"
+        ));
+    }
+    let forwarded = member.enables.iter().filter_map(|value| {
+        let (target, feature) = value.split_once('/')?;
+        (target.trim_end_matches('?') == dependency.alias).then_some(feature)
+    });
+    for feature in dependency
+        .features
+        .iter()
+        .map(String::as_str)
+        .chain(forwarded)
+    {
+        if !allowed.contains(&feature) {
+            violations.push(format!(
+                "{prefix} : feature `{feature}` hors de la liste ({})",
+                allowed.join(", ")
             ));
         }
     }

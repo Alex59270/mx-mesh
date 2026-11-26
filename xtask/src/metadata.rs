@@ -19,6 +19,10 @@ pub enum Kind {
 pub struct Dependency {
     pub name: String,
     pub kind: Kind,
+    /// Nom sous lequel le crate la désigne : celui du renommage, s'il y en a un.
+    pub alias: String,
+    pub features: Vec<String>,
+    pub default_features: bool,
 }
 
 /// Crate membre du workspace.
@@ -28,6 +32,8 @@ pub struct Member {
     /// Répertoire du `Cargo.toml` du crate.
     pub root: PathBuf,
     pub dependencies: Vec<Dependency>,
+    /// Valeurs de la section `[features]`, toutes features confondues.
+    pub enables: Vec<String>,
 }
 
 pub struct Workspace {
@@ -67,13 +73,21 @@ impl Workspace {
             }
             let mut dependencies = Vec::new();
             for dependency in array(&package["dependencies"])? {
+                let name = string(&dependency["name"])?;
                 dependencies.push(Dependency {
-                    name: string(&dependency["name"])?,
+                    alias: dependency["rename"].as_str().unwrap_or(&name).to_owned(),
+                    features: strings(&dependency["features"])?,
+                    default_features: dependency["uses_default_features"] != Value::Bool(false),
+                    name,
                     kind: match dependency["kind"].as_str() {
                         Some("dev") => Kind::Test,
                         _ => Kind::Normal,
                     },
                 });
+            }
+            let mut enables = Vec::new();
+            for values in package["features"].as_object().into_iter().flatten() {
+                enables.extend(strings(values.1)?);
             }
             let manifest = PathBuf::from(string(&package["manifest_path"])?);
             members.push(Member {
@@ -81,6 +95,7 @@ impl Workspace {
                 id: string(&package["id"])?,
                 name: string(&package["name"])?,
                 dependencies,
+                enables,
             });
         }
         let mut edges = HashMap::new();
@@ -129,6 +144,10 @@ fn array(value: &Value) -> Result<&Vec<Value>, String> {
     value
         .as_array()
         .ok_or_else(|| "`cargo metadata` : tableau attendu".to_owned())
+}
+
+fn strings(value: &Value) -> Result<Vec<String>, String> {
+    array(value)?.iter().map(string).collect()
 }
 
 fn string(value: &Value) -> Result<String, String> {

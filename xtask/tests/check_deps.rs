@@ -116,7 +116,7 @@ fn d035_dependencies_pass() {
     );
     let crypto = format!(
         "[dependencies]\n{}{}{}{}ed25519-dalek = {{ path = \"../../ext/ed25519-dalek\", \
-         features = [\"batch\", \"zeroize\"] }}\n[dev-dependencies]\n{}{}",
+         default-features = false, features = [\"batch\", \"zeroize\"] }}\n[dev-dependencies]\n{}{}",
         internal("mx-core"),
         internal("mx-ports"),
         ext("blake3"),
@@ -413,6 +413,71 @@ fn nothing_depends_on_xtask() {
                 .any(|line| line.starts_with("xtask") || line.contains("dependencies.xtask")),
             "{} dépend de xtask",
             manifest.display()
+        );
+    }
+}
+
+/// Workspace d'essai où `mx-crypto` déclare `ed25519-dalek` avec la ligne donnée ;
+/// `rest` complète son `Cargo.toml`.
+fn dalek_fixture(name: &str, declaration: &str, rest: &str) -> String {
+    let crypto = format!("[dependencies]\n{declaration}\n{rest}");
+    let dalek = package(
+        "ed25519-dalek",
+        "[features]\ndefault = [\"fast\"]\nfast = []\nbatch = []\nzeroize = []\nhazmat = []\n",
+    );
+    fixture(
+        name,
+        &[
+            (
+                "crates/mx-crypto/Cargo.toml",
+                &package("mx-crypto", &crypto),
+            ),
+            ("crates/mx-crypto/src/lib.rs", ""),
+            ("ext/ed25519-dalek/Cargo.toml", &dalek),
+            ("ext/ed25519-dalek/src/lib.rs", ""),
+        ],
+    )
+}
+
+#[test]
+fn ed25519_dalek_extra_feature_fails() {
+    let manifest = dalek_fixture(
+        "dalek-extra",
+        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", default-features = false, \
+         features = [\"batch\", \"hazmat\"] }",
+        "",
+    );
+    assert_violation(
+        &manifest,
+        &["mx-crypto", "règle 1", "ed25519-dalek", "hazmat"],
+    );
+}
+
+/// Les features par défaut dépassent `batch` et `zeroize` (`fast`) : elles sont refusées.
+#[test]
+fn ed25519_dalek_default_features_fail() {
+    let manifest = dalek_fixture(
+        "dalek-default",
+        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", features = [\"batch\"] }",
+        "",
+    );
+    assert_violation(&manifest, &["mx-crypto", "règle 1", "features par défaut"]);
+}
+
+/// La section `[features]` du crate ne doit pas contourner la limite, même sous un nom de
+/// dépendance changé.
+#[test]
+fn ed25519_dalek_feature_enabled_through_features_table_fails() {
+    for (case, enabled) in [("slash", "dalek/hazmat"), ("weak", "dalek?/hazmat")] {
+        let manifest = dalek_fixture(
+            &format!("dalek-forward-{case}"),
+            "dalek = { package = \"ed25519-dalek\", path = \"../../ext/ed25519-dalek\", \
+             default-features = false, optional = true }",
+            &format!("[features]\nextra = [\"{enabled}\"]\n"),
+        );
+        assert_violation(
+            &manifest,
+            &["mx-crypto", "règle 1", "ed25519-dalek", "hazmat"],
         );
     }
 }
