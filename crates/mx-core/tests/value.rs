@@ -1,6 +1,6 @@
 //! Valeurs génériques canoniques vues par l'API publique de `mx-core` (D-021).
 
-use mx_core::{Map, Value};
+use mx_core::{CodecError, Map, Value};
 use proptest::prelude::*;
 
 /// Vecteurs de la RFC 8949, annexe A.
@@ -131,5 +131,110 @@ proptest! {
     #[test]
     fn decoding_gives_back_the_encoded_value(value in value()) {
         prop_assert_eq!(Value::decode(&value.encode()), Ok(value));
+    }
+}
+
+/// La même tête CBOR avec un argument codé sur plus d'octets que nécessaire.
+/// `extra` choisit de combien d'octets, parmi les largeurs plus grandes.
+fn widen_head(encoded: &[u8], extra: prop::sample::Index) -> Vec<u8> {
+    let (major, info) = (encoded[0] & 0xe0, encoded[0] & 0x1f);
+    let width = match info {
+        0..=23 => 0,
+        _ => 1 << (info - 24),
+    };
+    let argument = match width {
+        0 => u64::from(info),
+        _ => encoded[1..=width]
+            .iter()
+            .fold(0, |n, &b| n << 8 | u64::from(b)),
+    };
+    let wider: Vec<usize> = [1, 2, 4, 8].into_iter().filter(|&w| w > width).collect();
+    let new_width = wider[extra.index(wider.len())];
+    let mut bytes = vec![major | (24 + new_width.trailing_zeros() as u8)];
+    bytes.extend(&argument.to_be_bytes()[8 - new_width..]);
+    bytes.extend(&encoded[1 + width..]);
+    bytes
+}
+
+/// Entier, longueur ou compte d'une taille non minimale.
+fn non_minimal_head() -> impl Strategy<Value = Vec<u8>> {
+    (value(), any::<prop::sample::Index>())
+        .prop_map(|(value, extra)| (value.encode(), extra))
+        // Seuls les types majeurs 0 à 5 ont un argument ; pas sur 8 octets déjà.
+        .prop_filter("tête à élargir", |(bytes, _)| {
+            bytes[0] >> 5 <= 5 && bytes[0] & 0x1f != 27
+        })
+        .prop_map(|(bytes, extra)| widen_head(&bytes, extra))
+}
+
+/// Map dont les clés ne sont pas dans l'ordre de leurs encodages.
+fn unsorted_map() -> impl Strategy<Value = Vec<u8>> {
+    proptest::collection::btree_set(any::<u64>(), 2..8)
+        .prop_flat_map(|keys| {
+            let keys: Vec<u64> = keys.into_iter().collect();
+            Just(keys).prop_shuffle()
+        })
+        .prop_filter("déjà triées", |keys| !keys.is_sorted())
+        .prop_map(|keys| {
+            let mut bytes = vec![0xa0 | keys.len() as u8];
+            for key in keys {
+                bytes.extend(Value::Unsigned(key).encode());
+                bytes.push(0xf6);
+            }
+            bytes
+        })
+}
+
+/// Suite d'octets, texte, tableau ou map de longueur indéfinie.
+fn indefinite_length() -> impl Strategy<Value = Vec<u8>> {
+    let chunks = proptest::collection::vec(0..4_usize, 0..4);
+    (2..=5_u8, chunks).prop_map(|(major, chunks)| {
+        let mut bytes = vec![major << 5 | 31];
+        for len in chunks {
+            match major {
+                2 => bytes.extend(Value::Bytes(vec![0; len]).encode()),
+                3 => bytes.extend(text(&"a".repeat(len)).encode()),
+                4 => bytes.extend(Value::Unsigned(len as u64).encode()),
+                _ => bytes.extend([len as u8, 0xf6]),
+            }
+        }
+        bytes.push(0xff);
+        bytes
+    })
+}
+
+/// Place un élément encodé au fond de quelques tableaux et maps canoniques.
+fn nested(item: impl Strategy<Value = Vec<u8>>) -> impl Strategy<Value = Vec<u8>> {
+    // `[…]`, `{0: …}`, `{…: null}`.
+    let wrappers = proptest::collection::vec(0..3_u8, 0..4);
+    (item, wrappers).prop_map(|(mut bytes, wrappers)| {
+        for wrapper in wrappers {
+            match wrapper {
+                0 => bytes.insert(0, 0x81),
+                1 => drop(bytes.splice(0..0, [0xa1, 0x00])),
+                _ => {
+                    bytes.insert(0, 0xa1);
+                    bytes.push(0xf6);
+                }
+            }
+        }
+        bytes
+    })
+}
+
+proptest! {
+    #[test]
+    fn a_non_minimal_size_is_refused(bytes in nested(non_minimal_head())) {
+        prop_assert_eq!(Value::decode(&bytes), Err(CodecError::NonCanonical));
+    }
+
+    #[test]
+    fn unsorted_keys_are_refused(bytes in nested(unsorted_map())) {
+        prop_assert_eq!(Value::decode(&bytes), Err(CodecError::NonCanonical));
+    }
+
+    #[test]
+    fn an_indefinite_length_is_refused(bytes in nested(indefinite_length())) {
+        prop_assert_eq!(Value::decode(&bytes), Err(CodecError::NonCanonical));
     }
 }

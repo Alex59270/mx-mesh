@@ -39,13 +39,20 @@ impl Value {
         encoder.into_writer()
     }
 
-    /// Décode la forme canonique d'une valeur.
+    /// Décode une valeur donnée sous sa forme canonique, et sous aucune autre : l'entrée
+    /// entière doit se ré-encoder à l'identique.
     ///
     /// # Errors
     ///
-    /// [`CodecError::Malformed`] si les octets ne forment pas une valeur.
+    /// [`CodecError::NonCanonical`] si les octets ne sont pas la forme canonique de la
+    /// valeur lue (taille non minimale, clés non triées ou en double, longueur indéfinie,
+    /// octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas une valeur.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        Self::read(&mut Decoder::new(bytes))
+        let value = Self::read(&mut Decoder::new(bytes))?;
+        if value.encode() != bytes {
+            return Err(CodecError::NonCanonical);
+        }
+        Ok(value)
     }
 
     fn read(d: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -81,6 +88,9 @@ impl Value {
             Type::Null => {
                 d.null().map_err(malformed)?;
                 Self::Null
+            }
+            Type::BytesIndef | Type::StringIndef | Type::ArrayIndef | Type::MapIndef => {
+                return Err(CodecError::NonCanonical)
             }
             _ => return Err(CodecError::Malformed),
         })
