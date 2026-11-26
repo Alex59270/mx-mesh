@@ -1,7 +1,7 @@
 //! Types du domaine, vus par l'API publique de `mx-core`.
 //!
-//! `EntityName` n'a pas encore de constructeur (issue #6) : ce qui demande une `Operation`
-//! ou un `OpMeta` est vérifié à la compilation, par des fonctions jamais exécutées.
+//! Ce qui demande une `Operation` ou un `OpMeta` entier est vérifié à la compilation, par des
+//! fonctions jamais exécutées.
 
 use mx_core::{Attestation, Envelope, OpId, OpMeta, Operation, PublicKey, Signature, VerifiedOp};
 

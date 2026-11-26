@@ -7,26 +7,134 @@
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
-//! Statut : **déclarations seulement**. La validation (grammaire des noms, D-015), l'HLC
-//! (D-008, D-022), `UnixMillis`, les codes sur le fil (D-023) et le codec canonique
+//! Statut : validation des noms d'entité (D-015) et codes sur le fil (D-023) en place ; le
+//! reste n'est que déclarations. L'HLC (D-008, D-022), `UnixMillis` et le codec canonique
 //! arrivent avec les issues de la tranche 1.
 #![forbid(unsafe_code)]
+
+use std::cmp::Ordering;
+use std::str::FromStr;
 
 /// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id` (D-015).
 ///
 /// Exemple : `/t1/c42/state/track/7f3a`.
 ///
-/// Invariant, vérifié à la construction (tranche 1) : exactement 5 segments
-/// `[a-z0-9_-]{1,64}`, le troisième étant `obs`, `state` ou `order`. Le champ est privé pour
-/// qu'aucun nom invalide ne puisse exister.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct EntityName(String);
+/// Invariant, vérifié à la construction : exactement 5 segments `[a-z0-9_-]{1,64}`, le
+/// troisième étant `obs`, `state` ou `order`. Les champs sont privés pour qu'aucun nom
+/// invalide ne puisse exister.
+///
+/// Se construit par [`str::parse`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EntityName {
+    text: String,
+    class: DataClass,
+}
 
 impl EntityName {
     /// Forme textuelle du nom, `/` initial compris.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
     }
+
+    /// Théâtre : premier segment du nom.
+    pub fn theatre(&self) -> &str {
+        self.segment(0)
+    }
+
+    /// Cellule : deuxième segment du nom.
+    pub fn cell(&self) -> &str {
+        self.segment(1)
+    }
+
+    /// Classe de donnée, lue dans le troisième segment.
+    pub fn class(&self) -> DataClass {
+        self.class
+    }
+
+    fn segment(&self, index: usize) -> &str {
+        // Cinq segments garantis à la construction ; le `/` initial en précède un vide.
+        self.text.split('/').nth(index + 1).unwrap_or_default()
+    }
+}
+
+// Ordre écrit à la main : celui du texte seul, dont la classe découle.
+impl Ord for EntityName {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.text.cmp(&other.text)
+    }
+}
+
+impl PartialOrd for EntityName {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl FromStr for EntityName {
+    type Err = NameError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        let path = name
+            .strip_prefix('/')
+            .ok_or(NameError::MissingLeadingSlash)?;
+        // Compté sans allouer : l'entrée peut être hostile.
+        let count = path.split('/').count();
+        if count != 5 {
+            return Err(NameError::SegmentCount(count));
+        }
+        let mut parts = path.split('/');
+        let segments: [&str; 5] = std::array::from_fn(|_| parts.next().unwrap_or_default());
+        for (index, segment) in segments.iter().enumerate() {
+            let allowed = |c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-');
+            if let Some(character) = segment.chars().find(|&c| !allowed(c)) {
+                return Err(NameError::InvalidCharacter { index, character });
+            }
+            let len = segment.len();
+            if !(1..=64).contains(&len) {
+                return Err(NameError::SegmentLength { index, len });
+            }
+        }
+        let class = match segments[2] {
+            "obs" => DataClass::Obs,
+            "state" => DataClass::State,
+            "order" => DataClass::Order,
+            _ => return Err(NameError::UnknownClass),
+        };
+        Ok(Self {
+            text: name.to_owned(),
+            class,
+        })
+    }
+}
+
+/// Raison du refus d'un nom d'entité (D-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NameError {
+    /// Le nom ne commence pas par `/`.
+    #[error("le nom ne commence pas par `/`")]
+    MissingLeadingSlash,
+    /// Le nom n'a pas cinq segments ; porte le nombre trouvé.
+    #[error("{0} segments au lieu de 5")]
+    SegmentCount(usize),
+    /// Un segment est vide ou dépasse 64 caractères.
+    #[error("segment {index} : {len} octets, hors de 1 à 64")]
+    SegmentLength {
+        /// Position du segment, à partir de 0.
+        index: usize,
+        /// Longueur du segment en octets.
+        len: usize,
+    },
+    /// Un segment porte un caractère hors de `[a-z0-9_-]`, majuscules comprises.
+    #[error("segment {index} : caractère {character:?} hors de [a-z0-9_-]")]
+    InvalidCharacter {
+        /// Position du segment, à partir de 0.
+        index: usize,
+        /// Premier caractère refusé.
+        character: char,
+    },
+    /// Le troisième segment n'est ni `obs`, ni `state`, ni `order`.
+    #[error("classe inconnue : obs, state ou order attendu")]
+    UnknownClass,
 }
 
 /// Horodatage logique hybride sur 64 bits : 48 bits de millisecondes Unix, puis 16 bits de
@@ -67,6 +175,35 @@ pub enum DataClass {
     Order,
 }
 
+impl DataClass {
+    /// Code sur le fil (D-023).
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Obs => 0,
+            Self::State => 1,
+            Self::Order => 2,
+        }
+    }
+}
+
+impl TryFrom<u8> for DataClass {
+    type Error = UnknownCode;
+
+    fn try_from(code: u8) -> Result<Self, Self::Error> {
+        match code {
+            0 => Ok(Self::Obs),
+            1 => Ok(Self::State),
+            2 => Ok(Self::Order),
+            _ => Err(UnknownCode(code)),
+        }
+    }
+}
+
+/// Code sur le fil qui ne désigne aucune valeur connue (D-023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("code sur le fil inconnu : {0}")]
+pub struct UnknownCode(pub u8);
+
 /// Priorité de transmission.
 ///
 /// L'ordre dérivé suit la déclaration : `Routine` < `Immediate` < `Flash`.
@@ -78,6 +215,30 @@ pub enum Priority {
     Immediate,
     /// Passe avant tout le reste ; promeut ses parents encore en attente (D-013).
     Flash,
+}
+
+impl Priority {
+    /// Code sur le fil (D-023).
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Routine => 0,
+            Self::Immediate => 1,
+            Self::Flash => 2,
+        }
+    }
+}
+
+impl TryFrom<u8> for Priority {
+    type Error = UnknownCode;
+
+    fn try_from(code: u8) -> Result<Self, Self::Error> {
+        match code {
+            0 => Ok(Self::Routine),
+            1 => Ok(Self::Immediate),
+            2 => Ok(Self::Flash),
+            _ => Err(UnknownCode(code)),
+        }
+    }
 }
 
 /// Clé publique Ed25519, d'un nœud ou d'administration : auteur d'une opération, signataire
