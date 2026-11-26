@@ -386,15 +386,19 @@ pub struct OpMeta {
 }
 
 /// Échec de décodage (déplacé depuis `mx-ports`, D-017).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CodecError {
     /// Les octets ne forment pas une opération, ou pas une valeur générique.
+    #[error("octets mal formés")]
     Malformed,
     /// CBOR lisible mais pas sous la forme canonique : rejeté (D-004, D-021).
+    #[error("forme non canonique")]
     NonCanonical,
     /// Version de format inconnue.
+    #[error("version inconnue : {0}")]
     UnsupportedVersion(u8),
     /// Valeur générique de profondeur supérieure à [`MAX_DEPTH`] (D-046).
+    #[error("profondeur supérieure à {MAX_DEPTH}")]
     TooDeep,
 }

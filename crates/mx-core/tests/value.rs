@@ -398,3 +398,17 @@ fn decoding_stops_at_the_33rd_container() {
     assert_refused(&[0x81; 33], CodecError::TooDeep);
     assert_refused(&vec![0x81; 1_000_000], CodecError::TooDeep);
 }
+
+#[test]
+fn codec_errors_are_standard_errors_with_a_message() {
+    let cases = [
+        (CodecError::Malformed, "octets mal formés"),
+        (CodecError::NonCanonical, "forme non canonique"),
+        (CodecError::UnsupportedVersion(7), "version inconnue : 7"),
+        (CodecError::TooDeep, "profondeur supérieure à 32"),
+    ];
+    for (error, message) in cases {
+        let error: &dyn std::error::Error = &error;
+        assert_eq!(error.to_string(), message);
+    }
+}
