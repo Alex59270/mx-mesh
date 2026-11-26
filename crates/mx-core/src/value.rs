@@ -1,0 +1,196 @@
+//! Valeurs génériques et leur forme canonique (D-021).
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+
+use minicbor::data::{Int, Type};
+use minicbor::decode::Decoder;
+use minicbor::encode::{Encoder, Error};
+
+use crate::CodecError;
+
+/// Nombre maximal de tableaux et de maps emboîtés qu'accepte [`Value::decode`] : borne la
+/// pile qu'une entrée hostile peut consommer.
+pub const MAX_VALUE_DEPTH: usize = 32;
+
+/// Valeur CBOR générique des contenus définis par mx : ni flottant ni étiquette (D-021).
+///
+/// [`encode`](Value::encode) ne borne pas l'imbrication : au-delà de [`MAX_VALUE_DEPTH`],
+/// les octets produits sont refusés au décodage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    /// Entier positif ou nul.
+    Unsigned(u64),
+    /// Entier strictement négatif : `Negative(n)` vaut `-1 - n`.
+    Negative(u64),
+    /// Suite d'octets.
+    Bytes(Vec<u8>),
+    /// Texte UTF-8.
+    Text(String),
+    /// Tableau.
+    Array(Vec<Value>),
+    /// Map.
+    Map(Map),
+    /// Booléen.
+    Bool(bool),
+    /// `null`.
+    Null,
+}
+
+impl Value {
+    /// Forme canonique de la valeur.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut encoder = Encoder::new(Vec::new());
+        // L'écriture dans un `Vec` ne peut pas échouer.
+        let _ = self.write(&mut encoder);
+        encoder.into_writer()
+    }
+
+    /// Décode une valeur donnée sous sa forme canonique, et sous aucune autre : l'entrée
+    /// entière doit se ré-encoder à l'identique.
+    ///
+    /// # Errors
+    ///
+    /// [`CodecError::NonCanonical`] si les octets ne sont pas la forme canonique de la
+    /// valeur lue (taille non minimale, clés non triées ou en double, longueur indéfinie,
+    /// flottant, étiquette, octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas
+    /// une valeur ou emboîtent plus de [`MAX_VALUE_DEPTH`] tableaux et maps.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let value = Self::read(&mut Decoder::new(bytes), MAX_VALUE_DEPTH)?;
+        if value.encode() != bytes {
+            return Err(CodecError::NonCanonical);
+        }
+        Ok(value)
+    }
+
+    /// `depth` : nombre de tableaux et de maps qui peuvent encore s'ouvrir.
+    fn read(d: &mut Decoder<'_>, depth: usize) -> Result<Self, CodecError> {
+        Ok(match d.datatype().map_err(malformed)? {
+            Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
+                Self::Unsigned(d.u64().map_err(malformed)?)
+            }
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::Int => {
+                let n = i128::from(d.int().map_err(malformed)?);
+                Self::Negative(u64::try_from(-1 - n).map_err(|_| CodecError::Malformed)?)
+            }
+            Type::Bytes => Self::Bytes(d.bytes().map_err(malformed)?.to_vec()),
+            Type::String => Self::Text(d.str().map_err(malformed)?.to_owned()),
+            Type::Array => {
+                let depth = depth.checked_sub(1).ok_or(CodecError::Malformed)?;
+                let len = d.array().map_err(malformed)?.ok_or(CodecError::Malformed)?;
+                // Rien n'est réservé d'avance : la longueur annoncée peut mentir.
+                let mut items = Vec::new();
+                for _ in 0..len {
+                    items.push(Self::read(d, depth)?);
+                }
+                Self::Array(items)
+            }
+            Type::Map => {
+                let depth = depth.checked_sub(1).ok_or(CodecError::Malformed)?;
+                let len = d.map().map_err(malformed)?.ok_or(CodecError::Malformed)?;
+                let mut map = Map::new();
+                for _ in 0..len {
+                    let key = Self::read(d, depth)?;
+                    map.insert(key, Self::read(d, depth)?);
+                }
+                Self::Map(map)
+            }
+            Type::Bool => Self::Bool(d.bool().map_err(malformed)?),
+            Type::Null => {
+                d.null().map_err(malformed)?;
+                Self::Null
+            }
+            // Formes CBOR bien formées que la forme canonique exclut (D-021).
+            Type::F16
+            | Type::F32
+            | Type::F64
+            | Type::Tag
+            | Type::BytesIndef
+            | Type::StringIndef
+            | Type::ArrayIndef
+            | Type::MapIndef => return Err(CodecError::NonCanonical),
+            _ => return Err(CodecError::Malformed),
+        })
+    }
+
+    fn write(&self, e: &mut Encoder<Vec<u8>>) -> Result<(), Error<Infallible>> {
+        match self {
+            Self::Unsigned(n) => e.u64(*n)?,
+            Self::Negative(n) => e.int(negative(*n))?,
+            Self::Bytes(bytes) => e.bytes(bytes)?,
+            Self::Text(text) => e.str(text)?,
+            Self::Array(items) => {
+                e.array(items.len() as u64)?;
+                for item in items {
+                    item.write(e)?;
+                }
+                e
+            }
+            Self::Map(map) => {
+                e.map(map.len() as u64)?;
+                for (key, (_, value)) in &map.0 {
+                    e.writer_mut().extend_from_slice(key);
+                    value.write(e)?;
+                }
+                e
+            }
+            Self::Bool(b) => e.bool(*b)?,
+            Self::Null => e.null()?,
+        };
+        Ok(())
+    }
+}
+
+fn malformed(_: minicbor::decode::Error) -> CodecError {
+    CodecError::Malformed
+}
+
+/// Map à clés uniques, rangées dans l'ordre de leur forme canonique (RFC 8949 §4.2.1) :
+/// l'ordre d'insertion ne se voit pas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Map(BTreeMap<Vec<u8>, (Value, Value)>);
+
+impl Map {
+    /// Map vide.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Associe `value` à `key` et rend la valeur remplacée, s'il y en avait une.
+    pub fn insert(&mut self, key: Value, value: Value) -> Option<Value> {
+        self.0
+            .insert(key.encode(), (key, value))
+            .map(|(_, replaced)| replaced)
+    }
+
+    /// Valeur associée à `key`.
+    pub fn get(&self, key: &Value) -> Option<&Value> {
+        self.0.get(&key.encode()).map(|(_, value)| value)
+    }
+
+    /// Nombre d'entrées.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Vrai si la map n'a aucune entrée.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FromIterator<(Value, Value)> for Map {
+    fn from_iter<I: IntoIterator<Item = (Value, Value)>>(entries: I) -> Self {
+        let mut map = Self::new();
+        for (key, value) in entries {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+/// L'entier `-1 - n`.
+fn negative(n: u64) -> Int {
+    // De -2⁶⁴ à -1 : toujours dans le domaine de `Int`.
+    Int::try_from(-1 - i128::from(n)).expect("entre -2⁶⁴ et -1")
+}

@@ -7,14 +7,17 @@
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
-//! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023) et HLC (D-008,
-//! D-022, D-042) en place ; le reste n'est que déclarations. Le codec canonique arrive avec
-//! les issues de la tranche 1.
+//! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023), HLC (D-008,
+//! D-022, D-042) et forme canonique des valeurs génériques (D-021) en place ; le reste n'est
+//! que déclarations. Le codec de l'opération et de l'enveloppe arrive avec les issues de la
+//! tranche 1.
 #![forbid(unsafe_code)]
 
 mod hlc;
+mod value;
 
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
+pub use value::{Map, Value, MAX_VALUE_DEPTH};
 
 use std::cmp::Ordering;
 use std::str::FromStr;
@@ -386,9 +389,9 @@ pub struct OpMeta {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CodecError {
-    /// Les octets ne forment pas une opération.
+    /// Les octets ne forment pas une opération, ou pas une valeur générique.
     Malformed,
-    /// Opération valide mais pas sous sa forme canonique : rejetée (D-004).
+    /// CBOR lisible mais pas sous la forme canonique : rejeté (D-004, D-021).
     NonCanonical,
     /// Version de format inconnue.
     UnsupportedVersion(u8),
