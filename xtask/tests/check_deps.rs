@@ -186,3 +186,71 @@ fn rule_2_dev_dependency_outside_test_list_fails() {
     );
     assert_violation(&manifest, &["mx-core", "règle 2", "criterion"]);
 }
+
+/// `minicbor` est autorisé en direct ; ce qu'il tire ne doit pas être en liste noire.
+#[test]
+fn rule_3_blacklisted_crate_in_tree_fails() {
+    for banned in [
+        "tokio",
+        "async-std",
+        "zenoh-link",
+        "redb",
+        "sled",
+        "rocksdb",
+        "hydris-sdk",
+        "getrandom",
+    ] {
+        let middle = format!("[dependencies]\n{banned} = {{ path = \"../{banned}\" }}\n");
+        let banned_dir = format!("ext/{banned}/Cargo.toml");
+        let banned_lib = format!("ext/{banned}/src/lib.rs");
+        let manifest = fixture(
+            &format!("rule3-{banned}"),
+            &[
+                (
+                    "crates/mx-core/Cargo.toml",
+                    &package(
+                        "mx-core",
+                        "[dependencies]\nminicbor = { path = \"../../ext/minicbor\" }\n",
+                    ),
+                ),
+                ("crates/mx-core/src/lib.rs", ""),
+                ("ext/minicbor/Cargo.toml", &package("minicbor", &middle)),
+                ("ext/minicbor/src/lib.rs", ""),
+                (&banned_dir, &package(banned, "")),
+                (&banned_lib, ""),
+            ],
+        );
+        assert_violation(&manifest, &["mx-core", "règle 3", banned]);
+    }
+}
+
+/// `proptest` tire `getrandom` : l'arbre contrôlé est celui de la construction, pas celui
+/// des tests.
+#[test]
+fn rule_3_ignores_dev_dependencies_of_the_tree() {
+    let manifest = fixture(
+        "rule3-dev",
+        &[
+            (
+                "crates/mx-core/Cargo.toml",
+                &package(
+                    "mx-core",
+                    "[dev-dependencies]\nproptest = { path = \"../../ext/proptest\" }\n",
+                ),
+            ),
+            ("crates/mx-core/src/lib.rs", ""),
+            (
+                "ext/proptest/Cargo.toml",
+                &package(
+                    "proptest",
+                    "[dependencies]\ngetrandom = { path = \"../getrandom\" }\n",
+                ),
+            ),
+            ("ext/proptest/src/lib.rs", ""),
+            ("ext/getrandom/Cargo.toml", &package("getrandom", "")),
+            ("ext/getrandom/src/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

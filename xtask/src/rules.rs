@@ -48,6 +48,16 @@ fn allowed_in_tests(krate: &str, dependency: &str) -> bool {
     dependency == "proptest" || (krate == "mx-crypto" && dependency == "criterion")
 }
 
+/// Liste noire, contrôlée sur l'arbre de construction complet (D-035) : runtimes,
+/// stockages, Zenoh, HYDRIS et l'aléa du système (D-002, D-044).
+fn blacklisted(name: &str) -> bool {
+    matches!(
+        name,
+        "tokio" | "async-std" | "redb" | "sled" | "rocksdb" | "getrandom"
+    ) || name.starts_with("zenoh")
+        || name.contains("hydris")
+}
+
 /// Rend un message par violation, nommant le crate et la règle.
 pub fn check(workspace: &Workspace) -> Vec<String> {
     let mut violations = Vec::new();
@@ -71,6 +81,15 @@ pub fn check(workspace: &Workspace) -> Vec<String> {
             if !allowed {
                 violations.push(format!(
                     "crate `{krate}` : {rule} : `{name}` n'y figure pas"
+                ));
+            }
+        }
+        for (name, path) in workspace.tree(member) {
+            if blacklisted(name) {
+                violations.push(format!(
+                    "crate `{krate}` : règle 3 (liste noire de l'arbre complet) : `{name}` \
+                     (chemin : {})",
+                    path.join(" -> ")
                 ));
             }
         }

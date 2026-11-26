@@ -1,5 +1,6 @@
 //! Lecture du workspace par `cargo metadata`.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::process::Command;
 
@@ -22,12 +23,17 @@ pub struct Dependency {
 
 /// Crate membre du workspace.
 pub struct Member {
+    id: String,
     pub name: String,
     pub dependencies: Vec<Dependency>,
 }
 
 pub struct Workspace {
     pub members: Vec<Member>,
+    /// Nom de chaque paquet résolu, par identifiant.
+    names: HashMap<String, String>,
+    /// Arêtes résolues qui entrent dans la construction (normales et de build).
+    edges: HashMap<String, Vec<String>>,
 }
 
 impl Workspace {
@@ -51,7 +57,9 @@ impl Workspace {
 
         let ids = array(&json["workspace_members"])?;
         let mut members = Vec::new();
+        let mut names = HashMap::new();
         for package in array(&json["packages"])? {
+            names.insert(string(&package["id"])?, string(&package["name"])?);
             if !ids.contains(&package["id"]) {
                 continue;
             }
@@ -66,11 +74,50 @@ impl Workspace {
                 });
             }
             members.push(Member {
+                id: string(&package["id"])?,
                 name: string(&package["name"])?,
                 dependencies,
             });
         }
-        Ok(Self { members })
+        let mut edges = HashMap::new();
+        for node in array(&json["resolve"]["nodes"])? {
+            let mut built = Vec::new();
+            for dependency in array(&node["deps"])? {
+                // `kind` vaut `null` (normale), `"build"` ou `"dev"`.
+                if array(&dependency["dep_kinds"])?
+                    .iter()
+                    .any(|kind| kind["kind"].as_str() != Some("dev"))
+                {
+                    built.push(string(&dependency["pkg"])?);
+                }
+            }
+            edges.insert(string(&node["id"])?, built);
+        }
+        Ok(Self {
+            members,
+            names,
+            edges,
+        })
+    }
+
+    /// Arbre de construction complet d'un membre : pour chaque paquet atteint, son nom et
+    /// la chaîne de noms qui y mène depuis le membre (parcours en largeur : la plus courte).
+    pub fn tree<'a>(&'a self, member: &'a Member) -> Vec<(&'a str, Vec<&'a str>)> {
+        let mut seen = HashSet::from([member.id.as_str()]);
+        let mut queue = VecDeque::from([(member.id.as_str(), vec![member.name.as_str()])]);
+        let mut tree = Vec::new();
+        while let Some((id, path)) = queue.pop_front() {
+            for next in self.edges.get(id).into_iter().flatten() {
+                if seen.insert(next) {
+                    let mut path = path.clone();
+                    let name = self.names.get(next).map_or("?", String::as_str);
+                    path.push(name);
+                    tree.push((name, path.clone()));
+                    queue.push_back((next, path));
+                }
+            }
+        }
+        tree
     }
 }
 
