@@ -121,29 +121,63 @@ pub struct Operation {
     pub payload: Vec<u8>,
 }
 
-/// Opération accompagnée de la signature de son auteur.
-///
-/// Les trois formes de signature (unitaire, lot entier, lot avec preuve, D-018) et
-/// l'`Envelope` (D-019) seront définies à la tranche 1.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignedOp {
-    /// L'opération signée.
-    pub op: Operation,
-    /// Signature Ed25519 de l'auteur.
-    pub signature: Signature,
+/// Ce qui prouve qu'une opération vient de son auteur (D-018, D-041).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Attestation {
+    /// Signature unitaire de l'opération.
+    Unit(Signature),
+    /// Preuve d'inclusion dans un lot et signature de la racine du lot (D-020).
+    BatchProof {
+        /// Position de la feuille dans le lot, à partir de 0.
+        position: u32,
+        /// Nombre d'opérations du lot (`N`).
+        batch_size: u32,
+        /// Hachages frères qui permettent de recalculer la racine.
+        siblings: Vec<[u8; 32]>,
+        /// Signature de la racine du lot.
+        root_signature: Signature,
+    },
 }
 
-/// Opération dont la signature a été vérifiée et dont l'identifiant a été calculé.
+/// Opération dont l'attestation a été vérifiée et dont l'identifiant a été calculé.
 ///
-/// Seul ce type entre dans le `Store` : rien n'est stocké ni relayé sans vérification.
-/// Invariant : construit uniquement par la vérification de `mx-crypto`, via
-/// `VerifiedOp::assume_verified` (D-025, tranche 1).
+/// Seul ce type entre dans le `Store` : rien n'est stocké ni relayé sans vérification. Les
+/// champs sont privés : le seul constructeur est [`VerifiedOp::assume_verified`] (D-025).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedOp {
+    id: OpId,
+    op: Operation,
+    attestation: Attestation,
+}
+
+impl VerifiedOp {
+    /// Construit une opération vérifiée **sans rien vérifier**.
+    ///
+    /// L'appelant s'engage sur deux points : `id` est l'identifiant calculé de `op`
+    /// (D-005), et `attestation` a été vérifiée pour cet identifiant et pour l'auteur de
+    /// `op`. Réservé à `mx-crypto` et au code de test (D-025).
+    pub fn assume_verified(id: OpId, op: Operation, attestation: Attestation) -> Self {
+        Self {
+            id,
+            op,
+            attestation,
+        }
+    }
+
     /// Identifiant calculé de l'opération.
-    pub id: OpId,
-    /// L'opération et sa signature.
-    pub signed: SignedOp,
+    pub fn id(&self) -> OpId {
+        self.id
+    }
+
+    /// L'opération.
+    pub fn op(&self) -> &Operation {
+        &self.op
+    }
+
+    /// L'attestation vérifiée, conservée pour pouvoir relayer l'opération (D-018).
+    pub fn attestation(&self) -> &Attestation {
+        &self.attestation
+    }
 }
 
 /// Métadonnées d'une opération, sans son contenu : ce dont l'ordonnanceur et la garde ont
