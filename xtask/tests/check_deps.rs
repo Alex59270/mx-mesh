@@ -819,3 +819,69 @@ fn inner_path_attribute_in_a_macro_fails() {
         assert_violation(&manifest, &["mx-dag", "règle 4", "#[path]", "src/lib.rs:1"]);
     }
 }
+
+/// Une cible de production dont la source n'est pas lue échappe à la règle 4.
+#[test]
+fn production_target_outside_the_checked_files_fails() {
+    for (case, section, file) in [
+        (
+            "lib-tests",
+            "[lib]\npath = \"tests/lib.rs\"\n",
+            "tests/lib.rs",
+        ),
+        (
+            "bin-benches",
+            "[[bin]]\nname = \"b\"\npath = \"benches/main.rs\"\n",
+            "benches/main.rs",
+        ),
+        (
+            "outside",
+            "[lib]\npath = \"../shared.rs\"\n",
+            "../shared.rs",
+        ),
+        ("extension", "[lib]\npath = \"src/lib.in\"\n", "src/lib.in"),
+        ("build", "build = \"tests/build.rs\"\n", "tests/build.rs"),
+    ] {
+        // `build` est une clé de `[package]` : la section suit directement l'en-tête.
+        let cargo_toml = package("mx-dag", section);
+        let source = format!("crates/mx-dag/{file}");
+        let manifest = fixture(
+            &format!("target-{case}"),
+            &[
+                ("crates/mx-dag/Cargo.toml", &cargo_toml),
+                ("crates/mx-dag/src/lib.rs", ""),
+                (&source, "fn main() {}"),
+            ],
+        );
+        assert_violation(&manifest, &["mx-dag", "règle 4", "cible", file]);
+    }
+}
+
+#[test]
+fn production_targets_in_checked_files_and_test_targets_pass() {
+    let call = "fn f() { VerifiedOp::assume_verified(); }";
+    let outside_core = package("mx-sim", "[lib]\npath = \"tests/lib.rs\"\n");
+    let manifest = fixture(
+        "target-allowed",
+        &[
+            (
+                "crates/mx-dag/Cargo.toml",
+                &package(
+                    "mx-dag",
+                    "[lib]\npath = \"./src/entry.rs\"\n\
+                     [[test]]\nname = \"t\"\npath = \"tests/it.rs\"\n\
+                     [[bench]]\nname = \"b\"\npath = \"benches/b.rs\"\n",
+                ),
+            ),
+            // `entry.rs` est une racine : ses modules sont à côté de lui.
+            ("crates/mx-dag/src/entry.rs", "#[cfg(test)] mod support;"),
+            ("crates/mx-dag/src/support.rs", call),
+            ("crates/mx-dag/tests/it.rs", call),
+            ("crates/mx-dag/benches/b.rs", call),
+            ("crates/mx-sim/Cargo.toml", &outside_core),
+            ("crates/mx-sim/tests/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

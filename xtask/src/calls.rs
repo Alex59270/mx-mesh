@@ -27,10 +27,18 @@ pub enum Finding {
     PathAttribute,
     /// Macro `include!`, appelée ou importée, dans un crate du cœur.
     IncludeMacro,
+    /// Cible de production d'un crate du cœur dont la source n'est pas lue.
+    UncheckedTarget,
 }
 
-/// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne`.
-pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, String)>, String> {
+/// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne` (sans
+/// ligne pour une cible). `sources` : racines des cibles hors tests et bancs d'essai.
+pub fn forbidden(
+    krate: &str,
+    root: &Path,
+    sources: &[PathBuf],
+    core: bool,
+) -> Result<Vec<(Finding, String)>, String> {
     let mut files = Vec::new();
     for entry in entries(root)? {
         let name = entry.file_name().and_then(|name| name.to_str());
@@ -53,8 +61,14 @@ pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, S
         if in_test {
             test_paths.push(file.clone());
         }
+        // Une racine de cible cherche ses modules à côté d'elle, quel que soit son nom.
+        let module_dir = if sources.contains(file) {
+            file.parent().unwrap_or(root).to_path_buf()
+        } else {
+            module_dir(file)
+        };
         let mut scan = Scan {
-            module_dir: module_dir(file),
+            module_dir,
             in_test,
             found: Vec::new(),
             test_paths: &mut test_paths,
@@ -63,6 +77,11 @@ pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, S
         found.extend(scan.found.into_iter().map(|finding| (file, finding)));
     }
 
+    let unchecked = sources
+        .iter()
+        .filter(|source| core && !files.contains(source))
+        .map(|source| (Finding::UncheckedTarget, relative(root, source)));
+
     // Pour `mx-crypto`, `src/` est l'appelant légitime.
     let caller = (krate == "mx-crypto").then(|| root.join("src"));
     Ok(found
@@ -70,14 +89,17 @@ pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, S
         .filter(|(file, _)| !test_paths.iter().any(|test| file.starts_with(test)))
         .filter(|(file, (finding, _))| match finding {
             Finding::Call => !caller.as_ref().is_some_and(|src| file.starts_with(src)),
-            Finding::PathAttribute | Finding::IncludeMacro => core,
+            Finding::PathAttribute | Finding::IncludeMacro | Finding::UncheckedTarget => core,
         })
-        .map(|(file, (finding, line))| {
-            let relative = file.strip_prefix(root).unwrap_or(file);
-            let relative = relative.to_string_lossy().replace('\\', "/");
-            (finding, format!("{relative}:{line}"))
-        })
+        .map(|(file, (finding, line))| (finding, format!("{}:{line}", relative(root, file))))
+        .chain(unchecked)
         .collect())
+}
+
+/// Chemin relatif au crate, séparé par des `/`.
+fn relative(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
