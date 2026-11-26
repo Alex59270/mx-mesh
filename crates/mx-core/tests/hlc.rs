@@ -2,6 +2,7 @@
 //! (D-008, D-022, D-042).
 
 use mx_core::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
+use proptest::prelude::*;
 
 #[test]
 fn first_local_write_takes_the_physical_time_with_counter_zero() {
@@ -129,4 +130,53 @@ fn an_unbounded_drift_does_not_overflow() {
         Hlc::default().receive(hlc(NOW, 0), UnixMillis(NOW), u64::MAX),
         Ok(hlc(NOW, 1))
     );
+}
+
+/// Pas d'une suite aléatoire : temps physique local, et HLC reçu s'il s'agit d'une
+/// réception.
+#[derive(Debug, Clone)]
+struct Step {
+    /// Écart au temps `NOW`, reculs compris.
+    clock: i64,
+    /// Écart des millisecondes reçues au temps physique, et compteur reçu.
+    remote: Option<(i64, u16)>,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    // Peu de valeurs distinctes pour que les égalités et les compteurs saturés arrivent.
+    let counter = prop_oneof![Just(0), Just(u16::MAX), any::<u16>()];
+    let offset = prop_oneof![-3..=3_i64, -20_000..=20_000_i64];
+    (offset.clone(), proptest::option::of((offset, counter)))
+        .prop_map(|(clock, remote)| Step { clock, remote })
+}
+
+proptest! {
+    #[test]
+    fn produced_hlcs_are_strictly_increasing(steps in proptest::collection::vec(step(), 1..200)) {
+        let mut last = Hlc::default();
+        for step in steps {
+            let now = NOW.saturating_add_signed(step.clock);
+            let result = match step.remote {
+                None => last.local_write(UnixMillis(now)),
+                Some((ahead, counter)) => {
+                    let remote_millis = now.saturating_add_signed(ahead);
+                    let remote = hlc(remote_millis, counter);
+                    let result = last.receive(remote, UnixMillis(now), DEFAULT_MAX_DRIFT_MS);
+                    if remote_millis > now + DEFAULT_MAX_DRIFT_MS {
+                        let refused = matches!(result, Err(HlcError::DriftExceeded { .. }));
+                        prop_assert!(refused, "{result:?}");
+                        continue;
+                    }
+                    if let Ok(next) = result {
+                        prop_assert!(next > remote);
+                    }
+                    result
+                }
+            };
+            let next = result.unwrap();
+            prop_assert!(next > last);
+            prop_assert!(next >= hlc(now, 0));
+            last = next;
+        }
+    }
 }

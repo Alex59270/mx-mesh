@@ -7,9 +7,9 @@
 //! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
-//! Statut : validation des noms d'entité (D-015) et codes sur le fil (D-023) en place ; le
-//! reste n'est que déclarations. L'HLC (D-008, D-022), `UnixMillis` et le codec canonique
-//! arrivent avec les issues de la tranche 1.
+//! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023) et HLC (D-008,
+//! D-022, D-042) en place ; le reste n'est que déclarations. Le codec canonique arrive avec
+//! les issues de la tranche 1.
 #![forbid(unsafe_code)]
 
 mod hlc;
