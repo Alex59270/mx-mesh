@@ -668,10 +668,22 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     |---|---|---|
     | `mx-core` | — | `minicbor`, `thiserror` |
     | `mx-ports` | `mx-core` | `thiserror` |
-    | `mx-crypto` | `mx-core`, `mx-ports` | `blake3`, `ed25519-dalek` (`batch`, `zeroize`), `thiserror` |
+    | `mx-crypto` | `mx-core`, `mx-ports` | `blake3`, `ed25519-dalek` (`batch`, `fast`, `zeroize`), `thiserror` |
     | `mx-registry` | `mx-core`, `mx-crypto` | `thiserror` |
 
   - dépendances de test : `proptest` partout ; `criterion` dans `mx-crypto` seulement.
+  - *Amendement du 2026-11-26 (relecture de la PR #20, choix de l'utilisateur)* :
+    - **features** : quand la liste blanche nomme des features entre parenthèses,
+      `default-features = false` est obligatoire et seules les features listées une à une
+      sont permises ; toute autre feature, explicite ou par défaut, est refusée ;
+    - **`fast`** est autorisée pour `ed25519-dalek` : elle active les tables précalculées
+      de `curve25519-dalek`, sans lesquelles génération de clé et signature sont nettement
+      plus lentes et la mesure D-037 serait pessimiste. C'est du calcul pur (ni
+      entrée-sortie, ni `getrandom`) ; son coût est de quelques dizaines de Kio de tables
+      statiques. `docs/RESULTATS.md` indiquera les features utilisées pour la mesure
+      D-037 ;
+    - **`build-dependencies`** : celles des crates du cœur sont soumises à la même liste
+      blanche que les dépendances directes normales (choix validé en relecture).
 - **Alternatives écartées** : `cargo deny` plus un script pour D-025 (outil externe, règle
   en deux langages) ; un test d'intégration dans `mx-core` (responsabilité étrangère au
   crate).
