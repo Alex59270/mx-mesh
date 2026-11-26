@@ -159,6 +159,51 @@ fn sets_path(attribute: &syn::Meta) -> bool {
         && arguments.any(sets_path)
 }
 
+/// Attributs d'un élément, quel que soit son genre.
+fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
+    use syn::Item;
+    match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::ExternCrate(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::ForeignMod(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Macro(item) => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::TraitAlias(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn impl_item_attributes(item: &syn::ImplItem) -> &[syn::Attribute] {
+    use syn::ImplItem;
+    match item {
+        ImplItem::Const(item) => &item.attrs,
+        ImplItem::Fn(item) => &item.attrs,
+        ImplItem::Type(item) => &item.attrs,
+        ImplItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
+fn trait_item_attributes(item: &syn::TraitItem) -> &[syn::Attribute] {
+    use syn::TraitItem;
+    match item {
+        TraitItem::Const(item) => &item.attrs,
+        TraitItem::Fn(item) => &item.attrs,
+        TraitItem::Type(item) => &item.attrs,
+        TraitItem::Macro(item) => &item.attrs,
+        _ => &[],
+    }
+}
+
 struct Scan<'a> {
     /// Répertoire des sous-modules à l'endroit visité.
     module_dir: PathBuf,
@@ -222,43 +267,37 @@ impl Scan<'_> {
 }
 
 impl<'ast> Visit<'ast> for Scan<'_> {
-    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-        self.scoped(&item.attrs, |scan| visit::visit_item_fn(scan, item));
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        self.scoped(item_attributes(item), |scan| visit::visit_item(scan, item));
     }
 
-    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-        self.scoped(&item.attrs, |scan| visit::visit_item_impl(scan, item));
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        self.scoped(impl_item_attributes(item), |scan| {
+            visit::visit_impl_item(scan, item);
+        });
     }
 
-    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-        self.scoped(&item.attrs, |scan| visit::visit_impl_item_fn(scan, item));
-    }
-
-    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
-        self.scoped(&item.attrs, |scan| visit::visit_item_trait(scan, item));
-    }
-
-    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
-        self.scoped(&item.attrs, |scan| visit::visit_trait_item_fn(scan, item));
+    fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
+        self.scoped(trait_item_attributes(item), |scan| {
+            visit::visit_trait_item(scan, item);
+        });
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        self.scoped(&item.attrs, |scan| {
-            for attribute in &item.attrs {
-                if sets_path(&attribute.meta) {
-                    scan.report(Finding::PathAttribute, attribute.pound_token.span);
-                }
+        for attribute in &item.attrs {
+            if sets_path(&attribute.meta) {
+                self.report(Finding::PathAttribute, attribute.pound_token.span);
             }
-            let name = item.ident.to_string();
-            if item.content.is_none() && scan.in_test {
-                scan.test_paths
-                    .push(scan.module_dir.join(format!("{name}.rs")));
-                scan.test_paths.push(scan.module_dir.join(&name));
-            }
-            scan.module_dir.push(&name);
-            visit::visit_item_mod(scan, item);
-            scan.module_dir.pop();
-        });
+        }
+        let name = item.ident.to_string();
+        if item.content.is_none() && self.in_test {
+            self.test_paths
+                .push(self.module_dir.join(format!("{name}.rs")));
+            self.test_paths.push(self.module_dir.join(&name));
+        }
+        self.module_dir.push(&name);
+        visit::visit_item_mod(self, item);
+        self.module_dir.pop();
     }
 
     fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {

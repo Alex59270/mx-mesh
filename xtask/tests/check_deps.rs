@@ -625,3 +625,66 @@ fn ed25519_dalek_listed_features_pass() {
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));
 }
+
+/// Un workspace d'essai à un crate `mx-dag` de source `source` passe le contrôle.
+fn assert_dag_passes(case: &str, source: &str) {
+    let manifest = fixture(
+        case,
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", source),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{case} : {}", stderr(&output));
+}
+
+/// Le même, mais le contrôle échoue en nommant la règle 4 à la ligne 1.
+fn assert_dag_call_fails(case: &str, source: &str) {
+    let manifest = fixture(
+        case,
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", source),
+        ],
+    );
+    assert_violation(
+        &manifest,
+        &["mx-dag", "règle 4", "assume_verified", "src/lib.rs:1"],
+    );
+}
+
+#[test]
+fn rule_4_allows_cfg_test_constants_and_statics() {
+    for (case, source) in [
+        ("const", "#[cfg(test)] const A: Op = VerifiedOp::assume_verified();"),
+        ("static", "#[cfg(test)] static A: Op = VerifiedOp::assume_verified();"),
+        (
+            "impl-const",
+            "impl S { #[cfg(test)] const A: Op = VerifiedOp::assume_verified(); }",
+        ),
+        (
+            "trait-const",
+            "trait T { #[cfg(test)] const A: Op = VerifiedOp::assume_verified(); }",
+        ),
+    ] {
+        assert_dag_passes(&format!("cfg-{case}"), source);
+    }
+}
+
+#[test]
+fn rule_4_still_refuses_constants_outside_test_code() {
+    for (case, source) in [
+        ("const", "const A: Op = VerifiedOp::assume_verified();"),
+        (
+            "static",
+            "#[cfg(not(test))] static A: Op = VerifiedOp::assume_verified();",
+        ),
+        (
+            "impl-const",
+            "impl S { #[cfg(any(test, unix))] const A: Op = VerifiedOp::assume_verified(); }",
+        ),
+    ] {
+        assert_dag_call_fails(&format!("nocfg-{case}"), source);
+    }
+}
