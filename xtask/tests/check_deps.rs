@@ -657,8 +657,14 @@ fn assert_dag_call_fails(case: &str, source: &str) {
 #[test]
 fn rule_4_allows_cfg_test_constants_and_statics() {
     for (case, source) in [
-        ("const", "#[cfg(test)] const A: Op = VerifiedOp::assume_verified();"),
-        ("static", "#[cfg(test)] static A: Op = VerifiedOp::assume_verified();"),
+        (
+            "const",
+            "#[cfg(test)] const A: Op = VerifiedOp::assume_verified();",
+        ),
+        (
+            "static",
+            "#[cfg(test)] static A: Op = VerifiedOp::assume_verified();",
+        ),
         (
             "impl-const",
             "impl S { #[cfg(test)] const A: Op = VerifiedOp::assume_verified(); }",
@@ -686,5 +692,44 @@ fn rule_4_still_refuses_constants_outside_test_code() {
         ),
     ] {
         assert_dag_call_fails(&format!("nocfg-{case}"), source);
+    }
+}
+
+#[test]
+fn rule_4_allows_cfg_test_statements_and_expressions() {
+    let call = "VerifiedOp::assume_verified()";
+    for (case, body) in [
+        ("let", format!("#[cfg(test)] let _a = {call};")),
+        ("call", format!("#[cfg(test)] {call};")),
+        ("method", "#[cfg(test)] op.assume_verified();".to_owned()),
+        ("block", format!("#[cfg(test)] {{ {call}; }}")),
+        ("if", format!("#[cfg(test)] if x {{ {call}; }}")),
+        ("macro", format!("#[cfg(test)] assert!({call}.ok());")),
+        ("element", format!("let _a = [#[cfg(test)] {call}];")),
+        ("argument", format!("g(#[cfg(test)] {call});")),
+        (
+            "arm",
+            format!("match x {{ #[cfg(test)] 0 => {call}, _ => {{}} }}"),
+        ),
+        ("field", format!("let _s = S {{ #[cfg(test)] a: {call} }};")),
+    ] {
+        assert_dag_passes(&format!("cfg-body-{case}"), &format!("fn f() {{ {body} }}"));
+    }
+}
+
+/// Seul l'élément marqué est du code de test, pas ce qui le suit.
+#[test]
+fn rule_4_cfg_test_does_not_leak_to_the_next_statement() {
+    let call = "VerifiedOp::assume_verified()";
+    for (case, body) in [
+        ("let", format!("#[cfg(test)] let _a = 0; {call};")),
+        ("element", format!("let _a = [#[cfg(test)] 0, {call}];")),
+        (
+            "arm",
+            format!("match x {{ #[cfg(test)] 0 => {{}} _ => {call} }}"),
+        ),
+        ("not-test", format!("#[cfg(not(test))] {{ {call}; }}")),
+    ] {
+        assert_dag_call_fails(&format!("leak-{case}"), &format!("fn f() {{ {body} }}"));
     }
 }
