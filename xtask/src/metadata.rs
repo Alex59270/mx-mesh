@@ -9,8 +9,10 @@ use serde_json::Value;
 /// Genre d'une dépendance déclarée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// `[dependencies]` et `[build-dependencies]` : entrent dans la construction.
+    /// `[dependencies]`.
     Normal,
+    /// `[build-dependencies]` : jugées sur la même liste blanche que les normales.
+    Build,
     /// `[dev-dependencies]`.
     Test,
 }
@@ -81,6 +83,7 @@ impl Workspace {
                     name,
                     kind: match dependency["kind"].as_str() {
                         Some("dev") => Kind::Test,
+                        Some("build") => Kind::Build,
                         _ => Kind::Normal,
                     },
                 });

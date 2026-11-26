@@ -95,19 +95,20 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
     let krate = member.name.as_str();
     for dependency in &member.dependencies {
         let name = dependency.name.as_str();
-        let (allowed, rule) = match dependency.kind {
-            Kind::Normal => (
-                whitelist(krate).contains(&name),
-                "règle 1 (liste blanche des dépendances directes)",
-            ),
+        let in_whitelist = whitelist(krate).contains(&name);
+        let direct = "règle 1 (liste blanche des dépendances directes)";
+        let (allowed, rule, what) = match dependency.kind {
+            Kind::Normal => (in_whitelist, direct, ""),
+            Kind::Build => (in_whitelist, direct, "dépendance de construction "),
             Kind::Test => (
                 allowed_in_tests(krate, name),
                 "règle 2 (liste blanche des dépendances de test)",
+                "",
             ),
         };
         if !allowed {
             violations.push(format!(
-                "crate `{krate}` : {rule} : `{name}` n'y figure pas"
+                "crate `{krate}` : {rule} : {what}`{name}` n'y figure pas"
             ));
         }
         check_features(member, dependency, violations);
