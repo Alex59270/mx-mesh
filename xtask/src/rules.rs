@@ -85,6 +85,7 @@ pub fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, S
             let what = match finding {
                 Finding::Call => "appel hors de `mx-crypto` et du code de test",
                 Finding::PathAttribute => "`#[path]` hors du code de test",
+                Finding::IncludeMacro => "`include!` hors du code de test",
             };
             violations.push(format!(
                 "crate `{krate}` : règle 4 (appelants de `VerifiedOp::assume_verified`) : \

@@ -733,3 +733,65 @@ fn rule_4_cfg_test_does_not_leak_to_the_next_statement() {
         assert_dag_call_fails(&format!("leak-{case}"), &format!("fn f() {{ {body} }}"));
     }
 }
+
+/// `include!` peut compiler un fichier de `tests/`, que la règle 4 ne lit pas.
+#[test]
+fn include_macro_in_core_code_fails() {
+    for (case, krate, source) in [
+        ("item", "mx-dag", "include!(\"../tests/helper.rs\");"),
+        (
+            "expr",
+            "mx-dag",
+            "fn f() -> Op { include!(\"../tests/helper.rs\") }",
+        ),
+        (
+            "qualified",
+            "mx-dag",
+            "::core::include!(\"../tests/helper.rs\");",
+        ),
+        (
+            "macro",
+            "mx-dag",
+            "macro_rules! m { () => { include!(\"../tests/helper.rs\"); } }",
+        ),
+        (
+            "renamed",
+            "mx-dag",
+            "use std::{include as inc}; inc!(\"../tests/helper.rs\");",
+        ),
+        // `mx-crypto` peut appeler `assume_verified`, pas sortir de `src/`.
+        ("crypto", "mx-crypto", "include!(\"../tests/helper.rs\");"),
+    ] {
+        let cargo_toml = format!("crates/{krate}/Cargo.toml");
+        let lib = format!("crates/{krate}/src/lib.rs");
+        let manifest = fixture(
+            &format!("include-{case}"),
+            &[(&cargo_toml, &package(krate, "")), (&lib, source)],
+        );
+        assert_violation(&manifest, &[krate, "règle 4", "include!", "src/lib.rs:1"]);
+    }
+}
+
+#[test]
+fn include_macro_is_allowed_in_test_code_and_outside_the_core() {
+    let include = "include!(\"../tests/helper.rs\");";
+    // Les données incluses ne sont pas compilées comme du code.
+    let lib = format!(
+        "#[cfg(test)] {include}\n#[cfg(test)] mod tests {{ {include} }}\n\
+         #[test] fn t() {{ {include} }}\n\
+         const TEXT: &str = include_str!(\"x.txt\");\n\
+         macro_rules! include_all {{ () => {{ include_bytes!(\"x.bin\") }} }}"
+    );
+    let manifest = fixture(
+        "include-allowed",
+        &[
+            ("crates/mx-dag/Cargo.toml", &package("mx-dag", "")),
+            ("crates/mx-dag/src/lib.rs", &lib),
+            ("crates/mx-dag/tests/it.rs", include),
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", "")),
+            ("crates/mx-sim/src/lib.rs", include),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}

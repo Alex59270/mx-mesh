@@ -1,8 +1,9 @@
 //! Appelants de `VerifiedOp::assume_verified` (D-025) : permis dans `mx-crypto/src` et dans
 //! le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
 //!
-//! Dans les crates du cœur, `#[path]` est de plus refusé hors du code de test : il peut
-//! compiler un fichier que ce contrôle ne lit pas, par exemple sous `tests/`.
+//! Dans les crates du cœur, `#[path]` et `include!` sont de plus refusés hors du code de
+//! test : ils peuvent compiler un fichier que ce contrôle ne lit pas, par exemple sous
+//! `tests/`.
 //!
 //! Les sources sont analysées par `syn` : commentaires et chaînes ne comptent pas, la
 //! définition de la fonction non plus. Tout élément nommé `assume_verified` utilisé dans une
@@ -15,6 +16,7 @@ use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 
 const TARGET: &str = "assume_verified";
+const INCLUDE: &str = "include";
 
 /// Ce que le contrôle refuse dans une source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +25,8 @@ pub enum Finding {
     Call,
     /// Attribut `#[path]` dans un crate du cœur.
     PathAttribute,
+    /// Macro `include!`, appelée ou importée, dans un crate du cœur.
+    IncludeMacro,
 }
 
 /// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne`.
@@ -66,7 +70,7 @@ pub fn forbidden(krate: &str, root: &Path, core: bool) -> Result<Vec<(Finding, S
         .filter(|(file, _)| !test_paths.iter().any(|test| file.starts_with(test)))
         .filter(|(file, (finding, _))| match finding {
             Finding::Call => !caller.as_ref().is_some_and(|src| file.starts_with(src)),
-            Finding::PathAttribute => core,
+            Finding::PathAttribute | Finding::IncludeMacro => core,
         })
         .map(|(file, (finding, line))| {
             let relative = file.strip_prefix(root).unwrap_or(file);
@@ -285,10 +289,18 @@ impl Scan<'_> {
     fn tokens(&mut self, tokens: TokenStream) {
         let mut defines = false;
         let mut attribute = false;
+        // Les deux jetons précédents, pour reconnaître `include!(…)`.
+        let mut previous: [Option<TokenTree>; 2] = [None, None];
         for token in tokens {
             match &token {
                 TokenTree::Ident(ident) if !defines => self.record(ident),
                 TokenTree::Group(group) => {
+                    if let [Some(TokenTree::Ident(name)), Some(TokenTree::Punct(bang))] = &previous
+                    {
+                        if name == INCLUDE && bang.as_char() == '!' {
+                            self.report(Finding::IncludeMacro, name.span());
+                        }
+                    }
                     if attribute && group.delimiter() == Delimiter::Bracket {
                         self.attribute_tokens(group);
                     }
@@ -298,6 +310,7 @@ impl Scan<'_> {
             }
             defines = matches!(&token, TokenTree::Ident(ident) if ident == "fn");
             attribute = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '#');
+            previous = [previous[1].take(), Some(token)];
         }
     }
 
@@ -371,6 +384,19 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         self.module_dir.pop();
     }
 
+    /// `use std::include as autre;` rendrait l'appel méconnaissable : l'import compte.
+    fn visit_use_name(&mut self, name: &'ast syn::UseName) {
+        if name.ident == INCLUDE {
+            self.report(Finding::IncludeMacro, name.ident.span());
+        }
+    }
+
+    fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
+        if rename.ident == INCLUDE {
+            self.report(Finding::IncludeMacro, rename.ident.span());
+        }
+    }
+
     fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
         if let Some(segment) = expression.path.segments.last() {
             self.record(&segment.ident);
@@ -384,6 +410,11 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_macro(&mut self, invocation: &'ast syn::Macro) {
+        if let Some(segment) = invocation.path.segments.last() {
+            if segment.ident == INCLUDE {
+                self.report(Finding::IncludeMacro, segment.ident.span());
+            }
+        }
         self.tokens(invocation.tokens.clone());
     }
 }
