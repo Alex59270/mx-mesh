@@ -1,7 +1,12 @@
 //! Valeurs génériques canoniques vues par l'API publique de `mx-core` (D-021).
 
-use mx_core::{CodecError, Map, Value, MAX_VALUE_DEPTH};
+use mx_core::{CodecError, Map, Value, MAX_DEPTH};
 use proptest::prelude::*;
+
+/// Encodage d'une valeur assez peu profonde pour être acceptée.
+fn encode(value: &Value) -> Vec<u8> {
+    value.encode().expect("profondeur au plus MAX_DEPTH")
+}
 
 /// Vecteurs de la RFC 8949, annexe A.
 #[test]
@@ -28,7 +33,7 @@ fn scalars_encode_in_their_shortest_form() {
         (Value::Null, &[0xf6]),
     ];
     for (value, bytes) in cases {
-        assert_eq!(value.encode(), bytes, "{value:?}");
+        assert_eq!(encode(&value), bytes, "{value:?}");
     }
 }
 
@@ -42,7 +47,7 @@ fn arrays_encode_with_a_definite_length() {
         Value::Unsigned(1),
         Value::Array(vec![Value::Unsigned(2), Value::Unsigned(3)]),
     ]);
-    assert_eq!(value.encode(), [0x82, 0x01, 0x82, 0x02, 0x03]);
+    assert_eq!(encode(&value), [0x82, 0x01, 0x82, 0x02, 0x03]);
 }
 
 /// Exemple d'ordre de la RFC 8949 §4.2.1 : 10, 100, -1, "z", "aa", [100], [-1], false.
@@ -66,10 +71,10 @@ fn map_keys_are_sorted_by_their_encoding() {
 
     let mut expected = vec![0xa8];
     for key in &keys {
-        expected.extend(key.encode());
+        expected.extend(encode(key));
         expected.push(0xf6);
     }
-    assert_eq!(Value::Map(map).encode(), expected);
+    assert_eq!(encode(&Value::Map(map)), expected);
 }
 
 #[test]
@@ -128,12 +133,12 @@ proptest! {
     fn insertion_order_does_not_change_the_bytes((first, second) in two_orders()) {
         let first: Map = first.into_iter().collect();
         let second: Map = second.into_iter().collect();
-        prop_assert_eq!(Value::Map(first).encode(), Value::Map(second).encode());
+        prop_assert_eq!(encode(&Value::Map(first)), encode(&Value::Map(second)));
     }
 
     #[test]
     fn decoding_gives_back_the_encoded_value(value in value()) {
-        prop_assert_eq!(Value::decode(&value.encode()), Ok(value));
+        prop_assert_eq!(Value::decode(&encode(&value)), Ok(value));
     }
 }
 
@@ -162,7 +167,7 @@ fn widen_head(encoded: &[u8], extra: prop::sample::Index) -> Vec<u8> {
 /// Entier, longueur ou compte d'une taille non minimale.
 fn non_minimal_head() -> impl Strategy<Value = Vec<u8>> {
     (value(), any::<prop::sample::Index>())
-        .prop_map(|(value, extra)| (value.encode(), extra))
+        .prop_map(|(value, extra)| (encode(&value), extra))
         // Seuls les types majeurs 0 à 5 ont un argument ; pas sur 8 octets déjà.
         .prop_filter("tête à élargir", |(bytes, _)| {
             bytes[0] >> 5 <= 5 && bytes[0] & 0x1f != 27
@@ -181,7 +186,7 @@ fn unsorted_map() -> impl Strategy<Value = Vec<u8>> {
         .prop_map(|keys| {
             let mut bytes = vec![0xa0 | keys.len() as u8];
             for key in keys {
-                bytes.extend(Value::Unsigned(key).encode());
+                bytes.extend(encode(&Value::Unsigned(key)));
                 bytes.push(0xf6);
             }
             bytes
@@ -195,9 +200,9 @@ fn indefinite_length() -> impl Strategy<Value = Vec<u8>> {
         let mut bytes = vec![major << 5 | 31];
         for len in chunks {
             match major {
-                2 => bytes.extend(Value::Bytes(vec![0; len]).encode()),
-                3 => bytes.extend(text(&"a".repeat(len)).encode()),
-                4 => bytes.extend(Value::Unsigned(len as u64).encode()),
+                2 => bytes.extend(encode(&Value::Bytes(vec![0; len]))),
+                3 => bytes.extend(encode(&text(&"a".repeat(len)))),
+                4 => bytes.extend(encode(&Value::Unsigned(len as u64))),
                 _ => bytes.extend([len as u8, 0xf6]),
             }
         }
@@ -269,6 +274,16 @@ fn tags_are_refused() {
 }
 
 #[test]
+fn undefined_and_simple_values_are_refused() {
+    // `undefined`, `simple(16)`, `simple(255)`, seuls puis dans un tableau.
+    let items: [&[u8]; 3] = [&[0xf7], &[0xf0], &[0xf8, 0xff]];
+    for item in items {
+        assert_refused(item, CodecError::NonCanonical);
+        assert_refused(&[&[0x81], item].concat(), CodecError::NonCanonical);
+    }
+}
+
+#[test]
 fn duplicate_keys_are_refused() {
     // `{1: null, 1: null}`, puis `{1: false, 1: true}`.
     assert_refused(&[0xa2, 0x01, 0xf6, 0x01, 0xf6], CodecError::NonCanonical);
@@ -277,15 +292,14 @@ fn duplicate_keys_are_refused() {
 
 #[test]
 fn bytes_that_are_not_one_value_are_refused() {
-    // Rien, tête coupée, octets annoncés absents, texte non UTF-8, `undefined`, valeur
-    // simple, `break` isolé.
-    let cases: [&[u8]; 7] = [
+    // Rien, tête coupée, octets annoncés absents, texte non UTF-8, tête réservée, `break`
+    // isolé.
+    let cases: [&[u8]; 6] = [
         &[],
         &[0x19, 0x01],
         &[0x42, 0x00],
         &[0x61, 0xff],
-        &[0xf7],
-        &[0xf0],
+        &[0x1c],
         &[0xff],
     ];
     for bytes in cases {
@@ -309,21 +323,101 @@ proptest! {
     #[test]
     fn arbitrary_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..200)) {
         if let Ok(value) = Value::decode(&bytes) {
-            prop_assert_eq!(value.encode(), bytes);
+            prop_assert_eq!(value.encode(), Ok(bytes));
+        }
+    }
+}
+
+/// Une façon d'emboîter : la valeur autour d'une autre, et les octets qui la précèdent et
+/// la suivent.
+type Wrapper = (fn(Value) -> Value, &'static [u8], &'static [u8]);
+
+/// `[x]`, `{0: x}` et `{x: null}` : par un élément, une valeur ou une clé (D-050).
+const WRAPPERS: [Wrapper; 3] = [
+    (|x| Value::Array(vec![x]), &[0x81], &[]),
+    (
+        |x| Value::Map([(Value::Unsigned(0), x)].into_iter().collect()),
+        &[0xa1, 0x00],
+        &[],
+    ),
+    (
+        |x| Value::Map([(x, Value::Null)].into_iter().collect()),
+        &[0xa1],
+        &[0xf6],
+    ),
+];
+
+/// `core`, de profondeur `core_depth`, emboîté jusqu'à la profondeur `depth`, avec ses
+/// octets.
+fn nest(wrapper: Wrapper, core: Value, core_depth: usize, depth: usize) -> (Value, Vec<u8>) {
+    let (wrap, before, after) = wrapper;
+    let wrappers = depth - core_depth;
+    let bytes = [
+        before.repeat(wrappers),
+        encode(&core),
+        after.repeat(wrappers),
+    ]
+    .concat();
+    ((0..wrappers).fold(core, |value, _| wrap(value)), bytes)
+}
+
+/// Les valeurs de profondeur 0 et 1 au fond d'un emboîtement (D-050).
+fn cores() -> [(Value, usize); 3] {
+    [
+        (Value::Unsigned(5), 0),
+        (Value::Array(vec![]), 1),
+        (Value::Map(Map::new()), 1),
+    ]
+}
+
+#[test]
+fn a_depth_of_32_goes_both_ways() {
+    assert_eq!(MAX_DEPTH, 32);
+    for wrapper in WRAPPERS {
+        for (core, core_depth) in cores() {
+            let (value, bytes) = nest(wrapper, core, core_depth, 32);
+            assert_eq!(value.encode().as_ref(), Ok(&bytes));
+            assert_eq!(Value::decode(&bytes), Ok(value));
         }
     }
 }
 
 #[test]
-fn nesting_is_bounded() {
-    // `depth` tableaux ou maps emboîtés autour de `null`.
-    let arrays = |depth| [vec![0x81; depth], vec![0xf6]].concat();
-    let maps = |depth| [[0xa1, 0x00].repeat(depth), vec![0xf6]].concat();
+fn a_depth_of_33_is_refused_both_ways() {
+    for wrapper in WRAPPERS {
+        for (core, core_depth) in cores() {
+            let (value, bytes) = nest(wrapper, core, core_depth, 33);
+            assert_eq!(value.encode(), Err(CodecError::TooDeep));
+            assert_refused(&bytes, CodecError::TooDeep);
+        }
+    }
+}
 
-    assert!(Value::decode(&arrays(MAX_VALUE_DEPTH)).is_ok());
-    assert!(Value::decode(&maps(MAX_VALUE_DEPTH)).is_ok());
-    assert_refused(&arrays(MAX_VALUE_DEPTH + 1), CodecError::Malformed);
-    assert_refused(&maps(MAX_VALUE_DEPTH + 1), CodecError::Malformed);
-    // Sans borne, la pile déborderait.
-    assert_refused(&arrays(1_000_000), CodecError::Malformed);
+/// La profondeur est celle de la branche la plus profonde (D-050).
+#[test]
+fn the_deepest_branch_counts() {
+    let (deep, _) = nest(WRAPPERS[0], Value::Null, 0, 32);
+    let value = Value::Array(vec![Value::Null, deep]);
+    assert_eq!(value.encode(), Err(CodecError::TooDeep));
+}
+
+#[test]
+fn decoding_stops_at_the_33rd_container() {
+    // Rien de lisible après lui, ou un million d'autres : sans borne, la pile déborderait.
+    assert_refused(&[0x81; 33], CodecError::TooDeep);
+    assert_refused(&vec![0x81; 1_000_000], CodecError::TooDeep);
+}
+
+#[test]
+fn codec_errors_are_standard_errors_with_a_message() {
+    let cases = [
+        (CodecError::Malformed, "octets mal formés"),
+        (CodecError::NonCanonical, "forme non canonique"),
+        (CodecError::UnsupportedVersion(7), "version inconnue : 7"),
+        (CodecError::TooDeep, "profondeur supérieure à 32"),
+    ];
+    for (error, message) in cases {
+        let error: &dyn std::error::Error = &error;
+        assert_eq!(error.to_string(), message);
+    }
 }
