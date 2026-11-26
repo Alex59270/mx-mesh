@@ -1,9 +1,12 @@
 //! `check-deps` jugé sur son code de sortie, contre le vrai workspace et contre des
 //! workspaces d'essai qui violent chacun une règle (D-035).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
+
+use serde_json::Value;
 
 /// Lance `xtask check-deps` avec les arguments donnés.
 fn check_deps(args: &[&str]) -> Output {
@@ -399,22 +402,66 @@ fn both_ci_scripts_run_the_check() {
     }
 }
 
+/// Noms des paquets du graphe résolu de `manifest` qui ont une arête, de quelque genre que
+/// ce soit, vers `xtask`.
+fn dependents_of_xtask(manifest: &Path) -> Vec<String> {
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--all-features"])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .output()
+        .expect("lancement de cargo metadata");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let metadata: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+
+    let names: HashMap<&str, &str> = metadata["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .map(|package| {
+            let text = |key: &str| package[key].as_str().expect("texte");
+            (text("id"), text("name"))
+        })
+        .collect();
+    // Sans paquet `xtask` dans le graphe, le contrôle ne prouverait rien.
+    assert!(names.values().any(|name| *name == "xtask"), "xtask absent");
+    metadata["resolve"]["nodes"]
+        .as_array()
+        .expect("resolve")
+        .iter()
+        .filter(|node| {
+            node["deps"]
+                .as_array()
+                .expect("deps")
+                .iter()
+                .any(|edge| edge["pkg"].as_str().and_then(|id| names.get(id)) == Some(&"xtask"))
+        })
+        .map(|node| names[node["id"].as_str().expect("id")].to_owned())
+        .collect()
+}
+
 #[test]
 fn nothing_depends_on_xtask() {
-    let manifests = fs::read_dir(repository().join("crates"))
-        .expect("crates/")
-        .map(|entry| entry.expect("entrée").path().join("Cargo.toml"))
-        .chain([repository().join("Cargo.toml")]);
-    for manifest in manifests {
-        let content = fs::read_to_string(&manifest).expect("Cargo.toml");
-        assert!(
-            !content
-                .lines()
-                .any(|line| line.starts_with("xtask") || line.contains("dependencies.xtask")),
-            "{} dépend de xtask",
-            manifest.display()
-        );
-    }
+    let dependents = dependents_of_xtask(&repository().join("Cargo.toml"));
+    assert!(dependents.is_empty(), "dépendent de xtask : {dependents:?}");
+}
+
+/// Le contrôle ci-dessus voit une dépendance cachée sous un autre nom.
+#[test]
+fn a_renamed_dependency_on_xtask_is_detected() {
+    let renamed = "[dev-dependencies]
+outil = { package = \"xtask\", path = \"../../ext/xtask\" }
+";
+    let manifest = fixture(
+        "depends-on-xtask",
+        &[
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", renamed)),
+            ("crates/mx-sim/src/lib.rs", ""),
+            ("ext/xtask/Cargo.toml", &package("xtask", "")),
+            ("ext/xtask/src/lib.rs", ""),
+        ],
+    );
+    assert_eq!(dependents_of_xtask(Path::new(&manifest)), ["mx-sim"]);
 }
 
 /// Workspace d'essai où `mx-crypto` déclare `ed25519-dalek` avec la ligne donnée ;
