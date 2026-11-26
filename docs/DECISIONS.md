@@ -189,6 +189,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   bijective et testée.
 - **Alternative écartée** : accepter l'Unicode ou les majuscules dans les segments.
   Risque d'ambiguïté et de normalisation, octets en plus.
+- **Précisée par D-049** : la clé Zenoh d'une entité ne sert pas à publier les trames ; le
+  transport Zenoh publie sous une expression de clé par destination.
 
 ## D-016 : crate `mx-sim` pour la simulation déterministe, distincte de `mx-transport-sim`
 
@@ -577,6 +579,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (`thiserror`) sur les erreurs ; documentation alignée (`Signer::sign` signe aussi la
   racine d'un lot, `Outgoing.bytes` est une enveloppe encodée, `OpMeta.encoded_len` compte
   l'enveloppe entière) ; tout changement ultérieur des ports passe par une décision D-NNN.
+- **Précisée par D-046** : le budget reçu (`budget_bytes`) et la borne de `Frame` sont le
+  budget de trame, en-têtes de transport non compris ; aucune signature ne change, seule la
+  documentation de `Frame` et de `TransportError::FrameTooLarge` est alignée.
 
 ## D-032 : `rust-version` 1.90, édition 2021 (P-8)
 
@@ -614,6 +619,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : tant que le format est « v1 provisoire », il peut changer sans
   compatibilité ; il est figé à la fin de la tranche des leviers (D-034).
 - **Complétée par D-037** : ligne de base, statistiques et emplacement du code de mesure.
+- **Amendée par D-046 et D-047** : les « 200 o » sont le budget de trame, en-têtes de
+  transport non compris (D-046) ; « tenir dans une trame » veut dire enveloppe d'au plus
+  196 o (D-047). Le seuil devient : la mesure est mauvaise si l'enveloppe d'une `obs` de
+  64 o en signature unitaire dépasse 196 o ; chaque ligne indique si l'enveloppe tient au
+  sens de D-047.
 
 ## D-034 : découpage : tranche 1 = modèle, codec, crypto et registre ; tranche 2 = leviers de surcoût
 
@@ -637,6 +647,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (§3.2, §4, §4.1, §4.2) sont à mettre à jour (fait aux commits 5550ff9 et 5d98e86 ; restes
   relevés en passe pré-PRD, questions/02).
 - **Précisée par D-045** : critères de fin de la tranche 1.
+- **Précisée par D-048** : la tranche 2 comprend un essai jetable de mesure de l'en-tête
+  Zenoh, qui bloque l'issue de gel du format.
 
 ---
 
@@ -742,6 +754,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   tailles déterministes.
 - **Conséquences** : le verdict « bon / mauvais » de D-033 se lit directement dans
   `docs/RESULTATS.md`. Les graines n'interviennent qu'avec la simulation (tranche 6).
+- **Amendée par D-047** : « tient » veut dire que l'enveloppe entière fait au plus 196 o
+  (budget de trame de 200 o moins la réserve d'étiquette de trame de 4 o) ; pour un lot
+  entier, le nombre de trames rapporté est ⌈octets de l'enveloppe / 196⌉.
 
 ## D-038 : encodage exact de l'opération et règles de validité au décodage
 
@@ -887,3 +902,139 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   dispersées.
 - **Conséquences** : chaque critère est couvert par au moins une issue du PRD de la
   tranche 1.
+
+---
+
+## D-046 : budget de trame : 200 o pour mx, en-têtes de transport non compris
+
+- **Statut** : acceptée (questions/03, Q1 ; T-2 et T-4 acceptés tels quels)
+- **Contexte** : ARCHITECTURE §2 parlait de « trame utile ≥ 200 octets » et le glossaire du
+  « budget d'octets du lien », sans dire si les 200 o comprennent l'en-tête de transport
+  (Zenoh, transport de l'intégrateur). Le port figé (`Transport::send`, D-031, D-045) et la
+  configuration (`transport.frame_bytes`) penchaient déjà pour la place de mx seule. Le
+  format v1 est gelé à la fin de la tranche 2 (D-034) ; l'en-tête de Zenoh n'est mesuré qu'à
+  la tranche 8 (R-6).
+- **Décision** :
+  - le **budget de trame** est la taille maximale de la trame que mx remet au transport,
+    en-têtes de transport non compris : 200 o dans l'hypothèse de dimensionnement. Chaque
+    transport ajoute son en-tête par-dessus ;
+  - un lien **entre dans l'hypothèse** si une trame de lien porte une trame de 200 o plus
+    l'en-tête de transport, sans fragmentation ;
+  - le format v1 est gelé contre ce budget de 200 o, quel que soit le transport ; le chiffre
+    reste une hypothèse du projet, imposée ni par HYDRIS ni par une radio précise ;
+  - le budget est annoncé par la configuration, `transport.frame_bytes` (au moins 200 o,
+    borne inchangée), sans nouveau port ni nouvelle méthode sur `Transport` ;
+  - l'ordonnanceur (`Scheduler::next_frame`) et la réconciliation (`Reconciler`) reçoivent
+    ce budget en `budget_bytes` : aucun changement de signature ;
+  - l'adaptateur Zenoh vérifie à la construction du nœud qu'une trame de `frame_bytes` plus
+    son en-tête passe sans fragmentation sur le lien configuré, et refuse de démarrer sinon
+    (règle à écrire dans une issue de la tranche 8). Un transport écrit par l'intégrateur
+    porte la même exigence, documentée dans INTEGRATION ;
+  - la documentation du port figé est alignée, sans changement de signature : `Frame` est
+    le bloc remis au transport, borné par le budget de trame ; `FrameTooLarge` signale une
+    trame que le transport ne peut pas émettre sans fragmentation.
+- **Alternatives écartées** :
+  - 200 o pour la trame de lien entière, en-têtes compris : la place de mx dépendrait du
+    transport, et chaque nouveau transport ou réglage de Zenoh rouvrirait le format (donc
+    `OpId`, vecteurs de référence, preuves) ;
+  - deux chiffres, une radio de référence et le budget qui s'en déduit : le projet n'a pas
+    de radio de référence ;
+  - une méthode `Transport::frame_budget()` : changement d'un port figé, sans besoin, la
+    configuration suffit.
+- **Conséquences** :
+  - l'exigence sur les liens devient « trame de lien d'au moins 200 o plus l'en-tête de
+    transport » ; ce complément est d'abord mesuré par l'essai de la tranche 2 (D-048), puis
+    sur l'adaptateur réel en tranche 8 ;
+  - amende D-033 (le seuil porte sur le budget de trame, voir aussi D-047) ; précise D-031 ;
+  - ARCHITECTURE §2, INTEGRATION §4 et §8, PLAN R-1 et R-6 sont à mettre à jour.
+
+## D-047 : réserve de 4 o pour l'étiquette de trame ; « tient » = enveloppe d'au plus 196 o
+
+- **Statut** : acceptée (questions/03, Q3 ; T-3 accepté tel quel)
+- **Contexte** : une trame porte des enveloppes, des messages de réconciliation, des
+  acquittements ou des demandes de parents ; le récepteur doit savoir ce qu'il lit, donc mx
+  place une étiquette de trame en tête, dont le format n'est fixé qu'aux tranches 3 et 5.
+  D-033 et D-037 comparaient l'enveloppe seule à 200 o : une enveloppe de 199 o aurait
+  « tenu » sans pouvoir partir.
+- **Décision** :
+  - 4 o du budget de trame sont réservés à l'**étiquette de trame** ;
+  - une enveloppe **tient** si elle peut partir seule dans une trame : taille au plus le
+    budget de trame moins 4 o, soit **196 o** pour le budget de 200 o ;
+  - le format de trame des tranches 3 et 5 s'engage à consommer au plus 4 o hors enveloppe
+    pour une trame qui porte une seule enveloppe. S'il consomme moins, la différence revient
+    au contenu ; le seuil de jugement reste 196 o ;
+  - seuil de D-033 : la mesure est mauvaise si l'enveloppe d'une `obs` de 64 o en
+    signature unitaire dépasse 196 o ;
+  - colonne « tient » de D-037 : enveloppe ≤ 196 o ; pour un lot entier, nombre de trames
+    rapporté = ⌈octets de l'enveloppe / 196⌉. Ce nombre est un indicateur : le découpage
+    d'une enveloppe sur plusieurs trames n'est pas décidé ;
+  - l'étiquette de trame et l'en-tête de transport ne comptent pas dans le surcoût par
+    opération, qui reste défini sur l'enveloppe (D-033).
+- **Alternatives écartées** :
+  - aucune réserve, chaque élément d'une trame se reconnaissant par son premier octet :
+    contraint la numérotation des versions d'enveloppe et les formats des tranches 3 à 6 ;
+  - reporter à la tranche 3 : une enveloppe gelée en tranche 2 pourrait ne plus partir seule
+    dans une trame.
+- **Conséquences** :
+  - 2 % du budget ; sur les estimations actuelles (≈ 206 o pour une `obs` de 64 o avant
+    leviers), le verdict de la tranche 1 reste « mauvais » ; la cible des leviers de la
+    tranche 2 baisse de 4 o ;
+  - amende D-033 (seuil) et D-037 (« tient », nombre de trames) ;
+  - le test d'acceptation de l'issue de mesure de la tranche 1 et la colonne « tient » de
+    `docs/RESULTATS.md` reprennent ce seuil ;
+  - contrainte écrite pour les PRD des tranches 3 et 5 (format de trame).
+
+## D-048 : essai jetable de mesure de l'en-tête Zenoh en tranche 2, bloquant pour le gel
+
+- **Statut** : acceptée (questions/03, Q2)
+- **Contexte** : le gel du format (fin de tranche 2) est la seule étape irréversible du
+  plan ; l'en-tête de Zenoh n'était mesuré qu'en tranche 8 (R-6). Plusieurs inconnues
+  restent à vérifier : octets d'en-tête par message en mode « au mieux » ; expression de clé
+  envoyée en texte ou déclarée, et tenue de la déclaration sur un lien qui perd des
+  messages ; horodatage ajouté par Zenoh ; seuil de fragmentation par défaut.
+- **Décision** :
+  - une issue de la tranche 2 mène un **essai jetable** ; elle bloque (relation « blocked
+    by ») l'issue de gel du format ;
+  - l'essai est un petit programme **hors du workspace Cargo du dépôt** et non commité :
+    aucun crate n'en dépend, Zenoh n'entre ni dans le cœur, ni dans le `Cargo.lock` du dépôt,
+    ni dans la liste blanche de `xtask` (D-035) ;
+  - protocole : deux sessions Zenoh en mode pair, en boucle locale (sans réseau), qui
+    publient des trames de 200 o en mode « au mieux » ; octets réellement émis comptés,
+    expression de clé déclarée puis en texte, avec et sans horodatage de Zenoh ;
+  - `docs/RESULTATS.md` reçoit : version et configuration de Zenoh, méthode de comptage,
+    octets d'en-tête de transport par message pour chaque variante, taille de trame de lien
+    nécessaire pour une trame de 200 o, fragmentation ou non ;
+  - avec D-046, c'est un **contrôle** : le gel se fait sur 200 o quel que soit le résultat ;
+    la taille de trame de lien nécessaire est reportée dans ARCHITECTURE §2 et R-6 ;
+  - l'orchestrateur remonte le résultat à l'utilisateur **avant** le gel si l'en-tête se
+    révèle bien plus gros qu'attendu, en particulier si l'expression de clé part en texte
+    dans chaque message sans moyen de l'éviter, ou si Zenoh fragmente une trame de 200 o
+    dans sa configuration par défaut ;
+  - la tranche 8 refait la mesure sur l'adaptateur réel.
+- **Alternatives écartées** : attendre la tranche 8 (le risque R-6 reste une estimation au
+  moment du gel) ; une réserve forfaitaire sans mesure (sans objet depuis D-046).
+- **Conséquences** :
+  - le livrable de la tranche 2 (PLAN §1) gagne l'issue d'essai ; R-6 passe aux tranches
+    « 2, 8 » ;
+  - le code jeté rend l'essai non rejouable tel quel : `docs/RESULTATS.md` doit suffire à le
+    refaire (version, configuration, protocole).
+
+## D-049 : le transport Zenoh publie sous une expression de clé par destination
+
+- **Statut** : acceptée (questions/03, T-1, tranché sans question et accepté tel quel)
+- **Contexte** : `Transport::send(to, frame)` ne reçoit qu'une `Destination` et une trame
+  opaque (port figé, D-031, D-045) ; une trame peut porter des enveloppes de plusieurs
+  entités. D-015 définit une « clé Zenoh » pour chaque nom d'entité, ce qui laissait croire
+  que le nom d'entité partirait dans l'en-tête de chaque trame.
+- **Décision** :
+  - le transport Zenoh publie chaque trame sous une **expression de clé par destination**
+    (`Destination::Broadcast`, ou un voisin `Destination::Peer`), dont la forme est fixée
+    en tranche 8 ;
+  - le nom d'entité n'entre pas dans l'en-tête de transport ;
+  - la clé Zenoh de D-015 reste la correspondance à utiliser si des entités sont un jour
+    exposées sur Zenoh hors du protocole de mx (tranche 8 ou 9).
+- **Alternative écartée** : une publication Zenoh par entité. Il faudrait changer le port
+  figé, et la longueur du nom s'ajouterait à chaque envoi.
+- **Conséquences** : la longueur de l'expression de clé d'une destination compte dans
+  l'en-tête de transport si elle part en texte (un voisin s'écrit en 64 caractères
+  hexadécimaux) : l'essai de D-048 mesure les deux variantes ; précise D-015.
