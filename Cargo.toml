@@ -14,7 +14,7 @@ rust-version = "1.90"
 # n'est ajoutée ici que lorsqu'un crate s'en sert (Cargo signale les entrées inutilisées).
 # Le graphe autorisé est décrit dans docs/ARCHITECTURE.md §4.1.
 [workspace.dependencies]
-mx-model = { path = "crates/mx-model" }
+mx-core = { path = "crates/mx-core" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

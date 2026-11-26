@@ -3,7 +3,6 @@
 //!
 //! | Port | Implémenté par | Appelé par |
 //! |---|---|---|
-//! | [`Codec`] | `mx-codec-cbor` | le moteur |
 //! | [`Signer`] | `mx-crypto` | le moteur |
 //! | [`Store`] | `mx-store-mem`, `mx-store-redb` | le moteur, le journal, la réconciliation |
 //! | [`Scheduler`] | `mx-sched` | le moteur |
@@ -12,6 +11,8 @@
 //! | [`Transport`] | `mx-transport-sim`, `mx-transport-zenoh`, `mx-fec` (décorateur) | la façade |
 //! | [`Adapter`] | l'intégrateur (par exemple `mx-adapter-hydris`) | la façade |
 //! | [`OrderHandler`] | personne, volontairement (D-011) | personne |
+//!
+//! L'encodage n'est pas un port : ce sont des fonctions de `mx-core` (D-017, D-031).
 //!
 //! Règles communes :
 //!
@@ -24,9 +25,7 @@
 //!   `Display` et `std::error::Error` à ce moment-là.
 #![forbid(unsafe_code)]
 
-use mx_model::{
-    EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Operation, Priority, Signature, VerifiedOp,
-};
+use mx_core::{EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, Signature, VerifiedOp};
 
 // ---------------------------------------------------------------------------------------
 // Types échangés à travers les ports
@@ -122,18 +121,6 @@ pub struct EntityUpdate {
 // Erreurs
 // ---------------------------------------------------------------------------------------
 
-/// Échec de décodage.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum CodecError {
-    /// Les octets ne forment pas une opération.
-    Malformed,
-    /// Opération valide mais pas sous sa forme canonique : rejetée (D-004).
-    NonCanonical,
-    /// Version de format inconnue.
-    UnsupportedVersion(u8),
-}
-
 /// Échec du stockage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -174,20 +161,6 @@ pub enum ReconcileError {
 // ---------------------------------------------------------------------------------------
 // Ports
 // ---------------------------------------------------------------------------------------
-
-/// Encodage canonique des opérations (D-004).
-///
-/// Le codec définit le format sur le fil et donc `OpId` (D-005) : deux implémentations
-/// différentes ne peuvent pas cohabiter sur un même réseau. Le trait sert à isoler la
-/// dépendance `minicbor` du cœur, pas à permettre plusieurs formats.
-pub trait Codec {
-    /// Encode l'opération sous sa forme canonique unique.
-    fn encode(&self, op: &Operation) -> Vec<u8>;
-
-    /// Décode une opération. Toute entrée qui ne se ré-encode pas à l'identique est rejetée
-    /// avec [`CodecError::NonCanonical`].
-    fn decode(&self, bytes: &[u8]) -> Result<Operation, CodecError>;
-}
 
 /// Signataire du nœud local. Détient la clé privée ; ne l'expose jamais.
 ///

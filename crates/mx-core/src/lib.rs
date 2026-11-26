@@ -1,9 +1,14 @@
-//! Types du domaine : noms d'entité, opérations, horloge logique hybride, classes et
-//! priorités. Aucune dépendance d'entrée-sortie (voir `docs/ARCHITECTURE.md`).
+//! Types du domaine et leur forme sur le fil (D-017) : noms d'entité, opérations,
+//! horloge logique hybride, classes et priorités ; encodage et décodage canoniques de
+//! l'opération, de l'enveloppe et des valeurs génériques (D-004, D-019, D-021).
 //!
-//! Statut : tranche 0, **déclarations seulement**. Les constructeurs qui valident (grammaire
-//! des noms, D-015), l'arithmétique de l'HLC (D-008) et les codes sur le fil arrivent à la
-//! tranche 1, qui fige ces types.
+//! Remplace `mx-model` et `mx-codec-cbor`. L'encodage est un ensemble de fonctions, pas un
+//! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
+//! entrée-sortie (voir `docs/ARCHITECTURE.md`).
+//!
+//! Statut : **déclarations seulement**. La validation (grammaire des noms, D-015), l'HLC
+//! (D-008, D-022), l'`Envelope`, `UnixMillis`, les codes sur le fil (D-023) et le codec
+//! canonique arrivent avec les issues de la tranche 1.
 #![forbid(unsafe_code)]
 
 /// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id` (D-015).
@@ -111,7 +116,8 @@ pub struct Operation {
 
 /// Opération accompagnée de la signature de son auteur.
 ///
-/// L'enveloppe du mode lot (racine de Merkle signée, D-009) sera définie à la tranche 2.
+/// Les trois formes de signature (unitaire, lot entier, lot avec preuve, D-018) et
+/// l'`Envelope` (D-019) seront définies à la tranche 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedOp {
     /// L'opération signée.
@@ -123,8 +129,8 @@ pub struct SignedOp {
 /// Opération dont la signature a été vérifiée et dont l'identifiant a été calculé.
 ///
 /// Seul ce type entre dans le `Store` : rien n'est stocké ni relayé sans vérification.
-/// Invariant : construit uniquement par la vérification de `mx-crypto` (renforcé à la
-/// tranche 2).
+/// Invariant : construit uniquement par la vérification de `mx-crypto`, via
+/// `VerifiedOp::assume_verified` (D-025, tranche 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedOp {
     /// Identifiant calculé de l'opération.
@@ -151,4 +157,16 @@ pub struct OpMeta {
     pub author: NodeId,
     /// Taille encodée, signature comprise, en octets.
     pub encoded_len: usize,
+}
+
+/// Échec de décodage (déplacé depuis `mx-ports`, D-017).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CodecError {
+    /// Les octets ne forment pas une opération.
+    Malformed,
+    /// Opération valide mais pas sous sa forme canonique : rejetée (D-004).
+    NonCanonical,
+    /// Version de format inconnue.
+    UnsupportedVersion(u8),
 }

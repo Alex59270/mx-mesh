@@ -7,7 +7,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-mx-model.workspace = true
+mx-core.workspace = true
 
 [lints]
 workspace = true

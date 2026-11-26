@@ -1,5 +1,5 @@
 [package]
-name = "mx-codec-cbor"
+name = "mx-registry"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

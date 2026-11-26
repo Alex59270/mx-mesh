@@ -11,7 +11,7 @@ name = "mx-adapter-hydris"
 version = "0.0.1"
 
 [[package]]
-name = "mx-codec-cbor"
+name = "mx-core"
 version = "0.0.1"
 
 [[package]]
@@ -39,15 +39,15 @@ name = "mx-fec"
 version = "0.0.1"
 
 [[package]]
-name = "mx-model"
-version = "0.0.1"
-
-[[package]]
 name = "mx-ports"
 version = "0.0.1"
 dependencies = [
- "mx-model",
+ "mx-core",
 ]
+
+[[package]]
+name = "mx-registry"
+version = "0.0.1"
 
 [[package]]
 name = "mx-sched"
