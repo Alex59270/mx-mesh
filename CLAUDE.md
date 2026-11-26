@@ -23,7 +23,8 @@ contrôle et prépare la fusion. Elle ne code pas les issues elle-même et ne fu
 8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR « prête à fusionner »
    (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
    Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
-9. **Fin de tranche** : résumé (fait, chiffres, risques, décision à valider) et **ARRÊT**
+9. **Fin de tranche** : `cargo mutants` sur les crates du cœur (`docs/agents/rust.md` §5),
+   chaque mutant survivant devient une issue ou est justifié ; puis résumé (fait, chiffres, risques, décision à valider) et **ARRÊT**
    jusqu'à validation par l'utilisateur.
 
 Toutes les 3 tranches : l'architecte fait une revue d'architecture (nouvelles décisions +
@@ -64,6 +65,11 @@ Issues are tracked in this repo's GitHub Issues, via the `gh` CLI. The PRD of a 
 ### Triage labels
 
 Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`, plus `blocked` (mirror of an open "blocked by" relation). See `docs/agents/triage-labels.md`.
+
+### Rust
+
+Règles d'écriture (commentaires, pas de panique dans le cœur, types, lints, fuzzing,
+mutation) : `docs/agents/rust.md`. Elles s'imposent à `dev-tdd` et au `relecteur`.
 
 ### Domain docs
 

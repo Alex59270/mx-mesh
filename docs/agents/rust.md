@@ -1,0 +1,76 @@
+# Règles d'écriture Rust
+
+S'appliquent à tout le code du dépôt. Quand une règle est vérifiée par un lint, le lint fait
+foi ; le texte ne sert qu'à en donner la raison. Une exception à un lint s'écrit
+`#[expect(lint, reason = "...")]` et le relecteur vérifie la raison dans le code.
+
+Sources : Rust API Guidelines (rust-lang.github.io/api-guidelines), catalogue des lints
+Clippy, rustdoc book (« How to write documentation »), Rust Book ch. 9 (erreurs),
+A. King, « Parse, don't validate ».
+
+## 1. Commentaires
+
+- Un `///` sur un élément public dit ce que la signature ne dit pas : invariant, unité,
+  erreurs renvoyées, cas de panique. S'il n'y a rien de tel, pas de `///`.
+- Un `//` explique un *pourquoi* non évident. Rare.
+- Interdit : paraphrase du nom ou du code (`/// Contenu de la trame.` sur `bytes`),
+  référence D-NNN, ligne « Statut », bandeau `// ----`, justification qui remplace un test.
+  Le raisonnement vit dans `docs/DECISIONS.md`, la preuve dans les tests.
+- **Un commentaire est une affirmation, jamais une preuve.** Le relecteur lit la logique
+  avant les commentaires et vérifie chaque affirmation contre le code. Un commentaire faux,
+  périmé, paraphrasant ou servant d'excuse est un problème **important**.
+
+Raison : un commentaire qui justifie le code oriente la relecture (« c'est bon, le
+commentaire le dit ») et se périme sans que rien n'échoue.
+
+## 2. Pas de panique dans le cœur
+
+Crates du cœur (`mx-core`, `mx-ports`, `mx-crypto`, `mx-registry` puis les suivants),
+hors tests : interdits par lint `deny` :
+
+| Lint Clippy | À la place |
+|---|---|
+| `unwrap_used`, `expect_used` | `?`, `ok_or(...)`, ou un type qui rend le cas impossible |
+| `panic`, `todo`, `unimplemented`, `unreachable` | une variante d'erreur |
+| `indexing_slicing` | `get(..)`, motifs de tranche (`let [a, b, c] = ...`), itérateurs |
+| `arithmetic_side_effects` | `checked_*`, `saturating_*`, `wrapping_*` explicites |
+| `as_conversions` | `From` / `TryFrom` |
+
+Raison : le cœur décode des octets reçus du réseau. Une panique sur une trame hostile
+arrête le nœud. Un « ça ne peut pas arriver » doit être porté par les types, pas par un
+commentaire à côté d'un `expect`.
+
+## 3. Conception par les types
+
+1. **Parse, don't validate.** Un type qui a un invariant a des champs privés et un
+   constructeur faillible (`TryFrom`, `parse`, `new -> Result`). Une valeur invalide ne peut
+   pas exister ; le code qui la reçoit ne revérifie pas.
+2. **Un newtype par unité ou par sens.** Jamais un `u64` nu dans une API publique pour un
+   temps, un identifiant ou une taille qui a un sens propre.
+3. **Erreurs** : un `enum` `thiserror` par crate, ou par module quand les erreurs diffèrent
+   nettement. Pas de `String`, pas de `Box<dyn Error>` dans une bibliothèque. Chaque variante
+   dit ce qui ne va pas et porte la valeur fautive utile au diagnostic.
+4. **Nommage (API Guidelines C-CONV)** : `as_` emprunt bon marché, `to_` conversion
+   coûteuse, `into_` consomme, `try_` faillible. `#[must_use]` sur les fonctions pures dont
+   on peut oublier le résultat (vérifications, calculs).
+5. Énumérations publiques susceptibles de grandir : `#[non_exhaustive]`.
+
+## 4. Lints du workspace
+
+Fixés dans `[workspace.lints]` de `Cargo.toml`, `-D warnings` en CI :
+
+- rustc : `unsafe_code = "forbid"`, `unreachable_pub`, `missing_debug_implementations`,
+  `unused_qualifications`. Pas de `missing_docs` (il force la paraphrase, §1).
+- Clippy : `all`, plus `allow_attributes`, `allow_attributes_without_reason`,
+  `cast_possible_truncation`, `missing_errors_doc`, `semicolon_if_nothing_returned`.
+  Pas de `pedantic` en bloc : trop de bruit, réécritures mécaniques.
+- Crates du cœur : les lints du §2.
+
+## 5. Tests qui attrapent vraiment les bogues
+
+- proptest pour les invariants (déjà la règle de `dev-tdd`).
+- **Fuzzing** : chaque décodeur d'octets reçus (opération, enveloppe, valeurs génériques,
+  lots) a une cible `cargo-fuzz` (toolchain nightly à côté de la stable épinglée, pour le
+  fuzzing seulement). Critère : aucune panique après une campagne courte en local.
+- **Mutation** : `cargo mutants` sur les crates du cœur en fin de tranche. Chaque mutant
+  survivant devient une issue (test manquant) ou est justifié dans le résumé de tranche.
