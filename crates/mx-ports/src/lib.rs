@@ -33,7 +33,8 @@ use mx_core::{
 // Types échangés à travers les ports
 // ---------------------------------------------------------------------------------------
 
-/// Trame : unité d'émission sur un lien, dont la taille ne dépasse jamais le budget reçu.
+/// Trame : bloc d'octets remis au transport, dont la taille ne dépasse jamais le budget de
+/// trame ; le transport y ajoute son en-tête (D-046).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     /// Contenu de la trame.
@@ -143,7 +144,7 @@ pub enum TransportError {
     /// Destinataire injoignable pour l'instant.
     #[error("destinataire injoignable")]
     Unreachable,
-    /// Trame plus grande que ce que le lien accepte.
+    /// Trame que le transport ne peut pas émettre sans fragmentation.
     #[error("trame de {len} octets, le lien en accepte {max}")]
     FrameTooLarge {
         /// Taille de la trame refusée.

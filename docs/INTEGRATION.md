@@ -70,7 +70,7 @@ path = "/var/lib/mx/journal.redb"  # ignoré si backend = "memory"
 
 [transport]
 backend = "zenoh"                  # "zenoh" ou "custom" (fourni par NodeBuilder::transport)
-frame_bytes = 200                  # taille utile d'une trame sur le lien
+frame_bytes = 200                  # budget de trame : octets de mx par trame, en-têtes du transport non compris (D-046)
 rate_bps = 1200                    # débit du lien, en bits par seconde
 
 [transport.zenoh]
@@ -108,6 +108,11 @@ repair_percent = 25                # symboles de réparation en plus des symbole
 
 Les valeurs par défaut et les bornes sont provisoires ; elles seront ajustées par les
 mesures des tranches 5 et 6.
+
+`transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
+Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus
+son propre en-tête sans la fragmenter ; l'adaptateur Zenoh le vérifie au démarrage et
+refuse de démarrer sinon.
 
 ## 5. Assembler un nœud : `NodeBuilder`
 
@@ -217,10 +222,12 @@ node.run().await?; // jusqu'à node.shutdown()
 - **Contenu `obs`** : vos octets, transmis tels quels. Un encodage déterministe (CBOR) est
   recommandé.
 - **Contenu `state`** : un delta CRDT, dont le format sera défini à la tranche 4.
-- Gardez les contenus petits : une opération courante doit tenir dans une trame de 200
-  octets. L'en-tête et la signature en occupent déjà environ 140 pour une `obs` et 175
-  pour un `state` à un parent (estimation, mesurée à la tranche 1 ; voir le risque R-1
-  dans PLAN.md).
+- Gardez les contenus petits : une opération courante doit tenir dans une trame, et
+  son enveloppe ne doit pas dépasser 196 octets (budget de trame de 200 o moins 4 o
+  d'étiquette de trame, D-046, D-047 ; l'en-tête du transport vient en plus). L'en-tête
+  d'opération et la signature en occupent déjà environ 140 pour une `obs` et 175 pour un
+  `state` à un parent (estimation, mesurée à la tranche 1 ; voir le risque R-1 dans
+  PLAN.md).
 
 ## 9. Identité et sécurité
 

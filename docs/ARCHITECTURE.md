@@ -26,7 +26,7 @@ d'engagement. La classe `order` est une **interface vide** (D-011).
 | Contrainte | Hypothèse de dimensionnement |
 |---|---|
 | Débit | de 1 kbit/s à quelques Mbit/s, très asymétrique |
-| Trame utile | ≥ 200 octets ; une opération courante doit tenir dans une trame |
+| Budget de trame | 200 octets pour mx, en-têtes de transport non compris ; une opération courante doit tenir dans une trame, soit une enveloppe d'au plus 196 o (D-046, D-047). La trame de lien nécessaire (200 o + en-tête de transport) sera mesurée par l'essai de la tranche 2 (D-048) |
 | Partitions | de quelques secondes à plusieurs jours |
 | Topologie | maillée, changeante, sans nœud central garanti |
 | Horloges | dérive de plusieurs secondes possible, pas de NTP garanti |
