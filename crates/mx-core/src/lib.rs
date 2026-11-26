@@ -12,6 +12,7 @@
 //! arrivent avec les issues de la tranche 1.
 #![forbid(unsafe_code)]
 
+use std::cmp::Ordering;
 use std::str::FromStr;
 
 /// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id` (D-015).
@@ -23,9 +24,8 @@ use std::str::FromStr;
 /// invalide ne puisse exister.
 ///
 /// Se construit par [`str::parse`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EntityName {
-    // `text` en premier : l'ordre dérivé reste celui du texte, dont la classe découle.
     text: String,
     class: DataClass,
 }
@@ -57,6 +57,19 @@ impl EntityName {
     }
 }
 
+// Ordre écrit à la main : celui du texte seul, dont la classe découle.
+impl Ord for EntityName {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.text.cmp(&other.text)
+    }
+}
+
+impl PartialOrd for EntityName {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl FromStr for EntityName {
     type Err = NameError;
 
@@ -64,10 +77,13 @@ impl FromStr for EntityName {
         let path = name
             .strip_prefix('/')
             .ok_or(NameError::MissingLeadingSlash)?;
-        let segments: Vec<&str> = path.split('/').collect();
-        if segments.len() != 5 {
-            return Err(NameError::SegmentCount(segments.len()));
+        // Compté sans allouer : l'entrée peut être hostile.
+        let count = path.split('/').count();
+        if count != 5 {
+            return Err(NameError::SegmentCount(count));
         }
+        let mut parts = path.split('/');
+        let segments: [&str; 5] = std::array::from_fn(|_| parts.next().unwrap_or_default());
         for (index, segment) in segments.iter().enumerate() {
             let allowed = |c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-');
             if let Some(character) = segment.chars().find(|&c| !allowed(c)) {
@@ -149,7 +165,7 @@ impl Hlc {
 pub struct Millis(pub u64);
 
 /// Classe de donnée, troisième segment du nom d'entité (D-010).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DataClass {
     /// Observation : dernière valeur par entité, perte acceptable, hors DAG (D-007).
     Obs,
