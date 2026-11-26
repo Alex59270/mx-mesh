@@ -230,9 +230,12 @@ node.run().await?; // jusqu'à node.shutdown()
 - Ne copiez jamais une clé d'un nœud à l'autre.
 - Toute opération reçue est vérifiée (signature stricte) avant d'être stockée, fusionnée ou
   relayée. L'émetteur annoncé par le transport n'est pas une preuve d'identité.
-- **Ouvert (Q-1)** : qui a le droit d'écrire sous quel préfixe, et comment exclure la clé
-  d'un nœud perdu ou capturé. Tant que ce n'est pas tranché (tranche 5), toute clé connue
-  peut écrire partout : ne déployez pas hors d'un réseau de confiance.
+- **En partie tranché (Q-1)** : l'exclusion de la clé d'un nœud perdu ou capturé passe par
+  le registre de clés (enrôlement et révocation signés par une clé d'administration de
+  l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
+  tranche 1 et branché dans le moteur aux tranches 3 à 5. Reste ouvert : qui a le droit
+  d'écrire sous quel préfixe (`AccessPolicy`, tranche 5). D'ici là, toute clé enrôlée peut
+  écrire partout : ne déployez pas hors d'un réseau de confiance.
 
 ## 10. Cycle de vie
 

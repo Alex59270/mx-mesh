@@ -1,7 +1,8 @@
 # Plan
 
-> Statut : **proposition, tranche 0**, en attente de validation. Les propositions `P-n` du
-> §2 deviendront des décisions `D-NNN` (consignées par l'architecte) une fois validées.
+> Statut : **tranche 1 en préparation**, mis à jour après questions/01 (D-017 à D-034).
+> P-4, P-5, P-6 et P-8 sont acceptées (D-020, D-030, D-031, D-032) ; P-1, P-2, P-3 et
+> P-7 restent proposées.
 > Versions des crates vérifiées le 2026-11-25 sur crates.io et dans leurs sources.
 
 ## 1. Découpage par tranches
@@ -17,17 +18,20 @@ processus (P-1).
 
 | # | Tranche | Livrable | Mesures |
 |---|---|---|---|
-| 0 | Fondations | ce plan, `ARCHITECTURE.md`, `INTEGRATION.md`, `DECISIONS.md` ; workspace de 18 crates vides ; ports documentés (`mx-ports`) ; types déclarés (`mx-model`) ; CI locale | aucune |
-| 1 | Modèle et codec | `mx-model` (validation des noms, HLC), `mx-ports` figé, `mx-codec-cbor` ; vecteurs de référence ; proptest (aller-retour, rejet du non-canonique, monotonie HLC) ; test de règle de dépendance | taille encodée d'une op type |
-| 2 | Crypto | `mx-crypto` : identité, signature, `OpId`, lot Merkle, vérification stricte et par lot, rejet des clés faibles | µs/op en signature et vérification (unitaire et lot) ; octets par mode |
-| 3 | Journal | `mx-dag`, `mx-store-mem`, `mx-engine` minimal : écriture locale → signature → insertion → têtes ; réception → vérification → insertion ou attente des parents | ops/s en insertion |
-| 4 | CRDT | `mx-crdt` (LWW pour `obs`, deltas pour `state`), branché dans le moteur ; proptest : commutativité, associativité, idempotence | taille des deltas |
-| 5 | Priorités et garde | `mx-sched`, `mx-custody`, branchés dans le moteur ; proposition `AccessPolicy` (Q-1) | délai `Flash` sous saturation `Routine` |
+| 0 | Fondations | ce plan, `ARCHITECTURE.md`, `INTEGRATION.md`, `DECISIONS.md` ; workspace de 18 crates vides ; ports documentés (`mx-ports`) ; types déclarés ; CI locale | aucune |
+| 1 | Modèle, codec, crypto et registre (D-034) | `mx-core` (types, validation des noms, HLC avec `UnixMillis`, forme canonique de l'opération, de l'enveloppe et des valeurs génériques) ; `mx-ports` figé, sans `Codec` ; `mx-crypto` (`OpId`, signature unitaire, vérification stricte et groupée, arbre de Merkle RFC 9162, lot entier et lot avec preuve, rejet des clés faibles) ; `mx-registry` (enrôlement, révocation, horizon, requête d'autorisation) ; vecteurs de référence ; proptest (aller-retour, rejet du non-canonique, indépendance à l'ordre d'insertion, monotonie HLC, preuves, convergence du registre) ; test de règle de dépendance | surcoût par opération selon D-033 (deux opérations de référence ; contenus de 32, 64 et 256 o ; trois formes de signature ; N = 1, 10, 50 ; tient ou non dans 200 o) ; µs/op en signature et vérification (unitaire, groupée, lot) |
+| 2 | Leviers de surcoût (D-034) | à partir des chiffres de la tranche 1 : choix et mise en œuvre des leviers (index court d'auteur attribué par le registre, théâtre et cellule implicites, auteur mis en facteur dans un lot, champ de classe redondant…), puis **gel du format v1** | surcoût par opération avant et après chaque levier |
+| 3 | Journal | `mx-dag`, `mx-store-mem`, `mx-engine` minimal : écriture locale → signature → insertion → têtes ; réception → vérification → contrôle du registre → insertion ou attente des parents | ops/s en insertion |
+| 4 | CRDT | `mx-crdt` (LWW pour `obs`, deltas pour `state`), branché dans le moteur ; recalcul en excluant un auteur révoqué au-delà de son horizon (D-028) ; proptest : commutativité, associativité, idempotence | taille des deltas |
+| 5 | Priorités, garde et accès | `mx-sched`, `mx-custody`, branchés dans le moteur ; port `AccessPolicy` (droits par préfixe, reste de Q-1) | délai `Flash` sous saturation `Routine` |
 | 6 | Réconciliation et simulateur | `mx-sync` (réconciliation par plages, P-2), `mx-transport-sim`, `mx-sim` (D-016) | octets et allers-retours pour converger ; convergence à 10/30/50 % de perte ; part des réémissions dans les octets émis |
 | 7 | Stockage persistant | `mx-store-redb` | débit d'écriture, reprise après crash |
 | 8 | Transport Zenoh | `mx-transport-zenoh` | latence et surcoût réels sur boucle locale |
 | 9 | Façade et intégration | `matrix` (`NodeConfig` TOML, `NodeBuilder`, `Node`), exemple de bout en bout, `mx-adapter-hydris` (selon Q-2b) | scénario de démonstration |
 | 10 | FEC, conditionnelle | `mx-fec`, décorateur RaptorQ de `Transport` (P-3) | octets pour converger avec et sans FEC, à 30 et 50 % de perte |
+
+Les numéros de tranche ne changent pas (D-034) : la tranche 1 absorbe l'ancienne tranche
+« Crypto » et le cœur du registre ; la tranche 2 devient celle des leviers de surcoût.
 
 Dépendances entre tranches : 1 → 2 → 3 → 4 → 5 → 6, puis 7 et 8 indépendantes l'une de
 l'autre (crates différentes, parallélisables), puis 9. La tranche 10 n'a lieu que si la
@@ -40,20 +44,20 @@ tranche 6 en remplit le critère de déclenchement (P-3).
 | P-1 | **Nouveau crate `mx-engine`** : la machine à états du nœud, sans entrées-sorties, générique sur les ports. `matrix` et `mx-sim` le pilotent tous deux. | Sans lui, l'assemblage d'un nœud est écrit deux fois (`mx-sim` puis `matrix`) : c'est le risque de doublon noté par D-016. Il rend aussi chaque tranche testable de bout en bout dès la tranche 3. | ARCHITECTURE §4, D-016 (`mx-sim` dépend de `mx-engine`) |
 | P-2 | **Réconciliation par plages écrite par nous**, pas la crate `negentropy`. `negentropy` reste en dépendance de test, comme oracle. | `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4096 octets (`FrameSizeLimitTooSmall`). Nos trames font 200 octets : un message serait découpé en 20 morceaux et la perte d'un seul le ferait perdre en entier. | `mx-sync`, tranche 6 |
 | P-3 | **FEC en décorateur de `Transport`** (`mx-fec`), sans nouveau port, et **conditionnelle** : tranche 10 seulement si, dans `mx-sim` à 30 % de perte, les réémissions dépassent 50 % des octets utiles, ou si la convergence à 50 % n'est pas atteinte (seuils à valider). | La FEC ajoute du CPU et des octets à chaque trame ; elle ne se justifie que par une mesure. Un décorateur s'applique à n'importe quel transport. | `mx-fec`, tranche 10 |
-| P-4 | **Arbre de Merkle écrit par nous** dans `mx-crypto` (environ 60 lignes), pas `rs_merkle`. | D-009 n'envoie pas de preuve par défaut : il suffit de recalculer une racine. On garde la main sur la séparation de domaine (feuille/nœud, BLAKE3 `derive_key`) et sur la règle du nœud impair, qui font partie du format. | `mx-crypto`, tranche 2 |
-| P-5 | **`ed25519-dalek` 3.x** au lieu de 2.x. | La 3.0.0 est publiée ; partir sur la 2.x imposerait une migration. *Contredit D-012 (2.x).* | D-012, tranche 2 |
-| P-6 | **Ports affinés** par rapport à l'esquisse de l'ARCHITECTURE (détail au §4.2 de celle-ci). | Cohérence sans entrées-sorties (temps passé en paramètre), budgets d'octets explicites, invariant « rien n'est stocké sans vérification » porté par le type `VerifiedOp`. | `mx-ports`, figé à la tranche 1 |
+| P-4 | **Arbre de Merkle écrit par nous** dans `mx-crypto`, pas `rs_merkle`. **Acceptée (D-020)**, étendue aux preuves d'inclusion (environ 100 lignes). | On garde la main sur la séparation de domaine (feuille/nœud, BLAKE3 `derive_key`) et sur la règle du nœud impair, qui font partie du format. | `mx-crypto`, tranche 1 |
+| P-5 | **`ed25519-dalek` 3.x** au lieu de 2.x. **Acceptée (D-030).** | La 3.0.0 est publiée ; partir sur la 2.x imposerait une migration. | D-012, tranche 1 |
+| P-6 | **Ports affinés** par rapport à l'esquisse de l'ARCHITECTURE (détail au §4.2 de celle-ci), sans le port `Codec`. **Acceptée (D-031).** | Cohérence sans entrées-sorties (temps passé en paramètre), budgets d'octets explicites, invariant « rien n'est stocké sans vérification » porté par le type `VerifiedOp`. | `mx-ports`, figé à la tranche 1 |
 | P-7 | **Configuration TOML et `NodeBuilder` dans `matrix`** ; `serde` et `toml` y sont admis pour la configuration seulement. | Point d'entrée unique pour un intégrateur (voir `INTEGRATION.md`). Étend la règle de D-016 : `serde` sert à lire la configuration et les scénarios, jamais au format sur le fil. | `matrix`, tranche 9 |
-| P-8 | **`rust-version` = 1.90** dans le workspace ; édition 2021 conservée (D-014). | `redb` 5 exige 1.90 et `ed25519-dalek` 3 exige 1.85. Passer à l'édition 2024 est possible (stable depuis 1.85) : à décider. | `Cargo.toml` |
+| P-8 | **`rust-version` = 1.90** dans le workspace ; édition 2021 conservée. **Acceptée (D-032).** | `redb` 5 exige 1.90 et `ed25519-dalek` 3 exige 1.85. Passer à l'édition 2024 est possible (stable depuis 1.85) : à décider. | `Cargo.toml` |
 
 ## 3. Choix de crates
 
 | Besoin | Choix | Écarté | Crate qui l'utilise | Tranche |
 |---|---|---|---|---|
-| Encodage canonique | encodeur maison sur `minicbor` 2.3 (D-004) | `ciborium` 0.2.2 | `mx-codec-cbor` | 1 |
-| Hachage | `blake3` 1.8 | `sha2` (SHA-256) | `mx-crypto` | 2 |
-| Signature | `ed25519-dalek` 3.0, fonctionnalités `batch` et `zeroize` | `ring`, `ed25519-zebra` 5.0 (solution de repli) | `mx-crypto` | 2 |
-| Arbre de Merkle | maison (P-4) | `rs_merkle` 1.5 | `mx-crypto` | 2 |
+| Encodage canonique | encodeur maison sur `minicbor` 2.3 (D-004, D-021) | `ciborium` 0.2.2 | `mx-core` | 1 |
+| Hachage | `blake3` 1.8 | `sha2` (SHA-256) | `mx-crypto` | 1 |
+| Signature | `ed25519-dalek` 3.0, fonctionnalités `batch` et `zeroize` | `ring`, `ed25519-zebra` 5.0 (solution de repli) | `mx-crypto` | 1 |
+| Arbre de Merkle | maison, avec preuves (D-020) | `rs_merkle` 1.5 | `mx-crypto` | 1 |
 | Stockage persistant | `redb` 5.0 | `sled`, `fjall`, `rocksdb`, SQLite | `mx-store-redb` | 7 |
 | Transport | `zenoh` 1.10 (et `tokio`) | UDP maison, `libp2p` | `mx-transport-zenoh` | 8 |
 | Réconciliation | maison, par plages (P-2) | `negentropy` 0.5.3 (gardée comme oracle de test) | `mx-sync` | 6 |
@@ -85,7 +89,7 @@ impose un, le changement passe par le champ `version` du format (R-9).
 `verify_strict` rejette les clés et les points `R` d'ordre faible (anti-malléabilité).
 `verify_batch` est plus rapide sur un lot mais **ne fait pas ces contrôles** (vérifié dans
 le source de la 3.0.0) : un lot peut donc accepter une signature que `verify_strict`
-refuserait (R-4). La tranche 2 retient la parade suivante : clés faibles refusées à
+refuserait (R-4). La tranche 1 retient la parade suivante (D-024) : clés faibles refusées à
 l'enrôlement (`VerifyingKey::is_weak`), `R` d'ordre faible refusé avant le lot, et repli
 sur `verify_strict` signature par signature quand un lot échoue, pour trouver la fautive.
 Solution de repli si cela ne suffit pas : `ed25519-zebra` (règles ZIP-215, mêmes
@@ -95,8 +99,7 @@ C et de l'assembleur à compiler.
 ### Arbre de Merkle : écrit par nous
 
 `rs_merkle` permet de personnaliser le hachage des nœuds, mais son intérêt principal (les
-preuves d'inclusion et les multi-preuves) ne sert pas dans D-009, où le lot voyage entier et
-où le récepteur recalcule la racine. Une soixantaine de lignes, testées par vecteurs de
+preuves d'inclusion et les multi-preuves) ne sert pas : dans D-018, une preuve ne porte que sur une opération. Une soixantaine de lignes, testées par vecteurs de
 référence, évitent une dépendance et figent dans notre code des choix qui font partie du
 format : préfixes de domaine façon RFC 6962 et règle du nœud impair. Si les preuves
 deviennent nécessaires (R-2), on réévalue `rs_merkle`.
@@ -143,15 +146,15 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 
 | # | Risque | Effet | Parade | Tranche |
 |---|---|---|---|---|
-| R-1 | Surcoût fixe par opération : `author` 32 o, signature 64 o, 32 o par parent | Sur un lien à 1 kbit/s, l'en-tête peut dépasser la charge utile | Mesure dès la tranche 1 ; index court d'auteur par cellule, à mesurer en tranche 6 | 1, 6 |
-| R-2 | Une opération reçue dans un lot Merkle ne peut pas être relayée seule sans preuve d'inclusion | Le relais d'opérations isolées casse le gain du mode lot | Relayer le lot entier, ou stocker la preuve avec l'opération : décision en tranche 2 | 2 |
+| R-1 | Surcoût fixe par opération : `author` 34 o, signature 66 o, 34 o par parent ; ≈ 142 o estimés pour une `obs` (D-033) | Une `obs` de 64 o ne tiendrait pas dans une trame de 200 o | Mesure en tranche 1 (D-033) ; leviers et gel du format en tranche 2 (D-034) | 1, 2 |
+| R-2 | Une opération reçue dans un lot Merkle ne peut pas être relayée seule sans preuve d'inclusion | Le relais d'opérations isolées casse le gain du mode lot | **Résolu par D-018** : le récepteur d'un lot entier calcule et conserve la preuve de chaque opération, puis la relaie en forme lot avec preuve | 1 |
 | R-3 | Nom du projet (D-001) | Conflit de marque si « Lattice » est repris | Préfixe neutre `mx-` ; renommage limité aux noms de paquets | — |
-| R-4 | `verify_batch` n'applique pas les contrôles de `verify_strict` | Un lot accepte une signature malléable | Rejet des clés faibles et des `R` d'ordre faible, repli en unitaire ; sinon `ed25519-zebra` | 2 |
+| R-4 | `verify_batch` n'applique pas les contrôles de `verify_strict` | Un lot accepte une signature malléable | Rejet des clés faibles et des `R` d'ordre faible, repli en unitaire (D-024) ; sinon `ed25519-zebra` | 1 |
 | R-5 | Réconciliation maison (P-2) | Bugs de protocole subtils | Tests différentiels contre `negentropy`, proptest, scénarios `mx-sim` | 6 |
 | R-6 | Surcoût et fiabilité propres à Zenoh | Octets d'en-tête en plus ; deux couches de réémission | Mode « au mieux », mesure en boucle locale | 8 |
 | R-7 | Horloge d'un nœud très en avance | Ses écritures gagnent tous les LWW | Plafond de dérive (D-008) : rejet d'un HLC au-delà de `maintenant + dérive_max` | 1, 4 |
-| R-8 | Politique d'accès absente (Q-1) | Toute clé enrôlée écrit partout ; impossible d'exclure un nœud capturé | Port `AccessPolicy` proposé en tranche 5 ; bloquant avant tout déploiement | 5 |
-| R-9 | Référentiel cryptographique imposé par l'intégrateur (FIPS, ANSSI) | BLAKE3 n'y figure pas | Le changement de primitive passe par le champ `version` | 2 |
+| R-8 | Politique d'accès absente (Q-1) | Toute clé enrôlée écrit partout ; impossible d'exclure un nœud capturé | Exclusion : registre avec révocation et horizon (D-026 à D-029) en tranche 1, branché aux tranches 3 à 5 ; droits par préfixe : port `AccessPolicy` en tranche 5 ; bloquant avant tout déploiement | 1, 5 |
+| R-9 | Référentiel cryptographique imposé par l'intégrateur (FIPS, ANSSI) | BLAKE3 n'y figure pas | Le changement de primitive passe par le champ `version` | 1 |
 | R-10 | Croissance des CRDT `state` (OR-Set : marqueurs de suppression) | Le stockage grossit sans fin sur des partitions longues | Compaction seulement sous stabilité causale, qui peut ne jamais arriver si un nœud est perdu : à traiter en tranche 4 | 4 |
 | R-11 | `Store` synchrone sur un disque lent (D-002) | Le pas du moteur bloque | Mesure en tranche 7 ; sinon tampon côté adaptateur | 7 |
 | R-12 | Hypothèses HYDRIS non confirmées (Q-2b) | `mx-adapter-hydris` repose sur du code non documenté | `integrateur-hydris` vérifie avant toute implémentation | 9 |

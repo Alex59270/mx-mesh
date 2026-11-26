@@ -1,7 +1,7 @@
 # Architecture
 
-> Statut : **proposition, tranche 0**, en attente de validation. Les propositions `P-n`
-> renvoient à [PLAN.md §2](PLAN.md#2-propositions-de-cette-étape-à-valider).
+> Statut : **tranche 1 en préparation**, mis à jour après questions/01 (D-017 à D-034).
+> Les propositions `P-n` renvoient à [PLAN.md §2](PLAN.md#2-propositions-de-cette-étape-à-valider).
 > Les choix marqués `D-xxx` sont détaillés, avec l'alternative écartée, dans
 > [DECISIONS.md](DECISIONS.md).
 
@@ -62,15 +62,36 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
 | `priority` | u8 | `Flash` > `Immediate` > `Routine` |
 | `payload` | bytes | contenu propre à la classe, lui-même en CBOR déterministe |
 
-- **Encodage** : tableau CBOR positionnel (pas de map), forme préférée la plus courte,
-  longueurs définies, aucun flottant dans l'en-tête : déterministe au sens RFC 8949 §4.2
-  par construction. Au décodage, l'octet-chaîne doit se ré-encoder à l'identique, sinon
-  il est rejeté (D-004).
+- **Encodage** : tableau CBOR positionnel (pas de map), en forme canonique : forme la
+  plus courte, longueurs définies, aucun flottant. Au décodage, l'octet-chaîne doit se
+  ré-encoder à l'identique, sinon il est rejeté (D-004). L'encodage est un ensemble de
+  fonctions de `mx-core`, pas un port (D-017). Les contenus définis par mx (registre,
+  deltas CRDT) utilisent la forme canonique des valeurs génériques de `mx-core`, avec
+  clés de map triées (D-021). Le contenu d'une `obs` écrite par l'hôte reste opaque.
+- **Codes sur le fil** : classes `obs` = 0, `state` = 1, `order` = 2 ; priorités
+  `Routine` = 0, `Immediate` = 1, `Flash` = 2 ; la classe doit égaler le segment de classe
+  du nom (D-023).
+- **HLC** : le temps Unix (`UnixMillis`) est passé en paramètre ; un HLC reçu au-delà de
+  `maintenant + dérive` (5 000 ms par défaut) est rejeté (D-008, D-022).
 - **Identifiant d'opération** : `OpId = BLAKE3(contexte ‖ cbor(op))`, avec séparation de
   domaine (D-005).
-- **Signature** : Ed25519 sur `contexte_sig ‖ OpId`, vérification stricte
-  (`verify_strict`, anti-malléabilité). Signature par lots possible : racine de Merkle
-  signée (D-009).
+- **Enveloppe** : `[version d'enveloppe, forme, …]`, versionnée indépendamment de
+  l'opération (D-019). Trois **formes de signature** (D-018) :
+  - **signature unitaire** (par défaut) : Ed25519 sur `contexte ‖ OpId` ;
+  - **lot entier** : N opérations d'un même auteur et la signature de leur racine de lot ;
+    le récepteur recalcule la racine ;
+  - **lot avec preuve** : une opération, sa preuve d'inclusion et la signature de la
+    racine ; sert au relais d'une opération reçue en lot entier, sans re-signer.
+- **Arbre de Merkle** : structure RFC 9162, écrit dans `mx-crypto`, feuille et nœud
+  séparés par domaine, aucun nœud dupliqué (D-020).
+- **Vérification** : stricte (`verify_strict`, anti-malléabilité) ; la vérification
+  groupée refuse d'abord clés et `R` d'ordre faible, puis se replie en stricte si le
+  groupe échoue (D-024). Seule une `VerifiedOp`, construite par
+  `VerifiedOp::assume_verified` depuis `mx-crypto` ou des tests, entre dans le `Store`
+  (D-025).
+- **Format v1 provisoire** : modifiable sans compatibilité jusqu'à son gel à la fin de la
+  tranche 2, qui choisit les leviers de surcoût à partir des mesures de la tranche 1
+  (D-033, D-034).
 
 ### 3.3 Classes
 
@@ -90,10 +111,21 @@ pour `Routine` (D-013).
 
 - Une paire Ed25519 par nœud ; `NodeId` = clé publique (32 octets).
 - Rien n'est stocké ni relayé sans vérification de signature.
-- **Question ouverte (Q-1)** : l'autorisation d'écrire sous un préfixe
-  (`/t1/c42/...`) et l'exclusion d'une clé compromise demandent une politique d'accès.
-  Elle ne figure pas dans la liste des traits imposés : je propose un port
-  `AccessPolicy` à la tranche 5.
+- **Registre de clés** (`mx-registry`, tranche 1, D-026 à D-029) :
+  - l'**ancre de confiance** est une liste de clés d'administration fixée par la
+    configuration ; chacune suffit seule pour enrôler ou révoquer (D-027) ;
+  - **enrôlement** et **révocation** sont des opérations `state`, priorité `Flash`, sur
+    `/{theatre}/_mx/state/key/{clé en hexadécimal}` ; la cellule `_mx` est réservée aux
+    clés d'administration (D-029) ;
+  - une révocation porte un **horizon de révocation** (HLC) : les opérations de la clé
+    au-delà sont rejetées partout, y compris celles déjà reçues ; horizon 0 = coupure
+    totale ; une clé révoquée ne se réenrôle pas (D-026, D-028) ;
+  - le registre ne fait que croître et sa fusion est une union, donc convergente ;
+    requête unique : « la clé K est-elle autorisée pour une opération d'HLC h ? ».
+- **Question ouverte (Q-1, reste)** : les droits par préfixe (`/t1/c42/...`). Le registre
+  ne donne qu'une autorisation binaire par théâtre ; le port `AccessPolicy` est prévu à la
+  tranche 5. Le branchement du registre dans le moteur (rejet à la réception, retrait de la
+  fusion CRDT) se fait aux tranches 3 à 5.
 
 ## 4. Architecture hexagonale
 
@@ -113,16 +145,16 @@ flowchart TB
     ENG[mx-engine : machine à états du nœud]
     DAG[mx-dag]
     CRDT[mx-crdt]
+    REG[mx-registry]
     SCH[mx-sched]
     CUS[mx-custody]
     SYN[mx-sync]
   end
   subgraph Contrat[Contrat]
     P[mx-ports : traits]
-    M[mx-model : types]
+    M[mx-core : types et forme canonique]
   end
   subgraph Pures[Bibliothèques pures]
-    COD[mx-codec-cbor]
     CRY[mx-crypto]
   end
   subgraph IO[Adaptateurs d'entrées-sorties]
@@ -141,49 +173,53 @@ flowchart TB
   ENG --> DAG
   ENG --> CRDT
   ENG --> CRY
+  ENG --> REG
+  REG --> CRY
   ENG -. générique sur .-> P
   SCH -. implémente .-> P
   CUS -. implémente .-> P
   SYN -. implémente .-> P
-  COD -. implémente .-> P
+  CRY -. implémente Signer .-> P
   IO -. implémente .-> P
   P --> M
 ```
 
-Tous les crates dépendent de `mx-model`, et ceux qui implémentent ou utilisent un port
+Tous les crates dépendent de `mx-core`, et ceux qui implémentent ou utilisent un port
 dépendent de `mx-ports`. Le moteur est **générique** sur les ports : `matrix` et `mx-sim`
 choisissent les implémentations (`mx-sched`, `mx-custody`, `mx-sync`, un `Store`, un
-`Codec`, un `Signer`) et les lui donnent. L'assemblage d'un nœud n'existe donc qu'à un
-endroit (P-1).
+`Signer`) et les lui donnent. L'encodage n'est pas un port : le moteur appelle `mx-core`
+directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1).
 
 ### 4.1 Crates
 
 | Crate | Responsabilité | Dépendances autorisées | Tranche |
 |---|---|---|---|
-| `mx-model` | types du domaine : `EntityName`, `Operation`, `SignedOp`, `VerifiedOp`, `OpMeta`, `Hlc`, `Millis`, `DataClass`, `Priority`, `OpId`, `NodeId`, `Signature` | aucune (hors `std`, `thiserror`) | 1 (déclarés en 0) |
-| `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent | `mx-model` | 1 (déclarés en 0) |
-| `mx-codec-cbor` | `Codec` : CBOR déterministe | `mx-model`, `mx-ports`, `minicbor` | 1 |
-| `mx-crypto` | `Signer`, vérification stricte et par lot, `OpId` (BLAKE3), racine de Merkle | `mx-model`, `mx-ports`, `blake3`, `ed25519-dalek` | 2 |
-| `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-model`, `mx-ports` | 3 |
-| `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-model`, `mx-ports` | 3 |
-| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (P-1) | `mx-model`, `mx-ports`, `mx-crypto`, `mx-dag`, `mx-crdt` | 3, enrichi jusqu'à 6 |
-| `mx-crdt` | fusion `obs` (LWW) et `state` (CRDT par deltas) | `mx-model` | 4 |
-| `mx-sched` | `Scheduler` : files par priorité, budget d'octets, coalescence `obs` | `mx-model`, `mx-ports` | 5 |
-| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission | `mx-model`, `mx-ports` | 5 |
-| `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (P-2) | `mx-model`, `mx-ports` ; `negentropy` en test seulement | 6 |
-| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit | `mx-model`, `mx-ports` | 6 |
-| `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-model`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-codec-cbor`, `mx-crypto`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-fec` si la tranche 10 a lieu | 6 |
-| `mx-store-redb` | `Store` persistant | `mx-model`, `mx-ports`, `redb` | 7 |
-| `mx-transport-zenoh` | `Transport` Zenoh | `mx-model`, `mx-ports`, `zenoh`, `tokio` | 8 |
+| `mx-core` | types du domaine (`EntityName`, `Operation`, `Envelope`, `SignedOp`, `VerifiedOp`, `OpMeta`, `Hlc`, `UnixMillis`, `Millis`, `DataClass`, `Priority`, `OpId`, `NodeId`, `Signature`), validation des noms, HLC, encodage et décodage canoniques de l'opération, de l'enveloppe et des valeurs génériques, `CodecError` (D-017, D-019, D-021, D-022) | `minicbor`, `thiserror` | 1 (déclarés en 0 dans `mx-model`) |
+| `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent | `mx-core` | 1 (déclarés en 0) |
+| `mx-crypto` | `Signer`, `OpId` (BLAKE3), signature unitaire, vérification stricte et groupée, arbre de Merkle, lot entier et lot avec preuve (D-018, D-020, D-024) | `mx-core`, `mx-ports`, `blake3`, `ed25519-dalek` 3 | 1 |
+| `mx-registry` | registre de clés : enrôlements, révocations, horizon, requête d'autorisation (D-026 à D-029) | `mx-core`, `mx-crypto` | 1 |
+| `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports` | 3 |
+| `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-core`, `mx-ports` | 3 |
+| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (P-1) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt` | 3, enrichi jusqu'à 6 |
+| `mx-crdt` | fusion `obs` (LWW) et `state` (CRDT par deltas), recalculable en excluant un auteur révoqué (D-028) | `mx-core` | 4 |
+| `mx-sched` | `Scheduler` : files par priorité, budget d'octets, coalescence `obs` | `mx-core`, `mx-ports` | 5 |
+| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission | `mx-core`, `mx-ports` | 5 |
+| `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (P-2) | `mx-core`, `mx-ports` ; `negentropy` en test seulement | 6 |
+| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit | `mx-core`, `mx-ports` | 6 |
+| `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-fec` si la tranche 10 a lieu | 6 |
+| `mx-store-redb` | `Store` persistant | `mx-core`, `mx-ports`, `redb` | 7 |
+| `mx-transport-zenoh` | `Transport` Zenoh | `mx-core`, `mx-ports`, `zenoh`, `tokio` | 8 |
 | `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage | toutes sauf `mx-sim` et `mx-adapter-hydris` ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-zenoh` et `mx-fec` derrière les fonctionnalités `redb`, `zenoh`, `fec` | 9 |
 | `mx-adapter-hydris` | `Adapter` vers HYDRIS | `matrix` | 9 (Q-2b) |
-| `mx-fec` | décorateur de `Transport` : RaptorQ (P-3) | `mx-model`, `mx-ports`, `raptorq` | 10, conditionnelle |
+| `mx-fec` | décorateur de `Transport` : RaptorQ (P-3) | `mx-core`, `mx-ports`, `raptorq` | 10, conditionnelle |
 
-**Règle de dépendance** : aucune crate du cœur (`mx-model`, `mx-ports`, `mx-dag`,
-`mx-crdt`, `mx-sched`, `mx-custody`, `mx-sync`, `mx-engine`) ne dépend de Zenoh, d'HYDRIS,
-d'un stockage précis ni d'un runtime asynchrone. Les bibliothèques pures `mx-codec-cbor` et
-`mx-crypto` n'ont pas d'entrées-sorties et sont admises dans le cœur. Un test (`xtask` ou
-`cargo deny`) le vérifiera dès la tranche 1.
+**Règle de dépendance** : aucune crate du cœur (`mx-core`, `mx-ports`, `mx-crypto`,
+`mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `mx-sync`, `mx-engine`) ne
+dépend de Zenoh, d'HYDRIS, d'un stockage précis ni d'un runtime asynchrone. La règle est une
+**liste blanche de crates externes par crate du cœur** (D-017) : `minicbor` et `thiserror`
+pour `mx-core`, `blake3` et `ed25519-dalek` pour `mx-crypto`, etc. Le même test vérifie que
+`VerifiedOp::assume_verified` n'est appelé que par `mx-crypto` et du code de test (D-025).
+Il est écrit à la tranche 1 (`xtask` ou `cargo deny`).
 
 À la tranche 0, les crates sont vides et ne déclarent encore aucune dépendance : le
 workspace refuse les dépendances inutilisées, et chacune est ajoutée par l'issue qui s'en
@@ -195,10 +231,8 @@ Source de vérité : [`crates/mx-ports/src/lib.rs`](../crates/mx-ports/src/lib.r
 trait est documenté. Contrat provisoire, figé à la tranche 1. Résumé :
 
 ```rust
-pub trait Codec {
-    fn encode(&self, op: &Operation) -> Vec<u8>;
-    fn decode(&self, bytes: &[u8]) -> Result<Operation, CodecError>; // rejette le non-canonique
-}
+// Pas de port Codec : l'encodage canonique est un ensemble de fonctions de mx-core
+// (D-017, D-031).
 
 pub trait Signer {
     fn node_id(&self) -> NodeId;
@@ -261,8 +295,9 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 - `Reconciler` reçoit le `Store` à parcourir et le budget d'octets d'une trame.
 - `Adapter::poll_write` remplace `on_local_write` : la façade relève les écritures de
   l'hôte, au lieu d'appeler une méthode d'écriture sur l'adaptateur.
-- `Codec` reste un port, mais il définit le format et donc `OpId` : une seule
-  implémentation légitime sur un réseau donné.
+- Le port `Codec` et `CodecError` sont retirés (D-017, D-031) : un port implémenté par
+  `mx-core` créerait un cycle avec `mx-ports`, et le format, qui définit `OpId`, n'a
+  qu'une implémentation légitime. L'encodage devient des fonctions de `mx-core`.
 
 ## 5. Flux d'une opération
 
@@ -300,7 +335,7 @@ sequenceDiagram
   H-->>F: LocalWrite
   F->>E: LocalWrite(write, now)
   E->>S: heads(entity)
-  Note over E: Operation (parents = têtes, HLC)<br/>Codec::encode, OpId = BLAKE3<br/>Signer::sign(contexte ‖ OpId)
+  Note over E: Operation (parents = têtes, HLC)<br/>mx-core : encodage canonique, OpId = BLAKE3<br/>Signer::sign(contexte ‖ OpId)
   E->>S: insert(VerifiedOp)
   Note over E: fusion CRDT (mx-crdt)
   E->>C: take_custody(meta, soi, now)
@@ -322,7 +357,7 @@ sequenceDiagram
   participant S as Store
   T-->>F: poll_recv() → (émetteur, trame)
   F->>E: FrameReceived
-  Note over E: Codec::decode (rejet du non-canonique)<br/>classe order → rejet (D-011)<br/>vérification stricte (mx-crypto)<br/>contrôle d'accès (Q-1, tranche 5)<br/>HLC ≤ maintenant + dérive max (D-008)
+  Note over E: mx-core : décodage (rejet du non-canonique)<br/>classe order ou cellule _mx de l'hôte → rejet (D-011, D-029)<br/>vérification stricte ou groupée (mx-crypto)<br/>registre : auteur autorisé à cet HLC (mx-registry)<br/>droits par préfixe (AccessPolicy, tranche 5)<br/>HLC ≤ maintenant + dérive max (D-022)
   alt parents absents
     Note over E: mise en attente, demande ciblée des parents
     E-->>F: Send(demande)
@@ -360,7 +395,9 @@ Chaque tranche mesure ce qui la concerne et le note dans son résumé :
 Les risques (R-1 à R-13), avec leur parade et leur tranche, sont suivis dans
 [PLAN.md §4](PLAN.md#4-risques). Questions ouvertes :
 
-- **Q-1** : politique d'accès et révocation de clés (voir 3.5).
+- **Q-1** (EN PARTIE FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
+  (D-026 à D-029, registre en tranche 1) ; reste la politique d'accès par préfixe
+  (`AccessPolicy`, tranche 5). Voir 3.5.
 - **Q-2a** (FERMÉE) : API publique d'HYDRIS. Protobuf sur gRPC (`projectqai/proto`) ;
   envoi d'entités via `WorldService.push` ; plugins TypeScript via `attach()` de
   `@projectqai/proto/device`. Sources : <https://projectqai.github.io/docs/developer> et
