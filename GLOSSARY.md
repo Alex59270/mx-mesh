@@ -81,13 +81,22 @@ Identifiants des têtes de la même entité connues à l'écriture (D-006) ; vid
 **Tête** :
 Opération `state` d'une entité qu'aucune autre ne cite comme parent.
 
-**Auteur** (`author`, `NodeId`) :
-Clé publique Ed25519 qui a signé l'opération.
-_À éviter_ : émetteur (l'émetteur est le voisin qui a transmis la trame, non authentifié)
+**Auteur** (`author`, `PublicKey`) :
+Clé publique qui a signé l'opération : clé de nœud, ou clé d'administration pour une
+opération de registre (D-036).
+_À éviter_ : émetteur (l'émetteur est le voisin qui a transmis la trame, non authentifié),
+`NodeId` (réservé au voisin)
+
+**Version d'opération** (`Operation.version`) :
+Premier champ de l'opération ; entre dans l'`OpId` ; change avec le contenu de l'opération
+ou le hachage (D-019, D-038). Vaut 1.
+_À éviter_ : version du format (ambigu avec la version d'enveloppe)
 
 **Opération vérifiée** (`VerifiedOp`) :
-Opération dont l'attestation a été vérifiée ; seul type admis dans le `Store`. Construite
-par `VerifiedOp::assume_verified`, réservé à `mx-crypto` et aux tests (D-025).
+Opération, son `OpId` et son attestation, après vérification ; seul type admis dans le
+`Store`. Construite par `VerifiedOp::assume_verified`, réservé à `mx-crypto` et aux tests,
+ce que contrôle `xtask` (D-025, D-035, D-041).
+_À éviter_ : `SignedOp` (type supprimé, D-041), opération signée
 
 ## Temps
 
@@ -120,8 +129,21 @@ _À éviter_ : normalisé, sérialisé trié
 
 **Enveloppe** (`Envelope`) :
 Unité sur le fil qui porte une opération ou un lot avec son attestation :
-`[version d'enveloppe, forme, …]`. Sa version est distincte de celle de l'opération (D-019).
+`[version d'enveloppe, forme, …]`, forme 0, 1 ou 2 (D-040). Sa version est distincte de la
+version d'opération et change avec la forme ou l'algorithme de signature (D-019).
 _À éviter_ : paquet, message, trame
+
+**Séparation de domaine** :
+Préfixe ou contexte propre à chaque usage d'un hachage ou d'une signature, pour qu'une
+valeur calculée pour un usage ne soit jamais valide pour un autre. Les contextes exacts
+(`mx/v1/op-id`, `mx/v1/merkle-leaf`, `mx/v1/merkle-node`, `mx/v1/sig-op`,
+`mx/v1/sig-batch-root`) sont fixés par D-039.
+_À éviter_ : sel, préfixe magique
+
+**Vecteur de référence** :
+Entrée et sortie exactes, commitées, d'un encodage, d'un hachage ou d'une signature ; fixe
+le format octet par octet (D-045).
+_À éviter_ : exemple, fixture
 
 **Trame** (`Frame`) :
 Unité d'émission sur un lien, bornée par le budget d'octets du lien (200 o dans
@@ -140,9 +162,10 @@ compatibilité jusqu'à son gel à la fin de la tranche 2 (D-033, D-034).
 
 ## Signature
 
-**Attestation** :
-Ce qui prouve qu'une opération vient de son auteur : une signature unitaire, ou une preuve
-d'inclusion et la signature de la racine du lot (D-018).
+**Attestation** (`Attestation`) :
+Ce qui prouve qu'une opération vient de son auteur : une signature unitaire (`Unit`), ou une
+preuve d'inclusion et la signature de la racine du lot (`BatchProof`). Une opération reçue
+en lot entier est conservée avec une `BatchProof` calculée par le récepteur (D-018, D-041).
 
 **Forme de signature** :
 Une des trois formes d'enveloppe : signature unitaire, lot entier, lot avec preuve (D-018).
@@ -183,19 +206,43 @@ _À éviter_ : vérification par lot, batch verify
 **Vérification stricte** :
 `verify_strict` d'Ed25519 : rejette clés et points `R` d'ordre faible (anti-malléabilité).
 
+**Clé faible** :
+Clé publique Ed25519 d'ordre faible (`VerifyingKey::is_weak`) ; refusée à l'enrôlement et à
+la vérification (D-024).
+
+**Graine** (de clé) :
+32 octets dont `mx-crypto` dérive une paire Ed25519 ; le cœur ne génère aucune clé (D-044).
+Ne pas confondre avec la graine d'un scénario `mx-sim` (D-016).
+
 ## Confiance
 
 **Nœud** :
 Participant du réseau, identifié par sa clé de nœud.
 _À éviter_ : client, hôte (le système hôte est l'application qui embarque le nœud)
 
-**Clé de nœud** (`NodeId`) :
-Paire Ed25519 propre à un nœud ; sa partie publique est l'identité du nœud et l'auteur de
-ses opérations.
+**Clé publique** (`PublicKey`) :
+Clé publique Ed25519 de 32 octets, de nœud ou d'administration. Type de l'auteur, du
+signataire (`Signer::public_key`) et des clés du registre (D-036).
+
+**Clé de nœud** :
+Paire Ed25519 propre à un nœud ; sa clé publique est l'auteur de ses opérations, et
+fonde son identité de voisin (`NodeId`).
+
+**Voisin** (`NodeId`) :
+Nœud vu du réseau : destinataire d'une trame, émetteur, pair d'une réconciliation ou d'un
+acquittement. `NodeId` enveloppe la clé publique du nœud ; il ne désigne jamais une clé
+d'administration (D-036).
+_À éviter_ : pair (sauf dans « réconciliation avec un pair »), auteur
+
+**Émetteur** :
+Voisin qui a transmis une trame, tel que l'annonce le transport ; non authentifié, il ne
+prouve rien sur l'auteur des opérations qu'elle contient.
+_À éviter_ : auteur, source
 
 **Clé d'administration** :
 Clé Ed25519 de l'ancre de confiance, distincte des clés de nœud, qui seule signe les
-opérations de registre (D-027).
+opérations de registre (D-027). Sa partie publique est une `PublicKey`, jamais un `NodeId` ;
+elle ne peut pas être enrôlée (D-043).
 _À éviter_ : clé racine, autorité, admin
 
 **Ancre de confiance** :
@@ -209,7 +256,8 @@ _À éviter_ : annuaire, liste blanche, trousseau
 
 **Opération de registre** :
 Enrôlement ou révocation : opération `state`, priorité `Flash`, sur l'entité
-`/{theatre}/_mx/state/key/{clé en hexadécimal}` (D-029).
+`/{theatre}/_mx/state/key/{clé en hexadécimal minuscule}` (D-029). Contenu : `{0: 0}` pour
+un enrôlement, `{0: 1, 1: horizon}` pour une révocation (D-043).
 
 **Enrôlement** :
 Opération de registre, signée par une clé d'administration, qui autorise une clé de nœud
@@ -238,6 +286,28 @@ Types du domaine, validation, HLC, encodage canonique de l'opération, de l'enve
 valeurs génériques (D-017).
 _À éviter_ : matrix-core, mx-model, mx-codec-cbor (crates disparus)
 
+**`mx-ports`** :
+Les traits de l'architecture hexagonale et les types qu'ils échangent ; sans port `Codec`
+(D-017, D-031).
+
 **`mx-crypto`** :
 Primitives : `OpId`, signature, vérification stricte et groupée, arbre de Merkle et preuves.
 _À éviter_ : matrix-crypto
+
+**`mx-registry`** :
+Registre de clés, bibliothèque pure du cœur (D-026).
+
+**`xtask`** :
+Outil de développement à la racine du dépôt, hors du cœur et hors de l'architecture ; vérifie
+la règle de dépendance et les appelants de `assume_verified` (D-035).
+
+**Règle de dépendance** :
+Liste blanche des dépendances directes de chaque crate du cœur, liste noire sur son arbre
+complet, contrôle des appelants de `assume_verified` ; vérifiée par `xtask` (D-017, D-035).
+_À éviter_ : règle d'architecture (trop vague)
+
+## Mesure
+
+**Ligne de base** :
+Ce à quoi la méthode d'une tranche est comparée. Tranche 1 : la signature unitaire (D-037).
+_À éviter_ : référence (ambigu avec vecteur de référence)
