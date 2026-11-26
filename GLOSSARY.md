@@ -36,7 +36,11 @@ Deuxième segment du nom d'entité.
 Cellule réservée aux opérations de registre ; le système hôte ne peut pas y écrire (D-029).
 
 **Clé Zenoh** :
-Le nom d'entité sans son `/` initial ; conversion bijective (D-015).
+Le nom d'entité sans son `/` initial ; conversion bijective (D-015). Sert seulement si des
+entités sont exposées sur Zenoh hors du protocole de mx ; ce n'est **pas** l'expression de
+clé sous laquelle le transport Zenoh publie les trames, qui dépend de la destination
+(D-049).
+_À éviter_ : clé de trame, clé de publication
 
 **Classe** (`DataClass`) :
 Troisième segment du nom d'entité, qui fixe la sémantique : `obs`, `state` ou `order`
@@ -69,6 +73,11 @@ _À éviter_ : Op (dans le code comme dans les textes), message, événement, tr
 Partie de l'opération propre à sa classe. Opaque pour une `obs` écrite par l'hôte ; en
 forme canonique pour les contenus définis par mx (D-004, D-021).
 _À éviter_ : charge utile, corps, données
+
+**En-tête d'opération** :
+Les champs de l'opération autres que son contenu : version, `id`, parents, HLC, auteur,
+classe, priorité (D-004, D-038).
+_À éviter_ : en-tête seul (ambigu avec l'en-tête de transport)
 
 **Identifiant d'opération** (`OpId`) :
 BLAKE3, séparé par domaine, de l'encodage canonique de l'opération ; toujours recalculé,
@@ -145,20 +154,92 @@ Entrée et sortie exactes, commitées, d'un encodage, d'un hachage ou d'une sign
 le format octet par octet (D-045).
 _À éviter_ : exemple, fixture
 
-**Trame** (`Frame`) :
-Unité d'émission sur un lien, bornée par le budget d'octets du lien (200 o dans
-l'hypothèse de dimensionnement). Une trame contient des enveloppes ou des messages de
-réconciliation.
-_À éviter_ : paquet, datagramme
-
 **Surcoût** (par opération) :
 Octets de l'enveloppe moins octets du contenu ; pour un lot entier, part de l'enveloppe
-ramenée à une opération (D-033).
-_À éviter_ : overhead, en-tête (l'en-tête n'en est qu'une partie)
+ramenée à une opération (D-033). L'étiquette de trame et l'en-tête de transport n'en font
+pas partie.
+_À éviter_ : overhead, en-tête (ambigu, et l'en-tête d'opération n'en est qu'une partie)
+
+**Tient** (une enveloppe tient dans une trame) :
+L'enveloppe peut partir seule dans une trame : sa taille est au plus le budget de trame
+moins la réserve d'étiquette de trame, soit 196 o dans l'hypothèse de dimensionnement
+(D-047).
+_À éviter_ : « tient dans 200 o » (ignore la réserve d'étiquette)
 
 **Format v1 provisoire** :
 Format de l'opération et de l'enveloppe produit par la tranche 1 ; modifiable sans
-compatibilité jusqu'à son gel à la fin de la tranche 2 (D-033, D-034).
+compatibilité jusqu'à son gel à la fin de la tranche 2, contre un budget de trame de 200 o
+(D-033, D-034, D-046).
+
+## Lien et transport
+
+**Transport** (port `Transport`) :
+Le logiciel qui achemine les trames de mx d'un nœud à l'autre : le transport simulé de
+`mx-sim`, l'adaptateur Zenoh (tranche 8) ou un transport écrit par l'intégrateur pour sa
+radio. Il ajoute son en-tête de transport à chaque trame.
+_À éviter_ : lien (le lien est le support physique), réseau
+
+**Lien** :
+Le support physique ou logique qui porte les trames de lien : radio, liaison série,
+réseau IP.
+_À éviter_ : transport, canal
+
+**Trame** (`Frame`) :
+Bloc d'octets que mx remet au transport (`Transport::send`) ou reçoit de lui
+(`Transport::poll_recv`) ; sa taille ne dépasse jamais le budget de trame. Elle commence
+par l'étiquette de trame et contient des enveloppes, des messages de réconciliation ou des
+acquittements (D-046, D-047).
+_À éviter_ : paquet, datagramme, message ; trame seule pour désigner la trame de lien
+
+**Budget de trame** (`transport.frame_bytes`, `budget_bytes`) :
+Taille maximale d'une trame, en octets, **en-têtes de transport non compris** : 200 o dans
+l'hypothèse de dimensionnement, au moins 200 o par configuration (D-046). C'est la valeur
+passée en `budget_bytes` à l'ordonnanceur et à la réconciliation.
+_À éviter_ : trame utile, MTU, taille de trame (ambigu avec la trame de lien)
+
+**Étiquette de trame** :
+Octets que mx place en tête de chaque trame pour que le récepteur sache ce qu'elle
+contient (enveloppe, message de réconciliation, acquittement…). Format fixé aux tranches 3
+et 5 ; au plus 4 o pour une trame qui porte une seule enveloppe (D-047).
+_À éviter_ : en-tête de trame (ambigu avec l'en-tête de transport), type de message
+
+**Réserve d'étiquette de trame** :
+Les 4 o du budget de trame réservés à l'étiquette de trame quand on juge si une enveloppe
+tient (D-047).
+
+**En-tête de transport** :
+Octets que le transport et les couches en dessous de lui (par exemple UDP et IP) ajoutent
+autour d'une trame pour leur propre usage. Il ne compte pas dans le budget de trame
+(D-046).
+_À éviter_ : en-tête seul (ambigu avec l'en-tête d'opération), surcoût (réservé à
+l'enveloppe)
+
+**Trame de lien** :
+Bloc d'octets que le lien envoie d'un seul coup : l'en-tête de transport puis la trame de
+mx. Un lien entre dans l'hypothèse de dimensionnement si une trame de lien porte une trame
+de 200 o plus l'en-tête de transport, sans fragmentation (D-046).
+_À éviter_ : trame seule, paquet
+
+**MTU** :
+Taille maximale d'une trame de lien, fixée par le lien.
+_À éviter_ : budget de trame (le budget ne compte pas l'en-tête de transport)
+
+**Fragmentation** :
+Découpage par le transport d'une trame trop grande pour une trame de lien en plusieurs
+morceaux. Sans réémission, la perte d'un morceau fait perdre la trame entière ; un lien qui
+fragmente une trame de la taille du budget n'entre pas dans l'hypothèse (D-046).
+_À éviter_ : segmentation, découpage (seul)
+
+**Mode « au mieux »** :
+Mode de Zenoh qui émet chaque message une fois, sans réémission ; mode retenu, la garde de
+mx assurant les réémissions (PLAN, R-6).
+_À éviter_ : best effort, mode non fiable
+
+**Expression de clé** (Zenoh) :
+Adresse texte sous laquelle Zenoh publie un message. Elle part en texte dans chaque
+message, ou est **déclarée** une fois puis remplacée par un petit numéro. Le transport
+Zenoh publie les trames sous une expression de clé par destination (D-049).
+_À éviter_ : clé Zenoh (réservé à la correspondance avec un nom d'entité), topic, sujet
 
 ## Signature
 
