@@ -3,8 +3,11 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
-use minicbor::data::Int;
+use minicbor::data::{Int, Type};
+use minicbor::decode::Decoder;
 use minicbor::encode::{Encoder, Error};
+
+use crate::CodecError;
 
 /// Valeur CBOR générique des contenus définis par mx : ni flottant ni étiquette (D-021).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +39,53 @@ impl Value {
         encoder.into_writer()
     }
 
+    /// Décode la forme canonique d'une valeur.
+    ///
+    /// # Errors
+    ///
+    /// [`CodecError::Malformed`] si les octets ne forment pas une valeur.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        Self::read(&mut Decoder::new(bytes))
+    }
+
+    fn read(d: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(match d.datatype().map_err(malformed)? {
+            Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
+                Self::Unsigned(d.u64().map_err(malformed)?)
+            }
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::Int => {
+                let n = i128::from(d.int().map_err(malformed)?);
+                Self::Negative(u64::try_from(-1 - n).map_err(|_| CodecError::Malformed)?)
+            }
+            Type::Bytes => Self::Bytes(d.bytes().map_err(malformed)?.to_vec()),
+            Type::String => Self::Text(d.str().map_err(malformed)?.to_owned()),
+            Type::Array => {
+                let len = d.array().map_err(malformed)?.ok_or(CodecError::Malformed)?;
+                // Rien n'est réservé d'avance : la longueur annoncée peut mentir.
+                let mut items = Vec::new();
+                for _ in 0..len {
+                    items.push(Self::read(d)?);
+                }
+                Self::Array(items)
+            }
+            Type::Map => {
+                let len = d.map().map_err(malformed)?.ok_or(CodecError::Malformed)?;
+                let mut map = Map::new();
+                for _ in 0..len {
+                    let key = Self::read(d)?;
+                    map.insert(key, Self::read(d)?);
+                }
+                Self::Map(map)
+            }
+            Type::Bool => Self::Bool(d.bool().map_err(malformed)?),
+            Type::Null => {
+                d.null().map_err(malformed)?;
+                Self::Null
+            }
+            _ => return Err(CodecError::Malformed),
+        })
+    }
+
     fn write(&self, e: &mut Encoder<Vec<u8>>) -> Result<(), Error<Infallible>> {
         match self {
             Self::Unsigned(n) => e.u64(*n)?,
@@ -62,6 +112,10 @@ impl Value {
         };
         Ok(())
     }
+}
+
+fn malformed(_: minicbor::decode::Error) -> CodecError {
+    CodecError::Malformed
 }
 
 /// Map à clés uniques, rangées dans l'ordre de leur forme canonique (RFC 8949 §4.2.1) :

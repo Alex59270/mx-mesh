@@ -127,4 +127,9 @@ proptest! {
         let second: Map = second.into_iter().collect();
         prop_assert_eq!(Value::Map(first).encode(), Value::Map(second).encode());
     }
+
+    #[test]
+    fn decoding_gives_back_the_encoded_value(value in value()) {
+        prop_assert_eq!(Value::decode(&value.encode()), Ok(value));
+    }
 }
