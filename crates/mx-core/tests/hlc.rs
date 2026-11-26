@@ -1,7 +1,7 @@
 //! HLC vu par l'API publique de `mx-core` : écriture locale, réception, saturation et dérive
 //! (D-008, D-022, D-042).
 
-use mx_core::{Hlc, UnixMillis};
+use mx_core::{Hlc, HlcError, UnixMillis};
 
 #[test]
 fn first_local_write_takes_the_physical_time_with_counter_zero() {
@@ -43,4 +43,26 @@ fn saturated_counter_advances_the_millisecond() {
     // Le temps physique rattrape ensuite l'avance prise.
     let caught_up = next.local_write(UnixMillis(NOW + 1)).unwrap();
     assert_eq!(caught_up, hlc(NOW + 1, 1));
+}
+
+#[test]
+fn physical_time_of_two_to_the_48_milliseconds_is_refused() {
+    let limit = 1 << 48;
+    assert_eq!(
+        Hlc::default().local_write(UnixMillis(limit)),
+        Err(HlcError::PhysicalTimeOutOfRange(UnixMillis(limit)))
+    );
+    assert_eq!(
+        Hlc::default().local_write(UnixMillis(limit - 1)),
+        Ok(hlc(limit - 1, 0))
+    );
+}
+
+#[test]
+fn no_successor_to_the_largest_hlc() {
+    let largest = Hlc::from_raw(u64::MAX);
+    assert_eq!(
+        largest.local_write(UnixMillis(NOW)),
+        Err(HlcError::Exhausted)
+    );
 }

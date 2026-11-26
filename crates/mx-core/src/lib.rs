@@ -14,7 +14,7 @@
 
 mod hlc;
 
-pub use hlc::{Hlc, UnixMillis};
+pub use hlc::{Hlc, HlcError, UnixMillis};
 
 use std::cmp::Ordering;
 use std::str::FromStr;
