@@ -105,12 +105,15 @@ fn value() -> impl Strategy<Value = Value> {
     })
 }
 
+/// Entrées d'une map, dans leur ordre d'insertion.
+type Entries = Vec<(Value, Value)>;
+
 /// Des entrées à clés distinctes, et les mêmes dans un autre ordre.
-fn two_orders() -> impl Strategy<Value = (Vec<(Value, Value)>, Vec<(Value, Value)>)> {
+fn two_orders() -> impl Strategy<Value = (Entries, Entries)> {
     proptest::collection::vec((value(), value()), 0..16).prop_flat_map(|entries| {
         // Une clé répétée garderait la dernière valeur insérée : on la retire avant de
         // mélanger.
-        let mut distinct: Vec<(Value, Value)> = Vec::new();
+        let mut distinct = Entries::new();
         for (key, value) in entries {
             if distinct.iter().all(|(k, _)| *k != key) {
                 distinct.push((key, value));

@@ -53,8 +53,8 @@ impl Value {
     ///
     /// [`CodecError::NonCanonical`] si les octets ne sont pas la forme canonique de la
     /// valeur lue (taille non minimale, clés non triées ou en double, longueur indéfinie,
-    /// flottant, étiquette, octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas une valeur ou emboîtent plus de
-    /// [`MAX_VALUE_DEPTH`] tableaux et maps.
+    /// flottant, étiquette, octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas
+    /// une valeur ou emboîtent plus de [`MAX_VALUE_DEPTH`] tableaux et maps.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let value = Self::read(&mut Decoder::new(bytes), MAX_VALUE_DEPTH)?;
         if value.encode() != bytes {
