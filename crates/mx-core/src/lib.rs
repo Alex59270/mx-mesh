@@ -8,7 +8,7 @@
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
 //! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023), HLC (D-008,
-//! D-022, D-042) et forme canonique des valeurs génériques (D-021) en place ; le reste n'est
+//! D-022, D-042) et forme canonique des valeurs génériques (D-021, D-046) en place ; le reste n'est
 //! que déclarations. Le codec de l'opération et de l'enveloppe arrive avec les issues de la
 //! tranche 1.
 #![forbid(unsafe_code)]
@@ -17,7 +17,7 @@ mod hlc;
 mod value;
 
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
-pub use value::{Map, Value, MAX_VALUE_DEPTH};
+pub use value::{Map, Value, MAX_DEPTH};
 
 use std::cmp::Ordering;
 use std::str::FromStr;
@@ -395,4 +395,6 @@ pub enum CodecError {
     NonCanonical,
     /// Version de format inconnue.
     UnsupportedVersion(u8),
+    /// Valeur générique de profondeur supérieure à [`MAX_DEPTH`] (D-046).
+    TooDeep,
 }

@@ -9,14 +9,16 @@ use minicbor::encode::{Encoder, Error};
 
 use crate::CodecError;
 
-/// Nombre maximal de tableaux et de maps emboîtés qu'accepte [`Value::decode`] : borne la
-/// pile qu'une entrée hostile peut consommer.
-pub const MAX_VALUE_DEPTH: usize = 32;
+/// Profondeur maximale d'une valeur générique, au décodage comme à l'encodage (D-046).
+///
+/// Un scalaire est à la profondeur 0 ; un tableau ou une map, à 1 plus la plus grande
+/// profondeur de ses éléments, clés comprises, et à 1 s'il est vide : `[[5]]` est à 2. La
+/// borne fait partie du format sur le fil.
+pub const MAX_DEPTH: usize = 32;
 
 /// Valeur CBOR générique des contenus définis par mx : ni flottant ni étiquette (D-021).
 ///
-/// [`encode`](Value::encode) ne borne pas l'imbrication : au-delà de [`MAX_VALUE_DEPTH`],
-/// les octets produits sont refusés au décodage.
+/// Une valeur plus profonde que [`MAX_DEPTH`] se construit, mais ne s'encode pas (D-046).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     /// Entier positif ou nul.
@@ -39,7 +41,36 @@ pub enum Value {
 
 impl Value {
     /// Forme canonique de la valeur.
-    pub fn encode(&self) -> Vec<u8> {
+    ///
+    /// # Errors
+    ///
+    /// [`CodecError::TooDeep`] si la profondeur de la valeur dépasse [`MAX_DEPTH`].
+    pub fn encode(&self) -> Result<Vec<u8>, CodecError> {
+        if !self.fits(MAX_DEPTH) {
+            return Err(CodecError::TooDeep);
+        }
+        Ok(self.bytes())
+    }
+
+    /// Vrai si la profondeur ne dépasse pas `depth`. La récursion s'arrête là, quelle que
+    /// soit la valeur.
+    fn fits(&self, depth: usize) -> bool {
+        match self {
+            Self::Array(items) => depth
+                .checked_sub(1)
+                .is_some_and(|depth| items.iter().all(|item| item.fits(depth))),
+            Self::Map(map) => depth.checked_sub(1).is_some_and(|depth| {
+                map.0
+                    .values()
+                    .all(|(key, value)| key.fits(depth) && value.fits(depth))
+            }),
+            _ => true,
+        }
+    }
+
+    /// Forme canonique, sans contrôle de profondeur : sert aussi à ranger les clés d'une
+    /// map, avant que [`encode`](Value::encode) ne juge la valeur entière.
+    fn bytes(&self) -> Vec<u8> {
         let mut encoder = Encoder::new(Vec::new());
         // L'écriture dans un `Vec` ne peut pas échouer.
         let _ = self.write(&mut encoder);
@@ -53,11 +84,12 @@ impl Value {
     ///
     /// [`CodecError::NonCanonical`] si les octets ne sont pas la forme canonique de la
     /// valeur lue (taille non minimale, clés non triées ou en double, longueur indéfinie,
-    /// flottant, étiquette, octets en trop) ; [`CodecError::Malformed`] s'ils ne forment pas
-    /// une valeur ou emboîtent plus de [`MAX_VALUE_DEPTH`] tableaux et maps.
+    /// flottant, étiquette, octets en trop) ; [`CodecError::TooDeep`] dès qu'un conteneur
+    /// ouvre une profondeur au-delà de [`MAX_DEPTH`], sans lire la suite ;
+    /// [`CodecError::Malformed`] s'ils ne forment pas une valeur.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let value = Self::read(&mut Decoder::new(bytes), MAX_VALUE_DEPTH)?;
-        if value.encode() != bytes {
+        let value = Self::read(&mut Decoder::new(bytes), MAX_DEPTH)?;
+        if value.bytes() != bytes {
             return Err(CodecError::NonCanonical);
         }
         Ok(value)
@@ -76,7 +108,7 @@ impl Value {
             Type::Bytes => Self::Bytes(d.bytes().map_err(malformed)?.to_vec()),
             Type::String => Self::Text(d.str().map_err(malformed)?.to_owned()),
             Type::Array => {
-                let depth = depth.checked_sub(1).ok_or(CodecError::Malformed)?;
+                let depth = depth.checked_sub(1).ok_or(CodecError::TooDeep)?;
                 let len = d.array().map_err(malformed)?.ok_or(CodecError::Malformed)?;
                 // Rien n'est réservé d'avance : la longueur annoncée peut mentir.
                 let mut items = Vec::new();
@@ -86,7 +118,7 @@ impl Value {
                 Self::Array(items)
             }
             Type::Map => {
-                let depth = depth.checked_sub(1).ok_or(CodecError::Malformed)?;
+                let depth = depth.checked_sub(1).ok_or(CodecError::TooDeep)?;
                 let len = d.map().map_err(malformed)?.ok_or(CodecError::Malformed)?;
                 let mut map = Map::new();
                 for _ in 0..len {
@@ -159,13 +191,13 @@ impl Map {
     /// Associe `value` à `key` et rend la valeur remplacée, s'il y en avait une.
     pub fn insert(&mut self, key: Value, value: Value) -> Option<Value> {
         self.0
-            .insert(key.encode(), (key, value))
+            .insert(key.bytes(), (key, value))
             .map(|(_, replaced)| replaced)
     }
 
     /// Valeur associée à `key`.
     pub fn get(&self, key: &Value) -> Option<&Value> {
-        self.0.get(&key.encode()).map(|(_, value)| value)
+        self.0.get(&key.bytes()).map(|(_, value)| value)
     }
 
     /// Nombre d'entrées.
