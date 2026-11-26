@@ -29,33 +29,36 @@ fn attestation_is_a_unit_signature_or_an_inclusion_proof() {
     assert_ne!(unit, proof);
 }
 
-#[test]
-fn verified_op_carries_id_operation_and_attestation() {
-    fn _build_and_read(id: OpId, op: Operation, attestation: Attestation) {
-        let verified: VerifiedOp = VerifiedOp::assume_verified(id, op, attestation);
-        let _: OpId = verified.id();
-        let _: &Operation = verified.op();
-        let _: &Attestation = verified.attestation();
-    }
+// Vérifications de compilation, sans rien à exécuter : si ce fichier compile, elles passent.
+
+/// `VerifiedOp` porte l'identifiant, l'opération et l'attestation (D-041).
+#[allow(dead_code)]
+fn verified_op_carries_id_operation_and_attestation(
+    id: OpId,
+    op: Operation,
+    attestation: Attestation,
+) {
+    let verified: VerifiedOp = VerifiedOp::assume_verified(id, op, attestation);
+    let _: OpId = verified.id();
+    let _: &Operation = verified.op();
+    let _: &Attestation = verified.attestation();
 }
 
-#[test]
-fn envelope_has_the_three_forms() {
-    // L'exhaustivité du `match` prouve qu'il n'y a que trois formes (D-040).
-    fn _operations(envelope: &Envelope) -> Vec<&Operation> {
-        match envelope {
-            Envelope::Unit { op, signature: _ } => vec![op],
-            Envelope::Batch {
-                ops,
-                root_signature: _,
-            } => ops.iter().collect(),
-            Envelope::BatchProof {
-                op,
-                position: _,
-                batch_size: _,
-                siblings: _,
-                root_signature: _,
-            } => vec![op],
-        }
+/// L'exhaustivité du `match` prouve qu'il n'y a que trois formes d'enveloppe (D-040).
+#[allow(dead_code)]
+fn envelope_has_the_three_forms(envelope: &Envelope) -> Vec<&Operation> {
+    match envelope {
+        Envelope::Unit { op, signature: _ } => vec![op],
+        Envelope::Batch {
+            ops,
+            root_signature: _,
+        } => ops.iter().collect(),
+        Envelope::BatchProof {
+            op,
+            position: _,
+            batch_size: _,
+            siblings: _,
+            root_signature: _,
+        } => vec![op],
     }
 }
