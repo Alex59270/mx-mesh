@@ -25,7 +25,9 @@
 //!   `Display` et `std::error::Error` à ce moment-là.
 #![forbid(unsafe_code)]
 
-use mx_core::{EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, Signature, VerifiedOp};
+use mx_core::{
+    EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, PublicKey, Signature, VerifiedOp,
+};
 
 // ---------------------------------------------------------------------------------------
 // Types échangés à travers les ports
@@ -166,11 +168,13 @@ pub enum ReconcileError {
 ///
 /// La vérification n'est pas un port : c'est une fonction pure de `mx-crypto`.
 pub trait Signer {
-    /// Identité du nœud : sa clé publique.
-    fn node_id(&self) -> NodeId;
+    /// Clé publique du signataire : l'auteur de ses opérations (D-036).
+    fn public_key(&self) -> PublicKey;
 
-    /// Signe un message. Le moteur ne signe que `contexte_sig ‖ OpId` (séparation de
-    /// domaine, docs/ARCHITECTURE.md §3.2).
+    /// Signe un message. Seuls deux messages sont signés, séparés par domaine (D-039) :
+    ///
+    /// - signature unitaire : `"mx/v1/sig-op" ‖ OpId` ;
+    /// - racine d'un lot : `"mx/v1/sig-batch-root" ‖ N (u32 gros-boutiste) ‖ racine`.
     fn sign(&self, msg: &[u8]) -> Signature;
 }
 
