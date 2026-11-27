@@ -8,7 +8,7 @@ impl Operation {
     /// [`CodecError::UnsupportedVersion`] si la version n'est pas 1 ;
     /// [`CodecError::ClassMismatch`] si `class` n'est pas celle du nom ;
     /// [`CodecError::UnsortedParents`] si les parents ne sont pas en octets strictement
-    /// croissants ; [`CodecError::ObservationWithParents`] pour une `obs` à parents.
+    /// croissants ; [`CodecError::ObservationWithParents`] pour une `obs` à parents, triés ou non.
     pub fn encode(&self) -> Result<Vec<u8>, CodecError> {
         self.check()?;
         let parents = self
@@ -87,11 +87,11 @@ impl Operation {
                 name: self.id.class(),
             });
         }
-        if !self.parents.iter().is_sorted_by(|a, b| a < b) {
-            return Err(CodecError::UnsortedParents);
-        }
         if self.class == DataClass::Obs && !self.parents.is_empty() {
             return Err(CodecError::ObservationWithParents);
+        }
+        if !self.parents.iter().is_sorted_by(|a, b| a < b) {
+            return Err(CodecError::UnsortedParents);
         }
         Ok(())
     }

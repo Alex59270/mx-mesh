@@ -229,11 +229,16 @@ fn an_observation_with_parents_is_refused() {
     let mut fields = fields();
     fields[1] = text("/t1/c42/obs/track/7f3a");
     fields[5] = Value::Unsigned(0);
-    let bytes = Value::Array(fields).encode().expect("peu profond");
-    assert_eq!(
-        Operation::decode(&bytes),
-        Err(CodecError::ObservationWithParents)
-    );
+    // Triés ou non, les parents d'une obs sont refusés comme tels.
+    for ids in [&[1][..], &[2, 1], &[1, 1]] {
+        fields[2] = parents(ids);
+        let bytes = Value::Array(fields.clone()).encode().expect("peu profond");
+        assert_eq!(
+            Operation::decode(&bytes),
+            Err(CodecError::ObservationWithParents),
+            "{ids:?}"
+        );
+    }
 }
 
 /// Ce qui s'encode se décode : une opération invalide ne s'encode pas.
@@ -282,6 +287,13 @@ fn an_invalid_operation_does_not_encode() {
         (
             Operation {
                 parents: state.parents.clone(),
+                ..reference_obs()
+            },
+            CodecError::ObservationWithParents,
+        ),
+        (
+            Operation {
+                parents: vec![OpId([1; 32]); 2],
                 ..reference_obs()
             },
             CodecError::ObservationWithParents,
@@ -338,7 +350,10 @@ fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
                 _ => {
                     let twice = Value::Bytes(parent.to_vec());
                     fields[2] = Value::Array(vec![twice.clone(), twice]);
-                    CodecError::UnsortedParents
+                    match op.class {
+                        DataClass::Obs => CodecError::ObservationWithParents,
+                        DataClass::State | DataClass::Order => CodecError::UnsortedParents,
+                    }
                 }
             };
             let bytes = Value::Array(fields).encode().expect("peu profond");
