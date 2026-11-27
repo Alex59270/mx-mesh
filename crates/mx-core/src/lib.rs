@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 mod hlc;
+mod operation;
 mod value;
 
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
