@@ -8,12 +8,13 @@
 //! entrée-sortie (voir `docs/ARCHITECTURE.md`).
 //!
 //! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023), HLC (D-008,
-//! D-022, D-042) et forme canonique des valeurs génériques (D-021, D-050) en place ; le reste n'est
-//! que déclarations. Le codec de l'opération et de l'enveloppe arrive avec les issues de la
+//! D-022, D-042), forme canonique des valeurs génériques (D-021, D-050) et codec de
+//! l'opération (D-038) en place ; le codec de l'enveloppe arrive avec les issues de la
 //! tranche 1.
 #![forbid(unsafe_code)]
 
 mod hlc;
+mod operation;
 mod value;
 
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
@@ -397,8 +398,31 @@ pub enum CodecError {
     NonCanonical,
     /// Version de format inconnue.
     #[error("version inconnue : {0}")]
-    UnsupportedVersion(u8),
+    UnsupportedVersion(u64),
     /// Valeur générique de profondeur supérieure à [`MAX_DEPTH`] (D-050).
     #[error("profondeur supérieure à {MAX_DEPTH}")]
     TooDeep,
+    /// Le champ `id` n'est pas un nom d'entité.
+    #[error("nom d'entité refusé : {0}")]
+    Name(#[from] NameError),
+    /// La classe de l'opération n'est pas celle que porte son nom.
+    #[error("classe {field:?} dans le champ, {name:?} dans le nom")]
+    ClassMismatch {
+        /// Classe du champ `class`.
+        field: DataClass,
+        /// Classe du segment de classe du nom.
+        name: DataClass,
+    },
+    /// Code de classe inconnu.
+    #[error("code de classe inconnu : {0}")]
+    UnknownClassCode(u64),
+    /// Code de priorité inconnu.
+    #[error("code de priorité inconnu : {0}")]
+    UnknownPriorityCode(u64),
+    /// Les parents ne sont pas en octets strictement croissants.
+    #[error("parents non strictement croissants")]
+    UnsortedParents,
+    /// Une `obs` cite des parents.
+    #[error("une obs ne cite pas de parent")]
+    ObservationWithParents,
 }
