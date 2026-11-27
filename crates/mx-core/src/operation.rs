@@ -79,7 +79,6 @@ impl Operation {
         Ok(op)
     }
 
-    /// Les règles qui lient les champs entre eux, que les types ne portent pas.
     fn check(&self) -> Result<(), CodecError> {
         check_version(self.version.into())?;
         if self.class != self.id.class() {
