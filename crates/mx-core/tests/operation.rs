@@ -263,3 +263,138 @@ fn an_invalid_operation_does_not_encode() {
         assert_eq!(op.encode(), Err(error), "{op:?}");
     }
 }
+
+/// Fausse l'opération de façon à violer exactement une règle.
+fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
+    (
+        valid_operation(),
+        0..6_usize,
+        any::<[u8; 32]>(),
+        3..u64::MAX,
+    )
+        .prop_map(|(op, rule, parent, code)| {
+            let encoded = op.encode().expect("opération valide");
+            let Ok(Value::Array(mut fields)) = Value::decode(&encoded) else {
+                panic!("tableau attendu");
+            };
+            let error = match rule {
+                0 => {
+                    fields[0] = Value::Unsigned(code);
+                    CodecError::UnsupportedVersion(code)
+                }
+                1 => {
+                    fields[1] = text(&op.id.as_str()[1..]);
+                    CodecError::Name(NameError::MissingLeadingSlash)
+                }
+                2 => {
+                    let field = match op.class {
+                        DataClass::Obs => DataClass::State,
+                        DataClass::State => DataClass::Order,
+                        DataClass::Order => DataClass::Obs,
+                    };
+                    fields[5] = Value::Unsigned(field.code().into());
+                    CodecError::ClassMismatch {
+                        field,
+                        name: op.class,
+                    }
+                }
+                3 => {
+                    fields[5] = Value::Unsigned(code);
+                    CodecError::UnknownClassCode(code)
+                }
+                4 => {
+                    fields[6] = Value::Unsigned(code);
+                    CodecError::UnknownPriorityCode(code)
+                }
+                _ => {
+                    let twice = Value::Bytes(parent.to_vec());
+                    fields[2] = Value::Array(vec![twice.clone(), twice]);
+                    CodecError::UnsortedParents
+                }
+            };
+            let bytes = Value::Array(fields).encode().expect("peu profond");
+            (bytes, error)
+        })
+}
+
+proptest! {
+    #[test]
+    fn any_broken_rule_is_refused((bytes, error) in breaking_one_rule()) {
+        prop_assert_eq!(Operation::decode(&bytes), Err(error));
+    }
+
+    #[test]
+    fn unsorted_parents_are_refused(
+        ids in btree_set(any::<[u8; 32]>(), 2..6).prop_map(Vec::from_iter).prop_shuffle(),
+    ) {
+        prop_assume!(!ids.is_sorted());
+        let parents = ids.into_iter().map(|id| Value::Bytes(id.to_vec())).collect();
+        let bytes = with_field(2, Value::Array(parents));
+        prop_assert_eq!(Operation::decode(&bytes), Err(CodecError::UnsortedParents));
+    }
+
+    #[test]
+    fn a_longer_head_is_not_canonical(op in valid_operation()) {
+        let bytes = op.encode().expect("opération valide");
+        // La version `01`, deuxième octet, réécrite sur deux octets.
+        let longer = [&bytes[..1], &[0x18, 0x01], &bytes[2..]].concat();
+        prop_assert_eq!(Operation::decode(&longer), Err(CodecError::NonCanonical));
+        let indefinite = [&[0x9f], &bytes[1..], &[0xff]].concat();
+        prop_assert_eq!(Operation::decode(&indefinite), Err(CodecError::NonCanonical));
+        let trailing = [&bytes[..], &[0x00]].concat();
+        prop_assert_eq!(Operation::decode(&trailing), Err(CodecError::NonCanonical));
+    }
+
+    #[test]
+    fn a_truncated_operation_is_refused(op in valid_operation(), cut in any::<prop::sample::Index>()) {
+        let bytes = op.encode().expect("opération valide");
+        prop_assert!(Operation::decode(&bytes[..cut.index(bytes.len())]).is_err());
+    }
+
+    #[test]
+    fn arbitrary_bytes_never_panic(bytes in vec(any::<u8>(), 0..512)) {
+        let _ = Operation::decode(&bytes);
+    }
+
+    /// Un octet altéré reste le plus souvent proche d'une opération : ce qui se décode
+    /// encore n'a que ces octets pour forme.
+    #[test]
+    fn whatever_decodes_re_encodes_identically(
+        op in valid_operation(),
+        at in any::<prop::sample::Index>(),
+        byte in any::<u8>(),
+    ) {
+        let mut bytes = op.encode().expect("opération valide");
+        let at = at.index(bytes.len());
+        bytes[at] = byte;
+        if let Ok(decoded) = Operation::decode(&bytes) {
+            prop_assert_eq!(decoded.encode(), Ok(bytes));
+        }
+    }
+}
+
+#[test]
+fn a_value_of_another_shape_is_malformed() {
+    let mut short = fields();
+    short.pop();
+    let mut long = fields();
+    long.push(Value::Null);
+    let cases = [
+        Value::Null.encode(),
+        Value::Array(short).encode(),
+        Value::Array(long).encode(),
+    ];
+    for bytes in cases {
+        let bytes = bytes.expect("peu profond");
+        assert_eq!(Operation::decode(&bytes), Err(CodecError::Malformed));
+    }
+    for index in 0..8 {
+        let bytes = with_field(index, Value::Null);
+        assert_eq!(Operation::decode(&bytes), Err(CodecError::Malformed));
+    }
+    let short_hash = Value::Bytes(vec![0; 31]);
+    for (index, value) in [(2, Value::Array(vec![short_hash.clone()])), (4, short_hash)] {
+        let bytes = with_field(index, value);
+        assert_eq!(Operation::decode(&bytes), Err(CodecError::Malformed));
+    }
+}
