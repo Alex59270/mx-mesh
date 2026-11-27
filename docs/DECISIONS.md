@@ -1154,12 +1154,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   l'esprit de D-034 et aux jalons `Tranche N` ; une tranche 12 « Garde par réplication »
   distincte, dont le contenu tient dans la tranche 7 puisqu'il dépend du stockage
   persistant.
-- **Point à valider** : la ligne d'ordre écrite dans questions/04 (Q2) plaçait la tranche 13
-  **avant** la 9. Or D-059 (Q10, réponse A) construit le nœud de banc sur `matrix`, livré en
-  tranche 9, et l'option B de Q10 a été écartée justement parce que la tranche 8 n'a pas la
-  façade. L'ordre ci-dessus suit donc les dépendances (9 avant 13). Si l'utilisateur veut
-  13 avant 9, le nœud de banc doit être assemblé sur `mx-engine` sans la façade, et D-059
-  change.
+- **Ordre des tranches 9 et 13** : validé par l'utilisateur (questions/04, P4-1). La ligne
+  d'ordre de Q2 plaçait la tranche 13 avant la 9 ; or le nœud de banc est construit sur
+  `matrix`, livré en tranche 9 (D-059). L'ordre retenu est donc 9 puis 13.
 - **Conséquences** : PLAN §1 (tableau, ligne « Dépendances », rythme des revues) et
   CLAUDE.md (« Toutes les 3 tranches ») sont à mettre à jour ; amende D-034 (revues
   « après les tranches 3, 6 et 9 »).
@@ -1448,7 +1445,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-064 : tranche 15 « Finition » ; liste des menaces tenue à chaque revue d'architecture
 
-- **Statut** : acceptée (questions/04, Q15, option A avec l'ajout de B)
+- **Statut** : acceptée (questions/04, Q15, option A avec l'ajout de B ; rédaction de la
+  liste précisée par P4-3)
 - **Décision** :
   - tranche 15, en dernier : synthèse de `docs/RESULTATS.md` (les quatre chiffres clés en
     tête, D-060) ; revue de sécurité écrite (`docs/SECURITE.md` : menaces traitées et non
@@ -1459,12 +1457,14 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     racine ; rustdoc complète ;
   - **chaque revue d'architecture met à jour la liste des menaces**, pour que la tranche 15
     n'ait qu'à la relire. Premières entrées : R-4, R-7, R-8, signes de vie et sondes non
-    authentifiés (D-053).
+    authentifiés (D-053) ;
+  - l'architecte **rend la liste des menaces dans son rapport** de revue d'architecture ;
+    l'**orchestrateur l'écrit** dans `docs/SECURITE.md` (questions/04, P4-3). Le périmètre
+    d'écriture de l'architecte ne change pas.
 - **Alternatives écartées** : tout répartir entre les revues et la tranche 9 ; écarter la
   revue de sécurité, demandée par le brief.
-- **Conséquences** : un point permanent des revues d'architecture. Le périmètre d'écriture
-  de l'architecte (GLOSSARY, DECISIONS, questions) ne comprend pas `docs/SECURITE.md` : à
-  régler (élargir ce périmètre, ou l'architecte rend la liste et l'orchestrateur l'écrit).
+- **Conséquences** : un point permanent des revues d'architecture : chaque rapport de revue
+  contient la liste des menaces à jour, que l'orchestrateur reporte dans `docs/SECURITE.md`.
 
 ## D-065 : `mx-engine` (machine à états) et `matrix` (façade), au lieu de `matrix-node` (P-1)
 
@@ -1492,12 +1492,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-067 : FEC en décorateur de `Transport`, conditionnelle, redondance selon la perte mesurée (P-3)
 
 - **Statut** : acceptée (questions/04, Q16, avec deux ajouts ; était la proposition P-3 de
-  PLAN §2)
+  PLAN §2) ; seuils de déclenchement acceptés (questions/04, P4-2)
 - **Décision** :
   - FEC dans `mx-fec`, décorateur de `Transport`, sans nouveau port ;
   - **conditionnelle** : la tranche 10 n'a lieu que si, dans `mx-sim` à 30 % de perte, les
-    réémissions dépassent 50 % des octets utiles, ou si la convergence à 50 % n'est pas
-    atteinte ;
+    réémissions dépassent 50 % des octets utiles, ou si la convergence à 50 % de perte
+    n'est pas atteinte. Ces seuils sont acceptés (P4-2) et révisables, par décision, après
+    la mesure de la tranche 6 ;
   - ajout 1 : le critère est évalué sur la grille 5, 10, 20, 30, 50 % de D-060 ;
   - ajout 2 : si la tranche 10 a lieu, le taux de redondance suit la perte mesurée par
     `mx-link` (D-053), comme le demande le brief ; la tranche 10 passe donc après la 11.

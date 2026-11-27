@@ -22,8 +22,9 @@ nouvelles décisions, issues de refactor, mise à jour de la liste des menaces (
 D-064).
 
 **Liste des menaces** :
-Menaces traitées et non traitées, tenue à jour à chaque revue d'architecture et relue par la
-revue de sécurité de la tranche 15 (D-064).
+Menaces traitées et non traitées, rendue par l'architecte à chaque revue d'architecture,
+écrite par l'orchestrateur dans `docs/SECURITE.md`, relue par la revue de sécurité de la
+tranche 15 (D-064).
 _À éviter_ : liste des risques (les risques R-n du plan sont plus larges)
 
 **Résumé de fin de tranche** :
