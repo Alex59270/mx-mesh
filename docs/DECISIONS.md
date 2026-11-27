@@ -164,14 +164,21 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-013 : ordonnancement strict, héritage de priorité, réserve `Routine`
 
-- **Statut** : proposée
+- **Statut** : acceptée (questions/04, Q3 : priorité stricte retenue contre le DRR avec
+  vieillissement du brief)
 - **Décision** : priorité stricte `Flash` > `Immediate` > `Routine`. Une opération qui
   attend des parents leur transmet sa priorité. `Routine` dispose d'une réserve minimale
   de débit (5 % par défaut, configurable, 0 possible) pour ne pas être affamée
   indéfiniment.
 - **Alternative écartée** : la priorité stricte pure, qui affame `Routine`, ou une
-  répartition pondérée, qui retarde `Flash`.
-- **Point à valider** : la réserve est-elle acceptable pour l'usage visé ?
+  répartition pondérée, qui retarde `Flash`. Écarté aussi (questions/04, Q3) : un Deficit
+  Round Robin par priorité avec vieillissement, demandé par le brief. Sur un lien de
+  1 kbit/s, une trame de 200 o occupe 1,6 s : un tour de quantum ajouté devant un `Flash`
+  se compte en secondes, et le vieillissement peut faire passer une vieille `Routine`
+  devant un `Immediate`.
+- **Conséquences** : la réserve se mesure en tranche 5. Si la mesure montre une famine de
+  `Routine`, un vieillissement de `Routine` seule, sans jamais passer devant `Flash`, reste
+  possible par une nouvelle décision.
 
 ## D-014 : toolchain Rust stable, cible MSVC sous Windows
 
@@ -250,6 +257,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     sa graine.
 - **Amendée par D-017** : dans les dépendances autorisées de `mx-sim`, `mx-model` et
   `mx-codec-cbor` sont remplacés par `mx-core`.
+- **Précisée par D-055, D-057 et D-065** : `mx-transport-sim` gère plusieurs liens par
+  paire et des fenêtres de disponibilité, trois scénarios de référence sont commités dès la
+  tranche 6 (D-055) ; `mx-sim` lit ses compteurs dans `mx-metrics` (D-057) ; il assemble ses
+  nœuds avec `mx-engine`, ce qui lève le risque de doublon avec la façade (D-065).
 
 ---
 
@@ -582,6 +593,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Précisée par D-046** : le budget reçu (`budget_bytes`) et la borne de `Frame` sont le
   budget de trame, en-têtes de transport non compris ; aucune signature ne change, seule la
   documentation de `Frame` et de `TransportError::FrameTooLarge` est alignée.
+- **Précisée par D-051** : le gel est maintenu malgré les ajouts du brief v2 ; chaque ajout
+  aux ports passe par une décision dans la tranche qui en a besoin.
 
 ## D-032 : `rust-version` 1.90, édition 2021 (P-8)
 
@@ -649,6 +662,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Précisée par D-045** : critères de fin de la tranche 1.
 - **Précisée par D-048** : la tranche 2 comprend un essai jetable de mesure de l'en-tête
   Zenoh, qui bloque l'issue de gel du format.
+- **Amendée par D-052** : tranches 11, 13, 14 et 15 ajoutées, tranche 7 élargie, numéro 12
+  inutilisé ; l'ordre d'exécution ne suit plus les numéros, et les revues d'architecture se
+  comptent en tranches réalisées, plus après les tranches 3, 6 et 9.
 
 ---
 
@@ -886,7 +902,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-045 : critères de fin de la tranche 1 et gel de `mx-ports`
 
-- **Statut** : proposée (questions/02, T-10 et T-11, tranché sans question)
+- **Statut** : acceptée pour le gel de `mx-ports` (questions/04, Q1, voir D-051) ; les
+  autres critères restent proposés (questions/02, T-10 et T-11, tranché sans question)
 - **Décision** : en plus des critères communs (PLAN §1), la tranche 1 est finie quand :
   - les vecteurs de référence sont commités : opération, enveloppe des trois formes, `OpId`,
     racine et preuves pour N = 1, 2, 3, 5, 8, 10, 50, opérations de registre ;
@@ -1075,3 +1092,480 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     `Result` ; leurs contenus, peu profonds, ne l'atteignent pas ;
   - `CodecError` suit la convention des erreurs du cœur : dérive `thiserror::Error`, avec
     `Display` et `std::error::Error`.
+
+---
+
+## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
+
+- **Statut** : acceptée (questions/04, Q1 et T-3)
+- **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
+  éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
+  (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
+  (D-031, D-045).
+- **Décision** :
+  - `mx-ports` est figé à la fin de la tranche 1, comme prévu ;
+  - chaque ajout à un port passe par une décision D-NNN, dans la tranche qui en a besoin
+    (par exemple : requête « l'opération est-elle sécurisée ? » de `CustodyPolicy` en
+    tranche 5, D-054 ; suppression dans `Store` en tranche 7, D-054) ;
+  - le port `Transport` ne change pas pour les multi-liens : la façade et `mx-sim` tiennent
+    **une instance de `Transport` par lien** ;
+  - règle anticipée pour la tranche 3 : les événements du moteur (`LinkUp`, `LinkDown`,
+    `FrameReceived`) et l'action `Send` portent un **identifiant de lien** dès le départ,
+    même avec un seul lien.
+- **Alternatives écartées** : retarder le gel jusqu'à la conception des multi-liens et de la
+  garde (les tranches 2 et 3 bâtiraient sur des ports mouvants) ; ajouter dès maintenant
+  des méthodes « au cas où » (`Store::purge`, `CustodyPolicy::is_secured`, identifiant de
+  lien dans `Transport`), dessinées avant que leur besoin soit conçu.
+- **Conséquences** : la tranche 1 peut se terminer ; contrainte écrite pour le PRD de la
+  tranche 3 (identifiant de lien) ; les ajouts aux ports sont additifs et coûtent une
+  décision chacun. Précise D-031 et D-045.
+
+## D-052 : tranches 11, 13, 14 et 15 ajoutées ; tranche 7 élargie ; ordre d'exécution
+
+- **Statut** : acceptée (questions/04, Q2, option A' proposée par l'orchestrateur)
+- **Contexte** : plusieurs éléments du brief v2 ne tiennent dans aucune tranche existante
+  sans la doubler. D-034 interdit de renuméroter. L'utilisateur demande des tranches de
+  taille raisonnable et de n'en créer que si l'intégration aux tranches existantes est
+  impossible.
+- **Décision** :
+  - quatre tranches nouvelles :
+
+    | # | Tranche | Contenu | Mesures |
+    |---|---|---|---|
+    | 11 | Liens | supervision des liens (`mx-link`), choix du lien par classe, contre-pression, sondes indirectes (D-053) | temps de détection d'une coupure ; délai `Flash` p50/p99 sur 5 nœuds à liens hétérogènes (chiffre clé n° 3) |
+    | 13 | Banc réel | `bench/`, profils `tc netem`, comparaison avec `mx-sim` (D-059) | écarts sim / banc |
+    | 14 | Mesure HYDRIS | 2 puis 3 instances, coupure de 10 min (D-061) | chiffre clé n° 4 |
+    | 15 | Finition | synthèse des résultats, revue de sécurité, intégration en moins d'une heure, exemples (D-064) | — |
+
+  - la tranche 7 devient **« Stockage persistant, quotas et purge »** : `mx-store-redb`,
+    plus le score des gardiens, les quotas et la purge (D-054) ;
+  - le numéro **12 reste inutilisé** : les références de questions/04 à une « tranche 12 »
+    se lisent « tranche 7 » ;
+  - dépendances : 11 après 6 ; 7 et 8 après 11, indépendantes l'une de l'autre ; 9 après 7
+    et 8 ; 13 après 8, 9 et 11 ; 14 après 9 et 13 ; 15 après toutes les autres ; 10,
+    conditionnelle (D-067), après 11 ;
+  - ordre d'exécution : 1 → 2 → 3 → 4 → 5 → 6 → 11 → (7 ∥ 8) → 9 → 13 → 14 → 15 ;
+  - les revues d'architecture (« toutes les 3 tranches ») se comptent en **tranches
+    réalisées**, pas en numéros : après les tranches 3, 6, puis après la fin de 7 et 8, puis
+    après la 14 (calendrier décalé d'une tranche si la tranche 10 a lieu) ;
+  - jalons GitHub `Tranche 11`, `Tranche 13`, `Tranche 14`, `Tranche 15`.
+- **Alternatives écartées** : tout faire entrer dans les tranches 0 à 10 (les tranches 6 et
+  9 deviendraient les plus grosses du plan) ; des sous-numéros (6b, 8b), contraires à
+  l'esprit de D-034 et aux jalons `Tranche N` ; une tranche 12 « Garde par réplication »
+  distincte, dont le contenu tient dans la tranche 7 puisqu'il dépend du stockage
+  persistant.
+- **Point à valider** : la ligne d'ordre écrite dans questions/04 (Q2) plaçait la tranche 13
+  **avant** la 9. Or D-059 (Q10, réponse A) construit le nœud de banc sur `matrix`, livré en
+  tranche 9, et l'option B de Q10 a été écartée justement parce que la tranche 8 n'a pas la
+  façade. L'ordre ci-dessus suit donc les dépendances (9 avant 13). Si l'utilisateur veut
+  13 avant 9, le nœud de banc doit être assemblé sur `mx-engine` sans la façade, et D-059
+  change.
+- **Conséquences** : PLAN §1 (tableau, ligne « Dépendances », rythme des revues) et
+  CLAUDE.md (« Toutes les 3 tranches ») sont à mettre à jour ; amende D-034 (revues
+  « après les tranches 3, 6 et 9 »).
+
+## D-053 : supervision des liens (`mx-link`), choix du lien et contre-pression en tranche 11
+
+- **Statut** : acceptée (questions/04, Q4, avec les points 1 à 4 comme recommandés)
+- **Contexte** : le brief demande `matrix-link` (signes de vie adaptatifs, phi accrual,
+  pertes, RTT, débit estimé, ETX, classification lien coupé / nœud perdu / partition par
+  sondes indirectes, état des liens publié) et, dans l'ordonnanceur, un choix du lien par
+  classe et une contre-pression. Le dépôt n'a qu'un `Scheduler` par lien et rien qui
+  choisisse entre liens.
+- **Décision** :
+  - nouveau crate du cœur **`mx-link`**, sans entrées-sorties : il reçoit « trame reçue de
+    tel voisin sur tel lien à tel instant » et « trame émise », et rend l'état de chaque
+    lien (suspicion phi accrual, pertes, RTT, débit estimé, ETX) et la classification ;
+  - le **choix du lien** est une fonction pure de `mx-sched` (classe, priorité, état des
+    liens → liens retenus), appelée par le moteur, qui met l'opération dans la file du ou
+    des liens retenus. Un `Flash` peut être doublé sur deux liens ; l'idempotence par
+    `OpId` (D-005) absorbe le doublon. Aucun nouveau port ;
+  - **contre-pression** : le moteur n'appelle `next_frame` sur un lien que si son débit
+    estimé le permet ;
+  - points tranchés :
+    1. l'**état des liens** est publié en `obs`, pas en `state` (dernière valeur, perte sans
+       conséquence ; en `state`, chaque mise à jour entrerait dans un DAG sous garde et
+       ferait grossir le journal sans fin). Nom hors de `_mx` (D-029), par exemple
+       `/{theatre}/{cell}/obs/link/{clé du nœud}`, fixé au PRD ;
+    2. **signes de vie adaptatifs** : toute trame reçue compte comme signe de vie ; un signe
+       de vie explicite n'est émis que si le lien est muet, à intervalle adaptatif, et ses
+       octets comptent dans le budget du lien ;
+    3. les signes de vie et les sondes **ne sont pas authentifiés en v1** : un nœud hostile
+       peut masquer la perte d'un voisin. Risque accepté, inscrit dans la liste des menaces
+       (D-064) ; signer chaque signe de vie coûterait 64 o ;
+    4. les **sondes indirectes** ajoutent un type de message (relais d'une sonde) au format
+       de trame, en tranche 11, dans la réserve d'étiquette de trame de D-047 ;
+  - mesures : temps de détection d'une coupure ; délai `Flash` p50/p99 sous charge sur la
+    topologie à 5 nœuds hétérogènes, plusieurs graines (chiffre clé n° 3).
+- **Alternatives écartées** : répartir dans les tranches 5 et 6 (la tranche 5 n'a pas de
+  simulateur pour tester le choix du lien, la tranche 6 grossit) ; écarter (un seul lien
+  par voisin, choix laissé au système hôte), contraire au chiffre clé n° 3 et à la
+  topologie à plusieurs interfaces par nœud ; état des liens en `state`, comme le brief.
+- **Conséquences** :
+  - ARCHITECTURE §4.1 gagne `mx-link` (crate du cœur, tranche 11) et sa ligne de règle de
+    dépendance ; le PRD de la tranche 11 fixe où vit le type « état des liens » partagé par
+    `mx-link` et `mx-sched` (dépendance de `mx-sched` vers `mx-link`, ou type dans
+    `mx-core`) ;
+  - un risque nouveau dans PLAN : signes de vie et sondes non authentifiés ;
+  - `mx-link` lit le temps en paramètre (D-002) ; l'estimation phi accrual est
+    déterministe sous `mx-sim`.
+
+## D-054 : garde par réplication k, en trois temps (tranches 5, 6 et 7)
+
+- **Statut** : acceptée (questions/04, Q5, avec les points 1 à 3 comme recommandés ; la part
+  prévue en « tranche 12 » va en tranche 7, D-052)
+- **Contexte** : le brief demande un facteur k par classe, un score des gardiens, des
+  accusés de garde, l'état « sécurisé », des quotas et une purge, et le test « perte
+  définitive d'un nœud terrain après écriture → aucun `state` perdu ». Le dépôt n'a qu'une
+  garde de proche en proche : si le nœud qui écrit est perdu avant que l'opération ait
+  atteint un autre nœud qui la garde, l'opération est perdue.
+- **Décision** :
+  - **tranche 5** : la garde est conçue d'emblée pour k. `StaticPolicy` : k fixe par classe,
+    gardiens déclarés par configuration ; **accusé de garde** distinct de l'acquittement de
+    proche en proche ; une opération est **sécurisée** quand k gardiens l'ont confirmée.
+    La requête « l'opération est-elle sécurisée ? » s'ajoute à `CustodyPolicy` par décision
+    (D-051) ;
+  - **tranche 6** : test « perte définitive d'un nœud terrain » dans `mx-sim` ; mesure du
+    coût en octets selon k (k = 1, 2, 3) ;
+  - **tranche 7** : `ScoredPolicy` (score à partir de l'état des liens de `mx-link`, de la
+    centralité, du stockage et du rôle déclaré), quotas et purge. La suppression dans
+    `Store` s'ajoute au port par décision (D-051). Ordre de purge : `obs` périmées, puis
+    `Routine` ancienne ; **jamais un `state` non sécurisé** ;
+  - points tranchés :
+    1. l'accusé de garde est **signé par le gardien** et **groupé** : un accusé couvre
+       plusieurs opérations (liste d'`OpId` ou racine de lot, D-020), pour tenir dans le
+       budget de trame. Un accusé forgé ferait purger un `state` gardé nulle part ;
+    2. le PRD de la tranche 7 définit un **horizon de purge**, que la réconciliation
+       respecte : une opération purgée n'est pas redemandée à chaque réconciliation ;
+    3. k par défaut : `state` k = 2 ; `obs` k = 0 (pas de garde, ARCHITECTURE §3.3) ;
+       opérations de registre k = 2.
+- **Alternatives écartées** : tout en une tranche tardive (le port `CustodyPolicy` et le
+  format des acquittements changeraient deux fois) ; écarter (la garde de proche en proche
+  perd les `state` non relayés d'un nœud perdu, contraire à « `state` jamais perdu ») ;
+  accusé non signé (purge sur accusé forgé).
+- **Points ouverts, pour le PRD de la tranche 5** : l'auteur compte-t-il parmi les k
+  gardiens ; quelles clés peuvent signer un accusé de garde (clé de nœud autorisée par le
+  registre, D-026) ; contexte de séparation de domaine de la signature d'accusé (à ajouter
+  à la liste de D-039, par exemple `mx/v1/sig-custody`).
+- **Conséquences** : le format de trame de la tranche 5 porte les accusés de garde ; deux
+  décisions de port à venir (`CustodyPolicy` en tranche 5, `Store` en tranche 7) ; le
+  scénario de perte d'un nœud entre dans les scénarios de la tranche 6.
+
+## D-055 : `mx-sim` multi-liens, fenêtres de disponibilité et scénarios de référence en tranche 6
+
+- **Statut** : acceptée (questions/04, Q6)
+- **Contexte** : le brief demande plusieurs liens par paire de nœuds, chacun avec débit,
+  latence, perte et fenêtres de disponibilité ; des scénarios en fichiers ; le test de
+  référence « 3 nœuds, partition de 10 min, écritures des deux côtés, réunion → états
+  identiques » ; une topologie à 5 nœuds hétérogènes. `mx-transport-sim` ne prévoyait qu'un
+  lien par paire, sans fenêtres.
+- **Décision** :
+  - en tranche 6, `mx-transport-sim` gère **plusieurs liens par paire** (une instance de
+    `Transport` par lien, D-051) et des **fenêtres de disponibilité** ; le format des
+    scénarios (D-016) les décrit ;
+  - trois scénarios commités : test de référence à 3 nœuds (test d'acceptation de la
+    tranche 6), station sol / relais / nœuds terrain, 5 nœuds hétérogènes ;
+  - en tranche 6, le moteur n'utilise qu'un lien par voisin ; l'usage de plusieurs liens
+    arrive en tranche 11 (D-053).
+- **Alternatives écartées** : plusieurs liens et topologie à 5 nœuds en tranche 11 (le
+  format des scénarios changerait alors) ; pas de fenêtres de disponibilité (les liens
+  prévisibles, satellite défilant ou créneaux radio, ne seraient pas modélisés).
+- **Conséquences** : le format des scénarios est fixé une fois ; la tranche 11 n'ajoute que
+  du comportement. Précise D-016.
+
+## D-056 : ligne de base `NaiveHeads` et mesure Naive vs Range (chiffre clé n° 2)
+
+- **Statut** : acceptée (questions/04, Q7)
+- **Contexte** : le brief demande une synchronisation naïve comme ligne de base et la
+  mesure des octets et allers-retours, naïve vs par plages, sur des journaux de 10k, 100k
+  et 1M opérations avec 0,1, 1 et 10 % de différence.
+- **Décision** :
+  - `NaiveHeads` (diffusion de chaque opération, échange des têtes à la reconnexion) est une
+    seconde implémentation de `Reconciler` dans `mx-sync` : même responsabilité, aucun port
+    nouveau ;
+  - mesure en deux parties : la grille complète 10k / 100k / 1M × 0,1 / 1 / 10 % en
+    **réconciliation directe** entre deux `Store` en mémoire, sans réseau simulé ; puis,
+    dans `mx-sim`, 10k opérations avec perte, pour les octets réels et la reconvergence ;
+  - la **ligne de base** de la tranche 6 est `NaiveHeads`.
+- **Alternatives écartées** : ligne de base hors de `mx-sync`, dans `mx-sim` seulement (elle
+  ne passerait pas par le même port) ; `negentropy` comme comparaison (ce n'est pas une
+  ligne de base naïve, le chiffre clé n° 2 disparaîtrait).
+- **Conséquences** : la ligne « chiffre clé n° 2 » de `docs/RESULTATS.md` ; deux
+  implémentations de `Reconciler` dans `mx-sync`.
+
+## D-057 : métriques : crate du cœur `mx-metrics`, export JSON et Prometheus dans `matrix`
+
+- **Statut** : acceptée (questions/04, Q8)
+- **Contexte** : le brief demande des compteurs et un export JSON, Prometheus en option.
+  `mx-sim` doit collecter ses mesures dès la tranche 6.
+- **Décision** :
+  - crate du cœur **`mx-metrics`**, sans dépendance externe, dès la tranche 6 : types de
+    compteurs et instantané rendus par le moteur (octets émis par classe et par lien,
+    réémissions, opérations rejetées par motif, file d'attente…) ;
+  - l'export JSON, et Prometheus derrière la fonctionnalité Cargo `prometheus`, vivent dans
+    `matrix`, tranche 9 ; ni `serde_json` ni un client Prometheus n'entrent dans le cœur.
+- **Alternatives écartées** : tout dans `matrix` en tranche 9 (`mx-sim` inventerait ses
+  propres compteurs, puis la façade les referait) ; JSON seul, sans Prometheus.
+- **Conséquences** : les mêmes compteurs servent au simulateur, au banc réel et à
+  l'intégrateur ; ARCHITECTURE §4.1 gagne `mx-metrics` ; les crates externes d'export
+  entrent dans la liste de `matrix` (D-035, crate externe nouveau = décision au PRD de la
+  tranche 9).
+
+## D-058 : Zenoh : fiabilité, contrôle de congestion, priorités et liens
+
+- **Statut** : acceptée (questions/04, Q9 ; donne une décision à R-6)
+- **Contexte** : le brief demande la correspondance classes et priorités vers les priorités
+  et le contrôle de congestion de Zenoh (`drop` pour `obs`, `block` pour `state`), le test
+  de TCP, UDP et QUIC, et l'option multilink. R-6 avait tranché la fiabilité (mode « au
+  mieux ») sans décision D-NNN, et rien sur la congestion ni les priorités.
+- **Décision**, pour la tranche 8 :
+  1. **UDP par défaut** ; TCP et QUIC testés en boucle locale, en-tête mesuré pour chacun
+     (comme D-048). TCP, et QUIC selon son mode (à vérifier), réémettent sous mx et bloquent
+     en tête de file : documentés comme possibles, déconseillés sur liens dégradés ;
+  2. **une session ou un point d'accès Zenoh par lien**, pour que le choix du lien reste à
+     mx (D-053) ; le multilink de Zenoh est évalué (fonctionnement à vérifier), désactivé
+     par défaut, conclusion dans une décision ;
+  3. contrôle de congestion **`drop` pour toutes les trames** : une trame mêle des classes,
+     `block` bloquerait la boucle de la façade, et la garde de mx protège les `state` ;
+  4. priorité Zenoh d'une trame = la **priorité la plus haute qu'elle contient** (`Flash`,
+     `Immediate`, `Routine` vers trois niveaux Zenoh, correspondance fixée au PRD) ;
+  5. **mode « au mieux »** (R-6) : chaque message émis une fois, sans réémission par Zenoh ;
+     la garde de mx assure les réémissions.
+- **Alternatives écartées** : `drop` / `block` par classe, comme le brief (il faudrait des
+  trames d'une seule classe, donc moins remplies, là où l'octet est rare) ; reporter QUIC et
+  multilink après le banc réel.
+- **Conséquences** : le PRD de la tranche 8 porte ces règles ; une décision à venir sur le
+  multilink de Zenoh ; R-6 renvoie à cette décision.
+
+## D-059 : banc réel `bench/` en tranche 13
+
+- **Statut** : acceptée (questions/04, Q10)
+- **Contexte** : le brief demande un Docker Compose de 5 nœuds à plusieurs interfaces, des
+  profils `tc netem` (nominal ; dégradé 20 kbit/s, 300 ms, 5 % ; coupure de 10 min ; liens
+  qui battent), des scripts qui rejouent les scénarios du simulateur et la comparaison sim /
+  banc.
+- **Décision** :
+  - tranche 13, après les tranches 8 (Zenoh), 9 (façade) et 11 (multi-liens) ;
+  - `bench/` à la racine : Compose, profils, scripts ; ce n'est pas un crate et il ne
+    contient pas de code Rust, ce qui ne contredit pas D-016 ;
+  - un binaire de **nœud de banc**, construit sur `matrix` et `mx-transport-zenoh`, lit un
+    scénario au format de `mx-sim` (D-055) ; mêmes scénarios, mêmes mesures, écarts
+    expliqués dans `docs/RESULTATS.md` ;
+  - à vérifier au PRD : `tc netem` sous Docker Desktop / WSL2 (capacité `NET_ADMIN`, module
+    `sch_netem` du noyau WSL) ; à défaut, exécution sur un runner Linux de la CI.
+- **Alternatives écartées** : dans la tranche 8 (ni multi-liens ni façade, nœud assemblé à
+  la main) ; écarter (`mx-sim` jamais confronté à un réseau réel).
+- **Point ouvert, pour le PRD de la tranche 13** : le binaire du nœud de banc est du code
+  Rust, donc hors de `bench/` : crate sous `crates/` (soumis à la règle de dépendance) ou
+  exemple de `matrix`. S'il lit le format des scénarios, il dépend de `mx-sim` (permis :
+  D-016 n'interdit que l'inverse).
+- **Conséquences** : le périmètre « banc netem » de l'agent `mesures` est défini ; la
+  tranche 14 mesure sur ce banc (D-061).
+
+## D-060 : mesures du brief : tranches d'accueil
+
+- **Statut** : acceptée (questions/04, Q11)
+- **Décision** :
+
+  | Mesure du brief | Tranche et forme |
+  |---|---|
+  | ops/s d'insertion et de vérification, avec et sans vérification groupée | tranche 3 : ops/s d'insertion **vérification comprise**, unitaire et groupée |
+  | taille d'un delta / état complet, 1 000 entités | tranche 4, protocole du brief (1 000 entités, rapport delta / état complet) |
+  | CRDT : OR-map + OR-set (LWW pour `obs`) | tranche 4 : OR-map dont les valeurs sont des registres LWW ou des OR-set, plus OR-set ; les **compteurs sont reportés** |
+  | octets économisés par la fusion des `obs` | tranche 5 (coalescence) |
+  | délai `Flash` p50/p99 sous charge, liens hétérogènes (chiffre clé n° 3) | tranche 5 garde sa mesure sur un lien ; le chiffre clé n° 3 en tranche 11 (5 nœuds hétérogènes) |
+  | temps de détection d'une coupure | tranche 11 |
+  | débit utile et délai à 5, 10, 20 % de pertes, avec et sans FEC | grille 5, 10, 20, 30, 50 % : sans FEC en tranche 6 (alimente le critère de D-067), avec FEC en tranche 10 ; débit utile et délai ajoutés aux octets |
+  | les « quatre chiffres qui comptent » | listés en tête de `docs/RESULTATS.md` et de PLAN §1 |
+
+  Les quatre chiffres clés : n° 1 surcoût par opération (tranches 1 et 2) ; n° 2 octets de
+  rattrapage, par plages vs `NaiveHeads` (tranche 6, D-056) ; n° 3 délai `Flash` sous
+  charge sur liens hétérogènes (tranche 11, D-053) ; n° 4 pertes et reconvergence, HYDRIS
+  seul vs avec mx (tranche 14, D-061).
+- **Alternatives écartées** : écarter certaines mesures ; garder les mesures du plan seules
+  (le chiffre clé n° 3 et la mesure FEC à faibles pertes manqueraient).
+- **Conséquences** : la colonne « Mesures » de PLAN §1 ; les PRD des tranches 3 à 6, 10 et
+  11 ; un registre LWW à valeur opaque est prévu en tranche 4 (D-061).
+
+## D-061 : HYDRIS : trois points d'intégration en tranche 9, mesure du chiffre clé n° 4 en tranche 14
+
+- **Statut** : acceptée (questions/04, Q12)
+- **Contexte** : le brief demande la mesure 2 puis 3 instances HYDRIS avec coupure de
+  10 min, fédération HYDRIS seule vs avec mx ; de désactiver ou d'encadrer la fédération
+  intégrée (pas de double synchronisation) ; de documenter le point d'extension à demander
+  à Project Q (seul le builtin federation peut écrire un `Controller.Node` étranger) ; de
+  signer les octets protobuf tels qu'émis. Tout travail HYDRIS passe par
+  `integrateur-hydris`, qui vérifie d'abord Q-2b.
+- **Décision** :
+  - **tranche 9** : les trois points (fédération intégrée, point d'extension, signature des
+    octets protobuf) et le « modèle plugins/ros2 » du brief s'ajoutent aux hypothèses que
+    `integrateur-hydris` vérifie (Q-2b). Signature des octets protobuf : compatible sans
+    changement de format (le contenu est une octet-chaîne, l'opération reste canonique,
+    D-004) ; pour une `obs`, le contenu est le protobuf tel qu'émis ; pour un `state`, une
+    valeur opaque dans un registre LWW du CRDT (à prévoir en tranche 4). Le point
+    d'extension à demander est écrit dans `INTEGRATION.md` ;
+  - **tranche 14** : la mesure, sur le banc réel (D-059), 2 puis 3 instances, coupure de
+    10 min, fédération seule vs mx, plusieurs graines.
+- **Alternatives écartées** : la mesure en tranche 9 sans banc réel (moins représentative,
+  tranche 9 plus grosse) ; pas de mesure (le brief en fait le chiffre destiné à Project Q).
+- **Conséquences** : liste de vérification de `integrateur-hydris` ; contrainte pour le PRD
+  de la tranche 4 (valeur opaque dans un registre LWW).
+
+## D-062 : évaluations Rateless IBLT et RLNC en tranche 6
+
+- **Statut** : acceptée (questions/04, Q13)
+- **Décision** :
+  - **Rateless IBLT** (réconciliation) : évaluation écrite en tranche 6, comparée sur la
+    grille de D-056 (octets, allers-retours), plus un prototype jetable si elle est
+    prometteuse ; implémentation seulement si le gain est net ;
+  - **RLNC** (diffusion) : évaluation écrite à la fin de la tranche 6, avec celle du critère
+    de D-067, que la tranche 10 ait lieu ou non ; prototype jetable si prometteuse ;
+  - chaque conclusion est une décision D-NNN.
+- **Alternatives écartées** : évaluation écrite seule, sans prototype ; écarter les deux.
+- **Conséquences** : deux issues d'évaluation en tranche 6. Repères à vérifier : un symbole
+  Rateless IBLT porte au moins la taille d'un élément (environ 40 o), et la réconciliation
+  « `Flash` d'abord » demande un ensemble par priorité ; maturité des crates RLNC et
+  brevets inconnus.
+
+## D-063 : adaptateur Cursor-on-Target `mx-adapter-cot` en tranche 9
+
+- **Statut** : acceptée (questions/04, Q14)
+- **Contexte** : le brief demande un adaptateur XML CoT → opérations `obs`, avec jeux de
+  test. Un événement CoT fait souvent plusieurs centaines d'octets, son `uid` admet des
+  caractères hors de `[a-z0-9_-]`, et sa péremption (`stale`) donne une date de fin.
+- **Décision** :
+  - crate **`mx-adapter-cot`** (nom aligné sur `mx-adapter-hydris`, D-001), tranche 9,
+    dépendant de `matrix` ; analyseur XML hors du cœur ;
+  - l'adaptateur tire un contenu compact (uid, type, temps, péremption, position en
+    entiers, D-021) qui tient dans une trame ; une correspondance de l'`uid` vers le segment
+    `id` du nom d'entité (D-015) est fixée au PRD ;
+  - la péremption CoT sert à la purge des `obs` (D-054) ;
+  - il ne dépend pas de Q-2b et n'est pas réservé à `integrateur-hydris` ; parallélisable
+    avec l'adaptateur HYDRIS (crates différents).
+- **Alternatives écartées** : en tranche 15, comme le brief ; écarter (HYDRIS seul hôte).
+- **Conséquences** : premier adaptateur qui valide le port `Adapter` et `INTEGRATION.md`
+  même si HYDRIS tarde ; ARCHITECTURE §4.1 gagne `mx-adapter-cot`.
+
+## D-064 : tranche 15 « Finition » ; liste des menaces tenue à chaque revue d'architecture
+
+- **Statut** : acceptée (questions/04, Q15, option A avec l'ajout de B)
+- **Décision** :
+  - tranche 15, en dernier : synthèse de `docs/RESULTATS.md` (les quatre chiffres clés en
+    tête, D-060) ; revue de sécurité écrite (`docs/SECURITE.md` : menaces traitées et non
+    traitées, dont la gestion des clés en conditions réelles, les métadonnées, le nœud
+    capturé) ; `INTEGRATION.md` validé par un essai (un agent qui ne connaît pas le dépôt
+    intègre la brique en suivant le document seul, chaque blocage devient une correction) ;
+    exemples dans `crates/matrix/examples/` (convention Cargo), pas dans un `examples/` à la
+    racine ; rustdoc complète ;
+  - **chaque revue d'architecture met à jour la liste des menaces**, pour que la tranche 15
+    n'ait qu'à la relire. Premières entrées : R-4, R-7, R-8, signes de vie et sondes non
+    authentifiés (D-053).
+- **Alternatives écartées** : tout répartir entre les revues et la tranche 9 ; écarter la
+  revue de sécurité, demandée par le brief.
+- **Conséquences** : un point permanent des revues d'architecture. Le périmètre d'écriture
+  de l'architecte (GLOSSARY, DECISIONS, questions) ne comprend pas `docs/SECURITE.md` : à
+  régler (élargir ce périmètre, ou l'architecte rend la liste et l'orchestrateur l'écrit).
+
+## D-065 : `mx-engine` (machine à états) et `matrix` (façade), au lieu de `matrix-node` (P-1)
+
+- **Statut** : acceptée (questions/04, Q16 ; était la proposition P-1 de PLAN §2)
+- **Décision** : nouveau crate du cœur `mx-engine` : la machine à états du nœud, sans
+  entrées-sorties, générique sur les ports. `matrix` (façade) et `mx-sim` le pilotent tous
+  deux. Il apparaît en tranche 3 et chaque tranche l'enrichit.
+- **Alternative écartée** : un crate `matrix-node` qui assemble le nœud, comme le brief ;
+  l'assemblage serait écrit deux fois (`mx-sim` puis `matrix`), risque noté par D-016.
+- **Conséquences** : chaque tranche se teste de bout en bout dès la tranche 3 ; `mx-sim`
+  dépend de `mx-engine`.
+
+## D-066 : réconciliation par plages écrite par nous ; `negentropy` en oracle de test (P-2)
+
+- **Statut** : acceptée (questions/04, Q16 ; était la proposition P-2 de PLAN §2)
+- **Contexte** : `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4 096 o ; le
+  budget de trame est de 200 o (D-046).
+- **Décision** : `mx-sync` implémente une réconciliation par plages à messages bornés par le
+  budget de trame ; `negentropy` reste une dépendance de test, comme oracle.
+- **Alternative écartée** : la crate `negentropy` : un message serait découpé en 20 morceaux
+  et la perte d'un seul le ferait perdre en entier.
+- **Conséquences** : `mx-sync`, tranche 6 ; la comparaison de référence est `NaiveHeads`
+  (D-056), pas `negentropy`.
+
+## D-067 : FEC en décorateur de `Transport`, conditionnelle, redondance selon la perte mesurée (P-3)
+
+- **Statut** : acceptée (questions/04, Q16, avec deux ajouts ; était la proposition P-3 de
+  PLAN §2)
+- **Décision** :
+  - FEC dans `mx-fec`, décorateur de `Transport`, sans nouveau port ;
+  - **conditionnelle** : la tranche 10 n'a lieu que si, dans `mx-sim` à 30 % de perte, les
+    réémissions dépassent 50 % des octets utiles, ou si la convergence à 50 % n'est pas
+    atteinte ;
+  - ajout 1 : le critère est évalué sur la grille 5, 10, 20, 30, 50 % de D-060 ;
+  - ajout 2 : si la tranche 10 a lieu, le taux de redondance suit la perte mesurée par
+    `mx-link` (D-053), comme le demande le brief ; la tranche 10 passe donc après la 11.
+- **Alternatives écartées** : une FEC systématique derrière une fonctionnalité Cargo (CPU
+  et octets à chaque trame sans mesure qui la justifie) ; un taux de redondance fixe.
+- **Conséquences** : dépendance 11 → 10 dans PLAN §1 (D-052) ; le critère est évalué à la
+  fin de la tranche 6, avec l'évaluation RLNC (D-062).
+
+## D-068 : configuration TOML et `NodeBuilder` dans `matrix` (P-7)
+
+- **Statut** : acceptée (questions/04, Q16 ; était la proposition P-7 de PLAN §2)
+- **Décision** : `matrix` porte `NodeConfig` (TOML) et `NodeBuilder`, point d'entrée unique
+  de l'intégrateur ; `serde` et `toml` y sont admis pour la configuration seulement.
+- **Alternative écartée** : configuration dans un crate du cœur (une dépendance de lecture
+  de fichiers dans le cœur).
+- **Conséquences** : étend la règle de D-016 : `serde` sert à lire la configuration et les
+  scénarios, jamais au format sur le fil (D-004) ; tranche 9.
+
+## D-069 : points d'extension hors périmètre
+
+- **Statut** : acceptée (questions/04, Q17)
+- **Contexte** : le brief demande de laisser des points d'extension propres pour des sujets
+  hors du prototype ; ARCHITECTURE §1 ne cite que l'exclusion définitive (contrôle d'armes,
+  engagement) et la classe `order`.
+- **Décision** : aucun code ; les points d'accroche sont :
+
+  | Extension | Point d'accroche | Contrainte connue |
+  |---|---|---|
+  | chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | un relais stocke et relaie sans lire, mais ne peut plus fusionner le CRDT ; surcoût dans 196 o |
+  | Bundle Protocol, mules de données | un `Transport` de plus ; la mule est un gardien (D-054) | aucune |
+  | valeur de l'information | fonction d'ordre de `mx-sched`, priorité sur le fil inchangée | à concilier avec D-013 |
+  | cryptographie post-quantique hybride | nouvelle forme de signature, version d'enveloppe | une signature ML-DSA-44 fait 2 420 o (FIPS 204) : hors budget de trame ; seul un lot entier de grande taille l'amortit |
+  | classe `order` | `OrderHandler` vide (D-011) | aucune logique de commandement, jamais |
+  | WebAssembly | cœur sans entrées-sorties, sans `getrandom` (D-035, D-044) | compilation `wasm32` du cœur à vérifier |
+  | homologation | champ `version` (R-9), règle de dépendance | référentiel (FIPS, ANSSI) inconnu |
+
+- **Alternatives écartées** : mention dans ARCHITECTURE seulement, sans décision ; le brief
+  comme seule trace.
+- **Conséquences** : ARCHITECTURE §1 gagne une section « Hors périmètre, phases suivantes »
+  reprenant ce tableau ; la contrainte post-quantique sur le budget de trame est écrite
+  avant le gel du format.
+
+## D-070 : résumé de fin de tranche en 5 lignes, avec « reste »
+
+- **Statut** : acceptée (questions/04, Q18)
+- **Décision** : le résumé de fin de tranche compte 5 lignes, dans l'ordre du brief :
+  **fait / reste / chiffres mesurés / risques / décision à valider**. « Reste » = ce que la
+  tranche n'a pas fait de son PRD, et ce qui en découle pour la suite.
+- **Alternative écartée** : 4 lignes, « reste » implicite dans le plan.
+- **Conséquences** : CLAUDE.md (cycle, étape 9) et PLAN §1 sont à mettre à jour ; s'applique
+  dès la fin de la tranche 1.
+
+## D-071 : `RedbStore` en tranche 7, pas avec le journal
+
+- **Statut** : acceptée (questions/04, T-1, tranché sans question)
+- **Contexte** : le brief place `RedbStore` avec le journal (étape 3).
+- **Décision** : le journal se conçoit et se teste sur `MemStore` (tranche 3) ; le stockage
+  persistant (`mx-store-redb`) reste en tranche 7.
+- **Alternative écartée** : `RedbStore` en tranche 3 : les risques propres du stockage
+  persistant (R-11, reprise après crash) s'ajouteraient à ceux du journal.
+- **Conséquences** : aucune ; séquencement déjà inscrit au plan.
+
+## D-072 : adaptateurs sous `crates/`, pas sous `integrations/`
+
+- **Statut** : acceptée (questions/04, T-2, tranché sans question)
+- **Décision** : les adaptateurs de systèmes hôtes vivent sous `crates/`, nommés
+  `mx-adapter-hydris` et `mx-adapter-cot` (D-001, D-063).
+- **Alternative écartée** : un dossier `integrations/`, comme le brief : même raison que
+  pour `sim/` (D-016), un crate par responsabilité sous `crates/`, couvert par la règle de
+  dépendance de `xtask`.
+- **Conséquences** : aucune.
