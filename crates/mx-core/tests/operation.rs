@@ -167,6 +167,7 @@ fn text(s: &str) -> Value {
 #[test]
 fn each_broken_rule_is_refused_with_its_error() {
     let cases = [
+        (0, Value::Unsigned(0), CodecError::UnsupportedVersion(0)),
         (0, Value::Unsigned(2), CodecError::UnsupportedVersion(2)),
         (0, Value::Unsigned(256), CodecError::UnsupportedVersion(256)),
         (
@@ -224,6 +225,13 @@ fn an_invalid_operation_does_not_encode() {
     let cases = [
         (
             Operation {
+                version: 0,
+                ..state.clone()
+            },
+            CodecError::UnsupportedVersion(0),
+        ),
+        (
+            Operation {
                 version: 2,
                 ..state.clone()
             },
@@ -273,16 +281,17 @@ fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
         0..6_usize,
         any::<[u8; 32]>(),
         3..u64::MAX,
+        prop_oneof![Just(0), 2..=u64::MAX],
     )
-        .prop_map(|(op, rule, parent, code)| {
+        .prop_map(|(op, rule, parent, code, version)| {
             let encoded = op.encode().expect("opération valide");
             let Ok(Value::Array(mut fields)) = Value::decode(&encoded) else {
                 panic!("tableau attendu");
             };
             let error = match rule {
                 0 => {
-                    fields[0] = Value::Unsigned(code);
-                    CodecError::UnsupportedVersion(code)
+                    fields[0] = Value::Unsigned(version);
+                    CodecError::UnsupportedVersion(version)
                 }
                 1 => {
                     fields[1] = text(&op.id.as_str()[1..]);
