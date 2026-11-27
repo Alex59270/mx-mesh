@@ -24,11 +24,14 @@ contrôle et prépare la fusion. Elle ne code pas les issues elle-même et ne fu
    (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
    Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
 9. **Fin de tranche** : `cargo mutants` sur les crates du cœur (`docs/agents/rust.md` §5),
-   chaque mutant survivant devient une issue ou est justifié ; puis résumé (fait, chiffres, risques, décision à valider) et **ARRÊT**
-   jusqu'à validation par l'utilisateur.
+   chaque mutant survivant devient une issue ou est justifié ; puis résumé en 5 lignes
+   (fait, reste, chiffres, risques, décision à valider ; « reste » = ce que la tranche n'a
+   pas fait de son PRD, D-070) et **ARRÊT** jusqu'à validation par l'utilisateur.
 
-Toutes les 3 tranches : l'architecte fait une revue d'architecture (nouvelles décisions +
-issues de refactor).
+Toutes les 3 tranches **réalisées** (pas en numéros, D-052 ; ordre d'exécution dans
+`docs/PLAN.md` §1) : l'architecte fait une revue d'architecture (nouvelles décisions +
+issues de refactor + liste des menaces à jour). L'orchestrateur reporte la liste des
+menaces dans `docs/SECURITE.md` (D-064).
 
 ### Contrôles des agents en lecture restreinte
 

@@ -1,6 +1,7 @@
 # Architecture
 
-> Statut : **tranche 1 en préparation**, mis à jour après questions/01 (D-017 à D-034).
+> Statut : **tranche 1 en cours**, mis à jour après questions/01 (D-017 à D-034) et
+> questions/04 (D-051 à D-072).
 > Les propositions `P-n` renvoient à [PLAN.md §2](PLAN.md#2-propositions-de-cette-étape-à-valider).
 > Les choix marqués `D-xxx` sont détaillés, avec l'alternative écartée, dans
 > [DECISIONS.md](DECISIONS.md).
@@ -16,10 +17,29 @@ Dans le périmètre :
 - nommage unique des données, journal d'opérations signé (DAG), identité par nœud ;
 - fusion convergente des états (CRDT), dernière valeur pour les observations ;
 - ordonnancement par priorité sur des liens à budget d'octets très limité ;
-- réconciliation après partition, garde (custody) des données jusqu'à acquittement.
+- supervision des liens et choix du lien quand un voisin est joignable par plusieurs
+  liens (D-053) ;
+- réconciliation après partition, garde (custody) des données jusqu'à acquittement, puis
+  garde par réplication sur k gardiens (D-054) ;
+- métriques du nœud (D-057).
 
 Hors périmètre, définitivement : toute logique de contrôle d'armes ou de décision
 d'engagement. La classe `order` est une **interface vide** (D-011).
+
+### Hors périmètre, phases suivantes
+
+Sujets écartés du prototype, pour lesquels un point d'accroche est réservé (D-069). Aucun
+code n'est écrit pour eux.
+
+| Extension | Point d'accroche | Contrainte connue |
+|---|---|---|
+| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | un relais stocke et relaie sans lire, mais ne peut plus fusionner le CRDT ; surcoût dans 196 o |
+| Bundle Protocol, mules de données | un `Transport` de plus ; la mule est un gardien (D-054) | aucune |
+| valeur de l'information | fonction d'ordre de `mx-sched`, priorité sur le fil inchangée | à concilier avec D-013 |
+| cryptographie post-quantique hybride | nouvelle forme de signature, version d'enveloppe | une signature ML-DSA-44 fait 2 420 o (FIPS 204) : hors budget de trame ; seul un lot entier de grande taille l'amortit |
+| classe `order` | `OrderHandler` vide (D-011) | aucune logique de commandement, jamais |
+| WebAssembly | cœur sans entrées-sorties, sans `getrandom` (D-035, D-044) | compilation `wasm32` du cœur à vérifier |
+| homologation | champ `version` (R-9), règle de dépendance | référentiel (FIPS, ANSSI) inconnu |
 
 ## 2. Hypothèses sur le réseau
 
@@ -136,8 +156,9 @@ disque. Ce sont la façade `matrix` et le simulateur `mx-sim` qui pilotent la bo
 
 ```mermaid
 flowchart TB
-  subgraph Hote[Système hôte]
+  subgraph Hote[Systèmes hôtes]
     HY[mx-adapter-hydris]
+    COT[mx-adapter-cot]
   end
   F[matrix : façade, NodeConfig, NodeBuilder, boucle]
   SIM[mx-sim : simulation, hors façade]
@@ -149,6 +170,8 @@ flowchart TB
     SCH[mx-sched]
     CUS[mx-custody]
     SYN[mx-sync]
+    LNK[mx-link]
+    MET[mx-metrics]
   end
   subgraph Contrat[Contrat]
     P[mx-ports : traits]
@@ -165,6 +188,7 @@ flowchart TB
     FEC[mx-fec : décorateur de Transport]
   end
   HY --> F
+  COT --> F
   F --> ENG
   F --> IO
   SIM --> ENG
@@ -174,6 +198,8 @@ flowchart TB
   ENG --> CRDT
   ENG --> CRY
   ENG --> REG
+  ENG --> LNK
+  ENG --> MET
   REG --> CRY
   ENG -. générique sur .-> P
   SCH -. implémente .-> P
@@ -200,21 +226,29 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-registry` | registre de clés : enrôlements, révocations, horizon, requête d'autorisation (D-026 à D-029) | `mx-core`, `mx-crypto` | 1 |
 | `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports` | 3 |
 | `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-core`, `mx-ports` | 3 |
-| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (P-1) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt` | 3, enrichi jusqu'à 6 |
+| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt` ; `mx-metrics` (6) ; `mx-link` (11) | 3, enrichi jusqu'à 11 |
 | `mx-crdt` | fusion `obs` (LWW) et `state` (CRDT par deltas), recalculable en excluant un auteur révoqué (D-028) | `mx-core` | 4 |
-| `mx-sched` | `Scheduler` : files par priorité, budget d'octets, coalescence `obs` | `mx-core`, `mx-ports` | 5 |
-| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission | `mx-core`, `mx-ports` | 5 |
-| `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (P-2) | `mx-core`, `mx-ports` ; `negentropy` en test seulement | 6 |
-| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit | `mx-core`, `mx-ports` | 6 |
-| `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-fec` si la tranche 10 a lieu | 6 |
-| `mx-store-redb` | `Store` persistant | `mx-core`, `mx-ports`, `redb` | 7 |
-| `mx-transport-zenoh` | `Transport` Zenoh | `mx-core`, `mx-ports`, `zenoh`, `tokio` | 8 |
-| `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage | toutes sauf `mx-sim` et `mx-adapter-hydris` ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-zenoh` et `mx-fec` derrière les fonctionnalités `redb`, `zenoh`, `fec` | 9 |
-| `mx-adapter-hydris` | `Adapter` vers HYDRIS | `matrix` | 9 (Q-2b) |
-| `mx-fec` | décorateur de `Transport` : RaptorQ (P-3) | `mx-core`, `mx-ports`, `raptorq` | 10, conditionnelle |
+| `mx-sched` | `Scheduler` : files par priorité stricte, réserve `Routine` (D-013), budget d'octets, coalescence `obs` ; en tranche 11, choix du lien par classe, fonction pure (D-053) | `mx-core`, `mx-ports` ; le PRD de la tranche 11 fixe où vit le type « état des liens » (D-053) | 5, 11 |
+| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » ; `ScoredPolicy`, quotas et purge en tranche 7 (D-054) | `mx-core`, `mx-ports` | 5, 7 |
+| `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (D-066) ; `NaiveHeads`, ligne de base (D-056) | `mx-core`, `mx-ports` ; `negentropy` en test seulement | 6 |
+| `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) | `mx-core` | 6 |
+| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) | `mx-core`, `mx-ports` | 6 |
+| `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-fec` si la tranche 10 a lieu | 6 |
+| `mx-store-redb` | `Store` persistant ; suppression pour la purge, ajoutée au port par décision (D-051, D-054) | `mx-core`, `mx-ports`, `redb` | 7 |
+| `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058) | `mx-core`, `mx-ports`, `zenoh`, `tokio` | 8 |
+| `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage (D-068) ; export JSON des métriques, Prometheus derrière la fonctionnalité `prometheus` (D-057) | toutes sauf `mx-sim` et les adaptateurs ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-zenoh` et `mx-fec` derrière les fonctionnalités `redb`, `zenoh`, `fec` ; crates d'export à fixer au PRD de la tranche 9 | 9 |
+| `mx-adapter-hydris` | `Adapter` vers HYDRIS (D-061) | `matrix` | 9 (Q-2b) |
+| `mx-adapter-cot` | `Adapter` Cursor-on-Target : XML CoT → `obs` compactes (D-063) | `matrix`, un analyseur XML | 9 |
+| `mx-fec` | décorateur de `Transport` : RaptorQ ; redondance selon la perte mesurée (D-067) | `mx-core`, `mx-ports`, `raptorq` | 10, conditionnelle |
+| `mx-link` | supervision des liens : signes de vie, suspicion phi accrual, pertes, RTT, débit estimé, ETX, sondes indirectes, classification lien coupé / nœud perdu / partition ; temps reçu en paramètre (D-053) | `mx-core` | 11 |
+
+Hors des crates : `bench/` à la racine (Docker Compose, profils `tc netem`, scripts) pour le
+banc réel de la tranche 13 ; il ne contient pas de code Rust (D-059). Les adaptateurs vivent
+sous `crates/` (D-072).
 
 **Règle de dépendance** : aucune crate du cœur (`mx-core`, `mx-ports`, `mx-crypto`,
-`mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `mx-sync`, `mx-engine`) ne
+`mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `mx-sync`, `mx-engine`,
+`mx-metrics`, `mx-link`) ne
 dépend de Zenoh, d'HYDRIS, d'un stockage précis ni d'un runtime asynchrone. La règle est une
 **liste blanche de crates externes par crate du cœur** (D-017) : `minicbor` et `thiserror`
 pour `mx-core`, `blake3` et `ed25519-dalek` pour `mx-crypto`, etc. Le même test vérifie que
@@ -298,6 +332,11 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 - Le port `Codec` et `CodecError` sont retirés (D-017, D-031) : un port implémenté par
   `mx-core` créerait un cycle avec `mx-ports`, et le format, qui définit `OpId`, n'a
   qu'une implémentation légitime. L'encodage devient des fonctions de `mx-core`.
+
+Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
+en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy` en tranche 5,
+suppression dans `Store` en tranche 7). `Transport` ne change pas pour les multi-liens :
+une instance par lien, et c'est le moteur qui porte l'identifiant de lien dès la tranche 3.
 
 ## 5. Flux d'une opération
 
@@ -388,11 +427,17 @@ Chaque tranche mesure ce qui la concerne et le note dans son résumé :
 - coût CPU de la signature et de la vérification par opération et par lot ;
 - octets et allers-retours nécessaires pour converger après une partition de N opérations ;
 - délai de livraison `Flash` sous charge `Routine` saturante ;
-- convergence sous 10, 30 et 50 % de perte (simulateur).
+- débit utile, délai et convergence sous 5, 10, 20, 30 et 50 % de perte (simulateur) ;
+- temps de détection d'une coupure de lien.
+
+Les quatre chiffres qui comptent (D-060) : surcoût par opération (tranches 1 et 2) ;
+rattrapage par plages contre `NaiveHeads` (tranche 6) ; délai `Flash` sur liens
+hétérogènes (tranche 11) ; pertes et reconvergence HYDRIS seul contre HYDRIS avec mx
+(tranche 14). Le détail par tranche est dans [PLAN.md §1](PLAN.md#1-découpage-par-tranches).
 
 ## 7. Risques et questions ouvertes
 
-Les risques (R-1 à R-13), avec leur parade et leur tranche, sont suivis dans
+Les risques (R-1 à R-15), avec leur parade et leur tranche, sont suivis dans
 [PLAN.md §4](PLAN.md#4-risques). Questions ouvertes :
 
 - **Q-1** (EN PARTIE FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
@@ -405,5 +450,9 @@ Les risques (R-1 à R-13), avec leur parade et leur tranche, sont suivis dans
 - **Q-2b** (OUVERTE) : plugins natifs. Hypothèses non documentées, issues d'une lecture du
   code au commit du 9 novembre 2026 : connexion par `HYDRIS_SERVER` / `HYDRIS_TOKEN` ;
   `WatchEntities` en diff ; `Controller.origin` pour les nœuds étrangers ; restriction
-  d'écriture du builtin federation dans `engine/world.go`. À confirmer ou corriger par
-  `integrateur-hydris` (décision D-NNN) avant toute implémentation de `mx-adapter-hydris`.
+  d'écriture du builtin federation dans `engine/world.go`. S'y ajoutent (D-061) : plugin
+  natif Rust sur le modèle de `plugins/ros2` ; désactivation ou encadrement de la
+  fédération intégrée (pas de double synchronisation) ; point d'extension à demander à
+  Project Q, écrit dans `INTEGRATION.md` ; signature des octets protobuf tels qu'émis. À
+  confirmer ou corriger par `integrateur-hydris` (décision D-NNN) avant toute
+  implémentation de `mx-adapter-hydris`.

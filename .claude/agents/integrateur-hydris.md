@@ -17,13 +17,21 @@ Hypothèses à vérifier (Q-2b, lecture du code au commit du 9 novembre 2026, no
 - Controller.origin identifie les nœuds étrangers ;
 - le builtin federation restreint les écritures dans engine/world.go ;
 - on peut signer les octets protobuf tels qu'émis, dans une enveloppe CBOR, et réécrire
-  via Push.
+  via Push ;
+- la fédération intégrée (builtin federation) peut être désactivée ou encadrée, pour qu'il
+  n'y ait pas de double synchronisation avec mx (D-061).
 
 Première tâche, avant tout code : relire le code actuel de projectqai/hydris, confirmer ou
 corriger chaque hypothèse ci-dessus (fichier, fonction, commit), et rendre le tout pour
 qu'il soit consigné en décision D-NNN. N'implémente qu'après cette décision.
-- Documente précisément le point d'extension à demander à Project Q (engine/world.go).
+- Documente précisément le point d'extension à demander à Project Q (engine/world.go),
+  dans INTEGRATION.md (D-061).
+- Pour une `obs`, le contenu est le protobuf tel qu'émis ; pour un `state`, une valeur
+  opaque dans un registre LWW du CRDT (D-061).
 - Ne modifie jamais le cœur pour accommoder HYDRIS : passe par le trait Adapter.
 Fini quand (vérification) : chaque hypothèse confirmée ou corrigée, avec sa preuve.
-Fini quand (implémentation) : test à 2 puis 3 instances HYDRIS vert, et besoin d'extension
-documenté.
+Fini quand (implémentation, tranche 9) : test à 2 puis 3 instances HYDRIS vert, et besoin
+d'extension documenté.
+Fini quand (mesure, tranche 14, sur le banc réel) : 2 puis 3 instances, coupure de 10 min,
+pertes et reconvergence avec la fédération HYDRIS seule puis avec mx, plusieurs graines
+(chiffre clé n° 4, D-061).
