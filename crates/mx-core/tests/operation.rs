@@ -1,6 +1,8 @@
 //! Forme canonique de l'opération vue par l'API publique de `mx-core`.
 
-use mx_core::{CodecError, DataClass, Hlc, NameError, OpId, Operation, Priority, PublicKey, Value};
+use mx_core::{
+    CodecError, DataClass, EntityName, Hlc, NameError, OpId, Operation, Priority, PublicKey, Value,
+};
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
 
@@ -396,5 +398,32 @@ fn a_value_of_another_shape_is_malformed() {
     for (index, value) in [(2, Value::Array(vec![short_hash.clone()])), (4, short_hash)] {
         let bytes = with_field(index, value);
         assert_eq!(Operation::decode(&bytes), Err(CodecError::Malformed));
+    }
+}
+
+proptest! {
+    #[test]
+    fn a_non_conforming_name_is_refused(name in ".{0,80}") {
+        let refused = name.parse::<EntityName>();
+        prop_assume!(refused.is_err());
+        let bytes = with_field(1, Value::Text(name));
+        let expected = refused.map(|_| ()).map_err(CodecError::Name);
+        prop_assert_eq!(Operation::decode(&bytes).map(|_| ()), expected);
+    }
+
+    #[test]
+    fn any_parent_of_an_observation_is_refused(
+        op in valid_operation(),
+        ids in btree_set(any::<[u8; 32]>(), 1..4),
+    ) {
+        prop_assume!(op.class == DataClass::Obs);
+        let encoded = op.encode().expect("opération valide");
+        let Ok(Value::Array(mut fields)) = Value::decode(&encoded) else {
+            panic!("tableau attendu");
+        };
+        let ids = ids.into_iter().map(|id| Value::Bytes(id.to_vec())).collect();
+        fields[2] = Value::Array(ids);
+        let bytes = Value::Array(fields).encode().expect("peu profond");
+        prop_assert_eq!(Operation::decode(&bytes), Err(CodecError::ObservationWithParents));
     }
 }
