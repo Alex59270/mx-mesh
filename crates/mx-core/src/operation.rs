@@ -5,8 +5,12 @@ impl Operation {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::encode`].
+    /// [`CodecError::UnsupportedVersion`] si la version n'est pas 1 ;
+    /// [`CodecError::ClassMismatch`] si `class` n'est pas celle du nom ;
+    /// [`CodecError::UnsortedParents`] si les parents ne sont pas en octets strictement
+    /// croissants ; [`CodecError::ObservationWithParents`] pour une `obs` à parents.
     pub fn encode(&self) -> Result<Vec<u8>, CodecError> {
+        self.check()?;
         let parents = self
             .parents
             .iter()
@@ -29,8 +33,10 @@ impl Operation {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`], et [`CodecError::Malformed`] si la valeur lue n'a pas la
-    /// forme d'une opération.
+    /// Celles de [`Value::decode`] et de [`encode`](Operation::encode) ;
+    /// [`CodecError::Malformed`] si la valeur lue n'a pas la forme d'une opération ;
+    /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
+    /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let Value::Array(fields) = Value::decode(bytes)? else {
             return Err(CodecError::Malformed);
@@ -48,24 +54,48 @@ impl Operation {
                 _ => Err(CodecError::Malformed),
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self {
-            version: u8::try_from(version).map_err(|_| CodecError::Malformed)?,
-            id: id.parse().map_err(|_| CodecError::Malformed)?,
+        let op = Self {
+            version: u8::try_from(version).map_err(|_| CodecError::UnsupportedVersion(version))?,
+            id: id.parse()?,
             parents,
             hlc: Hlc::from_raw(hlc),
             author: PublicKey(hash(author)?),
             class: u8::try_from(class)
                 .ok()
                 .and_then(|code| DataClass::try_from(code).ok())
-                .ok_or(CodecError::Malformed)?,
+                .ok_or(CodecError::UnknownClassCode(class))?,
             priority: u8::try_from(priority)
                 .ok()
                 .and_then(|code| Priority::try_from(code).ok())
-                .ok_or(CodecError::Malformed)?,
+                .ok_or(CodecError::UnknownPriorityCode(priority))?,
             payload,
-        })
+        };
+        op.check()?;
+        Ok(op)
+    }
+
+    /// Les règles qui lient les champs entre eux, que les types ne portent pas.
+    fn check(&self) -> Result<(), CodecError> {
+        if self.version != VERSION {
+            return Err(CodecError::UnsupportedVersion(self.version.into()));
+        }
+        if self.class != self.id.class() {
+            return Err(CodecError::ClassMismatch {
+                field: self.class,
+                name: self.id.class(),
+            });
+        }
+        if !self.parents.iter().is_sorted_by(|a, b| a < b) {
+            return Err(CodecError::UnsortedParents);
+        }
+        if self.class == DataClass::Obs && !self.parents.is_empty() {
+            return Err(CodecError::ObservationWithParents);
+        }
+        Ok(())
     }
 }
+
+const VERSION: u8 = 1;
 
 fn hash(bytes: Vec<u8>) -> Result<[u8; 32], CodecError> {
     bytes.try_into().map_err(|_| CodecError::Malformed)

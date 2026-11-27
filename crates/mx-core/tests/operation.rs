@@ -1,6 +1,6 @@
 //! Forme canonique de l'opération vue par l'API publique de `mx-core`.
 
-use mx_core::{DataClass, Hlc, OpId, Operation, Priority, PublicKey};
+use mx_core::{CodecError, DataClass, Hlc, NameError, OpId, Operation, Priority, PublicKey, Value};
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
 
@@ -136,5 +136,130 @@ proptest! {
     fn every_valid_operation_round_trips(op in valid_operation()) {
         let bytes = op.encode().expect("opération valide");
         prop_assert_eq!(Operation::decode(&bytes), Ok(op));
+    }
+}
+
+/// Les 8 champs de l'opération `state` de référence, pour en fausser un.
+fn fields() -> Vec<Value> {
+    match Value::decode(&reference_state_bytes()) {
+        Ok(Value::Array(fields)) => fields,
+        other => panic!("tableau attendu : {other:?}"),
+    }
+}
+
+/// Opération `state` de référence dont le champ `index` est remplacé.
+fn with_field(index: usize, value: Value) -> Vec<u8> {
+    let mut fields = fields();
+    fields[index] = value;
+    Value::Array(fields).encode().expect("peu profond")
+}
+
+fn parents(ids: &[u8]) -> Value {
+    Value::Array(ids.iter().map(|&b| Value::Bytes(vec![b; 32])).collect())
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.to_owned())
+}
+
+#[test]
+fn each_broken_rule_is_refused_with_its_error() {
+    let cases = [
+        (0, Value::Unsigned(2), CodecError::UnsupportedVersion(2)),
+        (0, Value::Unsigned(256), CodecError::UnsupportedVersion(256)),
+        (
+            1,
+            text("t1/c42/state/track/7f3a"),
+            CodecError::Name(NameError::MissingLeadingSlash),
+        ),
+        (
+            1,
+            text("/t1/c42/state/track"),
+            CodecError::Name(NameError::SegmentCount(4)),
+        ),
+        (2, parents(&[2, 1]), CodecError::UnsortedParents),
+        (2, parents(&[1, 1]), CodecError::UnsortedParents),
+        (2, parents(&[1, 3, 2]), CodecError::UnsortedParents),
+        (
+            5,
+            Value::Unsigned(0),
+            CodecError::ClassMismatch {
+                field: DataClass::Obs,
+                name: DataClass::State,
+            },
+        ),
+        (5, Value::Unsigned(3), CodecError::UnknownClassCode(3)),
+        (5, Value::Unsigned(257), CodecError::UnknownClassCode(257)),
+        (6, Value::Unsigned(3), CodecError::UnknownPriorityCode(3)),
+        (
+            6,
+            Value::Unsigned(258),
+            CodecError::UnknownPriorityCode(258),
+        ),
+    ];
+    for (index, value, error) in cases {
+        let bytes = with_field(index, value);
+        assert_eq!(Operation::decode(&bytes), Err(error), "champ {index}");
+    }
+}
+
+#[test]
+fn an_observation_with_parents_is_refused() {
+    let mut fields = fields();
+    fields[1] = text("/t1/c42/obs/track/7f3a");
+    fields[5] = Value::Unsigned(0);
+    let bytes = Value::Array(fields).encode().expect("peu profond");
+    assert_eq!(
+        Operation::decode(&bytes),
+        Err(CodecError::ObservationWithParents)
+    );
+}
+
+/// Ce qui s'encode se décode : une opération invalide ne s'encode pas.
+#[test]
+fn an_invalid_operation_does_not_encode() {
+    let state = reference_state();
+    let cases = [
+        (
+            Operation {
+                version: 2,
+                ..state.clone()
+            },
+            CodecError::UnsupportedVersion(2),
+        ),
+        (
+            Operation {
+                class: DataClass::Order,
+                ..state.clone()
+            },
+            CodecError::ClassMismatch {
+                field: DataClass::Order,
+                name: DataClass::State,
+            },
+        ),
+        (
+            Operation {
+                parents: vec![OpId([2; 32]), OpId([1; 32])],
+                ..state.clone()
+            },
+            CodecError::UnsortedParents,
+        ),
+        (
+            Operation {
+                parents: vec![OpId([1; 32]); 2],
+                ..state.clone()
+            },
+            CodecError::UnsortedParents,
+        ),
+        (
+            Operation {
+                parents: state.parents.clone(),
+                ..reference_obs()
+            },
+            CodecError::ObservationWithParents,
+        ),
+    ];
+    for (op, error) in cases {
+        assert_eq!(op.encode(), Err(error), "{op:?}");
     }
 }
