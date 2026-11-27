@@ -29,7 +29,8 @@ impl Operation {
         .encode()
     }
 
-    /// Décode une opération donnée sous sa forme canonique, et sous aucune autre.
+    /// Décode une opération donnée sous sa forme canonique, et sous aucune autre. La version
+    /// est jugée avant la forme des champs qui la suivent.
     ///
     /// # Errors
     ///
@@ -41,8 +42,12 @@ impl Operation {
         let Value::Array(fields) = Value::decode(bytes)? else {
             return Err(CodecError::Malformed);
         };
+        match fields.first() {
+            Some(&Value::Unsigned(version)) => check_version(version)?,
+            _ => return Err(CodecError::Malformed),
+        }
         let Ok(
-            [Value::Unsigned(version), Value::Text(id), Value::Array(parents), Value::Unsigned(hlc), Value::Bytes(author), Value::Unsigned(class), Value::Unsigned(priority), Value::Bytes(payload)],
+            [_, Value::Text(id), Value::Array(parents), Value::Unsigned(hlc), Value::Bytes(author), Value::Unsigned(class), Value::Unsigned(priority), Value::Bytes(payload)],
         ) = <[Value; 8]>::try_from(fields)
         else {
             return Err(CodecError::Malformed);
@@ -55,7 +60,7 @@ impl Operation {
             })
             .collect::<Result<_, _>>()?;
         let op = Self {
-            version: u8::try_from(version).map_err(|_| CodecError::UnsupportedVersion(version))?,
+            version: VERSION,
             id: id.parse()?,
             parents,
             hlc: Hlc::from_raw(hlc),
@@ -76,9 +81,7 @@ impl Operation {
 
     /// Les règles qui lient les champs entre eux, que les types ne portent pas.
     fn check(&self) -> Result<(), CodecError> {
-        if self.version != VERSION {
-            return Err(CodecError::UnsupportedVersion(self.version.into()));
-        }
+        check_version(self.version.into())?;
         if self.class != self.id.class() {
             return Err(CodecError::ClassMismatch {
                 field: self.class,
@@ -96,6 +99,13 @@ impl Operation {
 }
 
 const VERSION: u8 = 1;
+
+fn check_version(version: u64) -> Result<(), CodecError> {
+    if version != u64::from(VERSION) {
+        return Err(CodecError::UnsupportedVersion(version));
+    }
+    Ok(())
+}
 
 fn hash(bytes: Vec<u8>) -> Result<[u8; 32], CodecError> {
     bytes.try_into().map_err(|_| CodecError::Malformed)

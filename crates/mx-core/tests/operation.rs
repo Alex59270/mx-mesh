@@ -206,6 +206,24 @@ fn each_broken_rule_is_refused_with_its_error() {
     }
 }
 
+/// Une autre version peut avoir une autre forme : elle se juge avant le reste.
+#[test]
+fn the_version_is_judged_before_the_other_fields() {
+    let mut longer = fields();
+    longer[0] = Value::Unsigned(2);
+    longer.push(Value::Null);
+    let mut other_name = fields();
+    other_name[0] = Value::Unsigned(2);
+    other_name[1] = text("t1");
+    for fields in [longer, other_name, vec![Value::Unsigned(2)]] {
+        let bytes = Value::Array(fields).encode().expect("peu profond");
+        assert_eq!(
+            Operation::decode(&bytes),
+            Err(CodecError::UnsupportedVersion(2))
+        );
+    }
+}
+
 #[test]
 fn an_observation_with_parents_is_refused() {
     let mut fields = fields();
