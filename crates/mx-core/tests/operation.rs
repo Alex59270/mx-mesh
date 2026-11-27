@@ -84,11 +84,15 @@ fn reference_bytes_decode_to_the_reference_operations() {
 
 /// Toute opération valide, `order` comprise.
 fn valid_operation() -> impl Strategy<Value = Operation> {
-    let class = prop_oneof![
-        Just((DataClass::Obs, "obs")),
-        Just((DataClass::State, "state")),
-        Just((DataClass::Order, "order")),
-    ];
+    operation_of(prop_oneof![
+        Just(DataClass::Obs),
+        Just(DataClass::State),
+        Just(DataClass::Order),
+    ])
+}
+
+/// Toute opération valide des classes tirées de `class`.
+fn operation_of(class: impl Strategy<Value = DataClass>) -> impl Strategy<Value = Operation> {
     let priority = prop_oneof![
         Just(Priority::Routine),
         Just(Priority::Immediate),
@@ -105,15 +109,12 @@ fn valid_operation() -> impl Strategy<Value = Operation> {
         vec(any::<u8>(), 0..300),
     )
         .prop_map(
-            |(
-                (class, label),
-                [theatre, cell, kind, id],
-                parents,
-                hlc,
-                author,
-                priority,
-                payload,
-            )| {
+            |(class, [theatre, cell, kind, id], parents, hlc, author, priority, payload)| {
+                let label = match class {
+                    DataClass::Obs => "obs",
+                    DataClass::State => "state",
+                    DataClass::Order => "order",
+                };
                 let name = format!("/{theatre}/{cell}/{label}/{kind}/{id}");
                 let parents = match class {
                     DataClass::Obs => Vec::new(),
@@ -443,6 +444,43 @@ fn a_value_of_another_shape_is_malformed() {
     }
 }
 
+/// Nom conforme dont un seul segment est faussé, avec l'erreur attendue.
+fn almost_conforming_name() -> impl Strategy<Value = (String, NameError)> {
+    let segment = "[a-z0-9_-]{1,64}";
+    let names = [segment, segment, "obs|state|order", segment, segment];
+    let forbidden = any::<char>().prop_filter(
+        "caractère refusé",
+        |c| !matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '/'),
+    );
+    let bad_character = (names, 0..5_usize, forbidden, any::<prop::sample::Index>()).prop_map(
+        |(mut segments, index, character, at)| {
+            let at = at.index(segments[index].len() + 1);
+            segments[index].insert(at, character);
+            let error = NameError::InvalidCharacter { index, character };
+            (segments, error)
+        },
+    );
+    let bad_length = (
+        names,
+        0..5_usize,
+        prop_oneof![Just(String::new()), "[a-z0-9_-]{65,80}"],
+    )
+        .prop_map(|(mut segments, index, wrong)| {
+            let len = wrong.len();
+            segments[index] = wrong;
+            (segments, NameError::SegmentLength { index, len })
+        });
+    let unknown_class = segment.prop_filter("classe connue", |s| {
+        !["obs", "state", "order"].contains(&s.as_str())
+    });
+    let bad_class = (names, unknown_class).prop_map(|(mut segments, class)| {
+        segments[2] = class;
+        (segments, NameError::UnknownClass)
+    });
+    prop_oneof![bad_character, bad_length, bad_class]
+        .prop_map(|(segments, error)| (format!("/{}", segments.join("/")), error))
+}
+
 proptest! {
     #[test]
     fn a_non_conforming_name_is_refused(name in ".{0,80}") {
@@ -454,11 +492,16 @@ proptest! {
     }
 
     #[test]
+    fn a_name_with_one_wrong_segment_is_refused((name, error) in almost_conforming_name()) {
+        let bytes = with_field(1, Value::Text(name));
+        prop_assert_eq!(Operation::decode(&bytes), Err(CodecError::Name(error)));
+    }
+
+    #[test]
     fn any_parent_of_an_observation_is_refused(
-        op in valid_operation(),
-        ids in btree_set(any::<[u8; 32]>(), 1..4),
+        op in operation_of(Just(DataClass::Obs)),
+        ids in vec(any::<[u8; 32]>(), 1..4),
     ) {
-        prop_assume!(op.class == DataClass::Obs);
         let encoded = op.encode().expect("opération valide");
         let Ok(Value::Array(mut fields)) = Value::decode(&encoded) else {
             panic!("tableau attendu");
