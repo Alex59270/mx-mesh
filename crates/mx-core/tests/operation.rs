@@ -1,6 +1,8 @@
 //! Forme canonique de l'opération vue par l'API publique de `mx-core`.
 
 use mx_core::{DataClass, Hlc, OpId, Operation, Priority, PublicKey};
+use proptest::collection::{btree_set, vec};
+use proptest::prelude::*;
 
 /// 2026-01-01T00:00:00Z, compteur 0.
 const HLC_2026: u64 = (1_767_225_600_000) << 16;
@@ -64,4 +66,75 @@ fn reference_state_bytes() -> Vec<u8> {
 fn reference_operations_encode_to_their_committed_bytes() {
     assert_eq!(reference_obs().encode(), Ok(reference_obs_bytes()));
     assert_eq!(reference_state().encode(), Ok(reference_state_bytes()));
+}
+
+#[test]
+fn reference_bytes_decode_to_the_reference_operations() {
+    assert_eq!(
+        Operation::decode(&reference_obs_bytes()),
+        Ok(reference_obs())
+    );
+    assert_eq!(
+        Operation::decode(&reference_state_bytes()),
+        Ok(reference_state())
+    );
+}
+
+/// Toute opération valide, `order` comprise.
+fn valid_operation() -> impl Strategy<Value = Operation> {
+    let class = prop_oneof![
+        Just((DataClass::Obs, "obs")),
+        Just((DataClass::State, "state")),
+        Just((DataClass::Order, "order")),
+    ];
+    let priority = prop_oneof![
+        Just(Priority::Routine),
+        Just(Priority::Immediate),
+        Just(Priority::Flash),
+    ];
+    let segment = "[a-z0-9_-]{1,64}";
+    (
+        class,
+        [segment, segment, segment, segment],
+        btree_set(any::<[u8; 32]>(), 0..4),
+        any::<u64>(),
+        any::<[u8; 32]>(),
+        priority,
+        vec(any::<u8>(), 0..300),
+    )
+        .prop_map(
+            |(
+                (class, label),
+                [theatre, cell, kind, id],
+                parents,
+                hlc,
+                author,
+                priority,
+                payload,
+            )| {
+                let name = format!("/{theatre}/{cell}/{label}/{kind}/{id}");
+                let parents = match class {
+                    DataClass::Obs => Vec::new(),
+                    DataClass::State | DataClass::Order => parents.into_iter().map(OpId).collect(),
+                };
+                Operation {
+                    version: 1,
+                    id: name.parse().expect("nom conforme"),
+                    parents,
+                    hlc: Hlc::from_raw(hlc),
+                    author: PublicKey(author),
+                    class,
+                    priority,
+                    payload,
+                }
+            },
+        )
+}
+
+proptest! {
+    #[test]
+    fn every_valid_operation_round_trips(op in valid_operation()) {
+        let bytes = op.encode().expect("opération valide");
+        prop_assert_eq!(Operation::decode(&bytes), Ok(op));
+    }
 }
