@@ -51,7 +51,7 @@ These four rules are mandatory. They override any skill default.
 2. **Check blockers** returns `0`. Otherwise, do not take it (rule 4).
 3. It has no assignee. Claim it: `gh issue edit <n> --add-assignee @me`.
 4. Work in its own branch or worktree; finish by opening a pull request that references
-   the ticket (`Closes #<n>`). **Never merge it**: the orchestrator merges after the
+   the ticket (`Closes #<n>`). **Never merge it**: only the user merges, after the
    reviewer's APPROUVÉ and green tests (CLAUDE.md).
 
 ## Pull requests as a triage surface
