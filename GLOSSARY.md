@@ -11,8 +11,31 @@ terme = un sens.
 **Tranche** :
 Unité du plan de travail (docs/PLAN.md) : un incrément vertical qui traverse toutes les
 couches concernées et se teste de bout en bout. Ce que l'utilisateur appelle « étape » est
-une tranche (D-034).
+une tranche (D-034). Les numéros ne disent pas l'ordre d'exécution : 1 → … → 6 → 11 →
+(7 ∥ 8) → 9 → 13 → 14 → 15, la tranche 10 conditionnelle après la 11 ; le numéro 12 est
+inutilisé (D-052).
 _À éviter_ : étape, phase, sprint
+
+**Revue d'architecture** :
+Passe de l'architecte toutes les 3 tranches **réalisées** (pas toutes les 3 numéros) :
+nouvelles décisions, issues de refactor, mise à jour de la liste des menaces (D-052,
+D-064).
+
+**Liste des menaces** :
+Menaces traitées et non traitées, rendue par l'architecte à chaque revue d'architecture,
+écrite par l'orchestrateur dans `docs/SECURITE.md`, relue par la revue de sécurité de la
+tranche 15 (D-064).
+_À éviter_ : liste des risques (les risques R-n du plan sont plus larges)
+
+**Résumé de fin de tranche** :
+Cinq lignes, dans cet ordre : fait, reste, chiffres mesurés, risques, décision à valider.
+« Reste » = ce que la tranche n'a pas fait de son PRD et ce qui en découle (D-070).
+_À éviter_ : bilan, compte rendu
+
+**Point d'extension** :
+Endroit prévu dans le format ou l'architecture pour un sujet hors périmètre (bout en bout,
+post-quantique, Bundle Protocol…), sans code (D-069).
+_À éviter_ : hook, plugin
 
 ## Données et nommage
 
@@ -176,13 +199,24 @@ compatibilité jusqu'à son gel à la fin de la tranche 2, contre un budget de t
 **Transport** (port `Transport`) :
 Le logiciel qui achemine les trames de mx d'un nœud à l'autre : le transport simulé de
 `mx-sim`, l'adaptateur Zenoh (tranche 8) ou un transport écrit par l'intégrateur pour sa
-radio. Il ajoute son en-tête de transport à chaque trame.
+radio. Il ajoute son en-tête de transport à chaque trame. Une instance par lien : le port
+ne connaît pas l'identifiant de lien (D-051).
 _À éviter_ : lien (le lien est le support physique), réseau
 
 **Lien** :
 Le support physique ou logique qui porte les trames de lien : radio, liaison série,
-réseau IP.
+réseau IP. Un voisin peut être joignable par plusieurs liens.
 _À éviter_ : transport, canal
+
+**Identifiant de lien** :
+Ce qui distingue les liens d'un nœud dans les événements du moteur (`LinkUp`, `LinkDown`,
+`FrameReceived`) et dans l'action `Send`, dès la tranche 3, même avec un seul lien (D-051).
+_À éviter_ : interface, port (sauf au sens réseau)
+
+**Fenêtre de disponibilité** :
+Intervalle de temps, décrit dans un scénario `mx-sim`, pendant lequel un lien prévisible
+(satellite défilant, créneau radio) est utilisable (D-055).
+_À éviter_ : créneau seul, coupure programmée (c'est l'inverse)
 
 **Trame** (`Frame`) :
 Bloc d'octets que mx remet au transport (`Transport::send`) ou reçoit de lui
@@ -232,7 +266,8 @@ _À éviter_ : segmentation, découpage (seul)
 
 **Mode « au mieux »** :
 Mode de Zenoh qui émet chaque message une fois, sans réémission ; mode retenu, la garde de
-mx assurant les réémissions (PLAN, R-6).
+mx assurant les réémissions (D-058, R-6). Le contrôle de congestion de Zenoh est un autre
+réglage : `drop` pour toutes les trames (D-058).
 _À éviter_ : best effort, mode non fiable
 
 **Expression de clé** (Zenoh) :
@@ -240,6 +275,107 @@ Adresse texte sous laquelle Zenoh publie un message. Elle part en texte dans cha
 message, ou est **déclarée** une fois puis remplacée par un petit numéro. Le transport
 Zenoh publie les trames sous une expression de clé par destination (D-049).
 _À éviter_ : clé Zenoh (réservé à la correspondance avec un nom d'entité), topic, sujet
+
+## Supervision des liens et choix du lien
+
+**Supervision des liens** (`mx-link`) :
+Mesure, par lien et par voisin, de la vivacité et de la qualité : suspicion, pertes, RTT,
+débit estimé, ETX ; et classification d'un silence (D-053).
+_À éviter_ : monitoring, surveillance, santé du lien
+
+**État d'un lien** :
+Ce que rend la supervision pour un lien : suspicion, pertes, RTT, débit estimé, ETX,
+classification. Publié en `obs` (dernière valeur, perte sans conséquence), hors de `_mx`
+(D-053).
+_À éviter_ : statut du lien, qualité (seule)
+
+**Signe de vie** :
+Ce qui prouve qu'un voisin est joignable sur un lien. Toute trame reçue en tient lieu ; une
+trame de signe de vie explicite n'est émise que si le lien est muet, à intervalle adaptatif,
+et ses octets comptent dans le budget du lien. Non authentifié en v1 (D-053).
+_À éviter_ : heartbeat, battement, ping, keepalive
+
+**Suspicion** (phi accrual) :
+Niveau continu de soupçon de panne d'un voisin sur un lien, calculé par le détecteur phi
+accrual à partir de la distribution des intervalles entre signes de vie, au lieu d'un délai
+fixe (D-053).
+_À éviter_ : timeout, délai de garde
+
+**ETX** :
+Nombre attendu d'émissions pour qu'une trame passe sur un lien, dans les deux sens (D-053).
+
+**Débit estimé** :
+Débit qu'un lien peut écouler selon la supervision ; borne la contre-pression (D-053).
+_À éviter_ : bande passante, capacité
+
+**Sonde indirecte** :
+Demande faite à un tiers de sonder un voisin muet (à la SWIM), pour distinguer lien coupé,
+nœud perdu et partition. Type de message de trame ajouté en tranche 11 ; non authentifiée en
+v1 (D-053).
+_À éviter_ : ping indirect
+
+**Classification** (d'un silence) :
+Verdict de la supervision sur un voisin muet : **lien coupé**, **nœud perdu** ou
+**partition**, distingués grâce aux autres liens et aux sondes indirectes. Critères exacts
+fixés au PRD de la tranche 11 (D-053).
+
+**Choix du lien** :
+Décision, par opération, du ou des liens sur lesquels elle part : fonction pure de
+`mx-sched` (classe, priorité, état des liens → liens retenus). Un `Flash` peut être doublé ;
+l'idempotence par `OpId` absorbe le doublon (D-053).
+_À éviter_ : routage (mx ne route pas), sélection d'interface
+
+**Contre-pression** :
+Règle du moteur : il ne demande une trame à l'ordonnanceur d'un lien (`next_frame`) que si
+le débit estimé du lien le permet (D-053).
+_À éviter_ : backpressure, contrôle de congestion (réservé au réglage de Zenoh, D-058)
+
+## Garde
+
+**Garde** :
+Mécanisme qui empêche la perte d'une opération `state` : conservation et réémission de
+proche en proche (acquittement), puis par k gardiens (accusé de garde). Ne s'applique pas
+aux `obs` (k = 0) (D-054).
+_À éviter_ : custody (dans les textes), persistance
+
+**Acquittement** (de proche en proche) :
+Réponse d'un voisin qui a reçu une opération ; arrête la réémission vers ce voisin. Ne vaut
+pas accusé de garde (D-054).
+_À éviter_ : ack, accusé (seul)
+
+**Gardien** :
+Nœud qui a accepté de conserver une opération `state` et l'a confirmé par un accusé de
+garde. Déclaré par configuration (`StaticPolicy`, tranche 5), puis choisi par score
+(`ScoredPolicy`, tranche 7) (D-054).
+_À éviter_ : custodian, dépositaire, réplique
+
+**Accusé de garde** :
+Message signé par un gardien, qui confirme la garde d'une ou plusieurs opérations (liste
+d'`OpId` ou racine de lot) ; distinct de l'acquittement de proche en proche (D-054).
+_À éviter_ : acquittement (réservé au proche en proche), ack
+
+**Facteur de garde** (k) :
+Nombre de gardiens requis pour qu'une opération soit sécurisée, fixé par classe : `state`
+2, opérations de registre 2, `obs` 0 par défaut (D-054).
+_À éviter_ : facteur de réplication
+
+**Sécurisée** (opération) :
+Opération dont k gardiens ont confirmé la garde par accusé. Seule une opération `state`
+sécurisée peut être purgée (D-054).
+_À éviter_ : répliquée, persistée, validée
+
+**Quota** :
+Limite de stockage local d'un nœud ; la purge le fait respecter (D-054, tranche 7).
+
+**Purge** :
+Suppression locale d'opérations pour tenir un quota : d'abord les `obs` périmées, puis les
+`Routine` anciennes ; jamais un `state` non sécurisé (D-054).
+_À éviter_ : élagage, compaction, garbage collection, nettoyage
+
+**Horizon de purge** :
+Borne, fixée par le PRD de la tranche 7, en deçà de laquelle la réconciliation ne redemande
+pas les opérations purgées (D-054).
+_À éviter_ : horizon seul (ambigu avec l'horizon de révocation)
 
 ## Signature
 
@@ -378,6 +514,29 @@ _À éviter_ : matrix-crypto
 **`mx-registry`** :
 Registre de clés, bibliothèque pure du cœur (D-026).
 
+**`mx-engine`** :
+Machine à états du nœud, sans entrées-sorties, générique sur les ports ; pilotée par
+`matrix` et par `mx-sim` (D-065).
+_À éviter_ : matrix-node, nœud (le nœud est le participant du réseau)
+
+**`matrix`** :
+Façade : configuration TOML, `NodeBuilder`, boucle d'entrées-sorties, export des métriques
+(D-057, D-068). Hors du cœur.
+
+**`mx-link`** :
+Crate du cœur de la supervision des liens (D-053, tranche 11).
+_À éviter_ : matrix-link
+
+**`mx-metrics`** :
+Crate du cœur, sans dépendance externe : compteurs et instantané rendus par le moteur.
+L'export JSON ou Prometheus est dans `matrix` (D-057).
+_À éviter_ : matrix-metrics
+
+**`mx-adapter-cot`** :
+Adaptateur Cursor-on-Target : XML CoT → opérations `obs` compactes ; dépend de `matrix`
+(D-063).
+_À éviter_ : matrix-cot
+
 **`xtask`** :
 Outil de développement à la racine du dépôt, hors du cœur et hors de l'architecture ; vérifie
 la règle de dépendance et les appelants de `assume_verified` (D-035).
@@ -390,5 +549,37 @@ _À éviter_ : règle d'architecture (trop vague)
 ## Mesure
 
 **Ligne de base** :
-Ce à quoi la méthode d'une tranche est comparée. Tranche 1 : la signature unitaire (D-037).
+Ce à quoi la méthode d'une tranche est comparée. Tranche 1 : la signature unitaire (D-037) ;
+tranche 6 : `NaiveHeads` (D-056).
 _À éviter_ : référence (ambigu avec vecteur de référence)
+
+**`NaiveHeads`** :
+Réconciliation naïve, seconde implémentation de `Reconciler` dans `mx-sync` : diffusion de
+chaque opération, échange des têtes à la reconnexion. Ligne de base de la réconciliation par
+plages (D-056).
+_À éviter_ : sync naïve, baseline
+
+**Chiffre clé** :
+Une des quatre mesures du brief qui comptent : n° 1 surcoût par opération ; n° 2 octets de
+rattrapage, par plages vs `NaiveHeads` ; n° 3 délai `Flash` sous charge sur liens
+hétérogènes ; n° 4 pertes et reconvergence, HYDRIS seul vs avec mx (D-060).
+_À éviter_ : KPI, indicateur
+
+**Scénario** (`mx-sim`) :
+Fichier qui décrit une expérience : topologie, liens et leurs fenêtres de disponibilité,
+charge par classe, coupures ; rejouable par graine. Le banc réel lit le même format
+(D-016, D-055, D-059).
+_À éviter_ : cas de test, fixture
+
+**Banc réel** (`bench/`) :
+Conteneurs et liens émulés par `tc netem`, qui rejouent les scénarios de `mx-sim` ; par
+opposition au simulateur. Dossier sans code Rust (D-059, tranche 13).
+_À éviter_ : banc de test seul, testbed, émulateur
+
+**Profil netem** :
+Réglage de `tc netem` d'un lien du banc réel : nominal, dégradé, coupure, lien qui bat
+(D-059).
+
+**Nœud de banc** :
+Binaire construit sur `matrix` et `mx-transport-zenoh`, qui joue un nœud dans le banc réel
+(D-059).
