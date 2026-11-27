@@ -1,16 +1,29 @@
 # Plan
 
-> Statut : **tranche 1 en préparation**, mis à jour après questions/01 (D-017 à D-034).
-> P-4, P-5, P-6 et P-8 sont acceptées (D-020, D-030, D-031, D-032) ; P-1, P-2, P-3 et
-> P-7 restent proposées.
+> Statut : **tranche 1 en cours**, mis à jour après questions/01 (D-017 à D-034) et
+> questions/04 (D-051 à D-072). Toutes les propositions sont acceptées : P-4, P-5, P-6 et
+> P-8 (D-020, D-030, D-031, D-032), puis P-1, P-2, P-3 et P-7 (D-065 à D-068).
 > Versions des crates vérifiées le 2026-11-25 sur crates.io et dans leurs sources.
 
 ## 1. Découpage par tranches
 
 Chaque tranche se termine par : tests verts, `sh scripts/ci.sh` propre (formatage,
-clippy `-D warnings`, tests, documentation), un commit, un résumé (fait / chiffres mesurés
-/ risques / décision à valider), puis un arrêt pour validation. Revue d'architecture après
-les tranches 3, 6 et 9.
+clippy `-D warnings`, tests, documentation), un commit, un résumé en 5 lignes (fait /
+reste / chiffres mesurés / risques / décision à valider, D-070), puis un arrêt pour
+validation. « Reste » = ce que la tranche n'a pas fait de son PRD, et ce qui en découle.
+
+Revue d'architecture toutes les 3 tranches **réalisées**, pas en numéros (D-052) : après
+les tranches 3 et 6, puis quand 7 et 8 sont finies, puis après la 14 (une tranche plus tard
+si la tranche 10 a lieu). Chaque revue rend la liste des menaces à jour (D-064).
+
+**Les quatre chiffres qui comptent** (D-060), repris en tête de `docs/RESULTATS.md` :
+
+1. surcoût en octets par opération (tranches 1 et 2) ;
+2. octets et allers-retours de rattrapage, par plages contre `NaiveHeads` (tranche 6,
+   D-056) ;
+3. délai `Flash` p50/p99 sous charge sur liens hétérogènes (tranche 11, D-053) ;
+4. pertes et reconvergence après 10 min de coupure, fédération HYDRIS seule contre HYDRIS
+   avec mx (tranche 14, D-061).
 
 À partir de la tranche 3, le moteur `mx-engine` existe et chaque tranche l'enrichit : une
 tranche se teste donc de bout en bout, de l'écriture locale à la publication, dans un seul
@@ -21,33 +34,42 @@ processus (P-1).
 | 0 | Fondations | ce plan, `ARCHITECTURE.md`, `INTEGRATION.md`, `DECISIONS.md` ; workspace de 18 crates vides ; ports documentés (`mx-ports`) ; types déclarés ; CI locale | aucune |
 | 1 | Modèle, codec, crypto et registre (D-034) | `mx-core` (types, validation des noms, HLC avec `UnixMillis`, forme canonique de l'opération, de l'enveloppe et des valeurs génériques) ; `mx-ports` figé, sans `Codec` ; `mx-crypto` (`OpId`, signature unitaire, vérification stricte et groupée, arbre de Merkle RFC 9162, lot entier et lot avec preuve, rejet des clés faibles) ; `mx-registry` (enrôlement, révocation, horizon, requête d'autorisation) ; vecteurs de référence ; proptest (aller-retour, rejet du non-canonique, indépendance à l'ordre d'insertion, monotonie HLC, preuves, convergence du registre) ; test de règle de dépendance | surcoût par opération selon D-033 (deux opérations de référence ; contenus de 32, 64 et 256 o ; trois formes de signature ; N = 1, 10, 50 ; tient ou non : enveloppe ≤ 196 o, D-047) ; µs/op en signature et vérification (unitaire, groupée, lot) |
 | 2 | Leviers de surcoût (D-034) | à partir des chiffres de la tranche 1 : choix et mise en œuvre des leviers (index court d'auteur attribué par le registre, théâtre et cellule implicites, auteur mis en facteur dans un lot, champ de classe redondant…) ; essai jetable de mesure de l'en-tête Zenoh, bloquant pour le gel (D-048) ; puis **gel du format v1** | surcoût par opération avant et après chaque levier ; octets d'en-tête Zenoh par message et trame de lien nécessaire (D-048) |
-| 3 | Journal | `mx-dag`, `mx-store-mem`, `mx-engine` minimal : écriture locale → signature → insertion → têtes ; réception → vérification → contrôle du registre → insertion ou attente des parents | ops/s en insertion |
-| 4 | CRDT | `mx-crdt` (LWW pour `obs`, deltas pour `state`), branché dans le moteur ; recalcul en excluant un auteur révoqué au-delà de son horizon (D-028) ; proptest : commutativité, associativité, idempotence | taille des deltas |
-| 5 | Priorités, garde et accès | `mx-sched`, `mx-custody`, branchés dans le moteur ; port `AccessPolicy` (droits par préfixe, reste de Q-1) | délai `Flash` sous saturation `Routine` |
-| 6 | Réconciliation et simulateur | `mx-sync` (réconciliation par plages, P-2), `mx-transport-sim`, `mx-sim` (D-016) | octets et allers-retours pour converger ; convergence à 10/30/50 % de perte ; part des réémissions dans les octets émis |
-| 7 | Stockage persistant | `mx-store-redb` | débit d'écriture, reprise après crash |
-| 8 | Transport Zenoh | `mx-transport-zenoh` | latence et surcoût réels sur boucle locale |
-| 9 | Façade et intégration | `matrix` (`NodeConfig` TOML, `NodeBuilder`, `Node`), exemple de bout en bout, `mx-adapter-hydris` (selon Q-2b) | scénario de démonstration |
-| 10 | FEC, conditionnelle | `mx-fec`, décorateur RaptorQ de `Transport` (P-3) | octets pour converger avec et sans FEC, à 30 et 50 % de perte |
+| 3 | Journal | `mx-dag`, `mx-store-mem`, `mx-engine` minimal : écriture locale → signature → insertion → têtes ; réception → vérification → contrôle du registre → insertion ou attente des parents ; événements du moteur et action `Send` avec identifiant de lien (D-051) | ops/s d'insertion vérification comprise, unitaire et groupée (D-060) |
+| 4 | CRDT | `mx-crdt` (LWW pour `obs` ; pour `state`, OR-map dont les valeurs sont des registres LWW ou des OR-set, plus OR-set, par deltas ; registre LWW à valeur opaque, D-061 ; compteurs reportés, D-060), branché dans le moteur ; recalcul en excluant un auteur révoqué au-delà de son horizon (D-028) ; proptest : commutativité, associativité, idempotence | taille d'un delta comparée à l'état complet, 1 000 entités (D-060) |
+| 5 | Priorités, garde et accès | `mx-sched` (priorité stricte, réserve `Routine`, D-013), `mx-custody` (garde conçue pour k : `StaticPolicy`, accusé de garde signé et groupé, état « sécurisé », D-054), branchés dans le moteur ; port `AccessPolicy` (droits par préfixe, reste de Q-1) | délai `Flash` sous saturation `Routine`, un lien ; octets économisés par la fusion des `obs` |
+| 6 | Réconciliation et simulateur | `mx-sync` (réconciliation par plages, D-066 ; ligne de base `NaiveHeads`, D-056), `mx-transport-sim` (plusieurs liens par paire, fenêtres de disponibilité, D-055), `mx-sim` (D-016) et trois scénarios de référence, `mx-metrics` (D-057) ; test de perte définitive d'un nœud terrain (D-054) ; évaluations Rateless IBLT et RLNC, critère de la FEC (D-062, D-067) | chiffre clé n° 2 : octets et allers-retours, par plages contre `NaiveHeads`, 10k / 100k / 1M opérations × 0,1 / 1 / 10 % ; débit utile, délai et convergence à 5, 10, 20, 30 et 50 % de perte ; part des réémissions dans les octets émis ; coût en octets de la garde selon k = 1, 2, 3 |
+| 7 | Stockage persistant, quotas et purge | `mx-store-redb` (D-071) ; `ScoredPolicy` (score des gardiens à partir de `mx-link`), quotas, purge et horizon de purge (D-054) | débit d'écriture, reprise après crash |
+| 8 | Transport Zenoh | `mx-transport-zenoh` : UDP par défaut, TCP et QUIC testés, une session par lien, congestion `drop`, priorité de trame, multilink évalué (D-058) | latence et surcoût réels sur boucle locale, en-tête mesuré par protocole |
+| 9 | Façade et intégration | `matrix` (`NodeConfig` TOML, `NodeBuilder`, `Node`, D-068 ; export JSON des métriques, Prometheus en option, D-057), exemple de bout en bout, `mx-adapter-hydris` (selon Q-2b, et les trois points de D-061), `mx-adapter-cot` (D-063) | scénario de démonstration |
+| 10 | FEC, conditionnelle | `mx-fec`, décorateur RaptorQ de `Transport` ; redondance selon la perte mesurée par `mx-link` (D-067) | débit utile, délai et octets pour converger avec et sans FEC, à 5, 10, 20, 30 et 50 % de perte |
+| 11 | Liens | `mx-link` (supervision des liens : signes de vie adaptatifs, phi accrual, pertes, RTT, débit estimé, ETX, sondes indirectes, classification), choix du lien par classe dans `mx-sched`, contre-pression ; état des liens publié en `obs` (D-053) | temps de détection d'une coupure ; chiffre clé n° 3 : délai `Flash` p50/p99 sous charge sur 5 nœuds à liens hétérogènes |
+| 13 | Banc réel | `bench/` (Docker Compose de 5 nœuds, profils `tc netem`, scripts), nœud de banc qui rejoue les scénarios de `mx-sim` (D-059) | écarts entre `mx-sim` et le banc, expliqués |
+| 14 | Mesure HYDRIS | 2 puis 3 instances HYDRIS sur le banc réel, coupure de 10 min, fédération seule contre mx (D-061) | chiffre clé n° 4 |
+| 15 | Finition | synthèse de `docs/RESULTATS.md`, revue de sécurité (`docs/SECURITE.md`), `INTEGRATION.md` validé par un essai, exemples dans `crates/matrix/examples/`, rustdoc complète (D-064) | aucune |
 
 Les numéros de tranche ne changent pas (D-034) : la tranche 1 absorbe l'ancienne tranche
-« Crypto » et le cœur du registre ; la tranche 2 devient celle des leviers de surcoût.
+« Crypto » et le cœur du registre ; la tranche 2 devient celle des leviers de surcoût. Les
+tranches 11, 13, 14 et 15 viennent du brief v2 (D-052) ; le numéro 12 reste inutilisé, son
+contenu (garde par réplication) est entré dans la tranche 7. Les numéros ne disent donc
+pas l'ordre d'exécution.
 
-Dépendances entre tranches : 1 → 2 → 3 → 4 → 5 → 6, puis 7 et 8 indépendantes l'une de
-l'autre (crates différentes, parallélisables), puis 9. La tranche 10 n'a lieu que si la
-tranche 6 en remplit le critère de déclenchement (P-3).
+Dépendances entre tranches (D-052) : 1 → 2 → 3 → 4 → 5 → 6 → 11 ; puis 7 et 8 après 11,
+indépendantes l'une de l'autre (crates différentes, parallélisables) ; 9 après 7 et 8 ; 13
+après 8, 9 et 11 ; 14 après 9 et 13 ; 15 après toutes les autres. Ordre d'exécution :
+1 → 2 → 3 → 4 → 5 → 6 → 11 → (7 ∥ 8) → 9 → 13 → 14 → 15. La tranche 10 n'a lieu que si la
+tranche 6 en remplit le critère de déclenchement, et alors après la 11 (D-067).
 
-## 2. Propositions de cette étape, à valider
+## 2. Propositions de la tranche 0, toutes acceptées
 
 | # | Proposition | Pourquoi | Touche |
 |---|---|---|---|
-| P-1 | **Nouveau crate `mx-engine`** : la machine à états du nœud, sans entrées-sorties, générique sur les ports. `matrix` et `mx-sim` le pilotent tous deux. | Sans lui, l'assemblage d'un nœud est écrit deux fois (`mx-sim` puis `matrix`) : c'est le risque de doublon noté par D-016. Il rend aussi chaque tranche testable de bout en bout dès la tranche 3. | ARCHITECTURE §4, D-016 (`mx-sim` dépend de `mx-engine`) |
-| P-2 | **Réconciliation par plages écrite par nous**, pas la crate `negentropy`. `negentropy` reste en dépendance de test, comme oracle. | `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4096 octets (`FrameSizeLimitTooSmall`). Nos trames font 200 octets (budget de trame, D-046) : un message serait découpé en 20 morceaux et la perte d'un seul le ferait perdre en entier. | `mx-sync`, tranche 6 |
-| P-3 | **FEC en décorateur de `Transport`** (`mx-fec`), sans nouveau port, et **conditionnelle** : tranche 10 seulement si, dans `mx-sim` à 30 % de perte, les réémissions dépassent 50 % des octets utiles, ou si la convergence à 50 % n'est pas atteinte (seuils à valider). | La FEC ajoute du CPU et des octets à chaque trame ; elle ne se justifie que par une mesure. Un décorateur s'applique à n'importe quel transport. | `mx-fec`, tranche 10 |
+| P-1 | **Nouveau crate `mx-engine`** : la machine à états du nœud, sans entrées-sorties, générique sur les ports. `matrix` et `mx-sim` le pilotent tous deux. **Acceptée (D-065).** | Sans lui, l'assemblage d'un nœud est écrit deux fois (`mx-sim` puis `matrix`) : c'est le risque de doublon noté par D-016. Il rend aussi chaque tranche testable de bout en bout dès la tranche 3. | ARCHITECTURE §4, D-016 (`mx-sim` dépend de `mx-engine`) |
+| P-2 | **Réconciliation par plages écrite par nous**, pas la crate `negentropy`. `negentropy` reste en dépendance de test, comme oracle. **Acceptée (D-066).** | `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4096 octets (`FrameSizeLimitTooSmall`). Nos trames font 200 octets (budget de trame, D-046) : un message serait découpé en 20 morceaux et la perte d'un seul le ferait perdre en entier. | `mx-sync`, tranche 6 |
+| P-3 | **FEC en décorateur de `Transport`** (`mx-fec`), sans nouveau port, et **conditionnelle** : tranche 10 seulement si, dans `mx-sim` à 30 % de perte, les réémissions dépassent 50 % des octets utiles, ou si la convergence à 50 % n'est pas atteinte. **Acceptée (D-067)**, seuils compris, avec deux ajouts : critère évalué sur la grille 5 à 50 % ; redondance selon la perte mesurée par `mx-link`, donc tranche 10 après 11. | La FEC ajoute du CPU et des octets à chaque trame ; elle ne se justifie que par une mesure. Un décorateur s'applique à n'importe quel transport. | `mx-fec`, tranche 10 |
 | P-4 | **Arbre de Merkle écrit par nous** dans `mx-crypto`, pas `rs_merkle`. **Acceptée (D-020)**, étendue aux preuves d'inclusion (environ 100 lignes). | On garde la main sur la séparation de domaine (feuille/nœud, BLAKE3 `derive_key`) et sur la règle du nœud impair, qui font partie du format. | `mx-crypto`, tranche 1 |
 | P-5 | **`ed25519-dalek` 3.x** au lieu de 2.x. **Acceptée (D-030).** | La 3.0.0 est publiée ; partir sur la 2.x imposerait une migration. | D-012, tranche 1 |
 | P-6 | **Ports affinés** par rapport à l'esquisse de l'ARCHITECTURE (détail au §4.2 de celle-ci), sans le port `Codec`. **Acceptée (D-031).** | Cohérence sans entrées-sorties (temps passé en paramètre), budgets d'octets explicites, invariant « rien n'est stocké sans vérification » porté par le type `VerifiedOp`. | `mx-ports`, figé à la tranche 1 |
-| P-7 | **Configuration TOML et `NodeBuilder` dans `matrix`** ; `serde` et `toml` y sont admis pour la configuration seulement. | Point d'entrée unique pour un intégrateur (voir `INTEGRATION.md`). Étend la règle de D-016 : `serde` sert à lire la configuration et les scénarios, jamais au format sur le fil. | `matrix`, tranche 9 |
+| P-7 | **Configuration TOML et `NodeBuilder` dans `matrix`** ; `serde` et `toml` y sont admis pour la configuration seulement. **Acceptée (D-068).** | Point d'entrée unique pour un intégrateur (voir `INTEGRATION.md`). Étend la règle de D-016 : `serde` sert à lire la configuration et les scénarios, jamais au format sur le fil. | `matrix`, tranche 9 |
 | P-8 | **`rust-version` = 1.90** dans le workspace ; édition 2021 conservée. **Acceptée (D-032).** | `redb` 5 exige 1.90 et `ed25519-dalek` 3 exige 1.85. Passer à l'édition 2024 est possible (stable depuis 1.85) : à décider. | `Cargo.toml` |
 
 ## 3. Choix de crates
@@ -118,7 +140,9 @@ Imposé par le brief, et pertinent : publication et souscription sans nœud cent
 pair), plusieurs liens (UDP, TCP, série), `zenoh-pico` pour les petites cibles. En
 revanche, l'arbre de dépendances est lourd (dont `tokio`) : c'est pourquoi il reste dans un
 adaptateur. La fiabilité est assurée par notre garde, pas par celle de Zenoh : on utilise
-son mode « au mieux » pour ne pas empiler deux mécanismes de réémission (R-6).
+son mode « au mieux » pour ne pas empiler deux mécanismes de réémission (R-6). Le contrôle
+de congestion est `drop` pour toutes les trames, une session Zenoh par lien, UDP par défaut
+(D-058).
 
 ### Réconciliation : par plages, écrite par nous
 
@@ -151,7 +175,7 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 | R-3 | Nom du projet (D-001) | Conflit de marque si « Lattice » est repris | Préfixe neutre `mx-` ; renommage limité aux noms de paquets | — |
 | R-4 | `verify_batch` n'applique pas les contrôles de `verify_strict` | Un lot accepte une signature malléable | Rejet des clés faibles et des `R` d'ordre faible, repli en unitaire (D-024) ; sinon `ed25519-zebra` | 1 |
 | R-5 | Réconciliation maison (P-2) | Bugs de protocole subtils | Tests différentiels contre `negentropy`, proptest, scénarios `mx-sim` | 6 |
-| R-6 | Surcoût et fiabilité propres à Zenoh | Octets d'en-tête en plus ; deux couches de réémission | Mode « au mieux » ; essai jetable en boucle locale avant le gel du format (D-048) ; mesure sur l'adaptateur réel et refus de démarrer si une trame de `frame_bytes` est fragmentée (D-046) | 2, 8 |
+| R-6 | Surcoût et fiabilité propres à Zenoh | Octets d'en-tête en plus ; deux couches de réémission | Mode « au mieux », congestion `drop`, une session par lien (D-058) ; essai jetable en boucle locale avant le gel du format (D-048) ; mesure sur l'adaptateur réel et refus de démarrer si une trame de `frame_bytes` est fragmentée (D-046) | 2, 8 |
 | R-7 | Horloge d'un nœud très en avance | Ses écritures gagnent tous les LWW | Plafond de dérive (D-008) : rejet d'un HLC au-delà de `maintenant + dérive_max` | 1, 4 |
 | R-8 | Politique d'accès absente (Q-1) | Toute clé enrôlée écrit partout ; impossible d'exclure un nœud capturé | Exclusion : registre avec révocation et horizon (D-026 à D-029) en tranche 1, branché aux tranches 3 à 5 ; droits par préfixe : port `AccessPolicy` en tranche 5 ; bloquant avant tout déploiement | 1, 5 |
 | R-9 | Référentiel cryptographique imposé par l'intégrateur (FIPS, ANSSI) | BLAKE3 n'y figure pas | Le changement de primitive passe par le champ `version` | 1 |
@@ -159,6 +183,8 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 | R-11 | `Store` synchrone sur un disque lent (D-002) | Le pas du moteur bloque | Mesure en tranche 7 ; sinon tampon côté adaptateur | 7 |
 | R-12 | Hypothèses HYDRIS non confirmées (Q-2b) | `mx-adapter-hydris` repose sur du code non documenté | `integrateur-hydris` vérifie avant toute implémentation | 9 |
 | R-13 | Dépendances lourdes (Zenoh, `tokio`) | Temps de compilation, surface d'attaque | Confinées aux adaptateurs, derrière des fonctionnalités Cargo de `matrix` | 8, 9 |
+| R-14 | Signes de vie et sondes indirectes non authentifiés (D-053) | Un nœud hostile masque la perte d'un voisin ou fausse le choix du lien | Accepté en v1 ; inscrit dans la liste des menaces (D-064) ; signer coûterait 64 o par signe de vie | 11, 15 |
+| R-15 | `tc netem` indisponible sous Docker Desktop / WSL2 (D-059) | Le banc réel ne tourne pas sur le poste de développement | Vérification au PRD de la tranche 13 ; à défaut, runner Linux de la CI | 13 |
 
 ## 5. CI locale
 
