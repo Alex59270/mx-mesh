@@ -2,6 +2,8 @@
 resolver = "2"
 # `xtask` est un outil de développement : hors du cœur et hors de l'architecture (D-035).
 members = ["crates/*", "xtask"]
+# `fuzz/` exige la nightly : hors du workspace et de la CI.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.1"
