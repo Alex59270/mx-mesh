@@ -8,7 +8,7 @@ use mx_core::{Attestation, Envelope, OpId, OpMeta, Operation, PublicKey, Signatu
 #[test]
 fn authors_are_public_keys() {
     fn _of_operation(op: &Operation) -> PublicKey {
-        op.author
+        op.author()
     }
     fn _of_meta(meta: &OpMeta) -> PublicKey {
         meta.author

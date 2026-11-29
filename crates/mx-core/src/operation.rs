@@ -1,42 +1,105 @@
-use crate::{CodecError, DataClass, Hlc, OpId, Operation, Priority, PublicKey, Value};
+use crate::{
+    CodecError, DataClass, EntityName, Hlc, OpId, Operation, OperationError, Priority, PublicKey,
+    Value,
+};
 
 impl Operation {
-    /// Forme canonique : tableau CBOR de 8 éléments, dans l'ordre des champs.
+    /// Construit une opération. La version est 1 et la classe celle du nom. Les parents sont
+    /// triés en octets croissants et dédoublonnés.
     ///
     /// # Errors
     ///
-    /// [`CodecError::UnsupportedVersion`] si la version n'est pas 1 ;
-    /// [`CodecError::ClassMismatch`] si `class` n'est pas celle du nom ;
-    /// [`CodecError::UnsortedParents`] si les parents ne sont pas en octets strictement
-    /// croissants ; [`CodecError::ObservationWithParents`] pour une `obs` à parents, triés ou
-    /// non.
-    pub fn encode(&self) -> Result<Vec<u8>, CodecError> {
-        self.check()?;
+    /// [`OperationError::ObservationWithParents`] pour une `obs` qui cite un parent.
+    pub fn new(
+        id: EntityName,
+        mut parents: Vec<OpId>,
+        hlc: Hlc,
+        author: PublicKey,
+        priority: Priority,
+        payload: Vec<u8>,
+    ) -> Result<Self, OperationError> {
+        parents.sort_unstable();
+        parents.dedup();
+        if id.class() == DataClass::Obs && !parents.is_empty() {
+            return Err(OperationError::ObservationWithParents);
+        }
+        Ok(Self {
+            id,
+            parents,
+            hlc,
+            author,
+            priority,
+            payload,
+        })
+    }
+
+    /// Entité visée (D-005).
+    pub fn id(&self) -> &EntityName {
+        &self.id
+    }
+
+    /// Têtes de la même entité au moment de l'écriture (D-006), en octets strictement
+    /// croissants ; vide pour une `obs` (D-007).
+    pub fn parents(&self) -> &[OpId] {
+        &self.parents
+    }
+
+    /// Horodatage logique hybride de l'écriture.
+    pub fn hlc(&self) -> Hlc {
+        self.hlc
+    }
+
+    /// Clé publique de l'auteur.
+    pub fn author(&self) -> PublicKey {
+        self.author
+    }
+
+    /// Classe de donnée, lue dans le nom.
+    pub fn class(&self) -> DataClass {
+        self.id.class()
+    }
+
+    /// Priorité de transmission.
+    pub fn priority(&self) -> Priority {
+        self.priority
+    }
+
+    /// Contenu propre à la classe. Opaque pour une `obs` écrite par l'hôte ; sous forme
+    /// canonique pour les contenus définis par mx (D-004, D-021).
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    /// Forme canonique : tableau CBOR de 8 éléments, dans l'ordre du fil.
+    pub fn encode(&self) -> Vec<u8> {
         let parents = self
             .parents
             .iter()
             .map(|parent| Value::Bytes(parent.0.to_vec()))
             .collect();
         Value::Array(vec![
-            Value::Unsigned(self.version.into()),
+            Value::Unsigned(VERSION.into()),
             Value::Text(self.id.as_str().to_owned()),
             Value::Array(parents),
             Value::Unsigned(self.hlc.to_raw()),
             Value::Bytes(self.author.0.to_vec()),
-            Value::Unsigned(self.class.code().into()),
+            Value::Unsigned(self.class().code().into()),
             Value::Unsigned(self.priority.code().into()),
             Value::Bytes(self.payload.clone()),
         ])
-        .encode()
+        .bytes()
     }
 
     /// Décode une opération donnée sous sa forme canonique, et sous aucune autre. La version
-    /// est jugée avant la forme des champs qui la suivent.
+    /// est jugée avant la forme des champs qui la suivent. Ne trie jamais les parents.
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] et de [`encode`](Operation::encode) ;
+    /// Celles de [`Value::decode`] ;
     /// [`CodecError::Malformed`] si la valeur lue n'a pas la forme d'une opération ;
+    /// [`CodecError::UnsupportedVersion`], [`CodecError::ClassMismatch`],
+    /// [`CodecError::UnsortedParents`] ou [`CodecError::ObservationWithParents`] si une
+    /// règle de l'opération est rompue ;
     /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
     /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
@@ -59,42 +122,37 @@ impl Operation {
                 Value::Bytes(bytes) => hash(bytes).map(OpId),
                 _ => Err(CodecError::Malformed),
             })
-            .collect::<Result<_, _>>()?;
-        let op = Self {
-            version: VERSION,
-            id: id.parse()?,
-            parents,
-            hlc: Hlc::from_raw(hlc),
-            author: PublicKey(hash(author)?),
-            class: u8::try_from(class)
-                .ok()
-                .and_then(|code| DataClass::try_from(code).ok())
-                .ok_or(CodecError::UnknownClassCode(class))?,
-            priority: u8::try_from(priority)
-                .ok()
-                .and_then(|code| Priority::try_from(code).ok())
-                .ok_or(CodecError::UnknownPriorityCode(priority))?,
-            payload,
-        };
-        op.check()?;
-        Ok(op)
-    }
-
-    fn check(&self) -> Result<(), CodecError> {
-        check_version(self.version.into())?;
-        if self.class != self.id.class() {
+            .collect::<Result<Vec<_>, _>>()?;
+        let id: EntityName = id.parse()?;
+        let class = u8::try_from(class)
+            .ok()
+            .and_then(|code| DataClass::try_from(code).ok())
+            .ok_or(CodecError::UnknownClassCode(class))?;
+        let priority = u8::try_from(priority)
+            .ok()
+            .and_then(|code| Priority::try_from(code).ok())
+            .ok_or(CodecError::UnknownPriorityCode(priority))?;
+        let author = PublicKey(hash(author)?);
+        if class != id.class() {
             return Err(CodecError::ClassMismatch {
-                field: self.class,
-                name: self.id.class(),
+                field: class,
+                name: id.class(),
             });
         }
-        if self.class == DataClass::Obs && !self.parents.is_empty() {
+        if class == DataClass::Obs && !parents.is_empty() {
             return Err(CodecError::ObservationWithParents);
         }
-        if !self.parents.iter().is_sorted_by(|a, b| a < b) {
+        if !parents.is_sorted_by(|a, b| a < b) {
             return Err(CodecError::UnsortedParents);
         }
-        Ok(())
+        Ok(Self {
+            id,
+            parents,
+            hlc: Hlc::from_raw(hlc),
+            author,
+            priority,
+            payload,
+        })
     }
 }
 

@@ -1,7 +1,8 @@
 //! Forme canonique de l'opération vue par l'API publique de `mx-core`.
 
 use mx_core::{
-    CodecError, DataClass, EntityName, Hlc, NameError, OpId, Operation, Priority, PublicKey, Value,
+    CodecError, DataClass, EntityName, Hlc, NameError, OpId, Operation, OperationError, Priority,
+    PublicKey, Value,
 };
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
@@ -10,26 +11,27 @@ use proptest::prelude::*;
 const HLC_2026: u64 = (1_767_225_600_000) << 16;
 
 fn reference_obs() -> Operation {
-    Operation {
-        version: 1,
-        id: "/t1/c42/obs/track/7f3a".parse().expect("nom conforme"),
-        parents: Vec::new(),
-        hlc: Hlc::from_raw(HLC_2026),
-        author: PublicKey([0x11; 32]),
-        class: DataClass::Obs,
-        priority: Priority::Routine,
-        payload: vec![0x22; 32],
-    }
+    Operation::new(
+        "/t1/c42/obs/track/7f3a".parse().expect("nom conforme"),
+        Vec::new(),
+        Hlc::from_raw(HLC_2026),
+        PublicKey([0x11; 32]),
+        Priority::Routine,
+        vec![0x22; 32],
+    )
+    .expect("obs sans parent")
 }
 
 fn reference_state() -> Operation {
-    Operation {
-        id: "/t1/c42/state/track/7f3a".parse().expect("nom conforme"),
-        parents: vec![OpId([0x33; 32])],
-        class: DataClass::State,
-        priority: Priority::Immediate,
-        ..reference_obs()
-    }
+    Operation::new(
+        "/t1/c42/state/track/7f3a".parse().expect("nom conforme"),
+        vec![OpId([0x33; 32])],
+        Hlc::from_raw(HLC_2026),
+        PublicKey([0x11; 32]),
+        Priority::Immediate,
+        vec![0x22; 32],
+    )
+    .expect("state à parents")
 }
 
 /// Octets écrits à la main d'après la RFC 8949, indépendamment de l'encodeur.
@@ -66,8 +68,8 @@ fn reference_state_bytes() -> Vec<u8> {
 
 #[test]
 fn reference_operations_encode_to_their_committed_bytes() {
-    assert_eq!(reference_obs().encode(), Ok(reference_obs_bytes()));
-    assert_eq!(reference_state().encode(), Ok(reference_state_bytes()));
+    assert_eq!(reference_obs().encode(), reference_obs_bytes());
+    assert_eq!(reference_state().encode(), reference_state_bytes());
 }
 
 #[test]
@@ -82,7 +84,7 @@ fn reference_bytes_decode_to_the_reference_operations() {
     );
 }
 
-/// Toute opération valide, `order` comprise.
+/// Toute opération construite, `order` comprise.
 fn valid_operation() -> impl Strategy<Value = Operation> {
     operation_of(prop_oneof![
         Just(DataClass::Obs),
@@ -91,13 +93,27 @@ fn valid_operation() -> impl Strategy<Value = Operation> {
     ])
 }
 
-/// Toute opération valide des classes tirées de `class`.
-fn operation_of(class: impl Strategy<Value = DataClass>) -> impl Strategy<Value = Operation> {
-    let priority = prop_oneof![
+fn name_of(class: DataClass, [theatre, cell, kind, id]: [String; 4]) -> EntityName {
+    let label = match class {
+        DataClass::Obs => "obs",
+        DataClass::State => "state",
+        DataClass::Order => "order",
+    };
+    format!("/{theatre}/{cell}/{label}/{kind}/{id}")
+        .parse()
+        .expect("nom conforme")
+}
+
+fn priorities() -> impl Strategy<Value = Priority> {
+    prop_oneof![
         Just(Priority::Routine),
         Just(Priority::Immediate),
         Just(Priority::Flash),
-    ];
+    ]
+}
+
+/// Toute opération construite des classes tirées de `class`.
+fn operation_of(class: impl Strategy<Value = DataClass>) -> impl Strategy<Value = Operation> {
     let segment = "[a-z0-9_-]{1,64}";
     (
         class,
@@ -105,40 +121,123 @@ fn operation_of(class: impl Strategy<Value = DataClass>) -> impl Strategy<Value 
         btree_set(any::<[u8; 32]>(), 0..4),
         any::<u64>(),
         any::<[u8; 32]>(),
-        priority,
+        priorities(),
         vec(any::<u8>(), 0..300),
     )
         .prop_map(
-            |(class, [theatre, cell, kind, id], parents, hlc, author, priority, payload)| {
-                let label = match class {
-                    DataClass::Obs => "obs",
-                    DataClass::State => "state",
-                    DataClass::Order => "order",
-                };
-                let name = format!("/{theatre}/{cell}/{label}/{kind}/{id}");
+            |(class, segments, parents, hlc, author, priority, payload)| {
                 let parents = match class {
                     DataClass::Obs => Vec::new(),
                     DataClass::State | DataClass::Order => parents.into_iter().map(OpId).collect(),
                 };
-                Operation {
-                    version: 1,
-                    id: name.parse().expect("nom conforme"),
+                Operation::new(
+                    name_of(class, segments),
                     parents,
-                    hlc: Hlc::from_raw(hlc),
-                    author: PublicKey(author),
-                    class,
+                    Hlc::from_raw(hlc),
+                    PublicKey(author),
                     priority,
                     payload,
-                }
+                )
+                .expect("opération valide")
             },
         )
 }
 
 proptest! {
     #[test]
-    fn every_valid_operation_round_trips(op in valid_operation()) {
-        let bytes = op.encode().expect("opération valide");
-        prop_assert_eq!(Operation::decode(&bytes), Ok(op));
+    fn every_constructed_operation_round_trips(op in valid_operation()) {
+        prop_assert_eq!(Operation::decode(&op.encode()), Ok(op));
+    }
+
+    #[test]
+    fn constructed_parents_are_the_given_set_in_strictly_increasing_order(
+        ids in vec(any::<[u8; 32]>(), 0..8),
+    ) {
+        let op = state_with(ids.iter().copied().map(OpId).collect());
+        prop_assert!(op.parents().is_sorted_by(|a, b| a < b));
+        let given: std::collections::BTreeSet<_> = ids.into_iter().map(OpId).collect();
+        let kept: std::collections::BTreeSet<_> = op.parents().iter().copied().collect();
+        prop_assert_eq!(kept, given);
+    }
+
+    #[test]
+    fn the_order_of_the_given_parents_changes_nothing(
+        ids in vec(any::<[u8; 32]>(), 0..8).prop_flat_map(|ids| (Just(ids.clone()), Just(ids).prop_shuffle())),
+    ) {
+        let (ids, shuffled) = ids;
+        let first = state_with(ids.into_iter().map(OpId).collect());
+        let second = state_with(shuffled.into_iter().map(OpId).collect());
+        prop_assert_eq!(first.encode(), second.encode());
+        prop_assert_eq!(first, second);
+    }
+
+    #[test]
+    fn the_class_is_the_one_of_the_name(op in valid_operation()) {
+        prop_assert_eq!(op.class(), op.id().class());
+    }
+}
+
+fn state_with(parents: Vec<OpId>) -> Operation {
+    Operation::new(
+        "/t1/c42/state/track/7f3a".parse().expect("nom conforme"),
+        parents,
+        Hlc::from_raw(HLC_2026),
+        PublicKey([0x11; 32]),
+        Priority::Routine,
+        Vec::new(),
+    )
+    .expect("state à parents")
+}
+
+#[test]
+fn an_observation_with_parents_is_not_constructed() {
+    let obs = |parents: Vec<OpId>| {
+        Operation::new(
+            "/t1/c42/obs/track/7f3a".parse().expect("nom conforme"),
+            parents,
+            Hlc::from_raw(HLC_2026),
+            PublicKey([0x11; 32]),
+            Priority::Routine,
+            Vec::new(),
+        )
+    };
+    let refused = Err(OperationError::ObservationWithParents);
+    assert_eq!(obs(vec![OpId([1; 32])]), refused);
+    assert_eq!(obs(vec![OpId([2; 32]), OpId([1; 32])]), refused);
+    assert_eq!(obs(vec![OpId([1; 32]); 2]), refused);
+    assert!(obs(Vec::new()).is_ok());
+}
+
+#[test]
+fn accessors_read_the_constructed_fields() {
+    let op = reference_state();
+    assert_eq!(op.id().as_str(), "/t1/c42/state/track/7f3a");
+    assert_eq!(op.parents(), [OpId([0x33; 32])]);
+    assert_eq!(op.hlc(), Hlc::from_raw(HLC_2026));
+    assert_eq!(op.author(), PublicKey([0x11; 32]));
+    assert_eq!(op.priority(), Priority::Immediate);
+    assert_eq!(op.payload(), [0x22; 32]);
+}
+
+#[test]
+fn the_class_is_read_in_the_name_for_each_class() {
+    for (class, label) in [
+        (DataClass::Obs, "obs"),
+        (DataClass::State, "state"),
+        (DataClass::Order, "order"),
+    ] {
+        let op = Operation::new(
+            format!("/t1/c42/{label}/track/7f3a")
+                .parse()
+                .expect("nom conforme"),
+            Vec::new(),
+            Hlc::from_raw(HLC_2026),
+            PublicKey([0x11; 32]),
+            Priority::Routine,
+            Vec::new(),
+        )
+        .expect("sans parent");
+        assert_eq!(op.class(), class);
     }
 }
 
@@ -242,69 +341,6 @@ fn an_observation_with_parents_is_refused() {
     }
 }
 
-/// Ce qui s'encode se décode : une opération invalide ne s'encode pas.
-#[test]
-fn an_invalid_operation_does_not_encode() {
-    let state = reference_state();
-    let cases = [
-        (
-            Operation {
-                version: 0,
-                ..state.clone()
-            },
-            CodecError::UnsupportedVersion(0),
-        ),
-        (
-            Operation {
-                version: 2,
-                ..state.clone()
-            },
-            CodecError::UnsupportedVersion(2),
-        ),
-        (
-            Operation {
-                class: DataClass::Order,
-                ..state.clone()
-            },
-            CodecError::ClassMismatch {
-                field: DataClass::Order,
-                name: DataClass::State,
-            },
-        ),
-        (
-            Operation {
-                parents: vec![OpId([2; 32]), OpId([1; 32])],
-                ..state.clone()
-            },
-            CodecError::UnsortedParents,
-        ),
-        (
-            Operation {
-                parents: vec![OpId([1; 32]); 2],
-                ..state.clone()
-            },
-            CodecError::UnsortedParents,
-        ),
-        (
-            Operation {
-                parents: state.parents.clone(),
-                ..reference_obs()
-            },
-            CodecError::ObservationWithParents,
-        ),
-        (
-            Operation {
-                parents: vec![OpId([1; 32]); 2],
-                ..reference_obs()
-            },
-            CodecError::ObservationWithParents,
-        ),
-    ];
-    for (op, error) in cases {
-        assert_eq!(op.encode(), Err(error), "{op:?}");
-    }
-}
-
 /// Fausse l'opération de façon à violer exactement une règle.
 fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
     (
@@ -315,7 +351,7 @@ fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
         prop_oneof![Just(0), 2..=u64::MAX],
     )
         .prop_map(|(op, rule, parent, code, version)| {
-            let encoded = op.encode().expect("opération valide");
+            let encoded = op.encode();
             let Ok(Value::Array(mut fields)) = Value::decode(&encoded) else {
                 panic!("tableau attendu");
             };
@@ -325,11 +361,11 @@ fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
                     CodecError::UnsupportedVersion(version)
                 }
                 1 => {
-                    fields[1] = text(&op.id.as_str()[1..]);
+                    fields[1] = text(&op.id().as_str()[1..]);
                     CodecError::Name(NameError::MissingLeadingSlash)
                 }
                 2 => {
-                    let field = match op.class {
+                    let field = match op.class() {
                         DataClass::Obs => DataClass::State,
                         DataClass::State => DataClass::Order,
                         DataClass::Order => DataClass::Obs,
@@ -337,7 +373,7 @@ fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
                     fields[5] = Value::Unsigned(field.code().into());
                     CodecError::ClassMismatch {
                         field,
-                        name: op.class,
+                        name: op.class(),
                     }
                 }
                 3 => {
@@ -351,7 +387,7 @@ fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
                 _ => {
                     let twice = Value::Bytes(parent.to_vec());
                     fields[2] = Value::Array(vec![twice.clone(), twice]);
-                    match op.class {
+                    match op.class() {
                         DataClass::Obs => CodecError::ObservationWithParents,
                         DataClass::State | DataClass::Order => CodecError::UnsortedParents,
                     }
@@ -380,7 +416,7 @@ proptest! {
 
     #[test]
     fn a_longer_head_is_not_canonical(op in valid_operation()) {
-        let bytes = op.encode().expect("opération valide");
+        let bytes = op.encode();
         // La version `01`, deuxième octet, réécrite sur deux octets.
         let longer = [&bytes[..1], &[0x18, 0x01], &bytes[2..]].concat();
         prop_assert_eq!(Operation::decode(&longer), Err(CodecError::NonCanonical));
@@ -392,7 +428,7 @@ proptest! {
 
     #[test]
     fn a_truncated_operation_is_refused(op in valid_operation(), cut in any::<prop::sample::Index>()) {
-        let bytes = op.encode().expect("opération valide");
+        let bytes = op.encode();
         prop_assert!(Operation::decode(&bytes[..cut.index(bytes.len())]).is_err());
     }
 
@@ -409,11 +445,11 @@ proptest! {
         at in any::<prop::sample::Index>(),
         byte in any::<u8>(),
     ) {
-        let mut bytes = op.encode().expect("opération valide");
+        let mut bytes = op.encode();
         let at = at.index(bytes.len());
         bytes[at] = byte;
         if let Ok(decoded) = Operation::decode(&bytes) {
-            prop_assert_eq!(decoded.encode(), Ok(bytes));
+            prop_assert_eq!(decoded.encode(), bytes);
         }
     }
 }
@@ -502,7 +538,7 @@ proptest! {
         op in operation_of(Just(DataClass::Obs)),
         ids in vec(any::<[u8; 32]>(), 1..4),
     ) {
-        let encoded = op.encode().expect("opération valide");
+        let encoded = op.encode();
         let Ok(Value::Array(mut fields)) = Value::decode(&encoded) else {
             panic!("tableau attendu");
         };

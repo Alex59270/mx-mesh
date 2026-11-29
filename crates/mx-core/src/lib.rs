@@ -265,26 +265,27 @@ pub struct OpId(pub [u8; 32]);
 pub struct Signature(pub [u8; 64]);
 
 /// Opération : unité du journal, signée par son auteur (docs/ARCHITECTURE.md §3.2).
+///
+/// Invariants, tenus par le constructeur et par le décodage : version 1, classe lue dans le
+/// nom, parents en octets strictement croissants, aucun parent pour une `obs` (D-077). Les
+/// champs sont privés pour qu'aucune opération invalide ne puisse exister.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
-    /// Version du format ; 1 au départ.
-    pub version: u8,
-    /// Entité visée (D-005).
-    pub id: EntityName,
-    /// Têtes connues de la même entité au moment de l'écriture (D-006) ; vide pour `obs`
-    /// (D-007).
-    pub parents: Vec<OpId>,
-    /// Horodatage logique hybride de l'écriture.
-    pub hlc: Hlc,
-    /// Clé publique de l'auteur.
-    pub author: PublicKey,
-    /// Classe de donnée ; égale au segment `class` de `id`.
-    pub class: DataClass,
-    /// Priorité de transmission.
-    pub priority: Priority,
-    /// Contenu propre à la classe. Opaque pour une `obs` écrite par l'hôte ; sous forme
-    /// canonique pour les contenus définis par mx (D-004, D-021).
-    pub payload: Vec<u8>,
+    id: EntityName,
+    parents: Vec<OpId>,
+    hlc: Hlc,
+    author: PublicKey,
+    priority: Priority,
+    payload: Vec<u8>,
+}
+
+/// Raison du refus de construire une opération (D-077).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OperationError {
+    /// Une `obs` cite des parents.
+    #[error("une obs ne cite pas de parent")]
+    ObservationWithParents,
 }
 
 /// Ce qui prouve qu'une opération vient de son auteur (D-018, D-041).
