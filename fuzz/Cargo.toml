@@ -19,3 +19,10 @@ path = "fuzz_targets/decode_value.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decode_operation"
+path = "fuzz_targets/decode_operation.rs"
+test = false
+doc = false
+bench = false
