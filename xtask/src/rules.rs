@@ -64,7 +64,7 @@ fn blacklisted(name: &str) -> bool {
 }
 
 /// Rend un message par violation, nommant le crate et la règle.
-pub fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
+pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
     if require_core {
         for name in CORE {

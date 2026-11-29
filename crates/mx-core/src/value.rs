@@ -1,11 +1,9 @@
 //! Valeurs génériques et leur forme canonique (D-021).
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 
-use minicbor::data::{Int, Type};
+use minicbor::data::Type;
 use minicbor::decode::Decoder;
-use minicbor::encode::{Encoder, Error};
 
 use crate::CodecError;
 
@@ -71,10 +69,9 @@ impl Value {
     /// Forme canonique, sans contrôle de profondeur : sert aussi à ranger les clés d'une
     /// map, avant que [`encode`](Value::encode) ne juge la valeur entière.
     fn bytes(&self) -> Vec<u8> {
-        let mut encoder = Encoder::new(Vec::new());
-        // L'écriture dans un `Vec` ne peut pas échouer.
-        let _ = self.write(&mut encoder);
-        encoder.into_writer()
+        let mut out = Vec::new();
+        self.write(&mut out);
+        out
     }
 
     /// Décode une valeur donnée sous sa forme canonique, et sous aucune autre : l'entrée
@@ -105,7 +102,8 @@ impl Value {
             }
             Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::Int => {
                 let n = i128::from(d.int().map_err(malformed)?);
-                Self::Negative(u64::try_from(-1 - n).map_err(|_| CodecError::Malformed)?)
+                let magnitude = (-1_i128).checked_sub(n).and_then(|m| u64::try_from(m).ok());
+                Self::Negative(magnitude.ok_or(CodecError::Malformed)?)
             }
             Type::Bytes => Self::Bytes(d.bytes().map_err(malformed)?.to_vec()),
             Type::String => Self::Text(d.str().map_err(malformed)?.to_owned()),
@@ -149,31 +147,35 @@ impl Value {
         })
     }
 
-    fn write(&self, e: &mut Encoder<Vec<u8>>) -> Result<(), Error<Infallible>> {
+    fn write(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Unsigned(n) => e.u64(*n)?,
-            Self::Negative(n) => e.int(negative(*n))?,
-            Self::Bytes(bytes) => e.bytes(bytes)?,
-            Self::Text(text) => e.str(text)?,
+            Self::Unsigned(n) => head(out, UNSIGNED, *n),
+            Self::Negative(n) => head(out, NEGATIVE, *n),
+            Self::Bytes(bytes) => {
+                head(out, BYTES, length(bytes.len()));
+                out.extend_from_slice(bytes);
+            }
+            Self::Text(text) => {
+                head(out, TEXT, length(text.len()));
+                out.extend_from_slice(text.as_bytes());
+            }
             Self::Array(items) => {
-                e.array(items.len() as u64)?;
+                head(out, ARRAY, length(items.len()));
                 for item in items {
-                    item.write(e)?;
+                    item.write(out);
                 }
-                e
             }
             Self::Map(map) => {
-                e.map(map.len() as u64)?;
+                head(out, MAP, length(map.len()));
                 for (key, (_, value)) in &map.0 {
-                    e.writer_mut().extend_from_slice(key);
-                    value.write(e)?;
+                    out.extend_from_slice(key);
+                    value.write(out);
                 }
-                e
             }
-            Self::Bool(b) => e.bool(*b)?,
-            Self::Null => e.null()?,
-        };
-        Ok(())
+            Self::Bool(false) => out.push(0xf4),
+            Self::Bool(true) => out.push(0xf5),
+            Self::Null => out.push(0xf6),
+        }
     }
 }
 
@@ -225,8 +227,36 @@ impl FromIterator<(Value, Value)> for Map {
     }
 }
 
-/// L'entier `-1 - n`.
-fn negative(n: u64) -> Int {
-    // De -2⁶⁴ à -1 : toujours dans le domaine de `Int`.
-    Int::try_from(-1 - i128::from(n)).expect("entre -2⁶⁴ et -1")
+const UNSIGNED: u8 = 0x00;
+const NEGATIVE: u8 = 0x20;
+const BYTES: u8 = 0x40;
+const TEXT: u8 = 0x60;
+const ARRAY: u8 = 0x80;
+const MAP: u8 = 0xa0;
+
+fn length(len: usize) -> u64 {
+    let mut be = [0; 8];
+    for (to, from) in be.iter_mut().rev().zip(len.to_be_bytes().iter().rev()) {
+        *to = *from;
+    }
+    u64::from_be_bytes(be)
+}
+
+fn head(out: &mut Vec<u8>, major: u8, argument: u64) {
+    if let Ok(byte) = u8::try_from(argument) {
+        if byte < 24 {
+            out.push(major | byte);
+        } else {
+            out.extend([major | 24, byte]);
+        }
+    } else if let Ok(word) = u16::try_from(argument) {
+        out.push(major | 25);
+        out.extend(word.to_be_bytes());
+    } else if let Ok(word) = u32::try_from(argument) {
+        out.push(major | 26);
+        out.extend(word.to_be_bytes());
+    } else {
+        out.push(major | 27);
+        out.extend(argument.to_be_bytes());
+    }
 }

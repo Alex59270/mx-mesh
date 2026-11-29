@@ -158,7 +158,7 @@ fn widen_head(encoded: &[u8], extra: prop::sample::Index) -> Vec<u8> {
     };
     let wider: Vec<usize> = [1, 2, 4, 8].into_iter().filter(|&w| w > width).collect();
     let new_width = wider[extra.index(wider.len())];
-    let mut bytes = vec![major | (24 + new_width.trailing_zeros() as u8)];
+    let mut bytes = vec![major | (24 + u8::try_from(new_width.trailing_zeros()).unwrap())];
     bytes.extend(&argument.to_be_bytes()[8 - new_width..]);
     bytes.extend(&encoded[1 + width..]);
     bytes
@@ -184,7 +184,7 @@ fn unsorted_map() -> impl Strategy<Value = Vec<u8>> {
         })
         .prop_filter("déjà triées", |keys| !keys.is_sorted())
         .prop_map(|keys| {
-            let mut bytes = vec![0xa0 | keys.len() as u8];
+            let mut bytes = vec![0xa0 | u8::try_from(keys.len()).unwrap()];
             for key in keys {
                 bytes.extend(encode(&Value::Unsigned(key)));
                 bytes.push(0xf6);
@@ -203,7 +203,7 @@ fn indefinite_length() -> impl Strategy<Value = Vec<u8>> {
                 2 => bytes.extend(encode(&Value::Bytes(vec![0; len]))),
                 3 => bytes.extend(encode(&text(&"a".repeat(len)))),
                 4 => bytes.extend(encode(&Value::Unsigned(len as u64))),
-                _ => bytes.extend([len as u8, 0xf6]),
+                _ => bytes.extend([u8::try_from(len).unwrap(), 0xf6]),
             }
         }
         bytes.push(0xff);
@@ -420,4 +420,27 @@ fn codec_errors_are_standard_errors_with_a_message() {
         let error: &dyn std::error::Error = &error;
         assert_eq!(error.to_string(), message);
     }
+}
+
+#[test]
+fn lengths_switch_head_width_at_each_boundary() {
+    let heads: [(usize, &[u8]); 7] = [
+        (0, &[0x40]),
+        (23, &[0x57]),
+        (24, &[0x58, 24]),
+        (255, &[0x58, 255]),
+        (256, &[0x59, 1, 0]),
+        (65_535, &[0x59, 255, 255]),
+        (65_536, &[0x5a, 0, 1, 0, 0]),
+    ];
+    for (len, head) in heads {
+        let encoded = encode(&Value::Bytes(vec![7; len]));
+        assert_eq!(&encoded[..head.len()], head, "longueur {len}");
+        assert_eq!(encoded.len(), head.len() + len);
+        assert_eq!(Value::decode(&encoded), Ok(Value::Bytes(vec![7; len])));
+    }
+    let array = encode(&Value::Array(vec![Value::Null; 24]));
+    assert_eq!(&array[..2], [0x98, 24]);
+    let map: Map = (0..24).map(|n| (Value::Unsigned(n), Value::Null)).collect();
+    assert_eq!(&encode(&Value::Map(map))[..2], [0xb8, 24]);
 }

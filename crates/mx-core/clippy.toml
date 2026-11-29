@@ -1,0 +1,4 @@
+disallowed-types = [
+    { path = "std::time::SystemTime", reason = "le cœur ne lit aucune horloge" },
+    { path = "std::time::Instant", reason = "le cœur ne lit aucune horloge" },
+]

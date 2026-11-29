@@ -21,7 +21,7 @@ const INCLUDE: &str = "include";
 
 /// Ce que le contrôle refuse dans une source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Finding {
+pub(crate) enum Finding {
     /// Appel de `assume_verified`.
     Call,
     /// Attribut `#[path]` dans un crate du cœur.
@@ -36,7 +36,7 @@ pub enum Finding {
 
 /// Rend ce qui est interdit dans un crate, avec sa place `chemin/relatif.rs:ligne` (sans
 /// ligne pour une cible). `sources` : racines des cibles hors tests et bancs d'essai.
-pub fn forbidden(
+pub(crate) fn forbidden(
     krate: &str,
     root: &Path,
     sources: &[PathBuf],

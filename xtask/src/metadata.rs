@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// Genre d'une dépendance déclarée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     /// `[dependencies]`.
     Normal,
     /// `[build-dependencies]` : jugées sur la même liste blanche que les normales.
@@ -18,7 +18,7 @@ pub enum Kind {
 }
 
 /// Dépendance directe, sous le nom réel du paquet (un renommage ne la masque pas).
-pub struct Dependency {
+pub(crate) struct Dependency {
     pub name: String,
     pub kind: Kind,
     /// Nom sous lequel le crate la désigne : celui du renommage, s'il y en a un.
@@ -28,7 +28,7 @@ pub struct Dependency {
 }
 
 /// Crate membre du workspace.
-pub struct Member {
+pub(crate) struct Member {
     id: String,
     pub name: String,
     /// Répertoire du `Cargo.toml` du crate.
@@ -40,7 +40,7 @@ pub struct Member {
     pub enables: Vec<String>,
 }
 
-pub struct Workspace {
+pub(crate) struct Workspace {
     pub members: Vec<Member>,
     /// Nom de chaque paquet résolu, par identifiant.
     names: HashMap<String, String>,
@@ -49,7 +49,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn load(manifest: &Path) -> Result<Self, String> {
+    pub(crate) fn load(manifest: &Path) -> Result<Self, String> {
         // `cargo run` fournit le cargo de la chaîne en cours dans `CARGO`.
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let output = Command::new(cargo)
@@ -134,7 +134,7 @@ impl Workspace {
 
     /// Arbre de construction complet d'un membre : pour chaque paquet atteint, son nom et
     /// la chaîne de noms qui y mène depuis le membre (parcours en largeur : la plus courte).
-    pub fn tree<'a>(&'a self, member: &'a Member) -> Vec<(&'a str, Vec<&'a str>)> {
+    pub(crate) fn tree<'a>(&'a self, member: &'a Member) -> Vec<(&'a str, Vec<&'a str>)> {
         let mut seen = HashSet::from([member.id.as_str()]);
         let mut queue = VecDeque::from([(member.id.as_str(), vec![member.name.as_str()])]);
         let mut tree = Vec::new();
