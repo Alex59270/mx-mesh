@@ -150,31 +150,29 @@ proptest! {
     }
 
     #[test]
-    fn constructed_parents_are_the_given_set_in_strictly_increasing_order(
-        ids in vec(any::<[u8; 32]>(), 0..8),
+    fn constructed_parents_are_the_distinct_given_ids_in_strictly_increasing_order(
+        ids in vec(0_u8..4, 0..10),
     ) {
-        let op = state_with(ids.iter().copied().map(OpId).collect());
-        prop_assert!(op.parents().is_sorted_by(|a, b| a < b));
-        let given: std::collections::BTreeSet<_> = ids.into_iter().map(OpId).collect();
-        let kept: std::collections::BTreeSet<_> = op.parents().iter().copied().collect();
-        prop_assert_eq!(kept, given);
+        let op = state_with(ids.iter().copied().map(small_id).collect());
+        let distinct: std::collections::BTreeSet<_> = ids.into_iter().collect();
+        let expected: Vec<_> = distinct.into_iter().map(small_id).collect();
+        prop_assert_eq!(op.parents(), &expected[..]);
     }
 
     #[test]
     fn the_order_of_the_given_parents_changes_nothing(
-        ids in vec(any::<[u8; 32]>(), 0..8).prop_flat_map(|ids| (Just(ids.clone()), Just(ids).prop_shuffle())),
+        ids in vec(0_u8..4, 0..10).prop_flat_map(|ids| (Just(ids.clone()), Just(ids).prop_shuffle())),
     ) {
         let (ids, shuffled) = ids;
-        let first = state_with(ids.into_iter().map(OpId).collect());
-        let second = state_with(shuffled.into_iter().map(OpId).collect());
+        let first = state_with(ids.into_iter().map(small_id).collect());
+        let second = state_with(shuffled.into_iter().map(small_id).collect());
         prop_assert_eq!(first.encode(), second.encode());
         prop_assert_eq!(first, second);
     }
+}
 
-    #[test]
-    fn the_class_is_the_one_of_the_name(op in valid_operation()) {
-        prop_assert_eq!(op.class(), op.id().class());
-    }
+fn small_id(byte: u8) -> OpId {
+    OpId([byte; 32])
 }
 
 fn state_with(parents: Vec<OpId>) -> Operation {

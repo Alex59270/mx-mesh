@@ -5,9 +5,6 @@ use mx_core::Operation;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(operation) = Operation::decode(data) {
-        let encoded = operation
-            .encode()
-            .expect("une opération décodée se ré-encode");
-        assert_eq!(encoded, data);
+        assert_eq!(operation.encode(), data);
     }
 });

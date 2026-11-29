@@ -267,7 +267,7 @@ pub struct Signature(pub [u8; 64]);
 /// Opération : unité du journal, signée par son auteur (docs/ARCHITECTURE.md §3.2).
 ///
 /// Invariants, tenus par le constructeur et par le décodage : version 1, classe lue dans le
-/// nom, parents en octets strictement croissants, aucun parent pour une `obs` (D-077). Les
+/// nom, parents en octets strictement croissants, aucun parent pour une `obs`. Les
 /// champs sont privés pour qu'aucune opération invalide ne puisse exister.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
@@ -279,7 +279,7 @@ pub struct Operation {
     payload: Vec<u8>,
 }
 
-/// Raison du refus de construire une opération (D-077).
+/// Raison du refus de construire une opération.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OperationError {
