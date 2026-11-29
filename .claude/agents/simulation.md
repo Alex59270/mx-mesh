@@ -4,6 +4,7 @@ description: Écrit et fait tourner les scénarios du simulateur déterministe m
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
+Méthode Matt Pocock : avant de commencer, lis et suis engineering/tdd, engineering/diagnosing-bugs (chemins et règles de priorité dans docs/agents/skills.md).
 - Scénarios dans crates/mx-sim/scenarios/*.toml, exécutés par mx-sim (format, exécuteur,
   collecte des mesures). mx-transport-sim n'est qu'une implémentation de Transport :
   n'y mets pas de scénarios.

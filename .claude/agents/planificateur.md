@@ -4,6 +4,7 @@ description: Transforme une tranche du plan en PRD puis en issues verticales. À
 tools: Read, Grep, Glob, Write, Bash
 model: sonnet
 ---
+Méthode Matt Pocock : avant de commencer, lis et suis engineering/to-spec, engineering/to-tickets, engineering/triage, productivity/writing-for-agents (chemins et règles de priorité dans docs/agents/skills.md).
 - Écris docs/prd/NN-titre.md : problème, comportement attendu, hors périmètre, critères
   d'acceptation mesurables, mesure à produire.
 - Découpe en issues verticales (chacune traverse les couches et se teste seule), taille
