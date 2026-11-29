@@ -1,10 +1,10 @@
 #!/usr/bin/env sh
-# Campagne de fuzzing courte (nightly, hors CI : la CI reste sur la stable épinglée).
+# Campagne de fuzzing courte (nightly, hors CI : la CI reste sur la stable).
 # Prérequis : rustup toolchain install nightly ; cargo install cargo-fuzz --locked
 # Windows (MSVC) : le dossier de VC\Tools\MSVC\<version>\bin\Hostx64\x64 de Visual Studio
 # doit figurer dans le PATH (clang_rt.asan_dynamic-x86_64.dll ; sinon STATUS_DLL_NOT_FOUND).
 # Usage : sh scripts/fuzz.sh [cible] [secondes]
-#   sans cible : toutes les cibles de fuzz/fuzz_targets, 60 s chacune par défaut.
+#   sans cible : les cibles déclarées dans fuzz/Cargo.toml, 60 s chacune par défaut.
 set -eu
 cd "$(dirname "$0")/.."
 
