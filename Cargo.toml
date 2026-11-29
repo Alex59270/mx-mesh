@@ -24,10 +24,17 @@ proptest = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-missing_docs = "warn"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+cast_possible_truncation = "warn"
+missing_errors_doc = "warn"
+semicolon_if_nothing_returned = "warn"
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"

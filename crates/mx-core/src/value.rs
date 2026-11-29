@@ -105,7 +105,8 @@ impl Value {
             }
             Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::Int => {
                 let n = i128::from(d.int().map_err(malformed)?);
-                Self::Negative(u64::try_from(-1 - n).map_err(|_| CodecError::Malformed)?)
+                let magnitude = (-1_i128).checked_sub(n).and_then(|m| u64::try_from(m).ok());
+                Self::Negative(magnitude.ok_or(CodecError::Malformed)?)
             }
             Type::Bytes => Self::Bytes(d.bytes().map_err(malformed)?.to_vec()),
             Type::String => Self::Text(d.str().map_err(malformed)?.to_owned()),
@@ -152,18 +153,18 @@ impl Value {
     fn write(&self, e: &mut Encoder<Vec<u8>>) -> Result<(), Error<Infallible>> {
         match self {
             Self::Unsigned(n) => e.u64(*n)?,
-            Self::Negative(n) => e.int(negative(*n))?,
+            Self::Negative(n) => e.int(negative(*n)?)?,
             Self::Bytes(bytes) => e.bytes(bytes)?,
             Self::Text(text) => e.str(text)?,
             Self::Array(items) => {
-                e.array(items.len() as u64)?;
+                e.array(length(items.len())?)?;
                 for item in items {
                     item.write(e)?;
                 }
                 e
             }
             Self::Map(map) => {
-                e.map(map.len() as u64)?;
+                e.map(length(map.len())?)?;
                 for (key, (_, value)) in &map.0 {
                     e.writer_mut().extend_from_slice(key);
                     value.write(e)?;
@@ -225,8 +226,11 @@ impl FromIterator<(Value, Value)> for Map {
     }
 }
 
+fn length(len: usize) -> Result<u64, Error<Infallible>> {
+    u64::try_from(len).map_err(Error::message)
+}
+
 /// L'entier `-1 - n`.
-fn negative(n: u64) -> Int {
-    // De -2⁶⁴ à -1 : toujours dans le domaine de `Int`.
-    Int::try_from(-1 - i128::from(n)).expect("entre -2⁶⁴ et -1")
+fn negative(n: u64) -> Result<Int, Error<Infallible>> {
+    Int::try_from(!i128::from(n)).map_err(Error::message)
 }

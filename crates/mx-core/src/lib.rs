@@ -12,6 +12,20 @@
 //! l'opération (D-038) en place ; le codec de l'enveloppe arrive avec les issues de la
 //! tranche 1.
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::as_conversions
+    )
+)]
 
 mod hlc;
 mod operation;
@@ -60,8 +74,7 @@ impl EntityName {
     }
 
     fn segment(&self, index: usize) -> &str {
-        // Cinq segments garantis à la construction ; le `/` initial en précède un vide.
-        self.text.split('/').nth(index + 1).unwrap_or_default()
+        self.text.split('/').skip(1).nth(index).unwrap_or_default()
     }
 }
 
@@ -102,7 +115,8 @@ impl FromStr for EntityName {
                 return Err(NameError::SegmentLength { index, len });
             }
         }
-        let class = match segments[2] {
+        let [_, _, class, _, _] = segments;
+        let class = match class {
             "obs" => DataClass::Obs,
             "state" => DataClass::State,
             "order" => DataClass::Order,

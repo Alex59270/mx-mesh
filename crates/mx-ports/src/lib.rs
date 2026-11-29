@@ -24,6 +24,20 @@
 //! - Statut : contrat **figé** (D-031, D-045) : tout changement passe par une décision
 //!   D-NNN. Les erreurs implémentent `Display` et `std::error::Error`.
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::as_conversions
+    )
+)]
 
 use mx_core::{
     EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, PublicKey, Signature, VerifiedOp,
@@ -194,23 +208,47 @@ pub trait Signer {
 pub trait Store {
     /// Enregistre une opération vérifiée. Idempotent : une opération déjà présente rend
     /// [`Inserted::AlreadyPresent`] sans rien modifier.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError>;
 
     /// Retrouve une opération par son identifiant.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError>;
 
     /// Têtes actuelles du DAG de l'entité : les opérations `state` qu'aucune autre ne cite
     /// comme parent.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError>;
 
     /// Dernière observation retenue pour l'entité, selon l'ordre `(hlc, author)` (D-007).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError>;
 
     /// Parents cités par des opérations stockées mais absents du `Store`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError>;
 
     /// Clés de réconciliation strictement supérieures à `after` (toutes si `None`), dans
     /// l'ordre croissant, au plus `limit`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError>;
 }
 
@@ -252,6 +290,10 @@ pub trait CustodyPolicy {
 /// des trames de quelques centaines d'octets.
 pub trait Reconciler {
     /// Ouvre une réconciliation avec `peer` et rend le premier message.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
     fn initiate(
         &mut self,
         store: &dyn Store,
@@ -261,6 +303,10 @@ pub trait Reconciler {
 
     /// Traite un message de `peer` et rend la suite : réponse éventuelle, opérations à
     /// envoyer, opérations à demander.
+    ///
+    /// # Errors
+    ///
+    /// [`ReconcileError::Malformed`] si le message du pair est illisible ; [`ReconcileError::Store`] si le stockage échoue.
     fn handle(
         &mut self,
         store: &dyn Store,
@@ -275,6 +321,10 @@ pub trait Reconciler {
 /// Ne bloque pas : un transport asynchrone (Zenoh) bufferise de son côté.
 pub trait Transport {
     /// Émet une trame. Ne garantit pas la livraison : la fiabilité relève de la garde.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError`] si la trame ne peut pas être émise.
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError>;
 
     /// Rend une trame reçue, s'il y en a une, avec l'émetteur annoncé par le lien.
