@@ -89,7 +89,8 @@ _À éviter_ : urgence, niveau
 
 **Opération** (`Operation`) :
 Unité du journal : une écriture sur une entité, signée par son auteur. Champs : version,
-`id`, parents, HLC, auteur, classe, priorité, contenu (ARCHITECTURE §3.2).
+`id`, parents, HLC, auteur, classe, priorité, contenu (ARCHITECTURE §3.2). Sa classe est
+toujours celle de son nom d'entité ; une opération invalide n'existe pas (D-077).
 _À éviter_ : Op (dans le code comme dans les textes), message, événement, transaction
 
 **Contenu** (`payload`) :
@@ -108,7 +109,8 @@ jamais transporté (D-005).
 _À éviter_ : hash, id (le champ `id` est le nom d'entité), empreinte
 
 **Parents** :
-Identifiants des têtes de la même entité connues à l'écriture (D-006) ; vide pour `obs`.
+Identifiants des têtes de la même entité connues à l'écriture (D-006), sans doublon, en
+octets strictement croissants (D-077) ; vide pour `obs`.
 
 **Tête** :
 Opération `state` d'une entité qu'aucune autre ne cite comme parent.
@@ -119,9 +121,10 @@ opération de registre (D-036).
 _À éviter_ : émetteur (l'émetteur est le voisin qui a transmis la trame, non authentifié),
 `NodeId` (réservé au voisin)
 
-**Version d'opération** (`Operation.version`) :
-Premier champ de l'opération ; entre dans l'`OpId` ; change avec le contenu de l'opération
-ou le hachage (D-019, D-038). Vaut 1.
+**Version d'opération** :
+Premier champ de l'opération sur le fil ; entre dans l'`OpId` ; change avec le contenu de
+l'opération ou le hachage (D-019, D-038). Vaut 1 ; fixe, jamais choisie par l'appelant
+(D-077).
 _À éviter_ : version du format (ambigu avec la version d'enveloppe)
 
 **Opération vérifiée** (`VerifiedOp`) :

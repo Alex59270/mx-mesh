@@ -1695,3 +1695,82 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   à la fin de la tranche (les décodeurs seraient fusionnés sans le critère de rust.md §5).
 - **Conséquences** : chaque issue qui ajoute un décodeur d'octets reçus dépend de #37
   (« blocked by ») et ajoute sa cible ; aucun report en issue de suivi.
+
+## D-077 : `Operation` ne peut pas être invalide ; son encodage est infaillible
+
+- **Statut** : acceptée (questions/05, Q1)
+- **Contexte** : `Operation` (`mx-core`) a tous ses champs publics. Ses invariants (version
+  1, classe égale au segment de classe du nom, `obs` sans parent, parents en octets
+  strictement croissants) ne sont vérifiés qu'à `encode` et à `decode`. Une opération
+  invalide peut donc exister en mémoire, et chaque appelant d'`encode` (calcul de l'`OpId`,
+  scellement, mesure, registre, moteur) traite une erreur qui ne devrait pas exister.
+  rust.md §3.1 demande des champs privés et un constructeur faillible. Les issues #9 à #14
+  vont multiplier ces appelants.
+- **Décision** :
+  - champs privés, lus par des accesseurs ; plus de littéral de structure hors de
+    `mx-core` ;
+  - un seul constructeur public, faillible : `Operation::new(id, parents, hlc, author,
+    priority, payload)`. Il ne prend ni version ni classe :
+    - la version est fixe (1) ; elle n'est plus stockée en mémoire, elle reste le premier
+      champ sur le fil ;
+    - la classe est lue dans le nom d'entité ; elle n'est plus stockée en mémoire, elle
+      reste un champ sur le fil, et l'accesseur de classe la rend depuis le nom ;
+    - les parents sont triés en octets croissants et dédoublonnés par le constructeur, qui
+      ne refuse donc ni désordre ni doublon ;
+    - seule erreur : une `obs` à parents (après dédoublonnage, un seul parent suffit). Son
+      type d'erreur est propre à la construction, distinct de `CodecError`, qui reste
+      l'erreur de décodage ;
+  - une opération de classe `order` reste constructible et décodable : son rejet est celui
+    de l'ingestion et de l'écriture (D-011), pas un invariant du type. L'ensemble des
+    valeurs constructibles est exactement celui des valeurs décodables ;
+  - `encode` rend `Vec<u8>` sans erreur : la valeur générique qu'il produit a une
+    profondeur de 2, toujours sous `MAX_DEPTH` (D-050), et le type garantit le reste ;
+    aucun `expect` ni `unwrap` (rust.md §2) ;
+  - `decode` ne change pas : il refuse toujours version inconnue, classe différente de
+    celle du nom, `obs` à parents, parents non strictement croissants (doublons compris),
+    avec les mêmes variantes de `CodecError`. Le décodage ne trie jamais : des parents
+    désordonnés sur le fil ne sont pas canoniques (D-004) ;
+  - format sur le fil et vecteurs de référence inchangés, octet pour octet ;
+  - l'`OpId` devient une fonction totale d'une opération (D-005) : le calcul de l'`OpId`
+    et le scellement n'ont plus de cas d'erreur venu de l'encodage.
+  - Le refactor est une issue `mx-core` à part, prise avant #9 et après #35 (mêmes
+    fichiers).
+- **Alternative écartée** : garder les champs publics et `encode` faillible, rust.md §3.1
+  ne valant que pour le code nouveau : le coût du refactor croît avec chaque issue qui
+  construit ou encode une opération, et l'erreur fantôme se propage dans les signatures de
+  `mx-crypto`, `mx-registry` et du moteur. Écartés aussi : refuser parents désordonnés ou
+  doublons au constructeur (l'appelant, qui lit des têtes dans un ensemble, devrait trier
+  lui-même) ; trier au décodage (deux encodages pour une même opération, contraire à D-004).
+- **Conséquences** : #9 est bloquée par l'issue de refactor ; les tests de `mx-core` qui
+  construisent des opérations invalides en mémoire pour éprouver `encode` passent par
+  `decode` d'octets forgés ou par le constructeur ; les tests de vecteurs ne changent pas.
+  Le texte de #9 à #14 ne mentionne plus d'erreur d'encodage et construit les opérations
+  par `Operation::new`.
+
+## D-078 : exceptions à rust.md §3 pour les ports figés : tailles en `usize`, `Backend(String)`
+
+- **Statut** : acceptée (questions/05, Q2)
+- **Contexte** : `mx-ports` est figé à la fin de la tranche 1 (D-031, D-045, D-051).
+  rust.md §3.2 demande un newtype pour une taille qui a un sens propre, §3.3 interdit
+  `String` dans une erreur de bibliothèque. Les ports contiennent `budget_bytes: usize`
+  (`Scheduler::next_frame`, `Reconciler`), `limit: usize` (`Store::sync_keys`),
+  `FrameTooLarge { len, max }` en `usize`, `OpMeta.encoded_len: usize`, et
+  `StoreError::Backend(String)`, qui transporte l'erreur d'un stockage inconnu du port.
+- **Décision** : signatures des ports inchangées ; deux exceptions à rust.md §3, limitées à
+  `mx-ports` et aux types du cœur qu'ils exposent (`OpMeta`) :
+  1. une taille ou une limite en octets ou en nombre d'éléments peut rester un `usize` nu
+     si son nom porte l'unité (`_bytes`, `_len`) ou le sens (`limit`, `max`) sans
+     ambiguïté. Un temps ou un identifiant n'en profite jamais : ils gardent leur newtype ;
+  2. `StoreError::Backend(String)` est un texte de diagnostic produit par un adaptateur de
+     stockage, pour les journaux. Aucun code ne décide sur son contenu (ni `match`, ni
+     comparaison, ni analyse) ; une erreur sur laquelle le cœur doit décider reçoit sa
+     propre variante, par décision.
+  Toute autre exception à §3 dans un port passe par une nouvelle décision.
+- **Alternative écartée** : un newtype de budget de trame (au moins 200 o, D-046) et une
+  erreur de stockage typée par type associé `Store::Error` : le budget n'a qu'un sens et un
+  seul producteur (la configuration), et le type associé alourdit tous les ports qui
+  prennent `&dyn Store` (dont `Reconciler`) pour un gain de diagnostic seulement.
+- **Conséquences** : le relevé de #35 et #36 sur `mx-ports` ne signale pas ces signatures ;
+  le relecteur cite D-078 au lieu de les marquer ; aucun `#[expect]` à poser (aucun lint ne
+  les vise). Le critère « `mx-ports` figé » de la tranche peut être coché sans les
+  changer.
