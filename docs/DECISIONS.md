@@ -187,6 +187,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   2021 et lints dans le `Cargo.toml` du workspace (`unsafe_code = "forbid"`).
 - **Alternative écartée** : la cible GNU sous Windows, moins standard et fragile avec les
   crates contenant du C ou de l'assembleur.
+- **Précisée par D-076** : une toolchain nightly sert au fuzzing seulement, hors CI.
 
 ## D-015 : grammaire des noms et correspondance Zenoh
 
@@ -540,6 +541,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     auteur au-delà de son horizon. Les opérations exclues restent dans le journal pour
     l'intégrité du DAG, sans entrer dans la fusion ;
   - une opération d'une clé révoquée au-delà de l'horizon n'est pas relayée.
+- **Précisée par D-074** : l'horizon 0 coupe aussi une opération d'HLC 0.
 
 ## D-029 : nommage des opérations de registre, cellule réservée `_mx`
 
@@ -724,6 +726,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     première dépendance ; un crate externe nouveau dans le cœur demande une décision
     D-NNN ;
   - `getrandom` en liste noire : aucun aléa du système dans le cœur (D-002, D-044).
+- **Précisée** (relectures des PR #25 à #27, issue #28) :
+  - la liste noire porte sur l'arbre des dépendances **normales et de construction** ; les
+    arêtes de test n'y entrent pas. `proptest` tire `getrandom` : c'est admis, puisque le
+    code de test ne fait pas partie du cœur livré ;
+  - dans un crate du cœur, `include!` et `#[path]` hors du code de test sont refusés : le
+    contrôle des appelants de `assume_verified` ne lit pas un fichier inclus ou déplacé. Du
+    code généré par un build script (`include!(concat!(env!("OUT_DIR"), …))`) est donc
+    refusé aujourd'hui ; s'il devient nécessaire, il faudra un amendement de cette décision
+    qui dise comment le contrôle le lit.
 
 ## D-036 : `PublicKey` pour l'auteur et le signataire, `NodeId` pour le voisin
 
@@ -773,6 +784,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Amendée par D-047** : « tient » veut dire que l'enveloppe entière fait au plus 196 o
   (budget de trame de 200 o moins la réserve d'étiquette de trame de 4 o) ; pour un lot
   entier, le nombre de trames rapporté est ⌈octets de l'enveloppe / 196⌉.
+- **Précisée par D-073 et D-075** : emplacement des données de référence (D-073) ;
+  chronométrage par opération (D-075).
 
 ## D-038 : encodage exact de l'opération et règles de validité au décodage
 
@@ -858,6 +871,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   écriture `Flash` à cause d'une rafale.
 - **Conséquences** : la monotonie stricte est garantie dans tous les cas ; l'avance prise
   sur le temps physique reste d'une milliseconde par tranche de 65 536 écritures.
+- **Précisée** (relectures des PR #25 à #27, issue #28) :
+  - quand aucun HLC n'est supérieur au dernier HLC (64 bits épuisés), l'écriture locale et
+    la réception rendent l'erreur `Exhausted`, jamais une panique ;
+  - un HLC reçu exactement au plafond (`maintenant + dérive`) avec un compteur à 65 535 est
+    accepté, et l'HLC local suivant vaut plafond + 1 ms, compteur 0. Un pair qui a la même
+    heure refuse cet HLC tant que son horloge n'a pas avancé d'1 ms, donc au plus 1 ms :
+    effet borné, accepté.
 
 ## D-043 : registre : entrée, contenu, évaluation et requête
 
@@ -887,6 +907,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : l'évaluation à la requête rend la fusion triviale (union) et
   indépendante de l'ordre de réception ; le proptest de convergence porte sur la réponse à la
   requête.
+- **Précisée par D-074** : le contrôle « clé visée qui n'est pas une clé d'administration »
+  ne vaut que pour l'enrôlement ; une révocation peut viser une clé d'administration.
 
 ## D-044 : clés construites à partir d'une graine ; aucun aléa dans le cœur
 
@@ -1570,3 +1592,106 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   pour `sim/` (D-016), un crate par responsabilité sous `crates/`, couvert par la règle de
   dépendance de `xtask`.
 - **Conséquences** : aucune.
+
+---
+
+## D-073 : données de référence de la mesure dans un fichier de l'exemple, hors de l'API publique
+
+- **Statut** : proposée (reprise de la tranche 1, tranché sans question ; précise D-033 et
+  D-037)
+- **Contexte** : D-037 veut des opérations de référence « constantes partagées » pour que la
+  tranche 2 rejoue la même mesure. Trois consommateurs : les vecteurs de référence (#9),
+  l'exemple de mesure et les bancs (#15). Un module public de `mx-crypto` ajouterait des
+  données de mesure à l'API d'un crate du cœur. `xtask` refuse `#[path]` hors du code de
+  test (D-035) mais l'admet dans `tests/` et `benches/`.
+- **Décision** :
+  - les données de référence vivent dans un seul fichier,
+    `crates/mx-crypto/examples/surcout/reference.rs`, module de l'exemple
+    `examples/surcout/main.rs` ; les tests et les bancs le reprennent par `#[path]` ;
+  - contenu : les deux opérations de référence de D-033 (`/t1/c42/obs/track/7f3a` sans
+    parent, `/t1/c42/state/track/7f3a` à un parent fixe de 32 octets), HLC
+    2026-01-01T00:00:00Z, soit 1 767 225 600 000 ms, compteur 0 ; la graine de l'auteur ;
+    les tailles de contenu 32, 64 et 256 o et leur motif d'octets ; N = 1, 10, 50 ;
+  - constantes de trame de la mesure : budget de trame 200 o et réserve d'étiquette de
+    trame 4 o ; le seuil « tient » est **calculé** (budget − réserve = 196 o), jamais écrit
+    comme une troisième constante ; une fonction `tient(octets de l'enveloppe)` porte le
+    critère de D-047 ;
+  - ces valeurs ne changent plus après la fusion de #9, sauf par décision : les vecteurs de
+    référence en dépendent.
+- **Alternatives écartées** : un module public `mx_crypto::reference` (données de test dans
+  l'API d'un crate du cœur) ; un crate de mesure à part (un 20ᵉ crate pour quelques
+  constantes) ; des opérations définies deux fois, dans les tests et dans l'exemple (elles
+  dériveraient).
+- **Conséquences** : la tranche 2 rejoue `cargo run -p mx-crypto --example surcout` sur le
+  même fichier ; la tranche 3 fixe les vraies constantes de trame dans le code de
+  production, et ce fichier les reprendra alors.
+
+## D-074 : registre : horizon 0 sans exception ; une révocation peut viser une clé d'administration
+
+- **Statut** : proposée (reprise de la tranche 1, tranché sans question ; précise D-028 et
+  D-043, sans changer leur intention)
+- **Contexte** : deux incohérences relevées en reprenant les issues du registre.
+  1. D-028 : « HLC inférieur ou égal à l'horizon : valide » et « horizon 0 = coupure
+     totale ». Un HLC 0 se décode (`Hlc::from_raw(0)`) : une clé capturée qui signe une
+     opération d'HLC 0 la garderait valide après une coupure totale.
+  2. D-043 refuse à l'entrée toute opération de registre dont la clé visée est une clé
+     d'administration, alors que D-027 prévoit la révocation d'une clé d'administration
+     (révocation mutuelle, enrôlements invalidés au-delà de l'horizon).
+- **Décision** :
+  - une révocation d'horizon 0 retire toute autorisation à la clé, opération d'HLC 0
+    comprise ; pour un horizon h > 0, la règle « HLC ≤ h : valide » est inchangée ;
+  - le contrôle d'entrée « clé visée qui n'est pas une clé d'administration » s'applique à
+    l'**enrôlement** seulement ; une **révocation** peut viser une clé d'administration de
+    l'ancre, et elle sert alors à évaluer « auteur révoqué à son HLC » pour les
+    enrôlements que cette clé a signés (D-027). La requête d'autorisation répond toujours
+    non pour une clé d'administration.
+- **Alternatives écartées** : rejeter tout HLC 0 au décodage (change le format pour un cas
+  que seule la révocation rend dangereux) ; la règle « HLC < horizon » (change le sens de
+  tous les horizons de D-028) ; garder le refus pour les deux opérations (rend la révocation
+  d'une clé d'administration impossible, contraire à D-027).
+- **Conséquences** : l'issue #14 teste l'HLC 0 sous l'horizon 0 et la révocation mutuelle de
+  deux clés d'administration ; l'issue #13 garde le contrôle pour l'enrôlement.
+
+## D-075 : mesure des temps : chaque opération chronométrée seule, hors `criterion`
+
+- **Statut** : proposée (reprise de la tranche 1, tranché sans question ; précise D-037)
+- **Contexte** : D-037 demande des temps par opération, chacune chronométrée seule, en
+  médiane et p99, et place les temps dans `benches/` avec `criterion`. `criterion` mesure des
+  itérations groupées et rend une moyenne et une médiane avec intervalle : pas de p99 par
+  opération.
+- **Décision** :
+  - un banc `harness = false` dans `crates/mx-crypto/benches/` chronomètre chaque opération
+    seule (`std::time::Instant`, permis dans un banc, code de test) : signature unitaire,
+    ouverture d'une forme 0 ;
+  - pour ce qui ne se chronomètre que par groupe (vérification groupée, scellement et
+    ouverture d'un lot entier, N = 10 et 50), une mesure est le temps du groupe divisé par
+    N ; médiane et p99 portent sur ces mesures ;
+  - 5 exécutions d'au moins 1 000 mesures chacune ; machine, commit et features
+    d'`ed25519-dalek` notés ;
+  - `criterion` reste admis en dépendance de test de `mx-crypto` (D-035) pour des
+    comparaisons ponctuelles ; il ne fournit pas les chiffres de `docs/RESULTATS.md`.
+- **Alternative écartée** : `criterion` seul (pas de p99) ; un exemple au lieu d'un banc
+  (code hors test : `Instant` y serait du code de production d'un crate du cœur).
+- **Conséquences** : critère de l'issue #15 ; même protocole rejoué en tranche 2.
+
+## D-076 : toolchain nightly réservée au fuzzing, hors CI
+
+- **Statut** : proposée (reprise de la tranche 1, tranché sans question ; précise D-014)
+- **Contexte** : `docs/agents/rust.md` §5 demande une cible `cargo-fuzz` par décodeur
+  d'octets reçus ; `cargo-fuzz` exige une toolchain nightly. D-014 fixe la stable.
+- **Décision** :
+  - `rust-toolchain.toml` reste sur la stable ; la CI (`scripts/ci.sh`, `scripts/ci.ps1`)
+    n'utilise que la stable ;
+  - le fuzzing s'appelle explicitement `cargo +nightly fuzz …`, par la commande de
+    `scripts/` créée par #37 ; `fuzz/` est hors du workspace Cargo et n'est pas un crate du
+    cœur (`xtask` ne le contrôle pas) ;
+  - la nightly n'est pas épinglée : une campagne qui casse sur une nightly récente est
+    signalée, pas bloquante pour la CI ;
+  - cibles obligatoires (une par décodeur d'octets reçus) : valeurs génériques,
+    opération, enveloppe (les trois formes), contenu des opérations de registre. Critère :
+    aucune panique après 60 s, et tout décodage réussi se ré-encode à l'identique.
+- **Alternatives écartées** : passer toute la CI en nightly (contraire à D-014) ; épingler
+  une nightly datée (entretien sans bénéfice pour une campagne locale) ; reporter le fuzzing
+  à la fin de la tranche (les décodeurs seraient fusionnés sans le critère de rust.md §5).
+- **Conséquences** : chaque issue qui ajoute un décodeur d'octets reçus dépend de #37
+  (« blocked by ») et ajoute sa cible ; aucun report en issue de suivi.

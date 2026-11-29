@@ -459,7 +459,7 @@ _À éviter_ : auteur, source
 **Clé d'administration** :
 Clé Ed25519 de l'ancre de confiance, distincte des clés de nœud, qui seule signe les
 opérations de registre (D-027). Sa partie publique est une `PublicKey`, jamais un `NodeId` ;
-elle ne peut pas être enrôlée (D-043).
+elle ne peut pas être enrôlée, mais peut être révoquée (D-043, D-074).
 _À éviter_ : clé racine, autorité, admin
 
 **Ancre de confiance** :
@@ -494,7 +494,8 @@ l'emporte (D-028).
 _À éviter_ : date de révocation, date de coupure
 
 **Coupure totale** :
-Révocation d'horizon 0 : aucune opération de la clé ne reste valide (D-028).
+Révocation d'horizon 0 : aucune opération de la clé ne reste valide, y compris une
+opération d'HLC 0 (D-028, D-074).
 
 ## Crates
 
@@ -552,6 +553,13 @@ _À éviter_ : règle d'architecture (trop vague)
 Ce à quoi la méthode d'une tranche est comparée. Tranche 1 : la signature unitaire (D-037) ;
 tranche 6 : `NaiveHeads` (D-056).
 _À éviter_ : référence (ambigu avec vecteur de référence)
+
+**Opération de référence** :
+Une des deux opérations fixes de la mesure du surcoût : `obs` sans parent
+`/t1/c42/obs/track/7f3a` et `state` à un parent `/t1/c42/state/track/7f3a`, HLC du
+2026-01-01 ; définies une seule fois dans `crates/mx-crypto/examples/surcout/reference.rs`
+(D-033, D-073).
+_À éviter_ : opération de test, exemple
 
 **`NaiveHeads`** :
 Réconciliation naïve, seconde implémentation de `Reconciler` dans `mx-sync` : diffusion de
