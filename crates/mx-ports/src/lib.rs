@@ -306,7 +306,8 @@ pub trait Reconciler {
     ///
     /// # Errors
     ///
-    /// [`ReconcileError::Malformed`] si le message du pair est illisible ; [`ReconcileError::Store`] si le stockage échoue.
+    /// [`ReconcileError::Malformed`] si le message du pair est illisible ;
+    /// [`ReconcileError::Store`] si le stockage échoue.
     fn handle(
         &mut self,
         store: &dyn Store,

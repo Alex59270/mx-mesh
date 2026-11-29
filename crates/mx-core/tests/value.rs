@@ -421,3 +421,26 @@ fn codec_errors_are_standard_errors_with_a_message() {
         assert_eq!(error.to_string(), message);
     }
 }
+
+#[test]
+fn lengths_switch_head_width_at_each_boundary() {
+    let heads: [(usize, &[u8]); 7] = [
+        (0, &[0x40]),
+        (23, &[0x57]),
+        (24, &[0x58, 24]),
+        (255, &[0x58, 255]),
+        (256, &[0x59, 1, 0]),
+        (65_535, &[0x59, 255, 255]),
+        (65_536, &[0x5a, 0, 1, 0, 0]),
+    ];
+    for (len, head) in heads {
+        let encoded = encode(&Value::Bytes(vec![7; len]));
+        assert_eq!(&encoded[..head.len()], head, "longueur {len}");
+        assert_eq!(encoded.len(), head.len() + len);
+        assert_eq!(Value::decode(&encoded), Ok(Value::Bytes(vec![7; len])));
+    }
+    let array = encode(&Value::Array(vec![Value::Null; 24]));
+    assert_eq!(&array[..2], [0x98, 24]);
+    let map: Map = (0..24).map(|n| (Value::Unsigned(n), Value::Null)).collect();
+    assert_eq!(&encode(&Value::Map(map))[..2], [0xb8, 24]);
+}
