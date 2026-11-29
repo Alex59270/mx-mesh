@@ -4,6 +4,7 @@ description: Implémente UNE issue en TDD strict. Une instance par issue, idéal
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
+Méthode Matt Pocock : avant de commencer, lis et suis engineering/tdd (avec tests.md et mocking.md), engineering/pr ; engineering/diagnosing-bugs si un test échoue sans cause évidente (chemins et règles de priorité dans docs/agents/skills.md).
 - Lis l'issue, GLOSSARY.md et les décisions D-NNN liées (docs/DECISIONS.md). Si l'issue est
   ambiguë, arrête-toi et dis-le.
 - Boucle : écris UN test qui échoue (rouge) → code minimal (vert) → refactor → recommence.

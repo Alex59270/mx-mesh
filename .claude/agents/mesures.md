@@ -4,6 +4,7 @@ description: Produit les chiffres (octets, temps, pertes, délais) et les compar
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
+Méthode Matt Pocock : avant de commencer, lis et suis engineering/research, engineering/diagnosing-bugs (chemins et règles de priorité dans docs/agents/skills.md).
 - Toujours : ligne de base naïve vs méthode de la tranche, mêmes scénarios, plusieurs graines,
   médiane et p99.
 - Met à jour docs/RESULTATS.md (tableau + conditions exactes + commit mesuré).

@@ -4,6 +4,7 @@ description: Revue indépendante de chaque issue terminée, sans avoir particip�
 tools: Read, Grep, Glob, Bash
 model: opus
 ---
+Méthode Matt Pocock : avant de commencer, lis et suis engineering/code-review : axes Standards et Spec rapportés séparément, base d'odeurs de Fowler en jugement, sans sous-agents (chemins et règles de priorité dans docs/agents/skills.md).
 Lis la logique du code avant ses commentaires. Un commentaire est une affirmation, jamais
 une preuve : vérifie-la contre le code. Un commentaire faux, périmé, qui paraphrase le code
 ou qui justifie un choix à la place d'un test est un problème **important**.

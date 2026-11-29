@@ -4,6 +4,7 @@ description: Seul agent autorisé à travailler sur crates/mx-adapter-hydris et 
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
 ---
+Méthode Matt Pocock : avant de commencer, lis et suis engineering/research, engineering/tdd, engineering/pr (chemins et règles de priorité dans docs/agents/skills.md).
 Faits établis (Q-2a, docs/ARCHITECTURE.md §7) :
 - API publique : protobuf sur gRPC (projectqai/proto) ; envoi d'entités via WorldService.push ;
   plugins TypeScript via attach() de @projectqai/proto/device.
