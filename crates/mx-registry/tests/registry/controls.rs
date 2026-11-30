@@ -1,13 +1,9 @@
 use super::support::{
-    enrolment, name, public_key, Draft, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE, OUTSIDER,
-    WEAK_KEYS,
+    enrolment, name, public_key, registry, Draft, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
+    OUTSIDER, WEAK_KEYS,
 };
 use mx_core::{DataClass, Hlc, NameError, Priority, PublicKey};
 use mx_registry::{Registry, RegistryError};
-
-fn registry() -> Registry {
-    Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public()]).expect("théâtre valide")
-}
 
 /// La violation est refusée avec cette erreur, et le registre reste tel qu'il était.
 #[track_caller]
@@ -126,8 +122,8 @@ fn an_author_outside_the_anchor_is_refused() {
 }
 
 #[test]
-fn a_content_that_is_not_the_enrolment_map_is_refused() {
-    let contents: [&[u8]; 8] = [
+fn a_content_that_is_neither_the_enrolment_nor_the_revocation_map_is_refused() {
+    let contents: [&[u8]; 12] = [
         &[],
         &[0x00],
         &[0xa0],
@@ -135,7 +131,11 @@ fn a_content_that_is_not_the_enrolment_map_is_refused() {
         &[0xa1, 0x01, 0x00],
         &[0xa1, 0x00, 0xf6],
         &[0xa2, 0x00, 0x00, 0x01, 0x00],
-        &[0xa2, 0x00, 0x01, 0x01, 0x05],
+        &[0xa2, 0x00, 0x00, 0x01, 0x05],
+        &[0xa2, 0x00, 0x01, 0x01, 0xf6],
+        &[0xa2, 0x00, 0x01, 0x01, 0x20],
+        &[0xa3, 0x00, 0x01, 0x01, 0x05, 0x02, 0x00],
+        &[0xa2, 0x00, 0x01, 0x02, 0x05],
     ];
     for content in contents {
         let refusal = refused_content(content);
