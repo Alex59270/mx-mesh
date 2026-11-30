@@ -1,15 +1,19 @@
-//! Taille de l'enveloppe de forme 0 des deux opérations de référence.
+//! Tableau des tailles de l'enveloppe pour les deux opérations de référence.
 
 mod reference;
+mod table;
 
-use mx_crypto::seal;
+use std::process::ExitCode;
 
-fn main() {
-    let signer = reference::signer();
-    for (name, op) in [("obs", reference::obs(32)), ("state", reference::state(32))] {
-        match seal(&op, &signer) {
-            Ok(envelope) => println!("{name} : {} o", envelope.encode().len()),
-            Err(error) => eprintln!("{name} : {error}"),
+fn main() -> ExitCode {
+    match table::rows() {
+        Ok(rows) => {
+            print!("{}", table::render(&rows));
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
         }
     }
 }

@@ -9,6 +9,10 @@ use proptest::prelude::*;
 
 #[path = "common/hex.rs"]
 mod hex;
+#[expect(
+    dead_code,
+    reason = "fichier partagé : chaque consommateur en lit une partie"
+)]
 #[path = "../examples/surcout/reference.rs"]
 mod reference;
 
