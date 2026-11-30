@@ -37,6 +37,32 @@ fn scalars_encode_in_their_shortest_form() {
     }
 }
 
+#[test]
+fn integers_switch_to_eight_bytes_at_two_to_the_32() {
+    let cases: [(Value, &[u8]); 4] = [
+        (
+            Value::Unsigned(0xffff_ffff),
+            &[0x1a, 0xff, 0xff, 0xff, 0xff],
+        ),
+        (
+            Value::Unsigned(0x1_0000_0000),
+            &[0x1b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00],
+        ),
+        (
+            Value::Negative(0xffff_ffff),
+            &[0x3a, 0xff, 0xff, 0xff, 0xff],
+        ),
+        (
+            Value::Negative(0x1_0000_0000),
+            &[0x3b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00],
+        ),
+    ];
+    for (value, bytes) in cases {
+        assert_eq!(encode(&value), bytes, "{value:?}");
+        assert_eq!(Value::decode(bytes), Ok(value));
+    }
+}
+
 fn text(s: &str) -> Value {
     Value::Text(s.to_owned())
 }

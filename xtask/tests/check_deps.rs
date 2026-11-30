@@ -393,8 +393,16 @@ fn both_ci_scripts_run_the_check() {
     for (script, command) in [
         ("scripts/ci.sh", "step cargo run -p xtask -- check-deps"),
         (
+            "scripts/ci.sh",
+            "step cargo run -p xtask -- check-core-lints",
+        ),
+        (
             "scripts/ci.ps1",
             "Invoke-Step @('run', '-p', 'xtask', '--', 'check-deps')",
+        ),
+        (
+            "scripts/ci.ps1",
+            "Invoke-Step @('run', '-p', 'xtask', '--', 'check-core-lints')",
         ),
     ] {
         let content = fs::read_to_string(repository().join(script)).expect("script de CI");

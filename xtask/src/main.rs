@@ -1,9 +1,11 @@
 //! Outil de développement du workspace : `cargo run -p xtask -- check-deps` contrôle la
-//! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`. Il n'appartient ni au cœur ni
-//! à l'architecture et n'est la dépendance d'aucun crate.
+//! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, et `check-core-lints` le bloc
+//! de non-panique de `docs/agents/rust.md` §2. Il n'appartient ni au cœur ni à l'architecture
+//! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
 mod calls;
+mod core_lints;
 mod metadata;
 mod rules;
 
@@ -13,9 +15,27 @@ use std::process::ExitCode;
 use metadata::Workspace;
 
 const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
+                     [--manifest-path <Cargo.toml>] [--require-core]\n       \
+                     cargo run -p xtask -- check-core-lints \
                      [--manifest-path <Cargo.toml>] [--require-core]";
 
+#[derive(Clone, Copy)]
+enum Command {
+    CheckDeps,
+    CheckCoreLints,
+}
+
+impl Command {
+    fn name(self) -> &'static str {
+        match self {
+            Self::CheckDeps => "check-deps",
+            Self::CheckCoreLints => "check-core-lints",
+        }
+    }
+}
+
 struct Options {
+    command: Command,
     manifest: PathBuf,
     /// Exige que chaque crate du cœur soit membre : toujours vrai pour le workspace par
     /// défaut, sur demande pour un autre.
@@ -23,16 +43,24 @@ struct Options {
 }
 
 fn parse(args: &[&str]) -> Option<Options> {
-    let (manifest, require_core) = match args {
-        ["check-deps"] => (
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"),
-            true,
-        ),
-        ["check-deps", "--manifest-path", path] => (PathBuf::from(path), false),
-        ["check-deps", "--manifest-path", path, "--require-core"] => (PathBuf::from(path), true),
+    let default = || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let (command, manifest, require_core) = match args {
+        ["check-deps"] => (Command::CheckDeps, default(), true),
+        ["check-deps", "--manifest-path", path] => (Command::CheckDeps, PathBuf::from(path), false),
+        ["check-deps", "--manifest-path", path, "--require-core"] => {
+            (Command::CheckDeps, PathBuf::from(path), true)
+        }
+        ["check-core-lints"] => (Command::CheckCoreLints, default(), true),
+        ["check-core-lints", "--manifest-path", path] => {
+            (Command::CheckCoreLints, PathBuf::from(path), false)
+        }
+        ["check-core-lints", "--manifest-path", path, "--require-core"] => {
+            (Command::CheckCoreLints, PathBuf::from(path), true)
+        }
         _ => return None,
     };
     Some(Options {
+        command,
         manifest,
         require_core,
     })
@@ -46,23 +74,26 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    let checked = Workspace::load(&options.manifest)
-        .and_then(|workspace| rules::check(&workspace, options.require_core));
+    let name = options.command.name();
+    let checked = Workspace::load(&options.manifest).and_then(|workspace| match options.command {
+        Command::CheckDeps => rules::check(&workspace, options.require_core),
+        Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
+    });
     let violations = match checked {
         Ok(violations) => violations,
         Err(error) => {
-            eprintln!("check-deps : {error}");
+            eprintln!("{name} : {error}");
             return ExitCode::from(2);
         }
     };
     if violations.is_empty() {
-        println!("check-deps : OK");
+        println!("{name} : OK");
         return ExitCode::SUCCESS;
     }
     for violation in &violations {
         eprintln!("{violation}");
     }
-    eprintln!("check-deps : {} violation(s)", violations.len());
+    eprintln!("{name} : {} violation(s)", violations.len());
     ExitCode::FAILURE
 }
 

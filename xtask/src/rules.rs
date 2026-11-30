@@ -5,7 +5,7 @@ use crate::calls::{self, Finding};
 use crate::metadata::{Dependency, Kind, Member, Workspace};
 
 /// Crates du cœur (docs/ARCHITECTURE.md §4.1).
-const CORE: [&str; 10] = [
+pub(crate) const CORE: [&str; 10] = [
     "mx-core",
     "mx-ports",
     "mx-crypto",

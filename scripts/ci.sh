@@ -20,6 +20,7 @@ step cargo fmt --all --check
 step cargo clippy --workspace --all-targets --all-features -- -D warnings
 step cargo test --workspace --all-features
 step cargo run -p xtask -- check-deps
+step cargo run -p xtask -- check-core-lints
 step cargo doc --workspace --no-deps --all-features
 
 printf '\nCI locale : OK\n'
