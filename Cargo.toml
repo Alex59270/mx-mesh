@@ -18,9 +18,13 @@ rust-version = "1.90"
 # Le graphe autorisé est décrit dans docs/ARCHITECTURE.md §4.1.
 [workspace.dependencies]
 mx-core = { path = "crates/mx-core" }
+mx-ports = { path = "crates/mx-ports" }
 thiserror = "2"
 # Encodage CBOR (D-004, D-021).
 minicbor = { version = "2.3", features = ["alloc"] }
+# Hachage et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
+blake3 = { version = "1", default-features = false }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
 
@@ -40,3 +44,7 @@ semicolon_if_nothing_returned = "warn"
 
 [workspace.lints.cargo]
 unused_dependencies = "deny"
+
+# Les tests ouvrent des milliers d'enveloppes : la courbe optimisée garde la suite courte.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3

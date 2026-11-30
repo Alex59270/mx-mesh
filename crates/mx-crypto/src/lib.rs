@@ -19,3 +19,10 @@
         clippy::as_conversions
     )
 )]
+
+mod signer;
+
+pub use signer::Ed25519Signer;
+mod unit;
+
+pub use unit::{op_id, open, seal, OpenError, SealError};
