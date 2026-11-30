@@ -66,9 +66,10 @@ impl Value {
         }
     }
 
-    /// Forme canonique, sans contrôle de profondeur : sert aussi à ranger les clés d'une
-    /// map, avant que [`encode`](Value::encode) ne juge la valeur entière.
-    fn bytes(&self) -> Vec<u8> {
+    /// Forme canonique, sans contrôle de profondeur : sert à ranger les clés d'une
+    /// map, avant que [`encode`](Value::encode) ne juge la valeur entière, et à encoder une
+    /// opération, dont la valeur a une profondeur fixe de 2.
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         self.write(&mut out);
         out
