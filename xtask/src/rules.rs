@@ -1,4 +1,4 @@
-//! La règle de dépendance du cœur (D-035).
+//! La règle de dépendance du cœur.
 
 use crate::calls::{self, Finding};
 use crate::metadata::{Dependency, Kind, Member, Workspace};
@@ -18,9 +18,8 @@ const CORE: [&str; 10] = [
 ];
 
 /// Liste blanche des dépendances directes normales, internes et externes : exactement le
-/// tableau de D-035. Un crate du cœur absent d'ici n'a droit à aucune dépendance : il
-/// ajoute sa ligne quand il déclare la première (un crate externe nouveau dans le cœur
-/// demande une décision D-NNN).
+/// tableau de la règle. Un crate du cœur absent d'ici n'a droit à aucune dépendance : il
+/// ajoute sa ligne quand il déclare la première.
 const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-core", &["minicbor", "thiserror"]),
     ("mx-ports", &["mx-core", "thiserror"]),
@@ -37,7 +36,7 @@ const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
 ];
 
-/// Dépendances dont D-035 fixe aussi les features : au plus celles-ci, et toujours
+/// Dépendances dont la règle fixe aussi les features : au plus celles-ci, et toujours
 /// `default-features = false`, pour que chaque feature soit nommée.
 const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["batch", "fast", "zeroize"])];
 
@@ -48,13 +47,13 @@ fn whitelist(krate: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, allowed)| allowed)
 }
 
-/// Liste blanche de test (D-035) : `proptest` partout, `criterion` dans `mx-crypto` seul.
+/// Liste blanche de test : `proptest` partout, `criterion` dans `mx-crypto` seul.
 fn allowed_in_tests(krate: &str, dependency: &str) -> bool {
     dependency == "proptest" || (krate == "mx-crypto" && dependency == "criterion")
 }
 
-/// Liste noire, contrôlée sur l'arbre de construction complet (D-035) : runtimes,
-/// stockages, Zenoh, HYDRIS et l'aléa du système (D-002, D-044).
+/// Liste noire, contrôlée sur l'arbre de construction complet : runtimes,
+/// stockages, Zenoh, HYDRIS et l'aléa du système.
 fn blacklisted(name: &str) -> bool {
     matches!(
         name,

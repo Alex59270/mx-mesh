@@ -1,5 +1,5 @@
 //! Garde-fous sur le texte des sources du workspace, pour ce que le compilateur ne voit pas :
-//! noms disparus (D-041, D-036) et documentation du contrat figé (D-004 corrigée, D-045).
+//! noms disparus et documentation du contrat figé.
 
 use std::fs;
 use std::path::{Path, PathBuf};

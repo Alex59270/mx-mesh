@@ -31,7 +31,7 @@ fn attestation_is_a_unit_signature_or_an_inclusion_proof() {
 
 // Vérifications de compilation, sans rien à exécuter : si ce fichier compile, elles passent.
 
-/// `VerifiedOp` porte l'identifiant, l'opération et l'attestation (D-041).
+/// `VerifiedOp` porte l'identifiant, l'opération et l'attestation.
 #[expect(dead_code, reason = "vérifié à la compilation, jamais appelé")]
 fn verified_op_carries_id_operation_and_attestation(
     id: OpId,
@@ -44,7 +44,7 @@ fn verified_op_carries_id_operation_and_attestation(
     let _: &Attestation = verified.attestation();
 }
 
-/// L'exhaustivité du `match` prouve qu'il n'y a que trois formes d'enveloppe (D-040).
+/// L'exhaustivité du `match` prouve qu'il n'y a que trois formes d'enveloppe.
 #[expect(dead_code, reason = "vérifié à la compilation, jamais appelé")]
 fn envelope_has_the_three_forms(envelope: &Envelope) -> Vec<&Operation> {
     match envelope {

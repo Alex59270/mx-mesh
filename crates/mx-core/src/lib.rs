@@ -1,16 +1,9 @@
-//! Types du domaine et leur forme sur le fil (D-017) : noms d'entité, opérations,
+//! Types du domaine et leur forme sur le fil : noms d'entité, opérations,
 //! horloge logique hybride, classes et priorités, clés publiques, attestations et
 //! enveloppe ; encodage et décodage canoniques de l'opération, de l'enveloppe et des
-//! valeurs génériques (D-004, D-019, D-021).
+//! valeurs génériques.
 //!
-//! Remplace `mx-model` et `mx-codec-cbor`. L'encodage est un ensemble de fonctions, pas un
-//! port. Dépendances externes admises : `minicbor` et `thiserror`, rien d'autre. Aucune
-//! entrée-sortie (voir `docs/ARCHITECTURE.md`).
-//!
-//! Statut : validation des noms d'entité (D-015), codes sur le fil (D-023), HLC (D-008,
-//! D-022, D-042), forme canonique des valeurs génériques (D-021, D-050) et codec de
-//! l'opération (D-038) en place ; le codec de l'enveloppe arrive avec les issues de la
-//! tranche 1.
+//! L'encodage est un ensemble de fonctions, pas un port. Aucune entrée-sortie.
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -37,7 +30,7 @@ pub use value::{Map, Value, MAX_DEPTH};
 use std::cmp::Ordering;
 use std::str::FromStr;
 
-/// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id` (D-015).
+/// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id`.
 ///
 /// Exemple : `/t1/c42/state/track/7f3a`.
 ///
@@ -129,21 +122,16 @@ impl FromStr for EntityName {
     }
 }
 
-/// Raison du refus d'un nom d'entité (D-015).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
-    /// Le nom ne commence pas par `/`.
     #[error("le nom ne commence pas par `/`")]
     MissingLeadingSlash,
-    /// Le nom n'a pas cinq segments ; porte le nombre trouvé.
     #[error("{0} segments au lieu de 5")]
     SegmentCount(usize),
-    /// Un segment est vide ou dépasse 64 caractères.
     #[error("segment {index} : {len} octets, hors de 1 à 64")]
     SegmentLength {
         /// Position du segment, à partir de 0.
         index: usize,
-        /// Longueur du segment en octets.
         len: usize,
     },
     /// Un segment porte un caractère hors de `[a-z0-9_-]`, majuscules comprises.
@@ -151,35 +139,34 @@ pub enum NameError {
     InvalidCharacter {
         /// Position du segment, à partir de 0.
         index: usize,
-        /// Premier caractère refusé.
         character: char,
     },
-    /// Le troisième segment n'est ni `obs`, ni `state`, ni `order`.
     #[error("classe inconnue : obs, state ou order attendu")]
     UnknownClass,
 }
 
 /// Temps local monotone, en millisecondes, fourni par le pilote du cœur.
 ///
-/// Le cœur ne lit jamais d'horloge (D-002) : les échéances (réémission, réconciliation)
+/// Le cœur ne lit jamais d'horloge : les échéances (réémission, réconciliation)
 /// sont calculées à partir de cette valeur, passée en paramètre. Ce n'est pas un HLC et
 /// elle ne circule pas sur le fil.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Millis(pub u64);
 
-/// Classe de donnée, troisième segment du nom d'entité (D-010).
+/// Classe de donnée, troisième segment du nom d'entité.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DataClass {
-    /// Observation : dernière valeur par entité, perte acceptable, hors DAG (D-007).
+    /// Observation : dernière valeur par entité, perte acceptable, hors DAG.
     Obs,
     /// État : CRDT par deltas, DAG causal par entité, jamais perdu, sous garde.
     State,
-    /// Réservée. Rejetée à l'ingestion : ni stockée, ni relayée (D-011).
+    /// Se décode ; rejetée à l'ingestion avec l'erreur `UnsupportedClass` : ni stockée,
+    /// ni relayée.
     Order,
 }
 
 impl DataClass {
-    /// Code sur le fil (D-023).
+    /// Code sur le fil.
     pub const fn code(self) -> u8 {
         match self {
             Self::Obs => 0,
@@ -202,26 +189,25 @@ impl TryFrom<u8> for DataClass {
     }
 }
 
-/// Code sur le fil qui ne désigne aucune valeur connue (D-023).
+/// Code sur le fil qui ne désigne aucune valeur connue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("code sur le fil inconnu : {0}")]
 pub struct UnknownCode(pub u8);
 
-/// Priorité de transmission.
 ///
 /// L'ordre dérivé suit la déclaration : `Routine` < `Immediate` < `Flash`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Priority {
-    /// Trafic courant ; dispose d'une petite réserve de débit (D-013).
+    /// Trafic courant ; dispose d'une petite réserve de débit.
     Routine,
     /// Passe avant `Routine`.
     Immediate,
-    /// Passe avant tout le reste ; promeut ses parents encore en attente (D-013).
+    /// Passe avant tout le reste ; promeut ses parents encore en attente.
     Flash,
 }
 
 impl Priority {
-    /// Code sur le fil (D-023).
+    /// Code sur le fil.
     pub const fn code(self) -> u8 {
         match self {
             Self::Routine => 0,
@@ -245,18 +231,18 @@ impl TryFrom<u8> for Priority {
 }
 
 /// Clé publique Ed25519, d'un nœud ou d'administration : auteur d'une opération, signataire
-/// local, clés du registre (D-036).
+/// local, clés du registre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PublicKey(pub [u8; 32]);
 
-/// Voisin : un nœud vu du réseau, désigné par sa clé publique (D-036).
+/// Voisin : un nœud vu du réseau, désigné par sa clé publique.
 ///
 /// Ne désigne jamais l'auteur d'une opération, qui est une [`PublicKey`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub [u8; 32]);
 
 /// Identifiant d'opération : BLAKE3, séparé par domaine, de l'encodage canonique de
-/// l'opération (D-005). Toujours recalculé, jamais transporté dans l'opération.
+/// l'opération. Toujours recalculé, jamais transporté dans l'opération.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpId(pub [u8; 32]);
 
@@ -279,63 +265,48 @@ pub struct Operation {
     payload: Vec<u8>,
 }
 
-/// Raison du refus de construire une opération.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OperationError {
-    /// Une `obs` cite des parents.
     #[error("une obs ne cite pas de parent")]
     ObservationWithParents,
 }
 
-/// Ce qui prouve qu'une opération vient de son auteur (D-018, D-041).
+/// Ce qui prouve qu'une opération vient de son auteur.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Attestation {
-    /// Signature unitaire de l'opération.
     Unit(Signature),
-    /// Preuve d'inclusion dans un lot et signature de la racine du lot (D-020).
+    /// Preuve d'inclusion dans un lot et signature de la racine du lot.
     BatchProof {
         /// Position de la feuille dans le lot, à partir de 0.
         position: u32,
-        /// Nombre d'opérations du lot (`N`).
         batch_size: u32,
         /// Hachages frères qui permettent de recalculer la racine.
         siblings: Vec<[u8; 32]>,
-        /// Signature de la racine du lot.
         root_signature: Signature,
     },
 }
 
 /// Unité sur le fil qui porte une opération ou un lot avec son attestation, sous trois
-/// formes (D-018, D-019, D-040). Rien n'y est vérifié : `mx-crypto` en tire des
+/// formes. Rien n'y est vérifié : `mx-crypto` en tire des
 /// [`VerifiedOp`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Envelope {
     /// Signature unitaire (forme 0).
-    Unit {
-        /// L'opération.
-        op: Operation,
-        /// Signature de l'opération.
-        signature: Signature,
-    },
+    Unit { op: Operation, signature: Signature },
     /// Lot entier (forme 1) : aucune preuve ne circule.
     Batch {
-        /// Les opérations du lot, dans l'ordre des feuilles.
         ops: Vec<Operation>,
-        /// Signature de la racine du lot.
         root_signature: Signature,
     },
     /// Lot avec preuve (forme 2) : une opération voyage seule.
     BatchProof {
-        /// L'opération.
         op: Operation,
         /// Position de la feuille dans le lot, à partir de 0.
         position: u32,
-        /// Nombre d'opérations du lot (`N`).
         batch_size: u32,
         /// Hachages frères qui permettent de recalculer la racine.
         siblings: Vec<[u8; 32]>,
-        /// Signature de la racine du lot.
         root_signature: Signature,
     },
 }
@@ -343,7 +314,7 @@ pub enum Envelope {
 /// Opération dont l'attestation a été vérifiée et dont l'identifiant a été calculé.
 ///
 /// Seul ce type entre dans le `Store` : rien n'est stocké ni relayé sans vérification. Les
-/// champs sont privés : le seul constructeur est [`VerifiedOp::assume_verified`] (D-025).
+/// champs sont privés : le seul constructeur est [`VerifiedOp::assume_verified`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedOp {
     id: OpId,
@@ -354,9 +325,9 @@ pub struct VerifiedOp {
 impl VerifiedOp {
     /// Construit une opération vérifiée **sans rien vérifier**.
     ///
-    /// L'appelant s'engage sur deux points : `id` est l'identifiant calculé de `op`
-    /// (D-005), et `attestation` a été vérifiée pour cet identifiant et pour l'auteur de
-    /// `op`. Réservé à `mx-crypto` et au code de test (D-025).
+    /// L'appelant s'engage sur deux points : `id` est l'identifiant calculé de `op`,
+    /// et `attestation` a été vérifiée pour cet identifiant et pour l'auteur de
+    /// `op`. Réservé à `mx-crypto` et au code de test.
     pub fn assume_verified(id: OpId, op: Operation, attestation: Attestation) -> Self {
         Self {
             id,
@@ -365,17 +336,15 @@ impl VerifiedOp {
         }
     }
 
-    /// Identifiant calculé de l'opération.
     pub fn id(&self) -> OpId {
         self.id
     }
 
-    /// L'opération.
     pub fn op(&self) -> &Operation {
         &self.op
     }
 
-    /// L'attestation vérifiée, conservée pour pouvoir relayer l'opération (D-018).
+    /// L'attestation vérifiée, conservée pour pouvoir relayer l'opération.
     pub fn attestation(&self) -> &Attestation {
         &self.attestation
     }
@@ -385,59 +354,41 @@ impl VerifiedOp {
 /// besoin pour décider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpMeta {
-    /// Identifiant de l'opération.
     pub id: OpId,
-    /// Entité visée.
     pub entity: EntityName,
-    /// Classe de donnée.
     pub class: DataClass,
-    /// Priorité de transmission.
     pub priority: Priority,
-    /// Horodatage logique hybride.
     pub hlc: Hlc,
-    /// Auteur.
     pub author: PublicKey,
-    /// Taille en octets de l'enveloppe entière : opération et attestation (D-045).
+    /// Taille en octets de l'enveloppe entière : opération et attestation.
     pub encoded_len: usize,
 }
 
-/// Échec de décodage (déplacé depuis `mx-ports`, D-017).
+/// Échec de décodage.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CodecError {
     /// Les octets ne forment pas une opération, ou pas une valeur générique.
     #[error("octets mal formés")]
     Malformed,
-    /// CBOR lisible mais pas sous la forme canonique : rejeté (D-004, D-021).
+    /// CBOR lisible mais pas sous la forme canonique : rejeté.
     #[error("forme non canonique")]
     NonCanonical,
-    /// Version de format inconnue.
     #[error("version inconnue : {0}")]
     UnsupportedVersion(u64),
-    /// Valeur générique de profondeur supérieure à [`MAX_DEPTH`] (D-050).
     #[error("profondeur supérieure à {MAX_DEPTH}")]
     TooDeep,
-    /// Le champ `id` n'est pas un nom d'entité.
     #[error("nom d'entité refusé : {0}")]
     Name(#[from] NameError),
     /// La classe de l'opération n'est pas celle que porte son nom.
     #[error("classe {field:?} dans le champ, {name:?} dans le nom")]
-    ClassMismatch {
-        /// Classe du champ `class`.
-        field: DataClass,
-        /// Classe du segment de classe du nom.
-        name: DataClass,
-    },
-    /// Code de classe inconnu.
+    ClassMismatch { field: DataClass, name: DataClass },
     #[error("code de classe inconnu : {0}")]
     UnknownClassCode(u64),
-    /// Code de priorité inconnu.
     #[error("code de priorité inconnu : {0}")]
     UnknownPriorityCode(u64),
-    /// Les parents ne sont pas en octets strictement croissants.
     #[error("parents non strictement croissants")]
     UnsortedParents,
-    /// Une `obs` cite des parents.
     #[error("une obs ne cite pas de parent")]
     ObservationWithParents,
 }

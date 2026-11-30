@@ -1,4 +1,4 @@
-//! Le contrat figé de `mx-ports` (D-031, D-045), vu par son API publique.
+//! Le contrat figé de `mx-ports`, vu par son API publique.
 
 use std::error::Error;
 

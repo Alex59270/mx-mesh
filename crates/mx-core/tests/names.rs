@@ -1,4 +1,4 @@
-//! Noms d'entité (D-015), vus par l'API publique de `mx-core`.
+//! Noms d'entité, vus par l'API publique de `mx-core`.
 
 use mx_core::{DataClass, EntityName, NameError};
 use proptest::prelude::*;
@@ -92,7 +92,7 @@ fn reads_the_theatre_the_cell_and_the_class() {
     for (segment, class) in [
         ("obs", DataClass::Obs),
         ("state", DataClass::State),
-        // `order` n'est accepté qu'au niveau du nom ; refus à l'ingestion (D-011, `UnsupportedClass`).
+        // `order` n'est accepté qu'au niveau du nom ; refus à l'ingestion.
         ("order", DataClass::Order),
     ] {
         let name: EntityName = format!("/t1/c42/{segment}/track/7f3a").parse().unwrap();
@@ -110,7 +110,7 @@ fn refuses_an_unknown_class() {
     }
 }
 
-/// Nom généré selon la grammaire de D-015.
+/// Nom généré selon la grammaire des noms d'entité.
 fn any_name() -> impl Strategy<Value = (String, String, String)> {
     let segment = "[a-z0-9_-]{1,64}";
     let class = prop::sample::select(vec!["obs", "state", "order"]);

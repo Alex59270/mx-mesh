@@ -1,4 +1,4 @@
-//! Valeurs génériques canoniques vues par l'API publique de `mx-core` (D-021).
+//! Valeurs génériques canoniques vues par l'API publique de `mx-core`.
 
 use mx_core::{CodecError, Map, Value, MAX_DEPTH};
 use proptest::prelude::*;
@@ -332,7 +332,7 @@ proptest! {
 /// la suivent.
 type Wrapper = (fn(Value) -> Value, &'static [u8], &'static [u8]);
 
-/// `[x]`, `{0: x}` et `{x: null}` : par un élément, une valeur ou une clé (D-050).
+/// `[x]`, `{0: x}` et `{x: null}` : par un élément, une valeur ou une clé.
 const WRAPPERS: [Wrapper; 3] = [
     (|x| Value::Array(vec![x]), &[0x81], &[]),
     (
@@ -361,7 +361,7 @@ fn nest(wrapper: Wrapper, core: Value, core_depth: usize, depth: usize) -> (Valu
     ((0..wrappers).fold(core, |value, _| wrap(value)), bytes)
 }
 
-/// Les valeurs de profondeur 0 et 1 au fond d'un emboîtement (D-050).
+/// Les valeurs de profondeur 0 et 1 au fond d'un emboîtement.
 fn cores() -> [(Value, usize); 3] {
     [
         (Value::Unsigned(5), 0),
@@ -393,7 +393,7 @@ fn a_depth_of_33_is_refused_both_ways() {
     }
 }
 
-/// La profondeur est celle de la branche la plus profonde (D-050).
+/// La profondeur est celle de la branche la plus profonde.
 #[test]
 fn the_deepest_branch_counts() {
     let (deep, _) = nest(WRAPPERS[0], Value::Null, 0, 32);

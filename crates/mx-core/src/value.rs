@@ -1,4 +1,4 @@
-//! Valeurs génériques et leur forme canonique (D-021).
+//! Valeurs génériques et leur forme canonique.
 
 use std::collections::BTreeMap;
 
@@ -7,33 +7,26 @@ use minicbor::decode::Decoder;
 
 use crate::CodecError;
 
-/// Profondeur maximale d'une valeur générique, au décodage comme à l'encodage (D-050).
+/// Profondeur maximale d'une valeur générique, au décodage comme à l'encodage.
 ///
 /// Un scalaire est à la profondeur 0 ; un tableau ou une map, à 1 plus la plus grande
 /// profondeur de ses éléments, clés comprises, et à 1 s'il est vide : `[[5]]` est à 2. La
 /// borne fait partie du format sur le fil.
 pub const MAX_DEPTH: usize = 32;
 
-/// Valeur CBOR générique des contenus définis par mx : ni flottant ni étiquette (D-021).
+/// Valeur CBOR générique des contenus définis par mx : ni flottant ni étiquette.
 ///
-/// Une valeur plus profonde que [`MAX_DEPTH`] se construit, mais ne s'encode pas (D-050).
+/// Une valeur plus profonde que [`MAX_DEPTH`] se construit, mais ne s'encode pas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
-    /// Entier positif ou nul.
     Unsigned(u64),
     /// Entier strictement négatif : `Negative(n)` vaut `-1 - n`.
     Negative(u64),
-    /// Suite d'octets.
     Bytes(Vec<u8>),
-    /// Texte UTF-8.
     Text(String),
-    /// Tableau.
     Array(Vec<Value>),
-    /// Map.
     Map(Map),
-    /// Booléen.
     Bool(bool),
-    /// `null`.
     Null,
 }
 
@@ -133,7 +126,7 @@ impl Value {
                 d.null().map_err(malformed)?;
                 Self::Null
             }
-            // Formes CBOR bien formées que la forme canonique exclut (D-021).
+            // Formes CBOR bien formées que la forme canonique exclut.
             Type::Undefined
             | Type::Simple
             | Type::F16
@@ -190,7 +183,6 @@ fn malformed(_: minicbor::decode::Error) -> CodecError {
 pub struct Map(BTreeMap<Vec<u8>, (Value, Value)>);
 
 impl Map {
-    /// Map vide.
     pub fn new() -> Self {
         Self::default()
     }
@@ -202,17 +194,14 @@ impl Map {
             .map(|(_, replaced)| replaced)
     }
 
-    /// Valeur associée à `key`.
     pub fn get(&self, key: &Value) -> Option<&Value> {
         self.0.get(&key.bytes()).map(|(_, value)| value)
     }
 
-    /// Nombre d'entrées.
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// Vrai si la map n'a aucune entrée.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

@@ -1,13 +1,13 @@
-//! Horloge logique hybride (D-008, D-022, D-042).
+//! Horloge logique hybride.
 
 /// Horodatage logique hybride sur 64 bits : 48 bits de millisecondes Unix, puis 16 bits de
-/// compteur (D-008).
+/// compteur.
 ///
 /// L'ordre total des opérations départage les égalités d'HLC par `author`, puis par `OpId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Hlc(u64);
 
-/// Plafond de dérive par défaut, en millisecondes (D-022).
+/// Plafond de dérive par défaut, en millisecondes.
 pub const DEFAULT_MAX_DRIFT_MS: u64 = 5_000;
 
 /// Largeur du compteur, sous les millisecondes.
@@ -16,9 +16,9 @@ const COUNTER_BITS: u32 = 16;
 /// Plus grand temps physique représentable : 2⁴⁸ − 1 ms.
 const MAX_MILLIS: u64 = u64::MAX >> COUNTER_BITS;
 
-/// Temps physique : millisecondes Unix, passées en paramètre au calcul de l'HLC (D-022).
+/// Temps physique : millisecondes Unix, passées en paramètre au calcul de l'HLC.
 ///
-/// Le cœur ne lit jamais d'horloge (D-002). Distinct de [`Millis`](crate::Millis), temps
+/// Le cœur ne lit jamais d'horloge. Distinct de [`Millis`](crate::Millis), temps
 /// local monotone qui ne circule pas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct UnixMillis(pub u64);
@@ -85,29 +85,23 @@ impl Hlc {
     /// Le plus petit HLC à la fois supérieur à `seen` et au moins égal à `physical`.
     fn successor(seen: Self, physical: Self) -> Result<Self, HlcError> {
         // Les millisecondes sont au-dessus du compteur : ajouter 1 à la valeur brute
-        // incrémente le compteur et, quand il est saturé, avance la milliseconde (D-042).
+        // incrémente le compteur et, quand il est saturé, avance la milliseconde.
         let next = seen.0.checked_add(1).ok_or(HlcError::Exhausted)?;
         Ok(Self(next).max(physical))
     }
 }
 
-/// Échec du calcul d'un HLC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HlcError {
-    /// Le temps physique ne tient pas sur les 48 bits de l'HLC (D-042).
     #[error("temps physique hors des 48 bits : {} ms", .0.0)]
     PhysicalTimeOutOfRange(UnixMillis),
-    /// L'HLC reçu dépasse le plafond de dérive (D-008, D-022).
     #[error("HLC reçu au-delà de {} ms + {max_drift_ms} ms de dérive", .now.0)]
     DriftExceeded {
-        /// HLC refusé.
         remote: Hlc,
         /// Temps physique local à la réception.
         now: UnixMillis,
-        /// Plafond appliqué.
         max_drift_ms: u64,
     },
-    /// Aucun HLC n'est supérieur : les 64 bits sont épuisés.
     #[error("HLC épuisé : aucune valeur supérieure sur 64 bits")]
     Exhausted,
 }

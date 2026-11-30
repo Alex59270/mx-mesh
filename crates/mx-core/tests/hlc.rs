@@ -1,5 +1,4 @@
-//! HLC vu par l'API publique de `mx-core` : écriture locale, réception, saturation et dérive
-//! (D-008, D-022, D-042).
+//! HLC vu par l'API publique de `mx-core` : écriture locale, réception, saturation et dérive.
 
 use mx_core::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 use proptest::prelude::*;

@@ -1,5 +1,4 @@
-//! Ports de l'architecture hexagonale : le contrat stable entre le cœur et les adaptateurs
-//! (D-003).
+//! Ports de l'architecture hexagonale : le contrat entre le cœur et les adaptateurs.
 //!
 //! | Port | Implémenté par | Appelé par |
 //! |---|---|---|
@@ -10,19 +9,18 @@
 //! | [`Reconciler`] | `mx-sync` | le moteur |
 //! | [`Transport`] | `mx-transport-sim`, `mx-transport-zenoh`, `mx-fec` (décorateur) | la façade |
 //! | [`Adapter`] | l'intégrateur (par exemple `mx-adapter-hydris`) | la façade |
-//! | [`OrderHandler`] | personne, volontairement (D-011) | personne |
+//! | [`OrderHandler`] | personne, volontairement | personne |
 //!
-//! L'encodage n'est pas un port : ce sont des fonctions de `mx-core` (D-017, D-031).
+//! L'encodage n'est pas un port : ce sont des fonctions de `mx-core`.
 //!
 //! Règles communes :
 //!
-//! - **Synchrones, sans entrées-sorties cachées dans le cœur** (D-002). Le temps arrive en
+//! - **Synchrones, sans entrées-sorties cachées dans le cœur**. Le temps arrive en
 //!   paramètre ([`Millis`]), jamais lu d'une horloge. Seuls [`Store`], [`Transport`] et
 //!   [`Adapter`] touchent au monde extérieur, et ils ne doivent pas bloquer longtemps.
 //! - **Budgets en octets** : tout ce qui produit des octets pour le fil reçoit le budget
 //!   d'une trame et ne le dépasse jamais.
-//! - Statut : contrat **figé** (D-031, D-045) : tout changement passe par une décision
-//!   D-NNN. Les erreurs implémentent `Display` et `std::error::Error`.
+//! - Les erreurs implémentent `Display` et `std::error::Error`.
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -43,33 +41,23 @@ use mx_core::{
     EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, PublicKey, Signature, VerifiedOp,
 };
 
-// ---------------------------------------------------------------------------------------
-// Types échangés à travers les ports
-// ---------------------------------------------------------------------------------------
-
 /// Trame : bloc d'octets remis au transport, dont la taille ne dépasse jamais le budget de
-/// trame ; le transport y ajoute son en-tête (D-046).
+/// trame ; le transport y ajoute son en-tête.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
-    /// Contenu de la trame.
     pub bytes: Vec<u8>,
 }
 
-/// Destinataire d'une trame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Destination {
-    /// Un voisin précis.
     Peer(NodeId),
-    /// Tous les voisins joignables sur le lien.
     Broadcast,
 }
 
-/// Opération prête à émettre, remise à l'ordonnanceur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {
-    /// Métadonnées utilisées pour l'ordonnancement et la coalescence.
     pub meta: OpMeta,
-    /// Enveloppe encodée ([`mx_core::Envelope`]) : l'opération et son attestation (D-045).
+    /// Enveloppe encodée ([`mx_core::Envelope`]) : l'opération et son attestation.
     pub bytes: Vec<u8>,
 }
 
@@ -78,20 +66,16 @@ pub struct Outgoing {
 /// L'ordre dérivé suit les champs : `hlc`, puis `id`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SyncKey {
-    /// Horodatage logique hybride de l'opération.
     pub hlc: Hlc,
-    /// Identifiant de l'opération.
     pub id: OpId,
 }
 
 /// Message de réconciliation, opaque pour le moteur. Sa taille respecte le budget reçu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncMessage {
-    /// Contenu du message.
     pub bytes: Vec<u8>,
 }
 
-/// Résultat d'un pas de réconciliation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReconcileStep {
     /// Message à renvoyer au pair ; `None` quand la réconciliation est terminée.
@@ -103,98 +87,69 @@ pub struct ReconcileStep {
     pub to_request: Vec<OpId>,
 }
 
-/// Issue d'une insertion dans le `Store`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inserted {
-    /// L'opération était inconnue et a été enregistrée.
     New,
-    /// L'opération était déjà présente : aucun effet (idempotence, D-005).
+    /// L'opération était déjà présente : aucun effet.
     AlreadyPresent,
 }
 
-/// Écriture demandée par le système hôte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalWrite {
-    /// Entité visée ; sa classe est lue dans le nom.
+    /// Sa classe est lue dans le nom.
     pub entity: EntityName,
-    /// Priorité de transmission demandée.
     pub priority: Priority,
     /// Contenu propre à la classe : valeur pour `obs`, opaque pour mx ; delta sous forme
-    /// canonique pour `state` (D-004, D-021).
+    /// canonique pour `state`.
     pub payload: Vec<u8>,
 }
 
-/// État fusionné d'une entité, à publier vers le système hôte.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityUpdate {
-    /// Entité concernée.
     pub entity: EntityName,
     /// HLC le plus récent pris en compte dans la valeur.
     pub hlc: Hlc,
-    /// Valeur fusionnée, encodée selon la classe.
     pub value: Vec<u8>,
 }
 
-// ---------------------------------------------------------------------------------------
-// Erreurs
-// ---------------------------------------------------------------------------------------
-
-/// Échec du stockage.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
-    /// Données relues incohérentes.
     #[error("données relues incohérentes")]
     Corrupted,
-    /// Erreur du moteur de stockage sous-jacent.
     #[error("erreur du moteur de stockage : {0}")]
     Backend(String),
 }
 
-/// Échec d'émission.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TransportError {
-    /// Destinataire injoignable pour l'instant.
     #[error("destinataire injoignable")]
     Unreachable,
     /// Trame que le transport ne peut pas émettre sans fragmentation.
     #[error("trame de {len} octets, le lien en accepte {max}")]
-    FrameTooLarge {
-        /// Taille de la trame refusée.
-        len: usize,
-        /// Taille maximale acceptée par le lien.
-        max: usize,
-    },
-    /// Transport fermé.
+    FrameTooLarge { len: usize, max: usize },
     #[error("transport fermé")]
     Closed,
 }
 
-/// Échec d'un pas de réconciliation.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReconcileError {
-    /// Message du pair illisible.
     #[error("message de réconciliation illisible")]
     Malformed,
-    /// Le stockage a échoué pendant la réconciliation.
     #[error("le stockage a échoué pendant la réconciliation")]
     Store(#[source] StoreError),
 }
-
-// ---------------------------------------------------------------------------------------
-// Ports
-// ---------------------------------------------------------------------------------------
 
 /// Signataire du nœud local. Détient la clé privée ; ne l'expose jamais.
 ///
 /// La vérification n'est pas un port : c'est une fonction pure de `mx-crypto`.
 pub trait Signer {
-    /// Clé publique du signataire : l'auteur de ses opérations (D-036).
+    /// Clé publique du signataire : l'auteur de ses opérations.
     fn public_key(&self) -> PublicKey;
 
-    /// Signe un message. Seuls deux messages sont signés, séparés par domaine (D-039) :
+    /// Signe un message. Seuls deux messages sont signés, séparés par domaine :
     ///
     /// - signature unitaire : `"mx/v1/sig-op" ‖ OpId` ;
     /// - racine d'un lot : `"mx/v1/sig-batch-root" ‖ N (u32 gros-boutiste) ‖ racine`.
@@ -229,7 +184,7 @@ pub trait Store {
     /// [`StoreError`] si le stockage échoue.
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError>;
 
-    /// Dernière observation retenue pour l'entité, selon l'ordre `(hlc, author)` (D-007).
+    /// Dernière observation retenue pour l'entité, selon l'ordre `(hlc, author)`.
     ///
     /// # Errors
     ///
@@ -252,7 +207,7 @@ pub trait Store {
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError>;
 }
 
-/// Ordonnanceur d'un lien : décide quoi émettre dans la prochaine trame (D-013).
+/// Ordonnanceur d'un lien : décide quoi émettre dans la prochaine trame.
 ///
 /// Une instance par lien. Priorité stricte `Flash` > `Immediate` > `Routine`, avec une
 /// réserve de débit pour `Routine`. Une `obs` en file remplace la précédente de la même
@@ -347,7 +302,7 @@ pub trait Adapter {
     fn publish(&mut self, update: EntityUpdate);
 }
 
-/// Classe `order` : interface **volontairement vide** (D-011).
+/// Classe `order` : interface **volontairement vide**.
 ///
 /// Aucune implémentation n'existe ni ne doit exister dans ce dépôt : aucune logique de
 /// contrôle d'armes ou de décision d'engagement. Toute opération `order` reçue est rejetée
