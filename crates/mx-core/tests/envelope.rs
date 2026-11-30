@@ -51,7 +51,7 @@ fn unit_fields() -> Vec<Value> {
 
 #[test]
 fn a_unit_envelope_encodes_to_its_committed_bytes() {
-    assert_eq!(unit_envelope().encode().expect("forme 0"), unit_bytes());
+    assert_eq!(unit_envelope().encode(), unit_bytes());
 }
 
 #[test]
@@ -127,22 +127,4 @@ fn a_nested_operation_that_breaks_a_rule_is_refused() {
         Envelope::decode(&bytes),
         Err(CodecError::UnsupportedVersion(2))
     );
-}
-
-#[test]
-fn the_batch_forms_are_not_encoded() {
-    let root_signature = Signature([0x55; 64]);
-    let batch = Envelope::Batch {
-        ops: vec![operation()],
-        root_signature,
-    };
-    let proof = Envelope::BatchProof {
-        op: operation(),
-        position: 0,
-        batch_size: 1,
-        siblings: Vec::new(),
-        root_signature,
-    };
-    assert_eq!(batch.encode(), Err(CodecError::UnsupportedForm(1)));
-    assert_eq!(proof.encode(), Err(CodecError::UnsupportedForm(2)));
 }

@@ -32,10 +32,7 @@ fn a_sealed_reference_operation_opens_with_its_op_id_and_unit_attestation() {
         let Envelope::Unit { signature, .. } = seal(&op, &signer).expect("auteur") else {
             panic!("forme 0 attendue");
         };
-        let bytes = seal(&op, &signer)
-            .expect("auteur")
-            .encode()
-            .expect("forme 0");
+        let bytes = seal(&op, &signer).expect("auteur").encode();
         let opened = open_bytes(&bytes).expect("ouverture");
         assert_eq!(opened.id(), op_id(&op));
         assert_eq!(opened.op(), &op);
@@ -89,7 +86,7 @@ proptest! {
         (seed, op) in seed_and_operation(),
     ) {
         let signer = Ed25519Signer::from_seed(seed);
-        let bytes = seal(&op, &signer).expect("auteur").encode().expect("forme 0");
+        let bytes = seal(&op, &signer).expect("auteur").encode();
         let opened = open_bytes(&bytes).expect("ouverture");
         prop_assert_eq!(opened.op(), &op);
         prop_assert_eq!(opened.id(), op_id(&op));
@@ -101,7 +98,7 @@ proptest! {
         at in any::<prop::sample::Index>(),
         replacement in 1_u8..=255,
     ) {
-        let mut bytes = seal(&op, &Ed25519Signer::from_seed(seed)).expect("auteur").encode().expect("forme 0");
+        let mut bytes = seal(&op, &Ed25519Signer::from_seed(seed)).expect("auteur").encode();
         let at = at.index(bytes.len());
         bytes[at] ^= replacement;
         prop_assert!(open_bytes(&bytes).is_err());
@@ -112,10 +109,7 @@ proptest! {
 fn flipping_any_single_bit_of_a_reference_envelope_fails_the_opening() {
     let signer = reference::signer();
     for op in [reference::obs(32), reference::state(32)] {
-        let bytes = seal(&op, &signer)
-            .expect("auteur")
-            .encode()
-            .expect("forme 0");
+        let bytes = seal(&op, &signer).expect("auteur").encode();
         for at in 0..bytes.len() {
             for bit in 0..8 {
                 let mut altered = bytes.clone();

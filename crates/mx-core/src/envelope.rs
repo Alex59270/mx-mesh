@@ -6,24 +6,47 @@ const FORM_BATCH: u64 = 1;
 const FORM_BATCH_PROOF: u64 = 2;
 
 impl Envelope {
-    /// Forme canonique de la forme 0 : `[1, 0, opération, signature]`, l'opération
-    /// imbriquée comme tableau.
-    ///
-    /// # Errors
-    ///
-    /// [`CodecError::UnsupportedForm`] pour un lot, dont l'encodage n'est pas pris en charge.
-    pub fn encode(&self) -> Result<Vec<u8>, CodecError> {
-        match self {
-            Self::Unit { op, signature } => Ok(Value::Array(vec![
-                Value::Unsigned(ENVELOPE_VERSION),
-                Value::Unsigned(FORM_UNIT),
-                op.to_value(),
-                Value::Bytes(signature.0.to_vec()),
-            ])
-            .bytes()),
-            Self::Batch { .. } => Err(CodecError::UnsupportedForm(FORM_BATCH)),
-            Self::BatchProof { .. } => Err(CodecError::UnsupportedForm(FORM_BATCH_PROOF)),
-        }
+    /// Forme canonique : `[1, forme, …]`, l'opération imbriquée comme tableau.
+    pub fn encode(&self) -> Vec<u8> {
+        let head = |form| vec![Value::Unsigned(ENVELOPE_VERSION), Value::Unsigned(form)];
+        let signature = |signature: &Signature| Value::Bytes(signature.0.to_vec());
+        let fields = match self {
+            Self::Unit { op, signature: sig } => {
+                [head(FORM_UNIT), vec![op.to_value(), signature(sig)]]
+            }
+            Self::Batch {
+                ops,
+                root_signature,
+            } => [
+                head(FORM_BATCH),
+                vec![
+                    Value::Array(ops.iter().map(Operation::to_value).collect()),
+                    signature(root_signature),
+                ],
+            ],
+            Self::BatchProof {
+                op,
+                position,
+                batch_size,
+                siblings,
+                root_signature,
+            } => [
+                head(FORM_BATCH_PROOF),
+                vec![
+                    op.to_value(),
+                    Value::Unsigned(u64::from(*position)),
+                    Value::Unsigned(u64::from(*batch_size)),
+                    Value::Array(
+                        siblings
+                            .iter()
+                            .map(|sibling| Value::Bytes(sibling.to_vec()))
+                            .collect(),
+                    ),
+                    signature(root_signature),
+                ],
+            ],
+        };
+        Value::Array(fields.concat()).bytes()
     }
 
     /// Décode une enveloppe donnée sous sa forme canonique, et sous aucune autre. La version
