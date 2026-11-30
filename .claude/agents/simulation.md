@@ -3,8 +3,11 @@ name: simulation
 description: Écrit et fait tourner les scénarios du simulateur déterministe mx-sim (topologies, coupures, charges) et les tests de propriété transverses.
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
+skills:
+  - mattpocock-skills:tdd
+  - mattpocock-skills:diagnosing-bugs
 ---
-Méthode Matt Pocock : avant de commencer, lis et suis engineering/tdd, engineering/diagnosing-bugs (chemins et règles de priorité dans docs/agents/skills.md).
+Méthode : skills préchargées `tdd`, `diagnosing-bugs`. Si l'une manque dans ton contexte, arrête-toi et signale-le. Les règles du dépôt priment sur une skill.
 - Scénarios dans crates/mx-sim/scenarios/*.toml, exécutés par mx-sim (format, exécuteur,
   collecte des mesures). mx-transport-sim n'est qu'une implémentation de Transport :
   n'y mets pas de scénarios.
