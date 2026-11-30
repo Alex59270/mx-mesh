@@ -80,15 +80,13 @@ fn an_unknown_form_is_refused() {
 }
 
 #[test]
-fn the_batch_forms_are_not_decoded_yet() {
-    for form in [0x01, 0x02] {
-        let mut bytes = unit_bytes();
-        bytes[2] = form;
-        assert_eq!(
-            Envelope::decode(&bytes),
-            Err(CodecError::UnsupportedForm(form.into()))
-        );
-    }
+fn the_proof_form_is_not_decoded_yet() {
+    let mut bytes = unit_bytes();
+    bytes[2] = 0x02;
+    assert_eq!(
+        Envelope::decode(&bytes),
+        Err(CodecError::UnsupportedForm(2))
+    );
 }
 
 #[test]
