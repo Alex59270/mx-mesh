@@ -1,0 +1,451 @@
+# Limites de mx : mise à l'épreuve
+
+> Analyse du 2026-11-30, à l'état de `main` après la PR #60 (tranche 1 en cours).
+> Ce document **ne décide rien** : il recense des limites pour nourrir les cadrages
+> (`/grill-with-docs`) et la liste des menaces (`docs/SECURITE.md`, D-064). Une limite
+> retenue devient une décision D-NNN ou une issue ; une limite écartée est justifiée ici.
+
+Chaque limite donne : le **constat** dans le dépôt, l'**état de l'art** (sources en fin de
+document), la **conséquence**, des **pistes**, et son **statut** :
+
+- *connue* : déjà inscrite (risque R-x, décision D-x) ; l'apport ici est un complément ;
+- *nouvelle* : absente des documents du dépôt.
+
+Les calculs marqués « estimation » sont faits ici et restent à confirmer par la mesure
+(issue #15, tranche 2).
+
+## Synthèse
+
+| # | Limite | Gravité | Statut | Tranche concernée |
+|---|---|---|---|---|
+| L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau | 2 (gel du format) |
+| L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) | 2, 15 |
+| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) + nouveau | 3 à 5 |
+| L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau | 2, 4 |
+| L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) | 4 |
+| L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie | 2 |
+| L-7 | Réconciliation par plages : allers-retours sous forte latence | faible | nouvelle | 6 |
+| L-8 | Règle de vérification Ed25519 non spécifiée pour d'autres implémentations | faible | nouvelle | 2 |
+| L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) | 15 |
+| L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle | 3 |
+
+Les trois limites hautes touchent le **format sur le fil** : elles sont à trancher avant le
+gel du format v1 (tranche 2).
+
+---
+
+## L-1 : le budget de trame est déjà presque plein
+
+**Constat.**
+
+- Le surcoût fixe est d'environ 142 o pour une `obs` et 179 o pour un `state` à un parent
+  (R-1, D-033) : auteur 34 o, signature 66 o, 34 o par parent. Une enveloppe « tient » à
+  196 o au plus (D-047).
+- Le code ne borne pas le nombre de parents d'une opération (`crates/mx-core/src/operation.rs`).
+- Un nom d'entité admet 5 segments de 1 à 64 octets (`crates/mx-core/src/lib.rs`), soit
+  environ 330 o au maximum. Aucune règle ne relie la longueur du nom au budget de trame.
+
+**Conséquence** (estimation).
+
+- Un `state` à **deux** têtes concurrentes fait environ 213 o et ne tient plus. Or l'écriture
+  qui fusionne deux branches après une coupure est le cas normal : l'opération la plus grosse
+  arrive au pire moment.
+- Un nom long ne tient jamais, quelle que soit la forme de signature.
+
+**État de l'art.** LoRa en Europe (EU868) plafonne la charge utile à 222 o aux débits rapides
+et à 51 o en SF12, avec 1 % de temps d'émission [LORA-EU868, LORA-LIM]. L'hypothèse de 200 o
+exclut donc les radios les plus contraintes ; D-046 le dit pour le transport, mais pas pour
+le lecteur qui choisit une radio.
+
+**Pistes.**
+
+1. Plafond de parents dans `Operation::new`, avec une règle de fusion en plusieurs
+   opérations quand les têtes sont trop nombreuses.
+2. Longueur maximale de nom déduite du budget (ou dictionnaire de noms : identifiant court
+   sur le fil, nom complet en registre).
+3. Demi-agrégation des signatures EdDSA pour les lots : environ la moitié de la taille
+   [HALF-AGG, HALF-AGG-TIGHT]. Coût : cryptographie non standard, sans bibliothèque mûre.
+4. Écrire dans `INTEGRATION.md` la classe de radios exclue par l'hypothèse de 200 o.
+
+### Décompte octet par octet (forme 0, signature unitaire)
+
+Calculé sur l'encodage réel (`Operation::to_value`, `Envelope::encode`) pour l'`obs` de
+référence de D-033 (`/t1/c42/obs/track/7f3a`, contenu de 64 o). Retombe sur l'estimation de
+D-033 ; à confirmer par la mesure (#15).
+
+| Champ | Octets | Remarque |
+|---|---|---|
+| Signature Ed25519 | 66 | 64 o + en-tête CBOR de 2 o |
+| Clé d'auteur | 34 | clé publique complète |
+| Nom | 23 | texte complet, répété à chaque opération |
+| HLC | 9 | entier CBOR de 64 bits |
+| Versions, classe, priorité, cadres CBOR | 10 | la classe est en double (nom et code) |
+| Contenu | 66 | 64 o + 2 o |
+| **Enveloppe** | **≈ 206** | surcoût ≈ 142 o |
+
+Chaque parent d'un `state` ajoute 34 o. Signature, auteur et nom font environ 70 % du
+surcoût ; seule la signature est incompressible.
+
+### Leviers
+
+Déjà prévus en tranche 2 (D-034) :
+
+| Levier | Gain estimé |
+|---|---|
+| Index court d'auteur attribué par le registre | ≈ −31 o |
+| Théâtre et cellule implicites | ≈ −8 o |
+| Code de classe redondant supprimé | −1 o |
+| Auteur mis en facteur dans un lot | −34 o par opération après la première |
+
+Proposés par cette analyse (à cadrer) :
+
+| Levier | Gain estimé | Contrepartie |
+|---|---|---|
+| Parents tronqués à 16 o | −17 o par parent | marge de collision réduite (128 bits) |
+| Identifiant court d'entité (voir ci-dessous) | ≈ −14 o | dictionnaire de noms |
+| HLC compact (écart à une époque, 6 o) | ≈ −3 o | époque de référence à fixer |
+| Champs bruts de taille fixe au lieu de chaînes d'octets CBOR | ≈ −2 o par champ | écart au CBOR générique |
+| Lot : une signature pour N opérations | 66/N o par opération | attente du lot ; inutile pour un `Flash` isolé |
+
+Estimation avec tous les leviers : `obs` de 64 o ≈ 140 o, `state` à 2 parents ≈ 175 o ;
+les deux tiennent dans 196 o. Tous les leviers changent l'encodage, donc les `OpId` et les
+vecteurs : ils sont à décider **avant le gel du format v1**.
+
+### Étude : nom complet envoyé une fois, identifiant court ensuite
+
+**Principe retenu par le porteur (2026-11-30).** Chaque nœud tient un dictionnaire
+identifiant court → nom complet. La première opération d'une entité (ou une définition
+envoyée à part) porte le nom complet ; les suivantes, l'identifiant court.
+
+**Règle de sûreté.** La signature et l'`OpId` restent calculés sur le **nom complet**
+(forme canonique actuelle). L'identifiant court n'est qu'une compression du fil : le
+récepteur reconstruit le nom avant de vérifier. Un dictionnaire faux ne produit qu'une
+signature invalide (rejet), jamais une donnée mal attribuée.
+
+| # | Risque | Gravité | Parade |
+|---|---|---|---|
+| 1 | Entrée absente (définition perdue, partition, nouveau nœud) : l'opération ne peut pas être vérifiée | haute | Mise en attente et demande ciblée du nom, comme un parent manquant |
+| 2 | Deux nœuds attribuent le même identifiant à deux noms, de part et d'autre d'une partition | haute si compteur | Identifiant **auto-certifiant** : `id = empreinte(nom complet)` tronquée ; aucune coordination |
+| 3 | Collision fabriquée par un nœud hostile (chercher un nom de même empreinte) | moyenne | 8 o (2⁶⁴ essais) plutôt que 6 o (2⁴⁸, faisable, estimation) ; deux noms vus pour un même identifiant → repli sur le nom complet pour cette entité |
+| 4 | Dictionnaire empoisonné (fausse correspondance annoncée) | moyenne | Supprimé par l'identifiant auto-certifiant : la correspondance se recalcule |
+| 5 | Un nœud capturé livre la carte de toute l'organisation s'il garde l'architecture globale | haute | Ne garder que les noms des entités reçues ou relayées ; stockage chiffré ; inscrire dans `docs/SECURITE.md` |
+| 6 | Mémoire (≈ 30 o par nom, ≈ 3 Mo pour 100 000 entités, estimation) ; l'éviction ramène au risque 1 | faible | Éviction des entités inactives d'abord ; un nom oublié est redemandé |
+| 7 | La première opération paie le nom complet ; un nom long ne tient pas dans 196 o | moyenne | Longueur maximale de nom telle que la forme complète tienne, ou définition envoyée juste avant |
+| 8 | Un identifiant stable reste traçable ; la définition passe en clair une fois | faible | Inchangé par rapport à aujourd'hui ; traité par L-2 |
+| 9 | Nouvel état dans le cœur, cas limites | faible | Proptest et scénarios `mx-sim` à dictionnaires désynchronisés |
+
+**Recommandation.** Identifiant de 8 o = empreinte tronquée du nom complet, avec la même
+fonction de hachage que l'`OpId` (voir L-9) ; signature et `OpId` sur le nom complet ;
+identifiant inconnu traité comme un parent manquant ; dictionnaire limité aux noms utiles au
+nœud. Gain ≈ −14 o par opération (23 o → 9 o).
+
+## L-2 : signé n'est pas confidentiel, l'analyse de trafic reste possible
+
+**Constat.** Aucun chiffrement (phases suivantes, `ARCHITECTURE.md` §1). Sur le fil, chaque
+opération expose en clair : le nom (`/théâtre/cellule/classe/type/id`), la priorité, l'HLC et
+la **clé publique de l'auteur**.
+
+**Conséquence.**
+
+- La clé publique est un identifiant stable : elle permet de suivre un nœud dans le temps.
+- La priorité `Flash` signale à un observateur le moment d'un événement urgent.
+- Les noms révèlent l'organisation (théâtres, cellules, types d'entités).
+
+**État de l'art.** Sur les radios P25, les seuls identifiants d'unité en clair suffisent à
+analyser le réseau, et une attaque active localise tous les utilisateurs [P25-BLAZE,
+P25-SCHNEIER]. La parade classique est la sécurité du flux de trafic (masquer présence et
+propriétés des messages) [TRAFFIC-ANALYSIS].
+
+**Pistes.**
+
+1. Faire d'un chiffrement **par lien** (clé de réseau) un prérequis de déploiement, au même
+   titre que R-8 ; mesurer son coût (de l'ordre de 16 o de tag par trame, estimation).
+2. Envisager un chiffrement de l'en-tête (nom, priorité, auteur) distinct du contenu.
+3. Inscrire la menace dans `docs/SECURITE.md`.
+
+## L-3 : clé capturée dans un réseau partitionné
+
+**Constat** (choix acceptés).
+
+- D-027 : chaque clé d'administration suffit seule à enrôler et à révoquer ; une révocation
+  compte même si son auteur est révoqué. Conséquence écrite : « une clé d'administration
+  capturée peut révoquer toutes les autres », échec fermé.
+- D-028 : les opérations d'HLC ≤ horizon restent valides ; l'antidatage sous l'horizon reste
+  possible.
+- Vérifié dans `crates/mx-registry/src/lib.rs` (`admit`, `keep_revocation`) : la
+  révocation ne garde pas son auteur, et le plus petit horizon gagne.
+
+**Conséquences non écrites.**
+
+1. **Déni de service total par une seule clé d'administration.** Révoquer toutes les clés
+   de nœud et toutes les autres clés d'administration à l'horizon 0 coupe tout le théâtre.
+   La seule réparation est de reconfigurer chaque nœud (nouvelle ancre). En réseau partitionné
+   pendant des jours, c'est une indisponibilité de plusieurs jours.
+2. **Enrôlements fantômes antidatés.** Une clé d'administration capturée, puis révoquée avec
+   un horizon h > 0, peut encore signer des enrôlements d'HLC ≤ h : ils restent valides.
+   D-028 confie le choix de h à la prudence de l'administrateur, mais la capture d'une clé
+   d'administration n'a pas de « dernier contact sûr » évident.
+3. **La révocation ne voyage qu'avec la connectivité.** De l'autre côté d'une partition, la
+   clé capturée écrit et est acceptée jusqu'à la reconnexion.
+4. **Bombe de branches (équivoque).** Une clé capturée peut créer des milliers de branches
+   concurrentes sur une entité. Le DAG de hachages garantit la convergence, mais la fusion
+   suivante doit citer des milliers de parents : elle ne tient plus dans une trame (L-1).
+
+**État de l'art.**
+
+- Le graphe de hachages rend les CRDT tolérants aux nœuds byzantins et aux attaques Sybil
+  [BFT-CRDT] : c'est le choix de mx, et il est sain.
+- Ces schémas **tolèrent** l'équivoque sans la détecter ni la sanctionner [EQUIVOCATION,
+  BLOCKLACE].
+- En réseau ad hoc militaire, la littérature conclut qu'une révocation viable exige une forme
+  de vote ou de seuil, et que les listes de révocation ne sont pas toujours disponibles
+  [MANET-REVOCATION, VCER].
+
+**Pistes.**
+
+1. Seuil k sur n **pour la seule révocation d'une clé d'administration** et pour l'horizon 0
+   massif, en gardant une clé seule pour révoquer une clé de nœud (la révocation urgente
+   reste possible). D-027 a écarté le seuil pour toutes les révocations ; ce cas restreint
+   n'a pas été évalué.
+2. Détection d'équivoque : plusieurs têtes concurrentes du même auteur sur la même entité
+   sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
+3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
+
+## L-4 : plafond de dérive HLC et partitions longues
+
+**Constat.** Un HLC reçu au-delà de « maintenant + 5 000 ms » est rejeté
+(`DEFAULT_MAX_DRIFT_MS`, `crates/mx-core/src/hlc.rs`). Le contexte annonce des partitions de
+plusieurs jours sans NTP garanti (`ARCHITECTURE.md` §2). R-7 traite le nœud en avance.
+
+**Conséquences** (estimation).
+
+- **Faux rejet d'un nœud honnête.** Un quartz courant dérive d'environ 20 ppm, soit environ
+  1,7 s par jour. Après environ 3 jours sans synchronisation, l'écart entre deux nœuds
+  honnêtes peut dépasser 5 s : les écritures du nœud en avance sont rejetées.
+- **Contagion.** Un nœud hostile peut avancer de presque 5 s à chaque échange et gagner les
+  arbitrages LWW ; les nœuds honnêtes qui reprennent son HLC propagent cette avance.
+
+**État de l'art.** Pour les horloges de confiance, un nœud compromis peut pousser les nœuds
+honnêtes vers des dates arbitrairement lointaines, par contagion ; la parade est de ne pas
+laisser les messages des pairs régler l'horloge locale [TRIHARD]. Les synchronisations
+byzantines gardent des **bornes** plutôt qu'une valeur [DOUCEUR-HOWELL].
+
+**Pistes.**
+
+1. Mesurer en simulation (`mx-sim`) le taux de faux rejets en fonction de la durée de
+   partition et de la dérive des horloges.
+2. Plafond de dérive fonction du temps écoulé depuis la dernière synchronisation, ou
+   ré-horodatage accepté d'une écriture rejetée.
+3. Borner l'avance que la réception d'un HLC peut imposer à l'horloge locale.
+
+## L-5 : croissance des CRDT `state`
+
+**Constat.** R-10 : les marqueurs de suppression d'un OR-Set ne sont compactés que sous
+stabilité causale, qui n'arrive jamais si un nœud est perdu.
+
+**État de l'art.** La suppression des marqueurs demande une coordination globale ou la
+stabilité causale [CAUSAL-STABILITY] ; les delta-CRDT qui les nettoient quand même risquent
+de devoir retransmettre l'**état complet** [CONFLICTSYNC, DELTA-CRDT]. Les métadonnées
+grandissent en général avec le nombre de répliques [CRDT-OVERVIEW].
+
+**Conséquence.** À 1 kbit/s, une retransmission d'état complet peut durer des heures.
+
+**Piste.** La tranche 4 doit trancher **qui déclare un nœud mort** (décision de gouvernance,
+signée comme une opération de registre ?) pour débloquer la stabilité causale.
+
+## L-6 : pas de voie post-quantique dans 200 o
+
+**Constat.** `ARCHITECTURE.md` §1 note ML-DSA-44 hors budget ; R-9 renvoie un changement de
+primitive au champ `version`.
+
+**État de l'art.** ML-DSA-44 : 2 420 o par signature. FN-DSA-512 (Falcon) : 666 o par
+signature, 897 o de clé publique, norme FIPS 206 non finalisée, signature délicate à
+implémenter en temps constant [FN-DSA-COSE, PQ-SIZES].
+
+**Conséquence.** Aucune signature post-quantique ne tient dans une trame. Le passage ne serait
+pas un changement de `version`, mais un changement de modèle : fragmentation, ou signature
+des seules racines de gros lots. Le format v1 ne doit pas être présenté comme évolutif sur ce
+point.
+
+**Piste.** Écrire, au gel du format, ce que deviendrait le format post-quantique (lots
+obligatoires ? fragmentation ?), même sans l'implémenter.
+
+## L-7 : réconciliation par plages sous forte latence
+
+**Constat.** Réconciliation par plages écrite à la main (P-2), tranche 6 ; chiffre clé n° 2 en
+octets et allers-retours contre `NaiveHeads`.
+
+**État de l'art.** Le nombre **logarithmique d'allers-retours** est l'inconvénient majeur de la
+méthode ; elle échange des allers-retours contre des octets [RBSR, SET-UNION].
+
+**Conséquence.** Sur satellite ou HF (aller-retour de plusieurs secondes), avec des trames de
+200 o qui obligent à découper davantage, le temps de rattrapage peut être dominé par la
+latence, pas par les octets.
+
+**Piste.** Ajouter aux scénarios `mx-sim` de la tranche 6 un lien à forte latence, et mesurer
+le **temps** de rattrapage en plus des octets.
+
+## L-8 : règle de vérification Ed25519 pour une autre implémentation
+
+**Constat.** mx vérifie toutes les signatures avec `verify_strict` d'`ed25519-dalek`
+(D-079), ce qui est cohérent entre nœuds mx.
+
+**État de l'art.** Les bibliothèques Ed25519 divergent sur la validité de certaines signatures
+(vérification avec ou sans cofacteur, ZIP-215, clés faibles) ; la plupart ne suivent pas les
+recommandations récentes [EDDSA-TAMING, EDDSA-NIST]. Les vecteurs 100 à 111 de l'errata de la
+RFC 8032 viennent de ce travail [RFC8032-ERRATA].
+
+**Conséquence.** Un hôte qui réimplémente la vérification dans un autre langage peut juger
+autrement la même opération : deux nœuds ne convergent plus.
+
+**Piste.** Écrire la règle de vérification dans la spécification du format et ajouter les
+vecteurs de l'errata aux tests de `mx-crypto`.
+
+## L-9 : positionnement face à l'existant
+
+**État de l'art.**
+
+- Anduril Lattice Mesh : contrat de production du CDAO [LATTICE-CDAO]. D'après des offres
+  d'emploi (source indirecte) : routage multi-chemins, diffusion par commérage (HyParView,
+  Plumtree), qualité de service par priorité, signature ECDSA, conformité FIPS, chiffrement
+  de bout en bout [LATTICE-JOB].
+- Ditto : CRDT pair à pair sur BLE, Wi-Fi Aware, MANET, SATCOM, greffon ATAK en production
+  [DITTO-ATAK, DITTO-MESH]. Affirmations commerciales.
+
+**Constat.** BLAKE3 ne figure dans aucun référentiel FIPS (R-9) ; il sert à l'`OpId` et au
+Merkle, donc en changer change tous les identifiants. Ed25519 figure dans FIPS 186-5
+(connaissance générale, à vérifier pour le référentiel visé).
+
+**Conséquence.** Le différenciateur crédible de mx est l'ouverture, le déterminisme rejouable
+et des chiffres publiés ; il lui manque le chiffrement et un référentiel cryptographique
+reconnu.
+
+**Piste.** Décider avant le gel du format si l'`OpId` doit utiliser SHA-256 (ou SHA-3) pour
+garder une voie FIPS sans changer de version plus tard.
+
+## L-10 : `VerifiedOp::assume_verified` est publique
+
+**Constat.** `crates/mx-core/src/lib.rs` : `VerifiedOp` est « le seul type admis dans le
+`Store` » (D-025, D-041), mais son seul constructeur, `assume_verified`, est public et ne
+vérifie rien.
+
+**Conséquence.** La garantie repose sur la discipline, pas sur le compilateur : tout crate
+peut fabriquer une opération « vérifiée ».
+
+**Pistes.** Restreindre la construction à `mx-crypto` (jeton de capacité, type scellé, ou
+déplacer `VerifiedOp` dans `mx-crypto`) ; à défaut, un contrôle `xtask` qui interdit l'appel
+hors de `mx-crypto` et des tests.
+
+---
+
+## Ce qui résiste
+
+- Pas d'attaque Sybil : il faut un enrôlement signé par l'ancre.
+- Vérification stricte, sans `verify_batch` (D-079), conforme aux recommandations [EDDSA-TAMING].
+- Arbre de Merkle à séparation de domaine, à l'abri de CVE-2012-2459 (D-020).
+- DAG de hachages : convergence même avec des nœuds byzantins [BFT-CRDT].
+- Zenoh : environ 5 o d'en-tête minimal [ZENOH-OVERHEAD], compatible avec le budget.
+- Les zones grises sont déjà documentées (R-1 à R-15) : ce document les complète.
+
+## Veille : briques existantes par limite
+
+Veille web du 2026-11-30 (extraits et pages, sans lecture du code des projets ; normes
+récentes à confirmer sur leurs pages officielles).
+
+| Limite | Brique | Verdict |
+|---|---|---|
+| L-1 | Compression de contexte à la façon de SCHC (RFC 8724), identifiants issus du registre | s'en inspirer (aucune crate Rust trouvée) |
+| L-2 | AEAD par lien, tag court et nonce dérivé, comme OSCORE (RFC 8613) ou Meshtastic : ≈ 9 à 17 o par trame | s'en inspirer ; MLS, Noise, Reticulum inadaptés au budget |
+| L-3 | FROST (RFC 9591, crate `frost-ed25519`) : signature à seuil qui reste une Ed25519 de 64 o | adopter pour la révocation d'une clé d'administration ; k signatures distinctes ne tiennent plus dès k = 3 |
+| L-3 | Preuve d'équivoque transmissible (deux opérations signées de même prédécesseur) | s'en inspirer |
+| L-4 | Preuve de mensonge chaînée de Roughtime | s'en inspirer ; le protocole (≈ 1 024 o par requête) ne tient pas |
+| L-5 | Instantané « shallow » de Loro, comme point de contrôle signé | s'en inspirer |
+| L-6 | FN-DSA 666 o, ML-DSA 2 420 o ; LMS/XMSS dangereux (état de clé copié sur un nœud capturé) | inadapté ; seule voie : signer la racine des lots |
+| L-7 | Rateless IBLT : ≈ 1,35 × le nombre de différences, ≈ un demi aller-retour | ajouter comme ligne de base en tranche 6 |
+| L-8 | ZIP-215 (seule règle entièrement spécifiée) | à étudier : accepte des encodages non canoniques, vérifier l'effet sur l'`OpId` |
+| L-9 | SHA-256 pour l'`OpId` et le Merkle (même taille que BLAKE3) ; Ed25519 est dans FIPS 186-5 | adopter avant le gel si une voie FIPS est voulue |
+| L-10 | Champ privé, constructeur dans le crate qui vérifie | adopter |
+
+## Veille : projets concurrents
+
+Aucun projet ouvert trouvé ne réunit : signature par opération avec révocation hors ligne,
+opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de partition, mesures
+rejouables, licence utilisable en défense. C'est la niche de mx ; elle est fragile sur
+le budget (L-1) et sur le chiffrement (L-2).
+
+| Projet | Ce qu'il couvre | Écart avec mx |
+|---|---|---|
+| p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche ; pas stable, LoRa non livré |
+| iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
+| Meshtastic | diffusion LoRa signée, 233 o de charge utile | pas d'état fusionné |
+| Reticulum | maillage chiffré bas débit | licence qui exclut la défense |
+| Ditto, Anduril Lattice Mesh | CRDT pair à pair, chiffrement, FIPS (sources commerciales) | fermés |
+| Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
+
+Positionnement suggéré : mx comme couche de confiance au-dessus de Zenoh, Meshtastic ou BPv7,
+pas comme concurrent de ces transports ; lire Meadowcap et p2panda-auth avant la tranche 3 ;
+faire du surcoût par trame, comparé à Meshtastic signé et à iroh-docs, une mesure phare.
+
+## Audit : questionnaire de Heilmeier (2026-11-30)
+
+Verdict d'un examinateur (agent) : **continuer sous condition jusqu'au gel du format v1, puis
+décision formelle** ; confiance moyenne. Questions sans réponse : coût et durée ; aucun
+critère d'abandon. Si la mesure invalide la niche : pivoter vers une spécification ouverte
+avec mesures publiées, ou contribuer à p2panda ou iroh-docs.
+
+Questions ouvertes au porteur, à trancher au cadrage de la tranche 2 :
+
+1. Project Q (HYDRIS) a-t-il exprimé un besoin ? Il conditionne les tranches 9 et 14.
+2. Quel résultat, pour chacun des 4 chiffres clés (D-060), ferait arrêter ?
+3. Chiffrement et voie FIPS : écartés par choix de recherche ou faute de besoin ?
+4. Quel budget en temps, quelle date butoir ?
+5. Si la niche « confiance par opération sous 200 o » ne tient pas après les leviers, que
+   reste-t-il de la thèse ?
+
+## Limites de cette analyse
+
+Recherches faites sur des extraits et résumés, sans lecture intégrale des articles. L-9
+s'appuie en partie sur des sources commerciales et des offres d'emploi. Les tailles et la
+dérive d'horloge sont des estimations à confirmer par la mesure.
+
+## Sources
+
+- [BFT-CRDT] Kleppmann, *Making CRDTs Byzantine Fault Tolerant*, PaPoC 2022 —
+  https://martin.kleppmann.com/papers/bft-crdt-papoc22.pdf
+- [EQUIVOCATION] Jacob et al., *On CRDTs and Equivocation in Byzantine Setups* —
+  https://arxiv.org/pdf/2109.10554
+- [BLOCKLACE] Almeida, Shapiro, *The Blocklace* — https://arxiv.org/html/2402.08068v4
+- [RBSR] Meyer, *Range-Based Set Reconciliation* — https://arxiv.org/abs/2212.13567
+- [SET-UNION] IETF draft, *Set Union* — https://datatracker.ietf.org/doc/html/draft-summermatter-set-union-01
+- [TRIHARD] *TriHaRd: Higher Resilience for TEE Trusted Time* — https://arxiv.org/html/2512.10732v1
+- [DOUCEUR-HOWELL] Douceur, Howell, MSR-TR-2003-67 —
+  https://microsoft.com/en-us/research/wp-content/uploads/2016/02/tr-2003-67.pdf
+- [EDDSA-TAMING] Chalkias, Garillot, Nikolaenko, *Taming the many EdDSAs* —
+  https://eprint.iacr.org/2020/1244
+- [EDDSA-NIST] Présentation NIST — https://csrc.nist.gov/Presentations/2023/taming-the-many-eddsas
+- [RFC8032-ERRATA] https://rfc-editor.org/errata/rfc8032
+- [HALF-AGG] Chalkias et al., *Non-interactive half-aggregation of EdDSA* —
+  https://eprint.iacr.org/2021/350
+- [HALF-AGG-TIGHT] Chen, Zhao, 2022 — https://eprint.iacr.org/2022/222
+- [CAUSAL-STABILITY] Bauwens, *From Causality to Stability* —
+  https://soft.vub.ac.be/~jibauwen/publications/mplr20-from-causality-to-stability-jimbauwens.pdf
+- [CONFLICTSYNC] *ConflictSync* — https://arxiv.org/pdf/2505.01144
+- [DELTA-CRDT] Almeida et al., *Efficient State-based CRDTs by Delta-Mutation* —
+  https://arxiv.org/pdf/1410.2803
+- [CRDT-OVERVIEW] Preguiça, *CRDTs: An Overview* — https://arxiv.org/pdf/1806.10254
+- [FN-DSA-COSE] IETF draft, *FN-DSA for JOSE and COSE* —
+  https://www.ietf.org/archive/id/draft-ietf-cose-falcon-03.html
+- [PQ-SIZES] https://guptadeepak.com/post-quantum-key-and-signature-sizes/
+- [LORA-EU868] https://www.thethingsnetwork.org/docs/lorawan/regional-parameters/eu868/
+- [LORA-LIM] https://www.thethingsnetwork.org/docs/lorawan/limitations/
+- [ZENOH-OVERHEAD] https://zenoh.io/blog/2021-07-05-zenoh-overhead/
+- [P25-BLAZE] https://mattblaze.org/blog/p25
+- [P25-SCHNEIER] https://www.schneier.com/blog/archives/2011/08/security_flaws.html
+- [TRAFFIC-ANALYSIS] https://en.wikipedia.org/wiki/Traffic_analysis
+- [MANET-REVOCATION] *Revocation of User Certificates in a Military Ad Hoc Network* —
+  https://enigma.unb.br/index.php/enigma/article/download/14/8
+- [VCER] https://par.nsf.gov/servlets/purl/10386941
+- [LATTICE-CDAO] https://www.asdnews.com/news/defense/2024/12/03/cdao-awards-anduril-production-agreement-deliver-edge-data-mesh
+- [LATTICE-JOB] https://builtin.com/job/senior-software-engineer-data-distribution/8904098
+- [DITTO-ATAK] https://www.ditto.com/blog/now-mission-ready-v1-of-the-edge-sync-plugin-for-atak-deploys-may-2025
+- [DITTO-MESH] https://www.ditto.com/solutions/peer-to-peer-mesh-networking
