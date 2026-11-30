@@ -7,8 +7,9 @@ use std::hint::black_box;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use mx_core::{Envelope, Operation};
+use mx_core::Envelope;
 use mx_crypto::{open, open_all, open_batch, open_proof, seal, seal_batch, seal_batch_proof};
+use reference::Kind;
 
 #[expect(
     dead_code,
@@ -21,7 +22,6 @@ mod stats;
 
 const RUNS: usize = 5;
 const MEASURES: usize = 1_000;
-const GROUP_SIZES: [usize; 2] = [10, 50];
 
 struct Line {
     label: String,
@@ -76,6 +76,21 @@ fn command(program: &str, args: &[&str]) -> String {
         .map_or_else(|| "inconnu".to_owned(), |text| text.trim().to_owned())
 }
 
+fn cpu_model() -> String {
+    if let Ok(identifier) = std::env::var("PROCESSOR_IDENTIFIER") {
+        return identifier;
+    }
+    std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|info| {
+            info.lines()
+                .find(|line| line.starts_with("model name"))
+                .and_then(|line| line.split_once(':'))
+                .map(|(_, name)| name.trim().to_owned())
+        })
+        .unwrap_or_else(|| command("sysctl", &["-n", "machdep.cpu.brand_string"]))
+}
+
 fn header() {
     let features = include_str!("../../../Cargo.toml")
         .lines()
@@ -92,6 +107,7 @@ fn header() {
         }
     );
     println!("compilateur : {}", command("rustc", &["-V"]));
+    println!("processeur : {}", cpu_model());
     println!(
         "machine : {} {}, {} threads logiques",
         std::env::consts::OS,
@@ -102,9 +118,9 @@ fn header() {
     println!("{RUNS} exécutions de {MEASURES} mesures ; durées par opération, en microsecondes\n");
 }
 
-fn bench_kind(name: &str, content_len: usize, ops_of: fn(usize, usize) -> Vec<Operation>) {
+fn bench_kind(name: &str, content_len: usize, kind: Kind) {
     let signer = reference::signer();
-    let single = ops_of(content_len, 1);
+    let single = reference::batch(kind, content_len, 1);
     let Some(op) = single.first() else { return };
     let tag = format!("{name} {content_len} o");
 
@@ -123,8 +139,8 @@ fn bench_kind(name: &str, content_len: usize, ops_of: fn(usize, usize) -> Vec<Op
         },
     ));
 
-    for n in GROUP_SIZES {
-        let ops = ops_of(content_len, n);
+    for n in reference::BATCH_SIZES.into_iter().filter(|&n| n > 1) {
+        let ops = reference::batch(kind, content_len, n);
         let divisor = u32::try_from(n).expect("N petit");
         let unit_envelopes: Vec<Envelope> = ops
             .iter()
@@ -172,7 +188,7 @@ fn bench_kind(name: &str, content_len: usize, ops_of: fn(usize, usize) -> Vec<Op
 fn main() {
     header();
     for content_len in reference::CONTENT_LENS {
-        bench_kind("obs", content_len, reference::batch_obs);
-        bench_kind("state", content_len, reference::batch_state);
+        bench_kind("obs", content_len, Kind::Obs);
+        bench_kind("state", content_len, Kind::State);
     }
 }

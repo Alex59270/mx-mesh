@@ -61,9 +61,17 @@ fn a_unit_row_is_the_exact_size_of_the_sealed_envelope() {
             row.overhead.to_string(),
             format!("{}.0", row.envelope_len - content_len)
         );
-        assert_eq!(row.fits, reference::tient(row.envelope_len));
         assert_eq!(row.frames, None);
     }
+}
+
+#[test]
+fn a_unit_obs_of_32_bytes_fits_and_one_of_64_bytes_does_not() {
+    let rows = rows();
+    let small = find(&rows, Kind::Obs, 32, Form::Unit, 1);
+    let large = find(&rows, Kind::Obs, 64, Form::Unit, 1);
+    assert_eq!((small.envelope_len, small.fits), (174, true));
+    assert_eq!((large.envelope_len, large.fits), (206, false));
 }
 
 #[test]
@@ -79,12 +87,13 @@ const EXPECTED_OBS_64_UNIT_ENVELOPE: usize = 206;
 fn a_batch_row_spreads_the_envelope_over_its_operations_and_counts_frames() {
     let rows = rows();
     let signer = reference::signer();
-    let ops = reference::batch_state(64, 10);
+    let ops = reference::batch(Kind::State, 64, 10);
     let envelope = seal_batch(&ops, &signer).expect("lot").encode().len();
     let row = find(&rows, Kind::State, 64, Form::Batch, 10);
     assert_eq!(row.envelope_len, envelope);
-    assert_eq!(row.frames, Some(envelope.div_ceil(196)));
-    assert_eq!(row.fits, envelope <= 196);
+    assert_eq!(envelope, 1810);
+    assert_eq!(row.frames, Some(10));
+    assert!(!row.fits);
     let tenths = envelope - 10 * 64;
     assert_eq!(
         row.overhead.to_string(),
@@ -96,7 +105,7 @@ fn a_batch_row_spreads_the_envelope_over_its_operations_and_counts_frames() {
 fn a_proof_row_reports_median_and_maximum_over_all_positions() {
     let rows = rows();
     let signer = reference::signer();
-    let ops = reference::batch_obs(32, 10);
+    let ops = reference::batch(Kind::Obs, 32, 10);
     let mut overheads: Vec<usize> = (0..10)
         .map(|position| {
             let envelope = seal_batch_proof(&ops, position, &signer).expect("position");
@@ -125,13 +134,8 @@ fn a_proof_of_a_single_operation_batch_has_equal_median_and_maximum() {
 #[test]
 fn the_verdict_is_bad_when_the_unit_obs_of_64_bytes_exceeds_196_bytes() {
     let rows = rows();
-    let row = find(&rows, Kind::Obs, 64, Form::Unit, 1);
-    let expected = if row.envelope_len <= 196 {
-        Verdict::Good
-    } else {
-        Verdict::Bad
-    };
-    assert_eq!(table::verdict(&rows), expected);
+    assert_eq!(find(&rows, Kind::Obs, 64, Form::Unit, 1).envelope_len, 206);
+    assert_eq!(table::verdict(&rows), Verdict::Bad);
 }
 
 #[test]

@@ -32,53 +32,49 @@ fn author() -> PublicKey {
     signer().public_key()
 }
 
-/// Opération `obs` de rang `index` : seul le compteur de l'HLC change, la taille reste celle
-/// de l'opération de référence.
-fn obs_at(content_len: usize, index: u64) -> Operation {
-    Operation::new(
-        "/t1/c42/obs/track/7f3a".parse().expect("nom de référence"),
-        Vec::new(),
-        Hlc::from_raw(HLC_2026 + index),
-        author(),
-        Priority::Routine,
-        vec![CONTENT_BYTE; content_len],
-    )
-    .expect("obs sans parent")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Obs,
+    State,
 }
 
-fn state_at(content_len: usize, index: u64) -> Operation {
+/// Opération de référence de rang `index` : seul le compteur de l'HLC change, la taille reste
+/// celle de l'opération de référence.
+fn op_at(kind: Kind, content_len: usize, index: u64) -> Operation {
+    let (name, parents, priority) = match kind {
+        Kind::Obs => ("/t1/c42/obs/track/7f3a", Vec::new(), Priority::Routine),
+        Kind::State => (
+            "/t1/c42/state/track/7f3a",
+            vec![OpId([0x33; 32])],
+            Priority::Immediate,
+        ),
+    };
     Operation::new(
-        "/t1/c42/state/track/7f3a"
-            .parse()
-            .expect("nom de référence"),
-        vec![OpId([0x33; 32])],
+        name.parse().expect("nom de référence"),
+        parents,
         Hlc::from_raw(HLC_2026 + index),
         author(),
-        Priority::Immediate,
+        priority,
         vec![CONTENT_BYTE; content_len],
     )
-    .expect("state à un parent")
+    .expect("parents conformes à la classe")
 }
 
 pub(crate) fn obs(content_len: usize) -> Operation {
-    obs_at(content_len, 0)
+    op_at(Kind::Obs, content_len, 0)
 }
 
 pub(crate) fn state(content_len: usize) -> Operation {
-    state_at(content_len, 0)
+    op_at(Kind::State, content_len, 0)
 }
 
-/// `n` opérations `obs` d'`OpId` distincts, la première étant [`obs`].
-pub(crate) fn batch_obs(content_len: usize, n: usize) -> Vec<Operation> {
-    (0..n)
-        .zip(0u64..)
-        .map(|(_, index)| obs_at(content_len, index))
-        .collect()
-}
-
-pub(crate) fn batch_state(content_len: usize, n: usize) -> Vec<Operation> {
-    (0..n)
-        .zip(0u64..)
-        .map(|(_, index)| state_at(content_len, index))
-        .collect()
+/// `n` opérations d'`OpId` distincts, la première étant [`obs`] ou [`state`].
+pub(crate) fn batch(kind: Kind, content_len: usize, n: usize) -> Vec<Operation> {
+    let mut ops = Vec::with_capacity(n);
+    let mut index = 0;
+    while ops.len() < n {
+        ops.push(op_at(kind, content_len, index));
+        index += 1;
+    }
+    ops
 }

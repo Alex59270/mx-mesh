@@ -1,17 +1,11 @@
 use std::fmt;
 
-use mx_core::Operation;
 use mx_crypto::{seal, seal_batch, seal_batch_proof, SealError};
 
+pub(crate) use crate::reference::Kind;
 use crate::reference::{self, BATCH_SIZES, CONTENT_LENS};
 
 const VERDICT_CONTENT_LEN: usize = 64;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Obs,
-    State,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Form {
@@ -86,10 +80,7 @@ pub(crate) fn rows() -> Result<Vec<Row>, SealError> {
                 frames: None,
             });
             for n in BATCH_SIZES {
-                let ops: Vec<Operation> = match kind {
-                    Kind::Obs => reference::batch_obs(content_len, n),
-                    Kind::State => reference::batch_state(content_len, n),
-                };
+                let ops = reference::batch(kind, content_len, n);
                 let envelope_len = seal_batch(&ops, &signer)?.encode().len();
                 rows.push(Row {
                     kind,
