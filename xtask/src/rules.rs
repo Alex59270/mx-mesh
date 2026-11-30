@@ -1,4 +1,5 @@
-//! La règle de dépendance du cœur.
+//! La règle de dépendance du cœur, écrite dans `docs/DECISIONS.md` : listes blanches, liste
+//! noire et appels à `assume_verified`.
 
 use crate::calls::{self, Finding};
 use crate::metadata::{Dependency, Kind, Member, Workspace};
@@ -17,8 +18,8 @@ const CORE: [&str; 10] = [
     "mx-engine",
 ];
 
-/// Liste blanche des dépendances directes normales, internes et externes : exactement le
-/// tableau de la règle. Un crate du cœur absent d'ici n'a droit à aucune dépendance : il
+/// Liste blanche des dépendances directes normales, internes et externes : exactement la
+/// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune dépendance : il
 /// ajoute sa ligne quand il déclare la première.
 const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-core", &["minicbor", "thiserror"]),

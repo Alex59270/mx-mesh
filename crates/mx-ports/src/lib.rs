@@ -13,6 +13,8 @@
 //!
 //! L'encodage n'est pas un port : ce sont des fonctions de `mx-core`.
 //!
+//! Le contrat est figé : `tests/contract.rs` et `tests/vocabulary.rs` le protègent.
+//!
 //! Règles communes :
 //!
 //! - **Synchrones, sans entrées-sorties cachées dans le cœur**. Le temps arrive en
@@ -128,7 +130,12 @@ pub enum TransportError {
     Unreachable,
     /// Trame que le transport ne peut pas émettre sans fragmentation.
     #[error("trame de {len} octets, le lien en accepte {max}")]
-    FrameTooLarge { len: usize, max: usize },
+    FrameTooLarge {
+        /// Taille de la trame, en octets.
+        len: usize,
+        /// Taille maximale que le lien accepte, en octets.
+        max: usize,
+    },
     #[error("transport fermé")]
     Closed,
 }

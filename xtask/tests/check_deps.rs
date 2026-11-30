@@ -1,5 +1,5 @@
 //! `check-deps` jugé sur son code de sortie, contre le vrai workspace et contre des
-//! workspaces d'essai qui violent chacun une règle.
+//! workspaces d'essai qui violent chacun une règle de dépendance (`docs/DECISIONS.md`).
 
 use std::collections::HashMap;
 use std::fs;

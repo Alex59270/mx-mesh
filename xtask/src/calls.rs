@@ -7,7 +7,10 @@
 //! (`[lib] path`, `build`…), un `mod` qui se résout vers un fichier non lu.
 //!
 //! Les sources sont analysées par `syn` : commentaires et chaînes ne comptent pas, la
-//! définition de la fonction non plus. Tout élément nommé `assume_verified` utilisé dans une
+//! définition de la fonction non plus.
+//!
+//! `include!` est refusé même pour un fichier généré dans `OUT_DIR` : le contrôle ne lit pas ce
+//! fichier. Une macro locale nommée `include` donne un faux positif. Tout élément nommé `assume_verified` utilisé dans une
 //! expression ou dans les jetons d'une macro compte, quel que soit son type.
 
 use std::fs;

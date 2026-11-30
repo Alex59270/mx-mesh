@@ -93,8 +93,8 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
   du nom (D-023).
 - **HLC** : le temps Unix (`UnixMillis`) est passé en paramètre ; un HLC reçu au-delà de
   `maintenant + dérive` (5 000 ms par défaut) est rejeté (D-008, D-022).
-- **Identifiant d'opération** : `OpId = BLAKE3(contexte ‖ cbor(op))`, avec séparation de
-  domaine (D-005).
+- **Identifiant d'opération** : `OpId = blake3::derive_key("mx/v1/op-id", cbor(op))`, séparation
+  de domaine native de BLAKE3 (D-005, D-039).
 - **Enveloppe** : `[version d'enveloppe, forme, …]`, versionnée indépendamment de
   l'opération (D-019). Trois **formes de signature** (D-018) :
   - **signature unitaire** (par défaut) : Ed25519 sur `contexte ‖ OpId` ;
@@ -220,7 +220,7 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 
 | Crate | Responsabilité | Dépendances autorisées | Tranche |
 |---|---|---|---|
-| `mx-core` | types du domaine (`EntityName`, `Operation`, `Envelope`, `SignedOp`, `VerifiedOp`, `OpMeta`, `Hlc`, `UnixMillis`, `Millis`, `DataClass`, `Priority`, `OpId`, `NodeId`, `Signature`), validation des noms, HLC, encodage et décodage canoniques de l'opération, de l'enveloppe et des valeurs génériques, `CodecError` (D-017, D-019, D-021, D-022) | `minicbor`, `thiserror` | 1 (déclarés en 0 dans `mx-model`) |
+| `mx-core` | types du domaine (`EntityName`, `Operation`, `Envelope`, `Attestation`, `VerifiedOp`, `OpMeta`, `Hlc`, `UnixMillis`, `Millis`, `DataClass`, `Priority`, `OpId`, `PublicKey`, `NodeId`, `Signature`), validation des noms, HLC, encodage et décodage canoniques de l'opération, de l'enveloppe et des valeurs génériques, `CodecError` (D-017, D-019, D-021, D-022) | `minicbor`, `thiserror` | 1 (déclarés en 0 dans `mx-model`) |
 | `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent | `mx-core` | 1 (déclarés en 0) |
 | `mx-crypto` | `Signer`, `OpId` (BLAKE3), signature unitaire, vérification stricte et groupée, arbre de Merkle, lot entier et lot avec preuve (D-018, D-020, D-024) | `mx-core`, `mx-ports`, `blake3`, `ed25519-dalek` 3 | 1 |
 | `mx-registry` | registre de clés : enrôlements, révocations, horizon, requête d'autorisation (D-026 à D-029) | `mx-core`, `mx-crypto` | 1 |
@@ -269,7 +269,7 @@ trait est documenté. Contrat provisoire, figé à la tranche 1. Résumé :
 // (D-017, D-031).
 
 pub trait Signer {
-    fn node_id(&self) -> NodeId;
+    fn public_key(&self) -> PublicKey;
     fn sign(&self, msg: &[u8]) -> Signature;
 }
 // La vérification est une fonction pure de mx-crypto, pas un port.
