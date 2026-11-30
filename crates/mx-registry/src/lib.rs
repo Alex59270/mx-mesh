@@ -73,7 +73,8 @@ pub enum RegistryError {
 
 /// Registre de clés d'un théâtre.
 ///
-/// Ne retient que des opérations entrées par [`Registry::admit`] : une violation est une
+/// Ne retient que des opérations entrées par [`Registry::admit`] ou réunies par
+/// [`Registry::merge`] : une violation est une
 /// erreur et le registre reste inchangé. La validité est évaluée à la requête, pas à
 /// l'entrée : l'état ne dépend pas de l'ordre de réception.
 #[derive(Debug, Clone, PartialEq, Eq)]

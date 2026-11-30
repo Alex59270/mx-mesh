@@ -62,8 +62,8 @@ fn the_committed_enrolment_opens_and_is_admitted() {
     assert!(!registry.is_authorized(&OUTSIDER.public(), Hlc::from_raw(0)));
 }
 
-/// Révocation de la même clé, même auteur, d'horizon 2026-01-01T00:00:00Z, écrite à l'HLC
-/// suivant ; calculée de la même façon.
+/// Révocation de la même clé, même auteur, d'horizon 2026-01-01T00:00:00Z, écrite une
+/// milliseconde après l'horizon ; calculée de la même façon.
 mod revocation {
     use super::*;
 

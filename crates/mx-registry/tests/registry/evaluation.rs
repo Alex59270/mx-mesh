@@ -37,7 +37,7 @@ fn an_enrolment_counts_only_if_its_author_was_not_revoked_at_its_hlc() {
 }
 
 #[test]
-fn an_enrolment_by_a_fully_cut_author_is_made_valid_by_another_enrolment() {
+fn an_enrolment_by_a_fully_cut_author_is_ignored_but_another_enrolment_authorizes_the_key() {
     let mut registry = registry();
     registry
         .admit(&revocation(ADMIN_B, 0).signed_by(ADMIN_A))
