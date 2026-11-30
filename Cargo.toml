@@ -19,6 +19,7 @@ rust-version = "1.90"
 [workspace.dependencies]
 mx-core = { path = "crates/mx-core" }
 mx-ports = { path = "crates/mx-ports" }
+mx-crypto = { path = "crates/mx-crypto" }
 thiserror = "2"
 # Encodage CBOR (D-004, D-021).
 minicbor = { version = "2.3", features = ["alloc"] }

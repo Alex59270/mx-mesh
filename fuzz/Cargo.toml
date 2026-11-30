@@ -11,6 +11,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 mx-core = { path = "../crates/mx-core" }
 mx-crypto = { path = "../crates/mx-crypto" }
+mx-ports = { path = "../crates/mx-ports" }
+mx-registry = { path = "../crates/mx-registry" }
 
 [workspace]
 
@@ -38,6 +40,13 @@ bench = false
 [[bin]]
 name = "open_envelope"
 path = "fuzz_targets/open_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "registry_content"
+path = "fuzz_targets/registry_content.rs"
 test = false
 doc = false
 bench = false

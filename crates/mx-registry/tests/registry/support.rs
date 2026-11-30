@@ -1,0 +1,105 @@
+//! Opérations de test : scellées puis ouvertes par `mx-crypto`, jamais construites à la main.
+
+use mx_core::{Hlc, Operation, Priority, PublicKey, VerifiedOp};
+use mx_crypto::{open, seal, Ed25519Signer};
+
+/// Clés publiques des graines `[octet; 32]`, calculées à part avec `cryptography` : un
+/// signataire de la mauvaise graine ferait échouer `seal`.
+pub(crate) const ADMIN_A: Key = Key(
+    0xa1,
+    "bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a5",
+);
+pub(crate) const ADMIN_B: Key = Key(
+    0xa2,
+    "65e8f9b0bc6eae124169f0576f97362d295a8cf5f770b45e14357ce647d33eec",
+);
+pub(crate) const NODE: Key = Key(
+    0x01,
+    "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+);
+pub(crate) const OTHER_NODE: Key = Key(
+    0x02,
+    "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+);
+pub(crate) const OUTSIDER: Key = Key(
+    0xee,
+    "814722de71c5b14e748dff322ae7f7c415cee558766495292cd6c4c0a6a9df28",
+);
+
+/// Les huit points d'ordre faible d'Ed25519.
+pub(crate) const WEAK_KEYS: [&str; 8] = [
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+];
+
+/// Graine et clé publique en hexadécimal.
+#[derive(Clone, Copy)]
+pub(crate) struct Key(pub(crate) u8, pub(crate) &'static str);
+
+impl Key {
+    pub(crate) fn public(self) -> PublicKey {
+        public_key(self.1)
+    }
+
+    pub(crate) fn hex(self) -> &'static str {
+        self.1
+    }
+}
+
+pub(crate) fn public_key(hex: &str) -> PublicKey {
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hexadécimal"))
+        .collect();
+    PublicKey(bytes.try_into().expect("32 octets"))
+}
+
+/// Contenu d'un enrôlement : `{0: 0}`.
+pub(crate) const ENROL_PAYLOAD: [u8; 3] = [0xa1, 0x00, 0x00];
+
+pub(crate) fn name(theatre: &str, target_hex: &str) -> String {
+    format!("/{theatre}/_mx/state/key/{target_hex}")
+}
+
+/// Une opération de registre que l'on peut dégrader champ par champ.
+pub(crate) struct Draft {
+    pub(crate) name: String,
+    pub(crate) priority: Priority,
+    pub(crate) payload: Vec<u8>,
+    pub(crate) hlc: u64,
+    pub(crate) parents: Vec<mx_core::OpId>,
+}
+
+pub(crate) fn enrolment(target: Key) -> Draft {
+    Draft {
+        name: name("t1", target.hex()),
+        priority: Priority::Flash,
+        payload: ENROL_PAYLOAD.to_vec(),
+        hlc: 1_000,
+        parents: Vec::new(),
+    }
+}
+
+impl Draft {
+    /// Scellée par `author`, ouverte par `mx-crypto`.
+    pub(crate) fn signed_by(self, author: Key) -> VerifiedOp {
+        let signer = Ed25519Signer::from_seed([author.0; 32]);
+        let op = Operation::new(
+            self.name.parse().expect("nom conforme"),
+            self.parents,
+            Hlc::from_raw(self.hlc),
+            author.public(),
+            self.priority,
+            self.payload,
+        )
+        .expect("opération valide");
+        let envelope = seal(&op, &signer).expect("auteur du signataire");
+        open(envelope).expect("signature valide")
+    }
+}

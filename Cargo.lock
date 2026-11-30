@@ -383,6 +383,11 @@ dependencies = [
 [[package]]
 name = "mx-registry"
 version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-crypto",
+ "thiserror",
+]
 
 [[package]]
 name = "mx-sched"
