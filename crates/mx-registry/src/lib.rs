@@ -62,8 +62,13 @@ pub enum RegistryError {
     AdministrationKey(PublicKey),
     #[error("contrôle de la clé visée impossible : {0}")]
     Probe(OperationError),
-    #[error("registres de théâtre ou d'ancre différents")]
-    MismatchedRegistry,
+    #[error("théâtre {found:?} au lieu de {expected:?}")]
+    MismatchedTheatre { expected: String, found: String },
+    #[error("ancre {found:?} au lieu de {expected:?}")]
+    MismatchedAnchor {
+        expected: BTreeSet<PublicKey>,
+        found: BTreeSet<PublicKey>,
+    },
 }
 
 /// Registre de clés d'un théâtre.
@@ -141,17 +146,9 @@ impl Registry {
                 if self.anchor.contains(&target) {
                     return Err(RegistryError::AdministrationKey(target));
                 }
-                self.enrolments
-                    .entry(target)
-                    .or_default()
-                    .insert((op.author(), op.hlc()));
+                self.keep_enrolment(target, op.author(), op.hlc());
             }
-            Content::Revocation(horizon) => {
-                self.revocations
-                    .entry(target)
-                    .and_modify(|kept| *kept = (*kept).min(horizon))
-                    .or_insert(horizon);
-            }
+            Content::Revocation(horizon) => self.keep_revocation(target, horizon),
         }
         Ok(())
     }
@@ -161,30 +158,37 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// [`RegistryError::MismatchedRegistry`] si le théâtre ou l'ancre diffèrent ; `self`
-    /// reste inchangé.
+    /// [`RegistryError::MismatchedTheatre`] ou [`RegistryError::MismatchedAnchor`] si le
+    /// théâtre ou l'ancre de `other` diffèrent ; `self` reste inchangé.
     pub fn merge(&mut self, other: &Self) -> Result<(), RegistryError> {
-        if self.theatre != other.theatre || self.anchor != other.anchor {
-            return Err(RegistryError::MismatchedRegistry);
+        if self.theatre != other.theatre {
+            return Err(RegistryError::MismatchedTheatre {
+                expected: self.theatre.clone(),
+                found: other.theatre.clone(),
+            });
+        }
+        if self.anchor != other.anchor {
+            return Err(RegistryError::MismatchedAnchor {
+                expected: self.anchor.clone(),
+                found: other.anchor.clone(),
+            });
         }
         for (target, enrolments) in &other.enrolments {
-            self.enrolments
-                .entry(*target)
-                .or_default()
-                .extend(enrolments.iter().copied());
+            for (author, hlc) in enrolments {
+                self.keep_enrolment(*target, *author, *hlc);
+            }
         }
         for (target, horizon) in &other.revocations {
-            self.revocations
-                .entry(*target)
-                .and_modify(|kept| *kept = (*kept).min(*horizon))
-                .or_insert(*horizon);
+            self.keep_revocation(*target, *horizon);
         }
         Ok(())
     }
 
-    /// Vrai si `key` a un enrôlement dont l'auteur n'était pas révoqué à son HLC, et si
-    /// `hlc` ne dépasse pas l'horizon de révocation de `key`. Faux pour une clé
-    /// d'administration.
+    /// Vrai si `key` n'est pas une clé d'administration, n'est pas révoquée à `hlc`, et a
+    /// au moins un enrôlement dont l'auteur n'était pas révoqué à l'HLC de cet enrôlement.
+    ///
+    /// Une clé est révoquée à `hlc` si elle a une révocation et que son plus petit horizon
+    /// est 0 (même pour `hlc` 0) ou strictement inférieur à `hlc`.
     #[must_use]
     pub fn is_authorized(&self, key: &PublicKey, hlc: Hlc) -> bool {
         !self.anchor.contains(key)
@@ -194,6 +198,20 @@ impl Registry {
                     .iter()
                     .any(|(author, at)| !self.is_revoked_at(author, *at))
             })
+    }
+
+    fn keep_enrolment(&mut self, target: PublicKey, author: PublicKey, hlc: Hlc) {
+        self.enrolments
+            .entry(target)
+            .or_default()
+            .insert((author, hlc));
+    }
+
+    fn keep_revocation(&mut self, target: PublicKey, horizon: Hlc) {
+        self.revocations
+            .entry(target)
+            .and_modify(|kept| *kept = (*kept).min(horizon))
+            .or_insert(horizon);
     }
 
     fn is_revoked_at(&self, key: &PublicKey, hlc: Hlc) -> bool {

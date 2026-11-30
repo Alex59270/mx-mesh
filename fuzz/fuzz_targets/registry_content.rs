@@ -28,5 +28,6 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(value.encode().expect("profondeur"), data);
         let mut merged = registry.clone();
         merged.merge(&registry).expect("même théâtre et même ancre");
-        assert_eq!(merged, registry);    }
+        assert_eq!(merged, registry);
+    }
 });

@@ -86,6 +86,15 @@ pub(crate) fn enrolment(target: Key) -> Draft {
     }
 }
 
+/// Registre du théâtre `t1` aux deux clés d'administration `ADMIN_A` et `ADMIN_B`.
+pub(crate) fn registry() -> mx_registry::Registry {
+    mx_registry::Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public()]).expect("théâtre valide")
+}
+
+pub(crate) fn authorized(registry: &mx_registry::Registry, key: Key, hlc: u64) -> bool {
+    registry.is_authorized(&key.public(), Hlc::from_raw(hlc))
+}
+
 /// Révocation de `target` : `{0: 1, 1: horizon}`.
 pub(crate) fn revocation(target: Key, horizon: u64) -> Draft {
     let mut payload = vec![0xa2, 0x00, 0x01, 0x01];
@@ -95,6 +104,10 @@ pub(crate) fn revocation(target: Key, horizon: u64) -> Draft {
         0x100..=0xffff => {
             payload.push(0x19);
             payload.extend(u16::try_from(horizon).expect("deux octets").to_be_bytes());
+        }
+        0x1_0000..=0xffff_ffff => {
+            payload.push(0x1a);
+            payload.extend(u32::try_from(horizon).expect("quatre octets").to_be_bytes());
         }
         _ => {
             payload.push(0x1b);

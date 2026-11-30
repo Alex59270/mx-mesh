@@ -1,13 +1,9 @@
 use super::support::{
-    enrolment, name, public_key, Draft, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE, OUTSIDER,
-    WEAK_KEYS,
+    enrolment, name, public_key, registry, Draft, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
+    OUTSIDER, WEAK_KEYS,
 };
 use mx_core::{DataClass, Hlc, NameError, Priority, PublicKey};
 use mx_registry::{Registry, RegistryError};
-
-fn registry() -> Registry {
-    Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public()]).expect("théâtre valide")
-}
 
 /// La violation est refusée avec cette erreur, et le registre reste tel qu'il était.
 #[track_caller]

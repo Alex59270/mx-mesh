@@ -1,16 +1,8 @@
 use super::support::{
-    enrolment, name, revocation, Draft, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE, WEAK_KEYS,
+    authorized, enrolment, name, registry, revocation, Draft, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
+    WEAK_KEYS,
 };
-use mx_core::Hlc;
 use mx_registry::{Registry, RegistryError};
-
-fn registry() -> Registry {
-    Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public()]).expect("théâtre valide")
-}
-
-fn authorized(registry: &Registry, key: Key, hlc: u64) -> bool {
-    registry.is_authorized(&key.public(), Hlc::from_raw(hlc))
-}
 
 #[test]
 fn a_revocation_counts_even_when_its_author_is_revoked() {
@@ -84,13 +76,21 @@ fn two_administration_keys_revoking_each_other_are_both_revoked() {
 }
 
 #[test]
-fn a_revocation_may_target_an_administration_key_which_stays_unauthorized() {
+fn a_revocation_may_target_an_administration_key_whose_later_enrolments_then_stop_counting() {
     let mut registry = registry();
+    registry
+        .admit(&enrolment(NODE).at(500).signed_by(ADMIN_B))
+        .expect("enrôlement à l'horizon");
+    registry
+        .admit(&enrolment(OTHER_NODE).at(501).signed_by(ADMIN_B))
+        .expect("enrôlement au-delà de l'horizon");
+    assert!(authorized(&registry, OTHER_NODE, 0));
     registry
         .admit(&revocation(ADMIN_B, 500).signed_by(ADMIN_A))
         .expect("révocation d'une clé d'administration");
+    assert!(authorized(&registry, NODE, 0));
+    assert!(!authorized(&registry, OTHER_NODE, 0));
     assert!(!authorized(&registry, ADMIN_B, 0));
-    assert!(!authorized(&registry, ADMIN_A, 0));
 }
 
 #[test]
@@ -111,12 +111,20 @@ fn merging_registries_of_other_theatre_or_anchor_is_refused() {
     let mut registry = registry();
     let before = registry.clone();
     let other_theatre = Registry::new("t2", [ADMIN_A.public(), ADMIN_B.public()]).expect("t2");
+    assert_eq!(
+        registry.merge(&other_theatre),
+        Err(RegistryError::MismatchedTheatre {
+            expected: "t1".to_owned(),
+            found: "t2".to_owned()
+        })
+    );
     let other_anchor = Registry::new("t1", [ADMIN_A.public()]).expect("t1");
-    for other in [other_theatre, other_anchor] {
-        assert_eq!(
-            registry.merge(&other),
-            Err(RegistryError::MismatchedRegistry)
-        );
-        assert_eq!(registry, before);
-    }
+    assert_eq!(
+        registry.merge(&other_anchor),
+        Err(RegistryError::MismatchedAnchor {
+            expected: [ADMIN_A.public(), ADMIN_B.public()].into(),
+            found: [ADMIN_A.public()].into(),
+        })
+    );
+    assert_eq!(registry, before);
 }

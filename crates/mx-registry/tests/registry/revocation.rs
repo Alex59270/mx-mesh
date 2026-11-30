@@ -1,14 +1,6 @@
-use super::support::{enrolment, revocation, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE};
-use mx_core::Hlc;
-use mx_registry::Registry;
-
-fn registry() -> Registry {
-    Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public()]).expect("théâtre valide")
-}
-
-fn authorized(registry: &Registry, key: Key, hlc: u64) -> bool {
-    registry.is_authorized(&key.public(), Hlc::from_raw(hlc))
-}
+use super::support::{
+    authorized, enrolment, registry, revocation, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
+};
 
 #[test]
 fn operations_up_to_the_horizon_stay_authorized_and_later_ones_are_not() {
@@ -74,7 +66,7 @@ fn a_revocation_cannot_be_lifted_by_enrolling_again() {
 }
 
 #[test]
-fn an_enrolment_received_before_the_revocation_does_not_escape_it() {
+fn an_enrolment_received_after_the_revocation_does_not_lift_it() {
     let mut registry = registry();
     registry
         .admit(&revocation(NODE, 500).signed_by(ADMIN_A))

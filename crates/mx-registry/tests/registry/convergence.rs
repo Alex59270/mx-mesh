@@ -1,6 +1,8 @@
 use std::sync::OnceLock;
 
-use super::support::{enrolment, revocation, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE, OUTSIDER};
+use super::support::{
+    enrolment, registry, revocation, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE, OUTSIDER,
+};
 use mx_core::{Hlc, VerifiedOp};
 use mx_registry::Registry;
 use proptest::prelude::*;
@@ -25,10 +27,6 @@ fn pool() -> &'static [VerifiedOp] {
         }
         ops
     })
-}
-
-fn registry() -> Registry {
-    Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public()]).expect("théâtre valide")
 }
 
 fn built(ops: &[VerifiedOp]) -> Registry {
