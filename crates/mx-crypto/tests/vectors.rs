@@ -6,6 +6,10 @@ use mx_core::{Envelope, OpId, PublicKey, Signature};
 use mx_crypto::{op_id, seal};
 use mx_ports::Signer;
 
+#[expect(
+    dead_code,
+    reason = "fichier partagé : chaque consommateur en lit une partie"
+)]
 #[path = "../examples/surcout/reference.rs"]
 mod reference;
 
