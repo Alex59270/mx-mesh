@@ -155,7 +155,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - `minicbor` : encodeur bas niveau, contrôle total du format (D-004) ;
   - `blake3` (officielle) ;
-  - `ed25519-dalek` 3.x (D-030) avec `verify_strict` et vérification groupée (D-024) ;
+  - `ed25519-dalek` 3.x (D-030) avec `verify_strict` seul (D-079, qui révise D-024) ;
   - `proptest` pour les propriétés, `criterion` pour les mesures ;
   - plus tard : `redb` (stockage pur Rust, format stable depuis 1.0) et `zenoh`.
 - **Alternatives écartées** : `ciborium` (pas de déterminisme garanti) ; `ring` (pas
@@ -427,7 +427,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-024 : vérification groupée, avec les contrôles de la vérification stricte
 
-- **Statut** : proposée (questions/01, tranché sans question ; parade de R-4)
+- **Statut** : proposée (questions/01, tranché sans question ; parade de R-4), révisée par D-079
 - **Contexte** : `verify_batch` d'`ed25519-dalek` est plus rapide mais n'applique pas les
   contrôles de `verify_strict` (clés et points `R` d'ordre faible).
 - **Décision** : clés faibles refusées (à l'enrôlement, D-026, et à la vérification) ;
@@ -1774,3 +1774,26 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   le relecteur cite D-078 au lieu de les marquer ; aucun `#[expect]` à poser (aucun lint ne
   les vise). Le critère « `mx-ports` figé » de la tranche peut être coché sans les
   changer.
+
+## D-079 : `open_all` vérifie en strict, signature par signature (révise D-024)
+
+- **Statut** : acceptée (2026-11-30, arbitrage lors de #10)
+- **Contexte** : D-024 prévoyait de refuser clés et points `R` d'ordre faible avant
+  `verify_batch`. Cela ne suffit pas : un `R = rB + T`, avec `T` de torsion d'ordre 2, n'est
+  pas d'ordre faible, `verify_strict` le refuse, et `verify_batch` d'`ed25519-dalek` 3.0.0
+  l'accepte quand le coefficient aléatoire du groupe est pair (environ une fois sur deux ;
+  l'attaquant fait varier le message jusqu'à y arriver). Le critère « aucune signature
+  refusée par `verify_strict` n'est acceptée par la vérification groupée » est donc faux avec
+  la recette de D-024.
+- **Décision** : `open_all` garde son API (un résultat par enveloppe, dans l'ordre) et
+  vérifie chaque signature avec `verify_strict`. `verify_batch` et la feature `batch`
+  d'`ed25519-dalek` ne sont pas utilisés. Un test de régression nommé porte le cas
+  `R = rB + T`.
+- **Alternatives écartées** :
+  - (a) contrôle de torsion de `R` et de la clé via `curve25519-dalek` : aussi coûteux
+    qu'une vérification complète, et une dépendance directe de plus ;
+  - (b) `ed25519-zebra` (règles ZIP-215) : gardée comme piste après les mesures de #15 ;
+  - (d) réviser le critère pour accepter l'écart : les nœuds divergeraient sur la validité
+    d'une même signature.
+- **Conséquences** : pas de gain de vitesse en tranche 1. Le sujet est à rouvrir avec les
+  chiffres de #15.

@@ -66,6 +66,7 @@ pub fn seal(op: &Operation, signer: &impl Signer) -> Result<Envelope, SealError>
 /// [`OpenError::UnsupportedForm`] pour un lot ; [`OpenError::InvalidPublicKey`] ou
 /// [`OpenError::WeakPublicKey`] si la clé de l'auteur est refusée ;
 /// [`OpenError::InvalidSignature`] si la signature ne porte pas sur `"mx/v1/sig-op" ‖ OpId`.
+#[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
 pub fn open(envelope: Envelope) -> Result<VerifiedOp, OpenError> {
     let Envelope::Unit { op, signature } = envelope else {
         return Err(OpenError::UnsupportedForm);
@@ -86,4 +87,13 @@ pub fn open(envelope: Envelope) -> Result<VerifiedOp, OpenError> {
         op,
         Attestation::Unit(signature),
     ))
+}
+
+/// Ouvre des enveloppes de forme 0 : un résultat par enveloppe, dans l'ordre d'entrée, chacun
+/// celui de [`open`]. Chaque signature est vérifiée strictement, une à une : la vérification
+/// groupée d'`ed25519-dalek` accepte des signatures que `verify_strict` refuse (point `R` à
+/// composante de torsion).
+#[must_use = "les enveloppes non ouvertes ne sont pas vérifiées"]
+pub fn open_all(envelopes: Vec<Envelope>) -> Vec<Result<VerifiedOp, OpenError>> {
+    envelopes.into_iter().map(open).collect()
 }

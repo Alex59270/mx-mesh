@@ -50,3 +50,10 @@ path = "fuzz_targets/registry_content.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "open_all"
+path = "fuzz_targets/open_all.rs"
+test = false
+doc = false
+bench = false

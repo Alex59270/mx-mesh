@@ -25,4 +25,4 @@ mod signer;
 pub use signer::Ed25519Signer;
 mod unit;
 
-pub use unit::{op_id, open, seal, OpenError, SealError};
+pub use unit::{op_id, open, open_all, seal, OpenError, SealError};
