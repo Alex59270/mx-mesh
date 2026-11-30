@@ -30,7 +30,7 @@ pub enum SealError {
     #[error("deux opérations du lot ont le même OpId : {0:?}")]
     DuplicateOpId(OpId),
     #[error("position {position} hors d'un lot de {batch_size} opérations")]
-    PositionOutOfBatch { position: u32, batch_size: usize },
+    PositionOutOfBatch { position: u32, batch_size: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -1,7 +1,8 @@
 //! Enveloppe de forme 2 (lot avec preuve) vue par l'API publique de `mx-core`.
 
 use mx_core::{
-    CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, Value, MAX_BATCH_OPS,
+    proof_path_len, CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, Value,
+    MAX_BATCH_OPS,
 };
 use proptest::prelude::*;
 
@@ -149,6 +150,17 @@ fn a_proof_at_the_maximum_size_decodes_with_at_most_ten_siblings() {
         let envelope = proof(position, max_ops(), len);
         assert_eq!(Envelope::decode(&envelope.encode()), Ok(envelope));
     }
+}
+
+#[test]
+fn the_path_length_is_none_outside_the_limits_and_follows_the_rfc_inside() {
+    assert_eq!(proof_path_len(1, 3), Some(2));
+    assert_eq!(proof_path_len(2, 3), Some(1));
+    assert_eq!(proof_path_len(0, 1), Some(0));
+    assert_eq!(proof_path_len(3, 3), None);
+    assert_eq!(proof_path_len(0, 0), None);
+    assert_eq!(proof_path_len(0, max_ops() + 1), None);
+    assert_eq!(proof_path_len(max_ops() - 1, max_ops()), Some(10));
 }
 
 #[test]

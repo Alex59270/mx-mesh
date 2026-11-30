@@ -138,7 +138,7 @@ impl Envelope {
                 else {
                     return Err(shape_error);
                 };
-                if proof_len(position, batch_size) != Some(siblings.len()) {
+                if proof_path_len(position, batch_size) != Some(siblings.len()) {
                     return Err(shape_error);
                 }
                 Ok(Self::BatchProof {
@@ -164,8 +164,10 @@ impl Envelope {
 
 /// Longueur du chemin d'authentification RFC 9162 §2.1.3 de la feuille `position` dans un
 /// lot de `batch_size` : `None` si `batch_size` est hors de 1 à [`MAX_BATCH_OPS`] ou si
-/// `position` n'est pas dans le lot.
-fn proof_len(position: u32, batch_size: u32) -> Option<usize> {
+/// `position` n'est pas dans le lot. Seule source de cette règle : le décodage et la
+/// vérification des preuves l'appellent toutes deux.
+#[must_use]
+pub fn proof_path_len(position: u32, batch_size: u32) -> Option<usize> {
     if position >= batch_size || usize::try_from(batch_size).ok()? > MAX_BATCH_OPS {
         return None;
     }

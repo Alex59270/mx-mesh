@@ -1,4 +1,4 @@
-use mx_core::{OpId, MAX_BATCH_OPS};
+use mx_core::{proof_path_len, OpId};
 
 const LEAF_CONTEXT: &str = "mx/v1/merkle-leaf";
 const NODE_CONTEXT: &str = "mx/v1/merkle-node";
@@ -27,15 +27,15 @@ fn node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
 }
 
 /// Racine recalculée depuis la feuille de `id` et son chemin (RFC 9162 §2.1.3.2) ; `None` si
-/// `batch_size` est hors de 1 à [`MAX_BATCH_OPS`], si `position` n'est pas dans le lot ou si
-/// le nombre de frères n'est pas celui du chemin de (position, N).
+/// (position, N) est refusé par [`proof_path_len`] ou si le nombre de frères n'est pas la
+/// longueur de ce chemin.
 pub(crate) fn root_from_proof(
     id: &OpId,
     position: u32,
     batch_size: u32,
     siblings: &[[u8; 32]],
 ) -> Option<[u8; 32]> {
-    if position >= batch_size || usize::try_from(batch_size).ok()? > MAX_BATCH_OPS {
+    if proof_path_len(position, batch_size)? != siblings.len() {
         return None;
     }
     let (mut at, mut last) = (position, batch_size.checked_sub(1)?);

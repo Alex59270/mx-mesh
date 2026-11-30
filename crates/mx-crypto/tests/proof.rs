@@ -11,6 +11,7 @@ use mx_crypto::{
 use mx_ports::Signer;
 use proptest::collection::vec;
 use proptest::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn signer(seed: u8) -> Ed25519Signer {
     Ed25519Signer::from_seed([seed; 32])
@@ -129,6 +130,43 @@ fn sealing_refuses_a_position_outside_the_batch() {
             })
         );
     }
+}
+
+struct CountingSigner {
+    inner: Ed25519Signer,
+    calls: AtomicUsize,
+}
+
+impl Signer for CountingSigner {
+    fn public_key(&self) -> PublicKey {
+        self.inner.public_key()
+    }
+
+    fn sign(&self, msg: &[u8]) -> Signature {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.sign(msg)
+    }
+}
+
+#[test]
+fn a_position_outside_the_batch_is_refused_without_calling_the_signer() {
+    let counting = CountingSigner {
+        inner: signer(1),
+        calls: AtomicUsize::new(0),
+    };
+    let ops = operations(&counting.inner, 3);
+    for position in [3, u32::MAX] {
+        assert_eq!(
+            seal_batch_proof(&ops, position, &counting),
+            Err(SealError::PositionOutOfBatch {
+                position,
+                batch_size: 3
+            })
+        );
+    }
+    assert_eq!(counting.calls.load(Ordering::SeqCst), 0);
+    assert!(seal_batch_proof(&ops, 2, &counting).is_ok());
+    assert_eq!(counting.calls.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -266,7 +304,7 @@ fn a_proof_signed_by_someone_else_than_the_author_is_refused() {
 }
 
 #[test]
-fn a_unit_or_batch_signature_reused_as_a_root_signature_is_refused() {
+fn a_unit_signature_reused_as_a_root_signature_is_refused() {
     let signer = signer(1);
     let ops = operations(&signer, 1);
     let Envelope::Unit { signature, .. } = seal(&ops[0], &signer).expect("auteur") else {

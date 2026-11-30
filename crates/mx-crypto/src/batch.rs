@@ -62,13 +62,9 @@ fn root_message(size: u32, root: &[u8; 32]) -> Vec<u8> {
 
 /// Vérifie que tous les auteurs sont le signataire, puis rend l'arbre du lot et la signature
 /// de sa racine.
-fn sign_batch<'a>(
-    ops: &'a [Operation],
-    signer: &impl Signer,
-) -> Result<(Batch<'a>, Tree, Signature), SealError> {
-    let batch = Batch::try_from(ops).map_err(SealError::BatchSize)?;
+fn sign_batch(batch: &Batch, signer: &impl Signer) -> Result<(Tree, Signature), SealError> {
     let signer_key = signer.public_key();
-    if let Some(op) = ops.iter().find(|op| op.author() != signer_key) {
+    if let Some(op) = batch.ops.iter().find(|op| op.author() != signer_key) {
         return Err(SealError::AuthorMismatch {
             author: op.author(),
             signer: signer_key,
@@ -76,7 +72,7 @@ fn sign_batch<'a>(
     }
     let (_, tree) = batch.commit().map_err(SealError::DuplicateOpId)?;
     let root_signature = signer.sign(&root_message(batch.size, &tree.root));
-    Ok((batch, tree, root_signature))
+    Ok((tree, root_signature))
 }
 
 /// Scelle de 1 à [`MAX_BATCH_OPS`] opérations de l'auteur du signataire en enveloppe de
@@ -88,7 +84,8 @@ fn sign_batch<'a>(
 /// [`SealError::AuthorMismatch`] si l'auteur d'une opération n'est pas la clé publique du
 /// signataire ; [`SealError::DuplicateOpId`] si deux opérations ont le même `OpId`.
 pub fn seal_batch(ops: &[Operation], signer: &impl Signer) -> Result<Envelope, SealError> {
-    let (_, _, root_signature) = sign_batch(ops, signer)?;
+    let batch = Batch::try_from(ops).map_err(SealError::BatchSize)?;
+    let (_, root_signature) = sign_batch(&batch, signer)?;
     Ok(Envelope::Batch {
         ops: ops.to_vec(),
         root_signature,
@@ -107,16 +104,18 @@ pub fn seal_batch_proof(
     position: u32,
     signer: &impl Signer,
 ) -> Result<Envelope, SealError> {
-    let (batch, tree, root_signature) = sign_batch(ops, signer)?;
+    let batch = Batch::try_from(ops).map_err(SealError::BatchSize)?;
+    let out_of_batch = SealError::PositionOutOfBatch {
+        position,
+        batch_size: batch.size,
+    };
     let at = usize::try_from(position).ok();
-    let (Some(op), Some(siblings)) = (
-        at.and_then(|at| ops.get(at)),
-        at.and_then(|at| tree.paths.into_iter().nth(at)),
-    ) else {
-        return Err(SealError::PositionOutOfBatch {
-            position,
-            batch_size: ops.len(),
-        });
+    let Some(op) = at.and_then(|at| ops.get(at)) else {
+        return Err(out_of_batch);
+    };
+    let (tree, root_signature) = sign_batch(&batch, signer)?;
+    let Some(siblings) = at.and_then(|at| tree.paths.into_iter().nth(at)) else {
+        return Err(out_of_batch);
     };
     Ok(Envelope::BatchProof {
         op: op.clone(),
