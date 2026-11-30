@@ -8,8 +8,8 @@
 ## 1. Découpage par tranches
 
 Chaque tranche se termine par : tests verts, `sh scripts/ci.sh` propre (formatage,
-clippy `-D warnings`, tests, documentation), un commit, un résumé en 5 lignes (fait /
-reste / chiffres mesurés / risques / décision à valider, D-070), puis un arrêt pour
+clippy `-D warnings`, tests, documentation, `xtask check-deps`), un commit, un résumé en 5
+lignes (fait / reste / chiffres mesurés / risques / décision à valider, D-070), puis un arrêt pour
 validation. « Reste » = ce que la tranche n'a pas fait de son PRD, et ce qui en découle.
 
 Revue d'architecture toutes les 3 tranches **réalisées**, pas en numéros (D-052) : après
@@ -120,11 +120,12 @@ C et de l'assembleur à compiler.
 
 ### Arbre de Merkle : écrit par nous
 
-`rs_merkle` permet de personnaliser le hachage des nœuds, mais son intérêt principal (les
-preuves d'inclusion et les multi-preuves) ne sert pas : dans D-018, une preuve ne porte que sur une opération. Une soixantaine de lignes, testées par vecteurs de
-référence, évitent une dépendance et figent dans notre code des choix qui font partie du
-format : préfixes de domaine façon RFC 6962 et règle du nœud impair. Si les preuves
-deviennent nécessaires (R-2), on réévalue `rs_merkle`.
+Structure de la RFC 9162 (§2.1) : un sous-arbre de n feuilles se coupe à la plus grande
+puissance de 2 strictement inférieure à n, sans nœud dupliqué. Les preuves d'inclusion
+(§2.1.3) sont écrites par nous, comme l'arbre : le lot avec preuve (D-018) en a besoin, et
+`rs_merkle` ne fixerait pas nos contextes de domaine ni la règle du nœud impair, qui font
+partie du format (D-020, D-039). Environ 100 lignes dans `mx-crypto`, testées par vecteurs de
+référence et proptest.
 
 ### Stockage : `redb`
 

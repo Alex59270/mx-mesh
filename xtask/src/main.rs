@@ -1,6 +1,6 @@
 //! Outil de développement du workspace : `cargo run -p xtask -- check-deps` contrôle la
-//! règle de dépendance du cœur. Il n'appartient ni au cœur ni à
-//! l'architecture et n'est la dépendance d'aucun crate.
+//! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`. Il n'appartient ni au cœur ni
+//! à l'architecture et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
 mod calls;

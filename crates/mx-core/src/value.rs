@@ -188,12 +188,17 @@ impl Map {
     }
 
     /// Associe `value` à `key` et rend la valeur remplacée, s'il y en avait une.
+    ///
+    /// La clé passe par `bytes`, dont la récursion n'est pas bornée : une clé très profonde,
+    /// construite localement, peut saturer la pile.
     pub fn insert(&mut self, key: Value, value: Value) -> Option<Value> {
         self.0
             .insert(key.bytes(), (key, value))
             .map(|(_, replaced)| replaced)
     }
 
+    /// La clé passe par `bytes`, dont la récursion n'est pas bornée : une clé très profonde,
+    /// construite localement, peut saturer la pile.
     pub fn get(&self, key: &Value) -> Option<&Value> {
         self.0.get(&key.bytes()).map(|(_, value)| value)
     }

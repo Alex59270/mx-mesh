@@ -133,6 +133,7 @@ pub enum NameError {
     SegmentLength {
         /// Position du segment, à partir de 0.
         index: usize,
+        /// Longueur du segment, en octets.
         len: usize,
     },
     /// Un segment porte un caractère hors de `[a-z0-9_-]`, majuscules comprises.
@@ -161,8 +162,7 @@ pub enum DataClass {
     Obs,
     /// État : CRDT par deltas, DAG causal par entité, jamais perdu, sous garde.
     State,
-    /// Se décode ; rejetée à l'ingestion avec l'erreur `UnsupportedClass` : ni stockée,
-    /// ni relayée.
+    /// Se décode ; rejetée à l'ingestion.
     Order,
 }
 
@@ -385,7 +385,12 @@ pub enum CodecError {
     Name(#[from] NameError),
     /// La classe de l'opération n'est pas celle que porte son nom.
     #[error("classe {field:?} dans le champ, {name:?} dans le nom")]
-    ClassMismatch { field: DataClass, name: DataClass },
+    ClassMismatch {
+        /// Classe lue dans le champ de l'opération.
+        field: DataClass,
+        /// Classe déduite du nom.
+        name: DataClass,
+    },
     #[error("code de classe inconnu : {0}")]
     UnknownClassCode(u64),
     #[error("code de priorité inconnu : {0}")]

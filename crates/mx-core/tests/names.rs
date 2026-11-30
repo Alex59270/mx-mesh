@@ -1,5 +1,7 @@
 //! Noms d'entité, vus par l'API publique de `mx-core`.
 
+use std::cmp::Ordering;
+
 use mx_core::{DataClass, EntityName, NameError};
 use proptest::prelude::*;
 
@@ -92,7 +94,6 @@ fn reads_the_theatre_the_cell_and_the_class() {
     for (segment, class) in [
         ("obs", DataClass::Obs),
         ("state", DataClass::State),
-        // `order` n'est accepté qu'au niveau du nom ; refus à l'ingestion.
         ("order", DataClass::Order),
     ] {
         let name: EntityName = format!("/t1/c42/{segment}/track/7f3a").parse().unwrap();
@@ -132,8 +133,12 @@ proptest! {
 }
 
 #[test]
-fn orders_names_by_their_text() {
-    let first: EntityName = "/a/c42/state/track/7f3a".parse().unwrap();
+fn orders_names_by_their_text_whatever_their_class() {
+    // Le texte seul décide : `a…` précède `b…` bien que `order` se range après `obs`.
+    let first: EntityName = "/a/c42/order/track/7f3a".parse().unwrap();
     let second: EntityName = "/b/c42/obs/track/7f3a".parse().unwrap();
-    assert!(first < second);
+    assert_eq!(first.cmp(&second), Ordering::Less);
+    assert_eq!(second.cmp(&first), Ordering::Greater);
+    assert_eq!(first.partial_cmp(&second), Some(Ordering::Less));
+    assert_eq!(first.cmp(&first.clone()), Ordering::Equal);
 }

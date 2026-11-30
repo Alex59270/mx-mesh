@@ -225,9 +225,10 @@ node.run().await?; // jusqu'à node.shutdown()
 - Gardez les contenus petits : une opération courante doit tenir dans une trame, et
   son enveloppe ne doit pas dépasser 196 octets (budget de trame de 200 o moins 4 o
   d'étiquette de trame, D-046, D-047 ; l'en-tête du transport vient en plus). L'en-tête
-  d'opération et la signature en occupent déjà environ 140 pour une `obs` et 175 pour un
+  d'opération et la signature en occupent déjà environ 142 pour une `obs` et 179 pour un
   `state` à un parent (estimation, mesurée à la tranche 1 ; voir le risque R-1 dans
-  PLAN.md).
+  PLAN.md). La cellule `_mx` est réservée au registre : une écriture de l'hôte sous `_mx`
+  est refusée.
 
 ## 9. Identité et sécurité
 

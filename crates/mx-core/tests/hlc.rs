@@ -115,6 +115,25 @@ fn received_hlc_is_accepted_up_to_the_drift_ceiling_and_refused_beyond() {
 }
 
 #[test]
+fn receiving_the_largest_hlc_is_a_drift_error_then_an_exhaustion() {
+    let largest = Hlc::from_raw(u64::MAX);
+    let now = UnixMillis(NOW);
+    assert_eq!(
+        Hlc::default().receive(largest, now, DEFAULT_MAX_DRIFT_MS),
+        Err(HlcError::DriftExceeded {
+            remote: largest,
+            now,
+            max_drift_ms: DEFAULT_MAX_DRIFT_MS
+        })
+    );
+    let last_millisecond = UnixMillis((1 << 48) - 1);
+    assert_eq!(
+        Hlc::default().receive(largest, last_millisecond, 0),
+        Err(HlcError::Exhausted)
+    );
+}
+
+#[test]
 fn receive_refuses_a_physical_time_out_of_range() {
     let now = UnixMillis(1 << 48);
     assert_eq!(
