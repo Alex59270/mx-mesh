@@ -25,6 +25,7 @@ mod hlc;
 mod operation;
 mod value;
 
+pub use envelope::MAX_BATCH_OPS;
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use value::{Map, Value, MAX_DEPTH};
 
@@ -379,6 +380,8 @@ pub enum CodecError {
     UnsupportedVersion(u64),
     #[error("forme d'enveloppe non prise en charge : {0}")]
     UnsupportedForm(u64),
+    #[error("lot de {0} opérations, hors de 1 à {MAX_BATCH_OPS}")]
+    BatchSize(usize),
     #[error("profondeur supérieure à {MAX_DEPTH}")]
     TooDeep,
     #[error("nom d'entité refusé : {0}")]

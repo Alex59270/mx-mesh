@@ -217,7 +217,7 @@ fn sealing_refuses_an_operation_whose_author_is_not_the_signer() {
 }
 
 #[test]
-fn a_batch_envelope_does_not_open_yet() {
+fn a_batch_envelope_is_not_opened_by_open() {
     let batch = Envelope::Batch {
         ops: vec![reference::obs(32)],
         root_signature: Signature([0; 64]),

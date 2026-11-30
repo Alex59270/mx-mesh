@@ -5,6 +5,9 @@ const FORM_UNIT: u64 = 0;
 const FORM_BATCH: u64 = 1;
 const FORM_BATCH_PROOF: u64 = 2;
 
+/// Nombre maximal d'opérations d'un lot entier.
+pub const MAX_BATCH_OPS: usize = 1_024;
+
 impl Envelope {
     /// Forme canonique : `[1, forme, …]`, l'opération imbriquée comme tableau.
     pub fn encode(&self) -> Vec<u8> {
@@ -50,14 +53,17 @@ impl Envelope {
     }
 
     /// Décode une enveloppe donnée sous sa forme canonique, et sous aucune autre. La version
-    /// puis la forme sont jugées avant le reste. Seule la forme 0 se décode.
+    /// puis la forme sont jugées avant le reste. Les formes 0 et 1 se décodent.
+    ///
+    /// Un lot décodé a de 1 à [`MAX_BATCH_OPS`] opérations ; ses auteurs et ses `OpId` ne sont
+    /// pas contrôlés ici.
     ///
     /// # Errors
     ///
     /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
     /// forme d'une enveloppe ; [`CodecError::UnsupportedVersion`] ou
-    /// [`CodecError::UnsupportedForm`] ; celles de [`Operation::decode`] pour l'opération
-    /// imbriquée.
+    /// [`CodecError::UnsupportedForm`] ; [`CodecError::BatchSize`] pour un lot vide ou trop
+    /// grand ; celles de [`Operation::decode`] pour les opérations imbriquées.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let Value::Array(fields) = Value::decode(bytes)? else {
             return Err(CodecError::Malformed);
@@ -68,19 +74,45 @@ impl Envelope {
             Some(Value::Unsigned(version)) => return Err(CodecError::UnsupportedVersion(version)),
             _ => return Err(CodecError::Malformed),
         }
-        match fields.next() {
-            Some(Value::Unsigned(FORM_UNIT)) => {}
-            Some(Value::Unsigned(form)) => return Err(CodecError::UnsupportedForm(form)),
-            _ => return Err(CodecError::Malformed),
-        }
-        let (Some(op), Some(Value::Bytes(signature)), None) =
-            (fields.next(), fields.next(), fields.next())
-        else {
+        let Some(Value::Unsigned(form)) = fields.next() else {
             return Err(CodecError::Malformed);
         };
-        Ok(Self::Unit {
-            op: Operation::from_value(op)?,
-            signature: Signature(signature.try_into().map_err(|_| CodecError::Malformed)?),
-        })
+        match form {
+            FORM_UNIT => {
+                let (Some(op), Some(Value::Bytes(signature)), None) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    return Err(CodecError::Malformed);
+                };
+                Ok(Self::Unit {
+                    op: Operation::from_value(op)?,
+                    signature: signature_from(signature)?,
+                })
+            }
+            FORM_BATCH => {
+                let (Some(Value::Array(ops)), Some(Value::Bytes(signature)), None) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    return Err(CodecError::Malformed);
+                };
+                if !(1..=MAX_BATCH_OPS).contains(&ops.len()) {
+                    return Err(CodecError::BatchSize(ops.len()));
+                }
+                Ok(Self::Batch {
+                    ops: ops
+                        .into_iter()
+                        .map(Operation::from_value)
+                        .collect::<Result<_, _>>()?,
+                    root_signature: signature_from(signature)?,
+                })
+            }
+            other => Err(CodecError::UnsupportedForm(other)),
+        }
     }
+}
+
+fn signature_from(bytes: Vec<u8>) -> Result<Signature, CodecError> {
+    Ok(Signature(
+        bytes.try_into().map_err(|_| CodecError::Malformed)?,
+    ))
 }
