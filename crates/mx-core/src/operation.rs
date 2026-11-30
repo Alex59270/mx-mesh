@@ -69,6 +69,10 @@ impl Operation {
 
     /// Forme canonique : tableau CBOR de 8 éléments, dans l'ordre du fil.
     pub fn encode(&self) -> Vec<u8> {
+        self.to_value().bytes()
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
         let parents = self
             .parents
             .iter()
@@ -84,7 +88,6 @@ impl Operation {
             Value::Unsigned(self.priority.code().into()),
             Value::Bytes(self.payload.clone()),
         ])
-        .bytes()
     }
 
     /// Décode une opération donnée sous sa forme canonique, et sous aucune autre. La version
@@ -100,7 +103,11 @@ impl Operation {
     /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
     /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let Value::Array(fields) = Value::decode(bytes)? else {
+        Self::from_value(Value::decode(bytes)?)
+    }
+
+    pub(crate) fn from_value(value: Value) -> Result<Self, CodecError> {
+        let Value::Array(fields) = value else {
             return Err(CodecError::Malformed);
         };
         match fields.first() {
@@ -155,13 +162,13 @@ impl Operation {
 
 const VERSION: u8 = 1;
 
-fn check_version(version: u64) -> Result<(), CodecError> {
+pub(crate) fn check_version(version: u64) -> Result<(), CodecError> {
     if version != u64::from(VERSION) {
         return Err(CodecError::UnsupportedVersion(version));
     }
     Ok(())
 }
 
-fn hash(bytes: Vec<u8>) -> Result<[u8; 32], CodecError> {
+pub(crate) fn hash(bytes: Vec<u8>) -> Result<[u8; 32], CodecError> {
     bytes.try_into().map_err(|_| CodecError::Malformed)
 }
