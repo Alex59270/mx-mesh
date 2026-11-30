@@ -6,7 +6,7 @@ use mx_core::{
 };
 use mx_crypto::{
     op_id, open, open_batch, open_proof, seal, seal_batch, seal_batch_proof, Ed25519Signer,
-    OpenError, SealError,
+    KeyError, OpenError, SealError,
 };
 use mx_ports::Signer;
 use proptest::collection::vec;
@@ -329,10 +329,13 @@ fn a_weak_or_unreadable_author_key_is_refused() {
     let signer = signer(1);
     let base = sealed(&signer, 1, 0);
     for (author, expected) in [
-        (PublicKey(weak), OpenError::WeakPublicKey(PublicKey(weak))),
+        (
+            PublicKey(weak),
+            OpenError::Key(KeyError::Weak(PublicKey(weak))),
+        ),
         (
             PublicKey(not_a_point),
-            OpenError::InvalidPublicKey(PublicKey(not_a_point)),
+            OpenError::Key(KeyError::Invalid(PublicKey(not_a_point))),
         ),
     ] {
         let proof = Parts {

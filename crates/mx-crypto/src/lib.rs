@@ -28,4 +28,4 @@ pub use batch::{open_batch, open_proof, seal_batch, seal_batch_proof};
 pub use signer::Ed25519Signer;
 mod unit;
 
-pub use unit::{op_id, open, open_all, seal, OpenError, SealError};
+pub use unit::{op_id, open, open_all, seal, KeyError, OpenError, SealError, UsableKey};

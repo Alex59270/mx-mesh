@@ -8,12 +8,10 @@ use mx_core::{Attestation, Envelope, Hlc, Operation, Priority, Signature};
 use mx_crypto::{open_batch, open_proof, seal_batch, seal_batch_proof, Ed25519Signer};
 use mx_ports::Signer;
 
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hexadécimal"))
-        .collect()
-}
+#[path = "common/hex.rs"]
+mod hex;
+
+use hex::hex;
 
 /// `(N, signature de la racine)` : Ed25519 de la graine de référence sur
 /// `"mx/v1/sig-batch-root" ‖ N ‖ racine`.

@@ -50,12 +50,36 @@ pub enum OpenError {
         batch_size: u32,
         siblings: usize,
     },
-    #[error("clé publique de l'auteur illisible : {0:?}")]
-    InvalidPublicKey(PublicKey),
-    #[error("clé publique d'ordre faible : {0:?}")]
-    WeakPublicKey(PublicKey),
+    #[error("clé publique de l'auteur refusée : {0}")]
+    Key(#[from] KeyError),
     #[error("signature invalide")]
     InvalidSignature,
+}
+
+/// Clé publique lisible et d'ordre non faible. Toute vérification de signature passe par
+/// elle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsableKey(VerifyingKey);
+
+/// Refus d'une clé publique par [`UsableKey::try_from`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum KeyError {
+    #[error("clé publique illisible : {0:?}")]
+    Invalid(PublicKey),
+    #[error("clé publique d'ordre faible : {0:?}")]
+    Weak(PublicKey),
+}
+
+impl TryFrom<PublicKey> for UsableKey {
+    type Error = KeyError;
+
+    fn try_from(key: PublicKey) -> Result<Self, KeyError> {
+        let parsed = VerifyingKey::from_bytes(&key.0).map_err(|_| KeyError::Invalid(key))?;
+        if parsed.is_weak() {
+            return Err(KeyError::Weak(key));
+        }
+        Ok(Self(parsed))
+    }
 }
 
 pub(crate) fn verify_strict(
@@ -63,12 +87,9 @@ pub(crate) fn verify_strict(
     message: &[u8],
     signature: &Signature,
 ) -> Result<(), OpenError> {
-    let key =
-        VerifyingKey::from_bytes(&author.0).map_err(|_| OpenError::InvalidPublicKey(author))?;
-    if key.is_weak() {
-        return Err(OpenError::WeakPublicKey(author));
-    }
-    key.verify_strict(message, &DalekSignature::from_bytes(&signature.0))
+    UsableKey::try_from(author)?
+        .0
+        .verify_strict(message, &DalekSignature::from_bytes(&signature.0))
         .map_err(|_| OpenError::InvalidSignature)
 }
 
@@ -97,8 +118,7 @@ pub fn seal(op: &Operation, signer: &impl Signer) -> Result<Envelope, SealError>
 ///
 /// # Errors
 ///
-/// [`OpenError::UnsupportedForm`] pour un lot ; [`OpenError::InvalidPublicKey`] ou
-/// [`OpenError::WeakPublicKey`] si la clé de l'auteur est refusée ;
+/// [`OpenError::UnsupportedForm`] pour un lot ; [`OpenError::Key`] si la clé de l'auteur est refusée ;
 /// [`OpenError::InvalidSignature`] si la signature ne porte pas sur `"mx/v1/sig-op" ‖ OpId`.
 #[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
 pub fn open(envelope: Envelope) -> Result<VerifiedOp, OpenError> {

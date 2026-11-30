@@ -24,10 +24,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{
-    CodecError, DataClass, EntityName, Envelope, Hlc, NameError, Operation, OperationError,
-    Priority, PublicKey, Signature, Value, VerifiedOp,
+    CodecError, DataClass, EntityName, Hlc, NameError, Priority, PublicKey, Value, VerifiedOp,
 };
-use mx_crypto::{open, OpenError};
+use mx_crypto::{KeyError, UsableKey};
 
 const RESERVED_CELL: &str = "_mx";
 const KEY_TYPE: &str = "key";
@@ -52,16 +51,14 @@ pub enum RegistryError {
     AuthorOutsideAnchor(PublicKey),
     #[error("contenu illisible : {0}")]
     InvalidContent(CodecError),
-    #[error("contenu autre que l'enrôlement `{{0: 0}}` ou la révocation `{{0: 1, 1: horizon}}`")]
-    UnknownContent,
-    #[error("clé visée d'ordre faible : {0:?}")]
-    WeakKey(PublicKey),
-    #[error("clé visée illisible : {0:?}")]
-    InvalidKey(PublicKey),
+    #[error(
+        "contenu autre que l'enrôlement `{{0: 0}}` ou la révocation `{{0: 1, 1: horizon}}` : {0:?}"
+    )]
+    UnknownContent(Value),
+    #[error("clé visée refusée : {0}")]
+    Key(#[from] KeyError),
     #[error("clé visée : clé d'administration : {0:?}")]
     AdministrationKey(PublicKey),
-    #[error("contrôle de la clé visée impossible : {0}")]
-    Probe(OperationError),
     #[error("théâtre {found:?} au lieu de {expected:?}")]
     MismatchedTheatre { expected: String, found: String },
     #[error("ancre {found:?} au lieu de {expected:?}")]
@@ -141,7 +138,7 @@ impl Registry {
             return Err(RegistryError::AuthorOutsideAnchor(op.author()));
         }
         let content = check_content(op.payload())?;
-        check_usable(target, name)?;
+        check_usable(target)?;
         match content {
             Content::Enrolment => {
                 if self.anchor.contains(&target) {
@@ -253,8 +250,9 @@ fn target_key(name: &EntityName) -> Option<PublicKey> {
 }
 
 fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
-    let Value::Map(map) = Value::decode(payload).map_err(RegistryError::InvalidContent)? else {
-        return Err(RegistryError::UnknownContent);
+    let value = Value::decode(payload).map_err(RegistryError::InvalidContent)?;
+    let Value::Map(map) = &value else {
+        return Err(RegistryError::UnknownContent(value));
     };
     match (
         map.len(),
@@ -265,28 +263,11 @@ fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
         (2, Some(Value::Unsigned(1)), Some(Value::Unsigned(horizon))) => {
             Ok(Content::Revocation(Hlc::from_raw(*horizon)))
         }
-        _ => Err(RegistryError::UnknownContent),
+        _ => Err(RegistryError::UnknownContent(value)),
     }
 }
 
-/// `mx-crypto` n'expose pas de test de clé faible : la clé visée est jugée par `open`, qui
-/// la refuse avant toute vérification de signature.
-fn check_usable(key: PublicKey, name: &EntityName) -> Result<(), RegistryError> {
-    let probe = Operation::new(
-        name.clone(),
-        Vec::new(),
-        Hlc::from_raw(0),
-        key,
-        Priority::Flash,
-        Vec::new(),
-    )
-    .map_err(RegistryError::Probe)?;
-    match open(Envelope::Unit {
-        op: probe,
-        signature: Signature([0; 64]),
-    }) {
-        Err(OpenError::WeakPublicKey(_)) => Err(RegistryError::WeakKey(key)),
-        Err(OpenError::InvalidPublicKey(_)) => Err(RegistryError::InvalidKey(key)),
-        _ => Ok(()),
-    }
+fn check_usable(key: PublicKey) -> Result<(), RegistryError> {
+    UsableKey::try_from(key)?;
+    Ok(())
 }

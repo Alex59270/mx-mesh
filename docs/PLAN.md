@@ -112,11 +112,11 @@ impose un, le changement passe par le champ `version` du format (R-9).
 `verify_batch` est plus rapide sur un lot mais **ne fait pas ces contrôles** (vérifié dans
 le source de la 3.0.0) : un lot peut donc accepter une signature que `verify_strict`
 refuserait (R-4) ; le contrôle des clés et des `R` d'ordre faible ne suffit pas, car un `R`
-à composante de torsion passe aussi (D-079). La tranche 1 vérifie donc chaque signature
-avec `verify_strict`, une à une ; les clés faibles restent refusées à l'enrôlement
+à composante de torsion passe aussi (D-079). La tranche 1 vérifie donc chaque signature avec
+`verify_strict`, une à une ; les clés faibles restent refusées à l'enrôlement
 (`VerifyingKey::is_weak`, D-024). Piste après les mesures de #15 : `ed25519-zebra` (règles
-ZIP-215, mêmes acceptations en unitaire et en lot). `ring` est écarté : pas de vérification par lot, et du
-C et de l'assembleur à compiler.
+ZIP-215, mêmes acceptations en unitaire et en lot). `ring` est écarté : pas de vérification
+par lot, et du C et de l'assembleur à compiler.
 
 ### Arbre de Merkle : écrit par nous
 

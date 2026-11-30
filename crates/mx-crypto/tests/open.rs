@@ -3,13 +3,19 @@
 use mx_core::{
     Attestation, Envelope, Hlc, OpId, Operation, Priority, PublicKey, Signature, VerifiedOp,
 };
-use mx_crypto::{op_id, open, seal, Ed25519Signer, OpenError, SealError};
+use mx_crypto::{op_id, open, seal, Ed25519Signer, KeyError, OpenError, SealError};
 use mx_ports::Signer;
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
 
+#[path = "common/hex.rs"]
+mod hex;
 #[path = "../examples/surcout/reference.rs"]
 mod reference;
+#[path = "common/weak_keys.rs"]
+mod weak_keys;
+
+use weak_keys::weak_keys;
 
 fn open_bytes(bytes: &[u8]) -> Result<VerifiedOp, String> {
     let envelope = Envelope::decode(bytes).map_err(|error| error.to_string())?;
@@ -144,26 +150,6 @@ fn a_signature_made_under_another_context_is_refused() {
     assert!(open(signed_by(&signer, &valid)).is_ok());
 }
 
-/// Les huit points d'ordre faible d'Ed25519, sous leur forme sur 32 octets.
-const WEAK_KEYS: [&str; 8] = [
-    "0100000000000000000000000000000000000000000000000000000000000000",
-    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
-    "0000000000000000000000000000000000000000000000000000000000000000",
-    "0000000000000000000000000000000000000000000000000000000000000080",
-    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
-    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
-    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
-    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
-];
-
-fn key(hex: &str) -> PublicKey {
-    let bytes: Vec<u8> = (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hexadécimal"))
-        .collect();
-    PublicKey(bytes.try_into().expect("32 octets"))
-}
-
 fn envelope_by(author: PublicKey, signature: [u8; 64]) -> Envelope {
     let op = Operation::new(
         "/t1/c42/state/track/7f3a".parse().expect("nom conforme"),
@@ -184,11 +170,11 @@ fn envelope_by(author: PublicKey, signature: [u8; 64]) -> Envelope {
 fn weak_public_keys_are_refused_even_with_the_signature_that_a_lax_check_accepts() {
     let mut identity_signature = [0; 64];
     identity_signature[0] = 1;
-    for weak in WEAK_KEYS {
+    for weak in weak_keys() {
         assert_eq!(
-            open(envelope_by(key(weak), identity_signature)),
-            Err(OpenError::WeakPublicKey(key(weak))),
-            "clé {weak}"
+            open(envelope_by(weak, identity_signature)),
+            Err(OpenError::Key(KeyError::Weak(weak))),
+            "clé {weak:?}"
         );
     }
 }
@@ -199,7 +185,7 @@ fn a_public_key_that_is_not_a_curve_point_is_refused() {
     not_a_point[0] = 2;
     assert_eq!(
         open(envelope_by(PublicKey(not_a_point), [0; 64])),
-        Err(OpenError::InvalidPublicKey(PublicKey(not_a_point)))
+        Err(OpenError::Key(KeyError::Invalid(PublicKey(not_a_point))))
     );
 }
 
