@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 mx-core = { path = "../crates/mx-core" }
+mx-crypto = { path = "../crates/mx-crypto" }
 
 [workspace]
 
@@ -23,6 +24,20 @@ bench = false
 [[bin]]
 name = "decode_operation"
 path = "fuzz_targets/decode_operation.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_envelope"
+path = "fuzz_targets/decode_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_envelope"
+path = "fuzz_targets/open_envelope.rs"
 test = false
 doc = false
 bench = false

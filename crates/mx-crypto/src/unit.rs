@@ -1,0 +1,89 @@
+use ed25519_dalek::{Signature as DalekSignature, VerifyingKey};
+use mx_core::{Attestation, Envelope, OpId, Operation, PublicKey, VerifiedOp};
+use mx_ports::Signer;
+
+const OP_ID_CONTEXT: &str = "mx/v1/op-id";
+const SIG_OP_CONTEXT: &[u8] = b"mx/v1/sig-op";
+
+/// Identifiant d'une opération : BLAKE3 séparé par domaine de son encodage canonique.
+#[must_use]
+pub fn op_id(op: &Operation) -> OpId {
+    OpId(blake3::derive_key(OP_ID_CONTEXT, &op.encode()))
+}
+
+fn signed_message(id: &OpId) -> Vec<u8> {
+    [SIG_OP_CONTEXT, &id.0].concat()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SealError {
+    #[error("l'auteur de l'opération n'est pas le signataire")]
+    AuthorMismatch {
+        author: PublicKey,
+        signer: PublicKey,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OpenError {
+    #[error("seule la forme 0 s'ouvre")]
+    UnsupportedForm,
+    #[error("clé publique de l'auteur illisible : {0:?}")]
+    InvalidPublicKey(PublicKey),
+    #[error("clé publique d'ordre faible : {0:?}")]
+    WeakPublicKey(PublicKey),
+    #[error("signature invalide")]
+    InvalidSignature,
+}
+
+/// Scelle une opération en enveloppe de forme 0 : signature unitaire de l'`OpId`.
+///
+/// # Errors
+///
+/// [`SealError::AuthorMismatch`] si l'auteur de l'opération n'est pas la clé publique du
+/// signataire.
+pub fn seal(op: &Operation, signer: &impl Signer) -> Result<Envelope, SealError> {
+    let signer_key = signer.public_key();
+    if op.author() != signer_key {
+        return Err(SealError::AuthorMismatch {
+            author: op.author(),
+            signer: signer_key,
+        });
+    }
+    Ok(Envelope::Unit {
+        op: op.clone(),
+        signature: signer.sign(&signed_message(&op_id(op))),
+    })
+}
+
+/// Ouvre une enveloppe de forme 0 : recalcule l'`OpId` et vérifie strictement la signature
+/// sous la clé de l'auteur.
+///
+/// # Errors
+///
+/// [`OpenError::UnsupportedForm`] pour un lot ; [`OpenError::InvalidPublicKey`] ou
+/// [`OpenError::WeakPublicKey`] si la clé de l'auteur est refusée ;
+/// [`OpenError::InvalidSignature`] si la signature ne porte pas sur `"mx/v1/sig-op" ‖ OpId`.
+pub fn open(envelope: Envelope) -> Result<VerifiedOp, OpenError> {
+    let Envelope::Unit { op, signature } = envelope else {
+        return Err(OpenError::UnsupportedForm);
+    };
+    let key = VerifyingKey::from_bytes(&op.author().0)
+        .map_err(|_| OpenError::InvalidPublicKey(op.author()))?;
+    if key.is_weak() {
+        return Err(OpenError::WeakPublicKey(op.author()));
+    }
+    let id = op_id(&op);
+    key.verify_strict(
+        &signed_message(&id),
+        &DalekSignature::from_bytes(&signature.0),
+    )
+    .map_err(|_| OpenError::InvalidSignature)?;
+    Ok(VerifiedOp::assume_verified(
+        id,
+        op,
+        Attestation::Unit(signature),
+    ))
+}
