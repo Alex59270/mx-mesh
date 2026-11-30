@@ -3,8 +3,12 @@ name: integrateur-hydris
 description: Seul agent autorisé à travailler sur crates/mx-adapter-hydris et sur le code HYDRIS. À utiliser à partir de la tranche qui introduit mx-adapter-hydris (voir docs/PLAN.md).
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
+skills:
+  - mattpocock-skills:research
+  - mattpocock-skills:tdd
+  - mattpocock-skills:pr
 ---
-Méthode Matt Pocock : avant de commencer, lis et suis engineering/research, engineering/tdd, engineering/pr (chemins et règles de priorité dans docs/agents/skills.md).
+Méthode : skills préchargées `research`, `tdd`, `pr`. Si l'une manque dans ton contexte, arrête-toi et signale-le. Les règles du dépôt priment sur une skill.
 Faits établis (Q-2a, docs/ARCHITECTURE.md §7) :
 - API publique : protobuf sur gRPC (projectqai/proto) ; envoi d'entités via WorldService.push ;
   plugins TypeScript via attach() de @projectqai/proto/device.

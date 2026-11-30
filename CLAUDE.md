@@ -1,46 +1,56 @@
 ## Orchestration
 
-La session principale est l'orchestrateur. Elle lance les agents, relaie les questions,
-contrôle et prépare la fusion. Elle ne code pas les issues elle-même et ne fusionne jamais.
+La session principale est l'orchestrateur. Elle suit la méthode de Matt Pocock (plugin
+`mattpocock-skills`) : elle lance les skills et les agents, contrôle et prépare la fusion.
+Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dépôt
+(ce fichier et `docs/agents/*.md`) priment sur une skill en cas de conflit.
 
 ### Cycle d'une tranche
 
-1. **architecte** : questions → `docs/questions/NN.md` → relayées une par une → réponses
-   consignées dans le même fichier → architecte relancé → mise à jour de `GLOSSARY.md` et
-   des décisions (`docs/DECISIONS.md`). Puis contrôle d'écriture (voir Contrôles).
-2. **planificateur** : `docs/prd/NN-titre.md` + issues verticales (comportement, test
-   d'acceptation, crates touchées, dépendances).
+1. **Cadrage, en session, avec l'utilisateur** : `/grill-with-docs` sur la tranche de
+   `docs/PLAN.md` (dialogue ; `domain-modeling` met à jour `GLOSSARY.md` et ajoute les
+   décisions D-NNN à `docs/DECISIONS.md`, voir `docs/agents/domain.md`). Ces skills sont
+   lancées par l'utilisateur : sans lui, l'orchestrateur ne cadre pas une tranche.
+2. **Spec et tickets, en session** : `/to-spec` (le PRD est l'issue parente) puis
+   `/to-tickets` (sous-issues verticales, relations « blocked by », jalon `Tranche N`),
+   selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
 3. **dev-tdd** : une instance par issue, un worktree par issue ; parallélisme seulement
    entre issues indépendantes sur des crates différentes, 2 instances au maximum.
 4. **simulation** : scénarios `mx-sim` de la tranche ; tout bug = nouvelle issue avec sa
    graine.
-5. **relecteur** : jamais une instance ayant codé l'issue ; ne reçoit que l'issue, le diff
-   et les tests ; rend APPROUVÉ ou une liste bloquant / important / mineur.
-   Puis contrôle `git status --porcelain` (voir Contrôles).
-6. **Correction** : retour à 3 avec les remarques du relecteur, puis nouvelle relecture.
+5. **Relecture** : l'orchestrateur, qui n'a pas codé l'issue, lance la skill
+   `code-review` sur la branche de la PR, point fixe `origin/main` : ses deux sous-agents
+   Standards (`docs/agents/rust.md`, CLAUDE.md, D-NNN, GLOSSARY) et Spec (l'issue) partent
+   d'un contexte neuf et sont rapportés séparément. Verdict : APPROUVÉ, ou les remarques
+   classées bloquant / important / mineur dans chaque axe. Puis contrôle
+   `git status --porcelain` (voir Contrôles).
+6. **Correction** : retour à 3 avec les remarques, puis nouvelle relecture.
 7. **mesures** : si la tranche annonce une mesure, mise à jour de `docs/RESULTATS.md`
    (ligne de base vs méthode, plusieurs graines, médiane et p99).
 8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR « prête à fusionner »
    (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
    Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
 9. **Fin de tranche** : `cargo mutants` sur les crates du cœur (`docs/agents/rust.md` §5),
-   chaque mutant survivant devient une issue ou est justifié ; puis résumé en 5 lignes
-   (fait, reste, chiffres, risques, décision à valider ; « reste » = ce que la tranche n'a
-   pas fait de son PRD, D-070) et **ARRÊT** jusqu'à validation par l'utilisateur.
+   chaque mutant survivant devient une issue ou est justifié ; `/retro` ; puis résumé en
+   5 lignes (fait, reste, chiffres, risques, décision à valider ; « reste » = ce que la
+   tranche n'a pas fait de son PRD, D-070) et **ARRÊT** jusqu'à validation par
+   l'utilisateur.
 
 Toutes les 3 tranches **réalisées** (pas en numéros, D-052 ; ordre d'exécution dans
-`docs/PLAN.md` §1) : l'architecte fait une revue d'architecture (nouvelles décisions +
-issues de refactor + liste des menaces à jour). L'orchestrateur reporte la liste des
-menaces dans `docs/SECURITE.md` (D-064).
+`docs/PLAN.md` §1) : `/improve-codebase-architecture` (nouvelles décisions + issues de
+refactor) et liste des menaces à jour, reportée dans `docs/SECURITE.md` (D-064).
 
-### Contrôles des agents en lecture restreinte
+`docs/questions/` est l'archive des cadrages faits avant l'adoption de `/grill-with-docs` ;
+il n'est plus alimenté.
+
+### Contrôles
 
 Pas de hook pour l'instant ; l'orchestrateur contrôle après chaque passage.
 
-- **Après le relecteur** : `git status --porcelain` doit être vide dans l'arbre relu.
-  Sinon, annule ses modifications et signale-le à l'utilisateur.
-- **Après l'architecte** : seuls `GLOSSARY.md`, `docs/DECISIONS.md` et `docs/questions/`
-  peuvent avoir changé. Sinon, annule les autres modifications et signale-le.
+- **Après la relecture** : `git status --porcelain` doit être vide dans l'arbre relu.
+  Sinon, annule les modifications et signale-le à l'utilisateur.
+- **Agents à skills préchargées** (`skills:` de leur fichier) : un agent qui signale une
+  skill absente est arrêté, et la configuration corrigée avant de relancer.
 - Si une dérive se répète, propose de passer à un hook `PreToolUse`.
 
 ### Règles
@@ -48,7 +58,7 @@ Pas de hook pour l'instant ; l'orchestrateur contrôle après chaque passage.
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
-- Aucune issue n'est fusionnée sans APPROUVÉ du relecteur et tests verts.
+- Aucune issue n'est fusionnée sans APPROUVÉ de la relecture `code-review` et tests verts.
 - Seul l'utilisateur fusionne. Ni l'orchestrateur ni aucun agent ne fusionne une pull
   request ni ne pousse sur `main` (`gh pr merge` est refusé par `.claude/settings.json`).
 - Un agent ne prend jamais un ticket qui a un bloqueur ouvert (relation « blocked by »
@@ -72,8 +82,18 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 ### Rust
 
 Règles d'écriture (commentaires, pas de panique dans le cœur, types, lints, fuzzing,
-mutation) : `docs/agents/rust.md`. Elles s'imposent à `dev-tdd` et au `relecteur`.
+mutation) : `docs/agents/rust.md`. Elles s'imposent à `dev-tdd` et à l'axe Standards de
+`code-review`.
 
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` at the root, decisions in `docs/DECISIONS.md`. See `docs/agents/domain.md`.
+
+### Skills par rôle
+
+- Session principale, avec l'utilisateur : `grill-with-docs`, `to-spec`, `to-tickets`,
+  `triage`, `improve-codebase-architecture`, `retro` (lancées par l'utilisateur).
+- Orchestrateur : `code-review` (relecture), `domain-modeling` et `grilling` au besoin.
+- Agents, par le champ `skills:` de leur fichier : `dev-tdd` (tdd, pr, diagnosing-bugs),
+  `simulation` (tdd, diagnosing-bugs), `mesures` (diagnosing-bugs), `integrateur-hydris`
+  (research, tdd, pr).
