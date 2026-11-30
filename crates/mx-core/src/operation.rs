@@ -33,13 +33,12 @@ impl Operation {
         })
     }
 
-    /// Entité visée (D-005).
     pub fn id(&self) -> &EntityName {
         &self.id
     }
 
-    /// Têtes de la même entité au moment de l'écriture (D-006), en octets strictement
-    /// croissants ; vide pour une `obs` (D-007).
+    /// Têtes de la même entité au moment de l'écriture, en octets strictement
+    /// croissants ; vide pour une `obs`.
     pub fn parents(&self) -> &[OpId] {
         &self.parents
     }
@@ -49,7 +48,6 @@ impl Operation {
         self.hlc
     }
 
-    /// Clé publique de l'auteur.
     pub fn author(&self) -> PublicKey {
         self.author
     }
@@ -59,13 +57,12 @@ impl Operation {
         self.id.class()
     }
 
-    /// Priorité de transmission.
     pub fn priority(&self) -> Priority {
         self.priority
     }
 
     /// Contenu propre à la classe. Opaque pour une `obs` écrite par l'hôte ; sous forme
-    /// canonique pour les contenus définis par mx (D-004, D-021).
+    /// canonique pour les contenus définis par mx.
     pub fn payload(&self) -> &[u8] {
         &self.payload
     }

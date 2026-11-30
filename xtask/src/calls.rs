@@ -1,4 +1,4 @@
-//! Appelants de `VerifiedOp::assume_verified` (D-025) : permis dans `mx-crypto/src` et dans
+//! Appelants de `VerifiedOp::assume_verified` : permis dans `mx-crypto/src` et dans
 //! le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
 //!
 //! Dans les crates du cœur, tout ce qui peut compiler, hors du code de test, un fichier que

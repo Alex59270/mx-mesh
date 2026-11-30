@@ -1,5 +1,5 @@
 //! Outil de développement du workspace : `cargo run -p xtask -- check-deps` contrôle la
-//! règle de dépendance du cœur (D-035, D-025). Il n'appartient ni au cœur ni à
+//! règle de dépendance du cœur. Il n'appartient ni au cœur ni à
 //! l'architecture et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 

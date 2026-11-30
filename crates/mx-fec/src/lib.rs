@@ -3,6 +3,4 @@
 //!
 //! Optionnel : n'est introduit que si les mesures de la tranche 6 le justifient (voir
 //! docs/PLAN.md, proposition P-3).
-//!
-//! Statut : vide.
 #![forbid(unsafe_code)]

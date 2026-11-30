@@ -1,4 +1,4 @@
-//! Le cœur ne lit aucune horloge (D-002, D-022) : les sources de `mx-core` ne nomment aucun
+//! Le cœur ne lit aucune horloge : les sources de `mx-core` ne nomment aucun
 //! des types d'horloge de la bibliothèque standard.
 
 use std::path::Path;

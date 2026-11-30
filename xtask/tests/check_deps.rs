@@ -1,5 +1,5 @@
 //! `check-deps` jugé sur son code de sortie, contre le vrai workspace et contre des
-//! workspaces d'essai qui violent chacun une règle (D-035).
+//! workspaces d'essai qui violent chacun une règle.
 
 use std::collections::HashMap;
 use std::fs;
@@ -108,7 +108,7 @@ fn build_dependency_outside_whitelist_fails() {
     );
 }
 
-/// Un workspace qui déclare tout ce que D-035 autorise, et un crate hors du cœur libre de
+/// Un workspace qui déclare tout ce que la règle autorise, et un crate hors du cœur libre de
 /// ses dépendances.
 #[test]
 fn d035_dependencies_pass() {
@@ -535,7 +535,7 @@ fn ed25519_dalek_extra_feature_fails() {
     );
 }
 
-/// Les features par défaut sont refusées même quand elles sont toutes listées (D-035).
+/// Les features par défaut sont refusées même quand elles sont toutes listées.
 #[test]
 fn ed25519_dalek_default_features_fail() {
     let manifest = dalek_fixture(
@@ -645,7 +645,7 @@ fn path_attribute_is_allowed_in_test_code_and_outside_the_core() {
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
-/// L'ensemble complet que D-035 amendée permet, `fast` comprise.
+/// L'ensemble complet que la règle permet, `fast` comprise.
 #[test]
 fn ed25519_dalek_listed_features_pass() {
     let manifest = dalek_fixture(

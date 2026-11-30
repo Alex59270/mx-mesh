@@ -1,4 +1,4 @@
-//! Codes sur le fil des classes et des priorités (D-023).
+//! Codes sur le fil des classes et des priorités.
 
 use mx_core::{DataClass, Priority, UnknownCode};
 
