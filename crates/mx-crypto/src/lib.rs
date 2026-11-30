@@ -24,7 +24,7 @@ mod batch;
 mod merkle;
 mod signer;
 
-pub use batch::{open_batch, seal_batch};
+pub use batch::{open_batch, open_proof, seal_batch, seal_batch_proof};
 pub use signer::Ed25519Signer;
 mod unit;
 

@@ -53,17 +53,20 @@ impl Envelope {
     }
 
     /// Décode une enveloppe donnée sous sa forme canonique, et sous aucune autre. La version
-    /// puis la forme sont jugées avant le reste. Les formes 0 et 1 se décodent.
+    /// puis la forme sont jugées avant le reste. Les trois formes se décodent.
     ///
     /// Un lot décodé a de 1 à [`MAX_BATCH_OPS`] opérations ; ses auteurs et ses `OpId` ne sont
-    /// pas contrôlés ici.
+    /// pas contrôlés ici. Une preuve décodée a une position dans le lot et autant de frères que
+    /// le chemin RFC 9162 de (position, N) ; sa racine n'est pas contrôlée ici.
     ///
     /// # Errors
     ///
     /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
     /// forme d'une enveloppe ; [`CodecError::UnsupportedVersion`] ou
     /// [`CodecError::UnsupportedForm`] ; [`CodecError::BatchSize`] pour un lot vide ou trop
-    /// grand ; celles de [`Operation::decode`] pour les opérations imbriquées.
+    /// grand ; [`CodecError::ProofShape`] pour une position hors du lot, un N hors de 1 à
+    /// [`MAX_BATCH_OPS`] ou un nombre de frères incohérent ;
+    /// celles de [`Operation::decode`] pour les opérations imbriquées.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let Value::Array(fields) = Value::decode(bytes)? else {
             return Err(CodecError::Malformed);
@@ -106,9 +109,81 @@ impl Envelope {
                     root_signature: signature_from(signature)?,
                 })
             }
+            FORM_BATCH_PROOF => {
+                let (
+                    Some(op),
+                    Some(Value::Unsigned(position)),
+                    Some(Value::Unsigned(batch_size)),
+                    Some(Value::Array(siblings)),
+                    Some(Value::Bytes(signature)),
+                    None,
+                ) = (
+                    fields.next(),
+                    fields.next(),
+                    fields.next(),
+                    fields.next(),
+                    fields.next(),
+                    fields.next(),
+                )
+                else {
+                    return Err(CodecError::Malformed);
+                };
+                let shape_error = CodecError::ProofShape {
+                    position,
+                    batch_size,
+                    siblings: siblings.len(),
+                };
+                let (Ok(position), Ok(batch_size)) =
+                    (u32::try_from(position), u32::try_from(batch_size))
+                else {
+                    return Err(shape_error);
+                };
+                if proof_path_len(position, batch_size) != Some(siblings.len()) {
+                    return Err(shape_error);
+                }
+                Ok(Self::BatchProof {
+                    op: Operation::from_value(op)?,
+                    position,
+                    batch_size,
+                    siblings: siblings
+                        .into_iter()
+                        .map(|sibling| match sibling {
+                            Value::Bytes(bytes) => {
+                                bytes.try_into().map_err(|_| CodecError::Malformed)
+                            }
+                            _ => Err(CodecError::Malformed),
+                        })
+                        .collect::<Result<_, _>>()?,
+                    root_signature: signature_from(signature)?,
+                })
+            }
             other => Err(CodecError::UnsupportedForm(other)),
         }
     }
+}
+
+/// Longueur du chemin d'authentification RFC 9162 §2.1.3 de la feuille `position` dans un
+/// lot de `batch_size` : `None` si `batch_size` est hors de 1 à [`MAX_BATCH_OPS`] ou si
+/// `position` n'est pas dans le lot. Seule source de cette règle : le décodage et la
+/// vérification des preuves l'appellent toutes deux.
+#[must_use]
+pub fn proof_path_len(position: u32, batch_size: u32) -> Option<usize> {
+    if position >= batch_size || usize::try_from(batch_size).ok()? > MAX_BATCH_OPS {
+        return None;
+    }
+    let (mut position, mut size, mut len) = (position, batch_size, 0_usize);
+    while size > 1 {
+        // Plus grande puissance de 2 strictement inférieure à `size`.
+        let split = size.div_ceil(2).next_power_of_two();
+        if position < split {
+            size = split;
+        } else {
+            position = position.checked_sub(split)?;
+            size = size.checked_sub(split)?;
+        }
+        len = len.checked_add(1)?;
+    }
+    Some(len)
 }
 
 fn signature_from(bytes: Vec<u8>) -> Result<Signature, CodecError> {

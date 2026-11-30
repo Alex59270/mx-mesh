@@ -1,4 +1,4 @@
-use mx_core::OpId;
+use mx_core::{proof_path_len, OpId};
 
 const LEAF_CONTEXT: &str = "mx/v1/merkle-leaf";
 const NODE_CONTEXT: &str = "mx/v1/merkle-node";
@@ -13,12 +13,50 @@ pub(crate) struct Tree {
 /// Pour zéro feuille, la racine est le hachage de la chaîne vide (RFC 9162 §2.1.1), sans
 /// chemin. Aucun lot n'en produit : `Batch` refuse zéro opération.
 pub(crate) fn tree(ids: &[OpId]) -> Tree {
-    let leaves: Vec<[u8; 32]> = ids
-        .iter()
-        .map(|id| blake3::derive_key(LEAF_CONTEXT, &id.0))
-        .collect();
+    let leaves: Vec<[u8; 32]> = ids.iter().map(leaf).collect();
     let (root, paths) = subtree(&leaves);
     Tree { root, paths }
+}
+
+fn leaf(id: &OpId) -> [u8; 32] {
+    blake3::derive_key(LEAF_CONTEXT, &id.0)
+}
+
+fn node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+    blake3::derive_key(NODE_CONTEXT, &[*left, *right].concat())
+}
+
+/// Racine recalculée depuis la feuille de `id` et son chemin (RFC 9162 §2.1.3.2) ; `None` si
+/// (position, N) est refusé par [`proof_path_len`] ou si le nombre de frères n'est pas la
+/// longueur de ce chemin.
+pub(crate) fn root_from_proof(
+    id: &OpId,
+    position: u32,
+    batch_size: u32,
+    siblings: &[[u8; 32]],
+) -> Option<[u8; 32]> {
+    if proof_path_len(position, batch_size)? != siblings.len() {
+        return None;
+    }
+    let (mut at, mut last) = (position, batch_size.checked_sub(1)?);
+    let mut acc = leaf(id);
+    for sibling in siblings {
+        if last == 0 {
+            return None;
+        }
+        if at & 1 == 1 || at == last {
+            acc = node(sibling, &acc);
+            while at & 1 == 0 && at != 0 {
+                at >>= 1;
+                last >>= 1;
+            }
+        } else {
+            acc = node(&acc, sibling);
+        }
+        at >>= 1;
+        last >>= 1;
+    }
+    (last == 0).then_some(acc)
 }
 
 /// Hache le sous-arbre de `leaves` ; rend aussi, par feuille, le chemin vers la racine du
@@ -41,10 +79,7 @@ fn subtree(leaves: &[[u8; 32]]) -> ([u8; 32], Vec<Vec<[u8; 32]>>) {
         path.push(left_hash);
         path
     }));
-    (
-        blake3::derive_key(NODE_CONTEXT, &[left_hash, right_hash].concat()),
-        paths,
-    )
+    (node(&left_hash, &right_hash), paths)
 }
 
 #[cfg(test)]

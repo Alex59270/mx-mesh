@@ -25,7 +25,7 @@ mod hlc;
 mod operation;
 mod value;
 
-pub use envelope::MAX_BATCH_OPS;
+pub use envelope::{proof_path_len, MAX_BATCH_OPS};
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use value::{Map, Value, MAX_DEPTH};
 
@@ -350,6 +350,31 @@ impl VerifiedOp {
     pub fn attestation(&self) -> &Attestation {
         &self.attestation
     }
+
+    /// L'enveloppe qui relaie l'opération seule, sans nouvelle signature : forme 0 pour une
+    /// attestation unitaire, forme 2 pour une preuve de lot.
+    #[must_use]
+    pub fn to_envelope(&self) -> Envelope {
+        let op = self.op.clone();
+        match &self.attestation {
+            Attestation::Unit(signature) => Envelope::Unit {
+                op,
+                signature: *signature,
+            },
+            Attestation::BatchProof {
+                position,
+                batch_size,
+                siblings,
+                root_signature,
+            } => Envelope::BatchProof {
+                op,
+                position: *position,
+                batch_size: *batch_size,
+                siblings: siblings.clone(),
+                root_signature: *root_signature,
+            },
+        }
+    }
 }
 
 /// Métadonnées d'une opération, sans son contenu : ce dont l'ordonnanceur et la garde ont
@@ -382,6 +407,12 @@ pub enum CodecError {
     UnsupportedForm(u64),
     #[error("lot de {0} opérations, hors de 1 à {MAX_BATCH_OPS}")]
     BatchSize(usize),
+    #[error("preuve incohérente : position {position}, lot de {batch_size}, {siblings} frères")]
+    ProofShape {
+        position: u64,
+        batch_size: u64,
+        siblings: usize,
+    },
     #[error("profondeur supérieure à {MAX_DEPTH}")]
     TooDeep,
     #[error("nom d'entité refusé : {0}")]
