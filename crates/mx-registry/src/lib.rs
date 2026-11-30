@@ -21,7 +21,7 @@
     )
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{
     CodecError, DataClass, EntityName, Envelope, Hlc, NameError, Operation, OperationError,
@@ -52,7 +52,7 @@ pub enum RegistryError {
     AuthorOutsideAnchor(PublicKey),
     #[error("contenu illisible : {0}")]
     InvalidContent(CodecError),
-    #[error("contenu autre que l'enrôlement `{{0: 0}}`")]
+    #[error("contenu autre que l'enrôlement `{{0: 0}}` ou la révocation `{{0: 1, 1: horizon}}`")]
     UnknownContent,
     #[error("clé visée d'ordre faible : {0:?}")]
     WeakKey(PublicKey),
@@ -62,17 +62,28 @@ pub enum RegistryError {
     AdministrationKey(PublicKey),
     #[error("contrôle de la clé visée impossible : {0}")]
     Probe(OperationError),
+    #[error("registres de théâtre ou d'ancre différents")]
+    MismatchedRegistry,
 }
 
 /// Registre de clés d'un théâtre.
 ///
-/// Ne retient que des enrôlements entrés par [`Registry::admit`] : une violation est une
-/// erreur et le registre reste inchangé.
+/// Ne retient que des opérations entrées par [`Registry::admit`] : une violation est une
+/// erreur et le registre reste inchangé. La validité est évaluée à la requête, pas à
+/// l'entrée : l'état ne dépend pas de l'ordre de réception.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registry {
     theatre: String,
     anchor: BTreeSet<PublicKey>,
-    enrolled: BTreeSet<PublicKey>,
+    /// Clé enrôlée, puis (auteur, HLC) de chacun de ses enrôlements.
+    enrolments: BTreeMap<PublicKey, BTreeSet<(PublicKey, Hlc)>>,
+    /// Clé révoquée, puis le plus petit horizon reçu.
+    revocations: BTreeMap<PublicKey, Hlc>,
+}
+
+enum Content {
+    Enrolment,
+    Revocation(Hlc),
 }
 
 impl Registry {
@@ -92,17 +103,18 @@ impl Registry {
         Ok(Self {
             theatre: theatre.to_owned(),
             anchor: anchor.into_iter().collect(),
-            enrolled: BTreeSet::new(),
+            enrolments: BTreeMap::new(),
+            revocations: BTreeMap::new(),
         })
     }
 
-    /// Fait entrer une opération d'enrôlement. Les `parents` sont ignorés.
+    /// Fait entrer une opération d'enrôlement ou de révocation. Les `parents` sont ignorés.
     ///
     /// # Errors
     ///
     /// Une variante de [`RegistryError`] par contrôle d'entrée : théâtre, forme du nom,
     /// classe, priorité, auteur dans l'ancre, contenu, clé visée faible ou illisible, clé
-    /// visée d'administration.
+    /// visée d'administration (enrôlement seulement : une révocation peut la viser).
     pub fn admit(&mut self, op: &VerifiedOp) -> Result<(), RegistryError> {
         let op = op.op();
         let name = op.id();
@@ -122,19 +134,72 @@ impl Registry {
         if !self.anchor.contains(&op.author()) {
             return Err(RegistryError::AuthorOutsideAnchor(op.author()));
         }
-        check_content(op.payload())?;
+        let content = check_content(op.payload())?;
         check_usable(target, name)?;
-        if self.anchor.contains(&target) {
-            return Err(RegistryError::AdministrationKey(target));
+        match content {
+            Content::Enrolment => {
+                if self.anchor.contains(&target) {
+                    return Err(RegistryError::AdministrationKey(target));
+                }
+                self.enrolments
+                    .entry(target)
+                    .or_default()
+                    .insert((op.author(), op.hlc()));
+            }
+            Content::Revocation(horizon) => {
+                self.revocations
+                    .entry(target)
+                    .and_modify(|kept| *kept = (*kept).min(horizon))
+                    .or_insert(horizon);
+            }
         }
-        self.enrolled.insert(target);
         Ok(())
     }
 
-    /// Vrai si `key` a été enrôlée. Faux pour une clé d'administration, qui ne peut pas l'être.
+    /// Réunit les opérations de `other` à celles de `self` : commutatif, associatif,
+    /// idempotent.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryError::MismatchedRegistry`] si le théâtre ou l'ancre diffèrent ; `self`
+    /// reste inchangé.
+    pub fn merge(&mut self, other: &Self) -> Result<(), RegistryError> {
+        if self.theatre != other.theatre || self.anchor != other.anchor {
+            return Err(RegistryError::MismatchedRegistry);
+        }
+        for (target, enrolments) in &other.enrolments {
+            self.enrolments
+                .entry(*target)
+                .or_default()
+                .extend(enrolments.iter().copied());
+        }
+        for (target, horizon) in &other.revocations {
+            self.revocations
+                .entry(*target)
+                .and_modify(|kept| *kept = (*kept).min(*horizon))
+                .or_insert(*horizon);
+        }
+        Ok(())
+    }
+
+    /// Vrai si `key` a un enrôlement dont l'auteur n'était pas révoqué à son HLC, et si
+    /// `hlc` ne dépasse pas l'horizon de révocation de `key`. Faux pour une clé
+    /// d'administration.
     #[must_use]
-    pub fn is_authorized(&self, key: &PublicKey, _hlc: Hlc) -> bool {
-        self.enrolled.contains(key)
+    pub fn is_authorized(&self, key: &PublicKey, hlc: Hlc) -> bool {
+        !self.anchor.contains(key)
+            && !self.is_revoked_at(key, hlc)
+            && self.enrolments.get(key).is_some_and(|enrolments| {
+                enrolments
+                    .iter()
+                    .any(|(author, at)| !self.is_revoked_at(author, *at))
+            })
+    }
+
+    fn is_revoked_at(&self, key: &PublicKey, hlc: Hlc) -> bool {
+        self.revocations
+            .get(key)
+            .is_some_and(|horizon| *horizon == Hlc::from_raw(0) || hlc > *horizon)
     }
 }
 
@@ -168,12 +233,18 @@ fn target_key(name: &EntityName) -> Option<PublicKey> {
     Some(PublicKey(key))
 }
 
-fn check_content(payload: &[u8]) -> Result<(), RegistryError> {
-    match Value::decode(payload).map_err(RegistryError::InvalidContent)? {
-        Value::Map(map)
-            if map.len() == 1 && map.get(&Value::Unsigned(0)) == Some(&Value::Unsigned(0)) =>
-        {
-            Ok(())
+fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
+    let Value::Map(map) = Value::decode(payload).map_err(RegistryError::InvalidContent)? else {
+        return Err(RegistryError::UnknownContent);
+    };
+    match (
+        map.len(),
+        map.get(&Value::Unsigned(0)),
+        map.get(&Value::Unsigned(1)),
+    ) {
+        (1, Some(Value::Unsigned(0)), None) => Ok(Content::Enrolment),
+        (2, Some(Value::Unsigned(1)), Some(Value::Unsigned(horizon))) => {
+            Ok(Content::Revocation(Hlc::from_raw(*horizon)))
         }
         _ => Err(RegistryError::UnknownContent),
     }
