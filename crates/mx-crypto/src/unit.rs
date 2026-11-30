@@ -29,6 +29,8 @@ pub enum SealError {
     BatchSize(usize),
     #[error("deux opérations du lot ont le même OpId : {0:?}")]
     DuplicateOpId(OpId),
+    #[error("position {position} hors d'un lot de {batch_size} opérations")]
+    PositionOutOfBatch { position: u32, batch_size: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -42,6 +44,12 @@ pub enum OpenError {
     MixedAuthors { first: PublicKey, other: PublicKey },
     #[error("deux opérations du lot ont le même OpId : {0:?}")]
     DuplicateOpId(OpId),
+    #[error("preuve incohérente : position {position}, lot de {batch_size}, {siblings} frères")]
+    InvalidProof {
+        position: u32,
+        batch_size: u32,
+        siblings: usize,
+    },
     #[error("clé publique de l'auteur illisible : {0:?}")]
     InvalidPublicKey(PublicKey),
     #[error("clé publique d'ordre faible : {0:?}")]

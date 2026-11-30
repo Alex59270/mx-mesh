@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 
-use mx_core::{Attestation, Envelope, OpId, Operation, PublicKey, VerifiedOp, MAX_BATCH_OPS};
+use mx_core::{
+    Attestation, Envelope, OpId, Operation, PublicKey, Signature, VerifiedOp, MAX_BATCH_OPS,
+};
 use mx_ports::Signer;
 
-use crate::merkle::{tree, Tree};
+use crate::merkle::{root_from_proof, tree, Tree};
 use crate::unit::{op_id, verify_strict, OpenError, SealError};
 
 const SIG_BATCH_ROOT_CONTEXT: &[u8] = b"mx/v1/sig-batch-root";
@@ -52,10 +54,29 @@ impl Batch<'_> {
         let tree = tree(&ids);
         Ok((ids, tree))
     }
+}
 
-    fn root_message(&self, tree: &Tree) -> Vec<u8> {
-        [SIG_BATCH_ROOT_CONTEXT, &self.size.to_be_bytes(), &tree.root].concat()
+fn root_message(size: u32, root: &[u8; 32]) -> Vec<u8> {
+    [SIG_BATCH_ROOT_CONTEXT, &size.to_be_bytes(), root].concat()
+}
+
+/// Vérifie que tous les auteurs sont le signataire, puis rend l'arbre du lot et la signature
+/// de sa racine.
+fn sign_batch<'a>(
+    ops: &'a [Operation],
+    signer: &impl Signer,
+) -> Result<(Batch<'a>, Tree, Signature), SealError> {
+    let batch = Batch::try_from(ops).map_err(SealError::BatchSize)?;
+    let signer_key = signer.public_key();
+    if let Some(op) = ops.iter().find(|op| op.author() != signer_key) {
+        return Err(SealError::AuthorMismatch {
+            author: op.author(),
+            signer: signer_key,
+        });
     }
+    let (_, tree) = batch.commit().map_err(SealError::DuplicateOpId)?;
+    let root_signature = signer.sign(&root_message(batch.size, &tree.root));
+    Ok((batch, tree, root_signature))
 }
 
 /// Scelle de 1 à [`MAX_BATCH_OPS`] opérations de l'auteur du signataire en enveloppe de
@@ -67,18 +88,42 @@ impl Batch<'_> {
 /// [`SealError::AuthorMismatch`] si l'auteur d'une opération n'est pas la clé publique du
 /// signataire ; [`SealError::DuplicateOpId`] si deux opérations ont le même `OpId`.
 pub fn seal_batch(ops: &[Operation], signer: &impl Signer) -> Result<Envelope, SealError> {
-    let batch = Batch::try_from(ops).map_err(SealError::BatchSize)?;
-    let signer_key = signer.public_key();
-    if let Some(op) = ops.iter().find(|op| op.author() != signer_key) {
-        return Err(SealError::AuthorMismatch {
-            author: op.author(),
-            signer: signer_key,
-        });
-    }
-    let (_, tree) = batch.commit().map_err(SealError::DuplicateOpId)?;
+    let (_, _, root_signature) = sign_batch(ops, signer)?;
     Ok(Envelope::Batch {
         ops: ops.to_vec(),
-        root_signature: signer.sign(&batch.root_message(&tree)),
+        root_signature,
+    })
+}
+
+/// Scelle un lot comme [`seal_batch`], puis en tire l'opération à `position` seule en
+/// enveloppe de forme 2 : son chemin d'authentification et la signature de la racine du lot.
+///
+/// # Errors
+///
+/// Celles de [`seal_batch`] ; [`SealError::PositionOutOfBatch`] si `position` n'est pas dans
+/// le lot.
+pub fn seal_batch_proof(
+    ops: &[Operation],
+    position: u32,
+    signer: &impl Signer,
+) -> Result<Envelope, SealError> {
+    let (batch, tree, root_signature) = sign_batch(ops, signer)?;
+    let at = usize::try_from(position).ok();
+    let (Some(op), Some(siblings)) = (
+        at.and_then(|at| ops.get(at)),
+        at.and_then(|at| tree.paths.into_iter().nth(at)),
+    ) else {
+        return Err(SealError::PositionOutOfBatch {
+            position,
+            batch_size: ops.len(),
+        });
+    };
+    Ok(Envelope::BatchProof {
+        op: op.clone(),
+        position,
+        batch_size: batch.size,
+        siblings,
+        root_signature,
     })
 }
 
@@ -117,7 +162,11 @@ pub fn open_batch(envelope: Envelope) -> Result<Vec<VerifiedOp>, OpenError> {
         });
     }
     let (ids, tree) = batch.commit().map_err(OpenError::DuplicateOpId)?;
-    verify_strict(author, &batch.root_message(&tree), &root_signature)?;
+    verify_strict(
+        author,
+        &root_message(batch.size, &tree.root),
+        &root_signature,
+    )?;
     let batch_size = batch.size;
     Ok(ids
         .into_iter()
@@ -137,4 +186,52 @@ pub fn open_batch(envelope: Envelope) -> Result<Vec<VerifiedOp>, OpenError> {
             )
         })
         .collect())
+}
+
+/// Ouvre une enveloppe de forme 2 : recalcule l'`OpId`, remonte le chemin jusqu'à la racine,
+/// puis vérifie strictement la signature de cette racine sous la clé de l'auteur. L'attestation
+/// rendue est celle reçue : l'opération peut être relayée telle quelle.
+///
+/// # Errors
+///
+/// [`OpenError::UnsupportedForm`] si l'enveloppe n'est pas un lot avec preuve ;
+/// [`OpenError::InvalidProof`] si N est hors de 1 à [`MAX_BATCH_OPS`], si la position n'est pas
+/// dans le lot ou si le nombre de frères n'est pas celui du chemin de (position, N) ;
+/// [`OpenError::InvalidPublicKey`] ou [`OpenError::WeakPublicKey`] si la clé de l'auteur est
+/// refusée ; [`OpenError::InvalidSignature`] si la signature ne porte pas sur
+/// `"mx/v1/sig-batch-root" ‖ N ‖ racine` pour la racine que donne la preuve.
+#[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
+pub fn open_proof(envelope: Envelope) -> Result<VerifiedOp, OpenError> {
+    let Envelope::BatchProof {
+        op,
+        position,
+        batch_size,
+        siblings,
+        root_signature,
+    } = envelope
+    else {
+        return Err(OpenError::UnsupportedForm);
+    };
+    let id = op_id(&op);
+    let root =
+        root_from_proof(&id, position, batch_size, &siblings).ok_or(OpenError::InvalidProof {
+            position,
+            batch_size,
+            siblings: siblings.len(),
+        })?;
+    verify_strict(
+        op.author(),
+        &root_message(batch_size, &root),
+        &root_signature,
+    )?;
+    Ok(VerifiedOp::assume_verified(
+        id,
+        op,
+        Attestation::BatchProof {
+            position,
+            batch_size,
+            siblings,
+            root_signature,
+        },
+    ))
 }
