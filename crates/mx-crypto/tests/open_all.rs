@@ -1,4 +1,4 @@
-//! Ouverture groupée de la forme 0, vue par l'API publique de `mx-crypto`.
+//! Ouverture de plusieurs enveloppes de forme 0, vue par l'API publique de `mx-crypto`.
 
 use ed25519_dalek::{Signature as DalekSignature, VerifyingKey};
 use mx_core::{Envelope, Hlc, Operation, Priority, Signature};
@@ -120,11 +120,13 @@ proptest! {
     #[test]
     fn no_signature_refused_by_verify_strict_is_accepted_by_open_all(
         cases in vec((1_u8..4, any::<u64>(), 0_u8..5, any::<[u8; 64]>()), 1..8),
+        torsion_at in any::<prop::sample::Index>(),
     ) {
-        let group: Vec<Envelope> = cases
+        let mut group: Vec<Envelope> = cases
             .iter()
             .map(|(seed, id, how, noise)| tamper(signed_op(*seed, *id), *how, *noise))
             .collect();
+        group.insert(torsion_at.index(group.len() + 1), torsion_forgery());
         let results = open_all(group.clone());
         prop_assert_eq!(results.len(), group.len());
         for (envelope, result) in group.into_iter().zip(results) {
@@ -136,23 +138,34 @@ proptest! {
     }
 }
 
-/// `R = rB + T` avec `T` d'ordre 2 et `s = r + H(R ‖ A ‖ M)·a` : refusée par `verify_strict`,
-/// mais acceptée par `verify_batch` d'`ed25519-dalek` quand le coefficient aléatoire du groupe
-/// est pair.
+/// `R = rB + T` avec `T` d'ordre 2 et `s = r + H(R ‖ A ‖ M)·a` sur l'`OpId` de
+/// `reference::state(32)` : refusée par `verify_strict`. `verify_batch` d'`ed25519-dalek` 3.0.0
+/// l'accepte seule ; dans un groupe, son verdict dépend du contenu et de l'ordre.
 const TORSION_SIGNATURE: &str = "feaf9d07b868cc52786305312c376563c622b0386a10d105e3c1501b28d65f7e12b35b508d1392aa5497484ac24a3eab3f10e316c0674394852973c345cfc600";
 
-#[test]
-fn a_signature_whose_r_has_a_torsion_component_is_refused_in_a_group() {
+fn torsion_forgery() -> Envelope {
     let bytes: Vec<u8> = (0..TORSION_SIGNATURE.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(&TORSION_SIGNATURE[at..at + 2], 16).expect("hexadécimal"))
         .collect();
-    let forged = Envelope::Unit {
+    Envelope::Unit {
         op: reference::state(32),
         signature: Signature(bytes.try_into().expect("64 octets")),
-    };
+    }
+}
+
+#[test]
+fn a_signature_whose_r_has_a_torsion_component_is_refused_alone_and_at_any_position() {
+    let forged = torsion_forgery();
     assert!(!passes_verify_strict(&forged));
     let valid = seal(&reference::obs(32), &reference::signer()).expect("auteur");
+    assert_eq!(
+        open_all(vec![forged.clone()]),
+        vec![Err(OpenError::InvalidSignature)]
+    );
+    let results = open_all(vec![forged.clone(), valid.clone()]);
+    assert_eq!(results[0], Err(OpenError::InvalidSignature));
+    assert!(results[1].is_ok());
     let results = open_all(vec![valid, forged]);
     assert!(results[0].is_ok());
     assert_eq!(results[1], Err(OpenError::InvalidSignature));

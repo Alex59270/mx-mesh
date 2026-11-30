@@ -155,7 +155,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - `minicbor` : encodeur bas niveau, contrôle total du format (D-004) ;
   - `blake3` (officielle) ;
-  - `ed25519-dalek` 3.x (D-030) avec `verify_strict` seul (D-079, qui révise D-024) ;
+  - `ed25519-dalek` 3.x (D-030) avec `verify_strict`, signature par signature (D-079) ;
   - `proptest` pour les propriétés, `criterion` pour les mesures ;
   - plus tard : `redb` (stockage pur Rust, format stable depuis 1.0) et `zenoh`.
 - **Alternatives écartées** : `ciborium` (pas de déterminisme garanti) ; `ring` (pas
@@ -427,7 +427,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-024 : vérification groupée, avec les contrôles de la vérification stricte
 
-- **Statut** : proposée (questions/01, tranché sans question ; parade de R-4), révisée par D-079
+- **Statut** : remplacée par D-079 (questions/01, tranché sans question ; parade de R-4). Reste en vigueur : clés faibles refusées, à l'enrôlement (D-026) et à la vérification
 - **Contexte** : `verify_batch` d'`ed25519-dalek` est plus rapide mais n'applique pas les
   contrôles de `verify_strict` (clés et points `R` d'ordre faible).
 - **Décision** : clés faibles refusées (à l'enrôlement, D-026, et à la vérification) ;
@@ -570,7 +570,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (questions/01, Q7)
 - **Contexte** : D-012 retenait la 2.x ; la 3.0.0 est publiée (vérifié le 2026-11-25).
-- **Décision** : `ed25519-dalek` 3.x, fonctionnalités `batch` et `zeroize`.
+- **Décision** : `ed25519-dalek` 3.x, fonctionnalité `zeroize` (la fonctionnalité `batch` n'est pas utilisée, D-079).
 - **Alternative écartée** : la 2.x, qui imposerait une migration.
 - **Conséquences** : exige Rust 1.85 au moins (D-032). Le comportement de `verify_batch`
   décrit par D-024 a été vérifié dans le source de la 3.0.0.
@@ -1775,14 +1775,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   les vise). Le critère « `mx-ports` figé » de la tranche peut être coché sans les
   changer.
 
-## D-079 : `open_all` vérifie en strict, signature par signature (révise D-024)
+## D-079 : `open_all` vérifie en strict, signature par signature
 
-- **Statut** : acceptée (2026-11-30, arbitrage lors de #10)
+- **Statut** : acceptée (arbitrage du propriétaire du dépôt lors de #10, 2026-11-30)
 - **Contexte** : D-024 prévoyait de refuser clés et points `R` d'ordre faible avant
   `verify_batch`. Cela ne suffit pas : un `R = rB + T`, avec `T` de torsion d'ordre 2, n'est
   pas d'ordre faible, `verify_strict` le refuse, et `verify_batch` d'`ed25519-dalek` 3.0.0
-  l'accepte quand le coefficient aléatoire du groupe est pair (environ une fois sur deux ;
-  l'attaquant fait varier le message jusqu'à y arriver). Le critère « aucune signature
+  l'accepte pour certains groupes. Les coefficients de la combinaison linéaire sont
+  déterministes (transcript merlin) et dépendent de tout le groupe et de son ordre ; le terme
+  de torsion s'annule quand le coefficient de la signature est pair. Sur un harnais, la
+  signature forgée seule est acceptée, et avec une signature valide elle l'est ou non selon la
+  position et le contenu du groupe : l'attaquant qui maîtrise un message peut le faire
+  varier jusqu'à être accepté. Le critère « aucune signature
   refusée par `verify_strict` n'est acceptée par la vérification groupée » est donc faux avec
   la recette de D-024.
 - **Décision** : `open_all` garde son API (un résultat par enveloppe, dans l'ordre) et
@@ -1790,10 +1794,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   d'`ed25519-dalek` ne sont pas utilisés. Un test de régression nommé porte le cas
   `R = rB + T`.
 - **Alternatives écartées** :
-  - (a) contrôle de torsion de `R` et de la clé via `curve25519-dalek` : aussi coûteux
+  - contrôle de torsion de `R` et de la clé via `curve25519-dalek` : aussi coûteux
     qu'une vérification complète, et une dépendance directe de plus ;
-  - (b) `ed25519-zebra` (règles ZIP-215) : gardée comme piste après les mesures de #15 ;
-  - (d) réviser le critère pour accepter l'écart : les nœuds divergeraient sur la validité
+  - `ed25519-zebra` (règles ZIP-215) : gardée comme piste après les mesures de #15 ;
+  - réviser le critère pour accepter l'écart : les nœuds divergeraient sur la validité
     d'une même signature.
 - **Conséquences** : pas de gain de vitesse en tranche 1. Le sujet est à rouvrir avec les
   chiffres de #15.

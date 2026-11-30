@@ -78,7 +78,7 @@ tranche 6 en remplit le critère de déclenchement, et alors après la 11 (D-067
 |---|---|---|---|---|
 | Encodage canonique | encodeur maison sur `minicbor` 2.3 (D-004, D-021) | `ciborium` 0.2.2 | `mx-core` | 1 |
 | Hachage | `blake3` 1.8 | `sha2` (SHA-256) | `mx-crypto` | 1 |
-| Signature | `ed25519-dalek` 3.0, fonctionnalités `batch` et `zeroize` | `ring`, `ed25519-zebra` 5.0 (solution de repli) | `mx-crypto` | 1 |
+| Signature | `ed25519-dalek` 3.0, fonctionnalité `zeroize` (D-079) | `ring`, `ed25519-zebra` 5.0 (solution de repli) | `mx-crypto` | 1 |
 | Arbre de Merkle | maison, avec preuves (D-020) | `rs_merkle` 1.5 | `mx-crypto` | 1 |
 | Stockage persistant | `redb` 5.0 | `sled`, `fjall`, `rocksdb`, SQLite | `mx-store-redb` | 7 |
 | Transport | `zenoh` 1.10 (et `tokio`) | UDP maison, `libp2p` | `mx-transport-zenoh` | 8 |
@@ -106,16 +106,16 @@ domaine native (`derive_key`) pour distinguer `OpId`, feuille et nœud de Merkle
 est plus répandu dans les référentiels de certification (FIPS) ; si l'intégration en
 impose un, le changement passe par le champ `version` du format (R-9).
 
-### Signature : `ed25519-dalek` 3.x, vérification stricte et par lot
+### Signature : `ed25519-dalek` 3.x, vérification stricte
 
 `verify_strict` rejette les clés et les points `R` d'ordre faible (anti-malléabilité).
 `verify_batch` est plus rapide sur un lot mais **ne fait pas ces contrôles** (vérifié dans
 le source de la 3.0.0) : un lot peut donc accepter une signature que `verify_strict`
-refuserait (R-4). La tranche 1 retient la parade suivante (D-024) : clés faibles refusées à
-l'enrôlement (`VerifyingKey::is_weak`), `R` d'ordre faible refusé avant le lot, et repli
-sur `verify_strict` signature par signature quand un lot échoue, pour trouver la fautive.
-Solution de repli si cela ne suffit pas : `ed25519-zebra` (règles ZIP-215, mêmes
-acceptations en unitaire et en lot). `ring` est écarté : pas de vérification par lot, et du
+refuserait (R-4) ; le contrôle des clés et des `R` d'ordre faible ne suffit pas, car un `R`
+à composante de torsion passe aussi (D-079). La tranche 1 vérifie donc chaque signature
+avec `verify_strict`, une à une ; les clés faibles restent refusées à l'enrôlement
+(`VerifyingKey::is_weak`, D-024). Piste après les mesures de #15 : `ed25519-zebra` (règles
+ZIP-215, mêmes acceptations en unitaire et en lot). `ring` est écarté : pas de vérification par lot, et du
 C et de l'assembleur à compiler.
 
 ### Arbre de Merkle : écrit par nous
@@ -174,7 +174,7 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 | R-1 | Surcoût fixe par opération : `author` 34 o, signature 66 o, 34 o par parent ; ≈ 142 o estimés pour une `obs` (D-033) | Une `obs` de 64 o ne tiendrait pas dans une trame (enveloppe > 196 o, D-047) | Mesure en tranche 1 (D-033) ; leviers et gel du format en tranche 2 (D-034) | 1, 2 |
 | R-2 | Une opération reçue dans un lot Merkle ne peut pas être relayée seule sans preuve d'inclusion | Le relais d'opérations isolées casse le gain du mode lot | **Résolu par D-018** : le récepteur d'un lot entier calcule et conserve la preuve de chaque opération, puis la relaie en forme lot avec preuve | 1 |
 | R-3 | Nom du projet (D-001) | Conflit de marque si « Lattice » est repris | Préfixe neutre `mx-` ; renommage limité aux noms de paquets | — |
-| R-4 | `verify_batch` n'applique pas les contrôles de `verify_strict` | Un lot accepte une signature malléable | Rejet des clés faibles et des `R` d'ordre faible, repli en unitaire (D-024) ; sinon `ed25519-zebra` | 1 |
+| R-4 | `verify_batch` n'applique pas les contrôles de `verify_strict` | Un lot accepte une signature malléable | Vérification stricte une à une, sans `verify_batch` (D-079) ; piste : `ed25519-zebra` | 1 |
 | R-5 | Réconciliation maison (P-2) | Bugs de protocole subtils | Tests différentiels contre `negentropy`, proptest, scénarios `mx-sim` | 6 |
 | R-6 | Surcoût et fiabilité propres à Zenoh | Octets d'en-tête en plus ; deux couches de réémission | Mode « au mieux », congestion `drop`, une session par lien (D-058) ; essai jetable en boucle locale avant le gel du format (D-048) ; mesure sur l'adaptateur réel et refus de démarrer si une trame de `frame_bytes` est fragmentée (D-046) | 2, 8 |
 | R-7 | Horloge d'un nœud très en avance | Ses écritures gagnent tous les LWW | Plafond de dérive (D-008) : rejet d'un HLC au-delà de `maintenant + dérive_max` | 1, 4 |

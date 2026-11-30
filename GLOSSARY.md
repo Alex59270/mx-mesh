@@ -419,8 +419,9 @@ racine de lot à partir d'un `OpId` (RFC 9162 §2.1.3, D-020).
 _À éviter_ : chemin d'audit, preuve Merkle
 
 **Vérification groupée** :
-Vérification en une passe de plusieurs signatures unitaires, avec les contrôles de la
-vérification stricte (D-024). Ne pas confondre avec la signature par lots.
+Ouverture de plusieurs enveloppes de forme 0 en un appel (`open_all`) ; chaque signature
+reçoit la vérification stricte, une à une (D-079). Ne pas confondre avec la signature par
+lots.
 _À éviter_ : vérification par lot, batch verify
 
 **Vérification stricte** :
@@ -428,7 +429,7 @@ _À éviter_ : vérification par lot, batch verify
 
 **Clé faible** :
 Clé publique Ed25519 d'ordre faible (`VerifyingKey::is_weak`) ; refusée à l'enrôlement et à
-la vérification (D-024).
+la vérification (D-024, D-079).
 
 **Graine** (de clé) :
 32 octets dont `mx-crypto` dérive une paire Ed25519 ; le cœur ne génère aucune clé (D-044).
@@ -512,7 +513,7 @@ Les traits de l'architecture hexagonale et les types qu'ils échangent ; sans po
 (D-017, D-031).
 
 **`mx-crypto`** :
-Primitives : `OpId`, signature, vérification stricte et groupée, arbre de Merkle et preuves.
+Primitives : `OpId`, signature, vérification stricte, arbre de Merkle et preuves.
 _À éviter_ : matrix-crypto
 
 **`mx-registry`** :
