@@ -19,8 +19,8 @@ const CORE: [&str; 10] = [
 ];
 
 /// Liste blanche des dépendances directes normales, internes et externes : exactement la
-/// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune dépendance : il
-/// ajoute sa ligne quand il déclare la première.
+/// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune
+/// dépendance : il ajoute sa ligne quand il déclare la première.
 const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-core", &["minicbor", "thiserror"]),
     ("mx-ports", &["mx-core", "thiserror"]),
@@ -37,7 +37,7 @@ const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
 ];
 
-/// Dépendances dont la règle fixe aussi les features : au plus celles-ci, et toujours
+/// Dépendances dont la liste blanche fixe aussi les features : au plus celles-ci, et toujours
 /// `default-features = false`, pour que chaque feature soit nommée.
 const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["batch", "fast", "zeroize"])];
 
@@ -63,7 +63,7 @@ fn blacklisted(name: &str) -> bool {
         || name.contains("hydris")
 }
 
-/// Rend un message par violation, nommant le crate et la règle.
+/// Rend un message par violation, nommant le crate et la règle numérotée de `docs/DECISIONS.md`.
 pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
     if require_core {
@@ -132,7 +132,7 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
     }
 }
 
-/// Complément de la règle 1 : les features déclarées sur la dépendance et celles que la
+/// Complément de la règle 1 de `docs/DECISIONS.md` : les features déclarées sur la dépendance et celles que la
 /// section `[features]` du crate lui ajoute.
 fn check_features(member: &Member, dependency: &Dependency, violations: &mut Vec<String>) {
     let Some((name, allowed)) = FEATURES.iter().find(|(name, _)| *name == dependency.name) else {

@@ -134,8 +134,7 @@ proptest! {
 
 #[test]
 fn orders_names_by_their_text_whatever_their_class() {
-    // Le texte et la classe (`obs` < `state` < `order` par déclaration) classent ces noms en
-    // sens contraire : seul l'ordre du texte est le bon.
+    // Le texte seul décide : `a…` précède `b…` bien que `order` se range après `obs`.
     let first: EntityName = "/a/c42/order/track/7f3a".parse().unwrap();
     let second: EntityName = "/b/c42/obs/track/7f3a".parse().unwrap();
     assert_eq!(first.cmp(&second), Ordering::Less);
