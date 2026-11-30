@@ -4,7 +4,9 @@ use mx_core::{
     Attestation, Envelope, Hlc, OpId, Operation, Priority, PublicKey, Signature, VerifiedOp,
     MAX_BATCH_OPS,
 };
-use mx_crypto::{op_id, open, open_batch, seal, seal_batch, Ed25519Signer, OpenError, SealError};
+use mx_crypto::{
+    op_id, open, open_batch, seal, seal_batch, Ed25519Signer, KeyError, OpenError, SealError,
+};
 use mx_ports::Signer;
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -267,10 +269,13 @@ fn opening_refuses_a_weak_or_unreadable_author_key() {
     not_a_point[0] = 2;
     let signer = signer(1);
     for (author, expected) in [
-        (PublicKey(weak), OpenError::WeakPublicKey(PublicKey(weak))),
+        (
+            PublicKey(weak),
+            OpenError::Key(KeyError::Weak(PublicKey(weak))),
+        ),
         (
             PublicKey(not_a_point),
-            OpenError::InvalidPublicKey(PublicKey(not_a_point)),
+            OpenError::Key(KeyError::Invalid(PublicKey(not_a_point))),
         ),
     ] {
         let ops = vec![operation(author, 0, vec![])];

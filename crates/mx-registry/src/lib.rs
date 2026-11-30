@@ -55,10 +55,8 @@ pub enum RegistryError {
         "contenu autre que l'enrôlement `{{0: 0}}` ou la révocation `{{0: 1, 1: horizon}}` : {0:?}"
     )]
     UnknownContent(Value),
-    #[error("clé visée d'ordre faible : {0:?}")]
-    WeakKey(PublicKey),
-    #[error("clé visée illisible : {0:?}")]
-    InvalidKey(PublicKey),
+    #[error("clé visée refusée : {0}")]
+    Key(#[from] KeyError),
     #[error("clé visée : clé d'administration : {0:?}")]
     AdministrationKey(PublicKey),
     #[error("théâtre {found:?} au lieu de {expected:?}")]
@@ -270,10 +268,6 @@ fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
 }
 
 fn check_usable(key: PublicKey) -> Result<(), RegistryError> {
-    UsableKey::try_from(key)
-        .map(drop)
-        .map_err(|error| match error {
-            KeyError::Weak(key) => RegistryError::WeakKey(key),
-            KeyError::Invalid(key) => RegistryError::InvalidKey(key),
-        })
+    UsableKey::try_from(key)?;
+    Ok(())
 }

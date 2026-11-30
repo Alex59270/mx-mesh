@@ -1,7 +1,8 @@
 use super::support::{
-    authorized, enrolment, name, registry, revocation, Draft, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
-    WEAK_KEYS,
+    authorized, enrolment, name, public_key, registry, revocation, Draft, ADMIN_A, ADMIN_B, NODE,
+    OTHER_NODE, WEAK_KEYS,
 };
+use mx_crypto::KeyError;
 use mx_registry::{Registry, RegistryError};
 
 #[test]
@@ -95,15 +96,18 @@ fn a_revocation_may_target_an_administration_key_whose_later_enrolments_then_sto
 
 #[test]
 fn a_weak_key_cannot_be_revoked() {
-    let mut registry = registry();
-    let weak = Draft {
-        name: name("t1", WEAK_KEYS[0]),
-        ..revocation(NODE, 5)
-    };
-    assert!(matches!(
-        registry.admit(&weak.signed_by(ADMIN_A)),
-        Err(RegistryError::WeakKey(_))
-    ));
+    for weak in WEAK_KEYS {
+        let mut registry = registry();
+        let draft = Draft {
+            name: name("t1", weak),
+            ..revocation(NODE, 5)
+        };
+        assert_eq!(
+            registry.admit(&draft.signed_by(ADMIN_A)),
+            Err(RegistryError::Key(KeyError::Weak(public_key(weak)))),
+            "clé {weak}"
+        );
+    }
 }
 
 #[test]

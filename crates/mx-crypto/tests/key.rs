@@ -4,32 +4,22 @@ use mx_core::PublicKey;
 use mx_crypto::{Ed25519Signer, KeyError, UsableKey};
 use mx_ports::Signer;
 
-const WEAK_KEYS: [&str; 8] = [
-    "0100000000000000000000000000000000000000000000000000000000000000",
-    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
-    "0000000000000000000000000000000000000000000000000000000000000000",
-    "0000000000000000000000000000000000000000000000000000000000000080",
-    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
-    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
-    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
-    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
-];
+#[path = "common/hex.rs"]
+mod hex;
+#[path = "common/weak_keys.rs"]
+mod weak_keys;
 
-fn key(hex: &str) -> PublicKey {
-    let bytes: Vec<u8> = (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hexadécimal"))
-        .collect();
-    PublicKey(bytes.try_into().expect("32 octets"))
-}
+use weak_keys::weak_keys;
 
 #[test]
 fn the_eight_weak_points_are_refused() {
-    for weak in WEAK_KEYS {
+    let weak = weak_keys();
+    assert_eq!(weak.len(), 8);
+    for key in weak {
         assert_eq!(
-            UsableKey::try_from(key(weak)).err(),
-            Some(KeyError::Weak(key(weak))),
-            "clé {weak}"
+            UsableKey::try_from(key).err(),
+            Some(KeyError::Weak(key)),
+            "clé {key:?}"
         );
     }
 }

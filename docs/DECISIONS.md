@@ -428,7 +428,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-024 : vérification groupée, avec les contrôles de la vérification stricte
 
 - **Statut** : remplacée par D-079 (questions/01, tranché sans question ; parade de R-4).
-  Reste en vigueur : clés faibles refusées, à l'enrôlement (D-026) et à la vérification.
 - **Contexte** : `verify_batch` d'`ed25519-dalek` est plus rapide mais n'applique pas les
   contrôles de `verify_strict` (clés et points `R` d'ordre faible).
 - **Décision** : clés faibles refusées (à l'enrôlement, D-026, et à la vérification) ;
@@ -441,6 +440,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : la vérification groupée et la signature par lots (D-018) sont deux
   choses distinctes : la première vérifie ensemble plusieurs signatures unitaires, la
   seconde signe une seule racine pour plusieurs opérations.
+  Reste en vigueur : clés faibles refusées, à l'enrôlement (D-026) et à la vérification.
 
 ## D-025 : `VerifiedOp` construit par un constructeur explicite et surveillé
 

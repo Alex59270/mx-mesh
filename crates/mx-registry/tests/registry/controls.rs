@@ -3,6 +3,7 @@ use super::support::{
     OUTSIDER, WEAK_KEYS,
 };
 use mx_core::{DataClass, Hlc, NameError, Priority, PublicKey, Value};
+use mx_crypto::KeyError;
 use mx_registry::{Registry, RegistryError};
 
 /// La violation est refusée avec cette erreur, et le registre reste tel qu'il était.
@@ -198,7 +199,7 @@ fn a_weak_target_key_is_refused() {
         refused(
             with_name(name("t1", weak)),
             ADMIN_A,
-            RegistryError::WeakKey(public_key(weak)),
+            RegistryError::Key(KeyError::Weak(public_key(weak))),
         );
     }
 }
@@ -211,7 +212,7 @@ fn a_target_key_that_is_not_a_curve_point_is_refused() {
     refused(
         with_name(name("t1", &hex)),
         ADMIN_A,
-        RegistryError::InvalidKey(PublicKey(bytes)),
+        RegistryError::Key(KeyError::Invalid(PublicKey(bytes))),
     );
 }
 

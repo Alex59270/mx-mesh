@@ -7,12 +7,10 @@ use mx_core::{Attestation, Envelope, Hlc, Operation, Priority, Signature};
 use mx_crypto::{open_batch, seal_batch, Ed25519Signer};
 use mx_ports::Signer;
 
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hexadécimal"))
-        .collect()
-}
+#[path = "common/hex.rs"]
+mod hex;
+
+use hex::hex;
 
 fn array<const N: usize>(text: &str) -> [u8; N] {
     hex(text).try_into().expect("longueur")

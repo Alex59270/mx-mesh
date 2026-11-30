@@ -50,10 +50,8 @@ pub enum OpenError {
         batch_size: u32,
         siblings: usize,
     },
-    #[error("clé publique de l'auteur illisible : {0:?}")]
-    InvalidPublicKey(PublicKey),
-    #[error("clé publique d'ordre faible : {0:?}")]
-    WeakPublicKey(PublicKey),
+    #[error("clé publique de l'auteur refusée : {0}")]
+    Key(#[from] KeyError),
     #[error("signature invalide")]
     InvalidSignature,
 }
@@ -81,15 +79,6 @@ impl TryFrom<PublicKey> for UsableKey {
             return Err(KeyError::Weak(key));
         }
         Ok(Self(parsed))
-    }
-}
-
-impl From<KeyError> for OpenError {
-    fn from(error: KeyError) -> Self {
-        match error {
-            KeyError::Invalid(key) => Self::InvalidPublicKey(key),
-            KeyError::Weak(key) => Self::WeakPublicKey(key),
-        }
     }
 }
 
@@ -129,8 +118,7 @@ pub fn seal(op: &Operation, signer: &impl Signer) -> Result<Envelope, SealError>
 ///
 /// # Errors
 ///
-/// [`OpenError::UnsupportedForm`] pour un lot ; [`OpenError::InvalidPublicKey`] ou
-/// [`OpenError::WeakPublicKey`] si la clé de l'auteur est refusée ;
+/// [`OpenError::UnsupportedForm`] pour un lot ; [`OpenError::Key`] si la clé de l'auteur est refusée ;
 /// [`OpenError::InvalidSignature`] si la signature ne porte pas sur `"mx/v1/sig-op" ‖ OpId`.
 #[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
 pub fn open(envelope: Envelope) -> Result<VerifiedOp, OpenError> {

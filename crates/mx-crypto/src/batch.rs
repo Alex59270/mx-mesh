@@ -135,8 +135,7 @@ pub fn seal_batch_proof(
 /// [`OpenError::UnsupportedForm`] si l'enveloppe n'est pas un lot entier ;
 /// [`OpenError::BatchSize`] pour un lot vide ou de plus de [`MAX_BATCH_OPS`] opérations ;
 /// [`OpenError::MixedAuthors`] pour un lot à plusieurs auteurs ;
-/// [`OpenError::DuplicateOpId`] ; [`OpenError::InvalidPublicKey`] ou
-/// [`OpenError::WeakPublicKey`] si la clé de l'auteur est refusée ;
+/// [`OpenError::DuplicateOpId`] ; [`OpenError::Key`] si la clé de l'auteur est refusée ;
 /// [`OpenError::InvalidSignature`] si la signature ne porte pas sur
 /// `"mx/v1/sig-batch-root" ‖ N ‖ racine`.
 #[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
@@ -196,7 +195,7 @@ pub fn open_batch(envelope: Envelope) -> Result<Vec<VerifiedOp>, OpenError> {
 /// [`OpenError::UnsupportedForm`] si l'enveloppe n'est pas un lot avec preuve ;
 /// [`OpenError::InvalidProof`] si N est hors de 1 à [`MAX_BATCH_OPS`], si la position n'est pas
 /// dans le lot ou si le nombre de frères n'est pas celui du chemin de (position, N) ;
-/// [`OpenError::InvalidPublicKey`] ou [`OpenError::WeakPublicKey`] si la clé de l'auteur est
+/// [`OpenError::Key`] si la clé de l'auteur est
 /// refusée ; [`OpenError::InvalidSignature`] si la signature ne porte pas sur
 /// `"mx/v1/sig-batch-root" ‖ N ‖ racine` pour la racine que donne la preuve.
 #[must_use = "une enveloppe non ouverte n'est pas vérifiée"]

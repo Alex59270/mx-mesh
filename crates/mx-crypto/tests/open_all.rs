@@ -7,8 +7,12 @@ use mx_ports::Signer;
 use proptest::collection::vec;
 use proptest::prelude::*;
 
+#[path = "common/hex.rs"]
+mod hex;
 #[path = "../examples/surcout/reference.rs"]
 mod reference;
+
+use hex::hex;
 
 fn signed_op(seed: u8, id: u64) -> Envelope {
     let signer = Ed25519Signer::from_seed([seed; 32]);
@@ -144,10 +148,7 @@ proptest! {
 const TORSION_SIGNATURE: &str = "feaf9d07b868cc52786305312c376563c622b0386a10d105e3c1501b28d65f7e12b35b508d1392aa5497484ac24a3eab3f10e316c0674394852973c345cfc600";
 
 fn torsion_forgery() -> Envelope {
-    let bytes: Vec<u8> = (0..TORSION_SIGNATURE.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&TORSION_SIGNATURE[at..at + 2], 16).expect("hexadécimal"))
-        .collect();
+    let bytes = hex(TORSION_SIGNATURE);
     Envelope::Unit {
         op: reference::state(32),
         signature: Signature(bytes.try_into().expect("64 octets")),
