@@ -427,7 +427,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-024 : vérification groupée, avec les contrôles de la vérification stricte
 
-- **Statut** : remplacée par D-079 (questions/01, tranché sans question ; parade de R-4). Reste en vigueur : clés faibles refusées, à l'enrôlement (D-026) et à la vérification
+- **Statut** : remplacée par D-079 (questions/01, tranché sans question ; parade de R-4).
+  Reste en vigueur : clés faibles refusées, à l'enrôlement (D-026) et à la vérification.
 - **Contexte** : `verify_batch` d'`ed25519-dalek` est plus rapide mais n'applique pas les
   contrôles de `verify_strict` (clés et points `R` d'ordre faible).
 - **Décision** : clés faibles refusées (à l'enrôlement, D-026, et à la vérification) ;
@@ -570,10 +571,12 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (questions/01, Q7)
 - **Contexte** : D-012 retenait la 2.x ; la 3.0.0 est publiée (vérifié le 2026-11-25).
-- **Décision** : `ed25519-dalek` 3.x, fonctionnalité `zeroize` (la fonctionnalité `batch` n'est pas utilisée, D-079).
+- **Décision** : `ed25519-dalek` 3.x, fonctionnalité `zeroize` (la fonctionnalité `batch`
+  n'est pas utilisée, D-079).
 - **Alternative écartée** : la 2.x, qui imposerait une migration.
 - **Conséquences** : exige Rust 1.85 au moins (D-032). Le comportement de `verify_batch`
-  décrit par D-024 a été vérifié dans le source de la 3.0.0.
+  décrit par D-024 a été vérifié dans le source de la 3.0.0 ; D-079 en tire la conséquence
+  (vérification stricte une à une).
 
 ## D-031 : ports affinés (P-6), sans le port `Codec`
 
@@ -698,7 +701,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     |---|---|---|
     | `mx-core` | — | `minicbor`, `thiserror` |
     | `mx-ports` | `mx-core` | `thiserror` |
-    | `mx-crypto` | `mx-core`, `mx-ports` | `blake3`, `ed25519-dalek` (`batch`, `fast`, `zeroize`), `thiserror` |
+    | `mx-crypto` | `mx-core`, `mx-ports` | `blake3`, `ed25519-dalek` (`fast`, `zeroize`), `thiserror` |
     | `mx-registry` | `mx-core`, `mx-crypto` | `thiserror` |
 
   - dépendances de test : `proptest` partout ; `criterion` dans `mx-crypto` seulement.

@@ -58,17 +58,49 @@ pub enum OpenError {
     InvalidSignature,
 }
 
+/// Clé publique lisible et d'ordre non faible. Toute vérification de signature passe par
+/// elle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsableKey(VerifyingKey);
+
+/// Refus d'une clé publique par [`UsableKey::try_from`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum KeyError {
+    #[error("clé publique illisible : {0:?}")]
+    Invalid(PublicKey),
+    #[error("clé publique d'ordre faible : {0:?}")]
+    Weak(PublicKey),
+}
+
+impl TryFrom<PublicKey> for UsableKey {
+    type Error = KeyError;
+
+    fn try_from(key: PublicKey) -> Result<Self, KeyError> {
+        let parsed = VerifyingKey::from_bytes(&key.0).map_err(|_| KeyError::Invalid(key))?;
+        if parsed.is_weak() {
+            return Err(KeyError::Weak(key));
+        }
+        Ok(Self(parsed))
+    }
+}
+
+impl From<KeyError> for OpenError {
+    fn from(error: KeyError) -> Self {
+        match error {
+            KeyError::Invalid(key) => Self::InvalidPublicKey(key),
+            KeyError::Weak(key) => Self::WeakPublicKey(key),
+        }
+    }
+}
+
 pub(crate) fn verify_strict(
     author: PublicKey,
     message: &[u8],
     signature: &Signature,
 ) -> Result<(), OpenError> {
-    let key =
-        VerifyingKey::from_bytes(&author.0).map_err(|_| OpenError::InvalidPublicKey(author))?;
-    if key.is_weak() {
-        return Err(OpenError::WeakPublicKey(author));
-    }
-    key.verify_strict(message, &DalekSignature::from_bytes(&signature.0))
+    UsableKey::try_from(author)?
+        .0
+        .verify_strict(message, &DalekSignature::from_bytes(&signature.0))
         .map_err(|_| OpenError::InvalidSignature)
 }
 

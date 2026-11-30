@@ -2,7 +2,7 @@ use super::support::{
     enrolment, name, public_key, registry, Draft, Key, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
     OUTSIDER, WEAK_KEYS,
 };
-use mx_core::{DataClass, Hlc, NameError, Priority, PublicKey};
+use mx_core::{DataClass, Hlc, NameError, Priority, PublicKey, Value};
 use mx_registry::{Registry, RegistryError};
 
 /// La violation est refusée avec cette erreur, et le registre reste tel qu'il était.
@@ -142,7 +142,7 @@ fn a_content_that_is_neither_the_enrolment_nor_the_revocation_map_is_refused() {
         assert!(
             matches!(
                 refusal,
-                RegistryError::InvalidContent(_) | RegistryError::UnknownContent
+                RegistryError::InvalidContent(_) | RegistryError::UnknownContent(_)
             ),
             "contenu {content:02x?} : {refusal:?}"
         );
@@ -160,6 +160,14 @@ fn refused_content(content: &[u8]) -> RegistryError {
     error
 }
 
+fn single_entry(key: u64, value: u64) -> Value {
+    Value::Map(
+        [(Value::Unsigned(key), Value::Unsigned(value))]
+            .into_iter()
+            .collect(),
+    )
+}
+
 #[test]
 fn undecodable_content_and_unknown_content_are_told_apart() {
     assert!(matches!(
@@ -172,13 +180,16 @@ fn undecodable_content_and_unknown_content_are_told_apart() {
     ));
     assert_eq!(
         refused_content(&[0xa1, 0x01, 0x00]),
-        RegistryError::UnknownContent
+        RegistryError::UnknownContent(single_entry(1, 0))
     );
     assert_eq!(
         refused_content(&[0xa1, 0x00, 0x01]),
-        RegistryError::UnknownContent
+        RegistryError::UnknownContent(single_entry(0, 1))
     );
-    assert_eq!(refused_content(&[0x00]), RegistryError::UnknownContent);
+    assert_eq!(
+        refused_content(&[0x00]),
+        RegistryError::UnknownContent(Value::Unsigned(0))
+    );
 }
 
 #[test]

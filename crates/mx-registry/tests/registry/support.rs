@@ -52,12 +52,15 @@ impl Key {
     }
 }
 
-pub(crate) fn public_key(hex: &str) -> PublicKey {
-    let bytes: Vec<u8> = (0..hex.len())
+pub(crate) fn hex_bytes(text: &str) -> Vec<u8> {
+    (0..text.len())
         .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hexadécimal"))
-        .collect();
-    PublicKey(bytes.try_into().expect("32 octets"))
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hexadécimal"))
+        .collect()
+}
+
+pub(crate) fn public_key(hex: &str) -> PublicKey {
+    PublicKey(hex_bytes(hex).try_into().expect("32 octets"))
 }
 
 /// Contenu d'un enrôlement : `{0: 0}`.

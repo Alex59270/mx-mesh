@@ -7,18 +7,11 @@ use mx_core::{Envelope, Hlc, OpId, Priority, Signature};
 use mx_crypto::{op_id, open, seal, Ed25519Signer};
 use mx_registry::Registry;
 
-use super::support::{enrolment, revocation, ADMIN_A, NODE, OUTSIDER};
+use super::support::{enrolment, hex_bytes as hex, revocation, ADMIN_A, NODE, OUTSIDER};
 
 const OP_ID: &str = "6633c76a085510a869b68b560980cc172d2db6b888bd87bb721f248ccb595865";
 const SIGNATURE: &str = "7a1106ed3b6e301e92c1fcb22e182071cf370c4056debe87923aa7b03df586e006a08848ad57435271b9e81cdfa8b5e5dff976e4d098edf7347c5b7da238e205";
 const ENVELOPE: &str = "840100880178522f74312f5f6d782f73746174652f6b65792f38613838653364643734303966313935666435326462326433636261356437326361363730396266316439343132316266333734383830316234306636663563801b019b76daa80000005820bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a5010243a1000058407a1106ed3b6e301e92c1fcb22e182071cf370c4056debe87923aa7b03df586e006a08848ad57435271b9e81cdfa8b5e5dff976e4d098edf7347c5b7da238e205";
-
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hexadécimal"))
-        .collect()
-}
 
 fn reference() -> mx_core::Operation {
     mx_core::Operation::new(

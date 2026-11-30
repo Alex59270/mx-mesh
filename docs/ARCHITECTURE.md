@@ -222,7 +222,7 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 |---|---|---|---|
 | `mx-core` | types du domaine (`EntityName`, `Operation`, `Envelope`, `Attestation`, `VerifiedOp`, `OpMeta`, `Hlc`, `UnixMillis`, `Millis`, `DataClass`, `Priority`, `OpId`, `PublicKey`, `NodeId`, `Signature`), validation des noms, HLC, encodage et décodage canoniques de l'opération, de l'enveloppe et des valeurs génériques, `CodecError` (D-017, D-019, D-021, D-022) | `minicbor`, `thiserror` | 1 (déclarés en 0 dans `mx-model`) |
 | `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent | `mx-core` | 1 (déclarés en 0) |
-| `mx-crypto` | `Signer`, `OpId` (BLAKE3), signature unitaire, vérification stricte et groupée, arbre de Merkle, lot entier et lot avec preuve (D-018, D-020, D-024) | `mx-core`, `mx-ports`, `blake3`, `ed25519-dalek` 3 | 1 |
+| `mx-crypto` | `Signer`, `OpId` (BLAKE3), signature unitaire, vérification stricte et groupée, arbre de Merkle, lot entier et lot avec preuve (D-018, D-020, D-024, D-079) | `mx-core`, `mx-ports`, `blake3`, `ed25519-dalek` 3 | 1 |
 | `mx-registry` | registre de clés : enrôlements, révocations, horizon, requête d'autorisation (D-026 à D-029) | `mx-core`, `mx-crypto` | 1 |
 | `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports` | 3 |
 | `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-core`, `mx-ports` | 3 |
