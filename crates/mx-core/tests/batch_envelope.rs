@@ -1,6 +1,8 @@
 //! Enveloppe de forme 1 (lot entier) vue par l'API publique de `mx-core`.
 
-use mx_core::{CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, MAX_BATCH_OPS};
+use mx_core::{
+    CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, MAX_BATCH_OPS,
+};
 
 const HLC_2026: u64 = 1_767_225_600_000 << 16;
 

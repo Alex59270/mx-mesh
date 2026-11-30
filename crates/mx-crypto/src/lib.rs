@@ -20,8 +20,11 @@
     )
 )]
 
+mod batch;
+mod merkle;
 mod signer;
 
+pub use batch::{open_batch, seal_batch};
 pub use signer::Ed25519Signer;
 mod unit;
 

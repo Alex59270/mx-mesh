@@ -1,5 +1,5 @@
 use ed25519_dalek::{Signature as DalekSignature, VerifyingKey};
-use mx_core::{Attestation, Envelope, OpId, Operation, PublicKey, VerifiedOp};
+use mx_core::{Attestation, Envelope, OpId, Operation, PublicKey, Signature, VerifiedOp};
 use mx_ports::Signer;
 
 const OP_ID_CONTEXT: &str = "mx/v1/op-id";
@@ -23,19 +23,43 @@ pub enum SealError {
         author: PublicKey,
         signer: PublicKey,
     },
+    #[error("lot de {0} opérations, hors de 1 à 1 024")]
+    BatchSize(usize),
+    #[error("deux opérations du lot ont le même OpId : {0:?}")]
+    DuplicateOpId(OpId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OpenError {
-    #[error("seule la forme 0 s'ouvre")]
+    #[error("l'enveloppe n'a pas la forme que cette ouverture traite")]
     UnsupportedForm,
+    #[error("lot de {0} opérations, hors de 1 à 1 024")]
+    BatchSize(usize),
+    #[error("lot à plusieurs auteurs : {first:?} et {other:?}")]
+    MixedAuthors { first: PublicKey, other: PublicKey },
+    #[error("deux opérations du lot ont le même OpId : {0:?}")]
+    DuplicateOpId(OpId),
     #[error("clé publique de l'auteur illisible : {0:?}")]
     InvalidPublicKey(PublicKey),
     #[error("clé publique d'ordre faible : {0:?}")]
     WeakPublicKey(PublicKey),
     #[error("signature invalide")]
     InvalidSignature,
+}
+
+pub(crate) fn verify_strict(
+    author: PublicKey,
+    message: &[u8],
+    signature: &Signature,
+) -> Result<(), OpenError> {
+    let key =
+        VerifyingKey::from_bytes(&author.0).map_err(|_| OpenError::InvalidPublicKey(author))?;
+    if key.is_weak() {
+        return Err(OpenError::WeakPublicKey(author));
+    }
+    key.verify_strict(message, &DalekSignature::from_bytes(&signature.0))
+        .map_err(|_| OpenError::InvalidSignature)
 }
 
 /// Scelle une opération en enveloppe de forme 0 : signature unitaire de l'`OpId`.
@@ -71,17 +95,8 @@ pub fn open(envelope: Envelope) -> Result<VerifiedOp, OpenError> {
     let Envelope::Unit { op, signature } = envelope else {
         return Err(OpenError::UnsupportedForm);
     };
-    let key = VerifyingKey::from_bytes(&op.author().0)
-        .map_err(|_| OpenError::InvalidPublicKey(op.author()))?;
-    if key.is_weak() {
-        return Err(OpenError::WeakPublicKey(op.author()));
-    }
     let id = op_id(&op);
-    key.verify_strict(
-        &signed_message(&id),
-        &DalekSignature::from_bytes(&signature.0),
-    )
-    .map_err(|_| OpenError::InvalidSignature)?;
+    verify_strict(op.author(), &signed_message(&id), &signature)?;
     Ok(VerifiedOp::assume_verified(
         id,
         op,
