@@ -230,6 +230,8 @@ dependencies = [
  "libfuzzer-sys",
  "mx-core",
  "mx-crypto",
+ "mx-ports",
+ "mx-registry",
 ]
 
 [[package]]
@@ -237,6 +239,15 @@ name = "mx-ports"
 version = "0.0.1"
 dependencies = [
  "mx-core",
+ "thiserror",
+]
+
+[[package]]
+name = "mx-registry"
+version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-crypto",
  "thiserror",
 ]
 
