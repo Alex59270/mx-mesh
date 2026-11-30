@@ -44,20 +44,27 @@ fn lib_with(lints: &[&str]) -> String {
 
 /// Écrit un workspace d'essai à un seul crate, `krate`, et rend son `Cargo.toml`.
 fn fixture(name: &str, krate: &str, target: &str, source: &str) -> String {
+    fixture_files(name, krate, &[(target, source)])
+}
+
+/// Comme `fixture`, avec plusieurs fichiers sous `crates/<krate>/`.
+fn fixture_files(name: &str, krate: &str, extra: &[(&str, &str)]) -> String {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     if root.exists() {
         fs::remove_dir_all(&root).expect("nettoyage du workspace d'essai");
     }
     let manifest =
         format!("[package]\nname = \"{krate}\"\nversion = \"0.0.1\"\nedition = \"2021\"\n");
-    let files = [
+    let mut files = vec![
         (
             "Cargo.toml".to_owned(),
             "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n".to_owned(),
         ),
         (format!("crates/{krate}/Cargo.toml"), manifest),
-        (format!("crates/{krate}/{target}"), source.to_owned()),
     ];
+    for (target, source) in extra {
+        files.push((format!("crates/{krate}/{target}"), (*source).to_owned()));
+    }
     for (path, content) in files {
         let path = root.join(path);
         fs::create_dir_all(path.parent().expect("parent")).expect("répertoire");
@@ -118,21 +125,30 @@ fn a_single_missing_lint_is_named_alone() {
 #[test]
 fn a_lint_that_is_not_denied_outside_tests_fails() {
     let all = paths(&LINTS);
-    for (case, source) in [
-        ("warn", format!("#![cfg_attr(not(test), warn({all}))]\n")),
-        ("always", format!("#![deny({all})]\n")),
+    for (case, source, count) in [
+        (
+            "warn",
+            format!("#![cfg_attr(not(test), warn({all}))]\n"),
+            18,
+        ),
+        ("always", format!("#![deny({all})]\n"), 9),
         (
             "outer",
             format!("#[cfg_attr(not(test), deny({all}))]\nmod m {{}}\n"),
+            9,
         ),
         (
             "other-cfg",
             format!("#![cfg_attr(debug_assertions, deny({all}))]\n"),
+            9,
         ),
     ] {
         let (code, stderr) = core_lib(&format!("lints-{case}"), &source);
         assert_eq!(code, Some(1), "{case} : {stderr}");
-        assert!(stderr.contains("9 violation(s)"), "{case} : {stderr}");
+        assert!(
+            stderr.contains(&format!("{count} violation(s)")),
+            "{case} : {stderr}"
+        );
     }
 }
 
@@ -151,6 +167,90 @@ fn a_core_crate_without_lib_rs_fails() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("`mx-core`"), "{stderr}");
     assert!(stderr.contains("lib.rs"), "{stderr}");
+}
+
+#[test]
+fn forbid_counts_as_deny() {
+    let source = format!("#![cfg_attr(not(test), forbid({}))]\n", paths(&LINTS));
+    let (code, stderr) = core_lib("lints-forbid", &source);
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+#[test]
+fn allow_or_warn_of_a_denied_lint_fails_wherever_it_is() {
+    let block = lib_with(&LINTS);
+    for (case, lib, sub) in [
+        ("root-allow", "#![allow(clippy::unwrap_used)]\n", ""),
+        (
+            "root-cfg-attr",
+            "#![cfg_attr(not(test), allow(clippy::panic))]\n",
+            "",
+        ),
+        ("root-warn", "#![warn(clippy::todo)]\n", ""),
+        (
+            "item",
+            "#[allow(clippy::as_conversions, reason = \"x\")]\nfn f() {}\n",
+            "",
+        ),
+        (
+            "statement",
+            "fn f() { #[allow(clippy::indexing_slicing)] let _ = 1; }\n",
+            "",
+        ),
+        (
+            "inline-module",
+            "mod m { #![allow(clippy::unreachable)] }\n",
+            "",
+        ),
+        (
+            "file-module",
+            "mod sub;\n",
+            "#![allow(clippy::arithmetic_side_effects)]\n",
+        ),
+        (
+            "nested-cfg-attr",
+            "#[cfg_attr(feature = \"x\", warn(clippy::expect_used))]\nfn f() {}\n",
+            "",
+        ),
+    ] {
+        let source = format!("{block}{lib}");
+        let manifest = fixture_files(
+            &format!("lints-{case}"),
+            "mx-core",
+            &[("src/lib.rs", &source), ("src/sub.rs", sub)],
+        );
+        let (code, stderr) = run(&manifest);
+        assert_eq!(code, Some(1), "{case} : {stderr}");
+        assert!(stderr.contains("`mx-core`"), "{case} : {stderr}");
+        assert!(stderr.contains("1 violation(s)"), "{case} : {stderr}");
+    }
+}
+
+#[test]
+fn expect_with_a_reason_and_unrelated_allows_pass() {
+    let source = format!(
+        "{}#[expect(clippy::unwrap_used, reason = \"essai\")]\nfn f() {{}}\n\
+         #[allow(dead_code)]\nfn g() {{}}\n",
+        lib_with(&LINTS)
+    );
+    let (code, stderr) = core_lib("lints-expect", &source);
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+#[test]
+fn a_missing_core_crate_fails_when_required() {
+    let manifest = fixture(
+        "lints-missing-core",
+        "mx-core",
+        "src/lib.rs",
+        &lib_with(&LINTS),
+    );
+    let output = check(&["--manifest-path", &manifest, "--require-core"]);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("`mx-engine`"), "{stderr}");
+    assert!(stderr.contains("absent du workspace"), "{stderr}");
+    assert!(!stderr.contains("`mx-core`"), "{stderr}");
 }
 
 #[test]

@@ -16,12 +16,22 @@ use metadata::Workspace;
 
 const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
-                     cargo run -p xtask -- check-core-lints [--manifest-path <Cargo.toml>]";
+                     cargo run -p xtask -- check-core-lints \
+                     [--manifest-path <Cargo.toml>] [--require-core]";
 
 #[derive(Clone, Copy)]
 enum Command {
     CheckDeps,
     CheckCoreLints,
+}
+
+impl Command {
+    fn name(self) -> &'static str {
+        match self {
+            Self::CheckDeps => "check-deps",
+            Self::CheckCoreLints => "check-core-lints",
+        }
+    }
 }
 
 struct Options {
@@ -40,9 +50,12 @@ fn parse(args: &[&str]) -> Option<Options> {
         ["check-deps", "--manifest-path", path, "--require-core"] => {
             (Command::CheckDeps, PathBuf::from(path), true)
         }
-        ["check-core-lints"] => (Command::CheckCoreLints, default(), false),
+        ["check-core-lints"] => (Command::CheckCoreLints, default(), true),
         ["check-core-lints", "--manifest-path", path] => {
             (Command::CheckCoreLints, PathBuf::from(path), false)
+        }
+        ["check-core-lints", "--manifest-path", path, "--require-core"] => {
+            (Command::CheckCoreLints, PathBuf::from(path), true)
         }
         _ => return None,
     };
@@ -61,13 +74,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    let name = match options.command {
-        Command::CheckDeps => "check-deps",
-        Command::CheckCoreLints => "check-core-lints",
-    };
+    let name = options.command.name();
     let checked = Workspace::load(&options.manifest).and_then(|workspace| match options.command {
         Command::CheckDeps => rules::check(&workspace, options.require_core),
-        Command::CheckCoreLints => core_lints::check(&workspace),
+        Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
     });
     let violations = match checked {
         Ok(violations) => violations,
