@@ -470,3 +470,11 @@ fn lengths_switch_head_width_at_each_boundary() {
     let map: Map = (0..24).map(|n| (Value::Unsigned(n), Value::Null)).collect();
     assert_eq!(&encode(&Value::Map(map))[..2], [0xb8, 24]);
 }
+
+#[test]
+fn map_is_empty_only_without_entries() {
+    let mut map = Map::new();
+    assert!(map.is_empty());
+    map.insert(Value::Unsigned(1), Value::Null);
+    assert!(!map.is_empty());
+}
