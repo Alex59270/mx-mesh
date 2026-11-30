@@ -219,18 +219,24 @@ fn opening_refuses_a_batch_with_the_same_op_id_twice() {
 }
 
 #[test]
-fn opening_refuses_a_signature_of_the_root_under_another_batch_size() {
+fn the_batch_size_is_signed_with_the_root() {
     let signer = signer(1);
-    let ops = operations(&signer, 3);
-    let (_, root_signature) = batch_parts(seal_batch(&ops, &signer).expect("lot"));
-    let (smaller, _) = batch_parts(seal_batch(&ops[..2], &signer).expect("lot"));
-    assert_eq!(
-        open_batch(Envelope::Batch {
-            ops: smaller,
-            root_signature
-        }),
-        Err(OpenError::InvalidSignature)
-    );
+    let ops = operations(&signer, 1);
+    // Pour N = 1 la racine est la feuille : seule la taille signée varie d'une enveloppe à l'autre.
+    let root = blake3::derive_key("mx/v1/merkle-leaf", &op_id(&ops[0]).0);
+    let signed_for = |size: u32| Envelope::Batch {
+        ops: ops.clone(),
+        root_signature: signer.sign(
+            &[
+                b"mx/v1/sig-batch-root".as_slice(),
+                &size.to_be_bytes(),
+                &root,
+            ]
+            .concat(),
+        ),
+    };
+    assert!(open_batch(signed_for(1)).is_ok());
+    assert_eq!(open_batch(signed_for(2)), Err(OpenError::InvalidSignature));
 }
 
 #[test]

@@ -1,5 +1,7 @@
 use ed25519_dalek::{Signature as DalekSignature, VerifyingKey};
-use mx_core::{Attestation, Envelope, OpId, Operation, PublicKey, Signature, VerifiedOp};
+use mx_core::{
+    Attestation, Envelope, OpId, Operation, PublicKey, Signature, VerifiedOp, MAX_BATCH_OPS,
+};
 use mx_ports::Signer;
 
 const OP_ID_CONTEXT: &str = "mx/v1/op-id";
@@ -23,7 +25,7 @@ pub enum SealError {
         author: PublicKey,
         signer: PublicKey,
     },
-    #[error("lot de {0} opérations, hors de 1 à 1 024")]
+    #[error("lot de {0} opérations, hors de 1 à {MAX_BATCH_OPS}")]
     BatchSize(usize),
     #[error("deux opérations du lot ont le même OpId : {0:?}")]
     DuplicateOpId(OpId),
@@ -34,7 +36,7 @@ pub enum SealError {
 pub enum OpenError {
     #[error("l'enveloppe n'a pas la forme que cette ouverture traite")]
     UnsupportedForm,
-    #[error("lot de {0} opérations, hors de 1 à 1 024")]
+    #[error("lot de {0} opérations, hors de 1 à {MAX_BATCH_OPS}")]
     BatchSize(usize),
     #[error("lot à plusieurs auteurs : {first:?} et {other:?}")]
     MixedAuthors { first: PublicKey, other: PublicKey },

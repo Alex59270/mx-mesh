@@ -380,7 +380,6 @@ pub enum CodecError {
     UnsupportedVersion(u64),
     #[error("forme d'enveloppe non prise en charge : {0}")]
     UnsupportedForm(u64),
-    /// Un lot entier compte de 1 à `MAX_BATCH_OPS` opérations.
     #[error("lot de {0} opérations, hors de 1 à {MAX_BATCH_OPS}")]
     BatchSize(usize),
     #[error("profondeur supérieure à {MAX_DEPTH}")]
