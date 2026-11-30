@@ -108,8 +108,8 @@ fn build_dependency_outside_whitelist_fails() {
     );
 }
 
-/// Un workspace qui déclare tout ce que la liste blanche autorise, et un crate hors du cœur libre de
-/// ses dépendances.
+/// Un workspace qui déclare tout ce que la liste blanche autorise, et un crate hors du
+/// cœur libre de ses dépendances.
 #[test]
 fn d035_dependencies_pass() {
     let ext = |name: &str| format!("{name} = {{ path = \"../../ext/{name}\" }}\n");
@@ -582,7 +582,8 @@ fn missing_core_crate_fails_when_required() {
     assert!(!stderr.contains("`mx-core`"), "{stderr}");
 }
 
-/// `#[path]` peut compiler un fichier de `tests/`, que la règle 4 (`docs/DECISIONS.md`) ne lit pas.
+/// `#[path]` peut compiler un fichier de `tests/`, que la règle 4
+/// (`docs/DECISIONS.md`) ne lit pas.
 #[test]
 fn path_attribute_in_core_code_fails() {
     for (case, krate, source) in [
@@ -766,7 +767,8 @@ fn rule_4_cfg_test_does_not_leak_to_the_next_statement() {
     }
 }
 
-/// `include!` peut compiler un fichier de `tests/`, que la règle 4 (`docs/DECISIONS.md`) ne lit pas.
+/// `include!` peut compiler un fichier de `tests/`, que la règle 4
+/// (`docs/DECISIONS.md`) ne lit pas.
 #[test]
 fn include_macro_in_core_code_fails() {
     for (case, krate, source) in [
@@ -852,7 +854,8 @@ fn inner_path_attribute_in_a_macro_fails() {
     }
 }
 
-/// Une cible de production dont la source n'est pas lue échappe à la règle 4 (`docs/DECISIONS.md`).
+/// Une cible de production dont la source n'est pas lue échappe à la règle 4
+/// (`docs/DECISIONS.md`).
 #[test]
 fn production_target_outside_the_checked_files_fails() {
     for (case, section, file) in [

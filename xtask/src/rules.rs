@@ -132,8 +132,8 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
     }
 }
 
-/// Complément de la règle 1 de `docs/DECISIONS.md` : les features déclarées sur la dépendance et celles que la
-/// section `[features]` du crate lui ajoute.
+/// Complément de la règle 1 de `docs/DECISIONS.md` : les features déclarées sur la
+/// dépendance et celles que la section `[features]` du crate lui ajoute.
 fn check_features(member: &Member, dependency: &Dependency, violations: &mut Vec<String>) {
     let Some((name, allowed)) = FEATURES.iter().find(|(name, _)| *name == dependency.name) else {
         return;
