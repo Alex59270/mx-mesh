@@ -79,7 +79,7 @@ impl Operation {
             .map(|parent| Value::Bytes(parent.0.to_vec()))
             .collect();
         Value::Array(vec![
-            Value::Unsigned(VERSION.into()),
+            Value::Unsigned(OPERATION_VERSION.into()),
             Value::Text(self.id.as_str().to_owned()),
             Value::Array(parents),
             Value::Unsigned(self.hlc.to_raw()),
@@ -160,10 +160,10 @@ impl Operation {
     }
 }
 
-const VERSION: u8 = 1;
+const OPERATION_VERSION: u8 = 1;
 
-pub(crate) fn check_version(version: u64) -> Result<(), CodecError> {
-    if version != u64::from(VERSION) {
+fn check_version(version: u64) -> Result<(), CodecError> {
+    if version != u64::from(OPERATION_VERSION) {
         return Err(CodecError::UnsupportedVersion(version));
     }
     Ok(())

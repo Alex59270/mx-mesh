@@ -17,7 +17,6 @@ fn author() -> PublicKey {
     signer().public_key()
 }
 
-/// Observation de référence, sans parent, de `content_len` octets de contenu.
 pub(crate) fn obs(content_len: usize) -> Operation {
     Operation::new(
         "/t1/c42/obs/track/7f3a".parse().expect("nom de référence"),
@@ -30,7 +29,6 @@ pub(crate) fn obs(content_len: usize) -> Operation {
     .expect("obs sans parent")
 }
 
-/// État de référence, à un parent fixe, de `content_len` octets de contenu.
 pub(crate) fn state(content_len: usize) -> Operation {
     Operation::new(
         "/t1/c42/state/track/7f3a"

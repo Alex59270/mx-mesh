@@ -377,7 +377,7 @@ pub enum CodecError {
     NonCanonical,
     #[error("version inconnue : {0}")]
     UnsupportedVersion(u64),
-    #[error("forme d'enveloppe inconnue ou non décodée : {0}")]
+    #[error("forme d'enveloppe non prise en charge : {0}")]
     UnsupportedForm(u64),
     #[error("profondeur supérieure à {MAX_DEPTH}")]
     TooDeep,

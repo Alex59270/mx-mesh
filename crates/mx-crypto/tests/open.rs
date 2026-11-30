@@ -32,7 +32,10 @@ fn a_sealed_reference_operation_opens_with_its_op_id_and_unit_attestation() {
         let Envelope::Unit { signature, .. } = seal(&op, &signer).expect("auteur") else {
             panic!("forme 0 attendue");
         };
-        let bytes = seal(&op, &signer).expect("auteur").encode();
+        let bytes = seal(&op, &signer)
+            .expect("auteur")
+            .encode()
+            .expect("forme 0");
         let opened = open_bytes(&bytes).expect("ouverture");
         assert_eq!(opened.id(), op_id(&op));
         assert_eq!(opened.op(), &op);
@@ -86,7 +89,7 @@ proptest! {
         (seed, op) in seed_and_operation(),
     ) {
         let signer = Ed25519Signer::from_seed(seed);
-        let bytes = seal(&op, &signer).expect("auteur").encode();
+        let bytes = seal(&op, &signer).expect("auteur").encode().expect("forme 0");
         let opened = open_bytes(&bytes).expect("ouverture");
         prop_assert_eq!(opened.op(), &op);
         prop_assert_eq!(opened.id(), op_id(&op));
@@ -98,7 +101,7 @@ proptest! {
         at in any::<prop::sample::Index>(),
         replacement in 1_u8..=255,
     ) {
-        let mut bytes = seal(&op, &Ed25519Signer::from_seed(seed)).expect("auteur").encode();
+        let mut bytes = seal(&op, &Ed25519Signer::from_seed(seed)).expect("auteur").encode().expect("forme 0");
         let at = at.index(bytes.len());
         bytes[at] ^= replacement;
         prop_assert!(open_bytes(&bytes).is_err());
@@ -109,7 +112,10 @@ proptest! {
 fn flipping_any_single_bit_of_a_reference_envelope_fails_the_opening() {
     let signer = reference::signer();
     for op in [reference::obs(32), reference::state(32)] {
-        let bytes = seal(&op, &signer).expect("auteur").encode();
+        let bytes = seal(&op, &signer)
+            .expect("auteur")
+            .encode()
+            .expect("forme 0");
         for at in 0..bytes.len() {
             for bit in 0..8 {
                 let mut altered = bytes.clone();
@@ -187,7 +193,7 @@ fn weak_public_keys_are_refused_even_with_the_signature_that_a_lax_check_accepts
     for weak in WEAK_KEYS {
         assert_eq!(
             open(envelope_by(key(weak), identity_signature)),
-            Err(OpenError::WeakPublicKey),
+            Err(OpenError::WeakPublicKey(key(weak))),
             "clé {weak}"
         );
     }
@@ -199,7 +205,7 @@ fn a_public_key_that_is_not_a_curve_point_is_refused() {
     not_a_point[0] = 2;
     assert_eq!(
         open(envelope_by(PublicKey(not_a_point), [0; 64])),
-        Err(OpenError::InvalidPublicKey)
+        Err(OpenError::InvalidPublicKey(PublicKey(not_a_point)))
     );
 }
 

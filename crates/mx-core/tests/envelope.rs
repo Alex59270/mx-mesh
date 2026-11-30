@@ -51,7 +51,7 @@ fn unit_fields() -> Vec<Value> {
 
 #[test]
 fn a_unit_envelope_encodes_to_its_committed_bytes() {
-    assert_eq!(unit_envelope().encode(), unit_bytes());
+    assert_eq!(unit_envelope().encode().expect("forme 0"), unit_bytes());
 }
 
 #[test]
@@ -130,40 +130,19 @@ fn a_nested_operation_that_breaks_a_rule_is_refused() {
 }
 
 #[test]
-fn the_batch_forms_encode_to_their_committed_bytes() {
-    let op = operation();
-    let op_bytes = op.encode();
+fn the_batch_forms_are_not_encoded() {
+    let root_signature = Signature([0x55; 64]);
     let batch = Envelope::Batch {
-        ops: vec![op.clone()],
-        root_signature: Signature([0x55; 64]),
+        ops: vec![operation()],
+        root_signature,
     };
-    assert_eq!(
-        batch.encode(),
-        [
-            &[0x84, 0x01, 0x01, 0x81][..],
-            &op_bytes,
-            &[0x58, 0x40],
-            &[0x55; 64]
-        ]
-        .concat()
-    );
     let proof = Envelope::BatchProof {
-        op,
-        position: 1,
-        batch_size: 3,
-        siblings: vec![[0x66; 32]],
-        root_signature: Signature([0x55; 64]),
+        op: operation(),
+        position: 0,
+        batch_size: 1,
+        siblings: Vec::new(),
+        root_signature,
     };
-    assert_eq!(
-        proof.encode(),
-        [
-            &[0x87, 0x01, 0x02][..],
-            &op_bytes,
-            &[0x01, 0x03, 0x81, 0x58, 0x20],
-            &[0x66; 32],
-            &[0x58, 0x40],
-            &[0x55; 64],
-        ]
-        .concat()
-    );
+    assert_eq!(batch.encode(), Err(CodecError::UnsupportedForm(1)));
+    assert_eq!(proof.encode(), Err(CodecError::UnsupportedForm(2)));
 }

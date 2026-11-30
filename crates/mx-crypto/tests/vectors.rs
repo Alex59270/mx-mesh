@@ -57,8 +57,8 @@ fn sealing_the_reference_operations_gives_their_committed_bytes() {
             signature: Signature(array(OBS_SIGNATURE)),
         }
     );
-    assert_eq!(obs.encode(), hex(OBS_ENVELOPE));
-    assert_eq!(state.encode(), hex(STATE_ENVELOPE));
+    assert_eq!(obs.encode().expect("forme 0"), hex(OBS_ENVELOPE));
+    assert_eq!(state.encode().expect("forme 0"), hex(STATE_ENVELOPE));
     assert_eq!(
         Envelope::decode(&hex(STATE_ENVELOPE)),
         Ok(Envelope::Unit {

@@ -30,10 +30,10 @@ pub enum SealError {
 pub enum OpenError {
     #[error("seule la forme 0 s'ouvre")]
     UnsupportedForm,
-    #[error("clé publique de l'auteur illisible")]
-    InvalidPublicKey,
-    #[error("clé publique d'ordre faible")]
-    WeakPublicKey,
+    #[error("clé publique de l'auteur illisible : {0:?}")]
+    InvalidPublicKey(PublicKey),
+    #[error("clé publique d'ordre faible : {0:?}")]
+    WeakPublicKey(PublicKey),
     #[error("signature invalide")]
     InvalidSignature,
 }
@@ -70,9 +70,10 @@ pub fn open(envelope: Envelope) -> Result<VerifiedOp, OpenError> {
     let Envelope::Unit { op, signature } = envelope else {
         return Err(OpenError::UnsupportedForm);
     };
-    let key = VerifyingKey::from_bytes(&op.author().0).map_err(|_| OpenError::InvalidPublicKey)?;
+    let key = VerifyingKey::from_bytes(&op.author().0)
+        .map_err(|_| OpenError::InvalidPublicKey(op.author()))?;
     if key.is_weak() {
-        return Err(OpenError::WeakPublicKey);
+        return Err(OpenError::WeakPublicKey(op.author()));
     }
     let id = op_id(&op);
     key.verify_strict(
