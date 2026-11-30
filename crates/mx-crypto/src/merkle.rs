@@ -17,33 +17,34 @@ pub(crate) fn tree(ids: &[OpId]) -> Tree {
         .iter()
         .map(|id| blake3::derive_key(LEAF_CONTEXT, &id.0))
         .collect();
-    let mut paths = vec![Vec::new(); leaves.len()];
-    let root = subtree(&leaves, &mut paths);
+    let (root, paths) = subtree(&leaves);
     Tree { root, paths }
 }
 
-/// Hache le sous-arbre de `leaves` et ajoute à chaque chemin de `paths` le frère rencontré en
-/// remontant. `paths` a la longueur de `leaves`.
-fn subtree(leaves: &[[u8; 32]], paths: &mut [Vec<[u8; 32]>]) -> [u8; 32] {
-    match leaves {
-        [] => *blake3::hash(&[]).as_bytes(),
-        [leaf] => *leaf,
-        _ => {
-            // Plus grande puissance de 2 strictement inférieure à n, donc 0 < split < n.
-            let split = leaves.len().div_ceil(2).next_power_of_two();
-            let (left, right) = leaves.split_at(split);
-            let (left_paths, right_paths) = paths.split_at_mut(split);
-            let left_hash = subtree(left, left_paths);
-            let right_hash = subtree(right, right_paths);
-            for path in left_paths {
-                path.push(right_hash);
-            }
-            for path in right_paths {
-                path.push(left_hash);
-            }
-            blake3::derive_key(NODE_CONTEXT, &[left_hash, right_hash].concat())
-        }
+/// Hache le sous-arbre de `leaves` ; rend aussi, par feuille, le chemin vers la racine du
+/// sous-arbre, du frère le plus proche au plus éloigné.
+fn subtree(leaves: &[[u8; 32]]) -> ([u8; 32], Vec<Vec<[u8; 32]>>) {
+    if let [leaf] = leaves {
+        return (*leaf, vec![Vec::new()]);
     }
+    // Plus grande puissance de 2 strictement inférieure à n ; elle dépasse zéro feuille.
+    let split = leaves.len().div_ceil(2).next_power_of_two();
+    let Some((left, right)) = leaves.split_at_checked(split) else {
+        return (*blake3::hash(&[]).as_bytes(), Vec::new());
+    };
+    let (left_hash, mut paths) = subtree(left);
+    let (right_hash, right_paths) = subtree(right);
+    for path in &mut paths {
+        path.push(right_hash);
+    }
+    paths.extend(right_paths.into_iter().map(|mut path| {
+        path.push(left_hash);
+        path
+    }));
+    (
+        blake3::derive_key(NODE_CONTEXT, &[left_hash, right_hash].concat()),
+        paths,
+    )
 }
 
 #[cfg(test)]

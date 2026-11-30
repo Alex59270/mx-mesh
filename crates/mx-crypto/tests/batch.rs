@@ -42,6 +42,10 @@ fn batch_parts(envelope: Envelope) -> (Vec<Operation>, Signature) {
     (ops, root_signature)
 }
 
+fn max_ops() -> u32 {
+    u32::try_from(MAX_BATCH_OPS).expect("tient sur 32 bits")
+}
+
 fn hash(context: &str, data: &[u8]) -> [u8; 32] {
     blake3::derive_key(context, data)
 }
@@ -123,7 +127,7 @@ fn a_sealed_batch_of_one_opens_with_a_proof_that_is_empty() {
 #[test]
 fn a_batch_of_the_maximum_size_seals_and_opens() {
     let signer = signer(1);
-    let ops = operations(&signer, 1_024);
+    let ops = operations(&signer, max_ops());
     let opened = open_batch(seal_batch(&ops, &signer).expect("lot")).expect("ouverture");
     assert_eq!(opened.len(), MAX_BATCH_OPS);
     for verified in &opened {
@@ -136,8 +140,8 @@ fn sealing_refuses_an_empty_batch_and_one_over_the_maximum() {
     let signer = signer(1);
     assert_eq!(seal_batch(&[], &signer), Err(SealError::BatchSize(0)));
     assert_eq!(
-        seal_batch(&operations(&signer, 1_025), &signer),
-        Err(SealError::BatchSize(1_025))
+        seal_batch(&operations(&signer, max_ops() + 1), &signer),
+        Err(SealError::BatchSize(MAX_BATCH_OPS + 1))
     );
 }
 
@@ -184,8 +188,8 @@ fn opening_refuses_an_empty_batch_and_one_over_the_maximum() {
         Err(OpenError::BatchSize(0))
     );
     assert_eq!(
-        open_batch(seal_unchecked(operations(&signer, 1_025), &signer)),
-        Err(OpenError::BatchSize(1_025))
+        open_batch(seal_unchecked(operations(&signer, max_ops() + 1), &signer)),
+        Err(OpenError::BatchSize(MAX_BATCH_OPS + 1))
     );
 }
 

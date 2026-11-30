@@ -30,6 +30,10 @@ fn operation(index: u32) -> Operation {
     .expect("obs sans parent")
 }
 
+fn max_ops() -> u32 {
+    u32::try_from(MAX_BATCH_OPS).expect("tient sur 32 bits")
+}
+
 fn signature() -> Signature {
     Signature(hex(ROOT_SIGNATURE).try_into().expect("64 octets"))
 }
@@ -79,8 +83,8 @@ fn hand_written_bytes_decode_to_the_three_operation_batch() {
 
 #[test]
 fn a_batch_of_the_maximum_size_decodes() {
-    let bytes = batch(u32::try_from(MAX_BATCH_OPS).expect("1 024")).encode();
-    assert_eq!(Envelope::decode(&bytes), Ok(batch(1_024)));
+    let bytes = batch(max_ops()).encode();
+    assert_eq!(Envelope::decode(&bytes), Ok(batch(max_ops())));
 }
 
 #[test]
@@ -94,8 +98,8 @@ fn an_empty_batch_is_refused() {
 #[test]
 fn a_batch_over_the_maximum_size_is_refused() {
     assert_eq!(
-        Envelope::decode(&batch(1_025).encode()),
-        Err(CodecError::BatchSize(1_025))
+        Envelope::decode(&batch(max_ops() + 1).encode()),
+        Err(CodecError::BatchSize(MAX_BATCH_OPS + 1))
     );
 }
 
