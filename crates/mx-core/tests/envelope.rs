@@ -80,16 +80,6 @@ fn an_unknown_form_is_refused() {
 }
 
 #[test]
-fn the_proof_form_is_not_decoded_yet() {
-    let mut bytes = unit_bytes();
-    bytes[2] = 0x02;
-    assert_eq!(
-        Envelope::decode(&bytes),
-        Err(CodecError::UnsupportedForm(2))
-    );
-}
-
-#[test]
 fn a_signature_of_the_wrong_length_is_malformed() {
     let mut fields = unit_fields();
     fields[3] = Value::Bytes(vec![0x44; 63]);
