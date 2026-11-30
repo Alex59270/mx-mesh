@@ -1,5 +1,5 @@
 //! Identité et intégrité : signataire Ed25519 (port `Signer`), `OpId` = BLAKE3 séparé par
-//! domaine, vérification stricte et groupée, arbre de Merkle RFC 9162 avec
+//! domaine, vérification stricte, arbre de Merkle RFC 9162 avec
 //! preuves, formes de signature unitaire, lot entier et lot avec preuve.
 //!
 //! La vérification et le hachage sont des fonctions pures, appelées par le moteur ; ce ne sont
@@ -25,4 +25,4 @@ mod signer;
 pub use signer::Ed25519Signer;
 mod unit;
 
-pub use unit::{op_id, open, seal, OpenError, SealError};
+pub use unit::{op_id, open, open_all, seal, OpenError, SealError};

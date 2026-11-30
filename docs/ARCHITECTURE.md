@@ -105,8 +105,8 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
 - **Arbre de Merkle** : structure RFC 9162, écrit dans `mx-crypto`, feuille et nœud
   séparés par domaine, aucun nœud dupliqué (D-020).
 - **Vérification** : stricte (`verify_strict`, anti-malléabilité) ; la vérification
-  groupée refuse d'abord clés et `R` d'ordre faible, puis se replie en stricte si le
-  groupe échoue (D-024). Seule une `VerifiedOp`, construite par
+  groupée (`open_all`) vérifie en stricte chaque signature, une à une (D-079) ; les
+  clés d'ordre faible sont refusées. Seule une `VerifiedOp`, construite par
   `VerifiedOp::assume_verified` depuis `mx-crypto` ou des tests, entre dans le `Store`
   (D-025).
 - **Format v1 provisoire** : modifiable sans compatibilité jusqu'à son gel à la fin de la
