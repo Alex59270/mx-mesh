@@ -1980,13 +1980,17 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - L-3 : issue de la tranche 3 (quota de têtes par auteur et par entité, détection
     d'équivoque) et issue de la tranche 5 (seuil k sur n pour révoquer une clé
     d'administration) ; justification écrite dans `docs/LIMITES.md` ;
-  - L-4 : la tranche 2 mesure en `mx-sim` le taux de faux rejets selon la durée de partition
-    et la dérive des horloges ; la règle (plafond fonction du temps depuis la dernière
+  - L-4 : la tranche 2 mesure le taux de faux rejets selon la durée de partition et la
+    dérive des horloges, par une étude déterministe à graines sur l'API `Hlc` (N horloges à
+    dérive tirée, partitions de 1 à 10 jours), hors `mx-sim`, qui n'existe qu'en tranche 6 ;
+    résultats dans `docs/RESULTATS.md` ; la règle (plafond fonction du temps depuis la dernière
     synchronisation, borne d'avance imposée par un pair) est décidée en tranche 4 avec ces
     chiffres.
 - **Alternatives écartées** : décider maintenant le seuil (amende D-027 sans mesure) ou le
   plafond adaptatif (sans chiffres) ; reporter la mesure de L-4 à la tranche 4.
-- **Conséquences** : un scénario `mx-sim` dans le PRD de la tranche 2.
+- **Conséquences** : une étude HLC dans le PRD de la tranche 2 ; le scénario `mx-sim`
+  complet de L-4 vient avec le simulateur (tranche 6). Correction du 2026-12-01 (to-spec) :
+  la première rédaction plaçait la mesure dans `mx-sim`.
 
 ## D-091 : au plus 3 parents par opération ; fusion en cascade au-delà
 
@@ -2069,7 +2073,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     graines, médiane et p99 ;
   - ordre (« blocked by ») : outillage #69 à #73 ; puis SHA-256 (D-087), qui change les
     vecteurs ; puis les leviers (plafond de parents, longueur de nom, forme compressée et
-    résolution) ; puis la mesure ; l'essai Zenoh (D-048), le scénario `mx-sim` de L-4
+    résolution) ; puis la mesure ; l'essai Zenoh (D-048), l'étude HLC de L-4
     (D-090), les vecteurs de l'errata (D-083) et la documentation de L-2 (D-089) vont en
     parallèle ; le gel est bloqué par la mesure, l'essai Zenoh et `docs/FORMAT.md`.
 - **Alternative écartée** : leviers avant SHA-256 (vecteurs régénérés deux fois).

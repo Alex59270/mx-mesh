@@ -30,7 +30,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle | 3 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
-L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (mesure `mx-sim` en
+L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
 tranche 2, règle en tranche 4). L-6 : D-095. L-8 : D-083, D-095. L-9 : D-087. L-5, L-7 et
 L-10 restent reportées (D-082). Audit de Heilmeier : D-097.
 
