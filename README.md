@@ -7,7 +7,7 @@ entrées-sorties, indépendant de Zenoh, d'HYDRIS et du stockage.
 Aucune logique de contrôle d'armes ou de décision d'engagement : la classe `order` est
 une interface vide.
 
-**Nouveau sur le projet ? Commencez par [COMPRENDRE.md](COMPRENDRE.md)** : le sujet, les
+**Nouveau sur le projet ? Commencez par [UNDERSTANDING.md](UNDERSTANDING.md)** (en anglais) : le sujet, les
 technologies et un parcours de lecture.
 
 - Architecture : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)

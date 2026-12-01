@@ -35,7 +35,7 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
 9. **Fin de tranche** : `cargo mutants` complet sur les crates du cœur (`docs/agents/rust.md`
    §5 ; chaque PR a déjà passé `cargo mutants --in-diff` en CI), chaque mutant survivant
    devient une issue ou est justifié ; `/retro` ; mise à jour de la vulgarisation par
-   l'orchestrateur (`COMPRENDRE.md` : état des tranches et idées clés ; `docs/cours/` :
+   l'orchestrateur (`UNDERSTANDING.md` : état des tranches et idées clés ; `docs/course/` :
    carte des crates et chapitre de chaque technologie livrée ; jamais dans le code, voir
    `docs/agents/rust.md` §1) ; puis résumé en
    5 lignes (fait, reste, chiffres, risques, décision à valider ; « reste » = ce que la
