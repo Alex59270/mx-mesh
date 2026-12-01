@@ -142,7 +142,9 @@ capturée, horloges, croissance des CRDT, post-quantique…).
 
 ## 8. Par où commencer
 
-1. Ce fichier, puis `README.md` pour lancer la CI locale.
+1. Ce fichier, puis `README.md` pour lancer la CI locale, puis le cours
+   [`docs/cours/`](docs/cours/README.md) : un chapitre par technologie, avec la carte des
+   crates.
 2. `GLOSSARY.md` : le vocabulaire, à garder ouvert.
 3. `docs/ARCHITECTURE.md` §1 à §5 : le modèle et les flux.
 4. Le code de `mx-core` puis `mx-crypto`, avec leurs tests (`crates/*/tests`) : les tests
