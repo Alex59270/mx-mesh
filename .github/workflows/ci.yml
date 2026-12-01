@@ -22,3 +22,11 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
       - run: sh scripts/mutants-diff.sh origin/${{ github.base_ref }}
+  fuzz-build:
+    timeout-minutes: 15
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo +nightly check --manifest-path fuzz/Cargo.toml --bins --locked
