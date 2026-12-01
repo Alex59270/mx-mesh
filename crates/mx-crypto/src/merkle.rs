@@ -1,8 +1,8 @@
 use mx_core::{proof_path_len, OpId};
 use sha2::{Digest, Sha256};
 
-const LEAF_CONTEXT: &str = "mx/v1/merkle-leaf";
-const NODE_CONTEXT: &str = "mx/v1/merkle-node";
+pub(crate) const LEAF_CONTEXT: &str = "mx/v1/merkle-leaf";
+pub(crate) const NODE_CONTEXT: &str = "mx/v1/merkle-node";
 
 /// Racine d'un arbre de Merkle (RFC 9162 §2.1) et, pour chaque feuille, son chemin
 /// d'authentification, de la feuille vers la racine.
@@ -92,5 +92,20 @@ mod tests {
         let tree = tree(&[]);
         assert_eq!(tree.root, <[u8; 32]>::from(Sha256::digest(b"")));
         assert!(tree.paths.is_empty());
+    }
+
+    #[test]
+    fn d020_an_odd_node_is_not_duplicated_so_abc_and_abcc_have_different_roots() {
+        let [a, b, c] = [OpId([1; 32]), OpId([2; 32]), OpId([3; 32])];
+        assert_ne!(tree(&[a, b, c]).root, tree(&[a, b, c, c]).root);
+    }
+
+    #[test]
+    fn d020_a_leaf_and_a_node_over_the_same_bytes_hash_differently() {
+        let bytes = [7u8; 32];
+        assert_ne!(
+            crate::hash::domain_hash(LEAF_CONTEXT, &[&bytes]),
+            crate::hash::domain_hash(NODE_CONTEXT, &[&bytes])
+        );
     }
 }

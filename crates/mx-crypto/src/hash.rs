@@ -23,4 +23,18 @@ mod tests {
         ];
         assert_eq!(domain_hash("a", &[b"b", b"c"]), expected);
     }
+
+    #[test]
+    fn no_hash_context_is_a_prefix_of_another() {
+        let contexts = [
+            crate::unit::OP_ID_CONTEXT,
+            crate::merkle::LEAF_CONTEXT,
+            crate::merkle::NODE_CONTEXT,
+        ];
+        for (i, a) in contexts.iter().enumerate() {
+            for (j, b) in contexts.iter().enumerate() {
+                assert!(i == j || !b.starts_with(a), "{a} préfixe {b}");
+            }
+        }
+    }
 }

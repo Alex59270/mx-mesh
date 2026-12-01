@@ -813,6 +813,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-039 : contextes de séparation de domaine
 
+- **Amendée par D-087** : SHA-256(contexte ‖ données) remplace `derive_key` de BLAKE3 ;
+  contextes inchangés ; aucun contexte ne doit être préfixe d'un autre.
 - **Statut** : proposée (questions/02, T-3, tranché sans question ; précise D-005, D-019,
   D-020)
 - **Décision** (chaînes ASCII exactes) :
@@ -1941,7 +1943,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : garder BLAKE3 (voie FIPS fermée sans changement de version) ;
   SHA3-256 (moins répandu en accélération matérielle embarquée).
 - **Conséquences** : tous les vecteurs de référence changent ; temps de hachage à remesurer
-  (négligeable devant la vérification, estimation). Remplace le choix de BLAKE3 de
+  (négligeable devant la vérification, estimation). Construction : SHA-256(contexte ‖
+  données), contextes de D-039 inchangés, aucun n'étant préfixe d'un autre. Remplace le choix de BLAKE3 de
   `ARCHITECTURE.md` ; R-9 est à mettre à jour.
 
 ## D-088 : ni HLC compact ni champs bruts : la forme canonique reste en CBOR
