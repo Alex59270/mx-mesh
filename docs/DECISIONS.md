@@ -642,6 +642,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   196 o (D-047). Le seuil devient : la mesure est mauvaise si l'enveloppe d'une `obs` de
   64 o en signature unitaire dépasse 196 o ; chaque ligne indique si l'enveloppe tient au
   sens de D-047.
+- **Amendée par D-080** : la cible de la tranche 2 ajoute un `state` à 2 parents de 32 o.
 
 ## D-034 : découpage : tranche 1 = modèle, codec, crypto et registre ; tranche 2 = leviers de surcoût
 
@@ -667,6 +668,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Précisée par D-045** : critères de fin de la tranche 1.
 - **Précisée par D-048** : la tranche 2 comprend un essai jetable de mesure de l'en-tête
   Zenoh, qui bloque l'issue de gel du format.
+- **Amendée par D-085, D-086 et D-094** : l'index d'auteur devient une empreinte de clé ;
+  théâtre et cellule implicites et auteur mis en facteur dans un lot sont abandonnés.
 - **Amendée par D-052** : tranches 11, 13, 14 et 15 ajoutées, tranche 7 élargie, numéro 12
   inutilisé ; l'ordre d'exécution ne suit plus les numéros, et les revues d'architecture se
   comptent en tranches réalisées, plus après les tranches 3, 6 et 9.
@@ -1804,3 +1807,296 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     d'une même signature.
 - **Conséquences** : pas de gain de vitesse en tranche 1. Le sujet est à rouvrir avec les
   chiffres de #15.
+
+## D-080 : cible de la tranche 2 : une `obs` de 64 o et un `state` à 2 parents de 32 o tiennent
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 1, Q1, 2026-12-01)
+- **Contexte** : mesure de la tranche 1 (`docs/RESULTATS.md`) : une `obs` de 64 o fait 206 o
+  en signature unitaire, au-dessus de 196 o (D-047). Un `state` à 2 parents de 32 o fait
+  ≈ 245 o ; c'est l'écriture qui fusionne deux têtes après une coupure (L-1). Place estimée
+  pour le contenu d'un `state` à 2 parents : ≈ 23 o avec les leviers de D-034 seuls, ≈ 31 o
+  avec un identifiant court de nom, davantage avec les parents tronqués sur le fil. Une
+  piste compacte demande ≈ 25 à 40 o, un petit `state` ≈ 8 à 24 o.
+- **Décision** : la tranche 2 réussit si, en signature unitaire, l'enveloppe d'une `obs`
+  de 64 o **et** celle d'un `state` à 2 parents de 32 o tiennent (≤ 196 o). Les deux
+  opérations de référence s'ajoutent au protocole de D-033 et sont mesurées en fin de
+  tranche.
+- **Alternatives écartées** : `obs` de 64 o seule (la fusion après coupure, cas normal, ne
+  tiendrait pas) ; `state` à 2 parents de 16 o (atteignable sans identifiant de nom, mais ne
+  porte qu'un compteur ou un très petit registre).
+- **Conséquences** : les leviers de D-034 ne suffisent pas ; il faut au moins l'identifiant
+  court de nom et un levier sur les parents. Amende D-033 (seuil de jugement).
+
+## D-081 : compresser le fil, pas la forme signée, pour tout ce qui dépend d'un état
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 1, Q2, 2026-12-01)
+- **Contexte** : l'`OpId` est le hachage de la forme canonique et la signature porte sur
+  `"mx/v1/sig-op" ‖ OpId`. Plusieurs leviers (index d'auteur, identifiant court de nom,
+  parents tronqués) remplacent une donnée par une référence qu'un récepteur résout avec son
+  registre ou son dictionnaire.
+- **Décision** :
+  - un levier qui dépend d'un état externe (registre, dictionnaire, journal) ne change que
+    la **forme compressée** sur le fil ; la signature et l'`OpId` restent calculés sur la
+    forme canonique complète, que le récepteur reconstruit avant de vérifier ;
+  - une référence que le récepteur ne sait pas résoudre est traitée comme un parent
+    manquant (mise en attente bornée, demande ciblée) ; une résolution fausse ne produit
+    qu'une signature invalide, donc un rejet ;
+  - un levier autonome (sans état externe : code de classe redondant, encodage des champs,
+    HLC compact) peut changer la forme canonique elle-même ; chacun est décidé à part.
+- **Alternatives écartées** : forme signée compacte pour tous les leviers (l'`OpId` et
+  l'auteur dépendraient du registre local : deux registres, deux auteurs ou deux `OpId` pour
+  le même acte) ; fil seul y compris pour les leviers autonomes (garde les vecteurs actuels,
+  mais laisse des octets sans raison dans la forme gelée).
+- **Conséquences** : nouvel état de réception « opération en attente de résolution » dans
+  le cœur ; proptest et scénarios `mx-sim` à dictionnaires désynchronisés.
+
+## D-082 : périmètre du cadrage de la tranche 2 : L-1 à L-4, L-6, L-8, L-9
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 1, Q3 et Q4, 2026-12-01)
+- **Contexte** : `docs/LIMITES.md` recense L-1 à L-10 ; #62 demande de cadrer avant le gel
+  celles qui touchent le format. #69 à #73 (outillage) sont au jalon Tranche 2 sans parent.
+- **Décision** :
+  - le cadrage traite L-1 à L-4, L-6, L-8 et L-9 : chacune finit en décision, en issue ou
+    en justification dans `docs/LIMITES.md` ; L-5 (tranche 4), L-7 (tranche 6) et L-10
+    (tranche 3) restent reportées ; #62 se ferme en fin de tranche ;
+  - #69 à #73 deviennent des sous-issues du PRD de la tranche 2, faites en tête de tranche.
+- **Alternatives écartées** : L-1 seule (geler sans avoir tranché FIPS ni l'exposition en
+  clair) ; ajouter L-10 (hors format).
+- **Conséquences** : PRD et tickets de la tranche 2 portent ces limites.
+
+## D-083 : la vérification reste `verify_strict` ; la règle est écrite dans la spécification
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 1, Q5, 2026-12-01)
+- **Contexte** : L-8 : les implémentations d'Ed25519 divergent sur certaines signatures ; une
+  autre implémentation de mx pourrait juger autrement la même opération.
+- **Décision** : D-079 est confirmée (`verify_strict` d'`ed25519-dalek`, ni `verify_batch` ni
+  `ed25519-zebra`). La règle de vérification est écrite dans la spécification du format v1
+  (clés et `R` canoniques, refus des points d'ordre faible, équation sans cofacteur), et les
+  vecteurs 100 à 111 de l'errata de la RFC 8032 entrent dans les tests de `mx-crypto`.
+- **Alternatives écartées** : ZIP-215 (accepte des encodages non canoniques ; permettrait la
+  vérification groupée, mais rouvre D-079) ; étude préalable (sans nouvel élément depuis
+  D-079).
+- **Conséquences** : une issue de la tranche 2 ; L-8 est close par cette décision.
+
+## D-084 : parents abrégés à un préfixe de 16 o sur le fil
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q6, 2026-12-01)
+- **Contexte** : chaque parent coûte 34 o ; la cible D-080 ne tient pas avec des parents
+  complets sans champs bruts ni HLC compact (écartés par D-088).
+- **Décision** : dans la forme compressée, chaque parent est remplacé par les 16 premiers
+  octets de son `OpId` (17 o avec l'en-tête CBOR). La forme canonique garde les `OpId`
+  complets (D-081). Le récepteur résout le préfixe dans son journal ; aucun candidat :
+  parent manquant ; plusieurs candidats : il essaie chacun et garde celui dont la signature
+  est valide.
+- **Alternatives écartées** : préfixe de 8 o (collision entre deux opérations quelconques
+  fabriquée vers 2⁶⁴/2 = 2³² essais, ambiguïtés provoquées) ; parents complets (cible
+  inatteignable).
+- **Conséquences** : −17 o par parent. La demande ciblée d'un parent manquant se fait par
+  préfixe (tranches 3 et 6).
+
+## D-085 : l'auteur est désigné sur le fil par l'empreinte de sa clé, sur 4 o
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q7, 2026-12-01)
+- **Contexte** : D-034 prévoyait un index court « attribué par le registre ». Plusieurs clés
+  d'administration enrôlent de part et d'autre d'une partition (D-027) : un compteur donnerait
+  le même index à deux clés.
+- **Décision** : dans la forme compressée, la clé d'auteur est remplacée par les 4 premiers
+  octets de l'empreinte de la clé publique (même fonction de hachage que l'`OpId`, D-087,
+  avec son propre contexte de séparation de domaine). Le récepteur cherche les clés enrôlées
+  qui ont cette empreinte et essaie chacune ; aucune : auteur inconnu, traité comme une donnée
+  manquante (D-081).
+- **Alternatives écartées** : index attribué par le registre (conflits sous partition, règle
+  d'attribution à inventer) ; empreinte de 8 o (4 o de plus pour une collision qui ne coûte
+  qu'une vérification).
+- **Conséquences** : 34 o → 5 o. Une clé enrôlée peut viser l'empreinte d'une autre
+  (≈ 2³² essais) : cela coûte une vérification de plus par opération, jamais une fausse
+  attribution. Amende D-034 (« index court d'auteur attribué par le registre »).
+
+## D-086 : identifiant court de nom de 8 o, empreinte du nom complet
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q8, 2026-12-01)
+- **Contexte** : le nom complet (23 o pour l'`obs` de référence) est répété à chaque
+  opération. Étude dans `docs/LIMITES.md` §L-1.
+- **Décision** : dans la forme compressée, le nom peut être remplacé par l'**identifiant
+  court de nom** : les 8 premiers octets de l'empreinte du nom complet (fonction de D-087,
+  contexte de séparation de domaine propre). Chaque nœud tient un dictionnaire identifiant →
+  nom complet. Identifiant inconnu : donnée manquante (D-081). Deux noms vus pour un même
+  identifiant : repli sur le nom complet pour cette entité.
+- **Alternatives écartées** : théâtre et cellule implicites (≈ −8 o, insuffisant pour D-080 ;
+  les deux leviers ne se cumulent pas) ; identifiant de 6 o (collision fabriquée vers 2⁴⁸
+  essais).
+- **Conséquences** : 23 o → 9 o. Le levier « théâtre et cellule implicites » de D-034 est
+  abandonné ; le code de classe reste dans la forme canonique tant que le nom n'est pas lisible
+  sur le fil (voir D-088).
+
+## D-087 : SHA-256 remplace BLAKE3 pour l'`OpId`, le Merkle et les empreintes
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q9, 2026-12-01)
+- **Contexte** : L-9 : BLAKE3 ne figure dans aucun référentiel FIPS ; Ed25519 figure dans FIPS
+  186-5. Changer de fonction après le gel changerait tous les `OpId` et demanderait une
+  nouvelle version.
+- **Décision** : avant le gel, l'`OpId`, l'arbre de Merkle des lots et les empreintes
+  courtes (D-085, D-086) utilisent SHA-256, avec les contextes de séparation de domaine de
+  D-039. La crate est ajoutée à la liste blanche de `xtask` (D-035).
+- **Alternatives écartées** : garder BLAKE3 (voie FIPS fermée sans changement de version) ;
+  SHA3-256 (moins répandu en accélération matérielle embarquée).
+- **Conséquences** : tous les vecteurs de référence changent ; temps de hachage à remesurer
+  (négligeable devant la vérification, estimation). Remplace le choix de BLAKE3 de
+  `ARCHITECTURE.md` ; R-9 est à mettre à jour.
+
+## D-088 : ni HLC compact ni champs bruts : la forme canonique reste en CBOR
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q10, 2026-12-01)
+- **Contexte** : avec D-084 à D-086, estimation : `obs` de 64 o ≈ 163 o, `state` à 2 parents
+  de 32 o ≈ 165 o, soit ≈ 30 o de marge sur la cible D-080.
+- **Décision** : le HLC reste un entier de 64 bits ; les champs restent en CBOR canonique
+  (D-004). Les leviers « HLC compact » et « champs bruts de taille fixe » sont écartés pour v1.
+- **Alternatives écartées** : champs bruts (≈ −10 o, écart au CBOR générique) ; HLC de 6 o
+  (époque à fixer, précision réduite).
+- **Conséquences** : la marge vient des seuls leviers de D-084 à D-086 ; la mesure de fin de
+  tranche la confirme.
+
+## D-089 : pas de chiffrement dans mx v1 ; un chiffrement par lien est un prérequis de déploiement
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q11, 2026-12-01)
+- **Contexte** : L-2 : nom, priorité, HLC et auteur passent en clair ; un observateur suit un
+  nœud et repère un `Flash`. Les identifiants courts (D-085, D-086) restent stables, donc
+  traçables.
+- **Décision** : mx v1 ne chiffre pas. Un chiffrement par lien (AEAD à tag court, à la façon
+  d'OSCORE ou de Meshtastic, ≈ 9 à 17 o par trame, estimation) est un **prérequis de
+  déploiement** au même titre que R-8, hors budget de trame de mx (ajouté par le transport).
+  La menace et ce prérequis sont écrits dans `docs/SECURITE.md` et `docs/INTEGRATION.md`. Le
+  chiffrement d'en-tête propre à mx est reporté à la tranche 15.
+- **Alternatives écartées** : réserver ≈ 16 o du budget de trame pour un tag futur (réduit la
+  place de mx sans besoin immédiat) ; simple inscription de la menace.
+- **Conséquences** : L-2 close pour la tranche 2 ; une issue de documentation.
+
+## D-090 : L-3 et L-4 hors format : issues pour les tranches 3 et 5, mesure en tranche 2
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q12 et Q13, 2026-12-01)
+- **Contexte** : ni la capture d'une clé d'administration (L-3) ni le plafond de dérive HLC
+  (L-4) ne changent le format : une signature à seuil FROST reste une Ed25519 de 64 o.
+- **Décision** :
+  - L-3 : issue de la tranche 3 (quota de têtes par auteur et par entité, détection
+    d'équivoque) et issue de la tranche 5 (seuil k sur n pour révoquer une clé
+    d'administration) ; justification écrite dans `docs/LIMITES.md` ;
+  - L-4 : la tranche 2 mesure le taux de faux rejets selon la durée de partition et la
+    dérive des horloges, par une étude déterministe à graines sur l'API `Hlc` (N horloges à
+    dérive tirée, partitions de 1 à 10 jours), hors `mx-sim`, qui n'existe qu'en tranche 6 ;
+    résultats dans `docs/RESULTATS.md` ; la règle (plafond fonction du temps depuis la dernière
+    synchronisation, borne d'avance imposée par un pair) est décidée en tranche 4 avec ces
+    chiffres.
+- **Alternatives écartées** : décider maintenant le seuil (amende D-027 sans mesure) ou le
+  plafond adaptatif (sans chiffres) ; reporter la mesure de L-4 à la tranche 4.
+- **Conséquences** : une étude HLC dans le PRD de la tranche 2 ; le scénario `mx-sim`
+  complet de L-4 vient avec le simulateur (tranche 6). Correction du 2026-12-01 (to-spec) :
+  la première rédaction plaçait la mesure dans `mx-sim`.
+
+## D-091 : au plus 3 parents par opération ; fusion en cascade au-delà
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 3, Q14, 2026-12-01)
+- **Contexte** : le code ne borne pas le nombre de parents (L-1). Avec D-084 à D-086,
+  estimation : `state` de 32 o à 3 parents ≈ 182 o (tient), à 4 parents ≈ 199 o (ne tient
+  pas).
+- **Décision** : une opération a au plus 3 parents ; `Operation::new` et le décodage refusent
+  au-delà. Pour fusionner plus de 3 têtes, l'écrivain enchaîne des opérations de fusion d'au
+  plus 3 parents chacune.
+- **Alternatives écartées** : 2 parents (plus d'opérations de fusion pour un gain de marge
+  inutile) ; pas de plafond fixe (règle dépendante du contenu, imprévisible pour un autre
+  implémenteur).
+- **Conséquences** : nouvelle règle de validité de la forme canonique ; L-3 n° 4 (bombe de
+  branches) produit une cascade de fusions au lieu d'une opération trop grosse.
+
+## D-092 : nom complet ou identifiant court au choix par opération ; nom d'au plus 40 o
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 3, Q15, 2026-12-01)
+- **Contexte** : un nom admet aujourd'hui 5 segments de 1 à 64 o (≈ 330 o) ; la première
+  opération d'une entité doit porter le nom complet pour remplir les dictionnaires (D-086).
+- **Décision** :
+  - chaque opération en forme compressée porte soit le nom complet, soit l'identifiant
+    court de nom ; l'émetteur envoie le nom complet à la première opération d'une entité et
+    en réponse à une demande ;
+  - le texte complet d'un nom d'entité fait au plus 40 o, pour qu'une `obs` de 64 o tienne
+    même avec le nom complet (estimation : ≤ 196 o) ; la validation de `EntityName` l'impose.
+- **Alternatives écartées** : message de définition séparé (un type de message de plus, avant
+  les tranches 3 et 5 qui fixent le format de trame) ; pas de longueur maximale (la première
+  opération d'un nom long ne tient pas).
+- **Conséquences** : les noms de la cellule réservée `_mx` et les noms des tests doivent tenir
+  dans 40 o.
+
+## D-093 : le dictionnaire de noms ne garde que les noms utiles au nœud
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 3, Q16, 2026-12-01)
+- **Contexte** : un nœud capturé qui garde tous les noms du théâtre livre la carte de
+  l'organisation (`docs/LIMITES.md` §L-1, risque 5).
+- **Décision** : le dictionnaire ne contient que les noms des entités que le nœud reçoit,
+  relaie ou écrit ; il évince d'abord les entités inactives, et un nom oublié est redemandé
+  comme une donnée manquante. Le risque de capture est inscrit dans `docs/SECURITE.md` ; le
+  stockage chiffré est reporté.
+- **Alternative écartée** : dictionnaire complet du théâtre (moins de demandes, carte complète
+  livrée à la capture).
+- **Conséquences** : borne mémoire et politique d'éviction à tester (proptest, `mx-sim`).
+
+## D-094 : pas d'auteur mis en facteur dans un lot
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 3, Q17, 2026-12-01)
+- **Contexte** : D-034 citait l'auteur mis en facteur dans un lot (−34 o par opération après
+  la première). Avec l'empreinte d'auteur (D-085), le gain tombe à ≈ 5 o.
+- **Décision** : levier écarté ; chaque entrée d'un lot reste une opération en forme
+  compressée complète.
+- **Alternative écartée** : une forme de lot de plus à spécifier et tester avant le gel.
+- **Conséquences** : amende D-034 (liste des leviers).
+
+## D-095 : spécification normative `docs/FORMAT.md`, avec la voie post-quantique
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 4, Q18 et Q19, 2026-12-01)
+- **Contexte** : le gel du format v1 (D-034) doit permettre une autre implémentation (L-8) ;
+  aucune signature post-quantique ne tient dans 196 o (L-6).
+- **Décision** : le gel livre `docs/FORMAT.md`, document normatif octet par octet : forme
+  canonique, forme compressée et sa résolution (D-081, D-084 à D-086, D-091, D-092), contextes
+  de séparation de domaine, fonction de hachage (D-087), règle de vérification (D-083), renvoi
+  aux vecteurs de référence commités. Un paragraphe écrit la voie post-quantique : v1 n'y
+  évolue pas par simple changement de version ; la voie envisagée est la signature des seules
+  racines de lots, avec fragmentation. `ARCHITECTURE.md` y renvoie.
+- **Alternatives écartées** : section d'`ARCHITECTURE.md` (mélange norme et architecture) ;
+  rustdoc de `mx-core` (illisible hors Rust) ; octet d'algorithme réservé (la version
+  d'enveloppe suffit, D-019) ; simple justification de L-6.
+- **Conséquences** : L-6 et L-8 closes par la publication de `docs/FORMAT.md`.
+
+## D-096 : mesure et ordre des travaux de la tranche 2
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 4, Q20 et Q21, 2026-12-01)
+- **Décision** :
+  - la mesure de fin de tranche juge D-080 sur la forme compressée en régime établi
+    (identifiant court de nom) ; elle rapporte aussi la forme avec nom complet, qui doit
+    tenir pour l'`obs` de 64 o (D-092). Ligne de base : la tranche 1 ; temps sur plusieurs
+    graines, médiane et p99 ;
+  - ordre (« blocked by ») : outillage #69 à #73 ; puis SHA-256 (D-087), qui change les
+    vecteurs ; puis les leviers (plafond de parents, longueur de nom, forme compressée et
+    résolution) ; puis la mesure ; l'essai Zenoh (D-048), l'étude HLC de L-4
+    (D-090), les vecteurs de l'errata (D-083) et la documentation de L-2 (D-089) vont en
+    parallèle ; le gel est bloqué par la mesure, l'essai Zenoh et `docs/FORMAT.md`.
+- **Alternative écartée** : leviers avant SHA-256 (vecteurs régénérés deux fois).
+
+## D-097 : critère d'arrêt de la tranche 2 et réponses à l'audit de Heilmeier
+
+- **Statut** : acceptée (cadrage de la tranche 2, passe 5, Q22 à Q25, 2026-12-01)
+- **Contexte** : l'audit de Heilmeier (`docs/LIMITES.md`) renvoie au cadrage de la tranche 2
+  cinq questions sans réponse : besoin de Project Q, critère d'arrêt, chiffrement et FIPS,
+  budget en temps, thèse de repli.
+- **Décision** :
+  - si la mesure de fin de tranche montre que la cible D-080 n'est pas atteinte, le format
+    n'est pas gelé : l'orchestrateur s'arrête et soumet une décision formelle (rouvrir D-088,
+    abaisser la cible ou pivoter) ;
+  - Project Q (HYDRIS) n'a pas exprimé de besoin à ce jour : les tranches 9 et 14 restent au
+    plan, à confirmer avant leur cadrage (Q-2b) ;
+  - pas de date butoir : le critère d'arrêt est la mesure ; la durée réelle figure dans le
+    résumé de fin de tranche ;
+  - thèse de repli : mx devient une spécification ouverte de couche de confiance au-dessus
+    d'un transport (Zenoh, Meshtastic, BPv7), avec mesures rejouables, et un budget de trame
+    relevé et assumé ;
+  - chiffrement et FIPS : réglés par D-087 et D-089 ;
+  - le critère d'arrêt des autres chiffres clés (D-060) est fixé au cadrage de la tranche qui
+    les mesure.
+- **Alternatives écartées** : rouvrir D-088 sans décision ; geler au meilleur résultat ;
+  date butoir ; contribuer à p2panda ou iroh-docs plutôt que poursuivre mx.

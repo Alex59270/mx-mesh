@@ -29,6 +29,11 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) | 15 |
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle | 3 |
 
+**Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
+L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
+tranche 2, règle en tranche 4). L-6 : D-095. L-8 : D-083, D-095. L-9 : D-087. L-5, L-7 et
+L-10 restent reportées (D-082). Audit de Heilmeier : D-097.
+
 Les trois limites hautes touchent le **format sur le fil** : elles sont à trancher avant le
 gel du format v1 (tranche 2).
 
@@ -79,7 +84,7 @@ D-033 ; à confirmer par la mesure (#15).
 | Clé d'auteur | 34 | clé publique complète |
 | Nom | 23 | texte complet, répété à chaque opération |
 | HLC | 9 | entier CBOR de 64 bits |
-| Versions, classe, priorité, cadres CBOR | 10 | la classe est en double (nom et code) |
+| Versions, classe, priorité, cadres CBOR | 8 | la classe est en double (nom et code) |
 | Contenu | 66 | 64 o + 2 o |
 | **Enveloppe** | **≈ 206** | surcoût ≈ 142 o |
 
