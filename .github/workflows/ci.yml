@@ -10,6 +10,7 @@ jobs:
           components: clippy, rustfmt
       - run: sh scripts/ci.sh
   mutants:
+    timeout-minutes: 20
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -19,5 +20,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-mutants
+          tool: cargo-mutants@27.1.0
       - run: sh scripts/mutants-diff.sh origin/${{ github.base_ref }}

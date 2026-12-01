@@ -3,5 +3,5 @@
 exclude_re = [
     # `head` (CBOR) : `major` est un multiple de 32 et l'argument tient dans les 5 bits bas,
     # donc `major | x` et `major ^ x` donnent le même octet.
-    'value\.rs.*replace \| with \^ in head',
+    'mx-core/src/value\.rs.*replace \| with \^ in head',
 ]
