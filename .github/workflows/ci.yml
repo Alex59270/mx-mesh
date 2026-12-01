@@ -9,3 +9,15 @@ jobs:
         with:
           components: clippy, rustfmt
       - run: sh scripts/ci.sh
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - run: sh scripts/mutants-diff.sh origin/${{ github.base_ref }}
