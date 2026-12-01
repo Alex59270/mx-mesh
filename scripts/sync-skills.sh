@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 cache="${HOME}/.claude/plugins/cache/claude-plugins-official/mattpocock-skills"
 src="${1:-}"
 if [ -z "$src" ]; then
+    [ -d "$cache" ] || { echo "plugin mattpocock-skills absent : $cache" >&2; exit 1; }
     version="$(ls "$cache" | sort -V | tail -n 1)"
     src="$cache/$version/skills"
 fi

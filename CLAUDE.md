@@ -12,7 +12,8 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    décisions D-NNN à `docs/DECISIONS.md`, voir `docs/agents/domain.md`). Tout agent peut
    lancer ces skills, mais les décisions sont à l'utilisateur : chaque question lui est
    posée en réponses cliquables (`AskUserQuestion`, réponse recommandée en premier), et
-   aucun agent ne tranche un cadrage seul.
+   aucun agent ne tranche un cadrage seul. Un sous-agent, qui n'a pas `AskUserQuestion`,
+   s'arrête et remonte ses questions à l'orchestrateur, qui les pose.
 2. **Spec et tickets, en session** : `/to-spec` (le PRD est l'issue parente) puis
    `/to-tickets` (sous-issues verticales, relations « blocked by », jalon `Tranche N`),
    selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
