@@ -1,36 +1,36 @@
 Closes #N
 
-## Résumé
+## Summary
 
-<!-- Le plus petit visuel qui montre le point clé : pseudo-code, arbre d'appels, arbre de fichiers, diff. -->
+<!-- Smallest visual that shows the key point: pseudocode, call tree, file tree, diff. -->
 
 ## Tests
 
-<!-- Le verdict : une ligne par critère d'acceptation de l'issue, sans en omettre. Un critère sans test est signalé, pas masqué. -->
+<!-- The verdict: one row per acceptance criterion of the issue, none omitted. A criterion without a test is flagged, not hidden. -->
 
-| Critère de l'issue | Test qui le prouve | Rouge avant le code (oui/non, sinon pourquoi) |
+| Criterion | Test that proves it | Red before code (yes/no, else why) |
 |---|---|---|
 | | | |
 
-## Évidence
+## Evidence
 
-<!-- La sortie brute, avant et après ; le verdict est dans le tableau Tests, ne le répète pas. -->
+<!-- Raw output, before and after; the verdict is in the Tests table, do not repeat it. -->
 
-- **Avant :** <sortie du test en échec>
-  **Après :** <sortie du test qui passe>
+- **Before:** <output of the failing test>
+  **After:** <output of the passing test>
 
-## Écarts et choix à valider
+## Deviations and choices to validate
 
-<!-- Tout écart à l'issue, tout choix non imposé par elle. Sinon : « Aucun ». -->
+<!-- Any deviation from the issue, any choice it did not impose. Otherwise: "None". -->
 
-## Fuzz et mesures
+## Fuzz and measurements
 
-<!-- Si concerné (cible de fuzz, mesure annoncée par la tranche) : commande, graines, chiffres. Sinon : « Sans objet ». -->
+<!-- If relevant (fuzz target, measurement announced by the slice): command, seeds, figures. Otherwise: "Not applicable". -->
 
-## Risque de fusion
+## Merge Danger
 
-<!-- Porte : à sens unique ou réversible. Rayon d'impact : un mot, puis les conséquences possibles si utile. -->
+<!-- Door: one-way or two-way. Blast Radius: one word, then possible ramifications if useful. -->
 
-**Porte :** <à sens unique ou réversible>
+**Door:** <one-way or two-way>
 
-**Rayon d'impact :** <un mot>
+**Blast Radius:** <one word>
