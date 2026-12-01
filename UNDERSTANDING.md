@@ -1,0 +1,134 @@
+# Understanding mx
+
+> The rest of the repository (decisions, plan, glossary) is written in French.
+
+> Entry point for a new collaborator: what the project does, why, with which technologies, and in which order to read the rest. The reference documents take precedence in case of discrepancy: decisions (`docs/DECISIONS.md`), plan (`docs/PLAN.md`), format (`docs/FORMAT.md`, to come in slice (tranche) 2).
+
+## 1. In one sentence
+
+`mx` lets machines (**nodes**) share data **reliably and verifiably** over a **heavily degraded network**: slow, often cut off, with no central server, where a device can be lost or captured.
+
+Picture: each node keeps a shared logbook. Each line is signed by its author. When two nodes meet again after a cut-off, they compare their logbooks and exchange only what is missing.
+
+## 2. The problem
+
+Sizing assumptions (`docs/ARCHITECTURE.md` §2):
+
+| Constraint | Value |
+|---|---|
+| Throughput | from 1 kbit/s to a few Mbit/s, asymmetric |
+| Size of a packet for mx | **200 bytes** ("frame budget") |
+| Outages | from a few seconds to several days |
+| Topology | meshed, changing, no central node |
+| Clocks | drift of several seconds, no guaranteed NTP |
+| Threat | a node can be captured and its key stolen |
+
+Common tools (synchronised databases, message queues) assume a reachable server or packets of several kilobytes. mx targets what remains when you have neither.
+
+**Permanently out of scope**: no weapons-control logic and no engagement-decision logic. The data class `order` exists but is empty and rejected (D-011).
+
+## 3. The key ideas
+
+| Idea | In plain terms | Technology | Where in the code |
+|---|---|---|---|
+| **Entity name** | Each piece of data has an address: `/theatre/cell/class/type/id` | — | `crates/mx-core/src/lib.rs` (`EntityName`) |
+| **Class** | `obs`: only the latest value counts (a position); `state`: must never be lost; `order`: forbidden | — | `DataClass` |
+| **Operation** | A signed write: the logbook line | — | `crates/mx-core/src/operation.rs` |
+| **Hash (OpId)** | Identifier computed from the content, never transmitted, so it cannot be forged | SHA-256 (D-087; BLAKE3 in slice 1) | `crates/mx-crypto/src/unit.rs` |
+| **Signature** | Proves who wrote it; nobody can write in another's name | Ed25519, `verify_strict` | `crates/mx-crypto/src/unit.rs`, `signer.rs` |
+| **Canonical form** | Only one way to encode an operation, otherwise two nodes would compute two hashes | Canonical CBOR (RFC 8949) | `crates/mx-core/src/value.rs` |
+| **Batch** | Sign once the root of a hash tree instead of signing each operation | Merkle tree (RFC 9162) | `crates/mx-crypto/src/merkle.rs`, `batch.rs` |
+| **Logical clock** | Orders events even when clocks drift; this is not proof of date | HLC (hybrid logical clock) | `crates/mx-core/src/hlc.rs` |
+| **Key registry** | List of authorised keys: enrolments and revocations signed by administration keys | Growing set (simple CRDT) | `crates/mx-registry/src/lib.rs` |
+| **Revocation horizon** | After a key is captured, its writes before an instant stay valid; its later writes are rejected everywhere | — | `mx-registry` (D-028) |
+| **Causal log** | Each `state` cites the writes it knew: we know who wrote after whom | DAG per entity | `mx-dag` (slice 3) |
+| **Conflict-free merge** | Two concurrent writes merge the same way on every node | CRDT (LWW, OR-map, OR-set by deltas) | `mx-crdt` (slice 4) |
+| **Priorities** | `Flash` > `Immediate` > `Routine`: the urgent goes first | Strict priority with reserve | `mx-sched` (slice 5) |
+| **Custody** | "Custodian" nodes keep and re-emit `state` data: data does not die with its author | Custody by k custodians | `mx-custody` (slices 5 to 7) |
+| **Catch-up** | After a cut-off, compare range summaries to find differences quickly | Range reconciliation | `mx-sync` (slice 6) |
+| **Wire compression** | On the wire, the author, parents and name are abbreviated; the signature always covers the full form | Name dictionary, prefixes (D-081 to D-086) | slice 2 |
+
+Exact definitions: `GLOSSARY.md`. Why each choice was made: `docs/DECISIONS.md` (D-NNN).
+
+## 4. The path of a piece of data
+
+```
+ WRITE                                             RECEPTION
+ the host writes                                   packet received
+   │                                                 │
+   ▼                                                 ▼
+ name + HLC + parents                              strict decoding (canonical form only)
+   │                                                 │
+   ▼                                                 ▼
+ hash (OpId) + signature                           rejection of `order` and of the `_mx` cell
+   │                                                 │
+   ▼                                                 ▼
+ log + CRDT merge                                  signature verified
+   │                                                 │
+   ▼                                                 ▼
+ custody, priority queue                           registry: key authorised at this HLC?
+   │                                                 │
+   ▼                                                 ▼
+ sent when a link has room                         HLC not too far ahead? parents known?
+                                                     │
+                                                     ▼
+                                                   log + merge, then the host is notified
+```
+
+Detail: `docs/ARCHITECTURE.md` §5.
+
+## 5. The architecture: a core with no I/O
+
+```
+        ┌──────────── matrix (facade: configuration, assembly) ───────────┐
+        │                                                                 │
+ host ─►│ Adapter ─► ┌───────────── PURE CORE (no I/O) ─────────────────┐ │
+(HYDRIS)│            │ mx-engine (state machine)                        │ │
+        │            │ mx-core · mx-crypto · mx-registry                 │ │
+        │            │ mx-dag · mx-crdt · mx-sched · mx-custody · mx-sync│ │
+        │            └──────────▲──────────────────────────▲────────────┘ │
+        │                       │ ports (traits, mx-ports)  │              │
+        │            Store: memory | redb      Transport: simulated | Zenoh│
+        └─────────────────────────────────────────────────────────────────┘
+```
+
+The core reads **neither the network, nor the disk, nor the clock**: it receives events and returns actions. This is **hexagonal architecture** (ports and adapters, D-002).
+
+Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`) where a seed replays exactly the same cut-off scenario. A bug found once can be reproduced at will. An in-house tool (`cargo run -p xtask -- check-deps`) forbids the core from depending on Zenoh, an async runtime or a storage backend.
+
+## 6. Where the project stands
+
+| Slice | Content | Status |
+|---|---|---|
+| 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
+| 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | in progress (PRD #75) |
+| 3 to 6 | Log, CRDT, priorities and custody, reconciliation and simulator | to come |
+| 11, 7, 8 | Link supervision, disk storage, Zenoh transport | to come |
+| 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
+
+Execution order and measurements of each slice: `docs/PLAN.md` §1. The crates for future slices already exist as empty skeletons.
+
+**The four numbers that will judge the project** (D-060): bytes per operation; catch-up bytes against a naive method; latency of a `Flash` under load; reconvergence of HYDRIS alone against HYDRIS with mx.
+
+**Known limits** and leads: `docs/LIMITES.md` (size, no encryption, captured key, clocks, CRDT growth, post-quantum…).
+
+## 7. How the project is built
+
+- **In vertical slices**, each tested end to end and finished with a measurement.
+- **With AI agents**, following Matt Pocock's method (`CLAUDE.md`): scoping with the project lead (`/grill-with-docs`), specification as a parent issue, tickets as sub-issues; one `dev-tdd` agent per ticket, in TDD; review on two axes (standards, conformity to the ticket). **Only the project lead merges.**
+- **Defensive code** (`docs/agents/rust.md`): no panic possible in the core, typed errors, an invalid value cannot exist ("parse, don't validate").
+- **Verified in several ways**: property tests (`proptest`), reference vectors frozen byte by byte, fuzzing (`fuzz/`), mutation tests (`cargo mutants`), Linux and Windows CI (`scripts/ci.sh`).
+
+## 8. Where to start
+
+1. This file, then `README.md` to run the local CI, then the course [`docs/course/`](docs/course/README.md): one chapter per technology, with the crate map.
+2. `GLOSSARY.md`: the vocabulary, to keep open.
+3. `docs/ARCHITECTURE.md` §1 to §5: the model and the flows.
+4. The code of `mx-core` then `mx-crypto`, with their tests (`crates/*/tests`): the tests show usage better than the docs do.
+5. `crates/mx-crypto/examples/surcout/`: the tool that measures the real size of envelopes (`cargo run -p mx-crypto --example surcout`).
+6. `docs/PLAN.md` and the parent issue of the current slice, before taking a ticket.
+7. `docs/DECISIONS.md` as needed: search for the D-NNN cited in the code or in an issue.
+
+## Maintenance of this file
+
+This file explains in plain language; it decides nothing. It is updated at the end of each slice (progress status, new key ideas) and whenever a decision changes a concept presented here.
