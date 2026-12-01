@@ -72,5 +72,9 @@ Fixés dans `[workspace.lints]` de `Cargo.toml`, `-D warnings` en CI :
 - **Fuzzing** : chaque décodeur d'octets reçus (opération, enveloppe, valeurs génériques,
   lots) a une cible `cargo-fuzz` (toolchain nightly à côté de la stable épinglée, pour le
   fuzzing seulement). Critère : aucune panique après une campagne courte en local.
-- **Mutation** : `cargo mutants` sur les crates du cœur en fin de tranche. Chaque mutant
+- **Mutation par PR** : le job `mutants` de la CI lance `cargo mutants --in-diff` sur le
+  diff de la PR, limité aux crates du cœur (`sh scripts/mutants-diff.sh`). Un mutant
+  survivant fait échouer le job. Un mutant équivalent s'exclut par une entrée nommée et
+  commentée de `.cargo/mutants.toml`, relue en code-review.
+- **Mutation** : `cargo mutants` complet sur les crates du cœur en fin de tranche. Chaque mutant
   survivant devient une issue (test manquant) ou est justifié dans le résumé de tranche.

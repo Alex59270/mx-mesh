@@ -30,8 +30,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
 8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR « prête à fusionner »
    (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
    Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
-9. **Fin de tranche** : `cargo mutants` sur les crates du cœur (`docs/agents/rust.md` §5),
-   chaque mutant survivant devient une issue ou est justifié ; `/retro` ; puis résumé en
+9. **Fin de tranche** : `cargo mutants` complet sur les crates du cœur (`docs/agents/rust.md`
+   §5 ; chaque PR a déjà passé `cargo mutants --in-diff` en CI), chaque mutant survivant
+   devient une issue ou est justifié ; `/retro` ; puis résumé en
    5 lignes (fait, reste, chiffres, risques, décision à valider ; « reste » = ce que la
    tranche n'a pas fait de son PRD, D-070) et **ARRÊT** jusqu'à validation par
    l'utilisateur.
