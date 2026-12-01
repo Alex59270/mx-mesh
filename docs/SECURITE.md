@@ -6,7 +6,7 @@
 > authentifiés, D-053) seront reportées à la première revue d'architecture. Les entrées
 > ci-dessous sont celles que D-089 et D-093 ont déjà décidées.
 
-Chaque entrée donne : la menace, ce que mx fait, ce qui est reporté.
+Les menaces sont numérotées M-n, dans l'ordre d'inscription. Chaque entrée donne : la menace, ce que mx fait, ce qui est reporté.
 
 ## M-1 : analyse de trafic sur les identifiants courts (D-089)
 
@@ -17,9 +17,9 @@ Chaque entrée donne : la menace, ce que mx fait, ce qui est reporté.
 - **Parade retenue.** Un chiffrement par lien (AEAD à tag court) est un prérequis de
   déploiement, hors budget de trame (≈ 9 à 17 o par trame, estimation). Il est écrit dans
   `docs/INTEGRATION.md` §9.
-- **Reporté.** Le chiffrement d'en-tête propre à mx (tranche 15). Un lien chiffré ne protège
-  pas contre un nœud du maillage qui relaie.
-- **Statut.** Non traitée dans mx ; à la charge du déploiement.
+- **Reporté.** Le chiffrement d'en-tête propre à mx (tranche 15).
+- **Statut.** Traitée par un prérequis de déploiement (D-089) ; chiffrement d'en-tête reporté
+  (tranche 15).
 
 ## M-2 : capture du dictionnaire de noms (D-093)
 
@@ -29,6 +29,5 @@ Chaque entrée donne : la menace, ce que mx fait, ce qui est reporté.
   reçoit, relaie ou écrit. Il évince d'abord les entités inactives ; un nom oublié est
   redemandé comme une donnée manquante.
 - **Reporté.** Le stockage chiffré du dictionnaire.
-- **Reste exposé.** Le nœud capturé livre encore les noms de ses propres entités. La borne
-  mémoire et l'éviction sont à tester (proptest, `mx-sim`).
-- **Statut.** Partiellement traitée.
+- **À tester (D-093).** La borne mémoire et la politique d'éviction (proptest, `mx-sim`).
+- **Statut.** Parade retenue (D-093) ; stockage chiffré reporté.

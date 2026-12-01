@@ -262,12 +262,10 @@ Ce que vous devez faire :
 
 - Mettre en place un **chiffrement par lien** (AEAD à tag court, à la façon d'OSCORE ou de
   Meshtastic) sous mx, dans le transport ou sous lui. C'est un prérequis de déploiement, au
-  même titre que la politique d'accès (R-8, ci-dessus).
+  même titre que la politique d'accès (R-8, `docs/PLAN.md`).
 - Compter son surcoût en plus du budget de trame : environ 9 à 17 o par trame (estimation,
   D-089). Ces octets s'ajoutent à l'en-tête du transport ; `transport.frame_bytes` ne les
   inclut pas (D-046).
-- Ne pas déployer sur un lien non chiffré si le nom, la priorité ou le rythme des écritures
-  sont sensibles.
 
 mx ne fournit pas ce chiffrement. Un chiffrement d'en-tête propre à mx est reporté à la
 tranche 15. La menace est inscrite dans `docs/SECURITE.md`.
