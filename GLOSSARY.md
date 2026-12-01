@@ -192,6 +192,33 @@ moins la réserve d'étiquette de trame, soit 196 o dans l'hypothèse de dimensi
 (D-047).
 _À éviter_ : « tient dans 200 o » (ignore la réserve d'étiquette)
 
+**Forme compressée** :
+Encodage d'une opération sur le fil dans lequel des champs sont remplacés par des références
+(index d'auteur, identifiant court de nom, parent abrégé) que le récepteur résout avec son
+registre ou son dictionnaire. Le récepteur reconstruit la forme canonique avant de vérifier :
+signature et `OpId` portent toujours sur la forme canonique (D-081). Une référence non
+résolue est traitée comme un parent manquant.
+_À éviter_ : forme signée compacte, forme courte
+
+**Identifiant court de nom** :
+Empreinte tronquée à 8 o du nom d'entité complet, qui le remplace dans la forme compressée.
+Chaque nœud la résout avec son dictionnaire de noms (D-086).
+_À éviter_ : alias, index de nom, ID d'entité
+
+**Dictionnaire de noms** :
+Table propre à un nœud, de l'identifiant court de nom vers le nom complet ; elle ne contient
+que les noms des entités que le nœud reçoit, relaie ou écrit (D-086).
+
+**Empreinte d'auteur** :
+Empreinte tronquée à 4 o de la clé publique d'un auteur, qui la remplace dans la forme
+compressée ; le récepteur la résout parmi les clés enrôlées (D-085).
+_À éviter_ : index d'auteur (ancien nom, attribué par le registre dans D-034)
+
+**Préfixe de parent** :
+Les 16 premiers octets de l'`OpId` d'un parent, qui le remplacent dans la forme compressée
+(D-084).
+_À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
+
 **Format v1 provisoire** :
 Format de l'opération et de l'enveloppe produit par la tranche 1 ; modifiable sans
 compatibilité jusqu'à son gel à la fin de la tranche 2, contre un budget de trame de 200 o
