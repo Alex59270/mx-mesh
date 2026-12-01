@@ -1,4 +1,4 @@
-//! Identité et intégrité : signataire Ed25519 (port `Signer`), `OpId` = BLAKE3 séparé par
+//! Identité et intégrité : signataire Ed25519 (port `Signer`), `OpId` = SHA-256 séparé par
 //! domaine, vérification stricte, arbre de Merkle RFC 9162 avec
 //! preuves, formes de signature unitaire, lot entier et lot avec preuve.
 //!
@@ -21,6 +21,7 @@
 )]
 
 mod batch;
+mod hash;
 mod merkle;
 mod signer;
 
