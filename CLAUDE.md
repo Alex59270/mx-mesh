@@ -23,9 +23,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    Standards (`docs/agents/rust.md`, CLAUDE.md, D-NNN, GLOSSARY) et Spec (l'issue) partent
    d'un contexte neuf et sont rapportés séparément. L'axe Spec vérifie le tableau Tests de
    la PR (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou
-   dont le rouge n'est ni prouvé ni justifié est une remarque bloquante. Verdict : APPROUVÉ, ou les remarques
-   classées bloquant / important / mineur dans chaque axe. Puis contrôle
-   `git status --porcelain` (voir Contrôles).
+   dont le rouge n'est ni prouvé ni justifié est une remarque bloquante. Verdict :
+   APPROUVÉ, ou les remarques classées bloquant / important / mineur dans chaque axe.
+   Puis contrôle `git status --porcelain` (voir Contrôles).
 6. **Correction** : retour à 3 avec les remarques, puis nouvelle relecture.
 7. **mesures** : si la tranche annonce une mesure, mise à jour de `docs/RESULTATS.md`
    (ligne de base vs méthode, plusieurs graines, médiane et p99).

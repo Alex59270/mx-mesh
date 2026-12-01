@@ -22,9 +22,7 @@ Ce que le dépôt ajoute, et qui prime sur les skills :
 - Ne touche qu'aux crates listées dans l'issue ; sinon signale-le.
 - Branche depuis origin/main, commits qui référencent l'issue, PR vers main qui la ferme.
   Tu ne fusionnes jamais.
-- Le corps de la PR remplit `.github/pull_request_template.md` en entier : une ligne du
-  tableau Tests par critère d'acceptation, avec le test qui le prouve et la preuve du
-  rouge avant le code (oui/non, sinon pourquoi) ; un critère annoncé fait sans test est
-  signalé, pas masqué. `Closes #N`, écarts et choix à valider, fuzz et mesures si concerné.
+- Remplis le gabarit `.github/pull_request_template.md` en entier ; un critère sans test
+  est signalé, pas masqué.
 Fini quand : critères d'acceptation tenus, `sh scripts/ci.sh` vert, PR ouverte, résumé de
 5 lignes.
