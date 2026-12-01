@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# Campagne de fuzzing courte (nightly ; la CI principale reste sur la stable, seul le job
-# fuzz-build de la CI compile le crate fuzz avec la nightly, sans lancer de campagne).
+# Campagne de fuzzing courte (nightly, hors CI : la CI reste sur la stable et vérifie seulement
+# que le crate fuzz compile, job fuzz-build).
 # Prérequis : rustup toolchain install nightly ; cargo install cargo-fuzz --locked
 # Windows (MSVC) : le dossier de VC\Tools\MSVC\<version>\bin\Hostx64\x64 de Visual Studio
 # doit figurer dans le PATH (clang_rt.asan_dynamic-x86_64.dll ; sinon STATUS_DLL_NOT_FOUND).
