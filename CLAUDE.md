@@ -9,8 +9,10 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
 
 1. **Cadrage, en session, avec l'utilisateur** : `/grill-with-docs` sur la tranche de
    `docs/PLAN.md` (dialogue ; `domain-modeling` met à jour `GLOSSARY.md` et ajoute les
-   décisions D-NNN à `docs/DECISIONS.md`, voir `docs/agents/domain.md`). Ces skills sont
-   lancées par l'utilisateur : sans lui, l'orchestrateur ne cadre pas une tranche.
+   décisions D-NNN à `docs/DECISIONS.md`, voir `docs/agents/domain.md`). Tout agent peut
+   lancer ces skills, mais les décisions sont à l'utilisateur : chaque question lui est
+   posée en réponses cliquables (`AskUserQuestion`, réponse recommandée en premier), et
+   aucun agent ne tranche un cadrage seul.
 2. **Spec et tickets, en session** : `/to-spec` (le PRD est l'issue parente) puis
    `/to-tickets` (sous-issues verticales, relations « blocked by », jalon `Tranche N`),
    selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
@@ -97,8 +99,11 @@ Single-context: one `GLOSSARY.md` at the root, decisions in `docs/DECISIONS.md`.
 
 ### Skills par rôle
 
-- Session principale, avec l'utilisateur : `grill-with-docs`, `to-spec`, `to-tickets`,
-  `triage`, `improve-codebase-architecture`, `retro` (lancées par l'utilisateur).
+- Cadrage et pilotage : `grill-with-docs`, `to-spec`, `to-tickets`, `triage`,
+  `improve-codebase-architecture`, `retro`, `handoff`. Le plugin les réserve au lancement
+  manuel. Leur copie dans `.claude/skills/` (`scripts/sync-skills.sh`, à relancer après une
+  mise à jour du plugin) les ouvre à tout agent. Les décisions restent à l'utilisateur, en
+  questions cliquables.
 - Orchestrateur : `code-review` (relecture), `domain-modeling` et `grilling` au besoin.
 - Agents, par le champ `skills:` de leur fichier : `dev-tdd` (tdd, pr, diagnosing-bugs),
   `simulation` (tdd, diagnosing-bugs), `mesures` (diagnosing-bugs), `integrateur-hydris`
