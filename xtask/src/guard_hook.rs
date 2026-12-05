@@ -1,4 +1,5 @@
-//! Garde-fou `PreToolUse` d'Antigravity (`.agents/hooks.json`) :
+//! Garde-fou `PreToolUse` d'Antigravity (`.agents/hooks.json`) et de Claude Code
+//! (`.claude/settings.json`) :
 //! bloque `gh pr merge`, `gh api .../merge(s)`, `git push` vers `main`, et toute écriture
 //! sous `docs/adr/`. Répond toujours en JSON sur une seule ligne avec le code de sortie 0.
 
@@ -14,11 +15,28 @@ pub(crate) enum Decision {
     Deny(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Gemini,
+    ClaudeCode,
+}
+
 impl Decision {
-    fn to_json(&self) -> String {
-        match self {
-            Self::Allow => r#"{"decision":"allow"}"#.to_owned(),
-            Self::Deny(reason) => json!({ "decision": "deny", "reason": reason }).to_string(),
+    fn to_json(&self, format: Format) -> String {
+        match (self, format) {
+            (Self::Allow, Format::Gemini) => r#"{"decision":"allow"}"#.to_owned(),
+            (Self::Deny(reason), Format::Gemini) => {
+                json!({ "decision": "deny", "reason": reason }).to_string()
+            }
+            (Self::Allow, Format::ClaudeCode) => "{}".to_owned(),
+            (Self::Deny(reason), Format::ClaudeCode) => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason
+                }
+            })
+            .to_string(),
         }
     }
 }
@@ -29,55 +47,96 @@ impl Decision {
 pub(crate) fn run() -> ExitCode {
     let mut input = String::new();
     if io::stdin().read_to_string(&mut input).is_err() {
-        println!("{}", Decision::Allow.to_json());
+        println!("{}", Decision::Allow.to_json(Format::Gemini));
         return ExitCode::SUCCESS;
     }
-    let decision = match serde_json::from_str::<Value>(&input) {
-        Ok(payload) => evaluate(&payload, git_current_branch),
-        Err(_) => Decision::Allow,
+    let (format, decision) = match serde_json::from_str::<Value>(&input) {
+        Ok(payload) => judge(&payload, git_current_branch),
+        Err(_) => (Format::Gemini, Decision::Allow),
     };
-    println!("{}", decision.to_json());
+    println!("{}", decision.to_json(format));
     ExitCode::SUCCESS
 }
 
 /// Évalue une charge utile `PreToolUse` sans effet de bord ; `current_branch` n'est appelé
 /// que si un `git push` cible implicitement la branche courante.
+#[cfg(test)]
 pub(crate) fn evaluate(
     payload: &Value,
     current_branch: impl Fn(&str) -> Option<String>,
 ) -> Decision {
-    let Some(tool_call) = payload.get("toolCall") else {
-        return Decision::Allow;
-    };
-    let Some(tool_name) = tool_call.get("name").and_then(Value::as_str) else {
-        return Decision::Allow;
-    };
-    let Some(args) = tool_call.get("args") else {
-        return Decision::Allow;
-    };
-    let cwd = payload_cwd(payload);
+    judge(payload, current_branch).1
+}
 
-    match tool_name {
-        "write_file" | "edit_file" => {
-            if let Some(path) = args.get("Path").and_then(Value::as_str) {
-                if targets_docs_adr(path) {
-                    return Decision::Deny(
-                        "écriture interdite sous `docs/adr/` : les décisions vont dans \
-                         `docs/DECISIONS.md`"
-                            .to_owned(),
-                    );
-                }
+/// Comme `evaluate`, avec le format de la charge utile pour répondre dans le même.
+fn judge(payload: &Value, current_branch: impl Fn(&str) -> Option<String>) -> (Format, Decision) {
+    let (format, parsed) = parse_call(payload);
+    let decision = match parsed {
+        Err(reason) => Decision::Deny(reason),
+        Ok(None) => Decision::Allow,
+        Ok(Some(Call::Write(path))) => {
+            if path_targets_docs_adr(payload_cwd(payload), path) {
+                Decision::Deny(
+                    "écriture interdite sous `docs/adr/` : les décisions vont dans \
+                     `docs/DECISIONS.md`"
+                        .to_owned(),
+                )
+            } else {
+                Decision::Allow
             }
-            Decision::Allow
         }
-        "run_command" => {
-            let Some(command_line) = args.get("CommandLine").and_then(Value::as_str) else {
-                return Decision::Allow;
-            };
-            evaluate_command(command_line, cwd, &current_branch)
+        Ok(Some(Call::Shell(command_line))) => {
+            evaluate_command(command_line, payload_cwd(payload), &current_branch)
         }
-        _ => Decision::Allow,
+    };
+    (format, decision)
+}
+
+enum Call<'a> {
+    Write(&'a str),
+    Shell(&'a str),
+}
+
+/// Détecte le format (Gemini `toolCall`, sinon Claude Code `tool_name`) et réduit l'appel à une
+/// écriture de fichier ou à une ligne de commande. `Ok(None)` : outil hors périmètre. `Err` :
+/// outil du périmètre de Claude Code dont un champ attendu manque, refusé dans le doute.
+fn parse_call(payload: &Value) -> (Format, Result<Option<Call<'_>>, String>) {
+    if let Some(tool_call) = payload.get("toolCall") {
+        let call = (|| {
+            let args = tool_call.get("args")?;
+            match tool_call.get("name").and_then(Value::as_str)? {
+                "write_file" | "edit_file" => {
+                    args.get("Path").and_then(Value::as_str).map(Call::Write)
+                }
+                "run_command" => args
+                    .get("CommandLine")
+                    .and_then(Value::as_str)
+                    .map(Call::Shell),
+                _ => None,
+            }
+        })();
+        return (Format::Gemini, Ok(call));
     }
+    let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else {
+        return (Format::Gemini, Ok(None));
+    };
+    let (field, is_write) = match tool {
+        "Write" | "Edit" => ("file_path", true),
+        "Bash" | "PowerShell" => ("command", false),
+        _ => return (Format::ClaudeCode, Ok(None)),
+    };
+    let value = payload
+        .get("tool_input")
+        .and_then(|input| input.get(field))
+        .and_then(Value::as_str);
+    let parsed = match value {
+        Some(value) if is_write => Ok(Some(Call::Write(value))),
+        Some(value) => Ok(Some(Call::Shell(value))),
+        None => Err(format!(
+            "appel `{tool}` illisible : champ `tool_input.{field}` absent, refusé dans le doute"
+        )),
+    };
+    (Format::ClaudeCode, parsed)
 }
 
 fn payload_cwd(payload: &Value) -> &str {

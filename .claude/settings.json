@@ -27,6 +27,20 @@
       "Edit(docs/adr/**)"
     ]
   },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cargo run -q --manifest-path \"$CLAUDE_PROJECT_DIR/Cargo.toml\" --target-dir \"$CLAUDE_PROJECT_DIR/target/guard-hook\" -p xtask -- guard-hook",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  },
   "env": {
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
   }
