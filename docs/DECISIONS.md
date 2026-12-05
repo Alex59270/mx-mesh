@@ -2138,3 +2138,49 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : un nom de théâtre fait au plus 8 o, pour que le nom de registre tienne
   dans 40 o (32 o + théâtre). Le renommage est une issue de `mx-registry` qui bloque #77 ;
   vecteurs de référence du registre régénérés ; GLOSSARY et ARCHITECTURE mis à jour.
+
+## D-099 : niveau de risque, tampons et porte brouillon / prêt pour les pull requests
+
+- **Statut** : acceptée (cadrage outillage multi-agents, 2026-12-05)
+- **Contexte** : plusieurs agents et plusieurs modèles (Claude, Gemini) ouvrent des PR. Rien
+  ne vérifie mécaniquement que la CI locale a passé sur le commit poussé, ni que la relecture
+  `code-review` a eu lieu, ni qu'un relecteur différent de l'auteur a relu les changements
+  sensibles. `guard-hook` (PR #106) ne lit que le format d'appel de Gemini.
+- **Décision** :
+  - chaque branche reçoit un **niveau de risque** calculé par `xtask` depuis
+    `git diff --numstat main...HEAD` et le diff non commité :
+    - `high` : crate de `rules::CORE`, `Cargo.toml` racine, `.agents/hooks.json`,
+      `.claude/settings.json`, `.github/workflows/`, `rust-toolchain*`, `clippy.toml`,
+      `deny.toml`, `docs/DECISIONS.md`, `docs/ARCHITECTURE.md`, ou plus de 400 lignes
+      (ajouts + suppressions, hors `Cargo.lock` et fichiers binaires) ;
+    - `low` : uniquement des fichiers sous `docs/`, hors `DECISIONS.md` et
+      `ARCHITECTURE.md` ;
+    - `med` : tout le reste (crates `NON_CORE`, `xtask/`, `scripts/`, tests, CLAUDE.md,
+      `.claude/agents/`, `fuzz/`, fichiers inconnus) ;
+    - `xtask set-tier` peut monter le niveau, jamais le descendre sous le niveau calculé ;
+  - deux **tampons** et l'état de niveau sont stockés dans `git rev-parse --git-dir` (un jeu
+    par worktree, jamais commités), liés au SHA de HEAD et à un arbre de travail propre :
+    `stamp-ci` (fin de `scripts/ci.ps1` / `ci.sh`, 8 étapes vertes) et `stamp-review`
+    (après APPROUVÉ de `code-review`, par l'orchestrateur ; auteur, relecteur, niveau) ;
+  - **porte** dans `guard-hook`, pour les formats Gemini et Claude Code (hook `PreToolUse`
+    Bash / PowerShell dans `.claude/settings.json`) :
+    - `gh pr create` exige le tampon CI à jour, `--draft` et `--label risk:<niveau requis>` ;
+    - `gh pr ready` exige en plus le tampon de relecture à jour, d'un niveau au moins égal ;
+      pour `med` et `high`, le modèle relecteur diffère du modèle auteur (identifiants
+      normalisés : `sonnet` ≠ `opus` suffit) ; pour `low`, le même modèle est admis ;
+  - `xtask status` (4 lignes) et `xtask review-pack` (diff seul, hors `Cargo.lock`)
+    recommandent un gabarit de modèle (rapide / équilibré / fort ≠ auteur) ; la
+    correspondance gabarit → modèle vit dans le skill `.claude/skills/orchestre`, pas dans
+    le code ;
+  - la règle de D-035 tient : Rust pur dans `xtask`, sans binaire externe hors `git` et
+    `gh`, Windows et Linux.
+- **Alternatives écartées** : porte de relecture sur `gh pr create` (inverse le cycle de
+  CLAUDE.md, où la relecture suit la PR) ; tampons dans `--git-common-dir` (écritures
+  concurrentes entre worktrees) ; fichier inconnu classé `low` (contournement par oubli) ou
+  `high` (modèle fort pour des PR d'agents) ; éditeur différent exigé (worker Orca
+  obligatoire) ; noms de modèles en dur dans `xtask`.
+- **Conséquences** : une PR non relue reste un brouillon ; dev-tdd ouvre ses PR en
+  `--draft` avec le label `risk:*` ; l'orchestrateur lance `stamp-review` puis
+  `gh pr ready` ; labels `risk:low|med|high` créés sur GitHub et décrits dans
+  `docs/agents/triage-labels.md` ; la section Contrôles de CLAUDE.md passe de « pas de
+  hook » au hook `guard-hook`.

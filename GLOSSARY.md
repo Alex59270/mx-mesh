@@ -32,6 +32,18 @@ Cinq lignes, dans cet ordre : fait, reste, chiffres mesurés, risques, décision
 « Reste » = ce que la tranche n'a pas fait de son PRD et ce qui en découle (D-070).
 _À éviter_ : bilan, compte rendu
 
+**Niveau de risque** (`risk:low|med|high`) :
+Classement d'une branche selon les fichiers touchés et la taille du diff, calculé par
+`xtask` ; il fixe la relecture exigée avant qu'une PR quitte l'état de brouillon. On peut
+le monter, jamais le descendre sous le niveau calculé (D-099).
+_À éviter_ : tier, criticité, sévérité
+
+**Tampon** :
+Preuve locale, liée au SHA de HEAD et à un arbre propre, qu'une étape a réussi : tampon CI
+(CI locale verte) ou tampon de relecture (APPROUVÉ de `code-review`, avec auteur, relecteur
+et niveau). Un nouveau commit le rend périmé (D-099).
+_À éviter_ : stamp, visa, attestation
+
 **Point d'extension** :
 Endroit prévu dans le format ou l'architecture pour un sujet hors périmètre (bout en bout,
 post-quantique, Bundle Protocol…), sans code (D-069).
