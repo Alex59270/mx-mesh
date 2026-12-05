@@ -8,7 +8,7 @@ use mx_ports::Signer;
 use crate::merkle::{root_from_proof, tree, Tree};
 use crate::unit::{op_id, verify_strict, OpenError, SealError};
 
-const SIG_BATCH_ROOT_CONTEXT: &[u8] = b"mx/v1/sig-batch-root";
+pub(crate) const SIG_BATCH_ROOT_CONTEXT: &[u8] = b"mx/v1/sig-batch-root";
 
 /// Opérations d'un lot : de 1 à [`MAX_BATCH_OPS`], donc une première opération et un nombre
 /// qui tient sur 32 bits.
