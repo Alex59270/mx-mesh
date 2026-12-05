@@ -259,3 +259,50 @@ fn a_crate_outside_the_core_is_not_checked() {
     let (code, stderr) = run(&manifest);
     assert_eq!(code, Some(0), "{stderr}");
 }
+
+#[test]
+fn allow_or_warn_of_broad_lint_groups_fails() {
+    let block = lib_with(&LINTS);
+    for (case, snippet, expected_lint) in [
+        (
+            "allow-warnings",
+            "#[allow(warnings)]\nfn f() {}\n",
+            "warnings",
+        ),
+        (
+            "allow-clippy-all",
+            "#[allow(clippy::all)]\nfn f() {}\n",
+            "clippy::all",
+        ),
+        (
+            "allow-clippy-restriction",
+            "#[allow(clippy::restriction)]\nfn f() {}\n",
+            "clippy::restriction",
+        ),
+        (
+            "cfg-attr-warn-warnings",
+            "#[cfg_attr(not(test), warn(warnings))]\nfn f() {}\n",
+            "warnings",
+        ),
+        (
+            "inner-allow-clippy-all",
+            "#![allow(clippy::all)]\n",
+            "clippy::all",
+        ),
+        (
+            "cfg-attr-allow-restriction",
+            "#[cfg_attr(feature = \"x\", allow(clippy::restriction))]\nfn f() {}\n",
+            "clippy::restriction",
+        ),
+    ] {
+        let source = format!("{block}{snippet}");
+        let (code, stderr) = core_lib(&format!("lints-group-{case}"), &source);
+        assert_eq!(code, Some(1), "{case} : {stderr}");
+        assert!(stderr.contains("`mx-core`"), "{case} : {stderr}");
+        assert!(
+            stderr.contains(&format!("`{expected_lint}`")),
+            "{case} : {stderr}"
+        );
+        assert!(stderr.contains("1 violation(s)"), "{case} : {stderr}");
+    }
+}

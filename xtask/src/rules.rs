@@ -18,6 +18,19 @@ pub(crate) const CORE: [&str; 10] = [
     "mx-engine",
 ];
 
+/// Crates hors du cœur connus du workspace.
+pub(crate) const NON_CORE: [&str; 9] = [
+    "matrix",
+    "mx-adapter-hydris",
+    "mx-fec",
+    "mx-sim",
+    "mx-store-mem",
+    "mx-store-redb",
+    "mx-transport-sim",
+    "mx-transport-zenoh",
+    "xtask",
+];
+
 /// Liste blanche des dépendances directes normales, internes et externes : exactement la
 /// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune
 /// dépendance : il ajoute sa ligne quand il déclare la première.
@@ -39,7 +52,7 @@ const WHITELIST: [(&str, &[&str]); 4] = [
 
 /// Dépendances dont la liste blanche fixe aussi les features : au plus celles-ci, et toujours
 /// `default-features = false`, pour que chaque feature soit nommée.
-const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["batch", "fast", "zeroize"])];
+const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["fast", "zeroize"])];
 
 fn whitelist(krate: &str) -> &'static [&'static str] {
     WHITELIST
@@ -63,6 +76,15 @@ fn blacklisted(name: &str) -> bool {
         || name.contains("hydris")
 }
 
+/// Liste noire propre à `mx-sim` : tout ce qui casse le déterminisme ou tire le réel.
+fn sim_blacklisted(name: &str) -> bool {
+    blacklisted(name)
+        || matches!(
+            name,
+            "matrix" | "mx-transport-zenoh" | "mx-store-redb" | "mx-adapter-hydris"
+        )
+}
+
 /// Rend un message par violation, nommant le crate et la règle numérotée de `docs/DECISIONS.md`.
 pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
@@ -74,12 +96,22 @@ pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<Str
                 ));
             }
         }
+        for member in &workspace.members {
+            let krate = member.name.as_str();
+            if !CORE.contains(&krate) && !NON_CORE.contains(&krate) {
+                violations.push(format!(
+                    "crate `{krate}` : crate non classifié (ajouter dans CORE ou NON_CORE de xtask/src/rules.rs)"
+                ));
+            }
+        }
     }
     for member in &workspace.members {
         let krate = member.name.as_str();
         let core = CORE.contains(&krate);
         if core {
             check_core(workspace, member, &mut violations);
+        } else if krate == "mx-sim" {
+            check_sim(workspace, member, &mut violations);
         }
         for (finding, place) in calls::forbidden(krate, &member.root, &member.sources, core)? {
             let what = match finding {
@@ -125,6 +157,20 @@ fn check_core(workspace: &Workspace, member: &Member, violations: &mut Vec<Strin
         if blacklisted(name) {
             violations.push(format!(
                 "crate `{krate}` : règle 3 (liste noire de l'arbre complet) : `{name}` \
+                 (chemin : {})",
+                path.join(" -> ")
+            ));
+        }
+    }
+}
+
+/// Liste noire de l'arbre complet de `mx-sim`.
+fn check_sim(workspace: &Workspace, member: &Member, violations: &mut Vec<String>) {
+    let krate = member.name.as_str();
+    for (name, path) in workspace.tree(member) {
+        if sim_blacklisted(name) {
+            violations.push(format!(
+                "crate `{krate}` : règle 3 (liste noire de `mx-sim`) : `{name}` \
                  (chemin : {})",
                 path.join(" -> ")
             ));

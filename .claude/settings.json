@@ -6,12 +6,25 @@
   "permissions": {
     "deny": [
       "Bash(gh pr merge:*)",
+      "Bash(gh api:*merge*)",
       "Bash(git push origin main:*)",
       "Bash(git push origin HEAD:main:*)",
+      "Bash(git push origin HEAD:refs/heads/main:*)",
+      "Bash(git push origin refs/heads/main:*)",
       "Bash(git push --force origin main:*)",
       "Bash(git push -f origin main:*)",
+      "Bash(git push --force-with-lease origin main:*)",
       "PowerShell(gh pr merge:*)",
-      "PowerShell(git push origin main:*)"
+      "PowerShell(gh api:*merge*)",
+      "PowerShell(git push origin main:*)",
+      "PowerShell(git push origin HEAD:main:*)",
+      "PowerShell(git push origin HEAD:refs/heads/main:*)",
+      "PowerShell(git push origin refs/heads/main:*)",
+      "PowerShell(git push --force origin main:*)",
+      "PowerShell(git push -f origin main:*)",
+      "PowerShell(git push --force-with-lease origin main:*)",
+      "Write(docs/adr/**)",
+      "Edit(docs/adr/**)"
     ]
   },
   "env": {

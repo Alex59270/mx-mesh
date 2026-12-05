@@ -1,0 +1,221 @@
+//! Tests d'intégration du binaire `xtask guard-hook` (protocole JSON `PreToolUse` sur
+//! `stdin`/`stdout`, code de sortie 0 systématique).
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+fn invoke_hook(payload: &Value) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("guard-hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("lancement de xtask guard-hook");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(payload.to_string().as_bytes())
+        .expect("écriture stdin");
+    let output = child.wait_with_output().expect("attente xtask guard-hook");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "guard-hook doit toujours sortir avec 0 : {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+    assert!(
+        !trimmed.contains('\n'),
+        "la sortie JSON doit tenir sur une seule ligne : {trimmed:?}"
+    );
+    serde_json::from_str(trimmed).expect("JSON valide attendu sur stdout")
+}
+
+fn run_command_payload(cmd: &str, cwd: &str) -> Value {
+    json!({
+        "cwd": cwd,
+        "toolCall": {
+            "name": "run_command",
+            "args": { "CommandLine": cmd }
+        }
+    })
+}
+
+fn file_payload(tool: &str, path: &str) -> Value {
+    json!({
+        "cwd": ".",
+        "toolCall": {
+            "name": tool,
+            "args": { "Path": path }
+        }
+    })
+}
+
+fn assert_denied(response: &Value, context: &str) {
+    assert_eq!(
+        response["decision"].as_str(),
+        Some("deny"),
+        "devait bloquer `{context}` : {response}"
+    );
+    assert!(
+        response["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "raison attendue pour `{context}` : {response}"
+    );
+}
+
+fn assert_allowed(response: &Value, context: &str) {
+    assert_eq!(
+        response["decision"].as_str(),
+        Some("allow"),
+        "devait autoriser `{context}` : {response}"
+    );
+}
+
+#[test]
+fn blocks_gh_merge_git_push_main_and_docs_adr() {
+    for cmd in [
+        "gh pr merge",
+        "gh pr merge 42",
+        "gh -R owner/repo pr merge 42",
+        "echo ok && gh pr merge 1",
+        "gh api repos/o/r/pulls/1/merge",
+        "gh api -X PUT repos/o/r/merges",
+        "git push origin main",
+        "git push origin HEAD:refs/heads/main",
+        "git push --force-with-lease origin main",
+        "git push --all",
+        "echo hi > docs/adr/001.md",
+        "echo hi > docs/./adr/001.md",
+        "echo hi > docs/x/../adr/001.md",
+        "cd docs && echo hi > adr/001.md",
+        r#"bash -c "git push origin main""#,
+        r#"powershell -Command "gh pr merge""#,
+        "mkdir -p docs/adr",
+    ] {
+        let response = invoke_hook(&run_command_payload(cmd, "."));
+        assert_denied(&response, cmd);
+    }
+
+    for (tool, path) in [
+        ("write_file", "docs/adr/001.md"),
+        ("write_file", "docs/./adr/001.md"),
+        ("write_file", "docs//adr/001.md"),
+        ("write_file", "docs/x/../adr/001.md"),
+        ("edit_file", r"C:\repo\docs\adr\001.md"),
+    ] {
+        let response = invoke_hook(&file_payload(tool, path));
+        assert_denied(&response, &format!("{tool} {path}"));
+    }
+}
+
+#[test]
+fn allows_safe_commands_and_file_writes() {
+    for cmd in [
+        "git push origin feature-branch",
+        "gh pr create --title \"fix\"",
+        "git status",
+    ] {
+        let response = invoke_hook(&run_command_payload(cmd, "."));
+        assert_allowed(&response, cmd);
+    }
+
+    let response = invoke_hook(&file_payload("write_file", "docs/DECISIONS.md"));
+    assert_allowed(&response, "write_file docs/DECISIONS.md");
+}
+
+fn init_temp_git_repo(name: &str, branch: &str) -> String {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("guard-hook-{name}"));
+    if dir.exists() {
+        fs::remove_dir_all(&dir).expect("nettoyage repo temporaire");
+    }
+    fs::create_dir_all(&dir).expect("création repo temporaire");
+    let status = Command::new("git")
+        .args(["init", "-q", "-b", branch])
+        .current_dir(&dir)
+        .status()
+        .expect("lancement git init");
+    assert!(status.success(), "git init a échoué");
+    dir.to_str().expect("chemin UTF-8").to_owned()
+}
+
+#[test]
+fn bare_git_push_depends_on_current_branch() {
+    let on_main = init_temp_git_repo("on-main", "main");
+    let response = invoke_hook(&run_command_payload("git push", &on_main));
+    assert_denied(&response, "bare git push on main");
+
+    let response = invoke_hook(&run_command_payload("git push origin", &on_main));
+    assert_denied(&response, "git push origin on main");
+
+    let on_feature = init_temp_git_repo("on-feature", "feat/lint");
+    let response = invoke_hook(&run_command_payload("git push", &on_feature));
+    assert_allowed(&response, "bare git push on feat/lint");
+}
+
+#[test]
+fn agents_hooks_json_wires_guard_hook_for_pre_tool_use() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.agents/hooks.json");
+    let raw = fs::read_to_string(&path).expect("lecture de .agents/hooks.json");
+    let config: Value = serde_json::from_str(&raw).expect("JSON valide dans .agents/hooks.json");
+    let entries: Vec<&Value> = config
+        .as_object()
+        .expect("objet JSON racine attendu")
+        .values()
+        .filter_map(|group| group.get("PreToolUse").and_then(Value::as_array))
+        .flatten()
+        .collect();
+    assert!(
+        !entries.is_empty(),
+        "aucune entrée PreToolUse dans {}",
+        path.display()
+    );
+
+    let matching = entries
+        .into_iter()
+        .find(|entry| {
+            let Some(matcher) = entry.get("matcher").and_then(Value::as_str) else {
+                return false;
+            };
+            let tools: Vec<&str> = matcher.split('|').collect();
+            ["run_command", "write_file", "edit_file"]
+                .iter()
+                .all(|tool| tools.contains(tool))
+        })
+        .expect("entrée PreToolUse couvrant run_command, write_file et edit_file");
+
+    let commands: Vec<&str> = matching
+        .get("hooks")
+        .and_then(Value::as_array)
+        .expect("liste hooks attendue")
+        .iter()
+        .filter_map(|hook| hook.get("command").and_then(Value::as_str))
+        .collect();
+    let expected = "cargo run -q --target-dir target/guard-hook -p xtask -- guard-hook";
+    assert!(
+        commands.contains(&expected),
+        "commande `{expected}` absente : {commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .all(|cmd| !cmd.contains("--manifest-path ../Cargo.toml")),
+        "ne pas utiliser `--manifest-path ../Cargo.toml` : {commands:?}"
+    );
+    let gitignore = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.gitignore"))
+        .expect("lecture de .gitignore");
+    assert!(
+        gitignore
+            .lines()
+            .any(|line| line.trim() == "/.agents/target"),
+        "`.gitignore` doit ignorer `/.agents/target` pour le cache isolé du hook"
+    );
+}

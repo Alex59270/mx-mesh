@@ -1,0 +1,5 @@
+# Interdictions globales Clippy pour tout le workspace.
+# Les règles propres au cœur et à `mx-sim` (sans-I/O, horloge, dépendances) vivent dans `xtask`.
+disallowed-methods = [
+  { path = "ed25519_dalek::verify_batch", reason = "verify_batch n'applique pas verify_strict : vérifier les signatures une à une avec verify_strict", allow-invalid = true },
+]

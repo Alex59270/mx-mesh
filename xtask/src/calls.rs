@@ -107,7 +107,7 @@ pub(crate) fn forbidden(
 }
 
 /// Chemin relatif au crate, séparé par des `/`.
-fn relative(root: &Path, path: &Path) -> String {
+pub(crate) fn relative(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     relative.to_string_lossy().replace('\\', "/")
 }
@@ -121,7 +121,7 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Fichiers `.rs` sous `path`, sans entrer dans un autre paquet.
-fn rust_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+pub(crate) fn rust_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     if path.is_dir() {
         if !path.join("Cargo.toml").exists() {
             for entry in entries(path)? {
@@ -135,7 +135,7 @@ fn rust_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
 }
 
 /// Répertoire où un fichier cherche les fichiers de ses sous-modules.
-fn module_dir(file: &Path) -> PathBuf {
+pub(crate) fn module_dir(file: &Path) -> PathBuf {
     let parent = file.parent().unwrap_or(Path::new(""));
     match file.file_stem().and_then(|stem| stem.to_str()) {
         Some("lib" | "main" | "mod") | None => parent.to_path_buf(),
@@ -144,7 +144,7 @@ fn module_dir(file: &Path) -> PathBuf {
 }
 
 /// Vrai si ces attributs réservent l'élément aux tests.
-fn is_test(attributes: &[syn::Attribute]) -> bool {
+pub(crate) fn is_test(attributes: &[syn::Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         if attribute.path().is_ident("test") {
             return true;
@@ -196,7 +196,7 @@ fn sets_path(attribute: &syn::Meta) -> bool {
 }
 
 /// Attributs d'un élément, quel que soit son genre.
-fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
+pub(crate) fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
     use syn::Item;
     match item {
         Item::Const(item) => &item.attrs,
@@ -218,7 +218,7 @@ fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
     }
 }
 
-fn impl_item_attributes(item: &syn::ImplItem) -> &[syn::Attribute] {
+pub(crate) fn impl_item_attributes(item: &syn::ImplItem) -> &[syn::Attribute] {
     use syn::ImplItem;
     match item {
         ImplItem::Const(item) => &item.attrs,
@@ -229,7 +229,7 @@ fn impl_item_attributes(item: &syn::ImplItem) -> &[syn::Attribute] {
     }
 }
 
-fn trait_item_attributes(item: &syn::TraitItem) -> &[syn::Attribute] {
+pub(crate) fn trait_item_attributes(item: &syn::TraitItem) -> &[syn::Attribute] {
     use syn::TraitItem;
     match item {
         TraitItem::Const(item) => &item.attrs,
@@ -241,7 +241,7 @@ fn trait_item_attributes(item: &syn::TraitItem) -> &[syn::Attribute] {
 }
 
 /// Attributs d'une expression, quel que soit son genre.
-fn expr_attributes(expression: &syn::Expr) -> &[syn::Attribute] {
+pub(crate) fn expr_attributes(expression: &syn::Expr) -> &[syn::Attribute] {
     use syn::Expr;
     match expression {
         Expr::Array(e) => &e.attrs,

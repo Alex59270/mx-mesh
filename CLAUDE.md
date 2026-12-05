@@ -54,13 +54,17 @@ il n'est plus alimenté.
 
 ### Contrôles
 
-Pas de hook pour l'instant ; l'orchestrateur contrôle après chaque passage.
+Les interdictions irréversibles (`gh pr merge`, `gh api .../merge`, `git push` vers `main`,
+écriture sous `docs/adr/`) sont bloquées mécaniquement : côté Claude Code par
+`.claude/settings.json`, côté Gemini/Antigravity par le hook `PreToolUse` `.agents/hooks.json`
+(`xtask guard-hook`). Les agents non-Claude lisent `AGENTS.md`, qui reprend ce fichier.
+L'orchestrateur contrôle en outre après chaque passage :
 
 - **Après la relecture** : `git status --porcelain` doit être vide dans l'arbre relu.
   Sinon, annule les modifications et signale-le à l'utilisateur.
 - **Agents à skills préchargées** (`skills:` de leur fichier) : un agent qui signale une
   skill absente est arrêté, et la configuration corrigée avant de relancer.
-- Si une dérive se répète, propose de passer à un hook `PreToolUse`.
+- Si une autre dérive se répète, propose d'étendre le hook `PreToolUse`.
 
 ### Règles
 

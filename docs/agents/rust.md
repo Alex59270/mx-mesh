@@ -57,14 +57,29 @@ commentaire à côté d'un `expect`.
 
 ## 4. Lints du workspace
 
-Fixés dans `[workspace.lints]` de `Cargo.toml`, `-D warnings` en CI :
+Fixés dans `[workspace.lints]` de `Cargo.toml` et `clippy.toml`, `-D warnings` en CI :
 
 - rustc : `unsafe_code = "forbid"`, `unreachable_pub`, `missing_debug_implementations`,
   `unused_qualifications`. Pas de `missing_docs` (il force la paraphrase, §1).
 - Clippy : `all`, plus `allow_attributes`, `allow_attributes_without_reason`,
-  `cast_possible_truncation`, `missing_errors_doc`, `semicolon_if_nothing_returned`.
-  Pas de `pedantic` en bloc : trop de bruit, réécritures mécaniques.
-- Crates du cœur : les lints du §2.
+  `cast_possible_truncation`, `dbg_macro`, `exit`, `mem_forget`, `missing_errors_doc`,
+  `missing_panics_doc`, `return_self_not_must_use`, `semicolon_if_nothing_returned`,
+  `todo`, `unimplemented`. Pas de `pedantic` en bloc : trop de bruit, réécritures mécaniques.
+- `clippy.toml` : `ed25519_dalek::verify_batch` interdit partout (vérifier avec `verify_strict`).
+- Cargo : `unused_dependencies = "deny"`.
+- Crates du cœur : les neuf lints du §2, contrôlés par `xtask check-core-lints` (qui refuse
+  aussi tout `allow`/`warn` de ces lints, de `warnings`, `clippy::all` ou `clippy::restriction`).
+- Contrôles structurels `xtask` (en CI) :
+  - `xtask check-deps` : listes blanches/noires du cœur (sans la feature `batch` de
+    `ed25519-dalek`), liste noire de `mx-sim`, classification explicite de tous les crates du
+    workspace, et restriction des appelants de `VerifiedOp::assume_verified`.
+  - `xtask check-hygiene` : `[lints] workspace = true` et `#![forbid(unsafe_code)]` partout ;
+    interdiction de `std::{fs, net, time, thread, process, env}` dans le cœur et de
+    `std::{time, thread, process, net}` dans `mx-sim` (hors tests) ; `OrderHandler` vide sans
+    implémentation ; absence de commentaires `D-NNN`, `Statut :` ou bandeaux `// ----` dans
+    `crates/` ; absence de `Box<dyn Error>` et de `String` dans les `pub enum *Error` des
+    bibliothèques (sauf les exceptions nommées `StoreError::Backend`, `RegistryError::ForeignTheatre`
+    et `RegistryError::MismatchedTheatre`).
 
 ## 5. Tests qui attrapent vraiment les bogues
 
