@@ -63,7 +63,7 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
 /theatre/cell/class/type/id        ex. /t1/c42/state/track/7f3a
 ```
 
-- 5 segments exactement ; chaque segment : `[a-z0-9_-]{1,64}` (D-015).
+- 5 segments exactement ; chaque segment : `[a-z0-9_-]{1,64}` (D-015) ; texte complet de 40 o au plus, `/` compris (D-092).
 - `class` ∈ `obs` | `state` | `order` (D-010).
 - Le nom est l'**identifiant d'entité**. La clé Zenoh correspondante est le même nom
   **sans le `/` initial** : Zenoh interdit les clés commençant par `/` ainsi que les
@@ -135,8 +135,8 @@ pour `Routine` (D-013).
   - l'**ancre de confiance** est une liste de clés d'administration fixée par la
     configuration ; chacune suffit seule pour enrôler ou révoquer (D-027) ;
   - **enrôlement** et **révocation** sont des opérations `state`, priorité `Flash`, sur
-    `/{theatre}/_mx/state/key/{clé en hexadécimal}` ; la cellule `_mx` est réservée aux
-    clés d'administration (D-029) ;
+    `/{theatre}/_mx/state/key/{empreinte de la clé sur 64 bits}`, la clé complète dans le
+    contenu ; la cellule `_mx` est réservée aux clés d'administration (D-029, D-098) ;
   - une révocation porte un **horizon de révocation** (HLC) : les opérations de la clé
     au-delà sont rejetées partout, y compris celles déjà reçues ; horizon 0 = coupure
     totale ; une clé révoquée ne se réenrôle pas (D-026, D-028) ;

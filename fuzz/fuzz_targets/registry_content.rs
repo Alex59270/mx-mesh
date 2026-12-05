@@ -6,7 +6,8 @@ use mx_crypto::{open, seal, Ed25519Signer};
 use mx_ports::Signer;
 use mx_registry::Registry;
 
-const TARGET: &str = "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c";
+// Empreinte de la clé de graine `[0x01; 32]`.
+const TARGET: &str = "6171a7afa3e2221c";
 
 fuzz_target!(|data: &[u8]| {
     let signer = Ed25519Signer::from_seed([0xa1; 32]);

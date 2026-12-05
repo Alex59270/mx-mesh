@@ -10,6 +10,7 @@ use mx_crypto::{
 use mx_ports::Signer;
 use proptest::collection::vec;
 use proptest::prelude::*;
+use sha2::{Digest, Sha256};
 
 fn signer(seed: u8) -> Ed25519Signer {
     Ed25519Signer::from_seed([seed; 32])
@@ -49,7 +50,12 @@ fn max_ops() -> u32 {
 }
 
 fn hash(context: &str, data: &[u8]) -> [u8; 32] {
-    blake3::derive_key(context, data)
+    <[u8; 32]>::from(
+        Sha256::new()
+            .chain_update(context)
+            .chain_update(data)
+            .finalize(),
+    )
 }
 
 /// Racine recalculée depuis une preuve d'inclusion, selon l'algorithme de la RFC 9162 §2.1.3.2,
@@ -229,7 +235,7 @@ fn the_batch_size_is_signed_with_the_root() {
     let signer = signer(1);
     let ops = operations(&signer, 1);
     // Pour N = 1 la racine est la feuille : seule la taille signée varie d'une enveloppe à l'autre.
-    let root = blake3::derive_key("mx/v1/merkle-leaf", &op_id(&ops[0]).0);
+    let root = hash("mx/v1/merkle-leaf", &op_id(&ops[0]).0);
     let signed_for = |size: u32| Envelope::Batch {
         ops: ops.clone(),
         root_signature: signer.sign(

@@ -32,13 +32,20 @@ pub use value::{Map, Value, MAX_DEPTH};
 use std::cmp::Ordering;
 use std::str::FromStr;
 
+/// Longueur maximale du texte complet d'un nom d'entité, `/` compris, en octets.
+pub const MAX_NAME_LEN: usize = 40;
+
+/// Nombre maximal de parents d'une opération.
+pub const MAX_PARENTS: usize = 3;
+
 /// Nom unique d'une entité, de la forme `/theatre/cell/class/type/id`.
 ///
 /// Exemple : `/t1/c42/state/track/7f3a`.
 ///
 /// Invariant, vérifié à la construction : exactement 5 segments `[a-z0-9_-]{1,64}`, le
-/// troisième étant `obs`, `state` ou `order`. Les champs sont privés pour qu'aucun nom
-/// invalide ne puisse exister.
+/// troisième étant `obs`, `state` ou `order`, et un texte complet de [`MAX_NAME_LEN`]
+/// octets au plus, `/` compris. Les champs sont privés pour qu'aucun nom invalide ne puisse
+/// exister.
 ///
 /// Se construit par [`str::parse`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -110,6 +117,9 @@ impl FromStr for EntityName {
                 return Err(NameError::SegmentLength { index, len });
             }
         }
+        if name.len() > MAX_NAME_LEN {
+            return Err(NameError::TooLong { len: name.len() });
+        }
         let [_, _, class, _, _] = segments;
         let class = match class {
             "obs" => DataClass::Obs,
@@ -146,6 +156,11 @@ pub enum NameError {
     },
     #[error("classe inconnue : obs, state ou order attendu")]
     UnknownClass,
+    #[error("nom de {len} octets, au plus {MAX_NAME_LEN} permis")]
+    TooLong {
+        /// Longueur du nom entier, `/` compris, en octets.
+        len: usize,
+    },
 }
 
 /// Temps local monotone, en millisecondes, fourni par le pilote du cœur.
@@ -243,7 +258,7 @@ pub struct PublicKey(pub [u8; 32]);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub [u8; 32]);
 
-/// Identifiant d'opération : BLAKE3, séparé par domaine, de l'encodage canonique de
+/// Identifiant d'opération : SHA-256, séparé par domaine, de l'encodage canonique de
 /// l'opération. Toujours recalculé, jamais transporté dans l'opération.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpId(pub [u8; 32]);
@@ -255,8 +270,9 @@ pub struct Signature(pub [u8; 64]);
 /// Opération : unité du journal, signée par son auteur (docs/ARCHITECTURE.md §3.2).
 ///
 /// Invariants, tenus par le constructeur et par le décodage : version 1, classe lue dans le
-/// nom, parents en octets strictement croissants, aucun parent pour une `obs`. Les
-/// champs sont privés pour qu'aucune opération invalide ne puisse exister.
+/// nom, parents en octets strictement croissants, au plus [`MAX_PARENTS`] parents, aucun
+/// parent pour une `obs`. Les champs sont privés pour qu'aucune opération invalide ne puisse
+/// exister.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
     id: EntityName,
@@ -272,6 +288,8 @@ pub struct Operation {
 pub enum OperationError {
     #[error("une obs ne cite pas de parent")]
     ObservationWithParents,
+    #[error("{0} parents, au plus {MAX_PARENTS} permis")]
+    TooManyParents(usize),
 }
 
 /// Ce qui prouve qu'une opération vient de son auteur.
@@ -433,4 +451,6 @@ pub enum CodecError {
     UnsortedParents,
     #[error("une obs ne cite pas de parent")]
     ObservationWithParents,
+    #[error("{0} parents, au plus {MAX_PARENTS} permis")]
+    TooManyParents(usize),
 }

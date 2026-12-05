@@ -39,13 +39,7 @@ const WHITELIST: [(&str, &[&str]); 4] = [
     ("mx-ports", &["mx-core", "thiserror"]),
     (
         "mx-crypto",
-        &[
-            "mx-core",
-            "mx-ports",
-            "blake3",
-            "ed25519-dalek",
-            "thiserror",
-        ],
+        &["mx-core", "mx-ports", "sha2", "ed25519-dalek", "thiserror"],
     ),
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
 ];
@@ -221,10 +215,7 @@ mod tests {
         let d035: [(&str, &str); 4] = [
             ("mx-core", "minicbor thiserror"),
             ("mx-ports", "mx-core thiserror"),
-            (
-                "mx-crypto",
-                "mx-core mx-ports blake3 ed25519-dalek thiserror",
-            ),
+            ("mx-crypto", "mx-core mx-ports sha2 ed25519-dalek thiserror"),
             ("mx-registry", "mx-core mx-crypto thiserror"),
         ];
         let actual: Vec<(&str, String)> = WHITELIST

@@ -1,7 +1,7 @@
 //! Opérations de test : scellées puis ouvertes par `mx-crypto`, jamais construites à la main.
 
 use mx_core::{Hlc, Operation, Priority, PublicKey, VerifiedOp};
-use mx_crypto::{open, seal, Ed25519Signer};
+use mx_crypto::{key_fingerprint, open, seal, Ed25519Signer};
 
 /// Clés publiques des graines `[octet; 32]`, calculées à part avec `cryptography` : un
 /// signataire de la mauvaise graine ferait échouer `seal`.
@@ -46,10 +46,6 @@ impl Key {
     pub(crate) fn public(self) -> PublicKey {
         public_key(self.1)
     }
-
-    pub(crate) fn hex(self) -> &'static str {
-        self.1
-    }
 }
 
 pub(crate) fn hex_bytes(text: &str) -> Vec<u8> {
@@ -63,11 +59,24 @@ pub(crate) fn public_key(hex: &str) -> PublicKey {
     PublicKey(hex_bytes(hex).try_into().expect("32 octets"))
 }
 
-/// Contenu d'un enrôlement : `{0: 0}`.
-pub(crate) const ENROL_PAYLOAD: [u8; 3] = [0xa1, 0x00, 0x00];
+/// Empreinte de `key` en 16 hexadécimaux minuscules.
+pub(crate) fn fingerprint_hex(key: &PublicKey) -> String {
+    key_fingerprint(key).to_string()
+}
 
-pub(crate) fn name(theatre: &str, target_hex: &str) -> String {
-    format!("/{theatre}/_mx/state/key/{target_hex}")
+/// Nom de registre de `key` dans `theatre` : `/{théâtre}/_mx/state/key/{empreinte}`.
+pub(crate) fn name(theatre: &str, key: &PublicKey) -> String {
+    format!("/{theatre}/_mx/state/key/{}", fingerprint_hex(key))
+}
+
+/// Entrée `2: clé` (32 octets bruts) du contenu.
+fn key_entry(key: &PublicKey) -> Vec<u8> {
+    [&[0x02, 0x58, 0x20], key.0.as_slice()].concat()
+}
+
+/// Contenu d'un enrôlement : `{0: 0, 2: clé}`.
+pub(crate) fn enrol_payload(key: &PublicKey) -> Vec<u8> {
+    [&[0xa2, 0x00, 0x00], key_entry(key).as_slice()].concat()
 }
 
 /// Une opération de registre que l'on peut dégrader champ par champ.
@@ -80,10 +89,14 @@ pub(crate) struct Draft {
 }
 
 pub(crate) fn enrolment(target: Key) -> Draft {
+    enrolment_of(&target.public())
+}
+
+pub(crate) fn enrolment_of(key: &PublicKey) -> Draft {
     Draft {
-        name: name("t1", target.hex()),
+        name: name("t1", key),
         priority: Priority::Flash,
-        payload: ENROL_PAYLOAD.to_vec(),
+        payload: enrol_payload(key),
         hlc: 1_000,
         parents: Vec::new(),
     }
@@ -98,9 +111,13 @@ pub(crate) fn authorized(registry: &mx_registry::Registry, key: Key, hlc: u64) -
     registry.is_authorized(&key.public(), Hlc::from_raw(hlc))
 }
 
-/// Révocation de `target` : `{0: 1, 1: horizon}`.
+/// Révocation de `target` : `{0: 1, 1: horizon, 2: clé}`.
 pub(crate) fn revocation(target: Key, horizon: u64) -> Draft {
-    let mut payload = vec![0xa2, 0x00, 0x01, 0x01];
+    revocation_of(&target.public(), horizon)
+}
+
+pub(crate) fn revocation_of(key: &PublicKey, horizon: u64) -> Draft {
+    let mut payload = vec![0xa3, 0x00, 0x01, 0x01];
     match horizon {
         0..=23 => payload.push(u8::try_from(horizon).expect("tient sur 5 bits")),
         24..=0xff => payload.extend([0x18, u8::try_from(horizon).expect("un octet")]),
@@ -117,9 +134,10 @@ pub(crate) fn revocation(target: Key, horizon: u64) -> Draft {
             payload.extend(horizon.to_be_bytes());
         }
     }
+    payload.extend(key_entry(key));
     Draft {
         payload,
-        ..enrolment(target)
+        ..enrolment_of(key)
     }
 }
 

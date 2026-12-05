@@ -46,7 +46,7 @@ _À éviter_ : objet, ressource, enregistrement
 
 **Nom d'entité** (`EntityName`) :
 Identifiant unique d'une entité, `/theatre/cell/class/type/id`, 5 segments
-`[a-z0-9_-]{1,64}` (D-015). Porté par le champ `id` de l'opération (D-005).
+`[a-z0-9_-]{1,64}`, texte complet de 40 o au plus (D-015, D-092). Porté par le champ `id` de l'opération (D-005).
 _À éviter_ : Name, chemin, clé (sauf « clé Zenoh »), identifiant d'entité dans le code
 
 **Théâtre** (`theatre`) :
@@ -104,7 +104,7 @@ classe, priorité (D-004, D-038).
 _À éviter_ : en-tête seul (ambigu avec l'en-tête de transport)
 
 **Identifiant d'opération** (`OpId`) :
-BLAKE3, séparé par domaine, de l'encodage canonique de l'opération ; toujours recalculé,
+SHA-256, séparé par domaine, de l'encodage canonique de l'opération ; toujours recalculé,
 jamais transporté (D-005).
 _À éviter_ : hash, id (le champ `id` est le nom d'entité), empreinte
 
@@ -504,8 +504,9 @@ _À éviter_ : annuaire, liste blanche, trousseau
 
 **Opération de registre** :
 Enrôlement ou révocation : opération `state`, priorité `Flash`, sur l'entité
-`/{theatre}/_mx/state/key/{clé en hexadécimal minuscule}` (D-029). Contenu : `{0: 0}` pour
-un enrôlement, `{0: 1, 1: horizon}` pour une révocation (D-043).
+`/{theatre}/_mx/state/key/{empreinte de la clé, 16 hexadécimaux minuscules}` (D-029,
+D-098). Contenu : `{0: 0, 2: clé}` pour un enrôlement, `{0: 1, 1: horizon, 2: clé}` pour une
+révocation (D-043, D-098).
 
 **Enrôlement** :
 Opération de registre, signée par une clé d'administration, qui autorise une clé de nœud

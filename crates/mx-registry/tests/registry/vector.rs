@@ -1,21 +1,21 @@
 //! Vecteur de référence : enrôlement de la clé de graine `[0x01; 32]` par la clé
 //! d'administration de graine `[0xa1; 32]`, théâtre `t1`, HLC 2026-01-01T00:00:00Z.
-//! Octets, `OpId` et signature calculés à part avec `cryptography` (Ed25519) et `blake3`
-//! pour Python, à partir des octets de l'opération écrits à la main.
+//! Octets et signature régénérés par le code ; `OpId` recoupé avec SHA-256 de Python
+//! (`hashlib`) sur l'encodage de l'opération.
 
 use mx_core::{Envelope, Hlc, OpId, Priority, Signature};
 use mx_crypto::{op_id, open, seal, Ed25519Signer};
 use mx_registry::Registry;
 
-use super::support::{enrolment, hex_bytes as hex, revocation, ADMIN_A, NODE, OUTSIDER};
+use super::support::{enrolment, hex_bytes as hex, name, revocation, ADMIN_A, NODE, OUTSIDER};
 
-const OP_ID: &str = "6633c76a085510a869b68b560980cc172d2db6b888bd87bb721f248ccb595865";
-const SIGNATURE: &str = "7a1106ed3b6e301e92c1fcb22e182071cf370c4056debe87923aa7b03df586e006a08848ad57435271b9e81cdfa8b5e5dff976e4d098edf7347c5b7da238e205";
-const ENVELOPE: &str = "840100880178522f74312f5f6d782f73746174652f6b65792f38613838653364643734303966313935666435326462326433636261356437326361363730396266316439343132316266333734383830316234306636663563801b019b76daa80000005820bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a5010243a1000058407a1106ed3b6e301e92c1fcb22e182071cf370c4056debe87923aa7b03df586e006a08848ad57435271b9e81cdfa8b5e5dff976e4d098edf7347c5b7da238e205";
+const OP_ID: &str = "7c692066058b37a4c40425442ca841494bbdb05347804cdc376dceb19a451fce";
+const SIGNATURE: &str = "f93c372b7e924f1e1434720a8c2184011fe1ba7782000a7516de6be8da148548574913e5b60a22e7d8c0f8aeb09ddbd641b5f01acc5b4379b821e181d4b0260f";
+const ENVELOPE: &str = "840100880178222f74312f5f6d782f73746174652f6b65792f36313731613761666133653232323163801b019b76daa80000005820bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a501025826a200000258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c5840f93c372b7e924f1e1434720a8c2184011fe1ba7782000a7516de6be8da148548574913e5b60a22e7d8c0f8aeb09ddbd641b5f01acc5b4379b821e181d4b0260f";
 
 fn reference() -> mx_core::Operation {
     mx_core::Operation::new(
-        format!("/t1/_mx/state/key/{}", NODE.hex())
+        name("t1", &NODE.public())
             .parse()
             .expect("nom de référence"),
         Vec::new(),
@@ -60,14 +60,14 @@ fn the_committed_enrolment_opens_and_is_admitted() {
 mod revocation {
     use super::*;
 
-    const OP_ID: &str = "69e603c151f3e050847348b7813eff8bffaadac1662912b96c3e5d1f78fd2aa9";
-    const SIGNATURE: &str = "43c7278762ac10d93fa00c3082494c5fc6b9d65ceb304d5d758c8d5737940cb5f346c7785bec1d90610f4d465eeaf1a770050db51aafad9cb36791b32c167009";
-    const ENVELOPE: &str = "840100880178522f74312f5f6d782f73746174652f6b65792f38613838653364643734303966313935666435326462326433636261356437326361363730396266316439343132316266333734383830316234306636663563801b019b76daa80100005820bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a501024da20001011b019b76daa8000000584043c7278762ac10d93fa00c3082494c5fc6b9d65ceb304d5d758c8d5737940cb5f346c7785bec1d90610f4d465eeaf1a770050db51aafad9cb36791b32c167009";
+    const OP_ID: &str = "c7b8d69a191d027a7ebec302eced58d0adeaa27fc6a2103c9497b7cc476a1e98";
+    const SIGNATURE: &str = "9523d1bd65ffcf6aa72f5fac0fe9621dbfad71d5b06fc5f1d8c546c9d80d9ca2c745703956443da383a030d76cb4d6ecd33fc5eb3751a0672b5b11df83903d0d";
+    const ENVELOPE: &str = "840100880178222f74312f5f6d782f73746174652f6b65792f36313731613761666133653232323163801b019b76daa80100005820bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a501025830a30001011b019b76daa80000000258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c58409523d1bd65ffcf6aa72f5fac0fe9621dbfad71d5b06fc5f1d8c546c9d80d9ca2c745703956443da383a030d76cb4d6ecd33fc5eb3751a0672b5b11df83903d0d";
     const HORIZON: u64 = 1_767_225_600_000 << 16;
 
     fn reference() -> mx_core::Operation {
         mx_core::Operation::new(
-            format!("/t1/_mx/state/key/{}", NODE.hex())
+            name("t1", &NODE.public())
                 .parse()
                 .expect("nom de référence"),
             Vec::new(),

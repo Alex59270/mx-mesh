@@ -195,3 +195,161 @@ sur le lot de N, non divisé par N).
 - Les p99 de l'ouverture unitaire (52 à 68 us) vont jusqu'à 1,45 fois la médiane ; quelques p99
   isolés plus hauts (par exemple 233 us pour un scellement de preuve) relèvent du bruit de
   mesure sur une machine de bureau, sans cause identifiée dans le code.
+
+
+## Tranche 2 : essai jetable de l'en-tête Zenoh (D-048)
+
+### Constat
+
+Ce qui est **mesuré**, en boucle locale UDP, avec les réglages de « Conditions » :
+
+- **Fragmentation** : avec le `batch_size` par défaut (65535), un message Zenoh de 200 o de
+  données de test part en un seul datagramme, sans fragmentation. Elle apparaît dès que `batch_size`
+  est inférieur à 214 (voir plus bas).
+- **Octets ajoutés par Zenoh** : de **10 o** par message Zenoh (expression de clé déclarée, sans
+  horodatage Zenoh) à **65 o** (expression de clé de 34 caractères en texte, horodatage Zenoh,
+  identifiant de 16 o), contre « environ 5 o » attendus (`docs/LIMITES.md`).
+- **En-tête de transport complet** (octets ajoutés par Zenoh plus 28 o d'en-têtes UDP et IPv4,
+  GLOSSARY) : de 38 o à 93 o. Une trame de lien UDP/IPv4 doit donc offrir **242 o** pour le cas de
+  référence (expression de clé courte en texte, sans horodatage Zenoh), de 238 o à 293 o selon le
+  cas. Les 214 o du cas de référence sont les octets Zenoh plus les 200 o de données de test, hors UDP et IP.
+- **Expression de clé** : elle part en texte dans chaque message Zenoh quand le récepteur déclare
+  un abonnement générique (`mx/obs/**`) ; elle est remplacée par un identifiant quand le
+  récepteur déclare un abonnement sur l'expression de clé exacte. Côté émetteur,
+  `declare_publisher` et `declare_keyexpr` ne changent pas les octets émis.
+
+Ce qui reste **inconnu** et que cet essai ne tranche pas :
+
+- l'abonnement exact côté récepteur dépend de l'adaptateur de la tranche 8 : si l'adaptateur
+  s'abonne par motif générique, l'expression de clé part en texte à chaque message ;
+- la tenue de la déclaration (donc de l'identifiant) sur un lien qui perd des messages : le proxy
+  ne perd rien, rien n'est mesuré ;
+- le regroupement de plusieurs messages Zenoh par trame de lien sous charge, TCP et QUIC.
+
+Ces trois points sont renvoyés à la tranche 8 (transport Zenoh). Le gel se fait sur 200 o (D-046)
+quel que soit ce résultat. L'orchestrateur conclut, et décide d'alerter ou non l'utilisateur
+avant le gel (D-048).
+
+Autre fait mesuré : l'horodatage Zenoh coûte 26 o avec l'identifiant Zenoh aléatoire par défaut
+de 16 o, 11 o avec un identifiant de 1 o. Il est désactivé par défaut pour un pair
+(`timestamping.enabled.peer: false`).
+
+### Ligne de base
+
+L'essai est un **contrôle** (D-048), pas une comparaison de méthodes : pas de ligne de base
+naïve, pas de graines, pas de médiane ni de p99. Les tailles sont déterministes (100 datagrammes
+identiques par cas). La référence est le chiffre de veille « environ 5 o d'en-tête minimal »
+(`docs/LIMITES.md`, « Ce qui résiste ») : **10 o** ajoutés par Zenoh au minimum, soit 5 o de plus.
+
+### Conditions
+
+- Commit mesuré : `0c0e0493850ab1a4943265eaf3724e45b3795bfa` (ce commit ne contient pas le
+  programme d'essai, hors dépôt par D-048 ; seul ce fichier est ajouté).
+- Machine : windows x86_64 (Windows 11 Home 10.0.26300) ; CPU `Intel64 Family 6 Model 183
+  Stepping 1, GenuineIntel`. Compilateur : `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil
+  `release`.
+- Zenoh `=1.10.2`, fonctionnalités par défaut plus `unstable` (nécessaire au mode « au mieux »,
+  `Reliability::BestEffort`) ; `tokio` 1, fonctionnalités `full`.
+- Méthode de comptage : le proxy journalise la taille de chaque datagramme UDP émis par B vers A,
+  c'est-à-dire les octets réellement émis par la couche de lien de Zenoh, sans les 28 o
+  d'en-tête IPv4 et UDP. Octets ajoutés par Zenoh = taille du datagramme moins 200 o. Un abonné
+  avec rappel côté A compte les messages reçus : 100 sur 100 dans chaque cas.
+
+### Octets ajoutés par Zenoh, par message Zenoh (200 o de données de test)
+
+Longueurs témoins : `mx/obs/n1` (9 caractères) et `mx/obs/noeud-1/capteur-a/zone-nord` (34
+caractères) ne servent qu'à fixer une longueur d'expression de clé ; elles ne préjugent pas des
+expressions réelles (D-049 publie sous une expression de clé par destination). « déclarée » :
+abonnement sur l'expression de clé exacte ; « texte » : abonnement `mx/obs/**`. Identifiant :
+« 16 o » = défaut, « 1 o » = identifiant Zenoh fixé à un octet. L'en-tête de transport complet
+ajoute 28 o (UDP et IPv4).
+
+| expression de clé | forme | horodatage Zenoh | identifiant | datagramme (o) | ajoutés par Zenoh (o) | en-tête de transport complet, UDP/IPv4 (o) |
+|---|---|---|---|---|---|---|
+| courte (9) | déclarée | non | - | 210 | 10 | 38 |
+| courte (9) | texte | non | - | 214 | 14 | 42 |
+| courte (9) | déclarée | oui | 16 o | 236 | 36 | 64 |
+| courte (9) | texte | oui | 16 o | 240 | 40 | 68 |
+| courte (9) | déclarée | oui | 1 o | 221 | 21 | 49 |
+| courte (9) | texte | oui | 1 o | 225 | 25 | 53 |
+| longue (34) | déclarée | non | - | 210 | 10 | 38 |
+| longue (34) | texte | non | - | 239 | 39 | 67 |
+| longue (34) | déclarée | oui | 16 o | 236 | 36 | 64 |
+| longue (34) | texte | oui | 16 o | 265 | 65 | 93 |
+| longue (34) | déclarée | oui | 1 o | 221 | 21 | 49 |
+| longue (34) | texte | oui | 1 o | 250 | 50 | 78 |
+
+Lecture, **déduite** des deux longueurs d'expression de clé mesurées (9 et 34 caractères), pas
+mesurée sur d'autres longueurs : octets ajoutés par Zenoh = 10 o (déclarée) ou 5 o plus la
+longueur de l'expression de clé (texte), plus 26 o ou 11 o d'horodatage Zenoh.
+
+### Trame de lien nécessaire pour 200 o, avec ou sans fragmentation
+
+Cas : expression de clé courte en texte, sans horodatage Zenoh, `batch_size` réglé sur les deux
+sessions. Les tailles sont celles des datagrammes UDP, hors en-têtes UDP et IPv4.
+
+| `batch_size` | datagrammes par message Zenoh | octets émis | fragmentation |
+|---|---|---|---|
+| 65535 (défaut) | 1 de 214 o | 214 | non |
+| 214 | 1 de 214 o | 214 | non |
+| 213 | 2 : 213 o + 7 o | 220 | oui |
+| 200 | 2 : 200 o + 20 o | 220 | oui |
+
+- **Trame de lien nécessaire** : pour un message Zenoh de 200 o, un datagramme de 210 o au
+  minimum (expression de clé déclarée, sans horodatage Zenoh), 214 o pour le cas de référence,
+  265 o au pire mesuré ; en UDP/IPv4, 28 o de plus (242 o pour le cas de référence). Avec
+  `batch_size` = 200, Zenoh fragmente le message Zenoh de 200 o, pour 6 o de plus au total
+  (220 o contre 214 o). Cela rejoint la règle de D-046 : l'adaptateur refuse de démarrer si une
+  trame de `frame_bytes` plus son en-tête de transport ne passe pas sans fragmentation.
+- Le seuil de fragmentation est mesuré pour le cas de référence seul (214 o). Qu'il monte avec
+  l'horodatage Zenoh ou une expression de clé plus longue en texte est **déduit** des tailles de
+  datagramme du premier tableau, pas mesuré.
+
+### Refaire l'essai
+
+Le code est jeté (D-048) ; cette description doit suffire à le réécrire.
+
+- **Dépendances** : `zenoh = { version = "=1.10.2", features = ["unstable"] }` et
+  `tokio = { version = "1", features = ["full"] }`, dans un paquet à part avec son propre
+  `[workspace]` vide, hors du dépôt.
+- **Deux sessions** A et B, ouvertes par `zenoh::open` dans le même processus, avec ces
+  réglages (`Config::insert_json5`, clé puis valeur) :
+  - `mode` = `"peer"` ; `scouting/multicast/enabled` = `false` ; `scouting/gossip/enabled` =
+    `false` ;
+  - A : `listen/endpoints` = `["udp/127.0.0.1:P"]`, `connect/endpoints` = `[]` ;
+  - B : `listen/endpoints` = `[]`, `connect/endpoints` = `["udp/127.0.0.1:P+1"]` (le proxy) ;
+  - `timestamping/enabled` = `true` ou `false`, valeur scalaire qui remplace le défaut
+    `{ router: true, peer: false, client: false }`, sur les deux sessions ;
+  - identifiant de 1 o : `id` = `"1a"` pour A et `"1b"` pour B (un octet chacun, deux
+    identifiants distincts ; `"0a"` est refusé, zéros de tête interdits) ; sinon `id` absent
+    (16 o aléatoires) ;
+  - `transport/link/tx/batch_size` = n, uniquement pour les cas de fragmentation, sur les deux
+    sessions.
+- **Proxy UDP** (même processus) : une prise liée à `127.0.0.1:P+1` et une prise de renvoi
+  connectée à `127.0.0.1:P`. Chaque datagramme reçu de B est réémis tel quel, un pour un, vers
+  A, après avoir noté sa taille ; chaque datagramme reçu de A est renvoyé à l'adresse de B vue
+  en dernier. Aucune perte, aucun regroupement, aucun retard ajouté. Seule la direction B vers A
+  est comptée, hors en-têtes IP et UDP.
+- **Abonné** sur A, avec rappel qui incrémente un compteur : `declare_subscriber("mx/obs/**")`
+  pour la forme « texte », `declare_subscriber` sur l'expression de clé exacte publiée pour la
+  forme « déclarée ».
+- **Émission** depuis B, après 2 s d'attente de la connexion : forme « texte », `put` de la
+  session sur l'expression de clé en texte ; forme « déclarée », `declare_publisher` sur
+  l'expression de clé exacte puis `put` du publieur. Dans les deux cas :
+  `congestion_control(CongestionControl::Drop)` et `reliability(Reliability::BestEffort)` (mode
+  « au mieux »). Données de test : 200 o à `0x5a`. Une seconde d'attente après la déclaration, puis
+  le journal du proxy est vidé (les messages d'ouverture et de déclaration ne comptent pas).
+- **Mesure** : 100 messages Zenoh, chacun suivi de 5 ms d'attente (un message par datagramme),
+  puis 500 ms d'attente ; on relève le nombre de datagrammes par taille et le compteur de A. Un
+  processus et des ports neufs par cas.
+- **Variantes** : voir les deux tableaux (forme déclarée ou texte, horodatage Zenoh, identifiant
+  de 16 o ou de 1 o, `batch_size` 214, 213 et 200). L'expression de clé `declare_keyexpr` côté
+  émetteur, essayée avec l'abonnement générique, donne les mêmes tailles que `put` seul.
+
+### Ce que les chiffres disent d'inattendu
+
+- **Déclarer l'expression de clé côté publieur ne change pas les octets** : seul l'abonnement exact du
+  récepteur réduit les octets ajoutés par Zenoh. Un adaptateur qui s'abonne par motif générique
+  paie l'expression de clé en texte à chaque message Zenoh.
+- **Le minimum mesuré (10 o ajoutés par Zenoh) vaut le double du chiffre de veille** (« environ
+  5 o »), avant même les 28 o d'UDP et IPv4.

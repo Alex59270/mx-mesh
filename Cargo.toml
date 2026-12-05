@@ -23,8 +23,8 @@ mx-crypto = { path = "crates/mx-crypto" }
 thiserror = "2"
 # Encodage CBOR (D-004, D-021).
 minicbor = { version = "2.3", features = ["alloc"] }
-# Hachage et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
-blake3 = { version = "1", default-features = false }
+# Hachage (SHA-256, D-087) et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
+sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
