@@ -376,6 +376,40 @@ fn claude_format_bare_git_push_depends_on_current_branch() {
     let on_feature = init_temp_git_repo("claude-on-feature", "feat/lint");
     let response = invoke_hook(&claude_command_payload("Bash", "git push", &on_feature));
     assert_claude_allowed(&response, "bare git push on feat/lint");
+
+    let response = invoke_hook(&claude_command_payload("Bash", "git push origin", &on_main));
+    assert_claude_denied(&response, "git push origin on main");
+}
+
+#[test]
+fn claude_format_denies_when_an_expected_field_is_missing() {
+    for payload in [
+        json!({ "tool_name": "Bash", "cwd": "." }),
+        json!({ "tool_name": "PowerShell", "tool_input": {}, "cwd": "." }),
+        json!({ "tool_name": "Bash", "tool_input": { "command": 3 }, "cwd": "." }),
+        json!({ "tool_name": "Write", "tool_input": { "command": "x" }, "cwd": "." }),
+        json!({ "tool_name": "Edit", "cwd": "." }),
+    ] {
+        let response = invoke_hook(&payload);
+        assert_claude_denied(&response, &payload.to_string());
+        let reason = response["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(!reason.contains('\n'), "raison sur une ligne : {reason:?}");
+    }
+    let response = invoke_hook(&json!({ "tool_name": "Read", "cwd": "." }));
+    assert_claude_allowed(&response, "outil hors matcher sans tool_input");
+}
+
+#[test]
+fn payload_with_both_formats_is_answered_in_the_format_it_was_judged_in() {
+    let response = invoke_hook(&json!({
+        "cwd": ".",
+        "tool_name": "Bash",
+        "tool_input": { "command": "git status" },
+        "toolCall": { "name": "run_command", "args": { "CommandLine": "gh pr merge" } }
+    }));
+    assert_denied(&response, "payload mixte jugé au format Gemini");
 }
 
 #[test]
@@ -404,10 +438,11 @@ fn claude_settings_json_wires_guard_hook_for_pre_tool_use() {
         .iter()
         .filter_map(|hook| hook.get("command").and_then(Value::as_str))
         .collect();
-    let expected = "cargo run -q --target-dir target/guard-hook -p xtask -- guard-hook";
+    let expected = "cargo run -q --manifest-path \"$CLAUDE_PROJECT_DIR/Cargo.toml\" \
+        --target-dir \"$CLAUDE_PROJECT_DIR/target/guard-hook\" -p xtask -- guard-hook";
     assert!(
         commands.contains(&expected),
-        "commande `{expected}` absente : {commands:?}"
+        "commande ancrée sur le dossier du projet `{expected}` absente : {commands:?}"
     );
     assert!(
         config["permissions"]["deny"]

@@ -58,9 +58,10 @@ il n'est plus alimenté.
 ### Contrôles
 
 Les interdictions irréversibles (`gh pr merge`, `gh api .../merge`, `git push` vers `main`,
-écriture sous `docs/adr/`) sont bloquées mécaniquement par `xtask guard-hook` (D-099), branché en `PreToolUse` côté
-Claude Code (Bash, PowerShell, Write, Edit : `.claude/settings.json`, qui garde aussi
-`permissions.deny`) et côté Gemini/Antigravity (`.agents/hooks.json`). Les agents non-Claude lisent `AGENTS.md`, qui reprend ce fichier.
+écriture sous `docs/adr/`) sont bloquées mécaniquement par `xtask guard-hook` (D-099),
+branché en `PreToolUse` côté Claude Code (Bash, PowerShell, Write, Edit :
+`.claude/settings.json`, qui garde aussi `permissions.deny`) et côté Gemini/Antigravity
+(`.agents/hooks.json`). Les agents non-Claude lisent `AGENTS.md`, qui reprend ce fichier.
 L'orchestrateur contrôle en outre après chaque passage :
 
 - **Après la relecture** : `git status --porcelain` doit être vide dans l'arbre relu.
