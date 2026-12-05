@@ -28,6 +28,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-8 | Règle de vérification Ed25519 non spécifiée pour d'autres implémentations | faible | nouvelle | 2 |
 | L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) | 15 |
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle | 3 |
+| L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -344,6 +345,12 @@ peut fabriquer une opération « vérifiée ».
 **Pistes.** Restreindre la construction à `mx-crypto` (jeton de capacité, type scellé, ou
 déplacer `VerifiedOp` dans `mx-crypto`) ; à défaut, un contrôle `xtask` qui interdit l'appel
 hors de `mx-crypto` et des tests.
+
+## L-11 : un hook `PreToolUse` qui échoue laisse passer l'outil
+
+**Constat.** Si `xtask guard-hook` échoue (compilation, délai de 60 s), Claude Code laisse
+passer l'outil (comportement par défaut, gardé sur décision de l'utilisateur). **Conséquence.** Seul le second
+filet, `permissions.deny` de `.claude/settings.json`, reste actif.
 
 ---
 

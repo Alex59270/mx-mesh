@@ -34,7 +34,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cargo run -q --manifest-path \"$CLAUDE_PROJECT_DIR/Cargo.toml\" --target-dir \"$CLAUDE_PROJECT_DIR/target/guard-hook\" -p xtask -- guard-hook",
+            "command": "cargo",
+            "args": ["run", "-q", "--manifest-path", "${CLAUDE_PROJECT_DIR}/Cargo.toml", "--target-dir", "${CLAUDE_PROJECT_DIR}/target/guard-hook", "-p", "xtask", "--", "guard-hook"],
             "timeout": 60
           }
         ]

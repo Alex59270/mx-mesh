@@ -402,6 +402,23 @@ fn claude_format_denies_when_an_expected_field_is_missing() {
 }
 
 #[test]
+fn gemini_format_denies_when_an_expected_field_is_missing() {
+    for payload in [
+        json!({ "cwd": ".", "toolCall": { "name": "run_command" } }),
+        json!({ "cwd": ".", "toolCall": { "name": "run_command", "args": {} } }),
+        json!({ "cwd": ".", "toolCall": { "name": "write_file", "args": { "Path": 3 } } }),
+        json!({ "cwd": ".", "toolCall": { "name": "edit_file", "args": {} } }),
+    ] {
+        let response = invoke_hook(&payload);
+        assert_denied(&response, &payload.to_string());
+        let reason = response["reason"].as_str().unwrap_or_default();
+        assert!(!reason.contains('\n'), "raison sur une ligne : {reason:?}");
+    }
+    let response = invoke_hook(&json!({ "cwd": ".", "toolCall": { "name": "view_file" } }));
+    assert_allowed(&response, "outil hors périmètre sans args");
+}
+
+#[test]
 fn payload_with_both_formats_is_answered_in_the_format_it_was_judged_in() {
     let response = invoke_hook(&json!({
         "cwd": ".",
@@ -432,17 +449,22 @@ fn claude_settings_json_wires_guard_hook_for_pre_tool_use() {
                 .all(|tool| tools.contains(tool))
         })
         .expect("entrée PreToolUse couvrant Bash, PowerShell, Write et Edit");
-    let commands: Vec<&str> = matching["hooks"]
-        .as_array()
-        .expect("liste hooks attendue")
-        .iter()
-        .filter_map(|hook| hook.get("command").and_then(Value::as_str))
-        .collect();
-    let expected = "cargo run -q --manifest-path \"$CLAUDE_PROJECT_DIR/Cargo.toml\" \
-        --target-dir \"$CLAUDE_PROJECT_DIR/target/guard-hook\" -p xtask -- guard-hook";
+    let hooks = matching["hooks"].as_array().expect("liste hooks attendue");
+    let expected_args = json!([
+        "run",
+        "-q",
+        "--manifest-path",
+        "${CLAUDE_PROJECT_DIR}/Cargo.toml",
+        "--target-dir",
+        "${CLAUDE_PROJECT_DIR}/target/guard-hook",
+        "-p",
+        "xtask",
+        "--",
+        "guard-hook"
+    ]);
     assert!(
-        commands.contains(&expected),
-        "commande ancrée sur le dossier du projet `{expected}` absente : {commands:?}"
+        hooks.iter().any(|hook| hook["command"] == "cargo" && hook["args"] == expected_args),
+        "lancement direct de cargo avec des chemins ancrés sur `${{CLAUDE_PROJECT_DIR}}` absent : {hooks:?}"
     );
     assert!(
         config["permissions"]["deny"]
