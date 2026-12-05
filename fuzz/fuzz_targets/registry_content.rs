@@ -6,7 +6,7 @@ use mx_crypto::{open, seal, Ed25519Signer};
 use mx_ports::Signer;
 use mx_registry::Registry;
 
-// Empreinte (D-098) de la clé de graine `[0x01; 32]`.
+// Empreinte de la clé de graine `[0x01; 32]`.
 const TARGET: &str = "6171a7afa3e2221c";
 
 fuzz_target!(|data: &[u8]| {

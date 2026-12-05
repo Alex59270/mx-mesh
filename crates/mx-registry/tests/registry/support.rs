@@ -65,10 +65,7 @@ pub(crate) fn public_key(hex: &str) -> PublicKey {
 
 /// Empreinte de `key` en 16 hexadécimaux minuscules.
 pub(crate) fn fingerprint_hex(key: &PublicKey) -> String {
-    key_fingerprint(key)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    key_fingerprint(key).to_string()
 }
 
 /// Nom de registre de `key` dans `theatre` : `/{théâtre}/_mx/state/key/{empreinte}`.

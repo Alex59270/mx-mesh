@@ -26,9 +26,8 @@ mod merkle;
 mod signer;
 
 pub use batch::{open_batch, open_proof, seal_batch, seal_batch_proof};
+pub use hash::{key_fingerprint, KeyFingerprint};
 pub use signer::Ed25519Signer;
 mod unit;
 
-pub use unit::{
-    key_fingerprint, op_id, open, open_all, seal, KeyError, OpenError, SealError, UsableKey,
-};
+pub use unit::{op_id, open, open_all, seal, KeyError, OpenError, SealError, UsableKey};

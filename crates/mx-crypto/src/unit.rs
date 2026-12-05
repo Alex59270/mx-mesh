@@ -6,19 +6,6 @@ use mx_ports::Signer;
 
 pub(crate) const OP_ID_CONTEXT: &str = "mx/v1/op-id";
 pub(crate) const SIG_OP_CONTEXT: &[u8] = b"mx/v1/sig-op";
-pub(crate) const KEY_NAME_CONTEXT: &str = "mx/v1/key-name";
-
-/// Empreinte d'une clé publique : les 8 premiers octets de SHA-256 de `"mx/v1/key-name" ‖ clé`.
-/// Elle désigne la clé dans le nom de registre (D-098).
-#[must_use]
-pub fn key_fingerprint(key: &PublicKey) -> [u8; 8] {
-    let digest = crate::hash::domain_hash(KEY_NAME_CONTEXT, &[&key.0]);
-    let mut fingerprint = [0; 8];
-    for (byte, hashed) in fingerprint.iter_mut().zip(digest) {
-        *byte = hashed;
-    }
-    fingerprint
-}
 
 /// Identifiant d'une opération : SHA-256 séparé par domaine de son encodage canonique.
 #[must_use]

@@ -35,7 +35,7 @@ fn with_name(name: String) -> Draft {
 
 #[test]
 fn a_theatre_that_is_not_a_name_segment_is_refused_at_construction() {
-    for theatre in ["", "T1", "a/b", "a b", &"a".repeat(65)] {
+    for theatre in ["", "T1", "a/b", "a b"] {
         assert!(
             matches!(
                 Registry::new(theatre, [ADMIN_A.public()]),
@@ -52,13 +52,27 @@ fn a_theatre_of_more_than_eight_bytes_is_refused_and_a_registry_name_stays_withi
         Registry::new("abcdefghi", [ADMIN_A.public()]).unwrap_err(),
         RegistryError::TheatreTooLong { max: 8, found: 9 }
     );
-    assert_eq!(
-        Registry::new(&"a".repeat(64), [ADMIN_A.public()]).unwrap_err(),
-        RegistryError::TheatreTooLong { max: 8, found: 64 }
-    );
+    for found in [64, 65, 1_000] {
+        assert_eq!(
+            Registry::new(&"a".repeat(found), [ADMIN_A.public()]).unwrap_err(),
+            RegistryError::TheatreTooLong { max: 8, found }
+        );
+    }
+}
+
+#[test]
+fn a_registry_operation_of_a_theatre_of_eight_bytes_is_admitted_with_a_name_of_40_bytes() {
     let theatre = "abcdefgh";
-    Registry::new(theatre, [ADMIN_A.public()]).expect("8 octets");
-    assert_eq!(name(theatre, &NODE.public()).len(), 40);
+    let mut registry = Registry::new(theatre, [ADMIN_A.public()]).expect("8 octets");
+    let draft = Draft {
+        name: name(theatre, &NODE.public()),
+        ..enrolment(NODE)
+    };
+    assert_eq!(draft.name.len(), 40);
+    registry
+        .admit(&draft.signed_by(ADMIN_A))
+        .expect("enrôlement valide");
+    assert!(registry.is_authorized(&NODE.public(), Hlc::from_raw(0)));
 }
 
 #[test]
@@ -325,7 +339,7 @@ fn a_content_with_an_unknown_key_or_value_is_refused() {
             &enrol_payload(&key)[3..],
         ]
         .concat(),
-        [&[0xa3, 0x00, 0x01, 0x01, 0x05, 0x03, 0x00][..]].concat(),
+        vec![0xa3, 0x00, 0x01, 0x01, 0x05, 0x03, 0x00],
         [&[0xa2, 0x00, 0x01, 0x02, 0x58, 0x20][..], &key.0].concat(),
     ];
     for content in cases {

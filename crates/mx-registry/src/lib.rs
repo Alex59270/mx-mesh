@@ -26,17 +26,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use mx_core::{
     CodecError, DataClass, EntityName, Hlc, NameError, Priority, PublicKey, Value, VerifiedOp,
 };
-use mx_crypto::{key_fingerprint, KeyError, UsableKey};
+use mx_crypto::{key_fingerprint, KeyError, KeyFingerprint, UsableKey};
 
 const RESERVED_CELL: &str = "_mx";
 const KEY_TYPE: &str = "key";
 
-// Plus long théâtre : avec lui, le nom de registre (32 o + théâtre) tient dans les 40 o de D-092.
 const MAX_THEATRE_LEN: usize = 8;
-const FINGERPRINT_DIGITS: usize = 16;
-
-// Identifiant de remplissage : seul le théâtre est jugé par `EntityName` dans `Registry::new`.
-const PROBE_TARGET: &str = "0000000000000000";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -97,6 +92,14 @@ enum Content {
     Revocation(PublicKey, Hlc),
 }
 
+impl Content {
+    fn key(&self) -> PublicKey {
+        match self {
+            Self::Enrolment(key) | Self::Revocation(key, _) => *key,
+        }
+    }
+}
+
 impl Registry {
     /// Registre vide du théâtre, d'ancre `anchor`.
     ///
@@ -108,15 +111,17 @@ impl Registry {
         theatre: &str,
         anchor: impl IntoIterator<Item = PublicKey>,
     ) -> Result<Self, RegistryError> {
-        format!("/{theatre}/{RESERVED_CELL}/state/{KEY_TYPE}/{PROBE_TARGET}")
-            .parse::<EntityName>()
-            .map_err(RegistryError::InvalidTheatre)?;
         if theatre.len() > MAX_THEATRE_LEN {
             return Err(RegistryError::TheatreTooLong {
                 max: MAX_THEATRE_LEN,
                 found: theatre.len(),
             });
         }
+        // Seul le théâtre est jugé ici : l'empreinte est un remplissage.
+        let probe = key_fingerprint(&PublicKey([0; 32]));
+        format!("/{theatre}/{RESERVED_CELL}/state/{KEY_TYPE}/{probe}")
+            .parse::<EntityName>()
+            .map_err(RegistryError::InvalidTheatre)?;
         Ok(Self {
             theatre: theatre.to_owned(),
             anchor: anchor.into_iter().collect(),
@@ -153,9 +158,7 @@ impl Registry {
             return Err(RegistryError::AuthorOutsideAnchor(op.author()));
         }
         let content = check_content(op.payload())?;
-        let target = match content {
-            Content::Enrolment(key) | Content::Revocation(key, _) => key,
-        };
+        let target = content.key();
         if key_fingerprint(&target) != fingerprint {
             return Err(RegistryError::KeyMismatch {
                 name: name.clone(),
@@ -243,8 +246,8 @@ impl Registry {
     }
 }
 
-/// Empreinte lue dans un nom `/{théâtre}/_mx/{classe}/key/{16 hexadécimaux minuscules}`.
-fn name_fingerprint(name: &EntityName) -> Option<[u8; 8]> {
+/// Empreinte lue dans un nom `/{théâtre}/_mx/{classe}/key/{empreinte}`.
+fn name_fingerprint(name: &EntityName) -> Option<KeyFingerprint> {
     let mut parts = name.as_str().split('/').skip(1);
     let (_, Some(RESERVED_CELL), _, Some(KEY_TYPE), Some(id), None) = (
         parts.next(),
@@ -256,21 +259,7 @@ fn name_fingerprint(name: &EntityName) -> Option<[u8; 8]> {
     ) else {
         return None;
     };
-    let digits = id.as_bytes();
-    if digits.len() != FINGERPRINT_DIGITS
-        || !digits
-            .iter()
-            .all(|d| matches!(d, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return None;
-    }
-    let mut fingerprint = [0; 8];
-    let (pairs, _) = digits.as_chunks::<2>();
-    for (byte, pair) in fingerprint.iter_mut().zip(pairs) {
-        let pair = std::str::from_utf8(pair).ok()?;
-        *byte = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(fingerprint)
+    KeyFingerprint::from_hex(id)
 }
 
 fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
