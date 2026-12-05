@@ -1,15 +1,21 @@
 use crate::{
     CodecError, DataClass, EntityName, Hlc, OpId, Operation, OperationError, Priority, PublicKey,
-    Value,
+    Value, MAX_PARENTS,
 };
 
 impl Operation {
     /// Construit une opération. La version est 1 et la classe celle du nom. Les parents sont
     /// triés en octets croissants et dédoublonnés.
     ///
+    /// Une opération cite au plus [`MAX_PARENTS`] parents distincts. Pour fusionner plus de
+    /// têtes, l'écrivain enchaîne des opérations de fusion en cascade : chacune cite au plus
+    /// [`MAX_PARENTS`] têtes et devient une tête à son tour, jusqu'à ce qu'il reste au plus
+    /// [`MAX_PARENTS`] têtes, que l'opération suivante cite.
+    ///
     /// # Errors
     ///
-    /// [`OperationError::ObservationWithParents`] pour une `obs` qui cite un parent.
+    /// [`OperationError::ObservationWithParents`] pour une `obs` qui cite un parent ;
+    /// [`OperationError::TooManyParents`] au-delà de [`MAX_PARENTS`] parents distincts.
     pub fn new(
         id: EntityName,
         mut parents: Vec<OpId>,
@@ -22,6 +28,9 @@ impl Operation {
         parents.dedup();
         if id.class() == DataClass::Obs && !parents.is_empty() {
             return Err(OperationError::ObservationWithParents);
+        }
+        if parents.len() > MAX_PARENTS {
+            return Err(OperationError::TooManyParents(parents.len()));
         }
         Ok(Self {
             id,
@@ -98,8 +107,8 @@ impl Operation {
     /// Celles de [`Value::decode`] ;
     /// [`CodecError::Malformed`] si la valeur lue n'a pas la forme d'une opération ;
     /// [`CodecError::UnsupportedVersion`], [`CodecError::ClassMismatch`],
-    /// [`CodecError::UnsortedParents`] ou [`CodecError::ObservationWithParents`] si une
-    /// règle de l'opération est rompue ;
+    /// [`CodecError::UnsortedParents`], [`CodecError::TooManyParents`] ou
+    /// [`CodecError::ObservationWithParents`] si une règle de l'opération est rompue ;
     /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
     /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
@@ -145,6 +154,9 @@ impl Operation {
         }
         if class == DataClass::Obs && !parents.is_empty() {
             return Err(CodecError::ObservationWithParents);
+        }
+        if parents.len() > MAX_PARENTS {
+            return Err(CodecError::TooManyParents(parents.len()));
         }
         if !parents.is_sorted_by(|a, b| a < b) {
             return Err(CodecError::UnsortedParents);

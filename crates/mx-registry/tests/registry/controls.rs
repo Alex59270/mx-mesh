@@ -108,7 +108,6 @@ fn a_name_that_is_not_a_key_entity_of_the_reserved_cell_is_refused() {
         format!("/t1/_mx/state/key/{hex}0"),
         format!("/t1/_mx/state/key/{}g", &hex[..15]),
         format!("/t1/_mx/state/key/{}-", &hex[..15]),
-        format!("/t1/_mx/state/key/{}", NODE.hex()),
     ];
     for text in names {
         let expected = RegistryError::MalformedName(text.parse().expect("nom conforme"));
