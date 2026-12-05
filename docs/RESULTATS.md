@@ -195,3 +195,107 @@ sur le lot de N, non divisé par N).
 - Les p99 de l'ouverture unitaire (52 à 68 us) vont jusqu'à 1,45 fois la médiane ; quelques p99
   isolés plus hauts (par exemple 233 us pour un scellement de preuve) relèvent du bruit de
   mesure sur une machine de bureau, sans cause identifiée dans le code.
+
+## Tranche 2 : essai jetable de l'en-tête Zenoh (D-048)
+
+### Verdict
+
+**Pas d'alerte de gel.** Zenoh ne fragmente pas une trame de 200 o dans sa configuration par
+défaut (`batch_size` 65535), et l'expression de clé ne part en texte dans chaque message que si
+le récepteur déclare un abonnement générique. L'en-tête est de **10 o** par message (clé
+déclarée, sans horodatage) à **65 o** (clé de 34 caractères en texte, horodatage, identifiant de
+16 o). La trame de lien nécessaire pour 200 o va donc de 210 o à 265 o, hors en-têtes UDP et IP.
+Le gel se fait sur 200 o (D-046) quel que soit ce résultat.
+
+Deux faits qui comptent pour la tranche 8 :
+
+- **La clé est déclarée par l'abonné, pas par l'éditeur.** `declare_publisher` et
+  `declare_keyexpr` côté émetteur ne changent rien aux octets émis. Le message n'emploie un
+  identifiant court (10 o, indépendant de la longueur de la clé) que si le récepteur a déclaré
+  un abonnement sur la clé exacte. Avec un abonnement générique (`mx/obs/**`), la clé part en
+  texte à chaque message : 5 o + longueur de la clé.
+- **L'identifiant de 16 o gonfle l'horodatage.** Un horodatage coûte 26 o avec l'identifiant
+  Zenoh aléatoire de 16 o, 11 o avec un identifiant de 1 o (clé `id` de la configuration).
+  L'horodatage est désactivé par défaut pour un pair (`timestamping.enabled.peer: false`).
+
+### Conditions
+
+- Commit mesuré : `0c0e0493850ab1a4943265eaf3724e45b3795bfa` (ce commit ne contient pas le
+  programme d'essai, hors dépôt par D-048 ; seul ce fichier est ajouté).
+- Zenoh `=1.10.2`, fonctionnalité `unstable` (fiabilité `BestEffort`), `tokio` 1 ; compilateur
+  `rustc 1.100.0`, profil `release`. Machine : windows x86_64.
+- Configuration : deux sessions en mode `peer` dans le même processus ; `scouting.multicast` et
+  `scouting.gossip` désactivés ; la session A écoute sur `udp/127.0.0.1:P`, la session B se
+  connecte à un proxy UDP local `127.0.0.1:P+1` qui retransmet vers A. Autres réglages par
+  défaut (dont `transport.link.tx.batch_size` = 65535) sauf mention. Envoi :
+  `CongestionControl::Drop`, `Reliability::BestEffort`, charge utile de 200 o, 100 messages
+  espacés de 5 ms (un message par datagramme, pas de regroupement), après 3 s de mise en place.
+- Méthode de comptage : le proxy journalise la taille de chaque datagramme UDP émis par B vers A
+  (octets réellement émis par la couche de lien de Zenoh, sans les 28 o d'en-tête IPv4 et UDP).
+  En-tête = taille du datagramme moins 200 o. Les 100 datagrammes de chaque cas ont la même
+  taille ; A reçoit les 100 messages (contrôle par un abonné avec rappel). Les chiffres sont
+  déterministes : un passage par cas suffit, sans graine ni médiane.
+- Hors périmètre de l'essai : tenue de la déclaration sur un lien qui perd des messages (le
+  proxy ne perd rien), regroupement de plusieurs messages par trame sous charge, TCP et QUIC
+  (tranche 8).
+
+### Octets d'en-tête par message (charge utile de 200 o)
+
+Clé courte : `mx/obs/n1` (9 car.). Clé longue : `mx/obs/noeud-1/capteur-a/zone-nord` (34 car.).
+« déclarée » : abonnement exact sur la clé ; « texte » : abonnement `mx/obs/**`. Identifiant :
+« 16 o » = défaut, « 1 o » = `id` fixé à un octet.
+
+| clé | forme de la clé | horodatage | identifiant | datagramme (o) | en-tête (o) |
+|---|---|---|---|---|---|
+| courte | déclarée | non | - | 210 | 10 |
+| courte | texte | non | - | 214 | 14 |
+| courte | déclarée | oui | 16 o | 236 | 36 |
+| courte | texte | oui | 16 o | 240 | 40 |
+| courte | déclarée | oui | 1 o | 221 | 21 |
+| courte | texte | oui | 1 o | 225 | 25 |
+| longue | déclarée | non | - | 210 | 10 |
+| longue | texte | non | - | 239 | 39 |
+| longue | déclarée | oui | 16 o | 236 | 36 |
+| longue | texte | oui | 16 o | 265 | 65 |
+| longue | déclarée | oui | 1 o | 221 | 21 |
+| longue | texte | oui | 1 o | 250 | 50 |
+
+Lecture : en-tête = 10 o (déclarée) ou 5 o + longueur de la clé (texte), plus 26 o ou 11 o
+d'horodatage. Le minimum de 5 o cité par `docs/LIMITES.md` (veille) n'est pas atteint : 10 o
+au mieux, avec une clé déclarée.
+
+### Trame de lien nécessaire pour 200 o, avec ou sans fragmentation
+
+| cas | datagrammes par message | octets émis par message | fragmentation |
+|---|---|---|---|
+| défaut (`batch_size` 65535), clé courte en texte, sans horodatage | 1 de 214 o | 214 | non |
+| `batch_size` 214 | 1 de 214 o | 214 | non |
+| `batch_size` 213 | 2 : 213 o + 7 o | 220 | oui |
+| `batch_size` 200 | 2 : 200 o + 20 o | 220 | oui |
+
+- **Trame de lien nécessaire** : 210 o au minimum (clé déclarée, sans horodatage), 214 o avec
+  une clé courte en texte, jusqu'à 265 o dans le pire cas mesuré. Un lien dont la trame fait
+  200 o ne porte pas une trame de 200 o de mx : Zenoh la fragmente, pour 6 o de plus au total
+  (220 o contre 214 o), en deux datagrammes dont le second est presque vide. Cela confirme la
+  règle de D-046 : l'adaptateur refuse de démarrer si une trame de `frame_bytes` plus son
+  en-tête ne passe pas sans fragmentation.
+- Le seuil de fragmentation suit la taille de l'en-tête : 214 o pour le cas de référence.
+  Activer l'horodatage ou allonger la clé en texte le relève (265 o au maximum ici).
+
+### Rejouer
+
+Le programme d'essai n'est pas dans le dépôt (D-048). Dans son dossier : `sh run.sh` (compile,
+puis rejoue les 12 cas d'en-tête et les 3 cas de fragmentation, une ligne `taille du
+datagramme -> nombre` par cas). Un cas isolé :
+`SUB='mx/obs/**' CLE=mx/obs/n1 ./target/release/essai-zenoh texte no - 200 PORT` (arguments :
+forme `texte` ou `declaree`, `no` ou `ts`, `batch_size` ou `-`, charge utile, port de base ;
+variables `SUB`, `CLE`, `ZID`).
+
+### Ce que les chiffres disent d'inattendu
+
+- **Déclarer la clé côté éditeur ne sert à rien** : seul l'abonnement exact du récepteur
+  réduit l'en-tête. Un adaptateur qui s'abonne par motif générique paie la clé en texte à
+  chaque message.
+- **L'en-tête de transport (10 à 65 o) dépasse largement la réserve de 4 o d'étiquette de
+  trame (D-047)** : sans effet sur le gel puisque D-046 l'exclut du budget, mais le lien doit
+  offrir 214 o ou plus pour une trame pleine de mx.
