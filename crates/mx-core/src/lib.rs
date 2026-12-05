@@ -243,7 +243,7 @@ pub struct PublicKey(pub [u8; 32]);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub [u8; 32]);
 
-/// Identifiant d'opération : BLAKE3, séparé par domaine, de l'encodage canonique de
+/// Identifiant d'opération : SHA-256, séparé par domaine, de l'encodage canonique de
 /// l'opération. Toujours recalculé, jamais transporté dans l'opération.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpId(pub [u8; 32]);

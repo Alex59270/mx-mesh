@@ -1,7 +1,8 @@
 use mx_core::{proof_path_len, OpId};
+use sha2::{Digest, Sha256};
 
-const LEAF_CONTEXT: &str = "mx/v1/merkle-leaf";
-const NODE_CONTEXT: &str = "mx/v1/merkle-node";
+pub(crate) const LEAF_CONTEXT: &str = "mx/v1/merkle-leaf";
+pub(crate) const NODE_CONTEXT: &str = "mx/v1/merkle-node";
 
 /// Racine d'un arbre de Merkle (RFC 9162 §2.1) et, pour chaque feuille, son chemin
 /// d'authentification, de la feuille vers la racine.
@@ -19,11 +20,11 @@ pub(crate) fn tree(ids: &[OpId]) -> Tree {
 }
 
 fn leaf(id: &OpId) -> [u8; 32] {
-    blake3::derive_key(LEAF_CONTEXT, &id.0)
+    crate::hash::domain_hash(LEAF_CONTEXT, &[&id.0])
 }
 
 fn node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
-    blake3::derive_key(NODE_CONTEXT, &[*left, *right].concat())
+    crate::hash::domain_hash(NODE_CONTEXT, &[left, right])
 }
 
 /// Racine recalculée depuis la feuille de `id` et son chemin (RFC 9162 §2.1.3.2) ; `None` si
@@ -68,7 +69,7 @@ fn subtree(leaves: &[[u8; 32]]) -> ([u8; 32], Vec<Vec<[u8; 32]>>) {
     // Plus grande puissance de 2 strictement inférieure à n ; elle dépasse zéro feuille.
     let split = leaves.len().div_ceil(2).next_power_of_two();
     let Some((left, right)) = leaves.split_at_checked(split) else {
-        return (*blake3::hash(&[]).as_bytes(), Vec::new());
+        return (Sha256::digest([]).into(), Vec::new());
     };
     let (left_hash, mut paths) = subtree(left);
     let (right_hash, right_paths) = subtree(right);
@@ -89,7 +90,22 @@ mod tests {
     #[test]
     fn the_empty_tree_has_the_hash_of_the_empty_string_as_root_and_no_path() {
         let tree = tree(&[]);
-        assert_eq!(tree.root, *blake3::hash(b"").as_bytes());
+        assert_eq!(tree.root, <[u8; 32]>::from(Sha256::digest(b"")));
         assert!(tree.paths.is_empty());
+    }
+
+    #[test]
+    fn d020_an_odd_node_is_not_duplicated_so_abc_and_abcc_have_different_roots() {
+        let [a, b, c] = [OpId([1; 32]), OpId([2; 32]), OpId([3; 32])];
+        assert_ne!(tree(&[a, b, c]).root, tree(&[a, b, c, c]).root);
+    }
+
+    #[test]
+    fn d020_a_leaf_and_a_node_over_the_same_bytes_hash_differently() {
+        let bytes = [7u8; 32];
+        assert_ne!(
+            crate::hash::domain_hash(LEAF_CONTEXT, &[&bytes]),
+            crate::hash::domain_hash(NODE_CONTEXT, &[&bytes])
+        );
     }
 }

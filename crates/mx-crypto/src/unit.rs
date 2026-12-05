@@ -4,13 +4,13 @@ use mx_core::{
 };
 use mx_ports::Signer;
 
-const OP_ID_CONTEXT: &str = "mx/v1/op-id";
+pub(crate) const OP_ID_CONTEXT: &str = "mx/v1/op-id";
 const SIG_OP_CONTEXT: &[u8] = b"mx/v1/sig-op";
 
-/// Identifiant d'une opération : BLAKE3 séparé par domaine de son encodage canonique.
+/// Identifiant d'une opération : SHA-256 séparé par domaine de son encodage canonique.
 #[must_use]
 pub fn op_id(op: &Operation) -> OpId {
-    OpId(blake3::derive_key(OP_ID_CONTEXT, &op.encode()))
+    OpId(crate::hash::domain_hash(OP_ID_CONTEXT, &[&op.encode()]))
 }
 
 fn signed_message(id: &OpId) -> Vec<u8> {

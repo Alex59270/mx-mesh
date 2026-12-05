@@ -104,7 +104,7 @@ classe, priorité (D-004, D-038).
 _À éviter_ : en-tête seul (ambigu avec l'en-tête de transport)
 
 **Identifiant d'opération** (`OpId`) :
-BLAKE3, séparé par domaine, de l'encodage canonique de l'opération ; toujours recalculé,
+SHA-256, séparé par domaine, de l'encodage canonique de l'opération ; toujours recalculé,
 jamais transporté (D-005).
 _À éviter_ : hash, id (le champ `id` est le nom d'entité), empreinte
 

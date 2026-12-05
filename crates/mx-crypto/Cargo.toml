@@ -14,7 +14,7 @@ harness = false
 [dependencies]
 mx-core.workspace = true
 mx-ports.workspace = true
-blake3.workspace = true
+sha2.workspace = true
 ed25519-dalek.workspace = true
 thiserror.workspace = true
 
