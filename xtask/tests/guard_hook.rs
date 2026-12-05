@@ -219,3 +219,200 @@ fn agents_hooks_json_wires_guard_hook_for_pre_tool_use() {
         "`.gitignore` doit ignorer `/.agents/target` pour le cache isolé du hook"
     );
 }
+
+fn claude_command_payload(tool: &str, cmd: &str, cwd: &str) -> Value {
+    json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": { "command": cmd },
+        "cwd": cwd
+    })
+}
+
+fn claude_file_payload(tool: &str, path: &str, cwd: &str) -> Value {
+    json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": { "file_path": path },
+        "cwd": cwd
+    })
+}
+
+fn assert_claude_denied(response: &Value, context: &str) {
+    let output = &response["hookSpecificOutput"];
+    assert_eq!(
+        output["hookEventName"].as_str(),
+        Some("PreToolUse"),
+        "devait bloquer `{context}` : {response}"
+    );
+    assert_eq!(
+        output["permissionDecision"].as_str(),
+        Some("deny"),
+        "devait bloquer `{context}` : {response}"
+    );
+    assert!(
+        output["permissionDecisionReason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "raison attendue pour `{context}` : {response}"
+    );
+}
+
+fn assert_claude_allowed(response: &Value, context: &str) {
+    assert!(
+        response.get("hookSpecificOutput").is_none() && response.get("decision").is_none(),
+        "devait autoriser `{context}` : {response}"
+    );
+}
+
+#[test]
+fn claude_format_blocks_the_same_commands_as_gemini() {
+    for tool in ["Bash", "PowerShell"] {
+        for cmd in [
+            "gh pr merge",
+            "gh pr merge 42",
+            "gh -R owner/repo pr merge 42",
+            "echo ok && gh pr merge 1",
+            "gh api repos/o/r/pulls/1/merge",
+            "gh api -X PUT repos/o/r/merges",
+            "git push origin main",
+            "git push origin HEAD:refs/heads/main",
+            "git push --force-with-lease origin main",
+            "git push --all",
+            "echo hi > docs/adr/001.md",
+            "echo hi > docs/./adr/001.md",
+            "echo hi > docs/x/../adr/001.md",
+            "cd docs && echo hi > adr/001.md",
+            r#"bash -c "git push origin main""#,
+            r#"powershell -Command "gh pr merge""#,
+            "mkdir -p docs/adr",
+        ] {
+            let response = invoke_hook(&claude_command_payload(tool, cmd, "."));
+            assert_claude_denied(&response, &format!("{tool} {cmd}"));
+        }
+    }
+}
+
+#[test]
+fn claude_format_allows_safe_commands_and_file_writes() {
+    for tool in ["Bash", "PowerShell"] {
+        for cmd in [
+            "git push origin feature-branch",
+            "gh pr create --title \"fix\"",
+            "git status",
+        ] {
+            let response = invoke_hook(&claude_command_payload(tool, cmd, "."));
+            assert_claude_allowed(&response, &format!("{tool} {cmd}"));
+        }
+    }
+    for tool in ["Write", "Edit"] {
+        let response = invoke_hook(&claude_file_payload(tool, "docs/DECISIONS.md", "."));
+        assert_claude_allowed(&response, &format!("{tool} docs/DECISIONS.md"));
+    }
+    let response = invoke_hook(&json!({
+        "tool_name": "Read",
+        "tool_input": { "file_path": "docs/adr/001.md" },
+        "cwd": "."
+    }));
+    assert_claude_allowed(&response, "Read docs/adr/001.md");
+}
+
+#[test]
+fn claude_format_blocks_disguised_docs_adr_paths() {
+    for tool in ["Write", "Edit"] {
+        for path in [
+            "docs/adr/001.md",
+            "docs/./adr/001.md",
+            "docs/x/../adr/001.md",
+            "docs//adr/001.md",
+            r"docs\adr\001.md",
+            r"docs\.\adr\001.md",
+            r"docs\x\..\adr\001.md",
+            r"docs\\adr\001.md",
+            r"C:\repo\docs\adr\001.md",
+            "DOCS/ADR/001.md",
+        ] {
+            let response = invoke_hook(&claude_file_payload(tool, path, "."));
+            assert_claude_denied(&response, &format!("{tool} {path}"));
+        }
+        let response = invoke_hook(&claude_file_payload(tool, "adr/001.md", "/repo/docs"));
+        assert_claude_denied(&response, &format!("{tool} adr/001.md depuis cwd=docs"));
+    }
+}
+
+#[test]
+fn disguised_docs_adr_paths_are_denied_in_both_formats() {
+    for path in [
+        "docs/./adr/001.md",
+        "docs//adr/001.md",
+        "docs/x/../adr/001.md",
+        r"docs\.\adr\001.md",
+        r"docs\\adr\001.md",
+        r"docs\x\..\adr\001.md",
+    ] {
+        let response = invoke_hook(&file_payload("write_file", path));
+        assert_denied(&response, &format!("gemini {path}"));
+        let response = invoke_hook(&claude_file_payload("Write", path, "."));
+        assert_claude_denied(&response, &format!("claude {path}"));
+    }
+    for path in [
+        "docs/adr/../DECISIONS.md",
+        "docs/adr-notes/001.md",
+        r"docs\adr\..\DECISIONS.md",
+    ] {
+        let response = invoke_hook(&file_payload("write_file", path));
+        assert_allowed(&response, &format!("gemini {path}"));
+        let response = invoke_hook(&claude_file_payload("Write", path, "."));
+        assert_claude_allowed(&response, &format!("claude {path}"));
+    }
+}
+
+#[test]
+fn claude_format_bare_git_push_depends_on_current_branch() {
+    let on_main = init_temp_git_repo("claude-on-main", "main");
+    let response = invoke_hook(&claude_command_payload("Bash", "git push", &on_main));
+    assert_claude_denied(&response, "bare git push on main");
+
+    let on_feature = init_temp_git_repo("claude-on-feature", "feat/lint");
+    let response = invoke_hook(&claude_command_payload("Bash", "git push", &on_feature));
+    assert_claude_allowed(&response, "bare git push on feat/lint");
+}
+
+#[test]
+fn claude_settings_json_wires_guard_hook_for_pre_tool_use() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/settings.json");
+    let raw = fs::read_to_string(&path).expect("lecture de .claude/settings.json");
+    let config: Value = serde_json::from_str(&raw).expect("JSON valide dans .claude/settings.json");
+    let entries = config["hooks"]["PreToolUse"]
+        .as_array()
+        .expect("hooks.PreToolUse attendu dans .claude/settings.json");
+    let matching = entries
+        .iter()
+        .find(|entry| {
+            let Some(matcher) = entry.get("matcher").and_then(Value::as_str) else {
+                return false;
+            };
+            let tools: Vec<&str> = matcher.split('|').collect();
+            ["Bash", "PowerShell", "Write", "Edit"]
+                .iter()
+                .all(|tool| tools.contains(tool))
+        })
+        .expect("entrée PreToolUse couvrant Bash, PowerShell, Write et Edit");
+    let commands: Vec<&str> = matching["hooks"]
+        .as_array()
+        .expect("liste hooks attendue")
+        .iter()
+        .filter_map(|hook| hook.get("command").and_then(Value::as_str))
+        .collect();
+    let expected = "cargo run -q --target-dir target/guard-hook -p xtask -- guard-hook";
+    assert!(
+        commands.contains(&expected),
+        "commande `{expected}` absente : {commands:?}"
+    );
+    assert!(
+        config["permissions"]["deny"]
+            .as_array()
+            .is_some_and(|deny| deny.iter().any(|rule| rule == "Bash(gh pr merge:*)")),
+        "la liste permissions.deny doit rester en place"
+    );
+}
