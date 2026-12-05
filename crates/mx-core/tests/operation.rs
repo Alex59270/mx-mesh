@@ -2,7 +2,7 @@
 
 use mx_core::{
     CodecError, DataClass, EntityName, Hlc, NameError, OpId, Operation, OperationError, Priority,
-    PublicKey, Value,
+    PublicKey, Value, MAX_PARENTS,
 };
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
@@ -114,7 +114,7 @@ fn priorities() -> impl Strategy<Value = Priority> {
 
 /// Toute opération construite des classes tirées de `class`.
 fn operation_of(class: impl Strategy<Value = DataClass>) -> impl Strategy<Value = Operation> {
-    let segment = "[a-z0-9_-]{1,64}";
+    let segment = "[a-z0-9_-]{1,7}";
     (
         class,
         [segment, segment, segment, segment],
@@ -151,7 +151,7 @@ proptest! {
 
     #[test]
     fn constructed_parents_are_the_distinct_given_ids_in_strictly_increasing_order(
-        ids in vec(0_u8..4, 0..10),
+        ids in vec(0_u8..3, 0..10),
     ) {
         let op = state_with(ids.iter().copied().map(small_id).collect());
         let distinct: std::collections::BTreeSet<_> = ids.into_iter().collect();
@@ -161,7 +161,7 @@ proptest! {
 
     #[test]
     fn the_order_of_the_given_parents_changes_nothing(
-        ids in vec(0_u8..4, 0..10).prop_flat_map(|ids| (Just(ids.clone()), Just(ids).prop_shuffle())),
+        ids in vec(0_u8..3, 0..10).prop_flat_map(|ids| (Just(ids.clone()), Just(ids).prop_shuffle())),
     ) {
         let (ids, shuffled) = ids;
         let first = state_with(ids.into_iter().map(small_id).collect());
@@ -185,6 +185,28 @@ fn state_with(parents: Vec<OpId>) -> Operation {
         Vec::new(),
     )
     .expect("state à parents")
+}
+
+#[test]
+fn three_parents_are_constructed_and_four_are_refused() {
+    assert_eq!(MAX_PARENTS, 3);
+    let ids = |n: u8| (1..=n).map(small_id).collect::<Vec<_>>();
+    let state = |parents| {
+        Operation::new(
+            "/t1/c42/state/track/7f3a".parse().expect("nom conforme"),
+            parents,
+            Hlc::from_raw(HLC_2026),
+            PublicKey([0x11; 32]),
+            Priority::Routine,
+            Vec::new(),
+        )
+    };
+    assert_eq!(state(ids(3)).map(|op| op.parents().len()), Ok(3));
+    assert_eq!(state(ids(4)), Err(OperationError::TooManyParents(4)));
+    // Le compte est celui des parents distincts.
+    let mut with_duplicate = ids(3);
+    with_duplicate.push(small_id(1));
+    assert_eq!(state(with_duplicate).map(|op| op.parents().len()), Ok(3));
 }
 
 #[test]
@@ -339,6 +361,34 @@ fn an_observation_with_parents_is_refused() {
     }
 }
 
+#[test]
+fn three_parents_are_decoded_and_four_are_refused() {
+    let bytes = |ids: &[u8]| with_field(2, parents(ids));
+    assert_eq!(
+        Operation::decode(&bytes(&[1, 2, 3])).map(|op| op.parents().len()),
+        Ok(3)
+    );
+    assert_eq!(
+        Operation::decode(&bytes(&[1, 2, 3, 4])),
+        Err(CodecError::TooManyParents(4))
+    );
+    assert_eq!(
+        Operation::decode(&bytes(&[4, 3, 2, 1])),
+        Err(CodecError::TooManyParents(4))
+    );
+}
+
+#[test]
+fn a_name_of_41_bytes_is_refused_when_decoding() {
+    let name = |len: usize| text(&format!("/{}/c42/state/track/7f3a", "a".repeat(len - 22)));
+    let at_limit = with_field(1, name(40));
+    assert!(Operation::decode(&at_limit).is_ok());
+    assert_eq!(
+        Operation::decode(&with_field(1, name(41))),
+        Err(CodecError::Name(NameError::TooLong { len: 41 }))
+    );
+}
+
 /// Fausse l'opération de façon à violer exactement une règle.
 fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
     (
@@ -398,13 +448,47 @@ fn breaking_one_rule() -> impl Strategy<Value = (Vec<u8>, CodecError)> {
 
 proptest! {
     #[test]
+    fn more_than_three_distinct_parents_are_refused_whatever_the_way_in(
+        ids in btree_set(any::<[u8; 32]>(), 4..9),
+        turn in 0_usize..4,
+    ) {
+        let count = ids.len();
+        let mut given: Vec<OpId> = ids.iter().copied().map(OpId).collect();
+        given.rotate_left(turn);
+        let built = Operation::new(
+            "/t1/c42/state/track/7f3a".parse().expect("nom conforme"),
+            given,
+            Hlc::from_raw(HLC_2026),
+            PublicKey([0x11; 32]),
+            Priority::Routine,
+            Vec::new(),
+        );
+        prop_assert_eq!(built, Err(OperationError::TooManyParents(count)));
+        let wire = ids.into_iter().map(|id| Value::Bytes(id.to_vec())).collect();
+        let bytes = with_field(2, Value::Array(wire));
+        prop_assert_eq!(Operation::decode(&bytes), Err(CodecError::TooManyParents(count)));
+    }
+
+    #[test]
+    fn a_name_over_40_bytes_is_refused_when_decoding(extra in 1_usize..30) {
+        let len = 40 + extra;
+        let name = format!("/{}/c42/state/track/7f3a", "a".repeat(len - 22));
+        prop_assert_eq!(name.len(), len);
+        let bytes = with_field(1, text(&name));
+        prop_assert_eq!(
+            Operation::decode(&bytes),
+            Err(CodecError::Name(NameError::TooLong { len }))
+        );
+    }
+
+    #[test]
     fn any_broken_rule_is_refused((bytes, error) in breaking_one_rule()) {
         prop_assert_eq!(Operation::decode(&bytes), Err(error));
     }
 
     #[test]
     fn unsorted_parents_are_refused(
-        ids in btree_set(any::<[u8; 32]>(), 2..6).prop_map(Vec::from_iter).prop_shuffle(),
+        ids in btree_set(any::<[u8; 32]>(), 2..=3).prop_map(Vec::from_iter).prop_shuffle(),
     ) {
         prop_assume!(!ids.is_sorted());
         let parents = ids.into_iter().map(|id| Value::Bytes(id.to_vec())).collect();
@@ -480,7 +564,7 @@ fn a_value_of_another_shape_is_malformed() {
 
 /// Nom conforme dont un seul segment est faussé, avec l'erreur attendue.
 fn almost_conforming_name() -> impl Strategy<Value = (String, NameError)> {
-    let segment = "[a-z0-9_-]{1,64}";
+    let segment = "[a-z0-9_-]{1,7}";
     let names = [segment, segment, "obs|state|order", segment, segment];
     let forbidden = any::<char>().prop_filter(
         "caractère refusé",

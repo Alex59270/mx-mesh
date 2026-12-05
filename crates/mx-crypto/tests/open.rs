@@ -51,7 +51,7 @@ fn a_sealed_reference_operation_opens_with_its_op_id_and_unit_attestation() {
 }
 
 fn operation_by(author: PublicKey) -> impl Strategy<Value = Operation> {
-    let segment = "[a-z0-9_-]{1,64}";
+    let segment = "[a-z0-9_-]{1,7}";
     (
         any::<bool>(),
         [segment, segment, segment, segment],

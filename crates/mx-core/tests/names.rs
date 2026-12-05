@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use mx_core::{DataClass, EntityName, NameError};
+use mx_core::{DataClass, EntityName, NameError, MAX_NAME_LEN};
 use proptest::prelude::*;
 
 fn refusal(name: &str) -> NameError {
@@ -11,7 +11,7 @@ fn refusal(name: &str) -> NameError {
 
 #[test]
 fn accepts_the_names_of_the_glossary_and_of_d033() {
-    let registry = format!("/t1/_mx/state/key/{}", "0a".repeat(32));
+    let registry = format!("/t1/_mx/state/key/{}", "0a".repeat(8));
     for name in [
         "/t1/c42/obs/track/7f3a",
         "/t1/c42/state/track/7f3a",
@@ -59,13 +59,20 @@ fn refuses_an_empty_or_too_long_segment() {
     }
 }
 
+/// Nom de `len` octets, théâtre étiré : `/{théâtre}/c42/obs/track/7f3a`.
+fn name_of_len(len: usize) -> String {
+    let fixed = "/".len() + "/c42/obs/track/7f3a".len();
+    format!("/{}/c42/obs/track/7f3a", "a".repeat(len - fixed))
+}
+
 #[test]
-fn accepts_segments_of_64_characters() {
-    let longest = "a".repeat(64);
-    for index in [0, 1, 3, 4] {
-        let name = with_segment(index, &longest);
-        assert!(name.parse::<EntityName>().is_ok(), "{name}");
-    }
+fn accepts_a_name_of_40_bytes_and_refuses_one_of_41() {
+    assert_eq!(MAX_NAME_LEN, 40);
+    let at_limit = name_of_len(40);
+    assert_eq!(at_limit.len(), 40);
+    assert!(at_limit.parse::<EntityName>().is_ok());
+    let over = name_of_len(41);
+    assert_eq!(refusal(&over), NameError::TooLong { len: 41 });
 }
 
 #[test]
@@ -113,7 +120,7 @@ fn refuses_an_unknown_class() {
 
 /// Nom généré selon la grammaire des noms d'entité.
 fn any_name() -> impl Strategy<Value = (String, String, String)> {
-    let segment = "[a-z0-9_-]{1,64}";
+    let segment = "[a-z0-9_-]{1,7}";
     let class = prop::sample::select(vec!["obs", "state", "order"]);
     (segment, segment, class, segment, segment).prop_map(|(theatre, cell, class, kind, id)| {
         let name = format!("/{theatre}/{cell}/{class}/{kind}/{id}");
@@ -122,6 +129,13 @@ fn any_name() -> impl Strategy<Value = (String, String, String)> {
 }
 
 proptest! {
+    #[test]
+    fn refuses_every_name_over_40_bytes(extra in 1_usize..24) {
+        let name = name_of_len(MAX_NAME_LEN + extra);
+        let expected = NameError::TooLong { len: MAX_NAME_LEN + extra };
+        prop_assert_eq!(name.parse::<EntityName>(), Err(expected));
+    }
+
     #[test]
     fn accepts_every_name_of_the_grammar_and_reads_it_back((text, theatre, cell) in any_name()) {
         let name: EntityName = text.parse().unwrap();

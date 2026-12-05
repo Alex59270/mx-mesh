@@ -46,7 +46,7 @@ _À éviter_ : objet, ressource, enregistrement
 
 **Nom d'entité** (`EntityName`) :
 Identifiant unique d'une entité, `/theatre/cell/class/type/id`, 5 segments
-`[a-z0-9_-]{1,64}` (D-015). Porté par le champ `id` de l'opération (D-005).
+`[a-z0-9_-]{1,64}`, texte complet de 40 o au plus (D-015, D-092). Porté par le champ `id` de l'opération (D-005).
 _À éviter_ : Name, chemin, clé (sauf « clé Zenoh »), identifiant d'entité dans le code
 
 **Théâtre** (`theatre`) :

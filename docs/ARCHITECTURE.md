@@ -63,7 +63,7 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
 /theatre/cell/class/type/id        ex. /t1/c42/state/track/7f3a
 ```
 
-- 5 segments exactement ; chaque segment : `[a-z0-9_-]{1,64}` (D-015).
+- 5 segments exactement ; chaque segment : `[a-z0-9_-]{1,64}` (D-015) ; texte complet de 40 o au plus, `/` compris (D-092).
 - `class` ∈ `obs` | `state` | `order` (D-010).
 - Le nom est l'**identifiant d'entité**. La clé Zenoh correspondante est le même nom
   **sans le `/` initial** : Zenoh interdit les clés commençant par `/` ainsi que les

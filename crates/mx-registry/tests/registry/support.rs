@@ -46,10 +46,6 @@ impl Key {
     pub(crate) fn public(self) -> PublicKey {
         public_key(self.1)
     }
-
-    pub(crate) fn hex(self) -> &'static str {
-        self.1
-    }
 }
 
 pub(crate) fn hex_bytes(text: &str) -> Vec<u8> {
