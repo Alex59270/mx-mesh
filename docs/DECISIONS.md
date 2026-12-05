@@ -817,6 +817,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Amendée par D-087** : SHA-256(contexte ‖ données) remplace `derive_key` de BLAKE3 ;
   contextes inchangés ; aucun contexte ne doit être préfixe d'un autre.
+- **Amendée par D-098** : nouveau contexte `mx/v1/key-name`, empreinte de clé du nom de
+  registre : 8 premiers octets de SHA-256(`"mx/v1/key-name"` ‖ clé publique).
 - **Statut** : proposée (questions/02, T-3, tranché sans question ; précise D-005, D-019,
   D-020)
 - **Décision** (chaînes ASCII exactes) :
@@ -2117,8 +2119,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   32 o ne tient dans 40 o.
 - **Décision** :
   - nom : `/{théâtre}/_mx/state/key/{16 hexadécimaux minuscules}`, soit les 8 premiers
-    octets de l'empreinte SHA-256 de la clé visée (D-087), avec son propre contexte de
-    séparation de domaine (D-039), distinct de celui de l'empreinte d'auteur (D-085) ;
+    octets de SHA-256(`"mx/v1/key-name"` ‖ clé publique de 32 o) (D-087) ; ce contexte
+    s'ajoute à la liste de D-039 et reste distinct de celui de l'empreinte d'auteur
+    (D-085) ;
+  - l'empreinte est calculée par `mx-crypto` (fonction publique, constante de contexte à
+    côté des autres) ; `mx-registry` l'appelle, sans nouvelle dépendance ;
   - contenu (amende D-043) : enrôlement `{0: 0, 2: clé}`, révocation
     `{0: 1, 1: horizon, 2: clé}`, clé = 32 o bruts. Chaque opération se vérifie seule, même
     une révocation reçue avant son enrôlement ;
