@@ -51,7 +51,7 @@ pub(crate) fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let (format, decision) = match serde_json::from_str::<Value>(&input) {
-        Ok(payload) => judge(&payload, git_current_branch),
+        Ok(payload) => evaluate_with_format(&payload, git_current_branch),
         Err(_) => (Format::Gemini, Decision::Allow),
     };
     println!("{}", decision.to_json(format));
@@ -61,26 +61,24 @@ pub(crate) fn run() -> ExitCode {
 /// Évalue une charge utile `PreToolUse` sans effet de bord ; `current_branch` n'est appelé
 /// que si un `git push` cible implicitement la branche courante.
 #[cfg(test)]
-pub(crate) fn evaluate(
+pub(crate) fn evaluate_decision(
     payload: &Value,
     current_branch: impl Fn(&str) -> Option<String>,
 ) -> Decision {
-    judge(payload, current_branch).1
+    evaluate_with_format(payload, current_branch).1
 }
 
-/// Comme `evaluate`, avec le format de la charge utile pour répondre dans le même.
-fn judge(payload: &Value, current_branch: impl Fn(&str) -> Option<String>) -> (Format, Decision) {
+fn evaluate_with_format(
+    payload: &Value,
+    current_branch: impl Fn(&str) -> Option<String>,
+) -> (Format, Decision) {
     let (format, parsed) = parse_call(payload);
     let decision = match parsed {
         Err(reason) => Decision::Deny(reason),
         Ok(None) => Decision::Allow,
         Ok(Some(Call::Write(path))) => {
             if path_targets_docs_adr(payload_cwd(payload), path) {
-                Decision::Deny(
-                    "écriture interdite sous `docs/adr/` : les décisions vont dans \
-                     `docs/DECISIONS.md`"
-                        .to_owned(),
-                )
+                Decision::Deny(WRITE_TO_ADR_DENIED.to_owned())
             } else {
                 Decision::Allow
             }
@@ -92,51 +90,70 @@ fn judge(payload: &Value, current_branch: impl Fn(&str) -> Option<String>) -> (F
     (format, decision)
 }
 
+const WRITE_TO_ADR_DENIED: &str =
+    "écriture interdite sous `docs/adr/` : les décisions vont dans `docs/DECISIONS.md`";
+
 enum Call<'a> {
     Write(&'a str),
     Shell(&'a str),
 }
 
+type Parsed<'a> = Result<Option<Call<'a>>, String>;
+
 /// Détecte le format (Gemini `toolCall`, sinon Claude Code `tool_name`) et réduit l'appel à une
 /// écriture de fichier ou à une ligne de commande. `Ok(None)` : outil hors périmètre. `Err` :
-/// outil du périmètre de Claude Code dont un champ attendu manque, refusé dans le doute.
-fn parse_call(payload: &Value) -> (Format, Result<Option<Call<'_>>, String>) {
+/// outil du périmètre dont un champ attendu manque, refusé dans le doute.
+fn parse_call(payload: &Value) -> (Format, Parsed<'_>) {
     if let Some(tool_call) = payload.get("toolCall") {
-        let call = (|| {
-            let args = tool_call.get("args")?;
-            match tool_call.get("name").and_then(Value::as_str)? {
-                "write_file" | "edit_file" => {
-                    args.get("Path").and_then(Value::as_str).map(Call::Write)
-                }
-                "run_command" => args
-                    .get("CommandLine")
-                    .and_then(Value::as_str)
-                    .map(Call::Shell),
-                _ => None,
-            }
-        })();
-        return (Format::Gemini, Ok(call));
+        return (Format::Gemini, parse_gemini(tool_call));
     }
     let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else {
         return (Format::Gemini, Ok(None));
     };
-    let (field, is_write) = match tool {
-        "Write" | "Edit" => ("file_path", true),
-        "Bash" | "PowerShell" => ("command", false),
-        _ => return (Format::ClaudeCode, Ok(None)),
-    };
-    let value = payload
-        .get("tool_input")
-        .and_then(|input| input.get(field))
-        .and_then(Value::as_str);
-    let parsed = match value {
-        Some(value) if is_write => Ok(Some(Call::Write(value))),
-        Some(value) => Ok(Some(Call::Shell(value))),
-        None => Err(format!(
-            "appel `{tool}` illisible : champ `tool_input.{field}` absent, refusé dans le doute"
-        )),
+    let input = payload.get("tool_input");
+    let parsed = match tool {
+        "Write" | "Edit" => required(
+            tool,
+            input,
+            "tool_input.file_path",
+            "file_path",
+            Call::Write,
+        ),
+        "Bash" | "PowerShell" => {
+            required(tool, input, "tool_input.command", "command", Call::Shell)
+        }
+        _ => Ok(None),
     };
     (Format::ClaudeCode, parsed)
+}
+
+fn parse_gemini(tool_call: &Value) -> Parsed<'_> {
+    let args = tool_call.get("args");
+    match tool_call.get("name").and_then(Value::as_str) {
+        Some(tool @ ("write_file" | "edit_file")) => {
+            required(tool, args, "args.Path", "Path", Call::Write)
+        }
+        Some(tool @ "run_command") => {
+            required(tool, args, "args.CommandLine", "CommandLine", Call::Shell)
+        }
+        _ => Ok(None),
+    }
+}
+
+fn required<'a>(
+    tool: &str,
+    container: Option<&'a Value>,
+    label: &str,
+    field: &str,
+    make: fn(&'a str) -> Call<'a>,
+) -> Parsed<'a> {
+    container
+        .and_then(|value| value.get(field))
+        .and_then(Value::as_str)
+        .map(|value| Some(make(value)))
+        .ok_or_else(|| {
+            format!("appel `{tool}` illisible : champ `{label}` absent, refusé dans le doute")
+        })
 }
 
 fn payload_cwd(payload: &Value) -> &str {
@@ -742,11 +759,7 @@ fn check_write_to_adr(args: &[String], effective_cwd: &str) -> Option<String> {
             continue;
         }
         if path_targets_docs_adr(effective_cwd, candidate) {
-            return Some(
-                "écriture interdite sous `docs/adr/` : les décisions vont dans \
-                 `docs/DECISIONS.md`"
-                    .to_owned(),
-            );
+            return Some(WRITE_TO_ADR_DENIED.to_owned());
         }
     }
     None
@@ -812,7 +825,7 @@ mod tests {
                 "args": { "CommandLine": cmd }
             }
         });
-        evaluate(&payload, |_| branch.map(str::to_owned))
+        evaluate_decision(&payload, |_| branch.map(str::to_owned))
     }
 
     fn file_tool(name: &str, path: &str) -> Decision {
@@ -823,7 +836,7 @@ mod tests {
                 "args": { "Path": path }
             }
         });
-        evaluate(&payload, |_| None)
+        evaluate_decision(&payload, |_| None)
     }
 
     #[test]
@@ -990,7 +1003,7 @@ mod tests {
                 "args": { "CommandLine": "cd main-worktree && git push" }
             }
         });
-        let decision = evaluate(&payload, |dir| {
+        let decision = evaluate_decision(&payload, |dir| {
             let normalized = dir.replace('\\', "/");
             (normalized == "/repo/main-worktree").then(|| "main".to_owned())
         });
@@ -1010,7 +1023,7 @@ mod tests {
             }
         });
         let seen_dir = RefCell::new(None);
-        let decision = evaluate(&payload, |dir| {
+        let decision = evaluate_decision(&payload, |dir| {
             *seen_dir.borrow_mut() = Some(dir.to_owned());
             (dir == "/ws/main").then(|| "main".to_owned())
         });
@@ -1026,7 +1039,7 @@ mod tests {
             }
         });
         let seen_dir = RefCell::new(None);
-        let decision = evaluate(&payload_blank_first, |dir| {
+        let decision = evaluate_decision(&payload_blank_first, |dir| {
             *seen_dir.borrow_mut() = Some(dir.to_owned());
             Some("feat/x".to_owned())
         });
@@ -1042,7 +1055,7 @@ mod tests {
             }
         });
         let seen_dir = RefCell::new(None);
-        let _ = evaluate(&payload_none, |dir| {
+        let _ = evaluate_decision(&payload_none, |dir| {
             *seen_dir.borrow_mut() = Some(dir.to_owned());
             Some("feat/x".to_owned())
         });

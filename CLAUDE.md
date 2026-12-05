@@ -49,7 +49,7 @@ Toutes les 3 tranches **réalisées** (pas en numéros, D-052 ; ordre d'exécuti
 `docs/PLAN.md` §1) : `/improve-codebase-architecture` (nouvelles décisions + issues de
 refactor) et liste des menaces à jour, reportée dans `docs/SECURITE.md` (D-064).
 
-`docs/LIMITES.md` recense les limites connues (L-1 à L-10), la veille et l'audit : à lire au
+`docs/LIMITES.md` recense les limites connues (L-1 à L-11), la veille et l'audit : à lire au
 cadrage de chaque tranche, et à tenir à jour quand une limite est décidée ou écartée.
 
 `docs/questions/` est l'archive des cadrages faits avant l'adoption de `/grill-with-docs` ;
