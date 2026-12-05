@@ -504,8 +504,9 @@ _À éviter_ : annuaire, liste blanche, trousseau
 
 **Opération de registre** :
 Enrôlement ou révocation : opération `state`, priorité `Flash`, sur l'entité
-`/{theatre}/_mx/state/key/{clé en hexadécimal minuscule}` (D-029). Contenu : `{0: 0}` pour
-un enrôlement, `{0: 1, 1: horizon}` pour une révocation (D-043).
+`/{theatre}/_mx/state/key/{empreinte de la clé, 16 hexadécimaux minuscules}` (D-029, D-098).
+Contenu : `{0: 0, 2: clé}` pour un enrôlement, `{0: 1, 1: horizon, 2: clé}` pour une
+révocation (D-043, D-098).
 
 **Enrôlement** :
 Opération de registre, signée par une clé d'administration, qui autorise une clé de nœud
