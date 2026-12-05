@@ -26,9 +26,9 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
                      cargo run -p xtask -- check-hygiene \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
-                     cargo run -p xtask -- guard-hook
-                            cargo run -p xtask -- status
-                            cargo run -p xtask -- set-tier <low|med|high>";
+                     cargo run -p xtask -- guard-hook\n       \
+                     cargo run -p xtask -- status\n       \
+                     cargo run -p xtask -- set-tier <low|med|high>";
 
 #[derive(Clone, Copy)]
 enum Command {

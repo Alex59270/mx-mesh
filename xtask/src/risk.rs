@@ -131,9 +131,40 @@ fn git(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+fn base() -> &'static str {
+    if git(&["rev-parse", "--verify", "--quiet", "origin/main"]).is_ok() {
+        "origin/main"
+    } else {
+        "main"
+    }
+}
+
+fn add_untracked(merged: &mut BTreeMap<String, u64>) -> Result<(), String> {
+    let root = PathBuf::from(git(&["rev-parse", "--show-toplevel"])?.trim());
+    let listed = git(&[
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        "--full-name",
+    ])?;
+    for path in listed.split('\0').filter(|path| !path.is_empty()) {
+        let lines = match fs::read(root.join(path)) {
+            Ok(bytes) if bytes.contains(&0) => 0,
+            Ok(bytes) => u64::try_from(bytes.iter().filter(|byte| **byte == b'\n').count())
+                .unwrap_or(u64::MAX),
+            Err(_) => 0,
+        };
+        let total = merged.entry(path.to_owned()).or_insert(0_u64);
+        *total = total.saturating_add(lines);
+    }
+    Ok(())
+}
+
 fn changes() -> Result<BTreeMap<String, u64>, String> {
     let mut merged = BTreeMap::new();
-    for range in [&["main...HEAD"][..], &[][..], &["--cached"][..]] {
+    let committed = format!("{}...HEAD", base());
+    for range in [&[committed.as_str()][..], &[][..], &["--cached"][..]] {
         let mut args = vec!["diff", "--numstat", "-z", "--no-renames"];
         args.extend_from_slice(range);
         for record in git(&args)?.split('\0').filter(|record| !record.is_empty()) {
@@ -151,6 +182,7 @@ fn changes() -> Result<BTreeMap<String, u64>, String> {
             *total = total.saturating_add(lines);
         }
     }
+    add_untracked(&mut merged)?;
     Ok(merged)
 }
 

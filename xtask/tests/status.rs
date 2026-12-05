@@ -313,6 +313,37 @@ fn worktrees_have_separate_states() {
 }
 
 #[test]
+fn base_is_origin_main_when_the_local_main_is_behind() {
+    let dir = repo("origin-base");
+    let remote = dir.with_file_name("status-origin-base-remote.git");
+    if remote.exists() {
+        fs::remove_dir_all(&remote).expect("nettoyage");
+    }
+    fs::create_dir_all(&remote).expect("répertoire");
+    git(&remote, &["init", "-q", "--bare", "-b", "main"]);
+    git(
+        &dir,
+        &["remote", "add", "origin", remote.to_str().expect("utf-8")],
+    );
+    git(&dir, &["switch", "-q", "-c", "ahead", "main"]);
+    commit_file(&dir, "crates/mx-core/src/lib.rs", "//\n");
+    git(&dir, &["push", "-q", "origin", "ahead:main"]);
+    git(&dir, &["fetch", "-q", "origin"]);
+    git(&dir, &["switch", "-q", "work"]);
+    git(&dir, &["reset", "-q", "--hard", "origin/main"]);
+    commit_file(&dir, "docs/PLAN.md", "plan\n");
+    assert_level(&dir, "low");
+}
+
+#[test]
+fn untracked_sensitive_file_raises_the_level() {
+    let dir = repo("untracked");
+    commit_file(&dir, "docs/PLAN.md", "plan\n");
+    write(&dir, "crates/mx-core/src/new.rs", "//\n");
+    assert_level(&dir, "high");
+}
+
+#[test]
 fn outside_a_git_repository_status_fails() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("status-no-git");
     fs::create_dir_all(&dir).expect("répertoire");
