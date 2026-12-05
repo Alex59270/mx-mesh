@@ -5,7 +5,7 @@ use mx_core::{
 use mx_ports::Signer;
 
 pub(crate) const OP_ID_CONTEXT: &str = "mx/v1/op-id";
-const SIG_OP_CONTEXT: &[u8] = b"mx/v1/sig-op";
+pub(crate) const SIG_OP_CONTEXT: &[u8] = b"mx/v1/sig-op";
 
 /// Identifiant d'une opération : SHA-256 séparé par domaine de son encodage canonique.
 #[must_use]

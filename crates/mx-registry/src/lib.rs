@@ -26,22 +26,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use mx_core::{
     CodecError, DataClass, EntityName, Hlc, NameError, Priority, PublicKey, Value, VerifiedOp,
 };
-use mx_crypto::{KeyError, UsableKey};
+use mx_crypto::{key_fingerprint, KeyError, KeyFingerprint, UsableKey};
 
 const RESERVED_CELL: &str = "_mx";
 const KEY_TYPE: &str = "key";
 
-// Identifiant de remplissage : seul le théâtre est jugé par `EntityName` dans `Registry::new`.
-const PROBE_TARGET: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+const MAX_THEATRE_LEN: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RegistryError {
     #[error("théâtre refusé : {0}")]
     InvalidTheatre(NameError),
+    #[error("théâtre de {found} octets au lieu de {max} au plus")]
+    TheatreTooLong { max: usize, found: usize },
     #[error("théâtre {found:?} au lieu de {expected:?}")]
     ForeignTheatre { expected: String, found: String },
-    #[error("nom hors de `/{{théâtre}}/_mx/state/key/{{64 hexadécimaux minuscules}}` : {0:?}")]
+    #[error("nom hors de `/{{théâtre}}/_mx/state/key/{{16 hexadécimaux minuscules}}` : {0:?}")]
     MalformedName(EntityName),
     #[error("classe {0:?} au lieu de `state`")]
     WrongClass(DataClass),
@@ -52,9 +53,11 @@ pub enum RegistryError {
     #[error("contenu illisible : {0}")]
     InvalidContent(CodecError),
     #[error(
-        "contenu autre que l'enrôlement `{{0: 0}}` ou la révocation `{{0: 1, 1: horizon}}` : {0:?}"
+        "contenu autre que l'enrôlement `{{0: 0, 2: clé}}` ou la révocation `{{0: 1, 1: horizon, 2: clé}}` : {0:?}"
     )]
     UnknownContent(Value),
+    #[error("la clé {key:?} du contenu n'a pas l'empreinte du nom {name:?}")]
+    KeyMismatch { name: EntityName, key: PublicKey },
     #[error("clé visée refusée : {0}")]
     Key(#[from] KeyError),
     #[error("clé visée : clé d'administration : {0:?}")]
@@ -85,8 +88,16 @@ pub struct Registry {
 }
 
 enum Content {
-    Enrolment,
-    Revocation(Hlc),
+    Enrolment(PublicKey),
+    Revocation(PublicKey, Hlc),
+}
+
+impl Content {
+    fn key(&self) -> PublicKey {
+        match self {
+            Self::Enrolment(key) | Self::Revocation(key, _) => *key,
+        }
+    }
 }
 
 impl Registry {
@@ -95,12 +106,20 @@ impl Registry {
     /// # Errors
     ///
     /// [`RegistryError::InvalidTheatre`] si `theatre` n'est pas un segment de nom
-    /// (`[a-z0-9_-]{1,64}`).
+    /// (`[a-z0-9_-]{1,64}`) ; [`RegistryError::TheatreTooLong`] s'il fait plus de 8 octets.
     pub fn new(
         theatre: &str,
         anchor: impl IntoIterator<Item = PublicKey>,
     ) -> Result<Self, RegistryError> {
-        format!("/{theatre}/{RESERVED_CELL}/state/{KEY_TYPE}/{PROBE_TARGET}")
+        if theatre.len() > MAX_THEATRE_LEN {
+            return Err(RegistryError::TheatreTooLong {
+                max: MAX_THEATRE_LEN,
+                found: theatre.len(),
+            });
+        }
+        // Seul le théâtre est jugé ici : l'empreinte est un remplissage.
+        let probe = key_fingerprint(&PublicKey([0; 32]));
+        format!("/{theatre}/{RESERVED_CELL}/state/{KEY_TYPE}/{probe}")
             .parse::<EntityName>()
             .map_err(RegistryError::InvalidTheatre)?;
         Ok(Self {
@@ -127,7 +146,8 @@ impl Registry {
                 found: name.theatre().to_owned(),
             });
         }
-        let target = target_key(name).ok_or_else(|| RegistryError::MalformedName(name.clone()))?;
+        let fingerprint =
+            name_fingerprint(name).ok_or_else(|| RegistryError::MalformedName(name.clone()))?;
         if op.class() != DataClass::State {
             return Err(RegistryError::WrongClass(op.class()));
         }
@@ -138,15 +158,22 @@ impl Registry {
             return Err(RegistryError::AuthorOutsideAnchor(op.author()));
         }
         let content = check_content(op.payload())?;
+        let target = content.key();
+        if key_fingerprint(&target) != fingerprint {
+            return Err(RegistryError::KeyMismatch {
+                name: name.clone(),
+                key: target,
+            });
+        }
         check_usable(target)?;
         match content {
-            Content::Enrolment => {
+            Content::Enrolment(_) => {
                 if self.anchor.contains(&target) {
                     return Err(RegistryError::AdministrationKey(target));
                 }
                 self.keep_enrolment(target, op.author(), op.hlc());
             }
-            Content::Revocation(horizon) => self.keep_revocation(target, horizon),
+            Content::Revocation(_, horizon) => self.keep_revocation(target, horizon),
         }
         Ok(())
     }
@@ -219,8 +246,8 @@ impl Registry {
     }
 }
 
-/// Clé visée par un nom `/{théâtre}/_mx/{classe}/key/{64 hexadécimaux minuscules}`.
-fn target_key(name: &EntityName) -> Option<PublicKey> {
+/// Empreinte lue dans un nom `/{théâtre}/_mx/{classe}/key/{empreinte}`.
+fn name_fingerprint(name: &EntityName) -> Option<KeyFingerprint> {
     let mut parts = name.as_str().split('/').skip(1);
     let (_, Some(RESERVED_CELL), _, Some(KEY_TYPE), Some(id), None) = (
         parts.next(),
@@ -232,21 +259,7 @@ fn target_key(name: &EntityName) -> Option<PublicKey> {
     ) else {
         return None;
     };
-    let digits = id.as_bytes();
-    if digits.len() != 64
-        || !digits
-            .iter()
-            .all(|d| matches!(d, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return None;
-    }
-    let mut key = [0; 32];
-    let (pairs, _) = digits.as_chunks::<2>();
-    for (byte, pair) in key.iter_mut().zip(pairs) {
-        let pair = std::str::from_utf8(pair).ok()?;
-        *byte = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(PublicKey(key))
+    KeyFingerprint::from_hex(id)
 }
 
 fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
@@ -254,14 +267,19 @@ fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
     let Value::Map(map) = &value else {
         return Err(RegistryError::UnknownContent(value));
     };
+    let key = match map.get(&Value::Unsigned(2)) {
+        Some(Value::Bytes(bytes)) => <[u8; 32]>::try_from(bytes.as_slice()).ok().map(PublicKey),
+        _ => None,
+    };
     match (
+        key,
         map.len(),
         map.get(&Value::Unsigned(0)),
         map.get(&Value::Unsigned(1)),
     ) {
-        (1, Some(Value::Unsigned(0)), None) => Ok(Content::Enrolment),
-        (2, Some(Value::Unsigned(1)), Some(Value::Unsigned(horizon))) => {
-            Ok(Content::Revocation(Hlc::from_raw(*horizon)))
+        (Some(key), 2, Some(Value::Unsigned(0)), None) => Ok(Content::Enrolment(key)),
+        (Some(key), 3, Some(Value::Unsigned(1)), Some(Value::Unsigned(horizon))) => {
+            Ok(Content::Revocation(key, Hlc::from_raw(*horizon)))
         }
         _ => Err(RegistryError::UnknownContent(value)),
     }
