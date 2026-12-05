@@ -245,6 +245,31 @@ node.run().await?; // jusqu'à node.shutdown()
   d'écrire sous quel préfixe (`AccessPolicy`, tranche 5). D'ici là, toute clé enrôlée peut
   écrire partout : ne déployez pas hors d'un réseau de confiance.
 
+### Chiffrement par lien : prérequis de déploiement (D-089)
+
+mx v1 **ne chiffre pas**. Il signe chaque opération, ce qui prouve l'auteur et l'intégrité,
+pas la confidentialité. Sur le fil, un observateur lit en clair :
+
+- l'identifiant court du nom de l'entité (ou le nom complet, au choix par opération), la
+  priorité et l'HLC ;
+- l'empreinte d'auteur de 4 o.
+
+Les identifiants courts restent stables d'une opération à l'autre : une **analyse de trafic**
+reste possible. Un observateur peut suivre un nœud dans le temps et repérer le moment d'un
+`Flash`.
+
+Ce que vous devez faire :
+
+- Mettre en place un **chiffrement par lien** (AEAD à tag court, à la façon d'OSCORE ou de
+  Meshtastic) sous mx, dans le transport ou sous lui. C'est un prérequis de déploiement, au
+  même titre que la politique d'accès (R-8, `docs/PLAN.md`).
+- Compter son surcoût en plus du budget de trame : environ 9 à 17 o par trame (estimation,
+  D-089). Ces octets s'ajoutent à l'en-tête du transport ; `transport.frame_bytes` ne les
+  inclut pas (D-046).
+
+mx ne fournit pas ce chiffrement. Un chiffrement d'en-tête propre à mx est reporté à la
+tranche 15. La menace est inscrite dans `docs/SECURITE.md`.
+
 ## 10. Cycle de vie
 
 - **Démarrage** : `build()` ouvre le journal ; les opérations `state` encore sous garde

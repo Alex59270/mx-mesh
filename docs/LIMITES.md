@@ -19,7 +19,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | # | Limite | Gravité | Statut | Tranche concernée |
 |---|---|---|---|---|
 | L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau | 2 (gel du format) |
-| L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) | 2, 15 |
+| L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; close pour la tranche 2 (D-089) | 2, 15 |
 | L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) + nouveau | 3 à 5 |
 | L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau | 2, 4 |
 | L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) | 4 |
@@ -133,10 +133,10 @@ signature invalide (rejet), jamais une donnée mal attribuée.
 | 2 | Deux nœuds attribuent le même identifiant à deux noms, de part et d'autre d'une partition | haute si compteur | Identifiant **auto-certifiant** : `id = empreinte(nom complet)` tronquée ; aucune coordination |
 | 3 | Collision fabriquée par un nœud hostile (chercher un nom de même empreinte) | moyenne | 8 o (2⁶⁴ essais) plutôt que 6 o (2⁴⁸, faisable, estimation) ; deux noms vus pour un même identifiant → repli sur le nom complet pour cette entité |
 | 4 | Dictionnaire empoisonné (fausse correspondance annoncée) | moyenne | Supprimé par l'identifiant auto-certifiant : la correspondance se recalcule |
-| 5 | Un nœud capturé livre la carte de toute l'organisation s'il garde l'architecture globale | haute | Ne garder que les noms des entités reçues ou relayées ; stockage chiffré ; inscrire dans `docs/SECURITE.md` |
+| 5 | Un nœud capturé livre la carte de toute l'organisation s'il garde l'architecture globale | haute | Ne garder que les noms des entités reçues ou relayées ; stockage chiffré ; inscrire dans `docs/SECURITE.md`. **Traité (D-093)** : dictionnaire limité aux noms utiles, menace inscrite (M-2) ; stockage chiffré reporté |
 | 6 | Mémoire (≈ 30 o par nom, ≈ 3 Mo pour 100 000 entités, estimation) ; l'éviction ramène au risque 1 | faible | Éviction des entités inactives d'abord ; un nom oublié est redemandé |
 | 7 | La première opération paie le nom complet ; un nom long ne tient pas dans 196 o | moyenne | Longueur maximale de nom telle que la forme complète tienne, ou définition envoyée juste avant |
-| 8 | Un identifiant stable reste traçable ; la définition passe en clair une fois | faible | Inchangé par rapport à aujourd'hui ; traité par L-2 |
+| 8 | Un identifiant stable reste traçable ; la définition passe en clair une fois | faible | Inchangé par rapport à aujourd'hui ; traité par L-2. **Traité (D-089)** : chiffrement par lien en prérequis de déploiement (M-1) |
 | 9 | Nouvel état dans le cœur, cas limites | faible | Proptest et scénarios `mx-sim` à dictionnaires désynchronisés |
 
 **Recommandation.** Identifiant de 8 o = empreinte tronquée du nom complet, avec la même
@@ -162,6 +162,10 @@ P25-SCHNEIER]. La parade classique est la sécurité du flux de trafic (masquer 
 propriétés des messages) [TRAFFIC-ANALYSIS].
 
 **Pistes.**
+
+**Statut (D-089, 2026-12-01) : close pour la tranche 2.** mx v1 ne chiffre pas. Les pistes 1
+et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (`docs/INTEGRATION.md`
+§9), la menace est inscrite (`docs/SECURITE.md`, M-1). La piste 2 est reportée à la tranche 15.
 
 1. Faire d'un chiffrement **par lien** (clé de réseau) un prérequis de déploiement, au même
    titre que R-8 ; mesurer son coût (de l'ordre de 16 o de tag par trame, estimation).
