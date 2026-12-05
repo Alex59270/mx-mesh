@@ -563,6 +563,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : une seule entité de registre par théâtre (toutes les écritures
   concurrentes de registre dans un DAG) ; une nouvelle classe système (une quatrième classe
   dans D-010 et un cas particulier dans chaque composant).
+- **Amendée par D-098** : le nom porte l'empreinte de la clé sur 64 bits, plus la clé
+  complète, pour tenir dans les 40 o de D-092.
 - **Conséquences** : un nom d'environ 83 octets, acceptable pour des opérations rares. Le
   registre est propre à un théâtre ; un registre commun à plusieurs théâtres est hors
   périmètre.
@@ -899,6 +901,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     violation est une erreur et rien n'est retenu ;
   - contenu, en forme canonique (D-021), map à clés entières : enrôlement `{0: 0}` ;
     révocation `{0: 1, 1: horizon}` (HLC brut, uint). Clé ou valeur inconnue : rejet ;
+  - **amendée par D-098** : nom `/{théâtre}/_mx/state/key/{16 hexadécimaux}` ; le contenu
+    porte la clé visée complète (`2: clé`) dans l'enrôlement et dans la révocation ;
   - le registre conserve toutes les opérations de registre bien formées et évalue la
     validité à la requête : un enrôlement compte si son auteur n'est pas révoqué à son HLC ;
     une révocation compte toujours ; plusieurs révocations : plus petit horizon ;
@@ -2103,3 +2107,29 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     les mesure.
 - **Alternatives écartées** : rouvrir D-088 sans décision ; geler au meilleur résultat ;
   date butoir ; contribuer à p2panda ou iroh-docs plutôt que poursuivre mx.
+
+## D-098 : nom de registre par empreinte de clé sur 64 bits, clé complète dans le contenu
+
+- **Statut** : acceptée (reprise du cadrage de la tranche 2, #77, 2026-12-05)
+- **Contexte** : D-029 nomme l'entité de registre avec la clé publique en 64 hexadécimaux :
+  `/t1/_mx/state/key/…` fait 82 o. D-092 borne tout nom d'entité à 40 o, texte complet, et
+  ses conséquences exigent que les noms de `_mx` y tiennent. Aucun codage texte d'une clé de
+  32 o ne tient dans 40 o.
+- **Décision** :
+  - nom : `/{théâtre}/_mx/state/key/{16 hexadécimaux minuscules}`, soit les 8 premiers
+    octets de l'empreinte SHA-256 de la clé visée (D-087), avec son propre contexte de
+    séparation de domaine (D-039), distinct de celui de l'empreinte d'auteur (D-085) ;
+  - contenu (amende D-043) : enrôlement `{0: 0, 2: clé}`, révocation
+    `{0: 1, 1: horizon, 2: clé}`, clé = 32 o bruts. Chaque opération se vérifie seule, même
+    une révocation reçue avant son enrôlement ;
+  - le registre contrôle que l'empreinte de la clé du contenu égale le segment du nom ;
+    sinon rejet. Une collision d'empreinte n'est donc jamais une fausse attribution ;
+  - la borne de 40 o se mesure sur le texte complet, `/` compris ; la borne de 64 o par
+    segment est conservée.
+- **Alternatives écartées** : empreinte de 88 bits (théâtre limité à 2 o) ; exempter `_mx`
+  de la borne de 40 o (validation de `EntityName` non uniforme, première opération de
+  registre fragmentée) ; clé seulement dans l'enrôlement (la révocation attendrait son
+  enrôlement) ; renommage dans #77 (deux crates dans une PR).
+- **Conséquences** : un nom de théâtre fait au plus 8 o, pour que le nom de registre tienne
+  dans 40 o (32 o + théâtre). Le renommage est une issue de `mx-registry` qui bloque #77 ;
+  vecteurs de référence du registre régénérés ; GLOSSARY et ARCHITECTURE mis à jour.
