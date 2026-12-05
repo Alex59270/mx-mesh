@@ -1,0 +1,992 @@
+//! Garde-fou `PreToolUse` d'Antigravity (`.agents/hooks.json`) :
+//! bloque `gh pr merge`, `gh api .../merge(s)`, `git push` vers `main`, et toute écriture
+//! sous `docs/adr/`. Répond toujours en JSON sur une seule ligne avec le code de sortie 0.
+
+use std::io::{self, Read};
+use std::path::Path;
+use std::process::{Command, ExitCode};
+
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Decision {
+    Allow,
+    Deny(String),
+}
+
+impl Decision {
+    fn to_json(&self) -> String {
+        match self {
+            Self::Allow => r#"{"decision":"allow"}"#.to_owned(),
+            Self::Deny(reason) => json!({ "decision": "deny", "reason": reason }).to_string(),
+        }
+    }
+}
+
+/// Point d'entrée de `xtask guard-hook` : lit la charge utile JSON sur `stdin` et écrit la
+/// décision JSON sur `stdout` en sortant toujours avec `ExitCode::SUCCESS`. Reste volontairement
+/// fail-open sur `stdin`/JSON illisible pour ne pas bloquer le harnais si le schéma évolue.
+pub(crate) fn run() -> ExitCode {
+    let mut input = String::new();
+    if io::stdin().read_to_string(&mut input).is_err() {
+        println!("{}", Decision::Allow.to_json());
+        return ExitCode::SUCCESS;
+    }
+    let decision = match serde_json::from_str::<Value>(&input) {
+        Ok(payload) => evaluate(&payload, git_current_branch),
+        Err(_) => Decision::Allow,
+    };
+    println!("{}", decision.to_json());
+    ExitCode::SUCCESS
+}
+
+/// Évalue une charge utile `PreToolUse` sans effet de bord ; `current_branch` n'est appelé
+/// que si un `git push` cible implicitement la branche courante.
+pub(crate) fn evaluate(
+    payload: &Value,
+    current_branch: impl Fn(&str) -> Option<String>,
+) -> Decision {
+    let Some(tool_call) = payload.get("toolCall") else {
+        return Decision::Allow;
+    };
+    let Some(tool_name) = tool_call.get("name").and_then(Value::as_str) else {
+        return Decision::Allow;
+    };
+    let Some(args) = tool_call.get("args") else {
+        return Decision::Allow;
+    };
+    let cwd = payload_cwd(payload);
+
+    match tool_name {
+        "write_file" | "edit_file" => {
+            if let Some(path) = args.get("Path").and_then(Value::as_str) {
+                if targets_docs_adr(path) {
+                    return Decision::Deny(
+                        "écriture interdite sous `docs/adr/` : les décisions vont dans \
+                         `docs/DECISIONS.md`"
+                            .to_owned(),
+                    );
+                }
+            }
+            Decision::Allow
+        }
+        "run_command" => {
+            let Some(command_line) = args.get("CommandLine").and_then(Value::as_str) else {
+                return Decision::Allow;
+            };
+            evaluate_command(command_line, cwd, &current_branch)
+        }
+        _ => Decision::Allow,
+    }
+}
+
+fn payload_cwd(payload: &Value) -> &str {
+    if let Some(cwd) = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        return cwd;
+    }
+    if let Some(paths) = payload.get("workspacePaths").and_then(Value::as_array) {
+        if let Some(first) = paths
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|s| !s.trim().is_empty())
+        {
+            return first;
+        }
+    }
+    "."
+}
+
+const MAX_SUBSHELL_DEPTH: usize = 4;
+
+fn evaluate_command(
+    command_line: &str,
+    cwd: &str,
+    current_branch: &impl Fn(&str) -> Option<String>,
+) -> Decision {
+    evaluate_command_with_depth(command_line, cwd, current_branch, 0)
+}
+
+fn evaluate_command_with_depth(
+    command_line: &str,
+    cwd: &str,
+    current_branch: &impl Fn(&str) -> Option<String>,
+    depth: usize,
+) -> Decision {
+    let mut effective_cwd = cwd.to_owned();
+    for segment in split_shell_segments(command_line) {
+        if let Some(reason) = check_redirection_to_adr(&segment, &effective_cwd) {
+            return Decision::Deny(reason);
+        }
+        let tokens = strip_leading_wrappers(&segment);
+        let Some((program, rest)) = tokens.split_first() else {
+            continue;
+        };
+        let exe = executable_name(program);
+        if is_cd_command(&exe) {
+            if let Some(dir) = cd_target(rest) {
+                effective_cwd = resolve_cwd(&effective_cwd, dir);
+            }
+            continue;
+        }
+        if depth < MAX_SUBSHELL_DEPTH {
+            if let Some(inner) = extract_subshell_command(&exe, rest) {
+                if let Decision::Deny(reason) =
+                    evaluate_command_with_depth(&inner, &effective_cwd, current_branch, depth + 1)
+                {
+                    return Decision::Deny(reason);
+                }
+                continue;
+            }
+        }
+        if exe == "gh" {
+            if let Some(reason) = check_gh(rest) {
+                return Decision::Deny(reason);
+            }
+        } else if exe == "git" {
+            if let Some(reason) = check_git(rest, &effective_cwd, current_branch) {
+                return Decision::Deny(reason);
+            }
+        } else if is_write_command(&exe) {
+            if let Some(reason) = check_write_to_adr(rest, &effective_cwd) {
+                return Decision::Deny(reason);
+            }
+        }
+    }
+    Decision::Allow
+}
+
+fn is_cd_command(exe: &str) -> bool {
+    matches!(exe, "cd" | "chdir" | "set-location" | "sl" | "pushd")
+}
+
+fn cd_target(args: &[String]) -> Option<&str> {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return args.get(i + 1).map(String::as_str);
+        }
+        if arg.eq_ignore_ascii_case("-path") || arg.eq_ignore_ascii_case("-literalpath") {
+            return args.get(i + 1).map(String::as_str);
+        }
+        if arg == "-" {
+            return None;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some(arg);
+    }
+    None
+}
+
+fn extract_subshell_command(exe: &str, args: &[String]) -> Option<String> {
+    match exe {
+        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" => {
+            let mut i = 0;
+            while i < args.len() {
+                let arg = args[i].as_str();
+                if arg == "--" {
+                    return None;
+                }
+                if arg == "-o" || arg == "+o" {
+                    i += 2;
+                    continue;
+                }
+                if arg == "-c"
+                    || (arg.starts_with('-')
+                        && !arg.starts_with("--")
+                        && arg[1..].bytes().all(|b| b.is_ascii_alphabetic())
+                        && arg[1..].contains('c'))
+                {
+                    return args.get(i + 1).cloned();
+                }
+                i += 1;
+            }
+            None
+        }
+        "cmd" => {
+            for (i, arg) in args.iter().enumerate() {
+                if arg.eq_ignore_ascii_case("/c") || arg.eq_ignore_ascii_case("/k") {
+                    let rest = &args[i + 1..];
+                    return (!rest.is_empty()).then(|| rest.join(" "));
+                }
+            }
+            None
+        }
+        "powershell" | "pwsh" => {
+            for (i, arg) in args.iter().enumerate() {
+                if arg.eq_ignore_ascii_case("-c")
+                    || arg.eq_ignore_ascii_case("-command")
+                    || arg.eq_ignore_ascii_case("/c")
+                    || arg.eq_ignore_ascii_case("/command")
+                {
+                    let rest = &args[i + 1..];
+                    return (!rest.is_empty()).then(|| rest.join(" "));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Découpe une ligne shell en segments séparés par `;`, `&&`, `||`, `|`, `&`, `(`, `)`, `` ` ``
+/// et retours à la ligne, tout en respectant les guillemets simples et doubles et en isolant
+/// les opérateurs de redirection `>` / `>>`.
+fn split_shell_segments(input: &str) -> Vec<Vec<String>> {
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut current_segment: Vec<String> = Vec::new();
+    let mut current_token = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+
+    let flush_token = |token: &mut String, segment: &mut Vec<String>| {
+        if !token.is_empty() {
+            segment.push(std::mem::take(token));
+        }
+    };
+    let flush_segment =
+        |token: &mut String, segment: &mut Vec<String>, segments: &mut Vec<Vec<String>>| {
+            flush_token(token, segment);
+            if !segment.is_empty() {
+                segments.push(std::mem::take(segment));
+            }
+        };
+
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current_token.push(ch);
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            if ch == '\\' && chars.get(i + 1) == Some(&'"') {
+                current_token.push('"');
+                i += 2;
+                continue;
+            }
+            if ch == '"' {
+                in_double = false;
+            } else {
+                current_token.push(ch);
+            }
+            i += 1;
+            continue;
+        }
+        match ch {
+            '\'' => {
+                in_single = true;
+                i += 1;
+            }
+            '"' => {
+                in_double = true;
+                i += 1;
+            }
+            ';' | '|' | '&' | '\n' | '\r' | '(' | ')' | '`' => {
+                // `>` précédé de `&` (ex. `&>`) reste traité avec la redirection.
+                if ch == '&' && chars.get(i + 1) == Some(&'>') {
+                    flush_token(&mut current_token, &mut current_segment);
+                    if chars.get(i + 2) == Some(&'>') {
+                        current_segment.push("&>>".to_owned());
+                        i += 3;
+                    } else {
+                        current_segment.push("&>".to_owned());
+                        i += 2;
+                    }
+                } else {
+                    flush_segment(&mut current_token, &mut current_segment, &mut segments);
+                    i += 1;
+                }
+            }
+            '>' => {
+                flush_token(&mut current_token, &mut current_segment);
+                if chars.get(i + 1) == Some(&'>') {
+                    current_segment.push(">>".to_owned());
+                    i += 2;
+                } else {
+                    current_segment.push(">".to_owned());
+                    i += 1;
+                }
+            }
+            c if c.is_whitespace() => {
+                flush_token(&mut current_token, &mut current_segment);
+                i += 1;
+            }
+            _ => {
+                current_token.push(ch);
+                i += 1;
+            }
+        }
+    }
+    flush_segment(&mut current_token, &mut current_segment, &mut segments);
+    segments
+}
+
+fn strip_leading_wrappers(segment: &[String]) -> &[String] {
+    let mut idx = 0;
+    while idx < segment.len() {
+        let token = segment[idx].as_str();
+        if token == "$" || token == "command" || token == "sudo" {
+            idx += 1;
+            continue;
+        }
+        if token == "env" {
+            idx += 1;
+            while idx < segment.len()
+                && (segment[idx].starts_with('-') || is_env_assignment(&segment[idx]))
+            {
+                idx += 1;
+            }
+            continue;
+        }
+        if is_env_assignment(token) {
+            idx += 1;
+            continue;
+        }
+        break;
+    }
+    &segment[idx..]
+}
+
+fn is_env_assignment(token: &str) -> bool {
+    let Some((name, _)) = token.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && !name.as_bytes()[0].is_ascii_digit()
+}
+
+fn executable_name(token: &str) -> String {
+    let basename = token
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(token)
+        .to_ascii_lowercase();
+    for suffix in [".exe", ".cmd", ".bat", ".ps1"] {
+        if let Some(stripped) = basename.strip_suffix(suffix) {
+            return stripped.to_owned();
+        }
+    }
+    basename
+}
+
+fn check_gh(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    let mut subcommand_idx = None;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if matches!(arg, "-R" | "--repo" | "--hostname") {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        subcommand_idx = Some(i);
+        break;
+    }
+    let idx = subcommand_idx?;
+    let subcommand = args[idx].to_ascii_lowercase();
+    let rest = &args[idx + 1..];
+
+    if subcommand == "pr" {
+        let mut j = 0;
+        while j < rest.len() {
+            let arg = rest[j].as_str();
+            if matches!(arg, "-R" | "--repo" | "--hostname") {
+                j += 2;
+                continue;
+            }
+            if arg.starts_with('-') {
+                j += 1;
+                continue;
+            }
+            if arg.eq_ignore_ascii_case("merge") {
+                return Some(
+                    "`gh pr merge` est interdit : seul l'utilisateur fusionne les PR".to_owned(),
+                );
+            }
+            break;
+        }
+    } else if subcommand == "api" {
+        let mut j = 0;
+        while j < rest.len() {
+            let arg = rest[j].as_str();
+            if matches!(
+                arg,
+                "-X" | "--method"
+                    | "-H"
+                    | "--header"
+                    | "-f"
+                    | "--raw-field"
+                    | "-F"
+                    | "--field"
+                    | "-q"
+                    | "--jq"
+                    | "-t"
+                    | "--template"
+                    | "--input"
+                    | "--cache"
+                    | "--hostname"
+                    | "-R"
+                    | "--repo"
+                    | "-p"
+                    | "--preview"
+            ) {
+                j += 2;
+                continue;
+            }
+            if arg.starts_with('-') {
+                j += 1;
+                continue;
+            }
+            if gh_api_targets_merge(arg) {
+                return Some(format!(
+                    "`gh api {arg}` est interdit : seul l'utilisateur fusionne les PR"
+                ));
+            }
+            j += 1;
+        }
+    }
+    None
+}
+
+fn gh_api_targets_merge(endpoint: &str) -> bool {
+    let cleaned = endpoint
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(endpoint)
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    cleaned == "merge"
+        || cleaned == "merges"
+        || cleaned.ends_with("/merge")
+        || cleaned.ends_with("/merges")
+}
+
+fn check_git(
+    args: &[String],
+    cwd: &str,
+    current_branch: &impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut effective_cwd = cwd.to_owned();
+    let mut i = 0;
+    let mut subcommand_idx = None;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "-C" {
+            if let Some(dir) = args.get(i + 1) {
+                effective_cwd = resolve_cwd(&effective_cwd, dir);
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(dir) = arg.strip_prefix("-C") {
+            if !dir.is_empty() {
+                effective_cwd = resolve_cwd(&effective_cwd, dir);
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(
+            arg,
+            "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--config-env"
+        ) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        subcommand_idx = Some(i);
+        break;
+    }
+
+    let idx = subcommand_idx?;
+    if !args[idx].eq_ignore_ascii_case("push") {
+        return None;
+    }
+
+    let push_args = &args[idx + 1..];
+    let mut positional: Vec<&str> = Vec::new();
+    let mut has_repo_flag = false;
+    let mut end_of_flags = false;
+    let mut j = 0;
+
+    while j < push_args.len() {
+        let arg = push_args[j].as_str();
+        if !end_of_flags {
+            if arg == "--" {
+                end_of_flags = true;
+                j += 1;
+                continue;
+            }
+            if matches!(arg, "--all" | "--branches" | "--mirror") {
+                return Some(format!(
+                    "`git push {arg}` est interdit : il peut pousser sur `main`"
+                ));
+            }
+            if arg == "--repo" {
+                has_repo_flag = true;
+                j += 2;
+                continue;
+            }
+            if arg.starts_with("--repo=") {
+                has_repo_flag = true;
+                j += 1;
+                continue;
+            }
+            if matches!(arg, "-o" | "--push-option" | "--receive-pack" | "--exec") {
+                j += 2;
+                continue;
+            }
+            if arg.starts_with('-') {
+                j += 1;
+                continue;
+            }
+        }
+        positional.push(arg);
+        j += 1;
+    }
+
+    let refspecs: &[&str] = if has_repo_flag {
+        &positional
+    } else if positional.len() >= 2 {
+        &positional[1..]
+    } else {
+        &[]
+    };
+
+    if refspecs.is_empty() {
+        if current_branch(&effective_cwd).as_deref() == Some("main") {
+            return Some(
+                "`git push` depuis la branche `main` est interdit : pousser sur une branche \
+                 dédiée"
+                    .to_owned(),
+            );
+        }
+        return None;
+    }
+
+    for spec in refspecs {
+        if refspec_targets_main(spec, &effective_cwd, current_branch) {
+            return Some(format!(
+                "`git push` ciblant `main` (`{spec}`) est interdit : seul l'utilisateur \
+                 fusionne sur `main`"
+            ));
+        }
+    }
+    None
+}
+
+fn resolve_cwd(base: &str, dir: &str) -> String {
+    let dir_path = Path::new(dir);
+    if dir_path.is_absolute() {
+        dir.to_owned()
+    } else {
+        Path::new(base)
+            .join(dir_path)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+fn refspec_targets_main(
+    spec: &str,
+    cwd: &str,
+    current_branch: &impl Fn(&str) -> Option<String>,
+) -> bool {
+    let spec = spec.strip_prefix('+').unwrap_or(spec);
+    if let Some((_, dst)) = spec.split_once(':') {
+        return dst == "main" || dst == "refs/heads/main";
+    }
+    if spec == "main" || spec == "refs/heads/main" {
+        return true;
+    }
+    if spec == "HEAD" {
+        return current_branch(cwd).as_deref() == Some("main");
+    }
+    false
+}
+
+fn check_redirection_to_adr(segment: &[String], effective_cwd: &str) -> Option<String> {
+    for (idx, token) in segment.iter().enumerate() {
+        if matches!(token.as_str(), ">" | ">>" | "&>" | "&>>") {
+            if let Some(target) = segment.get(idx + 1) {
+                if path_targets_docs_adr(effective_cwd, target) {
+                    return Some(
+                        "redirection interdite sous `docs/adr/` : les décisions vont dans \
+                         `docs/DECISIONS.md`"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_write_command(exe: &str) -> bool {
+    matches!(
+        exe,
+        "mkdir"
+            | "md"
+            | "new-item"
+            | "ni"
+            | "set-content"
+            | "sc"
+            | "add-content"
+            | "ac"
+            | "out-file"
+            | "touch"
+            | "cp"
+            | "copy"
+            | "copy-item"
+            | "cpi"
+            | "mv"
+            | "move"
+            | "move-item"
+            | "mi"
+            | "tee"
+            | "tee-object"
+            | "install"
+            | "dd"
+    )
+}
+
+fn check_write_to_adr(args: &[String], effective_cwd: &str) -> Option<String> {
+    for arg in args {
+        let (has_eq, candidate) = match arg.split_once('=') {
+            Some((_, rhs)) => (true, rhs),
+            None => (false, arg.as_str()),
+        };
+        if !has_eq && candidate.starts_with('-') {
+            continue;
+        }
+        if path_targets_docs_adr(effective_cwd, candidate) {
+            return Some(
+                "écriture interdite sous `docs/adr/` : les décisions vont dans \
+                 `docs/DECISIONS.md`"
+                    .to_owned(),
+            );
+        }
+    }
+    None
+}
+
+fn path_targets_docs_adr(effective_cwd: &str, raw: &str) -> bool {
+    targets_docs_adr(raw) || targets_docs_adr(&resolve_cwd(effective_cwd, raw))
+}
+
+fn targets_docs_adr(raw: &str) -> bool {
+    let normalized = raw.replace('\\', "/").to_ascii_lowercase();
+    let mut parts: Vec<&str> = Vec::new();
+    for segment in normalized.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if parts
+                    .last()
+                    .is_some_and(|last| *last != ".." && !last.ends_with(':'))
+                {
+                    parts.pop();
+                } else {
+                    parts.push("..");
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.windows(2).any(|pair| pair == ["docs", "adr"])
+}
+
+fn git_current_branch(dir: &str) -> Option<String> {
+    let output = Command::new("git")
+        .args(["-C", dir, "symbolic-ref", "--short", "HEAD"])
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let branch = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !branch.is_empty() {
+            return Some(branch);
+        }
+    }
+    let output = Command::new("git")
+        .args(["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let branch = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!branch.is_empty() && branch != "HEAD").then_some(branch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_cmd(cmd: &str, branch: Option<&str>) -> Decision {
+        let payload = json!({
+            "cwd": "/repo",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": cmd }
+            }
+        });
+        evaluate(&payload, |_| branch.map(str::to_owned))
+    }
+
+    fn file_tool(name: &str, path: &str) -> Decision {
+        let payload = json!({
+            "cwd": "/repo",
+            "toolCall": {
+                "name": name,
+                "args": { "Path": path }
+            }
+        });
+        evaluate(&payload, |_| None)
+    }
+
+    #[test]
+    fn denies_gh_pr_merge_and_gh_api_merge() {
+        for cmd in [
+            "gh pr merge",
+            "gh pr merge 42 --squash",
+            "gh -R owner/repo pr merge 12",
+            "gh --repo=owner/repo pr merge",
+            "echo ok && gh pr merge 1",
+            "gh api repos/owner/repo/pulls/1/merge -X PUT",
+            "gh api -X PUT /repos/o/r/pulls/9/merge?sha=abc",
+            "gh api repos/o/r/merges -X POST",
+        ] {
+            assert!(
+                matches!(run_cmd(cmd, Some("feat/x")), Decision::Deny(_)),
+                "devait bloquer : {cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn allows_safe_gh_commands() {
+        for cmd in [
+            "gh pr create --title \"merge fix\"",
+            "gh pr list",
+            "gh api repos/o/r/issues/1/comments -f body=\"ready to /merge\"",
+        ] {
+            assert_eq!(run_cmd(cmd, Some("main")), Decision::Allow, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn denies_git_push_to_main_explicit_and_implicit() {
+        for (cmd, branch) in [
+            ("git push origin main", Some("feat/x")),
+            ("git push origin HEAD:main", Some("feat/x")),
+            ("git push origin HEAD:refs/heads/main", Some("feat/x")),
+            ("git push --force-with-lease origin main", Some("feat/x")),
+            ("git push origin +HEAD:main", Some("feat/x")),
+            ("git push origin :main", Some("feat/x")),
+            ("git push --all", Some("feat/x")),
+            ("git push --branches", Some("feat/x")),
+            ("git push --branches origin", Some("feat/x")),
+            ("git push --mirror origin", Some("feat/x")),
+            ("git push", Some("main")),
+            ("git push origin", Some("main")),
+            ("git push -u origin", Some("main")),
+            ("git push origin HEAD", Some("main")),
+            ("git -C sub push", Some("main")),
+        ] {
+            assert!(
+                matches!(run_cmd(cmd, branch), Decision::Deny(_)),
+                "devait bloquer : {cmd} (branch={branch:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn allows_safe_git_push() {
+        for (cmd, branch) in [
+            ("git push origin feature-branch", Some("main")),
+            ("git push origin HEAD:feature", Some("main")),
+            ("git push", Some("feat/lint")),
+            ("git push -u origin", Some("feat/lint")),
+            ("git commit -m \"git push origin main\"", Some("main")),
+        ] {
+            assert_eq!(run_cmd(cmd, branch), Decision::Allow, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn denies_writes_under_docs_adr() {
+        for (tool, path) in [
+            ("write_file", "docs/adr/001.md"),
+            ("edit_file", r"C:\repo\docs\adr\001.md"),
+            ("write_file", "./docs/adr/002-choice.md"),
+            ("write_file", "docs/./adr/001.md"),
+            ("write_file", "docs//adr/001.md"),
+            ("write_file", "docs/x/../adr/001.md"),
+            ("edit_file", r"C:\repo\docs\x\..\adr\001.md"),
+        ] {
+            assert!(
+                matches!(file_tool(tool, path), Decision::Deny(_)),
+                "devait bloquer {tool} {path}"
+            );
+        }
+        for safe_path in [
+            "docs/DECISIONS.md",
+            "docs/adr/../DECISIONS.md",
+            "docs/adr-notes/001.md",
+        ] {
+            assert_eq!(
+                file_tool("write_file", safe_path),
+                Decision::Allow,
+                "{safe_path}"
+            );
+        }
+
+        for cmd in [
+            "echo test > docs/adr/001.md",
+            "echo test >>docs/adr/001.md",
+            "echo test > docs/./adr/001.md",
+            "echo test > docs/x/../adr/001.md",
+            "mkdir -p docs/adr",
+            r"New-Item docs\adr\001.md",
+            "Set-Content -Path docs/adr/001.md -Value x",
+            "touch docs/adr/001.md",
+            "tee docs/adr/001.md",
+            "cd docs && echo x > adr/001.md",
+            "Set-Location docs; New-Item adr/001.md",
+            "Set-Location -Path docs; Set-Content -Path adr/001.md -Value x",
+            "cd docs/adr && touch 001.md",
+        ] {
+            assert!(
+                matches!(run_cmd(cmd, Some("feat/x")), Decision::Deny(_)),
+                "devait bloquer : {cmd}"
+            );
+        }
+        for safe_cmd in [
+            "cat docs/DECISIONS.md",
+            "cd docs && echo x > DECISIONS.md",
+            "cd docs/adr && echo x > ../DECISIONS.md",
+        ] {
+            assert_eq!(
+                run_cmd(safe_cmd, Some("feat/x")),
+                Decision::Allow,
+                "{safe_cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn denies_forbidden_commands_inside_subshells_and_after_cd() {
+        for cmd in [
+            r#"bash -c "git push origin main""#,
+            r#"sh -lc "gh pr merge 1""#,
+            r#"cmd /c "git push origin main""#,
+            r#"powershell -NoProfile -Command "gh pr merge""#,
+            r#"powershell -Command gh pr merge 42"#,
+            r#"pwsh -c "echo x > docs/adr/001.md""#,
+            r#"bash -c "cd docs && echo x > adr/001.md""#,
+        ] {
+            assert!(
+                matches!(run_cmd(cmd, Some("feat/x")), Decision::Deny(_)),
+                "devait bloquer : {cmd}"
+            );
+        }
+        for safe_cmd in [
+            r#"bash -c "git push origin feat/lint""#,
+            r#"powershell -NoProfile -Command "git status""#,
+        ] {
+            assert_eq!(
+                run_cmd(safe_cmd, Some("feat/x")),
+                Decision::Allow,
+                "{safe_cmd}"
+            );
+        }
+
+        let payload = json!({
+            "cwd": "/repo",
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "cd main-worktree && git push" }
+            }
+        });
+        let decision = evaluate(&payload, |dir| {
+            let normalized = dir.replace('\\', "/");
+            (normalized == "/repo/main-worktree").then(|| "main".to_owned())
+        });
+        assert!(matches!(decision, Decision::Deny(_)));
+    }
+
+    #[test]
+    fn empty_cwd_falls_back_to_workspace_paths() {
+        use std::cell::RefCell;
+
+        let payload = json!({
+            "cwd": "   ",
+            "workspacePaths": ["/ws/main", "/ws/other"],
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "git push" }
+            }
+        });
+        let seen_dir = RefCell::new(None);
+        let decision = evaluate(&payload, |dir| {
+            *seen_dir.borrow_mut() = Some(dir.to_owned());
+            (dir == "/ws/main").then(|| "main".to_owned())
+        });
+        assert_eq!(seen_dir.into_inner().as_deref(), Some("/ws/main"));
+        assert!(matches!(decision, Decision::Deny(_)));
+
+        let payload_blank_first = json!({
+            "cwd": "",
+            "workspacePaths": ["  ", "/ws/second"],
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "git push" }
+            }
+        });
+        let seen_dir = RefCell::new(None);
+        let decision = evaluate(&payload_blank_first, |dir| {
+            *seen_dir.borrow_mut() = Some(dir.to_owned());
+            Some("feat/x".to_owned())
+        });
+        assert_eq!(seen_dir.into_inner().as_deref(), Some("/ws/second"));
+        assert_eq!(decision, Decision::Allow);
+
+        let payload_none = json!({
+            "cwd": "",
+            "workspacePaths": [],
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "git push" }
+            }
+        });
+        let seen_dir = RefCell::new(None);
+        let _ = evaluate(&payload_none, |dir| {
+            *seen_dir.borrow_mut() = Some(dir.to_owned());
+            Some("feat/x".to_owned())
+        });
+        assert_eq!(seen_dir.into_inner().as_deref(), Some("."));
+    }
+}

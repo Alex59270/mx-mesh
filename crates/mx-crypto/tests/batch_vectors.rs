@@ -1,7 +1,7 @@
 //! Vecteurs de référence du lot entier (forme 1) : signatures de racine pour N = 1, 2, 3, 5, 8,
-//! 10 et 50, octets d'un lot entier et preuves d'inclusion. Signatures et octets régénérés par le code ; racines et chemins recoupés avec un script
-//! Python indépendant (`hashlib`) qui reprend la RFC 9162 §2.1 et les contextes de D-039 sans
-//! partager de code avec `mx-crypto`.
+//! 10 et 50, octets d'un lot entier et preuves d'inclusion. Signatures et octets régénérés par le
+//! code ; racines et chemins recoupés avec un script Python indépendant (`hashlib`) qui reprend
+//! la RFC 9162 §2.1 et les contextes de hachage spécifiés sans partager de code avec `mx-crypto`.
 
 use mx_core::{Attestation, Envelope, Hlc, Operation, Priority, Signature};
 use mx_crypto::{open_batch, seal_batch, Ed25519Signer};

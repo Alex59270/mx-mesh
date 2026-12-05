@@ -1,11 +1,14 @@
 //! Outil de développement du workspace : `cargo run -p xtask -- check-deps` contrôle la
-//! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, et `check-core-lints` le bloc
-//! de non-panique de `docs/agents/rust.md` §2. Il n'appartient ni au cœur ni à l'architecture
+//! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, `check-core-lints` le bloc
+//! de non-panique de `docs/agents/rust.md` §2, `check-hygiene` l'hygiène du workspace, et
+//! `guard-hook` les garde-fous `PreToolUse`. Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
 mod calls;
 mod core_lints;
+mod guard_hook;
+mod hygiene;
 mod metadata;
 mod rules;
 
@@ -17,12 +20,17 @@ use metadata::Workspace;
 const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
                      cargo run -p xtask -- check-core-lints \
-                     [--manifest-path <Cargo.toml>] [--require-core]";
+                     [--manifest-path <Cargo.toml>] [--require-core]\n       \
+                     cargo run -p xtask -- check-hygiene \
+                     [--manifest-path <Cargo.toml>] [--require-core]\n       \
+                     cargo run -p xtask -- guard-hook";
 
 #[derive(Clone, Copy)]
 enum Command {
     CheckDeps,
     CheckCoreLints,
+    CheckHygiene,
+    GuardHook,
 }
 
 impl Command {
@@ -30,6 +38,8 @@ impl Command {
         match self {
             Self::CheckDeps => "check-deps",
             Self::CheckCoreLints => "check-core-lints",
+            Self::CheckHygiene => "check-hygiene",
+            Self::GuardHook => "guard-hook",
         }
     }
 }
@@ -43,20 +53,29 @@ struct Options {
 }
 
 fn parse(args: &[&str]) -> Option<Options> {
-    let default = || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
-    let (command, manifest, require_core) = match args {
-        ["check-deps"] => (Command::CheckDeps, default(), true),
-        ["check-deps", "--manifest-path", path] => (Command::CheckDeps, PathBuf::from(path), false),
-        ["check-deps", "--manifest-path", path, "--require-core"] => {
-            (Command::CheckDeps, PathBuf::from(path), true)
+    let [cmd, rest @ ..] = args else {
+        return None;
+    };
+    let command = match *cmd {
+        "check-deps" => Command::CheckDeps,
+        "check-core-lints" => Command::CheckCoreLints,
+        "check-hygiene" => Command::CheckHygiene,
+        "guard-hook" => {
+            return rest.is_empty().then_some(Options {
+                command: Command::GuardHook,
+                manifest: PathBuf::new(),
+                require_core: false,
+            });
         }
-        ["check-core-lints"] => (Command::CheckCoreLints, default(), true),
-        ["check-core-lints", "--manifest-path", path] => {
-            (Command::CheckCoreLints, PathBuf::from(path), false)
-        }
-        ["check-core-lints", "--manifest-path", path, "--require-core"] => {
-            (Command::CheckCoreLints, PathBuf::from(path), true)
-        }
+        _ => return None,
+    };
+    let (manifest, require_core) = match rest {
+        [] => (
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"),
+            true,
+        ),
+        ["--manifest-path", path] => (PathBuf::from(path), false),
+        ["--manifest-path", path, "--require-core"] => (PathBuf::from(path), true),
         _ => return None,
     };
     Some(Options {
@@ -74,10 +93,16 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
+    if matches!(options.command, Command::GuardHook) {
+        return guard_hook::run();
+    }
+
     let name = options.command.name();
     let checked = Workspace::load(&options.manifest).and_then(|workspace| match options.command {
         Command::CheckDeps => rules::check(&workspace, options.require_core),
         Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
+        Command::CheckHygiene => hygiene::check(&workspace, options.require_core),
+        Command::GuardHook => Ok(Vec::new()),
     });
     let violations = match checked {
         Ok(violations) => violations,
@@ -103,8 +128,15 @@ mod tests {
 
     #[test]
     fn default_workspace_requires_every_core_crate() {
-        assert!(parse(&["check-deps"]).expect("usage").require_core);
-        let other = parse(&["check-deps", "--manifest-path", "x/Cargo.toml"]).expect("usage");
-        assert!(!other.require_core);
+        for cmd in ["check-deps", "check-core-lints", "check-hygiene"] {
+            assert!(parse(&[cmd]).expect("usage").require_core);
+            let other = parse(&[cmd, "--manifest-path", "x/Cargo.toml"]).expect("usage");
+            assert!(!other.require_core);
+            let forced =
+                parse(&[cmd, "--manifest-path", "x/Cargo.toml", "--require-core"]).expect("usage");
+            assert!(forced.require_core);
+        }
+        assert!(parse(&["guard-hook"]).is_some());
+        assert!(parse(&["guard-hook", "--manifest-path", "x/Cargo.toml"]).is_none());
     }
 }

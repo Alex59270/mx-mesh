@@ -122,7 +122,7 @@ fn d035_dependencies_pass() {
     );
     let crypto = format!(
         "[dependencies]\n{}{}{}{}ed25519-dalek = {{ path = \"../../ext/ed25519-dalek\", \
-         default-features = false, features = [\"batch\", \"zeroize\"] }}\n[dev-dependencies]\n{}{}",
+         default-features = false, features = [\"fast\", \"zeroize\"] }}\n[dev-dependencies]\n{}{}",
         internal("mx-core"),
         internal("mx-ports"),
         ext("sha2"),
@@ -138,7 +138,7 @@ fn d035_dependencies_pass() {
         ext("proptest"),
     );
     let tool = format!("[dependencies]\n{}", ext("serde"));
-    let dalek = package("ed25519-dalek", "[features]\nbatch = []\nzeroize = []\n");
+    let dalek = package("ed25519-dalek", "[features]\nfast = []\nzeroize = []\n");
     let manifest = fixture(
         "conforming",
         &[
@@ -391,10 +391,19 @@ fn repository() -> &'static Path {
 #[test]
 fn both_ci_scripts_run_the_check() {
     for (script, command) in [
+        (
+            "scripts/ci.sh",
+            "step cargo fmt --manifest-path fuzz/Cargo.toml --all --check",
+        ),
         ("scripts/ci.sh", "step cargo run -p xtask -- check-deps"),
         (
             "scripts/ci.sh",
             "step cargo run -p xtask -- check-core-lints",
+        ),
+        ("scripts/ci.sh", "step cargo run -p xtask -- check-hygiene"),
+        (
+            "scripts/ci.ps1",
+            "Invoke-Step @('fmt', '--manifest-path', 'fuzz/Cargo.toml', '--all', '--check')",
         ),
         (
             "scripts/ci.ps1",
@@ -404,11 +413,15 @@ fn both_ci_scripts_run_the_check() {
             "scripts/ci.ps1",
             "Invoke-Step @('run', '-p', 'xtask', '--', 'check-core-lints')",
         ),
+        (
+            "scripts/ci.ps1",
+            "Invoke-Step @('run', '-p', 'xtask', '--', 'check-hygiene')",
+        ),
     ] {
         let content = fs::read_to_string(repository().join(script)).expect("script de CI");
         assert!(
             content.lines().any(|line| line.trim() == command),
-            "{script} ne lance pas le contrôle"
+            "{script} ne lance pas `{command}`"
         );
     }
 }
@@ -534,7 +547,7 @@ fn ed25519_dalek_extra_feature_fails() {
     let manifest = dalek_fixture(
         "dalek-extra",
         "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", default-features = false, \
-         features = [\"batch\", \"hazmat\"] }",
+         features = [\"fast\", \"hazmat\"] }",
         "",
     );
     assert_violation(
@@ -543,12 +556,26 @@ fn ed25519_dalek_extra_feature_fails() {
     );
 }
 
+#[test]
+fn ed25519_dalek_batch_feature_fails() {
+    let manifest = dalek_fixture(
+        "dalek-batch",
+        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", default-features = false, \
+         features = [\"batch\", \"zeroize\"] }",
+        "",
+    );
+    assert_violation(
+        &manifest,
+        &["mx-crypto", "règle 1", "ed25519-dalek", "batch"],
+    );
+}
+
 /// Les features par défaut sont refusées même quand elles sont toutes listées.
 #[test]
 fn ed25519_dalek_default_features_fail() {
     let manifest = dalek_fixture(
         "dalek-default",
-        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", features = [\"batch\"] }",
+        "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", features = [\"fast\"] }",
         "",
     );
     assert_violation(&manifest, &["mx-crypto", "règle 1", "features par défaut"]);
@@ -654,13 +681,13 @@ fn path_attribute_is_allowed_in_test_code_and_outside_the_core() {
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
-/// L'ensemble complet que la liste blanche permet, `fast` comprise.
+/// L'ensemble complet que la liste blanche permet, `fast` et `zeroize`.
 #[test]
 fn ed25519_dalek_listed_features_pass() {
     let manifest = dalek_fixture(
         "dalek-listed",
         "ed25519-dalek = { path = \"../../ext/ed25519-dalek\", default-features = false, \
-         features = [\"batch\", \"fast\", \"zeroize\"] }",
+         features = [\"fast\", \"zeroize\"] }",
         "",
     );
     let output = check_deps(&["--manifest-path", &manifest]);
@@ -979,4 +1006,84 @@ fn test_module_resolving_to_the_tests_directory_passes() {
     );
     let output = check_deps(&["--manifest-path", &manifest]);
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn sim_blacklisted_dependencies_fail() {
+    for banned in [
+        "matrix",
+        "mx-transport-zenoh",
+        "mx-store-redb",
+        "mx-adapter-hydris",
+        "tokio",
+        "async-std",
+        "redb",
+        "sled",
+        "rocksdb",
+        "getrandom",
+        "zenoh-link",
+        "hydris-sdk",
+    ] {
+        let dep = format!("[dependencies]\n{banned} = {{ path = \"../../ext/{banned}\" }}\n");
+        let banned_toml = format!("ext/{banned}/Cargo.toml");
+        let banned_lib = format!("ext/{banned}/src/lib.rs");
+        let manifest = fixture(
+            &format!("sim-ban-{banned}"),
+            &[
+                ("crates/mx-sim/Cargo.toml", &package("mx-sim", &dep)),
+                ("crates/mx-sim/src/lib.rs", ""),
+                (&banned_toml, &package(banned, "")),
+                (&banned_lib, ""),
+            ],
+        );
+        assert_violation(&manifest, &["mx-sim", "règle 3", banned]);
+    }
+}
+
+#[test]
+fn sim_allows_serde_and_core_dependencies() {
+    let deps = "[dependencies]\n\
+                serde = { path = \"../../ext/serde\" }\n\
+                mx-core = { path = \"../mx-core\" }\n\
+                mx-store-mem = { path = \"../mx-store-mem\" }\n\
+                mx-transport-sim = { path = \"../mx-transport-sim\" }\n";
+    let manifest = fixture(
+        "sim-allowed",
+        &[
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", deps)),
+            ("crates/mx-sim/src/lib.rs", ""),
+            ("crates/mx-core/Cargo.toml", &package("mx-core", "")),
+            ("crates/mx-core/src/lib.rs", ""),
+            (
+                "crates/mx-store-mem/Cargo.toml",
+                &package("mx-store-mem", ""),
+            ),
+            ("crates/mx-store-mem/src/lib.rs", ""),
+            (
+                "crates/mx-transport-sim/Cargo.toml",
+                &package("mx-transport-sim", ""),
+            ),
+            ("crates/mx-transport-sim/src/lib.rs", ""),
+            ("ext/serde/Cargo.toml", &package("serde", "")),
+            ("ext/serde/src/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn unclassified_workspace_crate_fails_when_core_required() {
+    let manifest = fixture(
+        "unclassified-crate",
+        &[
+            ("crates/mx-mystery/Cargo.toml", &package("mx-mystery", "")),
+            ("crates/mx-mystery/src/lib.rs", ""),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest, "--require-core"]);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("`mx-mystery`"), "{stderr}");
+    assert!(stderr.contains("crate non classifié"), "{stderr}");
 }

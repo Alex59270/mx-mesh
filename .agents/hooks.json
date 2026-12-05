@@ -1,0 +1,16 @@
+{
+  "mx-mesh-guardrails": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cargo run -q --target-dir target/guard-hook -p xtask -- guard-hook",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

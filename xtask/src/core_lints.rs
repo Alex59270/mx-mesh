@@ -25,6 +25,9 @@ const LINTS: [&str; 9] = [
     "clippy::as_conversions",
 ];
 
+/// Groupes globaux qui annuleraient en bloc les neuf lints ci-dessus.
+const WEAKENING_GROUPS: [&str; 3] = ["warnings", "clippy::all", "clippy::restriction"];
+
 /// Un message par crate du cœur absent (si `require_core`) ou sans `src/lib.rs`, par lint
 /// manquant au bloc, et par `allow` ou `warn` d'un de ces lints.
 pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
@@ -160,22 +163,23 @@ fn weakened_lints(source: &str) -> syn::Result<Vec<(String, usize)>> {
 }
 
 fn weakened_by(attr: &Attribute) -> syn::Result<Vec<String>> {
-    if is_weakening(attr.path()) {
-        return lints_named(attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?);
+    weakened_by_meta(&attr.meta)
+}
+
+fn weakened_by_meta(meta: &Meta) -> syn::Result<Vec<String>> {
+    let Meta::List(list) = meta else {
+        return Ok(Vec::new());
+    };
+    if is_weakening(&list.path) {
+        return lints_named(list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?);
     }
-    if !attr.path().is_ident("cfg_attr") {
+    if !list.path.is_ident("cfg_attr") {
         return Ok(Vec::new());
     }
-    let args = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
+    let args = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
     let mut found = Vec::new();
-    for meta in args.iter().skip(1) {
-        if let Meta::List(list) = meta {
-            if is_weakening(&list.path) {
-                found.extend(lints_named(
-                    list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?,
-                )?);
-            }
-        }
+    for inner in args.iter().skip(1) {
+        found.extend(weakened_by_meta(inner)?);
     }
     Ok(found)
 }
@@ -191,7 +195,10 @@ fn lints_named(metas: Punctuated<Meta, Token![,]>) -> syn::Result<Vec<String>> {
             Meta::Path(path) => Some(path_text(path)),
             _ => None,
         })
-        .filter(|name| LINTS.contains(&name.as_str()))
+        .filter(|name| {
+            let name = name.as_str();
+            LINTS.contains(&name) || WEAKENING_GROUPS.contains(&name)
+        })
         .collect())
 }
 

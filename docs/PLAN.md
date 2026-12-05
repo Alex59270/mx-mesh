@@ -192,9 +192,13 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 `sh scripts/ci.sh` (ou `powershell -File scripts/ci.ps1` sous Windows) enchaîne :
 
 1. `cargo fmt --all --check`
-2. `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-3. `cargo test --workspace --all-features`
-4. `cargo doc --workspace --no-deps --all-features`, avec `RUSTDOCFLAGS="-D warnings"`
+2. `cargo fmt --manifest-path fuzz/Cargo.toml --all --check`
+3. `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+4. `cargo test --workspace --all-features`
+5. `cargo run -p xtask -- check-deps`
+6. `cargo run -p xtask -- check-core-lints`
+7. `cargo run -p xtask -- check-hygiene`
+8. `cargo doc --workspace --no-deps --all-features`, avec `RUSTDOCFLAGS="-D warnings"`
 
 `.github/workflows/ci.yml` appelle le même script : une seule définition de la CI. Le
 workspace refuse les dépendances déclarées et inutilisées (`cargo::unused_dependencies =

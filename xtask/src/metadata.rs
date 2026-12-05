@@ -35,6 +35,8 @@ pub(crate) struct Member {
     pub root: PathBuf,
     /// Sources racines des cibles hors tests et bancs d'essai (`targets[].src_path`).
     pub sources: Vec<PathBuf>,
+    /// Sources racines des cibles bibliothèque et binaire (`lib`, `bin`, etc.).
+    pub crate_roots: Vec<PathBuf>,
     pub dependencies: Vec<Dependency>,
     /// Valeurs de la section `[features]`, toutes features confondues.
     pub enables: Vec<String>,
@@ -95,10 +97,20 @@ impl Workspace {
                 enables.extend(strings(values.1)?);
             }
             let mut sources = Vec::new();
+            let mut crate_roots = Vec::new();
             for target in array(&package["targets"])? {
                 let kinds = strings(&target["kind"])?;
+                let src_path = PathBuf::from(string(&target["src_path"])?);
                 if !kinds.iter().any(|kind| kind == "test" || kind == "bench") {
-                    sources.push(PathBuf::from(string(&target["src_path"])?));
+                    sources.push(src_path.clone());
+                }
+                if kinds.iter().any(|kind| {
+                    matches!(
+                        kind.as_str(),
+                        "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro" | "bin"
+                    )
+                }) {
+                    crate_roots.push(src_path);
                 }
             }
             let manifest = PathBuf::from(string(&package["manifest_path"])?);
@@ -107,6 +119,7 @@ impl Workspace {
                 id: string(&package["id"])?,
                 name: string(&package["name"])?,
                 sources,
+                crate_roots,
                 dependencies,
                 enables,
             });

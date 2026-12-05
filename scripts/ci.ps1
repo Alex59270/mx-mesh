@@ -1,4 +1,4 @@
-# CI locale (PowerShell) : même séquence que scripts/ci.sh.
+﻿# CI locale (PowerShell) : même séquence que scripts/ci.sh.
 # Usage : powershell -File scripts/ci.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -17,10 +17,12 @@ function Invoke-Step {
 $env:RUSTDOCFLAGS = '-D warnings'
 
 Invoke-Step @('fmt', '--all', '--check')
+Invoke-Step @('fmt', '--manifest-path', 'fuzz/Cargo.toml', '--all', '--check')
 Invoke-Step @('clippy', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings')
 Invoke-Step @('test', '--workspace', '--all-features')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-deps')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-core-lints')
+Invoke-Step @('run', '-p', 'xtask', '--', 'check-hygiene')
 Invoke-Step @('doc', '--workspace', '--no-deps', '--all-features')
 
 Write-Host "`nCI locale : OK"
