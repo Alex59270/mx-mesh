@@ -125,7 +125,8 @@ fn next_line_names_the_next_command() {
     );
     ok(&dir, &["stamp-ci"]);
     assert!(
-        status(&dir)[3].contains("stamp-review"),
+        status(&dir)[3]
+            .contains("stamp-review --author <modèle> --reviewer <modèle> --tier <niveau>"),
         "{:?}",
         status(&dir)
     );
