@@ -29,10 +29,11 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
                      cargo run -p xtask -- guard-hook\n       \
                      cargo run -p xtask -- status\n       \
-                     cargo run -p xtask -- set-tier <low|med|high>
-                            cargo run -p xtask -- stamp-ci
-                            cargo run -p xtask -- stamp-review --author <modèle>                      --reviewer <modèle> --tier <low|med|high>
-                            cargo run -p xtask -- review-pack";
+                     cargo run -p xtask -- set-tier <low|med|high>\n       \
+                     cargo run -p xtask -- stamp-ci\n       \
+                     cargo run -p xtask -- stamp-review --author <modèle> \
+                     --reviewer <modèle> --tier <low|med|high>\n       \
+                     cargo run -p xtask -- review-pack";
 
 #[derive(Clone, Copy)]
 enum Command {

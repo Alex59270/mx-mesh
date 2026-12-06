@@ -307,6 +307,46 @@ fn model_identifiers_are_normalised_before_comparison() {
 }
 
 #[test]
+fn identifiers_sharing_a_model_token_are_the_same_model() {
+    let dir = repo("overlap");
+    commit_file(&dir, "scripts/a.sh", "x\n");
+    for (author, reviewer) in [
+        ("claude-sonnet-5-5[1m]", "sonnet"),
+        ("claude-sonnet-5-thinking", "sonnet"),
+        ("us.anthropic.claude-sonnet-4-5-v1:0", "sonnet"),
+        ("xai-grok-4", "grok-4"),
+        ("models/gemini-2.5-pro", "gemini-2.5-pro"),
+        ("gemini-2.5-pro", "gpt-5-pro"),
+    ] {
+        refused(&dir, author, reviewer, "med");
+        refused(&dir, author, reviewer, "high");
+    }
+    for (author, reviewer) in [
+        ("sonnet", "opus"),
+        ("claude-sonnet-5-5", "claude-opus-5-5"),
+        ("gemini-2.5-pro", "claude-opus-5-5"),
+    ] {
+        accepted(&dir, author, reviewer, "med");
+    }
+}
+
+#[test]
+fn a_vague_identifier_is_refused_in_med_and_high() {
+    let dir = repo("vague");
+    commit_file(&dir, "scripts/a.sh", "x\n");
+    for (author, reviewer) in [("claude", "opus"), ("sonnet", "claude-5"), ("", "opus")] {
+        let text = refused(&dir, author, reviewer, "med");
+        assert!(
+            text.contains("identifiant de modèle trop vague, précise-le"),
+            "{text}"
+        );
+    }
+    let dir = repo("vague-low");
+    commit_file(&dir, "docs/PLAN.md", "plan\n");
+    accepted(&dir, "claude", "opus", "low");
+}
+
+#[test]
 fn a_tier_below_the_required_one_is_refused() {
     let dir = repo("tier-below");
     commit_file(&dir, "crates/mx-core/src/lib.rs", "//\n");

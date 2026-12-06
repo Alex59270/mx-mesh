@@ -2,6 +2,7 @@
 //! HEAD change ou que l'arbre de travail n'est plus propre. `review-pack` sort le diff à
 //! relire.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::ExitCode;
 
@@ -11,7 +12,24 @@ use crate::risk::{self, Tier};
 
 const CI_FILE: &str = "ci-stamp.json";
 const REVIEW_FILE: &str = "review-stamp.json";
-const VENDOR_PREFIXES: [&str; 6] = ["claude", "anthropic", "gemini", "google", "gpt", "openai"];
+const IGNORED_TOKENS: [&str; 16] = [
+    "anthropic",
+    "claude",
+    "google",
+    "gemini",
+    "models",
+    "openai",
+    "xai",
+    "us",
+    "eu",
+    "apac",
+    "global",
+    "1m",
+    "thinking",
+    "latest",
+    "preview",
+    "exp",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Freshness {
@@ -99,23 +117,20 @@ pub(crate) fn stamp_ci() -> ExitCode {
     }
 }
 
-/// Identifiant de modèle ramené à sa famille : sans casse, sans préfixe d'éditeur, sans
-/// numéro de version (`claude-sonnet-5-5` devient `sonnet`).
-fn family(model: &str) -> String {
-    let lowered = model.trim().to_lowercase();
-    let mut tokens: Vec<&str> = lowered
+/// Deux identifiants qui partagent un jeton sont tenus pour le même modèle. Limite assumée :
+/// `gemini-2.5-pro` et `gpt-5-pro` partagent `pro` et sont refusés à tort.
+fn identity(model: &str) -> BTreeSet<String> {
+    model
+        .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|token| !token.is_empty())
-        .collect();
-    while tokens.first().is_some_and(|t| VENDOR_PREFIXES.contains(t)) {
-        tokens.remove(0);
-    }
-    tokens.retain(|token| *token != "latest" && !token.chars().all(|c| c.is_ascii_digit()));
-    if tokens.is_empty() {
-        lowered
-    } else {
-        tokens.join("-")
-    }
+        .filter(|token| !token.is_empty() && !IGNORED_TOKENS.contains(token) && !is_version(token))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_version(token: &str) -> bool {
+    let digits = token.strip_prefix('v').unwrap_or(token);
+    digits.chars().all(|c| c.is_ascii_digit())
 }
 
 pub(crate) fn stamp_review(author: &str, reviewer: &str, tier: Tier) -> ExitCode {
@@ -138,12 +153,19 @@ fn try_stamp_review(author: &str, reviewer: &str, tier: Tier) -> Result<Option<S
             required.as_str()
         )));
     }
-    if tier > Tier::Low && family(author) == family(reviewer) {
-        return Ok(Some(format!(
-            "stamp-review : auteur et relecteur identiques ({}), refusé en {}",
-            family(author),
-            tier.as_str()
-        )));
+    if tier > Tier::Low {
+        let (authored, reviewed) = (identity(author), identity(reviewer));
+        if authored.is_empty() || reviewed.is_empty() {
+            return Ok(Some(
+                "stamp-review : identifiant de modèle trop vague, précise-le".to_owned(),
+            ));
+        }
+        if !authored.is_disjoint(&reviewed) {
+            return Ok(Some(format!(
+                "stamp-review : auteur et relecteur sont le même modèle, refusé en {}",
+                tier.as_str()
+            )));
+        }
     }
     let mut stamp = stamp_body()?;
     stamp["author"] = json!(author);
