@@ -12,6 +12,8 @@ use crate::rules;
 use crate::stamps::{self, Freshness};
 
 const STATE_FILE: &str = "workflow-state.json";
+const REVIEW_COMMAND: &str =
+    "cargo run -p xtask -- stamp-review --author <modèle> --reviewer <modèle> --tier <niveau>";
 const SIZE_LIMIT: u64 = 400;
 const SHOWN_TRIGGERS: usize = 3;
 const SHOWN_PATH_CHARS: usize = 40;
@@ -287,8 +289,7 @@ pub(crate) fn status_lines() -> Result<[String; 4], String> {
     let stamps = stamps::state(tier)?;
     let next = match (stamps.ci, stamps.review) {
         (Freshness::Fresh, Freshness::Fresh) => "gh pr ready".to_owned(),
-        (Freshness::Fresh, _) => "cargo run -p xtask -- stamp-review --author <modèle>                                   --reviewer <modèle> --tier <niveau>"
-            .to_owned(),
+        (Freshness::Fresh, _) => REVIEW_COMMAND.to_owned(),
         _ => "sh scripts/ci.sh (ou powershell -File scripts/ci.ps1)".to_owned(),
     };
     Ok([
