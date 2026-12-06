@@ -1,7 +1,8 @@
 //! Outil de développement du workspace : `cargo run -p xtask -- check-deps` contrôle la
 //! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, `check-core-lints` le bloc
 //! de non-panique de `docs/agents/rust.md` §2, `check-hygiene` l'hygiène du workspace, et
-//! `guard-hook` les garde-fous `PreToolUse`. Il n'appartient ni au cœur ni à l'architecture
+//! `guard-hook` les garde-fous `PreToolUse`, `status` et `set-tier` le niveau de risque de la
+//! branche. Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
@@ -10,12 +11,14 @@ mod core_lints;
 mod guard_hook;
 mod hygiene;
 mod metadata;
+mod risk;
 mod rules;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use metadata::Workspace;
+use risk::Tier;
 
 const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
@@ -23,7 +26,9 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
                      cargo run -p xtask -- check-hygiene \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
-                     cargo run -p xtask -- guard-hook";
+                     cargo run -p xtask -- guard-hook\n       \
+                     cargo run -p xtask -- status\n       \
+                     cargo run -p xtask -- set-tier <low|med|high>";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -31,6 +36,8 @@ enum Command {
     CheckCoreLints,
     CheckHygiene,
     GuardHook,
+    Status,
+    SetTier(Tier),
 }
 
 impl Command {
@@ -40,6 +47,8 @@ impl Command {
             Self::CheckCoreLints => "check-core-lints",
             Self::CheckHygiene => "check-hygiene",
             Self::GuardHook => "guard-hook",
+            Self::Status => "status",
+            Self::SetTier(_) => "set-tier",
         }
     }
 }
@@ -52,6 +61,14 @@ struct Options {
     require_core: bool,
 }
 
+fn standalone(command: Command, valid: bool) -> Option<Options> {
+    valid.then_some(Options {
+        command,
+        manifest: PathBuf::new(),
+        require_core: false,
+    })
+}
+
 fn parse(args: &[&str]) -> Option<Options> {
     let [cmd, rest @ ..] = args else {
         return None;
@@ -60,12 +77,13 @@ fn parse(args: &[&str]) -> Option<Options> {
         "check-deps" => Command::CheckDeps,
         "check-core-lints" => Command::CheckCoreLints,
         "check-hygiene" => Command::CheckHygiene,
-        "guard-hook" => {
-            return rest.is_empty().then_some(Options {
-                command: Command::GuardHook,
-                manifest: PathBuf::new(),
-                require_core: false,
-            });
+        "guard-hook" => return standalone(Command::GuardHook, rest.is_empty()),
+        "status" => return standalone(Command::Status, rest.is_empty()),
+        "set-tier" => {
+            let [level] = rest else {
+                return None;
+            };
+            return standalone(Command::SetTier(Tier::parse(level)?), true);
         }
         _ => return None,
     };
@@ -93,8 +111,11 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    if matches!(options.command, Command::GuardHook) {
-        return guard_hook::run();
+    match options.command {
+        Command::GuardHook => return guard_hook::run(),
+        Command::Status => return risk::status(),
+        Command::SetTier(level) => return risk::set_tier(level),
+        _ => {}
     }
 
     let name = options.command.name();
@@ -102,7 +123,7 @@ fn main() -> ExitCode {
         Command::CheckDeps => rules::check(&workspace, options.require_core),
         Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
         Command::CheckHygiene => hygiene::check(&workspace, options.require_core),
-        Command::GuardHook => Ok(Vec::new()),
+        Command::GuardHook | Command::Status | Command::SetTier(_) => Ok(Vec::new()),
     });
     let violations = match checked {
         Ok(violations) => violations,
