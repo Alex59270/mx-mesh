@@ -24,5 +24,6 @@ Invoke-Step @('run', '-p', 'xtask', '--', 'check-deps')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-core-lints')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-hygiene')
 Invoke-Step @('doc', '--workspace', '--no-deps', '--all-features')
+Invoke-Step @('run', '-p', 'xtask', '--', 'stamp-ci')
 
 Write-Host "`nCI locale : OK"
