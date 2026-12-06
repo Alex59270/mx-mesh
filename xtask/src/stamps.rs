@@ -12,7 +12,7 @@ use crate::risk::{self, Tier};
 
 const CI_FILE: &str = "ci-stamp.json";
 const REVIEW_FILE: &str = "review-stamp.json";
-const IGNORED_TOKENS: [&str; 16] = [
+const IGNORED_TOKENS: [&str; 20] = [
     "anthropic",
     "claude",
     "google",
@@ -29,6 +29,10 @@ const IGNORED_TOKENS: [&str; 16] = [
     "latest",
     "preview",
     "exp",
+    "jp",
+    "au",
+    "ca",
+    "apne1",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,12 +124,30 @@ pub(crate) fn stamp_ci() -> ExitCode {
 /// Deux identifiants qui partagent un jeton sont tenus pour le même modèle. Limite assumée :
 /// `gemini-2.5-pro` et `gpt-5-pro` partagent `pro` et sont refusés à tort.
 fn identity(model: &str) -> BTreeSet<String> {
-    model
-        .to_lowercase()
+    let lowered = model.to_lowercase();
+    lowered
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|token| !token.is_empty() && !IGNORED_TOKENS.contains(token) && !is_version(token))
+        .filter(|word| !IGNORED_TOKENS.contains(word) && !is_version(word))
+        .flat_map(split_letters_digits)
+        .filter(|token| !IGNORED_TOKENS.contains(token) && !is_version(token))
         .map(str::to_owned)
         .collect()
+}
+
+fn split_letters_digits(word: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut previous: Option<bool> = None;
+    for (at, c) in word.char_indices() {
+        let digit = c.is_ascii_digit();
+        if previous.is_some_and(|before| before != digit) {
+            parts.push(&word[start..at]);
+            start = at;
+        }
+        previous = Some(digit);
+    }
+    parts.push(&word[start..]);
+    parts
 }
 
 fn is_version(token: &str) -> bool {

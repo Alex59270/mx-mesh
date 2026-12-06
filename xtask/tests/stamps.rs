@@ -317,6 +317,9 @@ fn identifiers_sharing_a_model_token_are_the_same_model() {
         ("xai-grok-4", "grok-4"),
         ("models/gemini-2.5-pro", "gemini-2.5-pro"),
         ("gemini-2.5-pro", "gpt-5-pro"),
+        ("claude-opus4", "opus"),
+        ("sonnet45", "claude-sonnet-4-5"),
+        ("gpt4o", "gpt-4o"),
     ] {
         refused(&dir, author, reviewer, "med");
         refused(&dir, author, reviewer, "high");
@@ -325,6 +328,10 @@ fn identifiers_sharing_a_model_token_are_the_same_model() {
         ("sonnet", "opus"),
         ("claude-sonnet-5-5", "claude-opus-5-5"),
         ("gemini-2.5-pro", "claude-opus-5-5"),
+        ("jp.claude-sonnet-4", "au.claude-opus-4"),
+        ("jp.claude-sonnet-4", "ca.claude-opus-4"),
+        ("apne1.claude-sonnet-4", "apne1.claude-opus-4"),
+        ("jp.claude-sonnet-4", "jp.claude-opus-4"),
     ] {
         accepted(&dir, author, reviewer, "med");
     }
