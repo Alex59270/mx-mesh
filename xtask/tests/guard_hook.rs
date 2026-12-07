@@ -121,7 +121,7 @@ fn blocks_gh_merge_git_push_main_and_docs_adr() {
 fn allows_safe_commands_and_file_writes() {
     for cmd in [
         "git push origin feature-branch",
-        "gh pr create --title \"fix\"",
+        "gh pr view 12",
         "git status",
     ] {
         let response = invoke_hook(&run_command_payload(cmd, "."));
@@ -298,7 +298,7 @@ fn claude_format_allows_safe_commands_and_file_writes() {
     for tool in ["Bash", "PowerShell"] {
         for cmd in [
             "git push origin feature-branch",
-            "gh pr create --title \"fix\"",
+            "gh pr view 12",
             "git status",
         ] {
             let response = invoke_hook(&claude_command_payload(tool, cmd, "."));

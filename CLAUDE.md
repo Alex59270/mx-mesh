@@ -18,7 +18,8 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    `/to-tickets` (sous-issues verticales, relations « blocked by », jalon `Tranche N`),
    selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
 3. **dev-tdd** : une instance par issue, un worktree par issue ; parallélisme seulement
-   entre issues indépendantes sur des crates différentes, 2 instances au maximum.
+   entre issues indépendantes sur des crates différentes, 2 instances au maximum. La PR
+   s'ouvre en brouillon, avec le label `risk:*` de `cargo run -p xtask -- status`.
 4. **simulation** : scénarios `mx-sim` de la tranche ; tout bug = nouvelle issue avec sa
    graine.
 5. **Relecture** : l'orchestrateur, qui n'a pas codé l'issue, lance la skill
@@ -29,13 +30,15 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    dont le rouge n'est ni prouvé ni justifié est une remarque bloquante. Verdict :
    APPROUVÉ (aucun bloquant ni important), ou les remarques classées bloquant / important /
    mineur dans chaque axe ; les mineurs sont notés dans la PR, sans nouveau tour.
-   Puis contrôle `git status --porcelain` (voir Contrôles).
+   Puis contrôle `git status --porcelain` (voir Contrôles). Après APPROUVÉ, l'orchestrateur
+   lance `stamp-review`.
 6. **Correction** : retour à 3 avec les remarques bloquantes et importantes, puis nouvelle
    relecture du seul delta (point fixe : le dernier commit relu).
 7. **mesures** : si la tranche annonce une mesure, mise à jour de `docs/RESULTATS.md`
    (ligne de base vs méthode, plusieurs graines, médiane et p99).
 8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR « prête à fusionner »
-   (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
+   (APPROUVÉ, CI verte, branche à jour sur `main`) après `gh pr ready` et s'arrête ;
+   l'utilisateur fusionne.
    Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
 9. **Fin de tranche** : `cargo mutants` complet sur les crates du cœur (`docs/agents/rust.md`
    §5 ; chaque PR a déjà passé `cargo mutants --in-diff` en CI), chaque mutant survivant
@@ -64,6 +67,8 @@ Les interdictions irréversibles (`gh pr merge`, `gh api .../merge`, `git push` 
 branché en `PreToolUse` côté Claude Code (Bash, PowerShell, Write, Edit :
 `.claude/settings.json`, qui garde aussi `permissions.deny`) et côté Gemini/Antigravity
 (`.agents/hooks.json`). Les agents non-Claude lisent `AGENTS.md`, qui reprend ce fichier.
+Le même hook garde `gh pr create` (brouillon, CI tamponnée, `risk:*`) et `gh pr ready`
+(relecture tamponnée) : skill `orchestre`, D-099.
 L'orchestrateur contrôle en outre après chaque passage :
 
 - **Après la relecture** : `git status --porcelain` doit être vide dans l'arbre relu.
@@ -115,7 +120,8 @@ Single-context: one `GLOSSARY.md` at the root, decisions in `docs/DECISIONS.md`.
   manuel. Leur copie dans `.claude/skills/` (`scripts/sync-skills.sh`, à relancer après une
   mise à jour du plugin) les ouvre à tout agent. Les décisions restent à l'utilisateur, en
   questions cliquables.
-- Orchestrateur : `code-review` (relecture), `domain-modeling` et `grilling` au besoin.
+- Orchestrateur : `code-review` (relecture), `orchestre` (PR de brouillon à prête),
+  `domain-modeling` et `grilling` au besoin.
 - Agents, par le champ `skills:` de leur fichier : `dev-tdd` (tdd, pr, diagnosing-bugs),
   `simulation` (tdd, diagnosing-bugs), `mesures` (diagnosing-bugs), `integrateur-hydris`
   (research, tdd, pr).

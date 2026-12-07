@@ -155,6 +155,38 @@ fn is_version(token: &str) -> bool {
     digits.chars().all(|c| c.is_ascii_digit())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pairing {
+    Distinct,
+    Vague,
+    Same,
+}
+
+fn pairing(author: &str, reviewer: &str) -> Pairing {
+    let (authored, reviewed) = (identity(author), identity(reviewer));
+    if authored.is_empty() || reviewed.is_empty() {
+        Pairing::Vague
+    } else if authored.is_disjoint(&reviewed) {
+        Pairing::Distinct
+    } else {
+        Pairing::Same
+    }
+}
+
+/// Jugement du couple auteur / relecteur inscrit dans le tampon de relecture ; un tampon ou
+/// un champ absent est `Vague`.
+pub(crate) fn review_pairing() -> Result<Pairing, String> {
+    let stamp = read(REVIEW_FILE)?;
+    let name = |key: &str| {
+        stamp
+            .as_ref()
+            .and_then(|stamp| stamp.get(key)?.as_str())
+            .unwrap_or("")
+            .to_owned()
+    };
+    Ok(pairing(&name("author"), &name("reviewer")))
+}
+
 pub(crate) fn stamp_review(author: &str, reviewer: &str, tier: Tier) -> ExitCode {
     match try_stamp_review(author, reviewer, tier) {
         Ok(None) => ExitCode::SUCCESS,
@@ -176,17 +208,19 @@ fn try_stamp_review(author: &str, reviewer: &str, tier: Tier) -> Result<Option<S
         )));
     }
     if tier > Tier::Low {
-        let (authored, reviewed) = (identity(author), identity(reviewer));
-        if authored.is_empty() || reviewed.is_empty() {
-            return Ok(Some(
-                "stamp-review : identifiant de modèle trop vague, précise-le".to_owned(),
-            ));
-        }
-        if !authored.is_disjoint(&reviewed) {
-            return Ok(Some(format!(
-                "stamp-review : auteur et relecteur sont le même modèle, refusé en {}",
-                tier.as_str()
-            )));
+        match pairing(author, reviewer) {
+            Pairing::Distinct => {}
+            Pairing::Vague => {
+                return Ok(Some(
+                    "stamp-review : identifiant de modèle trop vague, précise-le".to_owned(),
+                ));
+            }
+            Pairing::Same => {
+                return Ok(Some(format!(
+                    "stamp-review : auteur et relecteur sont le même modèle, refusé en {}",
+                    tier.as_str()
+                )));
+            }
         }
     }
     let mut stamp = stamp_body()?;

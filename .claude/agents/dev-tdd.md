@@ -21,7 +21,9 @@ Ce que le dépôt ajoute, et qui prime sur les skills :
   fuzzing) ; proptest pour les invariants.
 - Ne touche qu'aux crates listées dans l'issue ; sinon signale-le.
 - Branche depuis origin/main, commits qui référencent l'issue, PR vers main qui la ferme.
-  Tu ne fusionnes jamais.
+  Tu ne fusionnes jamais. La PR s'ouvre après `sh scripts/ci.sh` vert (il pose le tampon CI),
+  en `gh pr create --draft --label risk:<niveau de cargo run -p xtask -- status>` ; l'orchestrateur
+  la passe prête.
 - Remplis le gabarit `.github/pull_request_template.md` en entier ; un critère sans test
   est signalé, pas masqué.
 Fini quand : critères d'acceptation tenus, `sh scripts/ci.sh` vert, PR ouverte, résumé de

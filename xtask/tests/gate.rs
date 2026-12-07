@@ -1,0 +1,528 @@
+//! Porte brouillon / prêt de `xtask guard-hook` (`gh pr create`, `gh pr ready`, `gh api`),
+//! jugée par le binaire dans des dépôts git temporaires préparés avec `stamp-ci`,
+//! `stamp-review` et `set-tier`.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{json, Value};
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .expect("lancement de git");
+    assert!(
+        output.status.success(),
+        "git {args:?} : {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn write(dir: &Path, path: &str, content: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().expect("parent")).expect("répertoire");
+    fs::write(path, content).expect("écriture");
+}
+
+fn commit_file(dir: &Path, path: &str, content: &str) {
+    write(dir, path, content);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "change"]);
+}
+
+fn xtask_ok(dir: &Path, args: &[&str]) {
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("lancement de xtask");
+    assert!(
+        output.status.success(),
+        "{args:?} : {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Branche `work` avec un fichier de `scripts/` en plus de `main` : niveau requis `med`.
+fn repo(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gate-{name}"));
+    if root.exists() {
+        fs::remove_dir_all(&root).expect("nettoyage");
+    }
+    fs::create_dir_all(&root).expect("répertoire");
+    git(&root, &["init", "-q", "-b", "main"]);
+    commit_file(&root, "README.md", "base\n");
+    git(&root, &["switch", "-q", "-c", "work"]);
+    commit_file(&root, "scripts/a.sh", "x\n");
+    root
+}
+
+fn with_ci(name: &str) -> PathBuf {
+    let dir = repo(name);
+    xtask_ok(&dir, &["stamp-ci"]);
+    dir
+}
+
+fn with_review(name: &str) -> PathBuf {
+    let dir = with_ci(name);
+    review(&dir);
+    dir
+}
+
+fn review(dir: &Path) {
+    xtask_ok(
+        dir,
+        &[
+            "stamp-review",
+            "--author",
+            "claude-sonnet-4",
+            "--reviewer",
+            "claude-opus-4",
+            "--tier",
+            "med",
+        ],
+    );
+}
+
+fn invoke_hook(payload: &Value) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("guard-hook")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("lancement de xtask guard-hook");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(payload.to_string().as_bytes())
+        .expect("écriture stdin");
+    let output = child.wait_with_output().expect("attente xtask guard-hook");
+    assert_eq!(output.status.code(), Some(0));
+    serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).expect("JSON")
+}
+
+/// Un appel par format : Gemini, Claude Code `Bash`, Claude Code `PowerShell`.
+fn payloads(cmd: &str, cwd: &Path) -> Vec<(&'static str, Value)> {
+    let cwd = cwd.to_str().expect("chemin UTF-8");
+    let claude = |tool: &str| {
+        json!({ "hook_event_name": "PreToolUse", "tool_name": tool,
+                "tool_input": { "command": cmd }, "cwd": cwd })
+    };
+    vec![
+        (
+            "gemini",
+            json!({ "cwd": cwd,
+                    "toolCall": { "name": "run_command", "args": { "CommandLine": cmd } } }),
+        ),
+        ("claude-bash", claude("Bash")),
+        ("claude-powershell", claude("PowerShell")),
+    ]
+}
+
+fn reason_of(response: &Value) -> Option<String> {
+    response["reason"]
+        .as_str()
+        .or_else(|| response["hookSpecificOutput"]["permissionDecisionReason"].as_str())
+        .map(str::to_owned)
+}
+
+/// Refus dans les trois formats ; renvoie la raison, qui contient `next`, tient en 1 à 2
+/// lignes.
+fn refused(cmd: &str, cwd: &Path, next: &str) -> String {
+    let mut first = String::new();
+    for (format, payload) in payloads(cmd, cwd) {
+        let response = invoke_hook(&payload);
+        let Some(reason) = reason_of(&response) else {
+            panic!("devait refuser `{cmd}` ({format}) : {response}");
+        };
+        assert!(
+            reason.contains(next),
+            "`{cmd}` ({format}) : la raison doit contenir `{next}` : {reason}"
+        );
+        assert!(
+            (1..=2).contains(&reason.lines().count()),
+            "`{cmd}` ({format}) : 1 à 2 lignes attendues : {reason}"
+        );
+        first = reason;
+    }
+    first
+}
+
+fn allowed(cmd: &str, cwd: &Path) {
+    for (format, payload) in payloads(cmd, cwd) {
+        let response = invoke_hook(&payload);
+        assert!(
+            reason_of(&response).is_none(),
+            "devait autoriser `{cmd}` ({format}) : {response}"
+        );
+    }
+}
+
+fn quoted(dir: &Path) -> String {
+    format!("\"{}\"", dir.to_str().expect("chemin UTF-8"))
+}
+
+#[test]
+fn create_without_draft_is_refused_through_every_wrapper_and_format() {
+    let dir = with_ci("create-no-draft");
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    for cmd in [
+        "gh pr create --title t --label risk:med".to_owned(),
+        "gh -R o/r pr create --title t --label risk:med".to_owned(),
+        "gh --repo=o/r pr create --title t --label risk:med".to_owned(),
+        "gh pr create -R o/r --title t --label risk:med".to_owned(),
+        "gh pr create --repo=o/r --title t --label risk:med".to_owned(),
+        "env X=1 gh pr create --title t --label risk:med".to_owned(),
+        "sh -c 'gh pr create --title t --label risk:med'".to_owned(),
+        "echo hi && gh pr create --title t --label risk:med".to_owned(),
+    ] {
+        refused(&cmd, &dir, "--draft");
+    }
+    let from_elsewhere = format!(
+        "cd {} && gh pr create --title t --label risk:med",
+        quoted(&dir)
+    );
+    refused(&from_elsewhere, elsewhere, "--draft");
+}
+
+#[test]
+fn create_label_must_be_exactly_the_required_risk_in_every_form() {
+    let dir = with_ci("create-labels");
+    for label in [
+        "--label risk:med",
+        "-l risk:med",
+        "--label=risk:med",
+        "-lrisk:med",
+        "-l=risk:med",
+        "--label \"bug,risk:med\"",
+        "--label bug --label risk:med",
+        "-l bug --label=risk:med,docs",
+    ] {
+        allowed(&format!("gh pr create --draft --title t {label}"), &dir);
+    }
+    let fix = "gh pr create --draft --label risk:med";
+    for label in [
+        "",
+        "--label bug",
+        "--label risk:low",
+        "--label risk:high",
+        "--label=risk:low",
+        "-l risk:high",
+        "--label \"bug,risk:high\"",
+        "--label risk:low --label risk:med",
+        "--label risk:low,risk:high",
+        "--label risk:med,risk:high",
+        "--label risk:med --label risk:med",
+        "--label Risk:Med",
+        "--label risk:",
+        "--title risk:med",
+        "--body \"--label risk:med\"",
+    ] {
+        let reason = refused(
+            &format!("gh pr create --draft --title t {label}"),
+            &dir,
+            fix,
+        );
+        assert!(reason.contains("risk:med"), "{reason}");
+    }
+}
+
+const OPEN: &str = "gh pr create --draft --title t --label risk:med";
+const RUN_CI: &str = "sh scripts/ci.sh";
+
+#[test]
+fn create_needs_the_ci_stamp() {
+    let dir = repo("create-no-ci");
+    refused(OPEN, &dir, RUN_CI);
+
+    xtask_ok(&dir, &["stamp-ci"]);
+    allowed(OPEN, &dir);
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    allowed(&format!("cd {} && {OPEN}", quoted(&dir)), elsewhere);
+    allowed(&format!("sh -c 'cd {} && {OPEN}'", quoted(&dir)), elsewhere);
+
+    commit_file(&dir, "scripts/b.sh", "y\n");
+    refused(OPEN, &dir, RUN_CI);
+    refused(&format!("cd {} && {OPEN}", quoted(&dir)), elsewhere, RUN_CI);
+}
+
+#[test]
+fn create_refuses_a_ci_stamp_made_stale_by_the_working_tree() {
+    let dir = with_ci("create-stale-ci");
+    write(&dir, "scripts/a.sh", "changed\n");
+    refused(OPEN, &dir, RUN_CI);
+    git(&dir, &["checkout", "--", "scripts/a.sh"]);
+    allowed(OPEN, &dir);
+
+    write(&dir, "scripts/new.sh", "untracked\n");
+    refused(OPEN, &dir, RUN_CI);
+}
+
+#[test]
+fn create_follows_a_tier_raised_by_set_tier() {
+    let dir = with_ci("create-raised");
+    xtask_ok(&dir, &["set-tier", "high"]);
+    let reason = refused(OPEN, &dir, "gh pr create --draft --label risk:high");
+    assert!(reason.contains("high"), "{reason}");
+    allowed("gh pr create --draft --label risk:high", &dir);
+}
+
+#[test]
+fn create_from_another_head_is_refused() {
+    let dir = with_ci("create-head");
+    for head in [
+        "--head other",
+        "-H other",
+        "--head=other",
+        "-Hother",
+        "--head owner:other",
+        "--head work",
+    ] {
+        refused(&format!("{OPEN} {head}"), &dir, "--head");
+    }
+}
+
+const READY: &str = "gh pr ready";
+const STAMP_REVIEW: &str = "stamp-review --author <modèle> --reviewer <modèle> --tier med";
+
+#[test]
+fn ready_needs_the_review_stamp_through_every_wrapper_and_format() {
+    let dir = with_ci("ready-absent");
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let cd = format!("cd {} && {READY}", quoted(&dir));
+    for cmd in [
+        READY,
+        "gh -R o/r pr ready",
+        "gh --repo=o/r pr ready",
+        "gh pr ready -R o/r",
+        "gh pr ready --repo=o/r",
+        "env X=1 gh pr ready",
+        "sh -c 'gh pr ready'",
+        "echo hi && gh pr ready",
+    ] {
+        refused(cmd, &dir, STAMP_REVIEW);
+    }
+    refused(&cd, elsewhere, STAMP_REVIEW);
+
+    review(&dir);
+    for cmd in [READY, "gh -R o/r pr ready", "env X=1 gh pr ready"] {
+        allowed(cmd, &dir);
+    }
+    allowed(&cd, elsewhere);
+}
+
+#[test]
+fn ready_refuses_a_stale_review_stamp() {
+    let dir = with_review("ready-stale");
+    allowed(READY, &dir);
+
+    commit_file(&dir, "scripts/b.sh", "y\n");
+    refused(READY, &dir, RUN_CI);
+    xtask_ok(&dir, &["stamp-ci"]);
+    refused(READY, &dir, STAMP_REVIEW);
+
+    review(&dir);
+    write(&dir, "scripts/a.sh", "changed\n");
+    refused(READY, &dir, RUN_CI);
+    git(&dir, &["checkout", "--", "scripts/a.sh"]);
+    allowed(READY, &dir);
+
+    write(&dir, "scripts/new.sh", "untracked\n");
+    refused(READY, &dir, RUN_CI);
+    fs::remove_file(dir.join("scripts/new.sh")).expect("suppression");
+    allowed(READY, &dir);
+
+    xtask_ok(&dir, &["set-tier", "high"]);
+    let reason = refused(READY, &dir, "stamp-review --author <modèle>");
+    assert!(reason.contains("--tier high"), "{reason}");
+}
+
+#[test]
+fn ready_refuses_the_same_model_from_med_up_but_not_in_low() {
+    let dir = with_review("ready-same-model");
+    let stamp = |author: &str, reviewer: &str, tier: &str| {
+        let sha = Command::new("git")
+            .current_dir(&dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .expect("git rev-parse");
+        let sha = String::from_utf8_lossy(&sha.stdout).trim().to_owned();
+        let body = json!({ "sha": sha, "clean": true, "author": author,
+                           "reviewer": reviewer, "tier": tier });
+        fs::write(dir.join(".git/review-stamp.json"), body.to_string()).expect("tampon");
+    };
+    stamp("claude-sonnet-4", "claude-opus-4", "med");
+    allowed(READY, &dir);
+    stamp("claude-opus-4", "claude-opus-4-1", "med");
+    refused(READY, &dir, "reviewer");
+    stamp("claude-opus-4", "claude-opus-4", "high");
+    refused(READY, &dir, "reviewer");
+    stamp("", "claude-opus-4", "med");
+    refused(READY, &dir, "reviewer");
+
+    let low = repo("ready-low");
+    commit_file(&low, "docs/x.md", "doc\n");
+    git(&low, &["rm", "-q", "scripts/a.sh"]);
+    git(&low, &["commit", "-q", "-m", "docs seulement"]);
+    xtask_ok(&low, &["stamp-ci"]);
+    xtask_ok(
+        &low,
+        &[
+            "stamp-review",
+            "--author",
+            "claude-opus-4",
+            "--reviewer",
+            "claude-opus-4",
+            "--tier",
+            "low",
+        ],
+    );
+    allowed(READY, &low);
+}
+
+#[test]
+fn ready_back_to_draft_is_always_allowed() {
+    let dir = repo("ready-undo");
+    for cmd in [
+        "gh pr ready --undo",
+        "gh pr ready --undo=true",
+        "gh -R o/r pr ready --undo",
+        "gh pr ready 123 --undo",
+        "sh -c 'gh pr ready --undo'",
+    ] {
+        allowed(cmd, &dir);
+    }
+    refused("gh pr ready --undo=false", &dir, "scripts/ci.sh");
+}
+
+#[test]
+fn ready_with_an_explicit_target_is_refused() {
+    let dir = with_review("ready-target");
+    for target in [
+        "123",
+        "work",
+        "other-branch",
+        "https://github.com/o/r/pull/9",
+        "-R o/r 123",
+        "123 -R o/r",
+        "--repo=o/r 123",
+        "--undo=false 123",
+    ] {
+        let cmd = format!("gh pr ready {target}");
+        let reason = refused(&cmd, &dir, "`gh pr ready` sans argument");
+        assert!(reason.contains("worktree"), "{reason}");
+    }
+}
+
+const CREATE_VIA_CLI: &str = "gh pr create --draft --label risk:med";
+
+#[test]
+fn api_cannot_create_a_pull_request_by_rest() {
+    let dir = repo("api-rest");
+    for cmd in [
+        "gh api repos/o/r/pulls -X POST -f title=t",
+        "gh api repos/o/r/pulls --method POST",
+        "gh api repos/o/r/pulls --method=POST",
+        "gh api repos/o/r/pulls -XPOST",
+        "gh api -X post repos/o/r/pulls",
+        "gh api /repos/{owner}/{repo}/pulls -f title=t -f head=x -f base=main",
+        "gh api repos/o/r/pulls -F draft=false",
+        "gh api repos/o/r/pulls -fhead=x",
+        "gh api repos/o/r/pulls --field head=x",
+        "gh api repos/o/r/pulls --raw-field=head=x",
+        "gh api repos/o/r/pulls --input body.json",
+        "gh api repos/o/r/pulls/ -X POST",
+        "gh api repos/o/r/pulls?per_page=1 -f head=x",
+        "gh api https://api.github.com/repos/o/r/pulls -X POST",
+        "gh api repos/o/r/pulls -X GET -X POST",
+        "env X=1 gh api repos/o/r/pulls -f head=x",
+        "sh -c 'gh api repos/o/r/pulls -f head=x'",
+        "echo hi && gh api repos/o/r/pulls -f head=x",
+    ] {
+        refused(cmd, &dir, CREATE_VIA_CLI);
+    }
+    for cmd in [
+        "gh api repos/o/r/pulls",
+        "gh api repos/o/r/pulls -X GET -f state=open",
+        "gh api repos/o/r/pulls/1",
+        "gh api repos/o/r/pulls/1/comments -f body=x",
+        "gh api repos/o/r/issues/1/comments -f body=\"pulls\"",
+        "gh api repos/o/r/issues -X POST -f title=pulls",
+    ] {
+        allowed(cmd, &dir);
+    }
+}
+
+#[test]
+fn api_cannot_create_or_ready_a_pull_request_by_graphql() {
+    let dir = repo("api-graphql");
+    write(
+        &dir,
+        "q.graphql",
+        "mutation { createPullRequest(input: {}) { id } }",
+    );
+    write(
+        &dir,
+        "r.json",
+        "{\"query\":\"mutation{markPullRequestReadyForReview(input:{})}\"}",
+    );
+    write(&dir, "ok.graphql", "{ viewer { login } }");
+    for cmd in [
+        "gh api graphql -f query='mutation { createPullRequest(input: {}) { id } }'",
+        "gh api graphql -F query='mutation { markPullRequestReadyForReview(input: {}) { id } }'",
+        "gh api graphql --raw-field=query='mutation{createPullRequest(input:{}){id}}'",
+        "gh api graphql -f query='mutation { CREATEPULLREQUEST(input: {}) { id } }'",
+        "gh api graphql -F query=@q.graphql",
+        "gh api graphql --input r.json",
+        "gh api graphql -F query=@missing.graphql",
+        "gh api graphql -F query=@-",
+        "gh api /graphql -f query='mutation{createPullRequest(input:{}){id}}'",
+    ] {
+        refused(cmd, &dir, CREATE_VIA_CLI);
+    }
+    for cmd in [
+        "gh api graphql -f query='{ viewer { login } }'",
+        "gh api graphql -F query=@ok.graphql",
+        "gh api graphql -f query='query { repository(owner:\"o\", name:\"r\") { pullRequests(first:1) { nodes { id } } } }'",
+    ] {
+        allowed(cmd, &dir);
+    }
+}
+
+#[test]
+fn the_gate_refuses_when_the_repository_cannot_be_read() {
+    let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gate-no-such-dir");
+    for cmd in [OPEN, READY] {
+        refused(cmd, &nowhere, "cargo run -p xtask -- status");
+    }
+}
+
+#[test]
+fn draft_is_read_as_a_boolean_flag() {
+    let dir = with_ci("draft-forms");
+    for cmd in [
+        "gh pr create --title t --label risk:med --draft",
+        "gh pr create --title t --label risk:med -d",
+        "gh pr create --title t --label risk:med --draft=true",
+        "gh pr create --draft=false --draft --title t --label risk:med",
+        "gh pr create -dt title --label risk:med",
+    ] {
+        allowed(cmd, &dir);
+    }
+    for cmd in [
+        "gh pr create --title t --label risk:med --draft=false",
+        "gh pr create --title t --label risk:med --draft --draft=false",
+        "gh pr create --title t --label risk:med --draft=0",
+        "gh pr create --title \"--draft\" --label risk:med",
+    ] {
+        refused(cmd, &dir, "--draft");
+    }
+}
