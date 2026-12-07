@@ -2259,3 +2259,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   perd tout le gain) ; report après le gel du format (#88).
 - **Conséquences** : précise D-084 et D-102 pour les lots. À écrire dans `docs/FORMAT.md`
   (#86).
+
+## D-105 : préfixes de parents strictement croissants dans toutes les formes compressées
+
+- **Statut** : acceptée (2026-12-07, relecture de #86)
+- **Contexte** : `docs/FORMAT.md` (§6.4) relève que la forme compressée unitaire (forme 3)
+  refuse des préfixes de parents non strictement croissants, alors que les lots compressés
+  (formes 4 et 5) les trient et les dédoublonnent en silence. Une même opération avait donc
+  plusieurs encodages acceptés en lot.
+- **Décision** : les formes 3, 4 et 5 exigent des préfixes de parents strictement croissants ;
+  le décodage refuse sinon, avec une erreur de forme, sans trier ni dédoublonner. Critère de
+  l'utilisateur : le moins d'étapes et d'octets, sans faille.
+- **Alternatives écartées** : tolérant partout (plusieurs encodages pour une opération,
+  malléabilité) ; écrire la différence telle quelle (deux règles pour une même notion).
+- **Conséquences** : aucun octet ne change pour un encodage valide (l'émetteur trie déjà) ; le
+  récepteur vérifie l'ordre au lieu de trier. Correction dans #131, avec la clé publique
+  canonique de D-083, que le code n'imposait pas.
+
