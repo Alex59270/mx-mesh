@@ -45,21 +45,21 @@ pub enum CompressError {
     #[error("lot ou preuve incohérent : {0}")]
     Shape(#[from] CodecError),
     /// Deux parents de l'opération partagent leur préfixe : les préfixes d'une forme compressée
-    /// sont strictement croissants (D-105), cette opération n'a donc pas de forme compressée.
+    /// sont strictement croissants, cette opération n'a donc pas de forme compressée.
     #[error("deux parents partagent le préfixe {0:?}")]
     ParentPrefixCollision(ParentPrefix),
 }
 
 /// Refuse une opération dont deux parents ont le même préfixe.
 pub(crate) fn check_parent_prefixes(op: &Operation) -> Result<(), CompressError> {
-    match op
-        .parents()
-        .windows(2)
-        .find(|pair| pair[0].prefix() == pair[1].prefix())
-    {
-        Some(pair) => Err(CompressError::ParentPrefixCollision(pair[0].prefix())),
-        None => Ok(()),
-    }
+    let prefixes = op.parents().iter().map(OpId::prefix);
+    let collision = prefixes
+        .clone()
+        .zip(prefixes.skip(1))
+        .find_map(|(earlier, later)| (earlier == later).then_some(later));
+    collision.map_or(Ok(()), |prefix| {
+        Err(CompressError::ParentPrefixCollision(prefix))
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
