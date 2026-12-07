@@ -2330,3 +2330,35 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : réserver dès v1 un champ ou des octets (écarté par D-089) ; ne rien
   prévoir avant la tranche 15.
 - **Conséquences** : précise D-089 et le contenu de la tranche 15 (D-064) ; critère ajouté à #88.
+
+## D-109 : le verdict de relecture est posté en commentaire de la pull request
+
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C)
+- **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
+  visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
+  Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
+  rien ne reste visible sur GitHub.
+- **Décision** :
+  - après chaque relecture `code-review`, l'orchestrateur poste le verdict en commentaire de la
+    PR : « code-review : APPROUVÉ @<sha> » ou les remarques classées, pour les deux axes, avec les
+    mineurs ; aucune PR n'est annoncée « prête à fusionner » sans ce commentaire sur son dernier
+    commit relu ;
+  - les 11 PR passées sont acceptées telles quelles, sans nouvelle relecture ; l'écart est noté
+    dans le `/retro` de fin de tranche 2.
+- **Alternatives écartées** : rendre de nouveau la porte obligatoire (revient sur D-100, relance
+  l'outillage) ; statu quo ; relire à nouveau #124 et #129, ou les 11 PR.
+- **Conséquences** : étape 5 de CLAUDE.md complétée ; aucun outil nouveau.
+
+## D-110 : moratoire sur l'outillage jusqu'au gel ; un seul `/retro` pour les tranches 1 et 2
+
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C)
+- **Contexte** : 11 des 23 PR de #102 à #132 portent sur le processus ou l'outillage ; le PRD
+  outillage #107 est ouvert et la séparation agentique (D-101 réservée) attend le gel #88. Le
+  `/retro` de fin de tranche 1 n'a pas été fait (le `cargo mutants` complet l'a été, e07aa74, #67).
+- **Décision** :
+  - jusqu'au gel du format v1 (#88), aucun nouveau travail d'outillage ou de processus : #107 et
+    la séparation agentique attendent ; seuls les bugs de `guard-hook` sont corrigés ;
+  - le `/retro` de fin de tranche 2 couvre aussi la tranche 1.
+- **Alternatives écartées** : outillage en parallèle de la tranche 2 ; clore #107 ; `/retro` de la
+  tranche 1 tout de suite ; pas de rétrospective pour la tranche 1.
+- **Conséquences** : la tranche 2 avance par #131, #87 puis #88.
