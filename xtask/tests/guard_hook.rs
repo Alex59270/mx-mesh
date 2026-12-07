@@ -473,3 +473,273 @@ fn claude_settings_json_wires_guard_hook_for_pre_tool_use() {
         "la liste permissions.deny doit rester en place"
     );
 }
+
+/// Refus de `cmd` dans les deux formats (Gemini, Claude Code) ; renvoie la raison Gemini.
+fn denied_in_both_formats(cmd: &str, cwd: &str) -> String {
+    let gemini = invoke_hook(&run_command_payload(cmd, cwd));
+    assert_denied(&gemini, cmd);
+    assert_claude_denied(&invoke_hook(&claude_command_payload("Bash", cmd, cwd)), cmd);
+    gemini["reason"].as_str().unwrap_or_default().to_owned()
+}
+
+fn allowed_in_both_formats(cmd: &str, cwd: &str) {
+    assert_allowed(&invoke_hook(&run_command_payload(cmd, cwd)), cmd);
+    assert_claude_allowed(&invoke_hook(&claude_command_payload("Bash", cmd, cwd)), cmd);
+}
+
+#[test]
+fn env_options_taking_an_argument_do_not_hide_the_command() {
+    for cmd in [
+        "env -C . gh pr merge 1",
+        "env --chdir=. gh pr merge 1",
+        "env --chdir . gh pr merge 1",
+        "env -u X git push origin main",
+        "env --unset=X git push origin main",
+        "env --unset X git push origin main",
+        "env -i git push origin main",
+        "env -uX git push origin main",
+        "env -C. gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_split_string_is_judged_as_a_command() {
+    for cmd in [
+        r#"env -S "gh pr merge 1""#,
+        r#"env --split-string="gh pr merge 1""#,
+        r#"env --split-string "gh pr merge 1""#,
+        r#"env -S"gh pr merge 1""#,
+        r#"env -S "git push origin" main"#,
+        r#"env -S "-i gh pr merge 1""#,
+        r#"env -S "env -S 'gh pr merge 1'""#,
+        r#"env -S "touch docs/adr/x.md""#,
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_grouped_short_options_are_read_letter_by_letter() {
+    for cmd in [
+        "env -iC . gh pr merge 1",
+        "env -iu X git push origin main",
+        "env -i0C . gh pr merge 1",
+        "env -iC. gh pr merge 1",
+        r#"env -iS "gh pr merge 1""#,
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn unknown_env_option_is_refused_in_one_line() {
+    for cmd in [
+        "env --frobnicate gh pr list",
+        "env -Z gh pr list",
+        "env -iZ gh pr list",
+        "env -P /usr/bin gh pr list",
+        "env --block-signal gh pr list",
+        "env --chdirx=. gh pr list",
+    ] {
+        let reason = denied_in_both_formats(cmd, ".");
+        assert_eq!(
+            reason, "option env inconnue, commande non vérifiable",
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn env_without_a_hidden_command_stays_allowed() {
+    for cmd in [
+        "env FOO=1 cargo test",
+        "env -i PATH=/usr/bin cargo build",
+        "env gh pr list",
+        "env -0 -v gh pr list",
+        "env --ignore-environment --debug --null gh pr list",
+        "env - gh pr list",
+        "env -u X -C . cargo test",
+        "env -- gh pr list",
+        r#"env -S "cargo test""#,
+        "env",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_chdir_moves_the_effective_cwd_for_paths() {
+    for cmd in [
+        "env -C docs/adr touch x.md",
+        "env --chdir=docs/adr touch x.md",
+        "env --chdir docs/adr touch x.md",
+        "env -iC docs/adr touch x.md",
+        "env -C docs env -C adr touch x.md",
+        "env -C docs sh -c 'touch adr/x.md'",
+        r#"env -C docs -S "touch adr/x.md""#,
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+    denied_in_both_formats("env -C adr touch x.md", "docs");
+    for cmd in [
+        "env -C src touch x.md",
+        "env -C docs/adr true && touch x.md",
+        "env -C docs/adr cd . && touch x.md",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+const SAFETY_NET: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Reformule si ce n'est pas le cas.";
+
+#[test]
+fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
+    for cmd in [
+        "env -S 'gh pr #x' merge 1",
+        r"env -S 'gh pr\_merge 1'",
+        "sudo -s 'gh pr merge 1'",
+        "sudo -i 'git push origin main'",
+        "exec gh pr merge 1",
+        "nice gh pr merge 1",
+        "time gh pr merge 1",
+        "xargs gh pr merge 1",
+        "echo gh pr merge 1 | sh",
+        "gh api repos/o/r/pulls/1/merge",
+        "gh api graphql -f query='mutation { mergePullRequest(input: {}) }'",
+        "nice git push origin HEAD:refs/heads/main",
+        "GH PR MERGE 1",
+        "xargs git push origin main",
+        "gh pr list --search merge",
+        "git push origin feature-main",
+    ] {
+        let reason = denied_in_both_formats(cmd, ".");
+        assert_eq!(reason, SAFETY_NET, "{cmd}");
+    }
+}
+
+#[test]
+fn safety_net_leaves_ordinary_commands_alone() {
+    for cmd in [
+        "gh pr list",
+        "gh pr view 3",
+        "git push origin issue-119-env",
+        "git merge origin/main",
+        "cargo test",
+        "git log --oneline",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_split_string_keeps_the_remaining_tokens_intact() {
+    for cmd in [
+        "env -S 'sh -c' 'gh pr merge 1'",
+        "env -S 'bash -c' 'git push origin main'",
+        "env --split-string='sh -c' 'gh pr merge 1'",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn wrappers_are_recognised_through_their_path_and_extension() {
+    for cmd in [
+        "/usr/bin/env gh pr merge 1",
+        "/usr/bin/env -C . gh pr merge 1",
+        r"C:\Windows\System32\env.exe gh pr merge 1",
+        r"C:\Windows\System32\env.exe -C . gh pr merge 1",
+        "/bin/sudo gh pr merge 1",
+        "/usr/bin/sudo -u root git push origin main",
+        "/usr/bin/command gh pr merge 1",
+        "ENV -C . gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn sudo_options_taking_an_argument_do_not_hide_the_command() {
+    for cmd in [
+        "sudo -u root gh pr merge 1",
+        "sudo --user=root gh pr merge 1",
+        "sudo --user root git push origin main",
+        "sudo -g wheel -u root gh pr merge 1",
+        "sudo -nu root gh pr merge 1",
+        "sudo -uroot gh pr merge 1",
+        "sudo -h host -p prompt -r role -t type -U other -C 3 gh pr merge 1",
+        "sudo -D . gh pr merge 1",
+        "sudo -D docs/adr touch x.md",
+        "sudo -Ddocs/adr touch x.md",
+        "sudo --chdir=docs/adr touch x.md",
+        "sudo --chdir docs/adr touch x.md",
+        "sudo -- gh pr merge 1",
+        "sudo -u root env -C . gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn unknown_sudo_option_is_refused_in_one_line() {
+    for cmd in [
+        "sudo --frobnicate gh pr list",
+        "sudo -Z gh pr list",
+        "sudo -nZ gh pr list",
+    ] {
+        let reason = denied_in_both_formats(cmd, ".");
+        assert_eq!(
+            reason, "option sudo inconnue, commande non vérifiable",
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn sudo_without_a_hidden_command_stays_allowed() {
+    for cmd in [
+        "sudo gh pr list",
+        "sudo -n cargo test",
+        "sudo -E -u root cargo build",
+        "sudo FOO=1 cargo test",
+        "sudo -D src touch x.md",
+        "sudo --preserve-env=PATH cargo test",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_chdir_to_an_empty_directory_is_the_current_one() {
+    for cmd in [
+        "env -C '' touch docs/adr/x.md",
+        r#"env -C "" touch docs/adr/x.md"#,
+        "env --chdir= touch docs/adr/x.md",
+        "env --chdir '' touch docs/adr/x.md",
+        "sudo -D '' touch docs/adr/x.md",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn nested_shell_commands_beyond_the_depth_limit_are_refused() {
+    let mut cmd = "gh pr list".to_owned();
+    for _ in 0..8 {
+        cmd = format!("sh -c \"{}\"", cmd.replace('"', "\\\""));
+    }
+    let reason = denied_in_both_formats(&cmd, ".");
+    assert!(reason.contains("non vérifiable"), "{reason}");
+}
+
+#[test]
+fn env_split_string_nested_beyond_the_depth_limit_is_refused() {
+    let mut cmd = "gh pr list".to_owned();
+    for _ in 0..8 {
+        cmd = format!("env -S '{cmd}'");
+    }
+    let reason = denied_in_both_formats(&cmd, ".");
+    assert!(reason.contains("non vérifiable"), "{reason}");
+}
