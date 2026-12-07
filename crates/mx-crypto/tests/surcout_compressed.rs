@@ -1,4 +1,4 @@
-//! Tableaux de la tranche 2 : tailles des formes compressées, leviers et verdict de D-080.
+//! Tableaux de la tranche 2 : tailles des formes compressées, leviers et verdict de la cible.
 
 #[path = "../examples/surcout/compressed.rs"]
 mod compressed;
