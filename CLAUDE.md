@@ -64,6 +64,7 @@ Les interdictions irréversibles (`gh pr merge`, `gh api .../merge`, `git push` 
 branché en `PreToolUse` côté Claude Code (Bash, PowerShell, Write, Edit :
 `.claude/settings.json`, qui garde aussi `permissions.deny`) et côté Gemini/Antigravity
 (`.agents/hooks.json`). Les agents non-Claude lisent `AGENTS.md`, qui reprend ce fichier.
+Porte brouillon / prêt de `gh pr create` et `gh pr ready` : optionnelle, `XTASK_GATE=1` (D-100).
 L'orchestrateur contrôle en outre après chaque passage :
 
 - **Après la relecture** : `git status --porcelain` doit être vide dans l'arbre relu.
@@ -115,7 +116,8 @@ Single-context: one `GLOSSARY.md` at the root, decisions in `docs/DECISIONS.md`.
   manuel. Leur copie dans `.claude/skills/` (`scripts/sync-skills.sh`, à relancer après une
   mise à jour du plugin) les ouvre à tout agent. Les décisions restent à l'utilisateur, en
   questions cliquables.
-- Orchestrateur : `code-review` (relecture), `domain-modeling` et `grilling` au besoin.
+- Orchestrateur : `code-review` (relecture), `orchestre` (conseil d'étape, D-100),
+  `domain-modeling` et `grilling` au besoin.
 - Agents, par le champ `skills:` de leur fichier : `dev-tdd` (tdd, pr, diagnosing-bugs),
   `simulation` (tdd, diagnosing-bugs), `mesures` (diagnosing-bugs), `integrateur-hydris`
   (research, tdd, pr).

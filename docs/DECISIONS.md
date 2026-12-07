@@ -2141,7 +2141,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-099 : niveau de risque, tampons et porte brouillon / prêt pour les pull requests
 
-- **Statut** : acceptée (cadrage outillage multi-agents, 2026-12-05)
+- **Statut** : acceptée, amendée par D-100 (cadrage outillage multi-agents, 2026-12-05)
 - **Contexte** : plusieurs agents et plusieurs modèles (Claude, Gemini) ouvrent des PR. Rien
   ne vérifie mécaniquement que la CI locale a passé sur le commit poussé, ni que la relecture
   `code-review` a eu lieu, ni qu'un relecteur différent de l'auteur a relu les changements
@@ -2184,3 +2184,16 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `gh pr ready` ; labels `risk:low|med|high` créés sur GitHub et décrits dans
   `docs/agents/triage-labels.md` ; la section Contrôles de CLAUDE.md passe de « pas de
   hook » au hook `guard-hook`.
+
+## D-100 : la porte de D-099 est optionnelle ; relecteurs inchangés
+
+- **Statut** : acceptée (2026-12-07)
+- **Contexte** : la porte brouillon / prêt de D-099 et l'exigence d'un relecteur d'un autre modèle ralentissent l'avancée du projet ; dev-tdd et les relecteurs tournent sur sonnet, et des relecteurs opus ajouteraient de la latence.
+- **Décision** :
+  - la porte `gh pr create` / `gh pr ready` de `guard-hook` n'agit que si `XTASK_GATE=1` ; sinon, ces commandes passent ;
+  - le niveau de risque, les tampons, `xtask status`, `review-pack` et le label `risk:*` restent, à titre d'information ;
+  - la relecture `code-review` du cycle de CLAUDE.md reste, avec `relecteur-standards` et `relecteur-spec` sur sonnet ;
+  - relecture croisée par un worker Gemini, optionnelle, à la demande de l'utilisateur ;
+  - les interdits de `guard-hook` (fusion, push sur `main`, `docs/adr/`) restent toujours actifs.
+- **Alternatives écartées** : relecteurs opus par gabarit (latence) ; retirer le code de la porte ; relecture `code-review` facultative.
+- **Conséquences** : D-099 est amendée ; une PR n'est plus ouverte en brouillon d'office.

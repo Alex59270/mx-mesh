@@ -1,6 +1,7 @@
 //! Niveau de risque d'une branche : calcul depuis le diff, montée par `set-tier`, affichage
 //! de `status`. L'état vit dans le dossier git du worktree.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -118,8 +119,24 @@ fn assess(changes: &BTreeMap<String, u64>) -> Assessment {
     Assessment { tier, triggers }
 }
 
+thread_local! {
+    static REPO: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Exécute `work` avec `git` lancé depuis `dir` plutôt que depuis le dossier courant.
+pub(crate) fn in_repo<T>(dir: &str, work: impl FnOnce() -> T) -> T {
+    REPO.with(|repo| *repo.borrow_mut() = Some(PathBuf::from(dir)));
+    let result = work();
+    REPO.with(|repo| *repo.borrow_mut() = None);
+    result
+}
+
 pub(crate) fn git(args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    if let Some(dir) = REPO.with(|repo| repo.borrow().clone()) {
+        command.current_dir(dir);
+    }
+    let output = command
         .args(args)
         .output()
         .map_err(|error| format!("lancement de git : {error}"))?;

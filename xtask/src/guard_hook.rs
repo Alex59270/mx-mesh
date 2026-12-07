@@ -1,13 +1,16 @@
 //! Garde-fou `PreToolUse` d'Antigravity (`.agents/hooks.json`) et de Claude Code
 //! (`.claude/settings.json`) :
-//! bloque `gh pr merge`, `gh api .../merge(s)`, `git push` vers `main`, et toute écriture
-//! sous `docs/adr/`. Répond toujours en JSON sur une seule ligne avec le code de sortie 0.
+//! bloque `gh pr merge`, `gh api .../merge(s)`, `git push` vers `main`, toute écriture
+//! sous `docs/adr/`, et applique la porte brouillon / prêt de `gate`. Répond toujours en JSON
+//! sur une seule ligne avec le code de sortie 0.
 
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use serde_json::{json, Value};
+
+use crate::gate;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Decision {
@@ -219,7 +222,7 @@ fn evaluate_command_with_depth(
             }
         }
         if exe == "gh" {
-            if let Some(reason) = check_gh(rest) {
+            if let Some(reason) = check_gh(rest, &effective_cwd) {
                 return Decision::Deny(reason);
             }
         } else if exe == "git" {
@@ -463,7 +466,7 @@ fn executable_name(token: &str) -> String {
     basename
 }
 
-fn check_gh(args: &[String]) -> Option<String> {
+fn check_gh(args: &[String], cwd: &str) -> Option<String> {
     let mut i = 0;
     let mut subcommand_idx = None;
     while i < args.len() {
@@ -499,6 +502,12 @@ fn check_gh(args: &[String]) -> Option<String> {
                 return Some(
                     "`gh pr merge` est interdit : seul l'utilisateur fusionne les PR".to_owned(),
                 );
+            }
+            if arg.eq_ignore_ascii_case("create") {
+                return gate::check_create(&rest[j + 1..], cwd);
+            }
+            if arg.eq_ignore_ascii_case("ready") {
+                return gate::check_ready(&rest[j + 1..], cwd);
             }
             break;
         }
@@ -541,6 +550,7 @@ fn check_gh(args: &[String]) -> Option<String> {
             }
             j += 1;
         }
+        return gate::check_api(rest, cwd);
     }
     None
 }

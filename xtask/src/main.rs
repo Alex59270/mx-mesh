@@ -8,6 +8,7 @@
 
 mod calls;
 mod core_lints;
+mod gate;
 mod guard_hook;
 mod hygiene;
 mod metadata;
