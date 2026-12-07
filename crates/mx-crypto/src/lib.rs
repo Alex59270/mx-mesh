@@ -22,6 +22,7 @@
 
 mod batch;
 mod compressed;
+mod compressed_batch;
 mod hash;
 mod merkle;
 mod names;
@@ -31,6 +32,10 @@ pub use batch::{open_batch, open_proof, seal_batch, seal_batch_proof};
 pub use compressed::{
     author_fingerprint, compress, compress_short, name_short_id, open_compressed, CompressError,
     ResolveError, MAX_RESOLUTION_TRIES,
+};
+pub use compressed_batch::{
+    compress_batch, compress_batch_short, compress_proof, compress_proof_short,
+    open_compressed_batch, open_compressed_proof, BatchResolveError, UnresolvedEntry,
 };
 pub use hash::{key_fingerprint, KeyFingerprint};
 pub use names::{Learned, NameDictionary};

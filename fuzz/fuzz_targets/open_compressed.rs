@@ -2,10 +2,10 @@
 
 use libfuzzer_sys::fuzz_target;
 use mx_core::{
-    AuthorFingerprint, CompressedUnit, EntityName, OpId, ParentPrefix, PublicKey, Resolver,
-    ShortNameId,
+    AuthorFingerprint, CompressedBatch, CompressedBatchProof, CompressedUnit, EntityName, OpId,
+    ParentPrefix, PublicKey, Resolver, ShortNameId,
 };
-use mx_crypto::open_compressed;
+use mx_crypto::{open_compressed, open_compressed_batch, open_compressed_proof};
 
 struct FromInput<'a>(&'a [u8]);
 
@@ -39,5 +39,11 @@ impl Resolver for FromInput<'_> {
 fuzz_target!(|data: &[u8]| {
     if let Ok(unit) = CompressedUnit::decode(data) {
         let _ = open_compressed(&unit, &FromInput(data));
+    }
+    if let Ok(batch) = CompressedBatch::decode(data) {
+        let _ = open_compressed_batch(&batch, &FromInput(data));
+    }
+    if let Ok(proof) = CompressedBatchProof::decode(data) {
+        let _ = open_compressed_proof(&proof, &FromInput(data));
     }
 });
