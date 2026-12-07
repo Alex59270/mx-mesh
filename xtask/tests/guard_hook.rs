@@ -593,6 +593,107 @@ fn env_chdir_moves_the_effective_cwd_for_paths() {
 }
 
 #[test]
+fn env_split_string_keeps_the_remaining_tokens_intact() {
+    for cmd in [
+        "env -S 'sh -c' 'gh pr merge 1'",
+        "env -S 'bash -c' 'git push origin main'",
+        "env --split-string='sh -c' 'gh pr merge 1'",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn wrappers_are_recognised_through_their_path_and_extension() {
+    for cmd in [
+        "/usr/bin/env gh pr merge 1",
+        "/usr/bin/env -C . gh pr merge 1",
+        r"C:\Windows\System32\env.exe gh pr merge 1",
+        r"C:\Windows\System32\env.exe -C . gh pr merge 1",
+        "/bin/sudo gh pr merge 1",
+        "/usr/bin/sudo -u root git push origin main",
+        "/usr/bin/command gh pr merge 1",
+        "ENV -C . gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn sudo_options_taking_an_argument_do_not_hide_the_command() {
+    for cmd in [
+        "sudo -u root gh pr merge 1",
+        "sudo --user=root gh pr merge 1",
+        "sudo --user root git push origin main",
+        "sudo -g wheel -u root gh pr merge 1",
+        "sudo -nu root gh pr merge 1",
+        "sudo -uroot gh pr merge 1",
+        "sudo -h host -p prompt -r role -t type -U other -C 3 gh pr merge 1",
+        "sudo -D . gh pr merge 1",
+        "sudo -D docs/adr touch x.md",
+        "sudo -Ddocs/adr touch x.md",
+        "sudo --chdir=docs/adr touch x.md",
+        "sudo --chdir docs/adr touch x.md",
+        "sudo -- gh pr merge 1",
+        "sudo -u root env -C . gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn unknown_sudo_option_is_refused_in_one_line() {
+    for cmd in [
+        "sudo --frobnicate gh pr list",
+        "sudo -Z gh pr list",
+        "sudo -nZ gh pr list",
+    ] {
+        let reason = denied_in_both_formats(cmd, ".");
+        assert_eq!(
+            reason, "option sudo inconnue, commande non vérifiable",
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn sudo_without_a_hidden_command_stays_allowed() {
+    for cmd in [
+        "sudo gh pr list",
+        "sudo -n cargo test",
+        "sudo -E -u root cargo build",
+        "sudo FOO=1 cargo test",
+        "sudo -D src touch x.md",
+        "sudo --preserve-env=PATH cargo test",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_chdir_to_an_empty_directory_is_the_current_one() {
+    for cmd in [
+        "env -C '' touch docs/adr/x.md",
+        r#"env -C "" touch docs/adr/x.md"#,
+        "env --chdir= touch docs/adr/x.md",
+        "env --chdir '' touch docs/adr/x.md",
+        "sudo -D '' touch docs/adr/x.md",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn nested_shell_commands_beyond_the_depth_limit_are_refused() {
+    let mut cmd = "gh pr list".to_owned();
+    for _ in 0..8 {
+        cmd = format!("sh -c \"{}\"", cmd.replace('"', "\\\""));
+    }
+    let reason = denied_in_both_formats(&cmd, ".");
+    assert!(reason.contains("non vérifiable"), "{reason}");
+}
+
+#[test]
 fn env_split_string_nested_beyond_the_depth_limit_is_refused() {
     let mut cmd = "gh pr list".to_owned();
     for _ in 0..8 {
