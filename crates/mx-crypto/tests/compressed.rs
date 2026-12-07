@@ -264,19 +264,13 @@ fn missing_references_are_listed_exactly() {
 }
 
 #[test]
-fn a_prefix_shared_by_two_parents_is_listed_once() {
+fn two_parents_sharing_a_prefix_cannot_be_compressed() {
     let a = OpId([0x33; 32]);
     let b = id_like(a, 0x34);
-    let compressed = compress(&sealed(&state_with(vec![a, b]))).expect("forme 0");
-    assert_eq!(compressed.parents().len(), 2);
-    assert_eq!(
-        open_compressed(&compressed, &empty()).map(|_| ()),
-        Err(ResolveError::Unresolved {
-            name: None,
-            author: Some(author_fingerprint(&reference::signer().public_key())),
-            parents: vec![a.prefix()],
-        })
-    );
+    let envelope = sealed(&state_with(vec![a, b]));
+    let refused = || Err(CompressError::ParentPrefixCollision(a.prefix()));
+    assert_eq!(compress(&envelope).map(|_| ()), refused());
+    assert_eq!(compress_short(&envelope).map(|_| ()), refused());
 }
 
 #[test]
@@ -529,7 +523,7 @@ fn the_signature_is_carried_over_unchanged() {
 }
 
 #[test]
-fn a_prefix_listed_twice_for_a_parent_signed_once_is_refused() {
+fn a_prefix_listed_twice_for_a_parent_signed_once_is_refused_at_decoding() {
     let parent = OpId([0x33; 32]);
     let bytes = compress(&sealed(&state_with(vec![parent])))
         .expect("forme 0")
@@ -541,16 +535,9 @@ fn a_prefix_listed_twice_for_a_parent_signed_once_is_refused() {
         Value::Bytes(parent.prefix().0.to_vec()),
         Value::Bytes(parent.prefix().0.to_vec()),
     ]);
-    let doubled =
-        CompressedUnit::decode(&Value::Array(fields).encode().expect("profondeur")).expect("forme");
-    let journal = Journal {
-        names: Vec::new(),
-        keys: vec![reference::signer().public_key()],
-        ops: vec![parent],
-    };
     assert_eq!(
-        open_compressed(&doubled, &journal).map(|_| ()),
-        Err(ResolveError::InvalidSignature)
+        CompressedUnit::decode(&Value::Array(fields).encode().expect("profondeur")),
+        Err(CodecError::UnsortedParents)
     );
 }
 

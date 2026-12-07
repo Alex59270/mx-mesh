@@ -926,3 +926,20 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn two_parents_sharing_a_prefix_cannot_be_compressed_in_a_batch_or_a_proof() {
+    let a = OpId([0x33; 32]);
+    let b = id_like(a, 0x34);
+    let ops = [state(1, vec![a, b]), obs(2)];
+    let refused = || Err(CompressError::ParentPrefixCollision(a.prefix()));
+    let batch = seal_batch(&ops, &signer()).expect("lot");
+    assert_eq!(compress_batch(&batch).map(|_| ()), refused());
+    assert_eq!(compress_batch_short(&batch).map(|_| ()), refused());
+    for position in [0, 1] {
+        let proof = seal_batch_proof(&ops, position, &signer()).expect("preuve");
+        let expected = if position == 0 { refused() } else { Ok(()) };
+        assert_eq!(compress_proof(&proof).map(|_| ()), expected);
+        assert_eq!(compress_proof_short(&proof).map(|_| ()), expected);
+    }
+}
