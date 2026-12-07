@@ -174,3 +174,389 @@ frères différent de `len`, un frère qui n'a pas 32 o.
 
 La preuve sert à relayer **une** opération d'un lot reçu entier, sans re-signer : la signature
 est celle de la racine du lot.
+
+## 4. Hachage, contextes et arbre de Merkle
+
+### 4.1 Fonction de hachage et contextes de séparation de domaine
+
+La fonction est **SHA-256** (D-087). Toute valeur hachée est `SHA-256(contexte ‖ données)` :
+le contexte est la chaîne ASCII ci-dessous, **sans** octet de longueur ni séparateur. Aucun
+contexte n'est préfixe d'un autre (c'est vérifié par un test).
+
+| Contexte (ASCII exact) | Données | Résultat | Usage |
+|---|---|---|---|
+| `mx/v1/op-id` | encodage canonique de l'opération (§2.5) | 32 o | `OpId` |
+| `mx/v1/merkle-leaf` | `OpId` (32 o) | 32 o | feuille de Merkle |
+| `mx/v1/merkle-node` | gauche ‖ droite (2 × 32 o) | 32 o | nœud de Merkle |
+| `mx/v1/author-fp` | clé publique (32 o) | 4 premiers octets | empreinte d'auteur (forme compressée) |
+| `mx/v1/name-id` | texte du nom complet (octets UTF-8) | 8 premiers octets | identifiant court de nom |
+| `mx/v1/key-name` | clé publique (32 o) | 8 premiers octets | segment de nom de registre (16 hexadécimaux minuscules), hors fil |
+
+Deux autres contextes ne servent pas à hacher mais à préfixer un message signé par Ed25519
+(Ed25519 hache lui-même) :
+
+| Contexte | Message signé |
+|---|---|
+| `mx/v1/sig-op` | `"mx/v1/sig-op" ‖ OpId` (12 + 32 = 44 o) |
+| `mx/v1/sig-batch-root` | `"mx/v1/sig-batch-root" ‖ N ‖ racine` (20 + 4 + 32 = 56 o), `N` en `u32` gros-boutiste |
+
+Changer l'une de ces chaînes change le format.
+
+### 4.2 Arbre de Merkle (RFC 9162 §2.1)
+
+Pour un lot de `N` opérations dans l'ordre du fil, d'`OpId` `id₀ … id_{N−1}` :
+
+- feuille `i` = `SHA-256("mx/v1/merkle-leaf" ‖ idᵢ)` ;
+- pour `n > 1` feuilles, `split` = plus grande puissance de 2 **strictement inférieure** à
+  `n` ; racine = `SHA-256("mx/v1/merkle-node" ‖ racine(gauche) ‖ racine(droite))`, la gauche
+  portant les `split` premières feuilles, la droite le reste ;
+- un nœud impair n'est **jamais** dupliqué ; pour `N = 1`, la racine est la feuille et la
+  preuve est vide ;
+- le chemin d'une feuille liste les frères **de la feuille vers la racine**, au plus 10 pour
+  `N ≤ 1 024`.
+
+**Recalcul de la racine depuis une preuve** (RFC 9162 §2.1.3.2) : après contrôle de la forme
+(§3.3), `fn = position`, `sn = N − 1`, `r = feuille(OpId)`. Pour chaque frère `p`, dans l'ordre :
+si `sn = 0`, échec ; si `fn` est impair ou `fn = sn`, alors `r = nœud(p, r)` puis, tant que
+`fn` est pair et non nul, `fn = fn / 2` et `sn = sn / 2` ; sinon `r = nœud(r, p)` ; dans les
+deux cas ensuite `fn = fn / 2` et `sn = sn / 2`. À la fin, `sn` DOIT valoir 0 ; `r` est la
+racine.
+
+## 5. Forme compressée
+
+### 5.1 Principe (D-081)
+
+La forme compressée n'existe que **sur le fil**. L'`OpId` et les signatures sont toujours
+ceux de la forme canonique complète (§2, §3) : le récepteur reconstruit la forme canonique,
+puis vérifie (§6). Trois références remplacent des données par un identifiant que le
+récepteur résout avec son état (registre, dictionnaire de noms, journal) :
+
+| Donnée canonique | Référence compressée | Taille de données | Gain |
+|---|---|---|---|
+| clé d'auteur (`bstr(32)`) | empreinte d'auteur : 4 premiers octets de `SHA-256("mx/v1/author-fp" ‖ clé)` (D-085) | 4 o (`bstr(4)`, 5 o) | −29 o |
+| nom complet (`tstr`, jusqu'à 40 o) | au choix : le **nom complet** (`tstr`) ou l'**identifiant court**, 8 premiers octets de `SHA-256("mx/v1/name-id" ‖ nom)` (`bstr(8)`, 9 o) (D-086, D-092) | 9 o ou le nom | selon le nom |
+| chaque parent (`bstr(32)`) | **préfixe** : 16 premiers octets de l'`OpId` (`bstr(16)`, 17 o) (D-084) | 16 o | −17 o par parent |
+
+Le nom complet DOIT être envoyé à la première opération d'une entité et en réponse à une
+demande (D-092). Une référence qu'un récepteur ne sait pas résoudre est une donnée
+manquante (D-081) ; ce que le moteur en fait (attente bornée, demande ciblée) n'est pas une
+règle de format. Quand un dictionnaire a vu deux noms pour un même identifiant court, il ne
+résout plus rien et l'émetteur DOIT envoyer le nom complet (D-086).
+
+### 5.2 Opération compressée et forme 3
+
+L'**opération compressée** est un tableau de **7 éléments** :
+
+| # | Champ | Type CBOR | Taille de données | Règle |
+|---|---|---|---|---|
+| 0 | nom | `tstr` ou `bstr(8)` | 1 à 40 o, ou 8 o | texte : un nom valide (§2.2) ; octets : 8 exactement |
+| 1 | parents | `array` de `bstr(16)` | 0 à 3 éléments | préfixes en ordre **non décroissant** (l'égalité est admise : deux `OpId` peuvent partager 16 octets) ; au plus 3 ; aucun pour une `obs` |
+| 2 | hlc | `uint` | comme §2.4 | identique à la forme canonique |
+| 3 | empreinte d'auteur | `bstr(4)` | 4 o | |
+| 4 | classe | `uint` | 1 o | 0, 1 ou 2 ; égale à la classe du nom **quand le nom est complet** |
+| 5 | priorité | `uint` | 1 o | 0, 1 ou 2 |
+| 6 | contenu | `bstr` | libre | identique à la forme canonique |
+
+La version de l'opération (1) n'est pas transportée ; la reconstruction la rétablit.
+
+**Forme 3** : `[1, 3, nom, [préfixes], hlc, empreinte, classe, priorité, contenu, signature]`,
+tableau de **10 éléments** : la version d'enveloppe `01`, le code de forme `03`, les 7
+champs ci-dessus, puis `signature` (`bstr(64)`), qui est **la signature de la forme 0**
+reprise telle quelle. Les règles de décodage du §3 s'appliquent : version, puis forme, puis
+champs ; un préfixe, une empreinte ou une signature de mauvaise longueur est refusé.
+
+### 5.3 Forme 4 : lot compressé
+
+`[1, 4, [opération compressée…], signature de racine]`, tableau de 4 éléments ; de 1 à
+1 024 entrées. **Chaque entrée est une opération compressée complète** : l'auteur n'est pas
+mis en facteur (D-094). Toutes les entrées DOIVENT porter la même empreinte d'auteur
+(contrôle à l'ouverture). La signature de racine est celle de la forme 1.
+
+### 5.4 Forme 5 : lot avec preuve compressé
+
+`[1, 5, opération compressée, position, N, [frère…], signature de racine]`, tableau de 7
+éléments. Position, N, frères et signature suivent la forme 2 (§3.3, mêmes contrôles de
+forme de preuve). Les parents internes au lot (§5.6) ne s'appliquent pas : la forme 5 ne
+porte qu'une entrée.
+
+### 5.5 Résolution d'une forme 3 ou 5
+
+Le récepteur dispose d'un **résolveur** qui, pour une empreinte d'auteur, rend les clés
+enrôlées d'empreinte égale ; pour un identifiant court, les noms complets connus ; pour un
+préfixe, les `OpId` connus qui commencent par lui. Un candidat n'est jamais cru : il est
+vérifié par la signature.
+
+1. Noms candidats : le nom complet reçu, ou ceux du résolveur pour l'identifiant court. Clés
+   candidates. Pour chaque préfixe **distinct** : `OpId` candidats.
+2. Si une liste est vide (nom court sans nom, auteur sans clé, préfixe sans `OpId`),
+   l'ouverture s'arrête : références non résolues, avec la liste de ce qui manque. Rien n'est
+   vérifié.
+3. **Borne** (§7) : produit `nombre de clés × nombre de noms × Π (nombre de candidats de
+   chaque préfixe, compté pour chaque occurrence dans la liste des parents)`. Au-delà de 16,
+   l'ouverture s'arrête, sans vérifier aucune signature.
+4. Pour chaque nom candidat **dont la classe est celle du champ classe**, chaque clé, chaque
+   choix d'un `OpId` par parent (dans l'ordre du fil) : forme 3 : la combinaison est ignorée
+   si les `OpId` choisis ne sont pas strictement croissants ; on reconstruit l'opération
+   (§2.3 avec le nom, la clé et les parents choisis, version 1), on calcule son `OpId` et on
+   vérifie la signature (§6.1) sous la clé candidate. La première combinaison qui vérifie
+   gagne : c'est l'opération, avec son `OpId`.
+5. Aucune combinaison ne vérifie (y compris quand une clé candidate est illisible ou
+   d'ordre faible, ce qui écarte seulement sa combinaison) : signature invalide. Une
+   opération reconstruite invalide (par exemple une `obs` à parent) est une erreur.
+
+Forme 5 : mêmes étapes avec la vérification de la forme 2 (§6.3) au lieu de la forme 0, les
+combinaisons étant parcourues par clé, puis par nom, puis par parents ; la reconstruction
+trie et dédoublonne les parents (elle n'écarte pas les combinaisons non croissantes).
+
+### 5.6 Résolution d'une forme 4 (D-104)
+
+1. Toutes les entrées DOIVENT avoir la même empreinte, sinon l'ouverture est refusée.
+2. Les clés candidates sont celles de l'empreinte commune. Aucune : toutes les entrées sont
+   listées comme non résolues (les parents ne sont listés que pour l'entrée de position 0,
+   les `OpId` des suivantes étant inconnus). Plus de 16 clés : borne dépassée.
+3. Chaque clé candidate ouvre une combinaison partielle. Les entrées sont traitées **dans
+   l'ordre du fil**. Pour un préfixe de parent d'une entrée, les candidats sont ceux du
+   résolveur **puis** les `OpId` des entrées **antérieures** du même lot, tels qu'ils sont
+   dans la combinaison en cours, dont le préfixe est égal. Une entrée ne peut donc désigner
+   qu'une entrée antérieure.
+4. Après chaque entrée, la **borne** (§7) est contrôlée sur le nombre de combinaisons en
+   cours. Une entrée à nom court sans nom, ou dont un préfixe n'a aucun candidat (ni
+   résolveur ni lot), est notée non résolue et sautée ; les autres entrées sont
+   poursuivies.
+5. À la fin : s'il n'existe aucune combinaison complète et qu'au moins une entrée est non
+   résolue, les entrées non résolues sont rendues. Sinon chaque combinaison complète est
+   ouverte comme une forme 1 (§6.2) avec la signature de racine reçue ; la première qui
+   vérifie gagne. Aucune : signature invalide.
+
+Le résultat est celui de l'ouverture de la forme 1 correspondante : mêmes opérations, même
+ordre, mêmes preuves d'inclusion.
+
+## 6. Vérification
+
+Rien n'est stocké ni relayé avant d'avoir été vérifié.
+
+### 6.1 Forme 0 (et 3 après reconstruction)
+
+1. Recalculer l'`OpId` (§2.5).
+2. Construire `message = "mx/v1/sig-op" ‖ OpId`.
+3. Vérifier la signature de 64 o sous la clé `auteur` par la règle Ed25519 stricte du §6.4.
+
+### 6.2 Forme 1 (et 4 après reconstruction)
+
+1. Le lot a de 1 à 1 024 opérations ; toutes ont la clé d'auteur de la première ; aucun
+   `OpId` n'est répété.
+2. Calculer les `OpId`, les feuilles et la racine (§4.2).
+3. Vérifier la signature sur `"mx/v1/sig-batch-root" ‖ N ‖ racine` sous la clé de l'auteur
+   commun (§6.4).
+4. Chaque opération reçoit sa preuve d'inclusion (position, N, chemin) et la signature de
+   racine : elle peut être relayée seule en forme 2 sans nouvelle signature.
+
+### 6.3 Forme 2 (et 5 après reconstruction)
+
+1. Recalculer l'`OpId` ; contrôler la forme de la preuve (§3.3) ; recalculer la racine
+   (§4.2). Un échec de forme ou de recalcul rend la preuve incohérente.
+2. Vérifier la signature sur `"mx/v1/sig-batch-root" ‖ N ‖ racine` sous la clé `auteur` de
+   l'opération.
+
+### 6.4 Règle de vérification Ed25519 (D-079, D-083, L-8)
+
+La vérification est celle de `verify_strict` d'`ed25519-dalek` 3.0. Elle DOIT être
+appliquée **signature par signature** : aucune vérification groupée, aucune règle ZIP-215.
+Pour la clé publique `A` (32 o), la signature `R ‖ S` (`R` : 32 o, `S` : 32 o petit-boutiste) et
+le message `M` :
+
+1. **Clé** : `A` DOIT se décompresser en un point de la courbe Edwards25519 ; sinon la clé
+   est illisible. Le point NE DOIT PAS être d'ordre faible (ordre divisant 8, soit les huit
+   points de petit ordre) ; sinon la clé est refusée.
+2. **`S`** : `S` DOIT être un scalaire canonique, `S < ℓ` avec
+   `ℓ = 2²⁵² + 27742317777372353535851937790883648493`. Sinon refus.
+3. **`R`** : `R` DOIT se décompresser en un point ; ce point NE DOIT PAS être d'ordre faible.
+4. Calculer `k = SHA-512(R ‖ A ‖ M) mod ℓ`, avec `R` et `A` **tels que reçus** (32 o chacun)
+   et `M` le message entier (pas de préhachage, pas de contexte Ed25519ph).
+5. **Équation sans cofacteur** : calculer `R' = [S]B − [k]A` et l'encoder sous forme
+   compressée ; la signature est acceptée si et seulement si `R'` encodé est **égal octet
+   pour octet** à `R`. Cette comparaison d'octets rend inutile une multiplication par le
+   cofacteur 8 et refuse tout `R` non canonique.
+
+Les vecteurs 100 à 111 de l'errata de la RFC 8032 sont commités dans
+`crates/mx-crypto/src/unit.rs` avec leur verdict (seul le 103 est accepté).
+
+> **Écart relevé entre D-083 et le code (non tranché ici).** D-083 écrit « clés et `R`
+> canoniques ». Le code refuse un `R` non canonique (étape 5) mais **n'exige pas** que la
+> clé `A` soit sous forme canonique : un encodage non canonique d'un point qui n'est pas
+> d'ordre faible (ordonnée `y ≥ 2²⁵⁵ − 19`, par exemple `y = 3` écrit `f0 ff … ff 7f`) est
+> accepté comme clé, et ses octets tels que reçus entrent dans `k` et dans l'`OpId`. Une
+> implémentation qui exigerait la forme canonique jugerait autrement cette clé. La règle
+> décrite ci-dessus est celle du code.
+
+> **Autre écart relevé (non tranché).** Pour la forme 3, la combinaison dont les parents ne
+> sont pas strictement croissants est écartée ; pour les formes 4 et 5, la reconstruction
+> trie et dédoublonne les parents. Le résultat diffère pour une trame malveillante dont la
+> liste de préfixes se résout en parents dupliqués.
+
+## 7. Borne de candidats (D-102, D-104)
+
+`MAX_RESOLUTION_TRIES = 16`.
+
+- Forme 3 ou 5 : le produit (saturé) du nombre de clés, de noms et, pour chaque occurrence
+  de préfixe, de candidats de parent ne dépasse pas 16. Au-delà, rien n'est vérifié.
+- Forme 4 : la borne s'applique **entrée après entrée** (§5.6, étape 4) au nombre de
+  combinaisons en cours (somme, sur les combinaisons partielles, du produit des noms et des
+  candidats de parent de l'entrée, parents internes compris, minimum 1 par combinaison). Le
+  nombre de clés candidates est lui aussi borné par 16. Il y a au plus 16 combinaisons
+  complètes, donc au plus 16 vérifications de signature de racine.
+- Le coût d'ouverture est d'au plus 16 vérifications strictes.
+
+Une implémentation conforme DOIT appliquer la même borne : une borne plus large rend
+possible une charge de vérification que d'autres nœuds refusent d'engager.
+
+## 8. Voie post-quantique (D-095, L-6)
+
+Aucune signature post-quantique ne tient dans une trame de 200 o (ML-DSA-44 : 2 420 o ;
+FN-DSA-512 : environ 666 o, norme non finalisée). **Le format v1 n'évolue donc pas vers le
+post-quantique par un simple changement de version d'enveloppe** : un changement de modèle
+est nécessaire. La voie envisagée, non implémentée, est :
+
+- signer seulement la **racine** des lots (§4.2) avec un algorithme post-quantique, un lot
+  amortissant la taille de la signature sur ses N opérations ;
+- **fragmenter** cette signature sur plusieurs trames ;
+- garder l'`OpId` et la racine de Merkle (SHA-256) inchangés.
+
+Il n'y a pas d'octet d'algorithme réservé dans v1. Les signatures à état (LMS, XMSS) sont
+écartées : une clé d'état copiée sur un nœud capturé permet de forger.
+
+## Annexe A. Exemple pas à pas : l'`obs` de référence
+
+Entrées : graine `07` × 32 (Ed25519) ; nom `/t1/c42/obs/track/7f3a` ; aucun parent ; HLC
+`0x019b76daa8000000` ; priorité `Routine` (0) ; contenu : 32 octets `22`. Définition en code :
+`crates/mx-crypto/examples/surcout/reference.rs`. Dans les blocs, « `|` » commence un
+commentaire et `@nom` reprend un autre bloc.
+
+**Étape 1 : l'opération canonique (§2.3), 105 o.**
+
+```hex obs-op
+88                                         | array(8)
+01                                         | version 1
+76 2f74312f6334322f6f62732f747261636b2f37663361 | tstr(22) : le nom
+80                                         | parents : array(0)
+1b 019b76daa8000000                        | hlc : uint 64 bits
+58 20 ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c | auteur : bstr(32)
+00                                         | classe : obs
+00                                         | priorité : Routine
+58 20 2222222222222222222222222222222222222222222222222222222222222222 | contenu : bstr(32)
+```
+
+**Étape 2 : l'`OpId` (§2.5)** = SHA-256(`"mx/v1/op-id"` ‖ les 105 octets ci-dessus).
+
+```hex obs-op-id
+015383c95d87b7db630c79b07772a81fd1fddc432da201b31b74885a2c626599
+```
+
+**Étape 3 : le message signé (§3.1)** = `"mx/v1/sig-op"` ‖ `OpId`, 44 o.
+
+```hex obs-message-signe
+6d782f76312f7369672d6f70                   | "mx/v1/sig-op"
+015383c95d87b7db630c79b07772a81fd1fddc432da201b31b74885a2c626599 | OpId
+```
+
+**Étape 4 : l'enveloppe de forme 0 (§3.1), 174 o.** La signature Ed25519 du message de
+l'étape 3 est `c02ad5d8…0b403` (64 o).
+
+```hex obs-enveloppe-0
+84                                         | array(4)
+01                                         | version d'enveloppe
+00                                         | forme 0
+@obs-op                                    | l'opération de l'étape 1
+58 40 c02ad5d8fb9ae4be9133feebcfdcc0120141d80c0980c78e77b08197b91d71813eb1c1aa7d9322987c460c27455c7ccea3e786b429fd7dcc0fbcbe0f1fc0b403 | signature : bstr(64)
+```
+
+**Étape 5 : les références (§5.1).** Empreinte d'auteur = 4 premiers octets de
+SHA-256(`"mx/v1/author-fp"` ‖ clé) ; identifiant court = 8 premiers octets de
+SHA-256(`"mx/v1/name-id"` ‖ `"/t1/c42/obs/track/7f3a"`).
+
+```hex obs-empreinte-auteur
+e200fc09
+```
+
+```hex obs-id-court
+f151ff9325f1eae6
+```
+
+**Étape 6 : la forme 3, nom complet (§5.2), 143 o.** Mêmes HLC, classe, priorité, contenu et
+signature ; l'auteur devient l'empreinte ; la liste des parents est vide.
+
+```hex obs-compressee
+8a                                         | array(10)
+01                                         | version d'enveloppe
+03                                         | forme 3
+76 2f74312f6334322f6f62732f747261636b2f37663361 | nom complet : tstr(22)
+80                                         | préfixes de parents : array(0)
+1b 019b76daa8000000                        | hlc
+44 e200fc09                                | empreinte d'auteur : bstr(4)
+00                                         | classe
+00                                         | priorité
+58 20 2222222222222222222222222222222222222222222222222222222222222222 | contenu
+58 40 c02ad5d8fb9ae4be9133feebcfdcc0120141d80c0980c78e77b08197b91d71813eb1c1aa7d9322987c460c27455c7ccea3e786b429fd7dcc0fbcbe0f1fc0b403 | signature de la forme 0
+```
+
+**Étape 7 : la même, avec l'identifiant court (§5.1), 129 o.**
+
+```hex obs-compressee-courte
+8a                                         | array(10)
+01 03                                      | version, forme 3
+48 f151ff9325f1eae6                        | identifiant court : bstr(8)
+80                                         | préfixes : array(0)
+1b 019b76daa8000000                        | hlc
+44 e200fc09                                | empreinte d'auteur
+00 00                                      | classe, priorité
+58 20 2222222222222222222222222222222222222222222222222222222222222222 | contenu
+58 40 c02ad5d8fb9ae4be9133feebcfdcc0120141d80c0980c78e77b08197b91d71813eb1c1aa7d9322987c460c27455c7ccea3e786b429fd7dcc0fbcbe0f1fc0b403 | signature
+```
+
+**Étape 8 : ouverture (§5.5).** Le récepteur résout l'empreinte `e200fc09` en la clé
+`ea4a6c63…d22c` (la seule clé enrôlée d'empreinte égale) et, pour l'étape 7, l'identifiant
+`f151ff9325f1eae6` en `/t1/c42/obs/track/7f3a`. Il reconstruit les 105 octets de l'étape 1,
+retrouve l'`OpId` de l'étape 2 et vérifie la signature sur le message de l'étape 3.
+
+## Annexe B. Exemple de racine de lot : trois opérations
+
+Trois `obs` du même auteur : le nom est `/t1/c42/obs/track/000i` (`i` = 0, 1, 2), même HLC et
+même clé qu'à l'annexe A, `Routine`, contenu `bstr(4)` égal à `i` en `u32` gros-boutiste.
+Leurs `OpId` se calculent comme à l'annexe A ; les feuilles sont
+`SHA-256("mx/v1/merkle-leaf" ‖ OpId)` :
+
+```hex lot-3-feuille-0
+a429e91170a6561b6d40ac6344a23c397e412e9c4038105252d7409db9089e1c
+```
+
+```hex lot-3-feuille-1
+62fa83db01405611288024c47fe8acddd09041c19f2f46f7929ed1be8136f6d2
+```
+
+```hex lot-3-feuille-2
+fbefb38d22373f4311c8070cdb042287fcf8bb80746989b0d15a7c27311a2d5d
+```
+
+Pour N = 3, `split` = 2 : la gauche porte les feuilles 0 et 1, la droite la feuille 2.
+
+```hex lot-3-noeud-01
+128c8b4164dfe7014e6669df58a6411ddd01ee0beb13d39e31821d26c5a9bbda
+```
+
+La racine est `SHA-256("mx/v1/merkle-node" ‖ nœud₀₁ ‖ feuille₂)`.
+
+```hex lot-3-racine
+f94207a553e23605e5c3cf964d2ea4d5bf7395991c7c7e1e3c0c543270b6b435
+```
+
+Le message de la signature de racine (§4.1) est :
+
+```hex lot-3-message-racine
+6d782f76312f7369672d62617463682d726f6f74   | "mx/v1/sig-batch-root"
+00000003                                   | N = 3
+f94207a553e23605e5c3cf964d2ea4d5bf7395991c7c7e1e3c0c543270b6b435 | racine
+```
+
+Preuves de ce lot : position 0 : `[feuille₁, feuille₂]` ; position 1 : `[feuille₀,
+feuille₂]` ; position 2 : `[nœud₀₁]`. Octets complets d'une forme 2 : `THREE_OP_PROOF_AT_1`
+dans `crates/mx-crypto/tests/proof_vectors.rs`.
