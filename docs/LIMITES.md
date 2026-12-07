@@ -218,6 +218,8 @@ et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (
    massif, en gardant une clé seule pour révoquer une clé de nœud (la révocation urgente
    reste possible). D-027 a écarté le seuil pour toutes les révocations ; ce cas restreint
    n'a pas été évalué.
+   Forme retenue (D-107) : k révocations ordinaires comptées par le registre, sans
+   multi-signature sur le fil ; L-3 ne bloque pas le gel.
 2. Détection d'équivoque : plusieurs têtes concurrentes du même auteur sur la même entité
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
@@ -372,7 +374,7 @@ restent les autres filets ; le filet refuse aussi à tort `gh pr list --search m
 - Vérification stricte, sans `verify_batch` (D-079), conforme aux recommandations [EDDSA-TAMING].
 - Arbre de Merkle à séparation de domaine, à l'abri de CVE-2012-2459 (D-020).
 - DAG de hachages : convergence même avec des nœuds byzantins [BFT-CRDT].
-- Zenoh : environ 5 o d'en-tête minimal [ZENOH-OVERHEAD], compatible avec le budget.
+- Zenoh : environ 5 o d'en-tête minimal annoncés [ZENOH-OVERHEAD] ; mesuré 10 à 65 o, trame de lien de 242 o pour le cas de référence (`docs/RESULTATS.md`, D-106).
 - Les zones grises sont déjà documentées (R-1 à R-15) : ce document les complète.
 
 ## Veille : briques existantes par limite
