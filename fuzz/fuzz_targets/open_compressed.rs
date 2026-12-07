@@ -1,7 +1,10 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use mx_core::{AuthorFingerprint, CompressedUnit, OpId, ParentPrefix, PublicKey, Resolver};
+use mx_core::{
+    AuthorFingerprint, CompressedUnit, EntityName, OpId, ParentPrefix, PublicKey, Resolver,
+    ShortNameId,
+};
 use mx_crypto::open_compressed;
 
 struct FromInput<'a>(&'a [u8]);
@@ -18,6 +21,14 @@ impl FromInput<'_> {
 impl Resolver for FromInput<'_> {
     fn author_candidates(&self, _: AuthorFingerprint) -> Vec<PublicKey> {
         self.words().map(PublicKey).collect()
+    }
+
+    fn name_candidates(&self, _: ShortNameId) -> Vec<EntityName> {
+        self.0
+            .split(|&byte| byte == b'\n')
+            .take(6)
+            .filter_map(|line| std::str::from_utf8(line).ok()?.parse().ok())
+            .collect()
     }
 
     fn parent_candidates(&self, _: ParentPrefix) -> Vec<OpId> {

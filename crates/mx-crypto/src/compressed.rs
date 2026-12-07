@@ -1,15 +1,16 @@
 use mx_core::{
-    Attestation, AuthorFingerprint, CompressedUnit, Envelope, OpId, OperationError, ParentPrefix,
-    PublicKey, Resolver, VerifiedOp,
+    Attestation, AuthorFingerprint, CompressedUnit, EntityName, Envelope, NameRef, OpId,
+    OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, VerifiedOp,
 };
 
 use crate::hash::domain_hash;
 use crate::unit::{op_id, signed_message, verify_strict};
 
 pub(crate) const AUTHOR_FINGERPRINT_CONTEXT: &str = "mx/v1/author-fp";
+pub(crate) const NAME_ID_CONTEXT: &str = "mx/v1/name-id";
 
-/// Nombre maximal de combinaisons (auteur, parents) que l'ouverture essaie : le produit des
-/// nombres de candidats de chaque référence.
+/// Nombre maximal de combinaisons (nom, auteur, parents) que l'ouverture essaie : le produit
+/// des nombres de candidats de chaque référence.
 pub const MAX_RESOLUTION_TRIES: usize = 16;
 
 /// Empreinte de 4 octets d'une clé d'auteur : les premiers octets de SHA-256 de
@@ -24,6 +25,18 @@ pub fn author_fingerprint(key: &PublicKey) -> AuthorFingerprint {
     AuthorFingerprint(bytes)
 }
 
+/// Identifiant court d'un nom : les 8 premiers octets de SHA-256 de `"mx/v1/name-id" ‖ texte
+/// du nom`.
+#[must_use]
+pub fn name_short_id(name: &EntityName) -> ShortNameId {
+    let digest = domain_hash(NAME_ID_CONTEXT, &[name.as_str().as_bytes()]);
+    let mut bytes = [0; 8];
+    for (byte, hashed) in bytes.iter_mut().zip(digest) {
+        *byte = hashed;
+    }
+    ShortNameId(bytes)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CompressError {
@@ -36,8 +49,9 @@ pub enum CompressError {
 pub enum ResolveError {
     /// Références sans candidat, dans l'ordre du fil et sans doublon : ce qu'il faut obtenir
     /// avant de rouvrir.
-    #[error("références non résolues : auteur {author:?}, parents {parents:?}")]
+    #[error("références non résolues : nom {name:?}, auteur {author:?}, parents {parents:?}")]
     Unresolved {
+        name: Option<ShortNameId>,
         author: Option<AuthorFingerprint>,
         parents: Vec<ParentPrefix>,
     },
@@ -50,7 +64,7 @@ pub enum ResolveError {
 }
 
 /// Compresse une enveloppe de forme 0 : chaque parent devient son préfixe, l'auteur son
-/// empreinte ; la signature est reprise telle quelle.
+/// empreinte ; le nom reste complet et la signature est reprise telle quelle.
 ///
 /// # Errors
 ///
@@ -61,19 +75,38 @@ pub fn compress(envelope: &Envelope) -> Result<CompressedUnit, CompressError> {
     };
     Ok(CompressedUnit::new(
         op,
+        NameRef::Full(op.id().clone()),
         author_fingerprint(&op.author()),
         *signature,
     ))
 }
 
-/// Ouvre une forme compressée : demande au résolveur les candidats de l'auteur et de chaque
-/// parent, reconstruit la forme canonique de chaque combinaison et garde celle dont la
+/// Comme [`compress`], mais le nom est remplacé par son identifiant court.
+///
+/// # Errors
+///
+/// [`CompressError::UnsupportedForm`] pour un lot.
+pub fn compress_short(envelope: &Envelope) -> Result<CompressedUnit, CompressError> {
+    let Envelope::Unit { op, signature } = envelope else {
+        return Err(CompressError::UnsupportedForm);
+    };
+    Ok(CompressedUnit::new(
+        op,
+        NameRef::Short(name_short_id(op.id())),
+        author_fingerprint(&op.author()),
+        *signature,
+    ))
+}
+
+/// Ouvre une forme compressée : demande au résolveur les candidats du nom (s'il est court), de
+/// l'auteur et de chaque parent, écarte les noms d'une autre classe que celle du fil, reconstruit la forme canonique de chaque combinaison et garde celle dont la
 /// signature est valide pour `verify_strict`. L'`OpId` et l'attestation sont ceux que
 /// [`open`](crate::open) rendrait sur la forme canonique.
 ///
 /// # Errors
 ///
-/// [`ResolveError::Unresolved`] si une référence n'a aucun candidat ;
+/// [`ResolveError::Unresolved`] si une référence n'a aucun candidat (un identifiant court est
+/// inconnu quand le résolveur ne donne aucun nom) ;
 /// [`ResolveError::TooManyCandidates`] si le produit des nombres de candidats dépasse
 /// [`MAX_RESOLUTION_TRIES`], sans rien vérifier ; [`ResolveError::InvalidSignature`] si aucune
 /// combinaison ne vérifie, y compris quand une clé candidate est refusée.
@@ -82,6 +115,10 @@ pub fn open_compressed(
     unit: &CompressedUnit,
     resolver: &impl Resolver,
 ) -> Result<VerifiedOp, ResolveError> {
+    let names = match unit.name() {
+        NameRef::Full(name) => vec![name.clone()],
+        NameRef::Short(short) => resolver.name_candidates(*short),
+    };
     let authors = resolver.author_candidates(unit.author());
     let mut parents: Vec<(ParentPrefix, Vec<OpId>)> = Vec::new();
     for &prefix in unit.parents() {
@@ -94,8 +131,13 @@ pub fn open_compressed(
         .filter(|(_, candidates)| candidates.is_empty())
         .map(|(prefix, _)| *prefix)
         .collect();
-    if authors.is_empty() || !missing_parents.is_empty() {
+    if names.is_empty() || authors.is_empty() || !missing_parents.is_empty() {
+        let name = match unit.name() {
+            NameRef::Short(short) if names.is_empty() => Some(*short),
+            _ => None,
+        };
         return Err(ResolveError::Unresolved {
+            name,
             author: authors.is_empty().then_some(unit.author()),
             parents: missing_parents,
         });
@@ -104,9 +146,10 @@ pub fn open_compressed(
         .parents()
         .iter()
         .filter_map(|prefix| parents.iter().find(|(seen, _)| seen == prefix))
-        .fold(authors.len(), |count, (_, candidates)| {
-            count.saturating_mul(candidates.len())
-        });
+        .fold(
+            authors.len().saturating_mul(names.len()),
+            |count, (_, candidates)| count.saturating_mul(candidates.len()),
+        );
     if combinations > MAX_RESOLUTION_TRIES {
         return Err(ResolveError::TooManyCandidates { combinations });
     }
@@ -116,19 +159,21 @@ pub fn open_compressed(
         .filter_map(|prefix| parents.iter().find(|(seen, _)| seen == prefix))
         .map(|(_, candidates)| candidates.as_slice())
         .collect();
-    for author in authors {
-        for chosen in combinations_of(&choices) {
-            if !chosen.is_sorted_by(|a, b| a < b) {
-                continue;
-            }
-            let op = unit.rebuild(author, chosen)?;
-            let id = op_id(&op);
-            if verify_strict(author, &signed_message(&id), unit.signature()).is_ok() {
-                return Ok(VerifiedOp::assume_verified(
-                    id,
-                    op,
-                    Attestation::Unit(*unit.signature()),
-                ));
+    for name in names.iter().filter(|name| name.class() == unit.class()) {
+        for &author in &authors {
+            for chosen in combinations_of(&choices) {
+                if !chosen.is_sorted_by(|a, b| a < b) {
+                    continue;
+                }
+                let op = unit.rebuild(name.clone(), author, chosen)?;
+                let id = op_id(&op);
+                if verify_strict(author, &signed_message(&id), unit.signature()).is_ok() {
+                    return Ok(VerifiedOp::assume_verified(
+                        id,
+                        op,
+                        Attestation::Unit(*unit.signature()),
+                    ));
+                }
             }
         }
     }
