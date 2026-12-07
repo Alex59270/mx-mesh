@@ -91,7 +91,16 @@ fn review(dir: &Path) {
 }
 
 fn invoke_hook(payload: &Value) -> Value {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_xtask"))
+    invoke_hook_with_gate(payload, true)
+}
+
+fn invoke_hook_with_gate(payload: &Value, gate: bool) -> Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    command.env_remove("XTASK_GATE");
+    if gate {
+        command.env("XTASK_GATE", "1");
+    }
+    let mut child = command
         .arg("guard-hook")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -502,6 +511,39 @@ fn the_gate_refuses_when_the_repository_cannot_be_read() {
     let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gate-no-such-dir");
     for cmd in [OPEN, READY] {
         refused(cmd, &nowhere, "cargo run -p xtask -- status");
+    }
+}
+
+#[test]
+fn without_xtask_gate_the_pr_commands_are_allowed_but_the_bans_stay() {
+    let dir = repo("gate-off");
+    for cmd in [
+        "gh pr create --title t",
+        "gh pr ready",
+        "gh pr ready 123",
+        "gh api repos/o/r/pulls -X POST -f title=t",
+        "gh api graphql -f query='mutation { createPullRequest(input: {}) { id } }'",
+    ] {
+        for (format, payload) in payloads(cmd, &dir) {
+            let response = invoke_hook_with_gate(&payload, false);
+            assert!(
+                reason_of(&response).is_none(),
+                "devait autoriser `{cmd}` ({format}) sans XTASK_GATE : {response}"
+            );
+        }
+    }
+    for cmd in [
+        "gh pr merge 1",
+        "git push origin main",
+        "echo x > docs/adr/001.md",
+    ] {
+        for (format, payload) in payloads(cmd, &dir) {
+            let response = invoke_hook_with_gate(&payload, false);
+            assert!(
+                reason_of(&response).is_some(),
+                "devait refuser `{cmd}` ({format}) sans XTASK_GATE : {response}"
+            );
+        }
     }
 }
 

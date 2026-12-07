@@ -6,6 +6,10 @@ use std::path::Path;
 use crate::risk::{self, Tier};
 use crate::stamps::{self, Freshness, Pairing, States};
 
+fn enabled() -> bool {
+    std::env::var("XTASK_GATE").is_ok_and(|value| value == "1")
+}
+
 /// Drapeau de `gh` : lettre courte, nom long, prend une valeur.
 type Spec = (Option<char>, &'static str, bool);
 
@@ -188,6 +192,9 @@ fn graphql_creates_or_readies(flags: &[Flag], cwd: &str) -> bool {
 }
 
 pub(crate) fn check_api(args: &[String], cwd: &str) -> Option<String> {
+    if !enabled() {
+        return None;
+    }
     let parsed = parse_flags(args, &API_FLAGS);
     let endpoint = parsed.positionals.first()?;
     let path = endpoint
@@ -220,6 +227,9 @@ pub(crate) fn check_api(args: &[String], cwd: &str) -> Option<String> {
 }
 
 pub(crate) fn check_ready(args: &[String], cwd: &str) -> Option<String> {
+    if !enabled() {
+        return None;
+    }
     let parsed = parse_flags(args, &READY_FLAGS);
     if is_set(&parsed.flags, "undo") {
         return None;
@@ -262,6 +272,9 @@ pub(crate) fn check_ready(args: &[String], cwd: &str) -> Option<String> {
 }
 
 pub(crate) fn check_create(args: &[String], cwd: &str) -> Option<String> {
+    if !enabled() {
+        return None;
+    }
     let flags = parse_flags(args, &CREATE_FLAGS).flags;
     if flags.iter().any(|flag| flag.name == "head") {
         return Some(

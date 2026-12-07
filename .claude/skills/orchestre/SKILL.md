@@ -1,29 +1,24 @@
 ---
 name: orchestre
-description: Conduit une PR de brouillon à prête. À charger quand une PR de dev-tdd attend sa relecture, ou avant `gh pr ready`.
+description: Conseille l'orchestrateur sur l'étape suivante d'une PR en cours de relecture. À charger quand une PR de dev-tdd attend sa relecture.
 ---
 
-`cargo run -p xtask -- status` fait foi : 4 lignes (branche, niveau, tampons, suite). Il remplace
-tout autre contrôle d'état ; relance-le après chaque étape. D-099 donne le pourquoi.
-
-Lis la ligne `suite` et exécute cette seule étape. Un seul skill est chargé à la fois.
+`cargo run -p xtask -- status` donne la prochaine étape : 4 lignes (branche, niveau, tampons,
+suite). Relance-le après chaque étape. Un seul skill est chargé à la fois.
 
 | `suite` | Étape |
 |---|---|
 | `sh scripts/ci.sh` | La PR retourne à dev-tdd : la relecture vient après une CI verte. |
-| `stamp-review …` | Lance `code-review` avec le relecteur du gabarit (ci-dessous). |
-| `gh pr ready` | Lance `gh pr ready` sans argument, depuis le worktree de la PR. |
+| `stamp-review …` | Lance `code-review` avec `relecteur-standards` et `relecteur-spec` (sonnet). |
+| `gh pr ready` | Fin de relecture : annonce la PR prête à fusionner. |
 
-Verdict APPROUVÉ : pose le tampon, `cargo run -p xtask -- stamp-review --author <modèle de
-l'auteur> --reviewer <modèle du relecteur> --tier <niveau de status>`, puis relis `status`.
 Remarques bloquantes ou importantes : retour à dev-tdd, puis reprise à la CI.
 
-Le gabarit de `relecteur :` donne le modèle ; en `med` et `high`, il diffère de l'auteur.
+`stamp-review` et la porte brouillon / prêt sont optionnels : `XTASK_GATE=1`, dans
+l'environnement du hook, les active (D-100). Sans elle, `gh pr create` et `gh pr ready` passent.
+Tampon après APPROUVÉ : `cargo run -p xtask -- stamp-review --author <modèle de l'auteur>
+--reviewer <modèle du relecteur> --tier <niveau de status>`.
 
-| Gabarit | Modèle |
-|---|---|
-| rapide | haiku |
-| équilibré | sonnet |
-| fort | opus |
-
-Si le modèle du gabarit est celui de l'auteur, prends un relecteur d'un autre éditeur.
+Sur demande de l'utilisateur, une PR med ou high peut aussi être relue par un worker Orca
+Gemini (skill orchestration) à partir de `cargo run -p xtask -- review-pack` ; l'orchestrateur
+pose alors `stamp-review --reviewer gemini-<modèle>`.

@@ -870,7 +870,7 @@ mod tests {
     #[test]
     fn allows_safe_gh_commands() {
         for cmd in [
-            "gh pr view --comments \"merge fix\"",
+            "gh pr create --title \"merge fix\"",
             "gh pr list",
             "gh api repos/o/r/issues/1/comments -f body=\"ready to /merge\"",
         ] {
