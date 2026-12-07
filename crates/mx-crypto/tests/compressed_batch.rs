@@ -522,6 +522,97 @@ fn a_compressed_proof_lists_what_it_misses() {
     );
 }
 
+#[test]
+fn a_compressed_proof_reports_each_missing_reference_alone() {
+    let ops = mixed_batch();
+    let fingerprint = author_fingerprint(&signer().public_key());
+    let (a, b) = (OpId([0x33; 32]), OpId([0x44; 32]));
+    let state_proof = compress_proof(&proof_of(&ops, 1)).expect("forme 2");
+    let obs_proof = compress_proof_short(&proof_of(&ops, 0)).expect("forme 2");
+    let known_parents = HashMap::from([(a.prefix(), vec![a]), (b.prefix(), vec![b])]);
+    let unresolved = |name, author, parents| {
+        Err(ResolveError::Unresolved {
+            name,
+            author,
+            parents,
+        })
+    };
+
+    let author_only = Fixed {
+        authors: Vec::new(),
+        names: vec![ops[0].id().clone()],
+        parents: known_parents.clone(),
+    };
+    assert_eq!(
+        open_compressed_proof(&state_proof, &author_only).map(|_| ()),
+        unresolved(None, Some(fingerprint), Vec::new())
+    );
+    let parents_only = Fixed {
+        authors: vec![signer().public_key()],
+        names: Vec::new(),
+        parents: HashMap::from([(a.prefix(), vec![a])]),
+    };
+    assert_eq!(
+        open_compressed_proof(&state_proof, &parents_only).map(|_| ()),
+        unresolved(None, None, vec![b.prefix()])
+    );
+    let name_only = Fixed {
+        authors: vec![signer().public_key()],
+        names: Vec::new(),
+        parents: known_parents,
+    };
+    assert_eq!(
+        open_compressed_proof(&obs_proof, &name_only).map(|_| ()),
+        unresolved(Some(name_short_id(ops[0].id())), None, Vec::new())
+    );
+}
+
+#[test]
+fn the_combinations_of_a_compressed_proof_are_bounded() {
+    let ops = mixed_batch();
+    let compressed = compress_proof(&proof_of(&ops, 0)).expect("forme 2");
+    let with_authors = |count: usize| {
+        let mut authors: Vec<PublicKey> = (1..count)
+            .map(|n| Ed25519Signer::from_seed([u8::try_from(n).expect("petit"); 32]).public_key())
+            .collect();
+        authors.push(signer().public_key());
+        Fixed {
+            authors,
+            names: Vec::new(),
+            parents: HashMap::new(),
+        }
+    };
+    assert!(open_compressed_proof(&compressed, &with_authors(MAX_RESOLUTION_TRIES)).is_ok());
+    assert_eq!(
+        open_compressed_proof(&compressed, &with_authors(MAX_RESOLUTION_TRIES + 1)).map(|_| ()),
+        Err(ResolveError::TooManyCandidates {
+            combinations: MAX_RESOLUTION_TRIES + 1
+        })
+    );
+}
+
+#[test]
+fn parents_are_only_tried_in_strictly_increasing_order() {
+    let (a, b) = (OpId([0x33; 32]), OpId([0x44; 32]));
+    let ops = [state(1, vec![a, b])];
+    let both = vec![a, b];
+    let resolver = Fixed {
+        authors: vec![signer().public_key()],
+        names: Vec::new(),
+        parents: HashMap::from([(a.prefix(), both.clone()), (b.prefix(), both)]),
+    };
+    let proof = compress_proof(&proof_of(&ops, 0)).expect("forme 2");
+    assert_eq!(
+        open_compressed_proof(&proof, &resolver).map(|opened| opened.id()),
+        Ok(mx_crypto::op_id(&ops[0]))
+    );
+    let batch = compress_batch(&sealed(&ops)).expect("forme 1");
+    assert_eq!(
+        open_compressed_batch(&batch, &resolver).map(|opened| opened.len()),
+        Ok(1)
+    );
+}
+
 fn three_ops() -> Vec<Operation> {
     (0..3).map(obs).collect()
 }

@@ -213,6 +213,13 @@ signature et `OpId` portent toujours sur la forme canonique (D-081). Une référ
 résolue est traitée comme un parent manquant.
 _À éviter_ : forme signée compacte, forme courte
 
+**Lot compressé** :
+Lot entier ou lot avec preuve dont chaque entrée est une opération en forme compressée
+complète, sans auteur mis en facteur (D-094). La signature est celle de la racine du lot,
+reprise telle quelle : racine et preuves d'inclusion portent sur les `OpId` de la forme
+canonique, que le récepteur reconstruit entrée par entrée avant de les recalculer (D-081).
+_À éviter_ : lot signé compact, lot à auteur commun
+
 **Identifiant court de nom** :
 Les 8 premiers octets de SHA-256(`"mx/v1/name-id"` ‖ texte du nom d'entité complet), qui
 remplacent le nom dans la forme compressée au choix de l'émetteur, opération par opération

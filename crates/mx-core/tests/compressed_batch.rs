@@ -82,6 +82,9 @@ fn a_compressed_batch_proof_gives_its_committed_bytes_and_is_read_back_from_them
         (1, 2, &[[0x66; 32]][..])
     );
     assert_eq!(proof.root_signature(), &root_signature());
+    let last = CompressedBatchProof::new(full_entry(), 2, 3, vec![[0x77; 32]], root_signature())
+        .expect("position 2 de 3 : un frère");
+    assert_eq!((last.position(), last.batch_size()), (2, 3));
 }
 
 #[test]
