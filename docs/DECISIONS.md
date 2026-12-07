@@ -2265,7 +2265,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-07, relecture de #86)
 - **Contexte** : `docs/FORMAT.md` (§6.4) relève un écart d'ordre des parents. Au décodage, les
   formes 3, 4 et 5 acceptent des préfixes non décroissants, doublons compris
-  (`CompressedOp::new`). Après résolution, la forme 3 écarte les combinaisons dont les `OpId`
+  (`CompressedOp::from_fields`). Après résolution, la forme 3 écarte les combinaisons dont les `OpId`
   ne sont pas strictement croissants, tandis que les formes 4 et 5 les trient et les
   dédoublonnent en silence (`Operation::new`). Une même opération avait donc plusieurs
   encodages acceptés.
