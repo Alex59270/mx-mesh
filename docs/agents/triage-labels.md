@@ -20,12 +20,12 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 | `bug` | Defect, including a failing `mx-sim` seed (the seed goes in the body). |
 | `enhancement` | New behaviour. |
 | `risk:low` | Niveau de risque d'une PR : uniquement des fichiers sous `docs/`, hors `DECISIONS.md` et `ARCHITECTURE.md`. Le même modèle peut relire. |
-| `risk:med` | Niveau de risque d'une PR : tout le reste (crates hors cœur, `xtask/`, `scripts/`, tests, `.claude/agents/`). Le relecteur est un autre modèle que l'auteur. |
-| `risk:high` | Niveau de risque d'une PR : crate du cœur, configuration (`Cargo.toml` racine, hooks, CI, `clippy.toml`, `deny.toml`), `DECISIONS.md`, `ARCHITECTURE.md`, ou plus de 400 lignes. Relecteur fort et autre modèle que l'auteur. |
+| `risk:med` | Niveau de risque d'une PR : tout le reste (crates hors cœur, `xtask/`, `scripts/`, tests, `.claude/agents/`). Information : la règle « relecteur ≠ auteur » ne s'applique qu'avec `XTASK_GATE=1`. |
+| `risk:high` | Niveau de risque d'une PR : crate du cœur, configuration (`Cargo.toml` racine, hooks, CI, `clippy.toml`, `deny.toml`), `DECISIONS.md`, `ARCHITECTURE.md`, ou plus de 400 lignes. Information : la règle « relecteur ≠ auteur » ne s'applique qu'avec `XTASK_GATE=1`. |
 | Milestone `Tranche 1` … `Tranche 10` | One per slice of `docs/PLAN.md`. The PRD and all its tickets carry the same milestone. |
 
 Exactement un label `risk:*` par PR : `cargo run -p xtask -- status` donne le niveau, et
-`guard-hook` refuse `gh pr create` sans ce label (D-099). Les niveaux sont calculés par
+`guard-hook` ne refuse `gh pr create` sans ce label qu'avec `XTASK_GATE=1`. Les niveaux sont calculés par
 `xtask`, jamais choisis à la main ; `set-tier` ne fait que les monter.
 
 Edit the "Label in our tracker" column to match whatever vocabulary you actually use.

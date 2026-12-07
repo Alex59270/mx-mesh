@@ -1,7 +1,8 @@
 //! Garde-fou `PreToolUse` d'Antigravity (`.agents/hooks.json`) et de Claude Code
 //! (`.claude/settings.json`) :
 //! bloque `gh pr merge`, `gh api .../merge(s)`, `git push` vers `main`, toute écriture
-//! sous `docs/adr/`, et applique la porte brouillon / prêt de `gate`. Répond toujours en JSON sur une seule ligne avec le code de sortie 0.
+//! sous `docs/adr/`, et applique la porte brouillon / prêt de `gate`. Répond toujours en JSON
+//! sur une seule ligne avec le code de sortie 0.
 
 use std::io::{self, Read};
 use std::path::Path;

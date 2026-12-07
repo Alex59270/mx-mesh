@@ -1,4 +1,4 @@
-//! Porte brouillon / prêt de `guard-hook` (D-099) : `gh pr create` et `gh pr ready`.
+//! Porte brouillon / prêt de `guard-hook` : `gh pr create` et `gh pr ready`.
 
 use std::fs;
 use std::path::Path;
