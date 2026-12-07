@@ -592,6 +592,47 @@ fn env_chdir_moves_the_effective_cwd_for_paths() {
     }
 }
 
+const SAFETY_NET: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Reformule si ce n'est pas le cas.";
+
+#[test]
+fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
+    for cmd in [
+        "env -S 'gh pr #x' merge 1",
+        r"env -S 'gh pr\_merge 1'",
+        "sudo -s 'gh pr merge 1'",
+        "sudo -i 'git push origin main'",
+        "exec gh pr merge 1",
+        "nice gh pr merge 1",
+        "time gh pr merge 1",
+        "xargs gh pr merge 1",
+        "echo gh pr merge 1 | sh",
+        "gh api repos/o/r/pulls/1/merge",
+        "gh api graphql -f query='mutation { mergePullRequest(input: {}) }'",
+        "nice git push origin HEAD:refs/heads/main",
+        "GH PR MERGE 1",
+        "xargs git push origin main",
+        "gh pr list --search merge",
+        "git push origin feature-main",
+    ] {
+        let reason = denied_in_both_formats(cmd, ".");
+        assert_eq!(reason, SAFETY_NET, "{cmd}");
+    }
+}
+
+#[test]
+fn safety_net_leaves_ordinary_commands_alone() {
+    for cmd in [
+        "gh pr list",
+        "gh pr view 3",
+        "git push origin issue-119-env",
+        "git merge origin/main",
+        "cargo test",
+        "git log --oneline",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
 #[test]
 fn env_split_string_keeps_the_remaining_tokens_intact() {
     for cmd in [

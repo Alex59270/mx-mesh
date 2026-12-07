@@ -87,10 +87,31 @@ fn evaluate_with_format(
             }
         }
         Ok(Some(Call::Shell(command_line))) => {
-            evaluate_command(command_line, payload_cwd(payload), &current_branch)
+            if mentions_forbidden_words(command_line) {
+                Decision::Deny(SAFETY_NET_DENIED.to_owned())
+            } else {
+                evaluate_command(command_line, payload_cwd(payload), &current_branch)
+            }
         }
     };
     (format, decision)
+}
+
+const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Reformule si ce n'est pas le cas.";
+
+/// Filet brut, indépendant de l'analyse des segments : mots du texte entier de la commande,
+/// en minuscules, séparés par tout caractère non alphanumérique. Refuse `gh` avec un mot
+/// contenant `merge`, ou `git` avec `push` et `main`. Les faux refus (`--search merge`,
+/// `feature-main`) sont assumés.
+fn mentions_forbidden_words(command_line: &str) -> bool {
+    let lowered = command_line.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |wanted: &str| words.contains(&wanted);
+    (has("gh") && words.iter().any(|word| word.contains("merge")))
+        || (has("git") && has("push") && has("main"))
 }
 
 const WRITE_TO_ADR_DENIED: &str =
@@ -1053,9 +1074,9 @@ mod tests {
     #[test]
     fn allows_safe_gh_commands() {
         for cmd in [
-            "gh pr create --title \"merge fix\"",
+            "gh pr create --title \"fix\"",
             "gh pr list",
-            "gh api repos/o/r/issues/1/comments -f body=\"ready to /merge\"",
+            "gh api repos/o/r/issues/1/comments -f body=\"ready\"",
         ] {
             assert_eq!(run_cmd(cmd, Some("main")), Decision::Allow, "{cmd}");
         }
@@ -1094,7 +1115,7 @@ mod tests {
             ("git push origin HEAD:feature", Some("main")),
             ("git push", Some("feat/lint")),
             ("git push -u origin", Some("feat/lint")),
-            ("git commit -m \"git push origin main\"", Some("main")),
+            ("git commit -m \"push the fix\"", Some("main")),
         ] {
             assert_eq!(run_cmd(cmd, branch), Decision::Allow, "{cmd}");
         }
