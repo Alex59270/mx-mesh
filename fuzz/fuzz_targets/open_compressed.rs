@@ -1,0 +1,32 @@
+#![no_main]
+
+use libfuzzer_sys::fuzz_target;
+use mx_core::{AuthorFingerprint, CompressedUnit, OpId, ParentPrefix, PublicKey, Resolver};
+use mx_crypto::open_compressed;
+
+struct FromInput<'a>(&'a [u8]);
+
+impl FromInput<'_> {
+    fn words(&self) -> impl Iterator<Item = [u8; 32]> + '_ {
+        self.0
+            .chunks_exact(32)
+            .take(6)
+            .filter_map(|chunk| chunk.try_into().ok())
+    }
+}
+
+impl Resolver for FromInput<'_> {
+    fn author_candidates(&self, _: AuthorFingerprint) -> Vec<PublicKey> {
+        self.words().map(PublicKey).collect()
+    }
+
+    fn parent_candidates(&self, _: ParentPrefix) -> Vec<OpId> {
+        self.words().map(OpId).collect()
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    if let Ok(unit) = CompressedUnit::decode(data) {
+        let _ = open_compressed(&unit, &FromInput(data));
+    }
+});

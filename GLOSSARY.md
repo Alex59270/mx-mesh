@@ -184,7 +184,8 @@ _À éviter_ : paquet, message, trame
 Préfixe ou contexte propre à chaque usage d'un hachage ou d'une signature, pour qu'une
 valeur calculée pour un usage ne soit jamais valide pour un autre. Les contextes exacts
 (`mx/v1/op-id`, `mx/v1/merkle-leaf`, `mx/v1/merkle-node`, `mx/v1/sig-op`,
-`mx/v1/sig-batch-root`) sont fixés par D-039.
+`mx/v1/sig-batch-root`) sont fixés par D-039 ; l'empreinte d'auteur ajoute
+`mx/v1/author-fp` (D-085), distinct de celui de l'empreinte du nom de registre.
 _À éviter_ : sel, préfixe magique
 
 **Vecteur de référence** :
@@ -222,9 +223,18 @@ Table propre à un nœud, de l'identifiant court de nom vers le nom complet ; el
 que les noms des entités que le nœud reçoit, relaie ou écrit (D-086).
 
 **Empreinte d'auteur** :
-Empreinte tronquée à 4 o de la clé publique d'un auteur, qui la remplace dans la forme
-compressée ; le récepteur la résout parmi les clés enrôlées (D-085).
+Les 4 premiers octets de SHA-256(`"mx/v1/author-fp"` ‖ clé publique), qui remplacent la clé
+d'un auteur dans la forme compressée ; le récepteur la résout parmi les clés enrôlées
+(D-085). Ce contexte de séparation de domaine lui est propre : aucune autre empreinte de clé
+n'en est un préfixe ni ne lui est égale.
 _À éviter_ : index d'auteur (ancien nom, attribué par le registre dans D-034)
+
+**Résolveur** (`Resolver`) :
+Trait pur de `mx-core`, qui n'est pas un port : donne les candidats d'une empreinte d'auteur
+(clés enrôlées) et d'un préfixe de parent (journal). Ses candidats ne sont jamais crus :
+l'ouverture de la forme compressée les essaie un à un, au plus 16 combinaisons, et garde celui
+dont la signature est valide (D-081, D-084, D-085).
+_À éviter_ : registre (le registre n'en fournit que les clés), index
 
 **Préfixe de parent** :
 Les 16 premiers octets de l'`OpId` d'un parent, qui le remplacent dans la forme compressée

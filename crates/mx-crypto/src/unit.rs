@@ -13,7 +13,7 @@ pub fn op_id(op: &Operation) -> OpId {
     OpId(crate::hash::domain_hash(OP_ID_CONTEXT, &[&op.encode()]))
 }
 
-fn signed_message(id: &OpId) -> Vec<u8> {
+pub(crate) fn signed_message(id: &OpId) -> Vec<u8> {
     [SIG_OP_CONTEXT, &id.0].concat()
 }
 

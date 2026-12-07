@@ -57,3 +57,10 @@ path = "fuzz_targets/open_all.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "open_compressed"
+path = "fuzz_targets/open_compressed.rs"
+test = false
+doc = false
+bench = false
