@@ -353,3 +353,167 @@ Le code est jeté (D-048) ; cette description doit suffire à le réécrire.
   paie l'expression de clé en texte à chaque message Zenoh.
 - **Le minimum mesuré (10 o ajoutés par Zenoh) vaut le double du chiffre de veille** (« environ
   5 o »), avant même les 28 o d'UDP et IPv4.
+
+## Tranche 2 : étude HLC des faux rejets sous partition longue (L-4, D-090)
+
+### Verdict
+
+**L'estimation de `docs/LIMITES.md` (L-4) est trop optimiste d'un facteur 2 environ sur le délai.**
+Elle annonce « environ 3 jours » avant que deux nœuds honnêtes dépassent 5 s d'écart. Le calcul
+ne compte la dérive que d'une horloge ; or **les deux dérivent** : à ±20 ppm l'écart maximal est de
+2 × 20 ppm, soit 3,46 s par jour, et le plafond de 5 000 ms est franchi dès **1,45 jour**. Mesuré :
+
+- à ±20 ppm, **0 faux rejet à 1 jour** (borne dure : 3 456 ms), mais **à 2 jours** 3,33 % des
+  paires (émetteur, récepteur) honnêtes sont rejetées (médiane ; p99 10,83 %) et 18,75 % des
+  émetteurs ont au moins une écriture honnête rejetée (médiane ; p99 50 %) ;
+- à 3 jours (le chiffre de L-4) : 13,33 % des paires (p99 21,67 %), 43,75 % des émetteurs ;
+- à 10 jours : 37,08 % des paires (p99 40,42 %), 81,25 % des émetteurs (p99 93,75 %) ;
+- le taux plafonne (environ 45 % à ±50 ppm) parce que la dérive est bornée : un nœud n'est rejeté
+  que par les pairs plus lents que lui d'au moins 5 s.
+
+**Contagion : l'avance se propage, mais l'effet dominant est le faux rejet, pas la propagation.**
+Un pair qui envoie l'HLC le plus avancé admis (maintenant + 5 000 ms) à un seul nœud honnête lui
+donne **5 000 ms d'avance** (médiane et p99, à toute durée) ; sans dérive, elle atteint les 15
+autres nœuds. Dès que les horloges diffèrent d'une milliseconde, tout récepteur plus lent rejette
+ce nœud : l'avance touche moins de nœuds (médiane 7 sur 15 à 1 jour et ±5 ppm, 1 sur 15 à 4 jours
+et ±20 ppm) et le taux de faux rejets monte, de **0 % à 12,79 %** des paires à 1 jour et ±5 ppm
+(p99 18,89 %). Le plafond de 5 000 ms ne laisse donc pas de marge : un nœud honnête qui a repris
+une avance de 4,9 s (médiane de l'avance honnête maximale dès 2 jours à ±20 ppm : 4 920 ms)
+n'en a plus contre le pair suivant.
+
+### Ligne de base
+
+Pas de ligne de base naïve : la mesure porte sur la règle actuelle (plafond fixe de 5 000 ms,
+`DEFAULT_MAX_DRIFT_MS`). Aucune règle n'est changée ; la règle est décidée en tranche 4 avec ces
+chiffres (D-090). Pour la contagion, la ligne de base est le **témoin** : mêmes horloges, mêmes
+graines, sans le pair en avance (colonnes « sans »). Les « rejets sans » du témoin portent sur 3
+rondes, où l'avance honnête s'accumule : ils dépassent le taux du premier échange (premier
+tableau) quand les écarts sont grands.
+
+### Conditions
+
+- Commit mesuré : `825303384482ec6f6f8e08b6d4dcd9117451ab76` (arbre propre ; le script de rejeu
+  est dans ce commit, ce fichier est ajouté après).
+- Machine : windows x86_64, 28 threads logiques. Compilateur : `rustc 1.100.0 (0ef1bc386
+  2026-11-09)`, profil `release`.
+- Rejeu : `bash scripts/mesures-etude-hlc.sh` (écrit `target/mesures/etude-hlc/etude.txt`, 20 s ;
+  équivalent : `cargo run --release -p mx-core --example etude_hlc`). Aucun argument ni variable :
+  tout est fixé dans `crates/mx-core/examples/etude_hlc/main.rs`. Deux rejeux donnent des fichiers
+  identiques octet pour octet.
+- **Graines : 0 à 999** (1 000 graines par ligne). Médiane et p99 sur les 1 000 valeurs par
+  graine, au rang le plus proche (médiane = 500e valeur, p99 = 990e). « moy » : moyenne des 1 000
+  graines.
+- Modèle : 16 nœuds synchronisés à l'instant 0, puis **sans aucune synchronisation** pendant 1 à
+  10 jours (0 à 10 pour la contagion). Dérive de chaque nœud constante, tirée uniformément dans
+  [-D, +D], D = 5, 20 ou 50 ppm (le tirage ne dépend ni de D ni de la durée : mêmes nœuds, même
+  rang de dérive). Horloge locale = temps réel × (1 + dérive), à la milliseconde.
+- Faux rejet : à la reprise, chaque nœud écrit (`Hlc::local_write`), puis chacun des 15 autres
+  reçoit cet HLC par `Hlc::receive` avec le plafond de 5 000 ms ; `DriftExceeded` est un faux
+  rejet (l'écriture est honnête). « Paires » = rejetées / 240 paires ordonnées. « Émetteurs » =
+  part des 16 nœuds dont l'écriture est rejetée par au moins un pair. Chaque récepteur part de
+  son état après sa propre écriture ; un HLC accepté le fait avancer.
+- Contagion : même scénario, mais un pair hostile envoie à **un** nœud honnête tiré au hasard
+  l'HLC `maintenant_du_récepteur + 5 000 ms` (accepté, plafond non dépassé), puis **3 rondes**
+  d'échanges honnêtes complets et instantanés, comme ci-dessus. « Avance max » = plus grand écart,
+  parmi les nœuds, entre les millisecondes de l'HLC et l'horloge locale. « Nœuds touchés » = nœuds
+  honnêtes, hors la cible, dont l'HLC dépasse celui du témoin. « Rejets » = paires rejetées sur
+  les 3 rondes (720 paires).
+- Limites du modèle : dérive linéaire et constante (ni température ni saut d'horloge),
+  synchronisation parfaite au départ, une seule reprise, topologie complète sans retard, aucune
+  resynchronisation en cours de partition, un seul pair en avance. L'étude dit ce que l'API `Hlc`
+  fait de ces horloges ; elle ne dit pas la fréquence réelle des partitions de plusieurs jours.
+
+### Tableaux
+
+#### Faux rejets honnêtes, dérive ±5 ppm
+
+| jours | paires rejetées % méd | p99 | moy | émetteurs rejetés % méd | p99 |
+|---|---|---|---|---|---|
+| 1 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 2 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 3 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 4 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 5 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 6 | 0.00 | 0.83 | 0.06 | 0.00 | 12.50 |
+| 7 | 1.25 | 5.83 | 1.46 | 12.50 | 31.25 |
+| 8 | 3.33 | 10.83 | 3.75 | 18.75 | 50.00 |
+| 9 | 5.83 | 14.58 | 6.24 | 31.25 | 56.25 |
+| 10 | 8.33 | 18.33 | 8.73 | 37.50 | 62.50 |
+
+#### Faux rejets honnêtes, dérive ±20 ppm
+
+| jours | paires rejetées % méd | p99 | moy | émetteurs rejetés % méd | p99 |
+|---|---|---|---|---|---|
+| 1 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| 2 | 3.33 | 10.83 | 3.75 | 18.75 | 50.00 |
+| 3 | 13.33 | 21.67 | 13.10 | 43.75 | 68.75 |
+| 4 | 20.42 | 26.67 | 20.14 | 56.25 | 81.25 |
+| 5 | 25.83 | 30.83 | 25.10 | 68.75 | 87.50 |
+| 6 | 29.17 | 34.17 | 28.73 | 68.75 | 87.50 |
+| 7 | 31.67 | 35.83 | 31.46 | 75.00 | 93.75 |
+| 8 | 34.17 | 37.92 | 33.58 | 75.00 | 93.75 |
+| 9 | 35.42 | 39.17 | 35.24 | 81.25 | 93.75 |
+| 10 | 37.08 | 40.42 | 36.63 | 81.25 | 93.75 |
+
+#### Faux rejets honnêtes, dérive ±50 ppm
+
+| jours | paires rejetées % méd | p99 | moy | émetteurs rejetés % méd | p99 |
+|---|---|---|---|---|---|
+| 1 | 8.33 | 18.33 | 8.73 | 37.50 | 62.50 |
+| 2 | 25.83 | 30.83 | 25.10 | 68.75 | 87.50 |
+| 3 | 32.92 | 37.08 | 32.61 | 75.00 | 93.75 |
+| 4 | 37.08 | 40.42 | 36.63 | 81.25 | 93.75 |
+| 5 | 39.17 | 42.92 | 39.11 | 81.25 | 93.75 |
+| 6 | 41.25 | 44.17 | 40.86 | 87.50 | 93.75 |
+| 7 | 42.50 | 45.00 | 42.09 | 87.50 | 93.75 |
+| 8 | 43.33 | 45.83 | 43.03 | 87.50 | 93.75 |
+| 9 | 44.17 | 46.67 | 43.82 | 87.50 | 93.75 |
+| 10 | 44.58 | 47.08 | 44.44 | 87.50 | 93.75 |
+
+#### Contagion d'un pair en avance, dérive ±5 ppm
+
+| jours | avance max sans (ms) méd | p99 | avance max avec (ms) méd | p99 | nœuds touchés /15 méd | p99 | rejets sans % moy | rejets avec % moy | p99 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 5000 | 5000 | 15 | 15 | 0.00 | 0.00 | 0.00 |
+| 1 | 770 | 853 | 5000 | 5000 | 7 | 15 | 0.00 | 12.79 | 18.89 |
+| 2 | 1541 | 1707 | 5000 | 5000 | 7 | 15 | 0.00 | 12.79 | 18.89 |
+| 3 | 2311 | 2560 | 5000 | 5000 | 7 | 15 | 0.00 | 12.79 | 18.89 |
+| 4 | 3082 | 3414 | 5000 | 5000 | 7 | 15 | 0.00 | 12.79 | 18.89 |
+| 5 | 3852 | 4267 | 5000 | 5000 | 7 | 15 | 0.00 | 12.79 | 18.89 |
+| 6 | 4621 | 4991 | 5000 | 5000 | 7 | 15 | 0.57 | 13.06 | 21.11 |
+| 7 | 4895 | 4998 | 5000 | 5000 | 5 | 15 | 7.17 | 16.61 | 26.81 |
+| 8 | 4920 | 5000 | 5000 | 5000 | 4 | 13 | 13.01 | 20.09 | 29.58 |
+| 9 | 4933 | 4999 | 5000 | 5000 | 3 | 12 | 17.59 | 23.01 | 31.81 |
+| 10 | 4941 | 4998 | 5000 | 5000 | 2 | 11 | 20.94 | 25.31 | 33.61 |
+
+#### Contagion d'un pair en avance, dérive ±20 ppm
+
+| jours | avance max sans (ms) méd | p99 | avance max avec (ms) méd | p99 | nœuds touchés /15 méd | p99 | rejets sans % moy | rejets avec % moy | p99 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 5000 | 5000 | 15 | 15 | 0.00 | 0.00 | 0.00 |
+| 1 | 3082 | 3414 | 5000 | 5000 | 7 | 15 | 0.00 | 12.79 | 18.89 |
+| 2 | 4920 | 5000 | 5000 | 5000 | 4 | 13 | 13.01 | 20.09 | 29.58 |
+| 3 | 4945 | 4997 | 5000 | 5000 | 2 | 10 | 25.83 | 28.94 | 35.42 |
+| 4 | 4935 | 4998 | 5000 | 5000 | 1 | 8 | 31.90 | 33.73 | 38.89 |
+| 5 | 4933 | 4994 | 5000 | 5000 | 1 | 7 | 35.16 | 36.41 | 40.42 |
+| 6 | 4924 | 4998 | 5000 | 5000 | 1 | 6 | 37.30 | 38.24 | 41.94 |
+| 7 | 4911 | 4996 | 5000 | 5000 | 1 | 5 | 38.73 | 39.53 | 43.06 |
+| 8 | 4894 | 4991 | 5000 | 5000 | 1 | 5 | 39.79 | 40.50 | 43.89 |
+| 9 | 4899 | 4993 | 5000 | 5000 | 1 | 4 | 40.60 | 41.25 | 44.44 |
+| 10 | 4890 | 4994 | 5000 | 5000 | 1 | 4 | 41.27 | 41.87 | 45.00 |
+
+#### Contagion d'un pair en avance, dérive ±50 ppm
+
+| jours | avance max sans (ms) méd | p99 | avance max avec (ms) méd | p99 | nœuds touchés /15 méd | p99 | rejets sans % moy | rejets avec % moy | p99 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 5000 | 5000 | 15 | 15 | 0.00 | 0.00 | 0.00 |
+| 1 | 4941 | 4998 | 5000 | 5000 | 2 | 11 | 20.94 | 25.31 | 33.61 |
+| 2 | 4933 | 4994 | 5000 | 5000 | 1 | 7 | 35.16 | 36.41 | 40.42 |
+| 3 | 4899 | 4990 | 5000 | 5000 | 1 | 5 | 39.33 | 40.06 | 43.33 |
+| 4 | 4890 | 4994 | 5000 | 5000 | 1 | 4 | 41.27 | 41.87 | 45.00 |
+| 5 | 4839 | 4990 | 5000 | 5000 | 0 | 4 | 42.53 | 43.03 | 45.69 |
+| 6 | 4796 | 4977 | 5000 | 5000 | 0 | 4 | 43.46 | 43.88 | 46.39 |
+| 7 | 4808 | 4990 | 5000 | 5000 | 0 | 4 | 44.18 | 44.54 | 46.94 |
+| 8 | 4770 | 4977 | 5000 | 5000 | 0 | 4 | 44.73 | 45.05 | 47.22 |
+| 9 | 4782 | 4977 | 5000 | 5000 | 0 | 3 | 45.19 | 45.48 | 47.64 |
+| 10 | 4752 | 4968 | 5000 | 5000 | 0 | 3 | 45.59 | 45.87 | 47.92 |

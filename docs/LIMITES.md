@@ -235,6 +235,10 @@ plusieurs jours sans NTP garanti (`ARCHITECTURE.md` §2). R-7 traite le nœud en
 - **Contagion.** Un nœud hostile peut avancer de presque 5 s à chaque échange et gagner les
   arbitrages LWW ; les nœuds honnêtes qui reprennent son HLC propagent cette avance.
 
+**Mesure (tranche 2, `docs/RESULTATS.md`).** L'estimation ci-dessus est trop optimiste : les
+deux horloges dérivent, le plafond est franchi dès 1,45 jour à ±20 ppm, et 3,33 % des paires
+honnêtes sont rejetées à 2 jours (médiane).
+
 **État de l'art.** Pour les horloges de confiance, un nœud compromis peut pousser les nœuds
 honnêtes vers des dates arbitrairement lointaines, par contagion ; la parade est de ne pas
 laisser les messages des pairs régler l'horloge locale [TRIHARD]. Les synchronisations
