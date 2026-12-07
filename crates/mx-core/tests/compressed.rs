@@ -2,15 +2,25 @@
 //! de l'opération, vus par l'API publique de `mx-core`.
 
 use mx_core::{
-    AuthorFingerprint, CodecError, CompressedUnit, DataClass, Hlc, OpId, Operation, ParentPrefix,
-    Priority, PublicKey, Signature, Value,
+    AuthorFingerprint, CodecError, CompressedUnit, DataClass, EntityName, Hlc, NameRef, OpId,
+    Operation, ParentPrefix, Priority, PublicKey, ShortNameId, Signature, Value,
 };
 
 const FINGERPRINT: AuthorFingerprint = AuthorFingerprint([0xe2, 0x00, 0xfc, 0x09]);
 const AUTHOR: PublicKey = PublicKey([0x11; 32]);
 
+const SHORT: ShortNameId = ShortNameId([0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8]);
+
 fn signature() -> Signature {
     Signature([0x55; 64])
+}
+
+fn full(op: &Operation) -> NameRef {
+    NameRef::Full(op.id().clone())
+}
+
+fn name(text: &str) -> EntityName {
+    text.parse().expect("nom")
 }
 
 fn state(parents: Vec<OpId>) -> Operation {
@@ -40,8 +50,13 @@ fn the_prefix_of_an_op_id_is_its_first_sixteen_bytes() {
 #[test]
 fn compressing_keeps_the_name_and_shortens_the_author_and_the_parents() {
     let parents = vec![OpId([0x33; 32]), OpId([0x44; 32])];
-    let unit = CompressedUnit::new(&state(parents), FINGERPRINT, signature());
-    assert_eq!(unit.id().as_str(), "/t1/c42/state/track/7f3a");
+    let op = state(parents);
+    let unit = CompressedUnit::new(&op, full(&op), FINGERPRINT, signature());
+    assert_eq!(
+        unit.name(),
+        &NameRef::Full(name("/t1/c42/state/track/7f3a"))
+    );
+    assert_eq!(unit.class(), DataClass::State);
     assert_eq!(
         unit.parents(),
         [ParentPrefix([0x33; 16]), ParentPrefix([0x44; 16])]
@@ -54,10 +69,15 @@ fn compressing_keeps_the_name_and_shortens_the_author_and_the_parents() {
 fn rebuilding_gives_back_the_operation_with_the_resolved_author_and_parents() {
     let parents = vec![OpId([0x33; 32]), OpId([0x44; 32])];
     let op = state(parents.clone());
-    let unit = CompressedUnit::new(&op, FINGERPRINT, signature());
-    assert_eq!(unit.rebuild(AUTHOR, parents), Ok(op.clone()));
+    let unit = CompressedUnit::new(&op, full(&op), FINGERPRINT, signature());
+    assert_eq!(
+        unit.rebuild(op.id().clone(), AUTHOR, parents),
+        Ok(op.clone())
+    );
     let other = PublicKey([0x12; 32]);
-    let rebuilt = unit.rebuild(other, vec![OpId([0x35; 32])]).expect("valide");
+    let rebuilt = unit
+        .rebuild(op.id().clone(), other, vec![OpId([0x35; 32])])
+        .expect("valide");
     assert_eq!(rebuilt.author(), other);
     assert_eq!(rebuilt.parents(), [OpId([0x35; 32])]);
     assert_eq!(rebuilt.payload(), op.payload());
@@ -67,7 +87,8 @@ fn rebuilding_gives_back_the_operation_with_the_resolved_author_and_parents() {
 
 #[test]
 fn a_compressed_unit_gives_its_committed_bytes_and_is_read_back_from_them() {
-    let unit = CompressedUnit::new(&state(vec![OpId([0x33; 32])]), FINGERPRINT, signature());
+    let op = state(vec![OpId([0x33; 32])]);
+    let unit = CompressedUnit::new(&op, full(&op), FINGERPRINT, signature());
     let committed = concat!(
         "8a01037818", "2f74312f6334322f73746174652f747261636b2f37663361",
         "81", "50", "33333333333333333333333333333333",
@@ -261,4 +282,78 @@ fn a_non_canonical_compressed_unit_is_refused() {
         CompressedUnit::decode(&[]).map(|_| ()),
         Err(CodecError::Malformed)
     );
+}
+
+#[test]
+fn a_short_name_unit_keeps_the_class_and_rebuilds_with_the_resolved_name() {
+    let op = state(vec![OpId([0x33; 32])]);
+    let unit = CompressedUnit::new(&op, NameRef::Short(SHORT), FINGERPRINT, signature());
+    assert_eq!(unit.name(), &NameRef::Short(SHORT));
+    assert_eq!(unit.class(), DataClass::State);
+    assert_eq!(
+        unit.rebuild(op.id().clone(), AUTHOR, vec![OpId([0x33; 32])]),
+        Ok(op)
+    );
+}
+
+#[test]
+fn a_short_name_unit_gives_its_committed_bytes_and_is_read_back_from_them() {
+    let op = state(vec![OpId([0x33; 32])]);
+    let unit = CompressedUnit::new(&op, NameRef::Short(SHORT), FINGERPRINT, signature());
+    let committed = concat!(
+        "8a0103", "48a1a2a3a4a5a6a7a8",
+        "81", "50", "33333333333333333333333333333333",
+        "07", "44e200fc09", "01", "01", "4422222222",
+        "5840", "55555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555",
+    );
+    let bytes: Vec<u8> = (0..committed.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&committed[at..at + 2], 16).expect("hexadécimal"))
+        .collect();
+    assert_eq!(unit.encode(), bytes);
+    assert_eq!(CompressedUnit::decode(&bytes), Ok(unit));
+}
+
+#[test]
+fn a_short_name_of_another_length_is_refused() {
+    for len in [0, 7, 9, 32] {
+        assert_eq!(
+            decode_fields(with(2, Value::Bytes(vec![0xa1; len]))).map(|_| ()),
+            Err(CodecError::Malformed),
+            "{len} octets"
+        );
+    }
+}
+
+#[test]
+fn the_rules_that_do_not_need_the_name_still_hold_with_a_short_name() {
+    let short = |at: usize, value: Value| {
+        let mut fields = with(2, Value::Bytes(vec![0xa1; 8]));
+        fields[at] = value;
+        decode_fields(fields).map(|_| ())
+    };
+    assert_eq!(
+        short(6, Value::Unsigned(9)),
+        Err(CodecError::UnknownClassCode(9))
+    );
+    assert_eq!(
+        short(6, Value::Unsigned(0)),
+        Err(CodecError::ObservationWithParents)
+    );
+    assert_eq!(
+        short(3, prefixes((1..=4).map(|n| vec![n; 16]).collect())),
+        Err(CodecError::TooManyParents(4))
+    );
+    assert_eq!(
+        short(3, prefixes(vec![vec![2; 16], vec![1; 16]])),
+        Err(CodecError::UnsortedParents)
+    );
+    let obs = decode_fields({
+        let mut fields = with(2, Value::Bytes(vec![0xa1; 8]));
+        fields[3] = prefixes(Vec::new());
+        fields[6] = Value::Unsigned(0);
+        fields
+    })
+    .expect("obs sans parent");
+    assert_eq!(obs.class(), DataClass::Obs);
 }

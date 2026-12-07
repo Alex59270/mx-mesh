@@ -26,7 +26,9 @@ mod hlc;
 mod operation;
 mod value;
 
-pub use compressed::{AuthorFingerprint, CompressedUnit, ParentPrefix, Resolver};
+pub use compressed::{
+    AuthorFingerprint, CompressedUnit, NameRef, ParentPrefix, Resolver, ShortNameId,
+};
 pub use envelope::{proof_path_len, MAX_BATCH_OPS};
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use value::{Map, Value, MAX_DEPTH};

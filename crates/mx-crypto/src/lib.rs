@@ -24,14 +24,16 @@ mod batch;
 mod compressed;
 mod hash;
 mod merkle;
+mod names;
 mod signer;
 
 pub use batch::{open_batch, open_proof, seal_batch, seal_batch_proof};
 pub use compressed::{
-    author_fingerprint, compress, open_compressed, CompressError, ResolveError,
-    MAX_RESOLUTION_TRIES,
+    author_fingerprint, compress, compress_short, name_short_id, open_compressed, CompressError,
+    ResolveError, MAX_RESOLUTION_TRIES,
 };
 pub use hash::{key_fingerprint, KeyFingerprint};
+pub use names::{Learned, NameDictionary};
 pub use signer::Ed25519Signer;
 mod unit;
 

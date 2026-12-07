@@ -4,12 +4,13 @@
 use std::collections::HashMap;
 
 use mx_core::{
-    AuthorFingerprint, CodecError, CompressedUnit, Envelope, Hlc, OpId, Operation, ParentPrefix,
-    Priority, PublicKey, Resolver, Value, VerifiedOp,
+    AuthorFingerprint, CodecError, CompressedUnit, EntityName, Envelope, Hlc, NameRef, OpId,
+    Operation, ParentPrefix, Priority, PublicKey, Resolver, ShortNameId, Value, VerifiedOp,
 };
 use mx_crypto::{
-    author_fingerprint, compress, key_fingerprint, op_id, open, open_compressed, seal, seal_batch,
-    CompressError, Ed25519Signer, ResolveError, MAX_RESOLUTION_TRIES,
+    author_fingerprint, compress, compress_short, key_fingerprint, name_short_id, op_id, open,
+    open_compressed, seal, seal_batch, CompressError, Ed25519Signer, ResolveError,
+    MAX_RESOLUTION_TRIES,
 };
 use mx_ports::Signer;
 use proptest::collection::{btree_set, vec};
@@ -32,6 +33,7 @@ use hex::hex;
 struct Journal {
     keys: Vec<PublicKey>,
     ops: Vec<OpId>,
+    names: Vec<EntityName>,
 }
 
 impl Resolver for Journal {
@@ -40,6 +42,14 @@ impl Resolver for Journal {
             .iter()
             .copied()
             .filter(|key| author_fingerprint(key) == fingerprint)
+            .collect()
+    }
+
+    fn name_candidates(&self, short: ShortNameId) -> Vec<EntityName> {
+        self.names
+            .iter()
+            .filter(|name| name_short_id(name) == short)
+            .cloned()
             .collect()
     }
 
@@ -55,12 +65,17 @@ impl Resolver for Journal {
 /// Résolveur qui donne les candidats qu'on lui impose, quelle que soit la référence.
 struct Fixed {
     authors: Vec<PublicKey>,
+    names: Vec<EntityName>,
     parents: HashMap<ParentPrefix, Vec<OpId>>,
 }
 
 impl Resolver for Fixed {
     fn author_candidates(&self, _: AuthorFingerprint) -> Vec<PublicKey> {
         self.authors.clone()
+    }
+
+    fn name_candidates(&self, _: ShortNameId) -> Vec<EntityName> {
+        self.names.clone()
     }
 
     fn parent_candidates(&self, prefix: ParentPrefix) -> Vec<OpId> {
@@ -71,6 +86,7 @@ impl Resolver for Fixed {
 fn empty() -> Fixed {
     Fixed {
         authors: Vec::new(),
+        names: Vec::new(),
         parents: HashMap::new(),
     }
 }
@@ -112,6 +128,7 @@ fn id_like(id: OpId, last: u8) -> OpId {
 #[test]
 fn a_compressed_reference_operation_opens_to_what_open_gives_on_the_canonical_form() {
     let journal = Journal {
+        names: Vec::new(),
         keys: vec![reference::obs(32).author()],
         ops: vec![OpId([0x33; 32])],
     };
@@ -211,30 +228,35 @@ fn missing_references_are_listed_exactly() {
     assert_eq!(
         open_compressed(&compressed, &empty()).map(|_| ()),
         Err(ResolveError::Unresolved {
+            name: None,
             author: Some(fingerprint),
             parents: vec![a.prefix(), b.prefix()],
         })
     );
 
     let author_only = Journal {
+        names: Vec::new(),
         keys: vec![op.author()],
         ops: vec![a],
     };
     assert_eq!(
         open_compressed(&compressed, &author_only).map(|_| ()),
         Err(ResolveError::Unresolved {
+            name: None,
             author: None,
             parents: vec![b.prefix()],
         })
     );
 
     let parents_only = Journal {
+        names: Vec::new(),
         keys: Vec::new(),
         ops: vec![a, b],
     };
     assert_eq!(
         open_compressed(&compressed, &parents_only).map(|_| ()),
         Err(ResolveError::Unresolved {
+            name: None,
             author: Some(fingerprint),
             parents: Vec::new(),
         })
@@ -250,6 +272,7 @@ fn a_prefix_shared_by_two_parents_is_listed_once() {
     assert_eq!(
         open_compressed(&compressed, &empty()).map(|_| ()),
         Err(ResolveError::Unresolved {
+            name: None,
             author: Some(author_fingerprint(&reference::signer().public_key())),
             parents: vec![a.prefix()],
         })
@@ -277,6 +300,7 @@ fn among_several_candidates_the_one_with_a_valid_signature_wins() {
             parent_b.push(b);
         }
         let resolver = Fixed {
+            names: Vec::new(),
             authors,
             parents: HashMap::from([(a.prefix(), parent_a), (b.prefix(), parent_b)]),
         };
@@ -292,6 +316,7 @@ fn candidates_that_all_fail_give_an_invalid_signature() {
     let op = state_with(Vec::new());
     let compressed = compress(&sealed(&op)).expect("forme 0");
     let resolver = Fixed {
+        names: Vec::new(),
         authors: vec![Ed25519Signer::from_seed([1; 32]).public_key()],
         parents: HashMap::new(),
     };
@@ -300,6 +325,7 @@ fn candidates_that_all_fail_give_an_invalid_signature() {
         Err(ResolveError::InvalidSignature)
     );
     let weak = Fixed {
+        names: Vec::new(),
         authors: weak_keys::weak_keys(),
         parents: HashMap::new(),
     };
@@ -328,12 +354,14 @@ fn the_number_of_combinations_tried_is_bounded() {
     };
 
     let at_bound = Fixed {
+        names: Vec::new(),
         authors: authors_with_truth(MAX_RESOLUTION_TRIES),
         parents: HashMap::from([(a.prefix(), vec![a])]),
     };
     assert!(open_compressed(&compressed, &at_bound).is_ok());
 
     let over = Fixed {
+        names: Vec::new(),
         authors: authors_with_truth(MAX_RESOLUTION_TRIES + 1),
         parents: HashMap::from([(a.prefix(), vec![a])]),
     };
@@ -354,11 +382,13 @@ fn the_number_of_combinations_tried_is_bounded() {
         ids
     };
     let product_at_bound = Fixed {
+        names: Vec::new(),
         authors: authors_with_truth(side),
         parents: HashMap::from([(a.prefix(), parent_candidates(side))]),
     };
     assert!(open_compressed(&compressed, &product_at_bound).is_ok());
     let product_over = Fixed {
+        names: Vec::new(),
         authors: authors_with_truth(side + 1),
         parents: HashMap::from([(a.prefix(), parent_candidates(side))]),
     };
@@ -414,11 +444,17 @@ proptest! {
     #[test]
     fn compressing_then_opening_gives_the_verified_op_and_the_op_id_of_open_on_the_canonical_form(
         (seed, op) in seed_and_operation(),
+        short in any::<bool>(),
     ) {
         let envelope = seal(&op, &Ed25519Signer::from_seed(seed)).expect("auteur");
-        let bytes = compress(&envelope).expect("forme 0").encode();
+        let compressed = if short { compress_short(&envelope) } else { compress(&envelope) };
+        let bytes = compressed.expect("forme 0").encode();
         let unit = CompressedUnit::decode(&bytes).expect("décodage");
-        let journal = Journal { keys: vec![op.author()], ops: op.parents().to_vec() };
+        let journal = Journal {
+            keys: vec![op.author()],
+            ops: op.parents().to_vec(),
+            names: vec![op.id().clone()],
+        };
         let opened = open_compressed(&unit, &journal).expect("ouverture");
         prop_assert_eq!(opened.id(), op_id(&op));
         prop_assert_eq!(Ok(opened), opened_by_open(envelope));
@@ -446,7 +482,7 @@ proptest! {
                 Ok((parent.prefix(), vec![if wrong == 0 { parent } else { OpId(other) }]))
             })
             .collect::<Result<_, TestCaseError>>()?;
-        let result = open_compressed(&unit, &Fixed { authors, parents });
+        let result = open_compressed(&unit, &Fixed { authors, names: Vec::new(), parents });
         prop_assert!(result.is_err());
     }
 
@@ -464,12 +500,18 @@ proptest! {
         (seed, op) in seed_and_operation(),
         at in any::<prop::sample::Index>(),
         replacement in 1_u8..=255,
+        short in any::<bool>(),
     ) {
         let envelope = seal(&op, &Ed25519Signer::from_seed(seed)).expect("auteur");
-        let mut bytes = compress(&envelope).expect("forme 0").encode();
+        let compressed = if short { compress_short(&envelope) } else { compress(&envelope) };
+        let mut bytes = compressed.expect("forme 0").encode();
         let at = at.index(bytes.len());
         bytes[at] ^= replacement;
-        let journal = Journal { keys: vec![op.author()], ops: op.parents().to_vec() };
+        let journal = Journal {
+            keys: vec![op.author()],
+            ops: op.parents().to_vec(),
+            names: vec![op.id().clone()],
+        };
         let opened = CompressedUnit::decode(&bytes)
             .ok()
             .and_then(|unit| open_compressed(&unit, &journal).ok());
@@ -502,6 +544,7 @@ fn a_prefix_listed_twice_for_a_parent_signed_once_is_refused() {
     let doubled =
         CompressedUnit::decode(&Value::Array(fields).encode().expect("profondeur")).expect("forme");
     let journal = Journal {
+        names: Vec::new(),
         keys: vec![reference::signer().public_key()],
         ops: vec![parent],
     };
@@ -509,4 +552,194 @@ fn a_prefix_listed_twice_for_a_parent_signed_once_is_refused() {
         open_compressed(&doubled, &journal).map(|_| ()),
         Err(ResolveError::InvalidSignature)
     );
+}
+
+const OBS_NAME_ID: [u8; 8] = [0xf1, 0x51, 0xff, 0x93, 0x25, 0xf1, 0xea, 0xe6];
+const STATE_NAME_ID: [u8; 8] = [0xf8, 0xe1, 0x0d, 0xb6, 0x64, 0x12, 0xf3, 0x2c];
+const OBS_SHORT: &str = "8a010348f151ff9325f1eae6801b019b76daa800000044e200fc090000582022222222222222222222222222222222222222222222222222222222222222225840c02ad5d8fb9ae4be9133feebcfdcc0120141d80c0980c78e77b08197b91d71813eb1c1aa7d9322987c460c27455c7ccea3e786b429fd7dcc0fbcbe0f1fc0b403";
+const STATE_SHORT: &str = "8a010348f8e10db66412f32c8150333333333333333333333333333333331b019b76daa800000044e200fc09010158202222222222222222222222222222222222222222222222222222222222222222584034dc3fe97110231bff3a86b99f512f2010a1267fdc3b15316cc667b4c8d3b04f6ea326edc5e72cd33591abab135a12f313140154124421f2f74db161e4bf3200";
+
+fn journal_of(op: &Operation) -> Journal {
+    Journal {
+        keys: vec![op.author()],
+        ops: op.parents().to_vec(),
+        names: vec![op.id().clone()],
+    }
+}
+
+#[test]
+fn the_short_name_id_is_the_first_eight_bytes_of_the_domain_hash_of_the_name() {
+    assert_eq!(
+        name_short_id(reference::obs(32).id()),
+        ShortNameId(OBS_NAME_ID)
+    );
+    assert_eq!(
+        name_short_id(reference::state(32).id()),
+        ShortNameId(STATE_NAME_ID)
+    );
+}
+
+#[test]
+fn the_reference_operations_have_their_committed_short_name_bytes() {
+    for (op, committed) in [
+        (reference::obs(32), OBS_SHORT),
+        (reference::state(32), STATE_SHORT),
+    ] {
+        let compressed = compress_short(&sealed(&op)).expect("forme 0");
+        assert_eq!(compressed.encode(), hex(committed), "{:?}", op.id());
+        assert_eq!(
+            CompressedUnit::decode(&hex(committed)),
+            Ok(compressed),
+            "{:?}",
+            op.id()
+        );
+    }
+}
+
+#[test]
+fn a_short_name_operation_opens_to_what_open_gives_on_the_canonical_form() {
+    for op in [reference::obs(32), reference::state(32)] {
+        let envelope = sealed(&op);
+        let unit = compress_short(&envelope).expect("forme 0");
+        assert_eq!(unit.name(), &NameRef::Short(name_short_id(op.id())));
+        let opened = open_compressed(&unit, &journal_of(&op)).expect("ouverture");
+        assert_eq!(opened.id(), op_id(&op));
+        assert_eq!(Ok(opened), opened_by_open(envelope));
+    }
+}
+
+#[test]
+fn a_short_name_saves_14_bytes_over_the_full_name_of_the_reference_observation() {
+    let envelope = sealed(&reference::obs(32));
+    let full = compress(&envelope).expect("forme 0").encode().len();
+    let short = compress_short(&envelope).expect("forme 0").encode().len();
+    assert_eq!(full - short, 14);
+}
+
+#[test]
+fn only_the_unit_form_compresses_with_a_short_name() {
+    let batch = seal_batch(&[reference::obs(32)], &reference::signer()).expect("lot");
+    assert_eq!(compress_short(&batch), Err(CompressError::UnsupportedForm));
+}
+
+#[test]
+fn an_unknown_short_name_is_listed_among_the_missing_references() {
+    let op = state_with(vec![OpId([0x33; 32])]);
+    let unit = compress_short(&sealed(&op)).expect("forme 0");
+    let short = name_short_id(op.id());
+    assert_eq!(
+        open_compressed(&unit, &empty()).map(|_| ()),
+        Err(ResolveError::Unresolved {
+            name: Some(short),
+            author: Some(author_fingerprint(&op.author())),
+            parents: vec![OpId([0x33; 32]).prefix()],
+        })
+    );
+    let known_name = Journal {
+        keys: vec![op.author()],
+        ops: vec![OpId([0x33; 32])],
+        names: vec![op.id().clone()],
+    };
+    assert!(open_compressed(&unit, &known_name).is_ok());
+    let author_missing = Journal {
+        keys: Vec::new(),
+        ..known_name
+    };
+    assert_eq!(
+        open_compressed(&unit, &author_missing).map(|_| ()),
+        Err(ResolveError::Unresolved {
+            name: None,
+            author: Some(author_fingerprint(&op.author())),
+            parents: Vec::new(),
+        })
+    );
+}
+
+#[test]
+fn a_full_name_is_never_looked_up() {
+    let op = state_with(Vec::new());
+    let unit = compress(&sealed(&op)).expect("forme 0");
+    let journal = Journal {
+        keys: vec![op.author()],
+        ops: Vec::new(),
+        names: Vec::new(),
+    };
+    assert!(open_compressed(&unit, &journal).is_ok());
+}
+
+#[test]
+fn a_name_of_another_class_than_the_one_on_the_wire_is_not_a_candidate() {
+    let op = state_with(Vec::new());
+    let unit = compress_short(&sealed(&op)).expect("forme 0");
+    let other_class: EntityName = "/t1/c42/obs/track/7f3a".parse().expect("nom");
+    let resolver = Fixed {
+        authors: vec![op.author()],
+        names: vec![other_class],
+        parents: HashMap::new(),
+    };
+    assert_eq!(
+        open_compressed(&unit, &resolver).map(|_| ()),
+        Err(ResolveError::InvalidSignature)
+    );
+}
+
+#[test]
+fn among_several_names_the_one_with_a_valid_signature_wins() {
+    let op = state_with(Vec::new());
+    let unit = compress_short(&sealed(&op)).expect("forme 0");
+    let decoy: EntityName = "/t1/c42/state/track/0000".parse().expect("nom");
+    for true_first in [true, false] {
+        let names = if true_first {
+            vec![op.id().clone(), decoy.clone()]
+        } else {
+            vec![decoy.clone(), op.id().clone()]
+        };
+        let resolver = Fixed {
+            authors: vec![op.author()],
+            names,
+            parents: HashMap::new(),
+        };
+        assert_eq!(
+            open_compressed(&unit, &resolver).map(|opened| opened.id()),
+            Ok(op_id(&op))
+        );
+    }
+}
+
+#[test]
+fn the_name_candidates_count_in_the_bound_on_the_combinations_tried() {
+    let op = state_with(Vec::new());
+    let unit = compress_short(&sealed(&op)).expect("forme 0");
+    let names = |count: usize| -> Vec<EntityName> {
+        let mut names: Vec<EntityName> = (0..count - 1)
+            .map(|n| format!("/t1/c42/state/track/{n}").parse().expect("nom"))
+            .collect();
+        names.push(op.id().clone());
+        names
+    };
+    let with = |count: usize, authors: usize| Fixed {
+        authors: {
+            let mut keys: Vec<PublicKey> = (1..authors)
+                .map(|n| {
+                    Ed25519Signer::from_seed([u8::try_from(n).expect("petit"); 32]).public_key()
+                })
+                .collect();
+            keys.push(op.author());
+            keys
+        },
+        names: names(count),
+        parents: HashMap::new(),
+    };
+    assert!(open_compressed(&unit, &with(MAX_RESOLUTION_TRIES, 1)).is_ok());
+    assert_eq!(
+        open_compressed(&unit, &with(MAX_RESOLUTION_TRIES + 1, 1)).map(|_| ()),
+        Err(ResolveError::TooManyCandidates {
+            combinations: MAX_RESOLUTION_TRIES + 1
+        })
+    );
+    assert_eq!(
+        open_compressed(&unit, &with(5, 4)).map(|_| ()),
+        Err(ResolveError::TooManyCandidates { combinations: 20 })
+    );
+    assert!(open_compressed(&unit, &with(4, 4)).is_ok());
 }

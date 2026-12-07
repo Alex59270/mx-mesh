@@ -214,13 +214,18 @@ résolue est traitée comme un parent manquant.
 _À éviter_ : forme signée compacte, forme courte
 
 **Identifiant court de nom** :
-Empreinte tronquée à 8 o du nom d'entité complet, qui le remplace dans la forme compressée.
-Chaque nœud la résout avec son dictionnaire de noms (D-086).
+Les 8 premiers octets de SHA-256(`"mx/v1/name-id"` ‖ texte du nom d'entité complet), qui
+remplacent le nom dans la forme compressée au choix de l'émetteur, opération par opération
+(D-086, D-092). Ce contexte de séparation de domaine lui est propre : aucune autre empreinte
+n'en est un préfixe ni ne lui est égale. Chaque nœud la résout avec son dictionnaire de noms.
 _À éviter_ : alias, index de nom, ID d'entité
 
 **Dictionnaire de noms** :
 Table propre à un nœud, de l'identifiant court de nom vers le nom complet ; elle ne contient
-que les noms des entités que le nœud reçoit, relaie ou écrit (D-086).
+que les noms des entités que le nœud reçoit, relaie ou écrit (D-093). Sa capacité est bornée :
+elle évince d'abord les entités inactives, et un nom évincé redevient une donnée manquante.
+Deux noms vus pour un même identifiant court sont un conflit : l'entrée ne résout plus rien et
+le nom complet est exigé pour cette entité (D-086).
 
 **Empreinte d'auteur** :
 Les 4 premiers octets de SHA-256(`"mx/v1/author-fp"` ‖ clé publique), qui remplacent la clé
@@ -230,10 +235,11 @@ n'en est un préfixe ni ne lui est égale.
 _À éviter_ : index d'auteur (ancien nom, attribué par le registre dans D-034)
 
 **Résolveur** (`Resolver`) :
-Trait pur de `mx-core`, qui n'est pas un port : donne les candidats d'une empreinte d'auteur
-(clés enrôlées) et d'un préfixe de parent (journal). Ses candidats ne sont jamais crus :
-l'ouverture de la forme compressée les essaie un à un, au plus 16 combinaisons, et garde celui
-dont la signature est valide (D-081, D-084, D-085).
+Trait pur de `mx-core`, qui n'est pas un port : donne les candidats d'un identifiant court de
+nom (dictionnaire), d'une empreinte d'auteur (clés enrôlées) et d'un préfixe de parent
+(journal). Ses candidats ne sont jamais crus : l'ouverture de la forme compressée les essaie un
+à un, au plus 16 combinaisons (nom, auteur, parents), et garde celui dont la signature est
+valide (D-081, D-084, D-085).
 _À éviter_ : registre (le registre n'en fournit que les clés), index
 
 **Préfixe de parent** :
