@@ -87,10 +87,31 @@ fn evaluate_with_format(
             }
         }
         Ok(Some(Call::Shell(command_line))) => {
-            evaluate_command(command_line, payload_cwd(payload), &current_branch)
+            if mentions_forbidden_words(command_line) {
+                Decision::Deny(SAFETY_NET_DENIED.to_owned())
+            } else {
+                evaluate_command(command_line, payload_cwd(payload), &current_branch)
+            }
         }
     };
     (format, decision)
+}
+
+const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Reformule si ce n'est pas le cas.";
+
+/// Filet brut, indépendant de l'analyse des segments : mots du texte entier de la commande,
+/// en minuscules, séparés par tout caractère non alphanumérique. Refuse `gh` avec un mot
+/// contenant `merge`, ou `git` avec `push` et `main`. Les faux refus (`--search merge`,
+/// `feature-main`) sont assumés.
+fn mentions_forbidden_words(command_line: &str) -> bool {
+    let lowered = command_line.to_lowercase();
+    let words: Vec<&str> = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let has = |wanted: &str| words.contains(&wanted);
+    (has("gh") && words.iter().any(|word| word.contains("merge")))
+        || (has("git") && has("push") && has("main"))
 }
 
 const WRITE_TO_ADR_DENIED: &str =
@@ -181,6 +202,10 @@ fn payload_cwd(payload: &Value) -> &str {
 
 const MAX_SUBSHELL_DEPTH: usize = 4;
 
+const SUBSHELL_TOO_DEEP: &str = "shell imbriqué trop profondément, commande non vérifiable";
+
+const ENV_SPLIT_TOO_DEEP: &str = "`env -S` imbriqué trop profondément, commande non vérifiable";
+
 fn evaluate_command(
     command_line: &str,
     cwd: &str,
@@ -200,7 +225,13 @@ fn evaluate_command_with_depth(
         if let Some(reason) = check_redirection_to_adr(&segment, &effective_cwd) {
             return Decision::Deny(reason);
         }
-        let tokens = strip_leading_wrappers(&segment);
+        let Stripped {
+            tokens,
+            cwd: command_cwd,
+        } = match strip_leading_wrappers(&segment, &effective_cwd) {
+            Ok(stripped) => stripped,
+            Err(reason) => return Decision::Deny(reason),
+        };
         let Some((program, rest)) = tokens.split_first() else {
             continue;
         };
@@ -211,26 +242,27 @@ fn evaluate_command_with_depth(
             }
             continue;
         }
-        if depth < MAX_SUBSHELL_DEPTH {
-            if let Some(inner) = extract_subshell_command(&exe, rest) {
-                if let Decision::Deny(reason) =
-                    evaluate_command_with_depth(&inner, &effective_cwd, current_branch, depth + 1)
-                {
-                    return Decision::Deny(reason);
-                }
-                continue;
+        if let Some(inner) = extract_subshell_command(&exe, rest) {
+            if depth >= MAX_SUBSHELL_DEPTH {
+                return Decision::Deny(SUBSHELL_TOO_DEEP.to_owned());
             }
+            if let Decision::Deny(reason) =
+                evaluate_command_with_depth(&inner, &command_cwd, current_branch, depth + 1)
+            {
+                return Decision::Deny(reason);
+            }
+            continue;
         }
         if exe == "gh" {
-            if let Some(reason) = check_gh(rest, &effective_cwd) {
+            if let Some(reason) = check_gh(rest, &command_cwd) {
                 return Decision::Deny(reason);
             }
         } else if exe == "git" {
-            if let Some(reason) = check_git(rest, &effective_cwd, current_branch) {
+            if let Some(reason) = check_git(rest, &command_cwd, current_branch) {
                 return Decision::Deny(reason);
             }
         } else if is_write_command(&exe) {
-            if let Some(reason) = check_write_to_adr(rest, &effective_cwd) {
+            if let Some(reason) = check_write_to_adr(rest, &command_cwd) {
                 return Decision::Deny(reason);
             }
         }
@@ -328,8 +360,10 @@ fn split_shell_segments(input: &str) -> Vec<Vec<String>> {
     let chars: Vec<char> = input.chars().collect();
     let mut i = 0;
 
+    // Un jeton entre guillemets reste un jeton même vide (`-C ''`).
+    let quoted = std::cell::Cell::new(false);
     let flush_token = |token: &mut String, segment: &mut Vec<String>| {
-        if !token.is_empty() {
+        if quoted.replace(false) || !token.is_empty() {
             segment.push(std::mem::take(token));
         }
     };
@@ -369,10 +403,12 @@ fn split_shell_segments(input: &str) -> Vec<Vec<String>> {
         match ch {
             '\'' => {
                 in_single = true;
+                quoted.set(true);
                 i += 1;
             }
             '"' => {
                 in_double = true;
+                quoted.set(true);
                 i += 1;
             }
             ';' | '|' | '&' | '\n' | '\r' | '(' | ')' | '`' => {
@@ -415,30 +451,197 @@ fn split_shell_segments(input: &str) -> Vec<Vec<String>> {
     segments
 }
 
-fn strip_leading_wrappers(segment: &[String]) -> &[String] {
+/// Retire les préfixes qui n'ôtent rien à la commande (`$`, `command`, `sudo`, `env`,
+/// affectations…), reconnus par leur nom d'exécutable (chemin et extension ignorés).
+/// `Err` : option de `env` ou de `sudo` inconnue, ou `env -S` trop imbriqué : la commande
+/// réelle ne peut pas être localisée.
+fn strip_leading_wrappers(segment: &[String], base_cwd: &str) -> Result<Stripped, String> {
+    let mut work = segment.to_vec();
+    let mut cwd = base_cwd.to_owned();
+    let mut expansions = 0;
     let mut idx = 0;
-    while idx < segment.len() {
-        let token = segment[idx].as_str();
-        if token == "$" || token == "command" || token == "sudo" {
+    while idx < work.len() {
+        if is_env_assignment(&work[idx]) {
             idx += 1;
             continue;
         }
-        if token == "env" {
-            idx += 1;
-            while idx < segment.len()
-                && (segment[idx].starts_with('-') || is_env_assignment(&segment[idx]))
-            {
+        let wrapper = match executable_name(&work[idx]).as_str() {
+            "env" => Wrapper::Env,
+            "sudo" => Wrapper::Sudo,
+            "$" | "command" => {
                 idx += 1;
+                continue;
             }
-            continue;
+            _ => break,
+        };
+        idx += 1;
+        while idx < work.len() {
+            let option = work[idx].as_str();
+            if is_env_assignment(option) {
+                idx += 1;
+            } else if option == "--" {
+                idx += 1;
+                break;
+            } else if option.starts_with('-') {
+                let parsed = parse_wrapper_option(wrapper, &work, idx).ok_or_else(|| {
+                    format!(
+                        "option {} inconnue, commande non vérifiable",
+                        wrapper.name()
+                    )
+                })?;
+                idx = parsed.next;
+                match parsed.argument {
+                    Some((WrapperArgument::Chdir, dir)) => cwd = resolve_cwd(&cwd, &dir),
+                    Some((WrapperArgument::Split, string)) => {
+                        expansions += 1;
+                        if expansions > MAX_SUBSHELL_DEPTH {
+                            return Err(ENV_SPLIT_TOO_DEEP.to_owned());
+                        }
+                        let mut expanded = vec!["env".to_owned()];
+                        expanded.extend(split_shell_segments(&string).into_iter().flatten());
+                        expanded.extend_from_slice(&work[idx..]);
+                        work = expanded;
+                        idx = 0;
+                        break;
+                    }
+                    Some((WrapperArgument::Skip, _)) | None => {}
+                }
+            } else {
+                break;
+            }
         }
-        if is_env_assignment(token) {
-            idx += 1;
-            continue;
-        }
-        break;
     }
-    &segment[idx..]
+    Ok(Stripped {
+        tokens: work.split_off(idx),
+        cwd,
+    })
+}
+
+struct Stripped {
+    tokens: Vec<String>,
+    /// Répertoire effectif de la commande, après les `-C` de `env` et les `-D` de `sudo`.
+    cwd: String,
+}
+
+#[derive(Clone, Copy)]
+enum Wrapper {
+    Env,
+    Sudo,
+}
+
+impl Wrapper {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Env => "env",
+            Self::Sudo => "sudo",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WrapperArgument {
+    Chdir,
+    /// Argument sans effet sur la commande jugée (variable, utilisateur, invite…).
+    Skip,
+    /// Chaîne de `env -S`, découpée puis évaluée comme une commande.
+    Split,
+}
+
+enum OptionKind {
+    Flag,
+    /// Option dont la valeur ne peut être que collée (`--preserve-env=PATH`).
+    FlagWithOptionalValue,
+    Argument(WrapperArgument),
+}
+
+struct WrapperOption {
+    next: usize,
+    argument: Option<(WrapperArgument, String)>,
+}
+
+fn short_option_kind(wrapper: Wrapper, letter: char) -> Option<OptionKind> {
+    use WrapperArgument::{Chdir, Skip, Split};
+    Some(match (wrapper, letter) {
+        (Wrapper::Env, 'i' | '0' | 'v') => OptionKind::Flag,
+        (Wrapper::Env, 'C') => OptionKind::Argument(Chdir),
+        (Wrapper::Env, 'u') => OptionKind::Argument(Skip),
+        (Wrapper::Env, 'S') => OptionKind::Argument(Split),
+        (
+            Wrapper::Sudo,
+            'A' | 'B' | 'b' | 'E' | 'e' | 'H' | 'i' | 'K' | 'k' | 'l' | 'n' | 'P' | 'S' | 's' | 'V'
+            | 'v',
+        ) => OptionKind::Flag,
+        (Wrapper::Sudo, 'D') => OptionKind::Argument(Chdir),
+        (Wrapper::Sudo, 'C' | 'g' | 'h' | 'p' | 'r' | 't' | 'U' | 'u') => {
+            OptionKind::Argument(Skip)
+        }
+        _ => return None,
+    })
+}
+
+fn long_option_kind(wrapper: Wrapper, name: &str) -> Option<OptionKind> {
+    use WrapperArgument::{Chdir, Skip, Split};
+    Some(match (wrapper, name) {
+        (Wrapper::Env, "ignore-environment" | "null" | "debug") => OptionKind::Flag,
+        (Wrapper::Env, "chdir") => OptionKind::Argument(Chdir),
+        (Wrapper::Env, "unset") => OptionKind::Argument(Skip),
+        (Wrapper::Env, "split-string") => OptionKind::Argument(Split),
+        (
+            Wrapper::Sudo,
+            "askpass" | "background" | "bell" | "edit" | "help" | "list" | "login"
+            | "non-interactive" | "preserve-groups" | "remove-timestamp" | "reset-timestamp"
+            | "set-home" | "shell" | "stdin" | "validate" | "version",
+        ) => OptionKind::Flag,
+        (Wrapper::Sudo, "preserve-env") => OptionKind::FlagWithOptionalValue,
+        (Wrapper::Sudo, "chdir") => OptionKind::Argument(Chdir),
+        (
+            Wrapper::Sudo,
+            "user" | "group" | "host" | "prompt" | "role" | "type" | "other-user" | "close-from",
+        ) => OptionKind::Argument(Skip),
+        _ => return None,
+    })
+}
+
+/// Lit l'option de `wrapper` à `segment[idx]` (groupes courts `-iC dir` et formes longues
+/// compris) et consomme son argument, collé ou dans le jeton suivant. `None` : option inconnue.
+fn parse_wrapper_option(wrapper: Wrapper, segment: &[String], idx: usize) -> Option<WrapperOption> {
+    let option = segment[idx].as_str();
+    let flag = WrapperOption {
+        next: idx + 1,
+        argument: None,
+    };
+    let with_argument = |kind: WrapperArgument, attached: Option<&str>| match attached {
+        Some(value) => WrapperOption {
+            next: idx + 1,
+            argument: Some((kind, value.to_owned())),
+        },
+        None => WrapperOption {
+            next: idx + 2,
+            argument: segment.get(idx + 1).map(|value| (kind, value.clone())),
+        },
+    };
+    if let Some(long) = option.strip_prefix("--") {
+        let (name, attached) = match long.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (long, None),
+        };
+        return match long_option_kind(wrapper, name)? {
+            OptionKind::Flag if attached.is_none() => Some(flag),
+            OptionKind::Flag => None,
+            OptionKind::FlagWithOptionalValue => Some(flag),
+            OptionKind::Argument(kind) => Some(with_argument(kind, attached)),
+        };
+    }
+    for (offset, letter) in option[1..].char_indices() {
+        match short_option_kind(wrapper, letter)? {
+            OptionKind::Flag | OptionKind::FlagWithOptionalValue => {}
+            OptionKind::Argument(kind) => {
+                let rest = &option[offset + 2..];
+                return Some(with_argument(kind, (!rest.is_empty()).then_some(rest)));
+            }
+        }
+    }
+    Some(flag)
 }
 
 fn is_env_assignment(token: &str) -> bool {
@@ -871,9 +1074,9 @@ mod tests {
     #[test]
     fn allows_safe_gh_commands() {
         for cmd in [
-            "gh pr create --title \"merge fix\"",
+            "gh pr create --title \"fix\"",
             "gh pr list",
-            "gh api repos/o/r/issues/1/comments -f body=\"ready to /merge\"",
+            "gh api repos/o/r/issues/1/comments -f body=\"ready\"",
         ] {
             assert_eq!(run_cmd(cmd, Some("main")), Decision::Allow, "{cmd}");
         }
@@ -912,7 +1115,7 @@ mod tests {
             ("git push origin HEAD:feature", Some("main")),
             ("git push", Some("feat/lint")),
             ("git push -u origin", Some("feat/lint")),
-            ("git commit -m \"git push origin main\"", Some("main")),
+            ("git commit -m \"push the fix\"", Some("main")),
         ] {
             assert_eq!(run_cmd(cmd, branch), Decision::Allow, "{cmd}");
         }

@@ -29,6 +29,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) | 15 |
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle | 3 |
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
+| L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -355,6 +356,13 @@ hors de `mx-crypto` et des tests.
 **Constat.** Si `xtask guard-hook` échoue (compilation, délai de 60 s), Claude Code laisse
 passer l'outil (comportement par défaut, gardé sur décision de l'utilisateur). **Conséquence.** Seul le second
 filet, `permissions.deny` de `.claude/settings.json`, reste actif.
+
+## L-12 : le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell
+
+**Constat.** Le filet de `xtask guard-hook` lit les mots du texte brut de la commande
+(`gh`…`merge`, `git`…`push`…`main`) ; il ne voit pas un mot construit à l'exécution
+(variable, concaténation, base64). **Conséquence.** `permissions.deny` et la relecture
+restent les autres filets ; le filet refuse aussi à tort `gh pr list --search merge`.
 
 ---
 
