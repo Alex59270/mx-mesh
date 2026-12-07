@@ -6,7 +6,7 @@ use mx_core::{Hlc, HlcError, UnixMillis};
 /// Instant de départ commun, en ms Unix : les horloges sont alors synchronisées.
 const START_MS: i64 = 1_700_000_000_000;
 const DAY_MS: i64 = 86_400_000;
-/// Les dérives se tirent en millionièmes de ppm (milli-ppm), au pas de 1/1000 de la dérive maximale.
+/// Les dérives se tirent en millièmes de ppm (milli-ppm), au pas de 1/1000 de la dérive maximale.
 const DRAW_STEPS: u64 = 2_001;
 const DRAW_ZERO: i64 = 1_000;
 const MILLI_PPM: i64 = 1_000_000_000;
@@ -146,7 +146,10 @@ pub(crate) fn contagion(
 ) -> Contagion {
     let mut rng = Rng::new(seed);
     let nows = draw_clocks(&mut rng, nodes, drift_ppm, days);
-    let target = usize::try_from(rng.below(u64::try_from(nodes).expect("nodes"))).expect("rang");
+    let target = usize::try_from(
+        rng.below(u64::try_from(nodes).expect("le nombre de nœuds tient sur 64 bits")),
+    )
+    .expect("un rang inférieur au nombre de nœuds tient dans usize");
     let control = run(&nows, cap_ms, rounds, None);
     let pushed = run(&nows, cap_ms, rounds, Some(target));
     let touched = pushed

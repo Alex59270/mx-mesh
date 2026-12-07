@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rejoue l'étude HLC des faux rejets (L-4, D-090). Déterministe : graines 0..1000 fixées dans
+# Rejoue l'étude HLC des faux rejets (L-4). Déterministe : graines 0..1000 fixées dans
 # crates/mx-core/examples/etude_hlc/main.rs. Sortie : $1 (défaut : target/mesures/etude-hlc).
 set -euo pipefail
 cd "$(dirname "$0")/.."
