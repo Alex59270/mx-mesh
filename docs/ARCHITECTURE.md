@@ -1,7 +1,7 @@
 # Architecture
 
 > Statut : **tranche 1 livrée ; tranche 2 en cours de finalisation** (leviers de surcoût,
-> [FORMAT.md](FORMAT.md), D-073 à D-104) avant le gel du format v1.
+> [FORMAT.md](FORMAT.md), D-073 à D-105) avant le gel du format v1.
 > Les propositions `P-n` renvoient à [PLAN.md §2](PLAN.md#2-propositions-de-la-tranche-0-toutes-acceptées).
 > Les choix marqués `D-xxx` sont détaillés, avec l'alternative écartée, dans
 > [DECISIONS.md](DECISIONS.md).
@@ -116,8 +116,9 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
   - **forme `3` — unitaire compressée** (`CompressedUnit`), **forme `4` — lot entier
     compressé** (`CompressedBatch`, sans auteur mis en facteur, D-094) et **forme `5` — lot
     avec preuve compressé** (`CompressedBatchProof`) ;
-  - leviers retenus : préfixe de parent de 16 o (D-084), empreinte d'auteur de 4 o (D-085),
-    identifiant court de nom de 8 o ou nom complet au choix par opération (D-086, D-092) ;
+  - leviers retenus : préfixe de parent de 16 o en ordre strictement croissant (D-084,
+    D-105), empreinte d'auteur de 4 o (D-085), identifiant court de nom de 8 o ou nom
+    complet au choix par opération (D-086, D-092) ;
   - résolution : trait pur `Resolver` dans `mx-core` (non un port) et dictionnaire de noms
     local borné `NameDictionary` dans `mx-crypto` (D-093, D-103) ; les candidats ne sont
     jamais crus sans vérification cryptographique, dans la limite de
@@ -131,8 +132,12 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
   signature, une à une (D-079) ; les clés d'ordre faible sont refusées. Seule une
   `VerifiedOp`, construite par `VerifiedOp::assume_verified` depuis `mx-crypto` ou des
   tests, entre dans le `Store` (D-025).
-- **Format v1** : spécifié octet par octet dans [FORMAT.md](FORMAT.md) (D-095) ; gelé en
-  fin de tranche 2 dès validation des cibles de surcoût (une `obs` de 64 o et un `state` à
+- **Spécification normative** : le format sur le fil (forme canonique, formes compressées,
+  contextes et hachage SHA-256, règle de vérification, borne de candidats, voie
+  post-quantique) est décrit octet par octet dans [FORMAT.md](FORMAT.md) (D-095), qui prime
+  sur les lignes ci-dessus en cas de divergence.
+- **Format v1 provisoire** : modifiable sans compatibilité jusqu'à son gel en fin de
+  tranche 2 dès validation des cibles de surcoût (une `obs` de 64 o et un `state` à
   2 parents de 32 o tiennent en signature unitaire, soit ≤ 196 o, D-033, D-034, D-080).
 
 ### 3.3 Classes
