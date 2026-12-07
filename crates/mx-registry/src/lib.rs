@@ -24,9 +24,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{
-    CodecError, DataClass, EntityName, Hlc, NameError, Priority, PublicKey, Value, VerifiedOp,
+    AuthorFingerprint, CodecError, DataClass, EntityName, Hlc, NameError, Priority, PublicKey,
+    Value, VerifiedOp,
 };
-use mx_crypto::{key_fingerprint, KeyError, KeyFingerprint, UsableKey};
+use mx_crypto::{author_fingerprint, key_fingerprint, KeyError, KeyFingerprint, UsableKey};
 
 const RESERVED_CELL: &str = "_mx";
 const KEY_TYPE: &str = "key";
@@ -223,6 +224,18 @@ impl Registry {
                     .iter()
                     .any(|(author, at)| !self.is_revoked_at(author, *at))
             })
+    }
+
+    /// Clés enrôlées dont l'empreinte d'auteur est `fingerprint`, en ordre croissant ; vide si
+    /// aucune. Révocations et horizons ne sont pas consultés : l'autorisation reste à
+    /// [`Registry::is_authorized`].
+    #[must_use]
+    pub fn author_candidates(&self, fingerprint: AuthorFingerprint) -> Vec<PublicKey> {
+        self.enrolments
+            .keys()
+            .filter(|key| author_fingerprint(key) == fingerprint)
+            .copied()
+            .collect()
     }
 
     fn keep_enrolment(&mut self, target: PublicKey, author: PublicKey, hlc: Hlc) {

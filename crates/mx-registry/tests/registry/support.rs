@@ -1,7 +1,7 @@
 //! Opérations de test : scellées puis ouvertes par `mx-crypto`, jamais construites à la main.
 
 use mx_core::{Hlc, Operation, Priority, PublicKey, VerifiedOp};
-use mx_crypto::{key_fingerprint, open, seal, Ed25519Signer};
+use mx_crypto::{author_fingerprint, key_fingerprint, open, seal, Ed25519Signer, SealError};
 
 /// Clés publiques des graines `[octet; 32]`, calculées à part avec `cryptography` : un
 /// signataire de la mauvaise graine ferait échouer `seal`.
@@ -161,4 +161,47 @@ impl Draft {
         let envelope = seal(&op, &signer).expect("auteur du signataire");
         open(envelope).expect("signature valide")
     }
+}
+
+/// Graine et clé publique d'une clé fabriquée par `colliding_pair`.
+pub(crate) struct Seeded {
+    pub(crate) seed: [u8; 32],
+    pub(crate) public: PublicKey,
+}
+
+fn seeded(counter: u64) -> Seeded {
+    let mut seed = [0; 32];
+    seed[..8].copy_from_slice(&counter.to_le_bytes());
+    let signer = Ed25519Signer::from_seed(seed);
+    // Refuser de sceller l'opération d'un autre auteur révèle la clé du signataire, sans
+    // passer par le trait `Signer` que ce crate n'a pas le droit de dépendre.
+    let stranger = Operation::new(
+        "/t1/cell/state/thing/a".parse().expect("nom conforme"),
+        Vec::new(),
+        Hlc::from_raw(0),
+        PublicKey([0; 32]),
+        Priority::Routine,
+        Vec::new(),
+    )
+    .expect("state sans parent");
+    let Err(SealError::AuthorMismatch { signer: public, .. }) = seal(&stranger, &signer) else {
+        unreachable!("l'auteur nul n'est jamais le signataire");
+    };
+    Seeded { seed, public }
+}
+
+/// Deux clés distinctes de même empreinte d'auteur de 4 octets, trouvées par recherche
+/// d'anniversaire sur des graines successives : environ 2^16 essais, toujours les mêmes.
+pub(crate) fn colliding_pair() -> &'static (Seeded, Seeded) {
+    static PAIR: std::sync::OnceLock<(Seeded, Seeded)> = std::sync::OnceLock::new();
+    PAIR.get_or_init(|| {
+        let mut seen = std::collections::HashMap::new();
+        for counter in 0_u64.. {
+            let key = seeded(counter);
+            if let Some(earlier) = seen.insert(author_fingerprint(&key.public), counter) {
+                return (seeded(earlier), key);
+            }
+        }
+        unreachable!("la recherche ne s'arrête qu'en trouvant")
+    })
 }
