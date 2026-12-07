@@ -109,6 +109,10 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
   clés d'ordre faible sont refusées. Seule une `VerifiedOp`, construite par
   `VerifiedOp::assume_verified` depuis `mx-crypto` ou des tests, entre dans le `Store`
   (D-025).
+- **Spécification normative** : le format sur le fil (forme canonique, formes compressées,
+  contextes et hachage SHA-256, règle de vérification, borne de candidats, voie
+  post-quantique) est décrit octet par octet dans [FORMAT.md](FORMAT.md) (D-095), qui prime
+  sur les lignes ci-dessus en cas de divergence.
 - **Format v1 provisoire** : modifiable sans compatibilité jusqu'à son gel à la fin de la
   tranche 2, qui choisit les leviers de surcoût à partir des mesures de la tranche 1
   (D-033, D-034).
