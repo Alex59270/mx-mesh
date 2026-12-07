@@ -9,8 +9,11 @@ use std::process::{Command, ExitCode};
 use serde_json::{json, Value};
 
 use crate::rules;
+use crate::stamps::{self, Freshness};
 
 const STATE_FILE: &str = "workflow-state.json";
+const REVIEW_COMMAND: &str =
+    "cargo run -p xtask -- stamp-review --author <modèle> --reviewer <modèle> --tier <niveau>";
 const SIZE_LIMIT: u64 = 400;
 const SHOWN_TRIGGERS: usize = 3;
 const SHOWN_PATH_CHARS: usize = 40;
@@ -42,7 +45,7 @@ impl Tier {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Low => "low",
             Self::Med => "med",
@@ -115,7 +118,7 @@ fn assess(changes: &BTreeMap<String, u64>) -> Assessment {
     Assessment { tier, triggers }
 }
 
-fn git(args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(args)
         .output()
@@ -131,7 +134,7 @@ fn git(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn base() -> &'static str {
+pub(crate) fn base() -> &'static str {
     if git(&["rev-parse", "--verify", "--quiet", "origin/main"]).is_ok() {
         "origin/main"
     } else {
@@ -186,7 +189,7 @@ fn changes() -> Result<BTreeMap<String, u64>, String> {
     Ok(merged)
 }
 
-fn branch() -> Result<String, String> {
+pub(crate) fn branch() -> Result<String, String> {
     let name = git(&["branch", "--show-current"])?;
     let name = name.trim();
     if name.is_empty() {
@@ -195,9 +198,13 @@ fn branch() -> Result<String, String> {
     Ok(name.to_owned())
 }
 
-fn state_path() -> Result<PathBuf, String> {
+pub(crate) fn git_dir() -> Result<PathBuf, String> {
     let dir = git(&["rev-parse", "--absolute-git-dir"])?;
-    Ok(PathBuf::from(dir.trim()).join(STATE_FILE))
+    Ok(PathBuf::from(dir.trim()))
+}
+
+fn state_path() -> Result<PathBuf, String> {
+    Ok(git_dir()?.join(STATE_FILE))
 }
 
 fn read_state(path: &PathBuf) -> Option<Value> {
@@ -212,7 +219,7 @@ fn raised_tier(path: &PathBuf, branch: &str) -> Option<Tier> {
     Tier::parse(state.get("tier")?.as_str()?)
 }
 
-fn failure(name: &str, error: &str) -> ExitCode {
+pub(crate) fn failure(name: &str, error: &str) -> ExitCode {
     eprintln!("{name} : {error}");
     ExitCode::from(2)
 }
@@ -254,28 +261,50 @@ pub(crate) fn status() -> ExitCode {
     }
 }
 
-fn status_lines() -> Result<[String; 4], String> {
-    let branch = branch()?;
+pub(crate) struct Level {
+    pub(crate) tier: Tier,
+    computed: Tier,
+    triggers: Vec<String>,
+}
+
+pub(crate) fn level(branch: &str) -> Result<Level, String> {
     let assessment = assess(&changes()?);
-    let raised = raised_tier(&state_path()?, &branch).unwrap_or(Tier::Low);
-    let tier = assessment.tier.max(raised);
-    let origin = if tier > assessment.tier {
-        format!(" (monté, calculé {})", assessment.tier.as_str())
+    let raised = raised_tier(&state_path()?, branch).unwrap_or(Tier::Low);
+    Ok(Level {
+        tier: assessment.tier.max(raised),
+        computed: assessment.tier,
+        triggers: assessment.triggers,
+    })
+}
+
+pub(crate) fn status_lines() -> Result<[String; 4], String> {
+    let branch = branch()?;
+    let level = level(&branch)?;
+    let tier = level.tier;
+    let origin = if tier > level.computed {
+        format!(" (monté, calculé {})", level.computed.as_str())
     } else {
         String::new()
+    };
+    let stamps = stamps::state(tier)?;
+    let next = match (stamps.ci, stamps.review) {
+        (Freshness::Fresh, Freshness::Fresh) => "gh pr ready".to_owned(),
+        (Freshness::Fresh, _) => REVIEW_COMMAND.to_owned(),
+        _ => "sh scripts/ci.sh (ou powershell -File scripts/ci.ps1)".to_owned(),
     };
     Ok([
         format!("branche : {branch}"),
         format!(
             "niveau : {}{origin} : {}",
             tier.as_str(),
-            render_triggers(&assessment.triggers)
+            render_triggers(&level.triggers)
         ),
-        "ci : absent · relecture : absent".to_owned(),
         format!(
-            "suite : lancer la CI locale · relecteur : {}",
-            tier.reviewer_template()
+            "ci : {} · relecture : {}",
+            stamps.ci.label(),
+            stamps.review.label()
         ),
+        format!("suite : {next} · relecteur : {}", tier.reviewer_template()),
     ])
 }
 

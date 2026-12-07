@@ -2,7 +2,7 @@
 //! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, `check-core-lints` le bloc
 //! de non-panique de `docs/agents/rust.md` §2, `check-hygiene` l'hygiène du workspace, et
 //! `guard-hook` les garde-fous `PreToolUse`, `status` et `set-tier` le niveau de risque de la
-//! branche. Il n'appartient ni au cœur ni à l'architecture
+//! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture. Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
@@ -13,6 +13,7 @@ mod hygiene;
 mod metadata;
 mod risk;
 mod rules;
+mod stamps;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -28,7 +29,11 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
                      cargo run -p xtask -- guard-hook\n       \
                      cargo run -p xtask -- status\n       \
-                     cargo run -p xtask -- set-tier <low|med|high>";
+                     cargo run -p xtask -- set-tier <low|med|high>\n       \
+                     cargo run -p xtask -- stamp-ci\n       \
+                     cargo run -p xtask -- stamp-review --author <modèle> \
+                     --reviewer <modèle> --tier <low|med|high>\n       \
+                     cargo run -p xtask -- review-pack";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -38,6 +43,9 @@ enum Command {
     GuardHook,
     Status,
     SetTier(Tier),
+    StampCi,
+    StampReview,
+    ReviewPack,
 }
 
 impl Command {
@@ -49,6 +57,9 @@ impl Command {
             Self::GuardHook => "guard-hook",
             Self::Status => "status",
             Self::SetTier(_) => "set-tier",
+            Self::StampCi => "stamp-ci",
+            Self::StampReview => "stamp-review",
+            Self::ReviewPack => "review-pack",
         }
     }
 }
@@ -59,6 +70,37 @@ struct Options {
     /// Exige que chaque crate du cœur soit membre : toujours vrai pour le workspace par
     /// défaut, sur demande pour un autre.
     require_core: bool,
+    review: Option<ReviewArgs>,
+}
+
+struct ReviewArgs {
+    author: String,
+    reviewer: String,
+    tier: Tier,
+}
+
+fn review_args(rest: &[&str]) -> Option<ReviewArgs> {
+    let (mut author, mut reviewer, mut tier) = (None, None, None);
+    let mut pairs = rest.chunks(2);
+    for pair in &mut pairs {
+        let [flag, value] = pair else {
+            return None;
+        };
+        let slot = match *flag {
+            "--author" => &mut author,
+            "--reviewer" => &mut reviewer,
+            "--tier" => &mut tier,
+            _ => return None,
+        };
+        if slot.replace(*value).is_some() {
+            return None;
+        }
+    }
+    Some(ReviewArgs {
+        author: author?.to_owned(),
+        reviewer: reviewer?.to_owned(),
+        tier: Tier::parse(tier?)?,
+    })
 }
 
 fn standalone(command: Command, valid: bool) -> Option<Options> {
@@ -66,6 +108,7 @@ fn standalone(command: Command, valid: bool) -> Option<Options> {
         command,
         manifest: PathBuf::new(),
         require_core: false,
+        review: None,
     })
 }
 
@@ -79,6 +122,15 @@ fn parse(args: &[&str]) -> Option<Options> {
         "check-hygiene" => Command::CheckHygiene,
         "guard-hook" => return standalone(Command::GuardHook, rest.is_empty()),
         "status" => return standalone(Command::Status, rest.is_empty()),
+        "stamp-ci" => return standalone(Command::StampCi, rest.is_empty()),
+        "review-pack" => return standalone(Command::ReviewPack, rest.is_empty()),
+        "stamp-review" => {
+            let review = review_args(rest)?;
+            return Some(Options {
+                review: Some(review),
+                ..standalone(Command::StampReview, true)?
+            });
+        }
         "set-tier" => {
             let [level] = rest else {
                 return None;
@@ -100,6 +152,7 @@ fn parse(args: &[&str]) -> Option<Options> {
         command,
         manifest,
         require_core,
+        review: None,
     })
 }
 
@@ -115,6 +168,13 @@ fn main() -> ExitCode {
         Command::GuardHook => return guard_hook::run(),
         Command::Status => return risk::status(),
         Command::SetTier(level) => return risk::set_tier(level),
+        Command::StampCi => return stamps::stamp_ci(),
+        Command::ReviewPack => return stamps::review_pack(),
+        Command::StampReview => {
+            if let Some(review) = &options.review {
+                return stamps::stamp_review(&review.author, &review.reviewer, review.tier);
+            }
+        }
         _ => {}
     }
 
@@ -123,7 +183,12 @@ fn main() -> ExitCode {
         Command::CheckDeps => rules::check(&workspace, options.require_core),
         Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
         Command::CheckHygiene => hygiene::check(&workspace, options.require_core),
-        Command::GuardHook | Command::Status | Command::SetTier(_) => Ok(Vec::new()),
+        Command::GuardHook
+        | Command::Status
+        | Command::SetTier(_)
+        | Command::StampCi
+        | Command::StampReview
+        | Command::ReviewPack => Ok(Vec::new()),
     });
     let violations = match checked {
         Ok(violations) => violations,

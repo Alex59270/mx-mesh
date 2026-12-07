@@ -24,5 +24,6 @@ step cargo run -p xtask -- check-deps
 step cargo run -p xtask -- check-core-lints
 step cargo run -p xtask -- check-hygiene
 step cargo doc --workspace --no-deps --all-features
+step cargo run -p xtask -- stamp-ci
 
 printf '\nCI locale : OK\n'
