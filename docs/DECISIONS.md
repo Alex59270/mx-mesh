@@ -2236,3 +2236,26 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `mx-crypto` (deux types pour une même notion) ; `sha2` dans `mx-core` (contredit D-087).
 - **Conséquences** : écart au PRD #75 acté. Qui marque une entité inactive n'est pas décidé
   ici : le moteur, en tranche 3 (#125).
+
+## D-104 : un lot compressé résout ses parents internes
+
+- **Statut** : acceptée (2026-12-07, relecture de #81)
+- **Contexte** : un nœud regroupe souvent une chaîne de ses propres écritures en un lot ; le
+  parent d'une entrée est alors une entrée antérieure du même lot. Le lot canonique l'accepte.
+  En forme compressée, le préfixe n'était cherché que dans le journal du récepteur, qui ne
+  contient pas encore ces entrées : la chaîne restait non résolue et perdait la compression.
+- **Décision** :
+  - à l'ouverture d'un lot compressé, un préfixe de parent est résolu par le résolveur et
+    aussi parmi les `OpId` des entrées **antérieures** du même lot, calculés dans la
+    combinaison essayée ;
+  - une entrée ne peut désigner ainsi qu'une entrée antérieure (ordre du fil) ;
+  - la borne de D-102 (16 essais) porte sur le nombre total de combinaisons essayées pour
+    tout le lot, parents internes compris : la racine signée dépend de tous les `OpId`, les
+    candidats se multiplient donc d'une entrée à l'autre ;
+  - une référence résolue ni par le résolveur ni par le lot est listée comme manquante ;
+  - le lot avec preuve, qui ne porte qu'une entrée, n'est pas concerné.
+- **Alternatives écartées** : lot à parent interne hors de la forme compressée (une chaîne
+  perd tout le gain) ; report après le gel du format (#88).
+- **Conséquences** : précise D-084 et D-102 pour les lots. À écrire dans `docs/FORMAT.md`
+  (#86).
+
