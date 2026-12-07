@@ -250,7 +250,7 @@ L'**opération compressée** est un tableau de **7 éléments** :
 | # | Champ | Type CBOR | Taille de données | Règle |
 |---|---|---|---|---|
 | 0 | nom | `tstr` ou `bstr(8)` | 1 à 40 o, ou 8 o | texte : un nom valide (§2.2) ; octets : 8 exactement |
-| 1 | parents | `array` de `bstr(16)` | 0 à 3 éléments | préfixes en ordre **non décroissant** (l'égalité est admise : deux `OpId` peuvent partager 16 octets) ; au plus 3 ; aucun pour une `obs` |
+| 1 | parents | `array` de `bstr(16)` | 0 à 3 éléments | préfixes **strictement croissants** (ordre des octets) ; au plus 3 ; aucun pour une `obs` |
 | 2 | hlc | `uint` | comme §2.4 | identique à la forme canonique |
 | 3 | empreinte d'auteur | `bstr(4)` | 4 o | |
 | 4 | classe | `uint` | 1 o | 0, 1 ou 2 ; égale à la classe du nom **quand le nom est complet** |
@@ -287,7 +287,7 @@ préfixe, les `OpId` connus qui commencent par lui. Un candidat n'est jamais cru
 vérifié par la signature.
 
 1. Noms candidats : le nom complet reçu, ou ceux du résolveur pour l'identifiant court. Clés
-   candidates. Pour chaque préfixe **distinct** : `OpId` candidats.
+   candidates. Pour chaque préfixe : `OpId` candidats.
 2. Si une liste est vide (nom court sans nom, auteur sans clé, préfixe sans `OpId`),
    l'ouverture s'arrête : références non résolues, avec la liste de ce qui manque. Rien n'est
    vérifié.
@@ -305,8 +305,8 @@ vérifié par la signature.
    opération reconstruite invalide (par exemple une `obs` à parent) est une erreur.
 
 Forme 5 : mêmes étapes avec la vérification de la forme 2 (§6.3) au lieu de la forme 0, les
-combinaisons étant parcourues par clé, puis par nom, puis par parents ; la reconstruction
-trie et dédoublonne les parents (elle n'écarte pas les combinaisons non croissantes).
+combinaisons étant parcourues par clé, puis par nom, puis par parents. Le décodage ayant
+refusé tout préfixe égal ou décroissant, aucune reconstruction ne trie ni ne dédoublonne.
 
 ### 5.6 Résolution d'une forme 4 (D-104)
 
@@ -381,18 +381,16 @@ le message `M` :
 Les vecteurs 100 à 111 de l'errata de la RFC 8032 sont commités dans
 `crates/mx-crypto/src/unit.rs` avec leur verdict (seul le 103 est accepté).
 
-> **Écart relevé entre D-083 et le code (non tranché ici).** D-083 écrit « clés et `R`
-> canoniques ». Le code refuse un `R` non canonique (étape 5) mais **n'exige pas** que la
-> clé `A` soit sous forme canonique : un encodage non canonique d'un point qui n'est pas
-> d'ordre faible (ordonnée `y ≥ 2²⁵⁵ − 19`, par exemple `y = 3` écrit `f0 ff … ff 7f`) est
-> accepté comme clé, et ses octets tels que reçus entrent dans `k` et dans l'`OpId`. Une
-> implémentation qui exigerait la forme canonique jugerait autrement cette clé. La règle
-> décrite ci-dessus est celle du code.
+**Clé canonique (D-083).** Le point décompressé de `A` DOIT, une fois recompressé, redonner
+les 32 octets reçus. Un encodage non canonique d'un point (ordonnée `y ≥ 2²⁵⁵ − 19`, par
+exemple `y = 3` écrit `f0 ff … ff 7f`) est refusé : la clé a un seul encodage accepté, celui
+qui entre dans `k` et dans l'`OpId`.
 
-> **Autre écart relevé (non tranché).** Pour la forme 3, la combinaison dont les parents ne
-> sont pas strictement croissants est écartée ; pour les formes 4 et 5, la reconstruction
-> trie et dédoublonne les parents. Le résultat diffère pour une trame malveillante dont la
-> liste de préfixes se résout en parents dupliqués.
+**Préfixes de parents (D-105).** Les formes 3, 4 et 5 exigent des préfixes de parents
+strictement croissants (§5.2) ; le décodage refuse sinon, sans trier ni dédoublonner. Deux
+parents d'une opération qui partagent leurs 16 premiers octets ne peuvent donc pas être
+compressés : l'émetteur n'a pas de forme compressée pour cette opération et envoie une forme
+0, 1 ou 2.
 
 ## 7. Borne de candidats (D-102, D-104)
 

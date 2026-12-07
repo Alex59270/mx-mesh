@@ -149,8 +149,8 @@ pub fn compress_proof_short(envelope: &Envelope) -> Result<CompressedBatchProof,
     compress_proof_with(envelope, true)
 }
 
-/// Candidats des références d'une entrée : les noms, puis les `OpId` de chaque préfixe
-/// distinct, dans l'ordre du fil.
+/// Candidats des références d'une entrée : les noms, puis les `OpId` de chaque préfixe, dans
+/// l'ordre du fil.
 struct Candidates {
     names: Vec<EntityName>,
     parents: Vec<(ParentPrefix, Vec<OpId>)>,
@@ -162,12 +162,11 @@ impl Candidates {
             NameRef::Full(name) => vec![name.clone()],
             NameRef::Short(short) => resolver.name_candidates(*short),
         };
-        let mut parents: Vec<(ParentPrefix, Vec<OpId>)> = Vec::new();
-        for &prefix in entry.parents() {
-            if !parents.iter().any(|(seen, _)| *seen == prefix) {
-                parents.push((prefix, resolver.parent_candidates(prefix)));
-            }
-        }
+        let parents = entry
+            .parents()
+            .iter()
+            .map(|&prefix| (prefix, resolver.parent_candidates(prefix)))
+            .collect();
         Self { names, parents }
     }
 
