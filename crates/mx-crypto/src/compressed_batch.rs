@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use mx_core::{
-    AuthorFingerprint, CompressedBatch, CompressedBatchProof, CompressedOp, EntityName, Envelope,
-    NameRef, OpId, Operation, OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId,
-    VerifiedOp,
+    AuthorFingerprint, CodecError, CompressedBatch, CompressedBatchProof, CompressedOp, EntityName,
+    Envelope, NameRef, OpId, Operation, OperationError, ParentPrefix, PublicKey, Resolver,
+    ShortNameId, VerifiedOp,
 };
 
 use crate::batch::{open_batch, open_proof};
@@ -9,6 +11,7 @@ use crate::compressed::{
     author_fingerprint, combinations_of, name_short_id, CompressError, ResolveError,
     MAX_RESOLUTION_TRIES,
 };
+use crate::unit::op_id;
 
 /// Ce qui manque à une entrée d'un lot compressé pour être résolue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +42,8 @@ pub enum BatchResolveError {
     TooManyCandidates { combinations: usize },
     #[error("opération reconstruite invalide : {0}")]
     Operation(#[from] OperationError),
+    #[error("lot incohérent : {0}")]
+    Shape(#[from] CodecError),
     #[error("aucune combinaison ne donne une signature de racine valide")]
     InvalidSignature,
 }
@@ -166,6 +171,24 @@ impl Candidates {
             .map_or(&[], |(_, candidates)| candidates.as_slice())
     }
 
+    /// Pour chaque parent de `entry`, ses candidats : ceux du résolveur, puis les `OpId` déjà
+    /// choisis pour les entrées antérieures du lot qui commencent par le préfixe.
+    fn parent_choices(&self, entry: &CompressedOp, earlier: &[Option<OpId>]) -> Vec<Vec<OpId>> {
+        entry
+            .parents()
+            .iter()
+            .map(|&prefix| {
+                let mut list = self.candidates_of(prefix).to_vec();
+                for id in earlier.iter().flatten() {
+                    if id.prefix() == prefix && !list.contains(id) {
+                        list.push(*id);
+                    }
+                }
+                list
+            })
+            .collect()
+    }
+
     /// L'identifiant court sans nom et les préfixes sans `OpId` ; l'auteur n'est pas ici.
     fn missing(&self, entry: &CompressedOp) -> (Option<ShortNameId>, Vec<ParentPrefix>) {
         let name = match entry.name() {
@@ -219,18 +242,29 @@ impl Candidates {
     }
 }
 
-/// Ouvre un lot compressé : résout chaque entrée (nom, parents) et l'auteur commun, rebuilt
-/// la forme canonique de chaque combinaison et la fait ouvrir par [`open_batch`], qui
-/// recalcule les `OpId` et la racine et vérifie strictement la signature. Le résultat est
-/// celui de [`open_batch`] sur la forme canonique : mêmes opérations, même ordre, mêmes
-/// preuves d'inclusion.
+/// Une combinaison en cours de construction : l'auteur choisi et, pour chaque entrée déjà
+/// traitée, l'opération et l'`OpId` choisis (`None` si l'entrée n'a pas pu être résolue).
+struct Partial {
+    author: PublicKey,
+    ops: Vec<Option<Operation>>,
+    ids: Vec<Option<OpId>>,
+}
+
+/// Ouvre un lot compressé : résout l'auteur commun puis chaque entrée dans l'ordre du fil,
+/// fait ouvrir chaque combinaison complète reconstruite par [`open_batch`], qui recalcule les
+/// `OpId` et la racine et vérifie strictement la signature. Les candidats d'un préfixe de
+/// parent sont ceux du résolveur et les entrées **antérieures** du lot dont l'`OpId`, dans la
+/// combinaison courante, commence par ce préfixe. Le résultat est celui de [`open_batch`] sur la
+/// forme canonique : mêmes opérations, même ordre, mêmes preuves d'inclusion.
 ///
 /// # Errors
 ///
 /// [`BatchResolveError::MixedAuthors`] si deux entrées n'ont pas la même empreinte ;
-/// [`BatchResolveError::Unresolved`] si une référence n'a aucun candidat, avec toutes les
-/// entrées concernées ; [`BatchResolveError::TooManyCandidates`] si le produit des nombres de
-/// candidats de l'auteur et de toutes les entrées dépasse [`MAX_RESOLUTION_TRIES`], sans rien
+/// [`BatchResolveError::Unresolved`] si une référence n'a de candidat ni dans le résolveur ni
+/// dans le lot, avec toutes les entrées concernées (sans clé d'auteur, les parents des entrées
+/// après la première ne sont pas jugés : leurs `OpId` sont inconnus) ;
+/// [`BatchResolveError::TooManyCandidates`] si le nombre de combinaisons à essayer, parents
+/// internes compris, dépasse [`MAX_RESOLUTION_TRIES`] à un point de la résolution, sans rien
 /// vérifier ; [`BatchResolveError::InvalidSignature`] si aucune combinaison ne vérifie.
 #[must_use = "un lot compressé non ouvert n'est pas vérifié"]
 pub fn open_compressed_batch(
@@ -239,7 +273,7 @@ pub fn open_compressed_batch(
 ) -> Result<Vec<VerifiedOp>, BatchResolveError> {
     let entries = batch.entries();
     let Some((first, rest)) = entries.split_first() else {
-        return Err(BatchResolveError::InvalidSignature);
+        return Err(BatchResolveError::Shape(CodecError::BatchSize(0)));
     };
     let fingerprint = first.author();
     if let Some(other) = rest
@@ -257,50 +291,124 @@ pub fn open_compressed_batch(
         .iter()
         .map(|entry| Candidates::of(entry, resolver))
         .collect();
-    let unresolved: Vec<UnresolvedEntry> = entries
-        .iter()
-        .zip(&candidates)
-        .zip(0..)
-        .filter_map(|((entry, candidates), position)| {
-            let (name, parents) = candidates.missing(entry);
-            let author = authors.is_empty().then_some(fingerprint);
-            (name.is_some() || author.is_some() || !parents.is_empty()).then_some(UnresolvedEntry {
-                position,
-                name,
-                author,
-                parents,
-            })
-        })
-        .collect();
-    if !unresolved.is_empty() {
-        return Err(BatchResolveError::Unresolved {
-            entries: unresolved,
-        });
-    }
-    let combinations = entries
-        .iter()
-        .zip(&candidates)
-        .fold(authors.len(), |count, (entry, candidates)| {
-            count.saturating_mul(candidates.tries(entry))
-        });
-    if combinations > MAX_RESOLUTION_TRIES {
-        return Err(BatchResolveError::TooManyCandidates { combinations });
-    }
-    for author in authors {
-        let per_entry = entries
+    if authors.is_empty() {
+        let entries = entries
             .iter()
             .zip(&candidates)
-            .map(|(entry, candidates)| candidates.operations(entry, author))
-            .collect::<Result<Vec<_>, _>>()?;
-        let choices: Vec<&[Operation]> = per_entry.iter().map(Vec::as_slice).collect();
-        for ops in combinations_of(&choices) {
-            let envelope = Envelope::Batch {
-                ops,
-                root_signature: *batch.root_signature(),
+            .zip(0..)
+            .map(|((entry, candidates), position)| {
+                let (name, parents) = candidates.missing(entry);
+                UnresolvedEntry {
+                    position,
+                    name,
+                    author: Some(fingerprint),
+                    parents: if position == 0 { parents } else { Vec::new() },
+                }
+            })
+            .collect();
+        return Err(BatchResolveError::Unresolved { entries });
+    }
+    if authors.len() > MAX_RESOLUTION_TRIES {
+        return Err(BatchResolveError::TooManyCandidates {
+            combinations: authors.len(),
+        });
+    }
+    let mut frontier: Vec<Partial> = authors
+        .into_iter()
+        .map(|author| Partial {
+            author,
+            ops: Vec::new(),
+            ids: Vec::new(),
+        })
+        .collect();
+    let mut unresolved: BTreeMap<u32, UnresolvedEntry> = BTreeMap::new();
+    for ((entry, candidates), position) in entries.iter().zip(&candidates).zip(0_u32..) {
+        let choices: Vec<Vec<Vec<OpId>>> = frontier
+            .iter()
+            .map(|partial| candidates.parent_choices(entry, &partial.ids))
+            .collect();
+        let tries: Vec<usize> = choices
+            .iter()
+            .map(|lists| {
+                lists
+                    .iter()
+                    .fold(candidates.names.len(), |count, list| {
+                        count.saturating_mul(list.len())
+                    })
+                    .max(1)
+            })
+            .collect();
+        let combinations = tries.iter().fold(0_usize, |sum, n| sum.saturating_add(*n));
+        if combinations > MAX_RESOLUTION_TRIES {
+            return Err(BatchResolveError::TooManyCandidates { combinations });
+        }
+        let mut next = Vec::new();
+        for (partial, lists) in frontier.into_iter().zip(choices) {
+            let missing_name = match entry.name() {
+                NameRef::Short(short) if candidates.names.is_empty() => Some(*short),
+                _ => None,
             };
-            if let Ok(opened) = open_batch(envelope) {
-                return Ok(opened);
+            let mut missing_parents: Vec<ParentPrefix> = Vec::new();
+            for (&prefix, list) in entry.parents().iter().zip(&lists) {
+                if list.is_empty() && !missing_parents.contains(&prefix) {
+                    missing_parents.push(prefix);
+                }
             }
+            if missing_name.is_some() || !missing_parents.is_empty() {
+                let record = unresolved.entry(position).or_insert(UnresolvedEntry {
+                    position,
+                    name: missing_name,
+                    author: None,
+                    parents: Vec::new(),
+                });
+                for prefix in missing_parents {
+                    if !record.parents.contains(&prefix) {
+                        record.parents.push(prefix);
+                    }
+                }
+                let mut skipped = partial;
+                skipped.ops.push(None);
+                skipped.ids.push(None);
+                next.push(skipped);
+                continue;
+            }
+            let slices: Vec<&[OpId]> = lists.iter().map(Vec::as_slice).collect();
+            for name in candidates
+                .names
+                .iter()
+                .filter(|name| name.class() == entry.class())
+            {
+                for parents in combinations_of(&slices) {
+                    let op = entry.rebuild(name.clone(), partial.author, parents)?;
+                    let mut grown = Partial {
+                        author: partial.author,
+                        ops: partial.ops.clone(),
+                        ids: partial.ids.clone(),
+                    };
+                    grown.ids.push(Some(op_id(&op)));
+                    grown.ops.push(Some(op));
+                    next.push(grown);
+                }
+            }
+        }
+        frontier = next;
+    }
+    let complete: Vec<Vec<Operation>> = frontier
+        .into_iter()
+        .filter_map(|partial| partial.ops.into_iter().collect())
+        .collect();
+    if complete.is_empty() && !unresolved.is_empty() {
+        return Err(BatchResolveError::Unresolved {
+            entries: unresolved.into_values().collect(),
+        });
+    }
+    for ops in complete {
+        let envelope = Envelope::Batch {
+            ops,
+            root_signature: *batch.root_signature(),
+        };
+        if let Ok(opened) = open_batch(envelope) {
+            return Ok(opened);
         }
     }
     Err(BatchResolveError::InvalidSignature)

@@ -613,6 +613,80 @@ fn candidates_shared_by_several_parent_prefixes_open_to_the_signed_operation() {
     );
 }
 
+fn chain() -> Vec<Operation> {
+    let a = state(0, Vec::new());
+    let b = state(1, vec![mx_crypto::op_id(&a)]);
+    let c = state(2, vec![mx_crypto::op_id(&b)]);
+    vec![a, b, c]
+}
+
+fn journal_without_the_chain(ops: &[Operation]) -> Journal {
+    Journal {
+        keys: vec![signer().public_key()],
+        ops: Vec::new(),
+        names: ops.iter().map(|op| op.id().clone()).collect(),
+    }
+}
+
+#[test]
+fn a_parent_in_an_earlier_entry_of_the_same_batch_is_resolved_by_the_batch() {
+    let ops = chain();
+    let envelope = sealed(&ops);
+    let expected = open_batch(envelope.clone()).expect("ouverture canonique");
+    for compress in [compress_batch, compress_batch_short] {
+        let compressed = compress(&envelope).expect("forme 1");
+        assert_eq!(
+            open_compressed_batch(&compressed, &journal_without_the_chain(&ops)),
+            Ok(expected.clone())
+        );
+    }
+}
+
+#[test]
+fn a_parent_in_a_later_entry_is_not_resolved_by_the_batch() {
+    let later = state(1, Vec::new());
+    let first = state(0, vec![mx_crypto::op_id(&later)]);
+    let ops = [first, later];
+    let compressed = compress_batch(&sealed(&ops)).expect("forme 1");
+    assert_eq!(
+        open_compressed_batch(&compressed, &journal_without_the_chain(&ops)),
+        Err(BatchResolveError::Unresolved {
+            entries: vec![UnresolvedEntry {
+                position: 0,
+                name: None,
+                author: None,
+                parents: vec![mx_crypto::op_id(&ops[1]).prefix()],
+            }]
+        })
+    );
+}
+
+#[test]
+fn the_bound_counts_the_internal_parents_with_the_others() {
+    let a = state(0, Vec::new());
+    let a_id = mx_crypto::op_id(&a);
+    let ops = [a, state(1, vec![a_id])];
+    let compressed = compress_batch(&sealed(&ops)).expect("forme 1");
+    let with_decoys = |decoys: usize| Fixed {
+        authors: vec![signer().public_key()],
+        names: Vec::new(),
+        parents: HashMap::from([(
+            a_id.prefix(),
+            (1..=decoys)
+                .map(|n| id_like(a_id, u8::try_from(n).expect("petit")))
+                .collect(),
+        )]),
+    };
+    let bound = MAX_RESOLUTION_TRIES;
+    assert!(open_compressed_batch(&compressed, &with_decoys(bound - 1)).is_ok());
+    assert_eq!(
+        open_compressed_batch(&compressed, &with_decoys(bound)),
+        Err(BatchResolveError::TooManyCandidates {
+            combinations: bound + 1
+        })
+    );
+}
+
 fn three_ops() -> Vec<Operation> {
     (0..3).map(obs).collect()
 }
@@ -658,20 +732,26 @@ fn the_reference_proof_has_its_committed_compressed_bytes() {
 fn batch_strategy() -> impl Strategy<Value = ([u8; 32], Vec<Operation>)> {
     any::<[u8; 32]>().prop_flat_map(|seed| {
         let author = Ed25519Signer::from_seed(seed).public_key();
-        let operation = (
+        let spec = (
             any::<bool>(),
-            btree_set(any::<[u8; 32]>(), 0..4),
+            btree_set(any::<[u8; 32]>(), 0..3),
             0_u32..1_000_000,
             vec(any::<u8>(), 0..64),
-        )
-            .prop_map(move |(is_obs, parents, index, payload)| {
+            proptest::option::of(any::<prop::sample::Index>()),
+        );
+        (Just(seed), vec(spec, 1..9)).prop_map(move |(seed, specs)| {
+            let mut ops: Vec<Operation> = Vec::new();
+            for (is_obs, parents, index, payload, earlier) in specs {
                 let class = if is_obs { "obs" } else { "state" };
-                let parents = if is_obs {
+                let mut parents: Vec<OpId> = if is_obs {
                     Vec::new()
                 } else {
                     parents.into_iter().map(OpId).collect()
                 };
-                Operation::new(
+                if let (false, Some(pick), false) = (is_obs, earlier, ops.is_empty()) {
+                    parents.push(mx_crypto::op_id(&ops[pick.index(ops.len())]));
+                }
+                let op = Operation::new(
                     format!("/t1/c42/{class}/track/{index:x}")
                         .parse()
                         .expect("nom"),
@@ -681,22 +761,31 @@ fn batch_strategy() -> impl Strategy<Value = ([u8; 32], Vec<Operation>)> {
                     Priority::Routine,
                     payload,
                 )
-                .expect("opération valide")
-            });
-        (Just(seed), vec(operation, 1..9).prop_map(dedup))
+                .expect("opération valide");
+                if !ops
+                    .iter()
+                    .any(|seen| mx_crypto::op_id(seen) == mx_crypto::op_id(&op))
+                {
+                    ops.push(op);
+                }
+            }
+            (seed, ops)
+        })
     })
 }
 
-fn dedup(ops: Vec<Operation>) -> Vec<Operation> {
-    let mut seen = Vec::new();
-    ops.into_iter()
-        .filter(|op| {
-            let id = mx_crypto::op_id(op);
-            let fresh = !seen.contains(&id);
-            seen.push(id);
-            fresh
-        })
-        .collect()
+/// Résolveur honnête d'un lot : les parents qui ne sont pas des entrées du lot.
+fn journal_for(ops: &[Operation]) -> Journal {
+    let in_batch: Vec<OpId> = ops.iter().map(mx_crypto::op_id).collect();
+    Journal {
+        keys: vec![ops[0].author()],
+        ops: ops
+            .iter()
+            .flat_map(|op| op.parents().iter().copied())
+            .filter(|parent| !in_batch.contains(parent))
+            .collect(),
+        names: ops.iter().map(|op| op.id().clone()).collect(),
+    }
 }
 
 proptest! {
@@ -709,11 +798,7 @@ proptest! {
         let compressed = if short { compress_batch_short(&envelope) } else { compress_batch(&envelope) };
         let bytes = compressed.expect("forme 1").encode();
         let reread = CompressedBatch::decode(&bytes).expect("décodage");
-        let journal = Journal {
-            keys: vec![ops[0].author()],
-            ops: ops.iter().flat_map(|op| op.parents().iter().copied()).collect(),
-            names: ops.iter().map(|op| op.id().clone()).collect(),
-        };
+        let journal = journal_for(&ops);
         prop_assert_eq!(
             open_compressed_batch(&reread, &journal),
             Ok(open_batch(envelope).expect("ouverture canonique"))
@@ -731,9 +816,8 @@ proptest! {
         let compressed = if short { compress_proof_short(&envelope) } else { compress_proof(&envelope) };
         let reread = CompressedBatchProof::decode(&compressed.expect("forme 2").encode()).expect("décodage");
         let journal = Journal {
-            keys: vec![ops[0].author()],
             ops: ops.iter().flat_map(|op| op.parents().iter().copied()).collect(),
-            names: ops.iter().map(|op| op.id().clone()).collect(),
+            ..journal_for(&ops)
         };
         prop_assert_eq!(
             open_compressed_proof(&reread, &journal),
@@ -753,11 +837,7 @@ proptest! {
         let mut bytes = compressed.expect("forme 1").encode();
         let at = at.index(bytes.len());
         bytes[at] ^= replacement;
-        let journal = Journal {
-            keys: vec![ops[0].author()],
-            ops: ops.iter().flat_map(|op| op.parents().iter().copied()).collect(),
-            names: ops.iter().map(|op| op.id().clone()).collect(),
-        };
+        let journal = journal_for(&ops);
         let opened = CompressedBatch::decode(&bytes)
             .ok()
             .and_then(|batch| open_compressed_batch(&batch, &journal).ok());
