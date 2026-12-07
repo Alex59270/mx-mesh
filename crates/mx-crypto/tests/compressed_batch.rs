@@ -592,7 +592,7 @@ fn the_combinations_of_a_compressed_proof_are_bounded() {
 }
 
 #[test]
-fn parents_are_only_tried_in_strictly_increasing_order() {
+fn candidates_shared_by_several_parent_prefixes_open_to_the_signed_operation() {
     let (a, b) = (OpId([0x33; 32]), OpId([0x44; 32]));
     let ops = [state(1, vec![a, b])];
     let both = vec![a, b];

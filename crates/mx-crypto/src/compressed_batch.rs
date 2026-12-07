@@ -192,8 +192,8 @@ impl Candidates {
     }
 
     /// Les opérations que l'entrée peut être pour l'auteur `author` : une par combinaison
-    /// dont le nom est de la classe de l'entrée et dont les parents sont strictement
-    /// croissants.
+    /// dont le nom est de la classe de l'entrée ([`Operation::new`] trie et dédoublonne les
+    /// parents).
     fn operations(
         &self,
         entry: &CompressedOp,
@@ -211,10 +211,7 @@ impl Candidates {
             .iter()
             .filter(|name| name.class() == entry.class())
         {
-            for parents in chosen
-                .iter()
-                .filter(|parents| parents.is_sorted_by(|a, b| a < b))
-            {
+            for parents in &chosen {
                 operations.push(entry.rebuild(name.clone(), author, parents.clone())?);
             }
         }
