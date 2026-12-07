@@ -10,10 +10,29 @@ une interface vide.
 **Nouveau sur le projet ? Commencez par [UNDERSTANDING.md](UNDERSTANDING.md)** (en anglais) : le sujet, les
 technologies et un parcours de lecture.
 
-- Architecture : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Intégration : [docs/INTEGRATION.md](docs/INTEGRATION.md)
-- Décisions : [docs/DECISIONS.md](docs/DECISIONS.md)
-- Plan : [docs/PLAN.md](docs/PLAN.md)
+## Documentation
+
+| Document | Contenu |
+|---|---|
+| [docs/FORMAT.md](docs/FORMAT.md) | Spécification normative du format sur le fil v1 (octet par octet) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture hexagonale, modèle de données, ports et flux |
+| [docs/INTEGRATION.md](docs/INTEGRATION.md) | Guide d'intégration, configuration et prérequis de déploiement |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Journal des décisions d'architecture (`D-NNN`) |
+| [docs/PLAN.md](docs/PLAN.md) | Découpage par tranches, choix de crates et suivi des risques |
+| [GLOSSARY.md](GLOSSARY.md) | Vocabulaire exact du projet |
+| [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, Zenoh, étude HLC) |
+| [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
+| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-11`), veille et audit |
+
+## Crates implémentés
+
+- [`mx-core`](crates/mx-core/README.md) : types du domaine, validation, HLC, encodage CBOR canonique, formes compressées et trait `Resolver`.
+- [`mx-ports`](crates/mx-ports/README.md) : traits de l'architecture hexagonale (contrat figé).
+- [`mx-crypto`](crates/mx-crypto/README.md) : SHA-256, signature Ed25519 et vérification stricte, arbre de Merkle, formes compressées et `NameDictionary`.
+- [`mx-registry`](crates/mx-registry/README.md) : registre de clés par théâtre (enrôlements, révocations, horizon et empreintes).
+- [`xtask`](xtask/README.md) : outil de développement (règle de dépendance, lints du cœur, hygiène).
+
+## CI locale
 
 CI locale (formatage, clippy, tests, documentation), la même que sur GitHub :
 

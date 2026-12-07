@@ -1,9 +1,11 @@
 # Plan
 
-> Statut : **tranche 1 en cours**, mis à jour après questions/01 (D-017 à D-034) et
-> questions/04 (D-051 à D-072). Toutes les propositions sont acceptées : P-4, P-5, P-6 et
-> P-8 (D-020, D-030, D-031, D-032), puis P-1, P-2, P-3 et P-7 (D-065 à D-068).
-> Versions des crates vérifiées le 2026-11-25 sur crates.io et dans leurs sources.
+> Statut : **tranche 1 livrée ; tranche 2 en cours de finalisation** (D-073 à D-104),
+> mis à jour après questions/01 (D-017 à D-034), questions/04 (D-051 à D-072) et le cadrage
+> de la tranche 2. Toutes les propositions sont acceptées : P-4, P-5, P-6 et P-8 (D-020,
+> D-030, D-031, D-032), puis P-1, P-2, P-3 et P-7 (D-065 à D-068).
+> Versions des crates vérifiées le 2026-11-25 sur crates.io et dans leurs sources (`sha2`
+> 0.11 ajouté en tranche 2, D-087).
 
 ## 1. Découpage par tranches
 
@@ -33,7 +35,7 @@ processus (P-1).
 |---|---|---|---|
 | 0 | Fondations | ce plan, `ARCHITECTURE.md`, `INTEGRATION.md`, `DECISIONS.md` ; workspace de 18 crates vides ; ports documentés (`mx-ports`) ; types déclarés ; CI locale | aucune |
 | 1 | Modèle, codec, crypto et registre (D-034) | `mx-core` (types, validation des noms, HLC avec `UnixMillis`, forme canonique de l'opération, de l'enveloppe et des valeurs génériques) ; `mx-ports` figé, sans `Codec` ; `mx-crypto` (`OpId`, signature unitaire, vérification stricte et groupée, arbre de Merkle RFC 9162, lot entier et lot avec preuve, rejet des clés faibles) ; `mx-registry` (enrôlement, révocation, horizon, requête d'autorisation) ; vecteurs de référence ; proptest (aller-retour, rejet du non-canonique, indépendance à l'ordre d'insertion, monotonie HLC, preuves, convergence du registre) ; test de règle de dépendance | surcoût par opération selon D-033 (deux opérations de référence ; contenus de 32, 64 et 256 o ; trois formes de signature ; N = 1, 10, 50 ; tient ou non : enveloppe ≤ 196 o, D-047) ; µs/op en signature et vérification (unitaire, groupée, lot) |
-| 2 | Leviers de surcoût (D-034) | à partir des chiffres de la tranche 1 : choix et mise en œuvre des leviers (index court d'auteur attribué par le registre, théâtre et cellule implicites, auteur mis en facteur dans un lot, champ de classe redondant…) ; essai jetable de mesure de l'en-tête Zenoh, bloquant pour le gel (D-048) ; puis **gel du format v1** | surcoût par opération avant et après chaque levier ; octets d'en-tête Zenoh par message et trame de lien nécessaire (D-048) |
+| 2 | Leviers de surcoût (D-034) | à partir des chiffres de la tranche 1 : passage à SHA-256 (D-087) ; forme compressée sur le fil (D-081) avec empreinte d'auteur de 4 o (D-085), préfixe de parent de 16 o (D-084), identifiant court de nom de 8 o et `NameDictionary` (D-086, D-092, D-093, D-103), `MAX_PARENTS = 3` (D-091), sans auteur mis en facteur dans un lot (D-094) ; empreinte de clé `KeyFingerprint` sur 64 bits dans le registre (D-098) ; borne de 16 essais de résolution et parents internes en lot compressé (D-102, D-104) ; spécification normative `docs/FORMAT.md` (D-095) ; essai jetable de mesure de l'en-tête Zenoh (D-048) ; étude HLC sur les faux rejets (D-090) ; puis **gel du format v1** | surcoût par opération avant et après les leviers contre la cible D-080 (`obs` 64 o et `state` à 2 parents de 32 o ≤ 196 o) ; octets d'en-tête Zenoh par message et trame de lien nécessaire (D-048) ; faux rejets HLC (D-090) |
 | 3 | Journal | `mx-dag`, `mx-store-mem`, `mx-engine` minimal : écriture locale → signature → insertion → têtes ; réception → vérification → contrôle du registre → insertion ou attente des parents ; événements du moteur et action `Send` avec identifiant de lien (D-051) | ops/s d'insertion vérification comprise, unitaire et groupée (D-060) |
 | 4 | CRDT | `mx-crdt` (LWW pour `obs` ; pour `state`, OR-map dont les valeurs sont des registres LWW ou des OR-set, plus OR-set, par deltas ; registre LWW à valeur opaque, D-061 ; compteurs reportés, D-060), branché dans le moteur ; recalcul en excluant un auteur révoqué au-delà de son horizon (D-028) ; proptest : commutativité, associativité, idempotence | taille d'un delta comparée à l'état complet, 1 000 entités (D-060) |
 | 5 | Priorités, garde et accès | `mx-sched` (priorité stricte, réserve `Routine`, D-013), `mx-custody` (garde conçue pour k : `StaticPolicy`, accusé de garde signé et groupé, état « sécurisé », D-054), branchés dans le moteur ; port `AccessPolicy` (droits par préfixe, reste de Q-1) | délai `Flash` sous saturation `Routine`, un lien ; octets économisés par la fusion des `obs` |
@@ -66,7 +68,7 @@ tranche 6 en remplit le critère de déclenchement, et alors après la 11 (D-067
 | P-1 | **Nouveau crate `mx-engine`** : la machine à états du nœud, sans entrées-sorties, générique sur les ports. `matrix` et `mx-sim` le pilotent tous deux. **Acceptée (D-065).** | Sans lui, l'assemblage d'un nœud est écrit deux fois (`mx-sim` puis `matrix`) : c'est le risque de doublon noté par D-016. Il rend aussi chaque tranche testable de bout en bout dès la tranche 3. | ARCHITECTURE §4, D-016 (`mx-sim` dépend de `mx-engine`) |
 | P-2 | **Réconciliation par plages écrite par nous**, pas la crate `negentropy`. `negentropy` reste en dépendance de test, comme oracle. **Acceptée (D-066).** | `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4096 octets (`FrameSizeLimitTooSmall`). Nos trames font 200 octets (budget de trame, D-046) : un message serait découpé en 20 morceaux et la perte d'un seul le ferait perdre en entier. | `mx-sync`, tranche 6 |
 | P-3 | **FEC en décorateur de `Transport`** (`mx-fec`), sans nouveau port, et **conditionnelle** : tranche 10 seulement si, dans `mx-sim` à 30 % de perte, les réémissions dépassent 50 % des octets utiles, ou si la convergence à 50 % n'est pas atteinte. **Acceptée (D-067)**, seuils compris, avec deux ajouts : critère évalué sur la grille 5 à 50 % ; redondance selon la perte mesurée par `mx-link`, donc tranche 10 après 11. | La FEC ajoute du CPU et des octets à chaque trame ; elle ne se justifie que par une mesure. Un décorateur s'applique à n'importe quel transport. | `mx-fec`, tranche 10 |
-| P-4 | **Arbre de Merkle écrit par nous** dans `mx-crypto`, pas `rs_merkle`. **Acceptée (D-020)**, étendue aux preuves d'inclusion (environ 100 lignes). | On garde la main sur la séparation de domaine (feuille/nœud, BLAKE3 `derive_key`) et sur la règle du nœud impair, qui font partie du format. | `mx-crypto`, tranche 1 |
+| P-4 | **Arbre de Merkle écrit par nous** dans `mx-crypto`, pas `rs_merkle`. **Acceptée (D-020)**, étendue aux preuves d'inclusion (environ 100 lignes). | On garde la main sur la séparation de domaine (feuille/nœud, BLAKE3 `derive_key` — remplacé par SHA-256, D-087) et sur la règle du nœud impair, qui font partie du format. | `mx-crypto`, tranche 1 |
 | P-5 | **`ed25519-dalek` 3.x** au lieu de 2.x. **Acceptée (D-030).** | La 3.0.0 est publiée ; partir sur la 2.x imposerait une migration. | D-012, tranche 1 |
 | P-6 | **Ports affinés** par rapport à l'esquisse de l'ARCHITECTURE (détail au §4.2 de celle-ci), sans le port `Codec`. **Acceptée (D-031).** | Cohérence sans entrées-sorties (temps passé en paramètre), budgets d'octets explicites, invariant « rien n'est stocké sans vérification » porté par le type `VerifiedOp`. | `mx-ports`, figé à la tranche 1 |
 | P-7 | **Configuration TOML et `NodeBuilder` dans `matrix`** ; `serde` et `toml` y sont admis pour la configuration seulement. **Acceptée (D-068).** | Point d'entrée unique pour un intégrateur (voir `INTEGRATION.md`). Étend la règle de D-016 : `serde` sert à lire la configuration et les scénarios, jamais au format sur le fil. | `matrix`, tranche 9 |
@@ -77,8 +79,8 @@ tranche 6 en remplit le critère de déclenchement, et alors après la 11 (D-067
 | Besoin | Choix | Écarté | Crate qui l'utilise | Tranche |
 |---|---|---|---|---|
 | Encodage canonique | encodeur maison sur `minicbor` 2.3 (D-004, D-021) | `ciborium` 0.2.2 | `mx-core` | 1 |
-| Hachage | `blake3` 1.8 | `sha2` (SHA-256) | `mx-crypto` | 1 |
-| Signature | `ed25519-dalek` 3.0, fonctionnalité `zeroize` (D-079) | `ring`, `ed25519-zebra` 5.0 (solution de repli) | `mx-crypto` | 1 |
+| Hachage | `sha2` 0.11 (`default-features = false`, SHA-256, D-087) | `blake3` 1.8 (utilisé en tranche 1, écarté pour la voie FIPS), SHA3-256 | `mx-crypto` | 1, 2 |
+| Signature | `ed25519-dalek` 3.0, fonctionnalités `fast` et `zeroize` (D-035, D-079, D-083) | `ring`, `ed25519-zebra` 5.0 (écarté pour v1, D-083) | `mx-crypto` | 1 |
 | Arbre de Merkle | maison, avec preuves (D-020) | `rs_merkle` 1.5 | `mx-crypto` | 1 |
 | Stockage persistant | `redb` 5.0 | `sled`, `fjall`, `rocksdb`, SQLite | `mx-store-redb` | 7 |
 | Transport | `zenoh` 1.10 (et `tokio`) | UDP maison, `libp2p` | `mx-transport-zenoh` | 8 |
@@ -99,12 +101,14 @@ l'opération comme un tableau CBOR positionnel avec les primitives de `minicbor`
 rejetons au décodage toute entrée qui ne se ré-encode pas à l'identique (D-004). Le format
 est petit (8 champs), ce qui rend l'écriture à la main sûre et testable par vecteurs.
 
-### Hachage : `blake3`
+### Hachage : `sha2` (SHA-256)
 
-Implémentation officielle, rapide sans accélération matérielle, avec une séparation de
-domaine native (`derive_key`) pour distinguer `OpId`, feuille et nœud de Merkle. SHA-256
-est plus répandu dans les référentiels de certification (FIPS) ; si l'intégration en
-impose un, le changement passe par le champ `version` du format (R-9).
+Retenu en tranche 2 avant le gel du format (`sha2` 0.11, `default-features = false`, D-087) :
+SHA-256 (FIPS 180-4) ouvre la voie FIPS/certification avec Ed25519 (FIPS 186-5) sans
+nécessiter de changement de version ultérieur (R-9). La séparation de domaine repose sur la
+construction `SHA-256(contexte ‖ données)` avec 8 contextes ASCII sans préfixe commun
+(D-039, [FORMAT.md](FORMAT.md)). `blake3` (utilisé en tranche 1) est écarté faute de
+présence dans les référentiels FIPS.
 
 ### Signature : `ed25519-dalek` 3.x, vérification stricte
 
@@ -114,18 +118,19 @@ le source de la 3.0.0) : un lot peut donc accepter une signature que `verify_str
 refuserait (R-4) ; le contrôle des clés et des `R` d'ordre faible ne suffit pas, car un `R`
 à composante de torsion passe aussi (D-079). La tranche 1 vérifie donc chaque signature avec
 `verify_strict`, une à une ; les clés faibles restent refusées à l'enrôlement
-(`VerifyingKey::is_weak`, D-024). Piste après les mesures de #15 : `ed25519-zebra` (règles
-ZIP-215, mêmes acceptations en unitaire et en lot). `ring` est écarté : pas de vérification
-par lot, et du C et de l'assembleur à compiler.
+(`VerifyingKey::is_weak`, D-024). `ed25519-zebra` (règles ZIP-215) est écarté pour v1 par
+D-083 : `verify_strict` est confirmé, spécifié dans [FORMAT.md](FORMAT.md) et éprouvé par
+les vecteurs 100 à 111 de l'errata RFC 8032. `ring` est écarté : du C et de l'assembleur à
+compiler.
 
 ### Arbre de Merkle : écrit par nous
 
 Structure de la RFC 9162 (§2.1) : un sous-arbre de n feuilles se coupe à la plus grande
 puissance de 2 strictement inférieure à n, sans nœud dupliqué. Les preuves d'inclusion
 (§2.1.3) sont écrites par nous, comme l'arbre : le lot avec preuve (D-018) en a besoin, et
-`rs_merkle` ne fixerait pas nos contextes de domaine ni la règle du nœud impair, qui font
-partie du format (D-020, D-039). Environ 100 lignes dans `mx-crypto`, testées par vecteurs de
-référence et proptest.
+`rs_merkle` ne fixerait pas nos contextes de domaine (sur SHA-256, D-087) ni la règle du
+nœud impair, qui font partie du format (D-020, D-039). Environ 100 lignes dans `mx-crypto`,
+testées par vecteurs de référence et proptest.
 
 ### Stockage : `redb`
 
@@ -171,15 +176,15 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 
 | # | Risque | Effet | Parade | Tranche |
 |---|---|---|---|---|
-| R-1 | Surcoût fixe par opération : `author` 34 o, signature 66 o, 34 o par parent ; ≈ 142 o estimés pour une `obs` (D-033) | Une `obs` de 64 o ne tiendrait pas dans une trame (enveloppe > 196 o, D-047) | Mesure en tranche 1 (D-033) ; leviers et gel du format en tranche 2 (D-034) | 1, 2 |
+| R-1 | Surcoût fixe par opération en forme canonique : 142 o mesurés pour une `obs`, 179 o pour un `state` à 1 parent (tranche 1, `docs/RESULTATS.md`) | En forme canonique, une `obs` de 64 o (206 o) ou un `state` de 32 o (211 o) dépassent 196 o (D-047) | Leviers de la forme compressée sur le fil en tranche 2 (D-080 à D-104) : empreinte d'auteur 4 o, préfixe de parent 16 o, identifiant court de nom 8 o, `MAX_PARENTS = 3`, puis mesure finale et gel du format v1 | 1, 2 |
 | R-2 | Une opération reçue dans un lot Merkle ne peut pas être relayée seule sans preuve d'inclusion | Le relais d'opérations isolées casse le gain du mode lot | **Résolu par D-018** : le récepteur d'un lot entier calcule et conserve la preuve de chaque opération, puis la relaie en forme lot avec preuve | 1 |
 | R-3 | Nom du projet (D-001) | Conflit de marque si « Lattice » est repris | Préfixe neutre `mx-` ; renommage limité aux noms de paquets | — |
-| R-4 | `verify_batch` n'applique pas les contrôles de `verify_strict` | Un lot accepte une signature malléable | Vérification stricte une à une, sans `verify_batch` (D-079) ; piste : `ed25519-zebra` | 1 |
+| R-4 | `verify_batch` n'applique pas les contrôles de `verify_strict` | Un groupe accepte une signature malléable | **Clos par D-079 et D-083** : vérification stricte une à une (`verify_strict`), `ed25519-zebra` écarté pour v1, règle normative dans `docs/FORMAT.md` et vecteurs 100 à 111 de l'errata RFC 8032 | 1, 2 |
 | R-5 | Réconciliation maison (P-2) | Bugs de protocole subtils | Tests différentiels contre `negentropy`, proptest, scénarios `mx-sim` | 6 |
-| R-6 | Surcoût et fiabilité propres à Zenoh | Octets d'en-tête en plus ; deux couches de réémission | Mode « au mieux », congestion `drop`, une session par lien (D-058) ; essai jetable en boucle locale avant le gel du format (D-048) ; mesure sur l'adaptateur réel et refus de démarrer si une trame de `frame_bytes` est fragmentée (D-046) | 2, 8 |
-| R-7 | Horloge d'un nœud très en avance | Ses écritures gagnent tous les LWW | Plafond de dérive (D-008) : rejet d'un HLC au-delà de `maintenant + dérive_max` | 1, 4 |
+| R-6 | Surcoût et fiabilité propres à Zenoh | Octets d'en-tête en plus ; deux couches de réémission | Mode « au mieux », congestion `drop`, une session par lien (D-058) ; essai D-048 réalisé (`docs/RESULTATS.md`) : 10 à 65 o ajoutés par Zenoh, trame de lien nécessaire de 242 o dans le cas de référence (238 à 293 o selon le cas) ; mesure sur l'adaptateur réel en tranche 8 et refus de démarrer si une trame de `frame_bytes` est fragmentée (D-046) | 2, 8 |
+| R-7 | Horloge d'un nœud très en avance (et faux rejets après partition longue, L-4) | Ses écritures gagnent tous les LWW, ou des nœuds honnêtes se rejettent après dérive | Plafond de dérive (D-008, D-022) : rejet au-delà de `maintenant + dérive_max` ; étude HLC L-4 mesurée en tranche 2 (`docs/RESULTATS.md`, D-090) pour fixer la règle en tranche 4 | 1, 2, 4 |
 | R-8 | Politique d'accès absente (Q-1) | Toute clé enrôlée écrit partout ; impossible d'exclure un nœud capturé | Exclusion : registre avec révocation et horizon (D-026 à D-029) en tranche 1, branché aux tranches 3 à 5 ; droits par préfixe : port `AccessPolicy` en tranche 5 ; bloquant avant tout déploiement | 1, 5 |
-| R-9 | Référentiel cryptographique imposé par l'intégrateur (FIPS, ANSSI) | BLAKE3 n'y figure pas | Le changement de primitive passe par le champ `version` | 1 |
+| R-9 | Référentiel cryptographique imposé par l'intégrateur (FIPS, ANSSI) | BLAKE3 n'y figurait pas | **Traité par D-087** : SHA-256 (FIPS 180-4) retenu avant le gel avec Ed25519 (FIPS 186-5) ; une autre primitive ultérieure passerait par le champ `version` | 1, 2 |
 | R-10 | Croissance des CRDT `state` (OR-Set : marqueurs de suppression) | Le stockage grossit sans fin sur des partitions longues | Compaction seulement sous stabilité causale, qui peut ne jamais arriver si un nœud est perdu : à traiter en tranche 4 | 4 |
 | R-11 | `Store` synchrone sur un disque lent (D-002) | Le pas du moteur bloque | Mesure en tranche 7 ; sinon tampon côté adaptateur | 7 |
 | R-12 | Hypothèses HYDRIS non confirmées (Q-2b) | `mx-adapter-hydris` repose sur du code non documenté | `integrateur-hydris` vérifie avant toute implémentation | 9 |
@@ -199,6 +204,7 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 6. `cargo run -p xtask -- check-core-lints`
 7. `cargo run -p xtask -- check-hygiene`
 8. `cargo doc --workspace --no-deps --all-features`, avec `RUSTDOCFLAGS="-D warnings"`
+9. `cargo run -p xtask -- stamp-ci`
 
 `.github/workflows/ci.yml` appelle le même script : une seule définition de la CI. Le
 workspace refuse les dépendances déclarées et inutilisées (`cargo::unused_dependencies =

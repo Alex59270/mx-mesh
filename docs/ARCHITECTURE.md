@@ -1,8 +1,8 @@
 # Architecture
 
-> Statut : **tranche 1 en cours**, mis à jour après questions/01 (D-017 à D-034) et
-> questions/04 (D-051 à D-072).
-> Les propositions `P-n` renvoient à [PLAN.md §2](PLAN.md#2-propositions-de-cette-étape-à-valider).
+> Statut : **tranche 1 livrée ; tranche 2 en cours de finalisation** (leviers de surcoût,
+> [FORMAT.md](FORMAT.md), D-073 à D-104) avant le gel du format v1.
+> Les propositions `P-n` renvoient à [PLAN.md §2](PLAN.md#2-propositions-de-la-tranche-0-toutes-acceptées).
 > Les choix marqués `D-xxx` sont détaillés, avec l'alternative écartée, dans
 > [DECISIONS.md](DECISIONS.md).
 
@@ -33,10 +33,10 @@ code n'est écrit pour eux.
 
 | Extension | Point d'accroche | Contrainte connue |
 |---|---|---|
-| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | un relais stocke et relaie sans lire, mais ne peut plus fusionner le CRDT ; surcoût dans 196 o |
+| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | pas de chiffrement dans mx v1 (D-089) : un chiffrement par lien est un prérequis de déploiement ([INTEGRATION.md §9](INTEGRATION.md), [SECURITE.md](SECURITE.md) M-1) ; en bout en bout, un relais stocke et relaie sans lire mais ne peut plus fusionner le CRDT, et le surcoût entre dans 196 o |
 | Bundle Protocol, mules de données | un `Transport` de plus ; la mule est un gardien (D-054) | aucune |
 | valeur de l'information | fonction d'ordre de `mx-sched`, priorité sur le fil inchangée | à concilier avec D-013 |
-| cryptographie post-quantique hybride | nouvelle forme de signature, version d'enveloppe | une signature ML-DSA-44 fait 2 420 o (FIPS 204) : hors budget de trame ; seul un lot entier de grande taille l'amortit |
+| cryptographie post-quantique hybride | nouvelle forme de signature, version d'enveloppe (D-019) | hors budget de trame : ML-DSA-44 = 2 420 o (FIPS 204), FN-DSA-512 = 666 o de signature et 897 o de clé publique (L-6) ; v1 n'y évolue pas par simple changement de `version`, mais par changement de modèle (racines de lots + fragmentation, D-095, [FORMAT.md](FORMAT.md)) |
 | classe `order` | `OrderHandler` vide (D-011) | aucune logique de commandement, jamais |
 | WebAssembly | cœur sans entrées-sorties, sans `getrandom` (D-035, D-044) | compilation `wasm32` du cœur à vérifier |
 | homologation | champ `version` (R-9), règle de dépendance | référentiel (FIPS, ANSSI) inconnu |
@@ -46,7 +46,7 @@ code n'est écrit pour eux.
 | Contrainte | Hypothèse de dimensionnement |
 |---|---|
 | Débit | de 1 kbit/s à quelques Mbit/s, très asymétrique |
-| Budget de trame | 200 octets pour mx, en-têtes de transport non compris ; une opération courante doit tenir dans une trame, soit une enveloppe d'au plus 196 o (D-046, D-047). La trame de lien nécessaire (200 o + en-tête de transport) sera mesurée par l'essai de la tranche 2 (D-048) |
+| Budget de trame | 200 octets pour mx, en-têtes de transport non compris ; une opération courante doit tenir dans une trame, soit une enveloppe d'au plus 196 o (D-046, D-047). Mesure effective de l'essai Zenoh (D-048, [RESULTATS.md](RESULTATS.md)) : 10 à 65 o ajoutés par Zenoh (+28 o UDP/IPv4 = 38 à 93 o d'en-tête de transport), soit une trame de lien nécessaire de **242 o** dans le cas de référence (238 à 293 o selon le cas ; seuil de fragmentation `batch_size` = 214 o hors UDP/IP) |
 | Partitions | de quelques secondes à plusieurs jours |
 | Topologie | maillée, changeante, sans nœud central garanti |
 | Horloges | dérive de plusieurs secondes possible, pas de NTP garanti |
@@ -63,7 +63,7 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
 /theatre/cell/class/type/id        ex. /t1/c42/state/track/7f3a
 ```
 
-- 5 segments exactement ; chaque segment : `[a-z0-9_-]{1,64}` (D-015) ; texte complet de 40 o au plus, `/` compris (D-092).
+- 5 segments exactement ; chaque segment : `[a-z0-9_-]{1,64}` (D-015) ; texte complet de 40 o au plus, `/` compris (`MAX_NAME_LEN = 40`, D-092). Le nom de théâtre d'un registre est limité à 8 o (borne interne à `mx-registry`, D-098) pour que le nom de registre tienne dans 40 o.
 - `class` ∈ `obs` | `state` | `order` (D-010).
 - Le nom est l'**identifiant d'entité**. La clé Zenoh correspondante est le même nom
   **sans le `/` initial** : Zenoh interdit les clés commençant par `/` ainsi que les
@@ -73,45 +73,67 @@ et ne jamais bloquer une donnée urgente derrière une donnée de routine.
 
 | Champ | Type | Rôle |
 |---|---|---|
-| `version` | u8 | version du format, 1 au départ |
+| `version` | u8 | version d'opération, 1 au départ |
 | `id` | nom d'entité | entité visée (D-005) |
-| `parents` | `[Hash32]` | têtes connues **de la même entité** au moment de l'écriture (D-006) |
+| `parents` | `[OpId]` | au plus 3 têtes connues **de la même entité** au moment de l'écriture (`MAX_PARENTS = 3`, D-006, D-091), en ordre strictement croissant (D-038, D-077) ; préfixe de parent de 16 o en forme compressée (D-084) |
 | `hlc` | u64 | horloge logique hybride : 48 bits ms + 16 bits compteur (D-008) |
 | `author` | `[u8; 32]` | clé publique Ed25519 de l'auteur |
 | `class` | u8 | `obs` / `state` / `order` |
 | `priority` | u8 | `Flash` > `Immediate` > `Routine` |
-| `payload` | bytes | contenu propre à la classe, lui-même en CBOR déterministe |
+| `payload` | bytes | contenu propre à la classe : opaque pour `obs`, en forme canonique CBOR pour les contenus définis par mx (D-004, D-021) |
 
 - **Encodage** : tableau CBOR positionnel (pas de map), en forme canonique : forme la
-  plus courte, longueurs définies, aucun flottant. Au décodage, l'octet-chaîne doit se
-  ré-encoder à l'identique, sinon il est rejeté (D-004). L'encodage est un ensemble de
-  fonctions de `mx-core`, pas un port (D-017). Les contenus définis par mx (registre,
-  deltas CRDT) utilisent la forme canonique des valeurs génériques de `mx-core`, avec
-  clés de map triées (D-021). Le contenu d'une `obs` écrite par l'hôte reste opaque.
+  plus courte, longueurs définies, aucun flottant ni étiquette, profondeur maximale
+  `MAX_DEPTH = 32` (D-050). Au décodage, l'entrée doit se ré-encoder à l'identique, sinon
+  elle est rejetée (D-004). Une `Operation` en mémoire est toujours valide et son encodage
+  est infaillible (`Operation::encode`, D-077). L'encodage est un ensemble de fonctions de
+  `mx-core`, pas un port (D-017). Les contenus définis par mx (registre, deltas CRDT)
+  utilisent la forme canonique des valeurs génériques de `mx-core`, avec clés de map triées
+  (D-021). Le contenu d'une `obs` écrite par l'hôte reste opaque. La spécification normative
+  octet par octet est dans [FORMAT.md](FORMAT.md) (D-095).
 - **Codes sur le fil** : classes `obs` = 0, `state` = 1, `order` = 2 ; priorités
   `Routine` = 0, `Immediate` = 1, `Flash` = 2 ; la classe doit égaler le segment de classe
   du nom (D-023).
 - **HLC** : le temps Unix (`UnixMillis`) est passé en paramètre ; un HLC reçu au-delà de
   `maintenant + dérive` (5 000 ms par défaut) est rejeté (D-008, D-022).
-- **Identifiant d'opération** : `OpId = blake3::derive_key("mx/v1/op-id", cbor(op))`, séparation
-  de domaine native de BLAKE3 (D-005, D-039).
+- **Identifiant d'opération** : `OpId = SHA-256("mx/v1/op-id" ‖ cbor(op))` (D-005, D-039,
+  D-087) ; le format définit 8 contextes de séparation de domaine sans préfixe commun (voir
+  [FORMAT.md](FORMAT.md)).
 - **Enveloppe** : `[version d'enveloppe, forme, …]`, versionnée indépendamment de
-  l'opération (D-019). Trois **formes de signature** (D-018) :
-  - **signature unitaire** (par défaut) : Ed25519 sur `contexte ‖ OpId` ;
-  - **lot entier** : N opérations d'un même auteur et la signature de leur racine de lot ;
-    le récepteur recalcule la racine ;
-  - **lot avec preuve** : une opération, sa preuve d'inclusion et la signature de la
-    racine ; sert au relais d'une opération reçue en lot entier, sans re-signer.
-- **Arbre de Merkle** : structure RFC 9162, écrit dans `mx-crypto`, feuille et nœud
-  séparés par domaine, aucun nœud dupliqué (D-020).
-- **Vérification** : stricte (`verify_strict`, anti-malléabilité) ; la vérification
-  groupée (`open_all`) vérifie en stricte chaque signature, une à une (D-079) ; les
-  clés d'ordre faible sont refusées. Seule une `VerifiedOp`, construite par
-  `VerifiedOp::assume_verified` depuis `mx-crypto` ou des tests, entre dans le `Store`
-  (D-025).
-- **Format v1 provisoire** : modifiable sans compatibilité jusqu'à son gel à la fin de la
-  tranche 2, qui choisit les leviers de surcoût à partir des mesures de la tranche 1
-  (D-033, D-034).
+  l'opération (D-019, D-040 ; détail dans [FORMAT.md](FORMAT.md)). Trois **formes
+  canoniques** (D-018) :
+  - **forme `0` — signature unitaire** (`Envelope::Unit`, par défaut) : Ed25519 sur
+    `"mx/v1/sig-op" ‖ OpId` ;
+  - **forme `1` — lot entier** (`Envelope::Batch`) : N opérations (`1 ≤ N ≤ 1 024`) d'un
+    même auteur et la signature de leur racine de lot ; le récepteur recalcule la racine ;
+  - **forme `2` — lot avec preuve** (`Envelope::BatchProof`) : une opération, sa preuve
+    d'inclusion et la signature de la racine ; sert au relais d'une opération reçue en lot
+    entier, sans re-signer.
+- **Formes compressées sur le fil** (formes `3`, `4`, `5`) : selon le principe « compresser
+  le fil, pas la forme signée » (D-081), l'`OpId`, la racine de lot et la signature portent
+  toujours sur la forme canonique complète, reconstruite par le récepteur avant
+  vérification :
+  - **forme `3` — unitaire compressée** (`CompressedUnit`), **forme `4` — lot entier
+    compressé** (`CompressedBatch`, sans auteur mis en facteur, D-094) et **forme `5` — lot
+    avec preuve compressé** (`CompressedBatchProof`) ;
+  - leviers retenus : préfixe de parent de 16 o (D-084), empreinte d'auteur de 4 o (D-085),
+    identifiant court de nom de 8 o ou nom complet au choix par opération (D-086, D-092) ;
+  - résolution : trait pur `Resolver` dans `mx-core` (non un port) et dictionnaire de noms
+    local borné `NameDictionary` dans `mx-crypto` (D-093, D-103) ; les candidats ne sont
+    jamais crus sans vérification cryptographique, dans la limite de
+    `MAX_RESOLUTION_TRIES = 16` essais (D-102) ; un lot compressé résout aussi ses parents
+    internes parmi les entrées antérieures du même lot (D-104).
+- **Arbre de Merkle** : structure RFC 9162 sur SHA-256 (D-087), écrit dans `mx-crypto`,
+  feuille et nœud séparés par domaine, aucun nœud dupliqué (D-020, D-039).
+- **Vérification** : stricte (`verify_strict`, anti-malléabilité, équation sans cofacteur),
+  règle normative dans [FORMAT.md](FORMAT.md) et éprouvée par les vecteurs 100 à 111 de
+  l'errata RFC 8032 (D-083) ; la vérification groupée (`open_all`) vérifie en stricte chaque
+  signature, une à une (D-079) ; les clés d'ordre faible sont refusées. Seule une
+  `VerifiedOp`, construite par `VerifiedOp::assume_verified` depuis `mx-crypto` ou des
+  tests, entre dans le `Store` (D-025).
+- **Format v1** : spécifié octet par octet dans [FORMAT.md](FORMAT.md) (D-095) ; gelé en
+  fin de tranche 2 dès validation des cibles de surcoût (une `obs` de 64 o et un `state` à
+  2 parents de 32 o tiennent en signature unitaire, soit ≤ 196 o, D-033, D-034, D-080).
 
 ### 3.3 Classes
 
@@ -131,17 +153,22 @@ pour `Routine` (D-013).
 
 - Une paire Ed25519 par nœud ; `NodeId` = clé publique (32 octets).
 - Rien n'est stocké ni relayé sans vérification de signature.
-- **Registre de clés** (`mx-registry`, tranche 1, D-026 à D-029) :
+- **Registre de clés** (`mx-registry`, tranches 1 et 2, D-026 à D-029, D-074, D-085, D-098) :
   - l'**ancre de confiance** est une liste de clés d'administration fixée par la
-    configuration ; chacune suffit seule pour enrôler ou révoquer (D-027) ;
+    configuration ; chacune suffit seule pour enrôler ou révoquer (D-027) ; une clé
+    d'administration ne peut pas être enrôlée mais peut être révoquée (D-074) ;
   - **enrôlement** et **révocation** sont des opérations `state`, priorité `Flash`, sur
-    `/{theatre}/_mx/state/key/{empreinte de la clé sur 64 bits}`, la clé complète dans le
-    contenu ; la cellule `_mx` est réservée aux clés d'administration (D-029, D-098) ;
+    `/{theatre}/_mx/state/key/{empreinte de la clé sur 64 bits}` (théâtre d'au plus 8 o,
+    borne interne à `mx-registry`), la clé complète dans le contenu ; la cellule `_mx` est réservée
+    aux clés d'administration (D-029, D-098) ;
   - une révocation porte un **horizon de révocation** (HLC) : les opérations de la clé
     au-delà sont rejetées partout, y compris celles déjà reçues ; horizon 0 = coupure
-    totale ; une clé révoquée ne se réenrôle pas (D-026, D-028) ;
-  - le registre ne fait que croître et sa fusion est une union, donc convergente ;
-    requête unique : « la clé K est-elle autorisée pour une opération d'HLC h ? ».
+    totale, y compris pour un HLC 0 (D-074) ; une clé révoquée ne se réenrôle pas (D-026,
+    D-028) ;
+  - le registre ne fait que croître et sa fusion est une union, donc convergente ; il répond
+    à « la clé K est-elle autorisée pour une opération d'HLC h ? » (`is_authorized`) et
+    fournit les clés enrôlées correspondant à une empreinte d'auteur (`author_candidates`,
+    D-085) pour la résolution des formes compressées.
 - **Question ouverte (Q-1, reste)** : les droits par préfixe (`/t1/c42/...`). Le registre
   ne donne qu'une autorisation binaire par théâtre ; le port `AccessPolicy` est prévu à la
   tranche 5. Le branchement du registre dans le moteur (rejet à la réception, retrait de la
@@ -220,10 +247,10 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 
 | Crate | Responsabilité | Dépendances autorisées | Tranche |
 |---|---|---|---|
-| `mx-core` | types du domaine (`EntityName`, `Operation`, `Envelope`, `Attestation`, `VerifiedOp`, `OpMeta`, `Hlc`, `UnixMillis`, `Millis`, `DataClass`, `Priority`, `OpId`, `PublicKey`, `NodeId`, `Signature`), validation des noms, HLC, encodage et décodage canoniques de l'opération, de l'enveloppe et des valeurs génériques, `CodecError` (D-017, D-019, D-021, D-022) | `minicbor`, `thiserror` | 1 (déclarés en 0 dans `mx-model`) |
-| `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent | `mx-core` | 1 (déclarés en 0) |
-| `mx-crypto` | `Signer`, `OpId` (BLAKE3), signature unitaire, vérification stricte et groupée, arbre de Merkle, lot entier et lot avec preuve (D-018, D-020, D-024, D-079) | `mx-core`, `mx-ports`, `blake3`, `ed25519-dalek` 3 | 1 |
-| `mx-registry` | registre de clés : enrôlements, révocations, horizon, requête d'autorisation (D-026 à D-029) | `mx-core`, `mx-crypto` | 1 |
+| `mx-core` | types du domaine (`EntityName`, `Operation`, `Envelope`, `Attestation`, `VerifiedOp`, `OpMeta`, `Hlc`, `UnixMillis`, `Millis`, `DataClass`, `Priority`, `OpId`, `PublicKey`, `NodeId`, `Signature`), formes compressées et résolution (`CompressedOp`, `CompressedUnit`, `CompressedBatch`, `CompressedBatchProof`, `Resolver`, `AuthorFingerprint`, `ShortNameId`, `NameRef`, `ParentPrefix`), valeurs génériques (`Value`, `Map`), bornes (`MAX_NAME_LEN`, `MAX_PARENTS`, `MAX_DEPTH`, `MAX_BATCH_OPS`), validation des noms, HLC, encodage et décodage canoniques, `CodecError` (D-017, D-019, D-021, D-022, D-050, D-077, D-081, D-084 à D-086, D-091, D-092) | `minicbor`, `thiserror` | 1, 2 |
+| `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent ; figé en fin de tranche 1 (D-031, D-045, D-051, D-078) | `mx-core`, `thiserror` | 1 |
+| `mx-crypto` | `Signer`, `OpId` (SHA-256), signature unitaire, vérification stricte et groupée (`open_all`), arbre de Merkle RFC 9162 et preuves, lot entier et lot avec preuve, formes compressées 3 à 5 (compression et résolution, `MAX_RESOLUTION_TRIES`), `NameDictionary`, empreintes (`key_fingerprint`, `author_fingerprint`, `name_short_id`) (D-018, D-020, D-079, D-083 à D-087, D-093, D-094, D-098, D-102 à D-104) | `mx-core`, `mx-ports`, `sha2` (`default-features = false`), `ed25519-dalek` 3 (`fast`, `zeroize`), `thiserror` | 1, 2 |
+| `mx-registry` | registre de clés : enrôlements, révocations, horizon, empreinte 64 bits dans le nom (borne interne de 8 o sur le théâtre), requête d'autorisation (`is_authorized`) et candidats par empreinte d'auteur (`author_candidates`) (D-026 à D-029, D-074, D-085, D-098) | `mx-core`, `mx-crypto`, `thiserror` | 1, 2 |
 | `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports` | 3 |
 | `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-core`, `mx-ports` | 3 |
 | `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt` ; `mx-metrics` (6) ; `mx-link` (11) | 3, enrichi jusqu'à 11 |
@@ -250,19 +277,22 @@ sous `crates/` (D-072).
 `mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `mx-sync`, `mx-engine`,
 `mx-metrics`, `mx-link`) ne
 dépend de Zenoh, d'HYDRIS, d'un stockage précis ni d'un runtime asynchrone. La règle est une
-**liste blanche de crates externes par crate du cœur** (D-017) : `minicbor` et `thiserror`
-pour `mx-core`, `blake3` et `ed25519-dalek` pour `mx-crypto`, etc. Le même test vérifie que
-`VerifiedOp::assume_verified` n'est appelé que par `mx-crypto` et du code de test (D-025).
-Il est écrit à la tranche 1 (`xtask` ou `cargo deny`).
+**liste blanche de crates externes par crate du cœur** (D-017, D-035) : `minicbor` et
+`thiserror` pour `mx-core`, `thiserror` pour `mx-ports` et `mx-registry`, `sha2`
+(`default-features = false`), `ed25519-dalek` (`fast`, `zeroize`) et `thiserror` pour
+`mx-crypto` (D-087), etc. Le contrôle est en place via `xtask` (`check-deps`, qui vérifie
+aussi que `VerifiedOp::assume_verified` n'est appelé que par `mx-crypto` et du code de test,
+D-025 ; `check-core-lints` ; `check-hygiene`).
 
-À la tranche 0, les crates sont vides et ne déclarent encore aucune dépendance : le
-workspace refuse les dépendances inutilisées, et chacune est ajoutée par l'issue qui s'en
-sert.
+À la tranche 0, les crates étaient vides et ne déclaraient aucune dépendance : le workspace
+refuse les dépendances inutilisées (`cargo::unused_dependencies = "deny"`), et chacune est
+ajoutée par l'issue qui s'en sert.
 
 ### 4.2 Ports
 
 Source de vérité : [`crates/mx-ports/src/lib.rs`](../crates/mx-ports/src/lib.rs), où chaque
-trait est documenté. Contrat provisoire, figé à la tranche 1. Résumé :
+trait est documenté. Contrat **figé** à la fin de la tranche 1 (D-031, D-045, D-051,
+D-078). Résumé :
 
 ```rust
 // Pas de port Codec : l'encodage canonique est un ensemble de fonctions de mx-core
@@ -374,7 +404,9 @@ sequenceDiagram
   H-->>F: LocalWrite
   F->>E: LocalWrite(write, now)
   E->>S: heads(entity)
-  Note over E: Operation (parents = têtes, HLC)<br/>mx-core : encodage canonique, OpId = BLAKE3<br/>Signer::sign(contexte ‖ OpId)
+  Note over E: Operation (parents = têtes, au plus 3 ; HLC)
+  Note over E: mx-core encodage canonique ; OpId = SHA-256 (mx-crypto)
+  Note over E: Signer::sign(contexte ‖ OpId) ; compression éventuelle sur le fil (formes 3 à 5)
   E->>S: insert(VerifiedOp)
   Note over E: fusion CRDT (mx-crdt)
   E->>C: take_custody(meta, soi, now)
@@ -396,7 +428,12 @@ sequenceDiagram
   participant S as Store
   T-->>F: poll_recv() → (émetteur, trame)
   F->>E: FrameReceived
-  Note over E: mx-core : décodage (rejet du non-canonique)<br/>classe order ou cellule _mx de l'hôte → rejet (D-011, D-029)<br/>vérification stricte ou groupée (mx-crypto)<br/>registre : auteur autorisé à cet HLC (mx-registry)<br/>droits par préfixe (AccessPolicy, tranche 5)<br/>HLC ≤ maintenant + dérive max (D-022)
+  Note over E: mx-core décodage (rejet du non-canonique)
+  Note over E: forme compressée → résolution (dictionnaire, registre, journal, borne 16 essais)
+  Note over E: classe order ou cellule _mx de l'hôte → rejet (D-011, D-029)
+  Note over E: vérification stricte (verify_strict, unitaire ou une à une, mx-crypto)
+  Note over E: registre auteur autorisé à cet HLC (mx-registry) ; AccessPolicy (tranche 5)
+  Note over E: HLC ≤ maintenant + dérive max (D-022)
   alt parents absents
     Note over E: mise en attente, demande ciblée des parents
     E-->>F: Send(demande)

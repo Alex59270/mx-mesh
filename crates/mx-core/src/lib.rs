@@ -1,7 +1,7 @@
 //! Types du domaine et leur forme sur le fil : noms d'entité, opérations,
 //! horloge logique hybride, classes et priorités, clés publiques, attestations et
-//! enveloppe ; encodage et décodage canoniques de l'opération, de l'enveloppe et des
-//! valeurs génériques.
+//! enveloppe ; encodage et décodage canoniques de l'opération, de l'enveloppe, des
+//! formes compressées (avec le trait [`Resolver`]) et des valeurs génériques.
 //!
 //! L'encodage est un ensemble de fonctions, pas un port. Aucune entrée-sortie.
 #![forbid(unsafe_code)]
@@ -188,7 +188,7 @@ pub enum DataClass {
 }
 
 impl DataClass {
-    /// Code sur le fil.
+    /// Code sur le fil : `0` pour `Obs`, `1` pour `State`, `2` pour `Order`.
     pub const fn code(self) -> u8 {
         match self {
             Self::Obs => 0,
@@ -216,7 +216,6 @@ impl TryFrom<u8> for DataClass {
 #[error("code sur le fil inconnu : {0}")]
 pub struct UnknownCode(pub u8);
 
-///
 /// L'ordre dérivé suit la déclaration : `Routine` < `Immediate` < `Flash`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Priority {
@@ -229,7 +228,7 @@ pub enum Priority {
 }
 
 impl Priority {
-    /// Code sur le fil.
+    /// Code sur le fil : `0` pour `Routine`, `1` pour `Immediate`, `2` pour `Flash`.
     pub const fn code(self) -> u8 {
         match self {
             Self::Routine => 0,
@@ -313,8 +312,12 @@ pub enum Attestation {
 }
 
 /// Unité sur le fil qui porte une opération ou un lot avec son attestation, sous trois
-/// formes. Rien n'y est vérifié : `mx-crypto` en tire des
+/// formes canoniques (0, 1 et 2). Rien n'y est vérifié : `mx-crypto` en tire des
 /// [`VerifiedOp`].
+///
+/// Les champs étant publics, une enveloppe construite à la main n'est pas validée,
+/// contrairement à [`Envelope::decode`]. Pour les formes compressées (3, 4 et 5), voir
+/// [`CompressedUnit`], [`CompressedBatch`] et [`CompressedBatchProof`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Envelope {
     /// Signature unitaire (forme 0).
@@ -414,11 +417,15 @@ pub struct OpMeta {
     pub encoded_len: usize,
 }
 
-/// Échec de décodage.
+/// Échec d'encodage, de décodage ou de validation de forme sur le fil.
+///
+/// Couvre le décodage des formes canoniques et compressées, l'encodage de [`Value::encode`]
+/// ainsi que la construction de [`CompressedBatch::new`] et [`CompressedBatchProof::new`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CodecError {
-    /// Les octets ne forment pas une opération, ou pas une valeur générique.
+    /// Octets mal formés : CBOR illisible, structure inattendue ([`Operation`], [`Envelope`],
+    /// formes compressées ou [`Value`]), ou champ de longueur fixe invalide.
     #[error("octets mal formés")]
     Malformed,
     /// CBOR lisible mais pas sous la forme canonique : rejeté.

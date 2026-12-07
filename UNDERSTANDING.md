@@ -2,7 +2,7 @@
 
 > The rest of the repository (decisions, plan, glossary) is written in French.
 
-> Entry point for a new collaborator: what the project does, why, with which technologies, and in which order to read the rest. The reference documents take precedence in case of discrepancy: decisions (`docs/DECISIONS.md`), plan (`docs/PLAN.md`), format (`docs/FORMAT.md`, to come in slice (tranche) 2).
+> Entry point for a new collaborator: what the project does, why, with which technologies, and in which order to read the rest. The reference documents take precedence in case of discrepancy: decisions (`docs/DECISIONS.md`), plan (`docs/PLAN.md`), format ([docs/FORMAT.md](docs/FORMAT.md)).
 
 ## 1. In one sentence
 
@@ -31,22 +31,22 @@ Common tools (synchronised databases, message queues) assume a reachable server 
 
 | Idea | In plain terms | Technology | Where in the code |
 |---|---|---|---|
-| **Entity name** | Each piece of data has an address: `/theatre/cell/class/type/id` | — | `crates/mx-core/src/lib.rs` (`EntityName`) |
+| **Entity name** | Each piece of data has an address: `/theatre/cell/class/type/id` (at most 40 bytes, `MAX_NAME_LEN = 40`, D-092) | — | `crates/mx-core/src/lib.rs` (`EntityName`) |
 | **Class** | `obs`: only the latest value counts (a position); `state`: must never be lost; `order`: forbidden | — | `DataClass` |
 | **Operation** | A signed write: the logbook line | — | `crates/mx-core/src/operation.rs` |
-| **Hash (OpId)** | Identifier computed from the content, never transmitted, so it cannot be forged | SHA-256 (D-087; BLAKE3 in slice 1) | `crates/mx-crypto/src/unit.rs` |
+| **Hash (OpId)** | Identifier computed from the content, never transmitted, so it cannot be forged | SHA-256 (D-087) | `crates/mx-crypto/src/hash.rs`, `unit.rs` |
 | **Signature** | Proves who wrote it; nobody can write in another's name | Ed25519, `verify_strict` | `crates/mx-crypto/src/unit.rs`, `signer.rs` |
 | **Canonical form** | Only one way to encode an operation, otherwise two nodes would compute two hashes | Canonical CBOR (RFC 8949) | `crates/mx-core/src/value.rs` |
-| **Batch** | Sign once the root of a hash tree instead of signing each operation | Merkle tree (RFC 9162) | `crates/mx-crypto/src/merkle.rs`, `batch.rs` |
+| **Batch** | Sign once the root of a hash tree instead of signing each operation | Merkle tree (RFC 9162) | `crates/mx-crypto/src/merkle.rs`, `batch.rs`, `compressed_batch.rs` |
 | **Logical clock** | Orders events even when clocks drift; this is not proof of date | HLC (hybrid logical clock) | `crates/mx-core/src/hlc.rs` |
-| **Key registry** | List of authorised keys: enrolments and revocations signed by administration keys | Growing set (simple CRDT) | `crates/mx-registry/src/lib.rs` |
+| **Key registry** | List of authorised keys: enrolments and revocations signed by administration keys (`key_fingerprint`, D-098; `author_candidates`, D-085) | Growing set (simple CRDT) | `crates/mx-registry/src/lib.rs` |
 | **Revocation horizon** | After a key is captured, its writes before an instant stay valid; its later writes are rejected everywhere | — | `mx-registry` (D-028) |
 | **Causal log** | Each `state` cites the writes it knew: we know who wrote after whom | DAG per entity | `mx-dag` (slice 3) |
 | **Conflict-free merge** | Two concurrent writes merge the same way on every node | CRDT (LWW, OR-map, OR-set by deltas) | `mx-crdt` (slice 4) |
 | **Priorities** | `Flash` > `Immediate` > `Routine`: the urgent goes first | Strict priority with reserve | `mx-sched` (slice 5) |
 | **Custody** | "Custodian" nodes keep and re-emit `state` data: data does not die with its author | Custody by k custodians | `mx-custody` (slices 5 to 7) |
 | **Catch-up** | After a cut-off, compare range summaries to find differences quickly | Range reconciliation | `mx-sync` (slice 6) |
-| **Wire compression** | On the wire, the author, parents and name are abbreviated; the signature always covers the full form | Name dictionary, prefixes (D-081 to D-086) | slice 2 |
+| **Wire compression** | On the wire, the author, parents and name are abbreviated; the signature always covers the full form | Name dictionary, prefixes (D-081, D-084–D-086, D-092–D-094, D-102–D-104) | `crates/mx-core/src/compressed.rs`, `crates/mx-crypto/src/{compressed,compressed_batch,names}.rs`, `crates/mx-registry/src/lib.rs` |
 
 Exact definitions: `GLOSSARY.md`. Why each choice was made: `docs/DECISIONS.md` (D-NNN).
 
@@ -57,19 +57,22 @@ Exact definitions: `GLOSSARY.md`. Why each choice was made: `docs/DECISIONS.md` 
  the host writes                                   packet received
    │                                                 │
    ▼                                                 ▼
- name + HLC + parents                              strict decoding (canonical form only)
+ name + HLC + parents                              strict decoding (canonical CBOR only)
    │                                                 │
    ▼                                                 ▼
- hash (OpId) + signature                           rejection of `order` and of the `_mx` cell
+ hash (OpId) + signature                           if compressed: resolve (dictionary, registry,
+   │                                                 │   log → canonical form)
+   ▼                                                 ▼
+ log + CRDT merge                                  rejection of `order` and of the `_mx` cell
    │                                                 │
    ▼                                                 ▼
- log + CRDT merge                                  signature verified
+ custody, priority queue                           signature verified (always on canonical form)
    │                                                 │
    ▼                                                 ▼
- custody, priority queue                           registry: key authorised at this HLC?
-   │                                                 │
-   ▼                                                 ▼
- sent when a link has room                         HLC not too far ahead? parents known?
+ optional wire compression,                        registry: key authorised at this HLC?
+ sent when a link has room                           │
+                                                     ▼
+                                                   HLC not too far ahead? parents known?
                                                      │
                                                      ▼
                                                    log + merge, then the host is notified
@@ -94,14 +97,14 @@ Detail: `docs/ARCHITECTURE.md` §5.
 
 The core reads **neither the network, nor the disk, nor the clock**: it receives events and returns actions. This is **hexagonal architecture** (ports and adapters, D-002).
 
-Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`) where a seed replays exactly the same cut-off scenario. A bug found once can be reproduced at will. An in-house tool (`cargo run -p xtask -- check-deps`) forbids the core from depending on Zenoh, an async runtime or a storage backend.
+Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`) where a seed replays exactly the same cut-off scenario. A bug found once can be reproduced at will. An in-house tool (`cargo run -p xtask -- check-deps`) forbids the core from depending on Zenoh, an async runtime or a storage backend, while `check-core-lints` enforces the no-panic rules in the core and `check-hygiene` checks workspace hygiene.
 
 ## 6. Where the project stands
 
 | Slice | Content | Status |
 |---|---|---|
 | 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
-| 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | in progress (PRD #75) |
+| 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | in progress (PRD #75): primitives implemented, `docs/FORMAT.md` written; final slice 2 measurement (D-080, D-096) remains before freezing format v1 |
 | 3 to 6 | Log, CRDT, priorities and custody, reconciliation and simulator | to come |
 | 11, 7, 8 | Link supervision, disk storage, Zenoh transport | to come |
 | 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
@@ -123,9 +126,9 @@ Execution order and measurements of each slice: `docs/PLAN.md` §1. The crates f
 
 1. This file, then `README.md` to run the local CI, then the course [`docs/course/`](docs/course/README.md): one chapter per technology, with the crate map.
 2. `GLOSSARY.md`: the vocabulary, to keep open.
-3. `docs/ARCHITECTURE.md` §1 to §5: the model and the flows.
-4. The code of `mx-core` then `mx-crypto`, with their tests (`crates/*/tests`): the tests show usage better than the docs do.
-5. `crates/mx-crypto/examples/surcout/`: the tool that measures the real size of envelopes (`cargo run -p mx-crypto --example surcout`).
+3. `docs/ARCHITECTURE.md` §1 to §5 (the model and the flows) and [`docs/FORMAT.md`](docs/FORMAT.md) (the byte-for-byte normative wire specification).
+4. The per-crate READMEs (`crates/mx-core/README.md`, `crates/mx-crypto/README.md`, `crates/mx-ports/README.md`, `crates/mx-registry/README.md`), then the code of `mx-core` and `mx-crypto` with their tests (`crates/*/tests`): the tests show usage better than the docs do.
+5. The measurement examples: `crates/mx-crypto/examples/surcout/` (`cargo run -p mx-crypto --example surcout`, real envelope sizes) and `crates/mx-core/examples/etude_hlc/` (`cargo run --release -p mx-core --example etude_hlc`, HLC drift study).
 6. `docs/PLAN.md` and the parent issue of the current slice, before taking a ticket.
 7. `docs/DECISIONS.md` as needed: search for the D-NNN cited in the code or in an issue.
 

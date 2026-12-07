@@ -9,8 +9,9 @@ use crate::unit::{op_id, signed_message, verify_strict};
 pub(crate) const AUTHOR_FINGERPRINT_CONTEXT: &str = "mx/v1/author-fp";
 pub(crate) const NAME_ID_CONTEXT: &str = "mx/v1/name-id";
 
-/// Nombre maximal de combinaisons (nom, auteur, parents) que l'ouverture essaie : le produit
-/// des nombres de candidats de chaque référence.
+/// Nombre maximal de combinaisons (nom, auteur, parents) que l'ouverture essaie : produit des
+/// nombres de candidats de chaque référence en formes 3 et 5, et taille de la frontière
+/// courante (parents internes compris) à chaque étape en forme 4.
 pub const MAX_RESOLUTION_TRIES: usize = 16;
 
 /// Empreinte de 4 octets d'une clé d'auteur : les premiers octets de SHA-256 de
@@ -26,7 +27,7 @@ pub fn author_fingerprint(key: &PublicKey) -> AuthorFingerprint {
 }
 
 /// Identifiant court d'un nom : les 8 premiers octets de SHA-256 de `"mx/v1/name-id" ‖ texte
-/// du nom`.
+/// du nom` (`/` initial compris).
 #[must_use]
 pub fn name_short_id(name: &EntityName) -> ShortNameId {
     let digest = domain_hash(NAME_ID_CONTEXT, &[name.as_str().as_bytes()]);
@@ -101,17 +102,20 @@ pub fn compress_short(envelope: &Envelope) -> Result<CompressedUnit, CompressErr
 }
 
 /// Ouvre une forme compressée : demande au résolveur les candidats du nom (s'il est court), de
-/// l'auteur et de chaque parent, écarte les noms d'une autre classe que celle du fil,
-/// reconstruit la forme canonique de chaque combinaison et garde celle dont la signature est
-/// valide pour `verify_strict`. L'`OpId` et l'attestation sont ceux que [`open`](crate::open)
-/// rendrait sur la forme canonique.
+/// l'auteur et de chaque parent, écarte les noms d'une autre classe que celle du fil ainsi que
+/// les combinaisons de parents non strictement croissantes, reconstruit la forme canonique de
+/// chaque combinaison restante et garde celle dont la signature est valide pour
+/// `verify_strict`. L'`OpId` et l'attestation sont ceux que [`open`](crate::open) rendrait sur
+/// la forme canonique.
 ///
 /// # Errors
 ///
-/// [`ResolveError::Unresolved`] si une référence n'a aucun candidat (un identifiant court est
-/// inconnu quand le résolveur ne donne aucun nom) ;
-/// [`ResolveError::TooManyCandidates`] si le produit des nombres de candidats dépasse
-/// [`MAX_RESOLUTION_TRIES`], sans rien vérifier ; [`ResolveError::InvalidSignature`] si aucune
+/// [`ResolveError::Unresolved`] si une référence n'a aucun candidat (vérifié avant
+/// [`ResolveError::TooManyCandidates`] ; un identifiant court est inconnu quand le résolveur
+/// ne donne aucun nom) ; [`ResolveError::TooManyCandidates`] si le produit des nombres de
+/// candidats dépasse [`MAX_RESOLUTION_TRIES`], sans rien vérifier ;
+/// [`ResolveError::Operation`] si une opération reconstruite viole un invariant de
+/// [`Operation::new`](mx_core::Operation::new) ; [`ResolveError::InvalidSignature`] si aucune
 /// combinaison ne vérifie, y compris quand une clé candidate est refusée.
 #[must_use = "une forme compressée non ouverte n'est pas vérifiée"]
 pub fn open_compressed(

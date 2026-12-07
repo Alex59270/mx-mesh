@@ -93,7 +93,7 @@ pub fn seal_batch(ops: &[Operation], signer: &impl Signer) -> Result<Envelope, S
 }
 
 /// Scelle un lot comme [`seal_batch`], puis en tire l'opération à `position` seule en
-/// enveloppe de forme 2 : son chemin d'authentification et la signature de la racine du lot.
+/// enveloppe de forme 2 : sa preuve d'inclusion et la signature de la racine du lot.
 ///
 /// # Errors
 ///
@@ -137,7 +137,7 @@ pub fn seal_batch_proof(
 /// [`OpenError::MixedAuthors`] pour un lot à plusieurs auteurs ;
 /// [`OpenError::DuplicateOpId`] ; [`OpenError::Key`] si la clé de l'auteur est refusée ;
 /// [`OpenError::InvalidSignature`] si la signature ne porte pas sur
-/// `"mx/v1/sig-batch-root" ‖ N ‖ racine`.
+/// `"mx/v1/sig-batch-root" ‖ N (u32 gros-boutiste) ‖ racine`.
 #[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
 pub fn open_batch(envelope: Envelope) -> Result<Vec<VerifiedOp>, OpenError> {
     let Envelope::Batch {
@@ -197,7 +197,8 @@ pub fn open_batch(envelope: Envelope) -> Result<Vec<VerifiedOp>, OpenError> {
 /// dans le lot ou si le nombre de frères n'est pas celui du chemin de (position, N) ;
 /// [`OpenError::Key`] si la clé de l'auteur est
 /// refusée ; [`OpenError::InvalidSignature`] si la signature ne porte pas sur
-/// `"mx/v1/sig-batch-root" ‖ N ‖ racine` pour la racine que donne la preuve.
+/// `"mx/v1/sig-batch-root" ‖ N (u32 gros-boutiste) ‖ racine` pour la racine que donne la
+/// preuve.
 #[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
 pub fn open_proof(envelope: Envelope) -> Result<VerifiedOp, OpenError> {
     let Envelope::BatchProof {

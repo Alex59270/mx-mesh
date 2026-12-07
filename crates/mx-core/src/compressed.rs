@@ -29,6 +29,7 @@ pub enum NameRef {
 pub struct ParentPrefix(pub [u8; 16]);
 
 impl OpId {
+    /// Les 16 premiers octets de l'identifiant.
     #[must_use]
     pub fn prefix(&self) -> ParentPrefix {
         let mut prefix = [0; 16];
@@ -76,6 +77,10 @@ pub struct CompressedOp {
 impl CompressedOp {
     /// Compresse `op` : `name` est son nom complet ou l'identifiant court de ce nom, et
     /// `author` l'empreinte de la clé de son auteur, que `mx-crypto` calcule.
+    ///
+    /// Ne vérifie pas l'accord entre `name` (lorsqu'il est [`NameRef::Full`]) et `op`, et
+    /// recopie toujours `op.class()` ; un désaccord de classe est rejeté au décodage par
+    /// [`CodecError::ClassMismatch`].
     #[must_use]
     pub fn new(op: &Operation, name: NameRef, author: AuthorFingerprint) -> Self {
         Self {
@@ -106,6 +111,9 @@ impl CompressedOp {
     }
 
     /// Forme canonique de l'opération, une fois le nom, l'auteur et les parents résolus.
+    ///
+    /// La classe de l'[`Operation`] construite provient de `name`, sans vérifier l'égalité
+    /// avec [`self.class()`](Self::class).
     ///
     /// # Errors
     ///
@@ -231,6 +239,10 @@ pub struct CompressedUnit {
 impl CompressedUnit {
     /// Compresse `op` : `name` est son nom complet ou l'identifiant court de ce nom, et
     /// `author` l'empreinte de la clé de son auteur, que `mx-crypto` calcule.
+    ///
+    /// Ne vérifie pas l'accord entre `name` (lorsqu'il est [`NameRef::Full`]) et `op`, et
+    /// recopie toujours `op.class()` ; un désaccord de classe est rejeté au décodage par
+    /// [`CodecError::ClassMismatch`].
     #[must_use]
     pub fn new(
         op: &Operation,
@@ -265,6 +277,9 @@ impl CompressedUnit {
     }
 
     /// Forme canonique de l'opération, une fois le nom, l'auteur et les parents résolus.
+    ///
+    /// La classe de l'[`Operation`] construite provient de `name`, sans vérifier l'égalité
+    /// avec [`self.class()`](Self::class).
     ///
     /// # Errors
     ///
@@ -350,6 +365,8 @@ pub struct CompressedBatch {
 }
 
 impl CompressedBatch {
+    /// Construit un lot compressé contenant de 1 à [`MAX_BATCH_OPS`] entrées.
+    ///
     /// # Errors
     ///
     /// [`CodecError::BatchSize`] si `entries` est vide ou dépasse [`MAX_BATCH_OPS`].
@@ -386,10 +403,14 @@ impl CompressedBatch {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] ;
-    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
-    /// [`CodecError::BatchSize`] ; celles du décodage d'une entrée, qui sont celles de
-    /// [`CompressedUnit::decode`] hors la signature.
+    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] (dont une empreinte, un
+    /// préfixe, un identifiant court ou une signature de mauvaise longueur) ;
+    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] pour l'enveloppe ;
+    /// [`CodecError::BatchSize`] si le lot est vide ou dépasse [`MAX_BATCH_OPS`] ; pour chaque
+    /// entrée [`CompressedOp`], [`CodecError::Name`], [`CodecError::UnknownClassCode`],
+    /// [`CodecError::UnknownPriorityCode`], [`CodecError::ClassMismatch`],
+    /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
+    /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let Value::Array(fields) = Value::decode(bytes)? else {
             return Err(CodecError::Malformed);
@@ -413,8 +434,8 @@ impl CompressedBatch {
     }
 }
 
-/// Lot avec preuve sous sa forme compressée : une [`CompressedOp`], son chemin
-/// d'authentification et la signature de la racine du lot.
+/// Lot avec preuve sous sa forme compressée : une [`CompressedOp`], sa preuve d'inclusion et
+/// la signature de la racine du lot.
 ///
 /// Forme sur le fil : `[1, 5, entrée, position, N, [frères], signature de la racine]`. La
 /// position est dans le lot et le nombre de frères est celui du chemin RFC 9162 de
@@ -429,6 +450,8 @@ pub struct CompressedBatchProof {
 }
 
 impl CompressedBatchProof {
+    /// Construit un lot avec preuve compressé dont la forme est validée par [`proof_path_len`].
+    ///
     /// # Errors
     ///
     /// [`CodecError::ProofShape`] si N est hors de 1 à [`MAX_BATCH_OPS`], si `position` n'est
@@ -499,10 +522,14 @@ impl CompressedBatchProof {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] ;
-    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
-    /// [`CodecError::ProofShape`] ; celles du décodage d'une entrée, qui sont celles de
-    /// [`CompressedUnit::decode`] hors la signature.
+    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] (dont une empreinte, un
+    /// préfixe, un identifiant court, un frère ou une signature de mauvaise longueur) ;
+    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] pour l'enveloppe ;
+    /// [`CodecError::ProofShape`] si la position, N ou le nombre de frères sont incohérents ;
+    /// pour l'entrée [`CompressedOp`], [`CodecError::Name`], [`CodecError::UnknownClassCode`],
+    /// [`CodecError::UnknownPriorityCode`], [`CodecError::ClassMismatch`],
+    /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
+    /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let Value::Array(fields) = Value::decode(bytes)? else {
             return Err(CodecError::Malformed);

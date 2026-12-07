@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 pub(crate) const LEAF_CONTEXT: &str = "mx/v1/merkle-leaf";
 pub(crate) const NODE_CONTEXT: &str = "mx/v1/merkle-node";
 
-/// Racine d'un arbre de Merkle (RFC 9162 §2.1) et, pour chaque feuille, son chemin
-/// d'authentification, de la feuille vers la racine.
+/// Racine d'un arbre de Merkle (RFC 9162 §2.1) et, pour chaque feuille, sa preuve
+/// d'inclusion (hachages frères de la feuille vers la racine).
 pub(crate) struct Tree {
     pub(crate) root: [u8; 32],
     pub(crate) paths: Vec<Vec<[u8; 32]>>,

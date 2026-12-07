@@ -52,7 +52,6 @@ impl Operation {
         &self.parents
     }
 
-    /// Horodatage logique hybride de l'écriture.
     pub fn hlc(&self) -> Hlc {
         self.hlc
     }

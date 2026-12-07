@@ -56,6 +56,9 @@ pub enum Destination {
     Broadcast,
 }
 
+/// Opération prête à être mise en file pour émission.
+///
+/// Invariant attendu : `meta.encoded_len == bytes.len()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {
     pub meta: OpMeta,
@@ -111,6 +114,8 @@ pub struct EntityUpdate {
     pub entity: EntityName,
     /// HLC le plus récent pris en compte dans la valeur.
     pub hlc: Hlc,
+    /// Contenu opaque de la dernière observation pour `obs`, ou état fusionné du CRDT pour
+    /// `state`.
     pub value: Vec<u8>,
 }
 
@@ -191,7 +196,8 @@ pub trait Store {
     /// [`StoreError`] si le stockage échoue.
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError>;
 
-    /// Dernière observation retenue pour l'entité, selon l'ordre `(hlc, author)`.
+    /// Dernière observation retenue pour l'entité, selon l'ordre `(hlc, author)` (départagé
+    /// par [`OpId`] à même HLC et même auteur).
     ///
     /// # Errors
     ///
@@ -239,10 +245,12 @@ pub trait CustodyPolicy {
     /// écriture locale). Si oui, arme sa réémission à partir de `now`.
     fn take_custody(&mut self, op: &OpMeta, from: &NodeId, now: Millis) -> bool;
 
-    /// Enregistre l'acquittement de `op` par `by`.
+    /// Acquittement de proche en proche par le voisin `by` : arrête la réémission de `op` vers
+    /// ce voisin (distinct d'un accusé de garde).
     fn on_ack(&mut self, op: &OpId, by: &NodeId);
 
-    /// Opérations dont la réémission est échue à `now`.
+    /// Opérations dont la réémission est échue à `now` ; met à jour les échéances internes de
+    /// réémission.
     fn due_for_retransmit(&mut self, now: Millis) -> Vec<OpId>;
 }
 
@@ -287,7 +295,9 @@ pub trait Transport {
     ///
     /// # Errors
     ///
-    /// [`TransportError`] si la trame ne peut pas être émise.
+    /// [`TransportError::Unreachable`] si le destinataire est injoignable ;
+    /// [`TransportError::FrameTooLarge`] si la trame dépasse la taille acceptée par le lien
+    /// sans fragmentation ; [`TransportError::Closed`] si le transport est fermé.
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError>;
 
     /// Rend une trame reçue, s'il y en a une, avec l'émetteur annoncé par le lien.

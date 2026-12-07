@@ -49,7 +49,7 @@ impl fmt::Display for KeyFingerprint {
     }
 }
 
-/// Empreinte de `key` : les premiers octets de SHA-256 de `"mx/v1/key-name" ‖ clé`.
+/// Empreinte de `key` : les 8 premiers octets de SHA-256 de `"mx/v1/key-name" ‖ clé`.
 #[must_use]
 pub fn key_fingerprint(key: &PublicKey) -> KeyFingerprint {
     let digest = domain_hash(KEY_NAME_CONTEXT, &[&key.0]);

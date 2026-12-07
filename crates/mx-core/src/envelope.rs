@@ -10,6 +10,9 @@ pub const MAX_BATCH_OPS: usize = 1_024;
 
 impl Envelope {
     /// Forme canonique : `[1, forme, …]`, l'opération imbriquée comme tableau.
+    ///
+    /// Sérialise les champs publics tels quels, sans revalider les bornes de lot ni la forme
+    /// de la preuve (contrairement à [`Envelope::decode`]).
     pub fn encode(&self) -> Vec<u8> {
         let head = |form| vec![Value::Unsigned(ENVELOPE_VERSION), Value::Unsigned(form)];
         let signature = |signature: &Signature| Value::Bytes(signature.0.to_vec());
@@ -162,10 +165,10 @@ impl Envelope {
     }
 }
 
-/// Longueur du chemin d'authentification RFC 9162 §2.1.3 de la feuille `position` dans un
-/// lot de `batch_size` : `None` si `batch_size` est hors de 1 à [`MAX_BATCH_OPS`] ou si
-/// `position` n'est pas dans le lot. Seule source de cette règle : le décodage et la
-/// vérification des preuves l'appellent toutes deux.
+/// Nombre de hachages frères de la preuve d'inclusion RFC 9162 §2.1.3 de la feuille
+/// `position` dans un lot de `batch_size` : `None` si `batch_size` est hors de 1 à
+/// [`MAX_BATCH_OPS`] ou si `position` n'est pas dans le lot. Seule source de cette règle : le
+/// décodage et la vérification des preuves l'appellent toutes deux.
 #[must_use]
 pub fn proof_path_len(position: u32, batch_size: u32) -> Option<usize> {
     if position >= batch_size || usize::try_from(batch_size).ok()? > MAX_BATCH_OPS {

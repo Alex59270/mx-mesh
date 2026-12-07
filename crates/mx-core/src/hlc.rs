@@ -24,12 +24,14 @@ const MAX_MILLIS: u64 = u64::MAX >> COUNTER_BITS;
 pub struct UnixMillis(pub u64);
 
 impl Hlc {
-    /// Construit un HLC à partir de sa représentation brute sur le fil.
+    /// Construit un HLC à partir de sa valeur brute sur le fil : 48 bits de millisecondes Unix
+    /// de poids fort, 16 bits de compteur de poids faible.
     pub const fn from_raw(raw: u64) -> Self {
         Self(raw)
     }
 
-    /// Représentation brute sur le fil.
+    /// Valeur brute sur le fil : 48 bits de millisecondes Unix de poids fort, 16 bits de
+    /// compteur de poids faible.
     pub const fn to_raw(self) -> u64 {
         self.0
     }
