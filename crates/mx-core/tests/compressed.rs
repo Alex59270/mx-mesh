@@ -139,14 +139,12 @@ fn the_valid_fields_decode() {
 }
 
 #[test]
-fn up_to_three_parents_are_accepted_and_equal_prefixes_too() {
+fn up_to_three_strictly_increasing_parents_are_accepted() {
     for count in 0..=3_u8 {
         let list = (1..=count).map(|n| vec![n; 16]).collect();
         let unit = decode_fields(with(3, prefixes(list))).expect("décodage");
         assert_eq!(unit.parents().len(), usize::from(count));
     }
-    let twice = decode_fields(with(3, prefixes(vec![vec![2; 16], vec![2; 16]]))).expect("égaux");
-    assert_eq!(twice.parents().len(), 2);
 }
 
 #[test]
@@ -233,6 +231,11 @@ fn a_malformed_compressed_unit_is_refused_with_a_typed_error() {
         (
             "parents non triés",
             with(3, prefixes(vec![vec![2; 16], vec![1; 16]])),
+            CodecError::UnsortedParents,
+        ),
+        (
+            "parents égaux",
+            with(3, prefixes(vec![vec![1; 16], vec![1; 16]])),
             CodecError::UnsortedParents,
         ),
         (
@@ -346,6 +349,10 @@ fn the_rules_that_do_not_need_the_name_still_hold_with_a_short_name() {
     );
     assert_eq!(
         short(3, prefixes(vec![vec![2; 16], vec![1; 16]])),
+        Err(CodecError::UnsortedParents)
+    );
+    assert_eq!(
+        short(3, prefixes(vec![vec![1; 16], vec![1; 16]])),
         Err(CodecError::UnsortedParents)
     );
     let obs = decode_fields({
