@@ -64,7 +64,7 @@ pub fn key_fingerprint(key: &PublicKey) -> KeyFingerprint {
 mod tests {
     use super::*;
     use crate::batch::SIG_BATCH_ROOT_CONTEXT;
-    use crate::compressed::AUTHOR_FINGERPRINT_CONTEXT;
+    use crate::compressed::{AUTHOR_FINGERPRINT_CONTEXT, NAME_ID_CONTEXT};
     use crate::merkle::{LEAF_CONTEXT, NODE_CONTEXT};
     use crate::unit::{OP_ID_CONTEXT, SIG_OP_CONTEXT};
 
@@ -78,6 +78,7 @@ mod tests {
             SIG_BATCH_ROOT_CONTEXT,
             KEY_NAME_CONTEXT.as_bytes(),
             AUTHOR_FINGERPRINT_CONTEXT.as_bytes(),
+            NAME_ID_CONTEXT.as_bytes(),
         ];
         for (at, a) in contexts.iter().enumerate() {
             for (other, b) in contexts.iter().enumerate() {

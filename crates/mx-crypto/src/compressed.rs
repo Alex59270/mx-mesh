@@ -99,9 +99,10 @@ pub fn compress_short(envelope: &Envelope) -> Result<CompressedUnit, CompressErr
 }
 
 /// Ouvre une forme compressée : demande au résolveur les candidats du nom (s'il est court), de
-/// l'auteur et de chaque parent, écarte les noms d'une autre classe que celle du fil, reconstruit la forme canonique de chaque combinaison et garde celle dont la
-/// signature est valide pour `verify_strict`. L'`OpId` et l'attestation sont ceux que
-/// [`open`](crate::open) rendrait sur la forme canonique.
+/// l'auteur et de chaque parent, écarte les noms d'une autre classe que celle du fil,
+/// reconstruit la forme canonique de chaque combinaison et garde celle dont la signature est
+/// valide pour `verify_strict`. L'`OpId` et l'attestation sont ceux que [`open`](crate::open)
+/// rendrait sur la forme canonique.
 ///
 /// # Errors
 ///

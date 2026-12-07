@@ -237,10 +237,9 @@ _À éviter_ : index d'auteur (ancien nom, attribué par le registre dans D-034)
 **Résolveur** (`Resolver`) :
 Trait pur de `mx-core`, qui n'est pas un port : donne les candidats d'un identifiant court de
 nom (dictionnaire), d'une empreinte d'auteur (clés enrôlées) et d'un préfixe de parent
-(journal). Ses candidats ne sont jamais crus :
-l'ouverture de la forme compressée les essaie un à un, au plus 16 combinaisons (nom, auteur,
-parents), et garde celui
-dont la signature est valide (D-081, D-084, D-085).
+(journal). Ses candidats ne sont jamais crus : l'ouverture de la forme compressée les essaie un
+à un, au plus 16 combinaisons (nom, auteur, parents), et garde celui dont la signature est
+valide (D-081, D-084, D-085).
 _À éviter_ : registre (le registre n'en fournit que les clés), index
 
 **Préfixe de parent** :
