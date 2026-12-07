@@ -15,3 +15,8 @@ proptest.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "etude_hlc"
+path = "examples/etude_hlc/main.rs"
+test = true
