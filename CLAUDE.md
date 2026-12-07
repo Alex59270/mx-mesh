@@ -29,6 +29,8 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    dont le rouge n'est ni prouvé ni justifié est une remarque bloquante. Verdict :
    APPROUVÉ (aucun bloquant ni important), ou les remarques classées bloquant / important /
    mineur dans chaque axe ; les mineurs sont notés dans la PR, sans nouveau tour.
+   Chaque verdict, APPROUVÉ compris, est posté en commentaire de la PR avec le SHA relu
+   (« code-review : APPROUVÉ @<sha> », les deux axes, les mineurs) ; pas de fusion sans lui (D-109).
    Puis contrôle `git status --porcelain` (voir Contrôles).
 6. **Correction** : retour à 3 avec les remarques bloquantes et importantes, puis nouvelle
    relecture du seul delta (point fixe : le dernier commit relu).

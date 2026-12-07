@@ -2277,3 +2277,88 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : aucun octet ne change pour un encodage valide (l'émetteur trie déjà) ; le
   récepteur vérifie l'ordre au lieu de trier. Correction dans #131, avec la clé publique
   canonique de D-083, que le code n'imposait pas.
+
+## D-106 : conclusion de l'essai Zenoh (D-048) : contrôle passé, trame de lien de 242 o
+
+- **Statut** : acceptée (2026-12-07, cadrage du gel, chantier A)
+- **Contexte** : D-048 demande à l'orchestrateur de conclure l'essai Zenoh avant le gel ; la
+  conclusion n'était pas écrite (`docs/RESULTATS.md`, essai Zenoh). Mesure : 10 à 65 o ajoutés
+  par Zenoh, contre « environ 5 o » attendus ; en-tête de transport complet de 38 à 93 o ; aucune
+  fragmentation dans la configuration par défaut ; l'expression de clé ne part en texte que si
+  le récepteur s'abonne par motif générique.
+- **Décision** :
+  - pas d'alerte au sens de D-048 : le format v1 est gelé sur le budget de trame de 200 o
+    (D-046) ;
+  - la trame de lien nécessaire pour le cas de référence, **242 o** (238 à 293 o selon la
+    variante), est reportée dans `docs/ARCHITECTURE.md` §2 et R-6 ; « environ 5 o » est corrigé
+    dans `docs/LIMITES.md` ;
+  - l'adaptateur Zenoh de la tranche 8 s'abonne sur des expressions de clé exactes, jamais par
+    motif générique sur le fil ; la tranche 8 refait la mesure sur l'adaptateur réel (D-048).
+- **Alternatives écartées** : traiter 242 o comme un écart grave et rouvrir D-046 avant le gel ;
+  reporter toute conclusion à la tranche 8.
+- **Conséquences** : critère de l'issue de l'adaptateur Zenoh (tranche 8) ; mises à jour
+  documentaires portées par #88.
+
+## D-107 : L-3 ne bloque pas le gel ; un seuil k sur n passera par k révocations ordinaires
+
+- **Statut** : acceptée (2026-12-07, cadrage du gel, chantier A)
+- **Contexte** : L-3 : une clé d'administration capturée peut révoquer toutes les autres
+  (D-027). Pistes : seuil k sur n pour la révocation d'une clé d'administration (#90), quota de
+  têtes par auteur et par entité (#89). Question : ces pistes changent-elles le fil, donc le gel ?
+- **Décision** :
+  - un futur seuil k sur n s'exprime par **k opérations de révocation ordinaires**, signées
+    chacune par une clé d'administration distincte, que le registre compte ; pas de
+    multi-signature sur le fil. Seule la sémantique du registre change ;
+  - L-3 ne bloque donc pas #88 ; #89 relève de `mx-dag` (tranche 3), #90 de la tranche qui
+    reprend le registre.
+- **Alternatives écartées** : ne pas geler avant le cadrage complet de L-3 (une multi-signature
+  changerait le fil) ; ne pas bloquer sans fixer la forme du seuil (risque d'une v2 forcée).
+- **Conséquences** : amende la piste 1 de L-3 (`docs/LIMITES.md`) ; contrainte de forme pour le
+  cadrage de #90.
+
+## D-108 : un chiffrement d'en-tête propre à mx sera une version d'enveloppe v2
+
+- **Statut** : acceptée (2026-12-07, cadrage du gel, chantier A)
+- **Contexte** : D-089 reporte à la tranche 15 le chiffrement d'en-tête propre à mx, donc après le
+  gel du format v1. Le décodeur juge la version d'enveloppe en premier et refuse une version
+  inconnue (`docs/FORMAT.md` §3, `CodecError::UnsupportedVersion`).
+- **Décision** :
+  - le chiffrement d'en-tête, s'il est fait, est une nouvelle **version d'enveloppe** (v2) ; le
+    format v1 ne réserve aucune place pour lui (D-089 inchangée) ;
+  - #88 vérifie qu'un test prouve qu'un décodeur v1 refuse une enveloppe de version inconnue
+    avec une erreur typée, sans paniquer.
+- **Alternatives écartées** : réserver dès v1 un champ ou des octets (écarté par D-089) ; ne rien
+  prévoir avant la tranche 15.
+- **Conséquences** : précise D-089 et le contenu de la tranche 15 (D-064) ; critère ajouté à #88.
+
+## D-109 : le verdict de relecture est posté en commentaire de la pull request
+
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C)
+- **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
+  visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
+  Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
+  rien ne reste visible sur GitHub.
+- **Décision** :
+  - après chaque relecture `code-review`, l'orchestrateur poste le verdict en commentaire de la
+    PR : « code-review : APPROUVÉ @<sha> » ou les remarques classées, pour les deux axes, avec les
+    mineurs ; aucune PR n'est annoncée « prête à fusionner » sans ce commentaire sur son dernier
+    commit relu ;
+  - les 11 PR passées sont acceptées telles quelles, sans nouvelle relecture ; l'écart est noté
+    dans le `/retro` de fin de tranche 2.
+- **Alternatives écartées** : rendre de nouveau la porte obligatoire (revient sur D-100, relance
+  l'outillage) ; statu quo ; relire à nouveau #124 et #129, ou les 11 PR.
+- **Conséquences** : étape 5 de CLAUDE.md complétée ; aucun outil nouveau.
+
+## D-110 : moratoire sur l'outillage jusqu'au gel ; un seul `/retro` pour les tranches 1 et 2
+
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C)
+- **Contexte** : 11 des 23 PR de #102 à #132 portent sur le processus ou l'outillage ; le PRD
+  outillage #107 est ouvert et la séparation agentique (D-101 réservée) attend le gel #88. Le
+  `/retro` de fin de tranche 1 n'a pas été fait (le `cargo mutants` complet l'a été, e07aa74, #67).
+- **Décision** :
+  - jusqu'au gel du format v1 (#88), aucun nouveau travail d'outillage ou de processus : #107 et
+    la séparation agentique attendent ; seuls les bugs de `guard-hook` sont corrigés ;
+  - le `/retro` de fin de tranche 2 couvre aussi la tranche 1.
+- **Alternatives écartées** : outillage en parallèle de la tranche 2 ; clore #107 ; `/retro` de la
+  tranche 1 tout de suite ; pas de rétrospective pour la tranche 1.
+- **Conséquences** : la tranche 2 avance par #131, #87 puis #88.
