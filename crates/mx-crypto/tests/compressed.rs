@@ -485,3 +485,28 @@ fn the_signature_is_carried_over_unchanged() {
     };
     assert_eq!(compress(&envelope).expect("forme 0").signature(), signature);
 }
+
+#[test]
+fn a_prefix_listed_twice_for_a_parent_signed_once_is_refused() {
+    let parent = OpId([0x33; 32]);
+    let bytes = compress(&sealed(&state_with(vec![parent])))
+        .expect("forme 0")
+        .encode();
+    let Value::Array(mut fields) = Value::decode(&bytes).expect("décodage") else {
+        panic!("tableau attendu");
+    };
+    fields[3] = Value::Array(vec![
+        Value::Bytes(parent.prefix().0.to_vec()),
+        Value::Bytes(parent.prefix().0.to_vec()),
+    ]);
+    let doubled =
+        CompressedUnit::decode(&Value::Array(fields).encode().expect("profondeur")).expect("forme");
+    let journal = Journal {
+        keys: vec![reference::signer().public_key()],
+        ops: vec![parent],
+    };
+    assert_eq!(
+        open_compressed(&doubled, &journal).map(|_| ()),
+        Err(ResolveError::InvalidSignature)
+    );
+}
