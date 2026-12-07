@@ -2197,3 +2197,21 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - les interdits de `guard-hook` (fusion, push sur `main`, `docs/adr/`) restent toujours actifs.
 - **Alternatives écartées** : relecteurs opus par gabarit (latence) ; retirer le code de la porte ; relecture `code-review` facultative.
 - **Conséquences** : D-099 est amendée ; une PR n'est plus ouverte en brouillon d'office.
+
+## D-102 : borne d'essais de résolution de la forme compressée
+
+- **Statut** : acceptée (2026-12-07, relecture de #78)
+- **Contexte** : D-084 et D-085 font essayer chaque candidat d'une empreinte d'auteur et de
+  chaque préfixe de parent. Le nombre de combinaisons est le produit des nombres de
+  candidats : sans borne, un journal ou un registre chargé de collisions fabriquées
+  multiplie les vérifications de signature d'une seule unité.
+- **Décision** : l'ouverture d'une forme compressée calcule d'abord le produit (saturé) des
+  nombres de candidats de l'auteur et de chaque préfixe. Au-delà de
+  `MAX_RESOLUTION_TRIES = 16`, elle rend `ResolveError::TooManyCandidates` sans vérifier
+  aucune signature. Une clé candidate illisible ne vaut pas erreur : la combinaison est
+  écartée et, si aucune ne vérifie, l'ouverture rend `InvalidSignature` (D-081).
+- **Alternatives écartées** : borne par référence sans borne du produit (jusqu'à 16ⁿ
+  vérifications) ; pas de borne ; constante non décidée.
+- **Conséquences** : le coût d'ouverture est d'au plus 16 vérifications `verify_strict`.
+  L'ordre des octets de la forme compressée n'est pas fixé ici : il l'est par
+  `docs/FORMAT.md` (D-095, #86).
