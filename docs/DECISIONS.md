@@ -2249,13 +2249,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     aussi parmi les `OpId` des entrées **antérieures** du même lot, calculés dans la
     combinaison essayée ;
   - une entrée ne peut désigner ainsi qu'une entrée antérieure (ordre du fil) ;
-  - la borne de D-102 (16 essais) porte sur le nombre total de combinaisons essayées pour
-    tout le lot, parents internes compris : la racine signée dépend de tous les `OpId`, les
-    candidats se multiplient donc d'une entrée à l'autre ;
+  - la borne de D-102 (16) s'applique entrée après entrée au nombre de combinaisons en
+    cours pour le lot, parents internes compris : la racine signée dépend de tous les
+    `OpId`, les candidats se multiplient donc d'une entrée à l'autre ; au plus 16
+    combinaisons complètes, soit 16 vérifications de signature ;
   - une référence résolue ni par le résolveur ni par le lot est listée comme manquante ;
   - le lot avec preuve, qui ne porte qu'une entrée, n'est pas concerné.
 - **Alternatives écartées** : lot à parent interne hors de la forme compressée (une chaîne
   perd tout le gain) ; report après le gel du format (#88).
 - **Conséquences** : précise D-084 et D-102 pour les lots. À écrire dans `docs/FORMAT.md`
   (#86).
-
