@@ -2,6 +2,7 @@ mod controls;
 mod convergence;
 mod enrolment;
 mod evaluation;
+mod resolution;
 mod revocation;
 mod seeds;
 mod support;
