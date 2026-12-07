@@ -1,6 +1,6 @@
 use mx_core::{
     Attestation, AuthorFingerprint, CodecError, CompressedUnit, EntityName, Envelope, NameRef,
-    OpId, OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, VerifiedOp,
+    OpId, Operation, OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, VerifiedOp,
 };
 
 use crate::hash::domain_hash;
@@ -44,6 +44,22 @@ pub enum CompressError {
     UnsupportedForm,
     #[error("lot ou preuve incohérent : {0}")]
     Shape(#[from] CodecError),
+    /// Deux parents de l'opération partagent leur préfixe : les préfixes d'une forme compressée
+    /// sont strictement croissants, cette opération n'a donc pas de forme compressée.
+    #[error("deux parents partagent le préfixe {0:?}")]
+    ParentPrefixCollision(ParentPrefix),
+}
+
+/// Refuse une opération dont deux parents ont le même préfixe.
+pub(crate) fn check_parent_prefixes(op: &Operation) -> Result<(), CompressError> {
+    let prefixes = op.parents().iter().map(OpId::prefix);
+    let collision = prefixes
+        .clone()
+        .zip(prefixes.skip(1))
+        .find_map(|(earlier, later)| (earlier == later).then_some(later));
+    collision.map_or(Ok(()), |prefix| {
+        Err(CompressError::ParentPrefixCollision(prefix))
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -70,11 +86,13 @@ pub enum ResolveError {
 ///
 /// # Errors
 ///
-/// [`CompressError::UnsupportedForm`] pour un lot.
+/// [`CompressError::UnsupportedForm`] pour un lot ;
+/// [`CompressError::ParentPrefixCollision`] si deux parents partagent leur préfixe.
 pub fn compress(envelope: &Envelope) -> Result<CompressedUnit, CompressError> {
     let Envelope::Unit { op, signature } = envelope else {
         return Err(CompressError::UnsupportedForm);
     };
+    check_parent_prefixes(op)?;
     Ok(CompressedUnit::new(
         op,
         NameRef::Full(op.id().clone()),
@@ -87,11 +105,12 @@ pub fn compress(envelope: &Envelope) -> Result<CompressedUnit, CompressError> {
 ///
 /// # Errors
 ///
-/// [`CompressError::UnsupportedForm`] pour un lot.
+/// Celles de [`compress`].
 pub fn compress_short(envelope: &Envelope) -> Result<CompressedUnit, CompressError> {
     let Envelope::Unit { op, signature } = envelope else {
         return Err(CompressError::UnsupportedForm);
     };
+    check_parent_prefixes(op)?;
     Ok(CompressedUnit::new(
         op,
         NameRef::Short(name_short_id(op.id())),
@@ -123,12 +142,11 @@ pub fn open_compressed(
         NameRef::Short(short) => resolver.name_candidates(*short),
     };
     let authors = resolver.author_candidates(unit.author());
-    let mut parents: Vec<(ParentPrefix, Vec<OpId>)> = Vec::new();
-    for &prefix in unit.parents() {
-        if !parents.iter().any(|(seen, _)| *seen == prefix) {
-            parents.push((prefix, resolver.parent_candidates(prefix)));
-        }
-    }
+    let parents: Vec<(ParentPrefix, Vec<OpId>)> = unit
+        .parents()
+        .iter()
+        .map(|&prefix| (prefix, resolver.parent_candidates(prefix)))
+        .collect();
     let missing_parents: Vec<ParentPrefix> = parents
         .iter()
         .filter(|(_, candidates)| candidates.is_empty())
@@ -145,21 +163,15 @@ pub fn open_compressed(
             parents: missing_parents,
         });
     }
-    let combinations = unit
-        .parents()
-        .iter()
-        .filter_map(|prefix| parents.iter().find(|(seen, _)| seen == prefix))
-        .fold(
-            authors.len().saturating_mul(names.len()),
-            |count, (_, candidates)| count.saturating_mul(candidates.len()),
-        );
+    let combinations = parents.iter().fold(
+        authors.len().saturating_mul(names.len()),
+        |count, (_, candidates)| count.saturating_mul(candidates.len()),
+    );
     if combinations > MAX_RESOLUTION_TRIES {
         return Err(ResolveError::TooManyCandidates { combinations });
     }
-    let choices: Vec<&[OpId]> = unit
-        .parents()
+    let choices: Vec<&[OpId]> = parents
         .iter()
-        .filter_map(|prefix| parents.iter().find(|(seen, _)| seen == prefix))
         .map(|(_, candidates)| candidates.as_slice())
         .collect();
     for name in names.iter().filter(|name| name.class() == unit.class()) {

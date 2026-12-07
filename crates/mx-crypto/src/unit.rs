@@ -68,6 +68,8 @@ pub enum KeyError {
     Invalid(PublicKey),
     #[error("clé publique d'ordre faible : {0:?}")]
     Weak(PublicKey),
+    #[error("encodage non canonique de la clé publique : {0:?}")]
+    NonCanonical(PublicKey),
 }
 
 impl TryFrom<PublicKey> for UsableKey {
@@ -77,6 +79,9 @@ impl TryFrom<PublicKey> for UsableKey {
         let parsed = VerifyingKey::from_bytes(&key.0).map_err(|_| KeyError::Invalid(key))?;
         if parsed.is_weak() {
             return Err(KeyError::Weak(key));
+        }
+        if parsed.to_edwards().compress().to_bytes() != key.0 {
+            return Err(KeyError::NonCanonical(key));
         }
         Ok(Self(parsed))
     }

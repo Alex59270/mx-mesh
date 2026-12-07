@@ -178,6 +178,13 @@ fn a_malformed_compressed_batch_is_refused_with_a_typed_error() {
         decode(1, 4, vec![unsorted], signature()),
         Err(CodecError::UnsortedParents)
     );
+    let duplicated = entry_value(
+        "87 7818 2f74312f6334322f73746174652f747261636b2f37663361 82 5001010101010101010101010101010101 5001010101010101010101010101010101 07 44e200fc09 01 01 40",
+    );
+    assert_eq!(
+        decode(1, 4, vec![duplicated], signature()),
+        Err(CodecError::UnsortedParents)
+    );
 }
 
 #[test]
@@ -197,6 +204,23 @@ fn a_malformed_compressed_batch_proof_is_refused_with_a_typed_error() {
         .expect("profondeur")
     };
     assert!(CompressedBatchProof::decode(&proof(5, 1, 2, 1)).is_ok());
+    let duplicated = Value::Array(vec![
+        Value::Unsigned(1),
+        Value::Unsigned(5),
+        entry_value(
+            "87 7818 2f74312f6334322f73746174652f747261636b2f37663361 82 5001010101010101010101010101010101 5001010101010101010101010101010101 07 44e200fc09 01 01 40",
+        ),
+        Value::Unsigned(1),
+        Value::Unsigned(2),
+        Value::Array(vec![Value::Bytes(vec![0; 32])]),
+        Value::Bytes(vec![0; 64]),
+    ])
+    .encode()
+    .expect("profondeur");
+    assert_eq!(
+        CompressedBatchProof::decode(&duplicated),
+        Err(CodecError::UnsortedParents)
+    );
     assert_eq!(
         CompressedBatchProof::decode(&proof(4, 1, 2, 1)),
         Err(CodecError::UnsupportedForm(4))

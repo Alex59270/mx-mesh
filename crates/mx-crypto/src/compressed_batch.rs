@@ -8,8 +8,8 @@ use mx_core::{
 
 use crate::batch::{open_batch, open_proof};
 use crate::compressed::{
-    author_fingerprint, combinations_of, name_short_id, CompressError, ResolveError,
-    MAX_RESOLUTION_TRIES,
+    author_fingerprint, check_parent_prefixes, combinations_of, name_short_id, CompressError,
+    ResolveError, MAX_RESOLUTION_TRIES,
 };
 use crate::unit::op_id;
 
@@ -48,15 +48,20 @@ pub enum BatchResolveError {
     InvalidSignature,
 }
 
-fn compressed_ops(ops: &[Operation], short: bool) -> Vec<CompressedOp> {
+fn compressed_ops(ops: &[Operation], short: bool) -> Result<Vec<CompressedOp>, CompressError> {
     ops.iter()
         .map(|op| {
+            check_parent_prefixes(op)?;
             let name = if short {
                 NameRef::Short(name_short_id(op.id()))
             } else {
                 NameRef::Full(op.id().clone())
             };
-            CompressedOp::new(op, name, author_fingerprint(&op.author()))
+            Ok(CompressedOp::new(
+                op,
+                name,
+                author_fingerprint(&op.author()),
+            ))
         })
         .collect()
 }
@@ -70,7 +75,7 @@ fn compress_batch_with(envelope: &Envelope, short: bool) -> Result<CompressedBat
         return Err(CompressError::UnsupportedForm);
     };
     Ok(CompressedBatch::new(
-        compressed_ops(ops, short),
+        compressed_ops(ops, short)?,
         *root_signature,
     )?)
 }
@@ -89,7 +94,7 @@ fn compress_proof_with(
     else {
         return Err(CompressError::UnsupportedForm);
     };
-    let Some(entry) = compressed_ops(std::slice::from_ref(op), short).pop() else {
+    let Some(entry) = compressed_ops(std::slice::from_ref(op), short)?.pop() else {
         return Err(CompressError::UnsupportedForm);
     };
     Ok(CompressedBatchProof::new(
@@ -108,7 +113,8 @@ fn compress_proof_with(
 /// # Errors
 ///
 /// [`CompressError::UnsupportedForm`] si l'enveloppe n'est pas un lot entier ;
-/// [`CompressError::Shape`] si le lot est vide ou trop grand.
+/// [`CompressError::Shape`] si le lot est vide ou trop grand ;
+/// [`CompressError::ParentPrefixCollision`] si deux parents d'une entrée partagent leur préfixe.
 pub fn compress_batch(envelope: &Envelope) -> Result<CompressedBatch, CompressError> {
     compress_batch_with(envelope, false)
 }
@@ -128,7 +134,8 @@ pub fn compress_batch_short(envelope: &Envelope) -> Result<CompressedBatch, Comp
 /// # Errors
 ///
 /// [`CompressError::UnsupportedForm`] si l'enveloppe n'est pas un lot avec preuve ;
-/// [`CompressError::Shape`] si la position, N et le nombre de frères sont incohérents.
+/// [`CompressError::Shape`] si la position, N et le nombre de frères sont incohérents ;
+/// [`CompressError::ParentPrefixCollision`] si deux parents de l'opération partagent leur préfixe.
 pub fn compress_proof(envelope: &Envelope) -> Result<CompressedBatchProof, CompressError> {
     compress_proof_with(envelope, false)
 }
@@ -142,8 +149,8 @@ pub fn compress_proof_short(envelope: &Envelope) -> Result<CompressedBatchProof,
     compress_proof_with(envelope, true)
 }
 
-/// Candidats des références d'une entrée : les noms, puis les `OpId` de chaque préfixe
-/// distinct, dans l'ordre du fil.
+/// Candidats des références d'une entrée : les noms, puis les `OpId` de chaque préfixe, dans
+/// l'ordre du fil.
 struct Candidates {
     names: Vec<EntityName>,
     parents: Vec<(ParentPrefix, Vec<OpId>)>,
@@ -155,12 +162,11 @@ impl Candidates {
             NameRef::Full(name) => vec![name.clone()],
             NameRef::Short(short) => resolver.name_candidates(*short),
         };
-        let mut parents: Vec<(ParentPrefix, Vec<OpId>)> = Vec::new();
-        for &prefix in entry.parents() {
-            if !parents.iter().any(|(seen, _)| *seen == prefix) {
-                parents.push((prefix, resolver.parent_candidates(prefix)));
-            }
-        }
+        let parents = entry
+            .parents()
+            .iter()
+            .map(|&prefix| (prefix, resolver.parent_candidates(prefix)))
+            .collect();
         Self { names, parents }
     }
 

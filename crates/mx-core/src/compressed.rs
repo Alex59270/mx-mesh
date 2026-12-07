@@ -61,7 +61,7 @@ pub trait Resolver {
 /// Sur le fil, sept champs : `nom, [préfixes], hlc, empreinte, classe, priorité, contenu`, où
 /// `nom` est un texte (nom complet) ou 8 octets (identifiant court). Invariants du décodage :
 /// classe égale à celle du nom quand il est complet, au plus [`MAX_PARENTS`] préfixes, aucun
-/// pour une `obs`, préfixes en ordre non décroissant.
+/// pour une `obs`, préfixes strictement croissants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompressedOp {
     name: NameRef,
@@ -196,7 +196,7 @@ impl CompressedOp {
         if parents.len() > MAX_PARENTS {
             return Err(CodecError::TooManyParents(parents.len()));
         }
-        if !parents.is_sorted() {
+        if !parents.is_sorted_by(|a, b| a < b) {
             return Err(CodecError::UnsortedParents);
         }
         Ok(Self {
