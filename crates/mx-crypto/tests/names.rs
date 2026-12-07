@@ -36,6 +36,15 @@ fn candidates(dictionary: &NameDictionary, n: usize) -> Vec<EntityName> {
 }
 
 #[test]
+fn a_dictionary_reports_its_capacity_and_whether_it_is_empty() {
+    let mut dictionary = NameDictionary::new(capacity(3));
+    assert_eq!(dictionary.capacity(), capacity(3));
+    assert!(dictionary.is_empty());
+    dictionary.learn(&name(0));
+    assert!(!dictionary.is_empty());
+}
+
+#[test]
 fn a_learned_name_resolves_from_its_short_id() {
     let mut dictionary = NameDictionary::new(capacity(4));
     assert_eq!(dictionary.learn(&name(1)), Learned::New);
