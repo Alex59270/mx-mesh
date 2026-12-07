@@ -23,9 +23,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
 4. **simulation** : scénarios `mx-sim` de la tranche ; tout bug = nouvelle issue avec sa
    graine.
 5. **Relecture** : l'orchestrateur, qui n'a pas codé l'issue, lance la skill
-   `code-review` sur la branche de la PR, point fixe `origin/main` : ses deux sous-agents,
-   les relecteurs du gabarit de `xtask status` (skill orchestre) : Standards (`docs/agents/rust.md`,
-   CLAUDE.md, D-NNN, GLOSSARY) et Spec (l'issue), partent d'un contexte neuf et sont rapportés séparément. L'axe Spec vérifie le tableau Tests de
+   `code-review` sur la branche de la PR, point fixe `origin/main` : ses deux sous-agents
+   `relecteur-standards` (`docs/agents/rust.md`, CLAUDE.md, D-NNN, GLOSSARY) et
+   `relecteur-spec` (l'issue) partent d'un contexte neuf et sont rapportés séparément. L'axe Spec vérifie le tableau Tests de
    la PR (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou
    dont le rouge n'est ni prouvé ni justifié est une remarque bloquante. Verdict :
    APPROUVÉ (aucun bloquant ni important), ou les remarques classées bloquant / important /

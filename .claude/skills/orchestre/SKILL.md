@@ -18,11 +18,12 @@ Verdict APPROUVÉ : pose le tampon, `cargo run -p xtask -- stamp-review --author
 l'auteur> --reviewer <modèle du relecteur> --tier <niveau de status>`, puis relis `status`.
 Remarques bloquantes ou importantes : retour à dev-tdd, puis reprise à la CI.
 
-Le gabarit de `relecteur :` choisit la paire d'agents ; en `med` et `high`, elle diffère de l'auteur.
+Le gabarit de `relecteur :` donne le modèle ; en `med` et `high`, il diffère de l'auteur.
 
-| Gabarit | Paire de relecteurs |
+| Gabarit | Modèle |
 |---|---|
-| rapide (`low` seulement) | `relecteur-standards` et `relecteur-spec` (sonnet) |
-| équilibré ≠ auteur, fort | `relecteur-standards-fort` et `relecteur-spec-fort` (opus) |
+| rapide | haiku |
+| équilibré | sonnet |
+| fort | opus |
 
-Auteur dev-tdd sur sonnet, en `med` comme en `high` : relecteurs forts, donc `--reviewer opus`.
+Si le modèle du gabarit est celui de l'auteur, prends un relecteur d'un autre éditeur.
