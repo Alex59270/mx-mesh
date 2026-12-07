@@ -1,6 +1,8 @@
 //! Registre de clés d'un théâtre : enrôlements et révocations signés par
-//! une clé d'administration de l'ancre de confiance, horizon de révocation, et une seule
-//! requête : « la clé K est-elle autorisée pour une opération d'HLC h ? ».
+//! une clé d'administration de l'ancre de confiance, horizon de révocation, et deux
+//! requêtes : autorisation d'une clé à un HLC donné ([`Registry::is_authorized`]) et
+//! recherche des clés enrôlées correspondant à une empreinte d'auteur
+//! ([`Registry::author_candidates`]).
 //!
 //! Bibliothèque pure du cœur, sans entrées-sorties ; dépend de `mx-core` et de
 //! `mx-crypto`. Le registre ne fait que croître et sa fusion est une union. Aucune logique
@@ -104,10 +106,13 @@ impl Content {
 impl Registry {
     /// Registre vide du théâtre, d'ancre `anchor`.
     ///
+    /// Les clés de `anchor` ne sont pas contrôlées par [`UsableKey`] à la construction.
+    ///
     /// # Errors
     ///
-    /// [`RegistryError::InvalidTheatre`] si `theatre` n'est pas un segment de nom
-    /// (`[a-z0-9_-]{1,64}`) ; [`RegistryError::TheatreTooLong`] s'il fait plus de 8 octets.
+    /// [`RegistryError::TheatreTooLong`] si `theatre` dépasse 8 octets (contrôlé avant
+    /// [`RegistryError::InvalidTheatre`]) ; [`RegistryError::InvalidTheatre`] si `theatre`
+    /// n'est pas un segment valide (`[a-z0-9_-]{1,8}`).
     pub fn new(
         theatre: &str,
         anchor: impl IntoIterator<Item = PublicKey>,
@@ -135,9 +140,14 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Une variante de [`RegistryError`] par contrôle d'entrée : théâtre, forme du nom,
-    /// classe, priorité, auteur dans l'ancre, contenu, clé visée faible ou illisible, clé
-    /// visée d'administration (enrôlement seulement : une révocation peut la viser).
+    /// Une variante de [`RegistryError`] par contrôle d'entrée, dans cet ordre :
+    /// [`RegistryError::ForeignTheatre`], [`RegistryError::MalformedName`],
+    /// [`RegistryError::WrongClass`], [`RegistryError::WrongPriority`],
+    /// [`RegistryError::AuthorOutsideAnchor`], [`RegistryError::InvalidContent`] ou
+    /// [`RegistryError::UnknownContent`], [`RegistryError::KeyMismatch`],
+    /// [`RegistryError::Key`] (clé visée faible ou illisible) et
+    /// [`RegistryError::AdministrationKey`] (enrôlement seulement : une révocation peut la
+    /// viser).
     pub fn admit(&mut self, op: &VerifiedOp) -> Result<(), RegistryError> {
         let op = op.op();
         let name = op.id();

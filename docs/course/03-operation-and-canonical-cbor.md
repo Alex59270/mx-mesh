@@ -33,20 +33,22 @@ Rules carried by the constructor `Operation::new` (an invalid operation cannot e
 - an `obs` never has parents (it is outside the causal log);
 - the class must match the third segment of the name.
 
-In slice 2, two more are added: at most 3 parents (D-091), and a name of at most 40 bytes (D-092).
+Two further bounds are enforced directly in `mx-core`: at most 3 parents (`MAX_PARENTS = 3`, D-091, checked in `Operation::new` and `Operation::from_value`, with cascading merges beyond three heads), and an entity name of at most 40 bytes (`MAX_NAME_LEN = 40`, D-092, checked at parsing time in `EntityName::from_str`).
 
 ## Size: the real issue
 
-An `obs` of 64 B makes **206 B** on the wire in slice (tranche) 1, above the 196 B that fit in a frame (`docs/RESULTATS.md`). Slice 2 keeps this canonical form for signing, but **compresses the wire**: the author, parents and name are abbreviated, and rebuilt by the receiver before verification (D-081 to D-086; count in `docs/LIMITES.md` L-1).
+An `obs` of 64 B makes **206 B** on the wire in slice (tranche) 1, above the 196 B that fit in a frame (`docs/RESULTATS.md`). Slice 2 keeps this canonical form for signing, but **compresses the wire**: the author, parents and name are abbreviated, and rebuilt by the receiver before verification (D-081, D-084 to D-086; see [chapter 5](05-wire-compression-and-dictionary.md), `docs/FORMAT.md` and `docs/LIMITES.md` L-1). Canonical forms 0–2 live in `Envelope`; compressed forms 3–5 live in `crates/mx-core/src/compressed.rs`.
 
 ## In the code
 
 - `crates/mx-core/src/value.rs`: the generic CBOR value and its canonicity rules.
 - `crates/mx-core/src/operation.rs`: the operation, `encode`, `decode`.
-- `crates/mx-core/src/envelope.rs`: the envelope `[version, form, …]` that carries an operation or a batch together with its signature.
-- Proofs: `crates/mx-core/tests/value.rs` (non-canonical forms rejected), `tests/operation.rs` (vectors frozen byte by byte, round trip), fuzzing targets `fuzz/fuzz_targets/decode_*.rs`.
+- `crates/mx-core/src/envelope.rs`: the canonical envelope `[version, form, …]` (forms 0–2) carrying an operation or a batch together with its signature.
+- `crates/mx-core/src/compressed.rs`: the compressed wire forms 3–5 (`CompressedUnit`, `CompressedBatch`, `CompressedBatchProof`).
+- Proofs: `crates/mx-core/tests/value.rs` (non-canonical forms rejected), `tests/names.rs` (syntax and 40-byte bound), `tests/operation.rs` (vectors frozen byte by byte, round trip), `tests/envelope.rs`, and the three fuzzing targets `fuzz/fuzz_targets/decode_{value,operation,envelope}.rs`.
 
 ## Going further
 
-- D-004 (positional array, `minicbor`), D-021 and D-050 (canonicity, depth).
+- `docs/FORMAT.md` §2, §5 and §8: normative byte-for-byte specification.
+- D-004 (positional array, `minicbor`), D-021 and D-050 (canonicity, depth), D-077 (unforgeable `Operation` invariants), D-091 (`MAX_PARENTS = 3`), D-092 (`MAX_NAME_LEN = 40`).
 - RFC 8949, §4.2 *Deterministically Encoded CBOR*.

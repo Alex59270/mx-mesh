@@ -62,7 +62,9 @@ Identifiant unique d'une entité, `/theatre/cell/class/type/id`, 5 segments
 _À éviter_ : Name, chemin, clé (sauf « clé Zenoh »), identifiant d'entité dans le code
 
 **Théâtre** (`theatre`) :
-Premier segment du nom d'entité. Le registre de clés est propre à un théâtre (D-029).
+Premier segment du nom d'entité. Le registre de clés est propre à un théâtre, limité à
+8 octets au plus pour le registre (D-098) pour que le nom de registre tienne dans 40 o
+(D-029).
 
 **Cellule** (`cell`) :
 Deuxième segment du nom d'entité.
@@ -117,12 +119,13 @@ _À éviter_ : en-tête seul (ambigu avec l'en-tête de transport)
 
 **Identifiant d'opération** (`OpId`) :
 SHA-256, séparé par domaine, de l'encodage canonique de l'opération ; toujours recalculé,
-jamais transporté (D-005).
+jamais transporté (D-005, D-087).
 _À éviter_ : hash, id (le champ `id` est le nom d'entité), empreinte
 
 **Parents** :
-Identifiants des têtes de la même entité connues à l'écriture (D-006), sans doublon, en
-octets strictement croissants (D-077) ; vide pour `obs`.
+Identifiants des têtes de la même entité connues à l'écriture (D-006), au plus
+`MAX_PARENTS = 3` (D-091), sans doublon, en octets strictement croissants (D-077) ; vide
+pour `obs`.
 
 **Tête** :
 Opération `state` d'une entité qu'aucune autre ne cite comme parent.
@@ -176,16 +179,19 @@ _À éviter_ : normalisé, sérialisé trié
 
 **Enveloppe** (`Envelope`) :
 Unité sur le fil qui porte une opération ou un lot avec son attestation :
-`[version d'enveloppe, forme, …]`, forme 0, 1 ou 2 (D-040). Sa version est distincte de la
-version d'opération et change avec la forme ou l'algorithme de signature (D-019).
+`[version d'enveloppe, forme, …]`. Formes canoniques `0`, `1`, `2` (`Envelope`, D-040) et
+formes compressées `3`, `4`, `5` (`CompressedUnit`, `CompressedBatch`,
+`CompressedBatchProof`, D-081, `docs/FORMAT.md`). Sa version est distincte de la version
+d'opération et change avec la forme ou l'algorithme de signature (D-019).
 _À éviter_ : paquet, message, trame
 
 **Séparation de domaine** :
 Préfixe ou contexte propre à chaque usage d'un hachage ou d'une signature, pour qu'une
-valeur calculée pour un usage ne soit jamais valide pour un autre. Les contextes exacts
-(`mx/v1/op-id`, `mx/v1/merkle-leaf`, `mx/v1/merkle-node`, `mx/v1/sig-op`,
-`mx/v1/sig-batch-root`) sont fixés par D-039 ; l'empreinte d'auteur ajoute
-`mx/v1/author-fp` (D-085), distinct de celui de l'empreinte du nom de registre.
+valeur calculée pour un usage ne soit jamais valide pour un autre. Les 8 contextes exacts
+du format v1, sans préfixe commun, sont : `mx/v1/op-id`, `mx/v1/merkle-leaf`,
+`mx/v1/merkle-node`, `mx/v1/sig-op`, `mx/v1/sig-batch-root` (D-039, D-087),
+`mx/v1/key-name` (D-098), `mx/v1/author-fp` (D-085) et `mx/v1/name-id` (D-103 ; voir
+`docs/FORMAT.md`).
 _À éviter_ : sel, préfixe magique
 
 **Vecteur de référence** :
@@ -207,49 +213,64 @@ _À éviter_ : « tient dans 200 o » (ignore la réserve d'étiquette)
 
 **Forme compressée** :
 Encodage d'une opération sur le fil dans lequel des champs sont remplacés par des références
-(index d'auteur, identifiant court de nom, parent abrégé) que le récepteur résout avec son
-registre ou son dictionnaire. Le récepteur reconstruit la forme canonique avant de vérifier :
-signature et `OpId` portent toujours sur la forme canonique (D-081). Une référence non
-résolue est traitée comme un parent manquant.
+(empreinte d'auteur, identifiant court de nom, préfixe de parent) que le récepteur résout
+avec son dictionnaire, son registre et son journal (formes `3`, `4`, `5`). Le récepteur
+reconstruit la forme canonique avant de vérifier : signature et `OpId` portent toujours sur
+la forme canonique (D-081, D-084 à D-086, D-092, D-102, D-104). Une référence non résolue
+est traitée comme un parent manquant.
 _À éviter_ : forme signée compacte, forme courte
 
 **Lot compressé** :
-Lot entier ou lot avec preuve dont chaque entrée est une opération en forme compressée
+Lot entier compressé (forme `4`, `CompressedBatch`) ou lot avec preuve compressé (forme
+`5`, `CompressedBatchProof`) dont chaque entrée est une opération en forme compressée
 complète, sans auteur mis en facteur (D-094). La signature est celle de la racine du lot,
 reprise telle quelle : racine et preuves d'inclusion portent sur les `OpId` de la forme
 canonique, que le récepteur reconstruit entrée par entrée avant de les recalculer (D-081).
+En forme `4`, un préfixe de parent peut aussi désigner un **parent interne**, c'est-à-dire
+une entrée antérieure du même lot (D-104).
 _À éviter_ : lot signé compact, lot à auteur commun
 
-**Identifiant court de nom** :
+**Identifiant court de nom** (`ShortNameId`) :
 Les 8 premiers octets de SHA-256(`"mx/v1/name-id"` ‖ texte du nom d'entité complet), qui
 remplacent le nom dans la forme compressée au choix de l'émetteur, opération par opération
-(D-086, D-092). Ce contexte de séparation de domaine lui est propre : aucune autre empreinte
-n'en est un préfixe ni ne lui est égale. Chaque nœud la résout avec son dictionnaire de noms.
+(D-086, D-092, D-103). Ce contexte de séparation de domaine lui est propre : aucune autre
+empreinte n'en est un préfixe ni ne lui est égale. Chaque nœud le résout avec son
+dictionnaire de noms.
 _À éviter_ : alias, index de nom, ID d'entité
 
-**Dictionnaire de noms** :
-Table propre à un nœud, de l'identifiant court de nom vers le nom complet ; elle ne contient
-que les noms des entités que le nœud reçoit, relaie ou écrit (D-093). Sa capacité est bornée :
-elle évince d'abord les entités inactives, et un nom évincé redevient une donnée manquante.
-Deux noms vus pour un même identifiant court sont un conflit : l'entrée ne résout plus rien et
-le nom complet est exigé pour cette entité (D-086).
+**Dictionnaire de noms** (`NameDictionary`) :
+Table propre à un nœud, définie dans `mx-crypto`, de l'identifiant court de nom vers le nom
+complet ; elle ne contient que les noms des entités que le nœud reçoit, relaie ou écrit et
+n'implémente pas `Resolver` (D-093, D-103). Sa capacité est bornée : elle évince d'abord
+les entités inactives, et un nom évincé redevient une donnée manquante. Deux noms vus pour
+un même identifiant court sont un conflit : l'entrée ne résout plus rien et le nom complet
+est exigé pour cette entité (D-086).
 
-**Empreinte d'auteur** :
+**Empreinte d'auteur** (`AuthorFingerprint`) :
 Les 4 premiers octets de SHA-256(`"mx/v1/author-fp"` ‖ clé publique), qui remplacent la clé
 d'un auteur dans la forme compressée ; le récepteur la résout parmi les clés enrôlées
 (D-085). Ce contexte de séparation de domaine lui est propre : aucune autre empreinte de clé
 n'en est un préfixe ni ne lui est égale.
 _À éviter_ : index d'auteur (ancien nom, attribué par le registre dans D-034)
 
+**Empreinte de clé** (`KeyFingerprint`) :
+Les 8 premiers octets de SHA-256(`"mx/v1/key-name"` ‖ clé publique), formatés en 16
+caractères hexadécimaux minuscules dans le dernier segment du nom d'une opération de
+registre (D-098). Distincte de l'**empreinte d'auteur** sur 4 octets (`mx/v1/author-fp`,
+D-085) : aucune n'est préfixe de l'autre.
+_À éviter_ : empreinte d'auteur (usage et contexte différents)
+
 **Résolveur** (`Resolver`) :
 Trait pur de `mx-core`, qui n'est pas un port : donne les candidats d'un identifiant court de
 nom (dictionnaire), d'une empreinte d'auteur (clés enrôlées) et d'un préfixe de parent
-(journal). Ses candidats ne sont jamais crus : l'ouverture de la forme compressée les essaie un
-à un, au plus 16 combinaisons (nom, auteur, parents), et garde celui dont la signature est
-valide (D-081, D-084, D-085).
+(journal). Ses candidats ne sont jamais crus : l'ouverture de la forme compressée les essaie
+un à un, dans la limite de `MAX_RESOLUTION_TRIES = 16` combinaisons (nom, auteur, parents),
+et garde celui dont la signature est valide (D-081, D-084, D-085, D-102). En lot compressé
+(forme `4`), la résolution inclut aussi les parents internes issus des entrées antérieures
+du même lot (D-104).
 _À éviter_ : registre (le registre n'en fournit que les clés), index
 
-**Préfixe de parent** :
+**Préfixe de parent** (`ParentPrefix`) :
 Les 16 premiers octets de l'`OpId` d'un parent, qui le remplacent dans la forme compressée
 (D-084).
 _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
@@ -257,7 +278,8 @@ _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
 **Format v1 provisoire** :
 Format de l'opération et de l'enveloppe produit par la tranche 1 ; modifiable sans
 compatibilité jusqu'à son gel à la fin de la tranche 2, contre un budget de trame de 200 o
-(D-033, D-034, D-046).
+(D-033, D-034, D-046). La spécification normative du format v1 est `docs/FORMAT.md`
+(D-095).
 
 ## Lien et transport
 
@@ -568,7 +590,8 @@ opération d'HLC 0 (D-028, D-074).
 
 **`mx-core`** :
 Types du domaine, validation, HLC, encodage canonique de l'opération, de l'enveloppe et des
-valeurs génériques (D-017).
+valeurs génériques, formes compressées (`CompressedOp`, `CompressedUnit`,
+`CompressedBatch`, `CompressedBatchProof`) et trait `Resolver` (D-017, D-081, D-103).
 _À éviter_ : matrix-core, mx-model, mx-codec-cbor (crates disparus)
 
 **`mx-ports`** :
@@ -576,11 +599,15 @@ Les traits de l'architecture hexagonale et les types qu'ils échangent ; sans po
 (D-017, D-031).
 
 **`mx-crypto`** :
-Primitives : `OpId`, signature, vérification stricte, arbre de Merkle et preuves.
+Primitives : `OpId` et empreintes (`KeyFingerprint`, `AuthorFingerprint`, `ShortNameId`) en
+SHA-256, signature Ed25519, vérification stricte, arbre de Merkle et preuves, compression et
+résolution des formes `3` à `5`, `NameDictionary` (D-020, D-079, D-087, D-102 à D-104).
 _À éviter_ : matrix-crypto
 
 **`mx-registry`** :
-Registre de clés, bibliothèque pure du cœur (D-026).
+Registre de clés, bibliothèque pure du cœur : enrôlements, révocations et horizon, nommage
+par empreinte 64 bits (`KeyFingerprint`, théâtre ≤ 8 o) et candidats par empreinte d'auteur
+(`author_candidates`) (D-026, D-085, D-098).
 
 **`mx-engine`** :
 Machine à états du nœud, sans entrées-sorties, générique sur les ports ; pilotée par
@@ -618,14 +645,14 @@ _À éviter_ : règle d'architecture (trop vague)
 
 **Ligne de base** :
 Ce à quoi la méthode d'une tranche est comparée. Tranche 1 : la signature unitaire (D-037) ;
-tranche 6 : `NaiveHeads` (D-056).
+tranche 2 : les mesures de la tranche 1 (D-096) ; tranche 6 : `NaiveHeads` (D-056).
 _À éviter_ : référence (ambigu avec vecteur de référence)
 
 **Opération de référence** :
-Une des deux opérations fixes de la mesure du surcoût : `obs` sans parent
-`/t1/c42/obs/track/7f3a` et `state` à un parent `/t1/c42/state/track/7f3a`, HLC du
-2026-01-01 ; définies une seule fois dans `crates/mx-crypto/examples/surcout/reference.rs`
-(D-033, D-073).
+Une des opérations fixes de la mesure du surcoût : `obs` sans parent
+`/t1/c42/obs/track/7f3a`, `state` à un parent `/t1/c42/state/track/7f3a` (D-033, D-073) et,
+en tranche 2, `state` à deux parents de contenu 32 o (D-080), HLC du 2026-01-01 ; définies
+une seule fois dans `crates/mx-crypto/examples/surcout/reference.rs`.
 _À éviter_ : opération de test, exemple
 
 **`NaiveHeads`** :

@@ -1,6 +1,5 @@
-//! Tampons CI et relecture (D-099) : écrits dans le dossier git du worktree, périmés dès que
-//! HEAD change ou que l'arbre de travail n'est plus propre. `review-pack` sort le diff à
-//! relire.
+//! Tampons CI et relecture : écrits dans le dossier git du worktree, périmés dès que HEAD
+//! change ou que l'arbre de travail n'est plus propre. `review-pack` sort le diff à relire.
 
 use std::collections::BTreeSet;
 use std::fs;

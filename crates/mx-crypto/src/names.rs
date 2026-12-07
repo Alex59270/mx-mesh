@@ -109,7 +109,9 @@ impl NameDictionary {
         Learned::New
     }
 
-    /// Marque `name` inactif : il sera évincé avant tout nom actif. Sans effet s'il est inconnu.
+    /// Marque inactive l'entrée indexée par [`name_short_id`]`(name)` (y compris si cette
+    /// entrée est en conflit) : elle sera évincée avant toute entrée active. Sans effet si
+    /// l'entrée est absente.
     pub fn deactivate(&mut self, name: &EntityName) {
         if let Some(entry) = self.entries.get_mut(&name_short_id(name)) {
             entry.active = false;

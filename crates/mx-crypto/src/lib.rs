@@ -1,6 +1,7 @@
 //! Identité et intégrité : signataire Ed25519 (port `Signer`), `OpId` = SHA-256 séparé par
-//! domaine, vérification stricte, arbre de Merkle RFC 9162 avec
-//! preuves, formes de signature unitaire, lot entier et lot avec preuve.
+//! domaine, [`key_fingerprint`], vérification stricte, arbre de Merkle RFC 9162 avec preuves,
+//! formes canoniques (unitaire, lot entier, lot avec preuve) et formes compressées sur le fil
+//! (3 à 5) avec [`NameDictionary`].
 //!
 //! La vérification et le hachage sont des fonctions pures, appelées par le moteur ; ce ne sont
 //! pas des ports. Aucune entrée-sortie.

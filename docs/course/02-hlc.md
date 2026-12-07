@@ -5,7 +5,7 @@
 To know which write is the most recent, we need dates. But in the field:
 
 - node clocks drift (several seconds, no guaranteed NTP);
-- a clock running behind can produce a "older" write than one it has already seen.
+- a clock running behind can produce an "older" write than one it has already seen.
 
 A **logical clock** (Lamport) resolves the order but loses the notion of real time. A physical clock keeps real time but lies about the order. The **HLC** (*Hybrid Logical Clock*, Kulkarni et al., 2014) combines the two.
 
@@ -21,7 +21,7 @@ An HLC is a 64-bit integer:
 
 Comparing two HLCs means comparing two integers: the time first, then the counter.
 
-**Local write** (`local_write`): the new HLC is the larger of "last HLC + 1" and "physical time, counter at 0". If the physical clock moves forward, we follow it; otherwise the counter goes up. The HLC never goes backwards.
+**Local write** (`local_write`): the new HLC is the larger of "last HLC + 1" and "physical time, counter at 0". If the physical clock moves forward, we follow it; otherwise the counter goes up. When the 16-bit counter saturates (`65 535`), adding 1 carries into the millisecond (`+1`) and resets the counter to `0` (D-042); only exhausting the full 64-bit integer (`u64::MAX`) fails with `HlcError::Exhausted`. The HLC never goes backwards.
 
 **Receive** (`receive`): we take the larger of our HLC and the received HLC, plus 1, without going below the physical time. Thus, everything we write after reading an operation is dated **after** it: the cause-and-effect order is respected.
 
@@ -33,12 +33,15 @@ Example: my HLC is `(1000 ms, 3)`, the physical time is 1000 ms, and I receive `
 
 **It is not proof of date.** A captured node can sign any HLC under the ceiling, including one in the past (backdating). That is why revocation uses a horizon chosen by the administrator (D-028), and why `docs/LIMITES.md` (L-4) studies long partitions, where two honest nodes can drift by more than 5 s.
 
+The slice 2 HLC study (`docs/RESULTATS.md`, D-090) measured false rejections on 16 isolated nodes across 1 000 seeds: because **both** clocks drift, at ±20 ppm the 5 s ceiling is crossed as early as **1.45 days** (twice as fast as a single-clock estimate), with a median of **3.33%** of honest pairs rejected at 2 days and **37.08%** at 10 days. The drift rule itself stays unchanged for now and will be decided in slice 4 using these figures.
+
 ## In the code
 
-- `crates/mx-core/src/hlc.rs`: `Hlc`, `UnixMillis`, `local_write`, `receive`, typed errors (time outside 48 bits, drift exceeded, counter exhausted); no panic possible.
-- `crates/mx-core/tests/hlc.rs`: property tests, including "the HLC is strictly increasing".
+- `crates/mx-core/src/hlc.rs`: `Hlc`, `UnixMillis`, `local_write`, `receive`, typed errors (time outside 48 bits, drift exceeded, 64-bit HLC exhausted — `HlcError::Exhausted` only at `u64::MAX`, while a saturated 16-bit counter advances the millisecond by `+1` and resets to `0`, D-042); no panic possible.
+- `crates/mx-core/tests/hlc.rs`: unit and property tests, including `saturated_counter_advances_the_millisecond` and "the HLC is strictly increasing".
+- `crates/mx-core/examples/etude_hlc/main.rs`: deterministic 1 000-seed study backing the slice 2 measurements (`docs/RESULTATS.md`, D-090).
 
 ## Going further
 
-- D-008 (in-house 64-bit HLC rather than `uhlc`), D-022 (drift ceiling).
+- D-008 (in-house 64-bit HLC rather than `uhlc`), D-022 (drift ceiling), D-042 (counter saturation and bounds), D-090 (slice 2 HLC drift study).
 - Kulkarni, Demirbas et al., *Logical Physical Clocks* (2014).

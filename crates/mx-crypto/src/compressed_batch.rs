@@ -265,13 +265,16 @@ struct Partial {
 ///
 /// # Errors
 ///
-/// [`BatchResolveError::MixedAuthors`] si deux entrées n'ont pas la même empreinte ;
-/// [`BatchResolveError::Unresolved`] si une référence n'a de candidat ni dans le résolveur ni
-/// dans le lot, avec toutes les entrées concernées (sans clé d'auteur, les parents des entrées
-/// après la première ne sont pas jugés : leurs `OpId` sont inconnus) ;
-/// [`BatchResolveError::TooManyCandidates`] si le nombre de combinaisons à essayer, parents
-/// internes compris, dépasse [`MAX_RESOLUTION_TRIES`] à un point de la résolution, sans rien
-/// vérifier ; [`BatchResolveError::InvalidSignature`] si aucune combinaison ne vérifie.
+/// [`BatchResolveError::Shape`] si le lot est vide ; [`BatchResolveError::MixedAuthors`] si
+/// deux entrées n'ont pas la même empreinte ; [`BatchResolveError::TooManyCandidates`] si le
+/// nombre de combinaisons à essayer, parents internes compris, dépasse
+/// [`MAX_RESOLUTION_TRIES`] à une étape de la résolution (coupe immédiatement avant de rendre
+/// [`BatchResolveError::Unresolved`] et sans rien vérifier) ;
+/// [`BatchResolveError::Operation`] si une opération reconstruite viole un invariant de
+/// [`Operation::new`] ; [`BatchResolveError::Unresolved`] si une référence n'a de candidat ni
+/// dans le résolveur ni dans le lot, avec toutes les entrées concernées (sans clé d'auteur,
+/// les parents des entrées après la première ne sont pas jugés : leurs `OpId` sont inconnus) ;
+/// [`BatchResolveError::InvalidSignature`] si aucune combinaison ne vérifie.
 #[must_use = "un lot compressé non ouvert n'est pas vérifié"]
 pub fn open_compressed_batch(
     batch: &CompressedBatch,
@@ -420,16 +423,19 @@ pub fn open_compressed_batch(
     Err(BatchResolveError::InvalidSignature)
 }
 
-/// Ouvre un lot avec preuve compressé : résout l'entrée comme [`open_compressed_batch`], puis
-/// fait ouvrir chaque combinaison par [`open_proof`]. La preuve et la signature de la racine
-/// sont celles reçues ; l'`OpId` et l'attestation sont ceux de [`open_proof`] sur la forme
+/// Ouvre un lot avec preuve compressé : résout l'entrée unique (nom, auteur, parents, sans
+/// parents internes), écarte les noms d'une autre classe que celle du fil et reconstruit
+/// chaque combinaison en passant les parents résolus à [`Operation::new`] (qui trie et
+/// dédoublonne les parents), puis vérifie la preuve d'inclusion et la signature de la racine
+/// via [`open_proof`]. L'`OpId` et l'attestation sont ceux de [`open_proof`] sur la forme
 /// canonique.
 ///
 /// # Errors
 ///
 /// [`ResolveError::Unresolved`] si une référence n'a aucun candidat ;
 /// [`ResolveError::TooManyCandidates`] au-delà de [`MAX_RESOLUTION_TRIES`] combinaisons, sans
-/// rien vérifier ; [`ResolveError::InvalidSignature`] si aucune combinaison ne vérifie.
+/// rien vérifier ; [`ResolveError::Operation`] si une opération reconstruite viole un invariant
+/// de [`Operation::new`] ; [`ResolveError::InvalidSignature`] si aucune combinaison ne vérifie.
 #[must_use = "une preuve compressée non ouverte n'est pas vérifiée"]
 pub fn open_compressed_proof(
     proof: &CompressedBatchProof,

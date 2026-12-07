@@ -6,9 +6,9 @@ A **hash function** turns any data into 32 bytes; changing a single bit of the i
 
 The **OpId** is the hash of the canonical form of the operation (chapter 3). It is **never transmitted**: each node recomputes it. A transmitted identifier could lie; a recomputed one cannot.
 
-**Domain separation**: we hash with a different context depending on the use (`mx/v1/op-id`, `mx/v1/merkle-leaf`, `mx/v1/merkle-node`). A hash computed for one use cannot be replayed as a hash for another use.
+**Domain separation**: every digest uses `SHA-256(context ‖ data)` with one of **8 prefix-free ASCII contexts** (D-039, D-087): `mx/v1/op-id`, `mx/v1/merkle-leaf`, `mx/v1/merkle-node`, `mx/v1/sig-op`, `mx/v1/sig-batch-root`, `mx/v1/key-name`, `mx/v1/author-fp` and `mx/v1/name-id`. Because no context is a prefix of another (checked by `no_domain_context_is_a_prefix_of_another` in `crates/mx-crypto/src/hash.rs`), a hash computed for one use cannot be replayed for another.
 
-Hash function used: BLAKE3 in slice 1; **SHA-256** from slice 2 (D-087), to stay within FIPS-type standards. Same size, so no cost on the wire.
+Hash function used: **SHA-256** (D-087; replacing the slice 1 BLAKE3 choice to stay within FIPS-type standards). Same 32-byte size, so no cost on the wire.
 
 ## The Ed25519 signature
 
@@ -23,11 +23,11 @@ mx signs `"mx/v1/sig-op" ‖ OpId`. Verifying proves two things: the operation h
 64 B of signature is a third of a frame. For N operations by the same author, we can sign **once** the root of a **Merkle tree**:
 
 ```
-                 root  ← signed once: "mx/v1/sig-batch-root" ‖ N ‖ root
+                 root  ← signed once: "mx/v1/sig-batch-root" ‖ N (u32 big-endian) ‖ root
                 /      \
-             h(AB)     h(CD)          node  = H("merkle-node", left ‖ right)
+             h(AB)     h(CD)          node = SHA-256("mx/v1/merkle-node" ‖ left ‖ right)
              /  \       /  \
-           A    B     C    D          leaf  = H("merkle-leaf", OpId)
+           A    B     C    D          leaf = SHA-256("mx/v1/merkle-leaf" ‖ OpId)
 ```
 
 To prove that an operation C is part of the batch without sending back the whole batch, it is enough to send its **siblings** along the path (D, then h(AB)): this is the **inclusion proof**. It lets us relay a single operation without signing it again.
@@ -36,13 +36,15 @@ To prove that an operation C is part of the batch without sending back the whole
 
 ## In the code
 
-- `crates/mx-crypto/src/unit.rs`: `op_id`, `seal` (sign), `open` (verify, returns a `VerifiedOp`), `open_all`.
-- `crates/mx-crypto/src/batch.rs`: `seal_batch`, `open_batch` (from 1 to 1 024 operations, a single author, no duplicates).
+- `crates/mx-crypto/src/hash.rs`: `domain_hash`, `key_fingerprint`, `KeyFingerprint` (and the prefix-free test over all 8 contexts).
+- `crates/mx-crypto/src/unit.rs`: `op_id`, `seal` (sign), `open` (verify, returns a `VerifiedOp`), `open_all`, plus the 12 vectors 100–111 of the RFC 8032 errata.
+- `crates/mx-crypto/src/batch.rs`: `seal_batch`, `open_batch`, `seal_batch_proof`, `open_proof` (from 1 to 1 024 operations, a single author, no duplicates).
 - `crates/mx-crypto/src/merkle.rs`: the tree, paths, and recomputation of the root from a proof.
 - `crates/mx-crypto/src/signer.rs`: `Ed25519Signer`, built from a seed (no randomness in the core).
-- Proofs: `crates/mx-crypto/tests/` — RFC 8032 vectors (`signer.rs`), batch vectors (`batch_vectors.rs`), alterations detected (`batch.rs`), weak keys and malleable signatures rejected (`open.rs`, `open_all.rs`).
+- Proofs: the 12 RFC 8032 errata vectors (100–111) in `crates/mx-crypto/src/unit.rs`, unit tests in `crates/mx-crypto/src/merkle.rs` (`abc != abcc`) and `hash.rs`, integration tests in `crates/mx-crypto/tests/` (`signer.rs`, `batch.rs`, `batch_vectors.rs`, `proof.rs`, `proof_vectors.rs`, `key_fingerprint.rs`, `open.rs`, `open_all.rs`), and fuzzing targets `fuzz/fuzz_targets/{open_envelope,open_all}.rs`.
 
 ## Going further
 
-- D-005 (OpId recomputed), D-018 (three signature forms), D-020 (Merkle RFC 9162), D-087.
+- `docs/FORMAT.md` §4, §6, §7 and §8: normative specification of SHA-256 contexts, Merkle trees and `verify_strict`.
+- D-005 (OpId recomputed), D-018 (three signature forms), D-020 (Merkle RFC 9162), D-039 (domain contexts), D-079 (`open_all` verifies strictly), D-083 (`verify_strict` specified), D-087 (SHA-256), D-098 (`key_fingerprint`).
 - RFC 8032 (EdDSA), RFC 9162 §2.1 (Merkle tree).
