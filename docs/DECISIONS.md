@@ -2362,3 +2362,41 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : outillage en parallèle de la tranche 2 ; clore #107 ; `/retro` de la
   tranche 1 tout de suite ; pas de rétrospective pour la tranche 1.
 - **Conséquences** : la tranche 2 avance par #131, #87 puis #88.
+
+## D-111 : une source unique par fait dans la documentation
+
+- **Statut** : acceptée (2026-12-07, cadrage de la documentation, chantier B)
+- **Contexte** : audit de la documentation : les copies ont divergé des sources et des décisions.
+  ARCHITECTURE §3.2 recopie FORMAT §2.3 (« trois formes » contre six, parents sans plafond) ;
+  §4.2 recopie `mx-ports` ; INTEGRATION §6 recopie le trait `Adapter` ; le glossaire décrit
+  comme existants `mx-link`, `mx-metrics` et `mx-adapter-cot`, prévus aux tranches 6, 9 et 11 ;
+  PLAN, ARCHITECTURE et INTEGRATION portent des en-têtes de statut qui vieillissent à chaque
+  tranche. #135 a ajouté des `README.md` de crate qui recopient la rustdoc, FORMAT et
+  ARCHITECTURE §4.1 (carte des modules, invariants, dépendances). Chaque D-NNN devait être
+  reportée à la main dans quatre ou cinq fichiers.
+- **Décision** :
+  - chaque fait vit dans **un seul** document, les autres y renvoient sans recopier :
+    - le fil (champs, formes, tailles, règles de décodage) : `docs/FORMAT.md` ;
+    - les ports et leurs traits : la rustdoc de `mx-ports` ;
+    - la liste des crates et les règles de dépendance : `docs/ARCHITECTURE.md` §4.1, avec pour
+      chaque crate « existe » ou « prévu, tranche N » ;
+    - le vocabulaire : `GLOSSARY.md`, sans nom de crate ;
+    - les choix : `docs/DECISIONS.md` ;
+    - l'état des tranches : `UNDERSTANDING.md` seul (étape 9 de CLAUDE.md) ;
+  - un `README.md` de crate est une **orientation courte** (une vingtaine de lignes) : rôle du
+    crate, place dans l'hexagone, liens vers la rustdoc, FORMAT et ARCHITECTURE §4.1 ; ni carte des
+    modules, ni liste de types, ni invariants ;
+  - `docs/course/` est une **exception explicite** : la vulgarisation reformule, mais chaque
+    chapitre renvoie à sa source et ne donne aucun chiffre de format sans lien ;
+  - ARCHITECTURE §3.2 et INTEGRATION §6 deviennent des renvois (§4.2 l'est déjà depuis #135) ; les
+    README de crate sont réduits ; la section « Crates »
+    du glossaire est retirée ; PLAN, ARCHITECTURE et INTEGRATION perdent leur en-tête de statut ;
+  - le ménage est un ticket de la tranche 2 qui bloque le gel (#88) ; le contrôle mécanique de
+    dérive (`xtask`) est en attente (D-110).
+- **Alternatives écartées** : garder les copies et les synchroniser (la dérive revient à chaque
+  décision) ; ne retirer que la copie du format ; garder la section « Crates » marquée « prévu » ;
+  en-têtes de statut mis à jour à chaque tranche ; README de crate source de sa carte de modules,
+  ou gardés complets ; vulgarisation réduite à des renvois ; intégrer le ménage à #88 ou le faire
+  après le gel.
+- **Conséquences** : règle ajoutée à `docs/agents/domain.md` ; le ménage est un ticket qui
+  bloque #88.

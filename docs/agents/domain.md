@@ -50,3 +50,23 @@ If the concept you need isn't in the glossary yet, that's a signal: either you'r
 If your output contradicts an existing decision, surface it explicitly rather than silently overriding:
 
 > _Contradicts D-002 (cœur sans IO), but worth reopening because…_
+
+## Une source unique par fait (D-111)
+
+Chaque fait vit dans un seul document ; les autres y renvoient, sans le recopier.
+
+| Fait | Source |
+|---|---|
+| Le fil : champs, formes, tailles, décodage | `docs/FORMAT.md` |
+| Ports et traits | rustdoc de `mx-ports` |
+| Liste des crates (existe / prévu, tranche N), règles de dépendance | `docs/ARCHITECTURE.md` §4.1 |
+| Vocabulaire (sans nom de crate) | `GLOSSARY.md` |
+| Choix | `docs/DECISIONS.md` |
+| État des tranches | `UNDERSTANDING.md` |
+
+Pas d'en-tête de statut ailleurs. Une décision qui change un fait ne modifie que sa source.
+
+- Un `README.md` de crate est une orientation courte : rôle, place dans l'hexagone, liens vers
+  ces sources ; ni carte des modules, ni liste de types, ni invariants.
+- `docs/course/` (vulgarisation) peut reformuler, mais chaque chapitre renvoie à sa source et ne
+  donne aucun chiffre de format sans lien.
