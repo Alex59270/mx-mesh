@@ -473,3 +473,131 @@ fn claude_settings_json_wires_guard_hook_for_pre_tool_use() {
         "la liste permissions.deny doit rester en place"
     );
 }
+
+/// Refus de `cmd` dans les deux formats (Gemini, Claude Code) ; renvoie la raison Gemini.
+fn denied_in_both_formats(cmd: &str, cwd: &str) -> String {
+    let gemini = invoke_hook(&run_command_payload(cmd, cwd));
+    assert_denied(&gemini, cmd);
+    assert_claude_denied(&invoke_hook(&claude_command_payload("Bash", cmd, cwd)), cmd);
+    gemini["reason"].as_str().unwrap_or_default().to_owned()
+}
+
+fn allowed_in_both_formats(cmd: &str, cwd: &str) {
+    assert_allowed(&invoke_hook(&run_command_payload(cmd, cwd)), cmd);
+    assert_claude_allowed(&invoke_hook(&claude_command_payload("Bash", cmd, cwd)), cmd);
+}
+
+#[test]
+fn env_options_taking_an_argument_do_not_hide_the_command() {
+    for cmd in [
+        "env -C . gh pr merge 1",
+        "env --chdir=. gh pr merge 1",
+        "env --chdir . gh pr merge 1",
+        "env -u X git push origin main",
+        "env --unset=X git push origin main",
+        "env --unset X git push origin main",
+        "env -i git push origin main",
+        "env -uX git push origin main",
+        "env -C. gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_split_string_is_judged_as_a_command() {
+    for cmd in [
+        r#"env -S "gh pr merge 1""#,
+        r#"env --split-string="gh pr merge 1""#,
+        r#"env --split-string "gh pr merge 1""#,
+        r#"env -S"gh pr merge 1""#,
+        r#"env -S "git push origin" main"#,
+        r#"env -S "-i gh pr merge 1""#,
+        r#"env -S "env -S 'gh pr merge 1'""#,
+        r#"env -S "touch docs/adr/x.md""#,
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_grouped_short_options_are_read_letter_by_letter() {
+    for cmd in [
+        "env -iC . gh pr merge 1",
+        "env -iu X git push origin main",
+        "env -i0C . gh pr merge 1",
+        "env -iC. gh pr merge 1",
+        r#"env -iS "gh pr merge 1""#,
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn unknown_env_option_is_refused_in_one_line() {
+    for cmd in [
+        "env --frobnicate gh pr list",
+        "env -Z gh pr list",
+        "env -iZ gh pr list",
+        "env -P /usr/bin gh pr list",
+        "env --block-signal gh pr list",
+        "env --chdirx=. gh pr list",
+    ] {
+        let reason = denied_in_both_formats(cmd, ".");
+        assert_eq!(
+            reason, "option env inconnue, commande non vérifiable",
+            "{cmd}"
+        );
+    }
+}
+
+#[test]
+fn env_without_a_hidden_command_stays_allowed() {
+    for cmd in [
+        "env FOO=1 cargo test",
+        "env -i PATH=/usr/bin cargo build",
+        "env gh pr list",
+        "env -0 -v gh pr list",
+        "env --ignore-environment --debug --null gh pr list",
+        "env - gh pr list",
+        "env -u X -C . cargo test",
+        "env -- gh pr list",
+        r#"env -S "cargo test""#,
+        "env",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_chdir_moves_the_effective_cwd_for_paths() {
+    for cmd in [
+        "env -C docs/adr touch x.md",
+        "env --chdir=docs/adr touch x.md",
+        "env --chdir docs/adr touch x.md",
+        "env -iC docs/adr touch x.md",
+        "env -C docs env -C adr touch x.md",
+        "env -C docs sh -c 'touch adr/x.md'",
+        r#"env -C docs -S "touch adr/x.md""#,
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+    denied_in_both_formats("env -C adr touch x.md", "docs");
+    for cmd in [
+        "env -C src touch x.md",
+        "env -C docs/adr true && touch x.md",
+        "env -C docs/adr cd . && touch x.md",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn env_split_string_nested_beyond_the_depth_limit_is_refused() {
+    let mut cmd = "gh pr list".to_owned();
+    for _ in 0..8 {
+        cmd = format!("env -S '{cmd}'");
+    }
+    let reason = denied_in_both_formats(&cmd, ".");
+    assert!(reason.contains("non vérifiable"), "{reason}");
+}

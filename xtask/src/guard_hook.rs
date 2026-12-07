@@ -181,6 +181,8 @@ fn payload_cwd(payload: &Value) -> &str {
 
 const MAX_SUBSHELL_DEPTH: usize = 4;
 
+const ENV_SPLIT_TOO_DEEP: &str = "`env -S` imbriqué trop profondément, commande non vérifiable";
+
 fn evaluate_command(
     command_line: &str,
     cwd: &str,
@@ -200,7 +202,25 @@ fn evaluate_command_with_depth(
         if let Some(reason) = check_redirection_to_adr(&segment, &effective_cwd) {
             return Decision::Deny(reason);
         }
-        let tokens = strip_leading_wrappers(&segment);
+        let Stripped {
+            tokens,
+            cwd: command_cwd,
+            split_command,
+        } = match strip_leading_wrappers(&segment, &effective_cwd) {
+            Ok(stripped) => stripped,
+            Err(reason) => return Decision::Deny(reason),
+        };
+        if let Some(inner) = split_command {
+            if depth >= MAX_SUBSHELL_DEPTH {
+                return Decision::Deny(ENV_SPLIT_TOO_DEEP.to_owned());
+            }
+            if let Decision::Deny(reason) =
+                evaluate_command_with_depth(&inner, &command_cwd, current_branch, depth + 1)
+            {
+                return Decision::Deny(reason);
+            }
+            continue;
+        }
         let Some((program, rest)) = tokens.split_first() else {
             continue;
         };
@@ -214,7 +234,7 @@ fn evaluate_command_with_depth(
         if depth < MAX_SUBSHELL_DEPTH {
             if let Some(inner) = extract_subshell_command(&exe, rest) {
                 if let Decision::Deny(reason) =
-                    evaluate_command_with_depth(&inner, &effective_cwd, current_branch, depth + 1)
+                    evaluate_command_with_depth(&inner, &command_cwd, current_branch, depth + 1)
                 {
                     return Decision::Deny(reason);
                 }
@@ -222,15 +242,15 @@ fn evaluate_command_with_depth(
             }
         }
         if exe == "gh" {
-            if let Some(reason) = check_gh(rest, &effective_cwd) {
+            if let Some(reason) = check_gh(rest, &command_cwd) {
                 return Decision::Deny(reason);
             }
         } else if exe == "git" {
-            if let Some(reason) = check_git(rest, &effective_cwd, current_branch) {
+            if let Some(reason) = check_git(rest, &command_cwd, current_branch) {
                 return Decision::Deny(reason);
             }
         } else if is_write_command(&exe) {
-            if let Some(reason) = check_write_to_adr(rest, &effective_cwd) {
+            if let Some(reason) = check_write_to_adr(rest, &command_cwd) {
                 return Decision::Deny(reason);
             }
         }
@@ -415,7 +435,13 @@ fn split_shell_segments(input: &str) -> Vec<Vec<String>> {
     segments
 }
 
-fn strip_leading_wrappers(segment: &[String]) -> &[String] {
+/// Retire les préfixes qui n'ôtent rien à la commande (`sudo`, `env`, affectations…).
+/// `Err` : option `env` inconnue, la commande réelle ne peut pas être localisée.
+fn strip_leading_wrappers<'a>(
+    segment: &'a [String],
+    base_cwd: &str,
+) -> Result<Stripped<'a>, String> {
+    let mut cwd = base_cwd.to_owned();
     let mut idx = 0;
     while idx < segment.len() {
         let token = segment[idx].as_str();
@@ -425,10 +451,32 @@ fn strip_leading_wrappers(segment: &[String]) -> &[String] {
         }
         if token == "env" {
             idx += 1;
-            while idx < segment.len()
-                && (segment[idx].starts_with('-') || is_env_assignment(&segment[idx]))
-            {
-                idx += 1;
+            while idx < segment.len() {
+                let option = segment[idx].as_str();
+                if is_env_assignment(option) {
+                    idx += 1;
+                } else if option == "--" {
+                    idx += 1;
+                    break;
+                } else if option.starts_with('-') {
+                    let parsed =
+                        parse_env_option(segment, idx).ok_or(UNKNOWN_ENV_OPTION.to_owned())?;
+                    idx = parsed.next;
+                    match parsed.argument {
+                        Some((EnvArgument::Chdir, dir)) => cwd = resolve_cwd(&cwd, dir),
+                        Some((EnvArgument::Split, string)) => {
+                            let rest = segment[idx..].join(" ");
+                            return Ok(Stripped {
+                                tokens: &[],
+                                cwd,
+                                split_command: Some(format!("env {string} {rest}")),
+                            });
+                        }
+                        Some((EnvArgument::Unset, _)) | None => {}
+                    }
+                } else {
+                    break;
+                }
             }
             continue;
         }
@@ -438,7 +486,93 @@ fn strip_leading_wrappers(segment: &[String]) -> &[String] {
         }
         break;
     }
-    &segment[idx..]
+    Ok(Stripped {
+        tokens: &segment[idx..],
+        cwd,
+        split_command: None,
+    })
+}
+
+const UNKNOWN_ENV_OPTION: &str = "option env inconnue, commande non vérifiable";
+
+struct Stripped<'a> {
+    tokens: &'a [String],
+    /// Répertoire effectif de la commande, après les `-C` de `env`.
+    cwd: String,
+    /// Ligne de commande issue de `env -S`, à évaluer à la place de `tokens`.
+    split_command: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum EnvArgument {
+    Chdir,
+    Unset,
+    Split,
+}
+
+struct EnvOption<'a> {
+    next: usize,
+    argument: Option<(EnvArgument, &'a str)>,
+}
+
+/// Lit l'option `env` à `segment[idx]` (groupes courts `-iC dir` et formes longues compris) et
+/// consomme son argument, qu'il soit collé ou dans le jeton suivant. `None` : option inconnue.
+fn parse_env_option(segment: &[String], idx: usize) -> Option<EnvOption<'_>> {
+    let option = segment[idx].as_str();
+    let no_argument = EnvOption {
+        next: idx + 1,
+        argument: None,
+    };
+    fn argument_of<'a>(
+        segment: &'a [String],
+        idx: usize,
+        kind: EnvArgument,
+        attached: Option<&'a str>,
+    ) -> EnvOption<'a> {
+        match attached {
+            Some(value) => EnvOption {
+                next: idx + 1,
+                argument: Some((kind, value)),
+            },
+            None => EnvOption {
+                next: idx + 2,
+                argument: segment.get(idx + 1).map(|value| (kind, value.as_str())),
+            },
+        }
+    }
+    if let Some(long) = option.strip_prefix("--") {
+        let (name, attached) = match long.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (long, None),
+        };
+        let kind = match name {
+            "chdir" => EnvArgument::Chdir,
+            "unset" => EnvArgument::Unset,
+            "split-string" => EnvArgument::Split,
+            "ignore-environment" | "null" | "debug" if attached.is_none() => {
+                return Some(no_argument)
+            }
+            _ => return None,
+        };
+        return Some(argument_of(segment, idx, kind, attached));
+    }
+    for (offset, letter) in option[1..].char_indices() {
+        let kind = match letter {
+            'i' | '0' | 'v' => continue,
+            'C' => EnvArgument::Chdir,
+            'u' => EnvArgument::Unset,
+            'S' => EnvArgument::Split,
+            _ => return None,
+        };
+        let rest = &option[offset + 2..];
+        return Some(argument_of(
+            segment,
+            idx,
+            kind,
+            (!rest.is_empty()).then_some(rest),
+        ));
+    }
+    Some(no_argument)
 }
 
 fn is_env_assignment(token: &str) -> bool {

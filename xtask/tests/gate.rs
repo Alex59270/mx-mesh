@@ -203,6 +203,30 @@ fn create_without_draft_is_refused_through_every_wrapper_and_format() {
 }
 
 #[test]
+fn env_chdir_points_the_gate_at_the_designated_repository() {
+    let dir = with_ci("env-chdir");
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let target = quoted(&dir);
+    for flag in [format!("-C {target}"), format!("--chdir={target}")] {
+        allowed(
+            &format!("env {flag} gh pr create --draft --title t --label risk:med"),
+            elsewhere,
+        );
+        let fix = "gh pr create --draft --label risk:med";
+        refused(
+            &format!("env {flag} gh pr create --draft --title t --label risk:low"),
+            elsewhere,
+            fix,
+        );
+        refused(
+            &format!("env {flag} gh pr create --title t --label risk:med"),
+            elsewhere,
+            "--draft",
+        );
+    }
+}
+
+#[test]
 fn create_label_must_be_exactly_the_required_risk_in_every_form() {
     let dir = with_ci("create-labels");
     for label in [
