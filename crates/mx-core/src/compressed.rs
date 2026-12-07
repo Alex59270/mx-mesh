@@ -1,10 +1,12 @@
 use crate::{
-    CodecError, DataClass, EntityName, Hlc, OpId, Operation, OperationError, Priority, PublicKey,
-    Signature, Value, MAX_PARENTS,
+    proof_path_len, CodecError, DataClass, EntityName, Hlc, OpId, Operation, OperationError,
+    Priority, PublicKey, Signature, Value, MAX_BATCH_OPS, MAX_PARENTS,
 };
 
 const COMPRESSED_VERSION: u64 = 1;
 const FORM_COMPRESSED_UNIT: u64 = 3;
+const FORM_COMPRESSED_BATCH: u64 = 4;
+const FORM_COMPRESSED_PROOF: u64 = 5;
 
 /// Empreinte de 4 octets d'une clé d'auteur. Le calcul est celui de `mx-crypto`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -53,15 +55,15 @@ pub trait Resolver {
     fn parent_candidates(&self, prefix: ParentPrefix) -> Vec<OpId>;
 }
 
-/// Enveloppe unitaire sous sa forme compressée : le nom est complet ou un identifiant court,
-/// chaque parent est un préfixe, l'auteur une empreinte. Rien n'y est vérifié ni résolu.
+/// Opération sous sa forme compressée, sans signature : le nom est complet ou un identifiant
+/// court, chaque parent est un préfixe, l'auteur une empreinte. Rien n'y est vérifié ni résolu.
 ///
-/// Forme sur le fil : `[1, 3, nom, [préfixes], hlc, empreinte, classe, priorité, contenu,
-/// signature]`, où `nom` est un texte (nom complet) ou 8 octets (identifiant court).
-/// Invariants du décodage : classe égale à celle du nom quand il est complet, au plus
-/// [`MAX_PARENTS`] préfixes, aucun pour une `obs`, préfixes en ordre non décroissant.
+/// Sur le fil, sept champs : `nom, [préfixes], hlc, empreinte, classe, priorité, contenu`, où
+/// `nom` est un texte (nom complet) ou 8 octets (identifiant court). Invariants du décodage :
+/// classe égale à celle du nom quand il est complet, au plus [`MAX_PARENTS`] préfixes, aucun
+/// pour une `obs`, préfixes en ordre non décroissant.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompressedUnit {
+pub struct CompressedOp {
     name: NameRef,
     class: DataClass,
     parents: Vec<ParentPrefix>,
@@ -69,19 +71,13 @@ pub struct CompressedUnit {
     author: AuthorFingerprint,
     priority: Priority,
     payload: Vec<u8>,
-    signature: Signature,
 }
 
-impl CompressedUnit {
+impl CompressedOp {
     /// Compresse `op` : `name` est son nom complet ou l'identifiant court de ce nom, et
     /// `author` l'empreinte de la clé de son auteur, que `mx-crypto` calcule.
     #[must_use]
-    pub fn new(
-        op: &Operation,
-        name: NameRef,
-        author: AuthorFingerprint,
-        signature: Signature,
-    ) -> Self {
+    pub fn new(op: &Operation, name: NameRef, author: AuthorFingerprint) -> Self {
         Self {
             name,
             class: op.class(),
@@ -90,7 +86,6 @@ impl CompressedUnit {
             author,
             priority: op.priority(),
             payload: op.payload().to_vec(),
-            signature,
         }
     }
 
@@ -108,10 +103,6 @@ impl CompressedUnit {
 
     pub fn author(&self) -> AuthorFingerprint {
         self.author
-    }
-
-    pub fn signature(&self) -> &Signature {
-        &self.signature
     }
 
     /// Forme canonique de l'opération, une fois le nom, l'auteur et les parents résolus.
@@ -135,15 +126,13 @@ impl CompressedUnit {
         )
     }
 
-    pub fn encode(&self) -> Vec<u8> {
+    fn to_fields(&self) -> Vec<Value> {
         let prefixes = self
             .parents
             .iter()
             .map(|prefix| Value::Bytes(prefix.0.to_vec()))
             .collect();
-        Value::Array(vec![
-            Value::Unsigned(COMPRESSED_VERSION),
-            Value::Unsigned(FORM_COMPRESSED_UNIT),
+        vec![
             match &self.name {
                 NameRef::Full(name) => Value::Text(name.as_str().to_owned()),
                 NameRef::Short(short) => Value::Bytes(short.0.to_vec()),
@@ -154,41 +143,16 @@ impl CompressedUnit {
             Value::Unsigned(self.class.code().into()),
             Value::Unsigned(self.priority.code().into()),
             Value::Bytes(self.payload.clone()),
-            Value::Bytes(self.signature.0.to_vec()),
-        ])
-        .bytes()
+        ]
     }
 
-    /// Décode une forme compressée donnée sous sa forme canonique, et sous aucune autre. La
-    /// version puis la forme sont jugées avant le reste.
-    ///
-    /// # Errors
-    ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
-    /// forme attendue (dont un préfixe, une empreinte ou une signature de mauvaise longueur) ;
-    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
-    /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
-    /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé ;
-    /// [`CodecError::ClassMismatch`], [`CodecError::ObservationWithParents`],
-    /// [`CodecError::TooManyParents`] ou [`CodecError::UnsortedParents`] si une règle de
-    /// l'opération est rompue.
-    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let Value::Array(fields) = Value::decode(bytes)? else {
-            return Err(CodecError::Malformed);
-        };
-        match fields.first() {
-            Some(&Value::Unsigned(COMPRESSED_VERSION)) => {}
-            Some(&Value::Unsigned(version)) => return Err(CodecError::UnsupportedVersion(version)),
-            _ => return Err(CodecError::Malformed),
-        }
-        match fields.get(1) {
-            Some(&Value::Unsigned(FORM_COMPRESSED_UNIT)) => {}
-            Some(&Value::Unsigned(form)) => return Err(CodecError::UnsupportedForm(form)),
-            _ => return Err(CodecError::Malformed),
-        }
-        let Ok(
-            [_, _, name, Value::Array(parents), Value::Unsigned(hlc), Value::Bytes(author), Value::Unsigned(class), Value::Unsigned(priority), Value::Bytes(payload), Value::Bytes(signature)],
-        ) = <[Value; 10]>::try_from(fields)
+    fn to_value(&self) -> Value {
+        Value::Array(self.to_fields())
+    }
+
+    fn from_fields(fields: [Value; 7]) -> Result<Self, CodecError> {
+        let [name, Value::Array(parents), Value::Unsigned(hlc), Value::Bytes(author), Value::Unsigned(class), Value::Unsigned(priority), Value::Bytes(payload)] =
+            fields
         else {
             return Err(CodecError::Malformed);
         };
@@ -218,7 +182,6 @@ impl CompressedUnit {
             .and_then(|code| Priority::try_from(code).ok())
             .ok_or(CodecError::UnknownPriorityCode(priority))?;
         let author = AuthorFingerprint(author.try_into().map_err(|_| CodecError::Malformed)?);
-        let signature = Signature(signature.try_into().map_err(|_| CodecError::Malformed)?);
         if let NameRef::Full(name) = &name {
             if class != name.class() {
                 return Err(CodecError::ClassMismatch {
@@ -244,7 +207,337 @@ impl CompressedUnit {
             author,
             priority,
             payload,
+        })
+    }
+
+    fn from_value(value: Value) -> Result<Self, CodecError> {
+        let Value::Array(fields) = value else {
+            return Err(CodecError::Malformed);
+        };
+        Self::from_fields(fields.try_into().map_err(|_| CodecError::Malformed)?)
+    }
+}
+
+/// Enveloppe unitaire sous sa forme compressée : une [`CompressedOp`] et sa signature.
+///
+/// Forme sur le fil : `[1, 3, nom, [préfixes], hlc, empreinte, classe, priorité, contenu,
+/// signature]` (les champs de [`CompressedOp`], puis la signature).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompressedUnit {
+    op: CompressedOp,
+    signature: Signature,
+}
+
+impl CompressedUnit {
+    /// Compresse `op` : `name` est son nom complet ou l'identifiant court de ce nom, et
+    /// `author` l'empreinte de la clé de son auteur, que `mx-crypto` calcule.
+    #[must_use]
+    pub fn new(
+        op: &Operation,
+        name: NameRef,
+        author: AuthorFingerprint,
+        signature: Signature,
+    ) -> Self {
+        Self {
+            op: CompressedOp::new(op, name, author),
             signature,
+        }
+    }
+
+    pub fn name(&self) -> &NameRef {
+        self.op.name()
+    }
+
+    pub fn class(&self) -> DataClass {
+        self.op.class()
+    }
+
+    pub fn parents(&self) -> &[ParentPrefix] {
+        self.op.parents()
+    }
+
+    pub fn author(&self) -> AuthorFingerprint {
+        self.op.author()
+    }
+
+    pub fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    /// Forme canonique de l'opération, une fois le nom, l'auteur et les parents résolus.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`Operation::new`].
+    pub fn rebuild(
+        &self,
+        name: EntityName,
+        author: PublicKey,
+        parents: Vec<OpId>,
+    ) -> Result<Operation, OperationError> {
+        self.op.rebuild(name, author, parents)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let head = [
+            Value::Unsigned(COMPRESSED_VERSION),
+            Value::Unsigned(FORM_COMPRESSED_UNIT),
+        ];
+        let tail = [Value::Bytes(self.signature.0.to_vec())];
+        Value::Array([&head[..], &self.op.to_fields(), &tail[..]].concat()).bytes()
+    }
+
+    /// Décode une forme compressée donnée sous sa forme canonique, et sous aucune autre. La
+    /// version puis la forme sont jugées avant le reste.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
+    /// forme attendue (dont un préfixe, une empreinte ou une signature de mauvaise longueur) ;
+    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
+    /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
+    /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé ;
+    /// [`CodecError::ClassMismatch`], [`CodecError::ObservationWithParents`],
+    /// [`CodecError::TooManyParents`] ou [`CodecError::UnsortedParents`] si une règle de
+    /// l'opération est rompue.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let Value::Array(fields) = Value::decode(bytes)? else {
+            return Err(CodecError::Malformed);
+        };
+        check_head(&fields, FORM_COMPRESSED_UNIT)?;
+        let Ok(
+            [_, _, name, parents, hlc, author, class, priority, payload, Value::Bytes(signature)],
+        ) = <[Value; 10]>::try_from(fields)
+        else {
+            return Err(CodecError::Malformed);
+        };
+        let signature = Signature(signature.try_into().map_err(|_| CodecError::Malformed)?);
+        Ok(Self {
+            op: CompressedOp::from_fields([name, parents, hlc, author, class, priority, payload])?,
+            signature,
+        })
+    }
+}
+
+fn check_head(fields: &[Value], form: u64) -> Result<(), CodecError> {
+    match fields.first() {
+        Some(&Value::Unsigned(COMPRESSED_VERSION)) => {}
+        Some(&Value::Unsigned(version)) => return Err(CodecError::UnsupportedVersion(version)),
+        _ => return Err(CodecError::Malformed),
+    }
+    match fields.get(1) {
+        Some(&Value::Unsigned(found)) if found == form => Ok(()),
+        Some(&Value::Unsigned(found)) => Err(CodecError::UnsupportedForm(found)),
+        _ => Err(CodecError::Malformed),
+    }
+}
+
+fn signature_from(bytes: Vec<u8>) -> Result<Signature, CodecError> {
+    Ok(Signature(
+        bytes.try_into().map_err(|_| CodecError::Malformed)?,
+    ))
+}
+
+/// Lot entier sous sa forme compressée : chaque entrée est une [`CompressedOp`] complète (pas
+/// d'auteur mis en facteur) et la signature est celle de la racine du lot.
+///
+/// Forme sur le fil : `[1, 4, [entrées], signature de la racine]`. De 1 à [`MAX_BATCH_OPS`]
+/// entrées ; leurs auteurs ne sont pas contrôlés ici.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompressedBatch {
+    entries: Vec<CompressedOp>,
+    root_signature: Signature,
+}
+
+impl CompressedBatch {
+    /// # Errors
+    ///
+    /// [`CodecError::BatchSize`] si `entries` est vide ou dépasse [`MAX_BATCH_OPS`].
+    pub fn new(entries: Vec<CompressedOp>, root_signature: Signature) -> Result<Self, CodecError> {
+        if !(1..=MAX_BATCH_OPS).contains(&entries.len()) {
+            return Err(CodecError::BatchSize(entries.len()));
+        }
+        Ok(Self {
+            entries,
+            root_signature,
+        })
+    }
+
+    pub fn entries(&self) -> &[CompressedOp] {
+        &self.entries
+    }
+
+    pub fn root_signature(&self) -> &Signature {
+        &self.root_signature
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        Value::Array(vec![
+            Value::Unsigned(COMPRESSED_VERSION),
+            Value::Unsigned(FORM_COMPRESSED_BATCH),
+            Value::Array(self.entries.iter().map(CompressedOp::to_value).collect()),
+            Value::Bytes(self.root_signature.0.to_vec()),
+        ])
+        .bytes()
+    }
+
+    /// Décode un lot compressé donné sous sa forme canonique, et sous aucune autre. La
+    /// version puis la forme sont jugées avant le reste.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] ;
+    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
+    /// [`CodecError::BatchSize`] ; celles du décodage d'une entrée, qui sont celles de
+    /// [`CompressedUnit::decode`] hors la signature.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let Value::Array(fields) = Value::decode(bytes)? else {
+            return Err(CodecError::Malformed);
+        };
+        check_head(&fields, FORM_COMPRESSED_BATCH)?;
+        let Ok([_, _, Value::Array(entries), Value::Bytes(signature)]) =
+            <[Value; 4]>::try_from(fields)
+        else {
+            return Err(CodecError::Malformed);
+        };
+        if !(1..=MAX_BATCH_OPS).contains(&entries.len()) {
+            return Err(CodecError::BatchSize(entries.len()));
+        }
+        Ok(Self {
+            entries: entries
+                .into_iter()
+                .map(CompressedOp::from_value)
+                .collect::<Result<_, _>>()?,
+            root_signature: signature_from(signature)?,
+        })
+    }
+}
+
+/// Lot avec preuve sous sa forme compressée : une [`CompressedOp`], son chemin
+/// d'authentification et la signature de la racine du lot.
+///
+/// Forme sur le fil : `[1, 5, entrée, position, N, [frères], signature de la racine]`. La
+/// position est dans le lot et le nombre de frères est celui du chemin RFC 9162 de
+/// (position, N) ; la racine n'est pas contrôlée ici.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompressedBatchProof {
+    entry: CompressedOp,
+    position: u32,
+    batch_size: u32,
+    siblings: Vec<[u8; 32]>,
+    root_signature: Signature,
+}
+
+impl CompressedBatchProof {
+    /// # Errors
+    ///
+    /// [`CodecError::ProofShape`] si N est hors de 1 à [`MAX_BATCH_OPS`], si `position` n'est
+    /// pas dans le lot ou si le nombre de frères n'est pas celui du chemin.
+    pub fn new(
+        entry: CompressedOp,
+        position: u32,
+        batch_size: u32,
+        siblings: Vec<[u8; 32]>,
+        root_signature: Signature,
+    ) -> Result<Self, CodecError> {
+        if proof_path_len(position, batch_size) != Some(siblings.len()) {
+            return Err(CodecError::ProofShape {
+                position: position.into(),
+                batch_size: batch_size.into(),
+                siblings: siblings.len(),
+            });
+        }
+        Ok(Self {
+            entry,
+            position,
+            batch_size,
+            siblings,
+            root_signature,
+        })
+    }
+
+    pub fn entry(&self) -> &CompressedOp {
+        &self.entry
+    }
+
+    pub fn position(&self) -> u32 {
+        self.position
+    }
+
+    pub fn batch_size(&self) -> u32 {
+        self.batch_size
+    }
+
+    pub fn siblings(&self) -> &[[u8; 32]] {
+        &self.siblings
+    }
+
+    pub fn root_signature(&self) -> &Signature {
+        &self.root_signature
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        Value::Array(vec![
+            Value::Unsigned(COMPRESSED_VERSION),
+            Value::Unsigned(FORM_COMPRESSED_PROOF),
+            self.entry.to_value(),
+            Value::Unsigned(self.position.into()),
+            Value::Unsigned(self.batch_size.into()),
+            Value::Array(
+                self.siblings
+                    .iter()
+                    .map(|sibling| Value::Bytes(sibling.to_vec()))
+                    .collect(),
+            ),
+            Value::Bytes(self.root_signature.0.to_vec()),
+        ])
+        .bytes()
+    }
+
+    /// Décode un lot avec preuve compressé donné sous sa forme canonique, et sous aucune
+    /// autre. La version puis la forme sont jugées avant le reste.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] ;
+    /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
+    /// [`CodecError::ProofShape`] ; celles du décodage d'une entrée, qui sont celles de
+    /// [`CompressedUnit::decode`] hors la signature.
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let Value::Array(fields) = Value::decode(bytes)? else {
+            return Err(CodecError::Malformed);
+        };
+        check_head(&fields, FORM_COMPRESSED_PROOF)?;
+        let Ok(
+            [_, _, entry, Value::Unsigned(position), Value::Unsigned(batch_size), Value::Array(siblings), Value::Bytes(signature)],
+        ) = <[Value; 7]>::try_from(fields)
+        else {
+            return Err(CodecError::Malformed);
+        };
+        let shape_error = CodecError::ProofShape {
+            position,
+            batch_size,
+            siblings: siblings.len(),
+        };
+        let (Ok(position), Ok(batch_size)) = (u32::try_from(position), u32::try_from(batch_size))
+        else {
+            return Err(shape_error);
+        };
+        if proof_path_len(position, batch_size) != Some(siblings.len()) {
+            return Err(shape_error);
+        }
+        Ok(Self {
+            entry: CompressedOp::from_value(entry)?,
+            position,
+            batch_size,
+            siblings: siblings
+                .into_iter()
+                .map(|sibling| match sibling {
+                    Value::Bytes(bytes) => bytes.try_into().map_err(|_| CodecError::Malformed),
+                    _ => Err(CodecError::Malformed),
+                })
+                .collect::<Result<_, _>>()?,
+            root_signature: signature_from(signature)?,
         })
     }
 }

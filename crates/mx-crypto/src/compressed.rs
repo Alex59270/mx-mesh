@@ -1,6 +1,6 @@
 use mx_core::{
-    Attestation, AuthorFingerprint, CompressedUnit, EntityName, Envelope, NameRef, OpId,
-    OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, VerifiedOp,
+    Attestation, AuthorFingerprint, CodecError, CompressedUnit, EntityName, Envelope, NameRef,
+    OpId, OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, VerifiedOp,
 };
 
 use crate::hash::domain_hash;
@@ -37,11 +37,13 @@ pub fn name_short_id(name: &EntityName) -> ShortNameId {
     ShortNameId(bytes)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CompressError {
-    #[error("seule la forme 0 se compresse")]
+    #[error("cette enveloppe n'est pas de la forme que cette fonction compresse")]
     UnsupportedForm,
+    #[error("lot ou preuve incohérent : {0}")]
+    Shape(#[from] CodecError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -181,16 +183,16 @@ pub fn open_compressed(
     Err(ResolveError::InvalidSignature)
 }
 
-fn combinations_of(choices: &[&[OpId]]) -> Vec<Vec<OpId>> {
+pub(crate) fn combinations_of<T: Clone>(choices: &[&[T]]) -> Vec<Vec<T>> {
     choices
         .iter()
         .fold(vec![Vec::new()], |partial, candidates| {
             partial
                 .iter()
                 .flat_map(|head| {
-                    candidates.iter().map(move |&next| {
+                    candidates.iter().map(move |next| {
                         let mut grown = head.clone();
-                        grown.push(next);
+                        grown.push(next.clone());
                         grown
                     })
                 })
