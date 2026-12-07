@@ -819,6 +819,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   contextes inchangés ; aucun contexte ne doit être préfixe d'un autre.
 - **Amendée par D-098** : nouveau contexte `mx/v1/key-name`, empreinte de clé du nom de
   registre : 8 premiers octets de SHA-256(`"mx/v1/key-name"` ‖ clé publique).
+- **Amendée par D-103** : nouveau contexte `mx/v1/name-id`, identifiant court de nom (D-086) :
+  8 premiers octets de SHA-256(`"mx/v1/name-id"` ‖ nom complet). Le contexte `mx/v1/author-fp`
+  (empreinte d'auteur, D-085) est fixé par le code de #78.
 - **Statut** : proposée (questions/02, T-3, tranché sans question ; précise D-005, D-019,
   D-020)
 - **Décision** (chaînes ASCII exactes) :
@@ -2215,3 +2218,21 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : le coût d'ouverture est d'au plus 16 vérifications `verify_strict`.
   L'ordre des octets de la forme compressée n'est pas fixé ici : il l'est par
   `docs/FORMAT.md` (D-095, #86).
+
+## D-103 : le dictionnaire de noms vit dans `mx-crypto`, sans implémenter le résolveur
+
+- **Statut** : acceptée (2026-12-07, relecture de #79)
+- **Contexte** : le PRD #75 place le dictionnaire de noms dans `mx-core`, comme
+  implémentation du résolveur côté noms. Or l'identifiant court (D-086) est un SHA-256, que
+  D-087 met dans `mx-crypto`. `mx-core` ne dépend pas de `sha2`.
+- **Décision** :
+  - `NameDictionary` (apprendre, résoudre, conflit collant, éviction D-093, `deactivate`) est
+    dans `mx-crypto`, à côté du calcul de l'identifiant court ;
+  - `ShortNameId`, `NameRef` et `Resolver::name_candidates` restent dans `mx-core` ;
+  - le dictionnaire n'implémente pas `Resolver` : l'appelant compose dictionnaire, registre
+    et journal dans son résolveur ;
+  - le contexte de séparation de domaine est `mx/v1/name-id` (amende D-039).
+- **Alternatives écartées** : dictionnaire dans `mx-core` avec l'identifiant injecté par
+  `mx-crypto` (deux types pour une même notion) ; `sha2` dans `mx-core` (contredit D-087).
+- **Conséquences** : écart au PRD #75 acté. Qui marque une entité inactive n'est pas décidé
+  ici : le moteur, en tranche 3 (#125).
