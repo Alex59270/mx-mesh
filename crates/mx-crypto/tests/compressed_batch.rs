@@ -687,6 +687,75 @@ fn the_bound_counts_the_internal_parents_with_the_others() {
     );
 }
 
+#[test]
+fn without_an_author_only_the_first_entry_lists_its_missing_parents() {
+    let (a, b) = (OpId([0x33; 32]), OpId([0x44; 32]));
+    let ops = [state(0, vec![a]), state(1, vec![b])];
+    let compressed = compress_batch(&sealed(&ops)).expect("forme 1");
+    let resolver = Fixed {
+        authors: Vec::new(),
+        names: Vec::new(),
+        parents: HashMap::new(),
+    };
+    let fingerprint = author_fingerprint(&signer().public_key());
+    assert_eq!(
+        open_compressed_batch(&compressed, &resolver),
+        Err(BatchResolveError::Unresolved {
+            entries: vec![
+                UnresolvedEntry {
+                    position: 0,
+                    name: None,
+                    author: Some(fingerprint),
+                    parents: vec![a.prefix()],
+                },
+                UnresolvedEntry {
+                    position: 1,
+                    name: None,
+                    author: Some(fingerprint),
+                    parents: Vec::new(),
+                },
+            ]
+        })
+    );
+}
+
+#[test]
+fn a_name_of_another_class_than_the_entry_gives_an_invalid_signature() {
+    let ops = [state(0, Vec::new())];
+    let compressed = compress_batch_short(&sealed(&ops)).expect("forme 1");
+    let resolver = Fixed {
+        authors: vec![signer().public_key()],
+        names: vec![obs(0).id().clone()],
+        parents: HashMap::new(),
+    };
+    assert_eq!(
+        open_compressed_batch(&compressed, &resolver),
+        Err(BatchResolveError::InvalidSignature)
+    );
+}
+
+#[test]
+fn the_parent_candidates_of_a_compressed_proof_count_in_its_bound() {
+    let (a, b) = (OpId([0x33; 32]), OpId([0x44; 32]));
+    let ops = [state(0, vec![a, b])];
+    let compressed = compress_proof(&proof_of(&ops, 0)).expect("forme 2");
+    let five = |id: OpId| -> Vec<OpId> {
+        (1..5)
+            .map(|n| id_like(id, n))
+            .chain(std::iter::once(id))
+            .collect()
+    };
+    let resolver = Fixed {
+        authors: vec![signer().public_key()],
+        names: Vec::new(),
+        parents: HashMap::from([(a.prefix(), five(a)), (b.prefix(), five(b))]),
+    };
+    assert_eq!(
+        open_compressed_proof(&compressed, &resolver).map(|_| ()),
+        Err(ResolveError::TooManyCandidates { combinations: 25 })
+    );
+}
+
 fn three_ops() -> Vec<Operation> {
     (0..3).map(obs).collect()
 }
