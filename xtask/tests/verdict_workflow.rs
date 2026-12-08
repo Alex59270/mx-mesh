@@ -128,7 +128,7 @@ fn run_verdict(case: &str, event: &str, from_fork: &str, xtask_code: i32) -> Run
 }
 
 #[test]
-fn missing_verdict_on_pull_request_exits_zero_and_fails_the_status() {
+fn missing_verdict_on_pull_request_exits_zero_and_only_non_fork_writes_failure_status() {
     for (case, from_fork, writes_status) in [("pr", "false", true), ("pr-fork", "true", false)] {
         let run = run_verdict(case, "pull_request", from_fork, 1);
         assert_eq!(run.code, Some(0), "{}", run.gh_calls);
