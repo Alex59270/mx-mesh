@@ -1,6 +1,4 @@
-use mx_core::{
-    CodecError, DataClass, Envelope, Hlc, HlcError, OpId, Operation, Priority, UnixMillis,
-};
+use mx_core::{CodecError, Envelope, Hlc, HlcError, OpId, Operation, Priority, UnixMillis};
 use mx_crypto::{Ed25519Signer, OpenError};
 use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameError, Ingestion, LinkId,
@@ -230,28 +228,6 @@ fn malformed_frames_are_refused_with_the_frame_error() {
             CodecError::Malformed
         ))))
     ));
-}
-
-#[test]
-fn a_state_op_is_refused_until_the_journal_exists() {
-    let op = Operation::new(
-        name("/t1/c42/state/track/7f3a"),
-        Vec::new(),
-        Hlc::from_raw(REFERENCE_HLC),
-        signer(REFERENCE_SEED).public_key(),
-        Priority::Routine,
-        vec![1],
-    )
-    .expect("state sans parent");
-    let mut engine = receiver();
-    let output = receive(&mut engine, frame_of(&op, REFERENCE_SEED), REFERENCE_MS);
-    assert_eq!(
-        output.ingestion,
-        Some(Ingestion::Refused(Refusal::UnsupportedClass(
-            DataClass::State
-        )))
-    );
-    assert_eq!(stored(engine.store()), 0);
 }
 
 #[test]

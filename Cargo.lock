@@ -319,6 +319,13 @@ version = "0.0.1"
 [[package]]
 name = "mx-dag"
 version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
+ "mx-store-mem",
+ "proptest",
+ "thiserror",
+]
 
 [[package]]
 name = "mx-engine"
@@ -326,6 +333,7 @@ version = "0.0.1"
 dependencies = [
  "mx-core",
  "mx-crypto",
+ "mx-dag",
  "mx-ports",
  "mx-registry",
  "mx-store-mem",

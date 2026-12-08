@@ -147,3 +147,33 @@ fn the_errors_of_the_enrolment_keep_their_typed_cause() {
         SimError::Open(OpenError::InvalidSignature)
     );
 }
+
+const STATE_ENTITY: &str = "/t1/c42/state/track/7f3a";
+
+fn state(payload: u8) -> LocalWrite {
+    LocalWrite {
+        entity: STATE_ENTITY.parse().expect("nom conforme"),
+        priority: Priority::Routine,
+        payload: vec![payload],
+    }
+}
+
+fn heads(sim: &Simulation, node: usize) -> Vec<mx_core::OpId> {
+    mx_ports::Store::heads(
+        sim.engine(node).expect("nœud").store(),
+        &STATE_ENTITY.parse().expect("nom conforme"),
+    )
+    .expect("têtes")
+}
+
+#[test]
+fn concurrent_state_writes_on_a_and_b_give_the_same_two_heads_on_both() {
+    let mut sim = two_nodes(4, 0);
+    sim.write(0, state(1)).expect("écriture");
+    sim.write(1, state(2)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    assert_eq!(heads(&sim, 0).len(), 2);
+    assert_eq!(heads(&sim, 0), heads(&sim, 1));
+    assert_eq!(sim.published(0).len(), 2);
+    assert_eq!(sim.published(1).len(), 2);
+}
