@@ -1,10 +1,11 @@
 # Format v1 : spécification normative
 
-> Statut : **normatif**, gel du format v1 (D-034, D-095). Ce document décrit ce que fait le
-> code fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut à
-> signaler, pas une licence. Les mots DOIT, NE DOIT PAS et PEUT ont le sens de la RFC 2119.
-> Les `D-NNN` renvoient à [DECISIONS.md](DECISIONS.md), les `L-n` à [LIMITES.md](LIMITES.md).
-> Les exemples hexadécimaux de l'annexe A sont relus par un test
+> Statut : **normatif**, **format v1 gelé** (D-034, D-095, D-097). Code de référence : commit
+> `11b1a2f` de `main` ; le gel n'a ajouté que des tests et de la documentation (§10). Ce
+> document décrit ce que fait le code fusionné, octet par octet ; si le code et ce texte
+> divergent, c'est un défaut à signaler, pas une licence. Les mots DOIT, NE DOIT PAS et PEUT
+> ont le sens de la RFC 2119. Les `D-NNN` renvoient à [DECISIONS.md](DECISIONS.md), les `L-n`
+> à [LIMITES.md](LIMITES.md). Les exemples hexadécimaux de l'annexe A sont relus par un test
 > (`crates/mx-crypto/tests/format_md.rs`).
 
 ## 0. Objet et sources
@@ -22,7 +23,8 @@ Rust. Il couvre six formes sur le fil :
 | 5 | lot avec preuve, forme compressée | §5.4 |
 
 Sources du code : `crates/mx-core/src/{value,operation,envelope,compressed}.rs`,
-`crates/mx-crypto/src/{unit,hash,merkle,batch,compressed,compressed_batch,names}.rs`.
+`crates/mx-crypto/src/{unit,hash,merkle,batch,compressed,compressed_batch,names}.rs`,
+`crates/mx-registry/src/lib.rs` (contenus du §9).
 
 Vecteurs de référence commités (valeurs que doit retrouver toute implémentation) :
 
@@ -34,6 +36,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | formes 3 (nom complet et identifiant court), empreintes | `crates/mx-crypto/tests/compressed.rs` |
 | formes 4 et 5 | `crates/mx-crypto/tests/compressed_batch.rs` |
 | vecteurs 100 à 111 de l'errata de la RFC 8032 | `crates/mx-crypto/src/unit.rs` (module `tests`) |
+| enrôlement et révocation de référence (§9), enveloppe et signature | `crates/mx-registry/tests/registry/vector.rs` |
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
 
@@ -306,7 +309,7 @@ vérifié par la signature.
 
 Forme 5 : mêmes étapes avec la vérification de la forme 2 (§6.3) au lieu de la forme 0, les
 combinaisons étant parcourues par clé, puis par nom, puis par parents. Le décodage ayant
-refusé tout préfixe égal ou décroissant, aucune reconstruction ne trie ni ne dédoublonne.
+refusé tout préfixe égal ou décroissant, aucune reconstruction n'a besoin de trier.
 
 ### 5.6 Résolution d'une forme 4 (D-104)
 
@@ -422,6 +425,51 @@ est nécessaire. La voie envisagée, non implémentée, est :
 
 Il n'y a pas d'octet d'algorithme réservé dans v1. Les signatures à état (LMS, XMSS) sont
 écartées : une clé d'état copiée sur un nœud capturé permet de forger.
+
+## 9. Opérations de registre
+
+Un enrôlement et une révocation de clé sont des opérations ordinaires (§2.3), portées par
+n'importe quelle forme du §3 ou du §5. Leur contenu est défini par mx ; le registre en tire
+les clés autorisées (modèle de confiance : [ARCHITECTURE.md](ARCHITECTURE.md) §3.5).
+
+| Champ | Valeur |
+|---|---|
+| nom | `/{théâtre}/_mx/state/key/{empreinte}` : théâtre de 8 o au plus (le nom entier reste dans les 40 o du §2.2), cellule réservée `_mx`, classe `state`, type `key`, `empreinte` = 16 hexadécimaux minuscules, soit les 8 premiers octets du condensat `mx/v1/key-name` de la clé visée (§4.1) |
+| classe, priorité | `state` (1), `Flash` (2) |
+| auteur | une clé de l'ancre de confiance du théâtre (configuration du nœud, hors fil) |
+| parents | non lus par le registre |
+| contenu | `bstr` d'un CBOR canonique (§2.1) : une table à clés entières, ci-dessous |
+
+Contenu, avec `clé` = `bstr(32)` : la clé publique visée, dont l'empreinte DOIT être celle du
+nom :
+
+| Opération | Table | Octets (avant la clé de 32 o) |
+|---|---|---|
+| enrôlement | `{0: 0, 2: clé}` | `a2 00 00 02 58 20` |
+| révocation | `{0: 1, 1: horizon, 2: clé}` | `a3 00 01 01` ‖ `horizon` ‖ `02 58 20` |
+
+`horizon` est un `uint` : un HLC brut (§2.4), le plus petit horizon reçu pour une clé
+l'emportant. Toute autre table (clé manquante ou en trop, autre code de type, clé qui n'a pas
+32 o, clé faible) est refusée, de même qu'un enrôlement visant une clé de l'ancre ; une
+révocation peut la viser. L'enrôlement et la révocation de référence, avec leur enveloppe et
+leur signature, sont dans le vecteur du §0.
+
+## 10. Gel et évolution
+
+Le format v1 est **gelé** : la version d'opération (1, §2.3) et la version d'enveloppe (1,
+§3, commune aux six formes) ne changent plus, et tout ce qui part sur le fil est figé :
+formes 0 à 5, contextes et fonction de hachage (§4), forme compressée (§5), règle de
+vérification (§6), borne de candidats (§7), contenus du registre (§9). Un octet d'une de ces
+règles qui change est une **nouvelle version**, jamais une modification de v1.
+
+- Un décodeur v1 juge la version d'abord et refuse toute version inconnue par
+  `CodecError::UnsupportedVersion`, pour chacune des six formes, sans paniquer (D-108).
+- Un chiffrement d'en-tête propre à mx serait une version d'enveloppe v2 ; v1 ne réserve ni
+  champ ni octet pour lui (D-089, D-108).
+- Un seuil k sur n pour la révocation d'une clé d'administration ne change pas le fil
+  (D-107, D-113).
+- Une autre primitive (hachage, signature) passe aussi par une nouvelle version ; la voie
+  post-quantique est au §8.
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence
 

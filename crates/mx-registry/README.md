@@ -8,8 +8,8 @@ Registre des clés autorisées d'un théâtre pour **mx** : enrôlements et rév
 
 ## Où est quoi
 
-- Le registre, le format des opérations de registre, les erreurs : la rustdoc, `cargo doc -p mx-registry --open`.
-- Le format sur le fil : [docs/FORMAT.md](../../docs/FORMAT.md).
+- Le registre et ses erreurs : la rustdoc, `cargo doc -p mx-registry --open`.
+- Le format sur le fil, dont les opérations de registre (§9) : [docs/FORMAT.md](../../docs/FORMAT.md).
 - Crates, dépendances autorisées, tranches, modèle de confiance : [docs/ARCHITECTURE.md §4.1](../../docs/ARCHITECTURE.md#41-crates) et §3.5.
 - Menaces : [docs/SECURITE.md](../../docs/SECURITE.md).
 - Vocabulaire : [GLOSSARY.md](../../GLOSSARY.md). Choix : [docs/DECISIONS.md](../../docs/DECISIONS.md).
