@@ -65,9 +65,12 @@ fn whitelist(krate: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, allowed)| allowed)
 }
 
-/// Liste blanche de test : `proptest` partout, `criterion` dans `mx-crypto` seul.
+/// Liste blanche de test : `proptest` partout, `criterion` dans `mx-crypto` seul,
+/// `mx-store-mem` dans `mx-engine` seul.
 fn allowed_in_tests(krate: &str, dependency: &str) -> bool {
-    dependency == "proptest" || (krate == "mx-crypto" && dependency == "criterion")
+    dependency == "proptest"
+        || (krate == "mx-crypto" && dependency == "criterion")
+        || (krate == "mx-engine" && dependency == "mx-store-mem")
 }
 
 /// Liste noire, contrôlée sur l'arbre de construction complet : runtimes,

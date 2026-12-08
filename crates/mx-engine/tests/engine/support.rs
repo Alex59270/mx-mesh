@@ -1,6 +1,7 @@
 //! Fixtures partagées : l'`obs` de référence de FORMAT annexe A, un registre et des clés.
 
-use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use mx_core::{
     EntityName, Envelope, Hlc, Map, OpId, Operation, Priority, PublicKey, Value, VerifiedOp,
@@ -8,6 +9,7 @@ use mx_core::{
 use mx_crypto::{key_fingerprint, open, seal, Ed25519Signer};
 use mx_ports::{Inserted, Signer, Store, StoreError, SyncKey};
 use mx_registry::Registry;
+use mx_store_mem::MemStore;
 
 pub(crate) const REFERENCE_SEED: [u8; 32] = [0x07; 32];
 pub(crate) const REFERENCE_NAME: &str = "/t1/c42/obs/track/7f3a";
@@ -74,54 +76,51 @@ pub(crate) fn registry_enrolling(keys: &[PublicKey]) -> Registry {
     registry
 }
 
-/// Store de test : seul ce que le moteur de la tranche appelle est réel (`insert`, `get`,
-/// `latest_obs`). Le contrat complet du port est vérifié sur `MemStore`.
-#[derive(Debug, Default)]
-pub(crate) struct TestStore {
-    ops: BTreeMap<OpId, VerifiedOp>,
+pub(crate) fn stored<S: Store>(store: &S) -> usize {
+    store.sync_keys(None, usize::MAX).expect("lecture").len()
 }
 
-impl TestStore {
-    pub(crate) fn len(&self) -> usize {
-        self.ops.len()
+/// `MemStore` dont l'insertion échoue tant que `fail` vaut vrai.
+#[derive(Debug)]
+pub(crate) struct FlakyStore {
+    inner: MemStore,
+    pub(crate) fail: Rc<Cell<bool>>,
+}
+
+impl FlakyStore {
+    pub(crate) fn new(fail: Rc<Cell<bool>>) -> Self {
+        Self {
+            inner: MemStore::new(),
+            fail,
+        }
     }
 }
 
-impl Store for TestStore {
+impl Store for FlakyStore {
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
-        if self.ops.contains_key(&op.id()) {
-            return Ok(Inserted::AlreadyPresent);
+        if self.fail.get() {
+            return Err(StoreError::Corrupted);
         }
-        self.ops.insert(op.id(), op);
-        Ok(Inserted::New)
+        self.inner.insert(op)
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
-        Ok(self.ops.get(id).cloned())
+        self.inner.get(id)
     }
 
-    fn heads(&self, _entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
-        Ok(Vec::new())
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.inner.heads(entity)
     }
 
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
-        Ok(self
-            .ops
-            .values()
-            .filter(|op| op.op().id() == entity)
-            .max_by_key(|op| (op.op().hlc(), op.op().author(), op.id()))
-            .cloned())
+        self.inner.latest_obs(entity)
     }
 
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
-        Ok(Vec::new())
+        self.inner.missing_parents()
     }
 
-    fn sync_keys(
-        &self,
-        _after: Option<&SyncKey>,
-        _limit: usize,
-    ) -> Result<Vec<SyncKey>, StoreError> {
-        Ok(Vec::new())
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.inner.sync_keys(after, limit)
     }
 }

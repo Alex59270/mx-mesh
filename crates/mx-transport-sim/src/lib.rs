@@ -73,6 +73,7 @@ pub struct LinkParams {
 
 /// Sort d'une trame confiée à la liaison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Sent {
     /// Livrable à partir de cet instant.
     Queued(Millis),

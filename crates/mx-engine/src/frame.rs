@@ -22,14 +22,33 @@ pub enum FrameError {
     UnknownType(u8),
     #[error("enveloppe de la trame refusée : {0}")]
     Envelope(#[from] CodecError),
+    #[error("trame de {len} octets, le budget est de {budget}")]
+    TooLarge {
+        /// Taille de la trame, en octets.
+        len: usize,
+        /// Budget de trame, en octets.
+        budget: usize,
+    },
 }
 
 /// Trame qui porte `envelope` seule : l'étiquette, puis l'enveloppe canonique.
-#[must_use]
-pub fn encode_envelope_frame(envelope: &Envelope) -> Frame {
+///
+/// # Errors
+///
+/// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes`.
+pub fn encode_envelope_frame(
+    envelope: &Envelope,
+    budget_bytes: usize,
+) -> Result<Frame, FrameError> {
     let mut bytes = vec![TYPE_ENVELOPE];
     bytes.extend(envelope.encode());
-    Frame { bytes }
+    if bytes.len() > budget_bytes {
+        return Err(FrameError::TooLarge {
+            len: bytes.len(),
+            budget: budget_bytes,
+        });
+    }
+    Ok(Frame { bytes })
 }
 
 /// Lit une trame reçue.

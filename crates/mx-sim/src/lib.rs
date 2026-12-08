@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use mx_core::{
-    CodecError, EntityName, Hlc, Map, Millis, OpId, Operation, OperationError, Priority, PublicKey,
-    UnixMillis, Value, VerifiedOp,
+    CodecError, EntityName, Hlc, Map, Millis, NameError, OpId, Operation, OperationError, Priority,
+    PublicKey, UnixMillis, Value, VerifiedOp,
 };
 use mx_crypto::{key_fingerprint, open, seal, Ed25519Signer, OpenError, SealError};
 use mx_engine::{Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId, Output};
@@ -33,12 +33,23 @@ pub enum SimError {
     Engine(#[from] EngineError),
     #[error("registre : {0}")]
     Registry(#[from] RegistryError),
-    #[error("enrôlement mal formé : {0}")]
-    Enrolment(String),
+    #[error("nom d'enrôlement refusé : {0}")]
+    Name(#[from] NameError),
+    #[error("contenu d'enrôlement non encodable : {0}")]
+    Codec(#[from] CodecError),
+    #[error("opération d'enrôlement invalide : {0}")]
+    Operation(#[from] OperationError),
+    #[error("scellement de l'enrôlement : {0}")]
+    Seal(#[from] SealError),
+    #[error("ouverture de l'enrôlement : {0}")]
+    Open(#[from] OpenError),
+    #[error("{0} liens sur un nœud, plus que n'en compte un identifiant de lien")]
+    TooManyLinks(usize),
 }
 
 /// Ce qui s'est passé, dans l'ordre et à l'instant virtuel où cela s'est passé.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TraceEntry {
     Published {
         at: UnixMillis,
@@ -109,12 +120,9 @@ fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> Result<VerifiedOp, Si
     let mut content = Map::new();
     content.insert(Value::Unsigned(0), Value::Unsigned(0));
     content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
-    let name = format!("/{THEATRE}/_mx/state/key/{}", key_fingerprint(target))
-        .parse::<EntityName>()
-        .map_err(|error| SimError::Enrolment(error.to_string()))?;
-    let payload = Value::Map(content)
-        .encode()
-        .map_err(|error: CodecError| SimError::Enrolment(error.to_string()))?;
+    let name =
+        format!("/{THEATRE}/_mx/state/key/{}", key_fingerprint(target)).parse::<EntityName>()?;
+    let payload = Value::Map(content).encode()?;
     let op = Operation::new(
         name,
         Vec::<OpId>::new(),
@@ -122,11 +130,8 @@ fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> Result<VerifiedOp, Si
         admin.public_key(),
         Priority::Flash,
         payload,
-    )
-    .map_err(|error: OperationError| SimError::Enrolment(error.to_string()))?;
-    let envelope =
-        seal(&op, admin).map_err(|error: SealError| SimError::Enrolment(error.to_string()))?;
-    open(envelope).map_err(|error: OpenError| SimError::Enrolment(error.to_string()))
+    )?;
+    Ok(open(seal(&op, admin)?)?)
 }
 
 impl Simulation {
@@ -226,7 +231,9 @@ impl Simulation {
             .ok_or(SimError::NoSuchNode(node))?
             .outbound
             .len();
-        Ok(LinkId(u32::try_from(count).unwrap_or(u32::MAX)))
+        u32::try_from(count)
+            .map(LinkId)
+            .map_err(|_| SimError::TooManyLinks(count))
     }
 
     fn attach(
@@ -352,7 +359,6 @@ impl Simulation {
                     }
                 }
                 Action::Send { to, frame } => self.send(node, to, frame),
-                _ => {}
             }
         }
     }
@@ -366,19 +372,23 @@ impl Simulation {
             .and_then(|node| node.outbound.get(&link))
             .and_then(|&index| self.wires.get_mut(index));
         let Some(wire) = wire else { return };
-        let entry = match wire.link.send(Millis(at.0), frame, &mut self.rng) {
-            Sent::Queued(_) => TraceEntry::Sent {
+        let entry = if matches!(
+            wire.link.send(Millis(at.0), frame, &mut self.rng),
+            Sent::Lost
+        ) {
+            TraceEntry::Lost {
                 at,
                 node,
                 link,
                 len,
-            },
-            Sent::Lost => TraceEntry::Lost {
+            }
+        } else {
+            TraceEntry::Sent {
                 at,
                 node,
                 link,
                 len,
-            },
+            }
         };
         self.trace.push(entry);
     }

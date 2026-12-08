@@ -15,18 +15,25 @@ use crate::frame::{decode_frame, encode_envelope_frame, FrameBody, FrameError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LinkId(pub u32);
 
+/// Budget de trame, en octets, en-tête de transport non compris.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameBudget(pub usize);
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EngineConfig {
     /// Avance maximale du HLC d'une opération reçue sur le temps de l'événement.
     pub max_drift: Millis,
+    /// Taille maximale d'une trame émise.
+    pub frame_budget: FrameBudget,
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             max_drift: Millis(DEFAULT_MAX_DRIFT_MS),
+            frame_budget: FrameBudget(200),
         }
     }
 }
@@ -58,7 +65,6 @@ pub enum Event {
 
 /// Ce que le moteur demande à l'appelant de faire.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Action {
     Send { to: LinkId, frame: Frame },
     Publish(EntityUpdate),
@@ -112,6 +118,8 @@ pub enum EngineError {
     Open(#[from] OpenError),
     #[error("stockage : {0}")]
     Store(#[from] StoreError),
+    #[error("trame de l'opération locale : {0}")]
+    Frame(#[from] FrameError),
 }
 
 /// Nœud mx sans entrées-sorties : une machine à états synchrone.
@@ -183,9 +191,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let envelope = seal(&op, &self.signer)?;
         let verified = open(envelope.clone())?;
         let id = verified.id();
+        let frame = encode_envelope_frame(&envelope, self.config.frame_budget.0)?;
         self.store.insert(verified)?;
         self.clock = hlc;
-        let frame = encode_envelope_frame(&envelope);
         let mut actions = vec![Action::Publish(update_of(&op))];
         actions.extend(self.links.iter().map(|&to| Action::Send {
             to,
@@ -198,8 +206,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn receive(&mut self, frame: &Frame, now: UnixMillis) -> Result<Output, EngineError> {
-        let verified = match self.admit(frame, now) {
-            Ok(verified) => verified,
+        let (verified, clock) = match self.admit(frame, now) {
+            Ok(admitted) => admitted,
             Err(refusal) => {
                 return Ok(Output {
                     actions: Vec::new(),
@@ -210,7 +218,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let id = verified.id();
         let update = update_of(verified.op());
         let entity = verified.op().id().clone();
-        match self.store.insert(verified)? {
+        let inserted = self.store.insert(verified)?;
+        self.clock = clock;
+        match inserted {
             Inserted::AlreadyPresent => Ok(Output {
                 actions: Vec::new(),
                 ingestion: Some(Ingestion::AlreadyPresent(id)),
@@ -232,7 +242,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
     }
 
-    fn admit(&mut self, frame: &Frame, now: UnixMillis) -> Result<VerifiedOp, Refusal> {
+    fn admit(&self, frame: &Frame, now: UnixMillis) -> Result<(VerifiedOp, Hlc), Refusal> {
         let FrameBody::Envelope(envelope) = decode_frame(frame)?;
         let verified = open(envelope).map_err(Refusal::Unverified)?;
         let op = verified.op();
@@ -245,11 +255,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 hlc: op.hlc(),
             });
         }
-        self.clock = self
+        let clock = self
             .clock
             .receive(op.hlc(), now, self.config.max_drift.0)
             .map_err(Refusal::Clock)?;
-        Ok(verified)
+        Ok((verified, clock))
     }
 }
 

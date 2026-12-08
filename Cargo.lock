@@ -328,6 +328,7 @@ dependencies = [
  "mx-crypto",
  "mx-ports",
  "mx-registry",
+ "mx-store-mem",
  "thiserror",
 ]
 

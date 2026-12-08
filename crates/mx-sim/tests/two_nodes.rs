@@ -1,6 +1,7 @@
 use mx_core::{Hlc, Millis, Priority, UnixMillis};
+use mx_crypto::OpenError;
 use mx_ports::{EntityUpdate, LocalWrite};
-use mx_sim::{Simulation, TraceEntry, START};
+use mx_sim::{SimError, Simulation, TraceEntry, START};
 use mx_transport_sim::{LinkParams, Permille};
 
 const ENTITY: &str = "/t1/c42/obs/track/7f3a";
@@ -43,6 +44,7 @@ fn kinds(trace: &[TraceEntry]) -> Vec<(&'static str, u64, usize)> {
             TraceEntry::Lost { at, node, .. } => ("lost", at.0, *node),
             TraceEntry::Delivered { at, node, .. } => ("delivered", at.0, *node),
             TraceEntry::Ingested { at, node, .. } => ("ingested", at.0, *node),
+            _ => ("other", 0, 0),
         })
         .collect()
 }
@@ -136,4 +138,12 @@ fn a_node_or_a_link_that_does_not_exist_is_an_error() {
     let mut sim = two_nodes(1, 0);
     assert!(sim.write(2, obs(1)).is_err());
     assert!(sim.connect(0, 2, params(1, 0)).is_err());
+}
+
+#[test]
+fn the_errors_of_the_enrolment_keep_their_typed_cause() {
+    assert_eq!(
+        SimError::from(OpenError::InvalidSignature),
+        SimError::Open(OpenError::InvalidSignature)
+    );
 }

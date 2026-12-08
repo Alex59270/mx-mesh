@@ -1,15 +1,18 @@
 use mx_core::{DataClass, Hlc, HlcError, Priority, UnixMillis};
-use mx_engine::{Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId};
+use mx_engine::{
+    Action, Engine, EngineConfig, EngineError, Event, FrameBudget, FrameError, Ingestion, LinkId,
+};
 use mx_ports::{EntityUpdate, Frame, LocalWrite};
+use mx_store_mem::MemStore;
 
 use crate::hex::block;
-use crate::support::{name, registry_enrolling, signer, TestStore, REFERENCE_NAME, REFERENCE_SEED};
+use crate::support::{name, registry_enrolling, signer, stored, REFERENCE_NAME, REFERENCE_SEED};
 
 const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
 
-fn engine() -> Engine<TestStore, mx_crypto::Ed25519Signer> {
+fn engine() -> Engine<MemStore, mx_crypto::Ed25519Signer> {
     Engine::new(
-        TestStore::default(),
+        MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
@@ -25,7 +28,7 @@ fn obs_write(payload: Vec<u8>) -> LocalWrite {
 }
 
 fn write(
-    engine: &mut Engine<TestStore, mx_crypto::Ed25519Signer>,
+    engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>,
     now: UnixMillis,
 ) -> Result<mx_engine::Output, EngineError> {
     engine.handle(Event::LocalWrite {
@@ -34,7 +37,7 @@ fn write(
     })
 }
 
-fn link_up(engine: &mut Engine<TestStore, mx_crypto::Ed25519Signer>, link: u32) {
+fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>, link: u32) {
     engine
         .handle(Event::LinkUp { link: LinkId(link) })
         .expect("LinkUp");
@@ -75,7 +78,7 @@ fn a_local_write_reports_the_inserted_op_id_and_stores_the_op() {
     let output = write(&mut engine, NOW).expect("écriture");
     let id = mx_core::OpId(block("obs-op-id").try_into().expect("32 octets"));
     assert_eq!(output.ingestion, Some(Ingestion::Inserted(id)));
-    assert_eq!(engine.store().len(), 1);
+    assert_eq!(stored(engine.store()), 1);
     assert!(mx_ports::Store::get(engine.store(), &id)
         .expect("lecture")
         .is_some());
@@ -130,7 +133,7 @@ fn a_state_write_is_not_supported_yet_and_stores_nothing() {
         now: NOW,
     });
     assert_eq!(result, Err(EngineError::UnsupportedClass(DataClass::State)));
-    assert_eq!(engine.store().len(), 0);
+    assert_eq!(stored(engine.store()), 0);
 }
 
 #[test]
@@ -171,4 +174,30 @@ fn a_tick_has_no_effect_yet() {
     let output = engine.handle(Event::Tick { now: NOW }).expect("Tick");
     assert!(output.actions.is_empty());
     assert_eq!(output.ingestion, None);
+}
+
+#[test]
+fn an_envelope_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(174);
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&[]),
+        config,
+    );
+    let result = write(&mut engine, NOW);
+    assert_eq!(
+        result,
+        Err(EngineError::Frame(FrameError::TooLarge {
+            len: 175,
+            budget: 174
+        }))
+    );
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn the_default_frame_budget_is_two_hundred_bytes() {
+    assert_eq!(EngineConfig::default().frame_budget, FrameBudget(200));
 }

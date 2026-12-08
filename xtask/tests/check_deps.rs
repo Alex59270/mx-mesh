@@ -1087,3 +1087,34 @@ fn unclassified_workspace_crate_fails_when_core_required() {
     assert!(stderr.contains("`mx-mystery`"), "{stderr}");
     assert!(stderr.contains("crate non classifié"), "{stderr}");
 }
+
+/// D-121 : `mx-store-mem` est une dépendance de test de `mx-engine`, et d'aucun autre crate
+/// du cœur.
+#[test]
+fn rule_2_admits_the_memory_store_for_the_engine_only() {
+    let dev = "[dev-dependencies]\nmx-store-mem = { path = \"../mx-store-mem\" }\n";
+    let files = |krate: &str| {
+        [
+            (format!("crates/{krate}/Cargo.toml"), package(krate, dev)),
+            (format!("crates/{krate}/src/lib.rs"), String::new()),
+            (
+                "crates/mx-store-mem/Cargo.toml".to_owned(),
+                package("mx-store-mem", ""),
+            ),
+            ("crates/mx-store-mem/src/lib.rs".to_owned(), String::new()),
+        ]
+    };
+    let build = |name: &str, krate: &str| {
+        let owned = files(krate);
+        let borrowed: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(path, content)| (path.as_str(), content.as_str()))
+            .collect();
+        fixture(name, &borrowed)
+    };
+    let engine = build("rule2-engine", "mx-engine");
+    let output = check_deps(&["--manifest-path", &engine]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let registry = build("rule2-registry", "mx-registry");
+    assert_violation(&registry, &["mx-registry", "règle 2", "mx-store-mem"]);
+}

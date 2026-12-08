@@ -9,6 +9,9 @@ fuzz_target!(|data: &[u8]| {
         bytes: data.to_vec(),
     };
     if let Ok(FrameBody::Envelope(envelope)) = decode_frame(&frame) {
-        assert_eq!(encode_envelope_frame(&envelope).bytes, data);
+        assert_eq!(
+            encode_envelope_frame(&envelope, usize::MAX).map(|frame| frame.bytes),
+            Ok(data.to_vec())
+        );
     }
 });
