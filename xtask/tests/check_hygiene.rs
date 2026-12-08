@@ -382,9 +382,10 @@ fn library_error_enums_and_public_returns_forbid_string_and_dyn_error() {
 fn store_error_backend_and_non_library_crates_pass() {
     let ports = "#![forbid(unsafe_code)]\n\
                  pub enum StoreError { Corrupted, Backend(String) }\n";
-    let sim = "#![forbid(unsafe_code)]\n\
-               pub enum SimError { Message(String) }\n\
-               pub fn run() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }\n";
+    let matrix = "#![forbid(unsafe_code)]
+                  pub enum FacadeError { Message(String) }
+                  pub fn run() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }
+";
     let core_test_only = "#![forbid(unsafe_code)]\n\
                           #[cfg(test)]\n\
                           pub fn helper() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }\n";
@@ -393,13 +394,44 @@ fn store_error_backend_and_non_library_crates_pass() {
         &[
             ("crates/mx-ports/Cargo.toml", &package("mx-ports", true, "")),
             ("crates/mx-ports/src/lib.rs", ports),
-            ("crates/mx-sim/Cargo.toml", &package("mx-sim", true, "")),
-            ("crates/mx-sim/src/lib.rs", sim),
+            ("crates/matrix/Cargo.toml", &package("matrix", true, "")),
+            ("crates/matrix/src/lib.rs", matrix),
             ("crates/mx-core/Cargo.toml", &package("mx-core", true, "")),
             ("crates/mx-core/src/lib.rs", core_test_only),
         ],
     );
     assert_passes(&manifest);
+}
+
+#[test]
+fn mx_sim_error_enums_and_public_returns_forbid_string_and_dyn_error() {
+    for (case, snippet, expected) in [
+        (
+            "enum-string",
+            "pub enum SimError { Enrolment(String) }
+",
+            "`String`",
+        ),
+        (
+            "pub-fn-dyn-error",
+            "pub fn run() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }
+",
+            "`dyn Error`",
+        ),
+    ] {
+        let source = format!(
+            "#![forbid(unsafe_code)]
+{snippet}"
+        );
+        let manifest = fixture(
+            &format!("err-sim-{case}"),
+            &[
+                ("crates/mx-sim/Cargo.toml", &package("mx-sim", true, "")),
+                ("crates/mx-sim/src/lib.rs", &source),
+            ],
+        );
+        assert_violation(&manifest, &["mx-sim", "erreurs de bibliothèque", expected]);
+    }
 }
 
 #[test]

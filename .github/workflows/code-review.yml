@@ -47,7 +47,7 @@ jobs:
             gh api "repos/$REPO/statuses/$head" \
               -f state="$state" -f context=code-review -f description="$description"
           fi
-          if [ "$EVENT" = issue_comment ] && [ "$code" -eq 1 ]; then
+          if [ "$code" -eq 1 ]; then
             exit 0
           fi
           exit "$code"
