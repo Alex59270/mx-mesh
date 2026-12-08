@@ -22,3 +22,11 @@
         clippy::as_conversions
     )
 )]
+
+mod engine;
+mod frame;
+
+pub use engine::{
+    Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId, Output, Refusal,
+};
+pub use frame::{decode_frame, encode_envelope_frame, FrameBody, FrameError, MAX_ENVELOPE_TAG_LEN};

@@ -323,6 +323,13 @@ version = "0.0.1"
 [[package]]
 name = "mx-engine"
 version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-crypto",
+ "mx-ports",
+ "mx-registry",
+ "thiserror",
+]
 
 [[package]]
 name = "mx-fec"
@@ -353,6 +360,15 @@ version = "0.0.1"
 [[package]]
 name = "mx-sim"
 version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-crypto",
+ "mx-engine",
+ "mx-ports",
+ "mx-registry",
+ "mx-store-mem",
+ "mx-transport-sim",
+]
 
 [[package]]
 name = "mx-store-mem"
@@ -375,6 +391,10 @@ version = "0.0.1"
 [[package]]
 name = "mx-transport-sim"
 version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
+]
 
 [[package]]
 name = "mx-transport-zenoh"
