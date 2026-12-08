@@ -28,6 +28,6 @@ mod frame;
 
 pub use engine::{
     Action, Engine, EngineConfig, EngineError, Event, FrameBudget, Ingestion, LinkId, Output,
-    Refusal,
+    Refusal, DEFAULT_FRAME_BUDGET,
 };
 pub use frame::{decode_frame, encode_envelope_frame, FrameBody, FrameError, MAX_ENVELOPE_TAG_LEN};

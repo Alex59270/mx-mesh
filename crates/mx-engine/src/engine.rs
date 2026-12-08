@@ -19,6 +19,9 @@ pub struct LinkId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameBudget(pub usize);
 
+/// Budget de trame par défaut : 200 o.
+pub const DEFAULT_FRAME_BUDGET: FrameBudget = FrameBudget(200);
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -33,7 +36,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             max_drift: Millis(DEFAULT_MAX_DRIFT_MS),
-            frame_budget: FrameBudget(200),
+            frame_budget: DEFAULT_FRAME_BUDGET,
         }
     }
 }
@@ -65,6 +68,7 @@ pub enum Event {
 
 /// Ce que le moteur demande à l'appelant de faire.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Action {
     Send { to: LinkId, frame: Frame },
     Publish(EntityUpdate),

@@ -43,6 +43,10 @@ pub enum SimError {
     Seal(#[from] SealError),
     #[error("ouverture de l'enrôlement : {0}")]
     Open(#[from] OpenError),
+    #[error("action du moteur que le simulateur ne connaît pas : {0:?}")]
+    UnknownAction(Action),
+    #[error("issue d'envoi que le simulateur ne connaît pas : {0:?}")]
+    UnknownSendOutcome(Sent),
     #[error("{0} liens sur un nœud, plus que n'en compte un identifiant de lien")]
     TooManyLinks(usize),
 }
@@ -332,11 +336,10 @@ impl Simulation {
             .ok_or(SimError::NoSuchNode(node))?
             .engine
             .handle(event)?;
-        self.record(node, output);
-        Ok(())
+        self.record(node, output)
     }
 
-    fn record(&mut self, node: usize, output: Output) {
+    fn record(&mut self, node: usize, output: Output) -> Result<(), SimError> {
         let at = self.now;
         if let Some(ingestion) = output.ingestion {
             self.trace.push(TraceEntry::Ingested {
@@ -358,12 +361,14 @@ impl Simulation {
                         host.published.push(update);
                     }
                 }
-                Action::Send { to, frame } => self.send(node, to, frame),
+                Action::Send { to, frame } => self.send(node, to, frame)?,
+                other => return Err(SimError::UnknownAction(other)),
             }
         }
+        Ok(())
     }
 
-    fn send(&mut self, node: usize, link: LinkId, frame: Frame) {
+    fn send(&mut self, node: usize, link: LinkId, frame: Frame) -> Result<(), SimError> {
         let at = self.now;
         let len = frame.bytes.len();
         let wire = self
@@ -371,25 +376,23 @@ impl Simulation {
             .get(node)
             .and_then(|node| node.outbound.get(&link))
             .and_then(|&index| self.wires.get_mut(index));
-        let Some(wire) = wire else { return };
-        let entry = if matches!(
-            wire.link.send(Millis(at.0), frame, &mut self.rng),
-            Sent::Lost
-        ) {
-            TraceEntry::Lost {
+        let Some(wire) = wire else { return Ok(()) };
+        let entry = match wire.link.send(Millis(at.0), frame, &mut self.rng) {
+            Sent::Queued(_) => TraceEntry::Sent {
                 at,
                 node,
                 link,
                 len,
-            }
-        } else {
-            TraceEntry::Sent {
+            },
+            Sent::Lost => TraceEntry::Lost {
                 at,
                 node,
                 link,
                 len,
-            }
+            },
+            other => return Err(SimError::UnknownSendOutcome(other)),
         };
         self.trace.push(entry);
+        Ok(())
     }
 }
