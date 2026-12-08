@@ -1840,7 +1840,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-081 : compresser le fil, pas la forme signée, pour tout ce qui dépend d'un état
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 1, Q2, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 1, Q2, 2026-12-01) ; complétée par D-123
 - **Contexte** : l'`OpId` est le hachage de la forme canonique et la signature porte sur
   `"mx/v1/sig-op" ‖ OpId`. Plusieurs leviers (index d'auteur, identifiant court de nom,
   parents tronqués) remplacent une donnée par une référence qu'un récepteur résout avec son
@@ -2575,26 +2575,41 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-123 : demande de parents par préfixe ; deux tampons d'attente ; relances bornées
 
-- **Statut** : acceptée (2026-12-08, question de l'utilisateur avant #156 et #157)
-- **Contexte** : en forme compressée, un parent n'est connu que par un préfixe de 16 o (D-084)
-  et un nom par un identifiant court (D-086, D-092). Tant qu'une référence n'est pas résolue,
-  le récepteur ne peut ni reconstruire la forme canonique ni vérifier la signature (D-081) :
-  l'opération en attente n'est alors pas vérifiée. D-115 décrivait une demande par `OpId`
-  complets, et D-116 des relances sans limite.
+- **Statut** : acceptée (2026-12-08, questions de l'utilisateur avant #156 et #157)
+- **Contexte** : en forme compressée, un parent n'est connu que par un préfixe de 16 o (D-084),
+  un nom par un identifiant court (D-086, D-092) et un auteur par une empreinte de 4 o (D-085).
+  Tant qu'une référence n'est pas résolue, le récepteur ne peut ni reconstruire la forme
+  canonique ni vérifier la signature (D-081) : l'opération en attente n'est pas vérifiée et
+  n'a pas d'`OpId`. Le PRD #152 décrivait une demande par `OpId` et D-116 des relances sans
+  limite.
 - **Décision** :
-  - la demande de parents désigne les opérations par préfixe de 16 o (un `OpId` complet en
-    est un cas particulier) et les noms par identifiant court ; le voisin répond par les
-    opérations correspondantes qu'il possède, ou par le nom complet ;
-  - deux tampons d'attente bornés et configurables : l'un pour les opérations vérifiées
-    (forme 0, parent manquant), l'autre, plus petit, pour les trames non vérifiées (forme
-    compressée non résolue) ; plein, chacun évince sa plus ancienne entrée ;
-  - une demande est relancée au plus N fois (N configurable), avec un délai qui double à
-    chaque relance ; ensuite l'entrée est abandonnée et comptée. La réconciliation de la
-    tranche 6 la récupère.
-- **Alternatives écartées** : renvoi de l'opération enfant en forme 0 (un aller-retour de plus,
-  sans réponse pour un nom perdu) ; un seul tampon (un flot de trames non vérifiées évincerait
-  les opérations vérifiées) ; refus immédiat d'une trame compressée non résolue (une simple
-  perte coûterait davantage) ; relances sans limite (débit radio gaspillé sur un lien dégradé).
-- **Conséquences** : amende D-115 et D-116. Le ticket #156 porte la demande par préfixe et par
-  identifiant de nom, les deux tampons et les relances bornées ; #157 refuse une référence non
-  résolue jusqu'à #156.
+  - **demande** : la demande de parents désigne des opérations par préfixe (un champ de 16 o ;
+    un `OpId` complet s'y ramène par ses 16 premiers octets) et des noms par identifiant court ;
+  - **réponse** : le voisin renvoie les opérations qu'il possède et dont l'`OpId` commence par
+    un préfixe demandé ; pour un identifiant de nom, il renvoie sa dernière opération de cette
+    entité. Chaque réponse part comme une opération ordinaire, en forme 3 avec le nom complet
+    (D-092 : « en réponse à une demande »), ou en forme 0 si elle tient. Aucun nouveau type de
+    trame. Un voisin qui n'a plus le nom, ou dont l'identifiant est en conflit (D-086), ne
+    répond pas ;
+  - **deux tampons** bornés et configurables, chacun évinçant sa plus ancienne entrée quand il
+    est plein : l'un pour les opérations vérifiées dont un parent manque (formes canoniques 0,
+    1 et 2), l'autre, plus petit, pour les trames non vérifiées (forme compressée dont une
+    référence n'est pas résolue) ;
+  - **entrée non vérifiée** : sa clé est le SHA-256 des octets de l'enveloppe reçue, ce qui
+    écarte les doublons ; l'ingestion rend « en attente de références » avec les préfixes et
+    identifiants de nom manquants. Une fois ses références résolues, elle est revérifiée en
+    entier : signature invalide ou trop de candidats (D-102) donnent un refus et l'abandon de
+    l'entrée ;
+  - **auteur inconnu** (empreinte absente du registre) : la trame attend dans le tampon des
+    non vérifiées sans demande, car un enrôlement ne se demande pas par empreinte ; elle se
+    résout quand l'enrôlement arrive par le flux normal, sinon elle expire ;
+  - **relances** : au plus N (configurable), délai doublé à chaque relance ; ensuite l'entrée
+    est abandonnée et comptée. La réconciliation de la tranche 6 la récupère.
+- **Alternatives écartées** : un troisième type de trame portant un nom seul (contraire au
+  « pas de message de définition séparé » de D-092) ; renvoi de l'opération enfant en forme 0
+  (souvent au-delà de 200 o) ; un seul tampon (un flot de trames non vérifiées évincerait les
+  opérations vérifiées) ; refus immédiat d'une trame compressée non résolue ou d'un auteur
+  inconnu (une simple perte ou un enrôlement en retard coûterait jusqu'à la tranche 6) ;
+  relances sans limite.
+- **Conséquences** : amende D-115 et D-116, complète D-081. #156 est bloqué par #157 (il lui
+  faut la réception compressée) ; #157 refuse une référence non résolue jusqu'à #156.
