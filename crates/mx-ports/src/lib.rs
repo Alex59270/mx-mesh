@@ -309,13 +309,14 @@ pub trait Transport {
 /// Côté système hôte : ce que l'intégrateur implémente (docs/INTEGRATION.md).
 ///
 /// La façade relève les écritures de l'hôte et lui publie l'état fusionné. Aucune méthode
-/// ne doit bloquer.
+/// ne doit bloquer ni paniquer : une erreur de l'hôte se traite côté hôte.
 pub trait Adapter {
     /// Rend la prochaine écriture de l'hôte en attente, s'il y en a une.
     fn poll_write(&mut self) -> Option<LocalWrite>;
 
-    /// Publie vers l'hôte l'état fusionné d'une entité. Peut être appelé plusieurs fois pour
-    /// la même valeur : l'hôte doit le tolérer.
+    /// Publie vers l'hôte l'état fusionné d'une entité, qu'il vienne d'une écriture locale ou
+    /// d'un autre nœud. Peut être appelé plusieurs fois pour la même valeur : l'hôte doit le
+    /// tolérer en remplaçant sa valeur courante, pas en le traitant comme un événement.
     fn publish(&mut self, update: EntityUpdate);
 }
 

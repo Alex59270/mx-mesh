@@ -1,5 +1,7 @@
 //! Tableaux des tailles de l'enveloppe : formes de la tranche 1 (canoniques), puis formes
 //! compressées de la tranche 2 avec leurs leviers et le verdict de la cible.
+//!
+//! `cargo run -p mx-crypto --example surcout`
 
 mod compressed;
 #[expect(
