@@ -1,6 +1,6 @@
 # Résultats des mesures
 
-## Tranche 1 : surcoût du format v1 provisoire (D-033, D-037)
+## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
 
 ### Verdict
 
@@ -263,7 +263,7 @@ D-096. Les octets de chaque levier sont isolés par différence sur des `state` 
 2 parents (`state_with_parents`), puis la somme est comparée à la mesure de la forme complète
 (une colonne qui ne retombe pas sur la mesure est signalée « ÉCART » ; aucune ne l'est).
 
-| opération | avant (T1) | + SHA-256 (D-087) | + parents tronqués (D-085) | + empreinte d'auteur (D-084) | + identifiant court de nom (D-086) |
+| opération | avant (T1) | + SHA-256 (D-087) | + parents tronqués (D-084) | + empreinte d'auteur (D-085) | + identifiant court de nom (D-086) |
 |---|---|---|---|---|---|
 | `obs` 64 o, 0 parent | 206 | 206 | 206 | 175 | **161** |
 | `state` 32 o, 1 parent | 211 | 211 | 194 | 163 | 146 |

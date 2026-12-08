@@ -296,11 +296,12 @@ Les 16 premiers octets de l'`OpId` d'un parent, qui le remplacent dans la forme 
 (D-084).
 _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
 
-**Format v1 provisoire** :
-Format de l'opération et de l'enveloppe produit par la tranche 1 ; modifiable sans
-compatibilité jusqu'à son gel à la fin de la tranche 2, contre un budget de trame de 200 o
-(D-033, D-034, D-046). La spécification normative du format v1 est `docs/FORMAT.md`
-(D-095).
+**Format v1** :
+Format de l'opération et de l'enveloppe sur le fil, gelé à la fin de la tranche 2 contre un
+budget de trame de 200 o (D-034, D-046, D-097) : ses versions ne changent plus, une
+évolution est une nouvelle version. Sa spécification normative, qui porte le gel, est
+`docs/FORMAT.md` (D-095).
+_À éviter_ : format v1 provisoire (état de la tranche 1, avant le gel)
 
 ## Lien et transport
 
