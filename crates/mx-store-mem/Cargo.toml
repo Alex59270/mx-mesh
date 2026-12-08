@@ -8,3 +8,11 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+mx-core.workspace = true
+mx-ports.workspace = true
+
+[dev-dependencies]
+mx-crypto.workspace = true
+proptest.workspace = true
