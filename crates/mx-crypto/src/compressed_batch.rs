@@ -273,6 +273,22 @@ impl Partial {
     }
 }
 
+/// Ajoute à `next` une combinaison par successeur, dans l'ordre : `partial` est cloné pour
+/// tous sauf le dernier, qui le reçoit déplacé.
+fn fork_last(mut partial: Partial, successors: Vec<Operation>, next: &mut Vec<Partial>) {
+    let mut successors = successors.into_iter().peekable();
+    while let Some(op) = successors.next() {
+        if successors.peek().is_none() {
+            partial.push(op);
+            next.push(partial);
+            return;
+        }
+        let mut grown = partial.clone();
+        grown.push(op);
+        next.push(grown);
+    }
+}
+
 /// Ouvre un lot compressé : résout l'auteur commun puis chaque entrée dans l'ordre du fil,
 /// fait ouvrir chaque combinaison complète reconstruite par [`open_batch`], qui recalcule les
 /// `OpId` et la racine et vérifie strictement la signature. Les candidats d'un préfixe de
@@ -369,7 +385,7 @@ pub fn open_compressed_batch(
             return Err(BatchResolveError::TooManyCandidates { combinations });
         }
         let mut next = Vec::new();
-        for (mut partial, lists) in frontier.into_iter().zip(choices) {
+        for (partial, lists) in frontier.into_iter().zip(choices) {
             let missing_name = match entry.name() {
                 NameRef::Short(short) if candidates.names.is_empty() => Some(*short),
                 _ => None,
@@ -408,17 +424,7 @@ pub fn open_compressed_batch(
                     successors.push(entry.rebuild(name.clone(), partial.author, parents)?);
                 }
             }
-            let mut successors = successors.into_iter().peekable();
-            while let Some(op) = successors.next() {
-                if successors.peek().is_none() {
-                    partial.push(op);
-                    next.push(partial);
-                    break;
-                }
-                let mut grown = partial.clone();
-                grown.push(op);
-                next.push(grown);
-            }
+            fork_last(partial, successors, &mut next);
         }
         frontier = next;
     }
