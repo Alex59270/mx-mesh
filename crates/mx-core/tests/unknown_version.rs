@@ -1,4 +1,4 @@
-//! D-108 : un décodeur v1 refuse toute version inconnue, pour chacune des six formes sur le
+//! Un décodeur v1 refuse toute version inconnue, pour chacune des six formes sur le
 //! fil, avec une erreur typée et sans paniquer. La version est jugée avant le reste : un corps
 //! absurde ne change pas le verdict.
 
