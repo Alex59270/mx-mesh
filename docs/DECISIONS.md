@@ -2348,6 +2348,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : rendre de nouveau la porte obligatoire (revient sur D-100, relance
   l'outillage) ; statu quo ; relire à nouveau #124 et #129, ou les 11 PR.
 - **Conséquences** : étape 5 de CLAUDE.md complétée ; aucun outil nouveau.
+- **Amendée par la retro des tranches 1 et 2 (#147)** : un statut de commit `code-review`, posé
+  par un job de CI sur la tête de la PR, vérifie ce commentaire (auteurs OWNER, MEMBER ou
+  COLLABORATOR, aucun code de la PR exécuté) ; l'utilisateur le rend « required » sur la
+  branche principale.
 
 ## D-110 : moratoire sur l'outillage jusqu'au gel ; un seul `/retro` pour les tranches 1 et 2
 
