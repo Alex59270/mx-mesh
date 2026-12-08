@@ -2301,7 +2301,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-107 : L-3 ne bloque pas le gel ; un seuil k sur n passera par k révocations ordinaires
 
-- **Statut** : acceptée (2026-12-07, cadrage du gel, chantier A)
+- **Statut** : acceptée (2026-12-07, cadrage du gel, chantier A) ; amendée par D-113
 - **Contexte** : L-3 : une clé d'administration capturée peut révoquer toutes les autres
   (D-027). Pistes : seuil k sur n pour la révocation d'une clé d'administration (#90), quota de
   têtes par auteur et par entité (#89). Question : ces pistes changent-elles le fil, donc le gel ?
@@ -2425,3 +2425,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   D-111) ; dater les anciennes décisions depuis git ; revoir les décisions une par une ; laisser
   « proposée » et faire foi au code.
 - **Conséquences** : règle ajoutée à `docs/agents/domain.md`.
+
+## D-113 : la forme du seuil k sur n est choisie au cadrage de la tranche 5
+
+- **Statut** : acceptée (2026-12-08, triage de #62 et #90)
+- **Contexte** : D-107 retient « k révocations ordinaires, sans multi-signature sur le fil »,
+  en opposant cette forme à une multi-signature qui changerait le fil. Or FROST (RFC 9591,
+  proposé dans #90) produit une signature Ed25519 standard de 64 o : il ne change pas le fil
+  non plus. D-107 l'écartait donc sur une prémisse fausse.
+- **Décision** :
+  - L-3 ne bloque toujours pas le gel (D-107 inchangée sur ce point) ;
+  - la forme du seuil k sur n pour la révocation d'une clé d'administration (k révocations
+    ordinaires comptées par le registre, ou une révocation signée au seuil par FROST) est
+    choisie au cadrage de la tranche 5 (#90) ; les deux formes laissent le format v1 intact.
+- **Alternatives écartées** : garder k révocations sans réexamen ; choisir FROST dès maintenant.
+- **Conséquences** : amende D-107 ; `docs/LIMITES.md` §L-3 et #90 sont mis à jour.

@@ -218,8 +218,9 @@ et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (
    massif, en gardant une clé seule pour révoquer une clé de nœud (la révocation urgente
    reste possible). D-027 a écarté le seuil pour toutes les révocations ; ce cas restreint
    n'a pas été évalué.
-   Forme retenue (D-107) : k révocations ordinaires comptées par le registre, sans
-   multi-signature sur le fil ; L-3 ne bloque pas le gel.
+   L-3 ne bloque pas le gel (D-107). La forme du seuil (k révocations ordinaires, ou FROST,
+   signature Ed25519 standard de 64 o) est choisie au cadrage de la tranche 5 (D-113, #90) ;
+   aucune des deux ne change le fil.
 2. Détection d'équivoque : plusieurs têtes concurrentes du même auteur sur la même entité
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
