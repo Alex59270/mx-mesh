@@ -40,6 +40,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | vecteurs 100 à 111 de l'errata de la RFC 8032 | `crates/mx-crypto/src/unit.rs` (module `tests`) |
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
+| trame d'enveloppe | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
 
 ## 1. Conventions
 
@@ -467,6 +468,40 @@ règles qui change est une **nouvelle version**, jamais une modification de v1.
   (D-107, D-113).
 - Une autre primitive (hachage, signature) passe aussi par une nouvelle version ; la voie
   post-quantique est au §8.
+
+## 11. Trame
+
+La trame est ce que mx remet au transport (`Transport::send`) : une étiquette de trame, puis
+son contenu. Elle ne fait pas partie de l'enveloppe et n'appartient pas au gel du §10 : le
+format v1 de l'enveloppe ne change pas d'un octet. Sa taille ne dépasse pas le budget de
+trame ; l'en-tête de transport n'en fait pas partie.
+
+**Étiquette de trame.** Le premier octet est le **type de trame**. Une trame vide est refusée.
+
+| Type | Nom | Contenu après l'étiquette |
+|---|---|---|
+| `00` | trame d'enveloppe | une enveloppe canonique (§3), seule, jusqu'à la fin de la trame |
+| `01` à `ff` | non définis | une trame de ce type est refusée |
+
+**Trame d'enveloppe.** `00 ‖ enveloppe`. L'étiquette consomme **1 o**, sous la réserve de
+4 o du budget de trame (D-047) : une enveloppe de 196 o tient donc dans une trame de 197 o.
+L'enveloppe est décodée sous sa seule forme canonique (§2.1, §3) : un octet de trop ou un
+encodage non canonique refuse la trame entière. Un nœud qui émet n'écrit que les formes que
+son moteur sait émettre ; un nœud qui reçoit accepte les formes 0 à 5.
+
+Vecteur : la trame qui porte l'enveloppe de forme 0 de l'`obs` de référence (annexe A, étape
+4, 174 o ; la trame fait 175 o). Il est relu par `crates/mx-engine/tests/engine/frame.rs`.
+
+```hex trame-enveloppe
+00                                         | type de trame : enveloppe
+@obs-enveloppe-0                           | l'enveloppe de forme 0 de l'annexe A
+```
+
+Refusées : la trame vide ; `7f ‖ enveloppe` (type inconnu) ; `00 ‖ enveloppe ‖ 00` (octet
+après l'enveloppe).
+
+Les autres types de trame (demande de parents, acquittement) sont ajoutés par les tranches
+qui les définissent.
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence
 

@@ -1,0 +1,203 @@
+use mx_core::{DataClass, Hlc, HlcError, Priority, UnixMillis};
+use mx_engine::{
+    Action, Engine, EngineConfig, EngineError, Event, FrameBudget, FrameError, Ingestion, LinkId,
+};
+use mx_ports::{EntityUpdate, Frame, LocalWrite};
+use mx_store_mem::MemStore;
+
+use crate::hex::block;
+use crate::support::{name, registry_enrolling, signer, stored, REFERENCE_NAME, REFERENCE_SEED};
+
+const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
+
+fn engine() -> Engine<MemStore, mx_crypto::Ed25519Signer> {
+    Engine::new(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&[]),
+        EngineConfig::default(),
+    )
+}
+
+fn obs_write(payload: Vec<u8>) -> LocalWrite {
+    LocalWrite {
+        entity: name(REFERENCE_NAME),
+        priority: Priority::Routine,
+        payload,
+    }
+}
+
+fn write(
+    engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>,
+    now: UnixMillis,
+) -> Result<mx_engine::Output, EngineError> {
+    engine.handle(Event::LocalWrite {
+        write: obs_write(vec![0x22; 32]),
+        now,
+    })
+}
+
+fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>, link: u32) {
+    engine
+        .handle(Event::LinkUp { link: LinkId(link) })
+        .expect("LinkUp");
+}
+
+#[test]
+fn a_local_obs_write_publishes_then_sends_the_documented_frame_on_each_active_link() {
+    let mut engine = engine();
+    link_up(&mut engine, 2);
+    link_up(&mut engine, 1);
+    let output = write(&mut engine, NOW).expect("écriture");
+    let frame = Frame {
+        bytes: block("trame-enveloppe"),
+    };
+    assert_eq!(
+        output.actions,
+        vec![
+            Action::Publish(EntityUpdate {
+                entity: name(REFERENCE_NAME),
+                hlc: Hlc::from_raw(0x019b_76da_a800_0000),
+                value: vec![0x22; 32],
+            }),
+            Action::Send {
+                to: LinkId(1),
+                frame: frame.clone()
+            },
+            Action::Send {
+                to: LinkId(2),
+                frame
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_local_write_reports_the_inserted_op_id_and_stores_the_op() {
+    let mut engine = engine();
+    let output = write(&mut engine, NOW).expect("écriture");
+    let id = mx_core::OpId(block("obs-op-id").try_into().expect("32 octets"));
+    assert_eq!(output.ingestion, Some(Ingestion::Inserted(id)));
+    assert_eq!(stored(engine.store()), 1);
+    assert!(mx_ports::Store::get(engine.store(), &id)
+        .expect("lecture")
+        .is_some());
+}
+
+#[test]
+fn a_local_write_without_active_link_only_publishes() {
+    let mut engine = engine();
+    let output = write(&mut engine, NOW).expect("écriture");
+    assert!(matches!(output.actions.as_slice(), [Action::Publish(_)]));
+}
+
+#[test]
+fn a_link_that_went_down_receives_nothing_and_a_link_that_went_up_again_does() {
+    let mut engine = engine();
+    link_up(&mut engine, 1);
+    engine
+        .handle(Event::LinkDown { link: LinkId(1) })
+        .expect("LinkDown");
+    let output = write(&mut engine, NOW).expect("écriture");
+    assert!(matches!(output.actions.as_slice(), [Action::Publish(_)]));
+    link_up(&mut engine, 1);
+    let output = write(&mut engine, NOW).expect("écriture");
+    assert!(matches!(
+        output.actions.as_slice(),
+        [Action::Publish(_), Action::Send { to: LinkId(1), .. }]
+    ));
+}
+
+#[test]
+fn successive_local_writes_get_strictly_increasing_hlcs_even_at_the_same_instant() {
+    let mut engine = engine();
+    let first = write(&mut engine, NOW).expect("première");
+    let second = write(&mut engine, NOW).expect("seconde");
+    let hlc = |output: &mx_engine::Output| match output.actions.as_slice() {
+        [Action::Publish(update)] => update.hlc,
+        other => panic!("un Publish attendu, obtenu {other:?}"),
+    };
+    assert_eq!(hlc(&first), Hlc::from_raw(0x019b_76da_a800_0000));
+    assert_eq!(hlc(&second), Hlc::from_raw(0x019b_76da_a800_0001));
+}
+
+#[test]
+fn a_state_write_is_not_supported_yet_and_stores_nothing() {
+    let mut engine = engine();
+    let result = engine.handle(Event::LocalWrite {
+        write: LocalWrite {
+            entity: name("/t1/c42/state/track/7f3a"),
+            priority: Priority::Routine,
+            payload: Vec::new(),
+        },
+        now: NOW,
+    });
+    assert_eq!(result, Err(EngineError::UnsupportedClass(DataClass::State)));
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn an_order_write_is_refused() {
+    let mut engine = engine();
+    let result = engine.handle(Event::LocalWrite {
+        write: LocalWrite {
+            entity: name("/t1/c42/order/track/7f3a"),
+            priority: Priority::Routine,
+            payload: Vec::new(),
+        },
+        now: NOW,
+    });
+    assert_eq!(result, Err(EngineError::UnsupportedClass(DataClass::Order)));
+}
+
+#[test]
+fn a_physical_time_out_of_range_fails_without_consuming_the_clock() {
+    let mut engine = engine();
+    let result = write(&mut engine, UnixMillis(u64::MAX));
+    assert_eq!(
+        result,
+        Err(EngineError::Clock(HlcError::PhysicalTimeOutOfRange(
+            UnixMillis(u64::MAX)
+        )))
+    );
+    let output = write(&mut engine, NOW).expect("écriture");
+    assert!(matches!(
+        output.actions.as_slice(),
+        [Action::Publish(update)] if update.hlc == Hlc::from_raw(0x019b_76da_a800_0000)
+    ));
+}
+
+#[test]
+fn a_tick_has_no_effect_yet() {
+    let mut engine = engine();
+    link_up(&mut engine, 1);
+    let output = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    assert!(output.actions.is_empty());
+    assert_eq!(output.ingestion, None);
+}
+
+#[test]
+fn an_envelope_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(174);
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&[]),
+        config,
+    );
+    let result = write(&mut engine, NOW);
+    assert_eq!(
+        result,
+        Err(EngineError::Frame(FrameError::TooLarge {
+            len: 175,
+            budget: 174
+        }))
+    );
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn the_default_frame_budget_is_two_hundred_bytes() {
+    assert_eq!(EngineConfig::default().frame_budget, FrameBudget(200));
+}

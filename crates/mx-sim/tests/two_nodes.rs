@@ -1,0 +1,149 @@
+use mx_core::{Hlc, Millis, Priority, UnixMillis};
+use mx_crypto::OpenError;
+use mx_ports::{EntityUpdate, LocalWrite};
+use mx_sim::{SimError, Simulation, TraceEntry, START};
+use mx_transport_sim::{LinkParams, Permille};
+
+const ENTITY: &str = "/t1/c42/obs/track/7f3a";
+
+fn params(latency: u64, loss: u16) -> LinkParams {
+    LinkParams {
+        latency: Millis(latency),
+        loss: Permille::try_from(loss).expect("au plus 1000"),
+    }
+}
+
+fn obs(payload: u8) -> LocalWrite {
+    LocalWrite {
+        entity: ENTITY.parse().expect("nom conforme"),
+        priority: Priority::Routine,
+        payload: vec![payload; 32],
+    }
+}
+
+fn two_nodes(seed: u64, loss: u16) -> Simulation {
+    let mut sim = Simulation::new(seed, 2).expect("simulation");
+    sim.connect(0, 1, params(5, loss)).expect("lien");
+    sim
+}
+
+fn update(payload: u8, hlc: Hlc) -> EntityUpdate {
+    EntityUpdate {
+        entity: ENTITY.parse().expect("nom conforme"),
+        hlc,
+        value: vec![payload; 32],
+    }
+}
+
+fn kinds(trace: &[TraceEntry]) -> Vec<(&'static str, u64, usize)> {
+    trace
+        .iter()
+        .map(|entry| match entry {
+            TraceEntry::Published { at, node, .. } => ("published", at.0, *node),
+            TraceEntry::Sent { at, node, .. } => ("sent", at.0, *node),
+            TraceEntry::Lost { at, node, .. } => ("lost", at.0, *node),
+            TraceEntry::Delivered { at, node, .. } => ("delivered", at.0, *node),
+            TraceEntry::Ingested { at, node, .. } => ("ingested", at.0, *node),
+            _ => ("other", 0, 0),
+        })
+        .collect()
+}
+
+#[test]
+fn an_obs_written_on_a_is_published_on_b() {
+    let mut sim = two_nodes(1, 0);
+    sim.write(0, obs(0x22)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    let hlc = Hlc::from_raw(START.0 << 16);
+    assert_eq!(sim.published(0), [update(0x22, hlc)]);
+    assert_eq!(sim.published(1), [update(0x22, hlc)]);
+}
+
+#[test]
+fn the_trace_of_the_balle_tracante_is_write_send_delivery_ingestion_publication() {
+    let mut sim = two_nodes(1, 0);
+    sim.write(0, obs(0x22)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    let start = START.0;
+    assert_eq!(
+        kinds(sim.trace()),
+        vec![
+            ("ingested", start, 0),
+            ("published", start, 0),
+            ("sent", start, 0),
+            ("delivered", start + 5, 1),
+            ("ingested", start + 5, 1),
+            ("published", start + 5, 1),
+        ]
+    );
+}
+
+#[test]
+fn the_same_seed_gives_the_same_trace_and_another_seed_another_one() {
+    let run = |seed| {
+        let mut sim = two_nodes(seed, 0);
+        sim.write(0, obs(0x22)).expect("écriture");
+        sim.write(1, obs(0x33)).expect("écriture");
+        sim.run_until_idle().expect("exécution");
+        sim.trace().to_vec()
+    };
+    assert_eq!(run(1), run(1));
+    assert_ne!(run(1), run(2));
+}
+
+#[test]
+fn an_obs_written_on_b_reaches_a_too_and_the_newest_wins_on_both() {
+    let mut sim = two_nodes(3, 0);
+    sim.write(0, obs(0x22)).expect("écriture");
+    sim.run_until(UnixMillis(START.0 + 10)).expect("exécution");
+    sim.write(1, obs(0x33)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    let last = |node| {
+        sim.published(node)
+            .last()
+            .map(|update| update.value.clone())
+    };
+    assert_eq!(last(0), Some(vec![0x33; 32]));
+    assert_eq!(last(1), Some(vec![0x33; 32]));
+}
+
+#[test]
+fn a_dead_link_delivers_nothing_and_the_trace_says_lost() {
+    let mut sim = two_nodes(1, 1_000);
+    sim.write(0, obs(0x22)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    assert!(sim.published(1).is_empty());
+    assert_eq!(
+        kinds(sim.trace()),
+        vec![
+            ("ingested", START.0, 0),
+            ("published", START.0, 0),
+            ("lost", START.0, 0)
+        ]
+    );
+}
+
+#[test]
+fn run_until_stops_before_a_frame_still_in_flight() {
+    let mut sim = two_nodes(1, 0);
+    sim.write(0, obs(0x22)).expect("écriture");
+    sim.run_until(UnixMillis(START.0 + 4)).expect("exécution");
+    assert!(sim.published(1).is_empty());
+    sim.run_until(UnixMillis(START.0 + 5)).expect("exécution");
+    assert_eq!(sim.published(1).len(), 1);
+}
+
+#[test]
+fn a_node_or_a_link_that_does_not_exist_is_an_error() {
+    let mut sim = two_nodes(1, 0);
+    assert!(sim.write(2, obs(1)).is_err());
+    assert!(sim.connect(0, 2, params(1, 0)).is_err());
+}
+
+#[test]
+fn the_errors_of_the_enrolment_keep_their_typed_cause() {
+    assert_eq!(
+        SimError::from(OpenError::InvalidSignature),
+        SimError::Open(OpenError::InvalidSignature)
+    );
+}

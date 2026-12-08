@@ -1,0 +1,349 @@
+use mx_core::{
+    CodecError, DataClass, Envelope, Hlc, HlcError, OpId, Operation, Priority, UnixMillis,
+};
+use mx_crypto::{Ed25519Signer, OpenError};
+use mx_engine::{
+    encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameError, Ingestion, LinkId,
+    Output, Refusal,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
+use mx_store_mem::MemStore;
+
+use crate::hex::block;
+use crate::support::{
+    name, obs_at, reference_obs, registry_enrolling, sealed, signer, stored, FlakyStore,
+    REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
+};
+
+type TestEngine = Engine<MemStore, Ed25519Signer>;
+
+const RECEIVER_SEED: [u8; 32] = [0x09; 32];
+const OUTSIDER_SEED: [u8; 32] = [0x0b; 32];
+const REFERENCE_MS: u64 = REFERENCE_HLC >> 16;
+const FROM: LinkId = LinkId(7);
+
+fn receiver() -> TestEngine {
+    Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
+        EngineConfig::default(),
+    )
+}
+
+fn receive(engine: &mut TestEngine, frame: Frame, now_ms: u64) -> Output {
+    engine
+        .handle(Event::FrameReceived {
+            from: FROM,
+            frame,
+            now: UnixMillis(now_ms),
+        })
+        .expect("réception")
+}
+
+fn frame_of(op: &Operation, seed: [u8; 32]) -> Frame {
+    encode_envelope_frame(&sealed(op, seed), 200).expect("tient")
+}
+
+fn reference_frame() -> Frame {
+    Frame {
+        bytes: block("trame-enveloppe"),
+    }
+}
+
+fn reference_id() -> OpId {
+    OpId(block("obs-op-id").try_into().expect("32 octets"))
+}
+
+#[test]
+fn a_valid_obs_frame_is_inserted_and_published_without_relay() {
+    let mut engine = receiver();
+    engine
+        .handle(Event::LinkUp { link: LinkId(1) })
+        .expect("LinkUp");
+    let output = receive(&mut engine, reference_frame(), REFERENCE_MS);
+    assert_eq!(
+        output,
+        Output {
+            actions: vec![Action::Publish(EntityUpdate {
+                entity: name(REFERENCE_NAME),
+                hlc: Hlc::from_raw(REFERENCE_HLC),
+                value: vec![0x22; 32],
+            })],
+            ingestion: Some(Ingestion::Inserted(reference_id())),
+        }
+    );
+    assert_eq!(stored(engine.store()), 1);
+}
+
+#[test]
+fn the_same_frame_received_twice_is_already_present_the_second_time() {
+    let mut engine = receiver();
+    receive(&mut engine, reference_frame(), REFERENCE_MS);
+    let second = receive(&mut engine, reference_frame(), REFERENCE_MS);
+    assert_eq!(
+        second,
+        Output {
+            actions: Vec::new(),
+            ingestion: Some(Ingestion::AlreadyPresent(reference_id())),
+        }
+    );
+    assert_eq!(stored(engine.store()), 1);
+}
+
+#[test]
+fn an_older_obs_arriving_after_a_newer_one_is_inserted_without_publishing() {
+    let mut engine = receiver();
+    let newer = obs_at(REFERENCE_SEED, REFERENCE_NAME, REFERENCE_HLC + 10, vec![2]);
+    let older = obs_at(REFERENCE_SEED, REFERENCE_NAME, REFERENCE_HLC, vec![1]);
+    receive(&mut engine, frame_of(&newer, REFERENCE_SEED), REFERENCE_MS);
+    let output = receive(&mut engine, frame_of(&older, REFERENCE_SEED), REFERENCE_MS);
+    assert!(output.actions.is_empty());
+    assert!(matches!(output.ingestion, Some(Ingestion::Inserted(_))));
+    assert_eq!(stored(engine.store()), 2);
+}
+
+#[test]
+fn an_author_missing_from_the_registry_is_refused_without_insertion() {
+    let mut engine = receiver();
+    let op = obs_at(OUTSIDER_SEED, REFERENCE_NAME, REFERENCE_HLC, vec![1]);
+    let output = receive(&mut engine, frame_of(&op, OUTSIDER_SEED), REFERENCE_MS);
+    assert_eq!(
+        output,
+        Output {
+            actions: Vec::new(),
+            ingestion: Some(Ingestion::Refused(Refusal::Unauthorized {
+                author: signer(OUTSIDER_SEED).public_key(),
+                hlc: Hlc::from_raw(REFERENCE_HLC),
+            })),
+        }
+    );
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn an_hlc_exactly_at_the_drift_limit_is_accepted_and_one_millisecond_beyond_is_refused() {
+    let at_limit = obs_at(
+        REFERENCE_SEED,
+        REFERENCE_NAME,
+        (REFERENCE_MS + 5_000) << 16,
+        vec![1],
+    );
+    let mut engine = receiver();
+    let output = receive(
+        &mut engine,
+        frame_of(&at_limit, REFERENCE_SEED),
+        REFERENCE_MS,
+    );
+    assert!(matches!(output.ingestion, Some(Ingestion::Inserted(_))));
+
+    let beyond = obs_at(
+        REFERENCE_SEED,
+        REFERENCE_NAME,
+        (REFERENCE_MS + 5_001) << 16,
+        vec![1],
+    );
+    let mut engine = receiver();
+    let output = receive(&mut engine, frame_of(&beyond, REFERENCE_SEED), REFERENCE_MS);
+    assert_eq!(
+        output,
+        Output {
+            actions: Vec::new(),
+            ingestion: Some(Ingestion::Refused(Refusal::Clock(
+                HlcError::DriftExceeded {
+                    remote: Hlc::from_raw((REFERENCE_MS + 5_001) << 16),
+                    now: UnixMillis(REFERENCE_MS),
+                    max_drift_ms: 5_000,
+                }
+            ))),
+        }
+    );
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn a_tampered_signature_is_refused_without_insertion() {
+    let mut frame = reference_frame();
+    let last = frame.bytes.len() - 1;
+    frame.bytes[last] ^= 0x01;
+    let mut engine = receiver();
+    let output = receive(&mut engine, frame, REFERENCE_MS);
+    assert_eq!(
+        output.ingestion,
+        Some(Ingestion::Refused(Refusal::Unverified(
+            OpenError::InvalidSignature
+        )))
+    );
+    assert!(output.actions.is_empty());
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn a_batch_envelope_is_not_a_unit_envelope() {
+    let op = reference_obs();
+    let envelope = Envelope::Batch {
+        ops: vec![op],
+        root_signature: mx_core::Signature([0; 64]),
+    };
+    let mut engine = receiver();
+    let output = receive(
+        &mut engine,
+        encode_envelope_frame(&envelope, 200).expect("tient"),
+        REFERENCE_MS,
+    );
+    assert_eq!(
+        output.ingestion,
+        Some(Ingestion::Refused(Refusal::Unverified(
+            OpenError::UnsupportedForm
+        )))
+    );
+}
+
+#[test]
+fn malformed_frames_are_refused_with_the_frame_error() {
+    let mut engine = receiver();
+    let empty = receive(&mut engine, Frame { bytes: Vec::new() }, REFERENCE_MS);
+    assert_eq!(
+        empty.ingestion,
+        Some(Ingestion::Refused(Refusal::Frame(FrameError::Empty)))
+    );
+    let unknown = receive(&mut engine, Frame { bytes: vec![0x42] }, REFERENCE_MS);
+    assert_eq!(
+        unknown.ingestion,
+        Some(Ingestion::Refused(Refusal::Frame(FrameError::UnknownType(
+            0x42
+        ))))
+    );
+    let truncated = receive(
+        &mut engine,
+        Frame {
+            bytes: vec![0x00, 0x84],
+        },
+        REFERENCE_MS,
+    );
+    assert!(matches!(
+        truncated.ingestion,
+        Some(Ingestion::Refused(Refusal::Frame(FrameError::Envelope(
+            CodecError::Malformed
+        ))))
+    ));
+}
+
+#[test]
+fn a_state_op_is_refused_until_the_journal_exists() {
+    let op = Operation::new(
+        name("/t1/c42/state/track/7f3a"),
+        Vec::new(),
+        Hlc::from_raw(REFERENCE_HLC),
+        signer(REFERENCE_SEED).public_key(),
+        Priority::Routine,
+        vec![1],
+    )
+    .expect("state sans parent");
+    let mut engine = receiver();
+    let output = receive(&mut engine, frame_of(&op, REFERENCE_SEED), REFERENCE_MS);
+    assert_eq!(
+        output.ingestion,
+        Some(Ingestion::Refused(Refusal::UnsupportedClass(
+            DataClass::State
+        )))
+    );
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn a_local_write_after_a_reception_gets_an_hlc_above_the_received_one() {
+    let mut engine = receiver();
+    let ahead = obs_at(
+        REFERENCE_SEED,
+        REFERENCE_NAME,
+        (REFERENCE_MS + 3_000) << 16,
+        vec![1],
+    );
+    receive(&mut engine, frame_of(&ahead, REFERENCE_SEED), REFERENCE_MS);
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name("/t1/c42/obs/track/aaaa"),
+                priority: Priority::Routine,
+                payload: vec![9],
+            },
+            now: UnixMillis(REFERENCE_MS),
+        })
+        .expect("écriture");
+    assert!(matches!(
+        output.actions.first(),
+        Some(Action::Publish(update)) if update.hlc == Hlc::from_raw(((REFERENCE_MS + 3_000) << 16) + 2)
+    ));
+}
+
+#[test]
+fn a_refused_frame_does_not_move_the_local_clock() {
+    let mut engine = receiver();
+    let outsider = obs_at(
+        OUTSIDER_SEED,
+        REFERENCE_NAME,
+        (REFERENCE_MS + 3_000) << 16,
+        vec![1],
+    );
+    receive(
+        &mut engine,
+        frame_of(&outsider, OUTSIDER_SEED),
+        REFERENCE_MS,
+    );
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name("/t1/c42/obs/track/aaaa"),
+                priority: Priority::Routine,
+                payload: vec![9],
+            },
+            now: UnixMillis(REFERENCE_MS),
+        })
+        .expect("écriture");
+    assert!(matches!(
+        output.actions.first(),
+        Some(Action::Publish(update)) if update.hlc == Hlc::from_raw(REFERENCE_HLC)
+    ));
+}
+
+#[test]
+fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
+    let fail = Rc::new(Cell::new(true));
+    let mut engine = Engine::new(
+        FlakyStore::new(Rc::clone(&fail)),
+        signer(RECEIVER_SEED),
+        registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
+        EngineConfig::default(),
+    );
+    let ahead = obs_at(
+        REFERENCE_SEED,
+        REFERENCE_NAME,
+        (REFERENCE_MS + 3_000) << 16,
+        vec![1],
+    );
+    let failed = engine.handle(Event::FrameReceived {
+        from: FROM,
+        frame: frame_of(&ahead, REFERENCE_SEED),
+        now: UnixMillis(REFERENCE_MS),
+    });
+    assert!(matches!(failed, Err(mx_engine::EngineError::Store(_))));
+    fail.set(false);
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name("/t1/c42/obs/track/aaaa"),
+                priority: Priority::Routine,
+                payload: vec![9],
+            },
+            now: UnixMillis(REFERENCE_MS),
+        })
+        .expect("écriture");
+    assert!(matches!(
+        output.actions.first(),
+        Some(Action::Publish(update)) if update.hlc == Hlc::from_raw(REFERENCE_HLC)
+    ));
+}
