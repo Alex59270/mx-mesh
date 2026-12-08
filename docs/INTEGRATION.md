@@ -1,9 +1,9 @@
 # Intégrer mx dans un système hôte
 
-> Statut : **contrat cible, rien n'est encore implémenté** (tranche 0). Les types échangés
-> (`LocalWrite`, `EntityUpdate`, le trait `Adapter`) existent déjà dans `mx-ports` et seront
-> figés à la tranche 1. `NodeConfig`, `NodeBuilder` et `Node` arrivent avec la façade
-> `matrix` à la tranche 9 : les exemples ci-dessous ne compilent pas encore.
+> Contrat cible : les exemples utilisent la façade `matrix` (`NodeConfig`, `NodeBuilder`,
+> `Node`). Les crates qui existent et la tranche de la façade sont dans
+> [ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-crates) ; les traits échangés, dont `Adapter`,
+> sont dans la rustdoc de `mx-ports`.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
@@ -143,24 +143,9 @@ le journal a été écrit par une autre identité.
 
 ## 6. Implémenter `Adapter`
 
-C'est le seul trait que vous devez écrire. La façade l'appelle à chaque pas :
-
-```rust
-pub trait Adapter {
-    fn poll_write(&mut self) -> Option<LocalWrite>;
-    fn publish(&mut self, update: EntityUpdate);
-}
-```
-
-- **`poll_write`** : rend la prochaine écriture de votre système, ou `None` s'il n'y en a
-  pas. Ne bloque jamais. Une `LocalWrite` porte le nom de l'entité, la priorité
-  (`Flash`, `Immediate`, `Routine`) et le contenu.
-- **`publish`** : vous remet l'état fusionné d'une entité, qu'il vienne d'une écriture
-  locale ou d'un autre nœud. Remplacez votre valeur courante par celle-ci. Le même état
-  peut arriver plusieurs fois : traitez-le comme un remplacement, pas comme un événement.
-  Ne bloque jamais.
-- Aucune des deux méthodes ne doit paniquer : une erreur de votre côté se traite de votre
-  côté.
+C'est le seul trait que vous devez écrire. Le trait `Adapter`, ses méthodes, les types
+`LocalWrite` et `EntityUpdate` et les règles à respecter sont dans la rustdoc de `mx-ports`
+(`cargo doc -p mx-ports --open`) : ils ne sont pas recopiés ici (D-111).
 
 Exemple avec deux canaux, alimentés et lus par votre système :
 

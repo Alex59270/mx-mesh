@@ -1,12 +1,5 @@
 # Plan
 
-> Statut : **tranche 1 livrée ; tranche 2 en cours de finalisation** (D-073 à D-104),
-> mis à jour après questions/01 (D-017 à D-034), questions/04 (D-051 à D-072) et le cadrage
-> de la tranche 2. Toutes les propositions sont acceptées : P-4, P-5, P-6 et P-8 (D-020,
-> D-030, D-031, D-032), puis P-1, P-2, P-3 et P-7 (D-065 à D-068).
-> Versions des crates vérifiées le 2026-11-25 sur crates.io et dans leurs sources (`sha2`
-> 0.11 ajouté en tranche 2, D-087).
-
 ## 1. Découpage par tranches
 
 Chaque tranche se termine par : tests verts, `sh scripts/ci.sh` propre (formatage,
@@ -75,6 +68,8 @@ tranche 6 en remplit le critère de déclenchement, et alors après la 11 (D-067
 | P-8 | **`rust-version` = 1.90** dans le workspace ; édition 2021 conservée. **Acceptée (D-032).** | `redb` 5 exige 1.90 et `ed25519-dalek` 3 exige 1.85. Passer à l'édition 2024 est possible (stable depuis 1.85) : à décider. | `Cargo.toml` |
 
 ## 3. Choix de crates
+
+Versions vérifiées le 2026-11-25 sur crates.io et dans leurs sources.
 
 | Besoin | Choix | Écarté | Crate qui l'utilise | Tranche |
 |---|---|---|---|---|

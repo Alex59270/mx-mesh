@@ -49,6 +49,6 @@ An `obs` of 64 B makes **206 B** on the wire in slice (tranche) 1, above the 196
 
 ## Going further
 
-- `docs/FORMAT.md` §2, §5 and §8: normative byte-for-byte specification.
+- `docs/FORMAT.md` §2 (operation), §3 (envelope) and §5 (compressed forms): the normative byte-for-byte specification. In case of discrepancy with this chapter, it wins.
 - D-004 (positional array, `minicbor`), D-021 and D-050 (canonicity, depth), D-077 (unforgeable `Operation` invariants), D-091 (`MAX_PARENTS = 3`), D-092 (`MAX_NAME_LEN = 40`).
 - RFC 8949, §4.2 *Deterministically Encoded CBOR*.

@@ -49,6 +49,27 @@ Endroit prévu dans le format ou l'architecture pour un sujet hors périmètre (
 post-quantique, Bundle Protocol…), sans code (D-069).
 _À éviter_ : hook, plugin
 
+**Cœur** :
+Ensemble des bibliothèques pures de mx : sans entrées-sorties, sans horloge lue, sans
+dépendance à un transport, à un stockage ni à un système hôte. Il décide ; les adaptateurs
+parlent au monde (D-002, D-017).
+
+**Moteur** :
+Machine à états du nœud, sans entrées-sorties, générique sur les ports : elle reçoit des
+événements et produit des actions. Elle est pilotée par la façade et par le simulateur
+(D-065).
+_À éviter_ : nœud (le nœud est le participant du réseau)
+
+**Façade** :
+Point d'entrée de l'intégrateur, hors du cœur : configuration TOML, assemblage d'un nœud,
+boucle d'entrées-sorties, export des métriques (D-057, D-068).
+
+**Règle de dépendance** :
+Liste blanche des dépendances directes de chaque crate du cœur, liste noire sur son arbre
+complet, contrôle des appelants de `assume_verified` ; vérifiée par l'outil de développement
+du dépôt (D-017, D-035).
+_À éviter_ : règle d'architecture (trop vague)
+
 ## Données et nommage
 
 **Entité** :
@@ -103,7 +124,7 @@ _À éviter_ : urgence, niveau
 
 **Opération** (`Operation`) :
 Unité du journal : une écriture sur une entité, signée par son auteur. Champs : version,
-`id`, parents, HLC, auteur, classe, priorité, contenu (ARCHITECTURE §3.2). Sa classe est
+`id`, parents, HLC, auteur, classe, priorité, contenu (FORMAT §2.3). Sa classe est
 toujours celle de son nom d'entité ; une opération invalide n'existe pas (D-077).
 _À éviter_ : Op (dans le code comme dans les textes), message, événement, transaction
 
@@ -365,7 +386,7 @@ _À éviter_ : clé Zenoh (réservé à la correspondance avec un nom d'entité)
 
 ## Supervision des liens et choix du lien
 
-**Supervision des liens** (`mx-link`) :
+**Supervision des liens** :
 Mesure, par lien et par voisin, de la vivacité et de la qualité : suspicion, pertes, RTT,
 débit estimé, ETX ; et classification d'un silence (D-053).
 _À éviter_ : monitoring, surveillance, santé du lien
@@ -554,7 +575,7 @@ _À éviter_ : clé racine, autorité, admin
 La liste des clés d'administration, fixée par la configuration de chaque nœud (D-027).
 _À éviter_ : racine de confiance
 
-**Registre de clés** (`mx-registry`) :
+**Registre de clés** :
 Ensemble, qui ne fait que croître, des enrôlements et des révocations valides d'un
 théâtre ; répond à « la clé K est-elle autorisée pour une opération d'HLC h ? » (D-026).
 _À éviter_ : annuaire, liste blanche, trousseau
@@ -586,61 +607,6 @@ _À éviter_ : date de révocation, date de coupure
 Révocation d'horizon 0 : aucune opération de la clé ne reste valide, y compris une
 opération d'HLC 0 (D-028, D-074).
 
-## Crates
-
-**`mx-core`** :
-Types du domaine, validation, HLC, encodage canonique de l'opération, de l'enveloppe et des
-valeurs génériques, formes compressées (`CompressedOp`, `CompressedUnit`,
-`CompressedBatch`, `CompressedBatchProof`) et trait `Resolver` (D-017, D-081, D-103).
-_À éviter_ : matrix-core, mx-model, mx-codec-cbor (crates disparus)
-
-**`mx-ports`** :
-Les traits de l'architecture hexagonale et les types qu'ils échangent ; sans port `Codec`
-(D-017, D-031).
-
-**`mx-crypto`** :
-Primitives : `OpId` et empreintes (`KeyFingerprint`, `AuthorFingerprint`, `ShortNameId`) en
-SHA-256, signature Ed25519, vérification stricte, arbre de Merkle et preuves, compression et
-résolution des formes `3` à `5`, `NameDictionary` (D-020, D-079, D-087, D-102 à D-104).
-_À éviter_ : matrix-crypto
-
-**`mx-registry`** :
-Registre de clés, bibliothèque pure du cœur : enrôlements, révocations et horizon, nommage
-par empreinte 64 bits (`KeyFingerprint`, théâtre ≤ 8 o) et candidats par empreinte d'auteur
-(`author_candidates`) (D-026, D-085, D-098).
-
-**`mx-engine`** :
-Machine à états du nœud, sans entrées-sorties, générique sur les ports ; pilotée par
-`matrix` et par `mx-sim` (D-065).
-_À éviter_ : matrix-node, nœud (le nœud est le participant du réseau)
-
-**`matrix`** :
-Façade : configuration TOML, `NodeBuilder`, boucle d'entrées-sorties, export des métriques
-(D-057, D-068). Hors du cœur.
-
-**`mx-link`** :
-Crate du cœur de la supervision des liens (D-053, tranche 11).
-_À éviter_ : matrix-link
-
-**`mx-metrics`** :
-Crate du cœur, sans dépendance externe : compteurs et instantané rendus par le moteur.
-L'export JSON ou Prometheus est dans `matrix` (D-057).
-_À éviter_ : matrix-metrics
-
-**`mx-adapter-cot`** :
-Adaptateur Cursor-on-Target : XML CoT → opérations `obs` compactes ; dépend de `matrix`
-(D-063).
-_À éviter_ : matrix-cot
-
-**`xtask`** :
-Outil de développement à la racine du dépôt, hors du cœur et hors de l'architecture ; vérifie
-la règle de dépendance et les appelants de `assume_verified` (D-035).
-
-**Règle de dépendance** :
-Liste blanche des dépendances directes de chaque crate du cœur, liste noire sur son arbre
-complet, contrôle des appelants de `assume_verified` ; vérifiée par `xtask` (D-017, D-035).
-_À éviter_ : règle d'architecture (trop vague)
-
 ## Mesure
 
 **Ligne de base** :
@@ -667,7 +633,7 @@ rattrapage, par plages vs `NaiveHeads` ; n° 3 délai `Flash` sous charge sur li
 hétérogènes ; n° 4 pertes et reconvergence, HYDRIS seul vs avec mx (D-060).
 _À éviter_ : KPI, indicateur
 
-**Scénario** (`mx-sim`) :
+**Scénario** :
 Fichier qui décrit une expérience : topologie, liens et leurs fenêtres de disponibilité,
 charge par classe, coupures ; rejouable par graine. Le banc réel lit le même format
 (D-016, D-055, D-059).

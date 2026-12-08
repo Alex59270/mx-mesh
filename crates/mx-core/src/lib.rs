@@ -271,7 +271,7 @@ pub struct OpId(pub [u8; 32]);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Signature(pub [u8; 64]);
 
-/// Opération : unité du journal, signée par son auteur (docs/ARCHITECTURE.md §3.2).
+/// Opération : unité du journal, signée par son auteur (docs/FORMAT.md §2.3).
 ///
 /// Invariants, tenus par le constructeur et par le décodage : version 1, classe lue dans le
 /// nom, parents en octets strictement croissants, au plus [`MAX_PARENTS`] parents, aucun

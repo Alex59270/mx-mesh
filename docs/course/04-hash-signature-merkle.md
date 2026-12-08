@@ -45,6 +45,6 @@ To prove that an operation C is part of the batch without sending back the whole
 
 ## Going further
 
-- `docs/FORMAT.md` §4, §6, §7 and §8: normative specification of SHA-256 contexts, Merkle trees and `verify_strict`.
+- `docs/FORMAT.md` §3 (envelopes), §4 (SHA-256 contexts, Merkle tree) and §6 (verification, `verify_strict`): the normative specification. In case of discrepancy with this chapter, it wins.
 - D-005 (OpId recomputed), D-018 (three signature forms), D-020 (Merkle RFC 9162), D-039 (domain contexts), D-079 (`open_all` verifies strictly), D-083 (`verify_strict` specified), D-087 (SHA-256), D-098 (`key_fingerprint`).
 - RFC 8032 (EdDSA), RFC 9162 §2.1 (Merkle tree).

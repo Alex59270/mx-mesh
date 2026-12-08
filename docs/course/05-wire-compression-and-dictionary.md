@@ -51,5 +51,5 @@ To open a compressed envelope, `mx-crypto` queries `Resolver` — a **pure trait
 
 ## Going further
 
-- `docs/FORMAT.md` §4 and §9 (normative wire layout and resolution algorithm), `docs/RESULTATS.md`, `docs/LIMITES.md` §L-1, `docs/SECURITE.md` (M-1, M-2).
+- `docs/FORMAT.md` §4 (SHA-256 contexts), §5 (compressed forms and resolution algorithm) and §7 (candidate bound): the normative specification. In case of discrepancy with this chapter, it wins. Also `docs/RESULTATS.md`, `docs/LIMITES.md` §L-1, `docs/SECURITE.md` (M-1, M-2).
 - D-080, D-081, D-084–D-086, D-088, D-091–D-095, D-098, D-102–D-104.
