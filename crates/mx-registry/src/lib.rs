@@ -138,6 +138,12 @@ impl Registry {
 
     /// Fait entrer une opération d'enrôlement ou de révocation. Les `parents` sont ignorés.
     ///
+    /// L'opération porte le nom `/{théâtre}/_mx/state/key/{empreinte}`, où `empreinte` est
+    /// celle de la clé visée (16 hexadécimaux minuscules), la priorité `Flash`, un auteur de
+    /// l'ancre et un contenu canonique à clés entières : enrôlement `{0: 0, 2: clé}`,
+    /// révocation `{0: 1, 1: horizon, 2: clé}`, la clé étant de 32 octets bruts et l'horizon
+    /// un HLC brut.
+    ///
     /// # Errors
     ///
     /// Une variante de [`RegistryError`] par contrôle d'entrée, dans cet ordre :

@@ -43,5 +43,6 @@ The slice 2 HLC study (`docs/RESULTATS.md`, D-090) measured false rejections on 
 
 ## Going further
 
+- `docs/FORMAT.md` §2.4: the normative layout of the HLC on the wire (the 48-bit and 16-bit split). The drift ceiling is a parameter of `receive`, not part of the format.
 - D-008 (in-house 64-bit HLC rather than `uhlc`), D-022 (drift ceiling), D-042 (counter saturation and bounds), D-090 (slice 2 HLC drift study).
 - Kulkarni, Demirbas et al., *Logical Physical Clocks* (2014).
