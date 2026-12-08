@@ -8,8 +8,8 @@ use mx_core::{
 
 use crate::batch::{open_batch, open_proof};
 use crate::compressed::{
-    author_fingerprint, check_parent_prefixes, combinations_of, name_short_id, CompressError,
-    ResolveError, MAX_RESOLUTION_TRIES,
+    author_fingerprint, check_parent_prefixes, combinations_of, name_short_id,
+    parent_candidates_of, CompressError, ResolveError, MAX_RESOLUTION_TRIES,
 };
 use crate::unit::op_id;
 
@@ -165,7 +165,7 @@ impl Candidates {
         let parents = entry
             .parents()
             .iter()
-            .map(|&prefix| (prefix, resolver.parent_candidates(prefix)))
+            .map(|&prefix| (prefix, parent_candidates_of(resolver, prefix)))
             .collect();
         Self { names, parents }
     }

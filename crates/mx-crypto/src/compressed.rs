@@ -122,7 +122,7 @@ pub fn compress_short(envelope: &Envelope) -> Result<CompressedUnit, CompressErr
 
 /// Ouvre une forme compressée : demande au résolveur les candidats du nom (s'il est court), de
 /// l'auteur et de chaque parent, écarte les noms d'une autre classe que celle du fil ainsi que
-/// les combinaisons de parents non strictement croissantes, reconstruit la forme canonique de
+/// les candidats de parent qui ne commencent pas par leur préfixe, reconstruit la forme canonique de
 /// chaque combinaison restante et garde celle dont la signature est valide pour
 /// `verify_strict`. L'`OpId` et l'attestation sont ceux que [`open`](crate::open) rendrait sur
 /// la forme canonique.
@@ -149,7 +149,7 @@ pub fn open_compressed(
     let parents: Vec<(ParentPrefix, Vec<OpId>)> = unit
         .parents()
         .iter()
-        .map(|&prefix| (prefix, resolver.parent_candidates(prefix)))
+        .map(|&prefix| (prefix, parent_candidates_of(resolver, prefix)))
         .collect();
     let missing_parents: Vec<ParentPrefix> = parents
         .iter()
@@ -181,9 +181,6 @@ pub fn open_compressed(
     for name in names.iter().filter(|name| name.class() == unit.class()) {
         for &author in &authors {
             for chosen in combinations_of(&choices) {
-                if !chosen.is_sorted_by(|a, b| a < b) {
-                    continue;
-                }
                 let op = unit.rebuild(name.clone(), author, chosen)?;
                 let id = op_id(&op);
                 if verify_strict(author, &signed_message(&id), unit.signature()).is_ok() {
@@ -197,6 +194,14 @@ pub fn open_compressed(
         }
     }
     Err(ResolveError::InvalidSignature)
+}
+
+/// Les candidats du résolveur pour `prefix` qui commencent bien par lui : le résolveur n'est
+/// jamais cru.
+pub(crate) fn parent_candidates_of(resolver: &impl Resolver, prefix: ParentPrefix) -> Vec<OpId> {
+    let mut candidates = resolver.parent_candidates(prefix);
+    candidates.retain(|id| id.prefix() == prefix);
+    candidates
 }
 
 pub(crate) fn combinations_of<T: Clone>(choices: &[&[T]]) -> Vec<Vec<T>> {

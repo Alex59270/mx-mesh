@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use mx_core::{
     Attestation, AuthorFingerprint, CompressedBatch, CompressedBatchProof, CompressedOp,
     EntityName, Envelope, Hlc, NameRef, OpId, Operation, ParentPrefix, Priority, PublicKey,
-    Resolver, ShortNameId, Signature, VerifiedOp,
+    Resolver, ShortNameId, Signature, Value, VerifiedOp,
 };
 use mx_crypto::{
     author_fingerprint, compress, compress_batch, compress_batch_short, compress_proof,
@@ -942,4 +942,97 @@ fn two_parents_sharing_a_prefix_cannot_be_compressed_in_a_batch_or_a_proof() {
         assert_eq!(compress_proof(&proof).map(|_| ()), expected);
         assert_eq!(compress_proof_short(&proof).map(|_| ()), expected);
     }
+}
+
+fn announcing_two_parents(entry: Value, first: OpId, second: OpId) -> Value {
+    let Value::Array(mut fields) = entry else {
+        panic!("entrée attendue");
+    };
+    fields[1] = Value::Array(vec![
+        Value::Bytes(first.prefix().0.to_vec()),
+        Value::Bytes(second.prefix().0.to_vec()),
+    ]);
+    Value::Array(fields)
+}
+
+fn faulty_resolver(signed: OpId, other: OpId) -> Fixed {
+    Fixed {
+        authors: vec![signer().public_key()],
+        names: Vec::new(),
+        parents: HashMap::from([
+            (signed.prefix(), vec![signed]),
+            (other.prefix(), vec![signed]),
+        ]),
+    }
+}
+
+fn unresolved_other(other: OpId) -> ResolveError {
+    ResolveError::Unresolved {
+        name: None,
+        author: None,
+        parents: vec![other.prefix()],
+    }
+}
+
+fn batch_and_proof_announcing_two_parents() -> (CompressedBatch, CompressedBatchProof, OpId, OpId) {
+    let (signed, other) = (OpId([0x33; 32]), OpId([0x44; 32]));
+    let ops = [state(1, vec![signed])];
+    let Value::Array(mut fields) =
+        Value::decode(&compress_batch(&sealed(&ops)).expect("forme 1").encode()).expect("décodage")
+    else {
+        panic!("tableau attendu");
+    };
+    let Value::Array(entries) = fields[2].clone() else {
+        panic!("entrées attendues");
+    };
+    fields[2] = Value::Array(
+        entries
+            .into_iter()
+            .map(|entry| announcing_two_parents(entry, signed, other))
+            .collect(),
+    );
+    let batch = CompressedBatch::decode(&Value::Array(fields).encode().expect("profondeur"))
+        .expect("décodage");
+    let Value::Array(mut fields) = Value::decode(
+        &compress_proof(&proof_of(&ops, 0))
+            .expect("forme 2")
+            .encode(),
+    )
+    .expect("décodage") else {
+        panic!("tableau attendu");
+    };
+    fields[2] = announcing_two_parents(fields[2].clone(), signed, other);
+    let proof = CompressedBatchProof::decode(&Value::Array(fields).encode().expect("profondeur"))
+        .expect("décodage");
+    (batch, proof, signed, other)
+}
+
+#[test]
+fn a_resolver_giving_one_op_id_for_two_prefixes_cannot_open_a_batch_or_a_proof_signed_with_one_parent(
+) {
+    let (batch, proof, signed, other) = batch_and_proof_announcing_two_parents();
+    let resolver = faulty_resolver(signed, other);
+    assert!(open_compressed_batch(&batch, &resolver).is_err());
+    assert!(open_compressed_proof(&proof, &resolver).is_err());
+}
+
+#[test]
+fn a_parent_candidate_that_does_not_start_with_its_prefix_is_ignored_in_a_batch_and_a_proof() {
+    let (batch, proof, signed, other) = batch_and_proof_announcing_two_parents();
+    let resolver = faulty_resolver(signed, other);
+    assert_eq!(
+        open_compressed_proof(&proof, &resolver).map(|_| ()),
+        Err(unresolved_other(other))
+    );
+    assert_eq!(
+        open_compressed_batch(&batch, &resolver).map(|_| ()),
+        Err(BatchResolveError::Unresolved {
+            entries: vec![UnresolvedEntry {
+                position: 0,
+                name: None,
+                author: None,
+                parents: vec![other.prefix()],
+            }],
+        })
+    );
 }
