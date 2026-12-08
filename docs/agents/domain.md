@@ -37,7 +37,7 @@ Wherever a skill says "write an ADR", append a new entry to `docs/DECISIONS.md` 
 - **Conséquences** : …
 ```
 
-A superseded entry stays in place; set its status to **remplacée par D-xxx**.
+A superseded entry stays in place. In the same commit as the new decision, update only the old entry's status line: **remplacée par D-xxx**, **amendée par D-xxx** or **complétée par D-xxx**; never rewrite its body (D-112). Every entry from D-079 on carries a date in its status line.
 
 ## Use the glossary's vocabulary
 
