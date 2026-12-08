@@ -11,6 +11,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 mx-core = { path = "../crates/mx-core" }
 mx-crypto = { path = "../crates/mx-crypto" }
+mx-engine = { path = "../crates/mx-engine" }
 mx-ports = { path = "../crates/mx-ports" }
 mx-registry = { path = "../crates/mx-registry" }
 
@@ -61,6 +62,13 @@ bench = false
 [[bin]]
 name = "open_compressed"
 path = "fuzz_targets/open_compressed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_frame"
+path = "fuzz_targets/decode_frame.rs"
 test = false
 doc = false
 bench = false
