@@ -1,7 +1,7 @@
 //! Temps par opération de `mx-crypto` : chaque opération est chronométrée seule ; ce qui ne se
 //! chronomètre que par groupe est rapporté en temps du groupe divisé par N.
 //!
-//! `cargo bench -p mx-crypto --bench surcout`
+//! `cargo bench -p mx-crypto --bench surcout` ; `-- compressed` ne mesure que les formes compressées.
 
 use std::hint::black_box;
 use std::process::Command;
@@ -219,6 +219,35 @@ fn bench_kind(name: &str, content_len: usize, kind: Kind) {
     }
 }
 
+/// Ouverture d'un lot compressé, de N = 1 à N = 50 : le temps par opération ne doit pas croître.
+fn bench_open_batch(tag: &str, content_len: usize, kind: Kind, n: usize, chained: bool) {
+    let divisor = u32::try_from(n).expect("N petit");
+    let shape = if chained { "lot chaîné" } else { "lot" };
+    print(&run(
+        format!("{tag} : ouverture compressée {shape}, nom court, N={n}"),
+        divisor,
+        |seed| {
+            let signer = reference::signer_seeded(seed);
+            let ops = if chained {
+                reference::chain(kind, content_len, n, signer.public_key())
+            } else {
+                reference::batch_by(kind, content_len, n, signer.public_key())
+            };
+            let resolver = Steady::new(signer.public_key(), &ops);
+            let batch = seal_batch(&ops, &signer)
+                .ok()
+                .and_then(|sealed| compress_batch_short(&sealed).ok());
+            move || {
+                timed(|| {
+                    batch
+                        .as_ref()
+                        .map(|batch| open_compressed_batch(batch, &resolver))
+                })
+            }
+        },
+    ));
+}
+
 /// Formes compressées en régime établi : le résolveur connaît l'auteur, les noms et les
 /// parents extérieurs, par tables de hachage ; le coût d'un vrai journal n'y est pas.
 fn bench_compressed(name: &str, content_len: usize, kind: Kind) {
@@ -269,6 +298,13 @@ fn bench_compressed(name: &str, content_len: usize, kind: Kind) {
         },
     ));
 
+    for n in reference::BATCH_SIZES {
+        bench_open_batch(&tag, content_len, kind, n, false);
+        if kind != Kind::Obs {
+            bench_open_batch(&tag, content_len, kind, n, true);
+        }
+    }
+
     for n in reference::BATCH_SIZES.into_iter().filter(|&n| n > 1) {
         let divisor = u32::try_from(n).expect("N petit");
         print(&run(
@@ -280,45 +316,6 @@ fn bench_compressed(name: &str, content_len: usize, kind: Kind) {
                 move || timed(|| sealed.as_ref().map(compress_batch_short))
             },
         ));
-        print(&run(
-            format!("{tag} : ouverture compressée lot, nom court, N={n}"),
-            divisor,
-            |seed| {
-                let (signer, ops) = fixture(kind, content_len, n, seed);
-                let resolver = Steady::new(signer.public_key(), &ops);
-                let batch = seal_batch(&ops, &signer)
-                    .ok()
-                    .and_then(|sealed| compress_batch_short(&sealed).ok());
-                move || {
-                    timed(|| {
-                        batch
-                            .as_ref()
-                            .map(|batch| open_compressed_batch(batch, &resolver))
-                    })
-                }
-            },
-        ));
-        if kind != Kind::Obs {
-            print(&run(
-                format!("{tag} : ouverture compressée lot chaîné, nom court, N={n}"),
-                divisor,
-                |seed| {
-                    let signer = reference::signer_seeded(seed);
-                    let chain = reference::chain(kind, content_len, n, signer.public_key());
-                    let resolver = Steady::new(signer.public_key(), &chain);
-                    let batch = seal_batch(&chain, &signer)
-                        .ok()
-                        .and_then(|sealed| compress_batch_short(&sealed).ok());
-                    move || {
-                        timed(|| {
-                            batch
-                                .as_ref()
-                                .map(|batch| open_compressed_batch(batch, &resolver))
-                        })
-                    }
-                },
-            ));
-        }
         print(&run(
             format!("{tag} : compression d'une preuve, nom court, lot N={n}"),
             1,
@@ -351,14 +348,17 @@ fn bench_compressed(name: &str, content_len: usize, kind: Kind) {
 
 fn main() {
     header();
-    for content_len in reference::CONTENT_LENS {
-        bench_kind("obs", content_len, Kind::Obs);
-        bench_kind("state", content_len, Kind::State);
+    let compressed_only = std::env::args().any(|arg| arg == "compressed");
+    if !compressed_only {
+        for content_len in reference::CONTENT_LENS {
+            bench_kind("obs", content_len, Kind::Obs);
+            bench_kind("state", content_len, Kind::State);
+        }
+        for content_len in [32, 64] {
+            bench_kind("state2", content_len, Kind::State2);
+        }
+        println!();
     }
-    for content_len in [32, 64] {
-        bench_kind("state2", content_len, Kind::State2);
-    }
-    println!();
     bench_compressed("obs", 64, Kind::Obs);
     bench_compressed("state2", 32, Kind::State2);
 }
