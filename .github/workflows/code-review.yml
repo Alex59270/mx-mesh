@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verdict:
-    name: code-review
+    name: analyse-verdict
     if: github.event_name == 'pull_request' || github.event.issue.pull_request
     runs-on: ubuntu-latest
     env:

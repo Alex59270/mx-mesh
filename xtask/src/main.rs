@@ -76,7 +76,12 @@ struct Options {
     /// défaut, sur demande pour un autre.
     require_core: bool,
     review: Option<ReviewArgs>,
-    verdict: Option<(String, String)>,
+    verdict: Option<VerdictArgs>,
+}
+
+struct VerdictArgs {
+    head: String,
+    comments: String,
 }
 
 struct ReviewArgs {
@@ -136,7 +141,10 @@ fn parse(args: &[&str]) -> Option<Options> {
                 return None;
             };
             return Some(Options {
-                verdict: Some(((*head).to_owned(), (*file).to_owned())),
+                verdict: Some(VerdictArgs {
+                    head: (*head).to_owned(),
+                    comments: (*file).to_owned(),
+                }),
                 ..standalone(Command::CheckReview, true)?
             });
         }
@@ -188,9 +196,13 @@ fn main() -> ExitCode {
         Command::StampCi => return stamps::stamp_ci(),
         Command::ReviewPack => return stamps::review_pack(),
         Command::CheckReview => {
-            if let Some((head, file)) = &options.verdict {
-                return review::check_review(head, file);
-            }
+            return match &options.verdict {
+                Some(verdict) => review::check_review(&verdict.head, &verdict.comments),
+                None => {
+                    eprintln!("{USAGE}");
+                    ExitCode::from(2)
+                }
+            };
         }
         Command::StampReview => {
             if let Some(review) = &options.review {

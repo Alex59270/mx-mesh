@@ -46,3 +46,15 @@ fn status_context_is_code_review_and_runs_main_xtask() {
     assert!(text.contains("context=code-review"));
     assert!(text.contains("-p xtask -- check-review"));
 }
+
+#[test]
+fn only_the_commit_status_carries_the_code_review_context() {
+    let text = workflow();
+    let job_names: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("    name:"))
+        .map(|line| line.trim().trim_start_matches("name:").trim())
+        .collect();
+    assert!(!job_names.is_empty(), "le job a un nom");
+    assert!(!job_names.contains(&"code-review"), "{job_names:?}");
+}
