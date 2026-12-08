@@ -344,3 +344,21 @@ fn a_store_failure_while_resolving_a_parent_is_an_engine_error_not_missing_data(
     });
     assert_eq!(result, Err(EngineError::Store(StoreError::Corrupted)));
 }
+
+#[test]
+fn a_compressed_batch_lists_each_missing_short_name_once_in_wire_order() {
+    let ops = [obs(OBS, 0), obs(OTHER_OBS, 1), obs(OBS, 2)];
+    let batch = seal_batch(&ops, &author()).expect("lot");
+    let compressed = mx_crypto::compress_batch_short(&batch).expect("compressible");
+    let mut engine = receiver();
+    let output = deliver(&mut engine, raw(&compressed.encode()));
+    assert_eq!(
+        refusal(&output),
+        &Refusal::MissingData(MissingData {
+            names: vec![name_short_id(&name(OBS)), name_short_id(&name(OTHER_OBS))],
+            authors: Vec::new(),
+            parents: Vec::new(),
+        })
+    );
+    assert_eq!(stored(engine.store()), 0);
+}
