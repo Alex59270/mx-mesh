@@ -170,8 +170,8 @@ ce que contrôle `xtask` (D-025, D-035, D-041).
 _À éviter_ : `SignedOp` (type supprimé, D-041), opération signée
 
 **Opération en attente** :
-Opération vérifiée dont au moins un parent manque au nœud ; elle attend ses parents dans un
-tampon borné avant d'entrer dans le journal (D-116).
+Opération vérifiée dont au moins un parent manque au nœud ; elle attend ses parents avant
+d'entrer dans le journal (D-116).
 _À éviter_ : opération orpheline, opération pendante
 
 **Équivoque** :
@@ -362,8 +362,7 @@ _À éviter_ : en-tête de trame (ambigu avec l'en-tête de transport), type de 
 
 **Demande de parents** :
 Trame par laquelle un nœud demande à un voisin les opérations qui manquent à une opération
-en attente ; envoyée sur le lien d'où l'opération est venue, relancée tant que le parent
-manque (D-115, D-116).
+en attente (D-115, D-116).
 _À éviter_ : requête, demande ciblée seule
 
 **Réserve d'étiquette de trame** :

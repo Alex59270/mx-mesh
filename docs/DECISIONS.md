@@ -75,7 +75,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-006 : DAG par entité, pas DAG global
 
-- **Statut** : proposée
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, D-114)
 - **Contexte** : si `parents` référence les têtes globales du nœud, une opération `Flash`
   dépend causalement d'opérations `Routine` sans rapport. Elle ne peut alors être
   appliquée qu'après elles : c'est une inversion de priorité structurelle, aggravée sur
@@ -680,7 +680,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-035 : règle de dépendance vérifiée par un crate `xtask`, liste blanche et liste noire
 
-- **Statut** : acceptée (questions/02, Q1)
+- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121
 - **Contexte** : D-017 fait de la règle de dépendance une liste blanche de crates externes
   par crate du cœur ; D-025 demande de contrôler les appelants de
   `VerifiedOp::assume_verified`. `cargo deny` ne sait pas faire ce second contrôle et
@@ -2333,7 +2333,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-109 : le verdict de relecture est posté en commentaire de la pull request
 
-- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C)
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122
 - **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
   visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
   Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
@@ -2348,10 +2348,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : rendre de nouveau la porte obligatoire (revient sur D-100, relance
   l'outillage) ; statu quo ; relire à nouveau #124 et #129, ou les 11 PR.
 - **Conséquences** : étape 5 de CLAUDE.md complétée ; aucun outil nouveau.
-- **Amendée par la retro des tranches 1 et 2 (#147)** : un statut de commit `code-review`, posé
-  par un job de CI sur la tête de la PR, vérifie ce commentaire (auteurs OWNER, MEMBER ou
-  COLLABORATOR, aucun code de la PR exécuté) ; l'utilisateur le rend « required » sur la
-  branche principale.
 
 ## D-110 : moratoire sur l'outillage jusqu'au gel ; un seul `/retro` pour les tranches 1 et 2
 
@@ -2501,16 +2497,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #125)
 - **Contexte** : le dictionnaire de noms évince d'abord les entités inactives (D-093), mais
   rien n'appelle `deactivate`.
-- **Décision** : une entité est inactive quand le nœud n'a reçu, relayé ni écrit aucune de
-  ses opérations depuis une durée configurable, mesurée sur le temps de `Tick` ; le moteur
-  le vérifie à chaque `Tick` et appelle `deactivate`.
+- **Décision** : le seuil d'inactivité (voir « Entité inactive », GLOSSARY) est une durée
+  configurable, mesurée sur le temps de `Tick` ; le moteur le vérifie à chaque `Tick` et
+  appelle `deactivate`.
 - **Alternatives écartées** : une durée par classe ; report en tranche 4.
 
 ## D-118 : équivoque : compteur dans le moteur, sans quota en tranche 3
 
 - **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #89)
-- **Décision** : le moteur compte, par auteur, les équivoques (plusieurs têtes concurrentes
-  d'un même auteur sur une même entité) ; le compteur est interrogeable et un scénario
+- **Décision** : le moteur compte, par auteur, les équivoques (GLOSSARY) ; le compteur est interrogeable et un scénario
   `mx-sim` « clé capturée » le vérifie. Aucun quota de têtes et aucune action nouvelle en
   tranche 3 ; le quota et la preuve transmissible pour la révocation sont cadrés en
   tranche 5 avec #90.
@@ -2540,20 +2535,40 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   fenêtres de disponibilité D-055, mesures `mx-metrics`) sans les réécrire.
 - **Alternatives écartées** : un banc jetable dans les tests de `mx-engine` (écrit deux
   fois) ; aucun test à plusieurs nœuds avant la tranche 6.
-- **Conséquences** : PLAN §1, lignes des tranches 3 et 6, mis à jour.
+- **Conséquences** : PLAN §1, lignes des tranches 3 et 6, et ARCHITECTURE §4.1, lignes
+  `mx-sim` et `mx-transport-sim`, mis à jour.
 
-## D-121 : liste blanche de `mx-engine` ; `mx-store-mem` en dépendance de test du moteur
+## D-121 : listes blanches de `mx-dag` et `mx-engine` ; `mx-store-mem` en dépendance de test
 
 - **Statut** : acceptée (2026-12-08, relecture de la PR #163, choix de l'utilisateur)
 - **Contexte** : D-035 donne une ligne de liste blanche par crate du cœur ; `mx-engine` déclare
-  ses premières dépendances avec #154. Ses tests utilisaient un double écrit à la main du port
+  ses premières dépendances avec #154, `mx-dag` avec #155. Ses tests utilisaient un double écrit à la main du port
   `Store`, car la liste blanche de test n'admet que `proptest` (et `criterion` dans `mx-crypto`).
 - **Décision** :
-  - ligne de `mx-engine` (dépendances directes normales) : `mx-core`, `mx-ports`, `mx-crypto`,
-    `mx-registry`, `thiserror` ;
-  - dépendances de test de `mx-engine` : `proptest` et `mx-store-mem`. Les tests du moteur
+  - ligne de `mx-dag` (dépendances directes normales) : `mx-core`, `mx-ports`, `thiserror` ;
+  - ligne de `mx-engine` : `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`,
+    `thiserror` ;
+  - dépendances de test de `mx-engine` et de `mx-dag` : `proptest` et `mx-store-mem`. Leurs tests
     tournent sur le store mémoire, déjà validé par la suite de contrat `Store` (#153).
 - **Alternatives écartées** : garder le double (il peut s'écarter du port) ; un double qui passe
   lui aussi la suite de contrat (deux implémentations à maintenir pour un seul usage).
-- **Conséquences** : amende D-035 ; `xtask` (`check-deps`) est aligné dans la PR #163.
-  `mx-store-mem` n'appartient pas au cœur et reste hors des dépendances normales du moteur.
+- **Conséquences** : amende D-035 ; `xtask` (`check-deps`) est aligné par #163 (`mx-engine`) et
+  #155 (`mx-dag`). `mx-store-mem` n'appartient pas au cœur et reste hors des dépendances
+  normales.
+
+## D-122 : un statut de commit `code-review` vérifie le verdict de relecture
+
+- **Statut** : acceptée (2026-12-08, retro des tranches 1 et 2, #147 et #165)
+- **Contexte** : D-109 fait poster le verdict en commentaire de la PR, sans rien qui le vérifie ;
+  11 PR ont été fusionnées sans verdict visible.
+- **Décision** : un job de CI pose un statut de commit `code-review` sur la tête de chaque PR. Il
+  est vert seulement si un commentaire commence par « code-review : APPROUVÉ @<sha de la tête> »
+  et vient d'un compte OWNER, MEMBER ou COLLABORATOR. Le job n'exécute jamais le code de la PR
+  (il compile le `xtask` de la branche principale). Sans verdict, le job sort sans erreur et seul
+  le statut porte l'échec (#165). L'utilisateur rend ce statut « required » sur la branche
+  principale.
+- **Alternatives écartées** : un check run portant le même nom que le statut (deux signaux
+  contradictoires, relecture de #151) ; un job qui échoue sans verdict (croix rouge permanente,
+  #165) ; tout auteur de commentaire admis.
+- **Conséquences** : amende D-109. Un premier passage échoue tant que le `xtask` de la branche
+  principale ne connaît pas `check-review` (amorçage, PR #151).
