@@ -71,7 +71,7 @@ fn a_valid_obs_frame_is_inserted_and_published_without_relay() {
                 hlc: Hlc::from_raw(REFERENCE_HLC),
                 value: vec![0x22; 32],
             })],
-            ingestion: Some(Ingestion::Inserted(reference_id())),
+            ingestions: vec![Ingestion::Inserted(reference_id())],
         }
     );
     assert_eq!(stored(engine.store()), 1);
@@ -86,7 +86,7 @@ fn the_same_frame_received_twice_is_already_present_the_second_time() {
         second,
         Output {
             actions: Vec::new(),
-            ingestion: Some(Ingestion::AlreadyPresent(reference_id())),
+            ingestions: vec![Ingestion::AlreadyPresent(reference_id())],
         }
     );
     assert_eq!(stored(engine.store()), 1);
@@ -100,7 +100,10 @@ fn an_older_obs_arriving_after_a_newer_one_is_inserted_without_publishing() {
     receive(&mut engine, frame_of(&newer, REFERENCE_SEED), REFERENCE_MS);
     let output = receive(&mut engine, frame_of(&older, REFERENCE_SEED), REFERENCE_MS);
     assert!(output.actions.is_empty());
-    assert!(matches!(output.ingestion, Some(Ingestion::Inserted(_))));
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
     assert_eq!(stored(engine.store()), 2);
 }
 
@@ -113,10 +116,10 @@ fn an_author_missing_from_the_registry_is_refused_without_insertion() {
         output,
         Output {
             actions: Vec::new(),
-            ingestion: Some(Ingestion::Refused(Refusal::Unauthorized {
+            ingestions: vec![Ingestion::Refused(Refusal::Unauthorized {
                 author: signer(OUTSIDER_SEED).public_key(),
                 hlc: Hlc::from_raw(REFERENCE_HLC),
-            })),
+            })],
         }
     );
     assert_eq!(stored(engine.store()), 0);
@@ -136,7 +139,10 @@ fn an_hlc_exactly_at_the_drift_limit_is_accepted_and_one_millisecond_beyond_is_r
         frame_of(&at_limit, REFERENCE_SEED),
         REFERENCE_MS,
     );
-    assert!(matches!(output.ingestion, Some(Ingestion::Inserted(_))));
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
 
     let beyond = obs_at(
         REFERENCE_SEED,
@@ -150,13 +156,13 @@ fn an_hlc_exactly_at_the_drift_limit_is_accepted_and_one_millisecond_beyond_is_r
         output,
         Output {
             actions: Vec::new(),
-            ingestion: Some(Ingestion::Refused(Refusal::Clock(
+            ingestions: vec![Ingestion::Refused(Refusal::Clock(
                 HlcError::DriftExceeded {
                     remote: Hlc::from_raw((REFERENCE_MS + 5_001) << 16),
                     now: UnixMillis(REFERENCE_MS),
                     max_drift_ms: 5_000,
                 }
-            ))),
+            ))],
         }
     );
     assert_eq!(stored(engine.store()), 0);
@@ -170,17 +176,17 @@ fn a_tampered_signature_is_refused_without_insertion() {
     let mut engine = receiver();
     let output = receive(&mut engine, frame, REFERENCE_MS);
     assert_eq!(
-        output.ingestion,
-        Some(Ingestion::Refused(Refusal::Unverified(
+        output.ingestions,
+        vec![Ingestion::Refused(Refusal::Unverified(
             OpenError::InvalidSignature
-        )))
+        ))]
     );
     assert!(output.actions.is_empty());
     assert_eq!(stored(engine.store()), 0);
 }
 
 #[test]
-fn a_batch_envelope_is_not_a_unit_envelope() {
+fn a_batch_envelope_with_a_bad_root_signature_is_refused() {
     let op = reference_obs();
     let envelope = Envelope::Batch {
         ops: vec![op],
@@ -193,10 +199,10 @@ fn a_batch_envelope_is_not_a_unit_envelope() {
         REFERENCE_MS,
     );
     assert_eq!(
-        output.ingestion,
-        Some(Ingestion::Refused(Refusal::Unverified(
-            OpenError::UnsupportedForm
-        )))
+        output.ingestions,
+        vec![Ingestion::Refused(Refusal::Unverified(
+            OpenError::InvalidSignature
+        ))]
     );
 }
 
@@ -205,15 +211,15 @@ fn malformed_frames_are_refused_with_the_frame_error() {
     let mut engine = receiver();
     let empty = receive(&mut engine, Frame { bytes: Vec::new() }, REFERENCE_MS);
     assert_eq!(
-        empty.ingestion,
-        Some(Ingestion::Refused(Refusal::Frame(FrameError::Empty)))
+        empty.ingestions,
+        vec![Ingestion::Refused(Refusal::Frame(FrameError::Empty))]
     );
     let unknown = receive(&mut engine, Frame { bytes: vec![0x42] }, REFERENCE_MS);
     assert_eq!(
-        unknown.ingestion,
-        Some(Ingestion::Refused(Refusal::Frame(FrameError::UnknownType(
+        unknown.ingestions,
+        vec![Ingestion::Refused(Refusal::Frame(FrameError::UnknownType(
             0x42
-        ))))
+        )))]
     );
     let truncated = receive(
         &mut engine,
@@ -223,10 +229,10 @@ fn malformed_frames_are_refused_with_the_frame_error() {
         REFERENCE_MS,
     );
     assert!(matches!(
-        truncated.ingestion,
-        Some(Ingestion::Refused(Refusal::Frame(FrameError::Envelope(
+        truncated.ingestions.as_slice(),
+        [Ingestion::Refused(Refusal::Frame(FrameError::Envelope(
             CodecError::Malformed
-        ))))
+        )))]
     ));
 }
 

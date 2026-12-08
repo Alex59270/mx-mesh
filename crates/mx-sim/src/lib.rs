@@ -341,7 +341,7 @@ impl Simulation {
 
     fn record(&mut self, node: usize, output: Output) -> Result<(), SimError> {
         let at = self.now;
-        if let Some(ingestion) = output.ingestion {
+        for ingestion in output.ingestions {
             self.trace.push(TraceEntry::Ingested {
                 at,
                 node,

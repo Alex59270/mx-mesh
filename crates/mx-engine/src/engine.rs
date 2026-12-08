@@ -1,15 +1,21 @@
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 
 use mx_core::{
-    DataClass, EntityName, Hlc, HlcError, Millis, OpId, Operation, OperationError, Priority,
-    PublicKey, UnixMillis, VerifiedOp, DEFAULT_MAX_DRIFT_MS,
+    AuthorFingerprint, DataClass, EntityName, Envelope, Hlc, HlcError, Millis, OpId, Operation,
+    OperationError, ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp,
+    DEFAULT_MAX_DRIFT_MS,
 };
-use mx_crypto::{open, seal, OpenError, SealError};
+use mx_crypto::{
+    open, open_batch, open_compressed, open_compressed_batch, open_compressed_proof, open_proof,
+    seal, BatchResolveError, NameDictionary, OpenError, ResolveError, SealError,
+};
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::Registry;
 
 use crate::frame::{decode_frame, encode_envelope_frame, FrameBody, FrameError};
+use crate::resolver::EngineResolver;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
 /// identifiant à une instance de `Transport`.
@@ -23,6 +29,12 @@ pub struct FrameBudget(pub usize);
 /// Budget de trame par défaut : 200 o.
 pub const DEFAULT_FRAME_BUDGET: FrameBudget = FrameBudget(200);
 
+/// Nombre de noms que le dictionnaire du moteur retient par défaut.
+pub const DEFAULT_NAME_DICTIONARY_CAPACITY: NonZeroUsize = match NonZeroUsize::new(1_024) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -31,6 +43,8 @@ pub struct EngineConfig {
     pub max_drift: Millis,
     /// Taille maximale d'une trame émise.
     pub frame_budget: FrameBudget,
+    /// Capacité du dictionnaire des noms d'entité appris.
+    pub name_dictionary_capacity: NonZeroUsize,
 }
 
 impl Default for EngineConfig {
@@ -38,6 +52,7 @@ impl Default for EngineConfig {
         Self {
             max_drift: Millis(DEFAULT_MAX_DRIFT_MS),
             frame_budget: DEFAULT_FRAME_BUDGET,
+            name_dictionary_capacity: DEFAULT_NAME_DICTIONARY_CAPACITY,
         }
     }
 }
@@ -102,14 +117,70 @@ pub enum Refusal {
     MissingParents(Vec<OpId>),
     #[error("le parent {parent:?} n'appartient pas à l'entité {entity:?}")]
     ForeignParent { parent: OpId, entity: EntityName },
+    #[error("références non résolues : {0:?}")]
+    MissingData(MissingData),
+    #[error("forme compressée refusée : {0}")]
+    Resolve(#[from] ResolveError),
+    #[error("lot compressé refusé : {0}")]
+    ResolveBatch(#[from] BatchResolveError),
 }
 
-/// Résultat de [`Engine::handle`] : les actions, dans l'ordre, et le sort de l'opération
-/// présentée au journal par l'événement, s'il y en avait une.
+/// Références d'une forme compressée que le récepteur ne sait pas résoudre, dans l'ordre du
+/// fil et sans doublon.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MissingData {
+    pub names: Vec<ShortNameId>,
+    pub authors: Vec<AuthorFingerprint>,
+    pub parents: Vec<ParentPrefix>,
+}
+
+impl MissingData {
+    fn push_unique<T: PartialEq>(into: &mut Vec<T>, items: impl IntoIterator<Item = T>) {
+        for item in items {
+            if !into.contains(&item) {
+                into.push(item);
+            }
+        }
+    }
+}
+
+fn unresolved(error: ResolveError) -> Refusal {
+    match error {
+        ResolveError::Unresolved {
+            name,
+            author,
+            parents,
+        } => Refusal::MissingData(MissingData {
+            names: name.into_iter().collect(),
+            authors: author.into_iter().collect(),
+            parents,
+        }),
+        other => Refusal::Resolve(other),
+    }
+}
+
+fn unresolved_batch(error: BatchResolveError) -> Refusal {
+    match error {
+        BatchResolveError::Unresolved { entries } => {
+            let mut missing = MissingData::default();
+            for entry in entries {
+                MissingData::push_unique(&mut missing.names, entry.name);
+                MissingData::push_unique(&mut missing.authors, entry.author);
+                MissingData::push_unique(&mut missing.parents, entry.parents);
+            }
+            Refusal::MissingData(missing)
+        }
+        other => Refusal::ResolveBatch(other),
+    }
+}
+
+/// Résultat de [`Engine::handle`] : les actions, dans l'ordre, et le sort de chaque opération
+/// présentée au journal par l'événement, dans l'ordre du fil (une trame refusée avant toute
+/// opération compte pour un refus).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Output {
     pub actions: Vec<Action>,
-    pub ingestion: Option<Ingestion>,
+    pub ingestions: Vec<Ingestion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -148,6 +219,7 @@ pub struct Engine<S, G> {
     store: S,
     signer: G,
     registry: Registry,
+    names: NameDictionary,
     config: EngineConfig,
     links: BTreeSet<LinkId>,
     clock: Hlc,
@@ -161,6 +233,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             store,
             signer,
             registry,
+            names: NameDictionary::new(config.name_dictionary_capacity),
             config,
             links: BTreeSet::new(),
             clock: Hlc::default(),
@@ -213,7 +286,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
         Ok(Output {
             actions,
-            ingestion: Some(Ingestion::Inserted(id)),
+            ingestions: vec![Ingestion::Inserted(id)],
         })
     }
 
@@ -271,9 +344,61 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn receive(&mut self, frame: &Frame, now: UnixMillis) -> Result<Output, EngineError> {
-        let (verified, clock) = match self.admit(frame, now) {
-            Ok(admitted) => admitted,
+        let ops = match self.open_frame(frame)? {
+            Ok(ops) => ops,
             Err(refusal) => return Ok(refused(refusal)),
+        };
+        let mut output = Output::default();
+        for verified in ops {
+            let ingestion = self.ingest(verified, now, &mut output.actions)?;
+            output.ingestions.push(ingestion);
+        }
+        Ok(output)
+    }
+
+    fn open_frame(&self, frame: &Frame) -> Result<Result<Vec<VerifiedOp>, Refusal>, EngineError> {
+        let body = match decode_frame(frame) {
+            Ok(body) => body,
+            Err(error) => return Ok(Err(error.into())),
+        };
+        let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
+        let opened = match body {
+            FrameBody::Envelope(Envelope::Unit { op, signature }) => {
+                open(Envelope::Unit { op, signature })
+                    .map(|verified| vec![verified])
+                    .map_err(Refusal::Unverified)
+            }
+            FrameBody::Envelope(batch @ Envelope::Batch { .. }) => {
+                open_batch(batch).map_err(Refusal::Unverified)
+            }
+            FrameBody::Envelope(proof @ Envelope::BatchProof { .. }) => open_proof(proof)
+                .map(|verified| vec![verified])
+                .map_err(Refusal::Unverified),
+            FrameBody::CompressedUnit(unit) => open_compressed(&unit, &resolver)
+                .map(|verified| vec![verified])
+                .map_err(unresolved),
+            FrameBody::CompressedBatch(batch) => {
+                open_compressed_batch(&batch, &resolver).map_err(unresolved_batch)
+            }
+            FrameBody::CompressedProof(proof) => open_compressed_proof(&proof, &resolver)
+                .map(|verified| vec![verified])
+                .map_err(unresolved),
+        };
+        match resolver.failure() {
+            Some(error) => Err(error.into()),
+            None => Ok(opened),
+        }
+    }
+
+    fn ingest(
+        &mut self,
+        verified: VerifiedOp,
+        now: UnixMillis,
+        actions: &mut Vec<Action>,
+    ) -> Result<Ingestion, EngineError> {
+        let clock = match self.admit(&verified, now) {
+            Ok(clock) => clock,
+            Err(refusal) => return Ok(Ingestion::Refused(refusal)),
         };
         let id = verified.id();
         let update = update_of(verified.op());
@@ -281,19 +406,20 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let inserted = match mx_dag::insert(&mut self.store, verified) {
             Ok(inserted) => inserted,
             Err(DagError::MissingParents(missing)) => {
-                return Ok(refused(Refusal::MissingParents(missing)))
+                return Ok(Ingestion::Refused(Refusal::MissingParents(missing)))
             }
             Err(DagError::ForeignParent { parent, entity }) => {
-                return Ok(refused(Refusal::ForeignParent { parent, entity }))
+                return Ok(Ingestion::Refused(Refusal::ForeignParent {
+                    parent,
+                    entity,
+                }))
             }
             Err(other) => return Err(other.into()),
         };
         self.clock = clock;
+        self.names.learn(&entity);
         match inserted {
-            Inserted::AlreadyPresent => Ok(Output {
-                actions: Vec::new(),
-                ingestion: Some(Ingestion::AlreadyPresent(id)),
-            }),
+            Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
             Inserted::New => {
                 let publish = match entity.class() {
                     DataClass::Obs => self
@@ -302,21 +428,15 @@ impl<S: Store, G: Signer> Engine<S, G> {
                         .is_some_and(|latest| latest.id() == id),
                     DataClass::State | DataClass::Order => true,
                 };
-                Ok(Output {
-                    actions: if publish {
-                        vec![Action::Publish(update)]
-                    } else {
-                        Vec::new()
-                    },
-                    ingestion: Some(Ingestion::Inserted(id)),
-                })
+                if publish {
+                    actions.push(Action::Publish(update));
+                }
+                Ok(Ingestion::Inserted(id))
             }
         }
     }
 
-    fn admit(&self, frame: &Frame, now: UnixMillis) -> Result<(VerifiedOp, Hlc), Refusal> {
-        let FrameBody::Envelope(envelope) = decode_frame(frame)?;
-        let verified = open(envelope).map_err(Refusal::Unverified)?;
+    fn admit(&self, verified: &VerifiedOp, now: UnixMillis) -> Result<Hlc, Refusal> {
         let op = verified.op();
         if op.class() == DataClass::Order {
             return Err(Refusal::UnsupportedClass(op.class()));
@@ -327,11 +447,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 hlc: op.hlc(),
             });
         }
-        let clock = self
-            .clock
+        self.clock
             .receive(op.hlc(), now, self.config.max_drift.0)
-            .map_err(Refusal::Clock)?;
-        Ok((verified, clock))
+            .map_err(Refusal::Clock)
     }
 }
 
@@ -343,7 +461,7 @@ struct Built {
 fn refused(refusal: Refusal) -> Output {
     Output {
         actions: Vec::new(),
-        ingestion: Some(Ingestion::Refused(refusal)),
+        ingestions: vec![Ingestion::Refused(refusal)],
     }
 }
 

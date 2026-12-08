@@ -73,9 +73,9 @@ fn root(hlc_offset: u64, payload: u8) -> Operation {
 }
 
 fn inserted_id(output: &Output) -> OpId {
-    match output.ingestion {
-        Some(Ingestion::Inserted(id)) => id,
-        ref other => panic!("une insertion attendue, obtenu {other:?}"),
+    match output.ingestions.as_slice() {
+        [Ingestion::Inserted(id)] => *id,
+        other => panic!("une insertion attendue, obtenu {other:?}"),
     }
 }
 
@@ -308,7 +308,10 @@ fn a_received_root_state_op_is_inserted_and_published_with_its_content_and_hlc()
             value: vec![7],
         })]
     );
-    assert!(matches!(output.ingestion, Some(Ingestion::Inserted(_))));
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
     assert_eq!(stored(engine.store()), 1);
 }
 
@@ -354,7 +357,7 @@ fn a_state_op_received_twice_is_already_present_the_second_time() {
         second,
         Output {
             actions: Vec::new(),
-            ingestion: Some(Ingestion::AlreadyPresent(inserted_id(&first))),
+            ingestions: vec![Ingestion::AlreadyPresent(inserted_id(&first))],
         }
     );
     assert_eq!(stored(engine.store()), 1);
@@ -370,7 +373,7 @@ fn a_state_op_with_an_absent_parent_is_not_inserted_nor_published() {
         output,
         Output {
             actions: Vec::new(),
-            ingestion: Some(Ingestion::Refused(Refusal::MissingParents(vec![absent]))),
+            ingestions: vec![Ingestion::Refused(Refusal::MissingParents(vec![absent]))],
         }
     );
     assert_eq!(stored(engine.store()), 0);
@@ -398,11 +401,11 @@ fn a_state_op_citing_a_parent_of_another_entity_is_refused() {
     );
     let output = receive(&mut engine, &child);
     assert_eq!(
-        output.ingestion,
-        Some(Ingestion::Refused(Refusal::ForeignParent {
+        output.ingestions,
+        vec![Ingestion::Refused(Refusal::ForeignParent {
             parent: foreign_id,
             entity: name(STATE),
-        }))
+        })]
     );
     assert!(output.actions.is_empty());
     assert_eq!(stored(engine.store()), 1);
@@ -440,10 +443,10 @@ fn a_received_order_op_is_refused_as_unsupported() {
     .expect("order sans parent");
     let output = receive(&mut engine, &op);
     assert_eq!(
-        output.ingestion,
-        Some(Ingestion::Refused(Refusal::UnsupportedClass(
+        output.ingestions,
+        vec![Ingestion::Refused(Refusal::UnsupportedClass(
             DataClass::Order
-        )))
+        ))]
     );
     assert_eq!(stored(engine.store()), 0);
 }

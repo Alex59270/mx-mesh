@@ -77,7 +77,7 @@ fn a_local_write_reports_the_inserted_op_id_and_stores_the_op() {
     let mut engine = engine();
     let output = write(&mut engine, NOW).expect("écriture");
     let id = mx_core::OpId(block("obs-op-id").try_into().expect("32 octets"));
-    assert_eq!(output.ingestion, Some(Ingestion::Inserted(id)));
+    assert_eq!(output.ingestions, vec![Ingestion::Inserted(id)]);
     assert_eq!(stored(engine.store()), 1);
     assert!(mx_ports::Store::get(engine.store(), &id)
         .expect("lecture")
@@ -158,7 +158,7 @@ fn a_tick_has_no_effect_yet() {
     link_up(&mut engine, 1);
     let output = engine.handle(Event::Tick { now: NOW }).expect("Tick");
     assert!(output.actions.is_empty());
-    assert_eq!(output.ingestion, None);
+    assert!(output.ingestions.is_empty());
 }
 
 #[test]

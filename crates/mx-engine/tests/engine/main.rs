@@ -1,3 +1,4 @@
+mod compressed;
 mod frame;
 mod hex;
 mod local_write;
