@@ -195,29 +195,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
-        let class = write.entity.class();
-        let parents = match class {
-            DataClass::Obs => Vec::new(),
-            DataClass::State => self.store.heads(&write.entity)?,
-            DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
-        };
-        let mut clock = self.clock;
-        let mut built = Vec::new();
-        let parents = fold_heads(parents, |group| {
-            clock = clock.local_write(now)?;
-            let merge = self.build(&write.entity, group, clock, write.priority, Vec::new())?;
-            let id = merge.verified.id();
-            built.push(merge);
-            Ok::<_, EngineError>(id)
-        })?;
-        clock = clock.local_write(now)?;
-        let last = self.build(
-            &write.entity,
-            &parents,
-            clock,
-            write.priority,
-            write.payload,
-        )?;
+        let (mut built, last) = self.plan_write(&write, now)?;
         let update = update_of(last.verified.op());
         let id = last.verified.id();
         built.push(last);
@@ -237,6 +215,37 @@ impl<S: Store, G: Signer> Engine<S, G> {
             actions,
             ingestion: Some(Ingestion::Inserted(id)),
         })
+    }
+
+    fn plan_write(
+        &self,
+        write: &LocalWrite,
+        now: UnixMillis,
+    ) -> Result<(Vec<Built>, Built), EngineError> {
+        let class = write.entity.class();
+        let parents = match class {
+            DataClass::Obs => Vec::new(),
+            DataClass::State => self.store.heads(&write.entity)?,
+            DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
+        };
+        let mut clock = self.clock;
+        let mut merges = Vec::new();
+        let parents = fold_heads(parents, |group| {
+            clock = clock.local_write(now)?;
+            let merge = self.build(&write.entity, group, clock, write.priority, Vec::new())?;
+            let id = merge.verified.id();
+            merges.push(merge);
+            Ok::<_, EngineError>(id)
+        })?;
+        clock = clock.local_write(now)?;
+        let last = self.build(
+            &write.entity,
+            &parents,
+            clock,
+            write.priority,
+            write.payload.clone(),
+        )?;
+        Ok((merges, last))
     }
 
     fn build(
@@ -291,7 +300,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                         .store
                         .latest_obs(&entity)?
                         .is_some_and(|latest| latest.id() == id),
-                    _ => true,
+                    DataClass::State | DataClass::Order => true,
                 };
                 Ok(Output {
                     actions: if publish {
