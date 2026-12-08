@@ -122,21 +122,6 @@ fn successive_local_writes_get_strictly_increasing_hlcs_even_at_the_same_instant
 }
 
 #[test]
-fn a_state_write_is_not_supported_yet_and_stores_nothing() {
-    let mut engine = engine();
-    let result = engine.handle(Event::LocalWrite {
-        write: LocalWrite {
-            entity: name("/t1/c42/state/track/7f3a"),
-            priority: Priority::Routine,
-            payload: Vec::new(),
-        },
-        now: NOW,
-    });
-    assert_eq!(result, Err(EngineError::UnsupportedClass(DataClass::State)));
-    assert_eq!(stored(engine.store()), 0);
-}
-
-#[test]
 fn an_order_write_is_refused() {
     let mut engine = engine();
     let result = engine.handle(Event::LocalWrite {

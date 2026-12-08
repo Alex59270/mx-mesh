@@ -1088,10 +1088,10 @@ fn unclassified_workspace_crate_fails_when_core_required() {
     assert!(stderr.contains("crate non classifié"), "{stderr}");
 }
 
-/// D-121 : `mx-store-mem` est une dépendance de test de `mx-engine`, et d'aucun autre crate
-/// du cœur.
+/// `mx-store-mem` est une dépendance de test de `mx-engine` (D-121) et de `mx-dag`, et d'aucun
+/// autre crate du cœur.
 #[test]
-fn rule_2_admits_the_memory_store_for_the_engine_only() {
+fn rule_2_admits_the_memory_store_for_the_engine_and_the_journal_only() {
     let dev = "[dev-dependencies]\nmx-store-mem = { path = \"../mx-store-mem\" }\n";
     let files = |krate: &str| {
         [
@@ -1112,9 +1112,11 @@ fn rule_2_admits_the_memory_store_for_the_engine_only() {
             .collect();
         fixture(name, &borrowed)
     };
-    let engine = build("rule2-engine", "mx-engine");
-    let output = check_deps(&["--manifest-path", &engine]);
-    assert!(output.status.success(), "{}", stderr(&output));
+    for krate in ["mx-engine", "mx-dag"] {
+        let manifest = build(&format!("rule2-{krate}"), krate);
+        let output = check_deps(&["--manifest-path", &manifest]);
+        assert!(output.status.success(), "{krate} : {}", stderr(&output));
+    }
     let registry = build("rule2-registry", "mx-registry");
     assert_violation(&registry, &["mx-registry", "règle 2", "mx-store-mem"]);
 }

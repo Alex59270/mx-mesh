@@ -34,7 +34,7 @@ pub(crate) const NON_CORE: [&str; 9] = [
 /// Liste blanche des dépendances directes normales, internes et externes : exactement la
 /// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune
 /// dépendance : il ajoute sa ligne quand il déclare la première.
-const WHITELIST: [(&str, &[&str]); 5] = [
+const WHITELIST: [(&str, &[&str]); 6] = [
     ("mx-core", &["minicbor", "thiserror"]),
     ("mx-ports", &["mx-core", "thiserror"]),
     (
@@ -42,6 +42,7 @@ const WHITELIST: [(&str, &[&str]); 5] = [
         &["mx-core", "mx-ports", "sha2", "ed25519-dalek", "thiserror"],
     ),
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
+    ("mx-dag", &["mx-core", "mx-ports", "thiserror"]),
     (
         "mx-engine",
         &[
@@ -49,6 +50,7 @@ const WHITELIST: [(&str, &[&str]); 5] = [
             "mx-ports",
             "mx-crypto",
             "mx-registry",
+            "mx-dag",
             "thiserror",
         ],
     ),
@@ -66,11 +68,11 @@ fn whitelist(krate: &str) -> &'static [&'static str] {
 }
 
 /// Liste blanche de test : `proptest` partout, `criterion` dans `mx-crypto` seul,
-/// `mx-store-mem` dans `mx-engine` seul.
+/// `mx-store-mem` dans `mx-engine` et `mx-dag` seuls.
 fn allowed_in_tests(krate: &str, dependency: &str) -> bool {
     dependency == "proptest"
         || (krate == "mx-crypto" && dependency == "criterion")
-        || (krate == "mx-engine" && dependency == "mx-store-mem")
+        || (matches!(krate, "mx-engine" | "mx-dag") && dependency == "mx-store-mem")
 }
 
 /// Liste noire, contrôlée sur l'arbre de construction complet : runtimes,
@@ -224,15 +226,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whitelist_is_d035_plus_the_engine_row() {
-        let d035: [(&str, &str); 5] = [
+    fn whitelist_is_d035_plus_the_journal_and_engine_rows() {
+        let d035: [(&str, &str); 6] = [
             ("mx-core", "minicbor thiserror"),
             ("mx-ports", "mx-core thiserror"),
             ("mx-crypto", "mx-core mx-ports sha2 ed25519-dalek thiserror"),
             ("mx-registry", "mx-core mx-crypto thiserror"),
+            ("mx-dag", "mx-core mx-ports thiserror"),
             (
                 "mx-engine",
-                "mx-core mx-ports mx-crypto mx-registry thiserror",
+                "mx-core mx-ports mx-crypto mx-registry mx-dag thiserror",
             ),
         ];
         let actual: Vec<(&str, String)> = WHITELIST

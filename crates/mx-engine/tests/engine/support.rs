@@ -45,6 +45,38 @@ pub(crate) fn obs_at(seed: [u8; 32], entity: &str, hlc: u64, payload: Vec<u8>) -
     .expect("obs sans parent")
 }
 
+pub(crate) fn state_at(
+    seed: [u8; 32],
+    entity: &str,
+    hlc: u64,
+    parents: Vec<OpId>,
+    payload: Vec<u8>,
+) -> Operation {
+    Operation::new(
+        name(entity),
+        parents,
+        Hlc::from_raw(hlc),
+        signer(seed).public_key(),
+        Priority::Routine,
+        payload,
+    )
+    .expect("state d'au plus 3 parents")
+}
+
+pub(crate) fn stored_ops<S: Store>(store: &S) -> Vec<VerifiedOp> {
+    store
+        .sync_keys(None, usize::MAX)
+        .expect("lecture")
+        .iter()
+        .map(|key| {
+            store
+                .get(&key.id)
+                .expect("lecture")
+                .expect("clé de réconciliation d'une opération stockée")
+        })
+        .collect()
+}
+
 pub(crate) fn sealed(op: &Operation, seed: [u8; 32]) -> Envelope {
     seal(op, &signer(seed)).expect("auteur du signataire")
 }

@@ -21,6 +21,7 @@ mx-core = { path = "crates/mx-core" }
 mx-ports = { path = "crates/mx-ports" }
 mx-crypto = { path = "crates/mx-crypto" }
 mx-registry = { path = "crates/mx-registry" }
+mx-dag = { path = "crates/mx-dag" }
 mx-engine = { path = "crates/mx-engine" }
 mx-store-mem = { path = "crates/mx-store-mem" }
 mx-transport-sim = { path = "crates/mx-transport-sim" }
