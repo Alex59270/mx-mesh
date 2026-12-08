@@ -177,3 +177,66 @@ fn concurrent_state_writes_on_a_and_b_give_the_same_two_heads_on_both() {
     assert_eq!(sim.published(0).len(), 2);
     assert_eq!(sim.published(1).len(), 2);
 }
+
+fn state_of(payload: u8) -> LocalWrite {
+    LocalWrite {
+        entity: STATE_ENTITY.parse().expect("nom conforme"),
+        priority: Priority::Routine,
+        payload: vec![payload; 32],
+    }
+}
+
+fn sent_lens(sim: &Simulation, node: usize) -> Vec<usize> {
+    sim.trace()
+        .iter()
+        .filter_map(|entry| match entry {
+            TraceEntry::Sent {
+                node: from, len, ..
+            } if *from == node => Some(*len),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn successive_writes_travel_in_form_3_and_are_published_on_both_nodes() {
+    let mut sim = two_nodes(1, 0);
+    for payload in [0x22, 0x33, 0x44] {
+        sim.write(0, obs(payload)).expect("écriture");
+    }
+    sim.run_until_idle().expect("exécution");
+    let lens = sent_lens(&sim, 0);
+    let [first, second, third] = lens.as_slice() else {
+        panic!("trois trames émises, obtenu {lens:?}");
+    };
+    assert_eq!(first - second, 14, "le nom complet de 22 o devient 8 o");
+    assert_eq!(second, third);
+    assert!(*first <= 200);
+    for node in [0, 1] {
+        let values: Vec<_> = sim.published(node).iter().map(|u| u.value[0]).collect();
+        assert_eq!(values, [0x22, 0x33, 0x44], "nœud {node}");
+    }
+}
+
+#[test]
+fn a_merge_after_a_fork_converges_within_the_default_frame_budget() {
+    let mut sim = two_nodes(4, 0);
+    sim.write(0, state_of(1)).expect("écriture");
+    sim.write(1, state_of(2)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    assert_eq!(heads(&sim, 0).len(), 2);
+    assert_eq!(heads(&sim, 0), heads(&sim, 1));
+
+    sim.write(0, state_of(3)).expect("fusion");
+    sim.run_until_idle().expect("exécution");
+
+    let merged = heads(&sim, 0);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(heads(&sim, 1), merged);
+    let merge_len = *sent_lens(&sim, 0).last().expect("trame de la fusion");
+    assert_eq!(merge_len, 164);
+    for node in [0, 1] {
+        let last = sim.published(node).last().expect("publication");
+        assert_eq!(last.value, vec![3; 32], "nœud {node}");
+    }
+}

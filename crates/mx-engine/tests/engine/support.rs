@@ -121,6 +121,7 @@ pub(crate) fn stored<S: Store>(store: &S) -> usize {
 pub(crate) struct FlakyStore {
     inner: MemStore,
     pub(crate) fail: Rc<Cell<bool>>,
+    pub(crate) fail_scan: Rc<Cell<bool>>,
 }
 
 impl FlakyStore {
@@ -128,6 +129,7 @@ impl FlakyStore {
         Self {
             inner: MemStore::new(),
             fail,
+            fail_scan: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -157,6 +159,9 @@ impl Store for FlakyStore {
     }
 
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        if self.fail_scan.get() {
+            return Err(StoreError::Corrupted);
+        }
         self.inner.sync_keys(after, limit)
     }
 }

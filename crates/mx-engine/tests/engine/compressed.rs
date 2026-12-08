@@ -4,14 +4,14 @@ use mx_crypto::{
     seal_batch, seal_batch_proof, Ed25519Signer, ResolveError,
 };
 use mx_engine::{
-    encode_compressed_frame, Action, Engine, EngineConfig, Event, Ingestion, LinkId, MissingData,
-    Output, Refusal,
+    encode_compressed_frame, Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId,
+    MissingData, Output, Refusal,
 };
-use mx_ports::{Frame, Signer, Store};
+use mx_ports::{Frame, Signer, Store, StoreError};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, sealed, signer, state_at, stored, REFERENCE_HLC,
+    name, obs_at, registry_enrolling, sealed, signer, state_at, stored, FlakyStore, REFERENCE_HLC,
     REFERENCE_SEED,
 };
 
@@ -316,4 +316,31 @@ fn a_compressed_order_operation_is_refused_as_unsupported() {
         &Refusal::UnsupportedClass(mx_core::DataClass::Order)
     );
     assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn a_store_failure_while_resolving_a_parent_is_an_engine_error_not_missing_data() {
+    let root = state_at(REFERENCE_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1]);
+    let child = state_at(
+        REFERENCE_SEED,
+        STATE,
+        REFERENCE_HLC + 1,
+        vec![id_of(&root)],
+        vec![2],
+    );
+    let store = FlakyStore::new(std::rc::Rc::new(std::cell::Cell::new(false)));
+    let scan_fails = std::rc::Rc::clone(&store.fail_scan);
+    let mut engine = Engine::new(
+        store,
+        signer(RECEIVER_SEED),
+        registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
+        EngineConfig::default(),
+    );
+    scan_fails.set(true);
+    let result = engine.handle(Event::FrameReceived {
+        from: LinkId(7),
+        frame: full_frame(&child),
+        now: NOW,
+    });
+    assert_eq!(result, Err(EngineError::Store(StoreError::Corrupted)));
 }
