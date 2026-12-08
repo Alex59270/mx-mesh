@@ -2,11 +2,14 @@ use mx_core::{DataClass, Hlc, HlcError, Priority, UnixMillis};
 use mx_engine::{
     Action, Engine, EngineConfig, EngineError, Event, FrameBudget, FrameError, Ingestion, LinkId,
 };
-use mx_ports::{EntityUpdate, Frame, LocalWrite};
+use mx_ports::{EntityUpdate, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::hex::block;
-use crate::support::{name, registry_enrolling, signer, stored, REFERENCE_NAME, REFERENCE_SEED};
+use crate::support::{
+    name, read_sent, registry_enrolling, signer, stored, Observer, Sent, REFERENCE_NAME,
+    REFERENCE_SEED,
+};
 
 const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
 
@@ -44,31 +47,42 @@ fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>, link: u32) {
 }
 
 #[test]
-fn a_local_obs_write_publishes_then_sends_the_documented_frame_on_each_active_link() {
+fn a_local_obs_write_publishes_then_sends_the_compressed_frame_with_the_full_name_on_each_active_link(
+) {
     let mut engine = engine();
     link_up(&mut engine, 2);
     link_up(&mut engine, 1);
     let output = write(&mut engine, NOW).expect("écriture");
-    let frame = Frame {
-        bytes: block("trame-enveloppe"),
+    let [Action::Publish(update), Action::Send { to: first, frame }, Action::Send {
+        to: second,
+        frame: again,
+    }] = output.actions.as_slice()
+    else {
+        panic!(
+            "Publish puis deux Send attendus, obtenu {:?}",
+            output.actions
+        );
     };
     assert_eq!(
-        output.actions,
-        vec![
-            Action::Publish(EntityUpdate {
-                entity: name(REFERENCE_NAME),
-                hlc: Hlc::from_raw(0x019b_76da_a800_0000),
-                value: vec![0x22; 32],
-            }),
-            Action::Send {
-                to: LinkId(1),
-                frame: frame.clone()
-            },
-            Action::Send {
-                to: LinkId(2),
-                frame
-            },
-        ]
+        update,
+        &EntityUpdate {
+            entity: name(REFERENCE_NAME),
+            hlc: Hlc::from_raw(0x019b_76da_a800_0000),
+            value: vec![0x22; 32],
+        }
+    );
+    assert_eq!((*first, *second), (LinkId(1), LinkId(2)));
+    assert_eq!(frame, again);
+    let observer = Observer {
+        keys: vec![signer(REFERENCE_SEED).public_key()],
+        names: Vec::new(),
+        store: engine.store(),
+    };
+    let sent = read_sent(frame, &observer);
+    assert!(matches!(sent, Sent::CompressedFull(_)));
+    assert_eq!(
+        mx_crypto::op_id(sent.op()),
+        mx_core::OpId(block("obs-op-id").try_into().expect("32 octets"))
     );
 }
 
@@ -162,9 +176,15 @@ fn a_tick_has_no_effect_yet() {
 }
 
 #[test]
-fn an_envelope_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
+fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
+    let compressed = mx_crypto::compress(&crate::support::sealed(
+        &crate::support::reference_obs(),
+        REFERENCE_SEED,
+    ))
+    .expect("compressible");
+    let len = compressed.encode().len() + 1;
     let mut config = EngineConfig::default();
-    config.frame_budget = FrameBudget(174);
+    config.frame_budget = FrameBudget(len - 1);
     let mut engine = Engine::new(
         MemStore::new(),
         signer(REFERENCE_SEED),
@@ -175,8 +195,8 @@ fn an_envelope_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
     assert_eq!(
         result,
         Err(EngineError::Frame(FrameError::TooLarge {
-            len: 175,
-            budget: 174
+            len,
+            budget: len - 1
         }))
     );
     assert_eq!(stored(engine.store()), 0);

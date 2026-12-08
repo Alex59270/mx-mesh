@@ -1,15 +1,15 @@
 use mx_core::{DataClass, Hlc, OpId, Operation, Priority, UnixMillis, VerifiedOp};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event,
-    FrameBody, FrameBudget, FrameError, Ingestion, LinkId, Output, Refusal,
+    encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBudget,
+    FrameError, Ingestion, LinkId, Output, Refusal,
 };
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, registry_enrolling, sealed, signer, state_at, stored, stored_ops, FlakyStore,
-    REFERENCE_HLC, REFERENCE_SEED,
+    name, read_sent, registry_enrolling, sealed, signer, state_at, stored, stored_ops, FlakyStore,
+    Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -98,7 +98,12 @@ fn with_four_heads() -> (TestEngine, Vec<OpId>) {
     (engine, heads)
 }
 
-fn sent_ops(output: &Output) -> Vec<Operation> {
+fn sent_ops(engine: &TestEngine, output: &Output) -> Vec<Operation> {
+    let observer = Observer {
+        keys: vec![signer(WRITER_SEED).public_key()],
+        names: vec![name(STATE)],
+        store: engine.store(),
+    };
     output
         .actions
         .iter()
@@ -106,13 +111,7 @@ fn sent_ops(output: &Output) -> Vec<Operation> {
             Action::Send { frame, .. } => Some(frame),
             _ => None,
         })
-        .map(|frame| match decode_frame(frame).expect("trame valide") {
-            FrameBody::Envelope(envelope) => mx_crypto::open(envelope)
-                .expect("signature valide")
-                .op()
-                .clone(),
-            other => panic!("une enveloppe attendue, obtenu {other:?}"),
-        })
+        .map(|frame| read_sent(frame, &observer).op().clone())
         .collect()
 }
 
@@ -211,7 +210,7 @@ fn a_cascade_publishes_only_the_write_and_sends_each_operation_in_causal_order()
         publishes.first(),
         Some(Action::Publish(update)) if update.value == vec![9]
     ));
-    let sent = sent_ops(&output);
+    let sent = sent_ops(&engine, &output);
     assert_eq!(sent.len(), 2);
     let [merge, last] = sent.as_slice() else {
         panic!("deux opérations émises");

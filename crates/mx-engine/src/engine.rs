@@ -14,7 +14,8 @@ use mx_dag::{fold_heads, DagError};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::Registry;
 
-use crate::frame::{decode_frame, encode_envelope_frame, FrameBody, FrameError};
+use crate::emission::{encode_unit_frame, short_name_suffices};
+use crate::frame::{decode_frame, FrameBody, FrameError};
 use crate::resolver::EngineResolver;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -284,6 +285,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             mx_dag::insert(&mut self.store, item.verified)?;
             self.clock = hlc;
         }
+        self.names.learn(&write.entity);
         Ok(Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
@@ -301,11 +303,19 @@ impl<S: Store, G: Signer> Engine<S, G> {
             DataClass::State => self.store.heads(&write.entity)?,
             DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
         };
+        let short_name = short_name_suffices(&self.names, &write.entity);
         let mut clock = self.clock;
         let mut merges = Vec::new();
         let parents = fold_heads(parents, |group| {
             clock = clock.local_write(now)?;
-            let merge = self.build(&write.entity, group, clock, write.priority, Vec::new())?;
+            let merge = self.build(
+                &write.entity,
+                group,
+                clock,
+                write.priority,
+                Vec::new(),
+                short_name,
+            )?;
             let id = merge.verified.id();
             merges.push(merge);
             Ok::<_, EngineError>(id)
@@ -317,6 +327,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             clock,
             write.priority,
             write.payload.clone(),
+            short_name,
         )?;
         Ok((merges, last))
     }
@@ -328,6 +339,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         hlc: Hlc,
         priority: Priority,
         payload: Vec<u8>,
+        short_name: bool,
     ) -> Result<Built, EngineError> {
         let op = Operation::new(
             entity.clone(),
@@ -338,7 +350,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             payload,
         )?;
         let envelope = seal(&op, &self.signer)?;
-        let frame = encode_envelope_frame(&envelope, self.config.frame_budget.0)?;
+        let frame = encode_unit_frame(&envelope, short_name, self.config.frame_budget.0)?;
         let verified = open(envelope)?;
         Ok(Built { verified, frame })
     }

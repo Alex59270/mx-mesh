@@ -23,6 +23,7 @@
     )
 )]
 
+mod emission;
 mod engine;
 mod frame;
 mod resolver;
