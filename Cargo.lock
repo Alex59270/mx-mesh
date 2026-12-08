@@ -368,6 +368,7 @@ dependencies = [
  "mx-registry",
  "mx-store-mem",
  "mx-transport-sim",
+ "thiserror",
 ]
 
 [[package]]
@@ -394,6 +395,7 @@ version = "0.0.1"
 dependencies = [
  "mx-core",
  "mx-ports",
+ "thiserror",
 ]
 
 [[package]]

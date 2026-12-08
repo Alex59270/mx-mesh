@@ -1,6 +1,385 @@
-//! Simulation déterministe : format des scénarios (`scenarios/*.toml`), exécuteur à
-//! temps virtuel et graine unique, collecte des mesures. Même scénario et même graine donnent
-//! la même trace.
+//! Simulation déterministe : exécuteur à temps virtuel et graine unique, N moteurs reliés par
+//! des liaisons simulées. Même scénario et même graine donnent la même trace.
 //!
 //! Hors cœur ; non réexporté par la façade `matrix`.
 #![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+
+use mx_core::{
+    CodecError, EntityName, Hlc, Map, Millis, OpId, Operation, OperationError, Priority, PublicKey,
+    UnixMillis, Value, VerifiedOp,
+};
+use mx_crypto::{key_fingerprint, open, seal, Ed25519Signer, OpenError, SealError};
+use mx_engine::{Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId, Output};
+use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
+use mx_registry::{Registry, RegistryError};
+use mx_store_mem::MemStore;
+use mx_transport_sim::{LinkParams, Random, Sent, SimLink, SplitMix64};
+
+/// Instant virtuel de départ : 2026-01-01T00:00:00Z.
+pub const START: UnixMillis = UnixMillis(1_767_225_600_000);
+
+const THEATRE: &str = "t1";
+
+type SimEngine = Engine<MemStore, Ed25519Signer>;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SimError {
+    #[error("le nœud {0} n'existe pas")]
+    NoSuchNode(usize),
+    #[error("moteur : {0}")]
+    Engine(#[from] EngineError),
+    #[error("registre : {0}")]
+    Registry(#[from] RegistryError),
+    #[error("enrôlement mal formé : {0}")]
+    Enrolment(String),
+}
+
+/// Ce qui s'est passé, dans l'ordre et à l'instant virtuel où cela s'est passé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TraceEntry {
+    Published {
+        at: UnixMillis,
+        node: usize,
+        entity: EntityName,
+        hlc: Hlc,
+    },
+    Sent {
+        at: UnixMillis,
+        node: usize,
+        link: LinkId,
+        len: usize,
+    },
+    Lost {
+        at: UnixMillis,
+        node: usize,
+        link: LinkId,
+        len: usize,
+    },
+    Delivered {
+        at: UnixMillis,
+        node: usize,
+        link: LinkId,
+        len: usize,
+    },
+    Ingested {
+        at: UnixMillis,
+        node: usize,
+        ingestion: Ingestion,
+    },
+}
+
+#[derive(Debug)]
+struct Wire {
+    to_node: usize,
+    to_link: LinkId,
+    link: SimLink,
+}
+
+#[derive(Debug)]
+struct Node {
+    engine: SimEngine,
+    key: PublicKey,
+    published: Vec<EntityUpdate>,
+    outbound: BTreeMap<LinkId, usize>,
+}
+
+/// N moteurs, leurs liaisons et l'horloge virtuelle.
+#[derive(Debug)]
+pub struct Simulation {
+    now: UnixMillis,
+    rng: SplitMix64,
+    nodes: Vec<Node>,
+    wires: Vec<Wire>,
+    trace: Vec<TraceEntry>,
+}
+
+fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
+    let mut seed = [0; 32];
+    for chunk in seed.chunks_mut(8) {
+        let word = rng.next_u64().to_le_bytes();
+        chunk.copy_from_slice(&word[..chunk.len()]);
+    }
+    seed
+}
+
+fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> Result<VerifiedOp, SimError> {
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(0));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    let name = format!("/{THEATRE}/_mx/state/key/{}", key_fingerprint(target))
+        .parse::<EntityName>()
+        .map_err(|error| SimError::Enrolment(error.to_string()))?;
+    let payload = Value::Map(content)
+        .encode()
+        .map_err(|error: CodecError| SimError::Enrolment(error.to_string()))?;
+    let op = Operation::new(
+        name,
+        Vec::<OpId>::new(),
+        Hlc::from_raw(1_000),
+        admin.public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .map_err(|error: OperationError| SimError::Enrolment(error.to_string()))?;
+    let envelope =
+        seal(&op, admin).map_err(|error: SealError| SimError::Enrolment(error.to_string()))?;
+    open(envelope).map_err(|error: OpenError| SimError::Enrolment(error.to_string()))
+}
+
+impl Simulation {
+    /// `nodes` moteurs d'un même théâtre : clés, administrateur et graine de la perte, tout
+    /// dérive de `seed`. Chaque registre enrôle les clés de tous les nœuds.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError`] si le registre refuse un enrôlement.
+    pub fn new(seed: u64, nodes: usize) -> Result<Self, SimError> {
+        let mut rng = SplitMix64::new(seed);
+        let admin = Ed25519Signer::from_seed(seed_from(&mut rng));
+        let signers: Vec<Ed25519Signer> = (0..nodes)
+            .map(|_| Ed25519Signer::from_seed(seed_from(&mut rng)))
+            .collect();
+        let keys: Vec<PublicKey> = signers.iter().map(Signer::public_key).collect();
+        let enrolments = keys
+            .iter()
+            .map(|key| enrolment(&admin, key))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut built = Vec::with_capacity(nodes);
+        for (signer, key) in signers.into_iter().zip(keys) {
+            let mut registry = Registry::new(THEATRE, [admin.public_key()])?;
+            for op in &enrolments {
+                registry.admit(op)?;
+            }
+            built.push(Node {
+                engine: Engine::new(MemStore::new(), signer, registry, EngineConfig::default()),
+                key,
+                published: Vec::new(),
+                outbound: BTreeMap::new(),
+            });
+        }
+        Ok(Self {
+            now: START,
+            rng,
+            nodes: built,
+            wires: Vec::new(),
+            trace: Vec::new(),
+        })
+    }
+
+    #[must_use]
+    pub fn now(&self) -> UnixMillis {
+        self.now
+    }
+
+    /// Clé publique du nœud, `None` s'il n'existe pas.
+    #[must_use]
+    pub fn key(&self, node: usize) -> Option<PublicKey> {
+        self.nodes.get(node).map(|node| node.key)
+    }
+
+    #[must_use]
+    pub fn engine(&self, node: usize) -> Option<&SimEngine> {
+        self.nodes.get(node).map(|node| &node.engine)
+    }
+
+    /// Mises à jour publiées à l'hôte du nœud, dans l'ordre ; vide si le nœud n'existe pas.
+    #[must_use]
+    pub fn published(&self, node: usize) -> &[EntityUpdate] {
+        self.nodes
+            .get(node)
+            .map_or(&[], |node| node.published.as_slice())
+    }
+
+    #[must_use]
+    pub fn trace(&self) -> &[TraceEntry] {
+        &self.trace
+    }
+
+    /// Relie `a` et `b` par une liaison par sens, de mêmes paramètres, et lève le lien des
+    /// deux côtés.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::Engine`].
+    pub fn connect(&mut self, a: usize, b: usize, params: LinkParams) -> Result<(), SimError> {
+        for node in [a, b] {
+            if node >= self.nodes.len() {
+                return Err(SimError::NoSuchNode(node));
+            }
+        }
+        let link_a = self.new_link(a)?;
+        let link_b = self.new_link(b)?;
+        self.attach(a, link_a, b, link_b, params);
+        self.attach(b, link_b, a, link_a, params);
+        self.apply(a, Event::LinkUp { link: link_a })?;
+        self.apply(b, Event::LinkUp { link: link_b })?;
+        Ok(())
+    }
+
+    fn new_link(&self, node: usize) -> Result<LinkId, SimError> {
+        let count = self
+            .nodes
+            .get(node)
+            .ok_or(SimError::NoSuchNode(node))?
+            .outbound
+            .len();
+        Ok(LinkId(u32::try_from(count).unwrap_or(u32::MAX)))
+    }
+
+    fn attach(
+        &mut self,
+        from: usize,
+        from_link: LinkId,
+        to: usize,
+        to_link: LinkId,
+        params: LinkParams,
+    ) {
+        let wire = self.wires.len();
+        self.wires.push(Wire {
+            to_node: to,
+            to_link,
+            link: SimLink::new(params),
+        });
+        if let Some(node) = self.nodes.get_mut(from) {
+            node.outbound.insert(from_link, wire);
+        }
+    }
+
+    /// Remet une écriture de l'hôte au moteur du nœud, à l'instant virtuel courant.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
+    pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
+        let now = self.now;
+        self.apply(node, Event::LocalWrite { write, now })
+    }
+
+    /// Fait avancer le temps virtuel jusqu'à `until` en livrant, dans l'ordre, les trames
+    /// qui arrivent au plus tard à cet instant.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Engine`] si un moteur échoue.
+    pub fn run_until(&mut self, until: UnixMillis) -> Result<(), SimError> {
+        while let Some(at) = self.next_delivery().filter(|at| at.0 <= until.0) {
+            self.now = UnixMillis(self.now.0.max(at.0));
+            self.deliver_due()?;
+        }
+        self.now = UnixMillis(self.now.0.max(until.0));
+        Ok(())
+    }
+
+    /// Fait avancer le temps virtuel jusqu'à ce qu'aucune trame ne soit plus en vol.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Engine`] si un moteur échoue.
+    pub fn run_until_idle(&mut self) -> Result<(), SimError> {
+        while let Some(at) = self.next_delivery() {
+            self.now = UnixMillis(self.now.0.max(at.0));
+            self.deliver_due()?;
+        }
+        Ok(())
+    }
+
+    fn next_delivery(&self) -> Option<Millis> {
+        self.wires
+            .iter()
+            .filter_map(|wire| wire.link.next_delivery())
+            .min()
+    }
+
+    fn deliver_due(&mut self) -> Result<(), SimError> {
+        let now = Millis(self.now.0);
+        for index in 0..self.wires.len() {
+            let Some(wire) = self.wires.get_mut(index) else {
+                continue;
+            };
+            let (node, link) = (wire.to_node, wire.to_link);
+            for frame in wire.link.deliver_due(now) {
+                self.trace.push(TraceEntry::Delivered {
+                    at: self.now,
+                    node,
+                    link,
+                    len: frame.bytes.len(),
+                });
+                let event = Event::FrameReceived {
+                    from: link,
+                    frame,
+                    now: self.now,
+                };
+                self.apply(node, event)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, node: usize, event: Event) -> Result<(), SimError> {
+        let output = self
+            .nodes
+            .get_mut(node)
+            .ok_or(SimError::NoSuchNode(node))?
+            .engine
+            .handle(event)?;
+        self.record(node, output);
+        Ok(())
+    }
+
+    fn record(&mut self, node: usize, output: Output) {
+        let at = self.now;
+        if let Some(ingestion) = output.ingestion {
+            self.trace.push(TraceEntry::Ingested {
+                at,
+                node,
+                ingestion,
+            });
+        }
+        for action in output.actions {
+            match action {
+                Action::Publish(update) => {
+                    self.trace.push(TraceEntry::Published {
+                        at,
+                        node,
+                        entity: update.entity.clone(),
+                        hlc: update.hlc,
+                    });
+                    if let Some(host) = self.nodes.get_mut(node) {
+                        host.published.push(update);
+                    }
+                }
+                Action::Send { to, frame } => self.send(node, to, frame),
+                _ => {}
+            }
+        }
+    }
+
+    fn send(&mut self, node: usize, link: LinkId, frame: Frame) {
+        let at = self.now;
+        let len = frame.bytes.len();
+        let wire = self
+            .nodes
+            .get(node)
+            .and_then(|node| node.outbound.get(&link))
+            .and_then(|&index| self.wires.get_mut(index));
+        let Some(wire) = wire else { return };
+        let entry = match wire.link.send(Millis(at.0), frame, &mut self.rng) {
+            Sent::Queued(_) => TraceEntry::Sent {
+                at,
+                node,
+                link,
+                len,
+            },
+            Sent::Lost => TraceEntry::Lost {
+                at,
+                node,
+                link,
+                len,
+            },
+        };
+        self.trace.push(entry);
+    }
+}

@@ -44,7 +44,13 @@ const WHITELIST: [(&str, &[&str]); 5] = [
     ("mx-registry", &["mx-core", "mx-crypto", "thiserror"]),
     (
         "mx-engine",
-        &["mx-core", "mx-ports", "mx-crypto", "mx-registry", "thiserror"],
+        &[
+            "mx-core",
+            "mx-ports",
+            "mx-crypto",
+            "mx-registry",
+            "thiserror",
+        ],
     ),
 ];
 

@@ -12,3 +12,4 @@ workspace = true
 [dependencies]
 mx-core.workspace = true
 mx-ports.workspace = true
+thiserror.workspace = true
