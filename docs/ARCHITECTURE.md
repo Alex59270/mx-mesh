@@ -112,10 +112,9 @@ pour `Routine` (D-013).
   - l'**ancre de confiance** est une liste de clés d'administration fixée par la
     configuration ; chacune suffit seule pour enrôler ou révoquer (D-027) ; une clé
     d'administration ne peut pas être enrôlée mais peut être révoquée (D-074) ;
-  - **enrôlement** et **révocation** sont des opérations `state`, priorité `Flash`, sur
-    `/{theatre}/_mx/state/key/{empreinte de la clé sur 64 bits}` (théâtre d'au plus 8 o,
-    borne interne à `mx-registry`), la clé complète dans le contenu ; la cellule `_mx` est réservée
-    aux clés d'administration (D-029, D-098) ;
+  - **enrôlement** et **révocation** sont des opérations `state` de priorité `Flash`, dans la
+    cellule `_mx`, réservée aux clés d'administration (D-029, D-098) ; leur nom et leur contenu
+    sont décrits par [FORMAT.md](FORMAT.md) §9 ;
   - une révocation porte un **horizon de révocation** (HLC) : les opérations de la clé
     au-delà sont rejetées partout, y compris celles déjà reçues ; horizon 0 = coupure
     totale, y compris pour un HLC 0 (D-074) ; une clé révoquée ne se réenrôle pas (D-026,

@@ -18,15 +18,15 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 
 | # | Limite | Gravité | Statut | Tranche concernée |
 |---|---|---|---|---|
-| L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau | 2 (gel du format) |
-| L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; close pour la tranche 2 (D-089) | 2, 15 |
-| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) + nouveau | 3 à 5 |
-| L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau | 2, 4 |
-| L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) | 4 |
-| L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie | 2 |
-| L-7 | Réconciliation par plages : allers-retours sous forte latence | faible | nouvelle | 6 |
-| L-8 | Règle de vérification Ed25519 non spécifiée pour d'autres implémentations | faible | nouvelle | 2 |
-| L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) | 15 |
+| L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau ; **traitée** | 2 (gel du format) |
+| L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **close** pour la tranche 2 (D-089) | 2, 15 |
+| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) + nouveau ; **reportée**, sans effet sur le fil (D-107) | 3 à 5 |
+| L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée**, règle reportée | 2, 4 |
+| L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **reportée** (D-082) | 4 |
+| L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
+| L-7 | Réconciliation par plages : allers-retours sous forte latence | faible | nouvelle ; **reportée** (D-082) | 6 |
+| L-8 | Règle de vérification Ed25519 non spécifiée pour d'autres implémentations | faible | nouvelle ; **close** (D-083) | 2 |
+| L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) ; **traitée** pour le format (D-087) | 15 |
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle | 3 |
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
 | L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
@@ -36,8 +36,8 @@ L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC �
 tranche 2, règle en tranche 4). L-6 : D-095. L-8 : D-083, D-095. L-9 : D-087. L-5, L-7 et
 L-10 restent reportées (D-082). Audit de Heilmeier : D-097.
 
-Les trois limites hautes touchent le **format sur le fil** : elles sont à trancher avant le
-gel du format v1 (tranche 2).
+Les trois limites hautes touchent le **format sur le fil**. Au gel du format v1 (#88, D-097) :
+L-1 est traitée, L-2 close, L-3 reportée sans effet sur le fil (D-107, D-113).
 
 ---
 
@@ -146,6 +146,11 @@ fonction de hachage que l'`OpId` (voir L-9) ; signature et `OpId` sur le nom com
 identifiant inconnu traité comme un parent manquant ; dictionnaire limité aux noms utiles au
 nœud. Gain ≈ −14 o par opération (23 o → 9 o).
 
+**Statut final (gel du format v1, 2026-12-08) : traitée.** Cible D-080 atteinte en forme
+compressée, en régime établi (`docs/RESULTATS.md`, tranche 2) ; la forme canonique, signée et
+hachée, ne tient pas. Leviers retenus : D-084 à D-086, D-091, D-092 ; abandonnés : D-094. Reste
+ouvert, hors format : le coût d'amorçage (premier message d'un auteur ou d'un nom, rattrapage).
+
 ## L-2 : signé n'est pas confidentiel, l'analyse de trafic reste possible
 
 **Constat.** Aucun chiffrement (phases suivantes, `ARCHITECTURE.md` §1). Sur le fil, chaque
@@ -167,7 +172,7 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 
 **Statut (D-089, 2026-12-01) : close pour la tranche 2.** mx v1 ne chiffre pas. Les pistes 1
 et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (`docs/INTEGRATION.md`
-§9), la menace est inscrite (`docs/SECURITE.md`, M-1). La piste 2 est reportée à la tranche 15.
+§9), la menace est inscrite (`docs/SECURITE.md`, M-1). La piste 2 est reportée à la tranche 15 : ce sera une nouvelle version d'enveloppe (D-108).
 
 1. Faire d'un chiffrement **par lien** (clé de réseau) un prérequis de déploiement, au même
    titre que R-8 ; mesurer son coût (de l'ordre de 16 o de tag par trame, estimation).
@@ -225,6 +230,9 @@ et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
 
+**Statut final (gel du format v1, 2026-12-08) : reportée.** Les deux pistes sont des issues de
+`mx-dag` (tranche 3, #89) et du registre (tranche 5, #90). Aucune ne change le fil (D-107, D-113).
+
 ## L-4 : plafond de dérive HLC et partitions longues
 
 **Constat.** Un HLC reçu au-delà de « maintenant + 5 000 ms » est rejeté
@@ -256,6 +264,10 @@ byzantines gardent des **bornes** plutôt qu'une valeur [DOUCEUR-HOWELL].
    ré-horodatage accepté d'une écriture rejetée.
 3. Borner l'avance que la réception d'un HLC peut imposer à l'horloge locale.
 
+**Statut final (gel du format v1, 2026-12-08) : mesurée.** Étude de la tranche 2 : le plafond est
+franchi dès 1,45 jour à ±20 ppm (`docs/RESULTATS.md`). La règle (pistes 2 et 3) est décidée en
+tranche 4 avec ces chiffres (D-090) ; le plafond actuel est un paramètre, pas un champ du fil.
+
 ## L-5 : croissance des CRDT `state`
 
 **Constat.** R-10 : les marqueurs de suppression d'un OR-Set ne sont compactés que sous
@@ -270,6 +282,9 @@ grandissent en général avec le nombre de répliques [CRDT-OVERVIEW].
 
 **Piste.** La tranche 4 doit trancher **qui déclare un nœud mort** (décision de gouvernance,
 signée comme une opération de registre ?) pour débloquer la stabilité causale.
+
+**Statut final (gel du format v1, 2026-12-08) : reportée** à la tranche 4 (D-082), sans effet sur
+le format.
 
 ## L-6 : pas de voie post-quantique dans 200 o
 
@@ -288,6 +303,9 @@ point.
 **Piste.** Écrire, au gel du format, ce que deviendrait le format post-quantique (lots
 obligatoires ? fragmentation ?), même sans l'implémenter.
 
+**Statut final (gel du format v1, 2026-12-08) : close** (D-095). La voie envisagée (signature des
+seules racines de lots, fragmentation) est écrite dans `docs/FORMAT.md` §8, non implémentée.
+
 ## L-7 : réconciliation par plages sous forte latence
 
 **Constat.** Réconciliation par plages écrite à la main (P-2), tranche 6 ; chiffre clé n° 2 en
@@ -302,6 +320,9 @@ latence, pas par les octets.
 
 **Piste.** Ajouter aux scénarios `mx-sim` de la tranche 6 un lien à forte latence, et mesurer
 le **temps** de rattrapage en plus des octets.
+
+**Statut final (gel du format v1, 2026-12-08) : reportée** à la tranche 6 (D-082), sans effet sur
+le format.
 
 ## L-8 : règle de vérification Ed25519 pour une autre implémentation
 
@@ -318,6 +339,10 @@ autrement la même opération : deux nœuds ne convergent plus.
 
 **Piste.** Écrire la règle de vérification dans la spécification du format et ajouter les
 vecteurs de l'errata aux tests de `mx-crypto`.
+
+**Statut final (gel du format v1, 2026-12-08) : close** (D-083, D-095). `verify_strict` est
+conservée, ZIP-215 écartée ; la règle est dans `docs/FORMAT.md` §6.4 et les vecteurs 100 à 111 de
+l'errata de la RFC 8032 sont dans les tests de `mx-crypto`.
 
 ## L-9 : positionnement face à l'existant
 
@@ -340,6 +365,11 @@ reconnu.
 
 **Piste.** Décider avant le gel du format si l'`OpId` doit utiliser SHA-256 (ou SHA-3) pour
 garder une voie FIPS sans changer de version plus tard.
+
+**Statut final (gel du format v1, 2026-12-08) : traitée pour le format.** SHA-256 remplace BLAKE3
+pour l'`OpId`, le Merkle et les empreintes (D-087), avant le gel : la voie FIPS reste ouverte sans
+changer de version ; Ed25519 est dans FIPS 186-5. Le chiffrement, qui manquait aussi, est un
+prérequis de déploiement (D-089, D-097) ; le référentiel visé reste à vérifier.
 
 ## L-10 : `VerifiedOp::assume_verified` est publique
 
@@ -420,7 +450,7 @@ faire du surcoût par trame, comparé à Meshtastic signé et à iroh-docs, une 
 ## Audit : questionnaire de Heilmeier (2026-11-30)
 
 Verdict d'un examinateur (agent) : **continuer sous condition jusqu'au gel du format v1, puis
-décision formelle** ; confiance moyenne. Questions sans réponse : coût et durée ; aucun
+décision formelle** (condition levée au gel : cible D-080 atteinte, D-097) ; confiance moyenne. Questions sans réponse : coût et durée ; aucun
 critère d'abandon. Si la mesure invalide la niche : pivoter vers une spécification ouverte
 avec mesures publiées, ou contribuer à p2panda ou iroh-docs.
 

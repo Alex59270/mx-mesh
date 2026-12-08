@@ -296,11 +296,10 @@ Les 16 premiers octets de l'`OpId` d'un parent, qui le remplacent dans la forme 
 (D-084).
 _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
 
-**Format v1 provisoire** :
-Format de l'opération et de l'enveloppe produit par la tranche 1 ; modifiable sans
-compatibilité jusqu'à son gel à la fin de la tranche 2, contre un budget de trame de 200 o
-(D-033, D-034, D-046). La spécification normative du format v1 est `docs/FORMAT.md`
-(D-095).
+**Format v1** :
+Format de l'opération et de l'enveloppe, gelé à la fin de la tranche 2 contre un budget de
+trame de 200 o (D-033, D-034, D-046, D-097). Sa spécification normative est `docs/FORMAT.md`
+(D-095) ; une évolution du fil est une nouvelle version d'enveloppe (D-108).
 
 ## Lien et transport
 
@@ -581,10 +580,8 @@ théâtre ; répond à « la clé K est-elle autorisée pour une opération d'HL
 _À éviter_ : annuaire, liste blanche, trousseau
 
 **Opération de registre** :
-Enrôlement ou révocation : opération `state`, priorité `Flash`, sur l'entité
-`/{theatre}/_mx/state/key/{empreinte de la clé, 16 hexadécimaux minuscules}` (D-029,
-D-098). Contenu : `{0: 0, 2: clé}` pour un enrôlement, `{0: 1, 1: horizon, 2: clé}` pour une
-révocation (D-043, D-098).
+Enrôlement ou révocation : opération `state` de priorité `Flash` (D-029, D-098). Nom et contenu
+sur le fil : `docs/FORMAT.md` §9.
 
 **Enrôlement** :
 Opération de registre, signée par une clé d'administration, qui autorise une clé de nœud
