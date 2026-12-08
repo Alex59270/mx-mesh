@@ -2440,3 +2440,87 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     choisie au cadrage de la tranche 5 (#90) ; les deux formes laissent le format v1 intact.
 - **Alternatives écartées** : garder k révocations sans réexamen ; choisir FROST dès maintenant.
 - **Conséquences** : amende D-107 ; `docs/LIMITES.md` §L-3 et #90 sont mis à jour.
+
+## D-114 : périmètre du moteur minimal de la tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Contexte** : PLAN §1 annonce `mx-dag`, `mx-store-mem` et un `mx-engine` minimal ;
+  ARCHITECTURE §5 donne la forme visée des événements et des actions ; D-051 impose
+  l'identifiant de lien dès la tranche 3 ; aucun `Resolver` de production n'existe.
+- **Décision** :
+  - événements : `LocalWrite`, `FrameReceived`, `Tick`, `LinkUp`, `LinkDown`, avec
+    identifiant de lien ; actions : `Send` (avec identifiant de lien) et `Publish` ;
+  - pas d'ordonnanceur : une action `Send` par opération et par lien, une enveloppe par
+    trame ; le port `Scheduler` est branché en tranche 5. Fusion CRDT (tranche 4), garde
+    (tranche 5) et réconciliation (tranche 6) ne sont pas branchées ;
+  - réception : formes 0 à 5, avec un `Resolver` de production (dictionnaire de noms,
+    registre, journal) ; émission : forme 3 quand elle s'applique, sinon forme 0 ; les lots
+    (formes 1, 2, 4, 5) attendent l'ordonnanceur ;
+  - `Publish` d'une entité `state` porte le contenu et le HLC de l'opération qui vient d'être
+    insérée ; la tranche 4 y met l'état fusionné sans changer `EntityUpdate` ;
+  - les opérations de registre reçues (FORMAT §9) sont vérifiées, insérées puis admises au
+    registre (`Registry::admit`) ; le seuil k sur n reste à la tranche 5 (D-113) ;
+  - `mx-store-mem` implémente tout le port `Store`, `sync_keys` compris.
+- **Alternatives écartées** : une file FIFO derrière `Scheduler` dès la tranche 3 (le
+  remplissage de `next_frame` est le travail de la tranche 5, il serait écrit deux fois) ;
+  forme 0 seule à l'émission ; registre figé à la construction du moteur ; `Store` partiel.
+- **Conséquences** : L-10 est déjà fermée par `check-deps` (`xtask/src/calls.rs`) :
+  `docs/LIMITES.md` est mis à jour. Les tickets #137 et #145 (`mx-crypto`) font partie de la
+  tranche, sans dépendre du moteur ; #137 précède la mesure (D-119).
+
+## D-115 : couche trame de la tranche 3 : enveloppe et demande de parents
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Contexte** : le format v1 gelé (tag `format-v1`) ne définit que des enveloppes ; D-047
+  réserve 4 o à l'étiquette de trame, dont le format est fixé aux tranches 3 et 5.
+- **Décision** : la tranche 3 définit deux types de trame : la trame d'enveloppe et la
+  **demande de parents**. L'acquittement vient en tranche 5 avec la garde. La couche trame
+  est spécifiée dans une nouvelle section de `docs/FORMAT.md`, avec vecteurs ; elle ne
+  modifie aucun octet de l'enveloppe v1 et respecte la réserve de 4 o (D-047).
+- **Alternatives écartées** : enveloppe seule (un nœud qui a manqué une opération reste
+  bloqué jusqu'à la tranche 6) ; acquittement défini dès maintenant (dessiné avant son
+  besoin, contraire à D-051).
+- **Conséquences** : la section « Trame » de FORMAT est complétée en tranche 5.
+
+## D-116 : opérations en attente de parents : tampon borné, demande ciblée, relance
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Décision** : une opération valide dont un parent manque entre dans un tampon d'attente
+  de capacité configurable ; plein, il évince la plus ancienne. Une demande de parents part
+  vers le lien d'où l'opération est venue, puis est relancée sur `Tick` après un délai
+  configurable tant que le parent manque. Un scénario `mx-sim` avec pertes le vérifie.
+- **Alternatives écartées** : demande sans relance (une demande perdue bloque jusqu'à la
+  tranche 6) ; tampon non borné (une clé capturée remplit la mémoire, L-3).
+
+## D-117 : entité inactive : aucune opération depuis une durée configurable
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #125)
+- **Contexte** : le dictionnaire de noms évince d'abord les entités inactives (D-093), mais
+  rien n'appelle `deactivate`.
+- **Décision** : une entité est inactive quand le nœud n'a reçu, relayé ni écrit aucune de
+  ses opérations depuis une durée configurable, mesurée sur le temps de `Tick` ; le moteur
+  le vérifie à chaque `Tick` et appelle `deactivate`.
+- **Alternatives écartées** : une durée par classe ; report en tranche 4.
+
+## D-118 : équivoque : compteur dans le moteur, sans quota en tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #89)
+- **Décision** : le moteur compte, par auteur, les équivoques (plusieurs têtes concurrentes
+  d'un même auteur sur une même entité) ; le compteur est interrogeable et un scénario
+  `mx-sim` « clé capturée » le vérifie. Aucun quota de têtes et aucune action nouvelle en
+  tranche 3 ; le quota et la preuve transmissible pour la révocation sont cadrés en
+  tranche 5 avec #90.
+- **Alternatives écartées** : quota strict en tranche 3 (refuserait des branches légitimes
+  après une partition) ; action `Equivocation` relayée à l'hôte.
+- **Conséquences** : piste pour la tranche 5, la preuve d'équivoque formée de deux opérations
+  signées du même auteur sur les mêmes parents (`docs/recherche/t3-p2panda-willow.md`) ;
+  ni p2panda ni Willow ne détectent l'équivoque.
+
+## D-119 : protocole de la mesure d'insertion de la tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Décision** : la mesure de D-060 suit le chemin `FrameReceived` → insertion dans le store
+  mémoire ; forme 0 comparée aux formes 1 et 2 ouvertes, N = 1, 10, 50 ; ligne de base :
+  l'ouverture `mx-crypto` seule, pour isoler le surcoût du moteur ; plusieurs graines,
+  médiane et p99 dans `docs/RESULTATS.md`.
+- **Alternative écartée** : mesurer l'insertion dans `mx-dag` seule.
