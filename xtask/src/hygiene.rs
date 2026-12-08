@@ -35,7 +35,7 @@ pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<Str
     for member in &workspace.members {
         check_lints_and_unsafe(member, &mut violations)?;
         let needs_sans_io = CORE.contains(&member.name.as_str()) || member.name == "mx-sim";
-        let needs_library_errors = !matches!(member.name.as_str(), "matrix" | "mx-sim" | "xtask");
+        let needs_library_errors = !matches!(member.name.as_str(), "matrix" | "xtask");
         if needs_sans_io || needs_library_errors {
             let parsed_src = parse_src_files(member)?;
             if needs_sans_io {
