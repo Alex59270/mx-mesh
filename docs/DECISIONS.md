@@ -2524,3 +2524,16 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   l'ouverture `mx-crypto` seule, pour isoler le surcoût du moteur ; plusieurs graines,
   médiane et p99 dans `docs/RESULTATS.md`.
 - **Alternative écartée** : mesurer l'insertion dans `mx-dag` seule.
+
+## D-120 : `mx-sim` minimal dès la tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Contexte** : D-116 à D-118 demandent des scénarios à plusieurs nœuds ; PLAN §1 place
+  `mx-sim` et `mx-transport-sim` en tranche 6, et les deux crates sont vides.
+- **Décision** : la tranche 3 livre un `mx-sim` minimal (exécuteur à temps virtuel et graine
+  unique, N moteurs, scénarios écrits en Rust) et un `mx-transport-sim` minimal (un lien par
+  paire, perte et latence). La tranche 6 les étend (scénarios TOML, plusieurs liens par paire,
+  fenêtres de disponibilité D-055, mesures `mx-metrics`) sans les réécrire.
+- **Alternatives écartées** : un banc jetable dans les tests de `mx-engine` (écrit deux
+  fois) ; aucun test à plusieurs nœuds avant la tranche 6.
+- **Conséquences** : PLAN §1, lignes des tranches 3 et 6, mis à jour.
