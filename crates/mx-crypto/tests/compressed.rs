@@ -541,6 +541,64 @@ fn a_prefix_listed_twice_for_a_parent_signed_once_is_refused_at_decoding() {
     );
 }
 
+fn announcing_two_parents(unit: &CompressedUnit, first: OpId, second: OpId) -> CompressedUnit {
+    let Value::Array(mut fields) = Value::decode(&unit.encode()).expect("décodage") else {
+        panic!("tableau attendu");
+    };
+    fields[3] = Value::Array(vec![
+        Value::Bytes(first.prefix().0.to_vec()),
+        Value::Bytes(second.prefix().0.to_vec()),
+    ]);
+    CompressedUnit::decode(&Value::Array(fields).encode().expect("profondeur")).expect("décodage")
+}
+
+fn one_parent_signed_two_announced() -> (CompressedUnit, OpId, OpId, Operation) {
+    let (signed, other) = (OpId([0x33; 32]), OpId([0x44; 32]));
+    let op = state_with(vec![signed]);
+    let unit = compress(&sealed(&op)).expect("forme 0");
+    (
+        announcing_two_parents(&unit, signed, other),
+        signed,
+        other,
+        op,
+    )
+}
+
+#[test]
+fn a_resolver_giving_one_op_id_for_two_prefixes_cannot_open_a_unit_signed_with_one_parent() {
+    let (unit, signed, other, op) = one_parent_signed_two_announced();
+    let resolver = Fixed {
+        authors: vec![op.author()],
+        names: Vec::new(),
+        parents: HashMap::from([
+            (signed.prefix(), vec![signed]),
+            (other.prefix(), vec![signed]),
+        ]),
+    };
+    assert!(open_compressed(&unit, &resolver).is_err());
+}
+
+#[test]
+fn a_parent_candidate_that_does_not_start_with_its_prefix_is_ignored() {
+    let (unit, signed, other, op) = one_parent_signed_two_announced();
+    let resolver = Fixed {
+        authors: vec![op.author()],
+        names: Vec::new(),
+        parents: HashMap::from([
+            (signed.prefix(), vec![signed]),
+            (other.prefix(), vec![signed]),
+        ]),
+    };
+    assert_eq!(
+        open_compressed(&unit, &resolver).map(|_| ()),
+        Err(ResolveError::Unresolved {
+            name: None,
+            author: None,
+            parents: vec![other.prefix()],
+        })
+    );
+}
+
 const OBS_NAME_ID: [u8; 8] = [0xf1, 0x51, 0xff, 0x93, 0x25, 0xf1, 0xea, 0xe6];
 const STATE_NAME_ID: [u8; 8] = [0xf8, 0xe1, 0x0d, 0xb6, 0x64, 0x12, 0xf3, 0x2c];
 const OBS_SHORT: &str = "8a010348f151ff9325f1eae6801b019b76daa800000044e200fc090000582022222222222222222222222222222222222222222222222222222222222222225840c02ad5d8fb9ae4be9133feebcfdcc0120141d80c0980c78e77b08197b91d71813eb1c1aa7d9322987c460c27455c7ccea3e786b429fd7dcc0fbcbe0f1fc0b403";
