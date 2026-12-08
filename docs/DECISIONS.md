@@ -2541,3 +2541,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : un banc jetable dans les tests de `mx-engine` (écrit deux
   fois) ; aucun test à plusieurs nœuds avant la tranche 6.
 - **Conséquences** : PLAN §1, lignes des tranches 3 et 6, mis à jour.
+
+## D-121 : liste blanche de `mx-engine` ; `mx-store-mem` en dépendance de test du moteur
+
+- **Statut** : acceptée (2026-12-08, relecture de la PR #163, choix de l'utilisateur)
+- **Contexte** : D-035 donne une ligne de liste blanche par crate du cœur ; `mx-engine` déclare
+  ses premières dépendances avec #154. Ses tests utilisaient un double écrit à la main du port
+  `Store`, car la liste blanche de test n'admet que `proptest` (et `criterion` dans `mx-crypto`).
+- **Décision** :
+  - ligne de `mx-engine` (dépendances directes normales) : `mx-core`, `mx-ports`, `mx-crypto`,
+    `mx-registry`, `thiserror` ;
+  - dépendances de test de `mx-engine` : `proptest` et `mx-store-mem`. Les tests du moteur
+    tournent sur le store mémoire, déjà validé par la suite de contrat `Store` (#153).
+- **Alternatives écartées** : garder le double (il peut s'écarter du port) ; un double qui passe
+  lui aussi la suite de contrat (deux implémentations à maintenir pour un seul usage).
+- **Conséquences** : amende D-035 ; `xtask` (`check-deps`) est aligné dans la PR #163.
+  `mx-store-mem` n'appartient pas au cœur et reste hors des dépendances normales du moteur.
