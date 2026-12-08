@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use mx_core::{
     AuthorFingerprint, CodecError, CompressedBatch, CompressedBatchProof, CompressedOp, EntityName,
@@ -179,14 +179,18 @@ impl Candidates {
 
     /// Pour chaque parent de `entry`, ses candidats : ceux du résolveur, puis les `OpId` déjà
     /// choisis pour les entrées antérieures du lot qui commencent par le préfixe.
-    fn parent_choices(&self, entry: &CompressedOp, earlier: &[Option<OpId>]) -> Vec<Vec<OpId>> {
+    fn parent_choices(
+        &self,
+        entry: &CompressedOp,
+        earlier: &HashMap<ParentPrefix, Vec<OpId>>,
+    ) -> Vec<Vec<OpId>> {
         entry
             .parents()
             .iter()
             .map(|&prefix| {
                 let mut list = self.candidates_of(prefix).to_vec();
-                for id in earlier.iter().flatten() {
-                    if id.prefix() == prefix && !list.contains(id) {
+                for id in earlier.get(&prefix).into_iter().flatten() {
+                    if !list.contains(id) {
                         list.push(*id);
                     }
                 }
@@ -248,12 +252,25 @@ impl Candidates {
     }
 }
 
-/// Une combinaison en cours de construction : l'auteur choisi et, pour chaque entrée déjà
-/// traitée, l'opération et l'`OpId` choisis (`None` si l'entrée n'a pas pu être résolue).
+/// Une combinaison en cours de construction : l'auteur choisi, l'opération choisie pour chaque
+/// entrée déjà traitée (`None` si l'entrée n'a pas pu être résolue) et ces `OpId` rangés par
+/// préfixe, sans doublon.
+#[derive(Clone)]
 struct Partial {
     author: PublicKey,
     ops: Vec<Option<Operation>>,
-    ids: Vec<Option<OpId>>,
+    by_prefix: HashMap<ParentPrefix, Vec<OpId>>,
+}
+
+impl Partial {
+    fn push(&mut self, op: Operation) {
+        let id = op_id(&op);
+        let ids = self.by_prefix.entry(id.prefix()).or_default();
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+        self.ops.push(Some(op));
+    }
 }
 
 /// Ouvre un lot compressé : résout l'auteur commun puis chaque entrée dans l'ordre du fil,
@@ -327,14 +344,14 @@ pub fn open_compressed_batch(
         .map(|author| Partial {
             author,
             ops: Vec::new(),
-            ids: Vec::new(),
+            by_prefix: HashMap::new(),
         })
         .collect();
     let mut unresolved: BTreeMap<u32, UnresolvedEntry> = BTreeMap::new();
     for ((entry, candidates), position) in entries.iter().zip(&candidates).zip(0_u32..) {
         let choices: Vec<Vec<Vec<OpId>>> = frontier
             .iter()
-            .map(|partial| candidates.parent_choices(entry, &partial.ids))
+            .map(|partial| candidates.parent_choices(entry, &partial.by_prefix))
             .collect();
         let tries: Vec<usize> = choices
             .iter()
@@ -352,7 +369,7 @@ pub fn open_compressed_batch(
             return Err(BatchResolveError::TooManyCandidates { combinations });
         }
         let mut next = Vec::new();
-        for (partial, lists) in frontier.into_iter().zip(choices) {
+        for (mut partial, lists) in frontier.into_iter().zip(choices) {
             let missing_name = match entry.name() {
                 NameRef::Short(short) if candidates.names.is_empty() => Some(*short),
                 _ => None,
@@ -377,27 +394,30 @@ pub fn open_compressed_batch(
                 }
                 let mut skipped = partial;
                 skipped.ops.push(None);
-                skipped.ids.push(None);
                 next.push(skipped);
                 continue;
             }
             let slices: Vec<&[OpId]> = lists.iter().map(Vec::as_slice).collect();
+            let mut successors = Vec::new();
             for name in candidates
                 .names
                 .iter()
                 .filter(|name| name.class() == entry.class())
             {
                 for parents in combinations_of(&slices) {
-                    let op = entry.rebuild(name.clone(), partial.author, parents)?;
-                    let mut grown = Partial {
-                        author: partial.author,
-                        ops: partial.ops.clone(),
-                        ids: partial.ids.clone(),
-                    };
-                    grown.ids.push(Some(op_id(&op)));
-                    grown.ops.push(Some(op));
-                    next.push(grown);
+                    successors.push(entry.rebuild(name.clone(), partial.author, parents)?);
                 }
+            }
+            let mut successors = successors.into_iter().peekable();
+            while let Some(op) = successors.next() {
+                if successors.peek().is_none() {
+                    partial.push(op);
+                    next.push(partial);
+                    break;
+                }
+                let mut grown = partial.clone();
+                grown.push(op);
+                next.push(grown);
             }
         }
         frontier = next;
