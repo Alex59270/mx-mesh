@@ -1,0 +1,53 @@
+name: code-review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created, edited, deleted]
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+concurrency:
+  group: code-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  verdict:
+    name: analyse-verdict
+    if: github.event_name == 'pull_request' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      EVENT: ${{ github.event_name }}
+      PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verdict code-review sur la tête de la PR
+        shell: bash
+        run: |
+          head="$PR_HEAD"
+          if [ -z "$head" ]; then
+            head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          fi
+          gh api --paginate "repos/$REPO/issues/$PR/comments" > comments.json
+          code=0
+          cargo run --quiet -p xtask -- check-review --head "$head" --comments comments.json || code=$?
+          case "$code" in
+            0) state=success; description="verdict APPROUVE sur la tete de la PR" ;;
+            1) state=failure; description="aucun verdict APPROUVE sur la tete de la PR" ;;
+            *) state=error; description="verdict illisible" ;;
+          esac
+          if [ "$EVENT" = issue_comment ] || [ "$FROM_FORK" != true ]; then
+            gh api "repos/$REPO/statuses/$head" \
+              -f state="$state" -f context=code-review -f description="$description"
+          fi
+          if [ "$EVENT" = issue_comment ] && [ "$code" -eq 1 ]; then
+            exit 0
+          fi
+          exit "$code"

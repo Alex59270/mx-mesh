@@ -12,6 +12,7 @@ mod gate;
 mod guard_hook;
 mod hygiene;
 mod metadata;
+mod review;
 mod risk;
 mod rules;
 mod stamps;
@@ -34,7 +35,8 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      cargo run -p xtask -- stamp-ci\n       \
                      cargo run -p xtask -- stamp-review --author <modèle> \
                      --reviewer <modèle> --tier <low|med|high>\n       \
-                     cargo run -p xtask -- review-pack";
+                     cargo run -p xtask -- review-pack\n       \
+                     cargo run -p xtask -- check-review --head <sha> --comments <fichier>";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -47,6 +49,7 @@ enum Command {
     StampCi,
     StampReview,
     ReviewPack,
+    CheckReview,
 }
 
 impl Command {
@@ -61,6 +64,7 @@ impl Command {
             Self::StampCi => "stamp-ci",
             Self::StampReview => "stamp-review",
             Self::ReviewPack => "review-pack",
+            Self::CheckReview => "check-review",
         }
     }
 }
@@ -72,6 +76,12 @@ struct Options {
     /// défaut, sur demande pour un autre.
     require_core: bool,
     review: Option<ReviewArgs>,
+    verdict: Option<VerdictArgs>,
+}
+
+struct VerdictArgs {
+    head: String,
+    comments: String,
 }
 
 struct ReviewArgs {
@@ -110,6 +120,7 @@ fn standalone(command: Command, valid: bool) -> Option<Options> {
         manifest: PathBuf::new(),
         require_core: false,
         review: None,
+        verdict: None,
     })
 }
 
@@ -125,6 +136,18 @@ fn parse(args: &[&str]) -> Option<Options> {
         "status" => return standalone(Command::Status, rest.is_empty()),
         "stamp-ci" => return standalone(Command::StampCi, rest.is_empty()),
         "review-pack" => return standalone(Command::ReviewPack, rest.is_empty()),
+        "check-review" => {
+            let ["--head", head, "--comments", file] = rest else {
+                return None;
+            };
+            return Some(Options {
+                verdict: Some(VerdictArgs {
+                    head: (*head).to_owned(),
+                    comments: (*file).to_owned(),
+                }),
+                ..standalone(Command::CheckReview, true)?
+            });
+        }
         "stamp-review" => {
             let review = review_args(rest)?;
             return Some(Options {
@@ -154,6 +177,7 @@ fn parse(args: &[&str]) -> Option<Options> {
         manifest,
         require_core,
         review: None,
+        verdict: None,
     })
 }
 
@@ -171,6 +195,15 @@ fn main() -> ExitCode {
         Command::SetTier(level) => return risk::set_tier(level),
         Command::StampCi => return stamps::stamp_ci(),
         Command::ReviewPack => return stamps::review_pack(),
+        Command::CheckReview => {
+            return match &options.verdict {
+                Some(verdict) => review::check_review(&verdict.head, &verdict.comments),
+                None => {
+                    eprintln!("{USAGE}");
+                    ExitCode::from(2)
+                }
+            };
+        }
         Command::StampReview => {
             if let Some(review) = &options.review {
                 return stamps::stamp_review(&review.author, &review.reviewer, review.tier);
@@ -189,7 +222,8 @@ fn main() -> ExitCode {
         | Command::SetTier(_)
         | Command::StampCi
         | Command::StampReview
-        | Command::ReviewPack => Ok(Vec::new()),
+        | Command::ReviewPack
+        | Command::CheckReview => Ok(Vec::new()),
     });
     let violations = match checked {
         Ok(violations) => violations,
