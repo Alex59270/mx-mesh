@@ -197,6 +197,283 @@ sur le lot de N, non divisé par N).
   mesure sur une machine de bureau, sans cause identifiée dans le code.
 
 
+## Tranche 2 : surcoût après les leviers (D-080, D-096)
+
+### Verdict
+
+**La cible D-080 est atteinte** en régime établi, aucune hypothèse n'est invalidée. En signature
+unitaire, la forme compressée à identifiant court de nom fait **161 o** pour une `obs` de 64 o
+et **163 o** pour un `state` à 2 parents de 32 o (seuil 196 o : 35 o et 33 o de marge). Les
+estimations de D-088 (163 o et 165 o) sont tenues, à 2 o près en mieux. La ligne « nom complet »
+(D-096, D-092) tient aussi : l'`obs` de 64 o fait **175 o** avec le nom de référence (22 o) et
+**194 o** avec un nom de 40 o, le plus long permis (2 o de marge). Le `state` à 2 parents de
+32 o à nom complet fait 180 o (196 o avec un nom de 40 o, juste au seuil).
+
+Deux limites de la portée de ce verdict. Il vaut pour la forme **compressée** : la forme
+canonique, celle qui est signée et hachée (D-081), ne change pas de taille (206 o et 245 o,
+elle ne tient toujours pas). Et « régime établi » veut dire que le résolveur connaît déjà
+l'auteur, le nom et les parents extérieurs, par des tables de hachage : la mesure ne contient
+pas le coût d'un vrai journal ni d'un registre, ni le coût d'amorçage (premier message d'un
+auteur ou d'un nom, rattrapage), qui relève des tranches suivantes.
+
+### Ligne de base
+
+La tranche 1 (section précédente). Son commit `264e3f5` est **rejoué dans la même session**,
+sur la même machine, par le même script : les rapports « tranche 2 / tranche 1 » ne mélangent
+donc pas deux séances. Les tailles de la tranche 1 sont celles de la colonne « canonique ».
+
+### Conditions
+
+- Commit mesuré : `024d3dde18cf0eadf3d52feea1a97e1ae484daeb` (arbre propre, branche
+  `issue-87-mesure-tranche-2` rebasée sur `aa98c47` : D-105, D-083 et `docs/FORMAT.md` y sont).
+  Le commit suivant n'ajoute que ce fichier. Deux mesures précédentes, sur `47a6486` et sur
+  `5d2d8cb` (avant D-083, #131), donnent les mêmes tailles et les mêmes temps hors ouverture
+  (voir « Ce que les chiffres disent d'inattendu »). La branche a été rebasée trois fois :
+  `main` bougeait pendant le travail.
+- Machine, compilateur, `ed25519-dalek` : ceux de la tranche 1 (windows x86_64, 28 threads
+  logiques, `Intel64 Family 6 Model 183`, `rustc 1.100.0`, `fast` + `zeroize`, pas de `batch`).
+- Temps : 5 exécutions de 1 000 mesures, **une graine par exécution** (`0x07` à `0x0b` : le
+  signataire, donc la clé et les signatures, change d'une exécution à l'autre ; `0x07` est
+  la graine de la tranche 1) ; médiane et p99 sur les 5 000 mesures regroupées. Les mesures de
+  groupe sont divisées par N, comme en tranche 1. Le résolveur « régime établi » est une table
+  de hachage par auteur, par préfixe de parent, et le `NameDictionary` de `mx-crypto`.
+- **Épinglage (écart de méthode avec la tranche 1)** : sur ce processeur hybride, deux
+  tentatives sans épinglage ont vu le planificateur Windows déplacer le banc, au milieu de
+  l'exécution, sur un coeur lent : signature de 19 us à 107 us, ouverture de 47 us à 303 us (x5,6),
+  y compris pour le banc de la tranche 1 rejoué. Ces tentatives sont écartées. Le script lance
+  désormais le banc en priorité haute, épinglé sur un fil par coeur performant (masque `0x5555`,
+  `scripts/pin-windows.ps1`) ; les deux bancs (tranche 1 rejouée, tranche 2) sont mesurés ainsi. Sur une autre machine,
+  `MX_AFFINITY` doit être adapté ; hors Windows le script appelle `cargo bench` tel quel.
+- Rejeu : `scripts/mesures-tranche-2.sh` (écrit `target/mesures/tranche-2/tailles.txt`,
+  `temps.txt`, `temps-tranche-1.txt`), puis `scripts/comparer-temps.sh` (tableaux Markdown de
+  comparaison, tous les temps de la tranche 1 en regard). Durée : environ 15 minutes. Rien d'autre ne
+  doit tourner. Les tailles sont déterministes et vérifiées par `cargo test -p mx-crypto --test
+  surcout_compressed` ; chaque forme compressée est rouverte et comparée à l'opération d'origine
+  avant d'être comptée.
+- Périmètre des tableaux : le tableau complet des tailles (3 classes, 3 contenus, noms de 22/24 o et de
+  40 o, lots de 1, 10 et 50, preuves) est dans `tailles.txt` ; ne sont reproduits ici que les
+  opérations de D-033 qui servent au verdict (`obs` de 64 o) et les deux nouvelles (`state`
+  à 1 parent, `state` à 2 parents de 32 o).
+
+### Surcoût avant et après chaque levier
+
+Enveloppe en octets, en signature unitaire, nom de référence (22 o pour l'`obs`, 24 o pour le
+`state`). Chaque colonne retire le levier de son titre de la précédente ; l'ordre est celui de
+D-096. Les octets de chaque levier sont isolés par différence sur des `state` de 32 o à 0 et à
+2 parents (`state_with_parents`), puis la somme est comparée à la mesure de la forme complète
+(une colonne qui ne retombe pas sur la mesure est signalée « ÉCART » ; aucune ne l'est).
+
+| opération | avant (T1) | + SHA-256 (D-087) | + parents tronqués (D-085) | + empreinte d'auteur (D-084) | + identifiant court de nom (D-086) |
+|---|---|---|---|---|---|
+| `obs` 64 o, 0 parent | 206 | 206 | 206 | 175 | **161** |
+| `state` 32 o, 1 parent | 211 | 211 | 194 | 163 | 146 |
+| `state` 32 o, 2 parents | 245 | 245 | 211 | 180 | **163** |
+
+Octets retirés : SHA-256 **0 o** (le condensat reste de 32 o : le levier n'est pas un gain de
+taille, mais le changement qui précède les vecteurs régénérés) ; chaque parent tronqué **17 o**
+(le surcoût d'un parent passe de 34 o à 17 o) ; empreinte d'auteur, net de l'en-tête de la forme
+compressée, **31 o** ; identifiant court de nom **14 o** (nom de 22 o) à **17 o** (nom de 24 o),
+et surtout indépendant de la longueur du nom : 161 o que le nom en fasse 22 ou 40.
+
+### Tailles
+
+« tient » : enveloppe <= 196 o ; « trames » : ⌈enveloppe / 196⌉ pour un lot entier ; pour une
+preuve, surcoût médian sur les positions et enveloppe au maximum sur les positions.
+
+| classe | contenu (o) | nom | forme | N | enveloppe (o) | surcoût/op (o) | tient | trames |
+|---|---|---|---|---|---|---|---|---|
+| obs | 64 | ref | canonique (T1) | 1 | 206 | 142.0 | non | - |
+| obs | 64 | ref | compressée, nom complet | 1 | 175 | 111.0 | oui | - |
+| obs | 64 | ref | compressée, identifiant court | 1 | 161 | 97.0 | oui | - |
+| obs | 64 | 40 o | canonique (T1) | 1 | 225 | 161.0 | non | - |
+| obs | 64 | 40 o | compressée, nom complet | 1 | 194 | 130.0 | oui | - |
+| obs | 64 | 40 o | compressée, identifiant court | 1 | 161 | 97.0 | oui | - |
+| state | 32 | ref | canonique (T1) | 1 | 211 | 179.0 | non | - |
+| state | 32 | ref | compressée, nom complet | 1 | 163 | 131.0 | oui | - |
+| state | 32 | ref | compressée, identifiant court | 1 | 146 | 114.0 | oui | - |
+| state | 32 | 40 o | canonique (T1) | 1 | 227 | 195.0 | non | - |
+| state | 32 | 40 o | compressée, nom complet | 1 | 179 | 147.0 | oui | - |
+| state | 32 | 40 o | compressée, identifiant court | 1 | 146 | 114.0 | oui | - |
+| state2 | 32 | ref | canonique (T1) | 1 | 245 | 213.0 | non | - |
+| state2 | 32 | ref | compressée, nom complet | 1 | 180 | 148.0 | oui | - |
+| state2 | 32 | ref | compressée, identifiant court | 1 | 163 | 131.0 | oui | - |
+| state2 | 32 | 40 o | canonique (T1) | 1 | 261 | 229.0 | non | - |
+| state2 | 32 | 40 o | compressée, nom complet | 1 | 196 | 164.0 | oui | - |
+| state2 | 32 | 40 o | compressée, identifiant court | 1 | 163 | 131.0 | oui | - |
+| obs | 64 | ref | lot, nom complet | 1 | 177 | 113.0 | oui | 1 |
+| obs | 64 | ref | lot, identifiant court | 1 | 163 | 99.0 | oui | 1 |
+| obs | 64 | ref | preuve, nom complet | 1 | 179 | 115.0 | oui | - |
+| obs | 64 | ref | preuve, identifiant court | 1 | 165 | 101.0 | oui | - |
+| obs | 64 | ref | lot, nom complet | 10 | 1140 | 50.0 | non | 6 |
+| obs | 64 | ref | lot, identifiant court | 10 | 1000 | 36.0 | non | 6 |
+| obs | 64 | ref | preuve, nom complet | 10 | 315 | 251.0 | non | - |
+| obs | 64 | ref | preuve, identifiant court | 10 | 301 | 237.0 | non | - |
+| obs | 64 | ref | lot, nom complet | 50 | 5421 | 44.4 | non | 28 |
+| obs | 64 | ref | lot, identifiant court | 50 | 4721 | 30.4 | non | 25 |
+| obs | 64 | ref | preuve, nom complet | 50 | 385 | 320.0 | non | - |
+| obs | 64 | ref | preuve, identifiant court | 50 | 371 | 306.0 | non | - |
+| state2 | 32 | ref | lot, nom complet | 1 | 182 | 150.0 | oui | 1 |
+| state2 | 32 | ref | lot, identifiant court | 1 | 165 | 133.0 | oui | 1 |
+| state2 | 32 | ref | preuve, nom complet | 1 | 184 | 152.0 | oui | - |
+| state2 | 32 | ref | preuve, identifiant court | 1 | 167 | 135.0 | oui | - |
+| state2 | 32 | ref | lot, nom complet | 10 | 1190 | 87.0 | non | 7 |
+| state2 | 32 | ref | lot, identifiant court | 10 | 1020 | 70.0 | non | 6 |
+| state2 | 32 | ref | lot chaîné, identifiant court | 10 | 1020 | 70.0 | non | 6 |
+| state2 | 32 | ref | preuve, nom complet | 10 | 320 | 288.0 | non | - |
+| state2 | 32 | ref | preuve, identifiant court | 10 | 303 | 271.0 | non | - |
+| state2 | 32 | ref | lot, nom complet | 50 | 5671 | 81.4 | non | 29 |
+| state2 | 32 | ref | lot, identifiant court | 50 | 4821 | 64.4 | non | 25 |
+| state2 | 32 | ref | lot chaîné, identifiant court | 50 | 4821 | 64.4 | non | 25 |
+| state2 | 32 | ref | preuve, nom complet | 50 | 390 | 357.0 | non | - |
+| state2 | 32 | ref | preuve, identifiant court | 50 | 373 | 340.0 | non | - |
+
+Lecture : en unitaire, le surcoût passe de 142 o à 97 o pour l'`obs` (-32 %) et de 213 o à
+131 o pour le `state` à 2 parents (-38 %). Les lots et les preuves gagnent les mêmes octets par
+entrée, mais restent hors d'une trame dès N=10 : la compression ne change pas le constat de la
+tranche 1 sur ces deux formes. Un lot chaîné (chaque `state` a pour parent le précédent, D-104)
+fait la même taille qu'un lot dont les parents sont extérieurs (4 821 o à N=50 pour le
+`state` à 2 parents).
+
+### Temps de signature, de compression et d'ouverture
+
+Microsecondes, médiane et p99 sur 5 x 1 000 mesures (5 graines). Tranche 1 rejouée (T1) et
+tranche 2 (T2) dans la même séance, épinglées de la même façon. Un échantillon (le reste est dans
+`comparaison.md`, produit par `scripts/comparer-temps.sh`) :
+
+| opération | médiane T1 | médiane T2 | p99 T1 | p99 T2 |
+|---|---|---|---|---|
+| obs 64 o : signature unitaire (seal) | 18.70 | 18.50 | 22.30 | 22.00 |
+| obs 64 o : ouverture unitaire (open) | 47.00 | 50.90 | 51.50 | 55.30 |
+| obs 64 o : scellement lot entier, N=50 | 1.99 | 1.67 | 2.32 | 1.96 |
+| obs 64 o : ouverture lot entier, N=50 | 2.51 | 2.27 | 2.70 | 2.47 |
+| obs 64 o : scellement d'une preuve, lot N=50 | 93.70 | 77.20 | 112.10 | 88.30 |
+| obs 64 o : ouverture d'une preuve, lot N=50 | 49.30 | 52.30 | 53.80 | 56.70 |
+| state 32 o : signature unitaire (seal) | 18.80 | 18.70 | 22.40 | 22.20 |
+| state 32 o : ouverture unitaire (open) | 47.40 | 50.90 | 51.70 | 56.20 |
+| state 32 o : scellement lot entier, N=50 | 2.08 | 1.81 | 2.46 | 2.11 |
+| state 32 o : ouverture lot entier, N=50 | 2.59 | 2.35 | 3.09 | 2.51 |
+| state 32 o : scellement d'une preuve, lot N=50 | 95.90 | 81.20 | 124.20 | 93.90 |
+| state 32 o : ouverture d'une preuve, lot N=50 | 49.40 | 52.10 | 83.30 | 59.60 |
+
+Sur les 12 opérations unitaires (signature, ouverture) des six classes de la tranche 1 :
+
+- **signature : rapport T2 / T1 de 0,99** (18,5 à 18,9 us contre 18,6 à 19,1 us) : ni SHA-256 ni
+  les autres changements ne la touchent ;
+- **ouverture : rapport de 1,07 à 1,09** (50,8 à 51,4 us contre 46,8 à 47,6 us, soit +3,9 us,
+  +8 %), p99 de 0,74 à 1,09 (bruit). Une mesure faite sur `5d2d8cb` donnait 47,0 us : l'ouverture
+  s'est donc dégradée de 3,9 us entre ces deux arbres. La seule modification de `mx-crypto` qui
+  touche ce chemin est `36aec90` (D-083, #131) : `UsableKey` recomprime le point pour refuser un
+  encodage non canonique de la clé publique, à chaque ouverture. Cette attribution est la plus
+  probable (diff relu, un seul changement sur le chemin chaud) ; elle n'a pas été isolée par une
+  mesure avec et sans ce commit.
+
+Sur les 60 opérations de lot, de preuve et de vérification groupée, le rapport médian est de
+0,97 (de 0,73 à 1,09) et 30 sont plus rapides. Le scellement d'un lot entier de 50 `obs` de
+64 o passe de 1,99 us à 1,67 us, la preuve de 50 de 93,7 us à 77,2 us (rapports médians de
+0,85 et 0,84 sur toutes les classes à N=50) : c'est SHA-256 (D-087), qui remplace BLAKE3 dans
+le hachage des feuilles et des noeuds. Les **ouvertures** de preuve (rapport 1,05 à 1,07) et la
+vérification groupée (1,08) vérifient chaque signature et ont la même hausse que l'ouverture
+unitaire ; l'ouverture d'un lot entier, qui n'en vérifie qu'une, est à 0,79 (N=50).
+
+Les quatre variantes de la nouvelle classe `state` à 2 parents, sans équivalent en tranche 1 :
+
+| opération | médiane (us) | p99 (us) |
+|---|---|---|
+| state2 32 o : ouverture d'une preuve, lot N=10 | 52.00 | 56.50 |
+| state2 32 o : ouverture d'une preuve, lot N=50 | 52.30 | 56.60 |
+| state2 32 o : ouverture lot entier, N=10 | 6.48 | 7.00 |
+| state2 32 o : ouverture lot entier, N=50 | 2.44 | 2.65 |
+| state2 32 o : ouverture unitaire (open) | 51.10 | 55.70 |
+| state2 32 o : scellement d'une preuve, lot N=10 | 32.10 | 36.50 |
+| state2 32 o : scellement d'une preuve, lot N=50 | 86.20 | 97.80 |
+| state2 32 o : scellement lot entier, N=10 | 3.33 | 3.93 |
+| state2 32 o : scellement lot entier, N=50 | 1.89 | 2.20 |
+| state2 32 o : signature unitaire (seal) | 18.80 | 22.30 |
+| state2 32 o : vérification groupée open_all, N=10 | 51.42 | 52.88 |
+| state2 32 o : vérification groupée open_all, N=50 | 52.03 | 52.72 |
+
+Compression et ouverture des formes compressées, régime établi :
+
+| opération | médiane (us) | p99 (us) |
+|---|---|---|
+| obs 64 o : compression d'une preuve, nom court, lot N=10 | 0.40 | 0.50 |
+| obs 64 o : compression d'une preuve, nom court, lot N=50 | 0.40 | 0.50 |
+| obs 64 o : compression lot, nom court, N=10 | 0.24 | 0.29 |
+| obs 64 o : compression lot, nom court, N=50 | 0.24 | 0.28 |
+| obs 64 o : compression unitaire, nom complet | 0.20 | 0.30 |
+| obs 64 o : compression unitaire, nom court | 0.20 | 0.30 |
+| obs 64 o : ouverture compressée d'une preuve, nom court, lot N=10 | 53.90 | 58.40 |
+| obs 64 o : ouverture compressée d'une preuve, nom court, lot N=50 | 53.90 | 58.60 |
+| obs 64 o : ouverture compressée lot, nom court, N=10 | 8.21 | 8.79 |
+| obs 64 o : ouverture compressée lot, nom court, N=50 | 7.04 | 13.02 |
+| obs 64 o : ouverture compressée unitaire, nom complet | 51.30 | 55.70 |
+| obs 64 o : ouverture compressée unitaire, nom court | 51.30 | 57.10 |
+| state2 32 o : compression d'une preuve, nom court, lot N=10 | 0.50 | 0.80 |
+| state2 32 o : compression d'une preuve, nom court, lot N=50 | 0.40 | 0.50 |
+| state2 32 o : compression lot, nom court, N=10 | 0.32 | 0.38 |
+| state2 32 o : compression lot, nom court, N=50 | 0.28 | 0.34 |
+| state2 32 o : compression unitaire, nom complet | 0.20 | 0.30 |
+| state2 32 o : compression unitaire, nom court | 0.30 | 0.30 |
+| state2 32 o : ouverture compressée d'une preuve, nom court, lot N=10 | 54.20 | 91.10 |
+| state2 32 o : ouverture compressée d'une preuve, nom court, lot N=50 | 54.50 | 59.10 |
+| state2 32 o : ouverture compressée lot chaîné, nom court, N=10 | 9.64 | 14.37 |
+| state2 32 o : ouverture compressée lot chaîné, nom court, N=50 | 9.35 | 15.64 |
+| state2 32 o : ouverture compressée lot, nom court, N=10 | 9.79 | 10.74 |
+| state2 32 o : ouverture compressée lot, nom court, N=50 | 9.26 | 15.49 |
+| state2 32 o : ouverture compressée unitaire, nom complet | 52.00 | 56.50 |
+| state2 32 o : ouverture compressée unitaire, nom court | 52.10 | 58.80 |
+
+Lecture :
+
+- **La compression est négligeable** : 0,2 à 0,4 us par opération, soit moins de 2 % de la
+  signature (18,5 us). Ces valeurs sont à la résolution du chronomètre (`Instant`, 100 ns sous
+  Windows) : lire « moins d'une demi-microseconde ».
+- **L'ouverture unitaire compressée coûte celle de l'ouverture canonique** : 51,3 us (nom court
+  comme nom complet) pour l'`obs` de 64 o contre 50,9 us ; 52,0 à 52,1 us pour le `state` à 2
+  parents contre 51,1 us (+1 %). La résolution coûte une signature vérifiée (au plus 16,
+  D-102), pas davantage ici, puisqu'il n'y a pas de collision.
+- **L'ouverture d'une preuve compressée** : 53,9 us (`obs`) et 54,2 à 54,5 us (`state` à 2
+  parents) contre 52,3 us à N=50, soit +1,6 à +2,2 us (+3 à 4 %).
+- **L'ouverture d'un lot compressé est plus lente que celle d'un lot canonique** : 8,2 à
+  9,8 us par entrée à N=10 contre 6,3 à 6,5 us (1,3 à 1,5 fois), 7,0 à 9,3 us à N=50 contre 2,3
+  à 2,4 us (3,0 à 3,9 fois). Le canonique amortit la vérification de la signature sur le lot ;
+  le compressé ne baisse pas avec N, ce qui désigne un coût par entrée (résolution, D-104). La
+  cause n'a pas été isolée. Ce coût reste très inférieur à l'ouverture unitaire (51 us).
+
+### Les quatre chiffres clés
+
+1. **Surcoût par opération** : `obs` de 64 o, 206 o (142 o de surcoût) en canonique, **161 o
+   (97 o)** en compressé à identifiant court, 175 o (111 o) à nom complet. `state` à 2 parents de
+   32 o : 245 o (213 o), **163 o (131 o)**, 180 o (148 o). Verdict D-080 : atteinte.
+2. **Octets de rattrapage** : non mesurés (hors périmètre de la tranche 2 ; D-096 ne les
+   demande pas). Aucun chiffre n'est avancé. Seul le coût d'amorçage est connu qualitativement :
+   le premier message d'un auteur ou d'un nom est en forme complète (nom complet 175 o, nom de
+   40 o 194 o).
+3. **Délai Flash sous charge** : non mesuré (hors périmètre). Le coût CPU de la tranche 2 est
+   presque le même que celui de la tranche 1 : signature 18,5 us, ouverture 50,9 us (47,0 us avant le contrôle de canonicité de la clé,
+   voir plus bas), compression inférieure à 0,5 us (médianes, `obs` de 64 o).
+4. **Pertes et reconvergence HYDRIS seul vs avec la brique** : non mesurées (hors
+   périmètre). Aucun chiffre n'est avancé.
+
+### Ce que les chiffres disent d'inattendu
+
+- **Le levier SHA-256 ne retire aucun octet** (D-087 : même longueur de condensat). Son effet
+  est sur le temps (scellement des lots et des preuves plus rapide de 15 %), pas sur la taille.
+- **La marge des cas les plus longs est faible** : `obs` de 64 o à nom complet de 40 o, 194 o
+  (2 o de marge) ; `state` à 2 parents de 64 o, 195 o (1 o de marge) en forme courte. Au-delà,
+  ces formes ne tiennent plus : la cible D-080 est atteinte pour 32 et 64 o, pas pour 256 o
+  (354 o pour une `obs`).
+- **L'ouverture a perdu 3,9 us (+8 %) entre deux arbres de la tranche** : de 47,0 us à 50,9 us,
+  probablement par le contrôle de canonicité de la clé publique (D-083, #131), qui dépasse le gain
+  de SHA-256 sur l'ouverture d'une preuve (1,05 à 1,07 fois T1). Le coût est mesuré, pas jugé : il est petit devant la
+  cible de la tranche (taille), mais il s'ajoute à chaque ouverture.
+- **L'ouverture d'un lot compressé** ne s'amortit pas avec N : 3,0 à 3,9 fois celle d'un lot
+  canonique à N=50.
+- **Méthode** : sans épinglage des coeurs, la mesure de temps est inexploitable sur ce
+  processeur hybride (x5 en cours d'exécution, y compris sur le commit de la tranche 1). Les
+  temps de la tranche 1 de ce fichier n'ont pas ce défaut, leur séance étant restée sur les
+  coeurs rapides, et la nouvelle mesure de la tranche 1 les confirme à moins de 2 % en unitaire.
+
 ## Tranche 2 : essai jetable de l'en-tête Zenoh (D-048)
 
 ### Constat

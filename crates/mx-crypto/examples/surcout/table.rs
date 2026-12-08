@@ -27,6 +27,12 @@ pub(crate) struct Share {
     den: usize,
 }
 
+impl Share {
+    pub(crate) const fn new(num: usize, den: usize) -> Self {
+        Self { num, den }
+    }
+}
+
 impl fmt::Display for Share {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let tenths = self
@@ -63,6 +69,7 @@ pub(crate) fn rows() -> Result<Vec<Row>, SealError> {
             let unit = match kind {
                 Kind::Obs => reference::obs(content_len),
                 Kind::State => reference::state(content_len),
+                Kind::State2 => reference::unit(Kind::State2, content_len),
             };
             let envelope_len = seal(&unit, &signer)?.encode().len();
             rows.push(Row {
@@ -126,7 +133,7 @@ pub(crate) fn rows() -> Result<Vec<Row>, SealError> {
 
 /// Les deux valeurs centrales d'une suite triée non vide (la même deux fois si le nombre
 /// de valeurs est impair).
-fn middle(sorted: &[usize]) -> (usize, usize) {
+pub(crate) fn middle(sorted: &[usize]) -> (usize, usize) {
     let half = sorted.len() / 2;
     let high = sorted.get(half).copied().unwrap_or(0);
     let low = if sorted.len().is_multiple_of(2) {
@@ -157,10 +164,7 @@ pub(crate) fn render(rows: &[Row]) -> String {
          ------ ------- ------ -- ---------- ----------- ---- ------ ------\n",
     );
     for row in rows {
-        let kind = match row.kind {
-            Kind::Obs => "obs",
-            Kind::State => "state",
-        };
+        let kind = row.kind.label();
         let form = match row.form {
             Form::Unit => "unit",
             Form::Batch => "lot",

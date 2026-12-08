@@ -2,8 +2,16 @@
 
 use mx_crypto::{seal, seal_batch, seal_batch_proof};
 
+#[expect(
+    dead_code,
+    reason = "fichier partagé : chaque consommateur en lit une partie"
+)]
 #[path = "../examples/surcout/reference.rs"]
 mod reference;
+#[expect(
+    dead_code,
+    reason = "fichier partagé : chaque consommateur en lit une partie"
+)]
 #[path = "../examples/surcout/table.rs"]
 mod table;
 
