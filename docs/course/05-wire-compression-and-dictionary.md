@@ -40,6 +40,10 @@ To open a compressed envelope, `mx-crypto` queries `Resolver` — a **pure trait
 - **Internal batch parents (D-104)**: in form 4, entry `i` may cite an earlier entry `0..i` of the same batch as a parent. Opening walks entries in wire order, unions already-rebuilt `OpId`s from `0..i` into the parent candidates of each partial combination, and enforces the same global cap of 16 across the frontier.
 - **Error precedence**: structural decoding errors come first (plus `Shape` on an empty batch). In forms 3 and 5, `Unresolved` (listing every missing reference without verifying) comes before `TooManyCandidates` (without verifying), then `Operation` on rebuild, and finally `InvalidSignature` if no combination verifies. In form 4, `MixedAuthors` is checked first, then an empty `authors` list immediately returns `Unresolved`; after that, exceeding `MAX_RESOLUTION_TRIES` (on authors or inside the entry-by-entry loop) cuts immediately with `TooManyCandidates` (without verifying) before the final `Unresolved` collected across entries, and finally `InvalidSignature` if no complete combination verifies.
 
+## Did it work?
+
+Yes, in steady state, once the receiver already knows the author, the name and the outside parents: both reference operations fit, with about 35 bytes to spare. The exact sizes, and what the measurement does not cover yet (the cost of a first message from a new author or name), are in `docs/RESULTATS.md`, slice 2 section. The canonical form, the one that is signed and hashed, did not shrink: only the wire got smaller. With that result, format v1 was frozen (`docs/FORMAT.md` §10, git tag `format-v1`): any later byte change is a new version, never an edit of v1.
+
 ## In the code
 
 - `crates/mx-core/src/compressed.rs`: `AuthorFingerprint`, `ShortNameId`, `NameRef`, `ParentPrefix`, `Resolver`, `CompressedOp`, `CompressedUnit`, `CompressedBatch`, `CompressedBatchProof`.

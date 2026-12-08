@@ -1,7 +1,7 @@
 # Format v1 : spécification normative
 
-> Statut : **normatif, format v1 gelé** (D-034, D-097). Commit de référence : `11b1a2f13a74c815870cb448173c6923441d2be2`, dont
-> le code sur le fil est celui que décrit ce document ; le gel ne modifie aucun octet sur le fil.
+> Statut : **normatif, format v1 gelé** (D-034, D-097). Référence : le tag `format-v1`, posé sur
+> le commit de fusion du gel (PR #142) ; le gel ne modifie aucun octet sur le fil.
 > Les versions d'opération et d'enveloppe valent 1 et sont figées : toute modification du fil est
 > une nouvelle version d'enveloppe, que le décodeur v1 refuse (§3, D-108). Ce document décrit ce
 > que fait le code fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut
@@ -450,6 +450,23 @@ Contenu (`bstr(32)` : clé Ed25519 visée, d'empreinte égale à celle du nom ; 
 
 Toute autre map, tout autre type, une clé de longueur différente de 32 o ou une clé faible est
 refusé. Le sens de l'horizon et la décision d'autorisation sont ceux de `Registry::is_authorized`.
+
+## 10. Gel et évolution
+
+Le format v1 est **gelé** : la version d'opération (1, §2.3) et la version d'enveloppe (1,
+§3, commune aux six formes) ne changent plus, et tout ce qui part sur le fil est figé :
+formes 0 à 5, contextes et fonction de hachage (§4), forme compressée (§5), règle de
+vérification (§6), borne de candidats (§7), contenus du registre (§9). Un octet d'une de ces
+règles qui change est une **nouvelle version**, jamais une modification de v1.
+
+- Un décodeur v1 juge la version d'abord et refuse toute version inconnue par
+  `CodecError::UnsupportedVersion`, pour chacune des six formes, sans paniquer (D-108).
+- Un chiffrement d'en-tête propre à mx serait une version d'enveloppe v2 ; v1 ne réserve ni
+  champ ni octet pour lui (D-089, D-108).
+- Un seuil k sur n pour la révocation d'une clé d'administration ne change pas le fil
+  (D-107, D-113).
+- Une autre primitive (hachage, signature) passe aussi par une nouvelle version ; la voie
+  post-quantique est au §8.
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence
 

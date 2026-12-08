@@ -104,7 +104,7 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 | Slice | Content | Status |
 |---|---|---|
 | 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
-| 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | in progress (PRD #75): primitives implemented, `docs/FORMAT.md` written; final slice 2 measurement (D-080, D-096) remains before freezing format v1 |
+| 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | done: the target is met in compressed form (`docs/RESULTATS.md`), and format v1 is **frozen** (git tag `format-v1`, `docs/FORMAT.md` §10) |
 | 3 to 6 | Log, CRDT, priorities and custody, reconciliation and simulator | to come |
 | 11, 7, 8 | Link supervision, disk storage, Zenoh transport | to come |
 | 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
