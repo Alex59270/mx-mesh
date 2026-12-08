@@ -2,9 +2,7 @@
 //! fil, avec une erreur typée et sans paniquer. La version est jugée avant le reste : un corps
 //! absurde ne change pas le verdict.
 
-use mx_core::{
-    CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, Envelope, Value,
-};
+use mx_core::{CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, Envelope, Value};
 use proptest::prelude::*;
 
 fn with_version(version: u64, form: u64) -> Vec<u8> {
