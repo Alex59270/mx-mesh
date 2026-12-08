@@ -1,6 +1,6 @@
 # Résultats des mesures
 
-## Tranche 1 : surcoût du format v1 provisoire (D-033, D-037)
+## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
 
 ### Verdict
 

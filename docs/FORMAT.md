@@ -1,8 +1,11 @@
 # Format v1 : spécification normative
 
-> Statut : **normatif**, gel du format v1 (D-034, D-095). Ce document décrit ce que fait le
-> code fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut à
-> signaler, pas une licence. Les mots DOIT, NE DOIT PAS et PEUT ont le sens de la RFC 2119.
+> Statut : **normatif, format v1 gelé** (D-034, D-097). Commit de référence : `11b1a2f13a74c815870cb448173c6923441d2be2`, dont
+> le code sur le fil est celui que décrit ce document ; le gel ne modifie aucun octet sur le fil.
+> Les versions d'opération et d'enveloppe valent 1 et sont figées : toute modification du fil est
+> une nouvelle version d'enveloppe, que le décodeur v1 refuse (§3, D-108). Ce document décrit ce
+> que fait le code fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut
+> à signaler, pas une licence. Les mots DOIT, NE DOIT PAS et PEUT ont le sens de la RFC 2119.
 > Les `D-NNN` renvoient à [DECISIONS.md](DECISIONS.md), les `L-n` à [LIMITES.md](LIMITES.md).
 > Les exemples hexadécimaux de l'annexe A sont relus par un test
 > (`crates/mx-crypto/tests/format_md.rs`).
@@ -22,7 +25,8 @@ Rust. Il couvre six formes sur le fil :
 | 5 | lot avec preuve, forme compressée | §5.4 |
 
 Sources du code : `crates/mx-core/src/{value,operation,envelope,compressed}.rs`,
-`crates/mx-crypto/src/{unit,hash,merkle,batch,compressed,compressed_batch,names}.rs`.
+`crates/mx-crypto/src/{unit,hash,merkle,batch,compressed,compressed_batch,names}.rs`,
+`crates/mx-registry/src/lib.rs` (§9).
 
 Vecteurs de référence commités (valeurs que doit retrouver toute implémentation) :
 
@@ -422,6 +426,30 @@ est nécessaire. La voie envisagée, non implémentée, est :
 
 Il n'y a pas d'octet d'algorithme réservé dans v1. Les signatures à état (LMS, XMSS) sont
 écartées : une clé d'état copiée sur un nœud capturé permet de forger.
+
+## 9. Opérations de registre
+
+Le registre d'un théâtre (`mx-registry`) ne retient que des opérations ordinaires (§2.3, forme 0
+ou compressée) de nature particulière. Elles ne changent rien au fil : seul compte ce qui suit.
+
+| Champ | Valeur imposée |
+|---|---|
+| nom | `/{théâtre}/_mx/state/key/{empreinte}` : théâtre de 1 à 8 o (segment du §2.2), cellule `_mx`, type `key`, `empreinte` = 16 hexadécimaux minuscules de la clé visée (`mx/v1/key-name`, §4.1) ; le nom complet tient donc dans 40 o |
+| classe | `state` (1) |
+| priorité | `Flash` (2) |
+| auteur | une clé de l'ancre de confiance du théâtre (clés d'administration) |
+| parents | ignorés à l'admission |
+| contenu | `map` CBOR canonique à clés entières, ci-dessous |
+
+Contenu (`bstr(32)` : clé Ed25519 visée, d'empreinte égale à celle du nom ; `uint` : HLC brut, §2.4) :
+
+| Opération | Contenu | Remarque |
+|---|---|---|
+| enrôlement | `{0: 0, 2: bstr(32)}` | refusé si la clé visée est une clé d'administration |
+| révocation | `{0: 1, 1: uint, 2: bstr(32)}` | la clé `1` est l'horizon de révocation ; une révocation PEUT viser une clé d'administration |
+
+Toute autre map, tout autre type, une clé de longueur différente de 32 o ou une clé faible est
+refusé. Le sens de l'horizon et la décision d'autorisation sont ceux de `Registry::is_authorized`.
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence
 
