@@ -169,6 +169,21 @@ Opération, son `OpId` et son attestation, après vérification ; seul type admi
 ce que contrôle `xtask` (D-025, D-035, D-041).
 _À éviter_ : `SignedOp` (type supprimé, D-041), opération signée
 
+**Opération en attente** :
+Opération vérifiée dont au moins un parent manque au nœud ; elle attend ses parents avant
+d'entrer dans le journal (D-116).
+_À éviter_ : opération orpheline, opération pendante
+
+**Équivoque** :
+Plusieurs têtes concurrentes d'un même auteur sur une même entité. Un écrivain honnête n'en
+produit pas : c'est l'indice d'une clé capturée ou dupliquée (L-3, D-118).
+_À éviter_ : fork, conflit (un conflit entre auteurs différents est normal)
+
+**Entité inactive** :
+Entité dont le nœud n'a reçu, relayé ni écrit aucune opération depuis une durée
+configurable (D-117).
+_À éviter_ : entité morte, entité expirée
+
 ## Temps
 
 **HLC** (`Hlc`) :
@@ -341,8 +356,14 @@ _À éviter_ : trame utile, MTU, taille de trame (ambigu avec la trame de lien)
 **Étiquette de trame** :
 Octets que mx place en tête de chaque trame pour que le récepteur sache ce qu'elle
 contient (enveloppe, message de réconciliation, acquittement…). Format fixé aux tranches 3
-et 5 ; au plus 4 o pour une trame qui porte une seule enveloppe (D-047).
+et 5 ; au plus 4 o pour une trame qui porte une seule enveloppe (D-047). La tranche 3
+définit la trame d'enveloppe et la demande de parents (D-115).
 _À éviter_ : en-tête de trame (ambigu avec l'en-tête de transport), type de message
+
+**Demande de parents** :
+Trame par laquelle un nœud demande à un voisin les opérations qui manquent à une opération
+en attente (D-115, D-116).
+_À éviter_ : requête, demande ciblée seule
 
 **Réserve d'étiquette de trame** :
 Les 4 o du budget de trame réservés à l'étiquette de trame quand on juge si une enveloppe

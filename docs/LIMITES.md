@@ -27,7 +27,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-7 | Réconciliation par plages : allers-retours sous forte latence | faible | nouvelle ; **reportée** (D-082) | 6 |
 | L-8 | Règle de vérification Ed25519 non spécifiée pour d'autres implémentations | faible | nouvelle ; **close** (D-083) | 2 |
 | L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) ; **traitée** pour le format (D-087) | 15 |
-| L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle | 3 |
+| L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle ; **traitée** par `check-deps` (D-035) | 3 |
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
 | L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
 
@@ -383,6 +383,10 @@ peut fabriquer une opération « vérifiée ».
 **Pistes.** Restreindre la construction à `mx-crypto` (jeton de capacité, type scellé, ou
 déplacer `VerifiedOp` dans `mx-crypto`) ; à défaut, un contrôle `xtask` qui interdit l'appel
 hors de `mx-crypto` et des tests.
+
+**Statut.** Traitée par D-035, constat de D-114 : `xtask check-deps` (`xtask/src/calls.rs`) refuse tout appel à
+`assume_verified` hors de `mx-crypto/src` et du code de test. Le type scellé reste possible
+si ce contrôle se révèle insuffisant.
 
 ## L-11 : un hook `PreToolUse` qui échoue laisse passer l'outil
 

@@ -75,7 +75,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-006 : DAG par entité, pas DAG global
 
-- **Statut** : proposée
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, D-114)
 - **Contexte** : si `parents` référence les têtes globales du nœud, une opération `Flash`
   dépend causalement d'opérations `Routine` sans rapport. Elle ne peut alors être
   appliquée qu'après elles : c'est une inversion de priorité structurelle, aggravée sur
@@ -680,7 +680,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-035 : règle de dépendance vérifiée par un crate `xtask`, liste blanche et liste noire
 
-- **Statut** : acceptée (questions/02, Q1)
+- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121
 - **Contexte** : D-017 fait de la règle de dépendance une liste blanche de crates externes
   par crate du cœur ; D-025 demande de contrôler les appelants de
   `VerifiedOp::assume_verified`. `cargo deny` ne sait pas faire ce second contrôle et
@@ -2333,7 +2333,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-109 : le verdict de relecture est posté en commentaire de la pull request
 
-- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C)
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122
 - **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
   visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
   Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
@@ -2440,3 +2440,135 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     choisie au cadrage de la tranche 5 (#90) ; les deux formes laissent le format v1 intact.
 - **Alternatives écartées** : garder k révocations sans réexamen ; choisir FROST dès maintenant.
 - **Conséquences** : amende D-107 ; `docs/LIMITES.md` §L-3 et #90 sont mis à jour.
+
+## D-114 : périmètre du moteur minimal de la tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Contexte** : PLAN §1 annonce `mx-dag`, `mx-store-mem` et un `mx-engine` minimal ;
+  ARCHITECTURE §5 donne la forme visée des événements et des actions ; D-051 impose
+  l'identifiant de lien dès la tranche 3 ; aucun `Resolver` de production n'existe.
+- **Décision** :
+  - événements : `LocalWrite`, `FrameReceived`, `Tick`, `LinkUp`, `LinkDown`, avec
+    identifiant de lien ; actions : `Send` (avec identifiant de lien) et `Publish` ;
+  - pas d'ordonnanceur : une action `Send` par opération et par lien, une enveloppe par
+    trame ; le port `Scheduler` est branché en tranche 5. Fusion CRDT (tranche 4), garde
+    (tranche 5) et réconciliation (tranche 6) ne sont pas branchées ;
+  - réception : formes 0 à 5, avec un `Resolver` de production (dictionnaire de noms,
+    registre, journal) ; émission : forme 3 quand elle s'applique, sinon forme 0 ; les lots
+    (formes 1, 2, 4, 5) attendent l'ordonnanceur ;
+  - `Publish` d'une entité `state` porte le contenu et le HLC de l'opération qui vient d'être
+    insérée ; la tranche 4 y met l'état fusionné sans changer `EntityUpdate` ;
+  - les opérations de registre reçues (FORMAT §9) sont vérifiées, insérées puis admises au
+    registre (`Registry::admit`) ; le seuil k sur n reste à la tranche 5 (D-113) ;
+  - `mx-store-mem` implémente tout le port `Store`, `sync_keys` compris.
+- **Alternatives écartées** : une file FIFO derrière `Scheduler` dès la tranche 3 (le
+  remplissage de `next_frame` est le travail de la tranche 5, il serait écrit deux fois) ;
+  forme 0 seule à l'émission ; registre figé à la construction du moteur ; `Store` partiel.
+- **Conséquences** : L-10 est déjà fermée par `check-deps` (`xtask/src/calls.rs`) :
+  `docs/LIMITES.md` est mis à jour. Les tickets #137 et #145 (`mx-crypto`) font partie de la
+  tranche, sans dépendre du moteur ; #137 précède la mesure (D-119).
+
+## D-115 : couche trame de la tranche 3 : enveloppe et demande de parents
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Contexte** : le format v1 gelé (tag `format-v1`) ne définit que des enveloppes ; D-047
+  réserve 4 o à l'étiquette de trame, dont le format est fixé aux tranches 3 et 5.
+- **Décision** : la tranche 3 définit deux types de trame : la trame d'enveloppe et la
+  **demande de parents**. L'acquittement vient en tranche 5 avec la garde. La couche trame
+  est spécifiée dans une nouvelle section de `docs/FORMAT.md`, avec vecteurs ; elle ne
+  modifie aucun octet de l'enveloppe v1 et respecte la réserve de 4 o (D-047).
+- **Alternatives écartées** : enveloppe seule (un nœud qui a manqué une opération reste
+  bloqué jusqu'à la tranche 6) ; acquittement défini dès maintenant (dessiné avant son
+  besoin, contraire à D-051).
+- **Conséquences** : la section « Trame » de FORMAT est complétée en tranche 5.
+
+## D-116 : opérations en attente de parents : tampon borné, demande ciblée, relance
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Décision** : une opération valide dont un parent manque entre dans un tampon d'attente
+  de capacité configurable ; plein, il évince la plus ancienne. Une demande de parents part
+  vers le lien d'où l'opération est venue, puis est relancée sur `Tick` après un délai
+  configurable tant que le parent manque. Un scénario `mx-sim` avec pertes le vérifie.
+- **Alternatives écartées** : demande sans relance (une demande perdue bloque jusqu'à la
+  tranche 6) ; tampon non borné (une clé capturée remplit la mémoire, L-3).
+
+## D-117 : entité inactive : aucune opération depuis une durée configurable
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #125)
+- **Contexte** : le dictionnaire de noms évince d'abord les entités inactives (D-093), mais
+  rien n'appelle `deactivate`.
+- **Décision** : le seuil d'inactivité (voir « Entité inactive », GLOSSARY) est une durée
+  configurable, mesurée sur le temps de `Tick` ; le moteur le vérifie à chaque `Tick` et
+  appelle `deactivate`.
+- **Alternatives écartées** : une durée par classe ; report en tranche 4.
+
+## D-118 : équivoque : compteur dans le moteur, sans quota en tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #89)
+- **Décision** : le moteur compte, par auteur, les équivoques (GLOSSARY) ; le compteur est interrogeable et un scénario
+  `mx-sim` « clé capturée » le vérifie. Aucun quota de têtes et aucune action nouvelle en
+  tranche 3 ; le quota et la preuve transmissible pour la révocation sont cadrés en
+  tranche 5 avec #90.
+- **Alternatives écartées** : quota strict en tranche 3 (refuserait des branches légitimes
+  après une partition) ; action `Equivocation` relayée à l'hôte.
+- **Conséquences** : piste pour la tranche 5, la preuve d'équivoque formée de deux opérations
+  signées du même auteur sur les mêmes parents (`docs/recherche/t3-p2panda-willow.md`) ;
+  ni p2panda ni Willow ne détectent l'équivoque.
+
+## D-119 : protocole de la mesure d'insertion de la tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Décision** : la mesure de D-060 suit le chemin `FrameReceived` → insertion dans le store
+  mémoire ; forme 0 comparée aux formes 1 et 2 ouvertes, N = 1, 10, 50 ; ligne de base :
+  l'ouverture `mx-crypto` seule, pour isoler le surcoût du moteur ; plusieurs graines,
+  médiane et p99 dans `docs/RESULTATS.md`.
+- **Alternative écartée** : mesurer l'insertion dans `mx-dag` seule.
+
+## D-120 : `mx-sim` minimal dès la tranche 3
+
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Contexte** : D-116 à D-118 demandent des scénarios à plusieurs nœuds ; PLAN §1 place
+  `mx-sim` et `mx-transport-sim` en tranche 6, et les deux crates sont vides.
+- **Décision** : la tranche 3 livre un `mx-sim` minimal (exécuteur à temps virtuel et graine
+  unique, N moteurs, scénarios écrits en Rust) et un `mx-transport-sim` minimal (un lien par
+  paire, perte et latence). La tranche 6 les étend (scénarios TOML, plusieurs liens par paire,
+  fenêtres de disponibilité D-055, mesures `mx-metrics`) sans les réécrire.
+- **Alternatives écartées** : un banc jetable dans les tests de `mx-engine` (écrit deux
+  fois) ; aucun test à plusieurs nœuds avant la tranche 6.
+- **Conséquences** : PLAN §1, lignes des tranches 3 et 6, et ARCHITECTURE §4.1, lignes
+  `mx-sim` et `mx-transport-sim`, mis à jour.
+
+## D-121 : listes blanches de `mx-dag` et `mx-engine` ; `mx-store-mem` en dépendance de test
+
+- **Statut** : acceptée (2026-12-08, relecture de la PR #163, choix de l'utilisateur)
+- **Contexte** : D-035 donne une ligne de liste blanche par crate du cœur ; `mx-engine` déclare
+  ses premières dépendances avec #154, `mx-dag` avec #155. Ses tests utilisaient un double écrit à la main du port
+  `Store`, car la liste blanche de test n'admet que `proptest` (et `criterion` dans `mx-crypto`).
+- **Décision** :
+  - ligne de `mx-dag` (dépendances directes normales) : `mx-core`, `mx-ports`, `thiserror` ;
+  - ligne de `mx-engine` : `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`,
+    `thiserror` ;
+  - dépendances de test de `mx-engine` et de `mx-dag` : `proptest` et `mx-store-mem`. Leurs tests
+    tournent sur le store mémoire, déjà validé par la suite de contrat `Store` (#153).
+- **Alternatives écartées** : garder le double (il peut s'écarter du port) ; un double qui passe
+  lui aussi la suite de contrat (deux implémentations à maintenir pour un seul usage).
+- **Conséquences** : amende D-035 ; `xtask` (`check-deps`) est aligné par #163 (`mx-engine`) et
+  #155 (`mx-dag`). `mx-store-mem` n'appartient pas au cœur et reste hors des dépendances
+  normales.
+
+## D-122 : un statut de commit `code-review` vérifie le verdict de relecture
+
+- **Statut** : acceptée (2026-12-08, retro des tranches 1 et 2, #147 et #165)
+- **Contexte** : D-109 fait poster le verdict en commentaire de la PR, sans rien qui le vérifie ;
+  11 PR ont été fusionnées sans verdict visible.
+- **Décision** : un job de CI pose un statut de commit `code-review` sur la tête de chaque PR. Il
+  est vert seulement si un commentaire commence par « code-review : APPROUVÉ @<sha de la tête> »
+  et vient d'un compte OWNER, MEMBER ou COLLABORATOR. Le job n'exécute jamais le code de la PR
+  (il compile le `xtask` de la branche principale). Sans verdict, le job sort sans erreur et seul
+  le statut porte l'échec (#165). L'utilisateur rend ce statut « required » sur la branche
+  principale.
+- **Alternatives écartées** : un check run portant le même nom que le statut (deux signaux
+  contradictoires, relecture de #151) ; un job qui échoue sans verdict (croix rouge permanente,
+  #165) ; tout auteur de commentaire admis.
+- **Conséquences** : amende D-109. Un premier passage échoue tant que le `xtask` de la branche
+  principale ne connaît pas `check-review` (amorçage, PR #151).
