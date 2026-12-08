@@ -2470,7 +2470,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-115 : couche trame de la tranche 3 : enveloppe et demande de parents
 
-- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08) ; amendée par D-123
 - **Contexte** : le format v1 gelé (tag `format-v1`) ne définit que des enveloppes ; D-047
   réserve 4 o à l'étiquette de trame, dont le format est fixé aux tranches 3 et 5.
 - **Décision** : la tranche 3 définit deux types de trame : la trame d'enveloppe et la
@@ -2484,7 +2484,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-116 : opérations en attente de parents : tampon borné, demande ciblée, relance
 
-- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08)
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08) ; amendée par D-123
 - **Décision** : une opération valide dont un parent manque entre dans un tampon d'attente
   de capacité configurable ; plein, il évince la plus ancienne. Une demande de parents part
   vers le lien d'où l'opération est venue, puis est relancée sur `Tick` après un délai
@@ -2572,3 +2572,29 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   #165) ; tout auteur de commentaire admis.
 - **Conséquences** : amende D-109. Un premier passage échoue tant que le `xtask` de la branche
   principale ne connaît pas `check-review` (amorçage, PR #151).
+
+## D-123 : demande de parents par préfixe ; deux tampons d'attente ; relances bornées
+
+- **Statut** : acceptée (2026-12-08, question de l'utilisateur avant #156 et #157)
+- **Contexte** : en forme compressée, un parent n'est connu que par un préfixe de 16 o (D-084)
+  et un nom par un identifiant court (D-086, D-092). Tant qu'une référence n'est pas résolue,
+  le récepteur ne peut ni reconstruire la forme canonique ni vérifier la signature (D-081) :
+  l'opération en attente n'est alors pas vérifiée. D-115 décrivait une demande par `OpId`
+  complets, et D-116 des relances sans limite.
+- **Décision** :
+  - la demande de parents désigne les opérations par préfixe de 16 o (un `OpId` complet en
+    est un cas particulier) et les noms par identifiant court ; le voisin répond par les
+    opérations correspondantes qu'il possède, ou par le nom complet ;
+  - deux tampons d'attente bornés et configurables : l'un pour les opérations vérifiées
+    (forme 0, parent manquant), l'autre, plus petit, pour les trames non vérifiées (forme
+    compressée non résolue) ; plein, chacun évince sa plus ancienne entrée ;
+  - une demande est relancée au plus N fois (N configurable), avec un délai qui double à
+    chaque relance ; ensuite l'entrée est abandonnée et comptée. La réconciliation de la
+    tranche 6 la récupère.
+- **Alternatives écartées** : renvoi de l'opération enfant en forme 0 (un aller-retour de plus,
+  sans réponse pour un nom perdu) ; un seul tampon (un flot de trames non vérifiées évincerait
+  les opérations vérifiées) ; refus immédiat d'une trame compressée non résolue (une simple
+  perte coûterait davantage) ; relances sans limite (débit radio gaspillé sur un lien dégradé).
+- **Conséquences** : amende D-115 et D-116. Le ticket #156 porte la demande par préfixe et par
+  identifiant de nom, les deux tampons et les relances bornées ; #157 refuse une référence non
+  résolue jusqu'à #156.
