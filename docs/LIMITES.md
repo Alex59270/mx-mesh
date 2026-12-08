@@ -36,8 +36,26 @@ L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC �
 tranche 2, règle en tranche 4). L-6 : D-095. L-8 : D-083, D-095. L-9 : D-087. L-5, L-7 et
 L-10 restent reportées (D-082). Audit de Heilmeier : D-097.
 
-Les trois limites hautes touchent le **format sur le fil** : elles sont à trancher avant le
-gel du format v1 (tranche 2).
+Les trois limites hautes touchent le **format sur le fil** : elles ont été tranchées avant le
+gel du format v1 (tranche 2), dont le statut final est ci-dessous.
+
+### Statut final au gel du format v1
+
+Format v1 gelé (`docs/FORMAT.md` §10) ; chaque limite L-1 à L-9 a une décision, une issue ou
+une justification. L-5, L-7 et L-10 restent reportées (D-082).
+
+| # | Statut | Décision ou issue | Reste |
+|---|---|---|---|
+| L-1 | **traitée** : cible D-080 atteinte (`docs/RESULTATS.md`) ; trame de lien de 242 o pour le cas de référence | D-080, D-081, D-084 à D-086, D-091 à D-094, D-106 | piste 4 (dire dans `docs/INTEGRATION.md` quelle classe de radios l'hypothèse de 200 o exclut) : aucune décision ne la tranche |
+| L-2 | **close pour v1** : pas de chiffrement dans v1 ; chiffrement d'en-tête = version d'enveloppe v2 ; chiffrement par lien en prérequis de déploiement | D-089, D-108 ; menace M-1 | chiffrement d'en-tête : tranche 15 |
+| L-3 | **ne bloque pas le gel** : un seuil k sur n ne change pas le fil | D-090, D-107, D-113 ; M-3 | #89 (tranche 3), #90 (tranche 5) |
+| L-4 | **mesurée** : faux rejets selon la durée de partition (`docs/RESULTATS.md`) ; règle non décidée | D-090 ; étude #83 | règle de dérive : tranche 4 |
+| L-5 | reportée | D-082 | tranche 4 : qui déclare un nœud mort |
+| L-6 | **justifiée** : v1 n'évolue pas vers le post-quantique par simple changement de version ; voie décrite, non implémentée | D-095 ; `docs/FORMAT.md` §8 | aucun |
+| L-7 | reportée | D-082 | tranche 6 |
+| L-8 | **close** : règle `verify_strict` écrite, vecteurs de l'errata RFC 8032 testés | D-079, D-083, D-095 ; `docs/FORMAT.md` §6.4 | aucun |
+| L-9 | **close** : SHA-256 remplace BLAKE3 avant le gel | D-087 | aucun |
+| L-10 | reportée | D-082 | tranche 3 |
 
 ---
 

@@ -45,7 +45,7 @@ code n'est écrit pour eux.
 | Contrainte | Hypothèse de dimensionnement |
 |---|---|
 | Débit | de 1 kbit/s à quelques Mbit/s, très asymétrique |
-| Budget de trame | 200 octets pour mx, en-têtes de transport non compris ; une opération courante doit tenir dans une trame, soit une enveloppe d'au plus 196 o (D-046, D-047). Mesure effective de l'essai Zenoh (D-048, [RESULTATS.md](RESULTATS.md)) : 10 à 65 o ajoutés par Zenoh (+28 o UDP/IPv4 = 38 à 93 o d'en-tête de transport), soit une trame de lien nécessaire de **242 o** dans le cas de référence (238 à 293 o selon le cas ; seuil de fragmentation `batch_size` = 214 o hors UDP/IP) |
+| Budget de trame | 200 octets pour mx, en-têtes de transport non compris ; une opération courante doit tenir dans une trame, soit une enveloppe d'au plus 196 o (D-046, D-047). Mesure effective de l'essai Zenoh (D-048, D-106, [RESULTATS.md](RESULTATS.md)) : 10 à 65 o ajoutés par Zenoh (+28 o UDP/IPv4 = 38 à 93 o d'en-tête de transport), soit une trame de lien nécessaire de **242 o** dans le cas de référence (238 à 293 o selon le cas ; seuil de fragmentation `batch_size` = 214 o hors UDP/IP) |
 | Partitions | de quelques secondes à plusieurs jours |
 | Topologie | maillée, changeante, sans nœud central garanti |
 | Horloges | dérive de plusieurs secondes possible, pas de NTP garanti |
@@ -88,7 +88,8 @@ Ce que l'architecture ajoute :
   candidat n'est jamais cru sans vérification cryptographique (D-093, D-102, D-103) ;
 - seule une `VerifiedOp`, construite par `VerifiedOp::assume_verified` depuis `mx-crypto` ou
   des tests, entre dans le `Store` (D-025) ;
-- les cibles de surcoût et le gel du format sont décidés en D-033, D-034 et D-080.
+- les cibles de surcoût sont décidées en D-033 et D-080 ; le format v1 est gelé (D-034, D-097) et
+  [FORMAT.md](FORMAT.md) §10 le déclare.
 
 ### 3.3 Classes
 
