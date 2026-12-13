@@ -1,8 +1,11 @@
-use mx_core::{OpId, Operation, UnixMillis, VerifiedOp};
+use std::num::NonZeroUsize;
+
+use mx_core::{Millis, OpId, Operation, UnixMillis, VerifiedOp};
 use mx_crypto::{op_id, open, open_compressed_proof, open_proof, seal_batch_proof, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
     EngineConfig, Event, FrameBody, FrameBudget, Ingestion, LinkId, Output, ParentsRequest,
+    RetryLimit,
 };
 use mx_ports::{EntityUpdate, Frame, Signer, Store};
 use mx_store_mem::MemStore;
@@ -210,4 +213,130 @@ fn a_neighbour_stays_silent_when_no_form_fits_the_frame_budget() {
         NOW,
     );
     assert_eq!(output, Output::default());
+}
+
+const DELAY: u64 = 100;
+
+fn retrying(limit: u32) -> TestEngine {
+    engine_with(|config| {
+        config.parents_retry_limit = RetryLimit(limit);
+        config.parents_retry_delay = Millis(DELAY);
+    })
+}
+
+fn tick(engine: &mut TestEngine, at: u64) -> Output {
+    engine
+        .handle(Event::Tick {
+            now: UnixMillis(at),
+        })
+        .expect("tic")
+}
+
+fn resent(parent: &Operation) -> Output {
+    Output {
+        actions: vec![Action::Send {
+            to: ORIGIN,
+            frame: request_for(&[op_id(parent)]),
+        }],
+        ingestions: Vec::new(),
+    }
+}
+
+#[test]
+fn a_request_without_answer_is_resent_at_the_tick_after_the_delay_and_the_delay_doubles() {
+    let mut engine = retrying(3);
+    let parent = op(0, Vec::new(), 1);
+    let child = op(1, vec![op_id(&parent)], 2);
+    let start = NOW.0;
+    deliver(&mut engine, ORIGIN, form_0(&child), NOW);
+    assert_eq!(tick(&mut engine, start + DELAY - 1), Output::default());
+    assert_eq!(tick(&mut engine, start + DELAY), resent(&parent));
+    let second = start + DELAY + 2 * DELAY;
+    assert_eq!(tick(&mut engine, second - 1), Output::default());
+    assert_eq!(tick(&mut engine, second), resent(&parent));
+    let third = second + 4 * DELAY;
+    assert_eq!(tick(&mut engine, third - 1), Output::default());
+    assert_eq!(tick(&mut engine, third), resent(&parent));
+}
+
+#[test]
+fn after_the_last_retry_the_entry_is_abandoned_and_counted() {
+    let mut engine = retrying(2);
+    let parent = op(0, Vec::new(), 1);
+    let child = op(1, vec![op_id(&parent)], 2);
+    let start = NOW.0;
+    deliver(&mut engine, ORIGIN, form_0(&child), NOW);
+    tick(&mut engine, start + DELAY);
+    tick(&mut engine, start + 3 * DELAY);
+    assert_eq!(engine.abandoned(), 0);
+    let last = start + 7 * DELAY;
+    assert_eq!(tick(&mut engine, last - 1), Output::default());
+    assert_eq!(tick(&mut engine, last), Output::default());
+    assert_eq!(engine.abandoned(), 1);
+    assert_eq!(tick(&mut engine, last + 8 * DELAY), Output::default());
+    assert_eq!(engine.abandoned(), 1);
+    let output = deliver(&mut engine, ORIGIN, form_0(&parent), NOW);
+    assert_eq!(output.ingestions, vec![Ingestion::Inserted(op_id(&parent))]);
+}
+
+#[test]
+fn the_next_deadline_is_the_next_retry_due() {
+    let mut engine = retrying(1);
+    let parent = op(0, Vec::new(), 1);
+    let child = op(1, vec![op_id(&parent)], 2);
+    let start = NOW.0;
+    assert_eq!(engine.next_deadline(), None);
+    deliver(&mut engine, ORIGIN, form_0(&child), NOW);
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(start + DELAY)));
+    tick(&mut engine, start + DELAY + 30);
+    assert_eq!(
+        engine.next_deadline(),
+        Some(UnixMillis(start + DELAY + 30 + 2 * DELAY))
+    );
+    tick(&mut engine, start + 3 * DELAY + 30);
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn the_next_deadline_is_the_earliest_of_the_waiting_entries() {
+    let mut engine = retrying(3);
+    let first = op(0, vec![OpId([1; 32])], 1);
+    let second = op(1, vec![OpId([2; 32])], 2);
+    deliver(&mut engine, ORIGIN, form_0(&first), NOW);
+    deliver(&mut engine, ORIGIN, form_0(&second), UnixMillis(NOW.0 + 50));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + DELAY)));
+    deliver(
+        &mut engine,
+        ORIGIN,
+        form_0(&op(2, Vec::new(), 0)),
+        UnixMillis(NOW.0 + 60),
+    );
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + DELAY)));
+}
+
+#[test]
+fn a_full_buffer_evicts_the_oldest_waiting_op() {
+    let mut engine = engine_with(|config| {
+        config.parents_wait_capacity = NonZeroUsize::MIN;
+    });
+    let (older_parent, newer_parent) = (op(0, Vec::new(), 1), op(1, Vec::new(), 2));
+    let older = op(2, vec![op_id(&older_parent)], 3);
+    let newer = op(3, vec![op_id(&newer_parent)], 4);
+    deliver(&mut engine, ORIGIN, form_0(&older), NOW);
+    deliver(&mut engine, ORIGIN, form_0(&newer), NOW);
+
+    let after_older_parent = deliver(&mut engine, ORIGIN, form_0(&older_parent), NOW);
+    assert_eq!(
+        after_older_parent.ingestions,
+        vec![Ingestion::Inserted(op_id(&older_parent))]
+    );
+    let after_newer_parent = deliver(&mut engine, ORIGIN, form_0(&newer_parent), NOW);
+    assert_eq!(
+        after_newer_parent.ingestions,
+        vec![
+            Ingestion::Inserted(op_id(&newer_parent)),
+            Ingestion::Inserted(op_id(&newer)),
+        ]
+    );
+    assert_eq!(stored(engine.store()), 3);
 }

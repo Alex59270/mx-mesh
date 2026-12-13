@@ -44,6 +44,16 @@ pub const DEFAULT_PARENTS_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(
     None => NonZeroUsize::MIN,
 };
 
+/// Nombre de relances d'une demande de parents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryLimit(pub u32);
+
+/// Nombre de relances par défaut avant l'abandon d'une opération en attente.
+pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(3);
+
+/// Délai par défaut avant la première relance d'une demande de parents.
+pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -56,6 +66,10 @@ pub struct EngineConfig {
     pub name_dictionary_capacity: NonZeroUsize,
     /// Capacité du tampon des opérations vérifiées en attente de parents.
     pub parents_wait_capacity: NonZeroUsize,
+    /// Relances d'une demande de parents sans réponse, avant l'abandon de l'opération.
+    pub parents_retry_limit: RetryLimit,
+    /// Délai avant la première relance ; il double à chaque relance.
+    pub parents_retry_delay: Millis,
 }
 
 impl Default for EngineConfig {
@@ -65,6 +79,8 @@ impl Default for EngineConfig {
             frame_budget: DEFAULT_FRAME_BUDGET,
             name_dictionary_capacity: DEFAULT_NAME_DICTIONARY_CAPACITY,
             parents_wait_capacity: DEFAULT_PARENTS_WAIT_CAPACITY,
+            parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
+            parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
         }
     }
 }
@@ -240,6 +256,7 @@ pub struct Engine<S, G> {
     links: BTreeSet<LinkId>,
     clock: Hlc,
     awaiting: WaitingBuffer<OpId, Awaiting>,
+    abandoned: u64,
 }
 
 impl<S: Store, G: Signer> Engine<S, G> {
@@ -255,12 +272,26 @@ impl<S: Store, G: Signer> Engine<S, G> {
             links: BTreeSet::new(),
             clock: Hlc::default(),
             awaiting: WaitingBuffer::new(config.parents_wait_capacity),
+            abandoned: 0,
         }
     }
 
     #[must_use]
     pub fn store(&self) -> &S {
         &self.store
+    }
+
+    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû.
+    /// `None` quand aucune opération n'attend de parent.
+    #[must_use]
+    pub fn next_deadline(&self) -> Option<UnixMillis> {
+        self.awaiting.iter().map(|(_, entry)| entry.due).min()
+    }
+
+    /// Opérations abandonnées faute de réponse après toutes les relances, depuis la création.
+    #[must_use]
+    pub fn abandoned(&self) -> u64 {
+        self.abandoned
     }
 
     /// Traite un événement.
@@ -273,7 +304,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now),
             Event::FrameReceived { from, frame, now } => self.receive(from, &frame, now),
-            Event::Tick { .. } => Ok(Output::default()),
+            Event::Tick { now } => Ok(self.tick(now)),
             Event::LinkUp { link } => {
                 self.links.insert(link);
                 Ok(Output::default())
@@ -396,6 +427,37 @@ impl<S: Store, G: Signer> Engine<S, G> {
         Ok(output)
     }
 
+    fn tick(&mut self, now: UnixMillis) -> Output {
+        let limit = self.config.parents_retry_limit.0;
+        let mut actions = Vec::new();
+        let mut given_up = Vec::new();
+        for (id, entry) in self
+            .awaiting
+            .iter_mut()
+            .filter(|(_, entry)| entry.due <= now)
+        {
+            if entry.retries >= limit {
+                given_up.push(*id);
+                continue;
+            }
+            entry.retries = entry.retries.saturating_add(1);
+            entry.delay = Millis(entry.delay.0.saturating_mul(2));
+            entry.due = UnixMillis(now.0.saturating_add(entry.delay.0));
+            actions.push(Action::Send {
+                to: entry.origin,
+                frame: entry.request.clone(),
+            });
+        }
+        for id in given_up {
+            self.awaiting.remove(&id);
+            self.abandoned = self.abandoned.saturating_add(1);
+        }
+        Output {
+            actions,
+            ingestions: Vec::new(),
+        }
+    }
+
     fn answer(&self, to: LinkId, request: &ParentsRequest) -> Result<Output, EngineError> {
         let mut actions = Vec::new();
         for &prefix in request.prefixes() {
@@ -449,14 +511,20 @@ impl<S: Store, G: Signer> Engine<S, G> {
         verified: VerifiedOp,
         missing: Vec<OpId>,
         origin: LinkId,
+        now: UnixMillis,
         actions: &mut Vec<Action>,
     ) -> Result<Ingestion, EngineError> {
         let id = verified.id();
         let request = ParentsRequest::new(missing.iter().map(OpId::prefix).collect(), Vec::new())?;
         let frame = encode_parents_request_frame(&request, self.config.frame_budget.0)?;
+        let delay = self.config.parents_retry_delay;
         let entry = Awaiting {
             op: verified,
             origin,
+            request: frame.clone(),
+            retries: 0,
+            delay,
+            due: UnixMillis(now.0.saturating_add(delay.0)),
         };
         if !matches!(self.awaiting.insert(id, entry), Admission::Duplicate) {
             actions.push(Action::Send { to: origin, frame });
@@ -513,7 +581,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let inserted = match mx_dag::insert(&mut self.store, verified) {
             Ok(inserted) => inserted,
             Err(DagError::MissingParents(missing)) => {
-                return self.wait_for_parents(kept, missing, origin, actions)
+                return self.wait_for_parents(kept, missing, origin, now, actions)
             }
             Err(DagError::ForeignParent { parent, entity }) => {
                 return Ok(Ingestion::Refused(Refusal::ForeignParent {
@@ -564,6 +632,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
 struct Awaiting {
     op: VerifiedOp,
     origin: LinkId,
+    request: Frame,
+    retries: u32,
+    delay: Millis,
+    due: UnixMillis,
 }
 
 struct Built {
