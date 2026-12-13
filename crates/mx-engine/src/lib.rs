@@ -33,6 +33,6 @@ pub use engine::{
     Output, Refusal, DEFAULT_FRAME_BUDGET, DEFAULT_NAME_DICTIONARY_CAPACITY,
 };
 pub use frame::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, FrameBody, FrameError,
-    MAX_ENVELOPE_TAG_LEN,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
+    FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };

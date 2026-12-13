@@ -329,3 +329,36 @@ fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
         Some(Action::Publish(update)) if update.hlc == Hlc::from_raw(REFERENCE_HLC)
     ));
 }
+
+#[test]
+fn a_valid_parents_request_gives_an_empty_output_and_leaves_the_engine_unchanged() {
+    let mut engine = receiver();
+    receive(&mut engine, reference_frame(), REFERENCE_MS);
+    let before = stored(engine.store());
+    let output = receive(
+        &mut engine,
+        Frame {
+            bytes: block("demande-mixte"),
+        },
+        REFERENCE_MS,
+    );
+    assert_eq!(output, Output::default());
+    assert_eq!(stored(engine.store()), before);
+}
+
+#[test]
+fn a_malformed_parents_request_is_refused() {
+    let mut engine = receiver();
+    let output = receive(
+        &mut engine,
+        Frame {
+            bytes: vec![0x01, 0x82, 0x80, 0x80],
+        },
+        REFERENCE_MS,
+    );
+    assert_eq!(
+        output.ingestions,
+        vec![Ingestion::Refused(Refusal::Frame(FrameError::EmptyRequest))]
+    );
+    assert!(output.actions.is_empty());
+}

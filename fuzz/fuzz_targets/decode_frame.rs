@@ -1,7 +1,10 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use mx_engine::{decode_frame, encode_compressed_frame, encode_envelope_frame, FrameBody};
+use mx_engine::{
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
+    FrameBody,
+};
 use mx_ports::Frame;
 
 fuzz_target!(|data: &[u8]| {
@@ -17,6 +20,9 @@ fuzz_target!(|data: &[u8]| {
         Ok(FrameBody::CompressedProof(proof)) => Ok(Frame {
             bytes: [&[0x00][..], &proof.encode()].concat(),
         }),
+        Ok(FrameBody::ParentsRequest(request)) => {
+            encode_parents_request_frame(&request, usize::MAX)
+        }
         _ => return,
     };
     assert_eq!(again.map(|frame| frame.bytes), Ok(data.to_vec()));
