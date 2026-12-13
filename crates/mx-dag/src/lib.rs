@@ -17,6 +17,9 @@
     )
 )]
 
+use std::collections::VecDeque;
+use std::num::NonZeroUsize;
+
 use mx_core::{EntityName, OpId, ParentPrefix, VerifiedOp, MAX_PARENTS};
 use mx_ports::{Inserted, Store, StoreError};
 
@@ -101,4 +104,84 @@ pub fn parents_by_prefix<S: Store>(store: &S, prefix: ParentPrefix) -> Result<Ve
     }
     found.sort();
     Ok(found)
+}
+
+/// Sort d'une entrée présentée à un [`WaitingBuffer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Admission<K, V> {
+    Added,
+    /// La clé était déjà là : le tampon n'a pas changé, la valeur proposée est abandonnée.
+    Duplicate,
+    /// Le tampon était plein : la plus ancienne entrée est partie pour faire place.
+    Evicted(K, V),
+}
+
+/// Tampon d'attente borné : au plus `capacity` entrées, par ordre d'arrivée ; plein, il évince
+/// la plus ancienne.
+#[derive(Debug, Clone)]
+pub struct WaitingBuffer<K, V> {
+    capacity: NonZeroUsize,
+    entries: VecDeque<(K, V)>,
+}
+
+impl<K: PartialEq, V> WaitingBuffer<K, V> {
+    #[must_use]
+    pub fn new(capacity: NonZeroUsize) -> Self {
+        Self {
+            capacity,
+            entries: VecDeque::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[must_use]
+    pub fn contains(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+
+    #[must_use]
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.entries
+            .iter()
+            .find_map(|(held, value)| (held == key).then_some(value))
+    }
+
+    pub fn insert(&mut self, key: K, value: V) -> Admission<K, V> {
+        if self.contains(&key) {
+            return Admission::Duplicate;
+        }
+        let evicted = if self.entries.len() >= self.capacity.get() {
+            self.entries.pop_front()
+        } else {
+            None
+        };
+        self.entries.push_back((key, value));
+        evicted.map_or(Admission::Added, |(key, value)| {
+            Admission::Evicted(key, value)
+        })
+    }
+
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        let at = self.entries.iter().position(|(held, _)| held == key)?;
+        self.entries.remove(at).map(|(_, value)| value)
+    }
+
+    /// Les entrées, de la plus ancienne à la plus récente.
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.entries.iter_mut().map(|(key, value)| (&*key, value))
+    }
 }

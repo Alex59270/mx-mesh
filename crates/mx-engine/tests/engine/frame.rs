@@ -1,7 +1,7 @@
-use mx_core::{CodecError, Envelope};
+use mx_core::{CodecError, Envelope, ParentPrefix, ShortNameId};
 use mx_engine::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, FrameBody, FrameError,
-    MAX_ENVELOPE_TAG_LEN,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
+    FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };
 use mx_ports::Frame;
 
@@ -156,4 +156,142 @@ fn a_compressed_frame_with_a_byte_too_many_is_refused() {
         decode_frame(&tagged(&body)),
         Err(FrameError::Envelope(_))
     ));
+}
+
+fn request(prefixes: &[u8], names: &[u8]) -> ParentsRequest {
+    ParentsRequest::new(
+        prefixes
+            .iter()
+            .map(|&byte| ParentPrefix([byte; 16]))
+            .collect(),
+        names.iter().map(|&byte| ShortNameId([byte; 8])).collect(),
+    )
+    .expect("demande valide")
+}
+
+#[test]
+fn the_parents_requests_of_the_document_are_encoded_and_decoded_byte_for_byte() {
+    let cases = [
+        ("demande-prefixe", request(&[0x11], &[])),
+        ("demande-nom", request(&[], &[0x22])),
+        ("demande-mixte", request(&[0x11, 0x12], &[0x22])),
+    ];
+    for (tag, expected) in cases {
+        let bytes = block(tag);
+        assert_eq!(
+            decode_frame(&Frame {
+                bytes: bytes.clone()
+            }),
+            Ok(FrameBody::ParentsRequest(expected.clone())),
+            "{tag}"
+        );
+        assert_eq!(
+            encode_parents_request_frame(&expected, 200).map(|frame| frame.bytes),
+            Ok(bytes),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn a_request_is_sorted_and_deduplicated_when_built() {
+    let built = request(&[0x12, 0x11, 0x12], &[0x22, 0x22]);
+    assert_eq!(built, request(&[0x11, 0x12], &[0x22]));
+}
+
+#[test]
+fn an_empty_request_or_one_with_more_than_the_maximum_references_cannot_be_built() {
+    assert_eq!(
+        ParentsRequest::new(Vec::new(), Vec::new()),
+        Err(FrameError::EmptyRequest)
+    );
+    let many: Vec<ParentPrefix> = (0..=u8::try_from(MAX_REQUEST_REFS).expect("petit"))
+        .map(|byte| ParentPrefix([byte; 16]))
+        .collect();
+    assert_eq!(
+        ParentsRequest::new(many, Vec::new()),
+        Err(FrameError::TooManyRefs(MAX_REQUEST_REFS + 1))
+    );
+}
+
+#[test]
+fn the_largest_request_fits_in_the_default_budget() {
+    let prefixes: Vec<ParentPrefix> = (0..8).map(|byte| ParentPrefix([byte; 16])).collect();
+    let built = ParentsRequest::new(prefixes, Vec::new()).expect("huit références");
+    let frame = encode_parents_request_frame(&built, 200).expect("tient");
+    assert_eq!(frame.bytes.len(), 140);
+}
+
+#[test]
+fn a_request_beyond_the_budget_is_refused() {
+    let frame = encode_parents_request_frame(&request(&[0x11], &[]), 20);
+    assert_eq!(
+        frame,
+        Err(FrameError::TooLarge {
+            len: 21,
+            budget: 20
+        })
+    );
+}
+
+#[test]
+fn malformed_requests_are_refused() {
+    let valid = block("demande-mixte");
+    let mut trailing = valid.clone();
+    trailing.push(0x00);
+    let empty = vec![0x01, 0x82, 0x80, 0x80];
+    let twice = [
+        &[0x01, 0x82, 0x82][..],
+        &[0x50],
+        &[0x11; 16],
+        &[0x50],
+        &[0x11; 16],
+        &[0x80],
+    ]
+    .concat();
+    let decreasing = [
+        &[0x01, 0x82, 0x82][..],
+        &[0x50],
+        &[0x12; 16],
+        &[0x50],
+        &[0x11; 16],
+        &[0x80],
+    ]
+    .concat();
+    let short_prefix = [&[0x01, 0x82, 0x81][..], &[0x4f], &[0x11; 15], &[0x80]].concat();
+    let nine = {
+        let mut bytes = vec![0x01, 0x82, 0x89];
+        for byte in 0..9_u8 {
+            bytes.push(0x50);
+            bytes.extend([byte; 16]);
+        }
+        bytes.push(0x80);
+        bytes
+    };
+    let cases = [
+        ("trailing", trailing, FrameError::NonCanonicalRequest),
+        ("empty", empty, FrameError::EmptyRequest),
+        ("twice", twice, FrameError::NonCanonicalRequest),
+        ("decreasing", decreasing, FrameError::NonCanonicalRequest),
+        ("short", short_prefix, FrameError::NonCanonicalRequest),
+        ("nine", nine, FrameError::TooManyRefs(9)),
+    ];
+    for (label, bytes, error) in cases {
+        assert_eq!(decode_frame(&Frame { bytes }), Err(error), "{label}");
+    }
+}
+
+#[test]
+fn a_request_exposes_its_sorted_references_and_fits_a_budget_of_exactly_its_size() {
+    let built = request(&[0x12, 0x11], &[0x22]);
+    assert_eq!(
+        built.prefixes(),
+        [ParentPrefix([0x11; 16]), ParentPrefix([0x12; 16])]
+    );
+    assert_eq!(built.names(), [ShortNameId([0x22; 8])]);
+    let size = block("demande-mixte").len();
+    assert_eq!(
+        encode_parents_request_frame(&built, size).map(|frame| frame.bytes.len()),
+        Ok(size)
+    );
 }
