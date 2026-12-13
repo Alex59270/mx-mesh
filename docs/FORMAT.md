@@ -40,7 +40,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | vecteurs 100 à 111 de l'errata de la RFC 8032 | `crates/mx-crypto/src/unit.rs` (module `tests`) |
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
-| trame d'enveloppe | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
+| trame d'enveloppe, demande de parents | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
 
 ## 1. Conventions
 
@@ -481,7 +481,8 @@ trame ; l'en-tête de transport n'en fait pas partie.
 | Type | Nom | Contenu après l'étiquette |
 |---|---|---|
 | `00` | trame d'enveloppe | une enveloppe, seule, jusqu'à la fin de la trame : canonique (§3, formes 0 à 2) ou compressée (§5, formes 3 à 5) |
-| `01` à `ff` | non définis | une trame de ce type est refusée |
+| `01` | demande de parents | une demande (ci-dessous) |
+| `02` à `ff` | non définis | une trame de ce type est refusée |
 
 **Trame d'enveloppe.** `00 ‖ enveloppe`. L'étiquette consomme **1 o**, sous la réserve de
 4 o du budget de trame (D-047) : une enveloppe de 196 o tient donc dans une trame de 197 o.
@@ -500,8 +501,53 @@ Vecteur : la trame qui porte l'enveloppe de forme 0 de l'`obs` de référence (a
 Refusées : la trame vide ; `7f ‖ enveloppe` (type inconnu) ; `00 ‖ enveloppe ‖ 00` (octet
 après l'enveloppe).
 
-Les autres types de trame (demande de parents, acquittement) sont ajoutés par les tranches
-qui les définissent.
+**Trame de demande de parents** (`01`, D-123). `01 ‖ demande`, où la demande est la valeur CBOR
+canonique (§2.1) `array(2)` : `[préfixes, noms]`.
+
+| # | Champ | Type CBOR | Règle |
+|---|---|---|---|
+| 0 | préfixes | `array` de `bstr(16)` | préfixes d'`OpId` demandés, **strictement croissants** (ordre des octets) ; un `OpId` complet s'y ramène par ses 16 premiers octets |
+| 1 | noms | `array` de `bstr(8)` | identifiants courts de nom (§5.1) dont le nom complet est demandé, **strictement croissants** |
+
+Il y a de 1 à 8 références en tout (préfixes et noms confondus) : la demande la plus longue
+fait 1 + 1 + 1 + 8 × 17 + 1 = 140 o au plus, sous le budget de trame. Une demande vide, de plus de
+8 références, aux listes non strictement croissantes, à un élément de mauvaise longueur ou
+suivie d'un octet de trop est refusée. La demande part sur le lien d'où est venue l'opération
+en attente ; la réponse est faite d'opérations ordinaires, dans des trames d'enveloppe : aucun
+type de trame ne la porte. Le voisin renvoie, pour un préfixe, les opérations dont l'`OpId`
+commence par lui ; pour un identifiant de nom, la plus petite opération de l'entité qui tient
+avec son nom complet. Il peut ne pas répondre (nom oublié, identifiant en conflit, aucune forme
+qui tienne dans le budget de trame) : une demande n'est jamais acquittée par un refus.
+
+Vecteurs, relus par `crates/mx-engine/tests/engine/frame.rs` : un préfixe `11`×16 ; un
+identifiant court `22`×8 ; deux préfixes (`11`×16 et `12`×16) et un identifiant (`22`×8).
+
+```hex demande-prefixe
+01                                         | type de trame : demande de parents
+82                                         | array(2)
+81 50 11111111111111111111111111111111     | un préfixe
+80                                         | aucun nom
+```
+
+```hex demande-nom
+01                                         | type de trame : demande de parents
+82                                         | array(2)
+80                                         | aucun préfixe
+81 48 2222222222222222                     | un identifiant court
+```
+
+```hex demande-mixte
+01                                         | type de trame : demande de parents
+82                                         | array(2)
+82 50 11111111111111111111111111111111     | deux préfixes, croissants
+   50 12121212121212121212121212121212     |
+81 48 2222222222222222                     | un identifiant court
+```
+
+Refusées : `01 82 80 80` (demande vide) ; deux fois le même préfixe, ou deux préfixes
+décroissants ; neuf références ; `01 ‖ demande ‖ 00` (octet après la demande).
+
+L'acquittement est ajouté par la tranche qui le définit.
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence
 
