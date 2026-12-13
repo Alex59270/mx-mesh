@@ -213,9 +213,9 @@ et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (
   [BFT-CRDT] : c'est le choix de mx, et il est sain.
 - Ces schémas **tolèrent** l'équivoque sans la détecter ni la sanctionner [EQUIVOCATION,
   BLOCKLACE].
-- En réseau ad hoc militaire, la littérature conclut qu'une révocation viable exige une forme
-  de vote ou de seuil, et que les listes de révocation ne sont pas toujours disponibles
-  [VCER].
+- Dans les réseaux ad hoc mobiles (MANET), la littérature conclut qu'une révocation viable
+  exige une forme de vote ou de seuil, et que les listes de révocation ne sont pas toujours
+  disponibles [MANET-REVOCATION, VCER].
 
 **Pistes.**
 
@@ -350,9 +350,6 @@ l'errata de la RFC 8032 sont dans les tests de `mx-crypto`.
 
 - Ditto : CRDT pair à pair sur BLE, Wi-Fi Aware et réseaux ad hoc ; produit fermé
   [DITTO-MESH]. Affirmations commerciales.
-- Des produits fermés de maillage de données annoncent routage multi-chemins, diffusion par
-  commérage (HyParView, Plumtree), qualité de service par priorité, signature ECDSA et
-  conformité FIPS ; ce sont les attentes de référence pour une brique de ce type.
 
 **Constat.** BLAKE3 ne figure dans aucun référentiel FIPS (R-9) ; il sert à l'`OpId` et au
 Merkle, donc en changer change tous les identifiants. Ed25519 figure dans FIPS 186-5
@@ -446,7 +443,7 @@ le budget (L-1) et sur le chiffrement (L-2).
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
 | Meshtastic | diffusion LoRa signée, 233 o de charge utile | pas d'état fusionné |
 | Reticulum | maillage chiffré bas débit | licence avec restrictions d'usage |
-| Ditto et produits fermés de maillage de données | CRDT pair à pair, chiffrement, FIPS (sources commerciales) | fermés |
+| Ditto | CRDT pair à pair, chiffrement (sources commerciales) | fermé |
 | Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
 
 Positionnement suggéré : mx comme couche de confiance au-dessus de Zenoh, Meshtastic ou BPv7,
@@ -509,5 +506,7 @@ dérive d'horloge sont des estimations à confirmer par la mesure.
 - [P25-BLAZE] https://mattblaze.org/blog/p25
 - [P25-SCHNEIER] https://www.schneier.com/blog/archives/2011/08/security_flaws.html
 - [TRAFFIC-ANALYSIS] https://en.wikipedia.org/wiki/Traffic_analysis
+- [MANET-REVOCATION] *Revocation of User Certificates in a Military Ad Hoc Network* —
+  https://enigma.unb.br/index.php/enigma/article/download/14/8
 - [VCER] https://par.nsf.gov/servlets/purl/10386941
 - [DITTO-MESH] https://www.ditto.com/solutions/peer-to-peer-mesh-networking
