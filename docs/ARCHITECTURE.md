@@ -9,7 +9,9 @@
 
 Brique de **synchronisation et de confiance** pour réseaux maillés dégradés (coupés,
 intermittents, à faible débit), destinée à s'intégrer sous HYDRIS (Project Q) comme plugin
-natif.
+natif. mx est un prototype de recherche sur la robustesse des réseaux maillés : synchroniser
+des données signées entre nœuds mobiles sur des liens dégradés, pour des communications
+civiles (par exemple des flottes de drones de spectacle) (D-124).
 
 Dans le périmètre :
 
@@ -22,8 +24,11 @@ Dans le périmètre :
   garde par réplication sur k gardiens (D-054) ;
 - métriques du nœud (D-057).
 
-Hors périmètre, définitivement : toute logique de contrôle d'armes ou de décision
-d'engagement. La classe `order` est une **interface vide** (D-011).
+**Périmètre d'usage** (source unique, D-124) : mx transporte et synchronise des données ; il
+ne porte aucune logique de commande d'équipement. La classe `order` est réservée : toute
+opération `order` reçue est rejetée à l'ingestion, sans stockage ni relais, et `OrderHandler`
+reste une **interface vide**, sans implémentation dans ce dépôt (D-010, D-011 ; contrôlé par
+`xtask check-hygiene`).
 
 ### Hors périmètre, phases suivantes
 
