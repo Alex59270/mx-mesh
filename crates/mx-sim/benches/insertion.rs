@@ -21,17 +21,18 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use mx_core::{
-    EntityName, Envelope, Hlc, Map, OpId, Operation, Priority, PublicKey, UnixMillis,
-    Value, VerifiedOp,
+    EntityName, Envelope, Hlc, Map, OpId, Operation, Priority, PublicKey, UnixMillis, Value,
+    VerifiedOp, DEFAULT_MAX_DRIFT_MS,
 };
 use mx_crypto::{
     key_fingerprint, op_id, open, open_batch, open_proof, seal, seal_batch, seal_batch_proof,
-    Ed25519Signer,
+    Ed25519Signer, NameDictionary,
 };
 use mx_engine::{
     decode_frame, encode_envelope_frame, Engine, EngineConfig, Event, FrameBody, Ingestion, LinkId,
+    DEFAULT_NAME_DICTIONARY_CAPACITY,
 };
-use mx_ports::{Frame, Signer};
+use mx_ports::{Frame, Signer, Store};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
@@ -335,6 +336,132 @@ fn run(kind: Kind, form: Form, n: usize, variant: Variant, runs: usize, measures
     }
 }
 
+/// Les étapes de l'ingestion d'une opération, chacune chronométrée seule sur des structures
+/// neuves, en temps par opération : ce que le moteur ajoute à `decode+base`, sans le journal
+/// ni les copies de sortie. Forme 0, N opérations.
+fn components(kind: Kind, n: usize, runs: usize, measures: usize) {
+    let divisor = u32::try_from(n).expect("N petit");
+    let mut lines: Vec<(&str, Vec<Vec<Duration>>)> = [
+        "registre : is_authorized",
+        "horloge : Hlc::receive",
+        "dictionnaire : learn",
+        "store : insert (store neuf)",
+        "store : get (parent, copie)",
+    ]
+    .into_iter()
+    .map(|label| (label, Vec::new()))
+    .collect();
+    for run in 0..runs {
+        let seed = FIRST_SEED.saturating_add(u8::try_from(run).expect("peu d'exécutions"));
+        let fixture = fixture(kind, Form::Unit, n, seed);
+        let verified: Vec<VerifiedOp> = fixture
+            .envelopes
+            .iter()
+            .map(|envelope| open(envelope.clone()).expect("signature valide"))
+            .collect();
+        let mut columns: Vec<Vec<Duration>> = vec![Vec::new(); lines.len()];
+        for _ in 0..measures {
+            let registry = &fixture.registry;
+            let ops = &verified;
+            let t = timed(|| {
+                ops.iter()
+                    .filter(|v| registry.is_authorized(&v.op().author(), v.op().hlc()))
+                    .count()
+            });
+            columns[0].push(t / divisor);
+            let t = timed(|| {
+                let mut clock = Hlc::default();
+                for v in ops {
+                    clock = clock
+                        .receive(v.op().hlc(), NOW, DEFAULT_MAX_DRIFT_MS)
+                        .unwrap_or(clock);
+                }
+                clock
+            });
+            columns[1].push(t / divisor);
+            let mut names = NameDictionary::new(DEFAULT_NAME_DICTIONARY_CAPACITY);
+            let t = timed(|| {
+                for v in ops {
+                    black_box(names.learn(v.op().id()));
+                }
+            });
+            columns[2].push(t / divisor);
+            let mut store = MemStore::new();
+            let copies = verified.clone();
+            let t = timed(|| {
+                for v in copies {
+                    black_box(store.insert(v).ok());
+                }
+            });
+            columns[3].push(t / divisor);
+            let t = timed(|| {
+                for v in ops {
+                    for parent in v.op().parents() {
+                        black_box(store.get(parent).ok());
+                    }
+                }
+            });
+            columns[4].push(t / divisor);
+        }
+        for (line, column) in lines.iter_mut().zip(columns) {
+            line.1.push(column);
+        }
+    }
+    for (label, runs) in lines {
+        print(&Line {
+            label: format!("{} forme 0 N={n} {label}", kind.label()),
+            runs,
+        });
+    }
+}
+
+/// Hypothèse du résidu de la forme 0 : une vérification Ed25519 (~50 us) évince des caches le
+/// code et les tables du journal, si bien que l'ingestion d'une trame isolée se paie à froid,
+/// alors qu'une boucle sur N opérations d'un lot la paie à chaud. Même enchaînement (registre,
+/// horloge, dictionnaire, store) pour une opération, avec ou sans ouverture juste avant.
+fn cold_ingestion(kind: Kind, runs: usize, measures: usize) {
+    for after_open in [false, true] {
+        let label = if after_open {
+            "ingestion d'une opération, après une ouverture"
+        } else {
+            "ingestion d'une opération, à chaud"
+        };
+        let runs: Vec<Vec<Duration>> = (0..runs)
+            .map(|run| {
+                let seed = FIRST_SEED.saturating_add(u8::try_from(run).expect("peu d'exécutions"));
+                let fixture = fixture(kind, Form::Unit, 1, seed);
+                let envelope = fixture.envelopes.first().expect("une enveloppe").clone();
+                let verified = open(envelope.clone()).expect("signature valide");
+                (0..measures)
+                    .map(|_| {
+                        let mut names = NameDictionary::new(DEFAULT_NAME_DICTIONARY_CAPACITY);
+                        let mut store = MemStore::new();
+                        let copy = verified.clone();
+                        if after_open {
+                            black_box(open(envelope.clone()).ok());
+                        }
+                        timed(|| {
+                            let op = copy.op();
+                            black_box(fixture.registry.is_authorized(&op.author(), op.hlc()));
+                            black_box(
+                                Hlc::default()
+                                    .receive(op.hlc(), NOW, DEFAULT_MAX_DRIFT_MS)
+                                    .ok(),
+                            );
+                            black_box(names.learn(op.id()));
+                            black_box(store.insert(copy).ok());
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        print(&Line {
+            label: format!("{} forme 0 N=1 {label}", kind.label()),
+            runs,
+        });
+    }
+}
+
 fn command(program: &str, args: &[&str]) -> String {
     Command::new(program)
         .args(args)
@@ -401,5 +528,12 @@ fn main() {
                 }
             }
         }
+    }
+    println!();
+    for kind in [Kind::Obs, Kind::State] {
+        for n in SIZES {
+            components(kind, n, runs, measures);
+        }
+        cold_ingestion(kind, runs, measures);
     }
 }

@@ -12,12 +12,11 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use mx_core::{
-    AuthorFingerprint, EntityName, Operation, OpId, ParentPrefix, PublicKey, Resolver,
-    ShortNameId,
+    AuthorFingerprint, EntityName, OpId, Operation, ParentPrefix, PublicKey, Resolver, ShortNameId,
 };
 use mx_crypto::{
-    compress_batch_short, compress_short, open, open_batch, open_compressed,
-    open_compressed_batch, seal, seal_batch, Ed25519Signer,
+    compress_batch_short, compress_short, open, open_batch, open_compressed, open_compressed_batch,
+    seal, seal_batch, Ed25519Signer,
 };
 use mx_ports::Signer;
 use reference::Steady;
@@ -154,12 +153,16 @@ fn main() {
         return;
     }
     println!("médiane de {MEASURES} mesures, N = 1, contenu 32 o, nom court\n");
-    probe("obs", |a| reference::batch_by(reference::Kind::Obs, 32, 1, a));
-    probe("state, 1 parent", |a| reference::batch_by(reference::Kind::State, 32, 1, a));
+    probe("obs", |a| {
+        reference::batch_by(reference::Kind::Obs, 32, 1, a)
+    });
+    probe("state, 1 parent", |a| {
+        reference::batch_by(reference::Kind::State, 32, 1, a)
+    });
     probe("state2, 2 parents", |a| {
         reference::batch_by(reference::Kind::State2, 32, 1, a)
     });
-    for parents in 0..=3_u8 {
+    for parents in 0..=1_u8 {
         probe(&format!("state, {parents} parent(s)"), |a| {
             let _ = a;
             vec![reference::state_with_parents(32, parents)]
