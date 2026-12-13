@@ -1,10 +1,10 @@
-//! Mesure d'insertion de la tranche 3 (D-060, D-119) : ops/s, vérification comprise, sur le
+//! Mesure d'insertion de la tranche 3 : ops/s, vérification comprise, sur le
 //! chemin `FrameReceived` -> journal -> store mémoire. Forme 0 (unitaire), forme 1 (lot) et
 //! forme 2 (lot avec preuve), N = 1, 10, 50.
 //!
 //! Trois lignes par cas, toutes en temps par opération (temps du groupe divisé par N) :
-//! - `base` : l'ouverture de `mx-crypto` seule, sur l'enveloppe déjà décodée (ligne de base de
-//!   D-119) ;
+//! - `base` : l'ouverture de `mx-crypto` seule, sur l'enveloppe déjà décodée (ligne de base
+//!   de la mesure) ;
 //! - `decode+base` : `decode_frame` puis la même ouverture : isole le décodage de la trame ;
 //! - `moteur` : `Engine::handle(FrameReceived)` sur un moteur neuf (registre, journal, horloge,
 //!   dictionnaire des noms, store mémoire vide).
@@ -42,7 +42,7 @@ mod stats;
 const FIRST_SEED: u8 = 0x07;
 const ADMIN_SEED: [u8; 32] = [0xa1; 32];
 const THEATRE: &str = "t1";
-/// 2026-01-01T00:00:00Z, compteur 0 (D-073 : même HLC que les données de référence).
+/// 2026-01-01T00:00:00Z, compteur 0 : le HLC des données de référence de `mx-crypto`.
 const HLC_2026: u64 = 1_767_225_600_000 << 16;
 const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
 const CONTENT_LEN: usize = 64;
