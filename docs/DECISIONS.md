@@ -2585,12 +2585,14 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - **demande** : la demande de parents désigne des opérations par préfixe (un champ de 16 o ;
     un `OpId` complet s'y ramène par ses 16 premiers octets) et des noms par identifiant court ;
-  - **réponse** : le voisin renvoie les opérations qu'il possède et dont l'`OpId` commence par
-    un préfixe demandé ; pour un identifiant de nom, il renvoie sa dernière opération de cette
-    entité. Chaque réponse part comme une opération ordinaire, en forme 3 avec le nom complet
-    (D-092 : « en réponse à une demande »), ou en forme 0 si elle tient. Aucun nouveau type de
-    trame. Un voisin qui n'a plus le nom, ou dont l'identifiant est en conflit (D-086), ne
-    répond pas ;
+  - **réponse** : le voisin renvoie des opérations ordinaires, sans nouveau type de trame,
+    chacune sous la forme que permet son attestation : signée seule, en forme 3 (ou 0) ; issue
+    d'un lot, en forme avec preuve (5, ou 2). Pour un préfixe, il renvoie les opérations dont
+    l'`OpId` commence par lui, avec le nom complet si l'enveloppe tient, sinon avec
+    l'identifiant court. Pour un identifiant de nom, il renvoie la plus petite opération de
+    l'entité qui tient avec le nom complet ; en pratique la première, sans parents, qui a porté
+    le nom à la création (D-092 : « en réponse à une demande »). Un voisin qui n'a plus le nom,
+    ou dont l'identifiant est en conflit (D-086), ne répond pas ;
   - **deux tampons** bornés et configurables, chacun évinçant sa plus ancienne entrée quand il
     est plein : l'un pour les opérations vérifiées dont un parent manque (formes canoniques 0,
     1 et 2), l'autre, plus petit, pour les trames non vérifiées (forme compressée dont une
@@ -2602,7 +2604,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     l'entrée ;
   - **auteur inconnu** (empreinte absente du registre) : la trame attend dans le tampon des
     non vérifiées sans demande, car un enrôlement ne se demande pas par empreinte ; elle se
-    résout quand l'enrôlement arrive par le flux normal, sinon elle expire ;
+    résout quand l'enrôlement arrive par le flux normal ; sinon elle expire au bout du délai
+    total de N relances, ou plus tôt par éviction ;
   - **relances** : au plus N (configurable), délai doublé à chaque relance ; ensuite l'entrée
     est abandonnée et comptée. La réconciliation de la tranche 6 la récupère.
 - **Alternatives écartées** : un troisième type de trame portant un nom seul (contraire au
