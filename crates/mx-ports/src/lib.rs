@@ -322,7 +322,7 @@ pub trait Adapter {
 
 /// Classe `order` : interface **volontairement vide**.
 ///
-/// Aucune implémentation n'existe ni ne doit exister dans ce dépôt : aucune logique de
-/// contrôle d'armes ou de décision d'engagement. Toute opération `order` reçue est rejetée
-/// à l'ingestion, sans stockage ni relais.
+/// Aucune implémentation n'existe ni ne doit exister dans ce dépôt (périmètre d'usage :
+/// `docs/ARCHITECTURE.md` §1). Toute opération `order` reçue est rejetée à l'ingestion, sans
+/// stockage ni relais.
 pub trait OrderHandler {}

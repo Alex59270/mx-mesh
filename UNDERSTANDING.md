@@ -6,7 +6,7 @@
 
 ## 1. In one sentence
 
-`mx` lets machines (**nodes**) share data **reliably and verifiably** over a **heavily degraded network**: slow, often cut off, with no central server, where a device can be lost or captured.
+`mx` lets machines (**nodes**) share data **reliably and verifiably** over a **heavily degraded network**: slow, often cut off, with no central server, where a device can be lost or captured. It is a research prototype on the robustness of mesh networks, for civilian communications (for example fleets of show drones).
 
 Picture: each node keeps a shared logbook. Each line is signed by its author. When two nodes meet again after a cut-off, they compare their logbooks and exchange only what is missing.
 
@@ -25,7 +25,7 @@ Sizing assumptions (`docs/ARCHITECTURE.md` §2):
 
 Common tools (synchronised databases, message queues) assume a reachable server or packets of several kilobytes. mx targets what remains when you have neither.
 
-**Permanently out of scope**: no weapons-control logic and no engagement-decision logic. The data class `order` exists but is empty and rejected (D-011).
+**Scope of use**: mx carries and synchronises data; it holds no equipment-command logic. The data class `order` is reserved, empty and rejected on receipt (D-011; single source: `docs/ARCHITECTURE.md` §1, D-124).
 
 ## 3. The key ideas
 

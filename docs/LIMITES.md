@@ -213,9 +213,9 @@ et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (
   [BFT-CRDT] : c'est le choix de mx, et il est sain.
 - Ces schémas **tolèrent** l'équivoque sans la détecter ni la sanctionner [EQUIVOCATION,
   BLOCKLACE].
-- En réseau ad hoc militaire, la littérature conclut qu'une révocation viable exige une forme
-  de vote ou de seuil, et que les listes de révocation ne sont pas toujours disponibles
-  [MANET-REVOCATION, VCER].
+- Dans les réseaux ad hoc mobiles (MANET), la littérature conclut qu'une révocation viable
+  exige une forme de vote ou de seuil, et que les listes de révocation ne sont pas toujours
+  disponibles [MANET-REVOCATION, VCER].
 
 **Pistes.**
 
@@ -348,12 +348,8 @@ l'errata de la RFC 8032 sont dans les tests de `mx-crypto`.
 
 **État de l'art.**
 
-- Anduril Lattice Mesh : contrat de production du CDAO [LATTICE-CDAO]. D'après des offres
-  d'emploi (source indirecte) : routage multi-chemins, diffusion par commérage (HyParView,
-  Plumtree), qualité de service par priorité, signature ECDSA, conformité FIPS, chiffrement
-  de bout en bout [LATTICE-JOB].
-- Ditto : CRDT pair à pair sur BLE, Wi-Fi Aware, MANET, SATCOM, greffon ATAK en production
-  [DITTO-ATAK, DITTO-MESH]. Affirmations commerciales.
+- Ditto : CRDT pair à pair sur BLE, Wi-Fi Aware et réseaux ad hoc ; produit fermé
+  [DITTO-MESH]. Affirmations commerciales.
 
 **Constat.** BLAKE3 ne figure dans aucun référentiel FIPS (R-9) ; il sert à l'`OpId` et au
 Merkle, donc en changer change tous les identifiants. Ed25519 figure dans FIPS 186-5
@@ -370,6 +366,9 @@ garder une voie FIPS sans changer de version plus tard.
 pour l'`OpId`, le Merkle et les empreintes (D-087), avant le gel : la voie FIPS reste ouverte sans
 changer de version ; Ed25519 est dans FIPS 186-5. Le chiffrement, qui manquait aussi, est un
 prérequis de déploiement (D-089, D-097) ; le référentiel visé reste à vérifier.
+
+**Positionnement (D-124) :** l'usage visé est civil ; les références propres aux marchés de
+défense ont été retirées de cette section.
 
 ## L-10 : `VerifiedOp::assume_verified` est publique
 
@@ -435,7 +434,7 @@ récentes à confirmer sur leurs pages officielles).
 
 Aucun projet ouvert trouvé ne réunit : signature par opération avec révocation hors ligne,
 opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de partition, mesures
-rejouables, licence utilisable en défense. C'est la niche de mx ; elle est fragile sur
+rejouables, licence permissive (Apache 2.0). C'est la niche de mx ; elle est fragile sur
 le budget (L-1) et sur le chiffrement (L-2).
 
 | Projet | Ce qu'il couvre | Écart avec mx |
@@ -443,8 +442,8 @@ le budget (L-1) et sur le chiffrement (L-2).
 | p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche ; pas stable, LoRa non livré |
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
 | Meshtastic | diffusion LoRa signée, 233 o de charge utile | pas d'état fusionné |
-| Reticulum | maillage chiffré bas débit | licence qui exclut la défense |
-| Ditto, Anduril Lattice Mesh | CRDT pair à pair, chiffrement, FIPS (sources commerciales) | fermés |
+| Reticulum | maillage chiffré bas débit | licence avec restrictions d'usage |
+| Ditto | CRDT pair à pair, chiffrement (sources commerciales) | fermé |
 | Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
 
 Positionnement suggéré : mx comme couche de confiance au-dessus de Zenoh, Meshtastic ou BPv7,
@@ -510,7 +509,4 @@ dérive d'horloge sont des estimations à confirmer par la mesure.
 - [MANET-REVOCATION] *Revocation of User Certificates in a Military Ad Hoc Network* —
   https://enigma.unb.br/index.php/enigma/article/download/14/8
 - [VCER] https://par.nsf.gov/servlets/purl/10386941
-- [LATTICE-CDAO] https://www.asdnews.com/news/defense/2024/12/03/cdao-awards-anduril-production-agreement-deliver-edge-data-mesh
-- [LATTICE-JOB] https://builtin.com/job/senior-software-engineer-data-distribution/8904098
-- [DITTO-ATAK] https://www.ditto.com/blog/now-mission-ready-v1-of-the-edge-sync-plugin-for-atak-deploys-may-2025
 - [DITTO-MESH] https://www.ditto.com/solutions/peer-to-peer-mesh-networking
