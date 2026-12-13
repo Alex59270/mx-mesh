@@ -356,7 +356,12 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn receive(&mut self, frame: &Frame, now: UnixMillis) -> Result<Output, EngineError> {
-        let ops = match self.open_frame(frame)? {
+        let body = match decode_frame(frame) {
+            Ok(FrameBody::ParentsRequest(_)) => return Ok(Output::default()),
+            Ok(body) => body,
+            Err(error) => return Ok(refused(error.into())),
+        };
+        let ops = match self.open_body(body)? {
             Ok(ops) => ops,
             Err(refusal) => return Ok(refused(refusal)),
         };
@@ -368,11 +373,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         Ok(output)
     }
 
-    fn open_frame(&self, frame: &Frame) -> Result<Result<Vec<VerifiedOp>, Refusal>, EngineError> {
-        let body = match decode_frame(frame) {
-            Ok(body) => body,
-            Err(error) => return Ok(Err(error.into())),
-        };
+    fn open_body(&self, body: FrameBody) -> Result<Result<Vec<VerifiedOp>, Refusal>, EngineError> {
         let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
         let opened = match body {
             FrameBody::Envelope(Envelope::Unit { op, signature }) => {
@@ -395,6 +396,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             FrameBody::CompressedProof(proof) => open_compressed_proof(&proof, &resolver)
                 .map(|verified| vec![verified])
                 .map_err(unresolved),
+            FrameBody::ParentsRequest(_) => Ok(Vec::new()),
         };
         match resolver.failure() {
             Some(error) => Err(error.into()),
