@@ -480,12 +480,12 @@ trame ; l'en-tête de transport n'en fait pas partie.
 
 | Type | Nom | Contenu après l'étiquette |
 |---|---|---|
-| `00` | trame d'enveloppe | une enveloppe canonique (§3), seule, jusqu'à la fin de la trame |
+| `00` | trame d'enveloppe | une enveloppe, seule, jusqu'à la fin de la trame : canonique (§3, formes 0 à 2) ou compressée (§5, formes 3 à 5) |
 | `01` à `ff` | non définis | une trame de ce type est refusée |
 
 **Trame d'enveloppe.** `00 ‖ enveloppe`. L'étiquette consomme **1 o**, sous la réserve de
 4 o du budget de trame (D-047) : une enveloppe de 196 o tient donc dans une trame de 197 o.
-L'enveloppe est décodée sous sa seule forme canonique (§2.1, §3) : un octet de trop ou un
+L'enveloppe est décodée sous sa seule forme canonique (§2.1, §3, §5) : un octet de trop ou un
 encodage non canonique refuse la trame entière. Un nœud qui émet n'écrit que les formes que
 son moteur sait émettre ; un nœud qui reçoit accepte les formes 0 à 5.
 

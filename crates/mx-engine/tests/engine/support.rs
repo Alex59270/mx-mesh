@@ -4,10 +4,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mx_core::{
-    EntityName, Envelope, Hlc, Map, OpId, Operation, Priority, PublicKey, Value, VerifiedOp,
+    AuthorFingerprint, EntityName, Envelope, Hlc, Map, OpId, Operation, ParentPrefix, Priority,
+    PublicKey, Resolver, ShortNameId, Value, VerifiedOp,
 };
-use mx_crypto::{key_fingerprint, open, seal, Ed25519Signer};
-use mx_ports::{Inserted, Signer, Store, StoreError, SyncKey};
+use mx_crypto::{
+    author_fingerprint, key_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer,
+};
+use mx_engine::{decode_frame, FrameBody};
+use mx_ports::{Frame, Inserted, Signer, Store, StoreError, SyncKey};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
@@ -117,6 +121,7 @@ pub(crate) fn stored<S: Store>(store: &S) -> usize {
 pub(crate) struct FlakyStore {
     inner: MemStore,
     pub(crate) fail: Rc<Cell<bool>>,
+    pub(crate) fail_scan: Rc<Cell<bool>>,
 }
 
 impl FlakyStore {
@@ -124,6 +129,7 @@ impl FlakyStore {
         Self {
             inner: MemStore::new(),
             fail,
+            fail_scan: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -153,6 +159,71 @@ impl Store for FlakyStore {
     }
 
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        if self.fail_scan.get() {
+            return Err(StoreError::Corrupted);
+        }
         self.inner.sync_keys(after, limit)
+    }
+}
+
+/// Résolveur d'un observateur qui connaît `keys`, `names` et tout le journal de `store`.
+pub(crate) struct Observer<'a> {
+    pub(crate) keys: Vec<PublicKey>,
+    pub(crate) names: Vec<EntityName>,
+    pub(crate) store: &'a MemStore,
+}
+
+impl Resolver for Observer<'_> {
+    fn author_candidates(&self, fingerprint: AuthorFingerprint) -> Vec<PublicKey> {
+        let matching = |key: &&PublicKey| author_fingerprint(key) == fingerprint;
+        self.keys.iter().filter(matching).copied().collect()
+    }
+
+    fn name_candidates(&self, short: ShortNameId) -> Vec<EntityName> {
+        let matching = |name: &&EntityName| name_short_id(name) == short;
+        self.names.iter().filter(matching).cloned().collect()
+    }
+
+    fn parent_candidates(&self, prefix: ParentPrefix) -> Vec<OpId> {
+        stored_ops(self.store)
+            .iter()
+            .map(VerifiedOp::id)
+            .filter(|id| id.prefix() == prefix)
+            .collect()
+    }
+}
+
+/// Ce qu'une trame émise porte : la forme, et l'opération une fois ouverte.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Sent {
+    Canonical(Operation),
+    CompressedFull(Operation),
+    CompressedShort(Operation),
+}
+
+impl Sent {
+    pub(crate) fn op(&self) -> &Operation {
+        match self {
+            Self::Canonical(op) | Self::CompressedFull(op) | Self::CompressedShort(op) => op,
+        }
+    }
+}
+
+pub(crate) fn read_sent(frame: &Frame, observer: &Observer<'_>) -> Sent {
+    match decode_frame(frame).expect("trame valide") {
+        FrameBody::Envelope(envelope) => {
+            Sent::Canonical(open(envelope).expect("signature valide").op().clone())
+        }
+        FrameBody::CompressedUnit(unit) => {
+            let op = open_compressed(&unit, observer)
+                .expect("résolvable")
+                .op()
+                .clone();
+            match unit.name() {
+                mx_core::NameRef::Full(_) => Sent::CompressedFull(op),
+                mx_core::NameRef::Short(_) => Sent::CompressedShort(op),
+            }
+        }
+        other => panic!("une enveloppe unitaire attendue, obtenu {other:?}"),
     }
 }

@@ -17,7 +17,7 @@
     )
 )]
 
-use mx_core::{EntityName, OpId, VerifiedOp, MAX_PARENTS};
+use mx_core::{EntityName, OpId, ParentPrefix, VerifiedOp, MAX_PARENTS};
 use mx_ports::{Inserted, Store, StoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -74,4 +74,31 @@ pub fn fold_heads<E>(
         heads.insert(0, merge(&group)?);
     }
     Ok(heads)
+}
+
+const SCAN_PAGE: usize = 256;
+
+/// Identifiants des opérations de `store` qui commencent par `prefix`, triés ; parcourt tout
+/// le journal par les clés de réconciliation, le port n'offrant pas d'index par préfixe.
+///
+/// # Errors
+///
+/// [`DagError::Store`] si le stockage échoue.
+pub fn parents_by_prefix<S: Store>(store: &S, prefix: ParentPrefix) -> Result<Vec<OpId>, DagError> {
+    let mut found = Vec::new();
+    let mut after = None;
+    loop {
+        let page = store.sync_keys(after.as_ref(), SCAN_PAGE)?;
+        let Some(last) = page.last().copied() else {
+            break;
+        };
+        found.extend(
+            page.iter()
+                .map(|key| key.id)
+                .filter(|id| id.prefix() == prefix),
+        );
+        after = Some(last);
+    }
+    found.sort();
+    Ok(found)
 }
