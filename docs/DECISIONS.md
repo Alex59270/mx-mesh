@@ -2591,8 +2591,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     l'`OpId` commence par lui, avec le nom complet si l'enveloppe tient, sinon avec
     l'identifiant court. Pour un identifiant de nom, il renvoie la plus petite opération de
     l'entité qui tient avec le nom complet ; en pratique la première, sans parents, qui a porté
-    le nom à la création (D-092 : « en réponse à une demande »). Un voisin qui n'a plus le nom,
-    ou dont l'identifiant est en conflit (D-086), ne répond pas ;
+    le nom à la création (D-092 : « en réponse à une demande »). Le voisin ne répond pas quand
+    il n'a plus le nom, quand l'identifiant est en conflit (D-086), ou quand aucune forme ne
+    tient dans le budget de trame (par exemple une forme avec preuve issue d'un grand lot) ;
+    l'entrée du demandeur expire alors, et la réconciliation de la tranche 6 la récupère ;
   - **deux tampons** bornés et configurables, chacun évinçant sa plus ancienne entrée quand il
     est plein : l'un pour les opérations vérifiées dont un parent manque (formes canoniques 0,
     1 et 2), l'autre, plus petit, pour les trames non vérifiées (forme compressée dont une
