@@ -280,3 +280,18 @@ fn malformed_requests_are_refused() {
         assert_eq!(decode_frame(&Frame { bytes }), Err(error), "{label}");
     }
 }
+
+#[test]
+fn a_request_exposes_its_sorted_references_and_fits_a_budget_of_exactly_its_size() {
+    let built = request(&[0x12, 0x11], &[0x22]);
+    assert_eq!(
+        built.prefixes(),
+        [ParentPrefix([0x11; 16]), ParentPrefix([0x12; 16])]
+    );
+    assert_eq!(built.names(), [ShortNameId([0x22; 8])]);
+    let size = block("demande-mixte").len();
+    assert_eq!(
+        encode_parents_request_frame(&built, size).map(|frame| frame.bytes.len()),
+        Ok(size)
+    );
+}

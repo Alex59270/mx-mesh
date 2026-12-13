@@ -74,3 +74,14 @@ proptest! {
         prop_assert_eq!(keys(&buffer), order[start..].to_vec());
     }
 }
+
+#[test]
+fn len_and_emptiness_follow_the_entries() {
+    let mut buffer = WaitingBuffer::new(capacity(3));
+    assert!(buffer.is_empty());
+    assert_eq!(buffer.len(), 0);
+    buffer.insert(1_u32, 'a');
+    buffer.insert(2, 'b');
+    assert!(!buffer.is_empty());
+    assert_eq!(buffer.len(), 2);
+}
