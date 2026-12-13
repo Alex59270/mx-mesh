@@ -2618,6 +2618,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   relances sans limite.
 - **Conséquences** : amende D-115 et D-116, complète D-081. #156 est bloqué par #157 (il lui
   faut la réception compressée) ; #157 refuse une référence non résolue jusqu'à #156.
+
 ## D-124 : positionnement civil du projet ; périmètre d'usage écrit une seule fois
 
 - **Statut** : acceptée (2026-12-13, demande de l'utilisateur)
