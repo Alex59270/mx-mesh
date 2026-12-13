@@ -78,6 +78,9 @@ L'orchestrateur contrôle en outre après chaque passage :
 ### Règles
 
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
+- La relecture tourne en Sonnet, à la demande de l'utilisateur : `relecteur-standards` et
+  `relecteur-spec` portent `model: sonnet` dans leur fichier, et tout agent ad hoc de relecture
+  est lancé en Sonnet. Ne change pas ce choix sans son accord.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
 - Aucune issue n'est fusionnée sans APPROUVÉ de la relecture `code-review` et tests verts.
