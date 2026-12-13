@@ -1,11 +1,13 @@
 # mx : synchronisation et confiance pour réseaux maillés dégradés
 
-Prototype de recherche (Apache 2.0) : journal d'opérations signé en DAG, CRDT, priorités
+Prototype de recherche (Apache 2.0) sur la robustesse des réseaux maillés : synchroniser des
+données signées entre nœuds mobiles sur des liens dégradés, pour des communications civiles
+(par exemple des flottes de drones de spectacle). Journal d'opérations signé en DAG, CRDT, priorités
 `Flash` > `Immediate` > `Routine`, réconciliation après partition. Cœur sans
 entrées-sorties, indépendant de Zenoh, d'HYDRIS et du stockage.
 
-Aucune logique de contrôle d'armes ou de décision d'engagement : la classe `order` est
-une interface vide.
+Périmètre d'usage : [ARCHITECTURE.md §1](docs/ARCHITECTURE.md#1-objet-et-périmètre) (la classe
+`order` est réservée et rejetée).
 
 **Nouveau sur le projet ? Commencez par [UNDERSTANDING.md](UNDERSTANDING.md)** (en anglais) : le sujet, les
 technologies et un parcours de lecture.

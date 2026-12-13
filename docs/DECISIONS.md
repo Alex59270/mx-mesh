@@ -2618,3 +2618,26 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   relances sans limite.
 - **Conséquences** : amende D-115 et D-116, complète D-081. #156 est bloqué par #157 (il lui
   faut la réception compressée) ; #157 refuse une référence non résolue jusqu'à #156.
+## D-124 : positionnement civil du projet ; périmètre d'usage écrit une seule fois
+
+- **Statut** : acceptée (2026-12-13, demande de l'utilisateur)
+- **Contexte** : aucun document ne disait l'usage visé ; le périmètre « pas de logique de
+  commande d'équipement » était répété en négatif dans le README, UNDERSTANDING, CLAUDE.md,
+  ARCHITECTURE et la rustdoc de `mx-ports` ; `docs/LIMITES.md` L-9 décrivait la niche de mx
+  par des marchés de défense. Le projet en donnait une image fausse.
+- **Décision** :
+  - l'usage visé est écrit en tête du README, d'UNDERSTANDING et d'ARCHITECTURE §1 : prototype
+    de recherche sur la robustesse des réseaux maillés, pour des communications civiles (par
+    exemple des flottes de drones de spectacle) ;
+  - le périmètre d'usage a une source unique, ARCHITECTURE §1, formulée positivement ; les
+    autres documents y renvoient. Le garde-fou reste entier : classe `order` réservée,
+    rejetée à l'ingestion, `OrderHandler` sans implémentation (D-010, D-011, contrôle
+    `check-hygiene`) ;
+  - L-9 garde l'analyse des systèmes comparables, sans les références propres aux marchés de
+    défense.
+- **Alternatives écartées** : garder la phrase négative répétée (elle donne l'image d'un
+  système d'armement) ; masquer les noms par un codage (illisible pour un lecteur humain, et
+  ne change pas le contenu) ; réécrire le brief d'origine de l'utilisateur ou l'archive
+  `docs/questions/` (textes d'origine, conservés tels quels).
+- **Conséquences** : D-010 et D-011 restent inchangées sur le fond. Le nom public du projet
+  (R-3) reste à décider.

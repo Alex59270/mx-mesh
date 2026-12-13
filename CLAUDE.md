@@ -85,8 +85,8 @@ L'orchestrateur contrôle en outre après chaque passage :
   request ni ne pousse sur `main` (`gh pr merge` est refusé par `.claude/settings.json`).
 - Un agent ne prend jamais un ticket qui a un bloqueur ouvert (relation « blocked by »
   native de GitHub ; voir `docs/agents/issue-tracker.md`).
-- Périmètre : aucune logique de contrôle d'armes ou de décision d'engagement ; la classe
-  `order` (« ordre », D-010, D-011) reste vide.
+- Périmètre d'usage : `docs/ARCHITECTURE.md` §1 (D-124) ; la classe `order` (« ordre »,
+  D-010, D-011) reste vide et rejetée.
 - À partir de la tranche qui introduit `mx-adapter-hydris`, tout travail sur ce crate ou sur
   le code HYDRIS passe exclusivement par **integrateur-hydris**, qui commence par vérifier
   les hypothèses de Q-2b.
