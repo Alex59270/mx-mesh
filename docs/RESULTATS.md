@@ -825,8 +825,9 @@ fixe la comparaison moteur / ouverture seule.
 
 ### Conditions
 
-- Commit mesuré : `a90e22d398d4120b23fd51c66eb31f20c51bb167` (arbre propre ; `origin/main` à
-  `9ece9ad`, c'est-à-dire **avant** #156 : le moteur ne garde pas encore d'opérations en attente
+- Commit mesuré : `a90e22d398d4120b23fd51c66eb31f20c51bb167` (arbre propre ; SHA d'avant le
+  rebase de la branche sur `dc8094f`, qui ne change que des documents : le même arbre de code est
+  `f8ab804` sur la branche ; la branche de base était à `9ece9ad` pendant la mesure, c'est-à-dire **avant** #156 : le moteur ne garde pas encore d'opérations en attente
   de parents, voir D-123). `scripts/tableaux-tranche-3.sh`, qui ne fait que mettre en forme
   `insertion.txt`, est ajouté après, ainsi que le retrait de références `D-NNN` des commentaires du banc (règle de CI, aucun changement de code). À refaire quand #156 est fusionné : le script rejoue tout.
 - Banc : `crates/mx-sim/benches/insertion.rs` (crate hors cœur, déjà dépendant de `mx-engine`,
