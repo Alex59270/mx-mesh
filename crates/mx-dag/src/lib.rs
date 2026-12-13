@@ -166,7 +166,9 @@ impl<K: PartialEq, V> WaitingBuffer<K, V> {
             None
         };
         self.entries.push_back((key, value));
-        evicted.map_or(Admission::Added, |(key, value)| Admission::Evicted(key, value))
+        evicted.map_or(Admission::Added, |(key, value)| {
+            Admission::Evicted(key, value)
+        })
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {

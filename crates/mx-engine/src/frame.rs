@@ -97,8 +97,9 @@ fn fixed_items<const N: usize>(items: &[Value]) -> Result<Vec<[u8; N]>, FrameErr
     items
         .iter()
         .map(|item| match item {
-            Value::Bytes(bytes) => <[u8; N]>::try_from(bytes.as_slice())
-                .map_err(|_| FrameError::NonCanonicalRequest),
+            Value::Bytes(bytes) => {
+                <[u8; N]>::try_from(bytes.as_slice()).map_err(|_| FrameError::NonCanonicalRequest)
+            }
             _ => Err(FrameError::NonCanonicalRequest),
         })
         .collect()

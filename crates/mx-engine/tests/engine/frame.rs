@@ -160,7 +160,10 @@ fn a_compressed_frame_with_a_byte_too_many_is_refused() {
 
 fn request(prefixes: &[u8], names: &[u8]) -> ParentsRequest {
     ParentsRequest::new(
-        prefixes.iter().map(|&byte| ParentPrefix([byte; 16])).collect(),
+        prefixes
+            .iter()
+            .map(|&byte| ParentPrefix([byte; 16]))
+            .collect(),
         names.iter().map(|&byte| ShortNameId([byte; 8])).collect(),
     )
     .expect("demande valide")
@@ -237,10 +240,24 @@ fn malformed_requests_are_refused() {
     let mut trailing = valid.clone();
     trailing.push(0x00);
     let empty = vec![0x01, 0x82, 0x80, 0x80];
-    let twice = [&[0x01, 0x82, 0x82][..], &[0x50], &[0x11; 16], &[0x50], &[0x11; 16], &[0x80]]
-        .concat();
-    let decreasing = [&[0x01, 0x82, 0x82][..], &[0x50], &[0x12; 16], &[0x50], &[0x11; 16], &[0x80]]
-        .concat();
+    let twice = [
+        &[0x01, 0x82, 0x82][..],
+        &[0x50],
+        &[0x11; 16],
+        &[0x50],
+        &[0x11; 16],
+        &[0x80],
+    ]
+    .concat();
+    let decreasing = [
+        &[0x01, 0x82, 0x82][..],
+        &[0x50],
+        &[0x12; 16],
+        &[0x50],
+        &[0x11; 16],
+        &[0x80],
+    ]
+    .concat();
     let short_prefix = [&[0x01, 0x82, 0x81][..], &[0x4f], &[0x11; 15], &[0x80]].concat();
     let nine = {
         let mut bytes = vec![0x01, 0x82, 0x89];
