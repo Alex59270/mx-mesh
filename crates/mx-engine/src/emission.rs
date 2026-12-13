@@ -1,8 +1,12 @@
 use mx_core::{EntityName, Envelope};
-use mx_crypto::{compress, compress_short, name_short_id, NameDictionary};
+use mx_crypto::{
+    compress, compress_proof, compress_proof_short, compress_short, name_short_id, NameDictionary,
+};
 use mx_ports::Frame;
 
-use crate::frame::{encode_compressed_frame, encode_envelope_frame, FrameError};
+use crate::frame::{
+    encode_compressed_frame, encode_compressed_proof_frame, encode_envelope_frame, FrameError,
+};
 
 /// Vrai si le dictionnaire résout l'identifiant court de `entity` en ce nom précisément :
 /// inconnu, en conflit ou pris par un autre nom, il faut envoyer le nom complet.
@@ -10,13 +14,25 @@ pub(crate) fn short_name_suffices(names: &NameDictionary, entity: &EntityName) -
     names.name_candidates(name_short_id(entity)) == [entity.clone()]
 }
 
-/// Trame d'une opération seule : forme 3, avec l'identifiant court de nom ou le nom complet,
-/// sinon forme 0 quand l'opération n'a pas de forme compressée.
-pub(crate) fn encode_unit_frame(
+/// Trame d'une opération seule : forme 3 (forme 5 pour une preuve de lot), avec l'identifiant
+/// court de nom ou le nom complet, sinon forme canonique (0 ou 2) quand l'opération n'a pas de
+/// forme compressée.
+pub(crate) fn encode_op_frame(
     envelope: &Envelope,
     short_name: bool,
     budget_bytes: usize,
 ) -> Result<Frame, FrameError> {
+    if matches!(envelope, Envelope::BatchProof { .. }) {
+        let compressed = if short_name {
+            compress_proof_short(envelope)
+        } else {
+            compress_proof(envelope)
+        };
+        return match compressed {
+            Ok(proof) => encode_compressed_proof_frame(&proof, budget_bytes),
+            Err(_) => encode_envelope_frame(envelope, budget_bytes),
+        };
+    }
     let compressed = if short_name {
         compress_short(envelope)
     } else {
@@ -26,6 +42,14 @@ pub(crate) fn encode_unit_frame(
         Ok(unit) => encode_compressed_frame(&unit, budget_bytes),
         Err(_) => encode_envelope_frame(envelope, budget_bytes),
     }
+}
+
+/// Trame qui répond à une demande de parents : le nom complet si la trame tient dans le
+/// budget, sinon l'identifiant court ; `None` quand aucune forme ne tient.
+pub(crate) fn encode_reply_frame(envelope: &Envelope, budget_bytes: usize) -> Option<Frame> {
+    [false, true]
+        .into_iter()
+        .find_map(|short_name| encode_op_frame(envelope, short_name, budget_bytes).ok())
 }
 
 #[cfg(test)]
@@ -61,7 +85,7 @@ mod tests {
     fn two_parents_sharing_a_prefix_have_no_form_3_and_leave_in_form_0() {
         let envelope = state_with_parents(colliding_parents());
         for short in [false, true] {
-            let frame = encode_unit_frame(&envelope, short, 400).expect("tient");
+            let frame = encode_op_frame(&envelope, short, 400).expect("tient");
             assert_eq!(
                 decode_frame(&frame),
                 Ok(FrameBody::Envelope(envelope.clone())),
@@ -76,7 +100,7 @@ mod tests {
         let kinds: Vec<bool> = [false, true]
             .into_iter()
             .map(|short| {
-                let frame = encode_unit_frame(&envelope, short, 400).expect("tient");
+                let frame = encode_op_frame(&envelope, short, 400).expect("tient");
                 let Ok(FrameBody::CompressedUnit(unit)) = decode_frame(&frame) else {
                     panic!("forme 3 attendue");
                 };

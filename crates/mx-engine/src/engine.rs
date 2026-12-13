@@ -10,11 +10,11 @@ use mx_crypto::{
     open, open_batch, open_compressed, open_compressed_batch, open_compressed_proof, open_proof,
     seal, BatchResolveError, NameDictionary, OpenError, ResolveError, SealError,
 };
-use mx_dag::{fold_heads, Admission, DagError, WaitingBuffer};
+use mx_dag::{fold_heads, parents_by_prefix, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::Registry;
 
-use crate::emission::{encode_unit_frame, short_name_suffices};
+use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices};
 use crate::frame::{
     decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
 };
@@ -367,7 +367,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             payload,
         )?;
         let envelope = seal(&op, &self.signer)?;
-        let frame = encode_unit_frame(&envelope, short_name, self.config.frame_budget.0)?;
+        let frame = encode_op_frame(&envelope, short_name, self.config.frame_budget.0)?;
         let verified = open(envelope)?;
         Ok(Built { verified, frame })
     }
@@ -379,7 +379,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         now: UnixMillis,
     ) -> Result<Output, EngineError> {
         let body = match decode_frame(frame) {
-            Ok(FrameBody::ParentsRequest(_)) => return Ok(Output::default()),
+            Ok(FrameBody::ParentsRequest(request)) => return self.answer(from, &request),
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
@@ -394,6 +394,26 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
         self.release_ready(now, &mut output)?;
         Ok(output)
+    }
+
+    fn answer(&self, to: LinkId, request: &ParentsRequest) -> Result<Output, EngineError> {
+        let mut actions = Vec::new();
+        for &prefix in request.prefixes() {
+            for id in parents_by_prefix(&self.store, prefix)? {
+                let Some(held) = self.store.get(&id)? else {
+                    continue;
+                };
+                if let Some(frame) =
+                    encode_reply_frame(&held.to_envelope(), self.config.frame_budget.0)
+                {
+                    actions.push(Action::Send { to, frame });
+                }
+            }
+        }
+        Ok(Output {
+            actions,
+            ingestions: Vec::new(),
+        })
     }
 
     fn release_ready(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {

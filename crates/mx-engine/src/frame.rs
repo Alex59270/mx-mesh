@@ -182,6 +182,13 @@ pub fn encode_parents_request_frame(
     Ok(Frame { bytes })
 }
 
+pub(crate) fn encode_compressed_proof_frame(
+    proof: &CompressedBatchProof,
+    budget_bytes: usize,
+) -> Result<Frame, FrameError> {
+    tagged(&proof.encode(), budget_bytes)
+}
+
 fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameError> {
     let mut bytes = vec![TYPE_ENVELOPE];
     bytes.extend(body);
