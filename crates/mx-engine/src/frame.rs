@@ -56,7 +56,7 @@ impl ParentsRequest {
         &self.names
     }
 
-    fn encode(&self) -> Vec<u8> {
+    fn encode(&self) -> Result<Vec<u8>, FrameError> {
         let list = |items: Vec<Value>| Value::Array(items);
         let prefixes = list(
             self.prefixes
@@ -70,9 +70,7 @@ impl ParentsRequest {
                 .map(|short| Value::Bytes(short.0.to_vec()))
                 .collect(),
         );
-        Value::Array(vec![prefixes, names])
-            .encode()
-            .unwrap_or_default()
+        Ok(Value::Array(vec![prefixes, names]).encode()?)
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, FrameError> {
@@ -174,7 +172,7 @@ pub fn encode_parents_request_frame(
     budget_bytes: usize,
 ) -> Result<Frame, FrameError> {
     let mut bytes = vec![TYPE_PARENTS_REQUEST];
-    bytes.extend(request.encode());
+    bytes.extend(request.encode()?);
     if bytes.len() > budget_bytes {
         return Err(FrameError::TooLarge {
             len: bytes.len(),
