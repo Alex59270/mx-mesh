@@ -27,7 +27,7 @@ These four rules are mandatory. They override any skill default.
 ## Commands
 
 - **Create a PRD (parent)**:
-  `gh issue create --title "PRD tranche N : <titre>" --milestone "Tranche N" --label needs-triage --label area:mesh --body-file <file>`
+  `gh issue create --title "PRD tranche N : <titre>" --milestone "Tranche N" --label needs-triage --label area:<mesh|repo|agents> --body-file <file>`
 - **Create a ticket (sub-issue)**:
   `gh issue create --parent <prd> --milestone "Tranche N" --label needs-triage --label area:<mesh|repo|agents> --title "..." --body-file <file>`.
   To attach an existing issue: `gh issue edit <prd> --add-sub-issue <n>`.

@@ -105,7 +105,7 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 |---|---|---|
 | 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
 | 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | done: the target is met in compressed form (`docs/RESULTATS.md`), and format v1 is **frozen** (git tag `format-v1`, `docs/FORMAT.md` §10) |
-| 3 | Log, minimal engine and simulator | in progress: causal `state` log, in-memory store, local write and receive paths, framed messages, compressed-form reception, two-node simulation, the missing-parent request frame and the bounded waiting buffer are present. Still to come: waiting, answering and bounded retries (#171), compressed forms and the lost-parents scenario (#172); the insertion measurement is under review (#174). |
+| 3 | Log, minimal engine and simulator | in progress: causal `state` log, in-memory store, local write and receive paths, framed messages, compressed-form reception, two-node simulation, the missing-parent request frame and the bounded waiting buffer are present. Still to come: see the open issues of the `Tranche 3` milestone (waiting and retries, reasoned refusals, compressed forms and the lost-parents scenario); the insertion measurement is under review. |
 | 4 to 6 | CRDT, priorities and custody, reconciliation and extended simulator | to come |
 | 11, 7, 8 | Link supervision, disk storage, Zenoh transport | to come |
 | 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
