@@ -479,7 +479,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn release_ready(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
-        while let Some(entry) = self.take_ready()? {
+        for _ in 0..self.awaiting.len() {
+            let Some(entry) = self.take_ready()? else {
+                break;
+            };
             let ingestion = self.ingest(entry.op, entry.origin, now, &mut output.actions)?;
             output.ingestions.push(ingestion);
         }
