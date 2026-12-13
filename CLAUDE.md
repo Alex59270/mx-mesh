@@ -99,7 +99,7 @@ Issues are tracked in this repo's GitHub Issues, via the `gh` CLI. The PRD of a 
 
 ### Triage labels
 
-Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`, plus `blocked` (mirror of an open "blocked by" relation). See `docs/agents/triage-labels.md`.
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`, plus `blocked` (mirror of an open "blocked by" relation) and domain labels `area:mesh`, `area:repo`, `area:agents` (at least one per issue, complementary to milestones). See `docs/agents/triage-labels.md`.
 
 ### Rust
 

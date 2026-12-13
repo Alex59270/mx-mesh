@@ -105,11 +105,13 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 |---|---|---|
 | 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
 | 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | done: the target is met in compressed form (`docs/RESULTATS.md`), and format v1 is **frozen** (git tag `format-v1`, `docs/FORMAT.md` §10) |
-| 3 to 6 | Log, CRDT, priorities and custody, reconciliation and simulator | to come |
+| 3 | Log, minimal engine and simulator | in progress: causal `state` log, in-memory store, local write and receive paths, framed messages, compressed-form reception, two-node simulation, the missing-parent request frame and the bounded waiting buffer are present. Still to come: waiting, answering and bounded retries (#171), compressed forms and the lost-parents scenario (#172); the insertion measurement is under review (#174). |
+| 4 to 6 | CRDT, priorities and custody, reconciliation and extended simulator | to come |
 | 11, 7, 8 | Link supervision, disk storage, Zenoh transport | to come |
 | 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
+| 10 | Conditional FEC | not triggered; only planned if tranche 6 meets the loss/retransmission criterion, then after tranche 11 (D-067) |
 
-Execution order and measurements of each slice: `docs/PLAN.md` §1. The crates for future slices already exist as empty skeletons.
+Execution order and measurements of each slice: `docs/PLAN.md` §1. Crates for future slices already exist as empty skeletons.
 
 **The four numbers that will judge the project** (D-060): bytes per operation; catch-up bytes against a naive method; latency of a `Flash` under load; reconvergence of HYDRIS alone against HYDRIS with mx.
 
