@@ -319,6 +319,24 @@ fn ignored_comments_never_cancel_a_verdict_run() {
 }
 
 #[test]
+fn pull_request_and_verdict_comment_runs_do_not_cancel_each_other() {
+    let text = read(".github/workflows/code-review.yml");
+    let group = text
+        .lines()
+        .find(|line| line.trim().starts_with("group:"))
+        .expect("groupe");
+    assert!(
+        group.contains("${{ github.event_name }}"),
+        "pull_request et issue_comment ne doivent pas partager le même groupe : {group}"
+    );
+    assert!(
+        group.contains("${{ github.event.pull_request.number || github.event.issue.number }}"),
+        "deux runs du même événement sur la même PR doivent partager un groupe : {group}"
+    );
+    assert!(has_line(&text, "cancel-in-progress: true"));
+}
+
+#[test]
 fn scope_checkout_fetches_the_full_history_for_the_base_diff() {
     let text = read(".github/workflows/ci.yml");
     let scope = job(&text, "scope");
