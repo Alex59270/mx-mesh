@@ -242,16 +242,17 @@ donc pas deux séances. Les tailles de la tranche 1 sont celles de la colonne «
   l'exécution, sur un coeur lent : signature de 19 us à 107 us, ouverture de 47 us à 303 us (x5,6),
   y compris pour le banc de la tranche 1 rejoué. Ces tentatives sont écartées. Le script lance
   désormais le banc en priorité haute, épinglé sur un fil par coeur performant (masque `0x5555`,
-  `scripts/pin-windows.ps1`) ; les deux bancs (tranche 1 rejouée, tranche 2) sont mesurés ainsi. Sur une autre machine,
-  `MX_AFFINITY` doit être adapté ; hors Windows le script appelle `cargo bench` tel quel.
+  `scripts/pin-windows.ps1`) ; les deux bancs (tranche 1 rejouée, tranche 2) sont mesurés ainsi.
+  Sur une autre machine, `MX_AFFINITY` doit être adapté ; hors Windows le script appelle
+  `cargo bench` tel quel.
 - Rejeu : `scripts/mesures-tranche-2.sh` (écrit `target/mesures/tranche-2/tailles.txt`,
   `temps.txt`, `temps-tranche-1.txt`), puis `scripts/comparer-temps.sh` (tableaux Markdown de
-  comparaison, tous les temps de la tranche 1 en regard). Durée : environ 15 minutes. Rien d'autre ne
-  doit tourner. Les tailles sont déterministes et vérifiées par `cargo test -p mx-crypto --test
+  comparaison, tous les temps de la tranche 1 en regard). Durée : environ 15 minutes. Rien d'autre
+  ne doit tourner. Les tailles sont déterministes et vérifiées par `cargo test -p mx-crypto --test
   surcout_compressed` ; chaque forme compressée est rouverte et comparée à l'opération d'origine
   avant d'être comptée.
-- Périmètre des tableaux : le tableau complet des tailles (3 classes, 3 contenus, noms de 22/24 o et de
-  40 o, lots de 1, 10 et 50, preuves) est dans `tailles.txt` ; ne sont reproduits ici que les
+- Périmètre des tableaux : le tableau complet des tailles (3 classes, 3 contenus, noms de 22/24 o
+  et de 40 o, lots de 1, 10 et 50, preuves) est dans `tailles.txt` ; ne sont reproduits ici que les
   opérations de D-033 qui servent au verdict (`obs` de 64 o) et les deux nouvelles (`state`
   à 1 parent, `state` à 2 parents de 32 o).
 
@@ -370,7 +371,7 @@ Sur les 12 opérations unitaires (signature, ouverture) des six classes de la tr
 Sur les 60 opérations de lot, de preuve et de vérification groupée, le rapport médian est de
 0,97 (de 0,73 à 1,09) et 30 sont plus rapides. Le scellement d'un lot entier de 50 `obs` de
 64 o passe de 1,99 us à 1,67 us, la preuve de 50 de 93,7 us à 77,2 us (rapports médians de
-0,85 et 0,84 sur toutes les classes à N=50) : c'est SHA-256 (D-087), qui remplace BLAKE3 dans
+0,85 et 0,84 sur toutes les classes à N=50) : c'est SHA-256 (D-087), qui remplace BLAKE3 dans <!-- historique: D-087 -->
 le hachage des feuilles et des noeuds. Les **ouvertures** de preuve (rapport 1,05 à 1,07) et la
 vérification groupée (1,08) vérifient chaque signature et ont la même hausse que l'ouverture
 unitaire ; l'ouverture d'un lot entier, qui n'en vérifie qu'une, est à 0,79 (N=50).
@@ -450,8 +451,9 @@ Lecture :
    le premier message d'un auteur ou d'un nom est en forme complète (nom complet 175 o, nom de
    40 o 194 o).
 3. **Délai Flash sous charge** : non mesuré (hors périmètre). Le coût CPU de la tranche 2 est
-   presque le même que celui de la tranche 1 : signature 18,5 us, ouverture 50,9 us (47,0 us avant le contrôle de canonicité de la clé,
-   voir plus bas), compression inférieure à 0,5 us (médianes, `obs` de 64 o).
+   presque le même que celui de la tranche 1 : signature 18,5 us, ouverture 50,9 us (47,0 us avant
+   le contrôle de canonicité de la clé, voir plus bas), compression inférieure à 0,5 us (médianes,
+   `obs` de 64 o).
 4. **Pertes et reconvergence HYDRIS seul vs avec la brique** : non mesurées (hors
    périmètre). Aucun chiffre n'est avancé.
 
@@ -465,8 +467,8 @@ Lecture :
   (354 o pour une `obs`).
 - **L'ouverture a perdu 3,9 us (+8 %) entre deux arbres de la tranche** : de 47,0 us à 50,9 us,
   probablement par le contrôle de canonicité de la clé publique (D-083, #131), qui dépasse le gain
-  de SHA-256 sur l'ouverture d'une preuve (1,05 à 1,07 fois T1). Le coût est mesuré, pas jugé : il est petit devant la
-  cible de la tranche (taille), mais il s'ajoute à chaque ouverture.
+  de SHA-256 sur l'ouverture d'une preuve (1,05 à 1,07 fois T1). Le coût est mesuré, pas jugé : il
+  est petit devant la cible de la tranche (taille), mais il s'ajoute à chaque ouverture.
 - **L'ouverture d'un lot compressé** ne s'amortit pas avec N : 3,0 à 3,9 fois celle d'un lot
   canonique à N=50.
 - **Méthode** : sans épinglage des coeurs, la mesure de temps est inexploitable sur ce
@@ -489,7 +491,8 @@ Ce qui est **mesuré**, en boucle locale UDP, avec les réglages de « Condition
 - **En-tête de transport complet** (octets ajoutés par Zenoh plus 28 o d'en-têtes UDP et IPv4,
   GLOSSARY) : de 38 o à 93 o. Une trame de lien UDP/IPv4 doit donc offrir **242 o** pour le cas de
   référence (expression de clé courte en texte, sans horodatage Zenoh), de 238 o à 293 o selon le
-  cas. Les 214 o du cas de référence sont les octets Zenoh plus les 200 o de données de test, hors UDP et IP.
+  cas. Les 214 o du cas de référence sont les octets Zenoh plus les 200 o de données de test, hors
+  UDP et IP.
 - **Expression de clé** : elle part en texte dans chaque message Zenoh quand le récepteur déclare
   un abonnement générique (`mx/obs/**`) ; elle est remplacée par un identifiant quand le
   récepteur déclare un abonnement sur l'expression de clé exacte. Côté émetteur,
@@ -625,8 +628,8 @@ Le code est jeté (D-048) ; cette description doit suffire à le réécrire.
 
 ### Ce que les chiffres disent d'inattendu
 
-- **Déclarer l'expression de clé côté publieur ne change pas les octets** : seul l'abonnement exact du
-  récepteur réduit les octets ajoutés par Zenoh. Un adaptateur qui s'abonne par motif générique
+- **Déclarer l'expression de clé côté publieur ne change pas les octets** : seul l'abonnement exact
+  du récepteur réduit les octets ajoutés par Zenoh. Un adaptateur qui s'abonne par motif générique
   paie l'expression de clé en texte à chaque message Zenoh.
 - **Le minimum mesuré (10 o ajoutés par Zenoh) vaut le double du chiffre de veille** (« environ
   5 o »), avant même les 28 o d'UDP et IPv4.
@@ -803,9 +806,10 @@ tableau) quand les écarts sont grands.
 qu'un lot compressé de N = 1 `state2` s'ouvre en ~340 us contre ~53 us pour une `obs`, et
 renvoyé la cause au code (résolution des deux parents). C'est faux : à code inchangé, ce
 **même** cas s'ouvre en 54,5 us quand le banc tourne en priorité haute, et en 345 us quand il
-tourne en priorité normale **après environ 3 s** (voir « L'anomalie de la PR #164 »). Le ralentissement
-(x6,3) vient de la machine, pas de `mx-crypto` ni du moteur. Toute mesure de temps lancée par
-un simple `cargo bench` sur cette machine est exposée à ce défaut, tableau de la PR #164 compris.
+tourne en priorité normale **après environ 3 s** (voir « L'anomalie de la PR #164 »). Le
+ralentissement (x6,3) vient de la machine, pas de `mx-crypto` ni du moteur. Toute mesure de temps
+lancée par un simple `cargo bench` sur cette machine est exposée à ce défaut, tableau de la PR #164
+compris.
 
 Sur le sujet de la tranche : **le moteur ajoute 2 à 3 us par opération à l'ouverture
 `mx-crypto`, soit 4 à 7 % en forme 0 et en forme 2, mais 26 à 29 % en lot de 10 et 81 à 83 %
@@ -827,9 +831,11 @@ fixe la comparaison moteur / ouverture seule.
 
 - Commit mesuré : `a90e22d398d4120b23fd51c66eb31f20c51bb167` (arbre propre ; SHA d'avant le
   rebase de la branche sur `dc8094f`, qui ne change que des documents : le même arbre de code est
-  `f8ab804` sur la branche ; la branche de base était à `9ece9ad` pendant la mesure, c'est-à-dire **avant** #156 : le moteur ne garde pas encore d'opérations en attente
-  de parents, voir D-123). `scripts/tableaux-tranche-3.sh`, qui ne fait que mettre en forme
-  `insertion.txt`, est ajouté après, ainsi que le retrait de références `D-NNN` des commentaires du banc (règle de CI, aucun changement de code). À refaire quand #156 est fusionné : le script rejoue tout.
+  `f8ab804` sur la branche ; la branche de base était à `9ece9ad` pendant la mesure, c'est-à-dire
+  **avant** #156 : le moteur ne garde pas encore d'opérations en attente de parents, voir D-123).
+  `scripts/tableaux-tranche-3.sh`, qui ne fait que mettre en forme `insertion.txt`, est ajouté
+  après, ainsi que le retrait de références `D-NNN` des commentaires du banc (règle de CI, aucun
+  changement de code). À refaire quand #156 est fusionné : le script rejoue tout.
 - Banc : `crates/mx-sim/benches/insertion.rs` (crate hors cœur, déjà dépendant de `mx-engine`,
   `mx-store-mem`, `mx-crypto`, `mx-registry` : aucune dépendance ajoutée, aucun fichier du cœur
   touché) ; `crates/mx-sim/benches/anomalie.rs` pour l'anomalie.
@@ -852,9 +858,10 @@ fixe la comparaison moteur / ouverture seule.
   1 / temps par opération (le « p99 » en ops/s est le débit au temps p99).
 - Séances : le tableau est la séance 2 (`target/mesures/tranche-3`, commit ci-dessus). Une
   séance 3, même commit, redonne les mêmes médianes (écart moteur / base de 2,1 à 3,4 us pour
-  les formes 0 et 2, 1,6 à 1,9 us en lot, sauf `state` forme 2 N = 50 : +5,7 us, p99 de 196 us) ; une séance 1,
-  sur le commit `21a1367` (même moteur, banc sans la décomposition), donnait **+5,4 à +6,7 us**
-  sur les formes 0 et 2 (une vérification par trame) et les mêmes valeurs qu'en séance 2 en lot.
+  les formes 0 et 2, 1,6 à 1,9 us en lot, sauf `state` forme 2 N = 50 : +5,7 us, p99 de 196 us) ;
+  une séance 1, sur le commit `21a1367` (même moteur, banc sans la décomposition), donnait **+5,4 à
+  +6,7 us** sur les formes 0 et 2 (une vérification par trame) et les mêmes valeurs qu'en séance 2
+  en lot.
   L'écart moteur / base des formes à une vérification par trame varie donc d'une séance à l'autre
   (2,1 à 6,7 us) sans changement de code : cause non établie (voir plus bas). Les p99 sont plus
   bruités que les médianes : un p99 isolé ne se lit pas seul.
@@ -922,16 +929,16 @@ Lecture (séance 2, médianes, us par opération) :
   opération coûte **0,4 à 0,5 us à chaud**, **0,5 à 0,6 us juste après une ouverture**. L'hypothèse
   « le moteur paie à froid après une vérification Ed25519 » est donc **réfutée** (elle ne
   vaut que 0,1 us). Il reste **0,5 à 1,0 us par opération non isolés** : sortie du moteur
-  (`Output`, copie du nom et de la charge pour la publication), copie de `latest_obs` pour une `obs`,
-  libérations. Ce qui manque pour trancher : un banc qui appelle les étapes privées du moteur,
-  donc un accès à `src/` de `mx-engine`, ou un profileur.
+  (`Output`, copie du nom et de la charge pour la publication), copie de `latest_obs` pour une
+  `obs`, libérations. Ce qui manque pour trancher : un banc qui appelle les étapes privées du
+  moteur, donc un accès à `src/` de `mx-engine`, ou un profileur.
 - **Ce qui domine** : en forme 0 et 2, la signature (51 a 52 us) : le moteur ne pèse que 4 à 7 %.
   En lot de 50, la signature est amortie à 2,3 us et décodage plus moteur (1,9 à 2,0 us) valent
   autant qu'elle : c'est le seul régime où le moteur est un coût significatif.
 - **Variabilité entre séances** : les formes à une vérification par trame ont donné +5,4 à +6,7 us
-  de moteur en séance 1 contre +2,1 à +3,8 en séances 2 et 3, pour un moteur identique. Les formes en
-  lot, qui vérifient une fois par trame, n'ont pas bougé. La piste « froid après vérification » ne
-  l'explique pas (voir plus haut) ; la cause n'est pas établie (une activité concurrente sur la
+  de moteur en séance 1 contre +2,1 à +3,8 en séances 2 et 3, pour un moteur identique. Les formes
+  en lot, qui vérifient une fois par trame, n'ont pas bougé. La piste « froid après vérification »
+  ne l'explique pas (voir plus haut) ; la cause n'est pas établie (une activité concurrente sur la
   machine pendant la séance 1 est possible, non vérifiée).
 
 ### L'anomalie de la PR #164 (`state2`, N = 1, ~340 us contre ~53 us)
@@ -970,10 +977,10 @@ l'ouverture compressée d'un lot de N = 1 `state2`, 30 s, quelques secondes par 
 ### Les quatre chiffres clés
 
 1. **Surcoût par opération** : pour cette tranche, le surcoût de temps du moteur sur
-   l'ouverture seule : **+2,2 à +2,8 us (4 à 5 %) en forme 0**, +1,6 à +1,8 us (26 à 29 %) en lot de 10,
-   **+1,9 à +2,0 us (81 à 83 %) en lot de 50**, +2,4 à +3,8 us (5 à 7 %) en forme 2 (`obs`, `state` ;
-   séance 2). Le surcoût en octets sur le fil est celui de la tranche 2 (161 o pour une `obs` de
-   64 o en forme compressée courte) : cette mesure ne le change pas.
+   l'ouverture seule : **+2,2 à +2,8 us (4 à 5 %) en forme 0**, +1,6 à +1,8 us (26 à 29 %) en lot
+   de 10, **+1,9 à +2,0 us (81 à 83 %) en lot de 50**, +2,4 à +3,8 us (5 à 7 %) en forme 2 (`obs`,
+   `state` ; séance 2). Le surcoût en octets sur le fil est celui de la tranche 2 (161 o pour une
+   `obs` de 64 o en forme compressée courte) : cette mesure ne le change pas.
 2. **Octets de rattrapage** : non mesurés (hors périmètre de la tranche 3). Aucun chiffre
    n'est avancé.
 3. **Délai Flash sous charge** : non mesuré (hors périmètre ; le moteur n'a pas encore

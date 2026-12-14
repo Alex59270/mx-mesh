@@ -23,6 +23,7 @@ step cargo test --workspace --all-features
 step cargo run -p xtask -- check-deps
 step cargo run -p xtask -- check-core-lints
 step cargo run -p xtask -- check-hygiene
+step cargo run -p xtask -- check-docs
 step cargo doc --workspace --no-deps --all-features
 step cargo run -p xtask -- stamp-ci
 

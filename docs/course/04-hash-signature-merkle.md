@@ -8,7 +8,7 @@ The **OpId** is the hash of the canonical form of the operation (chapter 3). It 
 
 **Domain separation**: every digest uses `SHA-256(context ‖ data)` with one of **8 prefix-free ASCII contexts** (D-039, D-087): `mx/v1/op-id`, `mx/v1/merkle-leaf`, `mx/v1/merkle-node`, `mx/v1/sig-op`, `mx/v1/sig-batch-root`, `mx/v1/key-name`, `mx/v1/author-fp` and `mx/v1/name-id`. Because no context is a prefix of another (checked by `no_domain_context_is_a_prefix_of_another` in `crates/mx-crypto/src/hash.rs`), a hash computed for one use cannot be replayed for another.
 
-Hash function used: **SHA-256** (D-087; replacing the slice 1 BLAKE3 choice to stay within FIPS-type standards). Same 32-byte size, so no cost on the wire.
+Hash function used: **SHA-256** (D-087; replacing the slice 1 BLAKE3 choice to stay within FIPS-type standards). Same 32-byte size, so no cost on the wire. <!-- historique: D-087 -->
 
 ## The Ed25519 signature
 

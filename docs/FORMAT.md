@@ -442,7 +442,8 @@ ou compressée) de nature particulière. Elles ne changent rien au fil : seul co
 | parents | ignorés à l'admission |
 | contenu | `map` CBOR canonique à clés entières, ci-dessous |
 
-Contenu (`bstr(32)` : clé Ed25519 visée, d'empreinte égale à celle du nom ; `uint` : HLC brut, §2.4) :
+Contenu (`bstr(32)` : clé Ed25519 visée, d'empreinte égale à celle du nom ; `uint` : HLC brut,
+§2.4) :
 
 | Opération | Contenu | Remarque |
 |---|---|---|
