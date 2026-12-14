@@ -12,9 +12,9 @@ use mx_crypto::{
 };
 use mx_dag::{fold_heads, parents_by_prefix, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
-use mx_registry::Registry;
+use mx_registry::{Registry, RegistryError};
 
-use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices};
+use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices, RESERVED_CELL};
 use crate::frame::{
     decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
 };
@@ -147,6 +147,8 @@ pub enum Refusal {
     Unauthorized { author: PublicKey, hlc: Hlc },
     #[error("horloge : {0}")]
     Clock(HlcError),
+    #[error("opération de registre refusée : {0}")]
+    Registry(#[from] RegistryError),
     #[error("le parent {parent:?} n'appartient pas à l'entité {entity:?}")]
     ForeignParent { parent: OpId, entity: EntityName },
     #[error("références non résolues : {0:?}")]
@@ -234,6 +236,8 @@ pub enum EngineError {
     Frame(#[from] FrameError),
     #[error("journal : {0}")]
     Journal(DagError),
+    #[error("opération de registre refusée : {0}")]
+    Registry(#[from] RegistryError),
 }
 
 impl From<DagError> for EngineError {
@@ -318,10 +322,14 @@ impl<S: Store, G: Signer> Engine<S, G> {
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
         let (mut built, last) = self.plan_write(&write, now)?;
+        let registry = self.stage_registry(&last.verified)?;
         let update = update_of(last.verified.op());
         let id = last.verified.id();
         built.push(last);
-        let mut actions = vec![Action::Publish(update)];
+        let mut actions = Vec::new();
+        if registry.is_none() {
+            actions.push(Action::Publish(update));
+        }
         for item in &built {
             actions.extend(self.links.iter().map(|&to| Action::Send {
                 to,
@@ -334,6 +342,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
             self.clock = hlc;
         }
         self.names.learn(&write.entity);
+        if let Some(registry) = registry {
+            self.registry = registry;
+        }
         Ok(Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
@@ -573,8 +584,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
         now: UnixMillis,
         actions: &mut Vec<Action>,
     ) -> Result<Ingestion, EngineError> {
-        let clock = match self.admit(&verified, now) {
-            Ok(clock) => clock,
+        let Admitted { clock, registry } = match self.admit(&verified, now) {
+            Ok(admitted) => admitted,
             Err(refusal) => return Ok(Ingestion::Refused(refusal)),
         };
         let id = verified.id();
@@ -596,6 +607,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
         };
         self.clock = clock;
         self.names.learn(&entity);
+        let is_registry = registry.is_some();
+        if let Some(registry) = registry {
+            self.registry = registry;
+        }
         match inserted {
             Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
             Inserted::New => {
@@ -606,7 +621,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                         .is_some_and(|latest| latest.id() == id),
                     DataClass::State | DataClass::Order => true,
                 };
-                if publish {
+                if publish && !is_registry {
                     actions.push(Action::Publish(update));
                 }
                 Ok(Ingestion::Inserted(id))
@@ -614,21 +629,40 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
     }
 
-    fn admit(&self, verified: &VerifiedOp, now: UnixMillis) -> Result<Hlc, Refusal> {
+    fn admit(&self, verified: &VerifiedOp, now: UnixMillis) -> Result<Admitted, Refusal> {
         let op = verified.op();
         if op.class() == DataClass::Order {
             return Err(Refusal::UnsupportedClass(op.class()));
         }
-        if !self.registry.is_authorized(&op.author(), op.hlc()) {
+        let registry = self.stage_registry(verified)?;
+        if registry.is_none() && !self.registry.is_authorized(&op.author(), op.hlc()) {
             return Err(Refusal::Unauthorized {
                 author: op.author(),
                 hlc: op.hlc(),
             });
         }
-        self.clock
+        let clock = self
+            .clock
             .receive(op.hlc(), now, self.config.max_drift.0)
-            .map_err(Refusal::Clock)
+            .map_err(Refusal::Clock)?;
+        Ok(Admitted { clock, registry })
     }
+
+    fn stage_registry(&self, verified: &VerifiedOp) -> Result<Option<Registry>, RegistryError> {
+        if verified.op().id().cell() != RESERVED_CELL {
+            return Ok(None);
+        }
+        let mut staged = self.registry.clone();
+        staged.admit(verified)?;
+        Ok(Some(staged))
+    }
+}
+
+/// Ce que l'admission d'une opération reçue décide : l'horloge après réception et, pour une
+/// opération de registre, le registre qui la contient, à installer une fois l'insertion faite.
+struct Admitted {
+    clock: Hlc,
+    registry: Option<Registry>,
 }
 
 #[derive(Debug)]
