@@ -202,3 +202,54 @@ fn open_wire_propagates_resolver_error_without_refcell() {
         Err(StorageDown)
     );
 }
+
+#[test]
+fn open_wire_deduplicates_missing_refs_across_compressed_batch() {
+    let signer = Ed25519Signer::from_seed([29; 32]);
+    let missing_parent = OpId([0x77; 32]);
+    let op1 = sample_op(
+        signer.public_key(),
+        "/t1/c1/state/track/dup",
+        vec![missing_parent],
+        b"1",
+    );
+    let op2 = sample_op(
+        signer.public_key(),
+        "/t1/c1/state/track/dup",
+        vec![missing_parent],
+        b"2",
+    );
+    let batch = seal_batch(&[op1.clone(), op2], &signer).unwrap();
+    let compressed = compress_batch_short(&batch).unwrap();
+
+    let author_only = MemoryResolver {
+        authors: vec![signer.public_key()],
+        names: vec![],
+        parents: vec![],
+    };
+    assert_eq!(
+        open_wire(
+            WireEnvelope::CompressedBatch(compressed.clone()),
+            &author_only
+        ),
+        Ok(WireOpened::Unresolved(MissingRefs {
+            names: vec![name_short_id(op1.id())],
+            authors: vec![],
+            parents: vec![missing_parent.prefix()],
+        }))
+    );
+
+    let empty = MemoryResolver {
+        authors: vec![],
+        names: vec![],
+        parents: vec![],
+    };
+    assert_eq!(
+        open_wire(WireEnvelope::CompressedBatch(compressed), &empty),
+        Ok(WireOpened::Unresolved(MissingRefs {
+            names: vec![name_short_id(op1.id())],
+            authors: vec![mx_crypto::author_fingerprint(&signer.public_key())],
+            parents: vec![missing_parent.prefix()],
+        }))
+    );
+}

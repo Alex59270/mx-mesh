@@ -136,25 +136,50 @@ fn rejects_unknown_version_and_form() {
 
 #[test]
 fn infallible_resolver_implements_try_resolver_and_fallible_propagates_error() {
-    struct Empty;
-    impl Resolver for Empty {
+    let expected_author = PublicKey([0xaa; 32]);
+    let expected_name: EntityName = "/t1/c1/state/track/1".parse().unwrap();
+    let expected_parent = OpId([0xbb; 32]);
+
+    struct Fixed {
+        author: PublicKey,
+        name: EntityName,
+        parent: OpId,
+    }
+    impl Resolver for Fixed {
         fn author_candidates(&self, _: AuthorFingerprint) -> Vec<PublicKey> {
-            Vec::new()
+            vec![self.author]
         }
         fn name_candidates(&self, _: ShortNameId) -> Vec<EntityName> {
-            Vec::new()
+            vec![self.name.clone()]
         }
         fn parent_candidates(&self, _: ParentPrefix) -> Vec<OpId> {
-            Vec::new()
+            vec![self.parent]
         }
     }
 
-    fn call_try<R: TryResolver>(resolver: &R) -> Result<Vec<OpId>, R::Error> {
-        resolver.parent_candidates(ParentPrefix([0; 16]))
+    type Resolved = (Vec<PublicKey>, Vec<EntityName>, Vec<OpId>);
+
+    fn call_try<R: TryResolver>(resolver: &R) -> Result<Resolved, R::Error> {
+        let authors = resolver.author_candidates(AuthorFingerprint([0; 4]))?;
+        let names = resolver.name_candidates(ShortNameId([0; 8]))?;
+        let parents = resolver.parent_candidates(ParentPrefix([0; 16]))?;
+        Ok((authors, names, parents))
     }
 
-    let ok: Result<Vec<OpId>, Infallible> = call_try(&Empty);
-    assert_eq!(ok, Ok(Vec::new()));
+    let fixed = Fixed {
+        author: expected_author,
+        name: expected_name.clone(),
+        parent: expected_parent,
+    };
+    let ok: Result<_, Infallible> = call_try(&fixed);
+    assert_eq!(
+        ok,
+        Ok((
+            vec![expected_author],
+            vec![expected_name],
+            vec![expected_parent]
+        ))
+    );
 
     struct Failing;
     impl TryResolver for Failing {
