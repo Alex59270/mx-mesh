@@ -62,6 +62,10 @@ pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(3);
 /// Délai par défaut avant la première relance d'une demande de parents.
 pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
 
+/// Durée par défaut sans opération reçue ni écrite au bout de laquelle une entité est marquée
+/// inactive dans le dictionnaire de noms (5 minutes).
+pub const DEFAULT_ENTITY_INACTIVITY: Millis = Millis(300_000);
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -72,6 +76,8 @@ pub struct EngineConfig {
     pub frame_budget: FrameBudget,
     /// Capacité du dictionnaire des noms d'entité appris.
     pub name_dictionary_capacity: NonZeroUsize,
+    /// Durée sans opération reçue ni écrite avant qu'une entité soit marquée inactive.
+    pub entity_inactivity: Millis,
     /// Capacité du tampon des opérations vérifiées en attente de parents.
     pub parents_wait_capacity: NonZeroUsize,
     /// Capacité du tampon des trames non vérifiées, en attente d'une référence ou d'un auteur.
@@ -88,6 +94,7 @@ impl Default for EngineConfig {
             max_drift: Millis(DEFAULT_MAX_DRIFT_MS),
             frame_budget: DEFAULT_FRAME_BUDGET,
             name_dictionary_capacity: DEFAULT_NAME_DICTIONARY_CAPACITY,
+            entity_inactivity: DEFAULT_ENTITY_INACTIVITY,
             parents_wait_capacity: DEFAULT_PARENTS_WAIT_CAPACITY,
             unverified_wait_capacity: DEFAULT_UNVERIFIED_WAIT_CAPACITY,
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
@@ -281,6 +288,7 @@ pub struct Engine<S, G> {
     signer: G,
     registry: Registry,
     names: NameDictionary,
+    active_entities: BTreeMap<EntityName, UnixMillis>,
     config: EngineConfig,
     links: BTreeSet<LinkId>,
     clock: Hlc,
@@ -288,6 +296,7 @@ pub struct Engine<S, G> {
     unverified: WaitingBuffer<EnvelopeDigest, Unresolved>,
     abandoned: u64,
     evicted: u64,
+    deactivated: u64,
     equivocations: BTreeMap<PublicKey, u64>,
 }
 
@@ -300,6 +309,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             signer,
             registry,
             names: NameDictionary::new(config.name_dictionary_capacity),
+            active_entities: BTreeMap::new(),
             config,
             links: BTreeSet::new(),
             clock: Hlc::default(),
@@ -307,6 +317,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             unverified: WaitingBuffer::new(config.unverified_wait_capacity),
             abandoned: 0,
             evicted: 0,
+            deactivated: 0,
             equivocations: BTreeMap::new(),
         }
     }
@@ -337,6 +348,12 @@ impl<S: Store, G: Signer> Engine<S, G> {
     #[must_use]
     pub fn evicted(&self) -> u64 {
         self.evicted
+    }
+
+    /// Entités marquées inactives dans le dictionnaire de noms sur `Tick`, depuis la création.
+    #[must_use]
+    pub fn deactivated(&self) -> u64 {
+        self.deactivated
     }
 
     /// Équivoques détectées à l'insertion pour `author`, depuis la création.
@@ -388,7 +405,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             mx_dag::insert(&mut self.store, item.verified)?;
             self.clock = hlc;
         }
-        self.names.learn(&write.entity);
+        self.learn_name(&write.entity, now);
         if let Some(registry) = registry {
             self.registry = registry;
         }
@@ -520,9 +537,32 @@ impl<S: Store, G: Signer> Engine<S, G> {
             self.unverified.remove(&digest);
             self.abandoned = self.abandoned.saturating_add(1);
         }
+        self.deactivate_inactive(now);
         Output {
             actions,
             ingestions: Vec::new(),
+        }
+    }
+
+    fn learn_name(&mut self, entity: &EntityName, now: UnixMillis) {
+        self.names.learn(entity);
+        let due = UnixMillis(now.0.saturating_add(self.config.entity_inactivity.0));
+        self.active_entities.insert(entity.clone(), due);
+    }
+
+    fn deactivate_inactive(&mut self, now: UnixMillis) {
+        let mut expired = Vec::new();
+        for (entity, &due) in &self.active_entities {
+            if due <= now {
+                expired.push(entity.clone());
+            }
+        }
+        for entity in expired {
+            self.active_entities.remove(&entity);
+            if short_name_suffices(&self.names, &entity) {
+                self.names.deactivate(&entity);
+                self.deactivated = self.deactivated.saturating_add(1);
+            }
         }
     }
 
@@ -827,7 +867,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             *count = count.saturating_add(1);
         }
         let inserted = insertion.inserted;
-        self.names.learn(&entity);
+        self.learn_name(&entity, now);
         let is_registry = registry.is_some();
         if let Some(registry) = registry {
             self.registry = registry;
