@@ -42,7 +42,7 @@ Both buffers are **bounded**: when full, the oldest entry leaves. A captured key
 
 **The request.** When an operation waits, the engine sends a **parents request** (frame type `01`) back on the **link it came from**. It lists what is missing: parents by a 16-byte prefix, names by their short ID. At most 8 references per request, which fits the 200-byte frame (`docs/FORMAT.md` §11). The neighbour replies with **ordinary operations**, with no new reply type (D-123): the same frames it would have sent anyway.
 
-**The retries.** A request can itself be lost. On each `Tick`, a request that has not been answered is sent again, with a delay that **doubles** each time (1 s, 2 s, 4 s by default), at most 3 times. After that, the entry is dropped and counted: giving up is better than waiting forever.
+**The retries.** A request can itself be lost. On each `Tick`, a request that has not been answered is sent again, with a delay that **doubles** each time (1 s, 2 s, 4 s by default), at most 3 times. These defaults, like the buffer sizes above, live in `EngineConfig` (`crates/mx-engine/src/engine.rs`), which is the source of truth. After that, the entry is dropped and counted: giving up is better than waiting forever.
 
 **Unknown author.** If the author is not yet in the registry, no request is useful: an enrolment cannot be asked for by fingerprint. The operation waits **without a request** until the enrolment arrives, or until the retries run out (D-127). This holds for every form, so an author's first operation is not lost just because its enrolment came a little later.
 
@@ -63,4 +63,4 @@ Not promised: the **last** operation of an entity, lost with no descendant, sinc
 
 - `docs/FORMAT.md` §11: the frame layer and the parents request (normative). The `GLOSSARY.md` entries *tête*, *opération en attente*, *équivoque*, *demande de parents*.
 - D-007, D-091 (parents), D-114 (scope of the slice 3 engine), D-115, D-116, D-118, D-123, D-126, D-127; limits L-3 and L-13 in `docs/LIMITES.md`.
-- Slice 3 measurement of insertion speed (D-119): the engine adds 2 to 5 µs per operation to the signature check alone: about 17,400 to 18,400 ops/s with one operation per frame, 173,000 to 226,000 ops/s in batches of 50 (`docs/RESULTATS.md`, section « Tranche 3 », D-119).
+- Slice 3 measurement of insertion speed (D-119): `docs/RESULTATS.md`, section « Tranche 3 ».
