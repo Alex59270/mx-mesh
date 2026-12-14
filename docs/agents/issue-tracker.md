@@ -48,9 +48,12 @@ These four rules are mandatory. They override any skill default.
 ## Taking a ticket (agent)
 
 1. The ticket is labelled `ready-for-agent`.
-2. **Check blockers** returns `0`. Otherwise, do not take it (rule 4).
-3. It has no assignee. Claim it: `gh issue edit <n> --add-assignee @me`.
-4. Work in its own branch or worktree; finish by opening a pull request that references
+2. Before any write, claim the ticket with `cargo run -p xtask -- claim <n>`. It verifies
+   that the issue is open, has no open blocker (`issue_dependencies_summary.blocked_by == 0`,
+   rule 4), has no assignee other than `@me`, and is not referenced by an open pull request
+   (`Closes #n`, `Fixes #n`, `Resolves #n`, or `Refs #n`), then assigns it to `@me`.
+   If the command refuses (exit code 1), stop immediately and report the refusal.
+3. Work in its own branch or worktree; finish by opening a pull request that references
    the ticket (`Closes #<n>`). **Never merge it**: only the user merges, after the
    reviewer's APPROUVÉ and green tests (CLAUDE.md).
 

@@ -15,8 +15,9 @@ n'est pas dans ton contexte, arrête-toi et signale-le avant toute écriture.
 Ce que le dépôt ajoute, et qui prime sur les skills :
 - Lis l'issue, GLOSSARY.md et les décisions D-NNN qu'elle cite. Issue ambiguë ou choix
   imposé mauvais : arrête-toi et remonte, ne contourne pas.
-- Avant de prendre l'issue : aucun bloqueur ouvert (docs/agents/issue-tracker.md), puis
-  assigne-la-toi. Les seams sont ceux de l'issue.
+- Avant toute écriture : prends l'issue via `cargo run -p xtask -- claim <n>`
+  (docs/agents/issue-tracker.md). En cas de refus, arrête-toi immédiatement et signale-le à
+  l'orchestrateur. Les seams sont ceux de l'issue.
 - docs/agents/rust.md s'impose (commentaires, pas de panique dans le cœur, types, lints,
   fuzzing) ; proptest pour les invariants.
 - Ne touche qu'aux crates listées dans l'issue ; sinon signale-le.

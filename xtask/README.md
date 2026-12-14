@@ -1,6 +1,6 @@
 # `xtask`
 
-Outil de développement du dépôt **mx** : contrôles structurels de la CI, garde-fou `PreToolUse` des agents, niveau de risque et tampons d'une branche, verdict `code-review` d'une PR (`check-review`, workflow `.github/workflows/code-review.yml`).
+Outil de développement du dépôt **mx** : contrôles structurels de la CI, garde-fou `PreToolUse` des agents, niveau de risque et tampons d'une branche, verdict `code-review` d'une PR (`check-review`, workflow `.github/workflows/code-review.yml`), statut GitHub Project (`project-status`) et prise d'issue (`claim`).
 
 ## Place dans l'architecture
 
