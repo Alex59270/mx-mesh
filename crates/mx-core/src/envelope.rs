@@ -1,12 +1,65 @@
-use crate::{CodecError, Envelope, Operation, Signature, Value};
+use crate::{
+    CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, Envelope, Operation,
+    Signature, Value,
+};
 
-const ENVELOPE_VERSION: u64 = 1;
+pub(crate) const ENVELOPE_VERSION: u64 = 1;
 const FORM_UNIT: u64 = 0;
 const FORM_BATCH: u64 = 1;
 const FORM_BATCH_PROOF: u64 = 2;
+pub(crate) const FORM_COMPRESSED_UNIT: u64 = 3;
+pub(crate) const FORM_COMPRESSED_BATCH: u64 = 4;
+pub(crate) const FORM_COMPRESSED_PROOF: u64 = 5;
 
 /// Nombre maximal d'opérations d'un lot entier.
 pub const MAX_BATCH_OPS: usize = 1_024;
+
+/// Enveloppe décodée sur le fil, sous l'une des six formes (0 à 5) : canoniques (0 à 2) ou
+/// compressées (3 à 5). Rien n'y est vérifié.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WireEnvelope {
+    Canonical(Envelope),
+    CompressedUnit(CompressedUnit),
+    CompressedBatch(CompressedBatch),
+    CompressedProof(CompressedBatchProof),
+}
+
+impl WireEnvelope {
+    /// Encode l'enveloppe en CBOR canonique.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            Self::Canonical(envelope) => envelope.encode(),
+            Self::CompressedUnit(unit) => unit.encode(),
+            Self::CompressedBatch(batch) => batch.encode(),
+            Self::CompressedProof(proof) => proof.encode(),
+        }
+    }
+
+    /// Décode toute enveloppe sur le fil (formes 0 à 5) en une seule passe CBOR. La version
+    /// puis la forme sont jugées avant le reste.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`Envelope::decode`], [`CompressedUnit::decode`], [`CompressedBatch::decode`]
+    /// et [`CompressedBatchProof::decode`].
+    pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes)?;
+        match form {
+            FORM_UNIT => Envelope::decode_unit(fields).map(Self::Canonical),
+            FORM_BATCH => Envelope::decode_batch(fields).map(Self::Canonical),
+            FORM_BATCH_PROOF => Envelope::decode_batch_proof(fields).map(Self::Canonical),
+            FORM_COMPRESSED_UNIT => CompressedUnit::decode_body(fields).map(Self::CompressedUnit),
+            FORM_COMPRESSED_BATCH => {
+                CompressedBatch::decode_body(fields).map(Self::CompressedBatch)
+            }
+            FORM_COMPRESSED_PROOF => {
+                CompressedBatchProof::decode_body(fields).map(Self::CompressedProof)
+            }
+            other => Err(CodecError::UnsupportedForm(other)),
+        }
+    }
+}
 
 impl Envelope {
     /// Forme canonique : `[1, forme, …]`, l'opération imbriquée comme tableau.
@@ -71,98 +124,133 @@ impl Envelope {
     /// [`MAX_BATCH_OPS`] ou un nombre de frères incohérent ;
     /// celles de [`Operation::decode`] pour les opérations imbriquées.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let Value::Array(fields) = Value::decode(bytes)? else {
-            return Err(CodecError::Malformed);
-        };
-        let mut fields = fields.into_iter();
-        match fields.next() {
-            Some(Value::Unsigned(ENVELOPE_VERSION)) => {}
-            Some(Value::Unsigned(version)) => return Err(CodecError::UnsupportedVersion(version)),
-            _ => return Err(CodecError::Malformed),
-        }
-        let Some(Value::Unsigned(form)) = fields.next() else {
-            return Err(CodecError::Malformed);
-        };
+        let (form, fields) = decode_array_and_head(bytes)?;
         match form {
-            FORM_UNIT => {
-                let (Some(op), Some(Value::Bytes(signature)), None) =
-                    (fields.next(), fields.next(), fields.next())
-                else {
-                    return Err(CodecError::Malformed);
-                };
-                Ok(Self::Unit {
-                    op: Operation::from_value(op)?,
-                    signature: signature_from(signature)?,
-                })
-            }
-            FORM_BATCH => {
-                let (Some(Value::Array(ops)), Some(Value::Bytes(signature)), None) =
-                    (fields.next(), fields.next(), fields.next())
-                else {
-                    return Err(CodecError::Malformed);
-                };
-                if !(1..=MAX_BATCH_OPS).contains(&ops.len()) {
-                    return Err(CodecError::BatchSize(ops.len()));
-                }
-                Ok(Self::Batch {
-                    ops: ops
-                        .into_iter()
-                        .map(Operation::from_value)
-                        .collect::<Result<_, _>>()?,
-                    root_signature: signature_from(signature)?,
-                })
-            }
-            FORM_BATCH_PROOF => {
-                let (
-                    Some(op),
-                    Some(Value::Unsigned(position)),
-                    Some(Value::Unsigned(batch_size)),
-                    Some(Value::Array(siblings)),
-                    Some(Value::Bytes(signature)),
-                    None,
-                ) = (
-                    fields.next(),
-                    fields.next(),
-                    fields.next(),
-                    fields.next(),
-                    fields.next(),
-                    fields.next(),
-                )
-                else {
-                    return Err(CodecError::Malformed);
-                };
-                let shape_error = CodecError::ProofShape {
-                    position,
-                    batch_size,
-                    siblings: siblings.len(),
-                };
-                let (Ok(position), Ok(batch_size)) =
-                    (u32::try_from(position), u32::try_from(batch_size))
-                else {
-                    return Err(shape_error);
-                };
-                if proof_path_len(position, batch_size) != Some(siblings.len()) {
-                    return Err(shape_error);
-                }
-                Ok(Self::BatchProof {
-                    op: Operation::from_value(op)?,
-                    position,
-                    batch_size,
-                    siblings: siblings
-                        .into_iter()
-                        .map(|sibling| match sibling {
-                            Value::Bytes(bytes) => {
-                                bytes.try_into().map_err(|_| CodecError::Malformed)
-                            }
-                            _ => Err(CodecError::Malformed),
-                        })
-                        .collect::<Result<_, _>>()?,
-                    root_signature: signature_from(signature)?,
-                })
-            }
+            FORM_UNIT => Self::decode_unit(fields),
+            FORM_BATCH => Self::decode_batch(fields),
+            FORM_BATCH_PROOF => Self::decode_batch_proof(fields),
             other => Err(CodecError::UnsupportedForm(other)),
         }
     }
+
+    fn decode_unit(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+        let (Some(op), Some(Value::Bytes(signature)), None) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(CodecError::Malformed);
+        };
+        Ok(Self::Unit {
+            op: Operation::from_value(op)?,
+            signature: signature_from(signature)?,
+        })
+    }
+
+    fn decode_batch(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+        let (Some(Value::Array(ops)), Some(Value::Bytes(signature)), None) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(CodecError::Malformed);
+        };
+        if !(1..=MAX_BATCH_OPS).contains(&ops.len()) {
+            return Err(CodecError::BatchSize(ops.len()));
+        }
+        Ok(Self::Batch {
+            ops: ops
+                .into_iter()
+                .map(Operation::from_value)
+                .collect::<Result<_, _>>()?,
+            root_signature: signature_from(signature)?,
+        })
+    }
+
+    fn decode_batch_proof(fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+        let proof = decode_proof_fields(fields, Operation::from_value)?;
+        Ok(Self::BatchProof {
+            op: proof.entry,
+            position: proof.position,
+            batch_size: proof.batch_size,
+            siblings: proof.siblings,
+            root_signature: proof.root_signature,
+        })
+    }
+}
+
+pub(crate) fn decode_array_and_head(
+    bytes: &[u8],
+) -> Result<(u64, std::vec::IntoIter<Value>), CodecError> {
+    let Value::Array(fields) = Value::decode(bytes)? else {
+        return Err(CodecError::Malformed);
+    };
+    let mut fields = fields.into_iter();
+    match fields.next() {
+        Some(Value::Unsigned(ENVELOPE_VERSION)) => {}
+        Some(Value::Unsigned(version)) => return Err(CodecError::UnsupportedVersion(version)),
+        _ => return Err(CodecError::Malformed),
+    }
+    let Some(Value::Unsigned(form)) = fields.next() else {
+        return Err(CodecError::Malformed);
+    };
+    Ok((form, fields))
+}
+
+pub(crate) struct DecodedProof<T> {
+    pub(crate) entry: T,
+    pub(crate) position: u32,
+    pub(crate) batch_size: u32,
+    pub(crate) siblings: Vec<[u8; 32]>,
+    pub(crate) root_signature: Signature,
+}
+
+pub(crate) fn decode_proof_fields<T>(
+    mut fields: std::vec::IntoIter<Value>,
+    parse_entry: impl FnOnce(Value) -> Result<T, CodecError>,
+) -> Result<DecodedProof<T>, CodecError> {
+    let (
+        Some(entry),
+        Some(Value::Unsigned(position)),
+        Some(Value::Unsigned(batch_size)),
+        Some(Value::Array(siblings)),
+        Some(Value::Bytes(signature)),
+        None,
+    ) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    )
+    else {
+        return Err(CodecError::Malformed);
+    };
+    let shape_error = CodecError::ProofShape {
+        position,
+        batch_size,
+        siblings: siblings.len(),
+    };
+    let (Ok(position), Ok(batch_size)) = (u32::try_from(position), u32::try_from(batch_size))
+    else {
+        return Err(shape_error);
+    };
+    if proof_path_len(position, batch_size) != Some(siblings.len()) {
+        return Err(shape_error);
+    }
+    let entry = parse_entry(entry)?;
+    let siblings = siblings
+        .into_iter()
+        .map(|sibling| match sibling {
+            Value::Bytes(bytes) => bytes.try_into().map_err(|_| CodecError::Malformed),
+            _ => Err(CodecError::Malformed),
+        })
+        .collect::<Result<_, _>>()?;
+    let root_signature = signature_from(signature)?;
+    Ok(DecodedProof {
+        entry,
+        position,
+        batch_size,
+        siblings,
+        root_signature,
+    })
 }
 
 /// Nombre de hachages frères de la preuve d'inclusion RFC 9162 §2.1.3 de la feuille
@@ -189,7 +277,7 @@ pub fn proof_path_len(position: u32, batch_size: u32) -> Option<usize> {
     Some(len)
 }
 
-fn signature_from(bytes: Vec<u8>) -> Result<Signature, CodecError> {
+pub(crate) fn signature_from(bytes: Vec<u8>) -> Result<Signature, CodecError> {
     Ok(Signature(
         bytes.try_into().map_err(|_| CodecError::Malformed)?,
     ))

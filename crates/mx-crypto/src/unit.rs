@@ -105,6 +105,21 @@ pub(crate) fn verify_strict(
 /// [`SealError::AuthorMismatch`] si l'auteur de l'opération n'est pas la clé publique du
 /// signataire.
 pub fn seal(op: &Operation, signer: &impl Signer) -> Result<Envelope, SealError> {
+    let (envelope, _) = seal_verified(op.clone(), signer)?;
+    Ok(envelope)
+}
+
+/// Scelle une opération en enveloppe de forme 0 et rend en même temps la [`VerifiedOp`]
+/// correspondante, sans revérifier localement la signature qui vient d'être produite.
+///
+/// # Errors
+///
+/// [`SealError::AuthorMismatch`] si l'auteur de l'opération n'est pas la clé publique du
+/// signataire.
+pub fn seal_verified(
+    op: Operation,
+    signer: &impl Signer,
+) -> Result<(Envelope, VerifiedOp), SealError> {
     let signer_key = signer.public_key();
     if op.author() != signer_key {
         return Err(SealError::AuthorMismatch {
@@ -112,10 +127,14 @@ pub fn seal(op: &Operation, signer: &impl Signer) -> Result<Envelope, SealError>
             signer: signer_key,
         });
     }
-    Ok(Envelope::Unit {
+    let id = op_id(&op);
+    let signature = signer.sign(&signed_message(&id));
+    let envelope = Envelope::Unit {
         op: op.clone(),
-        signature: signer.sign(&signed_message(&op_id(op))),
-    })
+        signature,
+    };
+    let verified = VerifiedOp::assume_verified(id, op, Attestation::Unit(signature));
+    Ok((envelope, verified))
 }
 
 /// Ouvre une enveloppe de forme 0 : recalcule l'`OpId` et vérifie strictement la signature

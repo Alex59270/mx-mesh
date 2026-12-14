@@ -1,14 +1,11 @@
 use mx_core::{
     CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, Envelope, ParentPrefix,
-    ShortNameId, Value,
+    ShortNameId, Value, WireEnvelope,
 };
 use mx_ports::Frame;
 
 const TYPE_ENVELOPE: u8 = 0x00;
 const TYPE_PARENTS_REQUEST: u8 = 0x01;
-const FORM_COMPRESSED_UNIT: u64 = 3;
-const FORM_COMPRESSED_BATCH: u64 = 4;
-const FORM_COMPRESSED_PROOF: u64 = 5;
 
 /// Octets d'étiquette de trame d'une trame qui porte une seule enveloppe.
 pub const MAX_ENVELOPE_TAG_LEN: usize = 1;
@@ -211,18 +208,11 @@ fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameError> {
 pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
     match frame.bytes.split_first() {
         None => Err(FrameError::Empty),
-        Some((&TYPE_ENVELOPE, body)) => match Envelope::decode(body) {
-            Ok(envelope) => Ok(FrameBody::Envelope(envelope)),
-            Err(CodecError::UnsupportedForm(FORM_COMPRESSED_UNIT)) => {
-                Ok(FrameBody::CompressedUnit(CompressedUnit::decode(body)?))
-            }
-            Err(CodecError::UnsupportedForm(FORM_COMPRESSED_BATCH)) => {
-                Ok(FrameBody::CompressedBatch(CompressedBatch::decode(body)?))
-            }
-            Err(CodecError::UnsupportedForm(FORM_COMPRESSED_PROOF)) => Ok(
-                FrameBody::CompressedProof(CompressedBatchProof::decode(body)?),
-            ),
-            Err(error) => Err(error.into()),
+        Some((&TYPE_ENVELOPE, body)) => match WireEnvelope::decode(body)? {
+            WireEnvelope::Canonical(envelope) => Ok(FrameBody::Envelope(envelope)),
+            WireEnvelope::CompressedUnit(unit) => Ok(FrameBody::CompressedUnit(unit)),
+            WireEnvelope::CompressedBatch(batch) => Ok(FrameBody::CompressedBatch(batch)),
+            WireEnvelope::CompressedProof(proof) => Ok(FrameBody::CompressedProof(proof)),
         },
         Some((&TYPE_PARENTS_REQUEST, body)) => {
             Ok(FrameBody::ParentsRequest(ParentsRequest::decode(body)?))
