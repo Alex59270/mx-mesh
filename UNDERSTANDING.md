@@ -111,6 +111,8 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 | 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
 | 10 | Conditional FEC | not triggered; only planned if tranche 6 meets the loss/retransmission criterion, then after tranche 11 (D-067) |
 
+Tranche 9 also brings a direct CoT adapter, separate from HYDRIS: it links a TAK/CoT system to mx without going through HYDRIS (D-125).
+
 Execution order and measurements of each slice: `docs/PLAN.md` §1. Crates for future slices already exist as empty skeletons.
 
 **The four numbers that will judge the project** (D-060): bytes per operation; catch-up bytes against a naive method; latency of a `Flash` under load; reconvergence of HYDRIS alone against HYDRIS with mx.

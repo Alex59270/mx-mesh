@@ -120,6 +120,22 @@ _À éviter_ : commande
 `Flash` > `Immediate` > `Routine` ; codes sur le fil 2, 1, 0 (D-013, D-023).
 _À éviter_ : urgence, niveau
 
+## Interopérabilité
+
+**Cursor-on-Target (CoT)** :
+Format d'événements géolocalisés, historiquement représentés en XML, avec un UID, un type,
+des temps de validité et une position. TAK Protocol v1 peut représenter les mêmes événements
+en Protocol Buffers. CoT ne prouve pas l'identité de l'émetteur de l'événement (D-063, D-125).
+
+**Identifiant de connexion CoT** :
+Étiquette configurée pour une connexion TCP à un serveur CoT ; elle est conservée avec l'UID
+CoT à titre de provenance et ne constitue pas une identité authentifiée (D-125).
+
+**Provenance CoT** :
+UID de l'événement CoT et identifiant de la connexion configurée par laquelle il a été reçu.
+Elle renseigne mx sur le contexte de l'observation, sans prouver qui a créé l'événement
+(D-125).
+
 ## Journal
 
 **Opération** (`Operation`) :

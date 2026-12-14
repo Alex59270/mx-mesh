@@ -153,7 +153,7 @@ jobs:
                 head_sha: ($pr[0].head.sha // null),
                 body: ($pr[0].body // ""),
                 comments: ($comments | add // []),
-                ci_checks: [$ci_checks[].jobs[]? | {name, conclusion}]
+                ci_checks: [$ci_checks[].jobs[]? | {name, conclusion: (.conclusion // "")}]
               }' > "$out_file"
           }
 
