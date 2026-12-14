@@ -1,16 +1,18 @@
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 
 use mx_core::{
     Attestation, EntityName, Hlc, OpId, Operation, Priority, PublicKey, Signature, VerifiedOp,
     MAX_PARENTS,
 };
-use mx_dag::{fold_heads, insert, insert_detecting, DagError};
-use mx_ports::{Inserted, Store};
+use mx_dag::{fold_heads, insert, DagError};
+use mx_ports::{Inserted, Store, StoreError, SyncKey};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
 const ENTITY: &str = "/t1/c1/state/track/a";
 const OTHER: &str = "/t1/c1/state/track/b";
+const OBS_ENTITY: &str = "/t1/c1/obs/sensor/a";
 
 fn entity(text: &str) -> EntityName {
     text.parse().expect("nom valide")
@@ -87,7 +89,7 @@ proptest! {
                         prop_assert!(store.get(&parent).expect("lecture").is_some());
                     }
                 }
-                Err(DagError::MissingParents(missing)) => {
+                Err(DagError::MissingParents { missing, .. }) => {
                     prop_assert!(!missing.is_empty());
                     for parent in missing {
                         prop_assert!(store.get(&parent).expect("lecture").is_none());
@@ -121,7 +123,10 @@ proptest! {
         for op in &ops {
             let present = store.get(&op.id()).expect("lecture").is_some();
             if present {
-                prop_assert_eq!(insert(&mut store, op.clone()), Ok(Inserted::AlreadyPresent));
+                prop_assert_eq!(
+                    insert(&mut store, op.clone()).map(|r| r.inserted),
+                    Ok(Inserted::AlreadyPresent)
+                );
             }
         }
         prop_assert_eq!(store.sync_keys(None, usize::MAX).expect("lecture"), keys);
@@ -132,7 +137,10 @@ proptest! {
     fn the_causal_order_inserts_everything_and_leaves_the_leaves_as_heads(ops in dag_ops()) {
         let mut store = MemStore::new();
         for op in &ops {
-            prop_assert_eq!(insert(&mut store, op.clone()), Ok(Inserted::New));
+            prop_assert_eq!(
+                insert(&mut store, op.clone()).map(|r| r.inserted),
+                Ok(Inserted::New)
+            );
         }
         let cited: BTreeSet<OpId> = ops
             .iter()
@@ -194,17 +202,20 @@ fn an_operation_citing_a_parent_of_another_entity_is_refused_and_not_stored() {
 }
 
 #[test]
-fn an_operation_with_two_absent_parents_lists_them_in_order() {
+fn an_operation_with_two_absent_parents_lists_them_in_order_and_returns_the_op() {
     let mut store = MemStore::new();
     let child = state_op(5, ENTITY, vec![id_of(3), id_of(2)]);
     assert_eq!(
-        insert(&mut store, child),
-        Err(DagError::MissingParents(vec![id_of(2), id_of(3)]))
+        insert(&mut store, child.clone()),
+        Err(DagError::MissingParents {
+            missing: vec![id_of(2), id_of(3)],
+            op: Box::new(child),
+        })
     );
 }
 
 fn equivocation_of(store: &mut MemStore, op: VerifiedOp) -> bool {
-    insert_detecting(store, op).expect("insertion").equivocation
+    insert(store, op).expect("insertion").equivocation
 }
 
 #[test]
@@ -266,7 +277,7 @@ fn an_op_already_present_is_not_reported_again() {
     let mut store = MemStore::new();
     equivocation_of(&mut store, authored_op(0, ENTITY, vec![], 1));
     equivocation_of(&mut store, authored_op(1, ENTITY, vec![], 1));
-    let again = insert_detecting(&mut store, authored_op(0, ENTITY, vec![], 1)).expect("insertion");
+    let again = insert(&mut store, authored_op(0, ENTITY, vec![], 1)).expect("insertion");
     assert_eq!(again.inserted, Inserted::AlreadyPresent);
     assert!(!again.equivocation);
 }
@@ -274,7 +285,88 @@ fn an_op_already_present_is_not_reported_again() {
 #[test]
 fn a_missing_parent_inserts_nothing_and_reports_no_equivocation() {
     let mut store = MemStore::new();
-    let error = insert_detecting(&mut store, authored_op(1, ENTITY, vec![id_of(0)], 1))
-        .expect_err("parent absent");
-    assert_eq!(error, DagError::MissingParents(vec![id_of(0)]));
+    let child = authored_op(1, ENTITY, vec![id_of(0)], 1);
+    let error = insert(&mut store, child.clone()).expect_err("parent absent");
+    assert_eq!(
+        error,
+        DagError::MissingParents {
+            missing: vec![id_of(0)],
+            op: Box::new(child),
+        }
+    );
+    assert!(store.get(&id_of(1)).expect("lecture").is_none());
+}
+
+struct CountingStore {
+    inner: MemStore,
+    heads_calls: Cell<usize>,
+    get_calls: Cell<usize>,
+}
+
+impl CountingStore {
+    fn new() -> Self {
+        Self {
+            inner: MemStore::new(),
+            heads_calls: Cell::new(0),
+            get_calls: Cell::new(0),
+        }
+    }
+
+    fn heads_calls(&self) -> usize {
+        self.heads_calls.get()
+    }
+
+    fn get_calls(&self) -> usize {
+        self.get_calls.get()
+    }
+}
+
+impl Store for CountingStore {
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        self.inner.insert(op)
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        self.get_calls.set(self.get_calls.get() + 1);
+        self.inner.get(id)
+    }
+
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.heads_calls.set(self.heads_calls.get() + 1);
+        self.inner.heads(entity)
+    }
+
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        self.inner.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        self.inner.missing_parents()
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.inner.sync_keys(after, limit)
+    }
+}
+
+#[test]
+fn inserting_an_obs_never_queries_heads_or_parents_and_reports_no_equivocation() {
+    let mut store = CountingStore::new();
+    let first = insert(&mut store, authored_op(0, OBS_ENTITY, vec![], 1)).expect("insertion obs 1");
+    let second =
+        insert(&mut store, authored_op(1, OBS_ENTITY, vec![], 1)).expect("insertion obs 2");
+
+    assert_eq!(first.inserted, Inserted::New);
+    assert!(!first.equivocation);
+    assert_eq!(second.inserted, Inserted::New);
+    assert!(!second.equivocation);
+    assert_eq!(store.heads_calls(), 0);
+    assert_eq!(store.get_calls(), 0);
+    assert_eq!(
+        store
+            .latest_obs(&entity(OBS_ENTITY))
+            .expect("lecture")
+            .map(|op| op.id()),
+        Some(id_of(1))
+    );
 }

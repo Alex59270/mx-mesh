@@ -20,49 +20,59 @@
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
-use mx_core::{EntityName, OpId, VerifiedOp, MAX_PARENTS};
+use mx_core::{DataClass, EntityName, OpId, VerifiedOp, MAX_PARENTS};
 use mx_ports::{Inserted, Store, StoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum DagError {
-    #[error("parents absents du journal : {0:?}")]
-    MissingParents(Vec<OpId>),
+    #[error("parents absents du journal : {missing:?}")]
+    MissingParents {
+        missing: Vec<OpId>,
+        op: Box<VerifiedOp>,
+    },
     #[error("le parent {parent:?} n'appartient pas à l'entité {entity:?}")]
     ForeignParent { parent: OpId, entity: EntityName },
     #[error("stockage : {0}")]
     Store(#[from] StoreError),
 }
 
-/// Insère `op` dans `store` si tous ses parents y sont, de la même entité.
-///
-/// # Errors
-///
-/// [`DagError::ForeignParent`] si un parent présent appartient à une autre entité ;
-/// [`DagError::MissingParents`] si des parents manquent, triés par identifiant ; rien n'est
-/// alors inséré ; [`DagError::Store`] si le stockage échoue.
-pub fn insert<S: Store>(store: &mut S, op: VerifiedOp) -> Result<Inserted, DagError> {
-    check_parents(store, &op)?;
-    Ok(store.insert(op)?)
-}
-
-/// Résultat de [`insert_detecting`].
+/// Résultat de [`insert`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Insertion {
     pub inserted: Inserted,
     /// Vrai quand l'opération est nouvelle et que, une fois insérée, l'entité garde une autre
-    /// tête du même auteur qu'elle ne cite pas.
+    /// tête du même auteur qu'elle ne cite pas. Toujours faux pour une observation.
     pub equivocation: bool,
 }
 
-/// Comme [`insert`], et signale l'équivoque : une opération nouvelle dont une tête
-/// concurrente de l'entité, que `op` ne cite pas, a le même auteur.
+/// Insère `op` dans `store` : directement pour une observation, ou si tous ses parents y sont
+/// et appartiennent à la même entité pour une opération du DAG, en signalant l'équivoque (une
+/// opération nouvelle dont une tête concurrente de l'entité, non citée, a le même auteur).
 ///
 /// # Errors
 ///
-/// Celles de [`insert`].
-pub fn insert_detecting<S: Store>(store: &mut S, op: VerifiedOp) -> Result<Insertion, DagError> {
-    check_parents(store, &op)?;
+/// [`DagError::ForeignParent`] si un parent présent appartient à une autre entité ;
+/// [`DagError::MissingParents`] si des parents manquent, triés par identifiant, en restituant
+/// `op` sans rien insérer ; [`DagError::Store`] si le stockage échoue.
+pub fn insert<S: Store>(store: &mut S, op: VerifiedOp) -> Result<Insertion, DagError> {
+    if op.op().class() == DataClass::Obs {
+        let inserted = store.insert(op)?;
+        return Ok(Insertion {
+            inserted,
+            equivocation: false,
+        });
+    }
+    if let Err(err) = check_parents(store, &op) {
+        return Err(match err {
+            ParentCheck::Missing(missing) => DagError::MissingParents {
+                missing,
+                op: Box::new(op),
+            },
+            ParentCheck::Foreign { parent, entity } => DagError::ForeignParent { parent, entity },
+            ParentCheck::Store(err) => DagError::Store(err),
+        });
+    }
     let author = op.op().author();
     let mut concurrent_own = false;
     for head in store.heads(op.op().id())? {
@@ -84,16 +94,22 @@ pub fn insert_detecting<S: Store>(store: &mut S, op: VerifiedOp) -> Result<Inser
     })
 }
 
-fn check_parents<S: Store>(store: &S, op: &VerifiedOp) -> Result<(), DagError> {
+enum ParentCheck {
+    Missing(Vec<OpId>),
+    Foreign { parent: OpId, entity: EntityName },
+    Store(StoreError),
+}
+
+fn check_parents<S: Store>(store: &S, op: &VerifiedOp) -> Result<(), ParentCheck> {
     let mut missing = Vec::new();
     for parent in op.op().parents() {
-        match store.get(parent)? {
+        match store.get(parent).map_err(ParentCheck::Store)? {
             None => missing.push(*parent),
             Some(found) if found.op().id() != op.op().id() => {
-                return Err(DagError::ForeignParent {
+                return Err(ParentCheck::Foreign {
                     parent: *parent,
                     entity: op.op().id().clone(),
-                })
+                });
             }
             Some(_) => {}
         }
@@ -101,7 +117,7 @@ fn check_parents<S: Store>(store: &S, op: &VerifiedOp) -> Result<(), DagError> {
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(DagError::MissingParents(missing))
+        Err(ParentCheck::Missing(missing))
     }
 }
 
