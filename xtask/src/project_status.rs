@@ -10,7 +10,6 @@ use serde_json::{json, Map, Value};
 
 use crate::review::{self, Comment};
 
-const REQUIRED_CI_CHECKS: [&str; 2] = ["check (ubuntu-latest)", "check (windows-latest)"];
 const FAILING_CONCLUSIONS: [&str; 3] = ["failure", "timed_out", "cancelled"];
 const CLOSING_KEYWORDS: [&str; 3] = ["closes", "fixes", "resolves"];
 
@@ -54,7 +53,6 @@ enum PrState {
 }
 
 struct CiCheck {
-    name: String,
     conclusion: Option<String>,
 }
 
@@ -174,9 +172,9 @@ fn parse_ci_checks(map: &Map<String, Value>, context: &str) -> Result<Vec<CiChec
         .iter()
         .map(|item| {
             let obj = require_object(item, "check CI")?;
-            let name = require_str(obj, "name", "check CI")?.to_owned();
+            let _ = require_str(obj, "name", "check CI")?;
             let conclusion = optional_nullable_str(obj, "conclusion", "check CI")?;
-            Ok(CiCheck { name, conclusion })
+            Ok(CiCheck { conclusion })
         })
         .collect()
 }
@@ -259,15 +257,18 @@ fn has_failing_ci_check(checks: &[CiCheck]) -> bool {
     })
 }
 
-fn required_checks_green(checks: &[CiCheck]) -> bool {
-    !has_failing_ci_check(checks)
-        && REQUIRED_CI_CHECKS.iter().all(|required| {
-            checks.iter().any(|check| {
-                check.name == *required
-                    && check
-                        .conclusion
-                        .as_deref()
-                        .is_some_and(|conclusion| conclusion.eq_ignore_ascii_case("success"))
+fn ci_checks_green(checks: &[CiCheck]) -> bool {
+    !checks.is_empty()
+        && checks.iter().any(|check| {
+            check
+                .conclusion
+                .as_deref()
+                .is_some_and(|conclusion| conclusion.eq_ignore_ascii_case("success"))
+        })
+        && checks.iter().all(|check| {
+            check.conclusion.as_deref().is_some_and(|conclusion| {
+                conclusion.eq_ignore_ascii_case("success")
+                    || conclusion.eq_ignore_ascii_case("skipped")
             })
         })
 }
@@ -283,7 +284,7 @@ fn evaluate_pr(pr: &PrInput) -> Column {
         .head_sha
         .as_deref()
         .is_some_and(|sha| review::approved(sha, &pr.comments));
-    if review_approved && required_checks_green(&pr.ci_checks) {
+    if review_approved && ci_checks_green(&pr.ci_checks) {
         return Column::PretAFusionner;
     }
     if has_failing_ci_check(&pr.ci_checks) {

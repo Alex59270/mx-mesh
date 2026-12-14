@@ -108,8 +108,10 @@ fn open_issue_without_triage_or_ready_label_defaults_to_en_cours() {
 
 fn green_checks() -> Value {
     json!([
+        {"name": "scope", "conclusion": "success"},
         {"name": "check (ubuntu-latest)", "conclusion": "success"},
-        {"name": "check (windows-latest)", "conclusion": "success"}
+        {"name": "mutants", "conclusion": "success"},
+        {"name": "fuzz-build", "conclusion": "success"}
     ])
 }
 
@@ -156,29 +158,37 @@ fn draft_pr_is_en_cours_even_when_approved_and_ci_green() {
 
 #[test]
 fn pr_approved_with_green_ci_is_pret_a_fusionner() {
-    for (case, sha, extra_check) in [
+    let cases = [
+        ("pr-ready-code", HEAD, green_checks()),
         (
-            "pr-ready-full",
-            HEAD,
-            json!({"name": "mutants", "conclusion": "success"}),
-        ),
-        (
-            "pr-ready-short-skipped",
+            "pr-ready-docs-only",
             &HEAD[..7],
-            json!({"name": "mutants", "conclusion": "skipped"}),
+            json!([
+                {"name": "scope", "conclusion": "success"},
+                {"name": "check (ubuntu-latest)", "conclusion": "skipped"},
+                {"name": "mutants", "conclusion": "skipped"},
+                {"name": "fuzz-build", "conclusion": "skipped"}
+            ]),
         ),
-    ] {
+        (
+            "pr-ready-non-rust",
+            HEAD,
+            json!([
+                {"name": "scope", "conclusion": "success"},
+                {"name": "check (ubuntu-latest)", "conclusion": "success"},
+                {"name": "mutants", "conclusion": "skipped"},
+                {"name": "fuzz-build", "conclusion": "skipped"}
+            ]),
+        ),
+    ];
+    for (case, sha, ci_checks) in cases {
         let input = json!({
             "kind": "pr",
             "state": "open",
             "is_draft": false,
             "head_sha": HEAD,
             "comments": [approval_comment("COLLABORATOR", sha)],
-            "ci_checks": [
-                {"name": "check (ubuntu-latest)", "conclusion": "success"},
-                {"name": "check (windows-latest)", "conclusion": "success"},
-                extra_check
-            ]
+            "ci_checks": ci_checks
         });
         let out = parse_output(&run_with_file(case, &input.to_string()));
         assert_eq!(out["status"], "Prêt à fusionner", "{case}");
@@ -195,8 +205,8 @@ fn pr_with_any_failing_ci_check_is_en_cours_even_if_approved() {
             "head_sha": HEAD,
             "comments": [approval_comment("OWNER", HEAD)],
             "ci_checks": [
+                {"name": "scope", "conclusion": "success"},
                 {"name": "check (ubuntu-latest)", "conclusion": "success"},
-                {"name": "check (windows-latest)", "conclusion": "success"},
                 {"name": "mutants", "conclusion": conclusion}
             ]
         });
@@ -209,9 +219,14 @@ fn pr_with_any_failing_ci_check_is_en_cours_even_if_approved() {
 }
 
 #[test]
-fn pr_missing_required_check_or_valid_verdict_is_en_relecture() {
+fn pr_missing_green_ci_or_valid_verdict_is_en_relecture() {
     let cases = [
         ("pr-no-checks-no-review", json!([]), json!([])),
+        (
+            "pr-approved-empty-checks",
+            json!([approval_comment("OWNER", HEAD)]),
+            json!([]),
+        ),
         ("pr-green-no-review", json!([]), green_checks()),
         (
             "pr-green-stale-review",
@@ -224,26 +239,35 @@ fn pr_missing_required_check_or_valid_verdict_is_en_relecture() {
             green_checks(),
         ),
         (
-            "pr-approved-missing-windows",
+            "pr-approved-job-in-progress-empty",
             json!([approval_comment("OWNER", HEAD)]),
             json!([
-                {"name": "check (ubuntu-latest)", "conclusion": "success"},
-                {"name": "check (windows-latest)", "conclusion": null}
+                {"name": "scope", "conclusion": "success"},
+                {"name": "check (ubuntu-latest)", "conclusion": ""}
             ]),
         ),
         (
-            "pr-approved-missing-ubuntu",
+            "pr-approved-job-in-progress-null",
             json!([approval_comment("OWNER", HEAD)]),
             json!([
-                {"name": "check (windows-latest)", "conclusion": "success"}
+                {"name": "scope", "conclusion": "success"},
+                {"name": "check (ubuntu-latest)", "conclusion": null}
             ]),
         ),
         (
-            "pr-approved-windows-skipped",
+            "pr-approved-all-skipped",
             json!([approval_comment("OWNER", HEAD)]),
             json!([
-                {"name": "check (ubuntu-latest)", "conclusion": "success"},
-                {"name": "check (windows-latest)", "conclusion": "skipped"}
+                {"name": "scope", "conclusion": "skipped"},
+                {"name": "check (ubuntu-latest)", "conclusion": "skipped"}
+            ]),
+        ),
+        (
+            "pr-approved-neutral-check",
+            json!([approval_comment("OWNER", HEAD)]),
+            json!([
+                {"name": "scope", "conclusion": "success"},
+                {"name": "check (ubuntu-latest)", "conclusion": "neutral"}
             ]),
         ),
     ];
