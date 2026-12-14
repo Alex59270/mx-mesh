@@ -860,12 +860,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let id = verified.id();
         let update = update_of(verified.op());
         let entity = verified.op().id().clone();
-        let kept = verified.clone();
         let author = verified.op().author();
-        let insertion = match mx_dag::insert_detecting(&mut self.store, verified) {
+        let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
-            Err(DagError::MissingParents(missing)) => {
-                return self.wait_for_parents(kept, missing, origin, now, actions)
+            Err(DagError::MissingParents { missing, op }) => {
+                return self.wait_for_parents(*op, missing, origin, now, actions)
             }
             Err(DagError::ForeignParent { parent, entity }) => {
                 return Ok(Ingestion::Refused(Refusal::ForeignParent {
