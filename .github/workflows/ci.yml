@@ -46,6 +46,21 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - run: sh scripts/ci.sh
         shell: bash
+  docs-check:
+    name: docs-check
+    needs: scope
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request' && needs.scope.outputs.docs_only == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: xtask-docs
+          save-if: ${{ github.event_name == 'pull_request' }}
+      - run: cargo run -p xtask -- check-docs
+      - run: cargo run -p xtask -- check-hygiene
   mutants:
     needs: scope
     timeout-minutes: 20
