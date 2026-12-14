@@ -1,6 +1,7 @@
 use mx_core::{
     Attestation, AuthorFingerprint, CodecError, CompressedUnit, EntityName, Envelope, NameRef,
-    OpId, Operation, OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, VerifiedOp,
+    OpId, Operation, OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, TryResolver,
+    VerifiedOp,
 };
 
 use crate::hash::domain_hash;
@@ -141,16 +142,25 @@ pub fn open_compressed(
     unit: &CompressedUnit,
     resolver: &impl Resolver,
 ) -> Result<VerifiedOp, ResolveError> {
+    match open_compressed_try(unit, resolver) {
+        Ok(result) => result,
+        Err(never) => match never {},
+    }
+}
+
+pub(crate) fn open_compressed_try<R: TryResolver>(
+    unit: &CompressedUnit,
+    resolver: &R,
+) -> Result<Result<VerifiedOp, ResolveError>, R::Error> {
     let names = match unit.name() {
         NameRef::Full(name) => vec![name.clone()],
-        NameRef::Short(short) => resolver.name_candidates(*short),
+        NameRef::Short(short) => resolver.name_candidates(*short)?,
     };
-    let authors = resolver.author_candidates(unit.author());
-    let parents: Vec<(ParentPrefix, Vec<OpId>)> = unit
-        .parents()
-        .iter()
-        .map(|&prefix| (prefix, parent_candidates_of(resolver, prefix)))
-        .collect();
+    let authors = resolver.author_candidates(unit.author())?;
+    let mut parents = Vec::with_capacity(unit.parents().len());
+    for &prefix in unit.parents() {
+        parents.push((prefix, parent_candidates_of(resolver, prefix)?));
+    }
     let missing_parents: Vec<ParentPrefix> = parents
         .iter()
         .filter(|(_, candidates)| candidates.is_empty())
@@ -161,18 +171,18 @@ pub fn open_compressed(
             NameRef::Short(short) if names.is_empty() => Some(*short),
             _ => None,
         };
-        return Err(ResolveError::Unresolved {
+        return Ok(Err(ResolveError::Unresolved {
             name,
             author: authors.is_empty().then_some(unit.author()),
             parents: missing_parents,
-        });
+        }));
     }
     let combinations = parents.iter().fold(
         authors.len().saturating_mul(names.len()),
         |count, (_, candidates)| count.saturating_mul(candidates.len()),
     );
     if combinations > MAX_RESOLUTION_TRIES {
-        return Err(ResolveError::TooManyCandidates { combinations });
+        return Ok(Err(ResolveError::TooManyCandidates { combinations }));
     }
     let choices: Vec<&[OpId]> = parents
         .iter()
@@ -181,27 +191,33 @@ pub fn open_compressed(
     for name in names.iter().filter(|name| name.class() == unit.class()) {
         for &author in &authors {
             for chosen in combinations_of(&choices) {
-                let op = unit.rebuild(name.clone(), author, chosen)?;
+                let op = match unit.rebuild(name.clone(), author, chosen) {
+                    Ok(op) => op,
+                    Err(error) => return Ok(Err(error.into())),
+                };
                 let id = op_id(&op);
                 if verify_strict(author, &signed_message(&id), unit.signature()).is_ok() {
-                    return Ok(VerifiedOp::assume_verified(
+                    return Ok(Ok(VerifiedOp::assume_verified(
                         id,
                         op,
                         Attestation::Unit(*unit.signature()),
-                    ));
+                    )));
                 }
             }
         }
     }
-    Err(ResolveError::InvalidSignature)
+    Ok(Err(ResolveError::InvalidSignature))
 }
 
 /// Les candidats du résolveur pour `prefix` qui commencent bien par lui : le résolveur n'est
 /// jamais cru.
-pub(crate) fn parent_candidates_of(resolver: &impl Resolver, prefix: ParentPrefix) -> Vec<OpId> {
-    let mut candidates = resolver.parent_candidates(prefix);
+pub(crate) fn parent_candidates_of<R: TryResolver>(
+    resolver: &R,
+    prefix: ParentPrefix,
+) -> Result<Vec<OpId>, R::Error> {
+    let mut candidates = resolver.parent_candidates(prefix)?;
     candidates.retain(|id| id.prefix() == prefix);
-    candidates
+    Ok(candidates)
 }
 
 pub(crate) fn combinations_of<T: Clone>(choices: &[&[T]]) -> Vec<Vec<T>> {

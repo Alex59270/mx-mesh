@@ -2,14 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use mx_core::{
-    AuthorFingerprint, DataClass, EntityName, Envelope, Hlc, HlcError, Millis, OpId, Operation,
-    OperationError, ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp,
-    DEFAULT_MAX_DRIFT_MS,
+    DataClass, EntityName, Hlc, HlcError, Millis, OpId, Operation, OperationError, ParentPrefix,
+    Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp, WireEnvelope, DEFAULT_MAX_DRIFT_MS,
 };
 use mx_crypto::{
-    author_fingerprint, envelope_digest, open, open_batch, open_compressed, open_compressed_batch,
-    open_compressed_proof, open_proof, seal, BatchResolveError, EnvelopeDigest, NameDictionary,
-    OpenError, ResolveError, SealError,
+    author_fingerprint, envelope_digest, open_wire, seal_verified, BatchResolveError,
+    EnvelopeDigest, MissingRefs, NameDictionary, OpenError, ResolveError, SealError, WireOpenError,
+    WireOpened,
 };
 use mx_dag::{fold_heads, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
@@ -182,62 +181,25 @@ pub enum Refusal {
     ResolveBatch(#[from] BatchResolveError),
 }
 
-/// Références d'une forme compressée que le récepteur ne sait pas résoudre, dans l'ordre du
-/// fil et sans doublon.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct MissingData {
-    pub names: Vec<ShortNameId>,
-    pub authors: Vec<AuthorFingerprint>,
-    pub parents: Vec<ParentPrefix>,
-}
-
-impl MissingData {
-    fn push_unique<T: PartialEq>(into: &mut Vec<T>, items: impl IntoIterator<Item = T>) {
-        for item in items {
-            if !into.contains(&item) {
-                into.push(item);
-            }
+impl From<WireOpenError> for Refusal {
+    fn from(error: WireOpenError) -> Self {
+        match error {
+            WireOpenError::Canonical(error) => Self::Unverified(error),
+            WireOpenError::Compressed(error) => Self::Resolve(error),
+            WireOpenError::CompressedBatch(error) => Self::ResolveBatch(error),
         }
     }
 }
+
+/// Références d'une forme compressée que le récepteur ne sait pas résoudre, dans l'ordre du
+/// fil et sans doublon.
+pub type MissingData = MissingRefs;
 
 /// Ce qu'ouvrir le corps d'une trame donne : les opérations vérifiées, ou ce qu'il manque pour
 /// les vérifier.
 enum Opened {
     Ops(Vec<VerifiedOp>),
     Unresolved(MissingData),
-}
-
-fn single(result: Result<VerifiedOp, ResolveError>) -> Result<Opened, Refusal> {
-    match result {
-        Ok(verified) => Ok(Opened::Ops(vec![verified])),
-        Err(ResolveError::Unresolved {
-            name,
-            author,
-            parents,
-        }) => Ok(Opened::Unresolved(MissingData {
-            names: name.into_iter().collect(),
-            authors: author.into_iter().collect(),
-            parents,
-        })),
-        Err(other) => Err(Refusal::Resolve(other)),
-    }
-}
-
-fn batch(result: Result<Vec<VerifiedOp>, BatchResolveError>) -> Result<Opened, Refusal> {
-    match result {
-        Ok(ops) => Ok(Opened::Ops(ops)),
-        Err(BatchResolveError::Unresolved { entries }) => {
-            let mut missing = MissingData::default();
-            for entry in entries {
-                MissingData::push_unique(&mut missing.names, entry.name);
-                MissingData::push_unique(&mut missing.authors, entry.author);
-                MissingData::push_unique(&mut missing.parents, entry.parents);
-            }
-            Ok(Opened::Unresolved(missing))
-        }
-        Err(other) => Err(Refusal::ResolveBatch(other)),
-    }
 }
 
 /// Résultat de [`Engine::handle`] : les actions, dans l'ordre, et le sort de chaque opération
@@ -476,9 +438,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
             priority,
             payload,
         )?;
-        let envelope = seal(&op, &self.signer)?;
+        let (envelope, verified) = seal_verified(op, &self.signer)?;
         let frame = encode_op_frame(&envelope, short_name, self.config.frame_budget.0)?;
-        let verified = open(envelope)?;
         Ok(Built { verified, frame })
     }
 
@@ -493,7 +454,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
-        let opened = match self.open_body(&body)? {
+        let opened = match self.open_body(body)? {
             Ok(opened) => opened,
             Err(refusal) => return Ok(refused(refusal)),
         };
@@ -674,7 +635,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 continue;
             };
             let opened = match decode_frame(&frame) {
-                Ok(body) => self.open_body(&body)?,
+                Ok(body) => self.open_body(body)?,
                 Err(error) => Err(Refusal::Frame(error)),
             };
             match opened {
@@ -804,32 +765,20 @@ impl<S: Store, G: Signer> Engine<S, G> {
         Ok(Ingestion::AwaitingParents { id, missing })
     }
 
-    fn open_body(&self, body: &FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
-        let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
-        let opened = match body {
-            FrameBody::Envelope(envelope @ Envelope::Unit { .. }) => open(envelope.clone())
-                .map(|verified| Opened::Ops(vec![verified]))
-                .map_err(Refusal::Unverified),
-            FrameBody::Envelope(batch @ Envelope::Batch { .. }) => open_batch(batch.clone())
-                .map(Opened::Ops)
-                .map_err(Refusal::Unverified),
-            FrameBody::Envelope(proof @ Envelope::BatchProof { .. }) => open_proof(proof.clone())
-                .map(|verified| Opened::Ops(vec![verified]))
-                .map_err(Refusal::Unverified),
-            FrameBody::CompressedUnit(unit) => single(open_compressed(unit, &resolver)),
-            FrameBody::CompressedBatch(compressed) => {
-                batch(open_compressed_batch(compressed, &resolver))
-            }
-            FrameBody::CompressedProof(proof) => single(open_compressed_proof(proof, &resolver)),
-            FrameBody::ParentsRequest(_) => Ok(Opened::Ops(Vec::new())),
+    fn open_body(&self, body: FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
+        let wire = match body {
+            FrameBody::Envelope(envelope) => WireEnvelope::Canonical(envelope),
+            FrameBody::CompressedUnit(unit) => WireEnvelope::CompressedUnit(unit),
+            FrameBody::CompressedBatch(batch) => WireEnvelope::CompressedBatch(batch),
+            FrameBody::CompressedProof(proof) => WireEnvelope::CompressedProof(proof),
+            FrameBody::ParentsRequest(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
         };
-        if let Some(error) = resolver.failure() {
-            return Err(error.into());
+        let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
+        match open_wire(wire, &resolver)? {
+            WireOpened::Verified(ops) => Ok(Ok(self.hold_for_unknown_author(ops))),
+            WireOpened::Unresolved(missing) => Ok(Ok(Opened::Unresolved(missing))),
+            WireOpened::Refused(error) => Ok(Err(error.into())),
         }
-        Ok(opened.map(|opened| match opened {
-            Opened::Ops(ops) => self.hold_for_unknown_author(ops),
-            unresolved @ Opened::Unresolved(_) => unresolved,
-        }))
     }
 
     fn hold_for_unknown_author(&self, ops: Vec<VerifiedOp>) -> Opened {

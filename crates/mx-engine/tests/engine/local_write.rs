@@ -206,3 +206,32 @@ fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
 fn the_default_frame_budget_is_two_hundred_bytes() {
     assert_eq!(EngineConfig::default().frame_budget, FrameBudget(200));
 }
+
+#[test]
+fn local_write_does_not_self_verify_ed25519_signature() {
+    struct StubSigner(mx_core::PublicKey);
+    impl Signer for StubSigner {
+        fn public_key(&self) -> mx_core::PublicKey {
+            self.0
+        }
+        fn sign(&self, _message: &[u8]) -> mx_core::Signature {
+            mx_core::Signature([0x42; 64])
+        }
+    }
+
+    let key = signer(REFERENCE_SEED).public_key();
+    let mut engine = Engine::new(
+        MemStore::new(),
+        StubSigner(key),
+        registry_enrolling(&[]),
+        EngineConfig::default(),
+    );
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: obs_write(vec![0x22; 32]),
+            now: NOW,
+        })
+        .expect("LocalWrite ne doit pas revérifier localement sa propre signature Ed25519");
+    assert_eq!(output.ingestions.len(), 1);
+    assert!(matches!(output.ingestions[0], Ingestion::Inserted(_)));
+}

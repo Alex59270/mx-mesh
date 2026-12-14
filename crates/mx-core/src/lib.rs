@@ -28,9 +28,9 @@ mod value;
 
 pub use compressed::{
     AuthorFingerprint, CompressedBatch, CompressedBatchProof, CompressedOp, CompressedUnit,
-    NameRef, ParentPrefix, Resolver, ShortNameId,
+    NameRef, ParentPrefix, Resolver, ShortNameId, TryResolver,
 };
-pub use envelope::{proof_path_len, MAX_BATCH_OPS};
+pub use envelope::{proof_path_len, WireEnvelope, MAX_BATCH_OPS};
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use value::{Map, Value, MAX_DEPTH};
 

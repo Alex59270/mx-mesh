@@ -1,12 +1,13 @@
+use std::convert::Infallible;
+
+use crate::envelope::{
+    decode_array_and_head, decode_proof_fields, signature_from, ENVELOPE_VERSION,
+    FORM_COMPRESSED_BATCH, FORM_COMPRESSED_PROOF, FORM_COMPRESSED_UNIT,
+};
 use crate::{
     proof_path_len, CodecError, DataClass, EntityName, Hlc, OpId, Operation, OperationError,
     Priority, PublicKey, Signature, Value, MAX_BATCH_OPS, MAX_PARENTS,
 };
-
-const COMPRESSED_VERSION: u64 = 1;
-const FORM_COMPRESSED_UNIT: u64 = 3;
-const FORM_COMPRESSED_BATCH: u64 = 4;
-const FORM_COMPRESSED_PROOF: u64 = 5;
 
 /// Empreinte de 4 octets d'une clé d'auteur. Le calcul est celui de `mx-crypto`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -54,6 +55,57 @@ pub trait Resolver {
 
     /// `OpId` connus qui commencent par `prefix`.
     fn parent_candidates(&self, prefix: ParentPrefix) -> Vec<OpId>;
+}
+
+/// Variante faillible de [`Resolver`] : permet de propager une erreur typée (par exemple de
+/// stockage) pendant l'ouverture d'une forme compressée, sans état intérieur mutable.
+///
+/// Tout [`Resolver`] implémente automatiquement `TryResolver<Error = Infallible>`.
+pub trait TryResolver {
+    type Error;
+
+    /// Clés enrôlées dont l'empreinte est `fingerprint`.
+    ///
+    /// # Errors
+    ///
+    /// Erreur du support sous-jacent.
+    fn author_candidates(
+        &self,
+        fingerprint: AuthorFingerprint,
+    ) -> Result<Vec<PublicKey>, Self::Error>;
+
+    /// Noms complets connus de l'identifiant court `short`.
+    ///
+    /// # Errors
+    ///
+    /// Erreur du support sous-jacent.
+    fn name_candidates(&self, short: ShortNameId) -> Result<Vec<EntityName>, Self::Error>;
+
+    /// `OpId` connus qui commencent par `prefix`.
+    ///
+    /// # Errors
+    ///
+    /// Erreur du support sous-jacent.
+    fn parent_candidates(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, Self::Error>;
+}
+
+impl<R: Resolver + ?Sized> TryResolver for R {
+    type Error = Infallible;
+
+    fn author_candidates(
+        &self,
+        fingerprint: AuthorFingerprint,
+    ) -> Result<Vec<PublicKey>, Self::Error> {
+        Ok(Resolver::author_candidates(self, fingerprint))
+    }
+
+    fn name_candidates(&self, short: ShortNameId) -> Result<Vec<EntityName>, Self::Error> {
+        Ok(Resolver::name_candidates(self, short))
+    }
+
+    fn parent_candidates(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, Self::Error> {
+        Ok(Resolver::parent_candidates(self, prefix))
+    }
 }
 
 /// Opération sous sa forme compressée, sans signature : le nom est complet ou un identifiant
@@ -295,7 +347,7 @@ impl CompressedUnit {
 
     pub fn encode(&self) -> Vec<u8> {
         let head = [
-            Value::Unsigned(COMPRESSED_VERSION),
+            Value::Unsigned(ENVELOPE_VERSION),
             Value::Unsigned(FORM_COMPRESSED_UNIT),
         ];
         let tail = [Value::Bytes(self.signature.0.to_vec())];
@@ -316,41 +368,44 @@ impl CompressedUnit {
     /// [`CodecError::TooManyParents`] ou [`CodecError::UnsortedParents`] si une règle de
     /// l'opération est rompue.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let Value::Array(fields) = Value::decode(bytes)? else {
-            return Err(CodecError::Malformed);
-        };
-        check_head(&fields, FORM_COMPRESSED_UNIT)?;
-        let Ok(
-            [_, _, name, parents, hlc, author, class, priority, payload, Value::Bytes(signature)],
-        ) = <[Value; 10]>::try_from(fields)
+        let (form, fields) = decode_array_and_head(bytes)?;
+        if form != FORM_COMPRESSED_UNIT {
+            return Err(CodecError::UnsupportedForm(form));
+        }
+        Self::decode_body(fields)
+    }
+
+    pub(crate) fn decode_body(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+        let (
+            Some(name),
+            Some(parents),
+            Some(hlc),
+            Some(author),
+            Some(class),
+            Some(priority),
+            Some(payload),
+            Some(Value::Bytes(signature)),
+            None,
+        ) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        )
         else {
             return Err(CodecError::Malformed);
         };
-        let signature = Signature(signature.try_into().map_err(|_| CodecError::Malformed)?);
+        let signature = signature_from(signature)?;
         Ok(Self {
             op: CompressedOp::from_fields([name, parents, hlc, author, class, priority, payload])?,
             signature,
         })
     }
-}
-
-fn check_head(fields: &[Value], form: u64) -> Result<(), CodecError> {
-    match fields.first() {
-        Some(&Value::Unsigned(COMPRESSED_VERSION)) => {}
-        Some(&Value::Unsigned(version)) => return Err(CodecError::UnsupportedVersion(version)),
-        _ => return Err(CodecError::Malformed),
-    }
-    match fields.get(1) {
-        Some(&Value::Unsigned(found)) if found == form => Ok(()),
-        Some(&Value::Unsigned(found)) => Err(CodecError::UnsupportedForm(found)),
-        _ => Err(CodecError::Malformed),
-    }
-}
-
-fn signature_from(bytes: Vec<u8>) -> Result<Signature, CodecError> {
-    Ok(Signature(
-        bytes.try_into().map_err(|_| CodecError::Malformed)?,
-    ))
 }
 
 /// Lot entier sous sa forme compressée : chaque entrée est une [`CompressedOp`] complète (pas
@@ -390,7 +445,7 @@ impl CompressedBatch {
 
     pub fn encode(&self) -> Vec<u8> {
         Value::Array(vec![
-            Value::Unsigned(COMPRESSED_VERSION),
+            Value::Unsigned(ENVELOPE_VERSION),
             Value::Unsigned(FORM_COMPRESSED_BATCH),
             Value::Array(self.entries.iter().map(CompressedOp::to_value).collect()),
             Value::Bytes(self.root_signature.0.to_vec()),
@@ -412,12 +467,16 @@ impl CompressedBatch {
     /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
     /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let Value::Array(fields) = Value::decode(bytes)? else {
-            return Err(CodecError::Malformed);
-        };
-        check_head(&fields, FORM_COMPRESSED_BATCH)?;
-        let Ok([_, _, Value::Array(entries), Value::Bytes(signature)]) =
-            <[Value; 4]>::try_from(fields)
+        let (form, fields) = decode_array_and_head(bytes)?;
+        if form != FORM_COMPRESSED_BATCH {
+            return Err(CodecError::UnsupportedForm(form));
+        }
+        Self::decode_body(fields)
+    }
+
+    pub(crate) fn decode_body(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+        let (Some(Value::Array(entries)), Some(Value::Bytes(signature)), None) =
+            (fields.next(), fields.next(), fields.next())
         else {
             return Err(CodecError::Malformed);
         };
@@ -501,7 +560,7 @@ impl CompressedBatchProof {
 
     pub fn encode(&self) -> Vec<u8> {
         Value::Array(vec![
-            Value::Unsigned(COMPRESSED_VERSION),
+            Value::Unsigned(ENVELOPE_VERSION),
             Value::Unsigned(FORM_COMPRESSED_PROOF),
             self.entry.to_value(),
             Value::Unsigned(self.position.into()),
@@ -531,40 +590,21 @@ impl CompressedBatchProof {
     /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
     /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let Value::Array(fields) = Value::decode(bytes)? else {
-            return Err(CodecError::Malformed);
-        };
-        check_head(&fields, FORM_COMPRESSED_PROOF)?;
-        let Ok(
-            [_, _, entry, Value::Unsigned(position), Value::Unsigned(batch_size), Value::Array(siblings), Value::Bytes(signature)],
-        ) = <[Value; 7]>::try_from(fields)
-        else {
-            return Err(CodecError::Malformed);
-        };
-        let shape_error = CodecError::ProofShape {
-            position,
-            batch_size,
-            siblings: siblings.len(),
-        };
-        let (Ok(position), Ok(batch_size)) = (u32::try_from(position), u32::try_from(batch_size))
-        else {
-            return Err(shape_error);
-        };
-        if proof_path_len(position, batch_size) != Some(siblings.len()) {
-            return Err(shape_error);
+        let (form, fields) = decode_array_and_head(bytes)?;
+        if form != FORM_COMPRESSED_PROOF {
+            return Err(CodecError::UnsupportedForm(form));
         }
+        Self::decode_body(fields)
+    }
+
+    pub(crate) fn decode_body(fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+        let proof = decode_proof_fields(fields, CompressedOp::from_value)?;
         Ok(Self {
-            entry: CompressedOp::from_value(entry)?,
-            position,
-            batch_size,
-            siblings: siblings
-                .into_iter()
-                .map(|sibling| match sibling {
-                    Value::Bytes(bytes) => bytes.try_into().map_err(|_| CodecError::Malformed),
-                    _ => Err(CodecError::Malformed),
-                })
-                .collect::<Result<_, _>>()?,
-            root_signature: signature_from(signature)?,
+            entry: proof.entry,
+            position: proof.position,
+            batch_size: proof.batch_size,
+            siblings: proof.siblings,
+            root_signature: proof.root_signature,
         })
     }
 }

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use mx_core::{
     AuthorFingerprint, CodecError, CompressedBatch, CompressedBatchProof, CompressedOp, EntityName,
     Envelope, NameRef, OpId, Operation, OperationError, ParentPrefix, PublicKey, Resolver,
-    ShortNameId, VerifiedOp,
+    ShortNameId, TryResolver, VerifiedOp,
 };
 
 use crate::batch::{open_batch, open_proof};
@@ -157,17 +157,16 @@ struct Candidates {
 }
 
 impl Candidates {
-    fn of(entry: &CompressedOp, resolver: &impl Resolver) -> Self {
+    fn of<R: TryResolver>(entry: &CompressedOp, resolver: &R) -> Result<Self, R::Error> {
         let names = match entry.name() {
             NameRef::Full(name) => vec![name.clone()],
-            NameRef::Short(short) => resolver.name_candidates(*short),
+            NameRef::Short(short) => resolver.name_candidates(*short)?,
         };
-        let parents = entry
-            .parents()
-            .iter()
-            .map(|&prefix| (prefix, parent_candidates_of(resolver, prefix)))
-            .collect();
-        Self { names, parents }
+        let mut parents = Vec::with_capacity(entry.parents().len());
+        for &prefix in entry.parents() {
+            parents.push((prefix, parent_candidates_of(resolver, prefix)?));
+        }
+        Ok(Self { names, parents })
     }
 
     fn candidates_of(&self, prefix: ParentPrefix) -> &[OpId] {
@@ -297,9 +296,19 @@ pub fn open_compressed_batch(
     batch: &CompressedBatch,
     resolver: &impl Resolver,
 ) -> Result<Vec<VerifiedOp>, BatchResolveError> {
+    match open_compressed_batch_try(batch, resolver) {
+        Ok(result) => result,
+        Err(never) => match never {},
+    }
+}
+
+pub(crate) fn open_compressed_batch_try<R: TryResolver>(
+    batch: &CompressedBatch,
+    resolver: &R,
+) -> Result<Result<Vec<VerifiedOp>, BatchResolveError>, R::Error> {
     let entries = batch.entries();
     let Some((first, rest)) = entries.split_first() else {
-        return Err(BatchResolveError::Shape(CodecError::BatchSize(0)));
+        return Ok(Err(BatchResolveError::Shape(CodecError::BatchSize(0))));
     };
     let fingerprint = first.author();
     if let Some(other) = rest
@@ -307,16 +316,16 @@ pub fn open_compressed_batch(
         .map(CompressedOp::author)
         .find(|other| *other != fingerprint)
     {
-        return Err(BatchResolveError::MixedAuthors {
+        return Ok(Err(BatchResolveError::MixedAuthors {
             first: fingerprint,
             other,
-        });
+        }));
     }
-    let authors = resolver.author_candidates(fingerprint);
-    let candidates: Vec<Candidates> = entries
-        .iter()
-        .map(|entry| Candidates::of(entry, resolver))
-        .collect();
+    let authors = resolver.author_candidates(fingerprint)?;
+    let mut candidates = Vec::with_capacity(entries.len());
+    for entry in entries {
+        candidates.push(Candidates::of(entry, resolver)?);
+    }
     if authors.is_empty() {
         let entries = entries
             .iter()
@@ -332,12 +341,12 @@ pub fn open_compressed_batch(
                 }
             })
             .collect();
-        return Err(BatchResolveError::Unresolved { entries });
+        return Ok(Err(BatchResolveError::Unresolved { entries }));
     }
     if authors.len() > MAX_RESOLUTION_TRIES {
-        return Err(BatchResolveError::TooManyCandidates {
+        return Ok(Err(BatchResolveError::TooManyCandidates {
             combinations: authors.len(),
-        });
+        }));
     }
     let mut frontier: Vec<Partial> = authors
         .into_iter()
@@ -366,7 +375,7 @@ pub fn open_compressed_batch(
             .collect();
         let combinations = tries.iter().fold(0_usize, |sum, n| sum.saturating_add(*n));
         if combinations > MAX_RESOLUTION_TRIES {
-            return Err(BatchResolveError::TooManyCandidates { combinations });
+            return Ok(Err(BatchResolveError::TooManyCandidates { combinations }));
         }
         let mut next = Vec::new();
         for (mut partial, lists) in frontier.into_iter().zip(choices) {
@@ -405,7 +414,11 @@ pub fn open_compressed_batch(
                 .filter(|name| name.class() == entry.class())
             {
                 for parents in combinations_of(&slices) {
-                    successors.push(entry.rebuild(name.clone(), partial.author, parents)?);
+                    let rebuilt = match entry.rebuild(name.clone(), partial.author, parents) {
+                        Ok(op) => op,
+                        Err(error) => return Ok(Err(error.into())),
+                    };
+                    successors.push(rebuilt);
                 }
             }
             let mut successors = successors.into_iter().peekable();
@@ -427,9 +440,9 @@ pub fn open_compressed_batch(
         .filter_map(|partial| partial.ops.into_iter().collect())
         .collect();
     if complete.is_empty() && !unresolved.is_empty() {
-        return Err(BatchResolveError::Unresolved {
+        return Ok(Err(BatchResolveError::Unresolved {
             entries: unresolved.into_values().collect(),
-        });
+        }));
     }
     for ops in complete {
         let envelope = Envelope::Batch {
@@ -437,10 +450,10 @@ pub fn open_compressed_batch(
             root_signature: *batch.root_signature(),
         };
         if let Ok(opened) = open_batch(envelope) {
-            return Ok(opened);
+            return Ok(Ok(opened));
         }
     }
-    Err(BatchResolveError::InvalidSignature)
+    Ok(Err(BatchResolveError::InvalidSignature))
 }
 
 /// Ouvre un lot avec preuve compressé : résout l'entrée unique (nom, auteur, parents, sans
@@ -461,23 +474,37 @@ pub fn open_compressed_proof(
     proof: &CompressedBatchProof,
     resolver: &impl Resolver,
 ) -> Result<VerifiedOp, ResolveError> {
+    match open_compressed_proof_try(proof, resolver) {
+        Ok(result) => result,
+        Err(never) => match never {},
+    }
+}
+
+pub(crate) fn open_compressed_proof_try<R: TryResolver>(
+    proof: &CompressedBatchProof,
+    resolver: &R,
+) -> Result<Result<VerifiedOp, ResolveError>, R::Error> {
     let entry = proof.entry();
-    let authors = resolver.author_candidates(entry.author());
-    let candidates = Candidates::of(entry, resolver);
+    let authors = resolver.author_candidates(entry.author())?;
+    let candidates = Candidates::of(entry, resolver)?;
     let (name, parents) = candidates.missing(entry);
     if name.is_some() || authors.is_empty() || !parents.is_empty() {
-        return Err(ResolveError::Unresolved {
+        return Ok(Err(ResolveError::Unresolved {
             name,
             author: authors.is_empty().then_some(entry.author()),
             parents,
-        });
+        }));
     }
     let combinations = authors.len().saturating_mul(candidates.tries(entry));
     if combinations > MAX_RESOLUTION_TRIES {
-        return Err(ResolveError::TooManyCandidates { combinations });
+        return Ok(Err(ResolveError::TooManyCandidates { combinations }));
     }
     for author in authors {
-        for op in candidates.operations(entry, author)? {
+        let ops = match candidates.operations(entry, author) {
+            Ok(ops) => ops,
+            Err(error) => return Ok(Err(error.into())),
+        };
+        for op in ops {
             let envelope = Envelope::BatchProof {
                 op,
                 position: proof.position(),
@@ -486,9 +513,9 @@ pub fn open_compressed_proof(
                 root_signature: *proof.root_signature(),
             };
             if let Ok(opened) = open_proof(envelope) {
-                return Ok(opened);
+                return Ok(Ok(opened));
             }
         }
     }
-    Err(ResolveError::InvalidSignature)
+    Ok(Err(ResolveError::InvalidSignature))
 }

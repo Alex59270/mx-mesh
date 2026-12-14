@@ -42,5 +42,9 @@ pub use hash::{envelope_digest, key_fingerprint, EnvelopeDigest, KeyFingerprint}
 pub use names::{Learned, NameDictionary};
 pub use signer::Ed25519Signer;
 mod unit;
+mod wire;
 
-pub use unit::{op_id, open, open_all, seal, KeyError, OpenError, SealError, UsableKey};
+pub use unit::{
+    op_id, open, open_all, seal, seal_verified, KeyError, OpenError, SealError, UsableKey,
+};
+pub use wire::{open_wire, MissingRefs, WireOpenError, WireOpened};

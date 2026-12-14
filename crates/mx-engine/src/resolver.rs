@@ -1,21 +1,18 @@
-use std::cell::RefCell;
-
 use mx_core::{
-    AuthorFingerprint, EntityName, OpId, ParentPrefix, PublicKey, Resolver, ShortNameId,
+    AuthorFingerprint, EntityName, OpId, ParentPrefix, PublicKey, ShortNameId, TryResolver,
 };
 use mx_crypto::NameDictionary;
 use mx_ports::{Store, StoreError};
 use mx_registry::Registry;
 
 /// Résolveur de l'ouverture d'une trame : les noms du dictionnaire, les auteurs du registre,
-/// les parents du journal. Une panne du stockage rend une liste vide et se lit ensuite par
-/// [`Self::failure`] ; l'appelant ne doit pas interpréter le résultat avant de l'avoir lue.
+/// les parents du journal. Toute panne de stockage est propagée directement comme
+/// [`StoreError`].
 #[derive(Debug)]
 pub(crate) struct EngineResolver<'a, S> {
     names: &'a NameDictionary,
     registry: &'a Registry,
     store: &'a S,
-    failure: RefCell<Option<StoreError>>,
 }
 
 impl<'a, S: Store> EngineResolver<'a, S> {
@@ -24,28 +21,25 @@ impl<'a, S: Store> EngineResolver<'a, S> {
             names,
             registry,
             store,
-            failure: RefCell::new(None),
         }
-    }
-
-    pub(crate) fn failure(&self) -> Option<StoreError> {
-        self.failure.take()
     }
 }
 
-impl<S: Store> Resolver for EngineResolver<'_, S> {
-    fn author_candidates(&self, fingerprint: AuthorFingerprint) -> Vec<PublicKey> {
-        self.registry.author_candidates(fingerprint)
+impl<S: Store> TryResolver for EngineResolver<'_, S> {
+    type Error = StoreError;
+
+    fn author_candidates(
+        &self,
+        fingerprint: AuthorFingerprint,
+    ) -> Result<Vec<PublicKey>, StoreError> {
+        Ok(self.registry.author_candidates(fingerprint))
     }
 
-    fn name_candidates(&self, short: ShortNameId) -> Vec<EntityName> {
-        self.names.name_candidates(short)
+    fn name_candidates(&self, short: ShortNameId) -> Result<Vec<EntityName>, StoreError> {
+        Ok(self.names.name_candidates(short))
     }
 
-    fn parent_candidates(&self, prefix: ParentPrefix) -> Vec<OpId> {
-        self.store.ops_by_prefix(prefix).unwrap_or_else(|error| {
-            *self.failure.borrow_mut() = Some(error);
-            Vec::new()
-        })
+    fn parent_candidates(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+        self.store.ops_by_prefix(prefix)
     }
 }
