@@ -1027,3 +1027,121 @@ lot de N = 1 `state2` pendant 30 s, épinglé (`anomalie-phases-epingle.txt`) pu
 - **Limites de portée** : le chemin mesuré ne contient ni opération en attente de parents (D-123),
   ni formes compressées 3 à 5 au niveau du moteur (leur ouverture est mesurée en tranche 2), ni
   `redb` (store mémoire seul), ni fragmentation de trame.
+
+### Rejeu pré-T4 après #213, #214 et #216 (PR #225, ajout forme compressée 3 sur store 10 000 ops)
+
+#### Verdict
+
+**Deux résultats partiels ou inattendus, rapportés en premier :**
+
+1. **Lot de 50 `state` : amélioration partielle (+4 %), pas encore de retour aux 229 000 ops/s.**
+   `state` forme 1 N = 50 passe de **175 131 ops/s** (5,71 us, p99 7,61 us = 131 406 ops/s sur
+   `3c2a70b`) à **182 482 ops/s** (5,48 us, p99 7,31 us = 136 799 ops/s). Deux causes expliquent
+   l'écart résiduel avec les 229 000 ops/s d'avant #156/#172 (`a90e22d`) :
+   - **#215 (PR #223) n'est pas encore fusionnée dans cette branche** : `Engine::ingest` exécute
+     toujours `verified.clone()` à chaque opération ingérée ;
+   - **`MemStore::heads(&entity)`** est appelé par `mx_dag::insert_detecting` (détection
+     d'équivoque, #156) à chaque insertion de `state` et parcourt linéairement tout
+     `state_ops[entity]` : sur un lot chaîné de 50 `state` d'une même entité, le coût croît en
+     $O(N^2)$ sur la taille du lot. À l'inverse, `obs` forme 1 N = 50 (qui ne passe pas par
+     `heads`) progresse de 225 734 à **232 558 ops/s** (4,30 us, p99 5,23 us = 191 205 ops/s).
+2. **Forme compressée 3 sur store pré-rempli de 10 000 opérations : aucun goulot sur la résolution
+   par préfixe (#213) ni sur le décodage 1 passe (#216), mais un goulot $O(K)$ est découvert dans
+   `MemStore::heads` lorsque les 10 000 opérations appartiennent à la même entité.**
+   - **Store de 10 000 opérations multi-entités** (9 999 opérations sur des entités distinctes +
+     chaîne `state` sur l'entité mesurée ; isole `Store::ops_by_prefix` sur 10 000 entrées) :
+     `base` **55,40 us** (18 051 ops/s), `decode+base` **56,40 us** (+1,00 us), `moteur`
+     **60,30 us** (**16 584 ops/s**, p99 76,90 us = **13 004 ops/s**). L'écart moteur / base est
+     de **+4,90 us (+9 %)**, dans le même ordre de grandeur que la forme 0 (+5 à +7 %) :
+     `ops_by_prefix` indexé sur `BTreeSet<OpId>` (#213) et le décodage 1 passe (#216) n'introduisent
+     aucun goulot.
+   - **Store de 10 000 opérations sur une seule entité** (`state forme 3 (1e) N=1 moteur`) :
+     `moteur` **305,80 us** (**3 270 ops/s**, p99 331,40 us = **3 018 ops/s**, soit +245,5 us,
+     ×5,1). Ce coût vient de `MemStore::heads` qui filtre linéairement `state_ops[entity]` contre
+     `cited` à chaque insertion `state`, pas de la forme 3. Un maintien incrémental des têtes par
+     entité dans `MemStore` fait l'objet d'une issue dédiée.
+
+#### Conditions
+
+- Commit mesuré : `264e7b15b88344d94f3e71747b5579855f226dd5` (branche
+  `refactor/216-wire-envelope-seam`, inclut #213, #214 et #216 ; n'inclut pas #215 / PR #223).
+  Seul `crates/mx-sim/benches/insertion.rs` était modifié pour ajouter la forme 3 sur store de
+  10 000 opérations (`arbre modifié : oui`), aucun fichier du cœur touché.
+- Machine : windows x86_64, Intel64 Family 6 Model 183 Stepping 1 (Intel Core i7-14700HX, 28
+  threads logiques), `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `ed25519-dalek` 3 (`fast` +
+  `zeroize`), profil `bench`.
+- Épinglage : `scripts/pin-windows.ps1` (priorité haute, masque d'affinité `21845` = `0x5555`).
+- Échantillons : **5 graines (`0x07` à `0x0b`)** ; `MX_RUNS=5`, `MX_MEASURES=1000` (5 000 mesures
+  regroupées pour les formes 0, 1 et 2), `MX_FORM3_MEASURES=200` (1 000 mesures regroupées pour la
+  forme 3 : store pré-rempli de 10 000 opérations par graine puis 200 insertions chaînées forme 3
+  à nom court, store croissant de 10 000 à 10 199 opérations ; toutes les insertions vérifiées
+  `Ingestion::Inserted` par `check_inserted_form3`). Pour la forme 3, `base` mesure
+  `open_compressed` seul avec résolveur `HashMap` / `NameDictionary`, `decode+base` ajoute
+  `decode_frame`, `moteur` mesure `Engine::handle(FrameReceived)` sur le store de 10 000
+  opérations.
+- Commande reproductible (PowerShell, depuis la racine du dépôt) :
+  ```powershell
+  $env:MX_RUNS = "5"; $env:MX_MEASURES = "1000"; $env:MX_FORM3_MEASURES = "200"
+  cargo bench -p mx-sim --bench insertion --no-run
+  $exe = (Get-ChildItem target\release -Recurse -Filter "insertion-*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+  powershell -NoProfile -File scripts\pin-windows.ps1 $exe 21845 | Set-Content -Encoding utf8 target\mesures\tranche-3\insertion.txt
+  bash scripts/tableaux-tranche-3.sh target/mesures/tranche-3/insertion.txt
+  ```
+  Durée observée : 3 min 36 s.
+
+#### Ops/s d'insertion, moteur contre ligne de base (rejeu #216)
+
+Temps par opération (us) et débit d'insertion (ops/s = 1 / temps), médiane et p99 sur les mesures
+regroupées des 5 graines. La ligne `state | 3 | 1` correspond au store pré-rempli de 10 000
+opérations multi-entités ; la ligne `state (1e) | 3 | 1` au store pré-rempli de 10 000 opérations
+sur une seule entité.
+
+| classe | forme | N | base méd | moteur méd | écart méd | base p99 | moteur p99 | ops/s base (méd) | ops/s moteur (méd) | ops/s moteur (p99) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| obs | 0 | 1 | 51.40 | 54.60 | +3.20 (+6 %) | 56.00 | 59.80 | 19455 | 18315 | 16722 |
+| obs | 0 | 10 | 51.53 | 54.17 | +2.64 (+5 %) | 53.93 | 58.67 | 19406 | 18460 | 17044 |
+| obs | 0 | 50 | 52.19 | 54.73 | +2.54 (+5 %) | 56.36 | 60.75 | 19161 | 18272 | 16461 |
+| obs | 1 | 1 | 52.00 | 55.30 | +3.30 (+6 %) | 56.30 | 63.10 | 19231 | 18083 | 15848 |
+| obs | 1 | 10 | 6.32 | 8.53 | +2.21 (+35 %) | 7.11 | 9.29 | 158228 | 117233 | 107643 |
+| obs | 1 | 50 | 2.28 | 4.30 | +2.02 (+89 %) | 2.99 | 5.23 | 438596 | 232558 | 191205 |
+| obs | 2 | 1 | 51.30 | 55.00 | +3.70 (+7 %) | 55.40 | 59.90 | 19493 | 18182 | 16694 |
+| obs | 2 | 10 | 52.04 | 56.29 | +4.25 (+8 %) | 53.98 | 60.65 | 19216 | 17765 | 16488 |
+| obs | 2 | 50 | 52.42 | 56.97 | +4.55 (+9 %) | 54.87 | 61.02 | 19077 | 17553 | 16388 |
+| state | 0 | 1 | 51.40 | 54.20 | +2.80 (+5 %) | 55.80 | 59.00 | 19455 | 18450 | 16949 |
+| state | 0 | 10 | 51.62 | 54.66 | +3.04 (+6 %) | 57.10 | 63.06 | 19372 | 18295 | 15858 |
+| state | 0 | 50 | 52.29 | 55.98 | +3.69 (+7 %) | 55.62 | 61.31 | 19124 | 17864 | 16311 |
+| state | 1 | 1 | 52.10 | 55.20 | +3.10 (+6 %) | 56.40 | 60.90 | 19194 | 18116 | 16420 |
+| state | 1 | 10 | 6.42 | 8.85 | +2.43 (+38 %) | 7.00 | 9.48 | 155763 | 112994 | 105485 |
+| state | 1 | 50 | 2.41 | 5.48 | +3.07 (+127 %) | 3.08 | 7.31 | 414938 | 182482 | 136799 |
+| state | 2 | 1 | 51.40 | 54.90 | +3.50 (+7 %) | 55.80 | 59.80 | 19455 | 18215 | 16722 |
+| state | 2 | 10 | 51.89 | 56.22 | +4.33 (+8 %) | 54.27 | 58.81 | 19272 | 17787 | 17004 |
+| state | 2 | 50 | 52.41 | 57.61 | +5.20 (+10 %) | 54.76 | 61.71 | 19080 | 17358 | 16205 |
+| state | 3 | 1 | 55.40 | 60.30 | +4.90 (+9 %) | 77.30 | 76.90 | 18051 | 16584 | 13004 |
+| state (1e) | 3 | 1 | 55.40 | 305.80 | +250.40 (+452 %) | 77.30 | 331.40 | 18051 | 3270 | 3018 |
+
+#### Décomposition de l'écart moteur / base (rejeu #216)
+
+Médianes, us par opération.
+
+| classe | forme | N | base | + décodage de la trame | + moteur (reste) | moteur |
+|---|---|---|---|---|---|---|
+| obs | 0 | 1 | 51.40 | +1.10 | +2.10 | 54.60 |
+| obs | 0 | 10 | 51.53 | +1.23 | +1.41 | 54.17 |
+| obs | 0 | 50 | 52.19 | +1.19 | +1.35 | 54.73 |
+| obs | 1 | 1 | 52.00 | +1.30 | +2.00 | 55.30 |
+| obs | 1 | 10 | 6.32 | +0.79 | +1.42 | 8.53 |
+| obs | 1 | 50 | 2.28 | +0.70 | +1.32 | 4.30 |
+| obs | 2 | 1 | 51.30 | +1.40 | +2.30 | 55.00 |
+| obs | 2 | 10 | 52.04 | +2.25 | +2.00 | 56.29 |
+| obs | 2 | 50 | 52.42 | +2.61 | +1.94 | 56.97 |
+| state | 0 | 1 | 51.40 | +1.20 | +1.60 | 54.20 |
+| state | 0 | 10 | 51.62 | +1.41 | +1.63 | 54.66 |
+| state | 0 | 50 | 52.29 | +1.42 | +2.27 | 55.98 |
+| state | 1 | 1 | 52.10 | +1.40 | +1.70 | 55.20 |
+| state | 1 | 10 | 6.42 | +0.87 | +1.56 | 8.85 |
+| state | 1 | 50 | 2.41 | +0.84 | +2.23 | 5.48 |
+| state | 2 | 1 | 51.40 | +1.40 | +2.10 | 54.90 |
+| state | 2 | 10 | 51.89 | +2.11 | +2.22 | 56.22 |
+| state | 2 | 50 | 52.41 | +2.44 | +2.76 | 57.61 |
+| state | 3 | 1 | 55.40 | +1.00 | +3.90 | 60.30 |
+| state (1e) | 3 | 1 | 55.40 | +1.00 | +249.40 | 305.80 |

@@ -16,21 +16,22 @@
 //! `cargo bench -p mx-sim --bench insertion` ; `MX_RUNS` et `MX_MEASURES` réduisent la mesure
 //! pour un essai.
 
+use std::collections::HashMap;
 use std::hint::black_box;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use mx_core::{
-    EntityName, Envelope, Hlc, OpId, Operation, Priority, PublicKey, UnixMillis, VerifiedOp,
-    DEFAULT_MAX_DRIFT_MS,
+    AuthorFingerprint, CompressedUnit, EntityName, Envelope, Hlc, OpId, Operation, ParentPrefix,
+    Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp, DEFAULT_MAX_DRIFT_MS,
 };
 use mx_crypto::{
-    op_id, open, open_batch, open_proof, seal, seal_batch, seal_batch_proof, Ed25519Signer,
-    NameDictionary,
+    author_fingerprint, compress_short, op_id, open, open_batch, open_compressed, open_proof, seal,
+    seal_batch, seal_batch_proof, seal_verified, Ed25519Signer, NameDictionary,
 };
 use mx_engine::{
-    decode_frame, encode_envelope_frame, Engine, EngineConfig, Event, FrameBody, Ingestion, LinkId,
-    DEFAULT_NAME_DICTIONARY_CAPACITY,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, Engine, EngineConfig, Event,
+    FrameBody, Ingestion, LinkId, DEFAULT_NAME_DICTIONARY_CAPACITY,
 };
 use mx_ports::{Frame, Signer, Store};
 use mx_registry::Registry;
@@ -48,6 +49,8 @@ const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
 const CONTENT_LEN: usize = 64;
 const SIZES: [usize; 3] = [1, 10, 50];
 const LINK: LinkId = LinkId(1);
+const PREFILL_STORE_LEN: usize = 10_000;
+const DEFAULT_FORM3_MEASURES: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -511,9 +514,288 @@ fn header(runs: usize, measures: usize) {
     );
 }
 
+struct FixedResolver {
+    author_fp: AuthorFingerprint,
+    author: PublicKey,
+    names: NameDictionary,
+    parents: HashMap<ParentPrefix, OpId>,
+}
+
+impl Resolver for FixedResolver {
+    fn author_candidates(&self, fingerprint: AuthorFingerprint) -> Vec<PublicKey> {
+        if fingerprint == self.author_fp {
+            vec![self.author]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn name_candidates(&self, short: ShortNameId) -> Vec<EntityName> {
+        self.names.name_candidates(short)
+    }
+
+    fn parent_candidates(&self, prefix: ParentPrefix) -> Vec<OpId> {
+        self.parents.get(&prefix).copied().into_iter().collect()
+    }
+}
+
+struct Form3Fixture {
+    registry: Registry,
+    prefill: Vec<VerifiedOp>,
+    warmup_frame: Frame,
+    resolver: FixedResolver,
+    units: Vec<CompressedUnit>,
+    frames: Vec<Frame>,
+}
+
+#[derive(Clone, Copy)]
+enum PrefillLayout {
+    /// 9 999 opérations sur des entités distinctes + 1 racine sur l'entité mesurée :
+    /// isole la recherche par préfixe sur un store de 10 000 opérations.
+    MultiEntity,
+    /// 10 000 opérations chaînées sur la même entité mesurée : sollicite aussi `Store::heads`.
+    SingleEntity,
+}
+
+fn form3_fixture(
+    prefill_len: usize,
+    measures: usize,
+    seed: u8,
+    layout: PrefillLayout,
+) -> Form3Fixture {
+    assert!(
+        prefill_len >= 1,
+        "au moins une opération de pré-remplissage"
+    );
+    let author = Ed25519Signer::from_seed([seed; 32]);
+    let admin = Ed25519Signer::from_seed(ADMIN_SEED);
+    let mut registry = Registry::new(THEATRE, [admin.public_key()]).expect("théâtre valide");
+    registry
+        .admit(&enrolment(&admin, &author.public_key()))
+        .expect("enrôlement valide");
+    let entity: EntityName = Kind::State.entity().parse().expect("nom de référence");
+    let (prefill, tail_ops) = match layout {
+        PrefillLayout::SingleEntity => {
+            let ops = chain(Kind::State, prefill_len + measures, author.public_key());
+            let prefill: Vec<VerifiedOp> = ops[..prefill_len - 1]
+                .iter()
+                .map(|op| {
+                    seal_verified(op.clone(), &author)
+                        .expect("scellement pré-remplissage")
+                        .1
+                })
+                .collect();
+            (prefill, ops[prefill_len - 1..].to_vec())
+        }
+        PrefillLayout::MultiEntity => {
+            let prefill: Vec<VerifiedOp> = (0..prefill_len - 1)
+                .map(|index| {
+                    let bg_entity: EntityName = format!("/t1/c42/state/bg/{index}")
+                        .parse()
+                        .expect("nom de fond valide");
+                    let op = Operation::new(
+                        bg_entity,
+                        Vec::<OpId>::new(),
+                        Hlc::from_raw(HLC_2026 + u64::try_from(index).expect("index petit")),
+                        author.public_key(),
+                        Priority::Immediate,
+                        vec![0x22; CONTENT_LEN],
+                    )
+                    .expect("state sans parent");
+                    seal_verified(op, &author)
+                        .expect("scellement pré-remplissage")
+                        .1
+                })
+                .collect();
+            let tail_ops = chain(Kind::State, 1 + measures, author.public_key());
+            (prefill, tail_ops)
+        }
+    };
+    let warmup_env = seal(&tail_ops[0], &author).expect("scellement amorce");
+    let warmup_frame = encode_envelope_frame(&warmup_env, usize::MAX).expect("trame amorce");
+    let mut names = NameDictionary::new(DEFAULT_NAME_DICTIONARY_CAPACITY);
+    names.learn(&entity);
+    let mut parents = HashMap::with_capacity(measures);
+    let mut units = Vec::with_capacity(measures);
+    let mut frames = Vec::with_capacity(measures);
+    for window in tail_ops.windows(2) {
+        let parent_id = op_id(&window[0]);
+        parents.insert(parent_id.prefix(), parent_id);
+        let env = seal(&window[1], &author).expect("scellement forme 3");
+        let unit = compress_short(&env).expect("compression forme 3");
+        let frame = encode_compressed_frame(&unit, usize::MAX).expect("trame forme 3");
+        units.push(unit);
+        frames.push(frame);
+    }
+    let resolver = FixedResolver {
+        author_fp: author_fingerprint(&author.public_key()),
+        author: author.public_key(),
+        names,
+        parents,
+    };
+    Form3Fixture {
+        registry,
+        prefill,
+        warmup_frame,
+        resolver,
+        units,
+        frames,
+    }
+}
+
+fn new_prefilled_engine(fixture: &Form3Fixture) -> Engine<MemStore, Ed25519Signer> {
+    let mut store = MemStore::new();
+    for op in &fixture.prefill {
+        store.insert(op.clone()).expect("insertion pré-remplissage");
+    }
+    let mut engine = Engine::new(
+        store,
+        Ed25519Signer::from_seed([0x55; 32]),
+        fixture.registry.clone(),
+        EngineConfig::default(),
+    );
+    let output = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            frame: fixture.warmup_frame.clone(),
+            now: NOW,
+        })
+        .expect("moteur amorce");
+    assert!(
+        matches!(output.ingestions.as_slice(), [Ingestion::Inserted(_)]),
+        "amorce non insérée : {:?}",
+        output.ingestions
+    );
+    engine
+}
+
+fn check_inserted_form3(fixture: &Form3Fixture) {
+    for unit in &fixture.units {
+        assert!(
+            open_compressed(unit, &fixture.resolver).is_ok(),
+            "ouverture forme 3 échouée"
+        );
+    }
+    let mut engine = new_prefilled_engine(fixture);
+    let mut inserted = 0_usize;
+    for frame in &fixture.frames {
+        let output = engine
+            .handle(Event::FrameReceived {
+                from: LINK,
+                frame: frame.clone(),
+                now: NOW,
+            })
+            .expect("moteur forme 3");
+        for ingestion in output.ingestions {
+            assert!(
+                matches!(ingestion, Ingestion::Inserted(_)),
+                "opération forme 3 non insérée : {ingestion:?}"
+            );
+            inserted += 1;
+        }
+    }
+    assert_eq!(
+        inserted,
+        fixture.frames.len(),
+        "nombre d'opérations forme 3 insérées"
+    );
+}
+
+fn run_form3(runs: usize, measures: usize) {
+    println!(
+        "\nForme compressée 3 (nom court, state chaîné) sur store pré-rempli de {PREFILL_STORE_LEN} opérations ({runs} exécutions de {measures} mesures) :"
+    );
+    let mut base_runs = Vec::with_capacity(runs);
+    let mut decode_runs = Vec::with_capacity(runs);
+    let mut engine_multi_runs = Vec::with_capacity(runs);
+    let mut engine_single_runs = Vec::with_capacity(runs);
+    for run in 0..runs {
+        let seed = FIRST_SEED.saturating_add(u8::try_from(run).expect("peu d'exécutions"));
+        let multi = form3_fixture(
+            PREFILL_STORE_LEN,
+            measures,
+            seed,
+            PrefillLayout::MultiEntity,
+        );
+        check_inserted_form3(&multi);
+        let base: Vec<Duration> = multi
+            .units
+            .iter()
+            .map(|unit| timed(|| open_compressed(unit, &multi.resolver).is_ok()))
+            .collect();
+        let decode: Vec<Duration> = multi
+            .frames
+            .iter()
+            .map(|frame| {
+                timed(|| match decode_frame(frame) {
+                    Ok(FrameBody::CompressedUnit(unit)) => {
+                        open_compressed(&unit, &multi.resolver).is_ok()
+                    }
+                    _ => false,
+                })
+            })
+            .collect();
+        let mut engine_multi = new_prefilled_engine(&multi);
+        let events_multi: Vec<Event> = multi
+            .frames
+            .iter()
+            .map(|frame| Event::FrameReceived {
+                from: LINK,
+                frame: frame.clone(),
+                now: NOW,
+            })
+            .collect();
+        let engine_multi_times: Vec<Duration> = events_multi
+            .into_iter()
+            .map(|event| timed(|| engine_multi.handle(event).ok()))
+            .collect();
+        base_runs.push(base);
+        decode_runs.push(decode);
+        engine_multi_runs.push(engine_multi_times);
+
+        let single = form3_fixture(
+            PREFILL_STORE_LEN,
+            measures,
+            seed,
+            PrefillLayout::SingleEntity,
+        );
+        check_inserted_form3(&single);
+        let mut engine_single = new_prefilled_engine(&single);
+        let events_single: Vec<Event> = single
+            .frames
+            .iter()
+            .map(|frame| Event::FrameReceived {
+                from: LINK,
+                frame: frame.clone(),
+                now: NOW,
+            })
+            .collect();
+        let engine_single_times: Vec<Duration> = events_single
+            .into_iter()
+            .map(|event| timed(|| engine_single.handle(event).ok()))
+            .collect();
+        engine_single_runs.push(engine_single_times);
+    }
+    for (variant, runs) in [
+        (Variant::Base, base_runs),
+        (Variant::DecodeBase, decode_runs),
+        (Variant::Engine, engine_multi_runs),
+    ] {
+        print(&Line {
+            label: format!("state forme 3 N=1 {}", variant.label()),
+            runs,
+        });
+    }
+    print(&Line {
+        label: "state forme 3 (1e) N=1 moteur".to_owned(),
+        runs: engine_single_runs,
+    });
+}
+
 fn main() {
     let runs = env_or("MX_RUNS", 5);
     let measures = env_or("MX_MEASURES", 1_000);
+    let form3_measures = env_or("MX_FORM3_MEASURES", DEFAULT_FORM3_MEASURES);
     header(runs, measures);
     for kind in [Kind::Obs, Kind::State] {
         for form in [Form::Unit, Form::Batch, Form::Proof] {
@@ -524,6 +806,7 @@ fn main() {
             }
         }
     }
+    run_form3(runs, form3_measures);
     println!();
     for kind in [Kind::Obs, Kind::State] {
         for n in SIZES {
