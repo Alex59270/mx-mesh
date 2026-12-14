@@ -1465,7 +1465,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-063 : adaptateur Cursor-on-Target `mx-adapter-cot` en tranche 9
 
-- **Statut** : acceptée (questions/04, Q14)
+- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125
 - **Contexte** : le brief demande un adaptateur XML CoT → opérations `obs`, avec jeux de
   test. Un événement CoT fait souvent plusieurs centaines d'octets, son `uid` admet des
   caractères hors de `[a-z0-9_-]`, et sa péremption (`stale`) donne une date de fin.
@@ -2653,20 +2653,25 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - `mx-adapter-cot` se connecte comme client TCP à un serveur CoT ; l'échange est
     bidirectionnel : les événements CoT pris en charge deviennent des opérations `obs`, et
-    seules les entités CoT créées ou reconnues par cet adaptateur sont publiées en retour ;
+    seules les observations des entités CoT suivies par cette connexion sont publiées en
+    retour, jamais vers leur connexion d'origine (suppression des échos) ;
   - l'UID CoT est converti en un identifiant mx déterministe. L'UID original et l'identifiant
     configuré de la connexion sont conservés dans le contenu comme provenance, sans prétendre
-    authentifier l'émetteur de l'événement. La clé mx signeuse est celle du nœud qui héberge
-    l'adaptateur ;
+    authentifier l'émetteur de l'événement. La clé mx signeuse est celle de l'adaptateur ;
   - les champs de départ sont l'UID, le type, les temps CoT, l'expiration `stale` et la
     position compacte prévus par D-063. Un événement expiré est refusé. Pour un même UID,
-    un événement dont `time` est antérieur à la dernière version CoT connue est refusé ;
+    un événement dont `time` est antérieur ou égal à la dernière version CoT connue est
+    refusé (doublon à heure égale compris). Ce refus vaut pendant la vie du processus ;
+    après un redémarrage, aucune garantie n'est annoncée tant que la reprise de cette
+    référence n'est pas décidée (#181) ;
   - la connexion TCP utilise TLS avec validation du certificat serveur ; mTLS est facultatif
     lorsque le serveur le permet. Le chiffrement par lien reste un prérequis de déploiement
     (D-089) ;
-  - le PRD fixe l'algorithme et la longueur de l'identifiant dérivé, le traitement des
-    collisions, la conservation de la dernière heure CoT connue après redémarrage, la liste
-    des champs `detail` pris en charge et les règles exactes de suppression des échos.
+  - le PRD #179 fixe l'algorithme et la longueur de l'identifiant dérivé et le traitement des
+    collisions. Les détails XML arbitraires sont hors périmètre : seules les précisions `hae`,
+    `ce` et `le` sont reprises. La reprise de la dernière heure CoT connue après redémarrage
+    (persistée, restaurée depuis l'état mx ou remise à zéro) est une décision de
+    l'utilisateur, à inscrire dans une D-NNN avant l'activation de l'ingress (#181).
 - **Alternatives écartées** : passer uniquement par HYDRIS (ne permet pas l'intégration directe
   demandée et dépend de Q-2b) ; émettre toutes les `obs` mx (certaines n'ont pas de
   représentation CoT définie et cela crée des risques d'écho) ; ordonner les mises à jour
@@ -2674,5 +2679,5 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   remplacer une plus récente).
 - **Conséquences** : complète D-063. Le PRD de tranche 9 doit tester les deux directions,
   l'expiration, le rejet des événements anciens, la stabilité de l'identifiant, les collisions,
-  l'absence de boucle d'écho et TLS. L'identifiant CoT et son provenance ne changent pas le
-  modèle d'auteur mx.
+  l'absence de boucle d'écho et TLS. L'identifiant CoT et sa provenance ne changent pas le
+  modèle d'auteur mx. La décision de reprise après redémarrage (#181) complétera celle-ci.
