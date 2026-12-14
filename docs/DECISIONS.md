@@ -2484,7 +2484,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-116 : opérations en attente de parents : tampon borné, demande ciblée, relance
 
-- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08) ; amendée par D-123
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08) ; amendée par D-123 ; complétée par
+  D-126
 - **Décision** : une opération valide dont un parent manque entre dans un tampon d'attente
   de capacité configurable ; plein, il évince la plus ancienne. Une demande de parents part
   vers le lien d'où l'opération est venue, puis est relancée sur `Tick` après un délai
@@ -2575,7 +2576,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-123 : demande de parents par préfixe ; deux tampons d'attente ; relances bornées
 
-- **Statut** : acceptée (2026-12-08, questions de l'utilisateur avant #156 et #157)
+- **Statut** : acceptée (2026-12-08, questions de l'utilisateur avant #156 et #157) ; complétée
+  par D-127
 - **Contexte** : en forme compressée, un parent n'est connu que par un préfixe de 16 o (D-084),
   un nom par un identifiant court (D-086, D-092) et un auteur par une empreinte de 4 o (D-085).
   Tant qu'une référence n'est pas résolue, le récepteur ne peut ni reconstruire la forme
@@ -2646,7 +2648,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-126 : scénario « parents perdus » : toute opération qui a un descendant reçu finit par être reçue
 
 - **Statut** : acceptée (2026-12-14, choix de l'utilisateur noté dans #172 le 2026-12-13,
-  inscrit au journal à la mise à jour du PRD #152)
+  inscrit au journal à la mise à jour du PRD #152) ; complète D-116
 - **Contexte** : le PRD #152 demandait que le scénario « parents perdus » converge à 30 % de
   perte sur 10 graines. En tranche 3, un nœud ne découvre une opération perdue que par un
   descendant qui la cite, et la demande alors (D-116, D-123). Rien ne signale la perte de la
