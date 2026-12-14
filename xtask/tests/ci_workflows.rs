@@ -234,6 +234,29 @@ fn check_runs_on_every_push_and_on_pull_requests_that_are_not_documentation_only
         "if: github.event_name == 'push' || needs.scope.outputs.docs_only != 'true'"
     ));
     assert!(has_line(&check, "needs: scope"));
+    assert!(check.contains("sh scripts/ci.sh"));
+}
+
+#[test]
+fn docs_only_pull_requests_run_check_docs_and_check_hygiene() {
+    let text = read(".github/workflows/ci.yml");
+    let docs = job(&text, "docs-check");
+    assert!(has_line(&docs, "needs: scope"), "{docs}");
+    assert!(
+        has_line(
+            &docs,
+            "if: github.event_name == 'pull_request' && needs.scope.outputs.docs_only == 'true'"
+        ),
+        "{docs}"
+    );
+    assert!(docs.contains("cargo run -p xtask -- check-docs"), "{docs}");
+    assert!(
+        docs.contains("cargo run -p xtask -- check-hygiene"),
+        "{docs}"
+    );
+    assert!(!docs.contains("scripts/ci.sh"), "{docs}");
+    assert!(!docs.contains("continue-on-error"), "{docs}");
+    assert!(!docs.contains("|| true"), "{docs}");
 }
 
 #[test]
@@ -265,7 +288,10 @@ fn scope_job_diffs_pull_requests_and_stays_empty_on_push() {
 #[test]
 fn rust_cache_is_pinned_to_a_commit_and_present_where_it_compiles() {
     for (file, cached) in [
-        (".github/workflows/ci.yml", &["check", "fuzz-build"][..]),
+        (
+            ".github/workflows/ci.yml",
+            &["check", "docs-check", "fuzz-build"][..],
+        ),
         (".github/workflows/code-review.yml", &["verdict"]),
     ] {
         let text = read(file);
