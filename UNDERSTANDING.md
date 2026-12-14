@@ -111,6 +111,8 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 | 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
 | 10 | Conditional FEC | not triggered; only planned if tranche 6 meets the loss/retransmission criterion, then after tranche 11 (D-067) |
 
+Tranche 9 CoT direct adapter: [PRD #179](https://github.com/Alex59270/mx-mesh/issues/179), [host facade #180](https://github.com/Alex59270/mx-mesh/issues/180), [restart freshness decision #181](https://github.com/Alex59270/mx-mesh/issues/181), [CoT ingress #182](https://github.com/Alex59270/mx-mesh/issues/182), [CoT egress #183](https://github.com/Alex59270/mx-mesh/issues/183), and [end-to-end demo #184](https://github.com/Alex59270/mx-mesh/issues/184). The ingress depends on the facade and restart decision; egress depends on ingress; the demo depends on egress. This direct adapter is separate from HYDRIS.
+
 Execution order and measurements of each slice: `docs/PLAN.md` §1. Crates for future slices already exist as empty skeletons.
 
 **The four numbers that will judge the project** (D-060): bytes per operation; catch-up bytes against a naive method; latency of a `Flash` under load; reconvergence of HYDRIS alone against HYDRIS with mx.

@@ -2642,3 +2642,37 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `docs/questions/` (textes d'origine, conservés tels quels).
 - **Conséquences** : D-010 et D-011 restent inchangées sur le fond. Le nom public du projet
   (R-3) reste à décider.
+
+## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
+
+- **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9)
+- **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
+  XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
+  bidirectionnelle, mais le plugin natif mx ↔ HYDRIS reste à vérifier selon D-061 et Q-2b.
+  Le projet veut pouvoir relier directement un système TAK/CoT sans HYDRIS.
+- **Décision** :
+  - `mx-adapter-cot` se connecte comme client TCP à un serveur CoT ; l'échange est
+    bidirectionnel : les événements CoT pris en charge deviennent des opérations `obs`, et
+    seules les entités CoT créées ou reconnues par cet adaptateur sont publiées en retour ;
+  - l'UID CoT est converti en un identifiant mx déterministe. L'UID original et l'identifiant
+    configuré de la connexion sont conservés dans le contenu comme provenance, sans prétendre
+    authentifier l'émetteur de l'événement. La clé mx signeuse est celle du nœud qui héberge
+    l'adaptateur ;
+  - les champs de départ sont l'UID, le type, les temps CoT, l'expiration `stale` et la
+    position compacte prévus par D-063. Un événement expiré est refusé. Pour un même UID,
+    un événement dont `time` est antérieur à la dernière version CoT connue est refusé ;
+  - la connexion TCP utilise TLS avec validation du certificat serveur ; mTLS est facultatif
+    lorsque le serveur le permet. Le chiffrement par lien reste un prérequis de déploiement
+    (D-089) ;
+  - le PRD fixe l'algorithme et la longueur de l'identifiant dérivé, le traitement des
+    collisions, la conservation de la dernière heure CoT connue après redémarrage, la liste
+    des champs `detail` pris en charge et les règles exactes de suppression des échos.
+- **Alternatives écartées** : passer uniquement par HYDRIS (ne permet pas l'intégration directe
+  demandée et dépend de Q-2b) ; émettre toutes les `obs` mx (certaines n'ont pas de
+  représentation CoT définie et cela crée des risques d'écho) ; ordonner les mises à jour
+  CoT seulement par leur heure d'arrivée dans mx (une ancienne mise à jour retardée pourrait
+  remplacer une plus récente).
+- **Conséquences** : complète D-063. Le PRD de tranche 9 doit tester les deux directions,
+  l'expiration, le rejet des événements anciens, la stabilité de l'identifiant, les collisions,
+  l'absence de boucle d'écho et TLS. L'identifiant CoT et son provenance ne changent pas le
+  modèle d'auteur mx.
