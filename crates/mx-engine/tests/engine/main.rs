@@ -3,6 +3,7 @@ mod emit;
 mod equivocation;
 mod frame;
 mod hex;
+mod inactivity;
 mod local_write;
 mod receive;
 mod registry;
