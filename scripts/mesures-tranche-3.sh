@@ -5,8 +5,8 @@
 # Ne rien lancer d'autre en parallèle. Sortie : $1 (défaut : target/mesures/tranche-3) ; écrit
 # insertion.txt, anomalie.txt et, sous Windows, anomalie-phases-*.txt.
 # Sous Windows les bancs sont lancés par scripts/pin-windows.ps1 (priorité haute, coeurs de masque
-# MX_AFFINITY, défaut 21845 = 0x5555) : sans cela le processeur ralentit d'un facteur 6 en cours
-# d'exécution (voir docs/RESULTATS.md). Variables : MX_RUNS (5), MX_MEASURES (1000), MX_SECONDS
+# MX_AFFINITY, défaut 21845 = 0x5555) : sans cela, un ralentissement d'un facteur 6 en cours
+# d'exécution a été observé aux tranches 2 et 3, non reproduit à 3c2a70b (voir docs/RESULTATS.md). Variables : MX_RUNS (5), MX_MEASURES (1000), MX_SECONDS
 # (30, durée des relevés par seconde).
 set -euo pipefail
 cd "$(dirname "$0")/.."
