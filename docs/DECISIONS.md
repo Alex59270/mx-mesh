@@ -1465,7 +1465,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-063 : adaptateur Cursor-on-Target `mx-adapter-cot` en tranche 9
 
-- **Statut** : acceptée (questions/04, Q14)
+- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125
 - **Contexte** : le brief demande un adaptateur XML CoT → opérations `obs`, avec jeux de
   test. Un événement CoT fait souvent plusieurs centaines d'octets, son `uid` admet des
   caractères hors de `[a-z0-9_-]`, et sa péremption (`stale`) donne une date de fin.
@@ -2644,6 +2644,45 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `docs/questions/` (textes d'origine, conservés tels quels).
 - **Conséquences** : D-010 et D-011 restent inchangées sur le fond. Le nom public du projet
   (R-3) reste à décider.
+
+## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
+
+- **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9)
+- **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
+  XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
+  bidirectionnelle, mais le plugin natif mx ↔ HYDRIS reste à vérifier selon D-061 et Q-2b.
+  Le projet veut pouvoir relier directement un système TAK/CoT sans HYDRIS.
+- **Décision** :
+  - `mx-adapter-cot` se connecte comme client TCP à un serveur CoT ; l'échange est
+    bidirectionnel : les événements CoT pris en charge deviennent des opérations `obs`, et
+    seules les observations des entités CoT suivies par cette connexion sont publiées en
+    retour, jamais vers leur connexion d'origine (suppression des échos) ;
+  - l'UID CoT est converti en un identifiant mx déterministe. L'UID original et l'identifiant
+    configuré de la connexion sont conservés dans le contenu comme provenance, sans prétendre
+    authentifier l'émetteur de l'événement. La clé mx signeuse est celle de l'adaptateur ;
+  - les champs de départ sont l'UID, le type, les temps CoT, l'expiration `stale` et la
+    position compacte prévus par D-063. Un événement expiré est refusé. Pour un même UID,
+    un événement dont `time` est antérieur ou égal à la dernière version CoT connue est
+    refusé (doublon à heure égale compris). Ce refus vaut pendant la vie du processus ;
+    après un redémarrage, aucune garantie n'est annoncée tant que la reprise de cette
+    référence n'est pas décidée (#181) ;
+  - la connexion TCP utilise TLS avec validation du certificat serveur ; mTLS est facultatif
+    lorsque le serveur le permet. Le chiffrement par lien reste un prérequis de déploiement
+    (D-089) ;
+  - le PRD #179 fixe l'algorithme et la longueur de l'identifiant dérivé et le traitement des
+    collisions. Les détails XML arbitraires sont hors périmètre : seules les précisions `hae`,
+    `ce` et `le` sont reprises. La reprise de la dernière heure CoT connue après redémarrage
+    (persistée, restaurée depuis l'état mx ou remise à zéro) est une décision de
+    l'utilisateur, à inscrire dans une D-NNN avant l'activation de l'ingress (#181).
+- **Alternatives écartées** : passer uniquement par HYDRIS (ne permet pas l'intégration directe
+  demandée et dépend de Q-2b) ; émettre toutes les `obs` mx (certaines n'ont pas de
+  représentation CoT définie et cela crée des risques d'écho) ; ordonner les mises à jour
+  CoT seulement par leur heure d'arrivée dans mx (une ancienne mise à jour retardée pourrait
+  remplacer une plus récente).
+- **Conséquences** : complète D-063. Le PRD de tranche 9 doit tester les deux directions,
+  l'expiration, le rejet des événements anciens, la stabilité de l'identifiant, les collisions,
+  l'absence de boucle d'écho et TLS. L'identifiant CoT et sa provenance ne changent pas le
+  modèle d'auteur mx. La décision de reprise après redémarrage (#181) complétera celle-ci.
 
 ## D-126 : scénario « parents perdus » : toute opération qui a un descendant reçu finit par être reçue
 
