@@ -4,6 +4,7 @@ mod frame;
 mod hex;
 mod local_write;
 mod receive;
+mod registry;
 mod state;
 mod support;
 mod waiting;

@@ -10,16 +10,18 @@ const TRUSTED: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 const MIN_SHA: usize = 7;
 const MAX_SHA: usize = 40;
 
-struct Comment {
-    body: String,
-    association: String,
+pub(crate) struct Comment {
+    pub(crate) body: String,
+    pub(crate) association: String,
 }
 
-fn is_sha(text: &str) -> bool {
+#[must_use]
+pub(crate) fn is_sha(text: &str) -> bool {
     (MIN_SHA..=MAX_SHA).contains(&text.len()) && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-fn approved(head: &str, comments: &[Comment]) -> bool {
+#[must_use]
+pub(crate) fn approved(head: &str, comments: &[Comment]) -> bool {
     let head = head.to_ascii_lowercase();
     comments.iter().any(|comment| {
         TRUSTED.contains(&comment.association.as_str()) && targets(&comment.body, &head)

@@ -431,6 +431,7 @@ fn a_received_order_op_is_refused_as_unsupported() {
             DataClass::Order
         ))]
     );
+    assert!(output.actions.is_empty());
     assert_eq!(stored(engine.store()), 0);
 }
 

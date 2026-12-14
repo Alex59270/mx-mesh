@@ -12,6 +12,7 @@ mod gate;
 mod guard_hook;
 mod hygiene;
 mod metadata;
+mod project_status;
 mod review;
 mod risk;
 mod rules;
@@ -36,7 +37,8 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      cargo run -p xtask -- stamp-review --author <modèle> \
                      --reviewer <modèle> --tier <low|med|high>\n       \
                      cargo run -p xtask -- review-pack\n       \
-                     cargo run -p xtask -- check-review --head <sha> --comments <fichier>";
+                     cargo run -p xtask -- check-review --head <sha> --comments <fichier>\n       \
+                     cargo run -p xtask -- project-status [--input <fichier>]";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -50,6 +52,7 @@ enum Command {
     StampReview,
     ReviewPack,
     CheckReview,
+    ProjectStatus,
 }
 
 impl Command {
@@ -65,6 +68,7 @@ impl Command {
             Self::StampReview => "stamp-review",
             Self::ReviewPack => "review-pack",
             Self::CheckReview => "check-review",
+            Self::ProjectStatus => "project-status",
         }
     }
 }
@@ -77,6 +81,7 @@ struct Options {
     require_core: bool,
     review: Option<ReviewArgs>,
     verdict: Option<VerdictArgs>,
+    project_input: Option<String>,
 }
 
 struct VerdictArgs {
@@ -121,6 +126,7 @@ fn standalone(command: Command, valid: bool) -> Option<Options> {
         require_core: false,
         review: None,
         verdict: None,
+        project_input: None,
     })
 }
 
@@ -146,6 +152,17 @@ fn parse(args: &[&str]) -> Option<Options> {
                     comments: (*file).to_owned(),
                 }),
                 ..standalone(Command::CheckReview, true)?
+            });
+        }
+        "project-status" => {
+            let project_input = match rest {
+                [] => None,
+                ["--input", file] => Some((*file).to_owned()),
+                _ => return None,
+            };
+            return Some(Options {
+                project_input,
+                ..standalone(Command::ProjectStatus, true)?
             });
         }
         "stamp-review" => {
@@ -178,6 +195,7 @@ fn parse(args: &[&str]) -> Option<Options> {
         require_core,
         review: None,
         verdict: None,
+        project_input: None,
     })
 }
 
@@ -204,6 +222,9 @@ fn main() -> ExitCode {
                 }
             };
         }
+        Command::ProjectStatus => {
+            return project_status::run(options.project_input.as_deref());
+        }
         Command::StampReview => {
             if let Some(review) = &options.review {
                 return stamps::stamp_review(&review.author, &review.reviewer, review.tier);
@@ -223,7 +244,8 @@ fn main() -> ExitCode {
         | Command::StampCi
         | Command::StampReview
         | Command::ReviewPack
-        | Command::CheckReview => Ok(Vec::new()),
+        | Command::CheckReview
+        | Command::ProjectStatus => Ok(Vec::new()),
     });
     let violations = match checked {
         Ok(violations) => violations,
@@ -259,5 +281,14 @@ mod tests {
         }
         assert!(parse(&["guard-hook"]).is_some());
         assert!(parse(&["guard-hook", "--manifest-path", "x/Cargo.toml"]).is_none());
+        assert!(parse(&["project-status"]).is_some());
+        assert_eq!(
+            parse(&["project-status", "--input", "in.json"])
+                .and_then(|opts| opts.project_input)
+                .as_deref(),
+            Some("in.json")
+        );
+        assert!(parse(&["project-status", "--input"]).is_none());
+        assert!(parse(&["project-status", "--bad"]).is_none());
     }
 }
