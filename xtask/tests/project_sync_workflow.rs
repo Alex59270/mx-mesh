@@ -66,6 +66,10 @@ fn resolves_project_dynamically_via_graphql_and_calls_xtask_project_status() {
     assert!(text.contains("updateProjectV2ItemFieldValue"));
     assert!(text.contains("-p xtask -- project-status"));
     assert!(
+        text.contains("conclusion: (.conclusion // \"\")"),
+        "build_pr_input doit normaliser une conclusion null en chaîne vide"
+    );
+    assert!(
         !text.contains("PVT_"),
         "aucun ID opaque de projet codé en dur"
     );
