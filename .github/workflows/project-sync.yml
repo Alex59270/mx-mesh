@@ -21,7 +21,7 @@ permissions:
   pull-requests: read
   actions: read
 concurrency:
-  group: project-sync
+  group: project-sync-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.head_sha || github.event.inputs.number || 'all' }}
   cancel-in-progress: false
 jobs:
   sync:
@@ -120,11 +120,13 @@ jobs:
             local checks_file="$tmp/checks-${pr_num}.json"
             local head_repo head_sha run_id
 
+            PR_IS_FORK=false
             GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$REPO/pulls/$pr_num" > "$pr_file"
             head_repo=$(jq -r '.head.repo.full_name // empty' "$pr_file")
             if [ "$head_repo" != "$REPO" ]; then
               echo "project-sync : PR #$pr_num issue d'un fork, ignorée."
-              return 10
+              PR_IS_FORK=true
+              return 0
             fi
 
             head_sha=$(jq -r '.head.sha // empty' "$pr_file")
@@ -174,9 +176,8 @@ jobs:
               linked=$(cargo run --quiet -p xtask -- project-status --input "$probe_file" | jq -r '.linked_issues[]')
               case $'\n'"$linked"$'\n' in
                 *$'\n'"$issue_num"$'\n'*)
-                  local rc=0
-                  build_pr_input "$candidate_pr" "$out_file" || rc=$?
-                  if [ "$rc" -eq 0 ]; then
+                  build_pr_input "$candidate_pr" "$out_file"
+                  if [ "$PR_IS_FORK" != "true" ]; then
                     return 0
                   fi
                   ;;
@@ -233,12 +234,9 @@ jobs:
           sync_pr() {
             local pr_num="$1"
             local pr_input="$tmp/pr-input-${pr_num}.json"
-            local rc=0
-            build_pr_input "$pr_num" "$pr_input" || rc=$?
-            if [ "$rc" -eq 10 ]; then
+            build_pr_input "$pr_num" "$pr_input"
+            if [ "$PR_IS_FORK" = "true" ]; then
               return 0
-            elif [ "$rc" -ne 0 ]; then
-              return "$rc"
             fi
 
             local node_id result status linked pr_open
