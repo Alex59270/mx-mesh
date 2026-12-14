@@ -1,7 +1,8 @@
 //! Outil de développement du workspace : `cargo run -p xtask -- check-deps` contrôle la
 //! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, `check-core-lints` le bloc
-//! de non-panique de `docs/agents/rust.md` §2, `check-hygiene` l'hygiène du workspace, et
-//! `guard-hook` les garde-fous `PreToolUse`, `status` et `set-tier` le niveau de risque de la
+//! de non-panique de `docs/agents/rust.md` §2, `check-hygiene` l'hygiène du workspace,
+//! `check-docs` la cohérence de la documentation, `guard-hook` les garde-fous `PreToolUse`,
+//! `status` et `set-tier` le niveau de risque de la
 //! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture,
 //! et `claim` la prise d'issue via `gh`. Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
@@ -10,6 +11,7 @@
 mod calls;
 mod claim;
 mod core_lints;
+mod docs;
 mod gate;
 mod guard_hook;
 mod hygiene;
@@ -32,6 +34,7 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
                      cargo run -p xtask -- check-hygiene \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
+                     cargo run -p xtask -- check-docs [--root <répertoire>]\n       \
                      cargo run -p xtask -- guard-hook\n       \
                      cargo run -p xtask -- status\n       \
                      cargo run -p xtask -- set-tier <low|med|high>\n       \
@@ -48,6 +51,7 @@ enum Command {
     CheckDeps,
     CheckCoreLints,
     CheckHygiene,
+    CheckDocs,
     GuardHook,
     Status,
     SetTier(Tier),
@@ -65,6 +69,7 @@ impl Command {
             Self::CheckDeps => "check-deps",
             Self::CheckCoreLints => "check-core-lints",
             Self::CheckHygiene => "check-hygiene",
+            Self::CheckDocs => "check-docs",
             Self::GuardHook => "guard-hook",
             Self::Status => "status",
             Self::SetTier(_) => "set-tier",
@@ -81,6 +86,7 @@ impl Command {
 struct Options {
     command: Command,
     manifest: PathBuf,
+    docs_root: PathBuf,
     /// Exige que chaque crate du cœur soit membre : toujours vrai pour le workspace par
     /// défaut, sur demande pour un autre.
     require_core: bool,
@@ -128,6 +134,7 @@ fn standalone(command: Command, valid: bool) -> Option<Options> {
     valid.then_some(Options {
         command,
         manifest: PathBuf::new(),
+        docs_root: PathBuf::new(),
         require_core: false,
         review: None,
         verdict: None,
@@ -143,6 +150,17 @@ fn parse(args: &[&str]) -> Option<Options> {
         "check-deps" => Command::CheckDeps,
         "check-core-lints" => Command::CheckCoreLints,
         "check-hygiene" => Command::CheckHygiene,
+        "check-docs" => {
+            let docs_root = match rest {
+                [] => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."),
+                ["--root", path] => PathBuf::from(path),
+                _ => return None,
+            };
+            return Some(Options {
+                docs_root,
+                ..standalone(Command::CheckDocs, true)?
+            });
+        }
         "guard-hook" => return standalone(Command::GuardHook, rest.is_empty()),
         "status" => return standalone(Command::Status, rest.is_empty()),
         "stamp-ci" => return standalone(Command::StampCi, rest.is_empty()),
@@ -204,6 +222,7 @@ fn parse(args: &[&str]) -> Option<Options> {
     Some(Options {
         command,
         manifest,
+        docs_root: PathBuf::new(),
         require_core,
         review: None,
         verdict: None,
@@ -247,20 +266,24 @@ fn main() -> ExitCode {
     }
 
     let name = options.command.name();
-    let checked = Workspace::load(&options.manifest).and_then(|workspace| match options.command {
-        Command::CheckDeps => rules::check(&workspace, options.require_core),
-        Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
-        Command::CheckHygiene => hygiene::check(&workspace, options.require_core),
-        Command::GuardHook
-        | Command::Status
-        | Command::SetTier(_)
-        | Command::StampCi
-        | Command::StampReview
-        | Command::ReviewPack
-        | Command::CheckReview
-        | Command::ProjectStatus
-        | Command::Claim(_) => Ok(Vec::new()),
-    });
+    let checked = match options.command {
+        Command::CheckDocs => docs::check(&options.docs_root),
+        _ => Workspace::load(&options.manifest).and_then(|workspace| match options.command {
+            Command::CheckDeps => rules::check(&workspace, options.require_core),
+            Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
+            Command::CheckHygiene => hygiene::check(&workspace, options.require_core),
+            Command::CheckDocs
+            | Command::GuardHook
+            | Command::Status
+            | Command::SetTier(_)
+            | Command::StampCi
+            | Command::StampReview
+            | Command::ReviewPack
+            | Command::CheckReview
+            | Command::ProjectStatus
+            | Command::Claim(_) => Ok(Vec::new()),
+        }),
+    };
     let violations = match checked {
         Ok(violations) => violations,
         Err(error) => {
@@ -295,6 +318,13 @@ mod tests {
         }
         assert!(parse(&["guard-hook"]).is_some());
         assert!(parse(&["guard-hook", "--manifest-path", "x/Cargo.toml"]).is_none());
+        assert!(parse(&["check-docs"]).is_some());
+        assert_eq!(
+            parse(&["check-docs", "--root", "tmp/repo"]).map(|opts| opts.docs_root),
+            Some(PathBuf::from("tmp/repo"))
+        );
+        assert!(parse(&["check-docs", "--root"]).is_none());
+        assert!(parse(&["check-docs", "--bad"]).is_none());
         assert!(parse(&["project-status"]).is_some());
         assert_eq!(
             parse(&["project-status", "--input", "in.json"])
