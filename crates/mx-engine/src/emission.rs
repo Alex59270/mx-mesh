@@ -1,8 +1,9 @@
-use mx_core::{EntityName, Envelope};
+use mx_core::{EntityName, Envelope, Operation};
 use mx_crypto::{
     compress, compress_proof, compress_proof_short, compress_short, name_short_id, NameDictionary,
 };
 use mx_ports::Frame;
+use mx_registry::RESERVED_CELL;
 
 use crate::frame::{
     encode_compressed_frame, encode_compressed_proof_frame, encode_envelope_frame, FrameError,
@@ -16,12 +17,16 @@ pub(crate) fn short_name_suffices(names: &NameDictionary, entity: &EntityName) -
 
 /// Trame d'une opération seule : forme 3 (forme 5 pour une preuve de lot), avec l'identifiant
 /// court de nom ou le nom complet, sinon forme canonique (0 ou 2) quand l'opération n'a pas de
-/// forme compressée.
+/// forme compressée. Une opération de registre part toujours en forme canonique : son auteur,
+/// une clé d'administration, n'est pas enrôlé, donc pas résoluble par son empreinte.
 pub(crate) fn encode_op_frame(
     envelope: &Envelope,
     short_name: bool,
     budget_bytes: usize,
 ) -> Result<Frame, FrameError> {
+    if carries_registry_op(envelope) {
+        return encode_envelope_frame(envelope, budget_bytes);
+    }
     if matches!(envelope, Envelope::BatchProof { .. }) {
         let compressed = if short_name {
             compress_proof_short(envelope)
@@ -41,6 +46,14 @@ pub(crate) fn encode_op_frame(
     match compressed {
         Ok(unit) => encode_compressed_frame(&unit, budget_bytes),
         Err(_) => encode_envelope_frame(envelope, budget_bytes),
+    }
+}
+
+fn carries_registry_op(envelope: &Envelope) -> bool {
+    let reserved = |op: &Operation| op.id().cell() == RESERVED_CELL;
+    match envelope {
+        Envelope::Unit { op, .. } | Envelope::BatchProof { op, .. } => reserved(op),
+        Envelope::Batch { ops, .. } => ops.iter().any(reserved),
     }
 }
 

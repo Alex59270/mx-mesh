@@ -85,21 +85,52 @@ pub(crate) fn sealed(op: &Operation, seed: [u8; 32]) -> Envelope {
     seal(op, &signer(seed)).expect("auteur du signataire")
 }
 
-fn enrolment(target: &PublicKey) -> VerifiedOp {
-    let mut content = Map::new();
-    content.insert(Value::Unsigned(0), Value::Unsigned(0));
-    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
-    let admin = signer(ADMIN_SEED);
-    let op = Operation::new(
+pub(crate) fn registry_op(
+    author_seed: [u8; 32],
+    target: &PublicKey,
+    content: Map,
+    hlc: u64,
+    parents: Vec<OpId>,
+) -> Operation {
+    Operation::new(
         name(&format!("/t1/_mx/state/key/{}", key_fingerprint(target))),
-        Vec::new(),
-        Hlc::from_raw(1_000),
-        admin.public_key(),
+        parents,
+        Hlc::from_raw(hlc),
+        signer(author_seed).public_key(),
         Priority::Flash,
         Value::Map(content).encode().expect("contenu encodable"),
     )
-    .expect("state sans parent");
-    open(seal(&op, &admin).expect("auteur du signataire")).expect("signature valide")
+    .expect("state d'au plus 3 parents")
+}
+
+pub(crate) fn enrolment_op(target: &PublicKey, hlc: u64) -> Operation {
+    enrolment_op_by(ADMIN_SEED, target, hlc)
+}
+
+pub(crate) fn enrolment_op_by(author_seed: [u8; 32], target: &PublicKey, hlc: u64) -> Operation {
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(0));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    registry_op(author_seed, target, content, hlc, Vec::new())
+}
+
+pub(crate) fn revocation_op(
+    target: &PublicKey,
+    horizon: u64,
+    hlc: u64,
+    parents: Vec<OpId>,
+) -> Operation {
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(1));
+    content.insert(Value::Unsigned(1), Value::Unsigned(horizon));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    registry_op(ADMIN_SEED, target, content, hlc, parents)
+}
+
+fn enrolment(target: &PublicKey) -> VerifiedOp {
+    let admin = signer(ADMIN_SEED);
+    open(seal(&enrolment_op(target, 1_000), &admin).expect("auteur du signataire"))
+        .expect("signature valide")
 }
 
 /// Registre du théâtre `t1` d'administrateur `ADMIN_SEED`, qui enrôle `keys`.

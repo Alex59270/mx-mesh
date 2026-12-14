@@ -31,7 +31,8 @@ use mx_core::{
 };
 use mx_crypto::{author_fingerprint, key_fingerprint, KeyError, KeyFingerprint, UsableKey};
 
-const RESERVED_CELL: &str = "_mx";
+/// Cellule réservée aux opérations de registre.
+pub const RESERVED_CELL: &str = "_mx";
 const KEY_TYPE: &str = "key";
 
 const MAX_THEATRE_LEN: usize = 8;
