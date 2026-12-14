@@ -15,7 +15,7 @@ use mx_store_mem::MemStore;
 
 use crate::support::{
     enrolment_op, obs_at, read_sent, registry_enrolling, sealed, signer, state_at, stored,
-    Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    FlakyStore, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -556,4 +556,40 @@ fn a_request_for_a_prefix_and_for_the_name_of_the_same_root_gets_one_reply() {
     let frame = encode_parents_request_frame(&request, 200).expect("tient");
     let output = deliver(&mut neighbour, frame);
     assert_eq!(output.actions.len(), 1);
+}
+
+#[test]
+fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
+    let store = FlakyStore::new(std::rc::Rc::new(std::cell::Cell::new(false)));
+    let scan_fails = std::rc::Rc::clone(&store.fail_scan);
+    let mut engine = Engine::new(
+        store,
+        signer([0x09; 32]),
+        registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
+        EngineConfig::default(),
+    );
+    let waiting = engine.handle(Event::FrameReceived {
+        from: ORIGIN,
+        frame: form_3(&state(1, vec![OpId([1; 32])])),
+        now: NOW,
+    });
+    assert!(waiting.is_ok());
+    scan_fails.set(true);
+    let order = obs_at(
+        REFERENCE_SEED,
+        "/t1/c42/order/track/7f3a",
+        REFERENCE_HLC,
+        vec![1],
+    );
+    let output = engine
+        .handle(Event::FrameReceived {
+            from: ORIGIN,
+            frame: form_0(&order, REFERENCE_SEED),
+            now: NOW,
+        })
+        .expect("aucune relecture du journal");
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Refused(Refusal::UnsupportedClass(_))]
+    ));
 }

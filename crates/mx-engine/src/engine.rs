@@ -551,37 +551,42 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let [entity] = candidates.as_slice() else {
             return Ok(None);
         };
-        let mut smallest: Option<(usize, OpId, Frame)> = None;
+        let mut replies = Vec::new();
         for id in entity_ops(&self.store, entity)? {
             let Some(held) = self.store.get(&id)? else {
                 continue;
             };
-            let Ok(frame) = encode_op_frame(&held.to_envelope(), false, self.config.frame_budget.0)
-            else {
-                continue;
-            };
-            let len = frame.bytes.len();
-            if smallest
-                .as_ref()
-                .is_none_or(|(best, best_id, _)| (len, id) < (*best, *best_id))
+            if let Ok(frame) =
+                encode_op_frame(&held.to_envelope(), false, self.config.frame_budget.0)
             {
-                smallest = Some((len, id, frame));
+                replies.push((frame.bytes.len(), id, frame));
             }
         }
-        Ok(smallest.map(|(_, _, frame)| frame))
+        Ok(replies
+            .into_iter()
+            .min_by_key(|(len, id, _)| (*len, *id))
+            .map(|(_, _, frame)| frame))
     }
 
     fn settle(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
-        let mut progressed = inserted_any(&output.ingestions);
-        while progressed {
-            progressed = false;
+        if !output
+            .ingestions
+            .iter()
+            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)))
+        {
+            return Ok(());
+        }
+        for _ in 0..=self.unverified.len() {
             while let Some(entry) = self.take_ready()? {
                 let ingestion =
                     self.ingest(entry.op, entry.retry.origin, now, &mut output.actions)?;
-                progressed |= matches!(ingestion, Ingestion::Inserted(_));
                 output.ingestions.push(ingestion);
             }
-            progressed |= self.reopen_unverified(now, output)?;
+            let waiting = self.unverified.len();
+            self.reopen_unverified(now, output)?;
+            if self.unverified.len() == waiting {
+                break;
+            }
         }
         Ok(())
     }
@@ -590,10 +595,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
         &mut self,
         now: UnixMillis,
         output: &mut Output,
-    ) -> Result<bool, EngineError> {
+    ) -> Result<(), EngineError> {
         let digests: Vec<EnvelopeDigest> =
             self.unverified.iter().map(|(digest, _)| *digest).collect();
-        let mut inserted = false;
         for digest in digests {
             let Some((frame, origin)) = self
                 .unverified
@@ -617,7 +621,6 @@ impl<S: Store, G: Signer> Engine<S, G> {
                     self.unverified.remove(&digest);
                     for verified in ops {
                         let ingestion = self.ingest(verified, origin, now, &mut output.actions)?;
-                        inserted |= matches!(ingestion, Ingestion::Inserted(_));
                         output.ingestions.push(ingestion);
                     }
                 }
@@ -627,7 +630,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 }
             }
         }
-        Ok(inserted)
+        Ok(())
     }
 
     fn request_frame(&self, missing: &MissingData) -> Result<Option<Frame>, EngineError> {
@@ -926,12 +929,6 @@ impl Retry {
             None => Step::Idle,
         }
     }
-}
-
-fn inserted_any(ingestions: &[Ingestion]) -> bool {
-    ingestions
-        .iter()
-        .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)))
 }
 
 struct Built {
