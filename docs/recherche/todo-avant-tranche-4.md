@@ -1,6 +1,7 @@
 # To-Do avant d'ouvrir la Tranche 4 (`mx`)
 
 > **Objectif** : profiter de la clôture propre de la Tranche 3 (PRD `#152` fermé, PR `#202` et `#203` sur `main`) pour **approfondir les réflexions structurantes**, **dé-risquer les angles morts** et mener la **1ʳᵉ revue d'architecture des 3 tranches réalisées** (D-052 / D-064) avant de lancer `/grill-with-docs` sur la Tranche 4.
+> **Portée** : **feuille de route de travail — ne décide rien seule** (seules les décisions `D-NNN` dans [`docs/DECISIONS.md`](../DECISIONS.md) font foi).
 >
 > **Références associées** : [`reflexion-post-t3.md`](reflexion-post-t3.md) et [`pack-business-model-mx.md`](pack-business-model-mx.md).
 
@@ -9,9 +10,9 @@
 ## Phase 0 — Mise au propre de la base Git
 - [x] **0.1** Rebaser/mettre à jour la branche de documentation sur `origin/main` (PR `#202` mesures rejouées et PR `#203` vulgarisation T3).
 - [x] **0.2** Ouvrir une PR dédiée (`docs/recherche/reflexion-post-t3.md`, `docs/recherche/pack-business-model-mx.md`, `docs/recherche/todo-avant-tranche-4.md`, `CLAUDE.md`, `docs/LIMITES.md`) pour intégrer la base commune avant la revue d'architecture.
-- [ ] **0.3** Trier sans pitié les **7 issues `Outillage`** ouvertes après la rétro T3 (`#201`, `#204` à `#210`) :
-  - Garder uniquement les 1–2 bloquants réels (ex. `#205` concurrence `code-review.yml`, éventuellement `#207` `scripts/mutants-full.sh`).
-  - Laisser le reste en backlog au titre du **moratoire outillage (D-110)** pour ne pas retarder la revue d'architecture ni T4.
+- [x] **0.3** Trier sans pitié les **7 issues `Outillage`** ouvertes après la rétro T3 (`#201`, `#204` à `#210`) :
+  - Gardées actives (`ready-for-agent`, jalon `Outillage`) : `#205` (`bug` concurrence `code-review.yml`) et `#201` (`enhancement` `check-docs`/`check-hygiene` sur PR docs seules).
+  - Laissées en backlog (`needs-triage`, avec `#209` reliée à `#149`) dans l'esprit du **moratoire outillage `D-110`** (échu au gel v1 `#88`, à reconduire par une nouvelle `D-NNN` si validé en revue) pour ne pas retarder la revue d'architecture ni T4.
 
 ---
 
@@ -59,7 +60,7 @@
 ## Phase 2 — 1ʳᵉ Revue d'architecture post-T3 (`/improve-codebase-architecture`, D-052 / D-064)
 - [ ] **2.1** Lancer la revue d'architecture formelle sur le dépôt (avec `docs/recherche/reflexion-post-t3.md`, `docs/LIMITES.md` et les conclusions des Spikes 1 à 4).
 - [ ] **2.2** Mettre à jour `docs/SECURITE.md` (liste des menaces complète fin T3, D-064).
-- [ ] **2.3** Acter les décisions `D-NNN` dans `docs/DECISIONS.md` et ouvrir les issues de refactor pré-T4 :
+- [ ] **2.3** Re-challenger puis acter les décisions `D-NNN` retenues dans `docs/DECISIONS.md` et ouvrir les issues de refactor pré-T4 :
   - **Gel de travail (`v1-rc`)** jusqu'à T9a ;
   - **2A** : `_mx` avec `parents = []` + clés d'ancre dans `author_candidates` (corrige révocations > 200 o et L-14) ;
   - **2C** : enrichir `mx-ports::Store` (procédure D-051) avec `ops_by_prefix`, `entity_ops` et `entities_by_author` (avec implémentation par défaut + vrais index dans `mx-store-mem`) ;

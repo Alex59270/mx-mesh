@@ -58,11 +58,13 @@ La sécurité vise les 4 piliers ensemble : **authenticité/intégrité**, **con
   2. Cibler des **standards ouverts transverses** : **CoT / TAK (XML + TAK Protobuf v2)**, **MAVLink** (drones civils PX4/ArduPilot), **passerelle générique JSON / MQTT / KV** (capteurs, énergie, maritime, industrie), avec **HYDRIS** comme un adaptateur parmi d'autres.
 
 ### 1.6 Dérives relevées fin T3 (audit proposition de valeur)
-- **Sur-investissement format avant preuve métier** : 3 tranches réalisées sur 14, 128 décisions, 1 seul chiffre clé mesuré (#1 surcoût) ; 4 formes Merkle gelées mais inutilisables à 200 o.
-- **Friction d'outillage** : 11 PR sur 23 (#102–#132) sur le process/outillage → **maintenir le moratoire outillage (D-110)** pendant T4–T6.
+- **Sur-investissement format avant preuve métier** : 3 tranches réalisées sur 14, 127 décisions (`D-101` réservée), 1 seul chiffre clé mesuré (#1 surcoût) ; 4 formes Merkle gelées mais inutilisables à 200 o.
+- **Friction d'outillage** : 11 PR sur 23 (#102–#132) sur le process/outillage → **reconduire l'esprit du moratoire outillage `D-110` (échu au gel v1 `#88`) via une nouvelle `D-NNN`** pendant T4–T6.
 - **Effet tunnel & risque HYDRIS (Q-2b / R-12)** : Project Q n'a exprimé aucun besoin (D-097) et les hypothèses HYDRIS (lues le 9 nov. 2026) ne sont revérifiées qu'en T9 ; `mx-link` (T11) bloque T7, T8 et T9 dans l'ordre actuel.
 
 ### 1.7 Cartographie concurrentielle (2025–2026) et zoom Ditto / TAK
+
+> **Écart à `D-124` signalé** : les mentions défense / armées / USSOCOM dans ce tableau décrivent uniquement des déploiements observés chez des acteurs tiers (veille marché). Le périmètre d'usage de `mx` reste civil (source unique : [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) §1, `D-124`) ; toute ouverture hors périmètre civil exigerait de rouvrir explicitement `D-124`.
 
 | Famille / Acteur | Forces majeures | Ce qui leur manque face à `mx` | Relation avec `mx` |
 |---|---|---|---|
@@ -125,7 +127,7 @@ On garde **200 o** comme **objectif de compacité** des opérations courantes et
 | Palier (`frame_bytes`) | Type de lien | Ce qui passe dans 1 trame | Intérêt |
 |---|---|---|---|
 | **Palier 1 : `200 o`** | Radio ultra-serrée / hors-IP (VHF, LoRa rapide, série, acoustique) | 1 op compressée (`obs` ≤ 95 o utile, `state` 2 parents ≤ 65 o utile), révocation `_mx` (~174 o) | Probabilité maximale de passer entier sous forte perte |
-| **Palier 2 : `300–400 o`** | Radio moyenne / lien IP dégradé | 1 grosse op (delta CRDT riche, CoT/TAK Protobuf v2, payload HYDRIS 150–250 o), accusé de garde groupé (~10–15 `OpId`) | Zéro contorsion pour les payloads métier réalistes |
+| **Palier 2 : `256–400 o`** | Radio moyenne / lien IP dégradé | 1 grosse op (delta CRDT riche, CoT/TAK Protobuf v2, payload HYDRIS 150–250 o), accusé de garde groupé (~10–15 `OpId`) | Zéro contorsion pour les payloads métier réalistes |
 | **Palier 3 : `1 200 o`** | IP standard sans fragmentation IPv4/IPv6 (Wi-Fi, 4G/5G, Starlink, MANET IP, Zenoh) | **Lot compressé de 10–12 ops** (~950–1 150 o) ou gros bloc de réconciliation | Divise par **10** le coût signature & CPU en rattrapage |
 
 ### 3.2 Comptabilité complète octet par octet et débits réels
@@ -270,7 +272,7 @@ Scénario : **20 entités `obs`** (MAJ toutes les 5 s = `4 obs/s`) + **10 change
 | Contrainte | Orientation préparatoire | Synthèse |
 |---|---|---|
 | Format v1 gelé (CBOR canonique, SHA-256, `verify_strict`, formes 0 & 3) | **Gel de travail (`v1-rc`) jusqu'à T9a** | On ne touche pas §2–§6 par défaut, mais on s'autorise par `D-NNN` des ajustements chirurgicaux avant le 1ᵉʳ déploiement (§9 additif `AccessPolicy`, §7 plafond abaissable sur MCU, vérification `MAX_NAME_LEN = 40`). Vrai gel `v1.0` après T9a. |
-| Chiffrement de lien (décorateur `Transport` AEAD/Noise) | **3 modes (`Noise IK` / `AEAD-PSK` 0-RTT / `External`)** | `Noise IK` (WireGuard) par défaut sur IP ; `AEAD-PSK` rotatif 0-RTT sur radio courte/broadcast/MCU ; `External` opt-out explicite si radio/VPN déjà chiffré (§B5). |
+| Chiffrement de lien (décorateur `Transport` AEAD/Noise) | **3 modes (`Noise IK` / `AEAD-PSK` 0-RTT / `External`)** *(amenderait `D-089`)* | `Noise IK` (WireGuard) par défaut sur IP ; `AEAD-PSK` rotatif 0-RTT sur radio courte/broadcast/MCU ; `External` opt-out explicite si radio/VPN déjà chiffré (§B5). |
 | `_mx` chaîné dans le DAG (`fold_heads`, L-14) et non compressé | **Lever (2A)** | `parents = []` + clés d'ancre dans `author_candidates` (~174 o, zéro L-14). |
 | Rejet dur HLC `+5 s` sur `state` et `_mx` (D-022, L-4) | **Lever (2B)** | 0 rejet sur `state`/`_mx`, `max_clock_pull`, priorité DAG, fenêtre large sur `obs`, horizon admin sur dernier HLC observé. |
 | Gel strict de `mx-ports::Store` sans index (D-031, L-15) | **Assouplir (2C, D-051)** | `ops_by_prefix`, `entity_ops`, `entities_by_author` avec implémentation par défaut + vrais index dans `mem` & `redb`. |
@@ -283,7 +285,7 @@ Scénario : **20 entités `obs`** (MAJ toutes les 5 s = `4 obs/s`) + **10 change
 | `AccessPolicy` (Q-1 / R-8) | **Dynamique `_mx` (§4.3)** | Port + règles par préfixe propagées dans `_mx` (style Meadowcap + Keyhive *concap*) + mode statique léger pour tests. |
 | Garde, Équivoque (#89) & L-13 | **Renforcé (§4.4)** | `StaticPolicy` (+ gardien opportuniste repli, piggybacking) + preuve transmissible & plafond souple 8–16 têtes (pas de ban auto) + `ParentsRequest` via `mx-sched`. |
 | Puissance de calcul, RAM & `no_std` | **Ajouter (§4.5)** | 4 classes de nœuds (MCU / Embarqué / Passerelle / WASM), cœur `no_std + alloc`, mode feuille, budget vérifs Ed25519/Tick, bench ARM/contraint. |
-| Séquencement T7a/T8/T9a avant T11 (`mx-link`) & T6+ | **Réordonner (§7)** | Palier MVP réel (`T4 → T5 → T6 → (T7a ∥ T8) → T9a`) avant `T11` ; `mx-transport-udp` + AEAD en T8 ; spike Q-2b HYDRIS avant T4 ; vitrine CoT + démo universelle ; RLNC sorti du chemin critique T6 ; moratoire D-110 maintenu. |
+| Séquencement T7a/T8/T9a avant T11 (`mx-link`) & T6+ | **Réordonner (§7)** *(amenderait `D-052`, `D-125`)* | Palier MVP réel (`T4 → T5 → T6 → (T7a ∥ T8) → T9a`) avant `T11` ; `mx-transport-udp` + AEAD en T8 ; spike Q-2b HYDRIS avant T4 ; vitrine CoT + démo universelle ; RLNC sorti du chemin critique T6 ; reconduction de l'esprit du moratoire `D-110` (échu au gel `#88`) par une nouvelle `D-NNN`. |
 | UX de simulation (`#144`) & banc Docker (`R-15`) | **Unifier (§7.3, §B6)** | `tools/mx-console/` (trace NDJSON unique, export TOML) en Phase 1 dès **T6** et Phase 2 Docker avancée de T13 → **T9a** avec proxy chaos UDP *userspace* de repli sous Windows/WSL2. |
 
 ---
@@ -315,7 +317,7 @@ Scénario : **20 entités `obs`** (MAJ toutes les 5 s = `4 obs/s`) + **10 change
   3. `open_batch(batch.clone())` (`engine.rs:811`) duplique le lot complet en RAM (critique sur MCU Classe 0).
 - **Correctifs prévus en revue post-T3** : vérifier les parents avant de consommer `verified` (0 clone nominal), lookup `registry.is_known(&author)` en $O(1)$, passer `FrameBody` par valeur dans `open_body`, et étendre le banc T3 à la **forme compressée 3 sur un store de 10 000 ops**.
 
-### B4 — Passerelle multi-sauts entre paliers hétérogènes (`1 200 o` / `300–400 o` ↔ `200 o`)
+### B4 — Passerelle multi-sauts entre paliers hétérogènes (`1 200 o` / `256–400 o` ↔ `200 o`)
 - **Arbitrage validé** (en assumant de **relaxer un peu la limite de 200 o** vers le palier terrain `~256–400 o` quand nécessaire) :
   1. **Flux mixtes relayables vers le terrain (`200 o`)** : utiliser des **trames composites d'ops unitaires forme 3** sur IP (`7 × 161 o ≈ 1 127 o`), 100 % relayables sans preuve Merkle.
   2. **Lots Merkle (forme 4)** : réservés aux échanges entre pairs/passerelles **`≥ 1 000–1 200 o`** qui ne seront pas redécoupés vers une radio 200 o.
@@ -359,19 +361,19 @@ Au lieu d'attendre la 10ᵉ tranche (`T11` bloquant `T7`, `T8`, `T9`), on scinde
   6. **T9a (`matrix` + export JSON métriques + `mx-adapter-cot` XML/TAK Protobuf v2 + démo générique + banc Docker interactif UX Palier 2)**.
 - **Palier 2 — v1.5 / Avancé & Recherche** :
   - **T11 (`mx-link` : SWIM, phi accrual, ETX, multi-liens, estimation horloge médiane optionnelle, `ScoredPolicy`, Chiffre clé #3)** → **T10 (FEC RaptorQ / RLNC glissant, conditionnelle D-067)** → **T13 (banc `bench/` complet & mesures d'écarts `mx-sim` vs réel)** → **T14 (mesure HYDRIS si Q-2b validé)** → **T15 (Finition, sécurité, chiffrement E2E DCGKA/BeeKEM v2)**.
-- **Discipline** : **moratoire outillage (D-110)** maintenu pendant T4–T6 (seul ajout CI autorisé : `cargo check --no-default-features` pour `no_std`).
+- **Discipline** : **reconduire l'esprit du moratoire outillage `D-110` (échu au gel v1 `#88`) par une nouvelle `D-NNN`** pendant T4–T6 (seul ajout CI autorisé : `cargo check --no-default-features` pour `no_std`).
 
 ### 7.2 Transport réel (T8) et Vitrine v1 (T9a)
 - **Transport T8** : **`mx-transport-udp` minimal + décorateur de chiffrement de lien AEAD (opt-out)** en premier transport réel léger (~300–500 lignes, zéro `tokio`/`unstable`, ~48 o d'en-tête, universel sur Wi-Fi/4G/Starlink/MANET IP et Classe 1 ARM), en complément de **`mx-transport-zenoh`** (pont ROS 2 / robotique / HYDRIS).
 - **Vitrine v1** : **spike lecture seule Q-2b HYDRIS avant T4** pour éviter toute mauvaise surprise tardive ; dans tous les cas, **`mx-adapter-cot` (XML + TAK Protobuf v2) + démo générique JSON/KV** servent de vitrine v1 universelle non bloquée par Project Q.
 
-### 7.3 Feuille de route UX de simulation & banc Docker (dès T6 et T9a)
-Dans le plan d'origine, les conteneurs Docker (`bench/`) n'arrivaient qu'en **T13** et aucune UX visuelle n'était prévue. Avec le nouveau séquencement, vous obtenez une **vraie UX de simulation en 2 paliers beaucoup plus tôt** :
+### 7.3 Feuille de route UX de simulation & banc Docker (unifiée avec `#144` dès T6 et T9a)
+Dans le plan d'origine, les conteneurs Docker (`bench/`) n'arrivaient qu'en **T13** et la console locale `#144` (`tools/mx-console/`) restait à planifier. Avec le nouveau séquencement (et l'unification §5bis B6), on livre **`tools/mx-console/`** en **2 paliers beaucoup plus tôt** :
 
 | Palier UX | Quand ? | Comment ça marche | Ce que vous voyez & manipulez |
 |---|---|---|---|
-| **UX Palier 1 — Rejeu visuel `mx-sim`** | **Fin T6** *(aucun Docker requis, instantané)* | `mx-sim` exporte une trace JSON d'événements/instantanés (`t`, état des liens, trames par priorité, états CRDT, gardiens, métriques) lue par une **page HTML/JS autonome** (1 fichier, zéro serveur lourd). | Graphe des nœuds, liens verts/dégradés/coupés, paquets `Flash` vs `Routine` animés, jauge de convergence CRDT, courbes d'octets (RBSR vs `NaiveHeads` vs RIBLT), **curseur de temps rejouable au milliseconde près**. |
-| **UX Palier 2 — Banc Docker interactif temps réel** | **Fin T9a** *(avance partielle de T13, dès que `redb` + `UDP/AEAD` + `matrix` tournent)* | **5 conteneurs Docker** (chacun exécutant un vrai binaire `mx-node` + petit endpoint HTTP/JSON d'observation et d'injection) + **dégradation réseau** (`tc netem` sur Linux, **ET** proxy/chaos userspace pour contourner le risque **R-15** sous Windows/Docker Desktop/WSL2) + **dashboard web temps réel**. | État live de chaque conteneur (journal, CRDT fusionné, files `Flash`/`Routine`, gardiens) ; boutons interactifs pour **écrire une `obs`/`state`/`Flash`**, **couper ou dégrader un lien** (1 kbit/s, 30 % perte, 2 s RTT), **tuer un conteneur** (perte de nœud), **révoquer une clé** et observer la reconvergence en direct. |
+| **UX Palier 1 — Rejeu visuel `mx-sim` (`tools/mx-console/` Phase 1)** | **Fin T6** *(aucun Docker requis, instantané)* | `mx-sim` exporte une **trace NDJSON unique** (`t`, état des liens, trames par priorité, états CRDT, gardiens, métriques) lue par `tools/mx-console/` (serveur Rust local `127.0.0.1`, zéro Node/npm, export TOML rejouable et bascule Démo/Ingénierie, `#144`). | Graphe des nœuds, liens verts/dégradés/coupés, paquets `Flash` vs `Routine` animés, jauge de convergence CRDT, courbes d'octets (RBSR vs `NaiveHeads` vs RIBLT), **curseur de temps rejouable au milliseconde près**. |
+| **UX Palier 2 — Banc Docker interactif temps réel (`tools/mx-console/` Phase 2)** | **Fin T9a** *(avance partielle de T13, dès que `redb` + `UDP/AEAD` + `matrix` tournent)* | **5 conteneurs Docker** (chacun exécutant un vrai binaire `mx-node` + petit endpoint HTTP/JSON d'observation et d'injection) + **dégradation réseau** (`tc netem` sur Linux, **ET** proxy/chaos userspace pour contourner le risque **R-15** sous Windows/Docker Desktop/WSL2) + **`tools/mx-console/` en mode temps réel**. | État live de chaque conteneur (journal, CRDT fusionné, files `Flash`/`Routine`, gardiens) ; boutons interactifs pour **écrire une `obs`/`state`/`Flash`**, **couper ou dégrader un lien** (1 kbit/s, 30 % perte, 2 s RTT), **tuer un conteneur** (perte de nœud), **révoquer une clé** et observer la reconvergence en direct. |
 
 ---
 
@@ -380,7 +382,7 @@ Dans le plan d'origine, les conteneurs Docker (`bench/`) n'arrivaient qu'en **T1
 ### A. Clôture T3 (FAITE : PRD `#152` fermé, PR `#202`/`#203`) & 1ʳᵉ revue d'architecture (`/improve-codebase-architecture`)
 - [x] Clôturer T3 (`cargo mutants`, `/retro`, rejeu mesures PR `#202`, vulgarisation PR `#203`, fermeture PRD `#152`).
 - [ ] **Spike lecture seule Q-2b HYDRIS** (1–2 h) pour vérifier l'API actuelle, les tailles de payloads réelles et la fédération/CoT native.
-- [ ] Trier les 7 issues `Outillage` issues de la rétro (`#201`, `#204`–`#210`) en gardant le moratoire D-110 (1–2 bloquants max, ex. `#205`).
+- [x] Trier les 7 issues `Outillage` issues de la rétro (`#201`, `#204`–`#210`) dans l'esprit du moratoire `D-110` (échu au gel `#88` ; `#205` et `#201` gardées actives, le reste en backlog).
 - [ ] Re-challenger et ouvrir les issues ciblées de revue post-T3 :
   - Requalification en **gel de travail (`v1-rc`) jusqu'à T9a** (§5bis) ;
   - `_mx` sans DAG (`parents = []`) + clés d'ancre dans `author_candidates` (§2A) ;
