@@ -1,9 +1,9 @@
-use mx_core::{Envelope, Operation, Priority, UnixMillis};
-use mx_crypto::Ed25519Signer;
+use mx_core::{Hlc, Operation, Priority, UnixMillis};
+use mx_crypto::{compress, open_compressed, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, EngineError, Event, FrameBody, Ingestion, LinkId, Output, ParentsRequest,
-    Refusal,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
+    Action, Engine, EngineConfig, EngineError, Event, FrameBody, Ingestion, LinkId, Output,
+    ParentsRequest, Refusal,
 };
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_registry::RegistryError;
@@ -145,7 +145,7 @@ fn after_a_revocation_an_op_with_a_later_hlc_is_refused_and_one_up_to_the_horizo
             actions: Vec::new(),
             ingestions: vec![Ingestion::Refused(Refusal::Unauthorized {
                 author: newcomer_key(),
-                hlc: mx_core::Hlc::from_raw(REFERENCE_HLC + 1),
+                hlc: Hlc::from_raw(REFERENCE_HLC + 1),
             })],
         }
     );
@@ -217,8 +217,18 @@ fn a_host_write_under_the_reserved_cell_by_a_non_administrator_is_refused() {
     assert_eq!(stored(engine.store()), 0);
 }
 
+fn revocation_write(target: &mx_core::PublicKey, horizon: u64) -> LocalWrite {
+    let (entity, payload) =
+        mx_registry::revocation("t1", target, Hlc::from_raw(horizon)).expect("révocation");
+    LocalWrite {
+        entity,
+        priority: Priority::Flash,
+        payload,
+    }
+}
+
 #[test]
-fn an_administrator_enrolment_is_sent_in_form_0_unpublished_and_admitted_locally() {
+fn an_administrator_enrolment_is_sent_in_form_3_unpublished_and_admitted_locally() {
     let mut engine = administrator();
     engine
         .handle(Event::LinkUp { link: LinkId(1) })
@@ -228,11 +238,19 @@ fn an_administrator_enrolment_is_sent_in_form_0_unpublished_and_admitted_locally
         panic!("un seul Send attendu, obtenu {:?}", output.actions);
     };
     assert_eq!(*to, LinkId(1));
-    let Ok(FrameBody::Envelope(Envelope::Unit { op, .. })) = decode_frame(frame) else {
-        panic!("forme 0 attendue, obtenu {:?}", decode_frame(frame));
+    assert!(frame.bytes.len() <= 200);
+    let Ok(FrameBody::CompressedUnit(unit)) = decode_frame(frame) else {
+        panic!("forme 3 attendue, obtenu {:?}", decode_frame(frame));
     };
-    assert_eq!(op.author(), signer(ADMIN_SEED).public_key());
-    assert_eq!(op.id(), enrolment_op(&newcomer_key(), 0).id());
+    let observer = crate::support::Observer {
+        keys: vec![signer(ADMIN_SEED).public_key()],
+        names: Vec::new(),
+        store: engine.store(),
+    };
+    let opened = open_compressed(&unit, &observer).expect("ouvrable par le pair");
+    assert_eq!(opened.op().author(), signer(ADMIN_SEED).public_key());
+    assert_eq!(opened.op().id(), enrolment_op(&newcomer_key(), 0).id());
+    assert!(opened.op().parents().is_empty());
     assert_eq!(stored(engine.store()), 1);
 
     let accepted = receive(&mut engine, &newcomer_obs(), NEWCOMER_SEED);
@@ -243,7 +261,147 @@ fn an_administrator_enrolment_is_sent_in_form_0_unpublished_and_admitted_locally
 }
 
 #[test]
-fn a_parents_request_for_a_registry_op_is_answered_in_form_0() {
+fn a_revocation_by_an_administrator_is_sent_in_form_3_within_200_bytes_and_admitted_by_a_peer() {
+    let mut admin = administrator();
+    admin
+        .handle(Event::LinkUp { link: LinkId(1) })
+        .expect("LinkUp");
+    let output = local_write(&mut admin, revocation_write(&newcomer_key(), REFERENCE_HLC))
+        .expect("révocation dans le budget de 200 o");
+    let [Action::Send { to, frame }] = output.actions.as_slice() else {
+        panic!("un seul Send attendu, obtenu {:?}", output.actions);
+    };
+    assert_eq!(*to, LinkId(1));
+    assert!(
+        frame.bytes.len() <= 200,
+        "trame de {} o > 200 o",
+        frame.bytes.len()
+    );
+    let Ok(FrameBody::CompressedUnit(unit)) = decode_frame(frame) else {
+        panic!("forme 3 attendue, obtenu {:?}", decode_frame(frame));
+    };
+    assert!(
+        unit.encode().len() <= 196,
+        "enveloppe de {} o > 196 o",
+        unit.encode().len()
+    );
+
+    let mut peer = Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry_enrolling(&[newcomer_key()]),
+        EngineConfig::default(),
+    );
+    let delivered = peer
+        .handle(Event::FrameReceived {
+            from: FROM,
+            frame: frame.clone(),
+            now: UnixMillis(REFERENCE_MS),
+        })
+        .expect("réception de la révocation");
+    assert!(delivered.actions.is_empty());
+    assert!(matches!(
+        delivered.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    let at_horizon = receive(&mut peer, &newcomer_obs(), NEWCOMER_SEED);
+    assert!(matches!(
+        at_horizon.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+    let after_horizon = obs_at(NEWCOMER_SEED, REFERENCE_NAME, REFERENCE_HLC + 1, vec![2]);
+    let refused = receive(&mut peer, &after_horizon, NEWCOMER_SEED);
+    assert_eq!(
+        refused.ingestions,
+        vec![Ingestion::Refused(Refusal::Unauthorized {
+            author: newcomer_key(),
+            hlc: Hlc::from_raw(REFERENCE_HLC + 1),
+        })]
+    );
+}
+
+#[test]
+fn more_than_three_concurrent_writes_on_a_registry_entity_never_fold_heads_and_converge() {
+    for head_count in 4..=8_u64 {
+        let mut admin = administrator();
+        let mut peer = administrator();
+        admin
+            .handle(Event::LinkUp { link: LinkId(1) })
+            .expect("LinkUp");
+
+        for offset in 0..head_count {
+            let concurrent = enrolment_op(&newcomer_key(), (REFERENCE_MS << 16) + offset);
+            let a = receive(&mut admin, &concurrent, ADMIN_SEED);
+            let p = receive(&mut peer, &concurrent, ADMIN_SEED);
+            assert!(matches!(a.ingestions.as_slice(), [Ingestion::Inserted(_)]));
+            assert!(matches!(p.ingestions.as_slice(), [Ingestion::Inserted(_)]));
+        }
+
+        let output = local_write(&mut admin, revocation_write(&newcomer_key(), REFERENCE_HLC))
+            .expect("écriture _mx sans fold_heads");
+        let [Action::Send { frame, .. }] = output.actions.as_slice() else {
+            panic!(
+                "une seule trame attendue sans opération de fusion, obtenu {:?}",
+                output.actions
+            );
+        };
+        let Ok(FrameBody::CompressedUnit(unit)) = decode_frame(frame) else {
+            panic!("forme 3 attendue");
+        };
+        assert!(unit.parents().is_empty());
+
+        let delivered = peer
+            .handle(Event::FrameReceived {
+                from: FROM,
+                frame: frame.clone(),
+                now: UnixMillis(REFERENCE_MS),
+            })
+            .expect("réception chez le pair");
+        assert!(matches!(
+            delivered.ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+        assert_eq!(peer.equivocations(&signer(ADMIN_SEED).public_key()), 0);
+
+        let later = obs_at(NEWCOMER_SEED, REFERENCE_NAME, REFERENCE_HLC + 1, vec![9]);
+        for engine in [&mut admin, &mut peer] {
+            let refused = receive(engine, &later, NEWCOMER_SEED);
+            assert_eq!(
+                refused.ingestions,
+                vec![Ingestion::Refused(Refusal::Unauthorized {
+                    author: newcomer_key(),
+                    hlc: Hlc::from_raw(REFERENCE_HLC + 1),
+                })]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_anchor_op_outside_mx_in_form_3_is_refused_as_unauthorized_not_held() {
+    let mut peer = receiver();
+    let non_mx = obs_at(ADMIN_SEED, REFERENCE_NAME, REFERENCE_HLC, vec![1]);
+    let unit = compress(&sealed(&non_mx, ADMIN_SEED)).expect("forme 3");
+    let frame = encode_compressed_frame(&unit, 200).expect("tient");
+    let output = peer
+        .handle(Event::FrameReceived {
+            from: FROM,
+            frame,
+            now: UnixMillis(REFERENCE_MS),
+        })
+        .expect("réception");
+    assert_eq!(
+        output.ingestions,
+        vec![Ingestion::Refused(Refusal::Unauthorized {
+            author: signer(ADMIN_SEED).public_key(),
+            hlc: Hlc::from_raw(REFERENCE_HLC),
+        })]
+    );
+}
+
+#[test]
+fn a_parents_request_for_a_registry_op_is_answered_in_form_3() {
     let mut engine = administrator();
     let written = local_write(&mut engine, enrolment_write(&newcomer_key())).expect("écriture");
     let [Ingestion::Inserted(id)] = written.ingestions.as_slice() else {
@@ -264,6 +422,6 @@ fn a_parents_request_for_a_registry_op_is_answered_in_form_0() {
     assert_eq!(*to, FROM);
     assert!(matches!(
         decode_frame(frame),
-        Ok(FrameBody::Envelope(Envelope::Unit { .. }))
+        Ok(FrameBody::CompressedUnit(_))
     ));
 }

@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 
 use mx_core::{
-    CodecError, EntityName, Hlc, Map, Millis, NameError, OpId, Operation, OperationError, Priority,
-    PublicKey, UnixMillis, Value, VerifiedOp,
+    CodecError, EntityName, Hlc, Millis, NameError, OpId, Operation, OperationError, Priority,
+    PublicKey, UnixMillis, VerifiedOp,
 };
-use mx_crypto::{key_fingerprint, open, seal, Ed25519Signer, OpenError, SealError};
+use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_engine::{Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId, Output};
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
 use mx_registry::{Registry, RegistryError};
@@ -124,17 +124,8 @@ fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
     seed
 }
 
-fn enrolment_content(target: &PublicKey) -> Result<(EntityName, Vec<u8>), SimError> {
-    let mut content = Map::new();
-    content.insert(Value::Unsigned(0), Value::Unsigned(0));
-    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
-    let name =
-        format!("/{THEATRE}/_mx/state/key/{}", key_fingerprint(target)).parse::<EntityName>()?;
-    Ok((name, Value::Map(content).encode()?))
-}
-
 fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> Result<VerifiedOp, SimError> {
-    let (name, payload) = enrolment_content(target)?;
+    let (name, payload) = mx_registry::enrolment(THEATRE, target)?;
     let op = Operation::new(
         name,
         Vec::<OpId>::new(),
@@ -331,7 +322,7 @@ impl Simulation {
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si `node` ne détient pas la clé de
     /// l'administrateur (le moteur refuse alors l'écriture sous `_mx`).
     pub fn enrol(&mut self, node: usize, target: &PublicKey) -> Result<(), SimError> {
-        let (entity, payload) = enrolment_content(target)?;
+        let (entity, payload) = mx_registry::enrolment(THEATRE, target)?;
         self.write(
             node,
             LocalWrite {

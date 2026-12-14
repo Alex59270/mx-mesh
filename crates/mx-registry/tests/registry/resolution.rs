@@ -1,4 +1,6 @@
-use super::support::{colliding_pair, enrolment_of, registry, Seeded, ADMIN_A, NODE, OTHER_NODE};
+use super::support::{
+    colliding_pair, enrolment_of, registry, Seeded, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
+};
 use mx_core::{
     AuthorFingerprint, EntityName, Envelope, Hlc, OpId, Operation, ParentPrefix, Priority,
     PublicKey, Resolver, ShortNameId,
@@ -63,12 +65,79 @@ fn an_unknown_fingerprint_gives_nothing() {
 }
 
 #[test]
-fn an_anchor_key_that_is_not_enrolled_is_not_a_candidate() {
+fn an_anchor_key_is_a_candidate_but_never_authorized_outside_mx() {
     let registry = registry();
     assert_eq!(
         registry.author_candidates(author_fingerprint(&ADMIN_A.public())),
-        Vec::new()
+        vec![ADMIN_A.public()]
     );
+    assert!(!registry.is_authorized(&ADMIN_A.public(), Hlc::from_raw(0)));
+    assert!(!registry.is_authorized(&ADMIN_A.public(), Hlc::from_raw(10_000)));
+}
+
+#[test]
+fn an_anchor_and_an_enrolled_key_with_the_same_fingerprint_are_both_returned_in_order() {
+    let (anchor, enrolled) = colliding_pair();
+    let mut registry = Registry::new("t1", [anchor.public]).expect("théâtre valide");
+    let op = Operation::new(
+        format!(
+            "/t1/_mx/state/key/{}",
+            mx_crypto::key_fingerprint(&enrolled.public)
+        )
+        .parse()
+        .expect("nom conforme"),
+        Vec::new(),
+        Hlc::from_raw(1_000),
+        anchor.public,
+        Priority::Flash,
+        super::support::enrol_payload(&enrolled.public),
+    )
+    .expect("opération valide");
+    let verified = mx_crypto::open(
+        seal(&op, &Ed25519Signer::from_seed(anchor.seed)).expect("auteur du signataire"),
+    )
+    .expect("signature valide");
+    registry.admit(&verified).expect("enrôlement valide");
+
+    let mut expected = vec![anchor.public, enrolled.public];
+    expected.sort();
+    assert_eq!(
+        registry.author_candidates(author_fingerprint(&anchor.public)),
+        expected
+    );
+    assert!(!registry.is_authorized(&anchor.public, Hlc::from_raw(2_000)));
+    assert!(registry.is_authorized(&enrolled.public, Hlc::from_raw(2_000)));
+}
+
+proptest::proptest! {
+    #[test]
+    fn prop_anchor_keys_are_candidates_and_never_authorized(
+        hlc in proptest::prelude::any::<u64>(),
+    ) {
+        let registry = registry();
+        for admin in [ADMIN_A.public(), ADMIN_B.public()] {
+            proptest::prop_assert!(
+                registry
+                    .author_candidates(author_fingerprint(&admin))
+                    .contains(&admin)
+            );
+            proptest::prop_assert!(!registry.is_authorized(&admin, Hlc::from_raw(hlc)));
+        }
+    }
+
+    #[test]
+    fn prop_knows_author_matches_author_candidates(
+        raw in proptest::prelude::any::<[u8; 32]>(),
+    ) {
+        let mut registry = registry();
+        enrol(&mut registry, &NODE.public());
+        for key in [ADMIN_A.public(), ADMIN_B.public(), NODE.public(), OTHER_NODE.public(), PublicKey(raw)] {
+            let expected = registry
+                .author_candidates(author_fingerprint(&key))
+                .contains(&key);
+            proptest::prop_assert_eq!(registry.knows_author(&key), expected);
+        }
+    }
 }
 
 #[test]

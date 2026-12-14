@@ -13,7 +13,7 @@ use mx_crypto::{
 };
 use mx_dag::{fold_heads, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
-use mx_registry::{Registry, RegistryError, RESERVED_CELL};
+use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
 
 use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices};
 use crate::frame::{
@@ -358,7 +358,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
         self.deactivated
     }
 
-    /// Équivoques détectées à l'insertion pour `author`, depuis la création.
+    /// Équivoques détectées à l'insertion pour `author`, depuis la création (hors opérations de
+    /// registre sous `_mx`, émises sans parents).
     #[must_use]
     pub fn equivocations(&self, author: &PublicKey) -> u64 {
         self.equivocations.get(author).copied().unwrap_or(0)
@@ -408,8 +409,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
             self.clock = hlc;
         }
         self.learn_name(&write.entity, now);
-        if let Some(registry) = registry {
-            self.registry = registry;
+        if let Some(update) = registry {
+            self.registry.apply(update);
         }
         Ok(Output {
             actions,
@@ -425,6 +426,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let class = write.entity.class();
         let parents = match class {
             DataClass::Obs => Vec::new(),
+            DataClass::State if write.entity.cell() == RESERVED_CELL => Vec::new(),
             DataClass::State => self.store.heads(&write.entity)?,
             DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
         };
@@ -832,13 +834,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
 
     fn hold_for_unknown_author(&self, ops: Vec<VerifiedOp>) -> Opened {
         let unknown = ops.iter().find(|verified| {
-            let author = verified.op().author();
             verified.op().id().cell() != RESERVED_CELL
-                && !self.registry.is_anchor(&author)
-                && !self
-                    .registry
-                    .author_candidates(author_fingerprint(&author))
-                    .contains(&author)
+                && !self.registry.knows_author(&verified.op().author())
         });
         match unknown {
             Some(verified) => Opened::Unresolved(MissingData {
@@ -879,15 +876,15 @@ impl<S: Store, G: Signer> Engine<S, G> {
             Err(other) => return Err(other.into()),
         };
         self.clock = clock;
-        if insertion.equivocation {
+        let is_registry = registry.is_some();
+        if insertion.equivocation && !is_registry {
             let count = self.equivocations.entry(author).or_insert(0);
             *count = count.saturating_add(1);
         }
         let inserted = insertion.inserted;
         self.learn_name(&entity, now);
-        let is_registry = registry.is_some();
-        if let Some(registry) = registry {
-            self.registry = registry;
+        if let Some(update) = registry {
+            self.registry.apply(update);
         }
         match inserted {
             Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
@@ -926,21 +923,22 @@ impl<S: Store, G: Signer> Engine<S, G> {
         Ok(Admitted { clock, registry })
     }
 
-    fn stage_registry(&self, verified: &VerifiedOp) -> Result<Option<Registry>, RegistryError> {
+    fn stage_registry(
+        &self,
+        verified: &VerifiedOp,
+    ) -> Result<Option<RegistryUpdate>, RegistryError> {
         if verified.op().id().cell() != RESERVED_CELL {
             return Ok(None);
         }
-        let mut staged = self.registry.clone();
-        staged.admit(verified)?;
-        Ok(Some(staged))
+        self.registry.validate(verified).map(Some)
     }
 }
 
 /// Ce que l'admission d'une opération reçue décide : l'horloge après réception et, pour une
-/// opération de registre, le registre qui la contient, à installer une fois l'insertion faite.
+/// opération de registre, la mise à jour pré-validée à appliquer une fois l'insertion faite.
 struct Admitted {
     clock: Hlc,
-    registry: Option<Registry>,
+    registry: Option<RegistryUpdate>,
 }
 
 #[derive(Debug, Clone, Copy)]
