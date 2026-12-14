@@ -153,7 +153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-012 : choix des crates
 
 - **Statut** : acceptée (questions/01, Q7), corrigée par D-030 (`ed25519-dalek` 3.x au lieu
-  de 2.x) ; amendée par D-087 (SHA-256)
+  de 2.x) ; amendée par D-087 (SHA-256) ; complétée par D-129
 - **Décision** :
   - `minicbor` : encodeur bas niveau, contrôle total du format (D-004) ;
   - `blake3` (officielle) ;
@@ -685,7 +685,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-035 : règle de dépendance vérifiée par un crate `xtask`, liste blanche et liste noire
 
-- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121
+- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121 ; complétée par D-129
 - **Contexte** : D-017 fait de la règle de dépendance une liste blanche de crates externes
   par crate du cœur ; D-025 demande de contrôler les appelants de
   `VerifiedOp::assume_verified`. `cargo deny` ne sait pas faire ce second contrôle et
@@ -1261,7 +1261,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-054 : garde par réplication k, en trois temps (tranches 5, 6 et 7)
 
 - **Statut** : acceptée (questions/04, Q5, avec les points 1 à 3 comme recommandés ; la part
-  prévue en « tranche 12 » va en tranche 7, D-052)
+  prévue en « tranche 12 » va en tranche 7, D-052) ; amendée par D-133 (`ScoredPolicy` en T11)
 - **Contexte** : le brief demande un facteur k par classe, un score des gardiens, des
   accusés de garde, l'état « sécurisé », des quotas et une purge, et le test « perte
   définitive d'un nœud terrain après écriture → aucun `state` perdu ». Le dépôt n'a qu'une
@@ -1461,7 +1461,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-062 : évaluations Rateless IBLT et RLNC en tranche 6
 
-- **Statut** : acceptée (questions/04, Q13)
+- **Statut** : acceptée (questions/04, Q13) ; amendée par D-133 (RLNC sorti du chemin critique T6)
 - **Décision** :
   - **Rateless IBLT** (réconciliation) : évaluation écrite en tranche 6, comparée sur la
     grille de D-056 (octets, allers-retours), plus un prototype jetable si elle est
@@ -1855,6 +1855,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-081 : compresser le fil, pas la forme signée, pour tout ce qui dépend d'un état
 
 - **Statut** : acceptée (cadrage de la tranche 2, passe 1, Q2, 2026-12-01) ; complétée par D-123
+  et D-129
 - **Contexte** : l'`OpId` est le hachage de la forme canonique et la signature porte sur
   `"mx/v1/sig-op" ‖ OpId`. Plusieurs leviers (index d'auteur, identifiant court de nom,
   parents tronqués) remplacent une donnée par une référence qu'un récepteur résout avec son
@@ -1921,7 +1922,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-085 : l'auteur est désigné sur le fil par l'empreinte de sa clé, sur 4 o
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q7, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q7, 2026-12-01) ; complétée par D-129
 - **Contexte** : D-034 prévoyait un index court « attribué par le registre ». Plusieurs clés
   d'administration enrôlent de part et d'autre d'une partition (D-027) : un compteur donnerait
   le même index à deux clés.

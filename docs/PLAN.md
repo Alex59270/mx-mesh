@@ -79,7 +79,7 @@ Versions vérifiées le 2026-11-25 sur crates.io et dans leurs sources.
 | Signature | `ed25519-dalek` 3.0, fonctionnalités `fast` et `zeroize` (D-035, D-079, D-083) | `ring`, `ed25519-zebra` 5.0 (écarté pour v1, D-083) | `mx-crypto` | 1 |
 | Arbre de Merkle | maison, avec preuves (D-020) | `rs_merkle` 1.5 | `mx-crypto` | 1 |
 | Stockage persistant | `redb` 5.0 | `sled`, `fjall`, `rocksdb`, SQLite | `mx-store-redb` | 7 |
-| Transport | `zenoh` 1.10 (et `tokio`) | UDP maison, `libp2p` | `mx-transport-zenoh` | 8 |
+| Transport | UDP minimal (`mx-transport-udp`, D-133) + `zenoh` 1.10 (`tokio`, D-058) + décorateur `mx-crypto-link` (D-134) | `libp2p` | `mx-transport-udp`, `mx-crypto-link`, `mx-transport-zenoh` | 8 |
 | Réconciliation | maison, par plages (P-2) | `negentropy` 0.5.3 (gardée comme oracle de test) | `mx-sync` | 6 |
 | FEC | `raptorq` 2.0, conditionnelle (P-3) | Reed-Solomon (`reed-solomon-simd`), à comparer | `mx-fec` | 10 |
 | Propriétés, mesures | `proptest` 1.12, `criterion` 0.8 | — | dev-dependencies | 1 |

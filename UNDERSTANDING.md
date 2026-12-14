@@ -88,12 +88,12 @@ Detail: `docs/ARCHITECTURE.md` §5.
         ┌──────────── matrix (facade: configuration, assembly) ───────────┐
         │                                                                 │
  host ─►│ Adapter ─► ┌───────────── PURE CORE (no I/O) ─────────────────┐ │
-(HYDRIS)│            │ mx-engine (state machine)                        │ │
-        │            │ mx-core · mx-crypto · mx-registry                 │ │
+(CoT /  │            │ mx-engine (state machine)                        │ │
+HYDRIS) │            │ mx-core · mx-crypto · mx-registry                 │ │
         │            │ mx-dag · mx-crdt · mx-sched · mx-custody · mx-sync│ │
         │            └──────────▲──────────────────────────▲────────────┘ │
         │                       │ ports (traits, mx-ports)  │              │
-        │            Store: memory | redb      Transport: simulated | Zenoh│
+        │            Store: memory | redb   Transport: sim | UDP/AEAD | Zenoh│
         └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -108,10 +108,11 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 | 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
 | 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | done: the target is met in compressed form (`docs/RESULTATS.md`), and format v1 is **frozen** (git tag `format-v1`, `docs/FORMAT.md` §10) |
 | 3 | Log, minimal engine and simulator | done: causal log, in-memory store, minimal engine (local write, reception of every form, waiting and parents requests, reasoned refusals), minimal deterministic simulator and its scenarios (lost parents, captured key, name load). Not done, by design: the engine does not relay, and a lost last operation with no descendant waits for slice 6 reconciliation (D-126). Insertion measurement: `docs/RESULTATS.md`, section « Tranche 3 ». |
-| 4 to 6 | CRDT, priorities and custody, reconciliation and extended simulator | to come |
-| 11, 7, 8 | Link supervision, disk storage, Zenoh transport | to come |
-| 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
-| 10 | Conditional FEC | not triggered; only planned if tranche 6 meets the loss/retransmission criterion, then after tranche 11 (D-067) |
+| 4 to 6 | CRDT (`L-4`), priorities/custody/access (`#89`, `#90`), reconciliation & `mx-console` Phase 1 (after 6 pre-T4 refactors, D-129) | to come (Stage 1 MVP) |
+| 7a, 8 | Disk storage (`redb` indexed), `mx-transport-udp` + `mx-crypto-link` opt-out (D-134), Zenoh transport | to come (Stage 1 MVP, parallel) |
+| 9a | Facade `matrix`, `mx-adapter-cot` (XML + TAK Protobuf v2), generic demo & Docker 5-node console (`#144` Phase 2, D-133, D-136) | to come (Stage 1 MVP) |
+| 11, 13, 9b/14, 15 | Link supervision (`mx-link` + `ScoredPolicy`), full `bench/`, optional HYDRIS adapter/benchmark (D-132), polish & E2E v2 | to come (Stage 2) |
+| 10 | Conditional FEC (RaptorQ / sliding RLNC) | not triggered; only planned if slice 6 meets the loss/retransmission criterion, then after slice 11 (D-067) |
 
 **What slice 3 teaches** (course chapters 6 and 7; the choices are in D-114 to D-128, not repeated here, D-111):
 
@@ -122,7 +123,7 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 - A **deterministic simulator** replays a lossy network from a seed: a bug is an issue with its seed.
 - Limit kept on purpose: a last write lost with no descendant is only caught by slice 6 reconciliation (D-126).
 
-Tranche 9 also brings a direct CoT adapter, separate from HYDRIS: it links a TAK/CoT system to mx without going through HYDRIS (D-125).
+Slice 9a puts the direct CoT adapter (`mx-adapter-cot`, D-125, D-132) and a generic demo first in Stage 1 MVP, while `mx-adapter-hydris` and slice 14 move to optional Stage 2 adapters (`T9b`/`T14`, D-132).
 
 Execution order and measurements of each slice: `docs/PLAN.md` §1. Crates for future slices already exist as empty skeletons.
 

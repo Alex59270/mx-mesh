@@ -68,6 +68,6 @@
 On lance le cadrage de la Tranche 4 quand ces **5 portes** sont vertes :
 - [ ] **Porte 1** : `docs/recherche/reflexion-post-t3.md` et les décisions de la revue post-T3 sont fusionnés sur `main`.
 - [ ] **Porte 2** : les correctifs pré-T4 structurants (**2A** `_mx`, **2C** index `Store`, **B3** chemin chaud `mx-engine`) sont fusionnés et verts en CI.
-- [ ] **Porte 3** : le **Spike HYDRIS Q-2b** est clos (on sait si le registre opaque HYDRIS D-061 a une contrainte de taille précise pour T4).
+- [x] **Porte 3** : le **Spike HYDRIS Q-2b** est clos (`D-132`, registre opaque LWW conservé en T4, HYDRIS optionnel `T9b`/`T14`).
 - [ ] **Porte 4** : `docs/SECURITE.md` et `docs/PLAN.md` sont à jour (nouvel ordre MVP + classes matérielles).
 - [ ] **Porte 5** : les questions prêtes pour T4 sont alignées (**CRDT hybride** Pure Op-Based sur DAG + état matérialisé borné + `fold_heads` CBOR neutre, **levée `DriftExceeded` L-4** sur `state`/`_mx`, **horizon de purge T7 bornant D-028**, issue `#211` `RetryLimit = 8` + backoff/jitter, benchmark cible contrainte).

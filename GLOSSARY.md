@@ -330,9 +330,10 @@ Les 16 premiers octets de l'`OpId` d'un parent, qui le remplacent dans la forme 
 _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
 
 **Format v1** :
-Format de l'opération et de l'enveloppe, gelé à la fin de la tranche 2 contre un budget de
-trame de 200 o (D-033, D-034, D-046, D-097). Sa spécification normative est `docs/FORMAT.md`
-(D-095) ; une évolution du fil est une nouvelle version d'enveloppe (D-108).
+Format de l'opération et de l'enveloppe, gelé contre un budget de trame de 200 o (D-033, D-034,
+D-046, D-097) et maintenu en gel de travail (`v1-rc`) jusqu'au palier MVP T9a (D-130). Sa
+spécification normative est `docs/FORMAT.md` (D-095) ; une évolution majeure du fil est une
+nouvelle version d'enveloppe (D-108).
 
 ## Lien et transport
 
@@ -493,7 +494,7 @@ _À éviter_ : ack, accusé (seul)
 **Gardien** :
 Nœud qui a accepté de conserver une opération `state` et l'a confirmé par un accusé de
 garde. Déclaré par configuration (`StaticPolicy`, tranche 5), puis choisi par score
-(`ScoredPolicy`, tranche 7) (D-054).
+(`ScoredPolicy`, tranche 11) (D-054, D-133).
 _À éviter_ : custodian, dépositaire, réplique
 
 **Accusé de garde** :
@@ -686,8 +687,8 @@ Réglage de `tc netem` d'un lien du banc réel : nominal, dégradé, coupure, li
 (D-059).
 
 **Nœud de banc** :
-Binaire construit sur `matrix` et `mx-transport-zenoh` (ou `mx-transport-udp`), qui joue un nœud
-dans le banc réel (D-059, D-133).
+Binaire construit sur la façade et un transport réel, qui joue un nœud dans le banc réel
+(D-059, D-133).
 
 **Console d'observation** :
 Outil de développement local hors cœur (`tools/mx-console/`, workspace Cargo séparé, écoute
