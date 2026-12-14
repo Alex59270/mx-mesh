@@ -1,10 +1,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use mx_core::{
-    Attestation, EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, Signature,
-    VerifiedOp, MAX_PARENTS,
+    Attestation, EntityName, Hlc, OpId, Operation, Priority, PublicKey, Signature, VerifiedOp,
+    MAX_PARENTS,
 };
-use mx_dag::{entity_ops, fold_heads, insert, insert_detecting, parents_by_prefix, DagError};
+use mx_dag::{fold_heads, insert, insert_detecting, DagError};
 use mx_ports::{Inserted, Store};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
@@ -200,67 +200,6 @@ fn an_operation_with_two_absent_parents_lists_them_in_order() {
     assert_eq!(
         insert(&mut store, child),
         Err(DagError::MissingParents(vec![id_of(2), id_of(3)]))
-    );
-}
-
-#[test]
-fn ops_are_found_by_the_prefix_of_their_id_across_the_whole_journal() {
-    let mut store = MemStore::new();
-    for index in 0..600 {
-        insert(&mut store, state_op(index, ENTITY, Vec::new())).expect("insertion");
-    }
-    for index in [0, 255, 256, 257, 599] {
-        assert_eq!(
-            parents_by_prefix(&store, id_of(index).prefix()),
-            Ok(vec![id_of(index)]),
-            "opération {index}"
-        );
-    }
-}
-
-#[test]
-fn an_unknown_prefix_has_no_candidate() {
-    let mut store = MemStore::new();
-    insert(&mut store, state_op(0, ENTITY, Vec::new())).expect("insertion");
-    assert_eq!(
-        parents_by_prefix(&store, ParentPrefix([0xee; 16])),
-        Ok(Vec::new())
-    );
-}
-
-#[test]
-fn every_op_sharing_a_prefix_is_a_candidate_and_the_others_are_not() {
-    let mut store = MemStore::new();
-    let sibling = |tail: u8| {
-        let mut bytes = id_of(7).0;
-        bytes[31] = tail;
-        OpId(bytes)
-    };
-    for (index, id) in [sibling(1), sibling(2), id_of(8)].into_iter().enumerate() {
-        let op = state_op(index, ENTITY, Vec::new());
-        let relabeled =
-            VerifiedOp::assume_verified(id, op.op().clone(), Attestation::Unit(Signature([0; 64])));
-        insert(&mut store, relabeled).expect("insertion");
-    }
-    assert_eq!(
-        parents_by_prefix(&store, id_of(7).prefix()),
-        Ok(vec![sibling(1), sibling(2)])
-    );
-}
-
-#[test]
-fn the_ops_of_an_entity_are_found_across_scan_pages_and_the_others_are_left_out() {
-    let mut store = MemStore::new();
-    for index in 0..300 {
-        let name = if index % 3 == 0 { OTHER } else { ENTITY };
-        insert(&mut store, state_op(index, name, Vec::new())).expect("insertion");
-    }
-    let found = entity_ops(&store, &entity(OTHER)).expect("lecture");
-    let expected: Vec<OpId> = (0..300).filter(|i| i % 3 == 0).map(id_of).collect();
-    assert_eq!(found, expected);
-    assert_eq!(
-        entity_ops(&store, &entity("/t1/c1/state/track/zz")),
-        Ok(Vec::new())
     );
 }
 

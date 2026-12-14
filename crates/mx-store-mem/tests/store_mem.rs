@@ -2,8 +2,8 @@ mod contract;
 
 use std::collections::HashSet;
 
-use mx_core::OpId;
-use mx_ports::{Inserted, Store};
+use mx_core::{OpId, ParentPrefix};
+use mx_ports::{Inserted, Signer, Store};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
@@ -45,6 +45,26 @@ fn obs_keeps_only_the_latest_per_entity() {
 #[test]
 fn superseded_obs_is_not_reinserted() {
     contract::superseded_obs_is_not_reinserted(MemStore::new());
+}
+
+#[test]
+fn ops_by_prefix_finds_matching_sorted_and_drops_superseded_obs() {
+    contract::ops_by_prefix_finds_matching_sorted_and_drops_superseded_obs(MemStore::new());
+}
+
+#[test]
+fn entity_ops_returns_sorted_ops_and_updates_on_obs_replacement() {
+    contract::entity_ops_returns_sorted_ops_and_updates_on_obs_replacement(MemStore::new());
+}
+
+#[test]
+fn entities_by_author_tracks_unique_sorted_and_obs_replacement() {
+    contract::entities_by_author_tracks_unique_sorted_and_obs_replacement(MemStore::new());
+}
+
+#[test]
+fn indexed_methods_match_default_fallback() {
+    contract::indexed_methods_match_default_fallback(MemStore::new());
 }
 
 #[test]
@@ -90,6 +110,53 @@ proptest! {
         prop_assert!(store.missing_parents().unwrap().is_empty());
         for op in &ops {
             prop_assert_eq!(store.insert(op.clone()).unwrap(), Inserted::AlreadyPresent);
+        }
+    }
+
+    #[test]
+    fn indexed_methods_match_default_over_arbitrary_sequences(
+        steps in proptest::collection::vec((0usize..3, 0usize..4, 1u64..8, any::<u8>()), 1..24),
+    ) {
+        let signers = [contract::signer(1), contract::signer(2), contract::signer(3)];
+        let entities = [
+            "/t1/c1/state/track/a",
+            "/t1/c1/state/track/b",
+            "/t1/c1/obs/pos/a",
+            "/t1/c1/obs/pos/b",
+        ];
+        let mut store = MemStore::new();
+        let mut prefixes = vec![ParentPrefix([0xaa; 16])];
+        for (author_idx, entity_idx, ms, payload) in steps {
+            let op = contract::verified(
+                &signers[author_idx],
+                entities[entity_idx],
+                vec![],
+                contract::hlc(ms),
+                &[payload],
+            );
+            prefixes.push(op.id().prefix());
+            store.insert(op).unwrap();
+        }
+        let fallback = contract::DefaultView::new(&store);
+        for prefix in prefixes {
+            prop_assert_eq!(
+                store.ops_by_prefix(prefix).unwrap(),
+                fallback.ops_by_prefix(prefix).unwrap()
+            );
+        }
+        for entity in entities {
+            let entity = contract::name(entity);
+            prop_assert_eq!(
+                store.entity_ops(&entity).unwrap(),
+                fallback.entity_ops(&entity).unwrap()
+            );
+        }
+        for who in &signers {
+            let key = who.public_key();
+            prop_assert_eq!(
+                store.entities_by_author(&key).unwrap(),
+                fallback.entities_by_author(&key).unwrap()
+            );
         }
     }
 }

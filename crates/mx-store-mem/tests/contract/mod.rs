@@ -1,9 +1,12 @@
 //! Suite de contrat du port `Store` : générique sur l'implémentation, rejouable telle quelle
 //! sur un autre `Store` en fournissant sa fabrique.
 
-use mx_core::{EntityName, Hlc, OpId, Operation, Priority, UnixMillis, VerifiedOp};
+use mx_core::{
+    Attestation, EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, Signature, UnixMillis,
+    VerifiedOp,
+};
 use mx_crypto::{op_id, open, seal, Ed25519Signer};
-use mx_ports::{Inserted, Signer, Store};
+use mx_ports::{Inserted, Signer, Store, StoreError, SyncKey};
 
 pub(crate) fn signer(seed: u8) -> Ed25519Signer {
     Ed25519Signer::from_seed([seed; 32])
@@ -50,6 +53,10 @@ pub(crate) fn run_all<S: Store>(make: impl Fn() -> S) {
     sync_keys_pages_in_order(make());
     obs_keeps_only_the_latest_per_entity(&make);
     superseded_obs_is_not_reinserted(make());
+    ops_by_prefix_finds_matching_sorted_and_drops_superseded_obs(make());
+    entity_ops_returns_sorted_ops_and_updates_on_obs_replacement(make());
+    entities_by_author_tracks_unique_sorted_and_obs_replacement(make());
+    indexed_methods_match_default_fallback(make());
 }
 
 pub(crate) fn insert_twice_is_already_present<S: Store>(mut store: S) {
@@ -182,7 +189,7 @@ pub(crate) fn sync_keys_pages_in_order<S: Store>(mut store: S) {
         let at = hlc(100 - u64::try_from(i).unwrap() * 10);
         let entity = format!("/t1/c1/obs/pos/{i}");
         let op = verified(who, &entity, vec![], at, &[u8::try_from(i).unwrap()]);
-        expected.push(mx_ports::SyncKey {
+        expected.push(SyncKey {
             hlc: at,
             id: op_id(op.op()),
         });
@@ -238,11 +245,11 @@ pub(crate) fn obs_keeps_only_the_latest_per_entity<S: Store>(make: &impl Fn() ->
         }
         assert_eq!(store.get(&newest.id()).unwrap().as_ref(), Some(newest));
         let mut expected = vec![
-            mx_ports::SyncKey {
+            SyncKey {
                 hlc: other.op().hlc(),
                 id: other.id(),
             },
-            mx_ports::SyncKey {
+            SyncKey {
                 hlc: newest.op().hlc(),
                 id: newest.id(),
             },
@@ -274,4 +281,235 @@ pub(crate) fn superseded_obs_is_not_reinserted<S: Store>(mut store: S) {
     );
     assert_eq!(store.get(&never_seen.id()).unwrap(), None);
     assert_eq!(store.sync_keys(None, 10).unwrap().len(), 1);
+}
+
+/// Vue d'un `Store` qui ne délègue que les six méthodes de base, afin d'exercer les
+/// implémentations par défaut de `ops_by_prefix`, `entity_ops` et `entities_by_author`.
+pub(crate) struct DefaultView<'a, S>(&'a S);
+
+impl<'a, S: Store> DefaultView<'a, S> {
+    pub(crate) fn new(inner: &'a S) -> Self {
+        Self(inner)
+    }
+}
+
+impl<S: Store> Store for DefaultView<'_, S> {
+    fn insert(&mut self, _op: VerifiedOp) -> Result<Inserted, StoreError> {
+        Err(StoreError::Backend("lecture seule".into()))
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        self.0.get(id)
+    }
+
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.0.heads(entity)
+    }
+
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        self.0.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        self.0.missing_parents()
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.0.sync_keys(after, limit)
+    }
+}
+
+pub(crate) fn ops_by_prefix_finds_matching_sorted_and_drops_superseded_obs<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let mut ids = Vec::new();
+    for i in 0u16..300 {
+        let op = verified(
+            &alice,
+            STATE,
+            vec![],
+            hlc(u64::from(i) + 1),
+            &i.to_be_bytes(),
+        );
+        ids.push(op.id());
+        store.insert(op).unwrap();
+    }
+    for index in [0usize, 255, 256, 299] {
+        let id = ids[index];
+        assert_eq!(store.ops_by_prefix(id.prefix()).unwrap(), vec![id]);
+    }
+    assert_eq!(
+        store.ops_by_prefix(ParentPrefix([0xee; 16])).unwrap(),
+        Vec::new()
+    );
+
+    // Deux opérations partageant le même préfixe de 16 octets.
+    let mut lo = [0x42u8; 32];
+    lo[31] = 1;
+    let mut hi = [0x42u8; 32];
+    hi[31] = 2;
+    let base = verified(&alice, STATE, vec![], hlc(400), b"shared");
+    for id in [OpId(hi), OpId(lo)] {
+        let relabeled = VerifiedOp::assume_verified(
+            id,
+            base.op().clone(),
+            Attestation::Unit(Signature([0; 64])),
+        );
+        store.insert(relabeled).unwrap();
+    }
+    assert_eq!(
+        store.ops_by_prefix(ParentPrefix([0x42; 16])).unwrap(),
+        vec![OpId(lo), OpId(hi)]
+    );
+
+    // Une obs supplantée ne doit plus être trouvée par son préfixe.
+    let old_obs = verified(&alice, OBS, vec![], hlc(10), b"old");
+    let new_obs = verified(&alice, OBS, vec![], hlc(20), b"new");
+    store.insert(old_obs.clone()).unwrap();
+    assert_eq!(
+        store.ops_by_prefix(old_obs.id().prefix()).unwrap(),
+        vec![old_obs.id()]
+    );
+    store.insert(new_obs.clone()).unwrap();
+    assert!(store
+        .ops_by_prefix(old_obs.id().prefix())
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store.ops_by_prefix(new_obs.id().prefix()).unwrap(),
+        vec![new_obs.id()]
+    );
+}
+
+pub(crate) fn entity_ops_returns_sorted_ops_and_updates_on_obs_replacement<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let other_state = "/t1/c1/state/track/b";
+    let mut expected_a = Vec::new();
+    for i in 0u16..300 {
+        let entity = if i % 3 == 0 { other_state } else { STATE };
+        let op = verified(
+            &alice,
+            entity,
+            vec![],
+            hlc(u64::from(i) + 1),
+            &i.to_be_bytes(),
+        );
+        if entity == STATE {
+            expected_a.push(op.id());
+        }
+        store.insert(op).unwrap();
+    }
+    expected_a.sort();
+    assert_eq!(store.entity_ops(&name(STATE)).unwrap(), expected_a);
+    assert!(store
+        .entity_ops(&name("/t1/c1/state/track/z"))
+        .unwrap()
+        .is_empty());
+
+    let old_obs = verified(&alice, OBS, vec![], hlc(10), b"old");
+    let new_obs = verified(&alice, OBS, vec![], hlc(20), b"new");
+    store.insert(old_obs.clone()).unwrap();
+    assert_eq!(store.entity_ops(&name(OBS)).unwrap(), vec![old_obs.id()]);
+    store.insert(new_obs.clone()).unwrap();
+    assert_eq!(store.entity_ops(&name(OBS)).unwrap(), vec![new_obs.id()]);
+}
+
+pub(crate) fn entities_by_author_tracks_unique_sorted_and_obs_replacement<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let bob = signer(2);
+    let carol = signer(3);
+    let state_b = "/t1/c1/state/track/b";
+
+    // Plusieurs opérations d'un même auteur sur la même entité -> une seule occurrence.
+    store
+        .insert(verified(&alice, state_b, vec![], hlc(10), b"1"))
+        .unwrap();
+    store
+        .insert(verified(&alice, state_b, vec![], hlc(11), b"2"))
+        .unwrap();
+    store
+        .insert(verified(&alice, STATE, vec![], hlc(12), b"3"))
+        .unwrap();
+    store
+        .insert(verified(&alice, OBS, vec![], hlc(15), b"obs-alice"))
+        .unwrap();
+    assert_eq!(
+        store.entities_by_author(&alice.public_key()).unwrap(),
+        vec![name(OBS), name(STATE), name(state_b)]
+    );
+
+    // Bob supplante l'obs d'Alice : OBS quitte Alice et passe à Bob.
+    store
+        .insert(verified(&bob, OBS, vec![], hlc(20), b"obs-bob"))
+        .unwrap();
+    assert_eq!(
+        store.entities_by_author(&alice.public_key()).unwrap(),
+        vec![name(STATE), name(state_b)]
+    );
+    assert_eq!(
+        store.entities_by_author(&bob.public_key()).unwrap(),
+        vec![name(OBS)]
+    );
+
+    // Bob supplante sa propre obs : OBS reste chez Bob.
+    store
+        .insert(verified(&bob, OBS, vec![], hlc(30), b"obs-bob-2"))
+        .unwrap();
+    assert_eq!(
+        store.entities_by_author(&bob.public_key()).unwrap(),
+        vec![name(OBS)]
+    );
+
+    // Auteur inconnu : liste vide.
+    assert!(store
+        .entities_by_author(&carol.public_key())
+        .unwrap()
+        .is_empty());
+}
+
+pub(crate) fn indexed_methods_match_default_fallback<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let bob = signer(2);
+    let entities = [
+        STATE,
+        "/t1/c1/state/track/b",
+        OBS,
+        "/t1/c1/obs/pos/b",
+        "/t1/c1/state/track/absent",
+    ];
+    let ops = vec![
+        verified(&alice, STATE, vec![], hlc(10), b"s1"),
+        verified(&bob, STATE, vec![], hlc(11), b"s2"),
+        verified(&alice, "/t1/c1/state/track/b", vec![], hlc(12), b"s3"),
+        verified(&alice, OBS, vec![], hlc(10), b"o1"),
+        verified(&bob, OBS, vec![], hlc(20), b"o2"),
+        verified(&alice, OBS, vec![], hlc(5), b"o-old"),
+        verified(&bob, "/t1/c1/obs/pos/b", vec![], hlc(15), b"o3"),
+    ];
+    let mut prefixes: Vec<ParentPrefix> = ops.iter().map(|op| op.id().prefix()).collect();
+    prefixes.push(ParentPrefix([0xff; 16]));
+    for op in ops {
+        store.insert(op).unwrap();
+    }
+
+    let fallback = DefaultView::new(&store);
+    for prefix in prefixes {
+        assert_eq!(
+            store.ops_by_prefix(prefix).unwrap(),
+            fallback.ops_by_prefix(prefix).unwrap()
+        );
+    }
+    for entity in entities {
+        let entity = name(entity);
+        assert_eq!(
+            store.entity_ops(&entity).unwrap(),
+            fallback.entity_ops(&entity).unwrap()
+        );
+    }
+    for who in [&alice, &bob, &signer(3)] {
+        let key = who.public_key();
+        assert_eq!(
+            store.entities_by_author(&key).unwrap(),
+            fallback.entities_by_author(&key).unwrap()
+        );
+    }
 }
