@@ -2,11 +2,13 @@
 //! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, `check-core-lints` le bloc
 //! de non-panique de `docs/agents/rust.md` §2, `check-hygiene` l'hygiène du workspace, et
 //! `guard-hook` les garde-fous `PreToolUse`, `status` et `set-tier` le niveau de risque de la
-//! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture. Il n'appartient ni au cœur ni à l'architecture
+//! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture,
+//! et `claim` la prise d'issue via `gh`. Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
 mod calls;
+mod claim;
 mod core_lints;
 mod gate;
 mod guard_hook;
@@ -38,7 +40,8 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      --reviewer <modèle> --tier <low|med|high>\n       \
                      cargo run -p xtask -- review-pack\n       \
                      cargo run -p xtask -- check-review --head <sha> --comments <fichier>\n       \
-                     cargo run -p xtask -- project-status [--input <fichier>]";
+                     cargo run -p xtask -- project-status [--input <fichier>]\n       \
+                     cargo run -p xtask -- claim <n>";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -53,6 +56,7 @@ enum Command {
     ReviewPack,
     CheckReview,
     ProjectStatus,
+    Claim(u64),
 }
 
 impl Command {
@@ -69,6 +73,7 @@ impl Command {
             Self::ReviewPack => "review-pack",
             Self::CheckReview => "check-review",
             Self::ProjectStatus => "project-status",
+            Self::Claim(_) => "claim",
         }
     }
 }
@@ -178,6 +183,13 @@ fn parse(args: &[&str]) -> Option<Options> {
             };
             return standalone(Command::SetTier(Tier::parse(level)?), true);
         }
+        "claim" => {
+            let [raw] = rest else {
+                return None;
+            };
+            let number = raw.parse::<u64>().ok().filter(|&number| number > 0)?;
+            return standalone(Command::Claim(number), true);
+        }
         _ => return None,
     };
     let (manifest, require_core) = match rest {
@@ -225,6 +237,7 @@ fn main() -> ExitCode {
         Command::ProjectStatus => {
             return project_status::run(options.project_input.as_deref());
         }
+        Command::Claim(issue) => return claim::run(issue),
         Command::StampReview => {
             if let Some(review) = &options.review {
                 return stamps::stamp_review(&review.author, &review.reviewer, review.tier);
@@ -245,7 +258,8 @@ fn main() -> ExitCode {
         | Command::StampReview
         | Command::ReviewPack
         | Command::CheckReview
-        | Command::ProjectStatus => Ok(Vec::new()),
+        | Command::ProjectStatus
+        | Command::Claim(_) => Ok(Vec::new()),
     });
     let violations = match checked {
         Ok(violations) => violations,
@@ -290,5 +304,12 @@ mod tests {
         );
         assert!(parse(&["project-status", "--input"]).is_none());
         assert!(parse(&["project-status", "--bad"]).is_none());
+        assert!(matches!(
+            parse(&["claim", "146"]).map(|opts| opts.command),
+            Some(Command::Claim(146))
+        ));
+        assert!(parse(&["claim"]).is_none());
+        assert!(parse(&["claim", "0"]).is_none());
+        assert!(parse(&["claim", "#146"]).is_none());
     }
 }
