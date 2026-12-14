@@ -4,7 +4,7 @@ use mx_core::{
     Attestation, EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, Signature,
     VerifiedOp, MAX_PARENTS,
 };
-use mx_dag::{entity_ops, fold_heads, insert, parents_by_prefix, DagError};
+use mx_dag::{entity_ops, fold_heads, insert, insert_detecting, parents_by_prefix, DagError};
 use mx_ports::{Inserted, Store};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
@@ -23,11 +23,15 @@ fn id_of(index: usize) -> OpId {
 }
 
 fn state_op(index: usize, entity_name: &str, parents: Vec<OpId>) -> VerifiedOp {
+    authored_op(index, entity_name, parents, 1)
+}
+
+fn authored_op(index: usize, entity_name: &str, parents: Vec<OpId>, author: u8) -> VerifiedOp {
     let op = Operation::new(
         entity(entity_name),
         parents,
         Hlc::from_raw(u64::try_from(index).expect("petit")),
-        PublicKey([1; 32]),
+        PublicKey([author; 32]),
         Priority::Routine,
         vec![],
     )
@@ -258,4 +262,80 @@ fn the_ops_of_an_entity_are_found_across_scan_pages_and_the_others_are_left_out(
         entity_ops(&store, &entity("/t1/c1/state/track/zz")),
         Ok(Vec::new())
     );
+}
+
+fn equivocation_of(store: &mut MemStore, op: VerifiedOp) -> bool {
+    insert_detecting(store, op).expect("insertion").equivocation
+}
+
+#[test]
+fn a_second_concurrent_head_of_the_same_author_is_an_equivocation() {
+    let mut store = MemStore::new();
+    assert!(!equivocation_of(
+        &mut store,
+        authored_op(0, ENTITY, vec![], 1)
+    ));
+    assert!(equivocation_of(
+        &mut store,
+        authored_op(1, ENTITY, vec![], 1)
+    ));
+}
+
+#[test]
+fn a_concurrent_head_of_another_author_is_not_an_equivocation() {
+    let mut store = MemStore::new();
+    equivocation_of(&mut store, authored_op(0, ENTITY, vec![], 1));
+    assert!(!equivocation_of(
+        &mut store,
+        authored_op(1, ENTITY, vec![], 2)
+    ));
+}
+
+#[test]
+fn citing_the_previous_head_is_not_an_equivocation() {
+    let mut store = MemStore::new();
+    equivocation_of(&mut store, authored_op(0, ENTITY, vec![], 1));
+    assert!(!equivocation_of(
+        &mut store,
+        authored_op(1, ENTITY, vec![id_of(0)], 1)
+    ));
+}
+
+#[test]
+fn merging_every_own_head_is_not_an_equivocation() {
+    let mut store = MemStore::new();
+    equivocation_of(&mut store, authored_op(0, ENTITY, vec![], 1));
+    equivocation_of(&mut store, authored_op(1, ENTITY, vec![], 1));
+    assert!(!equivocation_of(
+        &mut store,
+        authored_op(2, ENTITY, vec![id_of(0), id_of(1)], 1)
+    ));
+}
+
+#[test]
+fn heads_of_another_entity_are_not_an_equivocation() {
+    let mut store = MemStore::new();
+    equivocation_of(&mut store, authored_op(0, ENTITY, vec![], 1));
+    assert!(!equivocation_of(
+        &mut store,
+        authored_op(1, OTHER, vec![], 1)
+    ));
+}
+
+#[test]
+fn an_op_already_present_is_not_reported_again() {
+    let mut store = MemStore::new();
+    equivocation_of(&mut store, authored_op(0, ENTITY, vec![], 1));
+    equivocation_of(&mut store, authored_op(1, ENTITY, vec![], 1));
+    let again = insert_detecting(&mut store, authored_op(0, ENTITY, vec![], 1)).expect("insertion");
+    assert_eq!(again.inserted, Inserted::AlreadyPresent);
+    assert!(!again.equivocation);
+}
+
+#[test]
+fn a_missing_parent_inserts_nothing_and_reports_no_equivocation() {
+    let mut store = MemStore::new();
+    let error = insert_detecting(&mut store, authored_op(1, ENTITY, vec![id_of(0)], 1))
+        .expect_err("parent absent");
+    assert_eq!(error, DagError::MissingParents(vec![id_of(0)]));
 }
