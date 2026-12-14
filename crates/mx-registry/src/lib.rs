@@ -1,8 +1,8 @@
-//! Registre de clés d'un théâtre : enrôlements et révocations signés par
-//! une clé d'administration de l'ancre de confiance, horizon de révocation, et deux
-//! requêtes : autorisation d'une clé à un HLC donné ([`Registry::is_authorized`]) et
-//! recherche des clés enrôlées correspondant à une empreinte d'auteur
-//! ([`Registry::author_candidates`]).
+//! Registre de clés d'un théâtre : enrôlements et révocations signés par une clé
+//! d'administration de l'ancre de confiance, horizon de révocation, constructeurs purs de la
+//! cellule réservée `_mx` et requêtes sur les clés connues ([`Registry::is_authorized`],
+//! [`Registry::is_anchor`], [`Registry::knows_author`] et [`Registry::author_candidates`], qui
+//! inclut les clés enrôlées et celles de l'ancre).
 //!
 //! Bibliothèque pure du cœur, sans entrées-sorties ; dépend de `mx-core` et de
 //! `mx-crypto`. Le registre ne fait que croître et sa fusion est une union. Aucune logique

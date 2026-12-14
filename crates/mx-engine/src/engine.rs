@@ -358,7 +358,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
         self.deactivated
     }
 
-    /// Équivoques détectées à l'insertion pour `author`, depuis la création.
+    /// Équivoques détectées à l'insertion pour `author`, depuis la création (hors opérations de
+    /// registre sous `_mx`, émises sans parents).
     #[must_use]
     pub fn equivocations(&self, author: &PublicKey) -> u64 {
         self.equivocations.get(author).copied().unwrap_or(0)
