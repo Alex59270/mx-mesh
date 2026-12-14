@@ -802,7 +802,8 @@ tableau) quand les écarts sont grands.
 
 ### Verdict
 
-**Deux affirmations de la version précédente (avant #156) sont invalidées.**
+**Une affirmation de la version précédente (avant #156) est invalidée, une autre n'est pas
+tranchée, et un recul est établi pour le `state` en lot de 50.**
 
 1. **L'anomalie `state2` N = 1 (#159) est toujours sans défaut de code, mais son explication par
    la machine n'est pas reconfirmée : le ralentissement ne s'est pas produit.** Rejoués en deux
@@ -813,15 +814,18 @@ tableau) quand les écarts sont grands.
    planificateur Windows reste l'explication la plus probable, mais elle ne se vérifie plus
    aujourd'hui, et l'avertissement « tout `cargo bench` sans priorité haute est inexploitable »
    n'est **pas confirmé** par ce rejeu. Le script épingle toujours : c'est la précaution à garder.
-2. **« Le moteur ajoute 2 à 3 us, 4 à 7 % en formes 0 et 2 » ne tient plus.** Sur `main`
-   (3c2a70b, #156 et #172 fusionnés) le moteur ajoute **+1,8 à +5,1 us** à l'ouverture `mx-crypto`
-   selon la séance (3 à 10 % en formes 0 et 2). Les deux séances ne donnent pas les mêmes écarts
-   (voir « Séances ») : l'écart de 2 us ne se lit pas à la décimale, mais il a augmenté, et le
-   `state` en lot de 50 a perdu un quart de son débit.
+2. **« Le moteur ajoute 2 à 3 us, 4 à 7 % en formes 0 et 2 » : non tranché.** Sur `main` (3c2a70b,
+   #156 et #172 fusionnés) le moteur ajoute +1,8 à +4,2 us en forme 0 et +2,3 à +5,1 us en forme 2,
+   selon la séance (3 à 10 %). La séance 1, hors cellules écartées (voir « Séances »), reste proche
+   de l'ancienne mesure (forme 0 : +1,8 à +3,3 us contre +2,2 à +2,8) ; la séance 2 est plus haute.
+   Comme une même cellule varie de 1 à 3 us d'une séance à l'autre sans changement de code, une
+   hausse n'est ni établie ni écartée pour les formes 0 et 2. **Seul le `state` en lot de 50 a
+   reculé, dans les deux séances** : environ 173 000 et 175 000 ops/s contre 229 000.
 
 Sur le sujet de la tranche, le résultat reste : **la signature domine en forme 0 et en forme 2
 (51 à 52 us sur 54 à 57), et seul le lot de 50 rend le moteur significatif.** Le moteur insère
-**16 200 à 18 400 ops/s en forme 0 et en forme 2**, **173 000 à 226 000 ops/s en lot de 50**
+**17 400 à 18 400 ops/s en forme 0 et en forme 2** (séance 2 ; 16 200 à 18 400 en
+séance 1, cellules écartées exclues), **173 000 à 226 000 ops/s en lot de 50**
 (12 fois plus en `obs`, 10 fois en `state`) ; la forme 2 ne gagne rien sur la forme 0 (une
 preuve = une vérification de signature entière).
 
@@ -843,7 +847,10 @@ comparaison moteur / ouverture seule.
 - Machine : windows x86_64 (10.0.26300), Intel Core i7-14700HX, 28 threads logiques,
   `rustc 1.100.0`,
   `ed25519-dalek` 3 (`fast` + `zeroize`). Banc lancé par `scripts/pin-windows.ps1` (priorité haute,
-  masque `0x5555`, coeurs performants). Rien d'autre ne tournait pendant les séances.
+  masque `0x5555`, coeurs performants). Condition visée : aucune autre charge sur la machine ; le
+  script ne le vérifie pas, et la perturbation de la séance 1 n'est pas expliquée.
+- Ancienne mesure (celle que cette section remplace) : commit `a90e22d` (banc d'insertion, #159),
+  section visible dans l'historique de `docs/RESULTATS.md`.
 - Données : contenu de 64 o ; `obs` sur `/t1/c42/obs/track/7f3a`, `state` en chaîne (chaque `state`
   a pour parent le précédent) sur `/t1/c42/state/track/7f3a` ; HLC de 2026-01-01 et `now` égal à cet
   instant ; N opérations d'un même auteur enrôlé. Forme 0 : N trames unitaires, N appels de
@@ -861,12 +868,16 @@ comparaison moteur / ouverture seule.
 
 Deux séances complètes, même commit, même commande, l'une après l'autre. **Le tableau ci-dessous
 est la séance 2, retenue après coup** parce que la séance 1 a une ligne de base visiblement
-perturbée : `obs` forme 2 a une base de 62,9 à 70,4 us (51 à 52 us partout ailleurs et dans toutes
-les séances de la tranche) avec un p99 de 111 à 138 us, d'où un « moteur plus rapide que la base »
-à N = 50 (-14 %), qui n'a pas de sens. La séance 1 donne aussi +7,9 et +8,1 us pour la forme 1 à
-N = 1, contre +3,7 et +4,2 us en séance 2. Les autres cellules de la séance 1 sont plus proches de
-l'ancienne mesure (forme 0 : +1,8 à +3,3 us). L'écart moteur / base d'une même cellule varie donc
-de 1 à 3 us d'une séance à l'autre sans changement de code, comme déjà vu en tranche 3 (2,1 à
+perturbée : **toute la cellule `obs` forme 2 l'est, moteur compris** (base de 62,9 à 70,4 us contre
+51 à 52 us partout ailleurs ; moteur de 72,3 et 74,2 us à N = 1 et 10, contre environ 55 ; p99 de la
+base de 111 à 138 us), d'où un « moteur plus rapide que la base » à N = 50 (-14 %), qui n'a pas de
+sens. Ces trois cellules sont écartées des plages des chiffres clés, comme les deux cellules de la
+forme 1 à N = 1 de la séance 1 (+7,9 et +8,1 us contre +3,7 et +4,2 us en séance 2). Les autres
+cellules de la séance 1 sont plus proches de l'ancienne mesure (forme 0 : +1,8 à +3,3 us). Les
+sorties brutes de la séance 1 ne sont pas dans le dépôt (`target/mesures/` est ignoré par git) :
+elles restent dans le `target/mesures/tranche-3` du worktree de mesure ; seule la comparaison
+ci-dessous les résume. L'écart moteur / base d'une même cellule varie donc de 1 à 3 us d'une
+séance à l'autre sans changement de code, comme déjà vu en tranche 3 (2,1 à
 6,7 us) : cause non établie. Comparaison des deux séances (us par opération, médianes) :
 
 | classe | forme | N | moteur, séance 1 | moteur, séance 2 | écart, séance 1 | écart, séance 2 |
@@ -956,10 +967,11 @@ Lecture (séances 1 et 2, médianes) :
   1,1 à 2,2 et 2,5 us. L'`obs` en lot de 50 reste proche (243 000 avant, 220 000 et 226 000
   aujourd'hui).
 - **Ce qui domine** : en forme 0 et en forme 2, la signature (51 à 52 us sur 54 à 57). En lot de
-  50, la signature est amortie à 2,3 us et décodage plus moteur (2,1 à 3,1 us) valent plus
-  qu'elle : c'est le seul régime où le moteur est un coût significatif.
-- **p99** : de 54 à 68 us pour le moteur en forme 0, 1 (N = 1) et 2 en séance 2 ; un p99 isolé se
-  lit mal (séance 1 : p99 de 107 à 138 us sur `obs` forme 2, base perturbée).
+  50, la signature est amortie à 2,3 à 2,7 us ; décodage plus moteur valent 2,0 à 2,1 us en `obs`
+  (autant qu'elle) et 3,1 à 3,3 us en `state` (plus qu'elle) : c'est le seul régime où le moteur
+  est un coût significatif.
+- **p99** : de 58 à 68 us pour le moteur en forme 0, 1 (N = 1) et 2 en séance 2 ; un p99 isolé se
+  lit mal (séance 1 : p99 de 107 à 138 us sur `obs` forme 2, cellule perturbée).
 
 ### L'anomalie `state2`, N = 1 (#159) : non reproduite
 
@@ -976,8 +988,7 @@ lot de N = 1 `state2` pendant 30 s, épinglé (`anomalie-phases-epingle.txt`) pu
   53,8 us), avec 1 appel d'auteur, 1 de nom, 2 de parent, 1 candidat chacun : une seule
   combinaison, une seule vérification. Le code n'explique donc pas 345 us.
 - Aucune marche à ~340 us n'est apparue en 2 x 30 s sans réglage. La version précédente en avait vu
-  6 sur 6 (priorité normale, après ~3 s). Ce qui a changé sur la machine n'est pas établi
-  (cette séance tourne sous Windows 10.0.26300).
+  6 sur 6 (priorité normale, après ~3 s). Ce qui a changé sur la machine n'est pas établi.
 - Conséquence : les chiffres de la PR #164 restent non fiables en valeur absolue (ils ont été
   relevés sans épinglage et ont montré la marche), mais la cause, planificateur ou autre, ne se
   rejoue plus. Le ticket #159 peut se fermer sur « cause côté machine, non reproductible
@@ -987,13 +998,14 @@ lot de N = 1 `state2` pendant 30 s, épinglé (`anomalie-phases-epingle.txt`) pu
 
 1. **Surcoût par opération** (moteur contre ouverture `mx-crypto` seule, médiane, séances 1 et 2) :
    **+1,8 à +4,2 us (3 à 8 %) en forme 0**, **+2,3 à +5,1 us (4 à 10 %) en forme 2**, +2,3 à +3,3 us
-   (36 à 52 %) en lot de 10, **+2,0 à +3,3 us (76 à 138 %) en lot de 50** (les +8 us de la forme 1 à
-   N = 1 de la séance 1 sont écartés, voir « Séances »). Le surcoût en octets sur le fil est celui
-   de
-   la tranche 2 (D-105) : cette mesure ne le change pas.
+   (36 à 52 %) en lot de 10, **+2,0 à +3,3 us (76 à 138 %) en lot de 50** (plages de
+   médianes des deux séances, **à l'exclusion** de toute la cellule `obs` forme 2 de la séance 1 et
+   des deux cellules forme 1, N = 1 de la séance 1, +7,9 et +8,1 us contre +3,7 et +4,2 us en
+   séance 2 : voir « Séances »). Le surcoût en octets sur le fil est celui de la tranche 2 (D-105) :
+   cette mesure ne le change pas.
 2. **Octets de rattrapage** : non mesurés (hors périmètre de la tranche 3, D-119). Aucun chiffre.
 3. **Délai Flash sous charge** : non mesuré (le moteur n'a pas d'ordonnanceur, tranche 5). Seul
-   le coût CPU d'une insertion est connu : 54 à 55 us en forme 0 (médiane), p99 58 à 61 us.
+   le coût CPU d'une insertion est connu : 54 à 56 us en forme 0 (médiane), p99 58 à 61 us.
 4. **Pertes et reconvergence HYDRIS seul vs avec la brique** : non mesurées (hors périmètre).
    Aucun chiffre.
 
@@ -1005,9 +1017,9 @@ lot de N = 1 `state2` pendant 30 s, épinglé (`anomalie-phases-epingle.txt`) pu
   débit d'insertion en lot porte sur le décodage et le journal, pas sur la cryptographie.
 - **La forme 2 n'accélère rien** : une preuve vérifie une signature de racine par trame, donc
   autant qu'une opération en forme 0, avec un décodage plus long.
-- **Le surcoût du moteur a augmenté depuis #156 et #172**, surtout pour le `state` en lot : voir
-  « Où va l'écart ». Cause non isolée ; un banc des étapes privées de `mx-engine` ou un profileur
-  la donnerait.
+- **Le `state` en lot de 50 a reculé depuis #156 et #172** (229 000 puis 173 000 et 175 000 ops/s,
+  dans les deux séances) ; pour les formes 0 et 2, la hausse du surcoût est non tranchée. Cause du
+  recul non isolée : un banc des étapes privées de `mx-engine` ou un profileur la donnerait.
 - **Méthode** : l'écart d'une séance à l'autre atteint 1 à 3 us sur une même cellule et une base
   peut être perturbée (séance 1, `obs` forme 2). Une seule séance ne suffit pas à lire un écart de
   2 us ; `scripts/mesures-tranche-3.sh` rejoue tout et `anomalie-phases-*.txt` garde la preuve de
