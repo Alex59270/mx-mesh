@@ -53,8 +53,15 @@ Toutes les 3 tranches **réalisées** (pas en numéros, D-052 ; ordre d'exécuti
 `docs/PLAN.md` §1) : `/improve-codebase-architecture` (nouvelles décisions + issues de
 refactor) et liste des menaces à jour, reportée dans `docs/SECURITE.md` (D-064).
 
-`docs/LIMITES.md` recense les limites connues (L-1 à L-11), la veille et l'audit : à lire au
+`docs/LIMITES.md` recense les limites connues (L-1 à L-15), la veille et l'audit : à lire au
 cadrage de chaque tranche, et à tenir à jour quand une limite est décidée ou écartée.
+
+`docs/recherche/reflexion-post-t3.md` rassemble la réflexion stratégique et technique de fin de
+tranche 3 (proposition de valeur, urgences code T3, paliers de trames, architecture T4/T5,
+classes matérielles, concurrence et séquencement) : **à lire et à re-challenger avec
+l'utilisateur** lors de la revue d'architecture post-T3 (`/improve-codebase-architecture`) et
+des cadrages `/grill-with-docs` des tranches 4, 5, 6 et suivantes (il ne décide rien seul ;
+chaque point retenu devient une décision `D-NNN` dans `docs/DECISIONS.md`).
 
 `docs/questions/` est l'archive des cadrages faits avant l'adoption de `/grill-with-docs` ;
 il n'est plus alimenté.
