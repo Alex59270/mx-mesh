@@ -12,7 +12,7 @@ use mx_crypto::{
 };
 use mx_dag::{fold_heads, parents_by_prefix, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
-use mx_registry::{Registry, RegistryError};
+use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 
 use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices, RESERVED_CELL};
 use crate::frame::{
@@ -147,7 +147,7 @@ pub enum Refusal {
     Unauthorized { author: PublicKey, hlc: Hlc },
     #[error("horloge : {0}")]
     Clock(HlcError),
-    #[error("opération de registre refusée : {0}")]
+    #[error("opération de registre refusée à la réception : {0}")]
     Registry(#[from] RegistryError),
     #[error("le parent {parent:?} n'appartient pas à l'entité {entity:?}")]
     ForeignParent { parent: OpId, entity: EntityName },
@@ -236,7 +236,7 @@ pub enum EngineError {
     Frame(#[from] FrameError),
     #[error("journal : {0}")]
     Journal(DagError),
-    #[error("opération de registre refusée : {0}")]
+    #[error("écriture de registre refusée : {0}")]
     Registry(#[from] RegistryError),
 }
 

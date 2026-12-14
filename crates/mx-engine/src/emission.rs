@@ -3,12 +3,11 @@ use mx_crypto::{
     compress, compress_proof, compress_proof_short, compress_short, name_short_id, NameDictionary,
 };
 use mx_ports::Frame;
+use mx_registry::RESERVED_CELL;
 
 use crate::frame::{
     encode_compressed_frame, encode_compressed_proof_frame, encode_envelope_frame, FrameError,
 };
-
-pub(crate) const RESERVED_CELL: &str = "_mx";
 
 /// Vrai si le dictionnaire résout l'identifiant court de `entity` en ce nom précisément :
 /// inconnu, en conflit ou pris par un autre nom, il faut envoyer le nom complet.
