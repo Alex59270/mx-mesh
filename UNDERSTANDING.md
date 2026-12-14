@@ -41,7 +41,9 @@ Common tools (synchronised databases, message queues) assume a reachable server 
 | **Logical clock** | Orders events even when clocks drift; this is not proof of date | HLC (hybrid logical clock) | `crates/mx-core/src/hlc.rs` |
 | **Key registry** | List of authorised keys: enrolments and revocations signed by administration keys (`key_fingerprint`, D-098; `author_candidates`, D-085) | Growing set (simple CRDT) | `crates/mx-registry/src/lib.rs` |
 | **Revocation horizon** | After a key is captured, its writes before an instant stay valid; its later writes are rejected everywhere | — | `mx-registry` (D-028) |
-| **Causal log** | Each `state` cites the writes it knew: we know who wrote after whom | DAG per entity | `mx-dag` (slice 3) |
+| **Causal log** | Each `state` cites the writes it knew: we know who wrote after whom. A write whose causes are missing waits, and the node asks for them | DAG per entity, bounded waiting buffers | `crates/mx-dag/src/lib.rs`, `crates/mx-store-mem/src/lib.rs` (D-116, D-123) |
+| **Node engine** | A node is a machine that receives events and returns actions; the same seed replays the same run | State machine with no I/O, deterministic simulation | `crates/mx-engine/src/engine.rs`, `crates/mx-sim/src/lib.rs` (D-114, D-120) |
+| **Equivocation** | One key writing two parallel branches: sign of a copied or captured key; counted in slice 3, not yet punished | — | `mx-dag` (`insert_detecting`), `mx-engine` (D-118) |
 | **Conflict-free merge** | Two concurrent writes merge the same way on every node | CRDT (LWW, OR-map, OR-set by deltas) | `mx-crdt` (slice 4) |
 | **Priorities** | `Flash` > `Immediate` > `Routine`: the urgent goes first | Strict priority with reserve | `mx-sched` (slice 5) |
 | **Custody** | "Custodian" nodes keep and re-emit `state` data: data does not die with its author | Custody by k custodians | `mx-custody` (slices 5 to 7) |
@@ -105,11 +107,20 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 |---|---|---|
 | 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
 | 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | done: the target is met in compressed form (`docs/RESULTATS.md`), and format v1 is **frozen** (git tag `format-v1`, `docs/FORMAT.md` §10) |
-| 3 | Log, minimal engine and simulator | in progress: causal `state` log, in-memory store, local write and receive paths, framed messages, compressed-form reception, two-node simulation, the missing-parent request frame and the bounded waiting buffer are present. Still to come: see the open issues of the `Tranche 3` milestone (waiting and retries, reasoned refusals, compressed forms and the lost-parents scenario); the insertion measurement is under review. |
+| 3 | Log, minimal engine and simulator | done: causal log, in-memory store, minimal engine (local write, reception of every form, waiting and parents requests, reasoned refusals), minimal deterministic simulator and its scenarios (lost parents, captured key, name load). Not done, by design: the engine does not relay, and a lost last operation with no descendant waits for slice 6 reconciliation (D-126). Insertion measurement: `docs/RESULTATS.md`, section « Tranche 3 ». |
 | 4 to 6 | CRDT, priorities and custody, reconciliation and extended simulator | to come |
 | 11, 7, 8 | Link supervision, disk storage, Zenoh transport | to come |
 | 9, 13, 14, 15 | Facade and HYDRIS, real network bench, HYDRIS measurement, polish | to come |
 | 10 | Conditional FEC | not triggered; only planned if tranche 6 meets the loss/retransmission criterion, then after tranche 11 (D-067) |
+
+**What slice 3 teaches** (course chapters 6 and 7; the choices are in D-114 to D-128, not repeated here, D-111):
+
+- A node is a **machine without I/O**: events go in (a local write, a frame, a clock tick), actions come out (frames to send, updates to publish).
+- The log **never holds a write whose causes are missing**. Such a write waits in a small buffer, and the node asks the neighbour that sent it for what is missing, a bounded number of times.
+- Every received write goes through **the same gates** (strict decoding, signature, authorised key, clock, log) and the answer is always a **reason**, never a silent drop.
+- Waiting is **bounded** everywhere, so a captured key cannot fill the memory; **equivocation** (one key, two parallel branches) is counted, not yet punished.
+- A **deterministic simulator** replays a lossy network from a seed: a bug is an issue with its seed.
+- Limit kept on purpose: a last write lost with no descendant is only caught by slice 6 reconciliation (D-126).
 
 Tranche 9 also brings a direct CoT adapter, separate from HYDRIS: it links a TAK/CoT system to mx without going through HYDRIS (D-125).
 

@@ -89,8 +89,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-007 : `obs` hors du DAG causal
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; coalescence des `obs` à faire en
-  tranche 3
+- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; coalescence des `obs` faite en
+  tranche 3 (#191)
 - **Contexte** : `obs` tolère la perte. Si une observation avait des parents, perdre une
   observation obligerait à la récupérer pour appliquer les suivantes, ce qui contredit
   la sémantique de dernière valeur.
