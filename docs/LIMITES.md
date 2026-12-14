@@ -175,7 +175,8 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 
 **Statut (D-089, 2026-12-01) : close pour la tranche 2.** mx v1 ne chiffre pas. Les pistes 1
 et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (`docs/INTEGRATION.md`
-§9), la menace est inscrite (`docs/SECURITE.md`, M-1). La piste 2 est reportée à la tranche 15 : ce sera une nouvelle version d'enveloppe (D-108).
+§9), la menace est inscrite (`docs/SECURITE.md`, M-1). La piste 2 est reportée à la tranche 15 :
+ce sera une nouvelle version d'enveloppe (D-108).
 
 1. Faire d'un chiffrement **par lien** (clé de réseau) un prérequis de déploiement, au même
    titre que R-8 ; mesurer son coût (de l'ordre de 16 o de tag par trame, estimation).
@@ -354,7 +355,7 @@ l'errata de la RFC 8032 sont dans les tests de `mx-crypto`.
 - Ditto : CRDT pair à pair sur BLE, Wi-Fi Aware et réseaux ad hoc ; produit fermé
   [DITTO-MESH]. Affirmations commerciales.
 
-**Constat.** BLAKE3 ne figure dans aucun référentiel FIPS (R-9) ; il sert à l'`OpId` et au
+**Constat.** BLAKE3 ne figure dans aucun référentiel FIPS (R-9) ; il sert à l'`OpId` et au <!-- historique: D-087 -->
 Merkle, donc en changer change tous les identifiants. Ed25519 figure dans FIPS 186-5
 (connaissance générale, à vérifier pour le référentiel visé).
 
@@ -365,7 +366,7 @@ reconnu.
 **Piste.** Décider avant le gel du format si l'`OpId` doit utiliser SHA-256 (ou SHA-3) pour
 garder une voie FIPS sans changer de version plus tard.
 
-**Statut final (gel du format v1, 2026-12-08) : traitée pour le format.** SHA-256 remplace BLAKE3
+**Statut final (gel du format v1, 2026-12-08) : traitée pour le format.** SHA-256 remplace BLAKE3 <!-- historique: D-087 -->
 pour l'`OpId`, le Merkle et les empreintes (D-087), avant le gel : la voie FIPS reste ouverte sans
 changer de version ; Ed25519 est dans FIPS 186-5. Le chiffrement, qui manquait aussi, est un
 prérequis de déploiement (D-089, D-097) ; le référentiel visé reste à vérifier.
@@ -386,15 +387,15 @@ peut fabriquer une opération « vérifiée ».
 déplacer `VerifiedOp` dans `mx-crypto`) ; à défaut, un contrôle `xtask` qui interdit l'appel
 hors de `mx-crypto` et des tests.
 
-**Statut.** Traitée par D-035, constat de D-114 : `xtask check-deps` (`xtask/src/calls.rs`) refuse tout appel à
-`assume_verified` hors de `mx-crypto/src` et du code de test. Le type scellé reste possible
-si ce contrôle se révèle insuffisant.
+**Statut.** Traitée par D-035, constat de D-114 : `xtask check-deps` (`xtask/src/calls.rs`) refuse
+tout appel à `assume_verified` hors de `mx-crypto/src` et du code de test. Le type scellé reste
+possible si ce contrôle se révèle insuffisant.
 
 ## L-11 : un hook `PreToolUse` qui échoue laisse passer l'outil
 
 **Constat.** Si `xtask guard-hook` échoue (compilation, délai de 60 s), Claude Code laisse
-passer l'outil (comportement par défaut, gardé sur décision de l'utilisateur). **Conséquence.** Seul le second
-filet, `permissions.deny` de `.claude/settings.json`, reste actif.
+passer l'outil (comportement par défaut, gardé sur décision de l'utilisateur). **Conséquence.**
+Seul le second filet, `permissions.deny` de `.claude/settings.json`, reste actif.
 
 ## L-12 : le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell
 
@@ -449,7 +450,8 @@ complémentaire : un index par entité dans le port `Store`.
 - Vérification stricte, sans `verify_batch` (D-079), conforme aux recommandations [EDDSA-TAMING].
 - Arbre de Merkle à séparation de domaine, à l'abri de CVE-2012-2459 (D-020).
 - DAG de hachages : convergence même avec des nœuds byzantins [BFT-CRDT].
-- Zenoh : environ 5 o d'en-tête minimal annoncés [ZENOH-OVERHEAD] ; mesuré 10 à 65 o, trame de lien de 242 o pour le cas de référence (`docs/RESULTATS.md`, D-106).
+- Zenoh : environ 5 o d'en-tête minimal annoncés [ZENOH-OVERHEAD] ; mesuré 10 à 65 o, trame de
+  lien de 242 o pour le cas de référence (`docs/RESULTATS.md`, D-106).
 - Les zones grises sont déjà documentées (R-1 à R-15) : ce document les complète.
 
 ## Veille : briques existantes par limite
@@ -468,7 +470,7 @@ récentes à confirmer sur leurs pages officielles).
 | L-6 | FN-DSA 666 o, ML-DSA 2 420 o ; LMS/XMSS dangereux (état de clé copié sur un nœud capturé) | inadapté ; seule voie : signer la racine des lots |
 | L-7 | Rateless IBLT : ≈ 1,35 × le nombre de différences, ≈ un demi aller-retour | ajouter comme ligne de base en tranche 6 |
 | L-8 | ZIP-215 (seule règle entièrement spécifiée) | à étudier : accepte des encodages non canoniques, vérifier l'effet sur l'`OpId` |
-| L-9 | SHA-256 pour l'`OpId` et le Merkle (même taille que BLAKE3) ; Ed25519 est dans FIPS 186-5 | adopter avant le gel si une voie FIPS est voulue |
+| L-9 | SHA-256 pour l'`OpId` et le Merkle (même taille que BLAKE3 <!-- historique: D-087 -->) ; Ed25519 est dans FIPS 186-5 | adopter avant le gel si une voie FIPS est voulue |
 | L-10 | Champ privé, constructeur dans le crate qui vérifie | adopter |
 
 ## Veille : projets concurrents
@@ -494,9 +496,9 @@ faire du surcoût par trame, comparé à Meshtastic signé et à iroh-docs, une 
 ## Audit : questionnaire de Heilmeier (2026-11-30)
 
 Verdict d'un examinateur (agent) : **continuer sous condition jusqu'au gel du format v1, puis
-décision formelle** (condition levée au gel : cible D-080 atteinte, D-097) ; confiance moyenne. Questions sans réponse : coût et durée ; aucun
-critère d'abandon. Si la mesure invalide la niche : pivoter vers une spécification ouverte
-avec mesures publiées, ou contribuer à p2panda ou iroh-docs.
+décision formelle** (condition levée au gel : cible D-080 atteinte, D-097) ; confiance moyenne.
+Questions sans réponse : coût et durée ; aucun critère d'abandon. Si la mesure invalide la niche :
+pivoter vers une spécification ouverte avec mesures publiées, ou contribuer à p2panda ou iroh-docs.
 
 Questions ouvertes au porteur, à trancher au cadrage de la tranche 2 :
 

@@ -6,7 +6,8 @@
 > authentifiés, D-053) seront reportées à la première revue d'architecture. Les entrées
 > ci-dessous sont celles que D-089, D-093, D-107 et D-113 ont déjà décidées.
 
-Les menaces sont numérotées M-n, dans l'ordre d'inscription. Chaque entrée donne : la menace, ce que mx fait, ce qui est reporté.
+Les menaces sont numérotées M-n, dans l'ordre d'inscription. Chaque entrée donne : la menace, ce
+que mx fait, ce qui est reporté.
 
 ## M-1 : analyse de trafic sur les identifiants courts (D-089)
 
