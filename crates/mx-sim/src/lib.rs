@@ -120,13 +120,17 @@ fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
     seed
 }
 
-fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> Result<VerifiedOp, SimError> {
+fn enrolment_content(target: &PublicKey) -> Result<(EntityName, Vec<u8>), SimError> {
     let mut content = Map::new();
     content.insert(Value::Unsigned(0), Value::Unsigned(0));
     content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
     let name =
         format!("/{THEATRE}/_mx/state/key/{}", key_fingerprint(target)).parse::<EntityName>()?;
-    let payload = Value::Map(content).encode()?;
+    Ok((name, Value::Map(content).encode()?))
+}
+
+fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> Result<VerifiedOp, SimError> {
+    let (name, payload) = enrolment_content(target)?;
     let op = Operation::new(
         name,
         Vec::<OpId>::new(),
@@ -146,15 +150,48 @@ impl Simulation {
     ///
     /// [`SimError`] si le registre refuse un enrôlement.
     pub fn new(seed: u64, nodes: usize) -> Result<Self, SimError> {
+        Self::build(seed, nodes, None)
+    }
+
+    /// Comme [`Simulation::new`], mais le nœud `administrator` signe avec la clé de
+    /// l'administrateur : sa clé n'est enrôlée dans aucun registre, et il peut écrire les
+    /// opérations de registre ([`Simulation::enrol`]). Les clés et la graine des autres nœuds
+    /// sont celles de [`Simulation::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `administrator` n'est pas un nœud ; [`SimError::Registry`].
+    pub fn with_administrator(
+        seed: u64,
+        nodes: usize,
+        administrator: usize,
+    ) -> Result<Self, SimError> {
+        if administrator >= nodes {
+            return Err(SimError::NoSuchNode(administrator));
+        }
+        Self::build(seed, nodes, Some(administrator))
+    }
+
+    fn build(seed: u64, nodes: usize, administrator: Option<usize>) -> Result<Self, SimError> {
         let mut rng = SplitMix64::new(seed);
-        let admin = Ed25519Signer::from_seed(seed_from(&mut rng));
+        let admin_seed = seed_from(&mut rng);
+        let admin = Ed25519Signer::from_seed(admin_seed);
         let signers: Vec<Ed25519Signer> = (0..nodes)
-            .map(|_| Ed25519Signer::from_seed(seed_from(&mut rng)))
+            .map(|index| {
+                let node_seed = seed_from(&mut rng);
+                Ed25519Signer::from_seed(if administrator == Some(index) {
+                    admin_seed
+                } else {
+                    node_seed
+                })
+            })
             .collect();
         let keys: Vec<PublicKey> = signers.iter().map(Signer::public_key).collect();
         let enrolments = keys
             .iter()
-            .map(|key| enrolment(&admin, key))
+            .enumerate()
+            .filter(|(index, _)| administrator != Some(*index))
+            .map(|(_, key)| enrolment(&admin, key))
             .collect::<Result<Vec<_>, _>>()?;
         let mut built = Vec::with_capacity(nodes);
         for (signer, key) in signers.into_iter().zip(keys) {
@@ -267,6 +304,51 @@ impl Simulation {
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
         let now = self.now;
         self.apply(node, Event::LocalWrite { write, now })
+    }
+
+    /// Fait écrire par `node` l'enrôlement de `target`, qui part sur ses liens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si `node` ne détient pas la clé de
+    /// l'administrateur (le moteur refuse alors l'écriture sous `_mx`).
+    pub fn enrol(&mut self, node: usize, target: &PublicKey) -> Result<(), SimError> {
+        let (entity, payload) = enrolment_content(target)?;
+        self.write(
+            node,
+            LocalWrite {
+                entity,
+                priority: Priority::Flash,
+                payload,
+            },
+        )
+    }
+
+    /// Remet à `node` une trame venue de hors de la simulation, par son lien `link`, à
+    /// l'instant virtuel courant.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`].
+    pub fn inject(&mut self, node: usize, link: LinkId, frame: Frame) -> Result<(), SimError> {
+        if node >= self.nodes.len() {
+            return Err(SimError::NoSuchNode(node));
+        }
+        let now = self.now;
+        self.trace.push(TraceEntry::Delivered {
+            at: now,
+            node,
+            link,
+            len: frame.bytes.len(),
+        });
+        self.apply(
+            node,
+            Event::FrameReceived {
+                from: link,
+                frame,
+                now,
+            },
+        )
     }
 
     /// Fait avancer le temps virtuel jusqu'à `until` en livrant, dans l'ordre, les trames

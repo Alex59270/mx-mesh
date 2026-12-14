@@ -1,6 +1,7 @@
-use mx_core::{Hlc, Millis, Priority, UnixMillis};
-use mx_crypto::OpenError;
-use mx_ports::{EntityUpdate, LocalWrite};
+use mx_core::{Hlc, Millis, Operation, Priority, UnixMillis};
+use mx_crypto::{seal, Ed25519Signer, OpenError};
+use mx_engine::{encode_envelope_frame, Ingestion, LinkId, Refusal};
+use mx_ports::{EntityUpdate, LocalWrite, Signer};
 use mx_sim::{SimError, Simulation, TraceEntry, START};
 use mx_transport_sim::{LinkParams, Permille};
 
@@ -239,4 +240,95 @@ fn a_merge_after_a_fork_converges_within_the_default_frame_budget() {
         let last = sim.published(node).last().expect("publication");
         assert_eq!(last.value, vec![3; 32], "nœud {node}");
     }
+}
+
+fn author_frame(seed: [u8; 32], payload: u8) -> (mx_core::PublicKey, mx_ports::Frame) {
+    let author = Ed25519Signer::from_seed(seed);
+    let op = Operation::new(
+        ENTITY.parse().expect("nom conforme"),
+        Vec::new(),
+        Hlc::from_raw(START.0 << 16),
+        author.public_key(),
+        Priority::Routine,
+        vec![payload; 32],
+    )
+    .expect("obs sans parent");
+    let frame = encode_envelope_frame(&seal(&op, &author).expect("auteur du signataire"), 200)
+        .expect("tient");
+    (author.public_key(), frame)
+}
+
+fn ingestions(sim: &Simulation, node: usize) -> Vec<&Ingestion> {
+    sim.trace()
+        .iter()
+        .filter_map(|entry| match entry {
+            TraceEntry::Ingested {
+                node: at,
+                ingestion,
+                ..
+            } if *at == node => Some(ingestion),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_author_enrolled_by_the_administrator_on_a_is_accepted_on_b_after_being_refused() {
+    let mut sim = Simulation::with_administrator(1, 2, 0).expect("simulation");
+    sim.connect(0, 1, params(5, 0)).expect("lien");
+    let (author, frame) = author_frame([0x42; 32], 7);
+
+    sim.inject(1, LinkId(0), frame.clone()).expect("injection");
+    assert_eq!(
+        ingestions(&sim, 1),
+        [&Ingestion::Refused(Refusal::Unauthorized {
+            author,
+            hlc: Hlc::from_raw(START.0 << 16),
+        })]
+    );
+    assert!(sim.published(1).is_empty());
+
+    sim.enrol(0, &author).expect("enrôlement");
+    sim.run_until_idle().expect("exécution");
+    assert!(matches!(
+        ingestions(&sim, 1).last(),
+        Some(Ingestion::Inserted(_))
+    ));
+    assert!(sim.published(1).is_empty());
+
+    sim.inject(1, LinkId(0), frame).expect("injection");
+    assert!(matches!(
+        ingestions(&sim, 1).last(),
+        Some(Ingestion::Inserted(_))
+    ));
+    assert_eq!(sim.published(1).len(), 1);
+}
+
+#[test]
+fn only_the_administrator_node_can_write_an_enrolment() {
+    let mut sim = Simulation::with_administrator(1, 2, 0).expect("simulation");
+    let target = Ed25519Signer::from_seed([0x42; 32]).public_key();
+    let refused = sim.enrol(1, &target);
+    assert!(matches!(
+        refused,
+        Err(SimError::Engine(mx_engine::EngineError::Registry(_)))
+    ));
+    assert_eq!(sim.enrol(2, &target), Err(SimError::NoSuchNode(2)));
+    assert_eq!(
+        Simulation::with_administrator(1, 2, 2).err(),
+        Some(SimError::NoSuchNode(2))
+    );
+    assert_eq!(
+        sim.inject(2, LinkId(0), mx_ports::Frame { bytes: Vec::new() }),
+        Err(SimError::NoSuchNode(2))
+    );
+}
+
+#[test]
+fn the_other_nodes_keep_their_keys_when_a_node_holds_the_administrator_key() {
+    let plain = Simulation::new(1, 3).expect("simulation");
+    let with_admin = Simulation::with_administrator(1, 3, 1).expect("simulation");
+    assert_eq!(plain.key(0), with_admin.key(0));
+    assert_eq!(plain.key(2), with_admin.key(2));
+    assert_ne!(plain.key(1), with_admin.key(1));
 }

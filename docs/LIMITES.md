@@ -30,6 +30,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle ; **traitée** par `check-deps` (D-035) | 3 |
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
 | L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
+| L-13 | La réponse à une demande de parents n'est pas plafonnée par pair | faible | nouvelle (#177) ; **reportée** | 6, 11 |
+| L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **reportée** | 5 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -400,7 +402,30 @@ filet, `permissions.deny` de `.claude/settings.json`, reste actif.
 (variable, concaténation, base64). **Conséquence.** `permissions.deny` et la relecture
 restent les autres filets ; le filet refuse aussi à tort `gh pr list --search merge`.
 
+## L-13 : la réponse à une demande de parents n'est pas plafonnée par pair
+
+**Constat.** Un nœud qui reçoit une demande de parents (FORMAT §11, D-123) parcourt son
+journal pour chaque préfixe demandé et renvoie une trame par opération trouvée. Le coût
+d'une demande est borné (8 références au plus), mais rien ne limite le nombre de demandes
+qu'un pair peut envoyer, ni le nombre de réponses émises vers lui. **Conséquence.** Un pair
+enrôlé mais défaillant ou hostile peut faire travailler un voisin et occuper le lien radio
+en répétant ses demandes. Relevé à la relecture de #177 (#171). Piste : un plafond de
+réponses par pair et par fenêtre de temps, avec la supervision de lien (tranche 11) ou la
+réconciliation (tranche 6).
+
 ---
+
+## L-14 : une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale
+
+**Constat.** Une opération de registre admet au plus 3 parents (D-091). Quand une entité
+`_mx` a plus de 3 têtes concurrentes, l'écriture locale de l'administrateur replie les têtes
+par des opérations de fusion à contenu vide, que `fold_heads` produit hors de
+`stage_registry` : elles sont insérées localement, mais `Registry::admit` les refuse chez les
+pairs (contenu invalide), et l'opération d'administration finale y reste en attente de ses
+parents. **Conséquence.** Panne de vivacité, pas de sûreté : aucune opération non autorisée
+n'est admise, mais l'enrôlement ou la révocation visé n'arrive pas chez les pairs. Relevé à
+la relecture de #189. Pas de correction dans le code ; à reprendre avec le seuil k sur n de
+la tranche 5 (D-113).
 
 ## Ce qui résiste
 
