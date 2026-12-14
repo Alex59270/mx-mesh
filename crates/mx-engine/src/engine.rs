@@ -288,7 +288,8 @@ pub struct Engine<S, G> {
     signer: G,
     registry: Registry,
     names: NameDictionary,
-    active_entities: BTreeMap<EntityName, UnixMillis>,
+    active_entities: BTreeMap<EntityName, ActiveEntity>,
+    name_stamp: u64,
     config: EngineConfig,
     links: BTreeSet<LinkId>,
     clock: Hlc,
@@ -310,6 +311,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             registry,
             names: NameDictionary::new(config.name_dictionary_capacity),
             active_entities: BTreeMap::new(),
+            name_stamp: 0,
             config,
             links: BTreeSet::new(),
             clock: Hlc::default(),
@@ -546,23 +548,38 @@ impl<S: Store, G: Signer> Engine<S, G> {
 
     fn learn_name(&mut self, entity: &EntityName, now: UnixMillis) {
         self.names.learn(entity);
+        self.name_stamp = self.name_stamp.saturating_add(1);
         let due = UnixMillis(now.0.saturating_add(self.config.entity_inactivity.0));
-        self.active_entities.insert(entity.clone(), due);
+        self.active_entities.insert(
+            entity.clone(),
+            ActiveEntity {
+                due,
+                stamp: self.name_stamp,
+            },
+        );
+        if self.active_entities.len() > self.config.name_dictionary_capacity.get() {
+            if let Some(victim) = self
+                .active_entities
+                .iter()
+                .min_by_key(|(_, entry)| entry.stamp)
+                .map(|(name, _)| name.clone())
+            {
+                self.active_entities.remove(&victim);
+            }
+        }
     }
 
     fn deactivate_inactive(&mut self, now: UnixMillis) {
-        let mut expired = Vec::new();
-        for (entity, &due) in &self.active_entities {
-            if due <= now {
-                expired.push(entity.clone());
+        let mut inactive = Vec::new();
+        for (entity, entry) in &self.active_entities {
+            if entry.due <= now {
+                inactive.push(entity.clone());
             }
         }
-        for entity in expired {
+        for entity in inactive {
             self.active_entities.remove(&entity);
-            if short_name_suffices(&self.names, &entity) {
-                self.names.deactivate(&entity);
-                self.deactivated = self.deactivated.saturating_add(1);
-            }
+            self.names.deactivate(&entity);
+            self.deactivated = self.deactivated.saturating_add(1);
         }
     }
 
@@ -924,6 +941,12 @@ impl<S: Store, G: Signer> Engine<S, G> {
 struct Admitted {
     clock: Hlc,
     registry: Option<Registry>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveEntity {
+    due: UnixMillis,
+    stamp: u64,
 }
 
 #[derive(Debug)]

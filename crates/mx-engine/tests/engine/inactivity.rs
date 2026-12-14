@@ -256,6 +256,42 @@ fn an_entity_evicted_while_active_is_not_counted_as_deactivated_on_tick() {
 }
 
 #[test]
+fn active_eviction_removes_the_oldest_learned_entity_and_keeps_capacity_entries() {
+    let mut engine = engine_with(|config| {
+        config.name_dictionary_capacity = NonZeroUsize::new(2).expect("non nul");
+    });
+    let start = NOW.0;
+    deliver(&mut engine, full_frame(&obs(ENTITY_A, 0)), start);
+    deliver(&mut engine, full_frame(&obs(ENTITY_B, 1)), start + 100);
+    // Rafraîchit A : B devient la plus ancienne au sens du dernier apprentissage.
+    deliver(&mut engine, full_frame(&obs(ENTITY_A, 2)), start + 200);
+    // C fait déborder la capacité 2 : B est évincée, A et C restent suivies.
+    deliver(&mut engine, full_frame(&obs(ENTITY_C, 3)), start + 300);
+
+    tick(&mut engine, start + 100 + INACTIVITY);
+    assert_eq!(engine.deactivated(), 0);
+
+    tick(&mut engine, start + 200 + INACTIVITY);
+    assert_eq!(engine.deactivated(), 1);
+
+    tick(&mut engine, start + 300 + INACTIVITY);
+    assert_eq!(engine.deactivated(), 2);
+}
+
+#[test]
+fn filling_the_dictionary_to_exact_capacity_keeps_every_entity_tracked() {
+    let mut engine = engine_with(|config| {
+        config.name_dictionary_capacity = NonZeroUsize::new(2).expect("non nul");
+    });
+    let start = NOW.0;
+    deliver(&mut engine, full_frame(&obs(ENTITY_A, 0)), start);
+    deliver(&mut engine, full_frame(&obs(ENTITY_B, 1)), start + 100);
+
+    tick(&mut engine, start + 100 + INACTIVITY);
+    assert_eq!(engine.deactivated(), 2);
+}
+
+#[test]
 fn a_refused_or_waiting_frame_does_not_push_back_deactivation() {
     let mut engine = engine_with(|_| {});
     let start = NOW.0;

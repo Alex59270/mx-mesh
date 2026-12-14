@@ -84,8 +84,10 @@ pub enum TraceEntry {
         node: usize,
         ingestion: Ingestion,
     },
-    /// Un `Tick` remis au moteur du nœud.
-    Ticked { at: UnixMillis, node: usize },
+    Ticked {
+        at: UnixMillis,
+        node: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -453,8 +455,7 @@ impl Simulation {
                 .and_then(|held| held.engine.next_deadline())
                 .is_some_and(|deadline| deadline.0 <= now.0);
             if due {
-                self.trace.push(TraceEntry::Ticked { at: now, node });
-                self.apply(node, Event::Tick { now })?;
+                self.tick(node)?;
             }
         }
         Ok(())
