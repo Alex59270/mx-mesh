@@ -69,14 +69,9 @@ pub(crate) fn name(theatre: &str, key: &PublicKey) -> String {
     format!("/{theatre}/_mx/state/key/{}", fingerprint_hex(key))
 }
 
-/// Entrée `2: clé` (32 octets bruts) du contenu.
-fn key_entry(key: &PublicKey) -> Vec<u8> {
-    [&[0x02, 0x58, 0x20], key.0.as_slice()].concat()
-}
-
 /// Contenu d'un enrôlement : `{0: 0, 2: clé}`.
 pub(crate) fn enrol_payload(key: &PublicKey) -> Vec<u8> {
-    [&[0xa2, 0x00, 0x00], key_entry(key).as_slice()].concat()
+    mx_registry::enrolment_payload(key).expect("contenu d'enrôlement encodable")
 }
 
 /// Une opération de registre que l'on peut dégrader champ par champ.
@@ -117,24 +112,8 @@ pub(crate) fn revocation(target: Key, horizon: u64) -> Draft {
 }
 
 pub(crate) fn revocation_of(key: &PublicKey, horizon: u64) -> Draft {
-    let mut payload = vec![0xa3, 0x00, 0x01, 0x01];
-    match horizon {
-        0..=23 => payload.push(u8::try_from(horizon).expect("tient sur 5 bits")),
-        24..=0xff => payload.extend([0x18, u8::try_from(horizon).expect("un octet")]),
-        0x100..=0xffff => {
-            payload.push(0x19);
-            payload.extend(u16::try_from(horizon).expect("deux octets").to_be_bytes());
-        }
-        0x1_0000..=0xffff_ffff => {
-            payload.push(0x1a);
-            payload.extend(u32::try_from(horizon).expect("quatre octets").to_be_bytes());
-        }
-        _ => {
-            payload.push(0x1b);
-            payload.extend(horizon.to_be_bytes());
-        }
-    }
-    payload.extend(key_entry(key));
+    let payload = mx_registry::revocation_payload(key, Hlc::from_raw(horizon))
+        .expect("contenu de révocation encodable");
     Draft {
         payload,
         ..enrolment_of(key)

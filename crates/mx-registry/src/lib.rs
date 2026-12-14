@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{
-    AuthorFingerprint, CodecError, DataClass, EntityName, Hlc, NameError, Priority, PublicKey,
+    AuthorFingerprint, CodecError, DataClass, EntityName, Hlc, Map, NameError, Priority, PublicKey,
     Value, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, key_fingerprint, KeyError, KeyFingerprint, UsableKey};
@@ -91,6 +91,24 @@ pub struct Registry {
     revocations: BTreeMap<PublicKey, Hlc>,
 }
 
+/// Mise à jour pré-validée par [`Registry::validate`], applicable en place par
+/// [`Registry::apply`] sans cloner le registre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistryUpdate(UpdateKind);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateKind {
+    Enrolment {
+        target: PublicKey,
+        author: PublicKey,
+        hlc: Hlc,
+    },
+    Revocation {
+        target: PublicKey,
+        horizon: Hlc,
+    },
+}
+
 enum Content {
     Enrolment(PublicKey),
     Revocation(PublicKey, Hlc),
@@ -118,17 +136,8 @@ impl Registry {
         theatre: &str,
         anchor: impl IntoIterator<Item = PublicKey>,
     ) -> Result<Self, RegistryError> {
-        if theatre.len() > MAX_THEATRE_LEN {
-            return Err(RegistryError::TheatreTooLong {
-                max: MAX_THEATRE_LEN,
-                found: theatre.len(),
-            });
-        }
-        // Seul le théâtre est jugé ici : l'empreinte est un remplissage.
-        let probe = key_fingerprint(&PublicKey([0; 32]));
-        format!("/{theatre}/{RESERVED_CELL}/state/{KEY_TYPE}/{probe}")
-            .parse::<EntityName>()
-            .map_err(RegistryError::InvalidTheatre)?;
+        // Seul le théâtre est jugé ici : la clé nulle sert de remplissage.
+        key_entity_name(theatre, &PublicKey([0; 32]))?;
         Ok(Self {
             theatre: theatre.to_owned(),
             anchor: anchor.into_iter().collect(),
@@ -137,7 +146,8 @@ impl Registry {
         })
     }
 
-    /// Fait entrer une opération d'enrôlement ou de révocation. Les `parents` sont ignorés.
+    /// Valide une opération d'enrôlement ou de révocation sans modifier le registre. Les `parents`
+    /// sont ignorés.
     ///
     /// Nom, classe, priorité, auteur et contenu attendus : `docs/FORMAT.md` §9.
     ///
@@ -151,7 +161,7 @@ impl Registry {
     /// [`RegistryError::Key`] (clé visée faible ou illisible) et
     /// [`RegistryError::AdministrationKey`] (enrôlement seulement : une révocation peut la
     /// viser).
-    pub fn admit(&mut self, op: &VerifiedOp) -> Result<(), RegistryError> {
+    pub fn validate(&self, op: &VerifiedOp) -> Result<RegistryUpdate, RegistryError> {
         let op = op.op();
         let name = op.id();
         if name.theatre() != self.theatre {
@@ -185,10 +195,40 @@ impl Registry {
                 if self.anchor.contains(&target) {
                     return Err(RegistryError::AdministrationKey(target));
                 }
-                self.keep_enrolment(target, op.author(), op.hlc());
+                Ok(RegistryUpdate(UpdateKind::Enrolment {
+                    target,
+                    author: op.author(),
+                    hlc: op.hlc(),
+                }))
             }
-            Content::Revocation(_, horizon) => self.keep_revocation(target, horizon),
+            Content::Revocation(_, horizon) => {
+                Ok(RegistryUpdate(UpdateKind::Revocation { target, horizon }))
+            }
         }
+    }
+
+    /// Applique en place une mise à jour obtenue via [`Registry::validate`].
+    pub fn apply(&mut self, update: RegistryUpdate) {
+        match update.0 {
+            UpdateKind::Enrolment {
+                target,
+                author,
+                hlc,
+            } => self.keep_enrolment(target, author, hlc),
+            UpdateKind::Revocation { target, horizon } => self.keep_revocation(target, horizon),
+        }
+    }
+
+    /// Fait entrer une opération d'enrôlement ou de révocation. Les `parents` sont ignorés.
+    ///
+    /// Équivalent à [`Registry::validate`] suivi de [`Registry::apply`].
+    ///
+    /// # Errors
+    ///
+    /// Mêmes erreurs que [`Registry::validate`].
+    pub fn admit(&mut self, op: &VerifiedOp) -> Result<(), RegistryError> {
+        let update = self.validate(op)?;
+        self.apply(update);
         Ok(())
     }
 
@@ -246,16 +286,28 @@ impl Registry {
         self.anchor.contains(key)
     }
 
-    /// Clés enrôlées dont l'empreinte d'auteur est `fingerprint`, en ordre croissant ; vide si
-    /// aucune. Révocations et horizons ne sont pas consultés : l'autorisation reste à
-    /// [`Registry::is_authorized`].
+    /// Vrai si `author` est connue du registre (clé d'administration de l'ancre ou clé enrôlée),
+    /// en O(log N) sans empreinte ni allocation. Révocations et horizons ne sont pas consultés.
+    #[must_use]
+    pub fn knows_author(&self, author: &PublicKey) -> bool {
+        self.anchor.contains(author) || self.enrolments.contains_key(author)
+    }
+
+    /// Clés connues (enrôlées ou d'administration de l'ancre) dont l'empreinte d'auteur est
+    /// `fingerprint`, en ordre croissant ; vide si aucune. Révocations et horizons ne sont pas
+    /// consultés : l'autorisation reste à [`Registry::is_authorized`] (toujours fausse pour une
+    /// clé d'administration hors de la cellule réservée).
     #[must_use]
     pub fn author_candidates(&self, fingerprint: AuthorFingerprint) -> Vec<PublicKey> {
-        self.enrolments
-            .keys()
+        let mut candidates: Vec<PublicKey> = self
+            .anchor
+            .iter()
+            .chain(self.enrolments.keys())
             .filter(|key| author_fingerprint(key) == fingerprint)
             .copied()
-            .collect()
+            .collect();
+        candidates.sort_unstable();
+        candidates
     }
 
     fn keep_enrolment(&mut self, target: PublicKey, author: PublicKey, hlc: Hlc) {
@@ -321,4 +373,83 @@ fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
 fn check_usable(key: PublicKey) -> Result<(), RegistryError> {
     UsableKey::try_from(key)?;
     Ok(())
+}
+
+/// Nom d'entité de registre `/{theatre}/_mx/state/key/{empreinte}` pour `target`.
+///
+/// # Errors
+///
+/// [`RegistryError::TheatreTooLong`] si `theatre` dépasse 8 octets ;
+/// [`RegistryError::InvalidTheatre`] si `theatre` n'est pas un segment valide.
+pub fn key_entity_name(theatre: &str, target: &PublicKey) -> Result<EntityName, RegistryError> {
+    if theatre.len() > MAX_THEATRE_LEN {
+        return Err(RegistryError::TheatreTooLong {
+            max: MAX_THEATRE_LEN,
+            found: theatre.len(),
+        });
+    }
+    let fingerprint = key_fingerprint(target);
+    format!("/{theatre}/{RESERVED_CELL}/state/{KEY_TYPE}/{fingerprint}")
+        .parse::<EntityName>()
+        .map_err(RegistryError::InvalidTheatre)
+}
+
+/// Contenu CBOR canonique `{0: 0, 2: target}` d'une opération d'enrôlement.
+///
+/// # Errors
+///
+/// [`RegistryError::InvalidContent`] si l'encodage CBOR échoue.
+pub fn enrolment_payload(target: &PublicKey) -> Result<Vec<u8>, RegistryError> {
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(0));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    Value::Map(content)
+        .encode()
+        .map_err(RegistryError::InvalidContent)
+}
+
+/// Contenu CBOR canonique `{0: 1, 1: horizon, 2: target}` d'une opération de révocation.
+///
+/// # Errors
+///
+/// [`RegistryError::InvalidContent`] si l'encodage CBOR échoue.
+pub fn revocation_payload(target: &PublicKey, horizon: Hlc) -> Result<Vec<u8>, RegistryError> {
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(1));
+    content.insert(Value::Unsigned(1), Value::Unsigned(horizon.to_raw()));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    Value::Map(content)
+        .encode()
+        .map_err(RegistryError::InvalidContent)
+}
+
+/// Nom d'entité et contenu CBOR canonique d'un enrôlement pour `target` dans `theatre`.
+///
+/// # Errors
+///
+/// Mêmes erreurs que [`key_entity_name`] et [`enrolment_payload`].
+pub fn enrolment(
+    theatre: &str,
+    target: &PublicKey,
+) -> Result<(EntityName, Vec<u8>), RegistryError> {
+    Ok((
+        key_entity_name(theatre, target)?,
+        enrolment_payload(target)?,
+    ))
+}
+
+/// Nom d'entité et contenu CBOR canonique d'une révocation pour `target` dans `theatre`.
+///
+/// # Errors
+///
+/// Mêmes erreurs que [`key_entity_name`] et [`revocation_payload`].
+pub fn revocation(
+    theatre: &str,
+    target: &PublicKey,
+    horizon: Hlc,
+) -> Result<(EntityName, Vec<u8>), RegistryError> {
+    Ok((
+        key_entity_name(theatre, target)?,
+        revocation_payload(target, horizon)?,
+    ))
 }

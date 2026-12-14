@@ -4,12 +4,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mx_core::{
-    AuthorFingerprint, EntityName, Envelope, Hlc, Map, OpId, Operation, ParentPrefix, Priority,
-    PublicKey, Resolver, ShortNameId, Value, VerifiedOp,
+    AuthorFingerprint, EntityName, Envelope, Hlc, OpId, Operation, ParentPrefix, Priority,
+    PublicKey, Resolver, ShortNameId, VerifiedOp,
 };
-use mx_crypto::{
-    author_fingerprint, key_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer,
-};
+use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
 use mx_engine::{decode_frame, FrameBody};
 use mx_ports::{Frame, Inserted, Signer, Store, StoreError, SyncKey};
 use mx_registry::Registry;
@@ -85,33 +83,21 @@ pub(crate) fn sealed(op: &Operation, seed: [u8; 32]) -> Envelope {
     seal(op, &signer(seed)).expect("auteur du signataire")
 }
 
-pub(crate) fn registry_op(
-    author_seed: [u8; 32],
-    target: &PublicKey,
-    content: Map,
-    hlc: u64,
-    parents: Vec<OpId>,
-) -> Operation {
-    Operation::new(
-        name(&format!("/t1/_mx/state/key/{}", key_fingerprint(target))),
-        parents,
-        Hlc::from_raw(hlc),
-        signer(author_seed).public_key(),
-        Priority::Flash,
-        Value::Map(content).encode().expect("contenu encodable"),
-    )
-    .expect("state d'au plus 3 parents")
-}
-
 pub(crate) fn enrolment_op(target: &PublicKey, hlc: u64) -> Operation {
     enrolment_op_by(ADMIN_SEED, target, hlc)
 }
 
 pub(crate) fn enrolment_op_by(author_seed: [u8; 32], target: &PublicKey, hlc: u64) -> Operation {
-    let mut content = Map::new();
-    content.insert(Value::Unsigned(0), Value::Unsigned(0));
-    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
-    registry_op(author_seed, target, content, hlc, Vec::new())
+    let (entity, payload) = mx_registry::enrolment("t1", target).expect("enrôlement");
+    Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(hlc),
+        signer(author_seed).public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state sans parent")
 }
 
 pub(crate) fn revocation_op(
@@ -120,11 +106,17 @@ pub(crate) fn revocation_op(
     hlc: u64,
     parents: Vec<OpId>,
 ) -> Operation {
-    let mut content = Map::new();
-    content.insert(Value::Unsigned(0), Value::Unsigned(1));
-    content.insert(Value::Unsigned(1), Value::Unsigned(horizon));
-    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
-    registry_op(ADMIN_SEED, target, content, hlc, parents)
+    let (entity, payload) =
+        mx_registry::revocation("t1", target, Hlc::from_raw(horizon)).expect("révocation");
+    Operation::new(
+        entity,
+        parents,
+        Hlc::from_raw(hlc),
+        signer(ADMIN_SEED).public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state d'au plus 3 parents")
 }
 
 fn enrolment(target: &PublicKey) -> VerifiedOp {

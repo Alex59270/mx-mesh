@@ -21,12 +21,12 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use mx_core::{
-    EntityName, Envelope, Hlc, Map, OpId, Operation, Priority, PublicKey, UnixMillis, Value,
-    VerifiedOp, DEFAULT_MAX_DRIFT_MS,
+    EntityName, Envelope, Hlc, OpId, Operation, Priority, PublicKey, UnixMillis, VerifiedOp,
+    DEFAULT_MAX_DRIFT_MS,
 };
 use mx_crypto::{
-    key_fingerprint, op_id, open, open_batch, open_proof, seal, seal_batch, seal_batch_proof,
-    Ed25519Signer, NameDictionary,
+    op_id, open, open_batch, open_proof, seal, seal_batch, seal_batch_proof, Ed25519Signer,
+    NameDictionary,
 };
 use mx_engine::{
     decode_frame, encode_envelope_frame, Engine, EngineConfig, Event, FrameBody, Ingestion, LinkId,
@@ -124,19 +124,14 @@ fn chain(kind: Kind, n: usize, author: PublicKey) -> Vec<Operation> {
 }
 
 fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> VerifiedOp {
-    let mut content = Map::new();
-    content.insert(Value::Unsigned(0), Value::Unsigned(0));
-    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
-    let name: EntityName = format!("/{THEATRE}/_mx/state/key/{}", key_fingerprint(target))
-        .parse()
-        .expect("nom d'enrôlement");
+    let (name, payload) = mx_registry::enrolment(THEATRE, target).expect("enrôlement valide");
     let op = Operation::new(
         name,
         Vec::<OpId>::new(),
         Hlc::from_raw(1_000),
         admin.public_key(),
         Priority::Flash,
-        Value::Map(content).encode().expect("contenu encodable"),
+        payload,
     )
     .expect("state sans parent");
     open(seal(&op, admin).expect("auteur du signataire")).expect("signature valide")

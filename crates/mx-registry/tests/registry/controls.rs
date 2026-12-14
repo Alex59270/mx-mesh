@@ -387,3 +387,124 @@ fn only_the_anchor_keys_are_anchor_keys() {
     assert!(!registry.is_anchor(&NODE.public()));
     assert!(!registry.is_anchor(&OUTSIDER.public()));
 }
+
+#[test]
+fn validate_then_apply_matches_admit_without_mutating_before_apply() {
+    let enrol_op = enrolment(NODE).signed_by(ADMIN_A);
+    let revoke_op = revocation_of(&NODE.public(), 5_000).signed_by(ADMIN_A);
+    let invalid_op = enrolment(NODE).signed_by(OUTSIDER);
+
+    let mut via_admit = registry();
+    via_admit.admit(&enrol_op).expect("enrôlement");
+    via_admit.admit(&revoke_op).expect("révocation");
+
+    let mut via_validate = registry();
+    assert_eq!(
+        via_validate.validate(&invalid_op),
+        Err(RegistryError::AuthorOutsideAnchor(OUTSIDER.public()))
+    );
+    let enrol_update = via_validate.validate(&enrol_op).expect("enrôlement valide");
+    assert!(!via_validate.knows_author(&NODE.public()));
+    via_validate.apply(enrol_update);
+    assert!(via_validate.is_authorized(&NODE.public(), Hlc::from_raw(6_000)));
+
+    let revoke_update = via_validate
+        .validate(&revoke_op)
+        .expect("révocation valide");
+    assert!(via_validate.is_authorized(&NODE.public(), Hlc::from_raw(6_000)));
+    via_validate.apply(revoke_update);
+    assert!(!via_validate.is_authorized(&NODE.public(), Hlc::from_raw(6_000)));
+
+    assert_eq!(via_validate, via_admit);
+}
+
+#[test]
+fn pure_constructors_produce_admissible_enrolment_and_revocation() {
+    let (enrol_name, enrol_bytes) =
+        mx_registry::enrolment("t1", &NODE.public()).expect("enrôlement");
+    let (revoke_name, revoke_bytes) =
+        mx_registry::revocation("t1", &NODE.public(), Hlc::from_raw(5_000)).expect("révocation");
+    assert_eq!(enrol_name, revoke_name);
+    assert_eq!(
+        enrol_name,
+        mx_registry::key_entity_name("t1", &NODE.public()).expect("nom")
+    );
+    assert_eq!(
+        enrol_bytes,
+        mx_registry::enrolment_payload(&NODE.public()).expect("contenu")
+    );
+    assert_eq!(
+        revoke_bytes,
+        mx_registry::revocation_payload(&NODE.public(), Hlc::from_raw(5_000)).expect("contenu")
+    );
+
+    assert!(matches!(
+        mx_registry::key_entity_name("123456789", &NODE.public()),
+        Err(RegistryError::TheatreTooLong { max: 8, found: 9 })
+    ));
+    assert!(matches!(
+        mx_registry::key_entity_name("BAD", &NODE.public()),
+        Err(RegistryError::InvalidTheatre(_))
+    ));
+
+    let enrol_op = Draft {
+        name: enrol_name.as_str().to_owned(),
+        payload: enrol_bytes,
+        ..enrolment(NODE)
+    }
+    .signed_by(ADMIN_A);
+    let revoke_op = Draft {
+        name: revoke_name.as_str().to_owned(),
+        payload: revoke_bytes,
+        ..enrolment(NODE)
+    }
+    .signed_by(ADMIN_A);
+
+    let mut reg = registry();
+    reg.admit(&enrol_op).expect("enrôlement admis");
+    assert!(reg.is_authorized(&NODE.public(), Hlc::from_raw(5_000)));
+    assert!(reg.is_authorized(&NODE.public(), Hlc::from_raw(5_001)));
+    reg.admit(&revoke_op).expect("révocation admise");
+    assert!(reg.is_authorized(&NODE.public(), Hlc::from_raw(5_000)));
+    assert!(!reg.is_authorized(&NODE.public(), Hlc::from_raw(5_001)));
+}
+
+proptest::proptest! {
+    #[test]
+    fn prop_revocation_constructor_roundtrips_through_validate_and_apply(
+        horizon in proptest::prelude::any::<u64>(),
+    ) {
+        let (enrol_name, enrol_bytes) =
+            mx_registry::enrolment("t1", &NODE.public()).expect("enrôlement");
+        let (revoke_name, revoke_bytes) =
+            mx_registry::revocation("t1", &NODE.public(), Hlc::from_raw(horizon))
+                .expect("révocation");
+        let enrol_op = Draft {
+            name: enrol_name.as_str().to_owned(),
+            payload: enrol_bytes,
+            ..enrolment(NODE)
+        }
+        .signed_by(ADMIN_A);
+        let revoke_op = Draft {
+            name: revoke_name.as_str().to_owned(),
+            payload: revoke_bytes,
+            ..enrolment(NODE)
+        }
+        .signed_by(ADMIN_A);
+
+        let mut reg = registry();
+        let u1 = reg.validate(&enrol_op).expect("enrôlement valide");
+        reg.apply(u1);
+        let u2 = reg.validate(&revoke_op).expect("révocation valide");
+        reg.apply(u2);
+
+        if horizon == 0 {
+            proptest::prop_assert!(!reg.is_authorized(&NODE.public(), Hlc::from_raw(0)));
+        } else {
+            proptest::prop_assert!(reg.is_authorized(&NODE.public(), Hlc::from_raw(horizon)));
+            if let Some(after) = horizon.checked_add(1) {
+                proptest::prop_assert!(!reg.is_authorized(&NODE.public(), Hlc::from_raw(after)));
+            }
+        }
+    }
+}
