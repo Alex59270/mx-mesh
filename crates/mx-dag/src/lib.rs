@@ -42,6 +42,49 @@ pub enum DagError {
 /// [`DagError::MissingParents`] si des parents manquent, triés par identifiant ; rien n'est
 /// alors inséré ; [`DagError::Store`] si le stockage échoue.
 pub fn insert<S: Store>(store: &mut S, op: VerifiedOp) -> Result<Inserted, DagError> {
+    check_parents(store, &op)?;
+    Ok(store.insert(op)?)
+}
+
+/// Résultat de [`insert_detecting`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Insertion {
+    pub inserted: Inserted,
+    /// Vrai quand l'opération est nouvelle et que, une fois insérée, l'entité garde une autre
+    /// tête du même auteur qu'elle ne cite pas.
+    pub equivocation: bool,
+}
+
+/// Comme [`insert`], et signale l'équivoque : une opération nouvelle dont une tête
+/// concurrente de l'entité, que `op` ne cite pas, a le même auteur.
+///
+/// # Errors
+///
+/// Celles de [`insert`].
+pub fn insert_detecting<S: Store>(store: &mut S, op: VerifiedOp) -> Result<Insertion, DagError> {
+    check_parents(store, &op)?;
+    let author = op.op().author();
+    let mut concurrent_own = false;
+    for head in store.heads(op.op().id())? {
+        if op.op().parents().contains(&head) {
+            continue;
+        }
+        if store
+            .get(&head)?
+            .is_some_and(|held| held.op().author() == author)
+        {
+            concurrent_own = true;
+            break;
+        }
+    }
+    let inserted = store.insert(op)?;
+    Ok(Insertion {
+        inserted,
+        equivocation: inserted == Inserted::New && concurrent_own,
+    })
+}
+
+fn check_parents<S: Store>(store: &S, op: &VerifiedOp) -> Result<(), DagError> {
     let mut missing = Vec::new();
     for parent in op.op().parents() {
         match store.get(parent)? {
@@ -55,10 +98,11 @@ pub fn insert<S: Store>(store: &mut S, op: VerifiedOp) -> Result<Inserted, DagEr
             Some(_) => {}
         }
     }
-    if !missing.is_empty() {
-        return Err(DagError::MissingParents(missing));
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(DagError::MissingParents(missing))
     }
-    Ok(store.insert(op)?)
 }
 
 /// Réduit `heads` à au plus [`MAX_PARENTS`] parents en appelant `merge` sur des groupes de
