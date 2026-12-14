@@ -2642,3 +2642,44 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `docs/questions/` (textes d'origine, conservés tels quels).
 - **Conséquences** : D-010 et D-011 restent inchangées sur le fond. Le nom public du projet
   (R-3) reste à décider.
+
+## D-126 : scénario « parents perdus » : toute opération qui a un descendant reçu finit par être reçue
+
+- **Statut** : acceptée (2026-12-14, choix de l'utilisateur noté dans #172 le 2026-12-13,
+  inscrit au journal à la mise à jour du PRD #152)
+- **Contexte** : le PRD #152 demandait que le scénario « parents perdus » converge à 30 % de
+  perte sur 10 graines. En tranche 3, un nœud ne découvre une opération perdue que par un
+  descendant qui la cite, et la demande alors (D-116, D-123). Rien ne signale la perte de la
+  dernière opération d'une entité, et le moteur ne relaie pas (D-114). Une convergence
+  complète n'est pas atteignable sans la réconciliation de la tranche 6.
+- **Décision** : le critère du scénario « parents perdus » (30 % de perte, 10 graines) est :
+  toute opération dont un descendant a été reçu finit par être reçue. La dernière opération
+  d'une entité, perdue sans descendant, n'est pas exigée en tranche 3.
+- **Alternative écartée** : la convergence complète en tranche 3 ; elle demande un moyen de
+  découvrir une opération que rien ne cite, c'est-à-dire la réconciliation (tranche 6).
+- **Conséquences** : le récit 29 et le critère du PRD #152 suivent cette formulation, ainsi
+  que le critère de #172. La convergence complète sous perte est un critère de la tranche 6.
+
+## D-127 : auteur inconnu : attente dans toutes les formes
+
+- **Statut** : acceptée (2026-12-14, choix de l'utilisateur à la mise à jour du PRD #152) ;
+  complète D-123
+- **Contexte** : D-123 fait attendre une trame compressée dont l'auteur est inconnu, et écarte
+  le refus immédiat, car un enrôlement en retard coûterait jusqu'à la tranche 6. #158 refuse
+  en revanche une opération en forme canonique dont l'auteur est absent du registre. Sans
+  relais (D-114), l'enrôlement peut arriver après la première opération de l'auteur : la
+  forme canonique la perdrait jusqu'à la tranche 6, la forme compressée non.
+- **Décision** :
+  - une opération dont l'auteur est absent du registre attend, quelle que soit sa forme, sans
+    demande, jusqu'à l'admission de son enrôlement ; sinon elle expire au bout du délai total
+    des N relances, ou plus tôt par éviction (D-123) ;
+  - une opération dont l'auteur est connu mais non autorisé à son HLC (révocation et
+    horizon, D-028, D-074) reste refusée ;
+  - le tampon d'attente borné et son éviction (D-123) limitent le coût d'un flot d'auteurs
+    inconnus ; le choix du tampon pour la forme canonique est fait dans #172.
+- **Alternatives écartées** : garder le refus en forme canonique (comportement différent selon
+  la forme pour la même situation, et perte jusqu'à la tranche 6) ; modifier #158 pendant son
+  développement (le refus y est déjà implémenté et testé).
+- **Conséquences** : #158 livre le refus ; #172 étend l'attente aux formes canoniques et
+  remplace le test `an_unknown_author_is_refused_then_accepted_once_its_enrolment_is_received`
+  de #158 par un test d'attente. Le récit 11 et les critères du PRD #152 sont précisés.
