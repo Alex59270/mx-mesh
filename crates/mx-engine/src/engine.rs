@@ -14,7 +14,7 @@ use mx_dag::{fold_heads, parents_by_prefix, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 
-use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices, RESERVED_CELL};
+use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices};
 use crate::frame::{
     decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
 };
