@@ -56,6 +56,21 @@ impl Store for MemStore {
         let hlc = op.op().hlc();
         let class = op.op().class();
         let parents = op.op().parents().to_vec();
+        if class == DataClass::Obs {
+            let rank = (hlc, op.op().author(), id);
+            if let Some(current) = self.latest_obs.get(&entity).copied() {
+                if self.obs_rank(&current).is_some_and(|latest| latest >= rank) {
+                    return Ok(Inserted::AlreadyPresent);
+                }
+                if let Some(superseded) = self.ops.remove(&current) {
+                    self.keys.remove(&SyncKey {
+                        hlc: superseded.op().hlc(),
+                        id: current,
+                    });
+                }
+            }
+            self.latest_obs.insert(entity.clone(), id);
+        }
         self.ops.insert(id, op);
         self.keys.insert(SyncKey { hlc, id });
         self.missing.remove(&id);
@@ -65,20 +80,8 @@ impl Store for MemStore {
             }
             self.cited.insert(parent);
         }
-        match class {
-            DataClass::State => {
-                self.state_ops.entry(entity).or_default().insert(id);
-            }
-            DataClass::Obs => {
-                let newer = match self.latest_obs.get(&entity) {
-                    Some(current) => self.obs_rank(&id) > self.obs_rank(current),
-                    None => true,
-                };
-                if newer {
-                    self.latest_obs.insert(entity, id);
-                }
-            }
-            DataClass::Order => {}
+        if class == DataClass::State {
+            self.state_ops.entry(entity).or_default().insert(id);
         }
         Ok(Inserted::New)
     }

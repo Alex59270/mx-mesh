@@ -38,6 +38,16 @@ fn sync_keys_pages_in_order() {
 }
 
 #[test]
+fn obs_keeps_only_the_latest_per_entity() {
+    contract::obs_keeps_only_the_latest_per_entity(&MemStore::new);
+}
+
+#[test]
+fn superseded_obs_is_not_reinserted() {
+    contract::superseded_obs_is_not_reinserted(MemStore::new());
+}
+
+#[test]
 fn whole_contract() {
     contract::run_all(MemStore::new);
 }
