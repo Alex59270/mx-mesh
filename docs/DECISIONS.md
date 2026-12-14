@@ -2513,7 +2513,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-117 : entité inactive : aucune opération depuis une durée configurable
 
-- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #125)
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #125) ; complétée par D-128
 - **Contexte** : le dictionnaire de noms évince d'abord les entités inactives (D-093), mais
   rien n'appelle `deactivate`.
 - **Décision** : le seuil d'inactivité (voir « Entité inactive », GLOSSARY) est une durée
@@ -2744,3 +2744,28 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : #158 livre le refus ; #172 étend l'attente aux formes canoniques et
   remplace le test `an_unknown_author_is_refused_then_accepted_once_its_enrolment_is_received`
   de #158 par un test d'attente. Le récit 11 et les critères du PRD #152 sont précisés.
+
+## D-128 : l'inactivité ne change l'ordre d'éviction des noms que si l'horloge recule
+
+- **Statut** : acceptée (2026-12-14, choix de l'utilisateur à la relecture de #199, #125) ;
+  complète D-117
+- **Contexte** : #125 implémente D-117. Le moteur rafraîchit le nom d'une entité dans le
+  dictionnaire (D-093) et son échéance d'inactivité au même moment, à chaque opération écrite
+  ou reçue, et la durée d'inactivité est la même pour toutes les entités. Tant que le temps
+  fourni au moteur ne recule pas, l'entité la moins récemment utilisée est donc toujours la
+  première devenue inactive : l'éviction par (actif, ancienneté) choisit la même victime que
+  l'éviction par ancienneté seule. La démonstration est dans la PR #199.
+- **Décision** :
+  - D-117 reste en place : le moteur appelle `deactivate` sur `Tick` et compte les
+    désactivations ;
+  - la preuve que l'appel change l'ordre d'éviction passe par un test au seam du moteur avec un
+    temps qui recule, et par les mutants ; le scénario `mx-sim` sous charge de noms prouve la
+    désactivation sur `Tick`, sans distinguer à lui seul l'inactivité de l'ancienneté ;
+  - le critère du PRD #152 « l'éviction du dictionnaire choisit d'abord les entités inactives,
+    sous charge de noms » est reformulé en conséquence.
+- **Alternatives écartées** : faire reculer l'horloge virtuelle de `mx-sim` (contraire à son
+  temps monotone, D-120) ; changer la politique du dictionnaire de noms dans `mx-crypto` pour
+  distinguer l'usage d'un nom et l'activité d'une entité (hors périmètre de #125, rouvre D-093).
+- **Conséquences** : D-117 n'a d'effet observable qu'après un recul de l'horloge de l'hôte
+  (par exemple une resynchronisation). À réexaminer quand l'usage d'un nom sera distinct de
+  l'activité de son entité, ou quand la durée d'inactivité dépendra de l'entité.
