@@ -89,7 +89,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-007 : `obs` hors du DAG causal
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; coalescence des `obs` à faire en tranche 3
+- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; coalescence des `obs` à faire en
+  tranche 3
 - **Contexte** : `obs` tolère la perte. Si une observation avait des parents, perdre une
   observation obligerait à la récupérer pour appliquer les suivantes, ce qui contredit
   la sémantique de dernière valeur.
@@ -139,7 +140,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-011 : classe `order` réservée et rejetée par défaut
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; rejet de la classe `order` à l'ingestion à faire en tranche 3
+- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; rejet de la classe `order` à
+  l'ingestion à faire en tranche 3
 - **Contexte** : le brief impose que `ordre` reste une interface vide, sans aucune
   logique de contrôle ou d'engagement.
 - **Décision** : le code de classe existe (réservé dans le format). Le trait
@@ -335,8 +337,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-019 : enveloppe versionnée, distincte de la version de l'opération
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question ; répond à la demande d'une
-  « Envelope versionnée »)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question
+  ; répond à la demande d'une « Envelope versionnée »)
 - **Contexte** : il faut une unité sur le fil qui porte l'opération (ou le lot) et son
   attestation, sous trois formes (D-018), et qui puisse évoluer.
 - **Décision** :
@@ -356,7 +358,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-020 : arbre de Merkle écrit par nous, structure RFC 9162, avec preuves
 
-- **Statut** : acceptée (questions/01, Q3 ; P-4 acceptée, étendue aux preuves) ; amendée par D-087 (SHA-256)
+- **Statut** : acceptée (questions/01, Q3 ; P-4 acceptée, étendue aux preuves) ; amendée par D-087
+  (SHA-256)
 - **Contexte** : le lot entier et le lot avec preuve (D-018) demandent une racine et des
   preuves d'inclusion. La séparation de domaine et la règle du nœud impair font partie du
   format.
@@ -380,8 +383,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-021 : forme canonique des valeurs génériques, dans `mx-core`
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question ; répond à « même valeur, mêmes
-  octets quel que soit l'ordre d'insertion »)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question
+  ; répond à « même valeur, mêmes octets quel que soit l'ordre d'insertion »)
 - **Contexte** : l'en-tête est un tableau positionnel (D-004) ; l'ordre d'insertion ne
   concerne que les maps des contenus définis par mx (registre maintenant, deltas CRDT à la
   tranche 4).
@@ -402,7 +405,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-022 : l'HLC reçoit le temps Unix en paramètre
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question ; précise D-008)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question
+  ; précise D-008)
 - **Contexte** : le cœur ne lit aucune horloge (D-002). L'HLC a besoin du temps physique
   (millisecondes Unix), alors que `Millis` est un temps local monotone qui ne circule pas.
 - **Décision** : un type distinct, `UnixMillis`, porte le temps physique ; les fonctions de
@@ -797,7 +801,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-038 : encodage exact de l'opération et règles de validité au décodage
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-1 et T-2, tranché sans question ; précise D-004)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-1 et T-2, tranché
+  sans question ; précise D-004)
 - **Décision** :
   - l'opération est un tableau CBOR de 8 éléments, dans cet ordre : `[version: uint, id:
     tstr, parents: [bstr(32)…], hlc: uint, author: bstr(32), class: uint, priority: uint,
@@ -822,8 +827,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Amendée par D-103** : nouveau contexte `mx/v1/name-id`, identifiant court de nom (D-086) :
   8 premiers octets de SHA-256(`"mx/v1/name-id"` ‖ nom complet). Le contexte `mx/v1/author-fp`
   (empreinte d'auteur, D-085) est fixé par le code de #78.
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-3, tranché sans question ; précise D-005, D-019,
-  D-020) ; amendée par D-087, D-098 et D-103
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-3, tranché sans
+  question ; précise D-005, D-019, D-020) ; amendée par D-087, D-098 et D-103
 - **Décision** (chaînes ASCII exactes) :
 
   | Usage | Construction |
@@ -843,7 +848,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-040 : disposition exacte de l'enveloppe
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-4, tranché sans question ; précise D-018, D-019)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-4, tranché sans
+  question ; précise D-018, D-019)
 - **Décision** :
   - version d'enveloppe = 1 ; codes de forme : 0 signature unitaire, 1 lot entier, 2 lot
     avec preuve ; l'opération est imbriquée comme tableau CBOR, pas en octet-chaîne ;
@@ -861,7 +867,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-041 : `Attestation` ; `VerifiedOp` porte l'opération et son attestation ; `SignedOp` disparaît
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-5, tranché sans question ; suite de D-018)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-5, tranché sans
+  question ; suite de D-018)
 - **Décision** :
   - `mx-core` définit `Attestation` : `Unit(signature)` ou `BatchProof { position, N,
     frères, signature de racine }` ;
@@ -877,7 +884,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-042 : HLC : saturation du compteur et bornes
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-6, tranché sans question ; précise D-008, D-022)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-6, tranché sans
+  question ; précise D-008, D-022)
 - **Décision** : quand le compteur atteint 65 535 dans la même milliseconde, la partie
   milliseconde avance de 1 et le compteur repart à 0 ; un temps physique ≥ 2⁴⁸ ms est une
   erreur ; la fonction de réception de `mx-core` rejette un HLC au-delà de `maintenant +
@@ -896,7 +904,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-043 : registre : entrée, contenu, évaluation et requête
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-7, tranché sans question ; précise D-026 à D-029)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-7, tranché sans
+  question ; précise D-026 à D-029)
 - **Décision** :
   - construction : théâtre et liste des clés d'administration de l'ancre, en paramètres ;
   - entrée : une `VerifiedOp` (signature déjà vérifiée par `mx-crypto`). Le registre
@@ -929,7 +938,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-044 : clés construites à partir d'une graine ; aucun aléa dans le cœur
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-8, tranché sans question)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-8, tranché sans
+  question)
 - **Décision** : `mx-crypto` construit un signataire à partir d'une graine de 32 octets ; le
   cœur ne génère aucune clé et ne lit aucun aléa du système. La génération de clé arrive avec
   la façade (`matrix::identity::generate`, tranche 9). Les tests dérivent leurs clés de
@@ -1614,8 +1624,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-073 : données de référence de la mesure dans un fichier de l'exemple, hors de l'API publique
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché sans question ; précise D-033 et
-  D-037)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché
+  sans question ; précise D-033 et D-037)
 - **Contexte** : D-037 veut des opérations de référence « constantes partagées » pour que la
   tranche 2 rejoue la même mesure. Trois consommateurs : les vecteurs de référence (#9),
   l'exemple de mesure et les bancs (#15). Un module public de `mx-crypto` ajouterait des
@@ -1645,8 +1655,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-074 : registre : horizon 0 sans exception ; une révocation peut viser une clé d'administration
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché sans question ; précise D-028 et
-  D-043, sans changer leur intention)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché
+  sans question ; précise D-028 et D-043, sans changer leur intention)
 - **Contexte** : deux incohérences relevées en reprenant les issues du registre.
   1. D-028 : « HLC inférieur ou égal à l'horizon : valide » et « horizon 0 = coupure
      totale ». Un HLC 0 se décode (`Hlc::from_raw(0)`) : une clé capturée qui signe une
@@ -1671,7 +1681,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-075 : mesure des temps : chaque opération chronométrée seule, hors `criterion`
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché sans question ; précise D-037)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché
+  sans question ; précise D-037)
 - **Contexte** : D-037 demande des temps par opération, chacune chronométrée seule, en
   médiane et p99, et place les temps dans `benches/` avec `criterion`. `criterion` mesure des
   itérations groupées et rend une moyenne et une médiane avec intervalle : pas de p99 par
@@ -1693,7 +1704,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-076 : toolchain nightly réservée au fuzzing, hors CI
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché sans question ; précise D-014)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; reprise de la tranche 1, tranché
+  sans question ; précise D-014)
 - **Contexte** : `docs/agents/rust.md` §5 demande une cible `cargo-fuzz` par décodeur
   d'octets reçus ; `cargo-fuzz` exige une toolchain nightly. D-014 fixe la stable.
 - **Décision** :
@@ -1953,8 +1965,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   SHA3-256 (moins répandu en accélération matérielle embarquée).
 - **Conséquences** : tous les vecteurs de référence changent ; temps de hachage à remesurer
   (négligeable devant la vérification, estimation). Construction : SHA-256(contexte ‖
-  données), contextes de D-039 inchangés, aucun n'étant préfixe d'un autre. Remplace le choix de BLAKE3 de
-  `ARCHITECTURE.md` ; R-9 est à mettre à jour.
+  données), contextes de D-039 inchangés, aucun n'étant préfixe d'un autre. Remplace le choix de
+  BLAKE3 de `ARCHITECTURE.md` ; R-9 est à mettre à jour.
 
 ## D-088 : ni HLC compact ni champs bruts : la forme canonique reste en CBOR
 
@@ -2191,14 +2203,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-100 : la porte de D-099 est optionnelle ; relecteurs inchangés
 
 - **Statut** : acceptée (2026-12-07)
-- **Contexte** : la porte brouillon / prêt de D-099 et l'exigence d'un relecteur d'un autre modèle ralentissent l'avancée du projet ; dev-tdd et les relecteurs tournent sur sonnet, et des relecteurs opus ajouteraient de la latence.
+- **Contexte** : la porte brouillon / prêt de D-099 et l'exigence d'un relecteur d'un autre modèle
+  ralentissent l'avancée du projet ; dev-tdd et les relecteurs tournent sur sonnet, et des
+  relecteurs opus ajouteraient de la latence.
 - **Décision** :
-  - la porte `gh pr create` / `gh pr ready` de `guard-hook` n'agit que si `XTASK_GATE=1` ; sinon, ces commandes passent ;
-  - le niveau de risque, les tampons, `xtask status`, `review-pack` et le label `risk:*` restent, à titre d'information ;
-  - la relecture `code-review` du cycle de CLAUDE.md reste, avec `relecteur-standards` et `relecteur-spec` sur sonnet ;
+  - la porte `gh pr create` / `gh pr ready` de `guard-hook` n'agit que si `XTASK_GATE=1` ; sinon,
+    ces commandes passent ;
+  - le niveau de risque, les tampons, `xtask status`, `review-pack` et le label `risk:*` restent, à
+    titre d'information ;
+  - la relecture `code-review` du cycle de CLAUDE.md reste, avec `relecteur-standards` et
+    `relecteur-spec` sur sonnet ;
   - relecture croisée par un worker Gemini, optionnelle, à la demande de l'utilisateur ;
   - les interdits de `guard-hook` (fusion, push sur `main`, `docs/adr/`) restent toujours actifs.
-- **Alternatives écartées** : relecteurs opus par gabarit (latence) ; retirer le code de la porte ; relecture `code-review` facultative.
+- **Alternatives écartées** : relecteurs opus par gabarit (latence) ; retirer le code de la porte ;
+  relecture `code-review` facultative.
 - **Conséquences** : D-099 est amendée ; une PR n'est plus ouverte en brouillon d'office.
 
 ## D-102 : borne d'essais de résolution de la forme compressée
@@ -2265,8 +2283,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-07, relecture de #86)
 - **Contexte** : `docs/FORMAT.md` (§6.4) relève un écart d'ordre des parents. Au décodage, les
   formes 3, 4 et 5 acceptent des préfixes non décroissants, doublons compris
-  (`CompressedOp::from_fields`). Après résolution, la forme 3 écarte les combinaisons dont les `OpId`
-  ne sont pas strictement croissants, tandis que les formes 4 et 5 les trient et les
+  (`CompressedOp::from_fields`). Après résolution, la forme 3 écarte les combinaisons dont les
+  `OpId` ne sont pas strictement croissants, tandis que les formes 4 et 5 les trient et les
   dédoublonnent en silence (`Operation::new`). Une même opération avait donc plusieurs
   encodages acceptés.
 - **Décision** : les formes 3, 4 et 5 exigent des préfixes de parents strictement croissants ;
@@ -2506,9 +2524,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-118 : équivoque : compteur dans le moteur, sans quota en tranche 3
 
 - **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #89)
-- **Décision** : le moteur compte, par auteur, les équivoques (GLOSSARY) ; le compteur est interrogeable et un scénario
-  `mx-sim` « clé capturée » le vérifie. Aucun quota de têtes et aucune action nouvelle en
-  tranche 3 ; le quota et la preuve transmissible pour la révocation sont cadrés en
+- **Décision** : le moteur compte, par auteur, les équivoques (GLOSSARY) ; le compteur est
+  interrogeable et un scénario `mx-sim` « clé capturée » le vérifie. Aucun quota de têtes et aucune
+  action nouvelle en tranche 3 ; le quota et la preuve transmissible pour la révocation sont cadrés
+  en
   tranche 5 avec #90.
 - **Alternatives écartées** : quota strict en tranche 3 (refuserait des branches légitimes
   après une partition) ; action `Equivocation` relayée à l'hôte.
@@ -2543,8 +2562,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-08, relecture de la PR #163, choix de l'utilisateur)
 - **Contexte** : D-035 donne une ligne de liste blanche par crate du cœur ; `mx-engine` déclare
-  ses premières dépendances avec #154, `mx-dag` avec #155. Ses tests utilisaient un double écrit à la main du port
-  `Store`, car la liste blanche de test n'admet que `proptest` (et `criterion` dans `mx-crypto`).
+  ses premières dépendances avec #154, `mx-dag` avec #155. Ses tests utilisaient un double écrit à
+  la main du port `Store`, car la liste blanche de test n'admet que `proptest` (et `criterion` dans
+  `mx-crypto`).
 - **Décision** :
   - ligne de `mx-dag` (dépendances directes normales) : `mx-core`, `mx-ports`, `thiserror` ;
   - ligne de `mx-engine` : `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`,
