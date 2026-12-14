@@ -60,6 +60,24 @@ pub fn key_fingerprint(key: &PublicKey) -> KeyFingerprint {
     KeyFingerprint(bytes)
 }
 
+/// SHA-256 des octets d'une enveloppe, sans contexte de domaine : la clé d'une trame en
+/// attente, jamais un identifiant d'opération.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EnvelopeDigest([u8; 32]);
+
+impl EnvelopeDigest {
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+/// Empreinte des octets d'une enveloppe, tels qu'ils sont reçus.
+#[must_use]
+pub fn envelope_digest(bytes: &[u8]) -> EnvelopeDigest {
+    EnvelopeDigest(Sha256::digest(bytes).into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +103,23 @@ mod tests {
                 assert!(at == other || !b.starts_with(a), "{a:?} préfixe de {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_envelope_digest_is_the_sha256_of_the_bytes() {
+        let abc: [u8; 32] = [
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
+            0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
+            0xf2, 0x00, 0x15, 0xad,
+        ];
+        let empty: [u8; 32] = [
+            0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f,
+            0xb9, 0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b,
+            0x78, 0x52, 0xb8, 0x55,
+        ];
+        assert_eq!(envelope_digest(b"abc").as_bytes(), &abc);
+        assert_eq!(envelope_digest(b"").as_bytes(), &empty);
+        assert_ne!(envelope_digest(b"abc"), envelope_digest(b"abd"));
     }
 
     #[test]

@@ -7,16 +7,18 @@ use mx_core::{
     DEFAULT_MAX_DRIFT_MS,
 };
 use mx_crypto::{
-    open, open_batch, open_compressed, open_compressed_batch, open_compressed_proof, open_proof,
-    seal, BatchResolveError, NameDictionary, OpenError, ResolveError, SealError,
+    author_fingerprint, envelope_digest, open, open_batch, open_compressed, open_compressed_batch,
+    open_compressed_proof, open_proof, seal, BatchResolveError, EnvelopeDigest, NameDictionary,
+    OpenError, ResolveError, SealError,
 };
-use mx_dag::{fold_heads, parents_by_prefix, Admission, DagError, WaitingBuffer};
+use mx_dag::{entity_ops, fold_heads, parents_by_prefix, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 
 use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices};
 use crate::frame::{
     decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
+    MAX_REQUEST_REFS,
 };
 use crate::resolver::EngineResolver;
 
@@ -44,6 +46,12 @@ pub const DEFAULT_PARENTS_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(
     None => NonZeroUsize::MIN,
 };
 
+/// Nombre de trames non vérifiées que le moteur garde en attente de références par défaut.
+pub const DEFAULT_UNVERIFIED_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(16) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
 /// Nombre de relances d'une demande de parents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryLimit(pub u32);
@@ -66,6 +74,8 @@ pub struct EngineConfig {
     pub name_dictionary_capacity: NonZeroUsize,
     /// Capacité du tampon des opérations vérifiées en attente de parents.
     pub parents_wait_capacity: NonZeroUsize,
+    /// Capacité du tampon des trames non vérifiées, en attente d'une référence ou d'un auteur.
+    pub unverified_wait_capacity: NonZeroUsize,
     /// Relances d'une demande de parents sans réponse, avant l'abandon de l'opération.
     pub parents_retry_limit: RetryLimit,
     /// Délai avant la première relance ; il double à chaque relance.
@@ -79,6 +89,7 @@ impl Default for EngineConfig {
             frame_budget: DEFAULT_FRAME_BUDGET,
             name_dictionary_capacity: DEFAULT_NAME_DICTIONARY_CAPACITY,
             parents_wait_capacity: DEFAULT_PARENTS_WAIT_CAPACITY,
+            unverified_wait_capacity: DEFAULT_UNVERIFIED_WAIT_CAPACITY,
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
         }
@@ -130,6 +141,13 @@ pub enum Ingestion {
         id: OpId,
         missing: Vec<OpId>,
     },
+    /// La trame n'est pas vérifiable : une référence (nom, parent) ou l'auteur n'est pas résolu.
+    /// Elle attend dans le tampon des trames non vérifiées ; les noms et parents ont été
+    /// demandés au lien d'origine, l'auteur jamais.
+    AwaitingReferences {
+        digest: EnvelopeDigest,
+        missing: MissingData,
+    },
     Refused(Refusal),
 }
 
@@ -151,8 +169,6 @@ pub enum Refusal {
     Registry(#[from] RegistryError),
     #[error("le parent {parent:?} n'appartient pas à l'entité {entity:?}")]
     ForeignParent { parent: OpId, entity: EntityName },
-    #[error("références non résolues : {0:?}")]
-    MissingData(MissingData),
     #[error("forme compressée refusée : {0}")]
     Resolve(#[from] ResolveError),
     #[error("lot compressé refusé : {0}")]
@@ -178,33 +194,42 @@ impl MissingData {
     }
 }
 
-fn unresolved(error: ResolveError) -> Refusal {
-    match error {
-        ResolveError::Unresolved {
+/// Ce qu'ouvrir le corps d'une trame donne : les opérations vérifiées, ou ce qu'il manque pour
+/// les vérifier.
+enum Opened {
+    Ops(Vec<VerifiedOp>),
+    Unresolved(MissingData),
+}
+
+fn single(result: Result<VerifiedOp, ResolveError>) -> Result<Opened, Refusal> {
+    match result {
+        Ok(verified) => Ok(Opened::Ops(vec![verified])),
+        Err(ResolveError::Unresolved {
             name,
             author,
             parents,
-        } => Refusal::MissingData(MissingData {
+        }) => Ok(Opened::Unresolved(MissingData {
             names: name.into_iter().collect(),
             authors: author.into_iter().collect(),
             parents,
-        }),
-        other => Refusal::Resolve(other),
+        })),
+        Err(other) => Err(Refusal::Resolve(other)),
     }
 }
 
-fn unresolved_batch(error: BatchResolveError) -> Refusal {
-    match error {
-        BatchResolveError::Unresolved { entries } => {
+fn batch(result: Result<Vec<VerifiedOp>, BatchResolveError>) -> Result<Opened, Refusal> {
+    match result {
+        Ok(ops) => Ok(Opened::Ops(ops)),
+        Err(BatchResolveError::Unresolved { entries }) => {
             let mut missing = MissingData::default();
             for entry in entries {
                 MissingData::push_unique(&mut missing.names, entry.name);
                 MissingData::push_unique(&mut missing.authors, entry.author);
                 MissingData::push_unique(&mut missing.parents, entry.parents);
             }
-            Refusal::MissingData(missing)
+            Ok(Opened::Unresolved(missing))
         }
-        other => Refusal::ResolveBatch(other),
+        Err(other) => Err(Refusal::ResolveBatch(other)),
     }
 }
 
@@ -260,7 +285,9 @@ pub struct Engine<S, G> {
     links: BTreeSet<LinkId>,
     clock: Hlc,
     awaiting: WaitingBuffer<OpId, Awaiting>,
+    unverified: WaitingBuffer<EnvelopeDigest, Unresolved>,
     abandoned: u64,
+    evicted: u64,
 }
 
 impl<S: Store, G: Signer> Engine<S, G> {
@@ -276,7 +303,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
             links: BTreeSet::new(),
             clock: Hlc::default(),
             awaiting: WaitingBuffer::new(config.parents_wait_capacity),
+            unverified: WaitingBuffer::new(config.unverified_wait_capacity),
             abandoned: 0,
+            evicted: 0,
         }
     }
 
@@ -286,16 +315,26 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû.
-    /// `None` quand aucune opération n'attend de parent.
+    /// `None` quand rien n'attend dans les deux tampons.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
-        self.awaiting.iter().map(|(_, entry)| entry.due).min()
+        let verified = self.awaiting.iter().map(|(_, entry)| entry.retry.due);
+        let unverified = self.unverified.iter().map(|(_, entry)| entry.retry.due);
+        verified.chain(unverified).min()
     }
 
-    /// Opérations abandonnées faute de réponse après toutes les relances, depuis la création.
+    /// Entrées abandonnées faute de réponse après toutes les relances, depuis la création,
+    /// dans les deux tampons d'attente.
     #[must_use]
     pub fn abandoned(&self) -> u64 {
         self.abandoned
+    }
+
+    /// Entrées évincées d'un tampon d'attente plein, depuis la création, dans les deux
+    /// tampons ; distinct de [`Engine::abandoned`].
+    #[must_use]
+    pub fn evicted(&self) -> u64 {
+        self.evicted
     }
 
     /// Traite un événement.
@@ -425,16 +464,24 @@ impl<S: Store, G: Signer> Engine<S, G> {
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
-        let ops = match self.open_body(body)? {
-            Ok(ops) => ops,
+        let opened = match self.open_body(&body)? {
+            Ok(opened) => opened,
             Err(refusal) => return Ok(refused(refusal)),
         };
         let mut output = Output::default();
-        for verified in ops {
-            let ingestion = self.ingest(verified, from, now, &mut output.actions)?;
-            output.ingestions.push(ingestion);
+        match opened {
+            Opened::Ops(ops) => {
+                for verified in ops {
+                    let ingestion = self.ingest(verified, from, now, &mut output.actions)?;
+                    output.ingestions.push(ingestion);
+                }
+            }
+            Opened::Unresolved(missing) => {
+                let ingestion = self.wait_for_references(frame, missing, from, now, &mut output)?;
+                output.ingestions.push(ingestion);
+            }
         }
-        self.release_ready(now, &mut output)?;
+        self.settle(now, &mut output)?;
         Ok(output)
     }
 
@@ -442,25 +489,27 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let limit = self.config.parents_retry_limit.0;
         let mut actions = Vec::new();
         let mut given_up = Vec::new();
-        for (id, entry) in self
-            .awaiting
-            .iter_mut()
-            .filter(|(_, entry)| entry.due <= now)
-        {
-            if entry.retries >= limit {
-                given_up.push(*id);
-                continue;
+        for (id, entry) in self.awaiting.iter_mut() {
+            match entry.retry.step(now, limit) {
+                Step::Idle => {}
+                Step::Resend(action) => actions.push(action),
+                Step::GiveUp => given_up.push(*id),
             }
-            entry.retries = entry.retries.saturating_add(1);
-            entry.delay = Millis(entry.delay.0.saturating_mul(2));
-            entry.due = UnixMillis(now.0.saturating_add(entry.delay.0));
-            actions.push(Action::Send {
-                to: entry.origin,
-                frame: entry.request.clone(),
-            });
+        }
+        let mut given_up_frames = Vec::new();
+        for (digest, entry) in self.unverified.iter_mut() {
+            match entry.retry.step(now, limit) {
+                Step::Idle => {}
+                Step::Resend(action) => actions.push(action),
+                Step::GiveUp => given_up_frames.push(*digest),
+            }
         }
         for id in given_up {
             self.awaiting.remove(&id);
+            self.abandoned = self.abandoned.saturating_add(1);
+        }
+        for digest in given_up_frames {
+            self.unverified.remove(&digest);
             self.abandoned = self.abandoned.saturating_add(1);
         }
         Output {
@@ -483,21 +532,157 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 }
             }
         }
+        for &short in request.names() {
+            if let Some(frame) = self.name_reply(short)? {
+                let reply = Action::Send { to, frame };
+                if !actions.contains(&reply) {
+                    actions.push(reply);
+                }
+            }
+        }
         Ok(Output {
             actions,
             ingestions: Vec::new(),
         })
     }
 
-    fn release_ready(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
-        for _ in 0..self.awaiting.len() {
-            let Some(entry) = self.take_ready()? else {
-                break;
+    fn name_reply(&self, short: ShortNameId) -> Result<Option<Frame>, EngineError> {
+        let candidates = self.names.name_candidates(short);
+        let [entity] = candidates.as_slice() else {
+            return Ok(None);
+        };
+        let mut replies = Vec::new();
+        for id in entity_ops(&self.store, entity)? {
+            let Some(held) = self.store.get(&id)? else {
+                continue;
             };
-            let ingestion = self.ingest(entry.op, entry.origin, now, &mut output.actions)?;
-            output.ingestions.push(ingestion);
+            if let Ok(frame) =
+                encode_op_frame(&held.to_envelope(), false, self.config.frame_budget.0)
+            {
+                replies.push((frame.bytes.len(), id, frame));
+            }
+        }
+        Ok(replies
+            .into_iter()
+            .min_by_key(|(len, id, _)| (*len, *id))
+            .map(|(_, _, frame)| frame))
+    }
+
+    fn settle(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
+        if !output
+            .ingestions
+            .iter()
+            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)))
+        {
+            return Ok(());
+        }
+        for _ in 0..=self.unverified.len() {
+            while let Some(entry) = self.take_ready()? {
+                let ingestion =
+                    self.ingest(entry.op, entry.retry.origin, now, &mut output.actions)?;
+                output.ingestions.push(ingestion);
+            }
+            let waiting = self.unverified.len();
+            self.reopen_unverified(now, output)?;
+            if self.unverified.len() == waiting {
+                break;
+            }
         }
         Ok(())
+    }
+
+    fn reopen_unverified(
+        &mut self,
+        now: UnixMillis,
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
+        let digests: Vec<EnvelopeDigest> =
+            self.unverified.iter().map(|(digest, _)| *digest).collect();
+        for digest in digests {
+            let Some((frame, origin)) = self
+                .unverified
+                .get(&digest)
+                .map(|entry| (entry.frame.clone(), entry.retry.origin))
+            else {
+                continue;
+            };
+            let opened = match decode_frame(&frame) {
+                Ok(body) => self.open_body(&body)?,
+                Err(error) => Err(Refusal::Frame(error)),
+            };
+            match opened {
+                Ok(Opened::Unresolved(missing)) => {
+                    let request = self.request_frame(&missing)?;
+                    if let Some(entry) = self.unverified.get_mut(&digest) {
+                        entry.retry.request = request;
+                    }
+                }
+                Ok(Opened::Ops(ops)) => {
+                    self.unverified.remove(&digest);
+                    for verified in ops {
+                        let ingestion = self.ingest(verified, origin, now, &mut output.actions)?;
+                        output.ingestions.push(ingestion);
+                    }
+                }
+                Err(refusal) => {
+                    self.unverified.remove(&digest);
+                    output.ingestions.push(Ingestion::Refused(refusal));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn request_frame(&self, missing: &MissingData) -> Result<Option<Frame>, EngineError> {
+        let names: Vec<ShortNameId> = missing
+            .names
+            .iter()
+            .copied()
+            .take(MAX_REQUEST_REFS)
+            .collect();
+        let room = MAX_REQUEST_REFS.saturating_sub(names.len());
+        let prefixes: Vec<ParentPrefix> = missing.parents.iter().copied().take(room).collect();
+        match ParentsRequest::new(prefixes, names) {
+            Ok(request) => Ok(Some(encode_parents_request_frame(
+                &request,
+                self.config.frame_budget.0,
+            )?)),
+            Err(FrameError::EmptyRequest) => Ok(None),
+            Err(other) => Err(other.into()),
+        }
+    }
+
+    fn wait_for_references(
+        &mut self,
+        frame: &Frame,
+        missing: MissingData,
+        origin: LinkId,
+        now: UnixMillis,
+        output: &mut Output,
+    ) -> Result<Ingestion, EngineError> {
+        let digest = envelope_digest(frame.bytes.get(1..).unwrap_or_default());
+        let request = self.request_frame(&missing)?;
+        let entry = Unresolved {
+            frame: frame.clone(),
+            retry: Retry::new(
+                origin,
+                request.clone(),
+                self.config.parents_retry_delay,
+                now,
+            ),
+        };
+        match self.unverified.insert(digest, entry) {
+            Admission::Duplicate => {}
+            admission => {
+                if matches!(admission, Admission::Evicted(..)) {
+                    self.evicted = self.evicted.saturating_add(1);
+                }
+                output
+                    .actions
+                    .extend(request.map(|frame| Action::Send { to: origin, frame }));
+            }
+        }
+        Ok(Ingestion::AwaitingReferences { digest, missing })
     }
 
     fn take_ready(&mut self) -> Result<Option<Awaiting>, EngineError> {
@@ -531,49 +716,71 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let id = verified.id();
         let request = ParentsRequest::new(missing.iter().map(OpId::prefix).collect(), Vec::new())?;
         let frame = encode_parents_request_frame(&request, self.config.frame_budget.0)?;
-        let delay = self.config.parents_retry_delay;
         let entry = Awaiting {
             op: verified,
-            origin,
-            request: frame.clone(),
-            retries: 0,
-            delay,
-            due: UnixMillis(now.0.saturating_add(delay.0)),
+            retry: Retry::new(
+                origin,
+                Some(frame.clone()),
+                self.config.parents_retry_delay,
+                now,
+            ),
         };
-        if !matches!(self.awaiting.insert(id, entry), Admission::Duplicate) {
-            actions.push(Action::Send { to: origin, frame });
+        match self.awaiting.insert(id, entry) {
+            Admission::Duplicate => {}
+            admission => {
+                if matches!(admission, Admission::Evicted(..)) {
+                    self.evicted = self.evicted.saturating_add(1);
+                }
+                actions.push(Action::Send { to: origin, frame });
+            }
         }
         Ok(Ingestion::AwaitingParents { id, missing })
     }
 
-    fn open_body(&self, body: FrameBody) -> Result<Result<Vec<VerifiedOp>, Refusal>, EngineError> {
+    fn open_body(&self, body: &FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
         let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
         let opened = match body {
-            FrameBody::Envelope(Envelope::Unit { op, signature }) => {
-                open(Envelope::Unit { op, signature })
-                    .map(|verified| vec![verified])
-                    .map_err(Refusal::Unverified)
-            }
-            FrameBody::Envelope(batch @ Envelope::Batch { .. }) => {
-                open_batch(batch).map_err(Refusal::Unverified)
-            }
-            FrameBody::Envelope(proof @ Envelope::BatchProof { .. }) => open_proof(proof)
-                .map(|verified| vec![verified])
+            FrameBody::Envelope(envelope @ Envelope::Unit { .. }) => open(envelope.clone())
+                .map(|verified| Opened::Ops(vec![verified]))
                 .map_err(Refusal::Unverified),
-            FrameBody::CompressedUnit(unit) => open_compressed(&unit, &resolver)
-                .map(|verified| vec![verified])
-                .map_err(unresolved),
-            FrameBody::CompressedBatch(batch) => {
-                open_compressed_batch(&batch, &resolver).map_err(unresolved_batch)
+            FrameBody::Envelope(batch @ Envelope::Batch { .. }) => open_batch(batch.clone())
+                .map(Opened::Ops)
+                .map_err(Refusal::Unverified),
+            FrameBody::Envelope(proof @ Envelope::BatchProof { .. }) => open_proof(proof.clone())
+                .map(|verified| Opened::Ops(vec![verified]))
+                .map_err(Refusal::Unverified),
+            FrameBody::CompressedUnit(unit) => single(open_compressed(unit, &resolver)),
+            FrameBody::CompressedBatch(compressed) => {
+                batch(open_compressed_batch(compressed, &resolver))
             }
-            FrameBody::CompressedProof(proof) => open_compressed_proof(&proof, &resolver)
-                .map(|verified| vec![verified])
-                .map_err(unresolved),
-            FrameBody::ParentsRequest(_) => Ok(Vec::new()),
+            FrameBody::CompressedProof(proof) => single(open_compressed_proof(proof, &resolver)),
+            FrameBody::ParentsRequest(_) => Ok(Opened::Ops(Vec::new())),
         };
-        match resolver.failure() {
-            Some(error) => Err(error.into()),
-            None => Ok(opened),
+        if let Some(error) = resolver.failure() {
+            return Err(error.into());
+        }
+        Ok(opened.map(|opened| match opened {
+            Opened::Ops(ops) => self.hold_for_unknown_author(ops),
+            unresolved @ Opened::Unresolved(_) => unresolved,
+        }))
+    }
+
+    fn hold_for_unknown_author(&self, ops: Vec<VerifiedOp>) -> Opened {
+        let unknown = ops.iter().find(|verified| {
+            let author = verified.op().author();
+            verified.op().id().cell() != RESERVED_CELL
+                && !self.registry.is_anchor(&author)
+                && !self
+                    .registry
+                    .author_candidates(author_fingerprint(&author))
+                    .contains(&author)
+        });
+        match unknown {
+            Some(verified) => Opened::Unresolved(MissingData {
+                authors: vec![author_fingerprint(&verified.op().author())],
+                ..MissingData::default()
+            }),
+            None => Opened::Ops(ops),
         }
     }
 
@@ -668,11 +875,61 @@ struct Admitted {
 #[derive(Debug)]
 struct Awaiting {
     op: VerifiedOp,
+    retry: Retry,
+}
+
+#[derive(Debug)]
+struct Unresolved {
+    frame: Frame,
+    retry: Retry,
+}
+
+/// Calendrier des relances d'une entrée en attente : la demande, quand il y en a une, repart
+/// au lien d'origine à chaque échéance, jusqu'à l'abandon.
+#[derive(Debug)]
+struct Retry {
     origin: LinkId,
-    request: Frame,
+    request: Option<Frame>,
     retries: u32,
     delay: Millis,
     due: UnixMillis,
+}
+
+enum Step {
+    Idle,
+    Resend(Action),
+    GiveUp,
+}
+
+impl Retry {
+    fn new(origin: LinkId, request: Option<Frame>, delay: Millis, now: UnixMillis) -> Self {
+        Self {
+            origin,
+            request,
+            retries: 0,
+            delay,
+            due: UnixMillis(now.0.saturating_add(delay.0)),
+        }
+    }
+
+    fn step(&mut self, now: UnixMillis, limit: u32) -> Step {
+        if self.due > now {
+            return Step::Idle;
+        }
+        if self.retries >= limit {
+            return Step::GiveUp;
+        }
+        self.retries = self.retries.saturating_add(1);
+        self.delay = Millis(self.delay.0.saturating_mul(2));
+        self.due = UnixMillis(now.0.saturating_add(self.delay.0));
+        match &self.request {
+            Some(frame) => Step::Resend(Action::Send {
+                to: self.origin,
+                frame: frame.clone(),
+            }),
+            None => Step::Idle,
+        }
+    }
 }
 
 struct Built {

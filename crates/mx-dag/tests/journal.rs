@@ -4,7 +4,7 @@ use mx_core::{
     Attestation, EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, Signature,
     VerifiedOp, MAX_PARENTS,
 };
-use mx_dag::{fold_heads, insert, parents_by_prefix, DagError};
+use mx_dag::{entity_ops, fold_heads, insert, parents_by_prefix, DagError};
 use mx_ports::{Inserted, Store};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
@@ -241,5 +241,21 @@ fn every_op_sharing_a_prefix_is_a_candidate_and_the_others_are_not() {
     assert_eq!(
         parents_by_prefix(&store, id_of(7).prefix()),
         Ok(vec![sibling(1), sibling(2)])
+    );
+}
+
+#[test]
+fn the_ops_of_an_entity_are_found_across_scan_pages_and_the_others_are_left_out() {
+    let mut store = MemStore::new();
+    for index in 0..300 {
+        let name = if index % 3 == 0 { OTHER } else { ENTITY };
+        insert(&mut store, state_op(index, name, Vec::new())).expect("insertion");
+    }
+    let found = entity_ops(&store, &entity(OTHER)).expect("lecture");
+    let expected: Vec<OpId> = (0..300).filter(|i| i % 3 == 0).map(id_of).collect();
+    assert_eq!(found, expected);
+    assert_eq!(
+        entity_ops(&store, &entity("/t1/c1/state/track/zz")),
+        Ok(Vec::new())
     );
 }

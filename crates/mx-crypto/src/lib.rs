@@ -38,7 +38,7 @@ pub use compressed_batch::{
     compress_batch, compress_batch_short, compress_proof, compress_proof_short,
     open_compressed_batch, open_compressed_proof, BatchResolveError, UnresolvedEntry,
 };
-pub use hash::{key_fingerprint, KeyFingerprint};
+pub use hash::{envelope_digest, key_fingerprint, EnvelopeDigest, KeyFingerprint};
 pub use names::{Learned, NameDictionary};
 pub use signer::Ed25519Signer;
 mod unit;

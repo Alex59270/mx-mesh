@@ -239,6 +239,13 @@ impl Registry {
             })
     }
 
+    /// Vrai si `key` est une clé d'administration de l'ancre : connue du registre, mais jamais
+    /// autorisée à écrire hors de la cellule réservée.
+    #[must_use]
+    pub fn is_anchor(&self, key: &PublicKey) -> bool {
+        self.anchor.contains(key)
+    }
+
     /// Clés enrôlées dont l'empreinte d'auteur est `fingerprint`, en ordre croissant ; vide si
     /// aucune. Révocations et horizons ne sont pas consultés : l'autorisation reste à
     /// [`Registry::is_authorized`].
