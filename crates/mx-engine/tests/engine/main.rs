@@ -1,5 +1,6 @@
 mod compressed;
 mod emit;
+mod equivocation;
 mod frame;
 mod hex;
 mod local_write;

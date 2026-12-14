@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use mx_core::{
@@ -288,6 +288,7 @@ pub struct Engine<S, G> {
     unverified: WaitingBuffer<EnvelopeDigest, Unresolved>,
     abandoned: u64,
     evicted: u64,
+    equivocations: BTreeMap<PublicKey, u64>,
 }
 
 impl<S: Store, G: Signer> Engine<S, G> {
@@ -306,6 +307,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             unverified: WaitingBuffer::new(config.unverified_wait_capacity),
             abandoned: 0,
             evicted: 0,
+            equivocations: BTreeMap::new(),
         }
     }
 
@@ -335,6 +337,12 @@ impl<S: Store, G: Signer> Engine<S, G> {
     #[must_use]
     pub fn evicted(&self) -> u64 {
         self.evicted
+    }
+
+    /// Équivoques détectées à l'insertion pour `author`, depuis la création.
+    #[must_use]
+    pub fn equivocations(&self, author: &PublicKey) -> u64 {
+        self.equivocations.get(author).copied().unwrap_or(0)
     }
 
     /// Traite un événement.
@@ -799,8 +807,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let update = update_of(verified.op());
         let entity = verified.op().id().clone();
         let kept = verified.clone();
-        let inserted = match mx_dag::insert(&mut self.store, verified) {
-            Ok(inserted) => inserted,
+        let author = verified.op().author();
+        let insertion = match mx_dag::insert_detecting(&mut self.store, verified) {
+            Ok(insertion) => insertion,
             Err(DagError::MissingParents(missing)) => {
                 return self.wait_for_parents(kept, missing, origin, now, actions)
             }
@@ -813,6 +822,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
             Err(other) => return Err(other.into()),
         };
         self.clock = clock;
+        if insertion.equivocation {
+            let count = self.equivocations.entry(author).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+        let inserted = insertion.inserted;
         self.names.learn(&entity);
         let is_registry = registry.is_some();
         if let Some(registry) = registry {
