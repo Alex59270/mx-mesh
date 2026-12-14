@@ -48,6 +48,8 @@ pub(crate) fn run_all<S: Store>(make: impl Fn() -> S) {
     latest_obs_breaks_ties_by_author_then_id(make());
     missing_parents_lists_cited_but_absent(make());
     sync_keys_pages_in_order(make());
+    obs_keeps_only_the_latest_per_entity(&make);
+    superseded_obs_is_not_reinserted(make());
 }
 
 pub(crate) fn insert_twice_is_already_present<S: Store>(mut store: S) {
@@ -178,7 +180,8 @@ pub(crate) fn sync_keys_pages_in_order<S: Store>(mut store: S) {
     let mut expected = Vec::new();
     for (i, who) in [&alice, &bob, &alice, &bob, &alice].into_iter().enumerate() {
         let at = hlc(100 - u64::try_from(i).unwrap() * 10);
-        let op = verified(who, OBS, vec![], at, &[u8::try_from(i).unwrap()]);
+        let entity = format!("/t1/c1/obs/pos/{i}");
+        let op = verified(who, &entity, vec![], at, &[u8::try_from(i).unwrap()]);
         expected.push(mx_ports::SyncKey {
             hlc: at,
             id: op_id(op.op()),
@@ -200,4 +203,75 @@ pub(crate) fn sync_keys_pages_in_order<S: Store>(mut store: S) {
     assert_eq!(seen, expected);
     assert!(store.sync_keys(None, 0).unwrap().is_empty());
     assert_eq!(store.sync_keys(None, 100).unwrap(), expected);
+}
+
+const PERMUTATIONS: [[usize; 3]; 6] = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+];
+
+pub(crate) fn obs_keeps_only_the_latest_per_entity<S: Store>(make: &impl Fn() -> S) {
+    let (alice, bob) = (signer(1), signer(2));
+    let other = verified(&alice, "/t1/c1/obs/pos/b", vec![], hlc(5), b"other");
+    let by_alice = verified(&alice, OBS, vec![], hlc(20), b"a");
+    let by_bob = verified(&bob, OBS, vec![], hlc(20), b"b");
+    let (low, high) = if alice.public_key() < bob.public_key() {
+        (by_alice, by_bob)
+    } else {
+        (by_bob, by_alice)
+    };
+    let ops = [verified(&alice, OBS, vec![], hlc(10), b"old"), low, high];
+    for order in PERMUTATIONS {
+        let mut store = make();
+        store.insert(other.clone()).unwrap();
+        for index in order {
+            store.insert(ops[index].clone()).unwrap();
+        }
+        let newest = &ops[2];
+        assert_eq!(store.latest_obs(&name(OBS)).unwrap().as_ref(), Some(newest));
+        for dropped in &ops[..2] {
+            assert_eq!(store.get(&dropped.id()).unwrap(), None);
+        }
+        assert_eq!(store.get(&newest.id()).unwrap().as_ref(), Some(newest));
+        let mut expected = vec![
+            mx_ports::SyncKey {
+                hlc: other.op().hlc(),
+                id: other.id(),
+            },
+            mx_ports::SyncKey {
+                hlc: newest.op().hlc(),
+                id: newest.id(),
+            },
+        ];
+        expected.sort();
+        assert_eq!(store.sync_keys(None, 10).unwrap(), expected);
+        assert_eq!(
+            store.latest_obs(&name("/t1/c1/obs/pos/b")).unwrap(),
+            Some(other.clone())
+        );
+    }
+}
+
+pub(crate) fn superseded_obs_is_not_reinserted<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let old = verified(&alice, OBS, vec![], hlc(10), b"old");
+    let new = verified(&alice, OBS, vec![], hlc(20), b"new");
+    assert_eq!(store.insert(old.clone()).unwrap(), Inserted::New);
+    assert_eq!(store.insert(new.clone()).unwrap(), Inserted::New);
+    assert_eq!(store.insert(old.clone()).unwrap(), Inserted::AlreadyPresent);
+    assert_eq!(store.get(&old.id()).unwrap(), None);
+    assert_eq!(store.latest_obs(&name(OBS)).unwrap(), Some(new.clone()));
+    assert_eq!(store.sync_keys(None, 10).unwrap().len(), 1);
+
+    let never_seen = verified(&alice, OBS, vec![], hlc(1), b"never seen");
+    assert_eq!(
+        store.insert(never_seen.clone()).unwrap(),
+        Inserted::AlreadyPresent
+    );
+    assert_eq!(store.get(&never_seen.id()).unwrap(), None);
+    assert_eq!(store.sync_keys(None, 10).unwrap().len(), 1);
 }
