@@ -84,8 +84,10 @@ pub enum TraceEntry {
         node: usize,
         ingestion: Ingestion,
     },
-    /// Un `Tick` remis au moteur du nœud parce que son échéance est atteinte.
-    Ticked { at: UnixMillis, node: usize },
+    Ticked {
+        at: UnixMillis,
+        node: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -367,6 +369,32 @@ impl Simulation {
         )
     }
 
+    /// Remet un `Tick` au moteur du nœud à l'instant virtuel courant.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur échoue.
+    pub fn tick(&mut self, node: usize) -> Result<(), SimError> {
+        if node >= self.nodes.len() {
+            return Err(SimError::NoSuchNode(node));
+        }
+        let now = self.now;
+        self.trace.push(TraceEntry::Ticked { at: now, node });
+        self.apply(node, Event::Tick { now })
+    }
+
+    /// Remet un `Tick` à tous les moteurs à l'instant virtuel courant.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Engine`] si un moteur échoue.
+    pub fn tick_all(&mut self) -> Result<(), SimError> {
+        for node in 0..self.nodes.len() {
+            self.tick(node)?;
+        }
+        Ok(())
+    }
+
     /// Fait avancer le temps virtuel jusqu'à `until` en livrant, dans l'ordre, les trames
     /// qui arrivent au plus tard à cet instant, et en remettant un `Tick` à chaque moteur dont
     /// l'échéance est atteinte (après les livraisons du même instant).
@@ -427,8 +455,7 @@ impl Simulation {
                 .and_then(|held| held.engine.next_deadline())
                 .is_some_and(|deadline| deadline.0 <= now.0);
             if due {
-                self.trace.push(TraceEntry::Ticked { at: now, node });
-                self.apply(node, Event::Tick { now })?;
+                self.tick(node)?;
             }
         }
         Ok(())
