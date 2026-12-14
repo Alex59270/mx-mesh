@@ -8,10 +8,12 @@
 ## 1. Objet et périmètre
 
 Brique de **synchronisation et de confiance** pour réseaux maillés dégradés (coupés,
-intermittents, à faible débit), destinée à s'intégrer sous HYDRIS (Project Q) comme plugin
-natif. mx est un prototype de recherche sur la robustesse des réseaux maillés : synchroniser
-des données signées entre nœuds mobiles sur des liens dégradés, pour des communications
-civiles (par exemple des flottes de drones de spectacle) (D-124).
+intermittents, à faible débit), agnostique du transport et de l'application hôte (`mx-adapter-cot`
+en vitrine v1, `mx-adapter-hydris` en adaptateur optionnel, D-132). mx est un prototype de
+recherche ouvert au déploiement sur la robustesse des réseaux maillés : synchroniser des données
+signées entre nœuds mobiles sur des liens dégradés, pour des communications civiles (sécurité
+civile et secours hors couverture, robotique d'inspection longue endurance, maritime et capteurs
+isolés) (D-124, D-136).
 
 Dans le périmètre :
 
@@ -50,7 +52,7 @@ code n'est écrit pour eux.
 | Contrainte | Hypothèse de dimensionnement |
 |---|---|
 | Débit | de 1 kbit/s à quelques Mbit/s, très asymétrique |
-| Budget de trame | 200 octets pour mx, en-têtes de transport non compris ; une opération courante doit tenir dans une trame, soit une enveloppe d'au plus 196 o (D-046, D-047). Mesure effective de l'essai Zenoh (D-048, [RESULTATS.md](RESULTATS.md)) : 10 à 65 o ajoutés par Zenoh (+28 o UDP/IPv4 = 38 à 93 o d'en-tête de transport), soit une trame de lien nécessaire de **242 o** dans le cas de référence (238 à 293 o selon le cas ; seuil de fragmentation `batch_size` = 214 o hors UDP/IP) |
+| Budget de trame | 200 octets objectif de compacité et minimum configuré (`transport.frame_bytes`), trois paliers assumés : `200 o` (radio ultra-serrée), `256–400 o` (palier terrain), `1 200 o` (IP sans fragmentation) (D-046, D-047, D-130). Mesure effective de l'essai Zenoh (D-048, [RESULTATS.md](RESULTATS.md)) : 10 à 65 o ajoutés par Zenoh (+28 o UDP/IPv4 = 38 à 93 o d'en-tête de transport), soit une trame de lien nécessaire de **242 o** dans le cas de référence (238 à 293 o selon le cas ; seuil de fragmentation `batch_size` = 214 o hors UDP/IP) |
 | Partitions | de quelques secondes à plusieurs jours |
 | Topologie | maillée, changeante, sans nœud central garanti |
 | Horloges | dérive de plusieurs secondes possible, pas de NTP garanti |
@@ -449,12 +451,12 @@ Les risques (R-1 à R-15), avec leur parade et leur tranche, sont suivis dans
   envoi d'entités via `WorldService.push` ; plugins TypeScript via `attach()` de
   `@projectqai/proto/device`. Sources : <https://projectqai.github.io/docs/developer> et
   <https://projectqai.github.io/docs/developer/plugins>.
-- **Q-2b** (OUVERTE) : plugins natifs. Hypothèses non documentées, issues d'une lecture du
-  code au commit du 9 novembre 2026 : connexion par `HYDRIS_SERVER` / `HYDRIS_TOKEN` ;
-  `WatchEntities` en diff ; `Controller.origin` pour les nœuds étrangers ; restriction
-  d'écriture du builtin federation dans `engine/world.go`. S'y ajoutent (D-061) : plugin
-  natif Rust sur le modèle de `plugins/ros2` ; désactivation ou encadrement de la
-  fédération intégrée (pas de double synchronisation) ; point d'extension à demander à
-  Project Q, écrit dans `INTEGRATION.md` ; signature des octets protobuf tels qu'émis. À
-  confirmer ou corriger par `integrateur-hydris` (décision D-NNN) avant toute
-  implémentation de `mx-adapter-hydris`.
+- **Q-2b** (FERMÉE, D-132) : audit lecture seule sur `projectqai/hydris@cf304aa` (2026-12-11).
+  Confirmés : `HYDRIS_SERVER`/`HYDRIS_TOKEN` (`builtin/plugins/native.go`), `proto/rust`,
+  `WatchEntities` diff (`engine/consumer.go`), `builtin/federation` désactivé par défaut
+  (`enabled: false`), et verrou dur `engine/world.go:728-731, 884-887` (`only federation may set
+  Controller.Node to a foreign value`). Corrigés : `plugins/ros2` est en Go ; `Controller.node`
+  identifie le nœud étranger (`Controller.origin` désigne le lien/radio local) ; entités Proto3
+  complètes = 176–251 o (Palier 2), diff minimal `obs` = 55–89 o. `mx-adapter-cot` devient la
+  vitrine prioritaire `T9a` ; `mx-adapter-hydris` passe en adaptateur optionnel (`T9b`/`T14`),
+  point d'extension documenté dans `docs/INTEGRATION.md`.

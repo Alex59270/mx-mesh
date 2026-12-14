@@ -230,30 +230,37 @@ node.run().await?; // jusqu'à node.shutdown()
   d'écrire sous quel préfixe (`AccessPolicy`, tranche 5). D'ici là, toute clé enrôlée peut
   écrire partout : ne déployez pas hors d'un réseau de confiance.
 
-### Chiffrement par lien : prérequis de déploiement (D-089)
+### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)
 
-mx v1 **ne chiffre pas**. Il signe chaque opération, ce qui prouve l'auteur et l'intégrité,
-pas la confidentialité. Sur le fil, un observateur lit en clair :
+Le format d'enveloppe v1 **ne chiffre pas** le contenu ni les en-têtes. Sur un lien nu, un
+observateur lit en clair l'identifiant court (ou le nom complet), la priorité (`Flash`), l'HLC
+et l'empreinte d'auteur de 4 o : une **analyse de trafic** reste possible (`docs/SECURITE.md`
+M-1).
 
-- l'identifiant court du nom de l'entité (ou le nom complet, au choix par opération), la
-  priorité et l'HLC ;
-- l'empreinte d'auteur de 4 o.
+- **Attention au piège « payload chiffré seul »** : chiffrer uniquement le contenu côté
+  application hôte sur un lien nu **ne protège pas** contre M-1 (les en-têtes `mx` restent
+  lisibles). Seul un chiffrement de **lien** (radio MANET AES-256, WireGuard, IPsec, TLS/QUIC,
+  ou `mx-crypto-link`) masque les métadonnées sur le fil.
+- **Décorateur `mx-crypto-link` (tranche 8, D-134)** : actif par défaut (*secure by default,
+  opt-out*) dans `[transport.encryption]` : `mode = "noise"` (`Noise_XX`, clé X25519 dédiée
+  attestée par `Signer`, +25 à +29 o/trame), `mode = "aead_psk"` (0-RTT pour radio courte,
+  broadcast, unidirectionnel ou MCU : AES-256-GCM +24 à +28 o ou XChaCha20 +42 o), ou
+  `mode = "external"` (opt-out explicite exigeant `reason` non vide si la radio/VPN chiffre déjà,
+  tracé en `WARN`). Ces octets s'ajoutent à l'en-tête du transport hors `transport.frame_bytes`
+  (D-046).
+- Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
+  tranche 15 (enveloppe v2, D-108).
 
-Les identifiants courts restent stables d'une opération à l'autre : une **analyse de trafic**
-reste possible. Un observateur peut suivre un nœud dans le temps et repérer le moment d'un
-`Flash`.
+### Point d'extension HYDRIS (adaptateur optionnel `T9b`/`T14`, D-061, D-132)
 
-Ce que vous devez faire :
-
-- Mettre en place un **chiffrement par lien** (AEAD à tag court, à la façon d'OSCORE ou de
-  Meshtastic) sous mx, dans le transport ou sous lui. C'est un prérequis de déploiement, au
-  même titre que la politique d'accès (R-8, `docs/PLAN.md`).
-- Compter son surcoût en plus du budget de trame : environ 9 à 17 o par trame (estimation,
-  D-089). Ces octets s'ajoutent à l'en-tête du transport ; `transport.frame_bytes` ne les
-  inclut pas (D-046).
-
-mx ne fournit pas ce chiffrement. Un chiffrement d'en-tête propre à mx est reporté à la
-tranche 15. La menace est inscrite dans `docs/SECURITE.md`.
+L'audit de `projectqai/hydris@cf304aa` (D-132) confirme que `engine/world.go:728-731` et
+`884-887` (`reconcile`) rejettent en `CodePermissionDenied` tout `Push` où
+`!isFederation && e.Controller.Node != s.nodeID` (*only federation may set Controller.Node to a
+foreign value*). Pour qu'un plugin natif `mx-adapter-hydris` puisse réinjecter des entités en
+préservant la propriété multi-nœuds native d'HYDRIS, le point d'extension à demander à Project Q
+est d'autoriser une identité de plugin accréditée par politique CEL (`authz.policy`) à écrire un
+`Controller.Node` étranger (au même titre que `builtin/federation`, dont les liens découverts
+restent `enabled: false` par défaut).
 
 ## 10. Cycle de vie
 

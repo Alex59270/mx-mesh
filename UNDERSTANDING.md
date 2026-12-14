@@ -6,7 +6,7 @@
 
 ## 1. In one sentence
 
-`mx` lets machines (**nodes**) share data **reliably and verifiably** over a **heavily degraded network**: slow, often cut off, with no central server, where a device can be lost or captured. It is a research prototype on the robustness of mesh networks, for civilian communications (for example fleets of show drones).
+`mx` lets machines (**nodes**) share data **reliably and verifiably** over a **heavily degraded network**: slow, often cut off, with no central server, where a device can be lost or captured. It is a deployment-ready research prototype on the robustness of mesh networks, agnostic of transport and host application, for civilian communications on severely degraded links (civil protection and off-grid rescue, long-endurance inspection robotics, maritime and remote sensors; D-124, D-136).
 
 Picture: each node keeps a shared logbook. Each line is signed by its author. When two nodes meet again after a cut-off, they compare their logbooks and exchange only what is missing.
 

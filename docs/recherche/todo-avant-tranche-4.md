@@ -34,39 +34,33 @@
 
 ## Phase 1C — Spikes de réflexion approfondie (sans coder de nouvelles features)
 
-### Spike 1 — Vérification réelle d'HYDRIS (`Q-2b`, lecture seule, 1–2 h)
-- [ ] **1.1** Re-vérifier le code/la doc actuelle d'HYDRIS (`WatchEntities`, `Controller.origin`, `engine/world.go`, fédération mesh native et support CoT natif) qui n'ont pas été relus depuis le 9 nov. 2026.
-- [ ] **1.2** Mesurer/relever la **taille réelle des payloads HYDRIS** (pour vérifier s'ils tiennent dans le palier `200 o` ou exigent le palier `256–400 o`).
-- [ ] **1.3** Conclure franchement : **HYDRIS** reste-t-il un démonstrateur v1 prioritaire (T9/T14) ou passe-t-il en adaptateur optionnel derrière **`mx-adapter-cot` (TAK/CoT)** + démo générique ?
+### Spike 1 — Vérification réelle d'HYDRIS (`Q-2b`, lecture seule, 1–2 h) *(TERMINÉ — acté en `D-132`)*
+- [x] **1.1** Re-vérifier le code/la doc actuelle d'HYDRIS (`projectqai/hydris@cf304aa`, 2026-12-11 : `WatchEntities`, `Controller.node`/`origin`, `engine/world.go:728-731`, fédération `enabled: false`, `builtin/tak`/`meshtastic`/`lora`).
+- [x] **1.2** Mesurer/relever la **taille réelle des payloads HYDRIS** (`55–89 o` diff minimal `obs` en `latitude_e7`, `176–251 o` entité complète → confirme le Palier 2 `256–400 o`).
+- [x] **1.3** Conclure franchement : **`mx-adapter-cot` (TAK/CoT) + démo générique** prioritaires en `T9a` ; **HYDRIS** passe en adaptateur optionnel (`T9b`/`T14`), registre LWW opaque conservé en T4 (`D-132`).
 
-### Spike 2 — Architecture du chiffrement de lien & sécurité globale (M-1 / M-3 / `docs/SECURITE.md`)
-- [ ] **2.1** Affiner les détails cryptographiques du décorateur **`mx-crypto-link`** 3 modes (`Noise IK` / `AEAD-PSK` rotatif 0-RTT / `External` opt-out) : dérivation X25519 depuis Ed25519 ou clé dédiée, rotation douce `key_id`, comportement sur lien unidirectionnel.
-- [ ] **2.2** Fixer le contrat de configuration **« sécurisé par défaut, désactivable explicitement »** (`mx.toml`) quand la radio/VPN chiffre déjà — et documenter la différence « payload chiffré par l'hôte » vs « lien chiffré ».
-- [ ] **2.3** Clarifier la règle anti-abus pour le **seuil admin asymétrique (#90)** : faut-il un garde-fou si un admin compromis révoque des nœuds individuels en rafale avant d'être lui-même révoqué ?
-- [ ] **2.4** Préparer l'inventaire complet des menaces à inscrire dans `docs/SECURITE.md` (D-064 : R-4, R-7, R-8, M-1 à M-3, signes de vie non authentifiés D-053, L-13, L-14, L-15).
+### Spike 2 — Architecture du chiffrement de lien & sécurité globale (`M-1` / `M-3` / `docs/SECURITE.md`) *(TERMINÉ — acté en `D-134`, `D-135`)*
+- [x] **2.1** Affiner **`mx-crypto-link`** 3 modes (`Noise_XX` clé X25519 dédiée attestée par `Signer` / `AEAD-PSK` rotatif 0-RTT AES-256-GCM ou XChaCha20 sur MCU / `External` opt-out, `D-134`).
+- [x] **2.2** Fixer le contrat **« sécurisé par défaut, désactivable explicitement »** (`mx.toml`, `reason` obligatoire pour `external`, distinction « payload chiffré » vs « lien chiffré » dans `docs/INTEGRATION.md` §9).
+- [x] **2.3** Clarifier la règle anti-abus pour le **seuil admin asymétrique (#90)** : 3 verrous combinés (horizon profond `== 0` au seuil *k*, quota `R_max`/fenêtre, invalidation post-horizon d'un admin révoqué au seuil *k*, `D-135`).
+- [x] **2.4** Préparer l'inventaire complet des menaces `M-1` à `M-12` inscrit dans `docs/SECURITE.md` (`D-064`).
 
-### Spike 3 — Puissance de calcul, mémoire, `#![no_std]` et profilage T3
-- [ ] **3.1** Auditer les crates du cœur (`mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-engine`) pour estimer l'effort exact d'un passage en **`#![no_std]` + `alloc`** (remplacement `std::collections` par `alloc::collections` / `hashbrown`, `thiserror` 2 `no_std`, garde-fou CI `--no-default-features`).
-- [ ] **3.2** Chiffrer le **budget RAM/CPU par classe de nœud** (Classe 0 MCU ESP32/STM32, Classe 1 ARM/Android/Pi, Classe 2 Passerelle, Classe 3 WASM) : taille max `NameDictionary`, `unverified`, cache CRDT matérialisé, `MAX_RESOLUTION_TRIES` configurable, budget vérifs Ed25519/`Tick`.
-- [ ] **3.3** Mesurer l'impact réel des 3 correctifs identifiés en **B3** (`engine.rs:866`, `833`, `811`) et du scan `parents_by_prefix` en forme compressée 3 sur un store de 10 000 ops.
+### Spike 3 — Puissance de calcul, mémoire, `#![no_std]` et profilage T3 *(TERMINÉ — acté en `D-129`, `D-131`)*
+- [x] **3.1** Auditer les 6 crates du cœur : seulement 3 `HashMap`/`HashSet` (tous dans `mx-crypto`) → passage `#![no_std]` + `alloc` (`BTreeMap`/`BTreeSet`, sans `hashbrown`, ~0,5 j + verrou CI `--no-default-features`, `D-129`).
+- [x] **3.2** Chiffrer les **4 classes matérielles** (`Classe 0` MCU ~60–90 Ko RAM mode `leaf`, `Classe 1` ~6–15 Mo, `Classe 2` passerelle, `Classe 3` WASM, `max_verifs_per_tick`, `D-131`).
+- [x] **3.3** Analyser les 3 hotspots **B3** (`engine.rs:866, 833, 811`) + scan `parents_by_prefix` à 10 000 ops (gain ×3 000–×8 000 via `Store::ops_by_prefix`, `D-129`).
 
 ### Spike 4 — Produit, Business Model, universalité des connexions et démo
-- [ ] **4.1** Mener la **session Gemini dédiée Business Model** à partir de [`pack-business-model-mx.md`](pack-business-model-mx.md) et reporter les conclusions stratégiques.
-- [ ] **4.2** Choisir **2 à 3 scénarios pilotes civils/terrain concrets** (ex. sécurité civile / ATAK-CoT en zone blanche, drones/robotique MAVLink longue endurance, capteurs maritimes/isolés) pour remplacer « drones de spectacle » (D-124) et guider les benchmarks.
-- [ ] **4.3** Cadrer l'évolution de l'issue `#144` (`tools/mx-console/`) pour aligner Phase 1 (T6) et Phase 2 Docker avancée (T9a + proxy chaos UDP *userspace* Windows/WSL2).
+- [ ] **4.1** Mener la **session Gemini dédiée Business Model** à partir de [`pack-business-model-mx.md`](pack-business-model-mx.md) et reporter les conclusions stratégiques *(session séparée)*.
+- [x] **4.2** Choisir **3 scénarios pilotes civils** (sécurité civile ATAK-CoT, robotique d'inspection, maritime/capteurs multi-jours) remplaçant « drones de spectacle » (`D-136`).
+- [x] **4.3** Cadrer l'évolution de l'issue `#144` (`tools/mx-console/` Phase 1 T6 + Phase 2 Docker T9a + proxy chaos UDP *userspace* Windows/WSL2 `R-15`, commenté sur `#144` et acté en `D-136`).
 
 ---
 
-## Phase 2 — 1ʳᵉ Revue d'architecture post-T3 (`/improve-codebase-architecture`, D-052 / D-064)
-- [ ] **2.1** Lancer la revue d'architecture formelle sur le dépôt (avec `docs/recherche/reflexion-post-t3.md`, `docs/LIMITES.md` et les conclusions des Spikes 1 à 4).
-- [ ] **2.2** Mettre à jour `docs/SECURITE.md` (liste des menaces complète fin T3, D-064).
-- [ ] **2.3** Re-challenger puis acter les décisions `D-NNN` retenues dans `docs/DECISIONS.md` et ouvrir les issues de refactor pré-T4 :
-  - **Gel de travail (`v1-rc`)** jusqu'à T9a ;
-  - **2A** : `_mx` avec `parents = []` + clés d'ancre dans `author_candidates` (corrige révocations > 200 o et L-14) ;
-  - **2C** : enrichir `mx-ports::Store` (procédure D-051) avec `ops_by_prefix`, `entity_ops` et `entities_by_author` (avec implémentation par défaut + vrais index dans `mx-store-mem`) ;
-  - **B3** : supprimer les clones et SHA-256 redondants dans `mx-engine/src/engine.rs` + rejouer la mesure T3 en forme 3 sur store de 10k ops ;
-  - **Matériel** : passage `#![no_std]` + `alloc` du cœur + vérification CI (si confirmé par Spike 3.1) ;
-  - **Plan & Docs** : mise à jour de `docs/PLAN.md` (réordonnancement Palier MVP `T4 → T5 → T6 → (T7a ∥ T8) → T9a` avant `T11`, 3 paliers `frame_bytes`, UX `#144` T6/T9a, sortie de RLNC du chemin critique T6) + exemple civil dans `docs/ARCHITECTURE.md` et `UNDERSTANDING.md`.
+## Phase 2 — 1ʳᵉ Revue d'architecture post-T3 (`/improve-codebase-architecture`, D-052 / D-064) *(TERMINÉE — PR `revue-archi-post-t3`)*
+- [x] **2.1** Lancer la revue d'architecture formelle sur le dépôt (rapport HTML visuel + 6 candidats + maintien `D-017` sur `mx-core`).
+- [x] **2.2** Mettre à jour `docs/SECURITE.md` (`M-1` à `M-12`, D-064).
+- [x] **2.3** Acter `D-129` à `D-136` dans `docs/DECISIONS.md`, mettre à jour `docs/PLAN.md`, `docs/ARCHITECTURE.md`, `docs/INTEGRATION.md`, `docs/LIMITES.md`, `GLOSSARY.md`, `UNDERSTANDING.md`, `README.md`, et ouvrir les **6 issues de refactor pré-T4** (`D-129`).
 
 ---
 

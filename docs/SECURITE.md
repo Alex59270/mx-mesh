@@ -2,50 +2,159 @@
 
 > Ce fichier tient la liste des menaces, traitées et non traitées (D-064). Elle est mise à
 > jour à chaque revue d'architecture, puis relue par la revue de sécurité de la tranche 15.
-> Les premières entrées prévues par D-064 (R-4, R-7, R-8, signes de vie et sondes non
-> authentifiés, D-053) seront reportées à la première revue d'architecture. Les entrées
-> ci-dessous sont celles que D-089, D-093, D-107 et D-113 ont déjà décidées.
+> Mise à jour complète lors de la 1ʳᵉ revue d'architecture post-tranche 3 (2026-12-14, D-052,
+> D-064, D-129 à D-136).
 
 Les menaces sont numérotées M-n, dans l'ordre d'inscription. Chaque entrée donne : la menace, ce
 que mx fait, ce qui est reporté.
 
-## M-1 : analyse de trafic sur les identifiants courts (D-089)
+## M-1 : analyse de trafic sur les identifiants courts (D-089, D-134)
 
-- **Menace.** Rien n'est chiffré dans mx v1. Un observateur du lien lit en clair
-  l'identifiant court ou le nom de l'entité, la priorité, l'HLC et l'empreinte d'auteur. Ces
-  identifiants sont stables : il peut suivre un nœud et repérer un `Flash`. Les noms
-  révèlent l'organisation (`docs/LIMITES.md` §L-2).
-- **Parade retenue.** Un chiffrement par lien (AEAD à tag court) est un prérequis de
-  déploiement, hors budget de trame (≈ 9 à 17 o par trame, estimation). Il est écrit dans
-  `docs/INTEGRATION.md` §9.
-- **Reporté.** Le chiffrement d'en-tête propre à mx (tranche 15).
-- **Statut.** Traitée par un prérequis de déploiement (D-089) ; chiffrement d'en-tête reporté
-  (tranche 15).
+- **Menace.** Sans chiffrement de lien, un observateur lit en clair l'identifiant court ou le nom
+  de l'entité, la priorité, l'HLC et l'empreinte d'auteur. Ces identifiants sont stables : il peut
+  suivre un nœud et repérer un `Flash`. Chiffrer le seul contenu applicatif côté hôte sur un lien
+  nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
+- **Parade retenue.** En tranche 8, `mx` fournit le décorateur de `Transport` `mx-crypto-link`
+  actif par défaut (*secure by default, opt-out*, D-134) : `Noise_XX` avec clé X25519 dédiée
+  attestée par `Signer` sur lien unicast, `AEAD-PSK` rotatif 0-RTT (AES-256-GCM / XChaCha20 sur
+  MCU) sur radio courte/broadcast/unidirectionnel, et `external` opt-out explicite avec `reason`
+  obligatoire si la radio/VPN chiffre déjà (`docs/INTEGRATION.md` §9).
+- **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
+  chiffrement d'en-tête v2 (tranche 15, D-108).
+- **Statut.** Parade conçue (D-134, implémentation T8) ; chiffrement E2E reporté (tranche 15).
 
-## M-2 : capture du dictionnaire de noms (D-093)
+## M-2 : capture du dictionnaire de noms (D-093, D-128)
 
 - **Menace.** Un nœud capturé livre les noms de son dictionnaire. S'il gardait tous les noms
   du théâtre, il livrerait la carte de l'organisation (`docs/LIMITES.md` §L-1, risque 5).
 - **Parade retenue.** Le dictionnaire ne contient que les noms des entités que le nœud
-  reçoit, relaie ou écrit. Il évince d'abord les entités inactives ; un nom oublié est
-  redemandé comme une donnée manquante.
-- **Reporté.** Le stockage chiffré du dictionnaire.
-- **À tester (D-093).** La borne mémoire et la politique d'éviction (proptest, `mx-sim`).
-- **Statut.** Parade retenue (D-093) ; stockage chiffré reporté.
+  reçoit, relaie ou écrit. Sa capacité est bornée par classe matérielle (D-131) et il évince
+  d'abord les entités inactives (D-093, D-117, D-128, `#125`) ; un nom oublié est redemandé comme
+  une donnée manquante.
+- **Reporté.** Le stockage chiffré du dictionnaire sur disque (T7/T15).
+- **Statut.** Parade mémoire implémentée et testée en T3 (`#125`) ; stockage chiffré reporté.
 
-## M-3 : clé d'administration capturée (L-3 ; D-107, D-113)
+## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135)
 
-- **Menace.** Chaque clé d'administration suffit seule à enrôler et à révoquer (D-027). Une
-  clé capturée peut révoquer toutes les autres clés à l'horizon 0 et couper tout le théâtre ;
-  révoquée avec un horizon, elle peut encore signer des enrôlements antidatés jusqu'à cet
-  horizon ; de l'autre côté d'une partition, elle écrit jusqu'à la reconnexion ; elle peut
-  créer des milliers de branches concurrentes sur une entité (`docs/LIMITES.md` §L-3).
-- **Parade retenue.** Échec fermé : une révocation compte même si son auteur est révoqué, et
-  le plus petit horizon gagne (D-027, D-028). L-3 ne bloque pas le gel du format v1 : un
-  seuil k sur n pour révoquer une clé d'administration n'en change pas le fil (D-107). Sa
-  forme (k révocations ordinaires comptées par le registre, ou une révocation signée au seuil
-  par FROST) est choisie au cadrage de la tranche 5 (D-113).
-- **Reporté.** Le seuil k sur n (#90) ; le quota de têtes par auteur et par entité et la
-  détection d'équivoque (#89, `mx-dag`).
-- **Statut.** Non traitée : risque accepté pour le format v1 (D-107), parade reportée
-  (D-113, #89, #90).
+- **Menace.** Une clé d'administration capturée peut tenter une révocation massive à l'horizon 0,
+  des révocations en rafale de nœuds terrain, des enrôlements antidatés sous son horizon ou des
+  écritures pendant une partition (`docs/LIMITES.md` §L-3).
+- **Parade retenue.** Modèle asymétrique sans FROST dans le cœur (D-135, `#90`, T5) : 1 admin
+  seul pour une révocation urgente de nœud terrain à horizon récent (plafonnée par quota
+  anti-rafale `R_max`), et *k* révocations ordinaires asynchrones pour révoquer un admin ou
+  déclencher un horizon rétroactif profond (`== 0`). Lorsque *k* admins sains révoquent un admin
+  à l'horizon `t_vol`, ses opérations `_mx` postérieures à `t_vol` sont invalidées de façon
+  convergente (amende D-027).
+- **Reporté.** Implémentation du seuil *k* sur *n* et des trois verrous (`#90`, tranche 5).
+- **Statut.** Parade cadrée (D-135), implémentation planifiée en tranche 5 (`#90`).
+
+## M-4 : signature Ed25519 malléable ou d'ordre faible (R-4 ; D-079, D-083, L-8)
+
+- **Menace.** Une vérification groupée (`verify_batch`) ou non stricte peut accepter une signature
+  ou une clé publique à composante de torsion qu'un autre nœud refuserait, brisant la convergence
+  et permettant la malléabilité de signatures (`docs/PLAN.md` R-4, `docs/LIMITES.md` §L-8).
+- **Parade retenue.** Vérification stricte une à une (`verify_strict`, FIPS 186-5), rejet des
+  clés faibles (`VerifyingKey::is_weak`, D-024), règle normative dans `docs/FORMAT.md` et preuve
+  par les vecteurs 100 à 111 de l'errata RFC 8032 dans `mx-crypto` (D-079, D-083).
+- **Reporté.** Vérification d'interopérabilité si une seconde implémentation hors
+  `ed25519-dalek` est écrite (L-8).
+- **Statut.** Traitée (tranches 1 et 2).
+
+## M-5 : horloge avancée ou dérive HLC sur partition longue (R-7 ; L-4, D-022, D-090)
+
+- **Menace.** Un nœud dont l'horloge avance fortement peut gagner les arbitrages LWW concurrents
+  ou entraîner l'horloge logique de ses voisins ; à l'inverse, un rejet dur `+5 s` exclut les
+  nœuds honnêtes sans GPS/NTP dès 1,45 jour de partition et bloque descendants DAG comme
+  révocations (`docs/RESULTATS.md`, `docs/LIMITES.md` §L-4).
+- **Parade retenue.** Plafond de dérive en T1–T3 (D-022), refonte prévue au cadrage T4 : zéro
+  rejet `DriftExceeded` sur `state` et `_mx`, plafond d'entraînement local `max_clock_pull`
+  (empêche la contagion HLC), ordre causal du DAG prioritaire sur l'HLC dans `mx-crdt`, fenêtre
+  future large configurable sur `obs`, et proposition d'horizon admin fondée sur le dernier HLC
+  observé de la clé.
+- **Reporté.** Implémentation en tranche 4 ; estimation relative d'horloge par médiane des
+  voisins en option en tranche 11 (`mx-link`). Risque résiduel accepté sur un arbitrage LWW
+  strictement concurrent jusqu'à écrasement causal ou révocation.
+- **Statut.** Partiellement traitée ; refonte planifiée en tranche 4.
+
+## M-6 : absence de contrôle d'accès par préfixe (R-8 ; Q-1, D-026 à D-029)
+
+- **Menace.** Sans politique d'accès par préfixe, toute clé de nœud enrôlée dans un théâtre peut
+  écrire sur n'importe quelle entité de ce théâtre (`docs/PLAN.md` R-8).
+- **Parade retenue.** En T1–T3 : séparation stricte entre clés de nœud et clés d'administration,
+  blocage de la cellule `_mx` pour l'hôte (D-029), rejet mécanique de la classe `order` (D-011).
+  En T5 : port `AccessPolicy` avec droits par préfixe propagés de façon convergente dans `_mx`
+  (bloquant avant tout déploiement hors réseau de confiance).
+- **Reporté.** Port et règles `AccessPolicy` (tranche 5).
+- **Statut.** Partiellement traitée ; bloquant avant déploiement (tranche 5).
+
+## M-7 : signes de vie et sondes indirectes non authentifiés (R-14 ; D-053, D-064)
+
+- **Menace.** En tranche 11 (`mx-link`), les signes de vie et sondes indirectes ne sont pas
+  signés individuellement : un pair hostile peut masquer la perte d'un voisin ou fausser la
+  mesure ETX/qualité d'un lien (`docs/PLAN.md` R-14).
+- **Parade retenue.** Risque accepté en v1 pour éviter 64 o de signature par signe de vie ;
+  atténué face aux observateurs et injecteurs externes dès la tranche 8 par le chiffrement
+  authentifié de lien `mx-crypto-link` (D-134).
+- **Reporté.** Réévaluation complète en revue de sécurité de tranche 15 (D-064).
+- **Statut.** Risque accepté en v1 (atténué en externe dès T8 ; réévalué en T15).
+
+## M-8 : déni de service par amplification de requêtes ou saturation CPU (L-13, L-15 ; D-129, D-131)
+
+- **Menace.** Un pair enrôlé défaillant ou hostile peut répéter des `ParentsRequest` ou demandes
+  de noms (jusqu'à 8 références par trame), provoquant des parcours complets du journal (L-15),
+  une saturation du lien radio (L-13) ou un gel CPU par vérifications Ed25519 en rafale sur les
+  petites cibles.
+- **Parade retenue.** Borne `MAX_RESOLUTION_TRIES = 16` (abaissable sur MCU, D-130/D-131) et
+  taille de trame bornée en T2–T3 ; **pré-T4 (D-129)** : indexation $O(\log N)$ dans
+  `mx-ports::Store` (clôt L-15) ; **T5** : passage des réponses `ParentsRequest` par `mx-sched`
+  avec budget/crédits par lien (L-13) et plafond `max_verifs_per_tick` par classe matérielle
+  (D-131).
+- **Reporté.** Index `Store` en refactor pré-T4 ; crédits `mx-sched` et budget CPU en tranche 5.
+- **Statut.** Partiellement traitée ; correctif L-15 ouvert en pré-T4, L-13 planifié en T5.
+
+## M-9 : blocage de la cellule d'administration `_mx` et révocation hors budget (L-14 ; D-129)
+
+- **Menace.** En fin de tranche 3, une entité `_mx` chaînée dans le DAG se bloque définitivement
+  au-delà de 3 écritures concurrentes (`fold_heads` à contenu vide rejeté par `Registry::admit`,
+  L-14), et une révocation émise en forme canonique 0 dépasse 200 o (~203–237 o, `TooLarge`).
+- **Parade retenue.** Refactor pré-T4 (D-129) : émettre `_mx` avec `parents = []` (permis par
+  `FORMAT §2.3`) et inclure les clés d'ancre dans `author_candidates` tout en maintenant
+  `is_authorized == false` hors `_mx` (~174 o en forme 3, 0 attente de parent).
+- **Reporté.** Implémentation dans l'issue de refactor pré-T4 dédiée.
+- **Statut.** Non traitée dans le code ; correctif acté (D-129) et ouvert en pré-T4.
+
+## M-10 : équivoque et bombe de branches concurrentes (L-3 ; `#89`, D-118)
+
+- **Menace.** Une clé de nœud capturée ou dupliquée peut émettre des centaines de têtes
+  concurrentes sur une même entité, saturant le journal et les fusions (`docs/LIMITES.md` §L-3).
+- **Parade retenue.** Détection et comptage des équivoques par auteur implémentés en T3
+  (`mx-dag::insert_detecting`, D-118, `#89`). En T5 : preuve cryptographique transmissible +
+  alerte métrique (sans bannissement automatique pour éviter les faux positifs après perte RAM)
+  et plafond souple de 8 à 16 têtes concurrentes non fusionnées par auteur et par entité.
+- **Reporté.** Preuve transmissible et plafond de têtes par auteur/entité (`#89`, tranche 5).
+- **Statut.** Partiellement traitée (détection T3) ; plafond et preuve planifiés en T5.
+
+## M-11 : contournement de `VerifiedOp::assume_verified` et limites des hooks d'outillage (L-10 à L-12 ; D-025)
+
+- **Menace.** `VerifiedOp::assume_verified` est publique dans `mx-core` pour permettre à
+  `mx-crypto` de la construire : un consommateur externe de `mx-core` pourrait l'appeler sans
+  vérifier la signature (L-10). Côté processus, un hook `PreToolUse` en échec ou un mot
+  reconstruit par le shell échappe au filet brut de `guard-hook` (L-11, L-12).
+- **Parade retenue.** Dans ce dépôt, `xtask check-deps` interdit mécaniquement tout appel à
+  `assume_verified` hors `mx-crypto` et tests (D-025, D-035) ; côté GitHub, la protection de
+  branche et la porte `code-review` (D-122) doublent les hooks locaux.
+- **Reporté.** Documenter la restriction dans `mx-core` rustdoc / réexaminer le scellement si
+  `mx-core` est publié séparément sur crates.io (tranche 15).
+- **Statut.** Atténuée mécaniquement dans le dépôt ; vigilance maintenue pour usage externe.
+
+## M-12 : menace post-quantique (*harvest now, decrypt/forge later*) (L-6 ; D-087, D-108)
+
+- **Menace.** Un adversaire disposant à terme d'un calculateur quantique cryptographiquement
+  pertinent pourrait forger des signatures Ed25519 ou déchiffrer du trafic X25519 enregistré
+  (`docs/LIMITES.md` §L-6).
+- **Parade retenue.** Risque accepté en v1 (les signatures post-quantiques ML-DSA-44 = 2 420 o et
+  FN-DSA-512 = 666 o dépassent le budget 200 o). Le champ `version` d'enveloppe (`D-108`) réserve
+  la voie v2 ; côté confidentialité de lien, une hybridation ML-KEM sur `mx-crypto-link` reste
+  possible sans toucher au format v1.
+- **Reporté.** Voie v2 hors périmètre du prototype v1 (`docs/ARCHITECTURE.md` §1).
+- **Statut.** Risque accepté en v1 ; point d'accroche réservé.

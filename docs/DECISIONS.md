@@ -19,7 +19,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-002 : cœur sans entrées-sorties (sans-IO), synchrone
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; complétée par D-129
 - **Contexte** : le cœur ne doit dépendre ni de Zenoh, ni d'HYDRIS, ni d'un stockage. On
   veut aussi une simulation déterministe des réseaux dégradés.
 - **Décision** : le cœur est une machine à états synchrone (événements en entrée, actions
@@ -270,7 +270,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-017 : `mx-core` réunit les types du domaine et leur codec ; le codec n'est plus un port
 
 - **Statut** : acceptée (questions/01, Q2, option C ; recommandation de l'architecte non
-  suivie)
+  suivie) ; maintenue à la revue post-T3 (D-129)
 - **Contexte** : la demande nomme « matrix-core » le crate des types et du CBOR canonique.
   Le découpage de la tranche 0 séparait `mx-model` (types, sans dépendance) et
   `mx-codec-cbor` (implémentation du port `Codec` avec `minicbor`). L'utilisateur choisit
@@ -497,7 +497,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-027 : ancre de confiance : clés d'administration listées dans la configuration
 
-- **Statut** : acceptée (questions/01, Q4)
+- **Statut** : acceptée (questions/01, Q4) ; amendée par D-135
 - **Contexte** : il faut des clés dont les opérations de registre font foi, dans un réseau
   partitionné pendant des jours où un nœud peut être capturé.
 - **Décision** :
@@ -550,7 +550,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-029 : nommage des opérations de registre, cellule réservée `_mx`
 
-- **Statut** : acceptée (questions/01, Q6)
+- **Statut** : acceptée (questions/01, Q6) ; amendée par D-129
 - **Contexte** : une opération de registre est une opération : il lui faut un nom d'entité
   (D-015), une classe et une priorité. Elle ne doit jamais être perdue et doit circuler en
   premier.
@@ -586,7 +586,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-031 : ports affinés (P-6), sans le port `Codec`
 
-- **Statut** : acceptée (questions/01, Q7), avec le retrait de `Codec` (D-017)
+- **Statut** : acceptée (questions/01, Q7), avec le retrait de `Codec` (D-017) ; amendée par
+  D-129
 - **Décision** : les ports de `mx-ports` suivent `docs/ARCHITECTURE.md` §4.2 : temps passé
   en paramètre, budgets d'octets explicites, `Store` qui reçoit et rend des `VerifiedOp`,
   `Scheduler::promote`, `CustodyPolicy` avec `now: Millis`, `Reconciler` qui reçoit le
@@ -905,7 +906,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-043 : registre : entrée, contenu, évaluation et requête
 
 - **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-7, tranché sans
-  question ; précise D-026 à D-029)
+  question ; précise D-026 à D-029) ; amendée par D-129
 - **Décision** :
   - construction : théâtre et liste des clés d'administration de l'ancre, en paramètres ;
   - entrée : une `VerifiedOp` (signature déjà vérifiée par `mx-crypto`). Le registre
@@ -973,7 +974,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-046 : budget de trame : 200 o pour mx, en-têtes de transport non compris
 
-- **Statut** : acceptée (questions/03, Q1 ; T-2 et T-4 acceptés tels quels)
+- **Statut** : acceptée (questions/03, Q1 ; T-2 et T-4 acceptés tels quels) ; amendée par D-130
 - **Contexte** : ARCHITECTURE §2 parlait de « trame utile ≥ 200 octets » et le glossaire du
   « budget d'octets du lien », sans dire si les 200 o comprennent l'en-tête de transport
   (Zenoh, transport de l'intégrateur). Le port figé (`Transport::send`, D-031, D-045) et la
@@ -1016,7 +1017,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-047 : réserve de 4 o pour l'étiquette de trame ; « tient » = enveloppe d'au plus 196 o
 
-- **Statut** : acceptée (questions/03, Q3 ; T-3 accepté tel quel)
+- **Statut** : acceptée (questions/03, Q3 ; T-3 accepté tel quel) ; amendée par D-130
 - **Contexte** : une trame porte des enveloppes, des messages de réconciliation, des
   acquittements ou des demandes de parents ; le récepteur doit savoir ce qu'il lit, donc mx
   place une étiquette de trame en tête, dont le format n'est fixé qu'aux tranches 3 et 5.
@@ -1171,7 +1172,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-052 : tranches 11, 13, 14 et 15 ajoutées ; tranche 7 élargie ; ordre d'exécution
 
-- **Statut** : acceptée (questions/04, Q2, option A' proposée par l'orchestrateur)
+- **Statut** : acceptée (questions/04, Q2, option A' proposée par l'orchestrateur) ; amendée par
+  D-133
 - **Contexte** : plusieurs éléments du brief v2 ne tiennent dans aucune tranche existante
   sans la doubler. D-034 interdit de renuméroter. L'utilisateur demande des tranches de
   taille raisonnable et de n'en créer que si l'intégration aux tranches existantes est
@@ -1435,7 +1437,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-061 : HYDRIS : trois points d'intégration en tranche 9, mesure du chiffre clé n° 4 en tranche 14
 
-- **Statut** : acceptée (questions/04, Q12)
+- **Statut** : acceptée (questions/04, Q12) ; amendée par D-132
 - **Contexte** : le brief demande la mesure 2 puis 3 instances HYDRIS avec coupure de
   10 min, fédération HYDRIS seule vs avec mx ; de désactiver ou d'encadrer la fédération
   intégrée (pas de double synchronisation) ; de documenter le point d'extension à demander
@@ -1982,7 +1984,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-089 : pas de chiffrement dans mx v1 ; un chiffrement par lien est un prérequis de déploiement
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q11, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q11, 2026-12-01) ; amendée par D-134
 - **Contexte** : L-2 : nom, priorité, HLC et auteur passent en clair ; un observateur suit un
   nœud et repère un `Flash`. Les identifiants courts (D-085, D-086) restent stables, donc
   traçables.
@@ -2104,7 +2106,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-097 : critère d'arrêt de la tranche 2 et réponses à l'audit de Heilmeier
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 5, Q22 à Q25, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 5, Q22 à Q25, 2026-12-01) ; amendée par
+  D-130
 - **Contexte** : l'audit de Heilmeier (`docs/LIMITES.md`) renvoie au cadrage de la tranche 2
   cinq questions sans réponse : besoin de Project Q, critère d'arrêt, chiffrement et FIPS,
   budget en temps, thèse de repli.
@@ -2446,7 +2449,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-113 : la forme du seuil k sur n est choisie au cadrage de la tranche 5
 
-- **Statut** : acceptée (2026-12-08, triage de #62 et #90)
+- **Statut** : acceptée (2026-12-08, triage de #62 et #90) ; complétée par D-135
 - **Contexte** : D-107 retient « k révocations ordinaires, sans multi-signature sur le fil »,
   en opposant cette forme à une multi-signature qui changerait le fil. Or FROST (RFC 9591,
   proposé dans #90) produit une signature Ed25519 standard de 64 o : il ne change pas le fil
@@ -2643,7 +2646,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-124 : positionnement civil du projet ; périmètre d'usage écrit une seule fois
 
-- **Statut** : acceptée (2026-12-13, demande de l'utilisateur)
+- **Statut** : acceptée (2026-12-13, demande de l'utilisateur) ; amendée par D-136
 - **Contexte** : aucun document ne disait l'usage visé ; le périmètre « pas de logique de
   commande d'équipement » était répété en négatif dans le README, UNDERSTANDING, CLAUDE.md,
   ARCHITECTURE et la rustdoc de `mx-ports` ; `docs/LIMITES.md` L-9 décrivait la niche de mx
@@ -2769,3 +2772,241 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : D-117 n'a d'effet observable qu'après un recul de l'horloge de l'hôte
   (par exemple une resynchronisation). À réexaminer quand l'usage d'un nom sera distinct de
   l'activité de son entité, ou quand la durée d'inactivité dépendra de l'entité.
+
+
+## D-129 : 1ʳᵉ revue d'architecture post-T3 : maintien de D-017 et 6 approfondissements pré-T4
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, D-052) ; maintient D-017, amende
+  D-029, D-031, D-043, complète D-002, D-012, D-035, D-081 et D-085
+- **Contexte** : à l'issue des 3 premières tranches réalisées (D-052), la revue d'architecture a
+  examiné les 8 crates implémentés (`mx-core` à `mx-sim`), le découpage de `mx-core` (mandat
+  D-017), les limites L-14 et L-15 et le recul de débit `state` en lot de 50 relevé en fin de
+  tranche 3 (`docs/RESULTATS.md`).
+- **Décision** :
+  - **maintien de D-017 (`mx-core`)** : ne pas scinder `mx-core` (1 785 lignes propres, invariants
+    `EntityName` et `Operation` encapsulés entre constructeurs et décodage canonique) ; les
+    formats de deltas CRDT (tranche 4) vivent dans `mx-crdt` ;
+  - **6 issues de refactor pré-T4 retenues** :
+    1. **Indexation `mx-ports::Store`** (voie D-051) : ajouter `ops_by_prefix`, `entity_ops` et
+       `entities_by_author` avec implémentation par défaut de repli sur `sync_keys`/`get`,
+       surcharger en O(log N) dans `MemStore`, étendre la suite de contrat `Store` et supprimer
+       `parents_by_prefix`, `entity_ops` et `scan_keys` de `mx-dag` (clôt L-15) ;
+    2. **Couture unifiée des 6 formes d'enveloppe (`0..=5`)** : décodeur unique en une passe CBOR
+       dans `mx-core` (supprime le double décodage CBOR sur 100 % des trames compressées),
+       ouverture par valeur sans clonage de lot et scellement vérifié sans auto-vérification dans
+       `mx-crypto`, suppression du `RefCell` d'`EngineResolver` (format v1 sur le fil inchangé) ;
+    3. **Sémantique `_mx` et auteurs connus dans `mx-registry`** : émettre `_mx` avec
+       `parents = []` (autorisé par `FORMAT §2.3`), inclure les clés d'ancre dans
+       `author_candidates` tout en maintenant `is_authorized == false` hors `_mx`, ajouter
+       `knows_author` en O(log N), la pré-validation sans clonage et des constructeurs `_mx`
+       purs (clôt L-14 et ramène une révocation à ~174 o en forme 3) ;
+    4. **Extraction de `mx-engine::pending`** : retirer `WaitingBuffer` de `mx-dag`, déplacer les
+       tampons d'attente et relances dans un module interne `mx-engine::pending`, et unifier le
+       cycle de vie d'inactivité du dictionnaire de noms ;
+    5. **Unification de `mx_dag::insert`** : court-circuiter la détection d'équivoque pour `obs`
+       et restituer la `VerifiedOp` uniquement sur `MissingParents` (zéro clone nominal, efface le
+       recul PR #202) ; la levée du rejet dur HLC `+5 s` sur `state`/`_mx` (L-4, D-022) est
+       gardée pour le cadrage de la tranche 4 ;
+    6. **Cœur `#![no_std]` + `alloc`** : remplacer les 3 seuls `HashMap`/`HashSet` de `mx-crypto`
+       par `alloc::collections::{BTreeMap, BTreeSet}` (sans `hashbrown`), passer `minicbor` et
+       `thiserror` en `default-features = false`, poser `#![no_std]` sur les 6 crates du cœur et
+       ajouter un contrôle CI `--no-default-features`.
+- **Alternatives écartées** : scinder `mx-core` (casse l'encapsulation des invariants) ; garder
+  les scans `mx-dag` avec des caches RAM ad hoc dans le moteur (coût RAM et scan disque au
+  redémarrage en T7) ; reporter `#![no_std]` après T6 (coût de migration multiplié).
+- **Conséquences** : six issues de refactor ouvertes avant le cadrage T4 ; les portes pré-T4
+  (2A, 2C, B3, `no_std`) sont fermées mécaniquement ; `docs/LIMITES.md` et `docs/SECURITE.md`
+  mis à jour.
+
+## D-130 : gel de travail (`v1-rc`) jusqu'au palier MVP (`T9a`) et trois paliers de budget de trame
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-046, D-047 et D-097
+- **Contexte** : aucun déployeur externe n'utilise encore le format v1 ; les tailles réelles
+  d'entités terrain (CoT/TAK Protobuf v2, deltas CRDT riches, entités HYDRIS 176–251 o) montrent
+  qu'un plafond dur unique de 200 o crée des contorsions artificielles sur des liens capables de
+  300 à 1 200 o, alors que 200 o reste un excellent objectif de compacité.
+- **Décision** :
+  - `200 o` reste l'objectif de compacité des opérations courantes et le minimum configuré de
+    `transport.frame_bytes`, complété par **trois paliers** : **Palier 1 (`200 o`)** radio
+    ultra-serrée, **Palier 2 (`256–400 o`)** palier terrain réaliste (deltas riches, CoT/TAK
+    Protobuf v2, accusés de garde groupés), **Palier 3 (`1 200 o`)** IP sans fragmentation
+    (trames composites d'opérations unitaires forme 3 pour le trafic mixte, lots Merkle réservés
+    au backbone ≥ `1 000–1 200 o`) ;
+  - le format v1 (`docs/FORMAT.md` §2–§6) reste intact par défaut mais est qualifié de **gel de
+    travail (`v1-rc`)** jusqu'au palier MVP (`T9a`), autorisant des ajustements chirurgicaux par
+    `D-NNN` avant le gel immuable `format-v1.0` (ex. §9 additif pour `AccessPolicy` en T5, §7
+    `MAX_RESOLUTION_TRIES` abaissable localement sur MCU).
+- **Alternatives écartées** : imposer 200 o comme plafond bloquant pour toute entité ; ajouter
+  une fragmentation dans le cœur dès T4/T5 (double réémission R-6 et surface DoS mémoire avant
+  vérification de signature).
+- **Conséquences** : aucune fragmentation dans le cœur ; `docs/ARCHITECTURE.md` §2 et `docs/PLAN.md`
+  reflètent les trois paliers.
+
+## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3)
+- **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
+  défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
+  vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
+  RAM) ou exposeraient un nœud synchrone à un gel CPU.
+- **Décision** :
+  - définir **quatre classes matérielles** : **Classe 0 (MCU : ESP32/STM32, 128–512 Ko RAM)** en
+    mode feuille (`leaf`, `custodian = false`, `relay = false`, ~60–90 Ko RAM moteur,
+    `name_dictionary_capacity = 64`, `unverified = 16`, `parents_wait = 16`, `RetryLimit = 3`,
+    `MAX_RESOLUTION_TRIES = 4`, `max_verifs_per_tick = 2–4`) ; **Classe 1 (embarqué/mobile :
+    Pi/Android)** nœud complet sur `redb` (~6–15 Mo RAM, `unverified = 128`, `RetryLimit = 8`,
+    `max_verifs_per_tick = 32–64`) ; **Classe 2 (passerelle/véhicule/PC)** gardien principal et
+    lots Merkle (`max_verifs_per_tick = 256–512`) ; **Classe 3 (WASM)** client léger
+    (`max_verifs_per_tick = 16–32`) ;
+  - les réglages de profil (`leaf`, `max_verifs_per_tick`, cache CRDT borné, `MAX_RESOLUTION_TRIES`
+    configurable localement) sont introduits progressivement aux tranches 4 et 5.
+- **Alternatives écartées** : optimiser uniquement pour PC/passerelle ; imposer un profil unique
+  figé pour tous les matériels.
+- **Conséquences** : justifie `#![no_std]` + `alloc` (D-129), l'indexation disque `redb` (T7a)
+  et l'ajout d'une cible contrainte dans les futurs benchmarks (`docs/RESULTATS.md`).
+
+## D-132 : audit `Q-2b` sur `projectqai/hydris@cf304aa` : HYDRIS optionnel (`T9b`/`T14`), CoT prioritaire (`T9a`)
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 1) ; amende D-061
+- **Contexte** : l'audit lecture seule de `projectqai/hydris@cf304aa` (2026-12-11) a vérifié les
+  six hypothèses `Q-2b` :
+  - **H1** : `HYDRIS_SERVER`/`HYDRIS_TOKEN` (`builtin/plugins/native.go:36-60`) et `proto/rust`
+    (`prost 0.13`, `tonic 0.12`) existent, mais `plugins/ros2` est en Go (`sdk.Main`), déclaré
+    via `package.json` (`hydris.native`) ;
+  - **H2** : `WatchEntities` avec `WatchBehavior.diff = true` envoie les seuls composants
+    modifiés (`engine/consumer.go:376-412`), et `EntityChangeReplaced = 6` au 1ᵉʳ envoi, aux
+    keepalives et aux suppressions ;
+  - **H3** : c'est `Controller.node` (champ 2) qui identifie le nœud propriétaire étranger, et
+    `Controller.origin` (champ 3) qui désigne le lien/radio local (`proto/world.proto:104-110`) ;
+  - **H4** : `engine/world.go:728-731, 884-887` rejette en `CodePermissionDenied` tout `Push` où
+    `!isFederation && e.Controller.Node != s.nodeID` (confirmé par `plugins/ros2/main.go:13-14`) ;
+  - **H5** : `Push` accepte un `pb.Entity` brut, mais sans point d'extension H4 il faut effacer
+    `Controller.Node` ; en tailles Proto3 exactes, seul un diff minimal `obs` (`geo` en
+    `latitude_e7`/`longitude_e7`, 55–89 o) tient dans le palier 200 o, tandis qu'une entité
+    complète pèse 176 à 251 o (Palier 2 `256–400 o`) ;
+  - **H6** : `builtin/federation` crée les liens découverts avec `enabled: false` par défaut
+    (`builtin/federation/federation.go:234-238`).
+- **Décision** :
+  - **fermer `Q-2b`** sur ces faits vérifiés et documenter le point d'extension exact à demander
+    à Project Q (`engine/world.go:728-731, 884-887`) dans `docs/INTEGRATION.md` ;
+  - **`mx-adapter-cot` (TAK/CoT) + démo générique** deviennent la vitrine prioritaire du palier
+    MVP (**T9a**), sans dépendance externe envers Project Q (D-097) ;
+  - **`mx-adapter-hydris` et la mesure T14** passent en **adaptateur optionnel (`T9b` / `T14`)** ;
+  - le **registre LWW à valeur opaque** reste en tranche 4 (`mx-crdt`), utile à HYDRIS comme à
+    tout hôte générique.
+- **Alternatives écartées** : maintenir HYDRIS sur le chemin critique v1 malgré le verrou H4 ;
+  supprimer définitivement `mx-adapter-hydris` du plan.
+- **Conséquences** : lève le risque R-12 et libère le palier MVP (T9a) de toute attente externe.
+
+## D-133 : plan réordonné en deux paliers (MVP avant `mx-link` T11) et reconduction de l'esprit de D-110
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-052
+- **Contexte** : dans l'ordre D-052 (`1..6 → 11 → (7 ∥ 8) → 9`), `mx-link` (T11) bloquait le
+  stockage persistant (`redb`), les transports réels et la façade `matrix` jusqu'à la 10ᵉ tranche.
+  De plus, le moratoire outillage D-110 était échu au gel v1 (#88), avec 7 nouvelles issues
+  d'outillage ouvertes en fin de tranche 3.
+- **Décision** :
+  - **Palier 1 — MVP déployable** : `T4 (mx-crdt + L-4) → T5 (mx-sched, mx-custody StaticPolicy,
+    AccessPolicy, #90, #89) → T6 (mx-sync RBSR vs NaiveHeads + évaluation Rateless IBLT, mx-sim,
+    mx-metrics, console #144 Phase 1 ; RLNC sorti du chemin critique T6) → (T7a mx-store-redb
+    sans ScoredPolicy ∥ T8 mx-transport-udp + mx-crypto-link et mx-transport-zenoh) → T9a (matrix,
+    mx-adapter-cot XML + TAK Protobuf v2, démo générique, banc Docker 5 nœuds #144 Phase 2)` ;
+  - **Palier 2 — Avancé & recherche** : `T11 (mx-link + ScoredPolicy + chiffre clé n° 3) → T10
+    (FEC RaptorQ / RLNC glissant, conditionnelle D-067) → T13 (banc bench/ complet et écarts
+    mx-sim vs réel) → T14 (mesure HYDRIS optionnelle, D-132) → T15 (finition, revue sécurité,
+    chiffrement E2E v2)` ;
+  - **discipline outillage pendant T4–T6** : reconduire l'esprit du moratoire D-110 (seuls les
+    correctifs retenus au tri `#205` et `#201`, plus le verrou CI `no_std` de D-129, sont
+    exécutés ; `#204`, `#206` à `#210` et `#149` restent en backlog).
+- **Alternatives écartées** : conserver T11 avant T7/T8/T9 (effet tunnel) ; traiter toutes les
+  issues d'outillage avant T4.
+- **Conséquences** : un vrai nœud persistant communicant sur UDP/AEAD + démo CoT/Docker tourne
+  dès T9a ; `docs/PLAN.md` et `GLOSSARY.md` mis à jour.
+
+## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089
+- **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
+  (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
+  lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
+  VPN) doit éviter un double chiffrement coûteux.
+- **Décision** :
+  - ajouter en tranche 8 un décorateur de `Transport` (`mx-crypto-link`, `#![no_std] + alloc`,
+    aucun changement de `mx-ports::Transport` ni du format v1), actif par défaut (*secure by
+    default, opt-out*), proposant **3 modes** dans `[transport.encryption]` :
+    1. **`noise` (défaut sur lien unicast)** : `Noise_XX` (1,5 RTT, +25 à +29 o/trame en régime
+       établi) avec **clé X25519 dédiée au lien**, liée par une attestation de 96 o signée via
+       `Signer::sign` (contexte `"mx/v1/link-x25519"`) — 100 % compatible HSM/TPM, conforme à la
+       séparation des clés NIST/ANSSI, 0 octet ajouté dans `_mx` ;
+    2. **`aead_psk` (0-RTT pour radio courte, broadcast, unidirectionnel, MCU)** : `key_id`
+       rotatif (2–3 clés actives) + fenêtre anti-rejeu bitmap 64–128 bits + tag AEAD complet 128
+       bits (`AES-256-GCM` par défaut, +24 à +28 o, compteur persisté par époque de redémarrage ;
+       `XChaCha20-Poly1305` sur MCU sans stockage fiable, +42 o) ;
+    3. **`external` (opt-out explicite)** : exige un champ `reason` non vide dans `mx.toml`
+       (refus au démarrage sinon), tracé en `WARN` au démarrage, dans `mx-metrics` et dans la
+       console ;
+  - `NodeBuilder::build` refuse `noise` sur un transport déclaré broadcast ou unidirectionnel ;
+  - `docs/INTEGRATION.md` §9 documente explicitement que chiffrer le seul contenu applicatif sur
+    un lien nu ne protège pas contre M-1.
+- **Alternatives écartées** : dérivation directe Ed25519 → X25519 pour `Noise_IK` seul
+  (incompatible HSM/TPM derrière `Signer`) ; maintenir deux machines à états `Noise_XX` +
+  `Noise_IK` dès T8 ; laisser le chiffrement entièrement hors de `mx`.
+- **Conséquences** : couvre M-1 par défaut dès T8 sans casser le format v1 ; le chiffrement E2E
+  de groupe face à un relais compromis reste reporté en T15 (D-108).
+
+## D-135 : garde-fous anti-abus du seuil d'administration asymétrique (`#90`, tranche 5)
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; complète D-113, amende
+  D-027
+- **Contexte** : D-113 laissait ouvert le choix entre *k* révocations ordinaires et FROST pour
+  `#90`. Or FROST impose 2 tours synchrones incompatibles avec un réseau partitionné et ajoute
+  une crate complexe dans le cœur. À l'inverse, un seuil asymétrique sans garde-fou laisse une
+  seule clé d'administration volée révoquer en rafale tous les nœuds terrain à l'horizon 0.
+- **Décision** :
+  - retenir pour le cadrage T5 de `#90` le modèle asymétrique sans FROST dans le cœur (format v1
+    inchangé) : **1 clé d'administration** pour une révocation urgente de nœud terrain, ***k*
+    révocations ordinaires asynchrones** comptées par `mx-registry` pour révoquer une clé
+    d'administration (horizon effectif = le *k*-ième plus petit pour rester monotone et
+    convergent) ;
+  - adjoindre **trois verrous anti-abus** :
+    1. toute révocation à **horizon rétroactif profond** (`horizon == 0` ou `< hlc - Δ`) exige
+       le seuil *k* (1 admin seul ne peut révoquer qu'à horizon récent) ;
+    2. **quota anti-rafale `R_max`** de révocations de nœuds terrain par admin seul et par
+       fenêtre HLC (au-delà, la confirmation d'un second admin au seuil *k* est requise) ;
+    3. **récupération convergente** (amende l'échec fermé absolu de D-027) : lorsque *k* admins
+       sains révoquent un admin compromis à un horizon `t_vol`, les opérations `_mx`
+       (enrôlements et révocations) signées par cet admin à `hlc ≥ t_vol` sont invalidées lors du
+       recalcul du registre.
+- **Alternatives écartées** : FROST dans le cœur (bloqué en partition) ; échec fermé absolu sans
+  récupération après révocation d'un admin au seuil *k* (laisse un DoS irréversible par rafale) ;
+  seuil *k* même pour une révocation urgente de nœud terrain.
+- **Conséquences** : précise le cahier des charges T5 de `#90` et la parade de M-3 dans
+  `docs/SECURITE.md`.
+
+## D-136 : scénarios pilotes civils (`D-124`) et alignement de la console d'observation (`#144`)
+
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 4) ; amende D-124
+- **Contexte** : l'exemple « flottes de drones de spectacle » (D-124) ne justifiait ni le débit
+  1 kbit/s, ni les coupures multi-jours, ni la perte physique ou le vol d'un terminal ; de plus,
+  `ARCHITECTURE.md` §1 liait la brique en tête à HYDRIS seul. Par ailleurs, la console
+  d'observation `#144` (proposition ex-`D-106`, numéro déjà pris) restait planifiée en T13 pour
+  Docker alors que le MVP T9a tourne déjà sur 5 nœuds réels et que R-15 bloque `tc netem` sous
+  Windows/WSL2.
+- **Décision** :
+  - actualiser la formulation civile de D-124 (`ARCHITECTURE.md` §1, `UNDERSTANDING.md`,
+    `README.md`) autour de **trois scénarios pilotes civils** qui guident aussi les scénarios
+    `mx-sim` et benchmarks : (1) **sécurité civile et secours hors couverture** (ATAK/CoT,
+    vitrine principale T6/T9a), (2) **robotique et drones d'inspection longue endurance**
+    (liens hétérogènes, ROS 2/MAVLink), (3) **maritime, expéditions et capteurs isolés**
+    (coupures multi-jours L-4, MCU mode feuille, RTT 2–5 s). La classe `order` reste vide et
+    rejetée (D-011) ;
+  - acter la **console d'observation** hors cœur dans un workspace séparé `tools/mx-console/`
+    (`#144`, zéro Node/npm, écoute `127.0.0.1`, trace d'observation NDJSON unique versionnée,
+    export TOML rejouable de chaque clic, 4 vues + bascule Démo/Ingénierie + export Markdown
+    `RESULTATS.md`), avec **Phase 1 en T6** (`mx-sim --trace`) et **Phase 2 Docker avancée de
+    T13 à T9a** (5 conteneurs `mx-node`) dotée d'un **proxy chaos UDP *userspace*** de repli
+    automatique sous Windows/WSL2 exposant la même API HTTP/JSON que `tc netem` (parade R-15).
+- **Alternatives écartées** : conserver « drones de spectacle » ; attendre T13 pour une démo
+  visuelle Docker ; dépendre uniquement de `tc netem` Linux.
+- **Conséquences** : ajoute `Console d'observation` et `Trace d'observation` à `GLOSSARY.md` ;
+  lève le blocage développeur Windows de R-15.

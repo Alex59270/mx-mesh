@@ -179,10 +179,10 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 
 **Pistes.**
 
-**Statut (D-089, 2026-12-01) : close pour la tranche 2.** mx v1 ne chiffre pas. Les pistes 1
-et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (`docs/INTEGRATION.md`
-§9), la menace est inscrite (`docs/SECURITE.md`, M-1). La piste 2 est reportée à la tranche 15 :
-ce sera une nouvelle version d'enveloppe (D-108).
+**Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
+`mx-crypto-link` (3 modes : `Noise_XX` par défaut, `AEAD-PSK` 0-RTT, `External` opt-out) couvre
+le chiffrement de lien dès la tranche 8 (`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le
+chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
 
 1. Faire d'un chiffrement **par lien** (clé de réseau) un prérequis de déploiement, au même
    titre que R-8 ; mesurer son coût (de l'ordre de 16 o de tag par trame, estimation).
@@ -240,8 +240,9 @@ ce sera une nouvelle version d'enveloppe (D-108).
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
 
-**Statut final (gel du format v1, 2026-12-08) : reportée.** Les deux pistes sont des issues de
-`mx-dag` (tranche 3, #89) et du registre (tranche 5, #90). Aucune ne change le fil (D-107, D-113).
+**Statut (revue post-T3, 2026-12-14) : cadrée pour T5 (D-135, `#89`, `#90`).** Modèle asymétrique
+sans FROST avec 3 verrous anti-abus (horizon profond à seuil *k*, quota `R_max`, invalidation
+post-horizon d'un admin révoqué au seuil *k*) + preuve transmissible et plafond de têtes (`#89`).
 
 ## L-4 : plafond de dérive HLC et partitions longues
 
@@ -432,8 +433,8 @@ par des opérations de fusion à contenu vide, que `fold_heads` produit hors de
 pairs (contenu invalide), et l'opération d'administration finale y reste en attente de ses
 parents. **Conséquence.** Panne de vivacité, pas de sûreté : aucune opération non autorisée
 n'est admise, mais l'enrôlement ou la révocation visé n'arrive pas chez les pairs. Relevé à
-la relecture de #189. Pas de correction dans le code ; à reprendre avec le seuil k sur n de
-la tranche 5 (D-113).
+la relecture de #189. **Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (`_mx`
+émis avec `parents = []`, clés d'ancre dans `author_candidates`).
 
 ---
 
@@ -445,8 +446,9 @@ lit chaque opération. Une demande peut porter jusqu'à `MAX_REQUEST_REFS` (8) n
 **Conséquence.** Un pair enrôlé mais hostile obtient une amplification : une petite trame de
 demande coûte à son voisin huit parcours complets du journal, répétés à volonté (voir
 L-13, qui ne plafonne pas non plus le nombre de demandes). Relevé à la relecture de #195.
-Statut : reportée, à traiter avec L-13 (plafond par pair, tranches 6 et 11) ; piste
-complémentaire : un index par entité dans le port `Store`.
+**Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (indexation `ops_by_prefix`,
+`entity_ops`, `entities_by_author` dans `mx-ports::Store` via D-051 ; plafond de réponses `L-13`
+reporté en T5 via `mx-sched`).
 
 ---
 
