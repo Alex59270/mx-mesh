@@ -363,22 +363,6 @@ fn a_state_op_received_twice_is_already_present_the_second_time() {
 }
 
 #[test]
-fn a_state_op_with_an_absent_parent_is_not_inserted_nor_published() {
-    let mut engine = node();
-    let absent = OpId([0xee; 32]);
-    let orphan = state_at(REFERENCE_SEED, STATE, REFERENCE_HLC, vec![absent], vec![1]);
-    let output = receive(&mut engine, &orphan);
-    assert_eq!(
-        output,
-        Output {
-            actions: Vec::new(),
-            ingestions: vec![Ingestion::Refused(Refusal::MissingParents(vec![absent]))],
-        }
-    );
-    assert_eq!(stored(engine.store()), 0);
-}
-
-#[test]
 fn a_state_op_citing_a_parent_of_another_entity_is_refused() {
     let mut engine = node();
     let foreign_id = inserted_id(&receive(
