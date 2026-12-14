@@ -317,3 +317,11 @@ fn ignored_comments_never_cancel_a_verdict_run() {
         "{group}"
     );
 }
+
+#[test]
+fn scope_checkout_fetches_the_full_history_for_the_base_diff() {
+    let text = read(".github/workflows/ci.yml");
+    let scope = job(&text, "scope");
+    assert!(has_line(&scope, "fetch-depth: 0"), "{scope}");
+    assert!(!scope.contains("&& 0 ||"), "0 est faux dans une expression");
+}
