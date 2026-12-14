@@ -37,7 +37,14 @@ fn files_containing(needle: &str) -> Vec<PathBuf> {
 
 #[test]
 fn removed_names_are_gone() {
-    for needle in ["SignedOp", "fn node_id", ".node_id()"] {
+    for needle in [
+        "SignedOp",
+        "fn node_id",
+        ".node_id()",
+        "parents_by_prefix",
+        "fn scan_keys",
+        "mx_dag::entity_ops",
+    ] {
         assert_eq!(files_containing(needle), Vec::<PathBuf>::new(), "{needle}");
     }
 }

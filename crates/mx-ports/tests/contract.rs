@@ -1,9 +1,13 @@
 //! Le contrat figé de `mx-ports`, vu par son API publique.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 
-use mx_core::{PublicKey, Signature};
-use mx_ports::{ReconcileError, Signer, StoreError, TransportError};
+use mx_core::{
+    Attestation, EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, Signature,
+    UnixMillis, VerifiedOp,
+};
+use mx_ports::{Inserted, ReconcileError, Signer, Store, StoreError, SyncKey, TransportError};
 
 /// Implémentation de test : sa compilation prouve que `Signer` demande ces deux méthodes et
 /// aucune autre.
@@ -44,4 +48,156 @@ fn port_errors_have_a_message_and_keep_their_cause() {
     let reconcile = ReconcileError::Store(backend.clone());
     let cause = reconcile.source().expect("cause du stockage");
     assert_eq!(cause.to_string(), backend.to_string());
+}
+
+/// Implémentation minimale de `Store` : ne fournit que les six méthodes de base, pour prouver
+/// que les méthodes indexées ont bien une implémentation par défaut de repli.
+#[derive(Default)]
+struct MinimalStore {
+    ops: BTreeMap<OpId, VerifiedOp>,
+    keys: Vec<SyncKey>,
+}
+
+impl Store for MinimalStore {
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        let id = op.id();
+        if self.ops.contains_key(&id) {
+            return Ok(Inserted::AlreadyPresent);
+        }
+        let key = SyncKey {
+            hlc: op.op().hlc(),
+            id,
+        };
+        self.ops.insert(id, op);
+        self.keys.push(key);
+        self.keys.sort();
+        Ok(Inserted::New)
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        Ok(self.ops.get(id).cloned())
+    }
+
+    fn heads(&self, _entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn latest_obs(&self, _entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        Ok(None)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        Ok(Vec::new())
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        Ok(self
+            .keys
+            .iter()
+            .filter(|key| after.is_none_or(|prev| *key > prev))
+            .take(limit)
+            .copied()
+            .collect())
+    }
+}
+
+fn dummy_verified(id: OpId, entity: &str, author: PublicKey, ms: u64) -> VerifiedOp {
+    let hlc = Hlc::default()
+        .local_write(UnixMillis(ms))
+        .expect("horloge valide");
+    let op = Operation::new(
+        entity.parse().expect("nom valide"),
+        Vec::new(),
+        hlc,
+        author,
+        Priority::Routine,
+        Vec::new(),
+    )
+    .expect("opération valide");
+    VerifiedOp::assume_verified(id, op, Attestation::Unit(Signature([0; 64])))
+}
+
+#[test]
+fn store_remains_object_safe_with_indexed_defaults() {
+    fn assert_dyn_store(_: &dyn Store) {}
+    let store = MinimalStore::default();
+    assert_dyn_store(&store);
+}
+
+#[test]
+fn store_default_indexed_methods_scan_and_sort_results() {
+    let mut store = MinimalStore::default();
+    let alice = PublicKey([1; 32]);
+    let bob = PublicKey([2; 32]);
+    let ent_a: EntityName = "/t1/c1/state/track/a".parse().expect("nom");
+    let ent_b: EntityName = "/t1/c1/state/track/b".parse().expect("nom");
+
+    // Plus de 256 entrées pour couvrir la pagination interne.
+    let mut expected_a = Vec::new();
+    for i in 1u16..=300 {
+        let mut bytes = [0u8; 32];
+        bytes[0..2].copy_from_slice(&i.to_be_bytes());
+        let id = OpId(bytes);
+        let (entity, author) = if i % 2 == 0 {
+            expected_a.push(id);
+            ("/t1/c1/state/track/a", alice)
+        } else {
+            ("/t1/c1/state/track/b", bob)
+        };
+        store
+            .insert(dummy_verified(id, entity, author, u64::from(i)))
+            .expect("insertion");
+    }
+    // Deux opérations partageant le même préfixe de 16 octets, insérées en ordre inverse d'OpId.
+    let mut shared_lo = [0xaa; 32];
+    shared_lo[31] = 1;
+    let mut shared_hi = [0xaa; 32];
+    shared_hi[31] = 2;
+    store
+        .insert(dummy_verified(
+            OpId(shared_hi),
+            "/t1/c1/state/track/b",
+            alice,
+            400,
+        ))
+        .expect("insertion");
+    store
+        .insert(dummy_verified(
+            OpId(shared_lo),
+            "/t1/c1/state/track/a",
+            alice,
+            401,
+        ))
+        .expect("insertion");
+    // OpId minimal inséré à un HLC tardif pour prouver le tri par OpId de entity_ops.
+    let smallest = OpId([0u8; 32]);
+    store
+        .insert(dummy_verified(smallest, "/t1/c1/state/track/a", alice, 402))
+        .expect("insertion");
+    expected_a.push(OpId(shared_lo));
+    expected_a.push(smallest);
+    expected_a.sort();
+
+    assert_eq!(
+        store.ops_by_prefix(ParentPrefix([0xaa; 16])),
+        Ok(vec![OpId(shared_lo), OpId(shared_hi)])
+    );
+    assert_eq!(
+        store.ops_by_prefix(ParentPrefix([0xee; 16])),
+        Ok(Vec::new())
+    );
+    assert_eq!(store.entity_ops(&ent_a), Ok(expected_a));
+    assert_eq!(
+        store.entity_ops(&"/t1/c1/state/track/z".parse().expect("nom")),
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        store.entities_by_author(&alice),
+        Ok(vec![ent_a, ent_b.clone()])
+    );
+    assert_eq!(store.entities_by_author(&bob), Ok(vec![ent_b]));
+    assert_eq!(
+        store.entities_by_author(&PublicKey([9; 32])),
+        Ok(Vec::new())
+    );
 }

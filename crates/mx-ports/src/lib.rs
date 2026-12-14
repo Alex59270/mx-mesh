@@ -39,8 +39,11 @@
     )
 )]
 
+use std::collections::BTreeSet;
+
 use mx_core::{
-    EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, PublicKey, Signature, VerifiedOp,
+    EntityName, Hlc, Millis, NodeId, OpId, OpMeta, ParentPrefix, Priority, PublicKey, Signature,
+    VerifiedOp,
 };
 
 /// Trame : bloc d'octets remis au transport, dont la taille ne dépasse jamais le budget de
@@ -221,6 +224,89 @@ pub trait Store {
     ///
     /// [`StoreError`] si le stockage échoue.
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError>;
+
+    /// Identifiants des opérations stockées dont l'[`OpId`] commence par `prefix`, triés par
+    /// [`OpId`].
+    ///
+    /// L'implémentation par défaut parcourt tout le journal via [`Self::sync_keys`] ; un
+    /// adaptateur indexé devrait la surcharger.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
+    fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+        let mut found = Vec::new();
+        scan_sync_keys(self, |key| {
+            if key.id.prefix() == prefix {
+                found.push(key.id);
+            }
+            Ok(())
+        })?;
+        found.sort();
+        Ok(found)
+    }
+
+    /// Identifiants des opérations stockées portant le nom `entity`, triés par [`OpId`].
+    ///
+    /// L'implémentation par défaut parcourt tout le journal via [`Self::sync_keys`] et
+    /// [`Self::get`] ; un adaptateur indexé devrait la surcharger.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
+    fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        let mut found = Vec::new();
+        scan_sync_keys(self, |key| {
+            if self
+                .get(&key.id)?
+                .is_some_and(|held| held.op().id() == entity)
+            {
+                found.push(key.id);
+            }
+            Ok(())
+        })?;
+        found.sort();
+        Ok(found)
+    }
+
+    /// Noms d'entités distincts pour lesquels au moins une opération de `author` est présente
+    /// dans le journal, triés par [`EntityName`].
+    ///
+    /// L'implémentation par défaut parcourt tout le journal via [`Self::sync_keys`] et
+    /// [`Self::get`] ; un adaptateur indexé devrait la surcharger.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
+    fn entities_by_author(&self, author: &PublicKey) -> Result<Vec<EntityName>, StoreError> {
+        let mut found = BTreeSet::new();
+        scan_sync_keys(self, |key| {
+            if let Some(held) = self.get(&key.id)? {
+                if held.op().author() == *author {
+                    found.insert(held.op().id().clone());
+                }
+            }
+            Ok(())
+        })?;
+        Ok(found.into_iter().collect())
+    }
+}
+
+const DEFAULT_SCAN_PAGE: usize = 256;
+
+fn scan_sync_keys<S: Store + ?Sized>(
+    store: &S,
+    mut visit: impl FnMut(&SyncKey) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    let mut after = None;
+    loop {
+        let page = store.sync_keys(after.as_ref(), DEFAULT_SCAN_PAGE)?;
+        let Some(last) = page.last().copied() else {
+            return Ok(());
+        };
+        page.iter().try_for_each(&mut visit)?;
+        after = Some(last);
+    }
 }
 
 /// Ordonnanceur d'un lien : décide quoi émettre dans la prochaine trame.

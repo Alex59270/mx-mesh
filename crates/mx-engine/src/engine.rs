@@ -11,7 +11,7 @@ use mx_crypto::{
     open_compressed_proof, open_proof, seal, BatchResolveError, EnvelopeDigest, NameDictionary,
     OpenError, ResolveError, SealError,
 };
-use mx_dag::{entity_ops, fold_heads, parents_by_prefix, Admission, DagError, WaitingBuffer};
+use mx_dag::{fold_heads, Admission, DagError, WaitingBuffer};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 
@@ -586,7 +586,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
     fn answer(&self, to: LinkId, request: &ParentsRequest) -> Result<Output, EngineError> {
         let mut actions = Vec::new();
         for &prefix in request.prefixes() {
-            for id in parents_by_prefix(&self.store, prefix)? {
+            for id in self.store.ops_by_prefix(prefix)? {
                 let Some(held) = self.store.get(&id)? else {
                     continue;
                 };
@@ -617,7 +617,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             return Ok(None);
         };
         let mut replies = Vec::new();
-        for id in entity_ops(&self.store, entity)? {
+        for id in self.store.entity_ops(entity)? {
             let Some(held) = self.store.get(&id)? else {
                 continue;
             };

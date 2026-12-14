@@ -4,8 +4,7 @@ use mx_core::{
     AuthorFingerprint, EntityName, OpId, ParentPrefix, PublicKey, Resolver, ShortNameId,
 };
 use mx_crypto::NameDictionary;
-use mx_dag::{parents_by_prefix, DagError};
-use mx_ports::Store;
+use mx_ports::{Store, StoreError};
 use mx_registry::Registry;
 
 /// Résolveur de l'ouverture d'une trame : les noms du dictionnaire, les auteurs du registre,
@@ -16,7 +15,7 @@ pub(crate) struct EngineResolver<'a, S> {
     names: &'a NameDictionary,
     registry: &'a Registry,
     store: &'a S,
-    failure: RefCell<Option<DagError>>,
+    failure: RefCell<Option<StoreError>>,
 }
 
 impl<'a, S: Store> EngineResolver<'a, S> {
@@ -29,7 +28,7 @@ impl<'a, S: Store> EngineResolver<'a, S> {
         }
     }
 
-    pub(crate) fn failure(&self) -> Option<DagError> {
+    pub(crate) fn failure(&self) -> Option<StoreError> {
         self.failure.take()
     }
 }
@@ -44,7 +43,7 @@ impl<S: Store> Resolver for EngineResolver<'_, S> {
     }
 
     fn parent_candidates(&self, prefix: ParentPrefix) -> Vec<OpId> {
-        parents_by_prefix(self.store, prefix).unwrap_or_else(|error| {
+        self.store.ops_by_prefix(prefix).unwrap_or_else(|error| {
             *self.failure.borrow_mut() = Some(error);
             Vec::new()
         })
