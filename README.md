@@ -1,10 +1,12 @@
 # mx : synchronisation et confiance pour réseaux maillés dégradés
 
-Prototype de recherche (Apache 2.0) sur la robustesse des réseaux maillés : synchroniser des
-données signées entre nœuds mobiles sur des liens dégradés, pour des communications civiles
-(par exemple des flottes de drones de spectacle). Journal d'opérations signé en DAG, CRDT, priorités
-`Flash` > `Immediate` > `Routine`, réconciliation après partition. Cœur sans
-entrées-sorties, indépendant de Zenoh, d'HYDRIS et du stockage.
+Prototype de recherche ouvert au déploiement (Apache 2.0) sur la robustesse des réseaux maillés :
+synchroniser des données signées entre nœuds mobiles sur des liens dégradés, pour des
+communications civiles (sécurité civile et secours hors couverture, robotique d'inspection longue
+endurance, maritime et capteurs isolés ; D-124, D-136). Journal d'opérations signé en DAG, CRDT,
+priorités `Flash` > `Immediate` > `Routine`, réconciliation après partition. Cœur sans
+entrées-sorties, indépendant du transport (UDP, Zenoh, radio), de l'application hôte (CoT/TAK,
+HYDRIS) et du stockage.
 
 Périmètre d'usage : [ARCHITECTURE.md §1](docs/ARCHITECTURE.md#1-objet-et-périmètre) (la classe
 `order` est réservée et rejetée).
@@ -24,7 +26,7 @@ technologies et un parcours de lecture.
 | [GLOSSARY.md](GLOSSARY.md) | Vocabulaire exact du projet |
 | [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, Zenoh, étude HLC) |
 | [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
-| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-11`), veille et audit |
+| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-15`), veille et audit |
 
 ## Crates implémentés
 

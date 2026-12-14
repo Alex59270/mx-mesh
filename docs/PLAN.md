@@ -7,18 +7,19 @@ clippy `-D warnings`, tests, documentation, `xtask check-deps`), un commit, un r
 lignes (fait / reste / chiffres mesurés / risques / décision à valider, D-070), puis un arrêt pour
 validation. « Reste » = ce que la tranche n'a pas fait de son PRD, et ce qui en découle.
 
-Revue d'architecture toutes les 3 tranches **réalisées**, pas en numéros (D-052) : après
-les tranches 3 et 6, puis quand 7 et 8 sont finies, puis après la 14 (une tranche plus tard
-si la tranche 10 a lieu). Chaque revue rend la liste des menaces à jour (D-064).
+Revue d'architecture toutes les 3 tranches **réalisées**, pas en numéros (D-052, D-133) :
+1ʳᵉ revue faite après la tranche 3 (D-129 à D-136), puis après la tranche 6, puis après le
+palier MVP (`T7a`/`T8`/`T9a`), puis après la tranche 13 (une tranche plus tard si la tranche 10
+a lieu). Chaque revue rend la liste des menaces à jour (D-064).
 
-**Les quatre chiffres qui comptent** (D-060), repris en tête de `docs/RESULTATS.md` :
+**Les quatre chiffres qui comptent** (D-060, D-132), repris en tête de `docs/RESULTATS.md` :
 
 1. surcoût en octets par opération (tranches 1 et 2) ;
 2. octets et allers-retours de rattrapage, par plages contre `NaiveHeads` (tranche 6,
    D-056) ;
 3. délai `Flash` p50/p99 sous charge sur liens hétérogènes (tranche 11, D-053) ;
 4. pertes et reconvergence après 10 min de coupure, fédération HYDRIS seule contre HYDRIS
-   avec mx (tranche 14, D-061).
+   avec mx (tranche 14 optionnelle, D-061, D-132).
 
 À partir de la tranche 3, le moteur `mx-engine` existe et chaque tranche l'enrichit : une
 tranche se teste donc de bout en bout, de l'écriture locale à la publication, dans un seul
@@ -30,17 +31,17 @@ processus (P-1).
 | 1 | Modèle, codec, crypto et registre (D-034) | `mx-core` (types, validation des noms, HLC avec `UnixMillis`, forme canonique de l'opération, de l'enveloppe et des valeurs génériques) ; `mx-ports` figé, sans `Codec` ; `mx-crypto` (`OpId`, signature unitaire, vérification stricte et groupée, arbre de Merkle RFC 9162, lot entier et lot avec preuve, rejet des clés faibles) ; `mx-registry` (enrôlement, révocation, horizon, requête d'autorisation) ; vecteurs de référence ; proptest (aller-retour, rejet du non-canonique, indépendance à l'ordre d'insertion, monotonie HLC, preuves, convergence du registre) ; test de règle de dépendance | surcoût par opération selon D-033 (deux opérations de référence ; contenus de 32, 64 et 256 o ; trois formes de signature ; N = 1, 10, 50 ; tient ou non : enveloppe ≤ 196 o, D-047) ; µs/op en signature et vérification (unitaire, groupée, lot) |
 | 2 | Leviers de surcoût (D-034) | à partir des chiffres de la tranche 1 : passage à SHA-256 (D-087) ; forme compressée sur le fil (D-081) avec empreinte d'auteur de 4 o (D-085), préfixe de parent de 16 o (D-084), identifiant court de nom de 8 o et `NameDictionary` (D-086, D-092, D-093, D-103), `MAX_PARENTS = 3` (D-091), sans auteur mis en facteur dans un lot (D-094) ; empreinte de clé `KeyFingerprint` sur 64 bits dans le registre (D-098) ; borne de 16 essais de résolution et parents internes en lot compressé (D-102, D-104) ; spécification normative `docs/FORMAT.md` (D-095) ; essai jetable de mesure de l'en-tête Zenoh (D-048) ; étude HLC sur les faux rejets (D-090) ; puis **gel du format v1** | surcoût par opération avant et après les leviers contre la cible D-080 (`obs` 64 o et `state` à 2 parents de 32 o ≤ 196 o) ; octets d'en-tête Zenoh par message et trame de lien nécessaire (D-048) ; faux rejets HLC (D-090) |
 | 3 | Journal | `mx-dag`, `mx-store-mem`, `mx-engine` minimal : écriture locale → signature → insertion → têtes ; réception → vérification → contrôle du registre → insertion ou attente des parents ; événements du moteur et action `Send` avec identifiant de lien (D-051) ; couche trame (enveloppe, demande de parents, D-115) ; `mx-sim` et `mx-transport-sim` minimaux (D-120) | ops/s d'insertion vérification comprise, unitaire et groupée (D-060) |
-| 4 | CRDT | `mx-crdt` (LWW pour `obs` ; pour `state`, OR-map dont les valeurs sont des registres LWW ou des OR-set, plus OR-set, par deltas ; registre LWW à valeur opaque, D-061 ; compteurs reportés, D-060), branché dans le moteur ; recalcul en excluant un auteur révoqué au-delà de son horizon (D-028) ; proptest : commutativité, associativité, idempotence | taille d'un delta comparée à l'état complet, 1 000 entités (D-060) |
-| 5 | Priorités, garde et accès | `mx-sched` (priorité stricte, réserve `Routine`, D-013), `mx-custody` (garde conçue pour k : `StaticPolicy`, accusé de garde signé et groupé, état « sécurisé », D-054), branchés dans le moteur ; port `AccessPolicy` (droits par préfixe, reste de Q-1) | délai `Flash` sous saturation `Routine`, un lien ; octets économisés par la fusion des `obs` |
-| 6 | Réconciliation et simulateur | `mx-sync` (réconciliation par plages, D-066 ; ligne de base `NaiveHeads`, D-056), `mx-transport-sim` étendu (plusieurs liens par paire, fenêtres de disponibilité, D-055), `mx-sim` étendu (scénarios TOML, D-016, D-120) et trois scénarios de référence, `mx-metrics` (D-057) ; test de perte définitive d'un nœud terrain (D-054) ; évaluations Rateless IBLT et RLNC, critère de la FEC (D-062, D-067) | chiffre clé n° 2 : octets et allers-retours, par plages contre `NaiveHeads`, 10k / 100k / 1M opérations × 0,1 / 1 / 10 % ; débit utile, délai et convergence à 5, 10, 20, 30 et 50 % de perte ; part des réémissions dans les octets émis ; coût en octets de la garde selon k = 1, 2, 3 |
-| 7 | Stockage persistant, quotas et purge | `mx-store-redb` (D-071) ; `ScoredPolicy` (score des gardiens à partir de `mx-link`), quotas, purge et horizon de purge (D-054) | débit d'écriture, reprise après crash |
-| 8 | Transport Zenoh | `mx-transport-zenoh` : UDP par défaut, TCP et QUIC testés, une session par lien, congestion `drop`, priorité de trame, multilink évalué (D-058) | latence et surcoût réels sur boucle locale, en-tête mesuré par protocole |
-| 9 | Façade et intégration | `matrix` (`NodeConfig` TOML, `NodeBuilder`, `Node`, D-068 ; export JSON des métriques, Prometheus en option, D-057), exemple de bout en bout, `mx-adapter-hydris` (selon Q-2b, et les trois points de D-061), `mx-adapter-cot` (D-063, D-125 ; [PRD #179](https://github.com/Alex59270/mx-mesh/issues/179)) | scénario de démonstration |
-| 10 | FEC, conditionnelle | `mx-fec`, décorateur RaptorQ de `Transport` ; redondance selon la perte mesurée par `mx-link` (D-067) | débit utile, délai et octets pour converger avec et sans FEC, à 5, 10, 20, 30 et 50 % de perte |
-| 11 | Liens | `mx-link` (supervision des liens : signes de vie adaptatifs, phi accrual, pertes, RTT, débit estimé, ETX, sondes indirectes, classification), choix du lien par classe dans `mx-sched`, contre-pression ; état des liens publié en `obs` (D-053) | temps de détection d'une coupure ; chiffre clé n° 3 : délai `Flash` p50/p99 sous charge sur 5 nœuds à liens hétérogènes |
-| 13 | Banc réel | `bench/` (Docker Compose de 5 nœuds, profils `tc netem`, scripts), nœud de banc qui rejoue les scénarios de `mx-sim` (D-059) | écarts entre `mx-sim` et le banc, expliqués |
-| 14 | Mesure HYDRIS | 2 puis 3 instances HYDRIS sur le banc réel, coupure de 10 min, fédération seule contre mx (D-061) | chiffre clé n° 4 |
-| 15 | Finition | synthèse de `docs/RESULTATS.md`, revue de sécurité (`docs/SECURITE.md`), `INTEGRATION.md` validé par un essai, exemples dans `crates/matrix/examples/`, rustdoc complète (D-064) | aucune |
+| 4 | CRDT | `mx-crdt` (architecture hybride : *Pure Op-Based* sur DAG + état matérialisé borné en RAM ; LWW pour `obs` ; OR-map à valeurs LWW/OR-set, OR-set, registre LWW à valeur opaque, D-061 ; compteurs reportés, D-060), branché dans le moteur ; recalcul en excluant un auteur révoqué au-delà de son horizon (D-028) ; levée du rejet dur HLC sur `state`/`_mx` (L-4, `max_clock_pull`, priorité DAG) ; `#211` `RetryLimit = 8` + backoff/jitter ; proptest : commutativité, associativité, idempotence | taille d'un delta comparée à l'état complet, 1 000 entités (D-060) ; profil cible contrainte (D-131) |
+| 5 | Priorités, garde et accès | `mx-sched` (priorité stricte, réserve `Routine`, D-013 ; trames composites ; budget `ParentsRequest` L-13), `mx-custody` (garde conçue pour k : `StaticPolicy`, accusé de garde signé et groupé, état « sécurisé », D-054), branchés dans le moteur ; port `AccessPolicy` par préfixe propagé dans `_mx` (Q-1) ; seuil admin asymétrique `#90` + 3 verrous (D-135) ; preuve transmissible d'équivoque + plafond têtes `#89` ; mode feuille `leaf` + `max_verifs_per_tick` (D-131) | délai `Flash` sous saturation `Routine`, un lien ; octets économisés par la fusion des `obs` |
+| 6 | Réconciliation, simulateur et console Phase 1 | `mx-sync` (réconciliation par plages, D-066 ; ligne de base `NaiveHeads`, D-056), `mx-transport-sim` étendu (plusieurs liens par paire, fenêtres de disponibilité, D-055), `mx-sim` étendu (scénarios pilotes civils TOML, D-016, D-120, D-136), `mx-metrics` (D-057), **console d'observation `tools/mx-console/` Phase 1** (`#144`, trace NDJSON, export TOML rejouable, D-136) ; test de perte définitive d'un nœud terrain (D-054) ; évaluation Rateless IBLT et critère de la FEC (D-062, D-067 ; RLNC sorti du chemin critique T6, D-133) | chiffre clé n° 2 : octets et allers-retours, par plages contre `NaiveHeads` (et Rateless IBLT sur forte latence), 10k / 100k / 1M opérations × 0,1 / 1 / 10 % ; débit utile, délai et convergence à 5, 10, 20, 30 et 50 % de perte ; part des réémissions ; coût de la garde selon k = 1, 2, 3 |
+| 7a | Stockage persistant, quotas et purge (Palier 1 MVP) | `mx-store-redb` (D-071) avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`, D-129), quotas, purge et horizon de purge bornant la rétroactivité D-028 (`ScoredPolicy` reportée en T11, D-133) | débit d'écriture, reprise après crash |
+| 8 | Transports réels & chiffrement de lien (Palier 1 MVP) | `mx-transport-udp` minimal + décorateur `mx-crypto-link` 3 modes opt-out (`Noise_XX` / `AEAD-PSK` 0-RTT / `External`, D-134) ; `mx-transport-zenoh` (UDP par défaut, TCP et QUIC testés, une session par lien, congestion `drop`, priorité de trame, multilink évalué, D-058) | latence et surcoût réels sur boucle locale, en-tête mesuré par protocole |
+| 9a | Façade, vitrine CoT et démo Docker (Palier 1 MVP) | `matrix` (`NodeConfig` TOML, `NodeBuilder`, `Node`, D-068 ; export JSON des métriques, Prometheus en option, D-057), `mx-adapter-cot` (XML + TAK Protobuf v2, D-063, D-125 ; [PRD #179](https://github.com/Alex59270/mx-mesh/issues/179)), démo générique, **console `#144` Phase 2 sur 5 conteneurs Docker** avec proxy chaos UDP *userspace* Windows/WSL2 (D-136) ; gel immuable `format-v1.0` (D-130) ; `mx-adapter-hydris` en `T9b` optionnelle (D-132) | scénario de démonstration civil (secours ATAK/CoT) |
+| 11 | Liens et garde dynamique (Palier 2) | `mx-link` (supervision des liens : signes de vie adaptatifs, phi accrual, pertes, RTT, débit estimé, ETX, sondes indirectes, classification), choix du lien par classe dans `mx-sched`, contre-pression ; état des liens publié en `obs` (D-053) ; `ScoredPolicy` (D-054, D-133) | temps de détection d'une coupure ; chiffre clé n° 3 : délai `Flash` p50/p99 sous charge sur 5 nœuds à liens hétérogènes |
+| 10 | FEC, conditionnelle (Palier 2) | `mx-fec`, décorateur RaptorQ ou RLNC glissant de `Transport` ; redondance selon la perte mesurée par `mx-link` (D-067) | débit utile, délai et octets pour converger avec et sans FEC, à 5, 10, 20, 30 et 50 % de perte |
+| 13 | Banc réel complet (Palier 2) | `bench/` (Docker Compose de 5 nœuds, profils `tc netem` + proxy chaos repli Windows/WSL2, scripts), nœud de banc qui rejoue les scénarios de `mx-sim` (D-059) | écarts entre `mx-sim` et le banc, expliqués |
+| 14 | Mesure HYDRIS, optionnelle (Palier 2) | `mx-adapter-hydris` (`T9b`) + 2 puis 3 instances HYDRIS sur le banc réel, coupure de 10 min, fédération seule contre mx (D-061, D-132) | chiffre clé n° 4 |
+| 15 | Finition et E2E v2 (Palier 2) | synthèse de `docs/RESULTATS.md`, revue de sécurité (`docs/SECURITE.md`), chiffrement E2E de groupe v2 (DCGKA / BeeKEM, D-108), `INTEGRATION.md` validé par un essai, exemples dans `crates/matrix/examples/`, rustdoc complète (D-064) | aucune |
 
 Les numéros de tranche ne changent pas (D-034) : la tranche 1 absorbe l'ancienne tranche
 « Crypto » et le cœur du registre ; la tranche 2 devient celle des leviers de surcoût. Les
@@ -48,11 +49,11 @@ tranches 11, 13, 14 et 15 viennent du brief v2 (D-052) ; le numéro 12 reste inu
 contenu (garde par réplication) est entré dans la tranche 7. Les numéros ne disent donc
 pas l'ordre d'exécution.
 
-Dépendances entre tranches (D-052) : 1 → 2 → 3 → 4 → 5 → 6 → 11 ; puis 7 et 8 après 11,
-indépendantes l'une de l'autre (crates différentes, parallélisables) ; 9 après 7 et 8 ; 13
-après 8, 9 et 11 ; 14 après 9 et 13 ; 15 après toutes les autres. Ordre d'exécution :
-1 → 2 → 3 → 4 → 5 → 6 → 11 → (7 ∥ 8) → 9 → 13 → 14 → 15. La tranche 10 n'a lieu que si la
-tranche 6 en remplit le critère de déclenchement, et alors après la 11 (D-067).
+Dépendances et ordre d'exécution (D-052, amendé par D-133) :
+- **Palier 1 — MVP déployable** :
+  `1 → 2 → 3 → (refactors pré-T4, D-129) → 4 → 5 → 6 → (7a ∥ 8) → 9a` ;
+- **Palier 2 — Avancé & recherche** :
+  `11 → [10 conditionnelle, D-067] → 13 → [9b / 14 HYDRIS optionnelle, D-132] → 15`.
 
 ## 2. Propositions de la tranche 0, toutes acceptées
 
@@ -78,7 +79,7 @@ Versions vérifiées le 2026-11-25 sur crates.io et dans leurs sources.
 | Signature | `ed25519-dalek` 3.0, fonctionnalités `fast` et `zeroize` (D-035, D-079, D-083) | `ring`, `ed25519-zebra` 5.0 (écarté pour v1, D-083) | `mx-crypto` | 1 |
 | Arbre de Merkle | maison, avec preuves (D-020) | `rs_merkle` 1.5 | `mx-crypto` | 1 |
 | Stockage persistant | `redb` 5.0 | `sled`, `fjall`, `rocksdb`, SQLite | `mx-store-redb` | 7 |
-| Transport | `zenoh` 1.10 (et `tokio`) | UDP maison, `libp2p` | `mx-transport-zenoh` | 8 |
+| Transport | UDP minimal (`mx-transport-udp`, D-133) + `zenoh` 1.10 (`tokio`, D-058) + décorateur `mx-crypto-link` (D-134) | `libp2p` | `mx-transport-udp`, `mx-crypto-link`, `mx-transport-zenoh` | 8 |
 | Réconciliation | maison, par plages (P-2) | `negentropy` 0.5.3 (gardée comme oracle de test) | `mx-sync` | 6 |
 | FEC | `raptorq` 2.0, conditionnelle (P-3) | Reed-Solomon (`reed-solomon-simd`), à comparer | `mx-fec` | 10 |
 | Propriétés, mesures | `proptest` 1.12, `criterion` 0.8 | — | dev-dependencies | 1 |
@@ -182,10 +183,10 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 | R-9 | Référentiel cryptographique imposé par l'intégrateur (FIPS, ANSSI) | BLAKE3 n'y figurait pas <!-- historique: D-087 --> | **Traité par D-087** : SHA-256 (FIPS 180-4) retenu avant le gel avec Ed25519 (FIPS 186-5) ; une autre primitive ultérieure passerait par le champ `version` | 1, 2 |
 | R-10 | Croissance des CRDT `state` (OR-Set : marqueurs de suppression) | Le stockage grossit sans fin sur des partitions longues | Compaction seulement sous stabilité causale, qui peut ne jamais arriver si un nœud est perdu : à traiter en tranche 4 | 4 |
 | R-11 | `Store` synchrone sur un disque lent (D-002) | Le pas du moteur bloque | Mesure en tranche 7 ; sinon tampon côté adaptateur | 7 |
-| R-12 | Hypothèses HYDRIS non confirmées (Q-2b) | `mx-adapter-hydris` repose sur du code non documenté | `integrateur-hydris` vérifie avant toute implémentation | 9 |
+| R-12 | Hypothèses HYDRIS non confirmées (Q-2b) | `mx-adapter-hydris` repose sur du code non documenté | **Clos par D-132** (audit `projectqai/hydris@cf304aa`) : verrou `engine/world.go:728-731` confirmé, `mx-adapter-cot` prioritaire en T9a, HYDRIS passe en adaptateur optionnel `T9b`/`T14` | 9b, 14 |
 | R-13 | Dépendances lourdes (Zenoh, `tokio`) | Temps de compilation, surface d'attaque | Confinées aux adaptateurs, derrière des fonctionnalités Cargo de `matrix` | 8, 9 |
 | R-14 | Signes de vie et sondes indirectes non authentifiés (D-053) | Un nœud hostile masque la perte d'un voisin ou fausse le choix du lien | Accepté en v1 ; inscrit dans la liste des menaces (D-064) ; signer coûterait 64 o par signe de vie | 11, 15 |
-| R-15 | `tc netem` indisponible sous Docker Desktop / WSL2 (D-059) | Le banc réel ne tourne pas sur le poste de développement | Vérification au PRD de la tranche 13 ; à défaut, runner Linux de la CI | 13 |
+| R-15 | `tc netem` indisponible sous Docker Desktop / WSL2 (D-059) | Le banc réel ne tourne pas sur le poste de développement | **Parade actée (D-136)** : proxy chaos UDP *userspace* de repli automatique exposant la même API HTTP/JSON que `tc netem` dès T9a (`#144` Phase 2), `tc netem` sur Linux/CI en T13 | 9a, 13 |
 
 ## 5. CI locale
 

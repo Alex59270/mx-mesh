@@ -8,10 +8,12 @@
 ## 1. Objet et périmètre
 
 Brique de **synchronisation et de confiance** pour réseaux maillés dégradés (coupés,
-intermittents, à faible débit), destinée à s'intégrer sous HYDRIS (Project Q) comme plugin
-natif. mx est un prototype de recherche sur la robustesse des réseaux maillés : synchroniser
-des données signées entre nœuds mobiles sur des liens dégradés, pour des communications
-civiles (par exemple des flottes de drones de spectacle) (D-124).
+intermittents, à faible débit), agnostique du transport et de l'application hôte (`mx-adapter-cot`
+en vitrine v1, `mx-adapter-hydris` en adaptateur optionnel, D-132). mx est un prototype de
+recherche ouvert au déploiement sur la robustesse des réseaux maillés : synchroniser des données
+signées entre nœuds mobiles sur des liens dégradés, pour des communications civiles (sécurité
+civile et secours hors couverture, robotique d'inspection longue endurance, maritime et capteurs
+isolés) (D-124, D-136).
 
 Dans le périmètre :
 
@@ -37,7 +39,7 @@ code n'est écrit pour eux.
 
 | Extension | Point d'accroche | Contrainte connue |
 |---|---|---|
-| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | pas de chiffrement dans mx v1 (D-089) : un chiffrement par lien est un prérequis de déploiement ([INTEGRATION.md §9](INTEGRATION.md), [SECURITE.md](SECURITE.md) M-1) ; en bout en bout, un relais stocke et relaie sans lire mais ne peut plus fusionner le CRDT, et le surcoût entre dans 196 o |
+| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | pas de chiffrement d'enveloppe v1 (D-089) : le chiffrement de lien est fourni par défaut dès la tranche 8 (`mx-crypto-link`, D-134, [INTEGRATION.md §9](INTEGRATION.md), [SECURITE.md](SECURITE.md) M-1) ; en bout en bout (T15, D-108), un relais stocke et relaie sans lire mais ne peut plus fusionner le CRDT, et le surcoût entre dans le budget de trame |
 | Bundle Protocol, mules de données | un `Transport` de plus ; la mule est un gardien (D-054) | aucune |
 | valeur de l'information | fonction d'ordre de `mx-sched`, priorité sur le fil inchangée | à concilier avec D-013 |
 | cryptographie post-quantique hybride | nouvelle forme de signature, version d'enveloppe (D-019) | hors budget de trame : ML-DSA-44 = 2 420 o (FIPS 204), FN-DSA-512 = 666 o de signature et 897 o de clé publique (L-6) ; v1 n'y évolue pas par simple changement de `version`, mais par changement de modèle (racines de lots + fragmentation, D-095, [FORMAT.md](FORMAT.md)) |
@@ -50,7 +52,7 @@ code n'est écrit pour eux.
 | Contrainte | Hypothèse de dimensionnement |
 |---|---|
 | Débit | de 1 kbit/s à quelques Mbit/s, très asymétrique |
-| Budget de trame | 200 octets pour mx, en-têtes de transport non compris ; une opération courante doit tenir dans une trame, soit une enveloppe d'au plus 196 o (D-046, D-047). Mesure effective de l'essai Zenoh (D-048, [RESULTATS.md](RESULTATS.md)) : 10 à 65 o ajoutés par Zenoh (+28 o UDP/IPv4 = 38 à 93 o d'en-tête de transport), soit une trame de lien nécessaire de **242 o** dans le cas de référence (238 à 293 o selon le cas ; seuil de fragmentation `batch_size` = 214 o hors UDP/IP) |
+| Budget de trame | 200 octets objectif de compacité et minimum configuré (`transport.frame_bytes`), trois paliers assumés : `200 o` (radio ultra-serrée), `256–400 o` (palier terrain), `1 200 o` (IP sans fragmentation) (D-046, D-047, D-130). Mesure effective de l'essai Zenoh (D-048, [RESULTATS.md](RESULTATS.md)) : 10 à 65 o ajoutés par Zenoh (+28 o UDP/IPv4 = 38 à 93 o d'en-tête de transport), soit une trame de lien nécessaire de **242 o** dans le cas de référence (238 à 293 o selon le cas ; seuil de fragmentation `batch_size` = 214 o hors UDP/IP) |
 | Partitions | de quelques secondes à plusieurs jours |
 | Topologie | maillée, changeante, sans nœud central garanti |
 | Horloges | dérive de plusieurs secondes possible, pas de NTP garanti |
@@ -217,16 +219,18 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt` ; `mx-metrics` (6) ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
 | `mx-crdt` | fusion `obs` (LWW) et `state` (CRDT par deltas), recalculable en excluant un auteur révoqué (D-028) | `mx-core` | existe ; tranche 4 |
 | `mx-sched` | `Scheduler` : files par priorité stricte, réserve `Routine` (D-013), budget d'octets, coalescence `obs` ; en tranche 11, choix du lien par classe, fonction pure (D-053) | `mx-core`, `mx-ports` ; le PRD de la tranche 11 fixe où vit le type « état des liens » (D-053) | existe ; tranches 5, 11 |
-| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » ; `ScoredPolicy`, quotas et purge en tranche 7 (D-054) | `mx-core`, `mx-ports` | existe ; tranches 5, 7 |
+| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » (T5) ; quotas et purge en T7a ; `ScoredPolicy` en T11 (D-054, D-133) | `mx-core`, `mx-ports` | existe ; tranches 5, 7a, 11 |
 | `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (D-066) ; `NaiveHeads`, ligne de base (D-056) | `mx-core`, `mx-ports` ; `negentropy` en test seulement | existe ; tranche 6 |
 | `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) | `mx-core` | prévu, tranche 6 |
 | `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
 | `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
-| `mx-store-redb` | `Store` persistant ; suppression pour la purge, ajoutée au port par décision (D-051, D-054) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7 |
+| `mx-store-redb` | `Store` persistant avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`) ; suppression pour la purge (D-051, D-054, D-129, D-133) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7a |
+| `mx-transport-udp` | `Transport` UDP minimal sans `tokio` (Palier 1 MVP, D-133) | `mx-core`, `mx-ports` | prévu, tranche 8 |
+| `mx-crypto-link` | décorateur de `Transport` : chiffrement de lien 3 modes opt-out (`Noise_XX`, `AEAD-PSK` 0-RTT, `External`, `#![no_std] + alloc`, D-134) | `mx-core`, `mx-ports`, primitives AEAD/Noise à fixer au PRD T8 | prévu, tranche 8 |
 | `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058) | `mx-core`, `mx-ports`, `zenoh`, `tokio` | existe ; tranche 8 |
-| `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage (D-068) ; export JSON des métriques, Prometheus derrière la fonctionnalité `prometheus` (D-057) | toutes sauf `mx-sim` et les adaptateurs ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-zenoh` et `mx-fec` derrière les fonctionnalités `redb`, `zenoh`, `fec` ; crates d'export à fixer au PRD de la tranche 9 | existe ; tranche 9 |
-| `mx-adapter-hydris` | `Adapter` vers HYDRIS (D-061) | `matrix` | existe ; tranche 9 (Q-2b) |
-| `mx-adapter-cot` | `Adapter` Cursor-on-Target : XML CoT → `obs` compactes (D-063) | `matrix`, un analyseur XML | prévu, tranche 9 |
+| `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage (D-068) ; export JSON des métriques, Prometheus derrière la fonctionnalité `prometheus` (D-057) | toutes sauf `mx-sim` et les adaptateurs ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-udp`, `mx-crypto-link`, `mx-transport-zenoh` et `mx-fec` derrière fonctionnalités Cargo ; crates d'export à fixer au PRD de la tranche 9a | existe ; tranche 9a |
+| `mx-adapter-cot` | `Adapter` Cursor-on-Target : XML CoT et TAK Protobuf v2 (D-063, D-125, D-132, D-133) | `matrix`, analyseur XML / Protobuf | prévu, tranche 9a |
+| `mx-adapter-hydris` | `Adapter` optionnel vers HYDRIS (Q-2b fermée, point d'extension `engine/world.go`, D-061, D-132) | `matrix` | existe ; tranches 9b, 14 (optionnelle) |
 | `mx-fec` | décorateur de `Transport` : RaptorQ ; redondance selon la perte mesurée (D-067) | `mx-core`, `mx-ports`, `raptorq` | existe ; tranche 10, conditionnelle |
 | `mx-link` | supervision des liens : signes de vie, suspicion phi accrual, pertes, RTT, débit estimé, ETX, sondes indirectes, classification lien coupé / nœud perdu / partition ; temps reçu en paramètre (D-053) | `mx-core` | prévu, tranche 11 |
 
@@ -449,12 +453,12 @@ Les risques (R-1 à R-15), avec leur parade et leur tranche, sont suivis dans
   envoi d'entités via `WorldService.push` ; plugins TypeScript via `attach()` de
   `@projectqai/proto/device`. Sources : <https://projectqai.github.io/docs/developer> et
   <https://projectqai.github.io/docs/developer/plugins>.
-- **Q-2b** (OUVERTE) : plugins natifs. Hypothèses non documentées, issues d'une lecture du
-  code au commit du 9 novembre 2026 : connexion par `HYDRIS_SERVER` / `HYDRIS_TOKEN` ;
-  `WatchEntities` en diff ; `Controller.origin` pour les nœuds étrangers ; restriction
-  d'écriture du builtin federation dans `engine/world.go`. S'y ajoutent (D-061) : plugin
-  natif Rust sur le modèle de `plugins/ros2` ; désactivation ou encadrement de la
-  fédération intégrée (pas de double synchronisation) ; point d'extension à demander à
-  Project Q, écrit dans `INTEGRATION.md` ; signature des octets protobuf tels qu'émis. À
-  confirmer ou corriger par `integrateur-hydris` (décision D-NNN) avant toute
-  implémentation de `mx-adapter-hydris`.
+- **Q-2b** (FERMÉE, D-132) : audit lecture seule sur `projectqai/hydris@cf304aa` (2026-12-11).
+  Confirmés : `HYDRIS_SERVER`/`HYDRIS_TOKEN` (`builtin/plugins/native.go`), `proto/rust`,
+  `WatchEntities` diff (`engine/consumer.go`), `builtin/federation` désactivé par défaut
+  (`enabled: false`), et verrou dur `engine/world.go:728-731, 884-887` (`only federation may set
+  Controller.Node to a foreign value`). Corrigés : `plugins/ros2` est en Go ; `Controller.node`
+  identifie le nœud étranger (`Controller.origin` désigne le lien/radio local) ; entités Proto3
+  complètes = 176–251 o (Palier 2), diff minimal `obs` = 55–89 o. `mx-adapter-cot` devient la
+  vitrine prioritaire `T9a` ; `mx-adapter-hydris` passe en adaptateur optionnel (`T9b`/`T14`),
+  point d'extension documenté dans `docs/INTEGRATION.md`.

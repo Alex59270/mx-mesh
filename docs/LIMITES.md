@@ -25,8 +25,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | # | Limite | Gravité | Statut | Tranche concernée |
 |---|---|---|---|---|
 | L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau ; **traitée** | 2 (gel du format) |
-| L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **close** pour la tranche 2 (D-089) | 2, 15 |
-| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) + nouveau ; **reportée**, sans effet sur le fil (D-107) | 3 à 5 |
+| L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **parade lien T8** (D-134), E2E reporté T15 | 8, 15 |
+| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5** (`#89`, `#90`, D-135) | 3, 5 |
 | L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée**, règle reportée | 2, 4 |
 | L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **reportée** (D-082) | 4 |
 | L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
@@ -36,9 +36,9 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle ; **traitée** par `check-deps` (D-035) | 3 |
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
 | L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
-| L-13 | La réponse à une demande de parents n'est pas plafonnée par pair | faible | nouvelle (#177) ; **reportée** | 6, 11 |
-| L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **reportée** | 5 |
-| L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **reportée** | 6, 11 |
+| L-13 | La réponse à une demande de parents n'est pas plafonnée par pair | faible | nouvelle (#177) ; **planifiée T5** (crédits `mx-sched`, M-8) | 5 |
+| L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **correctif pré-T4** (`D-129`, `#214`) | pré-T4 |
+| L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **correctif pré-T4** (`D-129`, `#213`) | pré-T4 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -179,15 +179,15 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 
 **Pistes.**
 
-**Statut (D-089, 2026-12-01) : close pour la tranche 2.** mx v1 ne chiffre pas. Les pistes 1
-et 3 sont retenues : le chiffrement par lien est un prérequis de déploiement (`docs/INTEGRATION.md`
-§9), la menace est inscrite (`docs/SECURITE.md`, M-1). La piste 2 est reportée à la tranche 15 :
-ce sera une nouvelle version d'enveloppe (D-108).
-
 1. Faire d'un chiffrement **par lien** (clé de réseau) un prérequis de déploiement, au même
    titre que R-8 ; mesurer son coût (de l'ordre de 16 o de tag par trame, estimation).
 2. Envisager un chiffrement de l'en-tête (nom, priorité, auteur) distinct du contenu.
 3. Inscrire la menace dans `docs/SECURITE.md`.
+
+**Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
+`mx-crypto-link` (3 modes : `Noise_XX` par défaut, `AEAD-PSK` 0-RTT, `External` opt-out) couvre
+le chiffrement de lien dès la tranche 8 (`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le
+chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
 
 ## L-3 : clé capturée dans un réseau partitionné
 
@@ -240,8 +240,9 @@ ce sera une nouvelle version d'enveloppe (D-108).
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
 
-**Statut final (gel du format v1, 2026-12-08) : reportée.** Les deux pistes sont des issues de
-`mx-dag` (tranche 3, #89) et du registre (tranche 5, #90). Aucune ne change le fil (D-107, D-113).
+**Statut (revue post-T3, 2026-12-14) : cadrée pour T5 (D-135, `#89`, `#90`).** Modèle asymétrique
+sans FROST avec 3 verrous anti-abus (horizon profond à seuil *k*, quota `R_max`, invalidation
+post-horizon d'un admin révoqué au seuil *k*) + preuve transmissible et plafond de têtes (`#89`).
 
 ## L-4 : plafond de dérive HLC et partitions longues
 
@@ -417,9 +418,9 @@ journal pour chaque préfixe demandé et renvoie une trame par opération trouv�
 d'une demande est borné (8 références au plus), mais rien ne limite le nombre de demandes
 qu'un pair peut envoyer, ni le nombre de réponses émises vers lui. **Conséquence.** Un pair
 enrôlé mais défaillant ou hostile peut faire travailler un voisin et occuper le lien radio
-en répétant ses demandes. Relevé à la relecture de #177 (#171). Piste : un plafond de
-réponses par pair et par fenêtre de temps, avec la supervision de lien (tranche 11) ou la
-réconciliation (tranche 6).
+en répétant ses demandes. Relevé à la relecture de #177 (#171). **Statut (revue post-T3,
+2026-12-14) : planifiée en tranche 5** (passage par `mx-sched` avec budget/crédits par pair,
+`docs/SECURITE.md` M-8).
 
 ---
 
@@ -432,8 +433,8 @@ par des opérations de fusion à contenu vide, que `fold_heads` produit hors de
 pairs (contenu invalide), et l'opération d'administration finale y reste en attente de ses
 parents. **Conséquence.** Panne de vivacité, pas de sûreté : aucune opération non autorisée
 n'est admise, mais l'enrôlement ou la révocation visé n'arrive pas chez les pairs. Relevé à
-la relecture de #189. Pas de correction dans le code ; à reprendre avec le seuil k sur n de
-la tranche 5 (D-113).
+la relecture de #189. **Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (`_mx`
+émis avec `parents = []`, clés d'ancre dans `author_candidates`).
 
 ---
 
@@ -445,8 +446,9 @@ lit chaque opération. Une demande peut porter jusqu'à `MAX_REQUEST_REFS` (8) n
 **Conséquence.** Un pair enrôlé mais hostile obtient une amplification : une petite trame de
 demande coûte à son voisin huit parcours complets du journal, répétés à volonté (voir
 L-13, qui ne plafonne pas non plus le nombre de demandes). Relevé à la relecture de #195.
-Statut : reportée, à traiter avec L-13 (plafond par pair, tranches 6 et 11) ; piste
-complémentaire : un index par entité dans le port `Store`.
+**Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (indexation `ops_by_prefix`,
+`entity_ops`, `entities_by_author` dans `mx-ports::Store` via D-051 ; plafond de réponses `L-13`
+reporté en T5 via `mx-sched`).
 
 ---
 

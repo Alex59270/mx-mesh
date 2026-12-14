@@ -1,7 +1,8 @@
 # mx
 
 Synchronisation et confiance pour réseaux maillés dégradés : journal d'opérations signé,
-CRDT, priorités et réconciliation après partition, sous un système hôte comme HYDRIS.
+CRDT, priorités et réconciliation après partition, sous un système hôte (par exemple CoT/TAK ou
+HYDRIS).
 
 Format : **terme** (nom dans le code, s'il existe), définition, synonymes à éviter. Un
 terme = un sens.
@@ -11,9 +12,9 @@ terme = un sens.
 **Tranche** :
 Unité du plan de travail (docs/PLAN.md) : un incrément vertical qui traverse toutes les
 couches concernées et se teste de bout en bout. Ce que l'utilisateur appelle « étape » est
-une tranche (D-034). Les numéros ne disent pas l'ordre d'exécution : 1 → … → 6 → 11 →
-(7 ∥ 8) → 9 → 13 → 14 → 15, la tranche 10 conditionnelle après la 11 ; le numéro 12 est
-inutilisé (D-052).
+une tranche (D-034). Les numéros ne disent pas l'ordre d'exécution : Palier 1 MVP
+`1 → … → 6 → (7a ∥ 8) → 9a`, puis Palier 2 `11 → [10] → 13 → [9b / 14] → 15` ; le numéro 12 est
+inutilisé (D-052, D-133).
 _À éviter_ : étape, phase, sprint
 
 **Revue d'architecture** :
@@ -329,9 +330,10 @@ Les 16 premiers octets de l'`OpId` d'un parent, qui le remplacent dans la forme 
 _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
 
 **Format v1** :
-Format de l'opération et de l'enveloppe, gelé à la fin de la tranche 2 contre un budget de
-trame de 200 o (D-033, D-034, D-046, D-097). Sa spécification normative est `docs/FORMAT.md`
-(D-095) ; une évolution du fil est une nouvelle version d'enveloppe (D-108).
+Format de l'opération et de l'enveloppe, gelé contre un budget de trame de 200 o (D-033, D-034,
+D-046, D-097) et maintenu en gel de travail (`v1-rc`) jusqu'au palier MVP T9a (D-130). Sa
+spécification normative est `docs/FORMAT.md` (D-095) ; une évolution majeure du fil est une
+nouvelle version d'enveloppe (D-108).
 
 ## Lien et transport
 
@@ -492,7 +494,7 @@ _À éviter_ : ack, accusé (seul)
 **Gardien** :
 Nœud qui a accepté de conserver une opération `state` et l'a confirmé par un accusé de
 garde. Déclaré par configuration (`StaticPolicy`, tranche 5), puis choisi par score
-(`ScoredPolicy`, tranche 7) (D-054).
+(`ScoredPolicy`, tranche 11) (D-054, D-133).
 _À éviter_ : custodian, dépositaire, réplique
 
 **Accusé de garde** :
@@ -685,5 +687,17 @@ Réglage de `tc netem` d'un lien du banc réel : nominal, dégradé, coupure, li
 (D-059).
 
 **Nœud de banc** :
-Binaire construit sur `matrix` et `mx-transport-zenoh`, qui joue un nœud dans le banc réel
-(D-059).
+Binaire construit sur la façade et un transport réel, qui joue un nœud dans le banc réel
+(D-059, D-133).
+
+**Console d'observation** :
+Outil de développement local hors cœur (`tools/mx-console/`, workspace Cargo séparé, écoute
+`127.0.0.1`) qui visualise les traces d'observation, pilote interactivement `mx-sim` (Phase 1,
+T6) puis le banc Docker (Phase 2, T9a) et exporte les sessions en scénarios TOML rejouables
+(`#144`, D-136).
+_À éviter_ : dashboard, interface de contrôle
+
+**Trace d'observation** :
+Journal NDJSON versionné produit par `mx-sim --trace` ou par le banc Docker, en mode `détaillé`
+ou `métriques seules`, lu par la console d'observation (`#144`, D-136).
+_À éviter_ : log, dump
