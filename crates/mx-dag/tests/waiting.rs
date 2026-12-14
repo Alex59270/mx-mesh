@@ -85,3 +85,17 @@ fn len_and_emptiness_follow_the_entries() {
     assert!(!buffer.is_empty());
     assert_eq!(buffer.len(), 2);
 }
+
+#[test]
+fn an_entry_found_by_key_can_be_changed_in_place_without_moving() {
+    let mut buffer = WaitingBuffer::new(capacity(3));
+    buffer.insert(1, 'a');
+    buffer.insert(2, 'b');
+    if let Some(value) = buffer.get_mut(&1) {
+        *value = 'z';
+    }
+    assert_eq!(buffer.get_mut(&9), None);
+    assert_eq!(keys(&buffer), [1, 2]);
+    assert_eq!(buffer.get(&1), Some(&'z'));
+    assert_eq!(buffer.get(&2), Some(&'b'));
+}

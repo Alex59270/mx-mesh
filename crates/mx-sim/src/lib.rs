@@ -84,6 +84,8 @@ pub enum TraceEntry {
         node: usize,
         ingestion: Ingestion,
     },
+    /// Un `Tick` remis au moteur du nœud parce que son échéance est atteinte.
+    Ticked { at: UnixMillis, node: usize },
 }
 
 #[derive(Debug)]
@@ -150,7 +152,16 @@ impl Simulation {
     ///
     /// [`SimError`] si le registre refuse un enrôlement.
     pub fn new(seed: u64, nodes: usize) -> Result<Self, SimError> {
-        Self::build(seed, nodes, None)
+        Self::build(seed, nodes, None, EngineConfig::default())
+    }
+
+    /// Comme [`Simulation::new`], avec les réglages `config` pour chaque moteur.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Registry`] si le registre refuse un enrôlement.
+    pub fn with_config(seed: u64, nodes: usize, config: EngineConfig) -> Result<Self, SimError> {
+        Self::build(seed, nodes, None, config)
     }
 
     /// Comme [`Simulation::new`], mais le nœud `administrator` signe avec la clé de
@@ -169,10 +180,15 @@ impl Simulation {
         if administrator >= nodes {
             return Err(SimError::NoSuchNode(administrator));
         }
-        Self::build(seed, nodes, Some(administrator))
+        Self::build(seed, nodes, Some(administrator), EngineConfig::default())
     }
 
-    fn build(seed: u64, nodes: usize, administrator: Option<usize>) -> Result<Self, SimError> {
+    fn build(
+        seed: u64,
+        nodes: usize,
+        administrator: Option<usize>,
+        config: EngineConfig,
+    ) -> Result<Self, SimError> {
         let mut rng = SplitMix64::new(seed);
         let admin_seed = seed_from(&mut rng);
         let admin = Ed25519Signer::from_seed(admin_seed);
@@ -200,7 +216,7 @@ impl Simulation {
                 registry.admit(op)?;
             }
             built.push(Node {
-                engine: Engine::new(MemStore::new(), signer, registry, EngineConfig::default()),
+                engine: Engine::new(MemStore::new(), signer, registry, config),
                 key,
                 published: Vec::new(),
                 outbound: BTreeMap::new(),
@@ -352,29 +368,29 @@ impl Simulation {
     }
 
     /// Fait avancer le temps virtuel jusqu'à `until` en livrant, dans l'ordre, les trames
-    /// qui arrivent au plus tard à cet instant.
+    /// qui arrivent au plus tard à cet instant, et en remettant un `Tick` à chaque moteur dont
+    /// l'échéance est atteinte (après les livraisons du même instant).
     ///
     /// # Errors
     ///
     /// [`SimError::Engine`] si un moteur échoue.
     pub fn run_until(&mut self, until: UnixMillis) -> Result<(), SimError> {
-        while let Some(at) = self.next_delivery().filter(|at| at.0 <= until.0) {
-            self.now = UnixMillis(self.now.0.max(at.0));
-            self.deliver_due()?;
+        while let Some(at) = self.next_wake().filter(|at| at.0 <= until.0) {
+            self.step_to(at)?;
         }
         self.now = UnixMillis(self.now.0.max(until.0));
         Ok(())
     }
 
-    /// Fait avancer le temps virtuel jusqu'à ce qu'aucune trame ne soit plus en vol.
+    /// Fait avancer le temps virtuel jusqu'à ce qu'aucune trame ne soit plus en vol et
+    /// qu'aucun moteur n'ait d'échéance.
     ///
     /// # Errors
     ///
     /// [`SimError::Engine`] si un moteur échoue.
     pub fn run_until_idle(&mut self) -> Result<(), SimError> {
-        while let Some(at) = self.next_delivery() {
-            self.now = UnixMillis(self.now.0.max(at.0));
-            self.deliver_due()?;
+        while let Some(at) = self.next_wake() {
+            self.step_to(at)?;
         }
         Ok(())
     }
@@ -384,6 +400,38 @@ impl Simulation {
             .iter()
             .filter_map(|wire| wire.link.next_delivery())
             .min()
+    }
+
+    fn next_wake(&self) -> Option<UnixMillis> {
+        let delivery = self.next_delivery().map(|at| UnixMillis(at.0));
+        let deadline = self
+            .nodes
+            .iter()
+            .filter_map(|node| node.engine.next_deadline())
+            .min();
+        delivery.into_iter().chain(deadline).min()
+    }
+
+    fn step_to(&mut self, at: UnixMillis) -> Result<(), SimError> {
+        self.now = UnixMillis(self.now.0.max(at.0));
+        self.deliver_due()?;
+        self.tick_due()
+    }
+
+    fn tick_due(&mut self) -> Result<(), SimError> {
+        let now = self.now;
+        for node in 0..self.nodes.len() {
+            let due = self
+                .nodes
+                .get(node)
+                .and_then(|held| held.engine.next_deadline())
+                .is_some_and(|deadline| deadline.0 <= now.0);
+            if due {
+                self.trace.push(TraceEntry::Ticked { at: now, node });
+                self.apply(node, Event::Tick { now })?;
+            }
+        }
+        Ok(())
     }
 
     fn deliver_due(&mut self) -> Result<(), SimError> {

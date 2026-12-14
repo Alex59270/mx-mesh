@@ -82,6 +82,13 @@ fn refusal(output: &Output) -> &Refusal {
     }
 }
 
+fn awaiting(output: &Output) -> &MissingData {
+    match output.ingestions.as_slice() {
+        [Ingestion::AwaitingReferences { missing, .. }] => missing,
+        other => panic!("une attente de références attendue, obtenu {other:?}"),
+    }
+}
+
 fn published(output: &Output) -> usize {
     output
         .actions
@@ -166,19 +173,19 @@ fn a_compressed_batch_resolves_a_parent_that_is_an_earlier_entry() {
 }
 
 #[test]
-fn a_short_name_not_yet_learned_is_refused_as_missing_data_and_nothing_is_stored() {
+fn a_short_name_not_yet_learned_waits_as_missing_data_and_nothing_is_stored() {
     let op = obs(OBS, 0);
     let mut engine = receiver();
     let output = deliver(&mut engine, short_frame(&op));
     assert_eq!(
-        refusal(&output),
-        &Refusal::MissingData(MissingData {
+        awaiting(&output),
+        &MissingData {
             names: vec![name_short_id(&name(OBS))],
             authors: Vec::new(),
             parents: Vec::new(),
-        })
+        }
     );
-    assert!(output.actions.is_empty());
+    assert_eq!(output.actions.len(), 1);
     assert_eq!(stored(engine.store()), 0);
 }
 
@@ -201,14 +208,11 @@ fn a_name_in_a_refused_frame_is_not_learned() {
     tampered[last] ^= 0x01;
     deliver(&mut engine, raw(&tampered));
     let output = deliver(&mut engine, short_frame(&obs(OBS, 1)));
-    assert!(matches!(
-        refusal(&output),
-        Refusal::MissingData(MissingData { names, .. }) if names.len() == 1
-    ));
+    assert_eq!(awaiting(&output).names.len(), 1);
 }
 
 #[test]
-fn an_author_without_an_enrolled_key_is_missing_data() {
+fn an_author_without_an_enrolled_key_waits_as_missing_data() {
     let stranger = signer([0x44; 32]);
     let op = Operation::new(
         name(OBS),
@@ -226,12 +230,12 @@ fn an_author_without_an_enrolled_key_is_missing_data() {
         encode_compressed_frame(&unit, 200).expect("tient"),
     );
     assert_eq!(
-        refusal(&output),
-        &Refusal::MissingData(MissingData {
+        awaiting(&output),
+        &MissingData {
             names: Vec::new(),
             authors: vec![author_fingerprint(&stranger.public_key())],
             parents: Vec::new(),
-        })
+        }
     );
 }
 
@@ -257,7 +261,7 @@ fn a_parent_prefix_is_resolved_in_the_journal() {
 }
 
 #[test]
-fn a_parent_absent_from_the_journal_is_missing_data_by_prefix() {
+fn a_parent_absent_from_the_journal_waits_as_missing_data_by_prefix() {
     let root = state_at(REFERENCE_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1]);
     let child = state_at(
         REFERENCE_SEED,
@@ -269,12 +273,12 @@ fn a_parent_absent_from_the_journal_is_missing_data_by_prefix() {
     let mut engine = receiver();
     let output = deliver(&mut engine, full_frame(&child));
     assert_eq!(
-        refusal(&output),
-        &Refusal::MissingData(MissingData {
+        awaiting(&output),
+        &MissingData {
             names: Vec::new(),
             authors: Vec::new(),
             parents: vec![id_of(&root).prefix()],
-        })
+        }
     );
     assert_eq!(stored(engine.store()), 0);
 }
@@ -353,12 +357,12 @@ fn a_compressed_batch_lists_each_missing_short_name_once_in_wire_order() {
     let mut engine = receiver();
     let output = deliver(&mut engine, raw(&compressed.encode()));
     assert_eq!(
-        refusal(&output),
-        &Refusal::MissingData(MissingData {
+        awaiting(&output),
+        &MissingData {
             names: vec![name_short_id(&name(OBS)), name_short_id(&name(OTHER_OBS))],
             authors: Vec::new(),
             parents: Vec::new(),
-        })
+        }
     );
     assert_eq!(stored(engine.store()), 0);
 }

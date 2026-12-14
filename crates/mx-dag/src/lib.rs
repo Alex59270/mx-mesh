@@ -21,7 +21,7 @@ use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
 use mx_core::{EntityName, OpId, ParentPrefix, VerifiedOp, MAX_PARENTS};
-use mx_ports::{Inserted, Store, StoreError};
+use mx_ports::{Inserted, Store, StoreError, SyncKey};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -81,6 +81,21 @@ pub fn fold_heads<E>(
 
 const SCAN_PAGE: usize = 256;
 
+fn scan_keys<S: Store>(
+    store: &S,
+    mut visit: impl FnMut(&SyncKey) -> Result<(), DagError>,
+) -> Result<(), DagError> {
+    let mut after = None;
+    loop {
+        let page = store.sync_keys(after.as_ref(), SCAN_PAGE)?;
+        let Some(last) = page.last().copied() else {
+            return Ok(());
+        };
+        page.iter().try_for_each(&mut visit)?;
+        after = Some(last);
+    }
+}
+
 /// Identifiants des opérations de `store` qui commencent par `prefix`, triés ; parcourt tout
 /// le journal par les clés de réconciliation, le port n'offrant pas d'index par préfixe.
 ///
@@ -89,19 +104,33 @@ const SCAN_PAGE: usize = 256;
 /// [`DagError::Store`] si le stockage échoue.
 pub fn parents_by_prefix<S: Store>(store: &S, prefix: ParentPrefix) -> Result<Vec<OpId>, DagError> {
     let mut found = Vec::new();
-    let mut after = None;
-    loop {
-        let page = store.sync_keys(after.as_ref(), SCAN_PAGE)?;
-        let Some(last) = page.last().copied() else {
-            break;
-        };
-        found.extend(
-            page.iter()
-                .map(|key| key.id)
-                .filter(|id| id.prefix() == prefix),
-        );
-        after = Some(last);
-    }
+    scan_keys(store, |key| {
+        if key.id.prefix() == prefix {
+            found.push(key.id);
+        }
+        Ok(())
+    })?;
+    found.sort();
+    Ok(found)
+}
+
+/// Identifiants des opérations de `store` qui portent le nom `entity`, triés ; parcourt tout
+/// le journal, le port n'offrant pas d'index par entité.
+///
+/// # Errors
+///
+/// [`DagError::Store`] si le stockage échoue.
+pub fn entity_ops<S: Store>(store: &S, entity: &EntityName) -> Result<Vec<OpId>, DagError> {
+    let mut found = Vec::new();
+    scan_keys(store, |key| {
+        if store
+            .get(&key.id)?
+            .is_some_and(|held| held.op().id() == entity)
+        {
+            found.push(key.id);
+        }
+        Ok(())
+    })?;
     found.sort();
     Ok(found)
 }
@@ -169,6 +198,12 @@ impl<K: PartialEq, V> WaitingBuffer<K, V> {
         evicted.map_or(Admission::Added, |(key, value)| {
             Admission::Evicted(key, value)
         })
+    }
+
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries
+            .iter_mut()
+            .find_map(|(held, value)| (held == key).then_some(value))
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {

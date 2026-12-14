@@ -108,20 +108,15 @@ fn an_older_obs_arriving_after_a_newer_one_is_inserted_without_publishing() {
 }
 
 #[test]
-fn an_author_missing_from_the_registry_is_refused_without_insertion() {
+fn an_author_missing_from_the_registry_waits_without_insertion() {
     let mut engine = receiver();
     let op = obs_at(OUTSIDER_SEED, REFERENCE_NAME, REFERENCE_HLC, vec![1]);
     let output = receive(&mut engine, frame_of(&op, OUTSIDER_SEED), REFERENCE_MS);
-    assert_eq!(
-        output,
-        Output {
-            actions: Vec::new(),
-            ingestions: vec![Ingestion::Refused(Refusal::Unauthorized {
-                author: signer(OUTSIDER_SEED).public_key(),
-                hlc: Hlc::from_raw(REFERENCE_HLC),
-            })],
-        }
-    );
+    assert!(output.actions.is_empty());
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::AwaitingReferences { .. }]
+    ));
     assert_eq!(stored(engine.store()), 0);
 }
 

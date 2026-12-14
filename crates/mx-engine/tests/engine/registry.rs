@@ -72,34 +72,30 @@ fn newcomer_key() -> mx_core::PublicKey {
 }
 
 #[test]
-fn an_unknown_author_is_refused_then_accepted_once_its_enrolment_is_received() {
+fn an_unknown_author_waits_then_is_inserted_once_its_enrolment_is_received() {
     let mut engine = receiver();
     let before = receive(&mut engine, &newcomer_obs(), NEWCOMER_SEED);
-    assert_eq!(
-        before,
-        Output {
-            actions: Vec::new(),
-            ingestions: vec![Ingestion::Refused(Refusal::Unauthorized {
-                author: newcomer_key(),
-                hlc: mx_core::Hlc::from_raw(REFERENCE_HLC),
-            })],
-        }
-    );
+    assert!(before.actions.is_empty());
+    assert!(matches!(
+        before.ingestions.as_slice(),
+        [Ingestion::AwaitingReferences { .. }]
+    ));
+    assert_eq!(stored(engine.store()), 0);
 
     let enrolment = enrolment_op(&newcomer_key(), 1_000);
     let enrolled = receive(&mut engine, &enrolment, ADMIN_SEED);
     assert!(matches!(
         enrolled.ingestions.as_slice(),
-        [Ingestion::Inserted(_)]
+        [Ingestion::Inserted(_), Ingestion::Inserted(_)]
     ));
-    assert_eq!(stored(engine.store()), 1);
+    assert_eq!(enrolled.actions.len(), 1);
+    assert_eq!(stored(engine.store()), 2);
 
     let after = receive(&mut engine, &newcomer_obs(), NEWCOMER_SEED);
     assert!(matches!(
         after.ingestions.as_slice(),
-        [Ingestion::Inserted(_)]
+        [Ingestion::AlreadyPresent(_)]
     ));
-    assert_eq!(stored(engine.store()), 2);
 }
 
 #[test]

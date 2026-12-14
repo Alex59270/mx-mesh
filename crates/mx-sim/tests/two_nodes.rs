@@ -1,6 +1,6 @@
 use mx_core::{Hlc, Millis, Operation, Priority, UnixMillis};
 use mx_crypto::{seal, Ed25519Signer, OpenError};
-use mx_engine::{encode_envelope_frame, Ingestion, LinkId, Refusal};
+use mx_engine::{encode_envelope_frame, Ingestion, LinkId};
 use mx_ports::{EntityUpdate, LocalWrite, Signer};
 use mx_sim::{SimError, Simulation, TraceEntry, START};
 use mx_transport_sim::{LinkParams, Permille};
@@ -45,6 +45,7 @@ fn kinds(trace: &[TraceEntry]) -> Vec<(&'static str, u64, usize)> {
             TraceEntry::Lost { at, node, .. } => ("lost", at.0, *node),
             TraceEntry::Delivered { at, node, .. } => ("delivered", at.0, *node),
             TraceEntry::Ingested { at, node, .. } => ("ingested", at.0, *node),
+            TraceEntry::Ticked { at, node } => ("ticked", at.0, *node),
             _ => ("other", 0, 0),
         })
         .collect()
@@ -273,33 +274,35 @@ fn ingestions(sim: &Simulation, node: usize) -> Vec<&Ingestion> {
 }
 
 #[test]
-fn an_author_enrolled_by_the_administrator_on_a_is_accepted_on_b_after_being_refused() {
+fn an_author_enrolled_by_the_administrator_on_a_is_accepted_on_b_after_waiting() {
     let mut sim = Simulation::with_administrator(1, 2, 0).expect("simulation");
     sim.connect(0, 1, params(5, 0)).expect("lien");
     let (author, frame) = author_frame([0x42; 32], 7);
 
     sim.inject(1, LinkId(0), frame.clone()).expect("injection");
-    assert_eq!(
-        ingestions(&sim, 1),
-        [&Ingestion::Refused(Refusal::Unauthorized {
-            author,
-            hlc: Hlc::from_raw(START.0 << 16),
-        })]
-    );
+    assert!(matches!(
+        ingestions(&sim, 1).as_slice(),
+        [Ingestion::AwaitingReferences { missing, .. }]
+            if missing.authors == [mx_crypto::author_fingerprint(&author)]
+    ));
     assert!(sim.published(1).is_empty());
 
     sim.enrol(0, &author).expect("enrôlement");
     sim.run_until_idle().expect("exécution");
     assert!(matches!(
-        ingestions(&sim, 1).last(),
-        Some(Ingestion::Inserted(_))
+        ingestions(&sim, 1).as_slice(),
+        [
+            Ingestion::AwaitingReferences { .. },
+            Ingestion::Inserted(_),
+            Ingestion::Inserted(_)
+        ]
     ));
-    assert!(sim.published(1).is_empty());
+    assert_eq!(sim.published(1).len(), 1);
 
     sim.inject(1, LinkId(0), frame).expect("injection");
     assert!(matches!(
         ingestions(&sim, 1).last(),
-        Some(Ingestion::Inserted(_))
+        Some(Ingestion::AlreadyPresent(_))
     ));
     assert_eq!(sim.published(1).len(), 1);
 }
@@ -331,4 +334,46 @@ fn the_other_nodes_keep_their_keys_when_a_node_holds_the_administrator_key() {
     assert_eq!(plain.key(0), with_admin.key(0));
     assert_eq!(plain.key(2), with_admin.key(2));
     assert_ne!(plain.key(1), with_admin.key(1));
+}
+
+const LOST_PARENT_SEED: u64 = 5;
+
+#[test]
+fn a_lost_parent_is_asked_for_after_a_retry_tick_and_published_before_its_child() {
+    let mut sim = two_nodes(LOST_PARENT_SEED, 500);
+    sim.write(0, state(1)).expect("écriture");
+    sim.write(0, state(2)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    let start = START.0;
+    assert_eq!(
+        kinds(sim.trace()),
+        vec![
+            ("ingested", start, 0),
+            ("published", start, 0),
+            ("lost", start, 0),
+            ("ingested", start, 0),
+            ("published", start, 0),
+            ("sent", start, 0),
+            ("delivered", start + 5, 1),
+            ("ingested", start + 5, 1),
+            ("lost", start + 5, 1),
+            ("ticked", start + 1_005, 1),
+            ("sent", start + 1_005, 1),
+            ("delivered", start + 1_010, 0),
+            ("sent", start + 1_010, 0),
+            ("delivered", start + 1_015, 1),
+            ("ingested", start + 1_015, 1),
+            ("ingested", start + 1_015, 1),
+            ("published", start + 1_015, 1),
+            ("published", start + 1_015, 1),
+        ]
+    );
+    let waiting = ingestions(&sim, 1);
+    assert!(matches!(
+        waiting.first(),
+        Some(Ingestion::AwaitingReferences { missing, .. }) if missing.parents.len() == 1
+    ));
+    let values: Vec<_> = sim.published(1).iter().map(|u| u.value.clone()).collect();
+    assert_eq!(values, [vec![1], vec![2]]);
+    assert_eq!(heads(&sim, 1), heads(&sim, 0));
 }
