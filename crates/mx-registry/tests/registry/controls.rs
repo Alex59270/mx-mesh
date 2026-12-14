@@ -375,3 +375,15 @@ proptest::proptest! {
         proptest::prop_assert_eq!(registry, before);
     }
 }
+
+#[test]
+fn only_the_anchor_keys_are_anchor_keys() {
+    let mut registry = registry();
+    registry
+        .admit(&enrolment(NODE).signed_by(ADMIN_A))
+        .expect("enrôlement valide");
+    assert!(registry.is_anchor(&ADMIN_A.public()));
+    assert!(registry.is_anchor(&ADMIN_B.public()));
+    assert!(!registry.is_anchor(&NODE.public()));
+    assert!(!registry.is_anchor(&OUTSIDER.public()));
+}

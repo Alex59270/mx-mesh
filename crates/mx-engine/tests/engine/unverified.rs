@@ -593,3 +593,24 @@ fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
         [Ingestion::Refused(Refusal::UnsupportedClass(_))]
     ));
 }
+
+#[test]
+fn an_administration_key_writing_outside_the_reserved_cell_is_refused_not_awaited() {
+    let mut engine = node();
+    let output = deliver(&mut engine, form_0(&admin_obs(), ADMIN_SEED));
+    assert_eq!(
+        output,
+        Output {
+            actions: Vec::new(),
+            ingestions: vec![Ingestion::Refused(Refusal::Unauthorized {
+                author: signer(ADMIN_SEED).public_key(),
+                hlc: mx_core::Hlc::from_raw(REFERENCE_HLC),
+            })],
+        }
+    );
+    assert_eq!(engine.next_deadline(), None);
+}
+
+fn admin_obs() -> Operation {
+    obs_at(ADMIN_SEED, OBS, REFERENCE_HLC, vec![1])
+}

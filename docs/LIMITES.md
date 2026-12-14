@@ -32,6 +32,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
 | L-13 | La réponse à une demande de parents n'est pas plafonnée par pair | faible | nouvelle (#177) ; **reportée** | 6, 11 |
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **reportée** | 5 |
+| L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **reportée** | 6, 11 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -426,6 +427,21 @@ parents. **Conséquence.** Panne de vivacité, pas de sûreté : aucune opérati
 n'est admise, mais l'enrôlement ou la révocation visé n'arrive pas chez les pairs. Relevé à
 la relecture de #189. Pas de correction dans le code ; à reprendre avec le seuil k sur n de
 la tranche 5 (D-113).
+
+---
+
+## L-15 : la réponse à une demande de nom parcourt tout le journal pour chaque nom demandé
+
+**Constat.** Pour chaque identifiant de nom d'une demande de parents, `name_reply` appelle
+`entity_ops`, qui parcourt tout le journal (le port `Store` n'a pas d'index par entité) et
+lit chaque opération. Une demande peut porter jusqu'à `MAX_REQUEST_REFS` (8) noms.
+**Conséquence.** Un pair enrôlé mais hostile obtient une amplification : une petite trame de
+demande coûte à son voisin huit parcours complets du journal, répétés à volonté (voir
+L-13, qui ne plafonne pas non plus le nombre de demandes). Relevé à la relecture de #195.
+Statut : reportée, à traiter avec L-13 (plafond par pair, tranches 6 et 11) ; piste
+complémentaire : un index par entité dans le port `Store`.
+
+---
 
 ## Ce qui résiste
 

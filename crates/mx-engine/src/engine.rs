@@ -769,6 +769,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let unknown = ops.iter().find(|verified| {
             let author = verified.op().author();
             verified.op().id().cell() != RESERVED_CELL
+                && !self.registry.is_anchor(&author)
                 && !self
                     .registry
                     .author_candidates(author_fingerprint(&author))
