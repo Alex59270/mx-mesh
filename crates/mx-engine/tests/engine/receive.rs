@@ -7,7 +7,7 @@ use mx_engine::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
+use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::hex::block;
@@ -93,7 +93,7 @@ fn the_same_frame_received_twice_is_already_present_the_second_time() {
 }
 
 #[test]
-fn an_older_obs_arriving_after_a_newer_one_is_inserted_without_publishing() {
+fn an_older_obs_arriving_after_a_newer_one_is_neither_published_nor_kept() {
     let mut engine = receiver();
     let newer = obs_at(REFERENCE_SEED, REFERENCE_NAME, REFERENCE_HLC + 10, vec![2]);
     let older = obs_at(REFERENCE_SEED, REFERENCE_NAME, REFERENCE_HLC, vec![1]);
@@ -102,9 +102,42 @@ fn an_older_obs_arriving_after_a_newer_one_is_inserted_without_publishing() {
     assert!(output.actions.is_empty());
     assert!(matches!(
         output.ingestions.as_slice(),
+        [Ingestion::AlreadyPresent(_)]
+    ));
+    assert_eq!(stored(engine.store()), 1);
+    assert_eq!(
+        engine
+            .store()
+            .latest_obs(&name(REFERENCE_NAME))
+            .expect("lecture")
+            .map(|op| op.op().hlc()),
+        Some(Hlc::from_raw(REFERENCE_HLC + 10))
+    );
+}
+
+#[test]
+fn a_newer_obs_is_published_and_replaces_the_older_one() {
+    let mut engine = receiver();
+    let older = obs_at(REFERENCE_SEED, REFERENCE_NAME, REFERENCE_HLC, vec![1]);
+    let newer = obs_at(REFERENCE_SEED, REFERENCE_NAME, REFERENCE_HLC + 10, vec![2]);
+    receive(&mut engine, frame_of(&older, REFERENCE_SEED), REFERENCE_MS);
+    let output = receive(&mut engine, frame_of(&newer, REFERENCE_SEED), REFERENCE_MS);
+    assert_eq!(
+        output.actions,
+        vec![Action::Publish(EntityUpdate {
+            entity: name(REFERENCE_NAME),
+            hlc: Hlc::from_raw(REFERENCE_HLC + 10),
+            value: vec![2],
+        })]
+    );
+    assert!(matches!(
+        output.ingestions.as_slice(),
         [Ingestion::Inserted(_)]
     ));
-    assert_eq!(stored(engine.store()), 2);
+    assert_eq!(stored(engine.store()), 1);
+    let again = receive(&mut engine, frame_of(&older, REFERENCE_SEED), REFERENCE_MS);
+    assert!(again.actions.is_empty());
+    assert_eq!(stored(engine.store()), 1);
 }
 
 #[test]

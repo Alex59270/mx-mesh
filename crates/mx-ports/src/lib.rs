@@ -95,7 +95,7 @@ pub struct ReconcileStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inserted {
     New,
-    /// L'opération était déjà présente : aucun effet.
+    /// L'opération était déjà présente, ou supplantée par une `obs` plus récente de son entité : aucun effet.
     AlreadyPresent,
 }
 
@@ -174,7 +174,10 @@ pub trait Signer {
 /// têtes) est maintenue par `mx-dag`, qui s'appuie sur ces méthodes.
 pub trait Store {
     /// Enregistre une opération vérifiée. Idempotent : une opération déjà présente rend
-    /// [`Inserted::AlreadyPresent`] sans rien modifier.
+    /// [`Inserted::AlreadyPresent`] sans rien modifier. Une `obs` n'est conservée que si elle est
+    /// la plus récente de son entité selon `(hlc, author, OpId)` : l'`obs` qu'elle supplante est
+    /// retirée, et une `obs` plus ancienne que la dernière connue rend aussi
+    /// [`Inserted::AlreadyPresent`].
     ///
     /// # Errors
     ///
