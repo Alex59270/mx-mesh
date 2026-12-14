@@ -1,0 +1,327 @@
+//! Économie de minutes de CI (#186) : `scripts/ci-scope.sh` décide quelles tâches une pull
+//! request déclenche, et `ci.yml` / `code-review.yml` appliquent cette décision.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn read(relative: &str) -> String {
+    fs::read_to_string(repository().join(relative)).expect(relative)
+}
+
+fn scope_output(stdin: &str) -> String {
+    let mut child = Command::new("bash")
+        .arg("scripts/ci-scope.sh")
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .current_dir(repository())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("lancement de bash");
+    child
+        .stdin
+        .take()
+        .expect("entrée")
+        .write_all(stdin.as_bytes())
+        .expect("écriture");
+    let output = child.wait_with_output().expect("sortie");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("UTF-8")
+}
+
+fn scope(paths: &[&str]) -> (bool, bool) {
+    let text = scope_output(&paths.join("\n"));
+    let flag = |name: &str| {
+        let wanted = format!("{name}=");
+        let line = text
+            .lines()
+            .find(|line| line.starts_with(&wanted))
+            .unwrap_or_else(|| panic!("{name} absent de {text:?}"));
+        match &line[wanted.len()..] {
+            "true" => true,
+            "false" => false,
+            other => panic!("{name} : {other}"),
+        }
+    };
+    (flag("rust"), flag("docs_only"))
+}
+
+#[test]
+fn documentation_only_pull_request_skips_rust_and_full_check() {
+    for paths in [
+        &["docs/PLAN.md"][..],
+        &["README.md", "GLOSSARY.md", "docs/DECISIONS.md"],
+        &["crates/mx-core/README.md"],
+        &[".claude/agents/dev-tdd.md", ".claude/skills/tdd/SKILL.md"],
+        &["docs/course/01-intro.md", "UNDERSTANDING.md"],
+    ] {
+        assert_eq!(scope(paths), (false, true), "{paths:?}");
+    }
+}
+
+#[test]
+fn rust_files_and_build_configuration_touch_rust() {
+    for path in [
+        "crates/mx-core/src/lib.rs",
+        "xtask/tests/status.rs",
+        "fuzz/fuzz_targets/decode_value.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/mx-core/Cargo.toml",
+        "fuzz/Cargo.lock",
+        "rust-toolchain.toml",
+        "clippy.toml",
+        "rustfmt.toml",
+        ".cargo/mutants.toml",
+    ] {
+        assert_eq!(scope(&[path]), (true, false), "{path}");
+        assert_eq!(scope(&["docs/PLAN.md", path]), (true, false), "{path}");
+    }
+}
+
+#[test]
+fn other_files_run_the_full_check_without_mutants_or_fuzz() {
+    for path in [
+        ".github/workflows/ci.yml",
+        "scripts/ci.sh",
+        ".agents/hooks.json",
+        ".claude/scripts/hook.sh",
+        ".gitattributes",
+        "fuzz/seeds/decode_envelope/batch_1",
+        "LICENSE",
+    ] {
+        assert_eq!(scope(&[path]), (false, false), "{path}");
+        assert_eq!(scope(&["docs/PLAN.md", path]), (false, false), "{path}");
+    }
+}
+
+#[test]
+fn documents_read_by_tests_are_code() {
+    for path in ["docs/FORMAT.md", ".claude/settings.json"] {
+        assert_eq!(scope(&[path]), (false, false), "{path}");
+    }
+}
+
+#[test]
+fn no_changed_file_is_the_safe_default() {
+    for input in ["", "\n"] {
+        let text = scope_output(input);
+        assert!(text.lines().any(|line| line == "rust=true"), "{text:?}");
+        assert!(
+            text.lines().any(|line| line == "docs_only=false"),
+            "{text:?}"
+        );
+    }
+}
+
+fn rust_sources(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("répertoire").flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "target" && name != ".git" {
+                rust_sources(&path, found);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+fn included_files(source: &Path) -> Vec<PathBuf> {
+    let text = fs::read_to_string(source).expect("source");
+    let mut files = Vec::new();
+    for marker in ["include_str!(\"", "include_bytes!(\""] {
+        for part in text.split(marker).skip(1) {
+            let Some((relative, _)) = part.split_once('"') else {
+                continue;
+            };
+            let mut resolved = source.parent().expect("parent").to_path_buf();
+            for component in Path::new(relative).components() {
+                match component {
+                    std::path::Component::ParentDir => {
+                        resolved.pop();
+                    }
+                    std::path::Component::Normal(name) => resolved.push(name),
+                    _ => {}
+                }
+            }
+            if resolved.is_file() {
+                files.push(resolved);
+            }
+        }
+    }
+    files
+}
+
+#[test]
+fn every_file_included_by_rust_code_counts_as_code() {
+    let root = repository().canonicalize().expect("racine");
+    let mut sources = Vec::new();
+    rust_sources(&root, &mut sources);
+    let mut checked = 0;
+    for source in sources {
+        for file in included_files(&source) {
+            let relative = file
+                .canonicalize()
+                .expect("fichier")
+                .strip_prefix(&root)
+                .expect("dans le dépôt")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let (_, docs_only) = scope(&[&relative]);
+            assert!(!docs_only, "{relative} est lu par {}", source.display());
+            checked += 1;
+        }
+    }
+    assert!(checked >= 2, "au moins docs/FORMAT.md, lu deux fois");
+}
+
+fn has_line(text: &str, wanted: &str) -> bool {
+    text.lines().any(|line| line.trim() == wanted)
+}
+
+fn job(text: &str, name: &str) -> String {
+    let header = format!("  {name}:");
+    let mut lines = text.lines().skip_while(|line| *line != header);
+    assert!(lines.next().is_some(), "job {name}");
+    lines
+        .take_while(|line| !line.starts_with("  ") || line.starts_with("   "))
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        )
+}
+
+#[test]
+fn ci_cancels_stale_pull_request_runs_but_never_a_push_to_main() {
+    let text = read(".github/workflows/ci.yml");
+    assert!(has_line(
+        &text,
+        "group: ci-${{ github.event.pull_request.number || github.run_id }}"
+    ));
+    assert!(has_line(
+        &text,
+        "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+    ));
+}
+
+#[test]
+fn windows_check_runs_only_on_push() {
+    let text = read(".github/workflows/ci.yml");
+    assert!(text.contains(
+        "os: ${{ fromJSON(github.event_name == 'push' && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}"
+    ));
+}
+
+#[test]
+fn check_runs_on_every_push_and_on_pull_requests_that_are_not_documentation_only() {
+    let text = read(".github/workflows/ci.yml");
+    let check = job(&text, "check");
+    assert!(has_line(
+        &check,
+        "if: github.event_name == 'push' || needs.scope.outputs.docs_only != 'true'"
+    ));
+    assert!(has_line(&check, "needs: scope"));
+}
+
+#[test]
+fn mutants_and_fuzz_build_need_a_pull_request_touching_rust() {
+    let text = read(".github/workflows/ci.yml");
+    for name in ["mutants", "fuzz-build"] {
+        let body = job(&text, name);
+        assert!(
+            has_line(
+                &body,
+                "if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'"
+            ),
+            "{name}"
+        );
+        assert!(has_line(&body, "needs: scope"), "{name}");
+    }
+}
+
+#[test]
+fn scope_job_diffs_pull_requests_and_stays_empty_on_push() {
+    let text = read(".github/workflows/ci.yml");
+    let scope = job(&text, "scope");
+    assert!(scope.contains("git -c core.quotepath=false diff --name-only \"$BASE...HEAD\""));
+    assert!(scope.contains("sh scripts/ci-scope.sh >> \"$GITHUB_OUTPUT\""));
+    assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"));
+    assert!(!scope.contains("run: ${{") && !scope.contains("${{ github.base_ref }}\"\n"));
+}
+
+#[test]
+fn rust_cache_is_pinned_to_a_commit_and_present_where_it_compiles() {
+    for (file, cached) in [
+        (".github/workflows/ci.yml", &["check", "fuzz-build"][..]),
+        (".github/workflows/code-review.yml", &["verdict"]),
+    ] {
+        let text = read(file);
+        for line in text.lines().filter(|l| l.contains("Swatinem/rust-cache")) {
+            let (_, tail) = line.split_once("rust-cache@").expect("version");
+            let sha = tail.split_whitespace().next().expect("sha");
+            assert!(
+                sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+                "{file} : {line}"
+            );
+        }
+        for name in cached {
+            assert!(
+                job(&text, name).contains("Swatinem/rust-cache@"),
+                "{file} : {name}"
+            );
+        }
+    }
+}
+
+const VERDICT_PREFIX: &str = "startsWith(github.event.comment.body, 'code-review :')";
+const VERDICT_BEFORE_EDIT: &str = "startsWith(github.event.changes.body.from, 'code-review :')";
+
+#[test]
+fn verdict_job_runs_on_pull_request_events_and_on_verdict_comments_only() {
+    let text = read(".github/workflows/code-review.yml");
+    let body = job(&text, "verdict");
+    assert!(body.contains("github.event_name == 'pull_request'"));
+    assert!(body.contains("github.event.issue.pull_request"));
+    assert!(body.contains(VERDICT_PREFIX));
+    assert!(
+        body.contains(VERDICT_BEFORE_EDIT),
+        "un verdict édité en autre chose doit relancer le statut"
+    );
+    assert!(!text.contains("run: ${{ github.event.comment.body"));
+}
+
+#[test]
+fn ignored_comments_never_cancel_a_verdict_run() {
+    let text = read(".github/workflows/code-review.yml");
+    let group = text
+        .lines()
+        .find(|line| line.trim().starts_with("group:"))
+        .expect("groupe");
+    assert!(group.contains(VERDICT_PREFIX), "{group}");
+    assert!(group.contains(VERDICT_BEFORE_EDIT), "{group}");
+    assert!(
+        group.contains("format('-ignored-{0}', github.run_id)"),
+        "{group}"
+    );
+}
+
+#[test]
+fn scope_checkout_fetches_the_full_history_for_the_base_diff() {
+    let text = read(".github/workflows/ci.yml");
+    let scope = job(&text, "scope");
+    assert!(has_line(&scope, "fetch-depth: 0"), "{scope}");
+    assert!(!scope.contains("&& 0 ||"), "0 est faux dans une expression");
+}
