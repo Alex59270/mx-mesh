@@ -30,6 +30,7 @@ impl MissingRefs {
 
 /// Motif de refus d'une enveloppe sur le fil par [`open_wire`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum WireOpenError {
     #[error("enveloppe canonique refusée : {0}")]
     Canonical(#[from] OpenError),

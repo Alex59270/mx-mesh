@@ -179,6 +179,8 @@ pub enum Refusal {
     Resolve(#[from] ResolveError),
     #[error("lot compressé refusé : {0}")]
     ResolveBatch(#[from] BatchResolveError),
+    #[error("enveloppe sur le fil refusée : {0}")]
+    Wire(WireOpenError),
 }
 
 impl From<WireOpenError> for Refusal {
@@ -187,6 +189,7 @@ impl From<WireOpenError> for Refusal {
             WireOpenError::Canonical(error) => Self::Unverified(error),
             WireOpenError::Compressed(error) => Self::Resolve(error),
             WireOpenError::CompressedBatch(error) => Self::ResolveBatch(error),
+            other => Self::Wire(other),
         }
     }
 }

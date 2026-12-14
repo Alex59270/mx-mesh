@@ -25,7 +25,7 @@ pub enum WireEnvelope {
 }
 
 impl WireEnvelope {
-    /// Encode l'enveloppe sous sa forme canonique sur le fil.
+    /// Encode l'enveloppe en CBOR canonique.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         match self {
