@@ -1,3 +1,6 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
 use mx_core::{proof_path_len, OpId};
 use sha2::{Digest, Sha256};
 

@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use ed25519_dalek::{Signature as DalekSignature, VerifyingKey};
 use mx_core::{
     Attestation, Envelope, OpId, Operation, PublicKey, Signature, VerifiedOp, MAX_BATCH_OPS,
@@ -289,7 +291,7 @@ mod tests {
         let mut out = [0; N];
         assert_eq!(text.len(), 2 * N, "longueur hexadécimale");
         for (byte, pair) in out.iter_mut().zip(text.as_bytes().chunks(2)) {
-            let pair = std::str::from_utf8(pair).expect("ASCII");
+            let pair = core::str::from_utf8(pair).expect("ASCII");
             *byte = u8::from_str_radix(pair, 16).expect("hexadécimal");
         }
         out

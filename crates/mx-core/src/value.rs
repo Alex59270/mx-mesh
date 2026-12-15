@@ -1,6 +1,9 @@
 //! Valeurs génériques et leur forme canonique.
 
-use std::collections::BTreeMap;
+use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use minicbor::data::Type;
 use minicbor::decode::Decoder;

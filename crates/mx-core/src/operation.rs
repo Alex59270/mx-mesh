@@ -1,3 +1,7 @@
+use alloc::borrow::ToOwned;
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::{
     CodecError, DataClass, EntityName, Hlc, OpId, Operation, OperationError, Priority, PublicKey,
     Value, MAX_PARENTS,

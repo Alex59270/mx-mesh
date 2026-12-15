@@ -1,4 +1,7 @@
-use std::convert::Infallible;
+use alloc::borrow::ToOwned;
+use alloc::vec;
+use alloc::vec::{IntoIter, Vec};
+use core::convert::Infallible;
 
 use crate::envelope::{
     decode_array_and_head, decode_proof_fields, signature_from, ENVELOPE_VERSION,
@@ -375,7 +378,7 @@ impl CompressedUnit {
         Self::decode_body(fields)
     }
 
-    pub(crate) fn decode_body(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+    pub(crate) fn decode_body(mut fields: IntoIter<Value>) -> Result<Self, CodecError> {
         let (
             Some(name),
             Some(parents),
@@ -474,7 +477,7 @@ impl CompressedBatch {
         Self::decode_body(fields)
     }
 
-    pub(crate) fn decode_body(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+    pub(crate) fn decode_body(mut fields: IntoIter<Value>) -> Result<Self, CodecError> {
         let (Some(Value::Array(entries)), Some(Value::Bytes(signature)), None) =
             (fields.next(), fields.next(), fields.next())
         else {
@@ -597,7 +600,7 @@ impl CompressedBatchProof {
         Self::decode_body(fields)
     }
 
-    pub(crate) fn decode_body(fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+    pub(crate) fn decode_body(fields: IntoIter<Value>) -> Result<Self, CodecError> {
         let proof = decode_proof_fields(fields, CompressedOp::from_value)?;
         Ok(Self {
             entry: proof.entry,

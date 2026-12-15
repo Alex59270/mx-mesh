@@ -1,5 +1,6 @@
 //! Implémentation du port `Reconciler` : réconciliation d'ensembles par plages (range-based
 //! set reconciliation), messages bornés par le budget d'une trame (voir docs/PLAN.md §3).
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),

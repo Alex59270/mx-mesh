@@ -7,6 +7,7 @@
 //! Bibliothèque pure du cœur, sans entrées-sorties ; dépend de `mx-core` et de
 //! `mx-crypto`. Le registre ne fait que croître et sa fusion est une union. Aucune logique
 //! de commandement : la classe `order` reste vide.
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -23,7 +24,13 @@
     )
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
+extern crate alloc;
+
+use alloc::borrow::ToOwned;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use mx_core::{
     AuthorFingerprint, CodecError, DataClass, EntityName, Hlc, Map, NameError, Priority, PublicKey,

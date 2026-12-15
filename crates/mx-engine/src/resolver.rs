@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use mx_core::{
     AuthorFingerprint, EntityName, OpId, ParentPrefix, PublicKey, ShortNameId, TryResolver,
 };

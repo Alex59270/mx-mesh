@@ -1,6 +1,7 @@
 //! Journal d'opérations : insertion causale par entité, têtes, parents manquants.
 //!
 //! Cœur sans entrées-sorties : le stockage est reçu par le port `Store`.
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -16,6 +17,11 @@
         clippy::as_conversions
     )
 )]
+
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 use mx_core::{DataClass, EntityName, OpId, VerifiedOp, MAX_PARENTS};
 use mx_ports::{Inserted, Store, StoreError};

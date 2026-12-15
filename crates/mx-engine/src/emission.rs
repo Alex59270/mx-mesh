@@ -46,6 +46,9 @@ pub(crate) fn encode_reply_frame(envelope: &Envelope, budget_bytes: usize) -> Op
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
+    use alloc::vec::Vec;
+
     use mx_core::{Hlc, OpId, Operation, Priority};
     use mx_crypto::{seal, Ed25519Signer};
     use mx_ports::Signer;

@@ -1,5 +1,7 @@
-use std::collections::HashMap;
-use std::num::NonZeroUsize;
+use alloc::collections::BTreeMap;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use mx_core::{EntityName, ShortNameId};
 
@@ -39,7 +41,7 @@ struct Entry {
 #[derive(Debug, Clone)]
 pub struct NameDictionary {
     capacity: NonZeroUsize,
-    entries: HashMap<ShortNameId, Entry>,
+    entries: BTreeMap<ShortNameId, Entry>,
     clock: u64,
 }
 
@@ -48,7 +50,7 @@ impl NameDictionary {
     pub fn new(capacity: NonZeroUsize) -> Self {
         Self {
             capacity,
-            entries: HashMap::new(),
+            entries: BTreeMap::new(),
             clock: 0,
         }
     }

@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
 
 use mx_core::{
     Attestation, Envelope, OpId, Operation, PublicKey, Signature, VerifiedOp, MAX_BATCH_OPS,
@@ -38,7 +39,7 @@ impl Batch<'_> {
     /// Les `OpId` dans l'ordre et l'arbre qu'ils forment ; `Err` porte le premier `OpId` déjà
     /// vu.
     fn commit(&self) -> Result<(Vec<OpId>, Tree), OpId> {
-        let mut seen = HashSet::new();
+        let mut seen = BTreeSet::new();
         let ids = self
             .ops
             .iter()

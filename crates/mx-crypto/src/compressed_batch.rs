@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use alloc::collections::BTreeMap;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use mx_core::{
     AuthorFingerprint, CodecError, CompressedBatch, CompressedBatchProof, CompressedOp, EntityName,
@@ -94,7 +96,7 @@ fn compress_proof_with(
     else {
         return Err(CompressError::UnsupportedForm);
     };
-    let Some(entry) = compressed_ops(std::slice::from_ref(op), short)?.pop() else {
+    let Some(entry) = compressed_ops(core::slice::from_ref(op), short)?.pop() else {
         return Err(CompressError::UnsupportedForm);
     };
     Ok(CompressedBatchProof::new(
@@ -181,7 +183,7 @@ impl Candidates {
     fn parent_choices(
         &self,
         entry: &CompressedOp,
-        earlier: &HashMap<ParentPrefix, Vec<OpId>>,
+        earlier: &BTreeMap<ParentPrefix, Vec<OpId>>,
     ) -> Vec<Vec<OpId>> {
         entry
             .parents()
@@ -258,7 +260,7 @@ impl Candidates {
 struct Partial {
     author: PublicKey,
     ops: Vec<Option<Operation>>,
-    by_prefix: HashMap<ParentPrefix, Vec<OpId>>,
+    by_prefix: BTreeMap<ParentPrefix, Vec<OpId>>,
 }
 
 impl Partial {
@@ -353,7 +355,7 @@ pub(crate) fn open_compressed_batch_try<R: TryResolver>(
         .map(|author| Partial {
             author,
             ops: Vec::new(),
-            by_prefix: HashMap::new(),
+            by_prefix: BTreeMap::new(),
         })
         .collect();
     let mut unresolved: BTreeMap<u32, UnresolvedEntry> = BTreeMap::new();

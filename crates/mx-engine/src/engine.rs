@@ -1,5 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use mx_core::{
     DataClass, EntityName, Hlc, HlcError, Millis, OpId, Operation, OperationError, ParentPrefix,
