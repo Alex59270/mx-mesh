@@ -543,7 +543,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 .take_ready_op(|op| parents_present(&self.store, op))?
             {
                 let ingestion = self.ingest(ready.op, ready.origin, now, &mut output.actions)?;
+                let re_parked = matches!(ingestion, Ingestion::AwaitingParents { .. });
                 output.ingestions.push(ingestion);
+                if re_parked {
+                    break;
+                }
             }
             let waiting = self.pending.unverified_len();
             self.reopen_unverified(now, output)?;
