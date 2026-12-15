@@ -1,18 +1,10 @@
-use mx_core::{EntityName, Envelope};
-use mx_crypto::{
-    compress, compress_proof, compress_proof_short, compress_short, name_short_id, NameDictionary,
-};
+use mx_core::Envelope;
+use mx_crypto::{compress, compress_proof, compress_proof_short, compress_short};
 use mx_ports::Frame;
 
 use crate::frame::{
     encode_compressed_frame, encode_compressed_proof_frame, encode_envelope_frame, FrameError,
 };
-
-/// Vrai si le dictionnaire résout l'identifiant court de `entity` en ce nom précisément :
-/// inconnu, en conflit ou pris par un autre nom, il faut envoyer le nom complet.
-pub(crate) fn short_name_suffices(names: &NameDictionary, entity: &EntityName) -> bool {
-    names.name_candidates(name_short_id(entity)) == [entity.clone()]
-}
 
 /// Trame d'une opération seule : forme 3 (forme 5 pour une preuve de lot), avec l'identifiant
 /// court de nom ou le nom complet, sinon forme canonique (0 ou 2) quand l'opération n'a pas de

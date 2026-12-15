@@ -7,18 +7,19 @@ use mx_core::{
 };
 use mx_crypto::{
     author_fingerprint, envelope_digest, open_wire, seal_verified, BatchResolveError,
-    EnvelopeDigest, MissingRefs, NameDictionary, OpenError, ResolveError, SealError, WireOpenError,
-    WireOpened,
+    EnvelopeDigest, MissingRefs, OpenError, ResolveError, SealError, WireOpenError, WireOpened,
 };
-use mx_dag::{fold_heads, Admission, DagError, WaitingBuffer};
+use mx_dag::{fold_heads, DagError};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
 
-use crate::emission::{encode_op_frame, encode_reply_frame, short_name_suffices};
+use crate::emission::{encode_op_frame, encode_reply_frame};
 use crate::frame::{
     decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
     MAX_REQUEST_REFS,
 };
+use crate::names::NameTable;
+use crate::pending::Pending;
 use crate::resolver::EngineResolver;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -252,17 +253,11 @@ pub struct Engine<S, G> {
     store: S,
     signer: G,
     registry: Registry,
-    names: NameDictionary,
-    active_entities: BTreeMap<EntityName, ActiveEntity>,
-    name_stamp: u64,
+    names: NameTable,
     config: EngineConfig,
     links: BTreeSet<LinkId>,
     clock: Hlc,
-    awaiting: WaitingBuffer<OpId, Awaiting>,
-    unverified: WaitingBuffer<EnvelopeDigest, Unresolved>,
-    abandoned: u64,
-    evicted: u64,
-    deactivated: u64,
+    pending: Pending,
     equivocations: BTreeMap<PublicKey, u64>,
 }
 
@@ -274,17 +269,16 @@ impl<S: Store, G: Signer> Engine<S, G> {
             store,
             signer,
             registry,
-            names: NameDictionary::new(config.name_dictionary_capacity),
-            active_entities: BTreeMap::new(),
-            name_stamp: 0,
+            names: NameTable::new(config.name_dictionary_capacity, config.entity_inactivity),
             config,
             links: BTreeSet::new(),
             clock: Hlc::default(),
-            awaiting: WaitingBuffer::new(config.parents_wait_capacity),
-            unverified: WaitingBuffer::new(config.unverified_wait_capacity),
-            abandoned: 0,
-            evicted: 0,
-            deactivated: 0,
+            pending: Pending::new(
+                config.parents_wait_capacity,
+                config.unverified_wait_capacity,
+                config.parents_retry_limit,
+                config.parents_retry_delay,
+            ),
             equivocations: BTreeMap::new(),
         }
     }
@@ -298,29 +292,27 @@ impl<S: Store, G: Signer> Engine<S, G> {
     /// `None` quand rien n'attend dans les deux tampons.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
-        let verified = self.awaiting.iter().map(|(_, entry)| entry.retry.due);
-        let unverified = self.unverified.iter().map(|(_, entry)| entry.retry.due);
-        verified.chain(unverified).min()
+        self.pending.next_deadline()
     }
 
     /// Entrées abandonnées faute de réponse après toutes les relances, depuis la création,
     /// dans les deux tampons d'attente.
     #[must_use]
     pub fn abandoned(&self) -> u64 {
-        self.abandoned
+        self.pending.abandoned()
     }
 
     /// Entrées évincées d'un tampon d'attente plein, depuis la création, dans les deux
     /// tampons ; distinct de [`Engine::abandoned`].
     #[must_use]
     pub fn evicted(&self) -> u64 {
-        self.evicted
+        self.pending.evicted()
     }
 
     /// Entités marquées inactives dans le dictionnaire de noms sur `Tick`, depuis la création.
     #[must_use]
     pub fn deactivated(&self) -> u64 {
-        self.deactivated
+        self.names.deactivated()
     }
 
     /// Équivoques détectées à l'insertion pour `author`, depuis la création (hors opérations de
@@ -373,7 +365,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             mx_dag::insert(&mut self.store, item.verified)?;
             self.clock = hlc;
         }
-        self.learn_name(&write.entity, now);
+        self.names.learn(&write.entity, now);
         if let Some(update) = registry {
             self.registry.apply(update);
         }
@@ -395,7 +387,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             DataClass::State => self.store.heads(&write.entity)?,
             DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
         };
-        let short_name = short_name_suffices(&self.names, &write.entity);
+        let short_name = self.names.short_name_suffices(&write.entity);
         let mut clock = self.clock;
         let mut merges = Vec::new();
         let parents = fold_heads(parents, |group| {
@@ -479,73 +471,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn tick(&mut self, now: UnixMillis) -> Output {
-        let limit = self.config.parents_retry_limit.0;
-        let mut actions = Vec::new();
-        let mut given_up = Vec::new();
-        for (id, entry) in self.awaiting.iter_mut() {
-            match entry.retry.step(now, limit) {
-                Step::Idle => {}
-                Step::Resend(action) => actions.push(action),
-                Step::GiveUp => given_up.push(*id),
-            }
-        }
-        let mut given_up_frames = Vec::new();
-        for (digest, entry) in self.unverified.iter_mut() {
-            match entry.retry.step(now, limit) {
-                Step::Idle => {}
-                Step::Resend(action) => actions.push(action),
-                Step::GiveUp => given_up_frames.push(*digest),
-            }
-        }
-        for id in given_up {
-            self.awaiting.remove(&id);
-            self.abandoned = self.abandoned.saturating_add(1);
-        }
-        for digest in given_up_frames {
-            self.unverified.remove(&digest);
-            self.abandoned = self.abandoned.saturating_add(1);
-        }
-        self.deactivate_inactive(now);
+        let actions = self.pending.tick(now);
+        self.names.deactivate_due(now);
         Output {
             actions,
             ingestions: Vec::new(),
-        }
-    }
-
-    fn learn_name(&mut self, entity: &EntityName, now: UnixMillis) {
-        self.names.learn(entity);
-        self.name_stamp = self.name_stamp.saturating_add(1);
-        let due = UnixMillis(now.0.saturating_add(self.config.entity_inactivity.0));
-        self.active_entities.insert(
-            entity.clone(),
-            ActiveEntity {
-                due,
-                stamp: self.name_stamp,
-            },
-        );
-        if self.active_entities.len() > self.config.name_dictionary_capacity.get() {
-            if let Some(victim) = self
-                .active_entities
-                .iter()
-                .min_by_key(|(_, entry)| entry.stamp)
-                .map(|(name, _)| name.clone())
-            {
-                self.active_entities.remove(&victim);
-            }
-        }
-    }
-
-    fn deactivate_inactive(&mut self, now: UnixMillis) {
-        let mut inactive = Vec::new();
-        for (entity, entry) in &self.active_entities {
-            if entry.due <= now {
-                inactive.push(entity.clone());
-            }
-        }
-        for entity in inactive {
-            self.active_entities.remove(&entity);
-            self.names.deactivate(&entity);
-            self.deactivated = self.deactivated.saturating_add(1);
         }
     }
 
@@ -607,15 +537,21 @@ impl<S: Store, G: Signer> Engine<S, G> {
         {
             return Ok(());
         }
-        for _ in 0..=self.unverified.len() {
-            while let Some(entry) = self.take_ready()? {
-                let ingestion =
-                    self.ingest(entry.op, entry.retry.origin, now, &mut output.actions)?;
+        for _ in 0..=self.pending.unverified_len() {
+            while let Some(ready) = self
+                .pending
+                .take_ready_op(|op| parents_present(&self.store, op))?
+            {
+                let ingestion = self.ingest(ready.op, ready.origin, now, &mut output.actions)?;
+                let re_parked = matches!(ingestion, Ingestion::AwaitingParents { .. });
                 output.ingestions.push(ingestion);
+                if re_parked {
+                    break;
+                }
             }
-            let waiting = self.unverified.len();
+            let waiting = self.pending.unverified_len();
             self.reopen_unverified(now, output)?;
-            if self.unverified.len() == waiting {
+            if self.pending.unverified_len() == waiting {
                 break;
             }
         }
@@ -627,14 +563,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
         now: UnixMillis,
         output: &mut Output,
     ) -> Result<(), EngineError> {
-        let digests: Vec<EnvelopeDigest> =
-            self.unverified.iter().map(|(digest, _)| *digest).collect();
-        for digest in digests {
-            let Some((frame, origin)) = self
-                .unverified
-                .get(&digest)
-                .map(|entry| (entry.frame.clone(), entry.retry.origin))
-            else {
+        for digest in self.pending.unverified_digests() {
+            let Some((frame, origin)) = self.pending.unverified_entry(&digest) else {
                 continue;
             };
             let opened = match decode_frame(&frame) {
@@ -644,19 +574,17 @@ impl<S: Store, G: Signer> Engine<S, G> {
             match opened {
                 Ok(Opened::Unresolved(missing)) => {
                     let request = self.request_frame(&missing)?;
-                    if let Some(entry) = self.unverified.get_mut(&digest) {
-                        entry.retry.request = request;
-                    }
+                    self.pending.update_unverified_request(&digest, request);
                 }
                 Ok(Opened::Ops(ops)) => {
-                    self.unverified.remove(&digest);
+                    self.pending.remove_unverified(&digest);
                     for verified in ops {
                         let ingestion = self.ingest(verified, origin, now, &mut output.actions)?;
                         output.ingestions.push(ingestion);
                     }
                 }
                 Err(refusal) => {
-                    self.unverified.remove(&digest);
+                    self.pending.remove_unverified(&digest);
                     output.ingestions.push(Ingestion::Refused(refusal));
                 }
             }
@@ -693,47 +621,13 @@ impl<S: Store, G: Signer> Engine<S, G> {
     ) -> Result<Ingestion, EngineError> {
         let digest = envelope_digest(frame.bytes.get(1..).unwrap_or_default());
         let request = self.request_frame(&missing)?;
-        let entry = Unresolved {
-            frame: frame.clone(),
-            retry: Retry::new(
-                origin,
-                request.clone(),
-                self.config.parents_retry_delay,
-                now,
-            ),
-        };
-        match self.unverified.insert(digest, entry) {
-            Admission::Duplicate => {}
-            admission => {
-                if matches!(admission, Admission::Evicted(..)) {
-                    self.evicted = self.evicted.saturating_add(1);
-                }
-                output
-                    .actions
-                    .extend(request.map(|frame| Action::Send { to: origin, frame }));
-            }
+        if let Some(action) = self
+            .pending
+            .park_frame(digest, frame.clone(), origin, request, now)
+        {
+            output.actions.push(action);
         }
         Ok(Ingestion::AwaitingReferences { digest, missing })
-    }
-
-    fn take_ready(&mut self) -> Result<Option<Awaiting>, EngineError> {
-        let mut ready = None;
-        for (id, entry) in self.awaiting.iter() {
-            if self.parents_present(&entry.op)? {
-                ready = Some(*id);
-                break;
-            }
-        }
-        Ok(ready.and_then(|id| self.awaiting.remove(&id)))
-    }
-
-    fn parents_present(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
-        for parent in op.op().parents() {
-            if self.store.get(parent)?.is_none() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     fn wait_for_parents(
@@ -747,23 +641,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let id = verified.id();
         let request = ParentsRequest::new(missing.iter().map(OpId::prefix).collect(), Vec::new())?;
         let frame = encode_parents_request_frame(&request, self.config.frame_budget.0)?;
-        let entry = Awaiting {
-            op: verified,
-            retry: Retry::new(
-                origin,
-                Some(frame.clone()),
-                self.config.parents_retry_delay,
-                now,
-            ),
-        };
-        match self.awaiting.insert(id, entry) {
-            Admission::Duplicate => {}
-            admission => {
-                if matches!(admission, Admission::Evicted(..)) {
-                    self.evicted = self.evicted.saturating_add(1);
-                }
-                actions.push(Action::Send { to: origin, frame });
-            }
+        if let Some(action) = self.pending.park_op(verified, origin, frame, now) {
+            actions.push(action);
         }
         Ok(Ingestion::AwaitingParents { id, missing })
     }
@@ -833,7 +712,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             *count = count.saturating_add(1);
         }
         let inserted = insertion.inserted;
-        self.learn_name(&entity, now);
+        self.names.learn(&entity, now);
         if let Some(update) = registry {
             self.registry.apply(update);
         }
@@ -892,70 +771,13 @@ struct Admitted {
     registry: Option<RegistryUpdate>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ActiveEntity {
-    due: UnixMillis,
-    stamp: u64,
-}
-
-#[derive(Debug)]
-struct Awaiting {
-    op: VerifiedOp,
-    retry: Retry,
-}
-
-#[derive(Debug)]
-struct Unresolved {
-    frame: Frame,
-    retry: Retry,
-}
-
-/// Calendrier des relances d'une entrée en attente : la demande, quand il y en a une, repart
-/// au lien d'origine à chaque échéance, jusqu'à l'abandon.
-#[derive(Debug)]
-struct Retry {
-    origin: LinkId,
-    request: Option<Frame>,
-    retries: u32,
-    delay: Millis,
-    due: UnixMillis,
-}
-
-enum Step {
-    Idle,
-    Resend(Action),
-    GiveUp,
-}
-
-impl Retry {
-    fn new(origin: LinkId, request: Option<Frame>, delay: Millis, now: UnixMillis) -> Self {
-        Self {
-            origin,
-            request,
-            retries: 0,
-            delay,
-            due: UnixMillis(now.0.saturating_add(delay.0)),
+fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineError> {
+    for parent in op.op().parents() {
+        if store.get(parent)?.is_none() {
+            return Ok(false);
         }
     }
-
-    fn step(&mut self, now: UnixMillis, limit: u32) -> Step {
-        if self.due > now {
-            return Step::Idle;
-        }
-        if self.retries >= limit {
-            return Step::GiveUp;
-        }
-        self.retries = self.retries.saturating_add(1);
-        self.delay = Millis(self.delay.0.saturating_mul(2));
-        self.due = UnixMillis(now.0.saturating_add(self.delay.0));
-        match &self.request {
-            Some(frame) => Step::Resend(Action::Send {
-                to: self.origin,
-                frame: frame.clone(),
-            }),
-            None => Step::Idle,
-        }
-    }
+    Ok(true)
 }
 
 struct Built {

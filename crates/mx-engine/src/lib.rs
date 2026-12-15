@@ -26,6 +26,8 @@
 mod emission;
 mod engine;
 mod frame;
+mod names;
+mod pending;
 mod resolver;
 
 pub use engine::{
