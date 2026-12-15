@@ -1,6 +1,7 @@
 //! Fusion convergente : dernière valeur par entité pour `obs` (ordre `(hlc, author)`) et CRDT par deltas pour `state` (registre LWW, OR-Set, compteurs, maps).
 //!
 //! Cœur sans entrées-sorties. Aucune logique pour la classe `order`.
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),

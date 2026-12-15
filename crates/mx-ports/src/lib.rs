@@ -22,7 +22,8 @@
 //!   [`Adapter`] touchent au monde extérieur, et ils ne doivent pas bloquer longtemps.
 //! - **Budgets en octets** : tout ce qui produit des octets pour le fil reçoit le budget
 //!   d'une trame et ne le dépasse jamais.
-//! - Les erreurs implémentent `Display` et `std::error::Error`.
+//! - Les erreurs implémentent `Display` et `core::error::Error`.
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -39,7 +40,11 @@
     )
 )]
 
-use std::collections::BTreeSet;
+extern crate alloc;
+
+use alloc::collections::BTreeSet;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use mx_core::{
     EntityName, Hlc, Millis, NodeId, OpId, OpMeta, ParentPrefix, Priority, PublicKey, Signature,

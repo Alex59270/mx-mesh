@@ -87,7 +87,10 @@ fn inline_workspace_lints_passes() {
         "inline-lints",
         &[
             ("crates/mx-core/Cargo.toml", toml),
-            ("crates/mx-core/src/lib.rs", "#![forbid(unsafe_code)]\n"),
+            (
+                "crates/mx-core/src/lib.rs",
+                "#![no_std]\n#![forbid(unsafe_code)]\n",
+            ),
         ],
     );
     assert_passes(&manifest);
@@ -161,7 +164,8 @@ fn core_crate_forbids_std_io_clock_os_apis_outside_tests() {
 
 #[test]
 fn core_crate_allows_std_apis_in_test_code() {
-    let lib = "#![forbid(unsafe_code)]\n\
+    let lib = "#![no_std]\n\
+               #![forbid(unsafe_code)]\n\
                #[cfg(test)]\n\
                mod helper;\n\
                #[cfg(test)]\n\
@@ -320,6 +324,7 @@ fn strings_markdown_tables_and_normal_comments_pass() {
 //! | Colonne | Valeur |
 //! |---|---|
 //! | A | B |
+#![no_std]
 #![forbid(unsafe_code)]
 
 /// Résumé concis.
@@ -380,13 +385,15 @@ fn library_error_enums_and_public_returns_forbid_string_and_dyn_error() {
 
 #[test]
 fn store_error_backend_and_non_library_crates_pass() {
-    let ports = "#![forbid(unsafe_code)]\n\
+    let ports = "#![no_std]\n\
+                 #![forbid(unsafe_code)]\n\
                  pub enum StoreError { Corrupted, Backend(String) }\n";
     let matrix = "#![forbid(unsafe_code)]
                   pub enum FacadeError { Message(String) }
                   pub fn run() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }
 ";
-    let core_test_only = "#![forbid(unsafe_code)]\n\
+    let core_test_only = "#![no_std]\n\
+                          #![forbid(unsafe_code)]\n\
                           #[cfg(test)]\n\
                           pub fn helper() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }\n";
     let manifest = fixture(
@@ -436,7 +443,8 @@ fn mx_sim_error_enums_and_public_returns_forbid_string_and_dyn_error() {
 
 #[test]
 fn mx_registry_theatre_error_exceptions_pass_and_other_variants_fail() {
-    let allowed = "#![forbid(unsafe_code)]\n\
+    let allowed = "#![no_std]\n\
+                   #![forbid(unsafe_code)]\n\
                    pub enum RegistryError {\n\
                        ForeignTheatre(String),\n\
                        MismatchedTheatre { expected: String, found: String },\n\
@@ -485,7 +493,10 @@ fn missing_core_crate_fails_when_required() {
         "missing-core",
         &[
             ("crates/mx-core/Cargo.toml", &package("mx-core", true, "")),
-            ("crates/mx-core/src/lib.rs", "#![forbid(unsafe_code)]\n"),
+            (
+                "crates/mx-core/src/lib.rs",
+                "#![no_std]\n#![forbid(unsafe_code)]\n",
+            ),
         ],
     );
     let output = check_hygiene(&["--manifest-path", &manifest, "--require-core"]);
@@ -493,4 +504,94 @@ fn missing_core_crate_fails_when_required() {
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("`mx-engine`"), "{stderr}");
     assert!(stderr.contains("absent du workspace"), "{stderr}");
+}
+
+#[test]
+fn missing_no_std_in_core_crate_fails_and_non_core_passes() {
+    for (case, source) in [
+        ("absent", "#![forbid(unsafe_code)]\n"),
+        (
+            "cfg-attr",
+            "#![cfg_attr(not(test), no_std)]\n#![forbid(unsafe_code)]\n",
+        ),
+    ] {
+        let manifest = fixture(
+            &format!("no-std-{case}"),
+            &[
+                ("crates/mx-core/Cargo.toml", &package("mx-core", true, "")),
+                ("crates/mx-core/src/lib.rs", source),
+            ],
+        );
+        assert_violation(&manifest, &["mx-core", "#![no_std]", "src/lib.rs"]);
+    }
+
+    let non_core = fixture(
+        "non-core-std-ok",
+        &[
+            ("crates/mx-sim/Cargo.toml", &package("mx-sim", true, "")),
+            ("crates/mx-sim/src/lib.rs", "#![forbid(unsafe_code)]\n"),
+        ],
+    );
+    assert_passes(&non_core);
+}
+
+#[test]
+fn core_crate_forbids_hash_collections_outside_tests() {
+    for (case, snippet, collection) in [
+        ("use-hashmap", "use std::collections::HashMap;\n", "HashMap"),
+        (
+            "use-hashset-group",
+            "use std::collections::{BTreeMap, HashSet};\n",
+            "HashSet",
+        ),
+        (
+            "path-hashmap",
+            "pub fn f() -> Option<std::collections::HashMap<u8, u8>> { None }\n",
+            "HashMap",
+        ),
+        (
+            "macro-hashset",
+            "pub fn f() { let _ = stringify!(HashSet); }\n",
+            "HashSet",
+        ),
+    ] {
+        let source = format!("#![no_std]\n#![forbid(unsafe_code)]\n{snippet}");
+        let manifest = fixture(
+            &format!("core-hash-{case}"),
+            &[
+                (
+                    "crates/mx-crypto/Cargo.toml",
+                    &package("mx-crypto", true, ""),
+                ),
+                ("crates/mx-crypto/src/lib.rs", &source),
+            ],
+        );
+        assert_violation(
+            &manifest,
+            &["mx-crypto", "no_std", collection, "src/lib.rs"],
+        );
+    }
+
+    let allowed = "#![no_std]\n\
+                   #![forbid(unsafe_code)]\n\
+                   #[cfg(test)]\n\
+                   mod tests {\n\
+                       use std::collections::{HashMap, HashSet};\n\
+                       fn f() { let _: HashMap<u8, u8> = HashMap::new(); let _: HashSet<u8> = HashSet::new(); }\n\
+                   }\n";
+    let manifest = fixture(
+        "core-hash-tests-ok",
+        &[
+            (
+                "crates/mx-crypto/Cargo.toml",
+                &package("mx-crypto", true, ""),
+            ),
+            ("crates/mx-crypto/src/lib.rs", allowed),
+            (
+                "crates/mx-crypto/tests/it.rs",
+                "use std::collections::HashMap;\n",
+            ),
+        ],
+    );
+    assert_passes(&manifest);
 }

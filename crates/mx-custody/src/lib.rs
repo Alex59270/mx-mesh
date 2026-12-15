@@ -1,5 +1,6 @@
 //! Implémentation du port `CustodyPolicy` : garde des opérations `state` jusqu'à
 //! acquittement, réémission à échéance.
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),

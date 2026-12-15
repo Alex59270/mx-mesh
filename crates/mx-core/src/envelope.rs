@@ -1,3 +1,6 @@
+use alloc::vec;
+use alloc::vec::{IntoIter, Vec};
+
 use crate::{
     CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, Envelope, Operation,
     Signature, Value,
@@ -133,7 +136,7 @@ impl Envelope {
         }
     }
 
-    fn decode_unit(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+    fn decode_unit(mut fields: IntoIter<Value>) -> Result<Self, CodecError> {
         let (Some(op), Some(Value::Bytes(signature)), None) =
             (fields.next(), fields.next(), fields.next())
         else {
@@ -145,7 +148,7 @@ impl Envelope {
         })
     }
 
-    fn decode_batch(mut fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+    fn decode_batch(mut fields: IntoIter<Value>) -> Result<Self, CodecError> {
         let (Some(Value::Array(ops)), Some(Value::Bytes(signature)), None) =
             (fields.next(), fields.next(), fields.next())
         else {
@@ -163,7 +166,7 @@ impl Envelope {
         })
     }
 
-    fn decode_batch_proof(fields: std::vec::IntoIter<Value>) -> Result<Self, CodecError> {
+    fn decode_batch_proof(fields: IntoIter<Value>) -> Result<Self, CodecError> {
         let proof = decode_proof_fields(fields, Operation::from_value)?;
         Ok(Self::BatchProof {
             op: proof.entry,
@@ -175,9 +178,7 @@ impl Envelope {
     }
 }
 
-pub(crate) fn decode_array_and_head(
-    bytes: &[u8],
-) -> Result<(u64, std::vec::IntoIter<Value>), CodecError> {
+pub(crate) fn decode_array_and_head(bytes: &[u8]) -> Result<(u64, IntoIter<Value>), CodecError> {
     let Value::Array(fields) = Value::decode(bytes)? else {
         return Err(CodecError::Malformed);
     };
@@ -202,7 +203,7 @@ pub(crate) struct DecodedProof<T> {
 }
 
 pub(crate) fn decode_proof_fields<T>(
-    mut fields: std::vec::IntoIter<Value>,
+    mut fields: IntoIter<Value>,
     parse_entry: impl FnOnce(Value) -> Result<T, CodecError>,
 ) -> Result<DecodedProof<T>, CodecError> {
     let (

@@ -1,3 +1,6 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
 use mx_core::{
     CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, Envelope, ParentPrefix,
     ShortNameId, Value, WireEnvelope,

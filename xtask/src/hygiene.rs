@@ -1,6 +1,8 @@
 //! Contrôles d'hygiène du workspace (`docs/agents/rust.md`) :
-//! 1. `[lints] workspace = true` et `#![forbid(unsafe_code)]` sur chaque membre ;
-//! 2. sans-I/O, sans horloge et sans API système dans le cœur et dans `mx-sim` (hors tests) ;
+//! 1. `[lints] workspace = true`, `#![forbid(unsafe_code)]` sur chaque membre et `#![no_std]`
+//!    sur chaque crate du cœur ;
+//! 2. sans-I/O, sans horloge, sans API système et sans `HashMap`/`HashSet` dans le cœur et
+//!    sans horloge/OS dans `mx-sim` (hors tests) ;
 //! 3. `OrderHandler` vide et sans implémentation dans tout le dépôt ;
 //! 4. commentaires interdits (`rust.md` §1) dans les fichiers Rust des crates ;
 //! 5. types d'erreur des bibliothèques sans `Box<dyn Error>` ni `String` (`rust.md` §3.3).
@@ -19,6 +21,7 @@ use crate::rules::CORE;
 
 const CORE_FORBIDDEN_STD: [&str; 6] = ["fs", "net", "time", "thread", "process", "env"];
 const SIM_FORBIDDEN_STD: [&str; 4] = ["time", "thread", "process", "net"];
+const FORBIDDEN_HASH_COLLECTIONS: [&str; 2] = ["HashMap", "HashSet"];
 
 /// Exécute les cinq contrôles d'hygiène sur le workspace.
 pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
@@ -40,6 +43,9 @@ pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<Str
             let parsed_src = parse_src_files(member)?;
             if needs_sans_io {
                 check_sans_io(member, &parsed_src, &mut violations);
+            }
+            if CORE.contains(&member.name.as_str()) {
+                check_no_hash_collections(member, &parsed_src, &mut violations);
             }
             if needs_library_errors {
                 check_library_errors(member, &parsed_src, &mut violations);
@@ -72,6 +78,12 @@ fn check_lints_and_unsafe(member: &Member, violations: &mut Vec<String>) -> Resu
         if !has_forbid_unsafe(&syntax.attrs) {
             violations.push(format!(
                 "crate `{krate}` : hygiène : `#![forbid(unsafe_code)]` absent de {}",
+                calls::relative(&member.root, source_path)
+            ));
+        }
+        if CORE.contains(&krate) && !has_no_std(&syntax.attrs) {
+            violations.push(format!(
+                "crate `{krate}` : hygiène : `#![no_std]` absent de {}",
                 calls::relative(&member.root, source_path)
             ));
         }
@@ -149,6 +161,13 @@ fn has_forbid_unsafe(attrs: &[Attribute]) -> bool {
         };
         args.iter()
             .any(|meta| matches!(meta, Meta::Path(path) if path.is_ident("unsafe_code")))
+    })
+}
+
+fn has_no_std(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        matches!(attr.style, AttrStyle::Inner(_))
+            && matches!(&attr.meta, Meta::Path(path) if path.is_ident("no_std"))
     })
 }
 
@@ -453,6 +472,160 @@ impl<'ast> Visit<'ast> for StdApiScan<'_> {
                     if self.forbidden.contains(&name.as_str()) {
                         self.report(&name, second.ident.span());
                     }
+                }
+            }
+        }
+        visit::visit_path(self, path);
+    }
+
+    fn visit_macro(&mut self, invocation: &'ast syn::Macro) {
+        if !self.in_test {
+            self.visit_path(&invocation.path);
+            self.scan_tokens(invocation.tokens.clone());
+        }
+    }
+}
+
+fn check_no_hash_collections(member: &Member, src: &ParsedSrc, violations: &mut Vec<String>) {
+    let krate = member.name.as_str();
+    for (file, syntax) in &src.files {
+        if src.test_paths.iter().any(|test| file.starts_with(test)) {
+            continue;
+        }
+        let mut scan = HashCollectionScan {
+            in_test: calls::is_test(&syntax.attrs),
+            found: Vec::new(),
+        };
+        scan.visit_file(syntax);
+        for (collection, line) in scan.found {
+            violations.push(format!(
+                "crate `{krate}` : no_std : collection hachée `{collection}` interdite dans {}:{line}",
+                calls::relative(&member.root, file)
+            ));
+        }
+    }
+}
+
+struct HashCollectionScan {
+    in_test: bool,
+    found: Vec<(String, usize)>,
+}
+
+impl HashCollectionScan {
+    fn report(&mut self, collection: &str, span: Span) {
+        if !self.in_test {
+            self.found.push((collection.to_owned(), span.start().line));
+        }
+    }
+
+    fn scoped(&mut self, attrs: &[Attribute], visit: impl FnOnce(&mut Self)) {
+        let outer = self.in_test;
+        self.in_test = outer || calls::is_test(attrs);
+        visit(self);
+        self.in_test = outer;
+    }
+
+    fn check_use_tree(&mut self, tree: &syn::UseTree) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                let ident = path.ident.to_string();
+                if FORBIDDEN_HASH_COLLECTIONS.contains(&ident.as_str()) {
+                    self.report(&ident, path.ident.span());
+                }
+                self.check_use_tree(&path.tree);
+            }
+            syn::UseTree::Name(name) => {
+                let ident = name.ident.to_string();
+                if FORBIDDEN_HASH_COLLECTIONS.contains(&ident.as_str()) {
+                    self.report(&ident, name.ident.span());
+                }
+            }
+            syn::UseTree::Rename(rename) => {
+                let ident = rename.ident.to_string();
+                if FORBIDDEN_HASH_COLLECTIONS.contains(&ident.as_str()) {
+                    self.report(&ident, rename.ident.span());
+                }
+            }
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    self.check_use_tree(item);
+                }
+            }
+            syn::UseTree::Glob(_) => {}
+        }
+    }
+
+    fn scan_tokens(&mut self, tokens: TokenStream) {
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => self.scan_tokens(group.stream()),
+                TokenTree::Ident(ident) => {
+                    let name = ident.to_string();
+                    if FORBIDDEN_HASH_COLLECTIONS.contains(&name.as_str()) {
+                        self.report(&name, ident.span());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for HashCollectionScan {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        self.scoped(calls::item_attributes(item), |scan| {
+            visit::visit_item(scan, item);
+        });
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        self.scoped(calls::impl_item_attributes(item), |scan| {
+            visit::visit_impl_item(scan, item);
+        });
+    }
+
+    fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
+        self.scoped(calls::trait_item_attributes(item), |scan| {
+            visit::visit_trait_item(scan, item);
+        });
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        self.scoped(&local.attrs, |scan| visit::visit_local(scan, local));
+    }
+
+    fn visit_stmt_macro(&mut self, statement: &'ast syn::StmtMacro) {
+        self.scoped(&statement.attrs, |scan| {
+            visit::visit_stmt_macro(scan, statement);
+        });
+    }
+
+    fn visit_expr(&mut self, expression: &'ast syn::Expr) {
+        self.scoped(calls::expr_attributes(expression), |scan| {
+            visit::visit_expr(scan, expression);
+        });
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        self.scoped(&arm.attrs, |scan| visit::visit_arm(scan, arm));
+    }
+
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        self.scoped(&field.attrs, |scan| visit::visit_field_value(scan, field));
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if !self.in_test {
+            self.check_use_tree(&item.tree);
+        }
+    }
+
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        if !self.in_test {
+            for segment in &path.segments {
+                let name = segment.ident.to_string();
+                if FORBIDDEN_HASH_COLLECTIONS.contains(&name.as_str()) {
+                    self.report(&name, segment.ident.span());
                 }
             }
         }

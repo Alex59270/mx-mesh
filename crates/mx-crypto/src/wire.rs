@@ -1,3 +1,6 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
 use mx_core::{
     AuthorFingerprint, Envelope, ParentPrefix, ShortNameId, TryResolver, VerifiedOp, WireEnvelope,
 };

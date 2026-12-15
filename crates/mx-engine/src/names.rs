@@ -1,5 +1,7 @@
-use std::collections::HashMap;
-use std::num::NonZeroUsize;
+use alloc::collections::BTreeMap;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use mx_core::{EntityName, Millis, ShortNameId, UnixMillis};
 use mx_crypto::name_short_id;
@@ -26,7 +28,7 @@ struct Entry {
 pub(crate) struct NameTable {
     capacity: NonZeroUsize,
     inactivity: Millis,
-    entries: HashMap<ShortNameId, Entry>,
+    entries: BTreeMap<ShortNameId, Entry>,
     clock: u64,
     deactivated: u64,
 }
@@ -37,7 +39,7 @@ impl NameTable {
         Self {
             capacity,
             inactivity,
-            entries: HashMap::new(),
+            entries: BTreeMap::new(),
             clock: 0,
             deactivated: 0,
         }
@@ -122,7 +124,8 @@ impl NameTable {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
+    use alloc::format;
+    use core::num::NonZeroUsize;
 
     use mx_core::{EntityName, Millis, ShortNameId, UnixMillis};
     use mx_crypto::name_short_id;

@@ -1,5 +1,6 @@
-use std::collections::VecDeque;
-use std::num::NonZeroUsize;
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use mx_core::{Millis, OpId, UnixMillis, VerifiedOp};
 use mx_crypto::EnvelopeDigest;
@@ -334,7 +335,8 @@ impl Retry {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
+    use alloc::vec;
+    use core::num::NonZeroUsize;
 
     use mx_core::{Hlc, Millis, Operation, Priority, UnixMillis, VerifiedOp};
     use mx_crypto::{envelope_digest, seal_verified, Ed25519Signer, EnvelopeDigest};

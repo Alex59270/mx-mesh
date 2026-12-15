@@ -7,6 +7,7 @@
 //! appelé directement dans `mx-core`, le registre dans `mx-registry`. La
 //! façade `matrix` et le simulateur `mx-sim` le pilotent tous deux : l'assemblage d'un nœud
 //! n'existe qu'ici (voir docs/PLAN.md, proposition P-1).
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -22,6 +23,8 @@
         clippy::as_conversions
     )
 )]
+
+extern crate alloc;
 
 mod emission;
 mod engine;

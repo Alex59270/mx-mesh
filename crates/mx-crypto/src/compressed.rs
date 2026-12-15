@@ -1,3 +1,6 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
 use mx_core::{
     Attestation, AuthorFingerprint, CodecError, CompressedUnit, EntityName, Envelope, NameRef,
     OpId, Operation, OperationError, ParentPrefix, PublicKey, Resolver, ShortNameId, TryResolver,

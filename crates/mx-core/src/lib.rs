@@ -4,6 +4,7 @@
 //! formes compressées (avec le trait [`Resolver`]) et des valeurs génériques.
 //!
 //! L'encodage est un ensemble de fonctions, pas un port. Aucune entrée-sortie.
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -20,6 +21,8 @@
     )
 )]
 
+extern crate alloc;
+
 mod compressed;
 mod envelope;
 mod hlc;
@@ -34,8 +37,11 @@ pub use envelope::{proof_path_len, WireEnvelope, MAX_BATCH_OPS};
 pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use value::{Map, Value, MAX_DEPTH};
 
-use std::cmp::Ordering;
-use std::str::FromStr;
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+use core::str::FromStr;
 
 /// Longueur maximale du texte complet d'un nom d'entité, `/` compris, en octets.
 pub const MAX_NAME_LEN: usize = 40;
@@ -111,7 +117,7 @@ impl FromStr for EntityName {
             return Err(NameError::SegmentCount(count));
         }
         let mut parts = path.split('/');
-        let segments: [&str; 5] = std::array::from_fn(|_| parts.next().unwrap_or_default());
+        let segments: [&str; 5] = core::array::from_fn(|_| parts.next().unwrap_or_default());
         for (index, segment) in segments.iter().enumerate() {
             let allowed = |c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-');
             if let Some(character) = segment.chars().find(|&c| !allowed(c)) {

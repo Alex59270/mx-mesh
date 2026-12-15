@@ -5,6 +5,7 @@
 //!
 //! La vérification et le hachage sont des fonctions pures, appelées par le moteur ; ce ne sont
 //! pas des ports. Aucune entrée-sortie.
+#![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -20,6 +21,8 @@
         clippy::as_conversions
     )
 )]
+
+extern crate alloc;
 
 mod batch;
 mod compressed;

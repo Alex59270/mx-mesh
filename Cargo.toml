@@ -25,9 +25,9 @@ mx-dag = { path = "crates/mx-dag" }
 mx-engine = { path = "crates/mx-engine" }
 mx-store-mem = { path = "crates/mx-store-mem" }
 mx-transport-sim = { path = "crates/mx-transport-sim" }
-thiserror = "2"
+thiserror = { version = "2", default-features = false }
 # Encodage CBOR (D-004, D-021).
-minicbor = { version = "2.3", features = ["alloc"] }
+minicbor = { version = "2.3", default-features = false, features = ["alloc"] }
 # Hachage (SHA-256, D-087) et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
 sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }

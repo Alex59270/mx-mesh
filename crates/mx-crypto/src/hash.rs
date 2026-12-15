@@ -1,4 +1,4 @@
-use std::fmt;
+use core::fmt;
 
 use mx_core::PublicKey;
 use sha2::{Digest, Sha256};
@@ -37,7 +37,7 @@ impl KeyFingerprint {
         let mut bytes = [0; Self::LEN];
         let (pairs, _) = digits.as_chunks::<2>();
         for (byte, pair) in bytes.iter_mut().zip(pairs) {
-            *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+            *byte = u8::from_str_radix(core::str::from_utf8(pair).ok()?, 16).ok()?;
         }
         Some(Self(bytes))
     }
