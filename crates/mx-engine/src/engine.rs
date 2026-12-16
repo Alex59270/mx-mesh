@@ -5,7 +5,7 @@ use core::num::NonZeroUsize;
 
 use mx_core::{
     DataClass, EntityName, Hlc, HlcError, Millis, OpId, Operation, OperationError, ParentPrefix,
-    Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp, WireEnvelope, DEFAULT_MAX_DRIFT_MS,
+    Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp, WireEnvelope,
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
@@ -70,12 +70,30 @@ pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
 /// inactive dans le dictionnaire de noms (5 minutes).
 pub const DEFAULT_ENTITY_INACTIVITY: Millis = Millis(300_000);
 
+/// Avance maximale, en millisecondes, de l'HLC d'une `obs` reçue sur le temps de l'événement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClockDriftMs(pub u64);
+
+/// Plafond de dérive par défaut des `obs` : 10 minutes.
+pub const DEFAULT_MAX_CLOCK_DRIFT: ClockDriftMs = ClockDriftMs(600_000);
+
+/// Avance maximale, en millisecondes, que l'horloge locale prend sur le temps de l'événement en
+/// recevant un HLC plus avancé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClockPullMs(pub u64);
+
+/// Plafond de tirage par défaut : 5 secondes.
+pub const DEFAULT_MAX_CLOCK_PULL: ClockPullMs = ClockPullMs(5_000);
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EngineConfig {
-    /// Avance maximale du HLC d'une opération reçue sur le temps de l'événement.
-    pub max_drift: Millis,
+    /// Plafond de dérive : une `obs` reçue plus avancée est refusée. `state` et `_mx` n'en ont
+    /// pas.
+    pub max_clock_drift: ClockDriftMs,
+    /// Plafond de tirage : l'horloge locale ne suit un HLC reçu que jusqu'à ce plafond.
+    pub max_clock_pull: ClockPullMs,
     /// Taille maximale d'une trame émise.
     pub frame_budget: FrameBudget,
     /// Capacité du dictionnaire des noms d'entité appris.
@@ -95,7 +113,8 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            max_drift: Millis(DEFAULT_MAX_DRIFT_MS),
+            max_clock_drift: DEFAULT_MAX_CLOCK_DRIFT,
+            max_clock_pull: DEFAULT_MAX_CLOCK_PULL,
             frame_budget: DEFAULT_FRAME_BUDGET,
             name_dictionary_capacity: DEFAULT_NAME_DICTIONARY_CAPACITY,
             entity_inactivity: DEFAULT_ENTITY_INACTIVITY,
@@ -270,6 +289,7 @@ pub struct Engine<S, G> {
     pending: Pending,
     equivocations: BTreeMap<PublicKey, u64>,
     merged: Merged,
+    clock_anomalies: BTreeMap<PublicKey, u64>,
 }
 
 impl<S: Store, G: Signer> Engine<S, G> {
@@ -292,6 +312,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             ),
             equivocations: BTreeMap::new(),
             merged: Merged::default(),
+            clock_anomalies: BTreeMap::new(),
         }
     }
 
@@ -332,6 +353,13 @@ impl<S: Store, G: Signer> Engine<S, G> {
     #[must_use]
     pub fn equivocations(&self, author: &PublicKey) -> u64 {
         self.equivocations.get(author).copied().unwrap_or(0)
+    }
+
+    /// Fois où l'HLC d'une opération de `author` a dépassé le plafond de tirage, depuis la
+    /// création, pour les opérations insérées.
+    #[must_use]
+    pub fn clock_anomalies(&self, author: &PublicKey) -> u64 {
+        self.clock_anomalies.get(author).copied().unwrap_or(0)
     }
 
     /// Traite un événement.
@@ -707,7 +735,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
         now: UnixMillis,
         actions: &mut Vec<Action>,
     ) -> Result<Ingestion, EngineError> {
-        let Admitted { clock, registry } = match self.admit(&verified, now) {
+        let Admitted {
+            clock,
+            beyond_pull_cap,
+            registry,
+        } = match self.admit(&verified, now) {
             Ok(admitted) => admitted,
             Err(refusal) => return Ok(Ingestion::Refused(refusal)),
         };
@@ -746,6 +778,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
         match inserted {
             Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
             Inserted::New => {
+                if beyond_pull_cap {
+                    let count = self.clock_anomalies.entry(author).or_insert(0);
+                    *count = count.saturating_add(1);
+                }
                 if let Some(op) = merged_op {
                     let update = self.merged.fold(&self.store, &entity, &[op])?;
                     actions.extend(update.map(Action::Publish));
@@ -770,11 +806,20 @@ impl<S: Store, G: Signer> Engine<S, G> {
         if registry.is_none() {
             validate_payload(op.id(), op.payload())?;
         }
-        let clock = self
+        if op.class() == DataClass::Obs {
+            op.hlc()
+                .ensure_within_drift(now, self.config.max_clock_drift.0)
+                .map_err(Refusal::Clock)?;
+        }
+        let reception = self
             .clock
-            .receive(op.hlc(), now, self.config.max_drift.0)
+            .receive_capped(op.hlc(), now, self.config.max_clock_pull.0)
             .map_err(Refusal::Clock)?;
-        Ok(Admitted { clock, registry })
+        Ok(Admitted {
+            clock: reception.hlc,
+            beyond_pull_cap: reception.beyond_pull_cap,
+            registry,
+        })
     }
 
     fn stage_registry(
@@ -792,6 +837,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
 /// opération de registre, la mise à jour pré-validée à appliquer une fois l'insertion faite.
 struct Admitted {
     clock: Hlc,
+    beyond_pull_cap: bool,
     registry: Option<RegistryUpdate>,
 }
 

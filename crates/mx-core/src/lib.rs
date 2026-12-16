@@ -34,7 +34,7 @@ pub use compressed::{
     NameRef, ParentPrefix, Resolver, ShortNameId, TryResolver,
 };
 pub use envelope::{proof_path_len, WireEnvelope, MAX_BATCH_OPS};
-pub use hlc::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
+pub use hlc::{Hlc, HlcError, Reception, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use value::{Map, Value, MAX_DEPTH};
 
 use alloc::borrow::ToOwned;

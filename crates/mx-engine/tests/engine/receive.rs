@@ -154,11 +154,11 @@ fn an_author_missing_from_the_registry_waits_without_insertion() {
 }
 
 #[test]
-fn an_hlc_exactly_at_the_drift_limit_is_accepted_and_one_millisecond_beyond_is_refused() {
+fn an_obs_hlc_exactly_at_the_drift_limit_is_accepted_and_one_millisecond_beyond_is_refused() {
     let at_limit = obs_at(
         REFERENCE_SEED,
         REFERENCE_NAME,
-        (REFERENCE_MS + 5_000) << 16,
+        (REFERENCE_MS + 600_000) << 16,
         vec![1],
     );
     let mut engine = receiver();
@@ -175,7 +175,7 @@ fn an_hlc_exactly_at_the_drift_limit_is_accepted_and_one_millisecond_beyond_is_r
     let beyond = obs_at(
         REFERENCE_SEED,
         REFERENCE_NAME,
-        (REFERENCE_MS + 5_001) << 16,
+        (REFERENCE_MS + 600_001) << 16,
         vec![1],
     );
     let mut engine = receiver();
@@ -186,9 +186,9 @@ fn an_hlc_exactly_at_the_drift_limit_is_accepted_and_one_millisecond_beyond_is_r
             actions: Vec::new(),
             ingestions: vec![Ingestion::Refused(Refusal::Clock(
                 HlcError::DriftExceeded {
-                    remote: Hlc::from_raw((REFERENCE_MS + 5_001) << 16),
+                    remote: Hlc::from_raw((REFERENCE_MS + 600_001) << 16),
                     now: UnixMillis(REFERENCE_MS),
-                    max_drift_ms: 5_000,
+                    max_drift_ms: 600_000,
                 }
             ))],
         }
