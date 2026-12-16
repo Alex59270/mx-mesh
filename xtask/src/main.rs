@@ -10,6 +10,7 @@
 
 mod calls;
 mod claim;
+mod compare_sessions;
 mod core_lints;
 mod docs;
 mod gate;
@@ -44,7 +45,8 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      cargo run -p xtask -- review-pack\n       \
                      cargo run -p xtask -- check-review --head <sha> --comments <fichier>\n       \
                      cargo run -p xtask -- project-status [--input <fichier>]\n       \
-                     cargo run -p xtask -- claim <n>";
+                     cargo run -p xtask -- claim <n>
+                            cargo run -p xtask -- compare-sessions <séance> <séance>...";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -61,6 +63,7 @@ enum Command {
     CheckReview,
     ProjectStatus,
     Claim(u64),
+    CompareSessions,
 }
 
 impl Command {
@@ -79,6 +82,7 @@ impl Command {
             Self::CheckReview => "check-review",
             Self::ProjectStatus => "project-status",
             Self::Claim(_) => "claim",
+            Self::CompareSessions => "compare-sessions",
         }
     }
 }
@@ -93,6 +97,7 @@ struct Options {
     review: Option<ReviewArgs>,
     verdict: Option<VerdictArgs>,
     project_input: Option<String>,
+    sessions: Vec<String>,
 }
 
 struct VerdictArgs {
@@ -139,6 +144,7 @@ fn standalone(command: Command, valid: bool) -> Option<Options> {
         review: None,
         verdict: None,
         project_input: None,
+        sessions: Vec::new(),
     })
 }
 
@@ -201,6 +207,15 @@ fn parse(args: &[&str]) -> Option<Options> {
             };
             return standalone(Command::SetTier(Tier::parse(level)?), true);
         }
+        "compare-sessions" => {
+            if rest.len() < 2 {
+                return None;
+            }
+            return Some(Options {
+                sessions: rest.iter().map(|file| (*file).to_owned()).collect(),
+                ..standalone(Command::CompareSessions, true)?
+            });
+        }
         "claim" => {
             let [raw] = rest else {
                 return None;
@@ -227,6 +242,7 @@ fn parse(args: &[&str]) -> Option<Options> {
         review: None,
         verdict: None,
         project_input: None,
+        sessions: Vec::new(),
     })
 }
 
@@ -257,6 +273,10 @@ fn main() -> ExitCode {
             return project_status::run(options.project_input.as_deref());
         }
         Command::Claim(issue) => return claim::run(issue),
+        Command::CompareSessions => {
+            let files: Vec<&str> = options.sessions.iter().map(String::as_str).collect();
+            return compare_sessions::run(&files);
+        }
         Command::StampReview => {
             if let Some(review) = &options.review {
                 return stamps::stamp_review(&review.author, &review.reviewer, review.tier);
@@ -281,6 +301,7 @@ fn main() -> ExitCode {
             | Command::ReviewPack
             | Command::CheckReview
             | Command::ProjectStatus
+            | Command::CompareSessions
             | Command::Claim(_) => Ok(Vec::new()),
         }),
     };
