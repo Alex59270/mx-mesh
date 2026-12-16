@@ -121,6 +121,12 @@ Règles d'écriture (commentaires, pas de panique dans le cœur, types, lints, f
 mutation) : `docs/agents/rust.md`. Elles s'imposent à `dev-tdd` et à l'axe Standards de
 `code-review`.
 
+### Handoff
+
+Passation de l'orchestrateur (skill `handoff`) : elle liste, pour chaque worker Orca en cours,
+son run, sa tâche, son dispatch, son worktree et la commande pour relire sa boîte. Voir
+`docs/agents/handoff.md`.
+
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` at the root, decisions in `docs/DECISIONS.md`. See `docs/agents/domain.md`.
