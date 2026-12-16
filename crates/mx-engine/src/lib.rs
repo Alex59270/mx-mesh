@@ -26,6 +26,7 @@
 
 extern crate alloc;
 
+mod admission;
 mod emission;
 mod engine;
 mod frame;
@@ -34,6 +35,7 @@ mod names;
 mod pending;
 mod resolver;
 
+pub use admission::{AdmissionConfig, ResolutionTries, VerifsPerTick};
 pub use engine::{
     Action, ClockDriftMs, ClockPullMs, Engine, EngineConfig, EngineError, Event, FrameBudget,
     Ingestion, LinkId, MissingData, Output, Refusal, RetryLimit, DEFAULT_ENTITY_INACTIVITY,

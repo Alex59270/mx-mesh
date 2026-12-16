@@ -3,9 +3,10 @@ use mx_core::{
     Resolver, ShortNameId, TryResolver, WireEnvelope,
 };
 use mx_crypto::{
-    compress_batch_short, compress_proof_short, compress_short, name_short_id, open, open_wire,
-    seal_batch, seal_batch_proof, seal_verified, Ed25519Signer, MissingRefs, OpenError,
-    ResolveError, SealError, WireOpenError, WireOpened,
+    compress, compress_batch, compress_batch_short, compress_proof, compress_proof_short,
+    compress_short, name_short_id, open, open_wire, open_wire_limited, seal, seal_batch,
+    seal_batch_proof, seal_verified, BatchResolveError, Ed25519Signer, MissingRefs, OpenError,
+    ResolveError, SealError, WireOpenError, WireOpened, MAX_RESOLUTION_TRIES,
 };
 use mx_ports::Signer;
 
@@ -252,4 +253,75 @@ fn open_wire_deduplicates_missing_refs_across_compressed_batch() {
             parents: vec![missing_parent.prefix()],
         }))
     );
+}
+
+struct AnyAuthors(Vec<PublicKey>);
+
+impl Resolver for AnyAuthors {
+    fn author_candidates(&self, _: AuthorFingerprint) -> Vec<PublicKey> {
+        self.0.clone()
+    }
+
+    fn name_candidates(&self, _: ShortNameId) -> Vec<EntityName> {
+        Vec::new()
+    }
+
+    fn parent_candidates(&self, _: ParentPrefix) -> Vec<OpId> {
+        Vec::new()
+    }
+}
+
+fn too_many(combinations: usize) -> [WireOpened; 2] {
+    [
+        WireOpened::Refused(WireOpenError::Compressed(ResolveError::TooManyCandidates {
+            combinations,
+        })),
+        WireOpened::Refused(WireOpenError::CompressedBatch(
+            BatchResolveError::TooManyCandidates { combinations },
+        )),
+    ]
+}
+
+#[test]
+fn open_wire_limited_lowers_the_resolution_bound_of_every_compressed_form() {
+    let signer = Ed25519Signer::from_seed([31; 32]);
+    let op = sample_op(signer.public_key(), "/t1/c1/state/track/lim", vec![], b"1");
+    let other = sample_op(signer.public_key(), "/t1/c1/state/track/lim", vec![], b"2");
+    let unit = seal(&op, &signer).unwrap();
+    let batch = seal_batch(&[op.clone(), other.clone()], &signer).unwrap();
+    let proof = seal_batch_proof(&[op, other], 0, &signer).unwrap();
+    let forms = [
+        WireEnvelope::CompressedUnit(compress(&unit).unwrap()),
+        WireEnvelope::CompressedBatch(compress_batch(&batch).unwrap()),
+        WireEnvelope::CompressedProof(compress_proof(&proof).unwrap()),
+    ];
+    let decoy = Ed25519Signer::from_seed([32; 32]).public_key();
+    let resolver = AnyAuthors(vec![decoy, signer.public_key()]);
+    for wire in forms {
+        let at_bound = open_wire_limited(wire.clone(), &resolver, 2);
+        assert!(
+            matches!(at_bound, Ok(WireOpened::Verified(_))),
+            "{at_bound:?}"
+        );
+        let over = open_wire_limited(wire, &resolver, 1).unwrap();
+        assert!(too_many(2).contains(&over), "{over:?}");
+    }
+}
+
+#[test]
+fn open_wire_limited_never_relaxes_the_protocol_ceiling() {
+    let signer = Ed25519Signer::from_seed([33; 32]);
+    let op = sample_op(signer.public_key(), "/t1/c1/state/track/cap", vec![], b"1");
+    let unit = compress(&seal(&op, &signer).unwrap()).unwrap();
+    let mut authors: Vec<PublicKey> = (1..=MAX_RESOLUTION_TRIES)
+        .map(|n| Ed25519Signer::from_seed([u8::try_from(n).unwrap() + 40; 32]).public_key())
+        .collect();
+    authors.push(signer.public_key());
+    let over = open_wire_limited(
+        WireEnvelope::CompressedUnit(unit),
+        &AnyAuthors(authors),
+        usize::MAX,
+    )
+    .unwrap();
+    assert_eq!(over, too_many(MAX_RESOLUTION_TRIES + 1)[0]);
 }

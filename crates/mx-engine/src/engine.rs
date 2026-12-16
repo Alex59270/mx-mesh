@@ -9,13 +9,14 @@ use mx_core::{
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
-    author_fingerprint, envelope_digest, open_wire, seal_verified, BatchResolveError,
+    author_fingerprint, envelope_digest, open_wire_limited, seal_verified, BatchResolveError,
     EnvelopeDigest, MissingRefs, OpenError, ResolveError, SealError, WireOpenError, WireOpened,
 };
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
 use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
 
+use crate::admission::AdmissionConfig;
 use crate::emission::{encode_op_frame, encode_reply_frame};
 use crate::frame::{
     decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
@@ -108,6 +109,8 @@ pub struct EngineConfig {
     pub parents_retry_limit: RetryLimit,
     /// Délai avant la première relance ; il double à chaque relance.
     pub parents_retry_delay: Millis,
+    /// Réglages d'admission d'un nœud contraint.
+    pub admission: AdmissionConfig,
 }
 
 impl Default for EngineConfig {
@@ -122,6 +125,25 @@ impl Default for EngineConfig {
             unverified_wait_capacity: DEFAULT_UNVERIFIED_WAIT_CAPACITY,
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
+            admission: AdmissionConfig::default(),
+        }
+    }
+}
+
+impl EngineConfig {
+    /// Profil d'un nœud de classe 0 (microcontrôleur, 128 à 512 Ko de RAM) : tampons réduits,
+    /// peu de relances, vérifications et résolutions plafonnées. Les valeurs sont celles de
+    /// `docs/INTEGRATION.md` §4.
+    #[must_use]
+    pub fn class_0() -> Self {
+        let sized = |count| NonZeroUsize::new(count).unwrap_or(NonZeroUsize::MIN);
+        Self {
+            name_dictionary_capacity: sized(64),
+            parents_wait_capacity: sized(16),
+            unverified_wait_capacity: sized(16),
+            parents_retry_limit: RetryLimit(3),
+            admission: AdmissionConfig::class_0(),
+            ..Self::default()
         }
     }
 }
@@ -178,6 +200,9 @@ pub enum Ingestion {
         digest: EnvelopeDigest,
         missing: MissingData,
     },
+    /// Le plafond de vérifications du `Tick` courant est atteint : la trame attend le `Tick`
+    /// suivant, qui la traite.
+    Deferred,
     Refused(Refusal),
 }
 
@@ -287,6 +312,8 @@ pub struct Engine<S, G> {
     links: BTreeSet<LinkId>,
     clock: Hlc,
     pending: Pending,
+    verifs_spent: usize,
+    reopen_blocked: bool,
     equivocations: BTreeMap<PublicKey, u64>,
     merged: Merged,
     clock_anomalies: BTreeMap<PublicKey, u64>,
@@ -310,6 +337,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 config.parents_retry_limit,
                 config.parents_retry_delay,
             ),
+            verifs_spent: 0,
+            reopen_blocked: false,
             equivocations: BTreeMap::new(),
             merged: Merged::default(),
             clock_anomalies: BTreeMap::new(),
@@ -372,7 +401,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now),
             Event::FrameReceived { from, frame, now } => self.receive(from, &frame, now),
-            Event::Tick { now } => Ok(self.tick(now)),
+            Event::Tick { now } => self.tick(now),
             Event::LinkUp { link } => {
                 self.links.insert(link);
                 Ok(Output::default())
@@ -500,6 +529,13 @@ impl<S: Store, G: Signer> Engine<S, G> {
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
+        if self.verifs_exhausted() {
+            self.pending.defer(frame.clone(), from, now);
+            return Ok(Output {
+                actions: Vec::new(),
+                ingestions: vec![Ingestion::Deferred],
+            });
+        }
         let opened = match self.open_body(body)? {
             Ok(opened) => opened,
             Err(refusal) => return Ok(refused(refusal)),
@@ -521,13 +557,30 @@ impl<S: Store, G: Signer> Engine<S, G> {
         Ok(output)
     }
 
-    fn tick(&mut self, now: UnixMillis) -> Output {
-        let actions = self.pending.tick(now);
-        self.names.deactivate_due(now);
-        Output {
-            actions,
+    fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
+        self.verifs_spent = 0;
+        let mut output = Output {
+            actions: self.pending.tick(now),
             ingestions: Vec::new(),
+        };
+        self.names.deactivate_due(now);
+        while !self.verifs_exhausted() {
+            let Some(deferred) = self.pending.take_deferred() else {
+                break;
+            };
+            let received = self.receive(deferred.origin, &deferred.frame, now)?;
+            output.actions.extend(received.actions);
+            output.ingestions.extend(received.ingestions);
         }
+        self.settle(now, &mut output)?;
+        Ok(output)
+    }
+
+    fn verifs_exhausted(&self) -> bool {
+        self.config
+            .admission
+            .max_verifs_per_tick
+            .is_some_and(|limit| self.verifs_spent >= limit.get())
     }
 
     fn answer(&self, to: LinkId, request: &ParentsRequest) -> Result<Output, EngineError> {
@@ -591,13 +644,14 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn settle(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
-        if !output
+        let inserted = output
             .ingestions
             .iter()
-            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)))
-        {
+            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)));
+        if !inserted && !self.reopen_blocked {
             return Ok(());
         }
+        self.reopen_blocked = false;
         for _ in 0..=self.pending.unverified_len() {
             while let Some(ready) = self
                 .pending
@@ -625,6 +679,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
         output: &mut Output,
     ) -> Result<(), EngineError> {
         for digest in self.pending.unverified_digests() {
+            if self.verifs_exhausted() {
+                self.reopen_blocked = true;
+                break;
+            }
             let Some((frame, origin)) = self.pending.unverified_entry(&digest) else {
                 continue;
             };
@@ -708,7 +766,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         Ok(Ingestion::AwaitingParents { id, missing })
     }
 
-    fn open_body(&self, body: FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
+    fn open_body(&mut self, body: FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
         let wire = match body {
             FrameBody::Envelope(envelope) => WireEnvelope::Canonical(envelope),
             FrameBody::CompressedUnit(unit) => WireEnvelope::CompressedUnit(unit),
@@ -717,7 +775,15 @@ impl<S: Store, G: Signer> Engine<S, G> {
             FrameBody::ParentsRequest(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
         };
         let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
-        match open_wire(wire, &resolver)? {
+        let opened = open_wire_limited(
+            wire,
+            &resolver,
+            self.config.admission.max_resolution_tries.get(),
+        )?;
+        if !matches!(opened, WireOpened::Unresolved(_)) {
+            self.verifs_spent = self.verifs_spent.saturating_add(1);
+        }
+        match opened {
             WireOpened::Verified(ops) => Ok(Ok(self.hold_for_unknown_author(ops))),
             WireOpened::Unresolved(missing) => Ok(Ok(Opened::Unresolved(missing))),
             WireOpened::Refused(error) => Ok(Err(error.into())),
