@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::cmp::max_by_key;
 
 use mx_core::{DataClass, EntityName, Hlc, OpId, PublicKey};
 
@@ -23,6 +24,13 @@ struct Latest {
 impl Latest {
     fn key(&self) -> (Hlc, PublicKey, OpId) {
         (self.hlc, self.author, self.id)
+    }
+}
+
+fn newest(held: Option<Latest>, candidate: Latest) -> Latest {
+    match held {
+        Some(held) => max_by_key(held, candidate, Latest::key),
+        None => candidate,
     }
 }
 
@@ -91,12 +99,7 @@ impl EntityState {
             id: entry.id,
             value: entry.payload.to_vec(),
         };
-        if latest
-            .as_ref()
-            .is_none_or(|held| held.key() < candidate.key())
-        {
-            *latest = Some(candidate);
-        }
+        *latest = Some(newest(latest.take(), candidate));
         Ok(())
     }
 
@@ -115,9 +118,7 @@ impl EntityState {
         match (&mut self.inner, &other.inner) {
             (Inner::Obs(latest), Inner::Obs(theirs)) => {
                 if let Some(theirs) = theirs {
-                    if latest.as_ref().is_none_or(|held| held.key() < theirs.key()) {
-                        *latest = Some(theirs.clone());
-                    }
+                    *latest = Some(newest(latest.take(), theirs.clone()));
                 }
                 Ok(())
             }

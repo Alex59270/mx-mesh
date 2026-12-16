@@ -121,7 +121,8 @@ fn a_set_is_a_canonical_cbor_pair_and_a_merge_of_heads_has_no_content() {
 
 #[test]
 fn a_malformed_mutation_is_refused_with_a_reason_and_leaves_the_state_untouched() {
-    let cases: [(&[u8], fn(&MutationError) -> bool); 4] = [
+    let cases: [(&[u8], fn(&MutationError) -> bool); 5] = [
+        (&[0x82, 0x00, 0x05], |e| matches!(e, MutationError::Shape)),
         (&[0xff], |e| matches!(e, MutationError::Codec(_))),
         (&[0x05], |e| matches!(e, MutationError::Shape)),
         (&[0x82, 0x07, 0x40], |e| {

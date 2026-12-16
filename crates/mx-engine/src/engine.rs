@@ -371,7 +371,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 frame: item.frame.clone(),
             }));
         }
-        let merging = registry.is_none() && is_merged(&write.entity);
+        let merging = is_merged(&write.entity);
         if merging {
             self.merged.load(&self.store, &write.entity)?;
         }
@@ -714,7 +714,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let id = verified.id();
         let entity = verified.op().id().clone();
         let author = verified.op().author();
-        let merging = registry.is_none() && is_merged(&entity);
+        let merging = is_merged(&entity);
         if merging {
             self.merged.load(&self.store, &entity)?;
         }
