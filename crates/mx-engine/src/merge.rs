@@ -62,8 +62,8 @@ impl Merged {
             }
             EntityState::rebuild(entity, held.iter().map(Entry::of), &JournalCausality(store))?
         } else {
-            // Le journal ne garde que la dernière `obs`, que toute `obs` nouvelle supplante : partir
-            // de l'état vide donne les mêmes mises à jour.
+            // Le port `Store` rend `AlreadyPresent` pour une `obs` plus ancienne que la dernière
+            // connue : toute `obs` appliquée est la plus récente, l'état vide suffit.
             EntityState::new(entity).map_err(StateError::from)?
         };
         self.states.insert(entity.clone(), state);

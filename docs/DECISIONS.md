@@ -3282,3 +3282,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   prototype après T9a ; abandon de l'étude stochastique ; ajout immédiat d'un pilote industrie ;
   retrait du document source.
 - **Conséquences** : aucun code pendant les tranches 4 à 6 au titre de ces pistes.
+
+## D-149 : `mx-crdt` dans la liste blanche de `mx-engine`
+
+- **Statut** : proposée (2026-12-16, PR #246 ; découle du PRD #229 validé par l'utilisateur, où
+  l'admission du moteur appelle `mx-crdt` ; à accepter par l'utilisateur) ; amende D-121
+- **Contexte** : le PRD de la tranche 4 (#229) fait appeler `mx-crdt` par le moteur à l'admission
+  d'une opération, pour publier l'état fusionné. `mx-crdt` déclare ses premières dépendances avec
+  #235 ; la ligne de `mx-engine` de D-121 ne le contient pas.
+- **Décision** :
+  - ligne de `mx-engine` : celle de D-121 plus `mx-crdt` ;
+  - ligne de `mx-crdt` : `mx-core`, `thiserror` (D-035) ;
+  - `mx-sim` (hors du cœur) prend `mx-crdt` en dépendance de test pour écrire des mutations
+    valides.
+- **Alternatives écartées** : fusionner le code dans `mx-engine` (contraire au module profond
+  `mx-crdt` du PRD #229, qui se teste seul par son API publique).
+- **Conséquences** : amende D-121 ; `xtask` (`check-deps`) est aligné par #235 ; le corps de
+  D-121 et sa ligne de statut restent inchangés tant que D-149 est proposée.
