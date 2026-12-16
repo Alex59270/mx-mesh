@@ -129,8 +129,9 @@ sur l'hôte les confirme ou les corrige (tranche 4).
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
   (`Ingestion::Deferred`) et traitée par les `Tick` suivants dans l'ordre d'arrivée, dans la
-  limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ; `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution
-  et une demande de parents ne dépensent rien.
+  limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
+  `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
+  demande de parents ne dépensent rien.
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
