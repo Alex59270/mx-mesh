@@ -31,7 +31,7 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    mineur dans chaque axe ; les mineurs sont notés dans la PR, sans nouveau tour.
    Chaque verdict, APPROUVÉ compris, est posté en commentaire de la PR avec le SHA relu
    (« code-review : APPROUVÉ @<sha> », les deux axes, les mineurs) ; pas de fusion sans lui (D-109).
-   Puis contrôle `git status --porcelain` (voir Contrôles).
+   Puis contrôle `git -C <arbre relu> status --porcelain` (voir Contrôles).
 6. **Correction** : retour à 3 avec les remarques bloquantes et importantes, puis nouvelle
    relecture du seul delta (point fixe : le dernier commit relu).
 7. **mesures** : si la tranche annonce une mesure, mise à jour de `docs/RESULTATS.md`
@@ -80,7 +80,9 @@ branché en `PreToolUse` côté Claude Code (Bash, PowerShell, Write, Edit :
 Porte brouillon / prêt de `gh pr create` et `gh pr ready` : optionnelle, `XTASK_GATE=1` (D-100).
 L'orchestrateur contrôle en outre après chaque passage :
 
-- **Après la relecture** : `git status --porcelain` doit être vide dans l'arbre relu.
+- **Après la relecture** : `git -C <arbre relu> status --porcelain` doit être vide ;
+  l'orchestrateur donne l'arbre relu dans le prompt de chaque relecteur, qui refuse de conclure
+  sans lui (D-111 : texte des fiches `.claude/agents/relecteur-*.md`, vérifié par `check-docs`).
   Sinon, annule les modifications et signale-le à l'utilisateur.
 - **Agents à skills préchargées** (`skills:` de leur fichier) : un agent qui signale une
   skill absente est arrêté, et la configuration corrigée avant de relancer.

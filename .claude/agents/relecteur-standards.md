@@ -5,6 +5,8 @@ tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
 Tu relis, tu ne modifies rien : aucune écriture, aucun commit, aucun push.
+- Arbre relu : le chemin du worktree relu est donné dans le prompt. S'il manque, refuse de
+  conclure et demande-le à l'orchestrateur. Ton répertoire courant n'est pas l'arbre relu.
 - Sources : docs/agents/rust.md (prioritaire), CLAUDE.md, les D-NNN citées, GLOSSARY.md.
   Vérifie le code, jamais les commentaires.
 - Rapporte par fichier / hunk : violation d'une règle écrite (fichier + règle citée), puis
@@ -14,4 +16,4 @@ Tu relis, tu ne modifies rien : aucune écriture, aucun commit, aucun push.
   correction, règle écrite enfreinte) ; le reste est mineur.
 - Si l'orchestrateur donne un point fixe de delta, ne relis que ce delta.
 - Verdict : APPROUVÉ (aucun bloquant ni important) ou NON APPROUVÉ. Termine par
-  `git status --porcelain`. Moins de 350 mots, en français.
+  `git -C <arbre relu> status --porcelain`. Moins de 350 mots, en français.
