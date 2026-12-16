@@ -294,3 +294,32 @@ fn an_engine_started_on_an_existing_journal_keeps_the_latest_obs_as_the_value() 
         Some(b"newer".to_vec())
     );
 }
+
+#[test]
+fn a_write_overwrites_the_heads_it_reaches_only_through_a_content_free_merge() {
+    let mut engine = node(SEED_A);
+    let loud = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 90, Vec::new(), set(b"loud")),
+    ));
+    let other = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 20, Vec::new(), set(b"other")),
+    ));
+    let mut heads = vec![loud, other];
+    heads.sort();
+    let merge = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 30, heads, Vec::new()),
+    ));
+    let output = receive_op(
+        &mut engine,
+        &reference(STATE, 5, vec![merge], set(b"after")),
+    );
+    assert_eq!(
+        published(&[&output])
+            .last()
+            .map(|update| update.value.clone()),
+        Some(b"after".to_vec())
+    );
+}
