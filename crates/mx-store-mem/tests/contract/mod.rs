@@ -47,6 +47,7 @@ const OBS: &str = "/t1/c1/obs/pos/a";
 pub(crate) fn run_all<S: Store>(make: impl Fn() -> S) {
     insert_twice_is_already_present(make());
     heads_are_ops_no_other_cites(make());
+    heads_follow_out_of_order_insertions(make());
     latest_obs_is_greatest_hlc(make());
     latest_obs_breaks_ties_by_author_then_id(make());
     missing_parents_lists_cited_but_absent(make());
@@ -103,6 +104,36 @@ pub(crate) fn heads_are_ops_no_other_cites<S: Store>(mut store: S) {
     );
     store.insert(merge.clone()).unwrap();
     assert_eq!(store.heads(&name(STATE)).unwrap(), vec![merge.id()]);
+}
+
+pub(crate) fn heads_follow_out_of_order_insertions<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let root = verified(&alice, STATE, vec![], hlc(10), b"root");
+    let left = verified(&alice, STATE, vec![root.id()], hlc(20), b"left");
+    let right = verified(&alice, STATE, vec![root.id()], hlc(21), b"right");
+    let merge = verified(
+        &alice,
+        STATE,
+        vec![left.id(), right.id()],
+        hlc(30),
+        b"merge",
+    );
+    let tail = verified(&alice, STATE, vec![merge.id()], hlc(40), b"tail");
+
+    store.insert(tail.clone()).unwrap();
+    assert_eq!(store.heads(&name(STATE)).unwrap(), vec![tail.id()]);
+    store.insert(left.clone()).unwrap();
+    let mut expected = vec![left.id(), tail.id()];
+    expected.sort();
+    assert_eq!(store.heads(&name(STATE)).unwrap(), expected);
+    store.insert(merge.clone()).unwrap();
+    assert_eq!(store.heads(&name(STATE)).unwrap(), vec![tail.id()]);
+    store.insert(root.clone()).unwrap();
+    assert_eq!(store.heads(&name(STATE)).unwrap(), vec![tail.id()]);
+    store.insert(right.clone()).unwrap();
+    assert_eq!(store.heads(&name(STATE)).unwrap(), vec![tail.id()]);
+    assert_eq!(store.insert(left).unwrap(), Inserted::AlreadyPresent);
+    assert_eq!(store.heads(&name(STATE)).unwrap(), vec![tail.id()]);
 }
 
 pub(crate) fn latest_obs_is_greatest_hlc<S: Store>(mut store: S) {

@@ -32,6 +32,7 @@ pub struct MemStore {
     op_ids: BTreeSet<OpId>,
     state_ops: HashMap<EntityName, BTreeSet<OpId>>,
     cited: HashSet<OpId>,
+    heads: HashMap<EntityName, BTreeSet<OpId>>,
     latest_obs: HashMap<EntityName, OpId>,
     author_entities: HashMap<PublicKey, BTreeSet<EntityName>>,
     missing: BTreeSet<OpId>,
@@ -100,12 +101,22 @@ impl Store for MemStore {
             .insert(entity.clone());
         self.missing.remove(&id);
         for parent in parents {
-            if !self.ops.contains_key(&parent) {
-                self.missing.insert(parent);
+            match self.ops.get(&parent) {
+                Some(parent_op) => {
+                    if let Some(heads) = self.heads.get_mut(parent_op.op().id()) {
+                        heads.remove(&parent);
+                    }
+                }
+                None => {
+                    self.missing.insert(parent);
+                }
             }
             self.cited.insert(parent);
         }
         if class == DataClass::State {
+            if !self.cited.contains(&id) {
+                self.heads.entry(entity.clone()).or_default().insert(id);
+            }
             self.state_ops.entry(entity).or_default().insert(id);
         }
         Ok(Inserted::New)
@@ -117,11 +128,10 @@ impl Store for MemStore {
 
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
         Ok(self
-            .state_ops
+            .heads
             .get(entity)
             .into_iter()
             .flatten()
-            .filter(|id| !self.cited.contains(id))
             .copied()
             .collect())
     }
@@ -234,5 +244,18 @@ mod tests {
             store.entities_by_author(&alice),
             Ok(vec![obs_entity, state_entity])
         );
+    }
+
+    #[test]
+    fn heads_are_served_without_scanning_the_entity_operations() {
+        let mut store = MemStore::new();
+        let alice = PublicKey([1; 32]);
+        let entity: EntityName = "/t1/c1/state/track/a".parse().expect("nom");
+        let op = dummy_op(0x11, "/t1/c1/state/track/a", alice, 10);
+        store.insert(op.clone()).expect("insertion state");
+
+        store.state_ops.clear();
+
+        assert_eq!(store.heads(&entity), Ok(vec![op.id()]));
     }
 }
