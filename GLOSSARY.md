@@ -124,9 +124,8 @@ Valeur opaque d'une entité `state` : une écriture descendante remplace toujour
 _À éviter_ : registre seul (c'est le registre de clés de `mx-registry`)
 
 **Mutation** :
-Contenu d'une opération `state`, CBOR canonique : « poser » une valeur (`[0, h'v']`), ou « sans
-effet » (contenu vide, celui d'une fusion de têtes). Un contenu qui n'est pas une mutation lisible
-est refusé.
+Contenu d'une opération `state`, CBOR canonique : « poser » une valeur ou « sans effet ». La
+forme sur le fil est dans `docs/FORMAT.md` (§9, contenu d'une opération `state`).
 _À éviter_ : patch
 
 **Ordre** (`order`) :
