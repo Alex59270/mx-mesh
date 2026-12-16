@@ -91,5 +91,7 @@ Fixés dans `[workspace.lints]` de `Cargo.toml` et `clippy.toml`, `-D warnings` 
   diff de la PR, limité aux crates du cœur (`sh scripts/mutants-diff.sh`). Un mutant
   survivant fait échouer le job. Un mutant équivalent s'exclut par une entrée nommée et
   commentée de `.cargo/mutants.toml`, relue en code-review.
-- **Mutation** : `cargo mutants` complet sur les crates du cœur en fin de tranche. Chaque mutant
+- **Mutation** : `cargo mutants` complet sur les crates du cœur en fin de tranche
+  (`sh scripts/mutants-full.sh [--jobs N]`, même liste `CORE` que `mutants-diff.sh`, sorties sous
+  `target/mutants-full-<date>/`). Chaque mutant
   survivant devient une issue (test manquant) ou est justifié dans le résumé de tranche.
