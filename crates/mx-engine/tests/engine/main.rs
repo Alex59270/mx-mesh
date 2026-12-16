@@ -7,6 +7,7 @@ mod inactivity;
 mod local_write;
 mod receive;
 mod registry;
+mod relay;
 mod state;
 mod support;
 mod unverified;
