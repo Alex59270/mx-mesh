@@ -102,7 +102,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-008 : HLC maison sur 64 bits (48 ms + 16 compteur)
 
-- **Statut** : acceptée (questions/01, Q7) ; précisée par D-022 (temps Unix en paramètre)
+- **Statut** : acceptée (questions/01, Q7) ; précisée par D-022 (temps Unix en paramètre) ;
+  amendée par D-137
 - **Contexte** : `uhlc` (utilisé par Zenoh) porte un identifiant de 16 octets maximum dans
   l'horodatage. Notre auteur est une clé de 32 octets déjà présente dans l'opération.
 - **Décision** : HLC de Kulkarni et al., 48 bits de millisecondes Unix (jusqu'en 10889)
@@ -406,7 +407,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-022 : l'HLC reçoit le temps Unix en paramètre
 
 - **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question
-  ; précise D-008)
+  ; précise D-008) ; amendée par D-137
 - **Contexte** : le cœur ne lit aucune horloge (D-002). L'HLC a besoin du temps physique
   (millisecondes Unix), alors que `Millis` est un temps local monotone qui ne circule pas.
 - **Décision** : un type distinct, `UnixMillis`, porte le temps physique ; les fonctions de
@@ -523,7 +524,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-028 : horizon de révocation
 
-- **Statut** : acceptée (questions/01, Q5)
+- **Statut** : acceptée (questions/01, Q5) ; précisée par D-138
 - **Contexte** : une clé capturée peut signer des opérations antidatées : l'HLC n'est pas
   une preuve de date. La règle doit donner le même résultat sur tous les nœuds, quel que soit
   l'ordre de réception.
@@ -1412,7 +1413,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-060 : mesures du brief : tranches d'accueil
 
-- **Statut** : acceptée (questions/04, Q11)
+- **Statut** : acceptée (questions/04, Q11) ; complétée par D-140
 - **Décision** :
 
   | Mesure du brief | Tranche et forme |
@@ -1437,7 +1438,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-061 : HYDRIS : trois points d'intégration en tranche 9, mesure du chiffre clé n° 4 en tranche 14
 
-- **Statut** : acceptée (questions/04, Q12) ; amendée par D-132
+- **Statut** : acceptée (questions/04, Q12) ; amendée par D-132 ; précisée par D-139
 - **Contexte** : le brief demande la mesure 2 puis 3 instances HYDRIS avec coupure de
   10 min, fédération HYDRIS seule vs avec mx ; de désactiver ou d'encadrer la fédération
   intégrée (pas de double synchronisation) ; de documenter le point d'extension à demander
@@ -2711,7 +2712,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-126 : scénario « parents perdus » : toute opération qui a un descendant reçu finit par être reçue
 
 - **Statut** : acceptée (2026-12-14, choix de l'utilisateur noté dans #172 le 2026-12-13,
-  inscrit au journal à la mise à jour du PRD #152) ; complète D-116
+  inscrit au journal à la mise à jour du PRD #152) ; complète D-116 ; complétée par D-141
 - **Contexte** : le PRD #152 demandait que le scénario « parents perdus » converge à 30 % de
   perte sur 10 graines. En tranche 3, un nœud ne découvre une opération perdue que par un
   descendant qui la cite, et la demande alors (D-116, D-123). Rien ne signale la perte de la
@@ -2845,7 +2846,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
-- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3)
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 ;
+  précisée par D-142
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3011,3 +3013,156 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   visuelle Docker ; dépendre uniquement de `tc netem` Linux.
 - **Conséquences** : ajoute `Console d'observation` et `Trace d'observation` à `GLOSSARY.md` ;
   lève le blocage développeur Windows de R-15.
+
+## D-137 : règle HLC de la tranche 4 : plus de plafond de dérive sur `state` et `_mx`, plafond de tirage, fenêtre `obs` de 10 min
+
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; amende D-008 et D-022, applique
+  D-090
+- **Contexte** : le plafond de dérive de 5 000 ms s'applique à toute opération reçue. L'étude HLC
+  (`docs/RESULTATS.md`, D-090) mesure, à ±20 ppm, 13,33 % de paires rejetées à 3 jours de
+  partition et 37,08 % à 10 jours. Le rejet dépend de l'heure du récepteur : deux nœuds honnêtes
+  n'admettent pas le même ensemble d'opérations, et l'état `state` ne converge pas ; une
+  révocation venant d'un administrateur en avance peut être rejetée ; les descendants d'un parent
+  rejeté restent bloqués. Un HLC admis tire en outre l'horloge locale (contagion mesurée).
+  L'étude `docs/recherche/etude-faisabilite-t4/` (P02, N5) confirme ces points sur le code.
+- **Décision** :
+  - aucun plafond de dérive pour `state` et `_mx` : leur admission ne dépend plus du temps local ;
+    l'ordre causal du DAG prime, l'HLC ne départage que des têtes concurrentes ;
+  - `obs` garde un plafond de dérive, configurable, par défaut **10 minutes** (environ 70 jours
+    sans synchronisation à ±50 ppm) ;
+  - **plafond de tirage** séparé (`max_clock_pull`, défaut 5 000 ms, configurable) : un HLC reçu
+    plus avancé est admis, mais l'horloge locale ne monte pas au-delà de `maintenant + plafond` ;
+    chaque dépassement incrémente un compteur d'anomalie par auteur, exposé aux métriques ;
+  - le format v1 ne change pas.
+- **Alternatives écartées** : garder 5 s pour toutes les classes (faux rejets et révocations
+  perdues) ; lever aussi le plafond des `obs` (une clé volée épingle une valeur à un HLC
+  lointain) ; aucun tirage au-delà de `maintenant` (les `obs` d'un nœud lent perdent toujours) ;
+  plafond adaptatif selon le temps depuis la dernière synchronisation (notion à définir et à
+  mesurer) ; abandon de l'HLC pour un modèle causal pur (HLC signé dans l'`OpId`, `SyncKey`,
+  D-028 ; nouvelle enveloppe).
+- **Conséquences** : `GLOSSARY.md` redéfinit « Plafond de dérive » et ajoute « Plafond de
+  tirage » ; `INTEGRATION.md` §4 et `PLAN.md` (R-7, L-4) à aligner ; risque résiduel accepté :
+  un nœud compromis non révoqué peut avancer son HLC pour gagner un départage strictement
+  concurrent sur `state`, ou une `obs` dans la fenêtre de 10 min.
+
+## D-138 : révocation à horizon en tranche 4 : `obs` sans valeur après retrait, aucun relais d'écriture révoquée
+
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-028
+- **Contexte** : le recalcul après révocation (D-028) arrive en tranche 4. Le store mémoire ne
+  garde que la dernière `obs` par entité (D-007, #191) : si son auteur est révoqué au-delà de son
+  horizon, l'`obs` honnête précédente n'existe plus. Par ailleurs, `answer` renvoie des
+  opérations stockées sans consulter le registre (`engine.rs:484-532`), alors que D-028 veut une
+  écriture révoquée « ni appliquée ni relayée ».
+- **Décision** :
+  - après le retrait de la dernière `obs` d'une entité, l'entité n'a plus de valeur jusqu'à la
+    prochaine `obs` admise ; comportement documenté et testé ;
+  - en tranche 4, toute émission d'une opération déjà stockée (`answer` et suivantes) saute les
+    opérations qu'un horizon connu invalide.
+  - le recalcul est immédiat et ciblé (entités de l'auteur révoqué), dans l'événement qui abaisse
+    l'horizon ; si la mesure de classe 0 (D-142) montre un gel, un ticket l'étale sur plusieurs
+    `Tick` avec un budget.
+- **Alternatives écartées** : un historique borné d'`obs` par entité (mémoire, rouvre #191) ; ne
+  pas retirer les `obs` (contraire à D-028) ; reporter le filtre de relais en tranche 5.
+- **Conséquences** : un hôte peut voir disparaître la valeur d'une entité `obs` à la réception
+  d'une révocation ; `INTEGRATION.md` le signale.
+
+## D-139 : ensembles et maps `state` : l'ajout gagne
+
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-061
+- **Contexte** : un ajout et une suppression concurrents du même élément se rencontrent à la
+  reconnexion. Dans l'architecture hybride (opérations pures adossées au DAG), le DAG est le
+  contexte causal : aucune métadonnée de causalité ne voyage en plus.
+- **Décision** : OR-set et OR-map suivent la règle de l'**ajout gagnant** : une suppression
+  n'efface que les ajouts qui sont ses ancêtres dans le DAG ; un ajout concurrent survit.
+- **Alternative écartée** : suppression gagnante (un ajout honnête fait pendant la coupure
+  disparaît).
+- **Conséquences** : `mx-crdt` répond à « cet ajout est-il ancêtre de cette suppression ? » par
+  le DAG ; le coût de cette question (parcours ou index) se mesure en tranche 4 (D-140) ;
+  `GLOSSARY.md` ajoute « Ajout gagnant ».
+
+## D-140 : preuves et mesures de la tranche 4
+
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complète D-060 et D-131
+- **Contexte** : le plan de la tranche 4 ne mesure que la taille d'un delta comparée à l'état
+  complet (1 000 entités) et le profil cible contraint. R-10 et L-5 (croissance de `state`)
+  sont « à traiter en tranche 4 ». `MemStore::heads` parcourt tout l'historique d'une entité à
+  chaque insertion (×5,1 à 10 000 opérations d'une entité, `docs/RESULTATS.md`) ; l'issue
+  annoncée n'existe pas.
+- **Décision** :
+  - un ticket de la tranche 4 maintient incrémentalement les têtes par entité dans
+    `mx-store-mem`, avant les mesures ;
+  - deux tests de propriété avec critère d'arrêt : **convergence** (toute permutation causale
+    valide d'un ensemble d'opérations donne le même état) et **révocation** (état recalculé égal à
+    l'état construit depuis l'ensemble filtré a priori) ; une divergence arrête la tranche et
+    devient une issue avec sa graine ;
+  - une **courbe de croissance** (état matérialisé et journal, rapportés aux éléments vivants et
+    aux opérations), 30 graines, charge répartie sur plusieurs entités, livraison complète par
+    injection dans `mx-sim` ; aucune borne n'est fixée a priori ;
+  - les mesures du plan (D-060, D-131) restent.
+  - le temps se teste au niveau du moteur, avec un temps Unix injecté par nœud (plafond de
+    dérive des `obs`, plafond de tirage, admission indépendante de l'heure) ; l'horloge par
+    nœud de `mx-sim` reste en tranche 6 (D-090, D-133).
+- **Alternatives écartées** : tests seuls, sans courbe (croissance inconnue jusqu'en T6 ou T7a) ;
+  plan seul ; laisser `heads` en l'état (mesures faussées).
+- **Conséquences** : `docs/RESULTATS.md` reçoit la courbe ; `PLAN.md` (ligne T4) à aligner. La
+  tranche 4 ne compacte rien : la déclaration d'un nœud mort (L-5) et l'horizon de purge qui borne
+  la rétroactivité de D-028 se tranchent au cadrage de la tranche 7a, avec la courbe ; piste
+  candidate : une révocation à horizon vaut déclaration de mort pour la stabilité causale.
+
+## D-141 : relances de demande de parents : 8 par défaut, attente exponentielle avec aléa, par classe
+
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complète D-126
+- **Contexte** : #211 relève que le scénario à 30 % de perte (`mx-sim/tests/lost_parents.rs`)
+  fixe `RetryLimit(8)` alors que le défaut vaut 3 (`engine.rs:62`). À 30 % de perte, un
+  aller-retour échoue 51 % du temps : l'échec par parent est de 13,3 % avec 3 relances et de
+  0,46 % avec 8 (`docs/recherche/reflexion-post-t3.md` §B2).
+- **Décision** : 8 relances par défaut, attente exponentielle avec aléa ; valeur configurable
+  par classe matérielle (3 en classe 0, D-131). #211 se ferme par le scénario à 30 % de perte
+  joué avec la configuration par défaut.
+- **Alternative écartée** : garder 3 et documenter la limite (chaînes de parents fragiles
+  jusqu'à la garde, T5, et la réconciliation, T6).
+- **Conséquences** : une chaîne de parents perdue coûte plus de trafic de demande avant
+  l'abandon ; l'aléa évite les relances synchrones de plusieurs nœuds.
+
+## D-142 : profil de classe 0 en tranche 4 : réglages du CRDT et de l'admission, mesure sur l'hôte
+
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-131
+- **Contexte** : D-131 introduit les réglages de profil aux tranches 4 et 5 ; le plan de la
+  tranche 4 annonce une mesure « profil cible contrainte ». Le cœur est en `#![no_std]` + `alloc`
+  depuis #218.
+- **Décision** : la tranche 4 introduit les seuls réglages qui touchent `mx-crdt` et
+  l'admission : cache d'état matérialisé borné, `max_verifs_per_tick`, `MAX_RESOLUTION_TRIES`
+  configurable localement. La mesure se fait sur l'hôte avec la configuration de classe 0
+  (mémoire comptée par un allocateur de mesure dans un exemple, hors cœur), plus une compilation
+  croisée `no_std` vérifiée. La mesure sur carte réelle vient plus tard.
+  Cache plein : l'état de l'entité la moins récemment utilisée est évincé, puis reconstruit
+  depuis le journal à la prochaine lecture ou admission ; le résultat ne dépend pas de la taille
+  du cache, et le test de convergence (D-140) se joue aussi avec un cache minimal. Le tampon
+  `unverified` devient configurable par classe, avec éviction par pair
+  (`docs/recherche/reflexion-post-t3.md` §B1).
+- **Alternatives écartées** : carte réelle dès la tranche 4 (matériel et chaîne d'outils) ; tout
+  le profil en tranche 5 ; refuser les entités au-delà du cache (nœud sourd) ; aucun `state` en
+  classe 0 ; recalcul étalé dès la tranche 4.
+- **Conséquences** : les chiffres de classe 0 de la tranche 4 sont des chiffres d'hôte, à
+  distinguer dans `docs/RESULTATS.md` ; le reste du profil (`leaf`…) suit en tranche 5, comme
+  la synchronisation de `_mx` d'abord au `LinkUp` et la trame `NameHint` (§B1), qui dépendent de
+  l'ordonnanceur.
+
+## D-143 : preuve du besoin menée en parallèle des tranches 4 et 5, avant le cadrage de la tranche 6
+
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4)
+- **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P19, note N1) trouve un
+  substitut ouvert au pilote 1 (Meshtastic avec son TAKPacket-SDK, CoT en 93 o en médiane) ;
+  aucun intégrateur n'a exprimé de besoin (D-097, D-132). La valeur distinctive de mx
+  (convergence, révocation à horizon, garde) arrive en tranches 4 à 6.
+- **Décision** : pendant les tranches 4 et 5, mener la session Business Model
+  (`docs/recherche/todo-avant-tranche-4.md` 4.1) et 3 à 5 entretiens d'opérateurs (secours,
+  maritime, robotique), avec les cinq critères de preuve de la note N1 : incident ou trace de
+  perte documenté, contraintes chiffrées, gestion des clés, critère d'acceptation chiffré,
+  engagement concret. Le résultat est versé au cadrage de la tranche 6 (positionnement face à
+  Meshtastic, vitrine T9a). La tranche 4 n'est pas bloquée.
+- **Alternatives écartées** : suspendre le code jusqu'à une preuve de besoin ; reporter après
+  la tranche 6.
+- **Conséquences** : travail hors code, conduit par l'utilisateur ; sans preuve au cadrage de la
+  tranche 6, les tranches suivantes restent justifiées par la recherche seule, et ce fait est
+  écrit.

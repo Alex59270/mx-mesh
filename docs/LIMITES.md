@@ -27,8 +27,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau ; **traitée** | 2 (gel du format) |
 | L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **parade lien T8** (D-134), E2E reporté T15 | 8, 15 |
 | L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5** (`#89`, `#90`, D-135) | 3, 5 |
-| L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée**, règle reportée | 2, 4 |
-| L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **reportée** (D-082) | 4 |
+| L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée, règle décidée** (D-137) | 2, 4 |
+| L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **mesurée en T4** (D-140), règle en T7a | 4, 7a |
 | L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
 | L-7 | Réconciliation par plages : allers-retours sous forte latence | faible | nouvelle ; **reportée** (D-082) | 6 |
 | L-8 | Règle de vérification Ed25519 non spécifiée pour d'autres implémentations | faible | nouvelle ; **close** (D-083) | 2 |
@@ -279,6 +279,10 @@ byzantines gardent des **bornes** plutôt qu'une valeur [DOUCEUR-HOWELL].
 franchi dès 1,45 jour à ±20 ppm (`docs/RESULTATS.md`). La règle (pistes 2 et 3) est décidée en
 tranche 4 avec ces chiffres (D-090) ; le plafond actuel est un paramètre, pas un champ du fil.
 
+**Règle (cadrage de la tranche 4, 2026-12-16) : décidée** (D-137). Plus de plafond de dérive sur
+`state` et `_mx` ; plafond de dérive des `obs` porté à 10 min ; plafond de tirage de l'horloge
+locale (piste 3) à 5 s, avec compteur d'anomalie par auteur.
+
 ## L-5 : croissance des CRDT `state`
 
 **Constat.** R-10 : les marqueurs de suppression d'un OR-Set ne sont compactés que sous
@@ -296,6 +300,11 @@ signée comme une opération de registre ?) pour débloquer la stabilité causal
 
 **Statut final (gel du format v1, 2026-12-08) : reportée** à la tranche 4 (D-082), sans effet sur
 le format.
+
+**Cadrage de la tranche 4 (2026-12-16).** La tranche 4 mesure la croissance de l'état et du
+journal (D-140) sans rien compacter. Qui déclare un nœud mort, et l'horizon de purge qui borne la
+rétroactivité de D-028, se tranchent au cadrage de la tranche 7a, avec la purge ; piste candidate :
+une révocation à horizon vaut déclaration de mort.
 
 ## L-6 : pas de voie post-quantique dans 200 o
 
@@ -492,8 +501,8 @@ le budget (L-1) et sur le chiffrement (L-2).
 |---|---|---|
 | p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche ; pas stable, LoRa non livré |
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
-| Meshtastic | diffusion LoRa signée, 233 o de charge utile | pas d'état fusionné |
-| Reticulum | maillage chiffré bas débit | licence avec restrictions d'usage |
+| Meshtastic | diffusion LoRa signée, 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0) : médiane 93 o, pire cas 193 o (note N1, 2026-12-15) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
+| Reticulum | maillage chiffré bas débit | licence de l'implémentation Python avec restrictions d'usage ; `reticulum-rs` annoncé sous MIT : à vérifier sur les fichiers LICENSE (avis divergents, étude du 2026-12-15) |
 | Ditto | CRDT pair à pair, chiffrement (sources commerciales) | fermé |
 | Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
 

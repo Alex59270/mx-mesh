@@ -63,6 +63,10 @@ l'utilisateur** lors de la revue d'architecture post-T3 (`/improve-codebase-arch
 des cadrages `/grill-with-docs` des tranches 4, 5, 6 et suivantes (il ne décide rien seul ;
 chaque point retenu devient une décision `D-NNN` dans `docs/DECISIONS.md`).
 
+`docs/recherche/etude-faisabilite-t4/README.md` (2026-12-15) évalue les propositions P01 à P20
+d'une synthèse externe et liste les constats de code et les arbitrages pour T4, T5, T6 et T8 :
+**à lire avec le précédent** aux mêmes cadrages ; il ne décide rien non plus.
+
 `docs/questions/` est l'archive des cadrages faits avant l'adoption de `/grill-with-docs` ;
 il n'est plus alimenté.
 
