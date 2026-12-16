@@ -113,6 +113,11 @@ Classe des valeurs qui se remplacent : seule la dernière compte, perte acceptab
 **État** (`state`) :
 Classe des données jamais perdues : CRDT par deltas, DAG par entité, sous garde.
 
+**Ajout gagnant** (add-wins) :
+Règle des ensembles et des maps `state` : une suppression n'efface que les ajouts qu'elle a
+vus, c'est-à-dire ses ancêtres dans le DAG ; un ajout concurrent survit (D-139).
+_À éviter_ : dernier écrivain gagne (c'est la règle des registres et des `obs`)
+
 **Ordre** (`order`) :
 Classe réservée, interface vide ; toute opération `order` est rejetée (D-011).
 _À éviter_ : commande
@@ -219,8 +224,15 @@ nœuds.
 _À éviter_ : horodatage
 
 **Plafond de dérive** :
-Avance maximale admise d'un HLC reçu sur le temps Unix local ; au-delà, l'opération est
-rejetée (D-008, D-022).
+Avance maximale admise de l'HLC d'une `obs` reçue sur le temps Unix local ; au-delà, l'`obs`
+est rejetée. Une opération `state` ou `_mx` n'a pas de plafond de dérive (D-008, D-022,
+D-137).
+_À éviter_ : fenêtre d'admission (pour `state` et `_mx`)
+
+**Plafond de tirage** :
+Avance maximale que l'horloge locale prend sur le temps Unix local en recevant un HLC plus
+avancé ; l'opération est admise, mais l'horloge ne la suit que jusqu'au plafond (D-137).
+_À éviter_ : contagion (c'est l'effet que le plafond borne)
 
 ## Format sur le fil
 

@@ -66,8 +66,8 @@
 
 ## Phase 3 — Critères « Go / No-Go » avant d'ouvrir `/grill-with-docs` Tranche 4
 On lance le cadrage de la Tranche 4 quand ces **5 portes** sont vertes :
-- [ ] **Porte 1** : `docs/recherche/reflexion-post-t3.md` et les décisions de la revue post-T3 sont fusionnés sur `main`.
-- [ ] **Porte 2** : les correctifs pré-T4 structurants (**2A** `_mx`, **2C** index `Store`, **B3** chemin chaud `mx-engine`) sont fusionnés et verts en CI.
+- [x] **Porte 1** : `docs/recherche/reflexion-post-t3.md` et les décisions de la revue post-T3 sont fusionnés sur `main`.
+- [x] **Porte 2** : les correctifs pré-T4 structurants (**2A** `_mx`, **2C** index `Store`, **B3** chemin chaud `mx-engine`) sont fusionnés et verts en CI.
 - [x] **Porte 3** : le **Spike HYDRIS Q-2b** est clos (`D-132`, registre opaque LWW conservé en T4, HYDRIS optionnel `T9b`/`T14`).
-- [ ] **Porte 4** : `docs/SECURITE.md` et `docs/PLAN.md` sont à jour (nouvel ordre MVP + classes matérielles).
-- [ ] **Porte 5** : les questions prêtes pour T4 sont alignées (**CRDT hybride** Pure Op-Based sur DAG + état matérialisé borné + `fold_heads` CBOR neutre, **levée `DriftExceeded` L-4** sur `state`/`_mx`, **horizon de purge T7 bornant D-028**, issue `#211` `RetryLimit = 8` + backoff/jitter, benchmark cible contrainte).
+- [x] **Porte 4** : `docs/SECURITE.md` et `docs/PLAN.md` sont à jour (nouvel ordre MVP + classes matérielles).
+- [x] **Porte 5** : les questions prêtes pour T4 sont alignées (**CRDT hybride** Pure Op-Based sur DAG + état matérialisé borné + `fold_heads` CBOR neutre, **levée `DriftExceeded` L-4** sur `state`/`_mx`, **horizon de purge T7 bornant D-028**, issue `#211` `RetryLimit = 8` + backoff/jitter, benchmark cible contrainte). Cadrage fait le 2026-12-16 : D-137 à D-143 ; l'horizon de purge bornant D-028 est renvoyé au cadrage T7a (D-140).

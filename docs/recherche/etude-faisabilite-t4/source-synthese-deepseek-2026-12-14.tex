@@ -1,0 +1,366 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\geometry{margin=2.2cm}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{microtype}
+\usepackage{parskip}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  urlcolor=blue!60!black,
+  pdftitle={Document de synthese — Discussion sur mx},
+  pdfauthor={},
+  pdfsubject={Bibliotheque de synchronisation de donnees pour reseaux extremement degrades}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Document de synthèse — \texttt{mx}}
+\fancyhead[R]{\small 14 décembre 2026}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\titleformat{\section}{\Large\bfseries\color{blue!50!black}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\color{blue!40!black}}{\thesubsection}{0.5em}{}
+
+\title{\textbf{Document de synthèse — Discussion sur \texttt{mx}}\\[0.4em]
+\large Positionnement, concurrence, limites et valeur ajoutée\\[0.2em]
+\normalsize \textit{Brique en recherche, orientée applications civiles}}
+\date{14 décembre 2026}
+\author{}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+\noindent\textbf{Portée :} Synthèse de la discussion technique et stratégique autour du projet \texttt{mx} (Tranche 3 terminée).\\
+
+\noindent\textbf{Objet :} Positionnement de \texttt{mx} face aux solutions de transport et de synchronisation existantes ; identification des limites, des attaques (avocat du diable) et des pistes d'amélioration ; évaluation de l'opportunité d'une brique \texttt{mx-mesh}.\\
+
+\noindent\textbf{Statut :} \textbf{Brique en recherche, orientée applications civiles.} Les scénarios envisagés sont les réseaux de secours, les zones isolées, la robotique d'inspection, le maritime et les sites industriels. Aucune application opérationnelle n'est visée à ce stade.
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Rappel du contexte : ce que fait \texttt{mx}}
+
+\texttt{mx} est une bibliothèque Rust open source (Apache 2.0), sans entrées-sorties, qui synchronise des données de façon \textbf{authentifiée, priorisée et convergente} entre nœuds mobiles, indépendamment du transport (radio, série, UDP, Zenoh, DTN). Elle cible les \textbf{réseaux extrêmement dégradés} : débits de 1~kbit/s, trames de 200 à 400~octets, pertes de 5 à 50~\%, coupures de plusieurs secondes à plusieurs jours, horloges non synchronisées, nœuds potentiellement détruits ou capturés.
+
+\subsection{Les cinq propriétés fondamentales validées en fin de Tranche 3}
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{4.5cm} p{5.5cm} p{4cm}}
+\toprule
+\textbf{Propriété} & \textbf{Mécanisme} & \textbf{Statut} \\
+\midrule
+Cœur sans-IO \& simulation déterministe & \texttt{mx-engine}, \texttt{mx-sim} & Strict — non négociable \\
+Authenticité par op + révocation à horizon & Ed25519 \texttt{verify\_strict} + SHA-256 & Strict + chiffrement de lien par défaut \\
+Séparation obs / state + DAG + CRDT & \texttt{mx-dag}, \texttt{mx-crdt} & Strict — non négociable \\
+Priorité stricte Flash + garde k-gardiens & \texttt{mx-sched}, \texttt{mx-custody} & Strict + plafonds anti-DoS \\
+Compacité 200 o + compression sur le fil & FORMAT v1 & Assoupli : 3 paliers (200 / 256-400 / 1\,200 o) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Chiffres clés mesurés (PR \#202)}
+
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Taille} : 161 o (obs 64 o) / 163 o (state 2 parents 32 o) en forme compressée 3.
+\item \textbf{CPU} : $\sim$18\,000 ops/s en unitaire, 175k-226k ops/s en lot de 50 (gain 10-12$\times$).
+\end{itemize}
+
+\subsection{Pourquoi une signature Ed25519 coûte 64 octets sur une trame de 200 o}
+
+La signature Ed25519 pèse \textbf{64 octets} (+2 o d'en-tête CBOR = 66 o, soit $\sim$33~\% du budget). C'est une \textbf{limite mathématique} de la cryptographie asymétrique : deux valeurs de 32 octets (point de courbe $R$ et scalaire $s$), incompressibles. Un MAC symétrique (16 o) serait 4$\times$ plus petit mais exigerait une clé partagée, rendant la révocation par auteur impossible. BLS (48 o) est 20 à 50$\times$ plus lent à vérifier. Le post-quantique (ML-DSA-44 : 2\,420 o ; FN-DSA-512 : 666 o) est hors budget. La seule manière d'amortir est le \textbf{lot de $N$ opérations} (64/$N$ o, arbre de Merkle), exploitable sur les paliers $\geq$ 1\,000-1\,200 o.
+
+% ============================================================
+\section{\texttt{mx} face aux solutions de transport existantes : deux niveaux de problème différents}
+
+\textbf{Conclusion : \texttt{mx} et les couches de transport existantes ne sont pas concurrents. Les couches de transport sont des middlewares propriétaires ou open source ; \texttt{mx} est une bibliothèque de convergence de données open source, de niveau recherche, extrêmement contrainte en bande passante.}
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{3.5cm} p{5.5cm} p{4.5cm}}
+\toprule
+\textbf{Dimension} & \textbf{Couches de transport} & \textbf{\texttt{mx}} \\
+\midrule
+Positionnement & Transport de données entre nœuds & Bibliothèque de synchronisation de données \\
+Ouverture & Protocole propriétaire ou SDK & Rust pur, sans-IO, Apache 2.0 \\
+Contrainte fondamentale & Bandes passantes dégradées, interférences & \textbf{200 octets}, 1 kbit/s, pertes 5-50~\%, coupures multi-jours \\
+Horloges & Suppose une synchronisation temporelle & \textbf{Suppose l'absence de NTP/GPS}, dérive de plusieurs secondes/jour \\
+Convergence & Non divulguée & \textbf{DAG + CRDT} \\
+Authentification & Chiffrement de groupe + clé publique d'hôte + jetons & \textbf{Ed25519 \texttt{verify\_strict} par opération + révocation à horizon} \\
+Durabilité & Backfill & \textbf{k-gardiens} (survie à la destruction de l'auteur) \\
+Maturité & Produits déployés à grande échelle & Fin T3, cœur opérationnel de bout en bout \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Synthèse en une phrase} : les couches de transport résolvent « comment les données circulent entre les nœuds » ; \texttt{mx} résout « comment les données convergent entre des nœuds totalement déconnectés, avec des horloges chaotiques et des trames de 200 octets ».
+
+% ============================================================
+\section{\texttt{mx} face aux solutions existantes}
+
+\subsection{Concurrents directs (rares)}
+
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Dhava} : moteur de synchronisation DDIL, Python + SQLite, priorité P0-P4, Vector Clocks + LWW, AES-256-GCM. Positionnement isomorphe, mais pas Rust sans-IO.
+\item \textbf{Ditto} : SDK à code fermé, base de données mobile P2P mesh, CRDT, hors ligne. Ne cible pas 200 o.
+\item \textbf{Darkmesh} : projet de hackathon (24 h), maillage décentralisé. Pas un produit.
+\end{itemize}
+
+\subsection{Acteurs adjacents}
+
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{Middlewares maillés} : offres industrielles de communication pour environnements dégradés. Vendent des systèmes complets, pas des bibliothèques de synchronisation.
+\item \textbf{Open source} : \textbf{MeshCore} (C++, MIT, routage multi-sauts LoRa, 64 sauts), \textbf{Reticulum} (pile réseau complète, indépendante d'IP, X25519 + Ed25519 + AES, liaison chiffrée en 3 paquets / 297 octets), \textbf{p2panda} (Rust local-first, iroh/QUIC), \textbf{Willow} (protocole de stockage synchronisable P2P, Meadowcap).
+\item \textbf{Académique} : \textbf{AEGIS-MESH} (CRDT + horloges vectorielles + HLC + anti-entropie par digest), \textbf{scgraph} (Stochastic Contact Graphs, IEEE 2026), \textbf{verified-sabr} (Lean 4, SABR CCSDS), \textbf{PRoPHET} (IETF).
+\end{itemize}
+
+\subsection{En Europe}
+
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{MAPS Messaging} (Estonie) : couche de routage de données en mouvement, store-and-forward, cellular/satellite/mesh. Le plus proche, mais middleware, pas bibliothèque de synchronisation.
+\item \textbf{Green Communications} (France, DeepTech) : boîtiers maillés Wi-Fi « Internet of Edge », réseau de secours cyber, déployé en milieu hospitalier. Produit matériel, pas bibliothèque.
+\item \textbf{Beechat Network Systems} (Royaume-Uni/Finlande) : radio maillée, maillage post-IP zero-trust.
+\item \textbf{JET Connectivity} (Royaume-Uni) : 5G mesh souveraine, environnements contestés.
+\item \textbf{EUCCS} : initiative politique de la Commission européenne, connexion des systèmes critiques nationaux avant 2030, MCX + secours satellite.
+\item \textbf{UNIFIER} (Horizon Europe, 4,48 M€) : cadre de communication interfrontalier sécurisé pour intervenants d'urgence.
+\item \textbf{DETERMINISTIC6G} (Horizon Europe) : communication déterministe de bout en bout pour la 6G, TSN/DetNet, synchronisation temporelle.
+\end{itemize}
+
+\textbf{Créneau européen} : l'Europe a des acteurs sur les « réseaux maillés », les « communications critiques », la « résilience d'urgence » et le « routage de données en mouvement », mais \textbf{aucun ne fait une bibliothèque de synchronisation de données Rust sans-IO, pour trames de 200 octets, avec signature Ed25519 par opération + révocation à horizon + DAG/CRDT}. Le créneau existe, mais il est étroit.
+
+% ============================================================
+\section{Les problèmes résolus par \texttt{mx} sont-ils réels ?}
+
+\textbf{Oui, les problèmes sont réels et identifiés dans la littérature académique et les déploiements industriels.} Mais leur « réalité » varie selon le domaine :
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{4.5cm} p{3.5cm} p{5.5cm}}
+\toprule
+\textbf{Domaine} & \textbf{Réalité du problème} & \textbf{Preuves} \\
+\midrule
+Catastrophes et secours d'urgence & \textbf{Rigide} & PictoMesh (LoRa maillé, 99,2~\% livraison), ResQNet (Wi-Fi Direct MANET + DTN) \\
+Zones reculées & \textbf{Rigide} & Rwanda 2024 (34,4~\% pénétration internet, 82~\% rural), mules de données DTN + LoRa \\
+Sites industriels isolés & \textbf{Rigide} & Mines, plateformes offshore, chantiers : maillage vs anneau, relais mobiles \\
+Inspection robotique & \textbf{Rigide} & INSPIRA6G (robots + 5G/6G, couverture limitée, flux hétérogènes) \\
+Résilience cyber & \textbf{Rigide} & Green Communications (boîtiers maillés de secours) \\
+IoT urbain & \textbf{Réel mais contourné} & HaLert (Wi-Fi HaLow IEEE 802.11s, latence 15-54,8~ms, 134-726~Kbps) \\
+IoT ordinaire / mobile grand public & \textbf{Contourné} & Accepter la perte, attendre la reconnexion, stockage cloud centralisé \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Synthèse} : dans les scénarios extrêmes, ces problèmes sont rigides et \texttt{mx} a une valeur irremplaçable ; dans les scénarios ordinaires, ils sont contournés par des solutions d'ingénierie (smongo ignore l'horloge murale, Ditto accepte 256~KiB), et \texttt{mx} est une « solution plus rigoureuse » plutôt qu'une « solution unique ».
+
+% ============================================================
+\section{Avocat du diable : les dix attaques contre \texttt{mx}}
+
+\subsection*{Attaque 1 — Le besoin de 200 octets n'est pas prouvé}
+Le palier terrain réaliste est 256-400 o (L-1). Si le vrai terrain est à 256-400 o, Ditto, Dhava, p2panda, Willow peuvent tous répondre. Vous avez optimisé pour un scénario de niche extrême. « Qui peut le plus peut le moins » n'est vrai que si le « plus » ne coûte rien. Or il coûte : 18 crates, 128 décisions, 15 limites, 6 bloquants, trois tranches. \textbf{Vous avez prouvé que vous pouvez faire 200 o, pas que le marché en a besoin.}
+
+\subsection*{Attaque 2 — Le HLC +5 s est un aveu que le modèle temporel est cassé}
+L'étude HLC prouve \textbf{13-41~\% de faux rejets en 2-10 jours}. C'est catastrophique. La solution proposée est une liste de contournements, pas une refonte. La littérature (smongo, AEGIS-MESH) montre que d'autres ont résolu ce problème en abandonnant l'horloge murale ou en utilisant l'horloge vectorielle comme arbitre. \textbf{Vous n'avez pas résolu L-4, vous l'avez contourné, et classé le contournement « Moyenne* » pour ne pas avoir à le traiter en priorité.}
+
+\subsection*{Attaque 3 — Le CRDT Hybride est une promesse sans preuve}
+L-5 (croissance des tombstones) est classée « Moyenne » avec une solution en une ligne, \textbf{aucune mesure, aucune borne chiffrée, aucun scénario de test}. Un CRDT dont on ne connaît pas la borne de croissance est un CRDT dont on ne connaît pas la fiabilité à long terme. Vous mesurez ce qui est facile (taille de trame, CPU par opération) et vous promettez ce qui est difficile (croissance CRDT, délai de bout en bout, reconvergence).
+
+\subsection*{Attaque 4 — La sécurité de la v1 contredit le principe revendiqué}
+Le principe est « zéro confiance sur les relais ». Mais L-2 (signé sans chiffrement) est classé « Haute » et la solution est « E2E DCGKA/BeeKEM en v2 ». \textbf{En v1, le chiffrement de bout en bout n'existe pas.} Les données sont signées mais lisibles par tout relais. La v1 est « zéro confiance » en parole, pas en implémentation.
+
+\subsection*{Attaque 5 — Le routage probabiliste a quatre problèmes non résolus}
+La génération de routes candidates n'est pas constante avec la taille du plan ; la table de transfert de 138-486 o par flux peut être trop grosse pour les MCU ; la réparation après défaillance suppose une recherche CGR que les MCU ne peuvent pas exécuter ; le planificateur probabiliste est trompé par un adversaire adaptatif qui change les patterns de contact. \textbf{La direction suggérée est académiquement intéressante mais peut ne pas être déployable dans vos contraintes réelles.}
+
+\subsection*{Attaque 6 — La frontière transport/synchronisation est floue}
+Les couches de transport incluent aussi publication/abonnement, routage intelligent, priorisation et stockage local. Vous ne pouvez pas dire « c'est un transport, mx est une synchronisation » — c'est une simplification qui vous arrange.
+
+\subsection*{Attaque 7 — Les « concurrents » listés ne sont pas sur votre segment}
+Ditto est un SDK mobile, Dhava est Python + SQLite, AEGIS-MESH est académique, p2panda utilise iroh/QUIC, Willow est un protocole. \textbf{Le vrai concurrent de \texttt{mx} n'est pas Ditto ou Dhava, c'est « ne rien faire » et « bricoler un prototype ».} Et contre « ne rien faire », vous n'avez pas d'argument de vente autre que « c'est techniquement meilleur ».
+
+\subsection*{Attaque 8 — « Qui peut le plus peut le moins » est un piège}
+Le « plus » coûte (18 crates, 128 décisions, trois tranches). Ce n'est pas un argument d'ingénieur, c'est un slogan. Un système conçu pour 200 o peut être \textbf{moins bon} qu'un système conçu pour 1\,200 o sur les scénarios ordinaires (la signature par opération de 64 o est un coût fixe qui pénalise les scénarios à haute bande passante). Votre « plus » n'est pas un sur-ensemble de « moins », c'est un \textbf{ensemble différent}.
+
+\subsection*{Attaque 9 — La discussion a dérivé vers une optimisation prématurée}
+Votre problème initial est la convergence authentifiée, priorisée et convergente. Le routage probabiliste est adjacent, pas central. Vous n'avez pas encore mesuré le délai de bout en bout (chiffre clé n° 3), ni la reconvergence après coupure (chiffre clé n° 4), ni borné la croissance des tombstones (L-5). \textbf{Avant d'ajouter une couche, mesurez ce que votre système actuel fait.}
+
+\subsection*{Attaque 10 — Le problème est réel, mais le marché n'est pas prouvé}
+La littérature identifie des problèmes, mais ne prouve pas qu'il existe un marché. Le marché des réseaux maillés est dominé par de grands industriels. « Peu d'acteurs » peut signifier « créneau » ou « pas de marché ». \textbf{Qui paie pour 200 octets ?}
+
+\subsection*{Synthèse des attaques}
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{p{1cm} p{11cm}}
+\toprule
+\textbf{\#} & \textbf{Ce qu'elle remet en cause} \\
+\midrule
+1 & Le besoin de 200 o n'est pas prouvé \\
+2 & Le HLC +5 s est un contournement, pas une solution \\
+3 & Le CRDT Hybride est une promesse sans mesure \\
+4 & La v1 sans E2E contredit « zéro confiance » \\
+5 & Le routage probabiliste a quatre problèmes non résolus \\
+6 & La frontière transport/synchronisation est floue \\
+7 & Les « concurrents » ne sont pas sur votre segment \\
+8 & « Qui peut le plus peut le moins » est un slogan \\
+9 & La discussion a dérivé vers une optimisation prématurée \\
+10 & Le problème est réel, mais le marché n'est pas prouvé \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{La question centrale} : « Qui a besoin de \texttt{mx}, et pourquoi paieraient-ils pour \texttt{mx} plutôt que pour Ditto, Dhava, ou ne rien faire ? »
+
+% ============================================================
+\section{Pistes d'amélioration}
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{p{3.5cm} p{8.5cm} p{2cm}}
+\toprule
+\textbf{Piste} & \textbf{Action} & \textbf{Priorité} \\
+\midrule
+\textbf{1. Mesurer avant d'optimiser} & Banc Docker minimal avant T4 : 5 nœuds, 1 kbit/s, 30~\% perte, 10 min coupure, une alerte Flash. Mesurer délai p50/p99, octets échangés, temps de reconvergence. & \textbf{Critique} \\
+\textbf{2. Repenser le modèle temporel} & Abandonner HLC pour un modèle causal pur (DAG + horloge vectorielle bornée + dérive explicite). Mesurer le taux de faux rejets sur partition de 7 jours. & \textbf{Critique} \\
+\textbf{3. Format natif par lots} & Format v2 « lot-first » : unité de transmission = lot de 1-12 ops, signature Merkle par lot (64/$N$ o par op). & Haute \\
+\textbf{4. Borner la croissance CRDT} & Mesurer la croissance des tombstones sur 10\,000 ops state, 50 nœuds, 30~\% perte. Publier la courbe. Définir une borne dure. & \textbf{Critique} \\
+\textbf{5. E2E dès la v1} & Implémenter DCGKA/BeeKEM avant le chiffrement de lien. Mesurer le coût en octets et CPU. Si $<$ 30 o/op, intégrer en v1. & Haute \\
+\textbf{6. Simplifier le cœur} & Fusionner \texttt{mx-dag} + \texttt{mx-crdt} $\rightarrow$ \texttt{mx-state} ; \texttt{mx-sched} + \texttt{mx-custody} $\rightarrow$ \texttt{mx-priority} ; \texttt{mx-store-mem} + \texttt{mx-store-redb} $\rightarrow$ \texttt{mx-store}. Objectif : 12 crates max pour la v1. & Moyenne \\
+\textbf{7. Documenter les 7 différenciateurs} & Page README « Why mx » avec les 7 points et les chiffres associés. & Haute \\
+\textbf{8. Banc de test minimal avant T4} & Script Docker Compose de 100 lignes, un scénario, un rapport. Pas d'UX. & \textbf{Critique} \\
+\textbf{9. Geler le format v1} & 100 vecteurs de test figés, vérifiés par la CI. Toute modification du format casse la CI. & Haute \\
+\textbf{10. Un chiffre clé par tranche} & T4 : délai Flash p50/p99. T5 : faux rejets HLC sur 7 jours. T6 : RTT de rattrapage. T7 : croissance tombstones CRDT. & Moyenne \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Les plus rentables} : mesurer avant d'optimiser (piste 1), revoir le modèle temporel (piste 2), format natif par lots (piste 3), E2E dès la v1 (piste 5), geler le format v1 (piste 9).
+
+% ============================================================
+\section{Si toutes les pistes sont réalisées : positionnement concurrentiel}
+
+\textbf{\texttt{mx} ne deviendra pas un « concurrent des couches de transport », mais un « complément indispensable »} — la couche de convergence de données authentifiée, priorisée et à très faible bande passante, sous contrainte de trames de 200 octets, d'horloges non synchronisées et de coupures de plusieurs jours.
+
+\subsection*{Positionnement final}
+« La seule bibliothèque de synchronisation de données open source (Apache 2.0), sans I/O, Rust pur, conçue pour des trames de 200 octets et 1 kbit/s, avec signature Ed25519 par opération + révocation à horizon + DAG/CRDT + priorité Flash + k-gardiens. »
+
+\subsection*{Trois questions auxquelles les concurrents ne peuvent pas répondre}
+\begin{enumerate}[leftmargin=1.5em]
+\item « Que faire si les trames ne font que 200 octets ? » — Ditto non (256~KiB), Zenoh non (sans sémantique), les couches de transport non (bande passante supérieure). Vous : 161/163 o, et 64/$N$ o avec le format par lots.
+\item « Que faire si les horloges dérivent et que les coupures durent des jours ? » — Vous : modèle causal pur, objectif $<$ 1~\% de faux rejets sur 7 jours.
+\item « Que faire si un nœud est détruit ou volé ? » — Vous : révocation à horizon + k-gardiens, clé volée expulsée hors ligne, données critiques survivent à la destruction de l'auteur.
+\end{enumerate}
+
+\subsection*{Le risque}
+Être « trop extrême, personne n'en a besoin ». Les trames de 200 octets, 1 kbit/s, coupures multi-jours — c'est un scénario de niche. La documentation « Why mx » devra répondre : \textbf{qui a besoin de cela ?} Réponse : secours en zones sinistrées, feux de forêt, robotique d'inspection longue endurance, maritime, mines, chantiers isolés. Scénarios réels, mais pas marchés de masse.
+
+\subsection*{La bonne nouvelle}
+Vous n'aurez pas besoin de vous battre avec les middlewares propriétaires, Ditto ou Zenoh. Votre créneau est « la couche de convergence de données pour les pires conditions réseau » — un créneau que les couches de transport ne veulent pas, que Ditto ne peut pas, et que Zenoh ne fait pas.
+
+% ============================================================
+\section{La brique \texttt{mx-mesh} : valeur ajoutée ou redondance ?}
+
+\subsection{Le maillage existe déjà en Europe et en open source}
+
+\begin{itemize}[leftmargin=1.5em]
+\item \textbf{MeshCore} : C++, MIT, routage multi-sauts LoRa, 64 sauts, firmware Companion/Repeater/Room Server.
+\item \textbf{Reticulum} : pile réseau complète, indépendante d'IP, X25519 + Ed25519 + AES, liaison chiffrée en 3 paquets / 297 octets, routage multi-sauts auto-configuré.
+\item \textbf{Beechat} : maillage post-IP zero-trust.
+\item \textbf{JET Connectivity} : 5G mesh souveraine pour environnements contestés.
+\end{itemize}
+
+\subsection{Où se situe la valeur ajoutée}
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{3.5cm} p{5cm} p{5cm}}
+\toprule
+ & \textbf{MeshCore / Reticulum} & \textbf{\texttt{mx} + \texttt{mx-mesh}} \\
+\midrule
+Unité de transport & Paquets / messages & \textbf{Opérations signées (Ed25519 par op)} \\
+Sémantique de convergence & Aucune & \textbf{DAG + CRDT + priorité Flash + k-gardiens} \\
+Modèle temporel & Non spécifié & \textbf{Conçu pour horloges non synchronisées} \\
+Révocation & Non spécifiée & \textbf{Révocation à horizon} \\
+Contrainte de taille & Non ciblée & \textbf{Budget de 200 octets} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{La valeur ajoutée} : MeshCore et Reticulum résolvent « comment les paquets circulent », mais ne se soucient pas de « quelle est la relation causale entre les opérations », « comment fusionner sans conflit », « comment garantir que les alertes urgentes passent en premier ». Un nœud \texttt{mx-mesh} doit savoir « cette opération est Flash, son parent causal est sur le nœud C, si B est déconnecté, transmettre d'abord le parent à D, puis D transmettra à B ». \textbf{Le maillage n'est pas seulement un transport, c'est un transport conscient de la sémantique des données.}
+
+\subsection{Le risque : être « un maillage de plus »}
+
+Si \texttt{mx-mesh} ne fait que du routage multi-sauts, de la gestion de voisins, de la retransmission de paquets, la valeur ajoutée est \textbf{proche de zéro} — MeshCore est open source, mature, avec une base d'utilisateurs ; Reticulum est plus complet. Vous ne pouvez pas les battre.
+
+\textbf{Condition de valeur ajoutée} : \texttt{mx-mesh} doit être un maillage conçu pour la sémantique de \texttt{mx}, pas un maillage générique au-dessus duquel on ajoute une couche \texttt{mx}. La logique de routage doit connaître la priorité (Flash $>$ Immediate $>$ Routine), la relation causale (le parent avant l'opération), l'état de révocation (une clé révoquée ne doit plus être routée), le budget de trames (200 octets signifie une surcharge de routage extrêmement faible).
+
+\subsection{Recommandation pratique}
+
+\textbf{Ne construisez pas \texttt{mx-mesh} à partir de zéro.} Utilisez MeshCore ou Reticulum comme transport de base, et construisez \texttt{mx} comme couche sémantique au-dessus. Votre document indique déjà « indépendant du transport (radio, série, UDP, Zenoh, DTN) », ce qui signifie que \texttt{mx} est conçu pour fonctionner au-dessus de n'importe quel transport. \texttt{mx-mesh} devrait être un \textbf{adaptateur de transport conscient de la sémantique}, pas une pile de routage réimplémentée.
+
+Si vous tenez à avoir votre propre maillage, la seule voie viable est : \textbf{\texttt{mx-mesh} ne fait qu'une seule chose — router les opérations \texttt{mx} selon la priorité et la causalité, sans traiter les paquets génériques.} Ainsi, il ne concurrence pas MeshCore/Reticulum, mais les complète.
+
+% ============================================================
+\section{Processus stochastiques et routage probabiliste}
+
+\subsection{Ce qui a été discuté}
+
+La discussion a abordé les processus stochastiques de manière ciblée, dans le cadre du \textbf{routage DTN (Delay-Tolerant Networking)} et du modèle de \textbf{Stochastic Contact Graphs} (graphes de contact stochastiques, IEEE 2026). Chaque contact ne porte plus un temps de début/fin/capacité déterministe, mais une \textbf{loi de probabilité conjointe} (existence, début, fin, capacité), et le routage est formulé comme un problème de \textbf{livraison sous contrainte de probabilité} (chance-constrained deliver-by-deadline).
+
+La littérature associée : BRUF (formulation MDP), LSS (model checking statistique), RUCoP (solution analytique), Q-learning, POMDP. Tous modélisent l'incertitude des contacts comme un \textbf{processus de décision stochastique}.
+
+\subsection{Coût de calcul de la brique supplémentaire}
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{5.5cm} p{4cm} p{4.5cm}}
+\toprule
+\textbf{Élément} & \textbf{Coût} & \textbf{Où il s'exécute} \\
+\midrule
+Génération de routes candidates (CGR déterministe) & 30 ms à 1,27 s & Hors ligne (planificateur) \\
+Évaluation d'une route candidate (Monte-Carlo) & $\sim$0,79 ms, constant & Hors ligne (planificateur) \\
+Sélection SLA complète & 33 ms à 1,31 s & Hors ligne (planificateur) \\
+Résolution de la table de transfert & $<$ 1 µs par décision & En ligne (nœud contraint) \\
+Réparation après défaillance de contact & 0,14 ms (CGR unique) & En ligne (uniquement si défaillance) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Le point clé} : aucune de ces opérations ne s'exécute sur le nœud pendant que le plan est valide. Le plan de transfert résout directement les entrées de la table précalculée, chaque décision prend \textbf{moins d'une microseconde}, et la table ne fait que \textbf{138 à 486 octets} par flux.
+
+\subsection{Impact sur les trames}
+
+L'ajout de cette couche n'exige pas de modifier le format de trame de \texttt{mx} lui-même. Le format de base (161/163 o) peut rester inchangé, mais les trames de contrôle et les champs de métadonnées nécessiteront une extension :
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{p{5cm} p{7cm}}
+\toprule
+\textbf{Élément} & \textbf{Impact sur les trames} \\
+\midrule
+Trames de données (obs/state) & \textbf{Aucun} (si les métadonnées de contact passent par des trames de contrôle) \\
+Métadonnées de contact & \textbf{Nécessite de nouvelles trames de contrôle} ou une extension de 8-16 o des trames de données \\
+Table de transfert & \textbf{Nouveau type de trame de contrôle} (200-500 o), transmise à basse fréquence \\
+Budget de charge utile du palier 1 & Si les métadonnées sont intégrées : 161 o $\rightarrow$

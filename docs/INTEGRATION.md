@@ -62,7 +62,8 @@ fonctionnalité `redb`) est une erreur au démarrage, jamais une valeur ignorée
 theatre = "t1"                     # 1er segment des noms écrits par ce nœud
 cell = "c42"                       # 2e segment
 identity = "/etc/mx/node.key"      # clé privée Ed25519 ; doit exister (voir §9)
-max_clock_drift_ms = 5000          # une opération datée au-delà de maintenant + dérive est rejetée (D-008)
+max_clock_drift_ms = 600000        # une obs datée au-delà de maintenant + dérive est rejetée (D-137)
+max_clock_pull_ms = 5000           # avance maximale prise par l'horloge locale sur un HLC reçu (D-137)
 
 [store]
 backend = "redb"                   # "redb" ou "memory"
@@ -97,7 +98,8 @@ repair_percent = 25                # symboles de réparation en plus des symbole
 |---|---|---|
 | `node.theatre`, `node.cell` | aucun : obligatoires | `[a-z0-9_-]{1,64}` (D-015) |
 | `node.identity` | aucun : obligatoire | fichier lisible par le seul utilisateur du service |
-| `node.max_clock_drift_ms` | 5000 | 0 à 3 600 000 |
+| `node.max_clock_drift_ms` | 600000 (`obs` seulement, D-137) | 0 à 3 600 000 |
+| `node.max_clock_pull_ms` | 5000 (D-137) | 0 à 3 600 000 |
 | `store.backend` | `memory` | `memory`, `redb` |
 | `transport.frame_bytes` | 200 | 200 à 65 535 |
 | `transport.rate_bps` | aucun : obligatoire | > 0 |
