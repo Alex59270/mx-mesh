@@ -97,7 +97,7 @@ fn evaluate_with_format(
     (format, decision)
 }
 
-const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Reformule si ce n'est pas le cas.";
+const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Si ce n'est pas le cas, reformule : passe le corps par `--body-file`, écris les fichiers avec l'outil d'écriture plutôt qu'un heredoc, et sépare `git` et `gh` dans des commandes distinctes.";
 
 /// Filet brut, indépendant de l'analyse des segments : mots du texte entier de la commande,
 /// en minuscules, séparés par tout caractère non alphanumérique. Refuse `gh` avec un mot

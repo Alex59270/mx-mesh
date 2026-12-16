@@ -592,7 +592,7 @@ fn env_chdir_moves_the_effective_cwd_for_paths() {
     }
 }
 
-const SAFETY_NET: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Reformule si ce n'est pas le cas.";
+const SAFETY_NET: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Si ce n'est pas le cas, reformule : passe le corps par `--body-file`, écris les fichiers avec l'outil d'écriture plutôt qu'un heredoc, et sépare `git` et `gh` dans des commandes distinctes.";
 
 #[test]
 fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
@@ -616,6 +616,28 @@ fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
     ] {
         let reason = denied_in_both_formats(cmd, ".");
         assert_eq!(reason, SAFETY_NET, "{cmd}");
+    }
+}
+
+#[test]
+fn safety_net_message_cites_the_legitimate_workarounds() {
+    for cmd in [
+        "gh pr list --json mergedAt",
+        "gh pr create --body 'Merge Danger'",
+        "git merge-base origin/main HEAD && gh pr list",
+    ] {
+        let reason = denied_in_both_formats(cmd, ".");
+        for fragment in [
+            "--body-file",
+            "outil d'écriture",
+            "heredoc",
+            "commandes distinctes",
+        ] {
+            assert!(
+                reason.contains(fragment),
+                "le message doit citer « {fragment} » ({cmd}) : {reason}"
+            );
+        }
     }
 }
 
