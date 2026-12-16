@@ -124,7 +124,7 @@ sur l'hôte les confirme ou les corrige (tranche 4).
 | `unverified_wait_capacity` | 16 | 16 |
 | `parents_wait_capacity` | 64 | 16 |
 | `name_dictionary_capacity` | 1 024 | 64 |
-| `parents_retry_limit` | 3 | 3 |
+| `parents_retry_limit` | 8 | 3 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -139,6 +139,10 @@ sur l'hôte les confirme ou les corrige (tranche 4).
   `unverified_wait_capacity`. Pleins, ils évincent la plus ancienne trame du voisin qui en
   détient le plus (la trame entrante comptée pour son voisin) : un voisin qui inonde
   n'évince que ses propres trames.
+
+Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`,
+`parents_retry_delay`), pas dans le TOML. L'attente est exponentielle avec un aléa dont la
+graine dérive de la clé du nœud ; `parents_retry_seed` ne fait que la décaler.
 
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus

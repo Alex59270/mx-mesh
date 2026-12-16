@@ -5,7 +5,7 @@ use mx_crypto::{op_id, open, open_compressed_proof, open_proof, seal_batch_proof
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
     EngineConfig, Event, FrameBody, FrameBudget, Ingestion, LinkId, Output, ParentsRequest,
-    RetryLimit,
+    RetryLimit, RetrySeed,
 };
 use mx_ports::{EntityUpdate, Frame, Signer, Store};
 use mx_store_mem::MemStore;
@@ -352,16 +352,37 @@ fn by_default_a_request_is_resent_eight_times_before_the_entry_is_abandoned() {
 fn two_nodes_waiting_for_the_same_parent_do_not_resend_at_the_same_instant() {
     let parent = op(0, Vec::new(), 1);
     let child = op(1, vec![op_id(&parent)], 2);
-    let first_resend = |seed: u64| {
-        let mut engine = engine_with(|config| {
-            config.parents_retry_delay = Millis(1_000);
-            config.parents_retry_seed = seed;
-        });
+    let first_resend = |key: u8, offset: u64| {
+        let mut config = EngineConfig::default();
+        config.parents_retry_seed = RetrySeed(offset);
+        let mut engine = Engine::new(
+            MemStore::new(),
+            signer([key; 32]),
+            registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
+            config,
+        );
         deliver(&mut engine, ORIGIN, form_0(&child), NOW);
         due(&engine)
     };
-    assert_ne!(first_resend(1), first_resend(2));
-    assert_eq!(first_resend(1), first_resend(1));
+    assert_ne!(first_resend(9, 0), first_resend(10, 0));
+    assert_eq!(first_resend(9, 0), first_resend(9, 0));
+    assert_ne!(first_resend(9, 0), first_resend(9, 1));
+}
+
+#[test]
+fn with_a_limit_of_three_a_request_is_resent_three_times_then_abandoned() {
+    let mut engine = retrying(3);
+    let parent = op(0, Vec::new(), 1);
+    let child = op(1, vec![op_id(&parent)], 2);
+    deliver(&mut engine, ORIGIN, form_0(&child), NOW);
+    for _ in 0..3 {
+        let at = due(&engine);
+        assert_eq!(tick(&mut engine, at), resent(&parent));
+    }
+    assert_eq!(engine.abandoned(), 0);
+    let last = due(&engine);
+    assert_eq!(tick(&mut engine, last), Output::default());
+    assert_eq!(engine.abandoned(), 1);
 }
 
 #[test]
