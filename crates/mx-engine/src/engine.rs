@@ -138,12 +138,15 @@ impl EngineConfig {
     pub fn class_0() -> Self {
         let sized = |count| NonZeroUsize::new(count).unwrap_or(NonZeroUsize::MIN);
         Self {
+            max_drift: Millis(DEFAULT_MAX_DRIFT_MS),
+            frame_budget: DEFAULT_FRAME_BUDGET,
             name_dictionary_capacity: sized(64),
+            entity_inactivity: DEFAULT_ENTITY_INACTIVITY,
             parents_wait_capacity: sized(16),
             unverified_wait_capacity: sized(16),
             parents_retry_limit: RetryLimit(3),
+            parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             admission: AdmissionConfig::class_0(),
-            ..Self::default()
         }
     }
 }

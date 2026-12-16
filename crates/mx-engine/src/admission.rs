@@ -67,13 +67,14 @@ impl AdmissionConfig {
     /// résolution.
     #[must_use]
     pub fn class_0() -> Self {
-        let unlimited = Self::default();
         Self {
             max_verifs_per_tick: VerifsPerTick::new(3),
-            max_resolution_tries: ResolutionTries::new(4).unwrap_or(unlimited.max_resolution_tries),
+            max_resolution_tries: CLASS_0_TRIES,
         }
     }
 }
+
+const CLASS_0_TRIES: ResolutionTries = ResolutionTries(NonZeroUsize::MIN.saturating_add(3));
 
 const MAX_TRIES: NonZeroUsize = match NonZeroUsize::new(MAX_RESOLUTION_TRIES) {
     Some(tries) => tries,

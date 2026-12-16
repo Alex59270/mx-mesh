@@ -33,15 +33,22 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     )
 }
 
-fn obs_frame(offset: u64) -> Frame {
+fn obs_op(offset: u64) -> Operation {
     let entity = format!("/t1/c42/obs/track/t{offset}");
-    let op = obs_at(
+    obs_at(
         REFERENCE_SEED,
         &entity,
         REFERENCE_HLC + offset,
         vec![0x22; 8],
-    );
-    encode_envelope_frame(&sealed(&op, REFERENCE_SEED), 400).expect("tient")
+    )
+}
+
+fn obs_id(offset: u64) -> OpId {
+    op_id(&obs_op(offset))
+}
+
+fn obs_frame(offset: u64) -> Frame {
+    encode_envelope_frame(&sealed(&obs_op(offset), REFERENCE_SEED), 400).expect("tient")
 }
 
 fn state(offset: u64, parents: Vec<OpId>) -> Operation {
@@ -169,23 +176,20 @@ fn a_neighbour_flooding_the_unverified_buffer_only_evicts_its_own_frames() {
     );
 }
 
-/// Remplit le tampon (capacité 4) de `fillers` (pair, décalage), puis `arrival` y ajoute une
-/// trame ; rend les décalages dont l'enfant est encore en attente.
-fn survivors(fillers: [(u64, u64); 4], arrival: (u64, u64)) -> Vec<u64> {
+/// Remplit le tampon de `capacity` places de `fillers` (pair, décalage), puis `arrival` y
+/// ajoute une trame ; rend les décalages dont l'enfant est encore en attente.
+fn survivors(capacity: usize, fillers: &[(u64, u64)], arrival: (u64, u64)) -> Vec<u64> {
     let mut engine = engine_with(|config| {
-        config.unverified_wait_capacity = NonZeroUsize::new(4).expect("non nul");
+        config.unverified_wait_capacity = NonZeroUsize::new(capacity).expect("non nul");
     });
-    let families: Vec<(u64, (Operation, Operation))> = fillers
+    let sent: Vec<(u64, u64)> = fillers.iter().copied().chain([arrival]).collect();
+    let families: Vec<(u64, (Operation, Operation))> = sent
         .iter()
-        .chain([&arrival])
         .map(|&(_, offset)| (offset, parent_and_child(offset)))
         .collect();
-    for (&(link, _), (_, (_, child))) in fillers.iter().chain([&arrival]).zip(&families) {
-        deliver_from(
-            &mut engine,
-            LinkId(u32::try_from(link).expect("petit")),
-            form_3(child),
-        );
+    for (&(link, _), (_, (_, child))) in sent.iter().zip(&families) {
+        let link = LinkId(u32::try_from(link).expect("petit"));
+        deliver_from(&mut engine, link, form_3(child));
     }
     let mut kept = Vec::new();
     for (offset, (parent, child)) in &families {
@@ -199,14 +203,22 @@ fn survivors(fillers: [(u64, u64); 4], arrival: (u64, u64)) -> Vec<u64> {
 
 #[test]
 fn on_a_tie_the_arriving_neighbour_evicts_itself_first() {
-    let fill = [(2, 1), (1, 2), (2, 3), (1, 4)];
-    assert_eq!(survivors(fill, (1, 5)), vec![1, 3, 4, 5]);
+    assert_eq!(
+        survivors(3, &[(2, 1), (1, 2), (2, 3)], (1, 4)),
+        vec![1, 3, 4]
+    );
 }
 
 #[test]
 fn a_new_neighbour_evicts_the_oldest_frame_of_the_tied_heaviest() {
     let fill = [(2, 1), (1, 2), (2, 3), (1, 4)];
-    assert_eq!(survivors(fill, (3, 5)), vec![2, 3, 4, 5]);
+    assert_eq!(survivors(4, &fill, (3, 5)), vec![2, 3, 4, 5]);
+}
+
+#[test]
+fn a_new_neighbour_among_single_holders_still_evicts_the_oldest_frame() {
+    let fill = [(1, 1), (2, 2), (3, 3), (4, 4)];
+    assert_eq!(survivors(4, &fill, (5, 5)), vec![2, 3, 4, 5]);
 }
 
 fn colliding_seed(counter: u32) -> [u8; 32] {
@@ -288,6 +300,7 @@ fn a_resolution_limit_above_the_protocol_ceiling_is_not_a_setting() {
 fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimited() {
     let profile = EngineConfig::class_0();
     assert_eq!(profile.name_dictionary_capacity.get(), 64);
+    assert_eq!(profile.max_drift, EngineConfig::default().max_drift);
     assert_eq!(profile.parents_wait_capacity.get(), 16);
     assert_eq!(profile.unverified_wait_capacity.get(), 16);
     assert_eq!(profile.parents_retry_limit, RetryLimit(3));
@@ -346,4 +359,23 @@ fn a_parents_request_is_answered_without_spending_the_budget() {
     let output = deliver_from(&mut engine, LinkId(2), frame);
     assert!(output.ingestions.is_empty());
     assert!(matches!(output.actions.as_slice(), [Action::Send { .. }]));
+}
+
+#[test]
+fn a_burst_beyond_the_unverified_capacity_loses_the_oldest_deferred_frames() {
+    let mut engine = engine_with(|config| {
+        config.admission.max_verifs_per_tick = VerifsPerTick::new(1);
+        config.unverified_wait_capacity = NonZeroUsize::new(4).expect("non nul");
+    });
+    let ids: Vec<OpId> = (0..7).map(obs_id).collect();
+    for offset in 0..7 {
+        deliver_from(&mut engine, LinkId(1), obs_frame(offset));
+    }
+    assert_eq!(engine.evicted(), 2);
+    let mut verified = Vec::new();
+    for at in 1..=5 {
+        verified.extend(inserted_ids(&tick(&mut engine, NOW.0 + at)));
+    }
+    assert_eq!(verified, ids[3..7].to_vec());
+    assert_eq!(stored(engine.store()), 5);
 }
