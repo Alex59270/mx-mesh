@@ -2566,7 +2566,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-121 : listes blanches de `mx-dag` et `mx-engine` ; `mx-store-mem` en dépendance de test
 
-- **Statut** : acceptée (2026-12-08, relecture de la PR #163, choix de l'utilisateur)
+- **Statut** : acceptée (2026-12-08, relecture de la PR #163, choix de l'utilisateur) ; amendée
+  par D-149
 - **Contexte** : D-035 donne une ligne de liste blanche par crate du cœur ; `mx-engine` déclare
   ses premières dépendances avec #154, `mx-dag` avec #155. Ses tests utilisaient un double écrit à
   la main du port `Store`, car la liste blanche de test n'admet que `proptest` (et `criterion` dans
@@ -3297,5 +3298,5 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     valides.
 - **Alternatives écartées** : fusionner le code dans `mx-engine` (contraire au module profond
   `mx-crdt` du PRD #229, qui se teste seul par son API publique).
-- **Conséquences** : amende D-121 ; `xtask` (`check-deps`) est aligné par #235 ; le corps de
-  D-121 et sa ligne de statut restent inchangés tant que D-149 est proposée.
+- **Conséquences** : amende D-121 (sa ligne de statut le dit, D-112) ; `xtask` (`check-deps`) est
+  aligné par #235.
