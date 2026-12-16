@@ -228,9 +228,12 @@ node.run().await?; // jusqu'à node.shutdown()
 - **En partie tranché (Q-1)** : l'exclusion de la clé d'un nœud perdu ou capturé passe par
   le registre de clés (enrôlement et révocation signés par une clé d'administration de
   l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
-  tranche 1 et branché dans le moteur aux tranches 3 à 5. Reste ouvert : qui a le droit
-  d'écrire sous quel préfixe (`AccessPolicy`, tranche 5). D'ici là, toute clé enrôlée peut
-  écrire partout : ne déployez pas hors d'un réseau de confiance.
+  tranche 1 et branché dans le moteur aux tranches 3 à 5. À partir de la tranche 4, une
+  révocation retire aussi les écritures déjà reçues au-delà de l'horizon, et elles ne sont plus
+  relayées (D-028, D-138) : une entité `obs` dont la dernière valeur est retirée **n'a plus de
+  valeur** jusqu'à la prochaine `obs` admise, et l'hôte reçoit ce changement. Reste ouvert :
+  qui a le droit d'écrire sous quel préfixe (`AccessPolicy`, tranche 5). D'ici là, toute clé
+  enrôlée peut écrire partout : ne déployez pas hors d'un réseau de confiance.
 
 ### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)
 

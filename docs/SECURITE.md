@@ -60,21 +60,24 @@ que mx fait, ce qui est reporté.
   `ed25519-dalek` est écrite (L-8).
 - **Statut.** Traitée (tranches 1 et 2).
 
-## M-5 : horloge avancée ou dérive HLC sur partition longue (R-7 ; L-4, D-022, D-090)
+## M-5 : horloge avancée ou dérive HLC sur partition longue (R-7 ; L-4, D-022, D-090, D-137)
 
 - **Menace.** Un nœud dont l'horloge avance fortement peut gagner les arbitrages LWW concurrents
   ou entraîner l'horloge logique de ses voisins ; à l'inverse, un rejet dur `+5 s` exclut les
   nœuds honnêtes sans GPS/NTP dès 1,45 jour de partition et bloque descendants DAG comme
   révocations (`docs/RESULTATS.md`, `docs/LIMITES.md` §L-4).
-- **Parade retenue.** Plafond de dérive en T1–T3 (D-022), refonte prévue au cadrage T4 : zéro
-  rejet `DriftExceeded` sur `state` et `_mx`, plafond d'entraînement local `max_clock_pull`
-  (empêche la contagion HLC), ordre causal du DAG prioritaire sur l'HLC dans `mx-crdt`, fenêtre
-  future large configurable sur `obs`, et proposition d'horizon admin fondée sur le dernier HLC
-  observé de la clé.
-- **Reporté.** Implémentation en tranche 4 ; estimation relative d'horloge par médiane des
-  voisins en option en tranche 11 (`mx-link`). Risque résiduel accepté sur un arbitrage LWW
-  strictement concurrent jusqu'à écrasement causal ou révocation.
-- **Statut.** Partiellement traitée ; refonte planifiée en tranche 4.
+- **Parade retenue (D-137, cadrage T4).** Aucun plafond de dérive sur `state` et `_mx` : leur
+  admission ne dépend plus de l'horloge locale, et l'ordre causal du DAG prime sur l'HLC dans
+  `mx-crdt`. Plafond de dérive des `obs` de 10 min, configurable. Plafond de tirage de l'horloge
+  locale (`max_clock_pull`, 5 s par défaut) contre la contagion, avec un compteur d'anomalie par
+  auteur.
+- **Reporté.** Implémentation en tranche 4. Piste non décidée : un outil d'administration qui
+  propose l'horizon de révocation d'après le dernier HLC observé de la clé
+  (`docs/recherche/reflexion-post-t3.md` §2B). Estimation relative d'horloge par médiane des
+  voisins, en option en tranche 11 (`mx-link`). Risque résiduel accepté (D-137) : un nœud compromis
+  non révoqué peut avancer son HLC pour gagner un départage strictement concurrent sur `state`,
+  ou une `obs` dans la fenêtre de 10 min.
+- **Statut.** Règle décidée (D-137) ; implémentation en tranche 4.
 
 ## M-6 : absence de contrôle d'accès par préfixe (R-8 ; Q-1, D-026 à D-029)
 
