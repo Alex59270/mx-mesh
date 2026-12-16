@@ -55,23 +55,16 @@ impl Merged {
         if self.states.contains_key(entity) {
             return Ok(());
         }
-        let dag = JournalCausality(store);
-        let state = match entity.class() {
-            DataClass::State if !store.heads(entity)?.is_empty() => {
-                let mut held = Vec::new();
-                for id in store.entity_ops(entity)? {
-                    held.extend(store.get(&id)?);
-                }
-                EntityState::rebuild(entity, held.iter().map(Entry::of), &dag)?
+        let state = if entity.class() == DataClass::State {
+            let mut held = Vec::new();
+            for id in store.entity_ops(entity)? {
+                held.extend(store.get(&id)?);
             }
-            DataClass::Obs => {
-                let mut state = EntityState::new(entity).map_err(StateError::from)?;
-                if let Some(latest) = store.latest_obs(entity)? {
-                    state.apply(&Entry::of(&latest), &dag)?;
-                }
-                state
-            }
-            _ => EntityState::new(entity).map_err(StateError::from)?,
+            EntityState::rebuild(entity, held.iter().map(Entry::of), &JournalCausality(store))?
+        } else {
+            // Le journal ne garde que la dernière `obs`, que toute `obs` nouvelle supplante : partir
+            // de l'état vide donne les mêmes mises à jour.
+            EntityState::new(entity).map_err(StateError::from)?
         };
         self.states.insert(entity.clone(), state);
         Ok(())
