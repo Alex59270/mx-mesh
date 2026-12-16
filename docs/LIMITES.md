@@ -501,8 +501,8 @@ le budget (L-1) et sur le chiffrement (L-2).
 |---|---|---|
 | p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche ; pas stable, LoRa non livré |
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
-| Meshtastic | diffusion LoRa signée, 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0) : médiane 93 o, pire cas 193 o (note N1, 2026-12-15) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
-| Reticulum | maillage chiffré bas débit | licence de l'implémentation Python avec restrictions d'usage ; `reticulum-rs` annoncé sous MIT : à vérifier sur les fichiers LICENSE (avis divergents, étude du 2026-12-15) |
+| Meshtastic | diffusion LoRa signée, 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0, plafond 225 o ; médiane de 93 o citée par la note N1, non confirmée sur la page du SDK, 2026-12-16) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
+| Reticulum | maillage chiffré bas débit | « Reticulum License » à restrictions d'usage (pas d'usage nuisible, pas de jeux de données d'IA) ; `reticulum-rs` sous EPL-2.0 ou GPL-2.0+, interopérabilité non établie (vérifié le 2026-12-16) |
 | Ditto | CRDT pair à pair, chiffrement (sources commerciales) | fermé |
 | Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
 

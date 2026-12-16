@@ -44,8 +44,8 @@ Types de preuve : **R** fait du dépôt · **X** source externe · **M** mesure 
    `answer` qui ignore l'horizon de révocation, `obs` détruite par `MemStore`, `MemStore::heads`
    en O(K). Voir §C.
 5. **Signal stratégique** (N1) : pour le pilote 1 (secours ATAK), le substitut existe et est
-   ouvert. Meshtastic et son TAKPacket-SDK font tenir du CoT en 93 o en médiane, 193 o au pire
-   (GPL-3.0). La différence défendable de mx tient à la convergence après partition, à la
+   ouvert. Meshtastic et son TAKPacket-SDK (GPL-3.0) font tenir du CoT sous un plafond de 225 o
+   (médiane de 93 o selon N1, non confirmée : voir §I). La différence défendable de mx tient à la convergence après partition, à la
    révocation à horizon et à la garde, c'est-à-dire aux tranches 4 à 6, pas encore livrées. Le
    besoin d'un intégrateur n'est pas prouvé (D-097, D-132). Piste à discuter, non décidée :
    assumer mx comme couche de confiance et de convergence au-dessus d'un maillage existant, ce qui
@@ -59,7 +59,7 @@ Types de preuve : **R** fait du dépôt · **X** source externe · **M** mesure 
 | P02 | Piste 2 : abandonner l'HLC pour un modèle causal pur ou une horloge vectorielle bornée | N4, N5 : abandon incompatible (HLC dans l'`OpId`, `SyncKey`, D-028). Horloge vectorielle ≥ 250 o à 50 nœuds (E). Levée du rejet sur `state`/`_mx` : sous conditions ; `max_clock_pull` : à étudier | Règle à décider en T4 (D-090), déjà dans la ligne T4 du PLAN. Faux rejets à ±20 ppm : 3,3 % des paires à 2 j, 13,3 % à 3 j, 37,1 % à 10 j | R, M, E | Incompatible (abandon) ; déjà décidé (levée) | T4 |
 | P03 | Piste 3 : format v2 « lot-first » | N3 : incompatible (forme 5 à N = 10 : 301 o). N4 : décidé ou à différer. N6 : le gain est une politique d'émission. Lots : 36 o/op à N = 10 contre 97 o | Formes 1, 2, 4, 5 déjà au format, jamais émises (R). Lots sur liens ≥ 1 000 o (D-130) ; unitaire par défaut (D-018) | R, M, E | Incompatible (format) ; à étudier (émission) | T5 ou T6 |
 | P04 | Piste 4 : borner la croissance CRDT (10 000 ops, 50 nœuds, 30 %) | N5 : aucune borne démontrable avant la purge ; mesure partielle en T4 avec oracle ; protocole E1 à E5, critères S1 à S5. N6 : l'artefact `heads` fausse une mesure sur une entité | Mesure T4 du PLAN : delta contre état complet, 1 000 entités seulement. R-10, L-5 | R, M, O | Sous conditions (mesure) ; à différer (borne) | T4 ; T7a |
-| P05 | Piste 5 : E2E DCGKA ou BeeKEM dès la v1 si < 30 o/op | N3 : incompatible ; le seuil ignore le plan de contrôle (≈ 1,6 Ko par événement à 20 membres, E), la confidentialité persistante et la fusion par les relais. N4 : à différer | D-089, D-108, E2E en T15 (D-133, D-134). `p2panda-encryption` non audité (X) | R, X, E, O | Incompatible (v1) ; à différer | T15 |
+| P05 | Piste 5 : E2E DCGKA ou BeeKEM dès la v1 si < 30 o/op | N3 : incompatible ; le seuil ignore le plan de contrôle (≈ 1,6 Ko par événement à 20 membres, E), la confidentialité persistante et la fusion par les relais. N4 : à différer | D-089, D-108, E2E en T15 (D-133, D-134). audit de `p2panda-encryption` incertain (X, §I) | R, X, E, O | Incompatible (v1) ; à différer | T15 |
 | P06 | Piste 6 : fusionner des crates, 12 au maximum | N4, N6 : 18 crates, 15 après fusions, 18 avec les crates prévues. Coût certain, gain non mesuré | D-129 ; revue d'architecture (D-052) | R, O | Insuffisamment étayé (12) ; à différer | Post-T6 |
 | P07 | Piste 7 : README « Why mx » | N1, N4 : seulement le livré et mesuré, le reste « prévu (Tn) » | `pack-business-model-mx.md` §2 ; D-136 | R, O | Sous conditions | Après les preuves de besoin |
 | P08 | Piste 8 : Docker Compose avant T4 | N4, N6 : coût élevé, gain nul sans nœud réel | D-133 : Docker en T9a | R, O | À différer | T9a |
@@ -106,7 +106,7 @@ Types de preuve : **R** fait du dépôt · **X** source externe · **M** mesure 
 | D-134 en mode XChaCha : `obs` de 161 o + 42 o dépasse le palier 1 | N3 | Oui | T8 |
 | D-134 ne coupe pas une session Noise à la révocation ; rotation PSK et partition longue | N3 | Oui | T8 |
 | « TAK Protobuf v2 » (D-130, D-133) désigne le format Meshtastic (GPL) ; le protocole officiel est « TAK Protocol Version 1 » | N1 | Non | T9a (#179) |
-| Docs de recherche : « `p2panda-encryption` audité » est faux ; licence de Reticulum à revoir | N1 | Non | Veille |
+| Docs de recherche : audit de `p2panda-encryption` non établi ; licence de Reticulum à revoir | N1 | Oui (§I) | Veille |
 
 ## D. Recommandations par tranche
 
@@ -207,5 +207,28 @@ immédiat), D-139 (ajout gagnant), D-140 (index des têtes, tests de convergence
 courbe de croissance ; L-5 renvoyée au cadrage T7a), D-141 (8 relances, attente exponentielle avec
 aléa), D-142 (profil de classe 0 en T4), D-143 (preuve du besoin avant le cadrage T6). La veille de
 `docs/LIMITES.md` a été corrigée (Meshtastic, Reticulum) ; l'ambiguïté « TAK Protobuf v2 » est
-signalée dans #179. Restent ouverts pour les cadrages suivants : les arbitrages 6 à 11, 13, 15 et 16
-de §E.
+signalée dans #179.
+
+Le même jour, les arbitrages restants de §E et les propositions P12, P13, P16 et P17 ont été
+tranchés : D-144 (mx couche de confiance et de convergence au-dessus des transports, ne route pas ;
+vitrine T9a comparative), D-145 (E2E en T15, prototype de coût complet après T6), D-146 (page
+« Why mx » limitée au livré), D-147 (lots en T6, contrôles du lien en T8, crates après T6,
+vecteurs en T9a), D-148 (prototype MeshCore et expérience stochastique après T6, scénarios après
+D-143, document source archivé sans autorité). **Aucun arbitrage de §E ne reste ouvert.**
+
+## I. Vérification des faits contestés (2026-12-16)
+
+Un agent a relu les sources primaires des points du §C sur lesquels les notes divergeaient.
+
+| Fait | Résultat | Source |
+|---|---|---|
+| Licence de Reticulum (Python) | « Reticulum License » à restrictions d'usage : pas d'usage nuisible, pas de jeux de données d'IA ; date du texte actuel non établie | `github.com/markqvist/Reticulum`, fichier LICENSE |
+| Licence de `reticulum-rs` | **EPL-2.0 ou GPL-2.0+**, pas MIT (N1 se trompait) ; parité visée avec Reticulum 1.5.2, interopérabilité non déclarée | `docs.rs/crate/reticulum-rs` |
+| Licence de MeshCore | MIT ; charge utile maximale non trouvée | `github.com/meshcore-dev/MeshCore` |
+| Dhava | existe : paquet PyPI `dhava` 0.1.0, moteur de synchronisation DDIL, Apache-2.0 (N4 se trompait) | `pypi.org/pypi/dhava/json` |
+| `scgraph` | existe (miroir GitHub du dépôt GitLab) ; 1,3 s de sélection de route sur 14 640 contacts, millisecondes non revendiquées (N2 confirmé) | `github.com/juanfraire/scgraph` |
+| TAKPacket-SDK | GPL-3.0 et plafond de 225 o confirmés ; **la médiane de 93 o n'apparaît pas** sur la page | `meshtastic.github.io/TAKPacket-SDK` |
+| Audit de `p2panda-encryption` 0.5.1 | la mention « not yet received a security audit » n'a **pas** été retrouvée : point incertain | `docs.rs/p2panda-encryption/0.5.1` |
+
+Conséquence pour un adaptateur hors IP : MeshCore (MIT) est le seul candidat dont la licence ne pose
+pas de question ; Reticulum et `reticulum-rs` imposent des contraintes de licence à examiner.
