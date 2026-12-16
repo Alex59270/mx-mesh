@@ -5,7 +5,7 @@ use mx_sim::{Simulation, TraceEntry};
 use mx_transport_sim::{LinkParams, Permille};
 
 const ENTITY: &str = "/t1/c42/state/track/7f3a";
-const SEEDS: u64 = 10;
+const SEEDS: u64 = 20;
 const CHAIN: u8 = 12;
 const LOSS: u16 = 300;
 
@@ -25,9 +25,7 @@ fn chain_ids(sim: &Simulation, node: usize) -> Vec<OpId> {
         .collect()
 }
 
-fn run(seed: u64, retry_limit: u32) -> Outcome {
-    let mut config = EngineConfig::default();
-    config.parents_retry_limit = RetryLimit(retry_limit);
+fn run(seed: u64, config: EngineConfig) -> Outcome {
     let mut sim = Simulation::with_config(seed, 2, config).expect("simulation");
     let link = LinkParams {
         latency: Millis(5),
@@ -78,10 +76,10 @@ fn run(seed: u64, retry_limit: u32) -> Outcome {
 }
 
 #[test]
-fn every_op_with_a_received_descendant_ends_up_received_at_30_percent_loss_on_10_seeds() {
+fn every_op_with_a_received_descendant_ends_up_received_at_30_percent_loss_by_default() {
     let mut recovered = 0;
     for seed in 1..=SEEDS {
-        let outcome = run(seed, 8);
+        let outcome = run(seed, EngineConfig::default());
         assert!(
             outcome.missing.is_empty(),
             "graine {seed} : opérations jamais reçues {:?}",
@@ -97,6 +95,8 @@ fn every_op_with_a_received_descendant_ends_up_received_at_30_percent_loss_on_10
 
 #[test]
 fn without_retries_some_op_with_a_received_descendant_stays_missing() {
-    let violated = (1..=SEEDS).any(|seed| !run(seed, 0).missing.is_empty());
+    let mut config = EngineConfig::default();
+    config.parents_retry_limit = RetryLimit(0);
+    let violated = (1..=SEEDS).any(|seed| !run(seed, config).missing.is_empty());
     assert!(violated, "le scénario ne détecte pas l'absence de relance");
 }

@@ -124,6 +124,14 @@ fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
     seed
 }
 
+/// Graine d'aléa des relances d'un nœud, dérivée de sa clé : distincte d'un nœud à l'autre sans
+/// toucher au flux de la perte.
+fn retry_seed_of(key: &PublicKey) -> u64 {
+    let mut word = [0; 8];
+    word.copy_from_slice(&key.0[..8]);
+    u64::from_le_bytes(word)
+}
+
 fn enrolment(admin: &Ed25519Signer, target: &PublicKey) -> Result<VerifiedOp, SimError> {
     let (name, payload) = mx_registry::enrolment(THEATRE, target)?;
     let op = Operation::new(
@@ -204,6 +212,8 @@ impl Simulation {
             .collect::<Result<Vec<_>, _>>()?;
         let mut built = Vec::with_capacity(nodes);
         for (signer, key) in signers.into_iter().zip(keys) {
+            let mut config = config;
+            config.parents_retry_seed ^= retry_seed_of(&key);
             let mut registry = Registry::new(THEATRE, [admin.public_key()])?;
             for op in &enrolments {
                 registry.admit(op)?;

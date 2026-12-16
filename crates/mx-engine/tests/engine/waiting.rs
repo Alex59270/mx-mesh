@@ -242,21 +242,36 @@ fn resent(parent: &Operation) -> Output {
     }
 }
 
+fn due(engine: &TestEngine) -> u64 {
+    engine.next_deadline().expect("échéance").0
+}
+
+/// L'échéance suivante tombe entre `from + delay` et `from + delay + delay / 2` (aléa inclus).
+fn assert_due_in_window(engine: &TestEngine, from: u64, delay: u64) {
+    let due = due(engine);
+    assert!(
+        (from + delay..=from + delay + delay / 2).contains(&due),
+        "échéance {due} hors de la fenêtre après {from} + {delay}"
+    );
+}
+
 #[test]
-fn a_request_without_answer_is_resent_at_the_tick_after_the_delay_and_the_delay_doubles() {
+fn a_request_without_answer_is_resent_at_the_due_tick_and_the_delay_doubles() {
     let mut engine = retrying(3);
     let parent = op(0, Vec::new(), 1);
     let child = op(1, vec![op_id(&parent)], 2);
-    let start = NOW.0;
     deliver(&mut engine, ORIGIN, form_0(&child), NOW);
-    assert_eq!(tick(&mut engine, start + DELAY - 1), Output::default());
-    assert_eq!(tick(&mut engine, start + DELAY), resent(&parent));
-    let second = start + DELAY + 2 * DELAY;
-    assert_eq!(tick(&mut engine, second - 1), Output::default());
-    assert_eq!(tick(&mut engine, second), resent(&parent));
-    let third = second + 4 * DELAY;
-    assert_eq!(tick(&mut engine, third - 1), Output::default());
-    assert_eq!(tick(&mut engine, third), resent(&parent));
+    let mut from = NOW.0;
+    let mut delay = DELAY;
+    for _ in 0..3 {
+        assert_due_in_window(&engine, from, delay);
+        let at = due(&engine);
+        assert_eq!(tick(&mut engine, at - 1), Output::default());
+        assert_eq!(tick(&mut engine, at), resent(&parent));
+        from = at;
+        delay *= 2;
+    }
+    assert_due_in_window(&engine, from, delay);
 }
 
 #[test]
@@ -264,15 +279,17 @@ fn after_the_last_retry_the_entry_is_abandoned_and_counted() {
     let mut engine = retrying(2);
     let parent = op(0, Vec::new(), 1);
     let child = op(1, vec![op_id(&parent)], 2);
-    let start = NOW.0;
     deliver(&mut engine, ORIGIN, form_0(&child), NOW);
-    tick(&mut engine, start + DELAY);
-    tick(&mut engine, start + 3 * DELAY);
+    for _ in 0..2 {
+        let at = due(&engine);
+        tick(&mut engine, at);
+    }
     assert_eq!(engine.abandoned(), 0);
-    let last = start + 7 * DELAY;
+    let last = due(&engine);
     assert_eq!(tick(&mut engine, last - 1), Output::default());
     assert_eq!(tick(&mut engine, last), Output::default());
     assert_eq!(engine.abandoned(), 1);
+    assert_eq!(engine.next_deadline(), None);
     assert_eq!(tick(&mut engine, last + 8 * DELAY), Output::default());
     assert_eq!(engine.abandoned(), 1);
     let output = deliver(&mut engine, ORIGIN, form_0(&parent), NOW);
@@ -284,16 +301,14 @@ fn the_next_deadline_is_the_next_retry_due() {
     let mut engine = retrying(1);
     let parent = op(0, Vec::new(), 1);
     let child = op(1, vec![op_id(&parent)], 2);
-    let start = NOW.0;
     assert_eq!(engine.next_deadline(), None);
     deliver(&mut engine, ORIGIN, form_0(&child), NOW);
-    assert_eq!(engine.next_deadline(), Some(UnixMillis(start + DELAY)));
-    tick(&mut engine, start + DELAY + 30);
-    assert_eq!(
-        engine.next_deadline(),
-        Some(UnixMillis(start + DELAY + 30 + 2 * DELAY))
-    );
-    tick(&mut engine, start + 3 * DELAY + 30);
+    assert_due_in_window(&engine, NOW.0, DELAY);
+    let first = due(&engine);
+    tick(&mut engine, first + 30);
+    assert_due_in_window(&engine, first + 30, 2 * DELAY);
+    let second = due(&engine);
+    tick(&mut engine, second);
     assert_eq!(engine.next_deadline(), None);
 }
 
@@ -303,15 +318,50 @@ fn the_next_deadline_is_the_earliest_of_the_waiting_entries() {
     let first = op(0, vec![OpId([1; 32])], 1);
     let second = op(1, vec![OpId([2; 32])], 2);
     deliver(&mut engine, ORIGIN, form_0(&first), NOW);
+    let after_first = due(&engine);
+    assert_due_in_window(&engine, NOW.0, DELAY);
     deliver(&mut engine, ORIGIN, form_0(&second), UnixMillis(NOW.0 + 50));
-    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + DELAY)));
+    assert!(due(&engine) <= after_first);
+    let earliest = due(&engine);
     deliver(
         &mut engine,
         ORIGIN,
         form_0(&op(2, Vec::new(), 0)),
         UnixMillis(NOW.0 + 60),
     );
-    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + DELAY)));
+    assert_eq!(due(&engine), earliest);
+}
+
+#[test]
+fn by_default_a_request_is_resent_eight_times_before_the_entry_is_abandoned() {
+    let mut engine = node();
+    let parent = op(0, Vec::new(), 1);
+    let child = op(1, vec![op_id(&parent)], 2);
+    deliver(&mut engine, ORIGIN, form_0(&child), NOW);
+    for _ in 0..8 {
+        let at = due(&engine);
+        assert_eq!(tick(&mut engine, at), resent(&parent));
+    }
+    assert_eq!(engine.abandoned(), 0);
+    let last = due(&engine);
+    assert_eq!(tick(&mut engine, last), Output::default());
+    assert_eq!(engine.abandoned(), 1);
+}
+
+#[test]
+fn two_nodes_waiting_for_the_same_parent_do_not_resend_at_the_same_instant() {
+    let parent = op(0, Vec::new(), 1);
+    let child = op(1, vec![op_id(&parent)], 2);
+    let first_resend = |seed: u64| {
+        let mut engine = engine_with(|config| {
+            config.parents_retry_delay = Millis(1_000);
+            config.parents_retry_seed = seed;
+        });
+        deliver(&mut engine, ORIGIN, form_0(&child), NOW);
+        due(&engine)
+    };
+    assert_ne!(first_resend(1), first_resend(2));
+    assert_eq!(first_resend(1), first_resend(1));
 }
 
 #[test]

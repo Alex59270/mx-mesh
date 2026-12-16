@@ -62,7 +62,7 @@ pub const DEFAULT_UNVERIFIED_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::n
 pub struct RetryLimit(pub u32);
 
 /// Nombre de relances par défaut avant l'abandon d'une opération en attente.
-pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(3);
+pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(8);
 
 /// Délai par défaut avant la première relance d'une demande de parents.
 pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
@@ -107,10 +107,14 @@ pub struct EngineConfig {
     pub unverified_wait_capacity: NonZeroUsize,
     /// Relances d'une demande de parents sans réponse, avant l'abandon de l'opération.
     pub parents_retry_limit: RetryLimit,
-    /// Délai avant la première relance ; il double à chaque relance.
+    /// Délai avant la première relance ; il double à chaque relance, plus un aléa d'au plus la
+    /// moitié du délai.
     pub parents_retry_delay: Millis,
     /// Réglages d'admission d'un nœud contraint.
     pub admission: AdmissionConfig,
+    /// Graine de l'aléa des relances, fournie par l'appelant : le cœur ne tire aucun hasard
+    /// lui-même. Deux nœuds voisins doivent recevoir des graines différentes.
+    pub parents_retry_seed: u64,
 }
 
 impl Default for EngineConfig {
@@ -126,6 +130,7 @@ impl Default for EngineConfig {
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             admission: AdmissionConfig::default(),
+            parents_retry_seed: 0,
         }
     }
 }
@@ -148,6 +153,7 @@ impl EngineConfig {
             parents_retry_limit: RetryLimit(3),
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             admission: AdmissionConfig::class_0(),
+            parents_retry_seed: 0,
         }
     }
 }
@@ -340,6 +346,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 config.unverified_wait_capacity,
                 config.parents_retry_limit,
                 config.parents_retry_delay,
+                config.parents_retry_seed,
             ),
             verifs_spent: 0,
             reopen_blocked: false,
