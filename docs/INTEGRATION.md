@@ -111,6 +111,34 @@ repair_percent = 25                # symboles de réparation en plus des symbole
 Les valeurs par défaut et les bornes sont provisoires ; elles seront ajustées par les
 mesures des tranches 5 et 6.
 
+### Profil de classe 0 (`EngineConfig::class_0()`)
+
+Réglages du moteur, pas encore des clés TOML : un intégrateur de microcontrôleur construit
+`EngineConfig::class_0()` (D-131, D-142). Les valeurs sont provisoires ; la mesure de classe 0
+sur l'hôte les confirme ou les corrige (tranche 4).
+
+| Réglage | Défaut hors classe 0 | Classe 0 |
+|---|---|---|
+| `admission.max_verifs_per_tick` | aucun plafond | 3 |
+| `admission.max_resolution_tries` | 16 (`MAX_RESOLUTION_TRIES`) | 4 |
+| `unverified_wait_capacity` | 16 | 16 |
+| `parents_wait_capacity` | 64 | 16 |
+| `name_dictionary_capacity` | 1 024 | 64 |
+| `parents_retry_limit` | 3 | 3 |
+
+- `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
+  signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
+  (`Ingestion::Deferred`) et traitée par les `Tick` suivants dans l'ordre d'arrivée, sans être
+  perdue ; `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution
+  et une demande de parents ne dépensent rien.
+- `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
+  refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
+  refusée avec `TooManyCandidates`.
+- Le tampon des trames non vérifiées et la file des trames en attente de vérification partagent
+  `unverified_wait_capacity`. Pleins, ils évincent la plus ancienne trame du voisin qui en
+  détient le plus (la trame entrante comptée pour son voisin) : un voisin qui inonde
+  n'évince que ses propres trames.
+
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus
 son propre en-tête sans la fragmenter ; l'adaptateur Zenoh le vérifie au démarrage et
