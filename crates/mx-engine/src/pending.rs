@@ -575,6 +575,26 @@ mod tests {
     }
 
     #[test]
+    fn splitmix64_matches_the_reference_sequence() {
+        assert_eq!(splitmix64(0), 0xE220_A839_7B1D_CDAF);
+        assert_eq!(splitmix64(GOLDEN), 0x6E78_9E6A_A1B9_65F4);
+    }
+
+    #[test]
+    fn entries_of_one_node_draw_their_own_jitter() {
+        let mut pending = Pending::new(cap(4), cap(4), RetryLimit(2), Millis(1_000), 0);
+        pending.park_op(verified_op(1), LINK_A, frame(1), UnixMillis(0));
+        pending.park_op(verified_op(2), LINK_A, frame(2), UnixMillis(0));
+        let dues: Vec<UnixMillis> = pending
+            .awaiting
+            .iter()
+            .map(|(_, entry)| entry.retry.due)
+            .collect();
+        assert_eq!(dues.len(), 2);
+        assert_ne!(dues[0], dues[1]);
+    }
+
+    #[test]
     fn park_frame_handles_absent_request_duplicates_and_eviction() {
         let mut pending = Pending::new(cap(2), cap(2), RetryLimit(1), Millis(50), 0);
 
