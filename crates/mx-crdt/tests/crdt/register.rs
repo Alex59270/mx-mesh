@@ -3,6 +3,10 @@ use mx_crdt::{EntityState, Mutation, MutationError, Snapshot, StateError};
 
 use crate::support::{author, entry, id, name, MemDag, STATE};
 
+/// `(hlc, auteur, identifiant d'opération)`.
+type Stamp = (u64, u8, u8);
+type Judge = fn(&MutationError) -> bool;
+
 fn set(value: &[u8]) -> Vec<u8> {
     Mutation::Set(value.to_vec()).encode().expect("encodable")
 }
@@ -59,7 +63,7 @@ fn a_descendant_overwrites_its_ancestor_even_with_a_smaller_hlc() {
 
 #[test]
 fn concurrent_writes_are_ordered_by_hlc_then_author_then_op_id() {
-    let cases: [((u64, u8, u8), (u64, u8, u8), &[u8]); 3] = [
+    let cases: [(Stamp, Stamp, &[u8]); 3] = [
         ((10, 1, 1), (20, 1, 2), b"second"),
         ((10, 1, 1), (10, 2, 2), b"second"),
         ((10, 2, 2), (10, 2, 1), b"first"),
@@ -121,7 +125,7 @@ fn a_set_is_a_canonical_cbor_pair_and_a_merge_of_heads_has_no_content() {
 
 #[test]
 fn a_malformed_mutation_is_refused_with_a_reason_and_leaves_the_state_untouched() {
-    let cases: [(&[u8], fn(&MutationError) -> bool); 5] = [
+    let cases: [(&[u8], Judge); 5] = [
         (&[0x82, 0x00, 0x05], |e| matches!(e, MutationError::Shape)),
         (&[0xff], |e| matches!(e, MutationError::Codec(_))),
         (&[0x05], |e| matches!(e, MutationError::Shape)),
