@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 mx-core = { path = "../crates/mx-core" }
+mx-crdt = { path = "../crates/mx-crdt" }
 mx-crypto = { path = "../crates/mx-crypto" }
 mx-engine = { path = "../crates/mx-engine" }
 mx-ports = { path = "../crates/mx-ports" }
@@ -69,6 +70,13 @@ bench = false
 [[bin]]
 name = "decode_frame"
 path = "fuzz_targets/decode_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_mutation"
+path = "fuzz_targets/decode_mutation.rs"
 test = false
 doc = false
 bench = false

@@ -29,6 +29,7 @@ extern crate alloc;
 mod emission;
 mod engine;
 mod frame;
+mod merge;
 mod names;
 mod pending;
 mod resolver;

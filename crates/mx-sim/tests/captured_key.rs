@@ -19,6 +19,12 @@ fn link() -> LinkParams {
     }
 }
 
+fn set(value: u8) -> Vec<u8> {
+    mx_crdt::Mutation::Set(vec![value])
+        .encode()
+        .expect("encodable")
+}
+
 fn root_frame(author: &Ed25519Signer, offset: u64, payload: u8) -> Frame {
     let op = Operation::new(
         ENTITY.parse().expect("nom conforme"),
@@ -26,7 +32,7 @@ fn root_frame(author: &Ed25519Signer, offset: u64, payload: u8) -> Frame {
         Hlc::from_raw((START.0 << 16) + offset),
         author.public_key(),
         Priority::Routine,
-        vec![payload],
+        set(payload),
     )
     .expect("state sans parent");
     encode_envelope_frame(&seal(&op, author).expect("auteur du signataire"), 200).expect("tient")
@@ -36,7 +42,7 @@ fn state(payload: u8) -> LocalWrite {
     LocalWrite {
         entity: ENTITY.parse().expect("nom conforme"),
         priority: Priority::Routine,
-        payload: vec![payload],
+        payload: set(payload),
     }
 }
 

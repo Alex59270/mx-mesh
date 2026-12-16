@@ -7,6 +7,7 @@ use mx_core::{
     DataClass, EntityName, Hlc, HlcError, Millis, OpId, Operation, OperationError, ParentPrefix,
     Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp, WireEnvelope, DEFAULT_MAX_DRIFT_MS,
 };
+use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
     author_fingerprint, envelope_digest, open_wire, seal_verified, BatchResolveError,
     EnvelopeDigest, MissingRefs, OpenError, ResolveError, SealError, WireOpenError, WireOpened,
@@ -20,6 +21,7 @@ use crate::frame::{
     decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
     MAX_REQUEST_REFS,
 };
+use crate::merge::{is_merged, Merged};
 use crate::names::NameTable;
 use crate::pending::Pending;
 use crate::resolver::EngineResolver;
@@ -178,6 +180,8 @@ pub enum Refusal {
     Registry(#[from] RegistryError),
     #[error("le parent {parent:?} n'appartient pas à l'entité {entity:?}")]
     ForeignParent { parent: OpId, entity: EntityName },
+    #[error("mutation refusée : {0}")]
+    Mutation(#[from] MutationError),
     #[error("forme compressée refusée : {0}")]
     Resolve(#[from] ResolveError),
     #[error("lot compressé refusé : {0}")]
@@ -238,6 +242,10 @@ pub enum EngineError {
     Journal(DagError),
     #[error("écriture de registre refusée : {0}")]
     Registry(#[from] RegistryError),
+    #[error("mutation locale refusée : {0}")]
+    Mutation(#[from] MutationError),
+    #[error("fusion : {0}")]
+    Merge(StateError<StoreError>),
 }
 
 impl From<DagError> for EngineError {
@@ -261,6 +269,7 @@ pub struct Engine<S, G> {
     clock: Hlc,
     pending: Pending,
     equivocations: BTreeMap<PublicKey, u64>,
+    merged: Merged,
 }
 
 impl<S: Store, G: Signer> Engine<S, G> {
@@ -282,6 +291,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 config.parents_retry_delay,
             ),
             equivocations: BTreeMap::new(),
+            merged: Merged::default(),
         }
     }
 
@@ -347,29 +357,40 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
+        if is_merged(&write.entity) {
+            validate_payload(&write.entity, &write.payload)?;
+        }
         let (mut built, last) = self.plan_write(&write, now)?;
         let registry = self.stage_registry(&last.verified)?;
-        let update = update_of(last.verified.op());
         let id = last.verified.id();
         built.push(last);
-        let mut actions = Vec::new();
-        if registry.is_none() {
-            actions.push(Action::Publish(update));
-        }
+        let mut actions: Vec<Action> = Vec::new();
         for item in &built {
             actions.extend(self.links.iter().map(|&to| Action::Send {
                 to,
                 frame: item.frame.clone(),
             }));
         }
+        let merging = registry.is_none() && is_merged(&write.entity);
+        if merging {
+            self.merged.load(&self.store, &write.entity)?;
+        }
+        let mut inserted = Vec::new();
         for item in built {
             let hlc = item.verified.op().hlc();
+            if merging {
+                inserted.push(item.verified.clone());
+            }
             mx_dag::insert(&mut self.store, item.verified)?;
             self.clock = hlc;
         }
         self.names.learn(&write.entity, now);
         if let Some(update) = registry {
             self.registry.apply(update);
+        }
+        if merging {
+            let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
+            actions.splice(0..0, update.map(Action::Publish));
         }
         Ok(Output {
             actions,
@@ -691,9 +712,13 @@ impl<S: Store, G: Signer> Engine<S, G> {
             Err(refusal) => return Ok(Ingestion::Refused(refusal)),
         };
         let id = verified.id();
-        let update = update_of(verified.op());
         let entity = verified.op().id().clone();
         let author = verified.op().author();
+        let merging = registry.is_none() && is_merged(&entity);
+        if merging {
+            self.merged.load(&self.store, &entity)?;
+        }
+        let merged_op = merging.then(|| verified.clone());
         let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
             Err(DagError::MissingParents { missing, op }) => {
@@ -721,15 +746,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
         match inserted {
             Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
             Inserted::New => {
-                let publish = match entity.class() {
-                    DataClass::Obs => self
-                        .store
-                        .latest_obs(&entity)?
-                        .is_some_and(|latest| latest.id() == id),
-                    DataClass::State | DataClass::Order => true,
-                };
-                if publish && !is_registry {
-                    actions.push(Action::Publish(update));
+                if let Some(op) = merged_op {
+                    let update = self.merged.fold(&self.store, &entity, &[op])?;
+                    actions.extend(update.map(Action::Publish));
                 }
                 Ok(Ingestion::Inserted(id))
             }
@@ -747,6 +766,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 author: op.author(),
                 hlc: op.hlc(),
             });
+        }
+        if registry.is_none() {
+            validate_payload(op.id(), op.payload())?;
         }
         let clock = self
             .clock
@@ -791,13 +813,5 @@ fn refused(refusal: Refusal) -> Output {
     Output {
         actions: Vec::new(),
         ingestions: vec![Ingestion::Refused(refusal)],
-    }
-}
-
-fn update_of(op: &Operation) -> EntityUpdate {
-    EntityUpdate {
-        entity: op.id().clone(),
-        hlc: op.hlc(),
-        value: op.payload().to_vec(),
     }
 }
