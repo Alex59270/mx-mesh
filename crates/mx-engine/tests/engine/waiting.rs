@@ -11,8 +11,8 @@ use mx_ports::{EntityUpdate, Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent, registry_enrolling, sealed, signer, state_at, stored, Observer, Sent,
-    REFERENCE_HLC, REFERENCE_SEED,
+    name, read_sent, registry_enrolling, sealed, set_value, signer, state_at, stored, Observer,
+    Sent, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -67,7 +67,7 @@ fn update(op: &Operation) -> Action {
     Action::Publish(EntityUpdate {
         entity: op.id().clone(),
         hlc: op.hlc(),
-        value: op.payload().to_vec(),
+        value: set_value(op),
     })
 }
 

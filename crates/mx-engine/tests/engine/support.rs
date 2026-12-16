@@ -47,12 +47,28 @@ pub(crate) fn obs_at(seed: [u8; 32], entity: &str, hlc: u64, payload: Vec<u8>) -
     .expect("obs sans parent")
 }
 
+/// Mutation « poser » du registre LWW.
+pub(crate) fn set(value: &[u8]) -> Vec<u8> {
+    mx_crdt::Mutation::Set(value.to_vec())
+        .encode()
+        .expect("encodable")
+}
+
+/// Valeur posée par une opération `state` de `set`.
+pub(crate) fn set_value(op: &Operation) -> Vec<u8> {
+    match mx_crdt::Mutation::decode(op.payload()) {
+        Ok(mx_crdt::Mutation::Set(value)) => value,
+        other => panic!("une mutation « poser » attendue, obtenu {other:?}"),
+    }
+}
+
+/// Opération `state` qui pose `value` dans le registre de `entity`.
 pub(crate) fn state_at(
     seed: [u8; 32],
     entity: &str,
     hlc: u64,
     parents: Vec<OpId>,
-    payload: Vec<u8>,
+    value: Vec<u8>,
 ) -> Operation {
     Operation::new(
         name(entity),
@@ -60,7 +76,7 @@ pub(crate) fn state_at(
         Hlc::from_raw(hlc),
         signer(seed).public_key(),
         Priority::Routine,
-        payload,
+        set(&value),
     )
     .expect("state d'au plus 3 parents")
 }

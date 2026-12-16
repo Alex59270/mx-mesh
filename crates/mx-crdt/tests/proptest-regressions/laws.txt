@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 827cfed21923f07bf0bf438c94212e7eb2ace1b50ff578bc20a7e398e8537b3a # shrinks to h = History { entity: EntityName { text: "/t1/c42/state/track/7f3a", class: State }, nodes: [Node { id: OpId([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), parents: [], hlc: 0, by: 0, payload: [130, 0, 65, 0] }, Node { id: OpId([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), parents: [0], hlc: 0, by: 0, payload: [130, 0, 65, 0] }] }, order = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], again = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
