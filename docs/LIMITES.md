@@ -246,16 +246,17 @@ post-horizon d'un admin révoqué au seuil *k*) + preuve transmissible et plafon
 
 ## L-4 : plafond de dérive HLC et partitions longues
 
-**Constat.** Un HLC reçu au-delà de « maintenant + 5 000 ms » est rejeté
-(`DEFAULT_MAX_DRIFT_MS`, `crates/mx-core/src/hlc.rs`). Le contexte annonce des partitions de
-plusieurs jours sans NTP garanti (`ARCHITECTURE.md` §2). R-7 traite le nœud en avance.
+**Constat.** Un HLC reçu au-delà de « maintenant + plafond de dérive » est rejeté
+(`DEFAULT_MAX_DRIFT_MS`, `crates/mx-core/src/hlc.rs`)  ; valeur : D-137.
+Le contexte annonce des partitions de plusieurs jours sans NTP garanti (`ARCHITECTURE.md` §2).
+R-7 traite le nœud en avance.
 
 **Conséquences** (estimation).
 
 - **Faux rejet d'un nœud honnête.** Un quartz courant dérive d'environ 20 ppm, soit environ
   1,7 s par jour. Après environ 3 jours sans synchronisation, l'écart entre deux nœuds
-  honnêtes peut dépasser 5 s : les écritures du nœud en avance sont rejetées.
-- **Contagion.** Un nœud hostile peut avancer de presque 5 s à chaque échange et gagner les
+  honnêtes peut dépasser le plafond : les écritures du nœud en avance sont rejetées.
+- **Contagion.** Un nœud hostile peut avancer du plafond, presque, à chaque échange et gagner les
   arbitrages LWW ; les nœuds honnêtes qui reprennent son HLC propagent cette avance.
 
 **Mesure (tranche 2, `docs/RESULTATS.md`).** L'estimation ci-dessus est trop optimiste : les
@@ -280,8 +281,8 @@ franchi dès 1,45 jour à ±20 ppm (`docs/RESULTATS.md`). La règle (pistes 2 et
 tranche 4 avec ces chiffres (D-090) ; le plafond actuel est un paramètre, pas un champ du fil.
 
 **Règle (cadrage de la tranche 4, 2026-12-16) : décidée** (D-137). Plus de plafond de dérive sur
-`state` et `_mx` ; plafond de dérive des `obs` porté à 10 min ; plafond de tirage de l'horloge
-locale (piste 3) à 5 s, avec compteur d'anomalie par auteur.
+`state` et `_mx`, fenêtre des `obs`, plafond de tirage de l'horloge locale (piste 3) et compteur
+d'anomalie par auteur : les valeurs sont celles de D-137 et de `docs/INTEGRATION.md` §4 (D-111).
 
 ## L-5 : croissance des CRDT `state`
 

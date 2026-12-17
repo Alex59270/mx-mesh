@@ -34,6 +34,12 @@ technologies et un parcours de lecture.
 - [`mx-ports`](crates/mx-ports/README.md) : traits de l'architecture hexagonale (contrat figé).
 - [`mx-crypto`](crates/mx-crypto/README.md) : SHA-256, signature Ed25519 et vérification stricte, arbre de Merkle, formes compressées et `NameDictionary`.
 - [`mx-registry`](crates/mx-registry/README.md) : registre de clés par théâtre (enrôlements, révocations, horizon et empreintes).
+- `mx-dag` : journal d'opérations (insertion causale par entité, têtes, parents manquants).
+- `mx-crdt` : fusion convergente (dernière valeur pour `obs`, CRDT pour `state`).
+- `mx-engine` : moteur du nœud sans entrées-sorties, machine à états événements vers actions.
+- `mx-store-mem` : implémentation en mémoire du port `Store`, pour les tests et la simulation.
+- `mx-transport-sim` : liaison simulée à sens unique, latence et perte paramétrables.
+- `mx-sim` : simulation déterministe à temps virtuel et graine unique (hors cœur).
 - [`xtask`](xtask/README.md) : outil de développement (règle de dépendance, lints du cœur, hygiène).
 
 ## CI locale
