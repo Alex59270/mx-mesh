@@ -3,6 +3,8 @@ use core::cmp::max_by_key;
 
 use mx_core::{DataClass, EntityName, Hlc, OpId, PublicKey};
 
+use crate::mutation::Kind;
+use crate::orset::OrSet;
 use crate::register::Register;
 use crate::{Causality, Entry, StateError, UnsupportedClass};
 
@@ -38,6 +40,7 @@ fn newest(held: Option<Latest>, candidate: Latest) -> Latest {
 enum Inner {
     Obs(Option<Latest>),
     Register(Register),
+    Set(OrSet),
 }
 
 /// État matérialisé d'une entité.
@@ -58,7 +61,10 @@ impl EntityState {
                 inner: Inner::Obs(None),
             }),
             DataClass::State => Ok(Self {
-                inner: Inner::Register(Register::default()),
+                inner: match Kind::of(entity) {
+                    Kind::Register => Inner::Register(Register::default()),
+                    Kind::Set => Inner::Set(OrSet::default()),
+                },
             }),
             class => Err(UnsupportedClass(class)),
         }
@@ -76,6 +82,7 @@ impl EntityState {
                 hlc,
                 value: value.to_vec(),
             }),
+            Inner::Set(set) => set.snapshot().map(|(hlc, value)| Snapshot { hlc, value }),
         }
     }
 
@@ -91,6 +98,7 @@ impl EntityState {
     ) -> Result<(), StateError<C::Error>> {
         let latest = match &mut self.inner {
             Inner::Register(register) => return register.apply(entry, dag),
+            Inner::Set(set) => return set.apply(entry, dag),
             Inner::Obs(latest) => latest,
         };
         let candidate = Latest {
@@ -123,6 +131,7 @@ impl EntityState {
                 Ok(())
             }
             (Inner::Register(register), Inner::Register(theirs)) => register.merge(theirs, dag),
+            (Inner::Set(set), Inner::Set(theirs)) => set.merge(theirs, dag),
             _ => Err(StateError::KindMismatch),
         }
     }
@@ -140,9 +149,16 @@ impl EntityState {
         dag: &C,
     ) -> Result<Self, StateError<C::Error>> {
         let mut state = Self::new(entity)?;
-        if let Inner::Register(register) = &mut state.inner {
-            *register = Register::from_entries(entries, dag)?;
-            return Ok(state);
+        match &mut state.inner {
+            Inner::Register(register) => {
+                *register = Register::from_entries(entries, dag)?;
+                return Ok(state);
+            }
+            Inner::Set(set) => {
+                *set = OrSet::from_entries(entries, dag)?;
+                return Ok(state);
+            }
+            Inner::Obs(_) => {}
         }
         for entry in entries {
             state.apply(&entry, dag)?;

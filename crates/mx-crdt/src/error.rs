@@ -10,6 +10,8 @@ pub enum MutationError {
     UnknownTag(u64),
     #[error("forme de mutation invalide")]
     Shape,
+    #[error("mutation d'un autre type que celui du nom d'entité")]
+    WrongType,
 }
 
 /// Échec d'une fusion.

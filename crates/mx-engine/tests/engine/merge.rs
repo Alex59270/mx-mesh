@@ -14,6 +14,7 @@ use crate::support::{
 type TestEngine = Engine<MemStore, Ed25519Signer>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
+const SET: &str = "/t1/c42/state/set-tags/7f3a";
 const OBS: &str = "/t1/c42/obs/track/7f3a";
 const SEED_A: [u8; 32] = [0x0a; 32];
 const SEED_B: [u8; 32] = [0x0b; 32];
@@ -39,10 +40,14 @@ fn node(seed: [u8; 32]) -> TestEngine {
 }
 
 fn write(engine: &mut TestEngine, payload: Vec<u8>) -> Output {
+    write_to(engine, STATE, payload)
+}
+
+fn write_to(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
     engine
         .handle(Event::LocalWrite {
             write: LocalWrite {
-                entity: name(STATE),
+                entity: name(entity),
                 priority: Priority::Routine,
                 payload,
             },
@@ -322,4 +327,63 @@ fn a_write_overwrites_the_heads_it_reaches_only_through_a_content_free_merge() {
             .map(|update| update.value.clone()),
         Some(b"after".to_vec())
     );
+}
+
+fn mutation(mutation: &mx_crdt::Mutation) -> Vec<u8> {
+    mutation.encode().expect("encodable")
+}
+
+#[test]
+fn an_add_made_during_a_cut_survives_a_concurrent_remove_on_both_nodes_after_reconnection() {
+    let (mut a, mut b) = (node(SEED_A), node(SEED_B));
+    let first = write_to(
+        &mut a,
+        SET,
+        mutation(&mx_crdt::Mutation::Add(b"x".to_vec())),
+    );
+    deliver(&mut b, &sent(&first));
+    let removed = write_to(
+        &mut a,
+        SET,
+        mutation(&mx_crdt::Mutation::Remove(b"x".to_vec())),
+    );
+    let added = write_to(
+        &mut b,
+        SET,
+        mutation(&mx_crdt::Mutation::Add(b"x".to_vec())),
+    );
+    assert_eq!(
+        published(&[&removed])
+            .last()
+            .map(|update| update.value.clone()),
+        Some(vec![0x80])
+    );
+    let at_b = deliver(&mut b, &sent(&removed));
+    let at_a = deliver(&mut a, &sent(&added));
+    let seen_by_a = published(&[&removed, &at_a[0]]);
+    let seen_by_b = published(&[&added, &at_b[0]]);
+    let alive = Some(vec![0x81, 0x41, b'x']);
+    assert_eq!(seen_by_a.last().map(|update| update.value.clone()), alive);
+    assert_eq!(seen_by_b.last().map(|update| update.value.clone()), alive);
+    assert_eq!(seen_by_a.last(), seen_by_b.last());
+}
+
+#[test]
+fn a_mutation_of_another_type_than_the_name_is_refused_for_a_local_write_and_a_received_op() {
+    let mut engine = node(SEED_A);
+    let add = mutation(&mx_crdt::Mutation::Add(b"x".to_vec()));
+    let result = engine.handle(Event::LocalWrite {
+        write: LocalWrite {
+            entity: name(STATE),
+            priority: Priority::Routine,
+            payload: add,
+        },
+        now: NOW,
+    });
+    assert!(matches!(result, Err(mx_engine::EngineError::Mutation(_))));
+    let output = receive_op(&mut engine, &reference(SET, 1, Vec::new(), set(b"x")));
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Refused(Refusal::Mutation(_))]
+    ));
 }

@@ -80,7 +80,9 @@ _À éviter_ : objet, ressource, enregistrement
 
 **Nom d'entité** (`EntityName`) :
 Identifiant unique d'une entité, `/theatre/cell/class/type/id`, 5 segments
-`[a-z0-9_-]{1,64}`, texte complet de 40 o au plus (D-015, D-092). Porté par le champ `id` de l'opération (D-005).
+`[a-z0-9_-]{1,64}`, texte complet de 40 o au plus (D-015, D-092). Porté par le champ `id` de l'opération (D-005). Pour une entité `state`, le
+préfixe du segment `type` fixe le type CRDT : `set-` OR-set, `map-` OR-map, sinon registre LWW
+(D-150).
 _À éviter_ : Name, chemin, clé (sauf « clé Zenoh »), identifiant d'entité dans le code
 
 **Théâtre** (`theatre`) :
@@ -123,8 +125,14 @@ Valeur opaque d'une entité `state` : une écriture descendante remplace toujour
 `(hlc, author, OpId)` ne départage que des écritures concurrentes (D-061, D-132, D-139).
 _À éviter_ : registre seul (c'est le registre de clés de `mx-registry`)
 
+**Ensemble OR** (OR-set, `state`) :
+Entité `state` dont le type est préfixé `set-` (D-150) : « ajouter » et « retirer » des éléments
+opaques, règle de l'ajout gagnant (D-139). La valeur publiée est la liste triée des éléments
+vivants.
+
 **Mutation** :
-Contenu d'une opération `state`, CBOR canonique : « poser » une valeur ou « sans effet ». La
+Contenu d'une opération `state`, CBOR canonique : « poser » une valeur (registre), « ajouter » ou
+« retirer » un élément (ensemble OR), ou « sans effet ». La
 forme sur le fil est dans `docs/FORMAT.md` (§9, contenu d'une opération `state`).
 _À éviter_ : patch
 

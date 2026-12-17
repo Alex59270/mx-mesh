@@ -82,6 +82,9 @@ Texte `/theatre/cell/class/type/id` :
 - le 3e segment est `obs`, `state` ou `order` ;
 - texte complet, `/` compris, d'**au plus 40 o** (D-092).
 
+Le 4e segment (`type`) fixe, pour une entité `state`, le type CRDT (D-150) : `set-…` OR-set (§9),
+`map-…` OR-map, tout autre type registre LWW. Les règles de forme ci-dessus ne changent pas.
+
 ### 2.3 Opération
 
 Tableau CBOR positionnel de **8 éléments**, dans cet ordre (`Operation::encode`) :
@@ -466,6 +469,21 @@ l'opération ne changent pas d'un octet.
 
 Tout autre contenu est refusé : CBOR non canonique (§2.1), étiquette inconnue, forme ou longueur
 de tableau différente. Le contenu d'une `obs` reste opaque.
+
+Ce tableau vaut pour une entité dont le type n'est pas préfixé `set-` ni `map-` (§2.2, D-150).
+Une entité dont le type est préfixé `set-` est un OR-set à ajout gagnant (D-139) :
+
+| Mutation | Contenu |
+|---|---|
+| sans effet | vide |
+| ajouter | tableau CBOR canonique `[1, bstr]` : l'étiquette `1`, puis l'élément, opaque pour mx |
+| retirer | tableau CBOR canonique `[2, bstr]` : l'étiquette `2`, puis l'élément |
+
+Une suppression n'efface que les ajouts du même élément dont elle descend dans le DAG ; un ajout
+concurrent survit. Une étiquette qui n'appartient pas au type du nom (`0` dans un OR-set, `1` ou
+`2` dans un registre) est refusée. La valeur publiée d'un OR-set est le tableau CBOR canonique
+des éléments vivants (`bstr`), sans doublon, triés par ordre lexicographique des octets ; elle est
+publiée, vide (`80`) comprise, dès qu'une opération de l'entité a été admise.
 
 ## 10. Gel et évolution
 
