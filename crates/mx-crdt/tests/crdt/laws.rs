@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{EntityName, OpId};
 use mx_crdt::{EntityState, Entry, Mutation};
 use proptest::prelude::*;
 
-use crate::support::{author, name, MemDag, OBS, SET, STATE};
+use crate::support::{author, name, MemDag, MAP, MAPSET, OBS, SET, STATE};
 
 const CASES: u32 = 4_096;
 const MAX_OPS: usize = 10;
@@ -131,6 +131,8 @@ enum Flavor {
     Obs,
     Register,
     Set,
+    Map,
+    MapSet,
 }
 
 fn payload(flavor: Flavor, kind: u8, value: u8) -> Vec<u8> {
@@ -138,12 +140,28 @@ fn payload(flavor: Flavor, kind: u8, value: u8) -> Vec<u8> {
         (_, 0) => return Vec::new(),
         (Flavor::Set, 1) => Mutation::Remove(vec![value % ELEMENTS]),
         (Flavor::Set, _) => Mutation::Add(vec![value % ELEMENTS]),
+        (Flavor::Map | Flavor::MapSet, 1) => Mutation::RemoveKey {
+            key: vec![value % KEYS],
+        },
+        (Flavor::Map, _) => Mutation::Put {
+            key: vec![value % KEYS],
+            value: vec![value / KEYS],
+        },
+        (Flavor::MapSet, 2) => Mutation::DropFrom {
+            key: vec![value % KEYS],
+            element: vec![value / KEYS % ELEMENTS],
+        },
+        (Flavor::MapSet, _) => Mutation::AddTo {
+            key: vec![value % KEYS],
+            element: vec![value / KEYS % ELEMENTS],
+        },
         _ => Mutation::Set(vec![value]),
     };
     mutation.encode().expect("encodable")
 }
 
 const ELEMENTS: u8 = 3;
+const KEYS: u8 = 2;
 
 fn node_strategy(index: usize, flavor: Flavor) -> impl Strategy<Value = Node> {
     (
@@ -188,6 +206,8 @@ fn history(flavor: Flavor) -> impl Strategy<Value = History> {
                 Flavor::Obs => OBS,
                 Flavor::Register => STATE,
                 Flavor::Set => SET,
+                Flavor::Map => MAP,
+                Flavor::MapSet => MAPSET,
             }),
             nodes,
         })
@@ -209,7 +229,9 @@ fn kinds() -> impl Strategy<Value = History> {
     prop_oneof![
         history(Flavor::Obs),
         history(Flavor::Register),
-        history(Flavor::Set)
+        history(Flavor::Set),
+        history(Flavor::Map),
+        history(Flavor::MapSet)
     ]
 }
 
@@ -251,8 +273,121 @@ impl History {
     }
 }
 
+impl History {
+    fn mutations(&self, members: &BTreeSet<usize>) -> Vec<(usize, Mutation)> {
+        members
+            .iter()
+            .map(|&i| {
+                (
+                    i,
+                    Mutation::decode(&self.nodes[i].payload).expect("mutation"),
+                )
+            })
+            .collect()
+    }
+
+    fn killed_by(&self, add: usize, removers: &[usize]) -> bool {
+        removers.iter().any(|&r| self.is_ancestor(add, r))
+    }
+
+    /// Valeur d'une map à valeurs registres, lue sans passer par l'état : par clé, parmi les
+    /// poses qu'aucune pose ni aucun retrait de la clé ne descend, celle de plus grand
+    /// `(hlc, auteur, OpId)`.
+    fn live_register_map(&self, members: &BTreeSet<usize>) -> Vec<u8> {
+        let all = self.mutations(members);
+        let mut winners: BTreeMap<Vec<u8>, (u64, u8, OpId, Vec<u8>)> = BTreeMap::new();
+        for (a, put) in &all {
+            let Mutation::Put { key, value } = put else {
+                continue;
+            };
+            let killers: Vec<usize> = all
+                .iter()
+                .filter(|(_, m)| match m {
+                    Mutation::Put { key: k, .. } | Mutation::RemoveKey { key: k } => k == key,
+                    _ => false,
+                })
+                .map(|(i, _)| *i)
+                .collect();
+            if self.killed_by(*a, &killers) {
+                continue;
+            }
+            let node = &self.nodes[*a];
+            let candidate = (node.hlc, node.by, node.id, value.clone());
+            let best = winners
+                .entry(key.clone())
+                .or_insert_with(|| candidate.clone());
+            if (candidate.0, candidate.1, candidate.2) > (best.0, best.1, best.2) {
+                *best = candidate;
+            }
+        }
+        let entries = winners
+            .into_iter()
+            .map(|(key, (.., value))| {
+                mx_core::Value::Array(vec![
+                    mx_core::Value::Bytes(key),
+                    mx_core::Value::Bytes(value),
+                ])
+            })
+            .collect();
+        mx_core::Value::Array(entries).encode().expect("encodable")
+    }
+
+    /// Valeur d'une map à valeurs OR-set : par clé, les éléments dont un ajout n'est ancêtre
+    /// d'aucun retrait de cet élément ni d'aucun retrait de la clé ; une clé sans élément vivant
+    /// est absente.
+    fn live_set_map(&self, members: &BTreeSet<usize>) -> Vec<u8> {
+        let all = self.mutations(members);
+        let mut live: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> = BTreeMap::new();
+        for (a, add) in &all {
+            let Mutation::AddTo { key, element } = add else {
+                continue;
+            };
+            let killers: Vec<usize> = all
+                .iter()
+                .filter(|(_, m)| match m {
+                    Mutation::DropFrom { key: k, element: e } => k == key && e == element,
+                    Mutation::RemoveKey { key: k } => k == key,
+                    _ => false,
+                })
+                .map(|(i, _)| *i)
+                .collect();
+            if !self.killed_by(*a, &killers) {
+                live.entry(key.clone()).or_default().insert(element.clone());
+            }
+        }
+        let entries = live
+            .into_iter()
+            .map(|(key, elements)| {
+                mx_core::Value::Array(vec![
+                    mx_core::Value::Bytes(key),
+                    mx_core::Value::Array(
+                        elements.into_iter().map(mx_core::Value::Bytes).collect(),
+                    ),
+                ])
+            })
+            .collect();
+        mx_core::Value::Array(entries).encode().expect("encodable")
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    #[test]
+    fn the_value_of_a_map_is_what_the_add_wins_rule_says_in_any_order(
+        h in prop_oneof![history(Flavor::Map), history(Flavor::MapSet)],
+        seed in subset(), order in keys(), other in keys()
+    ) {
+        let members = h.closure(&seed);
+        let written = members.iter().any(|&i| !h.nodes[i].payload.is_empty());
+        let expected = written.then(|| if h.entity.as_str() == MAP {
+            h.live_register_map(&members)
+        } else {
+            h.live_set_map(&members)
+        });
+        prop_assert_eq!(h.replica(&seed, &order).snapshot().map(|s| s.value), expected.clone());
+        prop_assert_eq!(h.replica(&seed, &other).snapshot().map(|s| s.value), expected);
+    }
 
     #[test]
     fn the_members_of_a_set_are_the_adds_no_remove_descends_from(

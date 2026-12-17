@@ -81,8 +81,8 @@ _À éviter_ : objet, ressource, enregistrement
 **Nom d'entité** (`EntityName`) :
 Identifiant unique d'une entité, `/theatre/cell/class/type/id`, 5 segments
 `[a-z0-9_-]{1,64}`, texte complet de 40 o au plus (D-015, D-092). Porté par le champ `id` de l'opération (D-005). Pour une entité `state`, le
-préfixe du segment `type` fixe le type CRDT : `set-` OR-set, `map-` OR-map, sinon registre LWW
-(D-150).
+préfixe du segment `type` fixe le type CRDT : `set-` OR-set, `map-` OR-map à valeurs registres,
+`mapset-` OR-map à valeurs OR-set, sinon registre LWW (D-150, D-155).
 _À éviter_ : Name, chemin, clé (sauf « clé Zenoh »), identifiant d'entité dans le code
 
 **Théâtre** (`theatre`) :
@@ -130,9 +130,16 @@ Entité `state` dont le type est préfixé `set-` (D-150) : « ajouter » et « 
 opaques, règle de l'ajout gagnant (D-139). La valeur publiée est la liste triée des éléments
 vivants.
 
+**Carte OR** (OR-map, `state`) :
+Entité `state` dont le type est préfixé `map-` (valeurs registres LWW) ou `mapset-` (valeurs
+OR-set) (D-155) : « poser » ou « ajouter » une clé, « retirer » une clé, règle de l'ajout gagnant
+(D-139) ; chaque mutation ne porte que la clé touchée. La valeur publiée est la liste, triée par
+clé, des clés vivantes avec leur valeur.
+
 **Mutation** :
 Contenu d'une opération `state`, CBOR canonique : « poser » une valeur (registre), « ajouter » ou
-« retirer » un élément (ensemble OR), ou « sans effet ». La
+« retirer » un élément (ensemble OR), « poser », « ajouter », « ôter » ou « retirer » une clé
+(carte OR), ou « sans effet ». La
 forme sur le fil est dans `docs/FORMAT.md` (§9, contenu d'une opération `state`).
 _À éviter_ : patch
 

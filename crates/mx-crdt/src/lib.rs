@@ -1,6 +1,6 @@
 //! Fusion convergente : dernière valeur par entité pour `obs` (ordre `(hlc, author, OpId)`) et
-//! CRDT pour `state`, fixé par le nom de l'entité : registre LWW à valeur opaque, ou OR-set à ajout
-//! gagnant (type préfixé `set-`).
+//! CRDT pour `state`, fixé par le nom de l'entité : registre LWW à valeur opaque, OR-set à ajout
+//! gagnant (type préfixé `set-`) ou OR-map à valeurs registres (`map-`) ou OR-set (`mapset-`).
 //!
 //! Les opérations `state` sont des mutations pures : la causalité n'est pas sur le fil, elle est
 //! celle du journal, que l'appelant fournit par [`Causality`].
@@ -29,6 +29,7 @@ mod causal;
 mod entry;
 mod error;
 mod mutation;
+mod ormap;
 mod orset;
 mod register;
 mod state;

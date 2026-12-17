@@ -15,6 +15,7 @@ type TestEngine = Engine<MemStore, Ed25519Signer>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const SET: &str = "/t1/c42/state/set-tags/7f3a";
+const MAP: &str = "/t1/c42/state/map-attrs/7f3a";
 const OBS: &str = "/t1/c42/obs/track/7f3a";
 const SEED_A: [u8; 32] = [0x0a; 32];
 const SEED_B: [u8; 32] = [0x0b; 32];
@@ -411,4 +412,27 @@ fn an_add_received_again_after_a_remove_covered_it_is_not_integrated_twice() {
         [Ingestion::AlreadyPresent(_)]
     ));
     assert!(published(&[&again]).is_empty());
+}
+
+#[test]
+fn two_nodes_that_touch_different_keys_of_a_map_during_a_cut_publish_the_same_map_after_reconnection(
+) {
+    let put = |key: &[u8], value: &[u8]| {
+        mutation(&mx_crdt::Mutation::Put {
+            key: key.to_vec(),
+            value: value.to_vec(),
+        })
+    };
+    let (mut a, mut b) = (node(SEED_A), node(SEED_B));
+    let at_a = write_to(&mut a, MAP, put(b"j", b"v"));
+    let at_b = write_to(&mut b, MAP, put(b"k", b"w"));
+    let received_by_b = deliver(&mut b, &sent(&at_a));
+    let received_by_a = deliver(&mut a, &sent(&at_b));
+    let both = Some(vec![
+        0x82, 0x82, 0x41, b'j', 0x41, b'v', 0x82, 0x41, b'k', 0x41, b'w',
+    ]);
+    let seen_by_a = published(&[&at_a, &received_by_a[0]]);
+    let seen_by_b = published(&[&at_b, &received_by_b[0]]);
+    assert_eq!(seen_by_a.last().map(|update| update.value.clone()), both);
+    assert_eq!(seen_by_a.last(), seen_by_b.last());
 }

@@ -3310,13 +3310,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-150 : le type CRDT d'une entité `state` est fixé par le préfixe du type de son nom
 
 - **Statut** : acceptée (2026-12-17, cadrage du ticket #236, choix de l'utilisateur) ; précise
-  D-061 et D-139
+  D-061 et D-139 ; précisée par D-155
 - **Contexte** : une entité `state` peut être un registre LWW, un OR-set ou une OR-map. La fusion
   doit connaître le type avant toute opération, et le même sur tous les réplicas, sans quoi deux
   premières mutations concurrentes de types différents n'ont pas de départage.
 - **Décision** : le 4e segment (`type`) du nom d'entité porte un préfixe réservé :
   - `set-…` : OR-set (étiquettes de mutation 1 « ajouter » et 2 « retirer ») ;
-  - `map-…` : OR-map (ticket #237) ;
+  - `map-…` : OR-map (ticket #237, types de valeur précisés par D-155) ;
   - tout autre type : registre LWW (étiquette 0 « poser »).
 
   `EntityState::new(nom)` choisit l'état ; `validate_payload(nom, contenu)` refuse (par
@@ -3469,3 +3469,29 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   D-133) ; documenter `OR-map` dans `INTEGRATION.md` avant la livraison de #237 ; dupliquer les
   tailles de `FORMAT.md` §8 dans `LIMITES.md`.
 - **Conséquences** : `docs/LIMITES.md` et `docs/INTEGRATION.md` sont mis à jour.
+
+## D-155 : le type de valeur d'une OR-map est fixé par le nom de l'entité
+
+- **Statut** : acceptée (2026-12-17, cadrage du ticket #237, choix de l'utilisateur) ; précise
+  D-150
+- **Contexte** : D-061 et D-132 disent que les valeurs d'une OR-map sont des registres LWW ou des
+  OR-set, sans dire comment le type d'une valeur est connu. La fusion doit le connaître avant toute
+  opération et le même sur tous les réplicas.
+- **Décision** : le préfixe du 4e segment choisit le type de toutes les valeurs de la map :
+  - `map-…` : valeurs registres LWW ; mutations « poser (clé, valeur) » (étiquette 3) et
+    « retirer (clé) » (étiquette 6) ;
+  - `mapset-…` : valeurs OR-set ; mutations « ajouter (clé, élément) » (étiquette 4),
+    « ôter (clé, élément) » (étiquette 5) et « retirer (clé) » (étiquette 6).
+
+  Chaque mutation ne porte que la clé touchée. « Retirer (clé) » efface ce que le retrait a vu,
+  c'est-à-dire les poses ou ajouts de cette clé dont il descend dans le DAG ; une pose ou un ajout
+  concurrent gagne (D-139). `validate_payload` refuse (`MutationError::WrongType`) une étiquette
+  étrangère au type du nom. `mapset-` ne commence pas par `map-` : les deux préfixes sont
+  disjoints. Une clé de `mapset-` sans élément vivant n'est pas publiée.
+- **Alternative écartée** : type choisi par la première mutation de chaque clé : deux premières
+  mutations concurrentes de types différents n'ont pas de départage et la validation dépendrait de
+  l'état (même raison que D-150).
+- **Conséquences** : `docs/FORMAT.md` §2.2 et §9, `GLOSSARY.md` (« Nom d'entité », « Carte OR »,
+  « Mutation ») ; le format v1 ne change pas d'un octet (le contenu d'une `state` est opaque à
+  l'enveloppe) ; une entité `state` existante dont le type commence par `mapset-` change
+  d'interprétation (aucune n'existe en production).
