@@ -117,7 +117,8 @@ const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh�
 /// hors de la liste des commandes de données (`sh -c "…"`, `pwsh -Command "…"`, `env … sh -c`,
 /// `eval`, `xargs`), `gh api` ou `gh alias`, `git` à option d'exécution, expansion (`$`,
 /// accent grave, antislash), guillemet non fermé. Le contenu des fichiers de `--body-file` ou
-/// `-F` n'est jamais lu.
+/// `-F` n'est jamais lu. Limite connue : un heredoc écrit dans un fichier (`cat > x.sh <<'EOF'`)
+/// puis exécuté par une autre commande n'est pas vu, comme une écriture par l'outil d'écriture.
 fn mentions_forbidden_words(command_line: &str) -> bool {
     let lowered = command_line.to_lowercase();
     let words: Vec<&str> = lowered

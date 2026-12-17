@@ -145,7 +145,8 @@ fn is_operator(ch: char) -> bool {
     matches!(ch, ';' | '|' | '&' | '(' | ')' | '\n' | '\r')
 }
 
-/// `None` : guillemet non fermé, heredoc illisible ou marqueur réservé déjà présent.
+/// `None` : guillemet non fermé, `#` hors guillemets (un commentaire peut masquer un faux
+/// heredoc), heredoc illisible ou sans ligne de fin, ou marqueur réservé déjà présent.
 fn scan(input: &str) -> Option<Scan> {
     if input.contains(VALUE) || input.contains(POSITIONAL) {
         return None;
@@ -161,6 +162,7 @@ fn scan(input: &str) -> Option<Scan> {
     let mut i = 0;
     while let Some(&ch) = chars.get(i) {
         match ch {
+            '#' => return None,
             '\\' | '$' | '`' => {
                 scan.expands = true;
                 push_plain(&mut scan, ch);
@@ -198,7 +200,7 @@ fn scan(input: &str) -> Option<Scan> {
                 push_plain(&mut scan, '\n');
                 i += 1;
                 for heredoc in pending.drain(..) {
-                    let (consumed, expands) = skip_heredoc_body(&chars, i, &heredoc);
+                    let (consumed, expands) = skip_heredoc_body(&chars, i, &heredoc)?;
                     scan.expands |= expands;
                     i = consumed;
                 }
@@ -209,7 +211,7 @@ fn scan(input: &str) -> Option<Scan> {
             }
         }
     }
-    Some(scan)
+    pending.is_empty().then_some(scan)
 }
 
 fn push_plain(scan: &mut Scan, ch: char) {
@@ -307,7 +309,7 @@ fn read_heredoc_operator(
 
 /// Saute le corps et la ligne de fin d'un heredoc ; renvoie la position qui suit, et si le corps
 /// (délimiteur non cité) peut s'étendre en code.
-fn skip_heredoc_body(chars: &[char], start: usize, heredoc: &Heredoc) -> (usize, bool) {
+fn skip_heredoc_body(chars: &[char], start: usize, heredoc: &Heredoc) -> Option<(usize, bool)> {
     let mut i = start;
     let mut expands = false;
     while i < chars.len() {
@@ -324,11 +326,11 @@ fn skip_heredoc_body(chars: &[char], start: usize, heredoc: &Heredoc) -> (usize,
         };
         i = (line_end + 1).min(chars.len());
         if candidate == heredoc.delimiter {
-            return (i, expands);
+            return Some((i, expands));
         }
         if !heredoc.quoted && line.contains(['$', '`', '\\']) {
             expands = true;
         }
     }
-    (i, expands)
+    None
 }

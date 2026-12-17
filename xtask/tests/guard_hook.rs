@@ -717,6 +717,42 @@ fn safety_net_still_reads_quoted_text_that_is_executed() {
 }
 
 #[test]
+fn safety_net_ignores_a_body_file_that_is_not_read() {
+    for cmd in [
+        "gh pr comment 5 --body-file corps.md",
+        "gh pr create --title \"x\" --body-file corps.md --base \"main\"",
+        "gh issue create -F issue.md",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_does_not_trust_a_heredoc_hidden_by_a_shell_comment() {
+    for cmd in [
+        "echo ok # <<EOF\ngh pr merge 1\nEOF",
+        "echo ok # <<EOF\ngit push origin main\nEOF",
+        "echo ok # <<'EOF'\ngh pr merge 1\nEOF",
+        "true #<<EOF\ngh pr merge 5\nEOF",
+        "cat # <<EOF\ngit push origin HEAD:main\nEOF",
+        "echo \"a\" # <<EOF\ngh pr merge 1\nEOF",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_does_not_trust_a_heredoc_without_end_line() {
+    for cmd in [
+        "cat <<EOF\ngh pr merge 1",
+        "cat <<'EOF'\ngit push origin main\nEOF2",
+        "cat <<EOF gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
 fn safety_net_still_reads_text_that_the_shell_expands() {
     for cmd in [
         r#"echo "$(gh pr merge 1)""#,
