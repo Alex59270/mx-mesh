@@ -14,7 +14,7 @@ diff_file="$(mktemp)"
 trap 'rm -f "$diff_file"' EXIT
 git diff "$base"...HEAD >"$diff_file"
 
-packages=$(sed -n '/^pub(crate) const CORE/,/^];/p' xtask/src/rules.rs | grep -o '"mx-[a-z0-9-]*"' | tr -d '"')
+packages=$(sh scripts/core-packages.sh)
 if [ -z "$packages" ]; then
     echo "mutants-diff : aucun crate du cœur trouvé dans xtask/src/rules.rs" >&2
     exit 1
