@@ -1145,3 +1145,63 @@ Médianes, us par opération.
 | state | 2 | 50 | 52.41 | +2.44 | +2.76 | 57.61 |
 | state | 3 | 1 | 55.40 | +1.00 | +3.90 | 60.30 |
 | state (1e) | 3 | 1 | 55.40 | +1.00 | +249.40 | 305.80 |
+
+### Rejeu après l'index incrémental des têtes (#231, tranche 4)
+
+#### Verdict
+
+`MemStore::heads` ne coûte plus O(K). Sur le store pré-rempli de 10 000 opérations d'**une seule
+entité** (`state forme 3 (1e) N=1 moteur`), l'insertion passe de **384,00 us** (2 604 ops/s, p99
+414,00 us = 2 415 ops/s) à **70,20 us** (**14 245 ops/s**, p99 87,80 us = 11 390 ops/s) : ×5,5 plus
+rapide en médiane, ×4,7 au p99. Le surcoût de l'entité unique sur l'entité multiple, mesuré dans la
+même séance, passe de **×5,0** (384,00 us contre 76,90 us) à **×1,0** (70,20 us contre 70,50 us) :
+le goulot O(K) découvert au rejeu pré-T4 est supprimé. Ce rapport est indépendant de la dérive de
+la machine entre les deux séances.
+
+Deux réserves :
+
+- **Dérive de la machine entre les deux séances.** Les lignes `obs` et `state` formes 0 à 2, que
+  l'index ne touche pas, montent de 54 à 67 us (médiane) entre la séance « avant » et la séance
+  « après » (une autre session travaillait sur la machine). Les débits absolus de la séance
+  « après » sont donc plutôt bas ; seule la comparaison au sein d'une séance (rapport entité
+  unique / entité multiple) est fiable. Le gain absolu
+  (384 vers 70 us) est supérieur à la dérive (+13 us).
+- **Le lot de 50 `state` chaînés ne bouge pas** : `state forme 1 N = 50` moteur reste à 5,86 us
+  (avant) contre 5,98 us (après), dans le bruit. L'hypothèse du rejeu pré-T4 (« $O(N^2)$ sur le lot
+  de 50 ») n'est pas confirmée : à 50 opérations par entité le parcours linéaire était déjà
+  négligeable ; l'écart restant avec les 229 000 ops/s d'avant #156/#172 a une autre cause.
+
+#### Conditions
+
+- Avant : commit `3c51011` (`origin/main`, arbre propre) ; après : même commit avec l'index des
+  têtes (`mx-store-mem`), seule modification du cœur. Banc inchangé :
+  `crates/mx-sim/benches/insertion.rs`.
+- Machine, compilateur, features et épinglage : identiques au rejeu pré-T4 (windows x86_64, Intel
+  Core i7-14700HX, `rustc 1.100.0`, `scripts/pin-windows.ps1`, masque `21845`).
+- Échantillons : **5 graines (`0x07` à `0x0b`)**, `MX_RUNS=5`, `MX_MEASURES=1000`,
+  `MX_FORM3_MEASURES=200` (1 000 mesures regroupées pour la forme 3 : store pré-rempli de 10 000
+  opérations par graine, puis 200 insertions chaînées de forme 3 à nom court, de 10 000 à 10 199
+  opérations). Médiane et p99 sur les mesures regroupées.
+- Les deux séances se suivent sur la même machine, binaires `bench` compilés avant et après le
+  changement ; « avant » d'abord, « après » ensuite (pas d'alternance : voir la réserve).
+- Commande (PowerShell, depuis la racine du dépôt), une fois par binaire :
+  ```powershell
+  $env:MX_RUNS = "5"; $env:MX_MEASURES = "1000"; $env:MX_FORM3_MEASURES = "200"
+  cargo bench -p mx-sim --bench insertion --no-run
+  $exe = (Get-ChildItem target\release -Recurse -Filter "insertion-*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+  powershell -NoProfile -File scripts\pin-windows.ps1 $exe 21845 | Set-Content -Encoding utf8 insertion.txt
+  ```
+
+#### Tableau
+
+Temps par opération (us) et débit (ops/s = 1 / temps), moteur (`Engine::handle(FrameReceived)`).
+
+| ligne | avant méd | avant p99 | après méd | après p99 | ops/s avant (méd) | ops/s après (méd) |
+|---|---|---|---|---|---|---|
+| `state` forme 3, store de 10 000 opérations multi-entités | 76.90 | 86.30 | 70.50 | 84.30 | 13004 | 14184 |
+| `state` forme 3, store de 10 000 opérations d'**une** entité | **384.00** | **414.00** | **70.20** | **87.80** | **2604** | **14245** |
+| `state` forme 1, N = 50 (même entité) | 5.86 | 10.12 | 5.98 | 8.71 | 170648 | 167336 |
+| contrôle : `obs` forme 0, N = 1 (non touché) | 53.90 | 58.60 | 66.60 | 75.10 | 18553 | 15015 |
+
+Médianes par graine de la ligne d'entité unique : avant [383.60 381.35 383.70 388.75 382.45], après
+[70.20 70.30 70.20 70.20 70.20] (aucun recouvrement entre les deux séances).

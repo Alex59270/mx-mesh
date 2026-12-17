@@ -18,6 +18,11 @@ fn heads_are_ops_no_other_cites() {
 }
 
 #[test]
+fn heads_follow_out_of_order_insertions() {
+    contract::heads_follow_out_of_order_insertions(MemStore::new());
+}
+
+#[test]
 fn latest_obs_is_greatest_hlc() {
     contract::latest_obs_is_greatest_hlc(MemStore::new());
 }
