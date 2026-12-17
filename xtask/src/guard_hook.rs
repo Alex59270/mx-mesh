@@ -12,6 +12,8 @@ use serde_json::{json, Value};
 
 use crate::gate;
 
+mod quoting;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Decision {
     Allow,
@@ -87,10 +89,15 @@ fn evaluate_with_format(
             }
         }
         Ok(Some(Call::Shell(command_line))) => {
-            if mentions_forbidden_words(command_line) {
+            let reading = quoting::read(command_line);
+            if mentions_forbidden_words(&reading.net_text) {
                 Decision::Deny(SAFETY_NET_DENIED.to_owned())
             } else {
-                evaluate_command(command_line, payload_cwd(payload), &current_branch)
+                evaluate_command(
+                    &reading.analysis_text,
+                    payload_cwd(payload),
+                    &current_branch,
+                )
             }
         }
     };
@@ -99,10 +106,18 @@ fn evaluate_with_format(
 
 const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Si ce n'est pas le cas, reformule : passe le corps par `--body-file`, écris les fichiers avec l'outil d'écriture plutôt qu'un heredoc, et sépare `git` et `gh` dans des commandes distinctes.";
 
-/// Filet brut, indépendant de l'analyse des segments : mots du texte entier de la commande,
-/// en minuscules, séparés par tout caractère non alphanumérique. Refuse `gh` avec un mot
-/// contenant `merge`, ou `git` avec `push` et `main`. Les faux refus (`--search merge`,
-/// `feature-main`) sont assumés.
+/// Filet brut, indépendant de l'analyse des segments : mots du texte de la commande, en
+/// minuscules, séparés par tout caractère non alphanumérique. Refuse `gh` avec un mot
+/// contenant `merge`, ou `git` avec `push` et `main`. Les faux refus hors texte cité
+/// (`--search merge`, `feature-main`) sont assumés.
+///
+/// Le texte reçu est celui de `quoting::read` : sans chaînes entre guillemets ni corps de
+/// heredoc tant qu'ils sont des données (`--body "…"`, `-m '…'`, `cat <<'EOF'`), la ligne
+/// entière sinon. Le texte cité reste donc analysé dès qu'il peut être exécuté : programme
+/// hors de la liste des commandes de données (`sh -c "…"`, `pwsh -Command "…"`, `env … sh -c`,
+/// `eval`, `xargs`), `gh api` ou `gh alias`, `git` à option d'exécution, expansion (`$`,
+/// accent grave, antislash), guillemet non fermé. Le contenu des fichiers de `--body-file` ou
+/// `-F` n'est jamais lu.
 fn mentions_forbidden_words(command_line: &str) -> bool {
     let lowered = command_line.to_lowercase();
     let words: Vec<&str> = lowered
