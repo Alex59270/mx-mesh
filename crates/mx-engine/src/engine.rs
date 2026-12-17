@@ -61,8 +61,13 @@ pub const DEFAULT_UNVERIFIED_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::n
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryLimit(pub u32);
 
+/// Décalage de la graine de l'aléa des relances, fourni par l'appelant. Le moteur le combine à
+/// la clé publique du nœud : la valeur 0 suffit à ce que deux nœuds ne relancent pas ensemble.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RetrySeed(pub u64);
+
 /// Nombre de relances par défaut avant l'abandon d'une opération en attente.
-pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(3);
+pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(8);
 
 /// Délai par défaut avant la première relance d'une demande de parents.
 pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
@@ -107,10 +112,14 @@ pub struct EngineConfig {
     pub unverified_wait_capacity: NonZeroUsize,
     /// Relances d'une demande de parents sans réponse, avant l'abandon de l'opération.
     pub parents_retry_limit: RetryLimit,
-    /// Délai avant la première relance ; il double à chaque relance.
+    /// Délai avant la première relance ; il double à chaque relance, plus un aléa d'au plus la
+    /// moitié du délai.
     pub parents_retry_delay: Millis,
     /// Réglages d'admission d'un nœud contraint.
     pub admission: AdmissionConfig,
+    /// Décalage de la graine de l'aléa des relances ; la graine dérive de la clé publique du
+    /// nœud, le cœur ne tire aucun hasard lui-même.
+    pub parents_retry_seed: RetrySeed,
 }
 
 impl Default for EngineConfig {
@@ -126,6 +135,7 @@ impl Default for EngineConfig {
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             admission: AdmissionConfig::default(),
+            parents_retry_seed: RetrySeed(0),
         }
     }
 }
@@ -148,6 +158,7 @@ impl EngineConfig {
             parents_retry_limit: RetryLimit(3),
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             admission: AdmissionConfig::class_0(),
+            parents_retry_seed: RetrySeed(0),
         }
     }
 }
@@ -323,10 +334,19 @@ pub struct Engine<S, G> {
     clock_anomalies: BTreeMap<PublicKey, u64>,
 }
 
+/// Graine de l'aléa des relances dérivée de la clé du nœud : deux nœuds de clés différentes
+/// n'ont pas la même, sans réglage de l'appelant.
+fn retry_seed_of(key: &PublicKey) -> u64 {
+    let mut word = [0; 8];
+    word.copy_from_slice(&key.0[..8]);
+    u64::from_le_bytes(word)
+}
+
 impl<S: Store, G: Signer> Engine<S, G> {
     /// `registry` décide quels auteurs sont admis à la réception.
     #[must_use]
     pub fn new(store: S, signer: G, registry: Registry, config: EngineConfig) -> Self {
+        let retry_seed = retry_seed_of(&signer.public_key()) ^ config.parents_retry_seed.0;
         Self {
             store,
             signer,
@@ -340,6 +360,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 config.unverified_wait_capacity,
                 config.parents_retry_limit,
                 config.parents_retry_delay,
+                retry_seed,
             ),
             verifs_spent: 0,
             reopen_blocked: false,

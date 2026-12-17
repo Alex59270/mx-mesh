@@ -237,7 +237,7 @@ fn an_eviction_of_the_verified_buffer_is_counted_apart_from_the_abandonments() {
 fn an_abandonment_after_the_retries_is_not_an_eviction() {
     let mut engine = engine_with(|config| config.parents_retry_limit = RetryLimit(0));
     deliver(&mut engine, form_3(&state(1, vec![OpId([1; 32])])));
-    tick(&mut engine, NOW.0 + DELAY);
+    tick(&mut engine, NOW.0 + 2 * DELAY);
     assert_eq!(engine.abandoned(), 1);
     assert_eq!(engine.evicted(), 0);
 }
@@ -338,16 +338,19 @@ fn without_enrolment_an_unknown_author_expires_after_the_total_delay_of_the_retr
     for (form, frame) in stranger_frames() {
         let mut engine = engine_with(|config| config.parents_retry_limit = RetryLimit(2));
         deliver(&mut engine, frame);
-        let start = NOW.0;
-        for at in [start + DELAY, start + 3 * DELAY, start + 7 * DELAY - 1] {
+        for _ in 0..2 {
+            let at = engine.next_deadline().expect("échéance").0;
             assert_eq!(tick(&mut engine, at), Output::default(), "forme {form}");
             assert_eq!(engine.abandoned(), 0, "forme {form}");
         }
+        let last = engine.next_deadline().expect("échéance").0;
         assert_eq!(
-            tick(&mut engine, start + 7 * DELAY),
+            tick(&mut engine, last - 1),
             Output::default(),
             "forme {form}"
         );
+        assert_eq!(engine.abandoned(), 0, "forme {form}");
+        assert_eq!(tick(&mut engine, last), Output::default(), "forme {form}");
         assert_eq!(engine.abandoned(), 1, "forme {form}");
         assert_eq!(engine.next_deadline(), None, "forme {form}");
     }
