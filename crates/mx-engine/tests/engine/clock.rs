@@ -8,8 +8,8 @@ use mx_ports::{LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, revocation_op, sealed, signer, state_at, stored, ADMIN_SEED,
-    REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
+    name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at, stored,
+    ADMIN_SEED, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -74,7 +74,7 @@ fn local_write(engine: &mut TestEngine, entity: &str) -> Output {
             write: LocalWrite {
                 entity: name(entity),
                 priority: Priority::Routine,
-                payload: vec![1],
+                payload: set(&[1]),
             },
             now: NOW,
         })
