@@ -6,7 +6,7 @@ use mx_core::{
 };
 
 use crate::batch::{open_batch, open_proof};
-use crate::compressed::{open_compressed_try, ResolveError};
+use crate::compressed::{open_compressed_try, ResolveError, MAX_RESOLUTION_TRIES};
 use crate::compressed_batch::{
     open_compressed_batch_try, open_compressed_proof_try, BatchResolveError,
 };
@@ -65,6 +65,23 @@ pub fn open_wire<R: TryResolver>(
     envelope: WireEnvelope,
     resolver: &R,
 ) -> Result<WireOpened, R::Error> {
+    open_wire_limited(envelope, resolver, MAX_RESOLUTION_TRIES)
+}
+
+/// Comme [`open_wire`], avec un plafond local de `max_tries` combinaisons à essayer pour une
+/// forme compressée, au lieu de [`MAX_RESOLUTION_TRIES`]. Un plafond supérieur à
+/// [`MAX_RESOLUTION_TRIES`] est ramené à celui-ci.
+///
+/// # Errors
+///
+/// Erreur renvoyée par `resolver` lors de la recherche de candidats sur les formes compressées.
+#[must_use = "une enveloppe non ouverte n'est pas vérifiée"]
+pub fn open_wire_limited<R: TryResolver>(
+    envelope: WireEnvelope,
+    resolver: &R,
+    max_tries: usize,
+) -> Result<WireOpened, R::Error> {
+    let max_tries = max_tries.min(MAX_RESOLUTION_TRIES);
     match envelope {
         WireEnvelope::Canonical(envelope @ Envelope::Unit { .. }) => Ok(match open(envelope) {
             Ok(verified) => WireOpened::Verified(vec![verified]),
@@ -80,13 +97,15 @@ pub fn open_wire<R: TryResolver>(
                 Err(error) => WireOpened::Refused(WireOpenError::Canonical(error)),
             })
         }
-        WireEnvelope::CompressedUnit(unit) => Ok(single(open_compressed_try(&unit, resolver)?)),
-        WireEnvelope::CompressedBatch(batch) => {
-            Ok(batch_outcome(open_compressed_batch_try(&batch, resolver)?))
+        WireEnvelope::CompressedUnit(unit) => {
+            Ok(single(open_compressed_try(&unit, resolver, max_tries)?))
         }
-        WireEnvelope::CompressedProof(proof) => {
-            Ok(single(open_compressed_proof_try(&proof, resolver)?))
-        }
+        WireEnvelope::CompressedBatch(batch) => Ok(batch_outcome(open_compressed_batch_try(
+            &batch, resolver, max_tries,
+        )?)),
+        WireEnvelope::CompressedProof(proof) => Ok(single(open_compressed_proof_try(
+            &proof, resolver, max_tries,
+        )?)),
     }
 }
 

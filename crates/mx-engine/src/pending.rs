@@ -1,4 +1,4 @@
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
@@ -21,6 +21,8 @@ pub(crate) struct ReadyOp {
 pub(crate) struct Pending {
     awaiting: Buffer<OpId, Awaiting>,
     unverified: Buffer<EnvelopeDigest, Unresolved>,
+    deferred: Buffer<u64, Deferred>,
+    deferred_seq: u64,
     retry_limit: RetryLimit,
     retry_delay: Millis,
     abandoned: u64,
@@ -38,6 +40,8 @@ impl Pending {
         Self {
             awaiting: Buffer::new(parents_capacity),
             unverified: Buffer::new(unverified_capacity),
+            deferred: Buffer::new(unverified_capacity),
+            deferred_seq: 0,
             retry_limit,
             retry_delay,
             abandoned: 0,
@@ -49,7 +53,27 @@ impl Pending {
     pub(crate) fn next_deadline(&self) -> Option<UnixMillis> {
         let verified = self.awaiting.iter().map(|(_, entry)| entry.retry.due);
         let unverified = self.unverified.iter().map(|(_, entry)| entry.retry.due);
-        verified.chain(unverified).min()
+        let deferred = self.deferred.iter().map(|(_, entry)| entry.queued_at);
+        verified.chain(unverified).chain(deferred).min()
+    }
+
+    /// Met une trame reçue en attente du `Tick` suivant, faute de budget de vérifications.
+    pub(crate) fn defer(&mut self, frame: Frame, origin: LinkId, now: UnixMillis) {
+        let seq = self.deferred_seq;
+        self.deferred_seq = self.deferred_seq.saturating_add(1);
+        let entry = Deferred {
+            frame,
+            origin,
+            queued_at: now,
+        };
+        if self.deferred.insert_fair(seq, entry, |entry| entry.origin) == InsertOutcome::Evicted {
+            self.evicted = self.evicted.saturating_add(1);
+        }
+    }
+
+    /// Retire et rend la plus ancienne trame en attente de budget.
+    pub(crate) fn take_deferred(&mut self) -> Option<Deferred> {
+        self.deferred.pop_front().map(|(_, entry)| entry)
     }
 
     #[must_use]
@@ -106,7 +130,10 @@ impl Pending {
             frame,
             retry: Retry::new(origin, request.clone(), self.retry_delay, now),
         };
-        match self.unverified.insert(digest, entry) {
+        match self
+            .unverified
+            .insert_fair(digest, entry, |entry| entry.retry.origin)
+        {
             InsertOutcome::Duplicate => None,
             InsertOutcome::Added => request.map(|frame| Action::Send { to: origin, frame }),
             InsertOutcome::Evicted => {
@@ -218,7 +245,7 @@ struct Buffer<K, V> {
     entries: VecDeque<(K, V)>,
 }
 
-impl<K: PartialEq, V> Buffer<K, V> {
+impl<K: PartialEq + Clone, V> Buffer<K, V> {
     fn new(capacity: NonZeroUsize) -> Self {
         Self {
             capacity,
@@ -243,11 +270,62 @@ impl<K: PartialEq, V> Buffer<K, V> {
     }
 
     fn insert(&mut self, key: K, value: V) -> InsertOutcome {
+        self.insert_evicting(key, value, |entries| {
+            entries.iter().next().map(|(held, _)| held.clone())
+        })
+    }
+
+    /// Plein, évince la plus ancienne entrée du pair qui en détient le plus (`origin_of` donne le
+    /// pair d'une entrée), l'entrée entrante comptée pour son pair ; à égalité, le pair
+    /// entrant d'abord, sinon celui dont l'entrée est la plus ancienne.
+    fn insert_fair(&mut self, key: K, value: V, origin_of: fn(&V) -> LinkId) -> InsertOutcome {
+        let incoming = origin_of(&value);
+        self.insert_evicting(key, value, |entries| {
+            let mut loads: BTreeMap<LinkId, usize> = BTreeMap::new();
+            for (_, entry) in entries.iter() {
+                let count = loads.entry(origin_of(entry)).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+            let load = |peer: LinkId| {
+                let count = loads.get(&peer).copied().unwrap_or(0);
+                if peer == incoming {
+                    count.saturating_add(1)
+                } else {
+                    count
+                }
+            };
+            let heaviest = loads
+                .keys()
+                .copied()
+                .chain(core::iter::once(incoming))
+                .map(load)
+                .max()?;
+            let victim = if loads.contains_key(&incoming) && load(incoming) == heaviest {
+                incoming
+            } else {
+                entries
+                    .iter()
+                    .map(|(_, entry)| origin_of(entry))
+                    .find(|peer| load(*peer) == heaviest)?
+            };
+            entries
+                .iter()
+                .find(|(_, entry)| origin_of(entry) == victim)
+                .map(|(held, _)| held.clone())
+        })
+    }
+
+    fn insert_evicting(
+        &mut self,
+        key: K,
+        value: V,
+        victim: impl FnOnce(&Self) -> Option<K>,
+    ) -> InsertOutcome {
         if self.get(&key).is_some() {
             return InsertOutcome::Duplicate;
         }
         let evicted = if self.entries.len() >= self.capacity.get() {
-            self.entries.pop_front().is_some()
+            victim(self).is_some_and(|oldest| self.remove(&oldest).is_some())
         } else {
             false
         };
@@ -257,6 +335,10 @@ impl<K: PartialEq, V> Buffer<K, V> {
         } else {
             InsertOutcome::Added
         }
+    }
+
+    fn pop_front(&mut self) -> Option<(K, V)> {
+        self.entries.pop_front()
     }
 
     fn remove(&mut self, key: &K) -> Option<V> {
@@ -277,6 +359,13 @@ impl<K: PartialEq, V> Buffer<K, V> {
 struct Awaiting {
     op: VerifiedOp,
     retry: Retry,
+}
+
+#[derive(Debug)]
+pub(crate) struct Deferred {
+    pub(crate) frame: Frame,
+    pub(crate) origin: LinkId,
+    queued_at: UnixMillis,
 }
 
 #[derive(Debug)]

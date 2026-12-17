@@ -40,7 +40,7 @@ pub enum BatchResolveError {
         first: AuthorFingerprint,
         other: AuthorFingerprint,
     },
-    #[error("{combinations} combinaisons à essayer, au plus {MAX_RESOLUTION_TRIES} permis")]
+    #[error("{combinations} combinaisons à essayer, plafond de résolution dépassé")]
     TooManyCandidates { combinations: usize },
     #[error("opération reconstruite invalide : {0}")]
     Operation(#[from] OperationError),
@@ -298,7 +298,7 @@ pub fn open_compressed_batch(
     batch: &CompressedBatch,
     resolver: &impl Resolver,
 ) -> Result<Vec<VerifiedOp>, BatchResolveError> {
-    match open_compressed_batch_try(batch, resolver) {
+    match open_compressed_batch_try(batch, resolver, MAX_RESOLUTION_TRIES) {
         Ok(result) => result,
         Err(never) => match never {},
     }
@@ -307,6 +307,7 @@ pub fn open_compressed_batch(
 pub(crate) fn open_compressed_batch_try<R: TryResolver>(
     batch: &CompressedBatch,
     resolver: &R,
+    max_tries: usize,
 ) -> Result<Result<Vec<VerifiedOp>, BatchResolveError>, R::Error> {
     let entries = batch.entries();
     let Some((first, rest)) = entries.split_first() else {
@@ -345,7 +346,7 @@ pub(crate) fn open_compressed_batch_try<R: TryResolver>(
             .collect();
         return Ok(Err(BatchResolveError::Unresolved { entries }));
     }
-    if authors.len() > MAX_RESOLUTION_TRIES {
+    if authors.len() > max_tries {
         return Ok(Err(BatchResolveError::TooManyCandidates {
             combinations: authors.len(),
         }));
@@ -376,7 +377,7 @@ pub(crate) fn open_compressed_batch_try<R: TryResolver>(
             })
             .collect();
         let combinations = tries.iter().fold(0_usize, |sum, n| sum.saturating_add(*n));
-        if combinations > MAX_RESOLUTION_TRIES {
+        if combinations > max_tries {
             return Ok(Err(BatchResolveError::TooManyCandidates { combinations }));
         }
         let mut next = Vec::new();
@@ -476,7 +477,7 @@ pub fn open_compressed_proof(
     proof: &CompressedBatchProof,
     resolver: &impl Resolver,
 ) -> Result<VerifiedOp, ResolveError> {
-    match open_compressed_proof_try(proof, resolver) {
+    match open_compressed_proof_try(proof, resolver, MAX_RESOLUTION_TRIES) {
         Ok(result) => result,
         Err(never) => match never {},
     }
@@ -485,6 +486,7 @@ pub fn open_compressed_proof(
 pub(crate) fn open_compressed_proof_try<R: TryResolver>(
     proof: &CompressedBatchProof,
     resolver: &R,
+    max_tries: usize,
 ) -> Result<Result<VerifiedOp, ResolveError>, R::Error> {
     let entry = proof.entry();
     let authors = resolver.author_candidates(entry.author())?;
@@ -498,7 +500,7 @@ pub(crate) fn open_compressed_proof_try<R: TryResolver>(
         }));
     }
     let combinations = authors.len().saturating_mul(candidates.tries(entry));
-    if combinations > MAX_RESOLUTION_TRIES {
+    if combinations > max_tries {
         return Ok(Err(ResolveError::TooManyCandidates { combinations }));
     }
     for author in authors {

@@ -50,4 +50,4 @@ mod wire;
 pub use unit::{
     op_id, open, open_all, seal, seal_verified, KeyError, OpenError, SealError, UsableKey,
 };
-pub use wire::{open_wire, MissingRefs, WireOpenError, WireOpened};
+pub use wire::{open_wire, open_wire_limited, MissingRefs, WireOpenError, WireOpened};

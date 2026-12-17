@@ -78,7 +78,7 @@ pub enum ResolveError {
         author: Option<AuthorFingerprint>,
         parents: Vec<ParentPrefix>,
     },
-    #[error("{combinations} combinaisons à essayer, au plus {MAX_RESOLUTION_TRIES} permis")]
+    #[error("{combinations} combinaisons à essayer, plafond de résolution dépassé")]
     TooManyCandidates { combinations: usize },
     #[error("opération reconstruite invalide : {0}")]
     Operation(#[from] OperationError),
@@ -145,7 +145,7 @@ pub fn open_compressed(
     unit: &CompressedUnit,
     resolver: &impl Resolver,
 ) -> Result<VerifiedOp, ResolveError> {
-    match open_compressed_try(unit, resolver) {
+    match open_compressed_try(unit, resolver, MAX_RESOLUTION_TRIES) {
         Ok(result) => result,
         Err(never) => match never {},
     }
@@ -154,6 +154,7 @@ pub fn open_compressed(
 pub(crate) fn open_compressed_try<R: TryResolver>(
     unit: &CompressedUnit,
     resolver: &R,
+    max_tries: usize,
 ) -> Result<Result<VerifiedOp, ResolveError>, R::Error> {
     let names = match unit.name() {
         NameRef::Full(name) => vec![name.clone()],
@@ -184,7 +185,7 @@ pub(crate) fn open_compressed_try<R: TryResolver>(
         authors.len().saturating_mul(names.len()),
         |count, (_, candidates)| count.saturating_mul(candidates.len()),
     );
-    if combinations > MAX_RESOLUTION_TRIES {
+    if combinations > max_tries {
         return Ok(Err(ResolveError::TooManyCandidates { combinations }));
     }
     let choices: Vec<&[OpId]> = parents
