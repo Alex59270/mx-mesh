@@ -4,6 +4,7 @@ use core::cmp::max_by_key;
 use mx_core::{DataClass, EntityName, Hlc, OpId, PublicKey};
 
 use crate::mutation::Kind;
+use crate::ormap::{OrMap, Values};
 use crate::orset::OrSet;
 use crate::register::Register;
 use crate::{Causality, Entry, StateError, UnsupportedClass};
@@ -41,6 +42,7 @@ enum Inner {
     Obs(Option<Latest>),
     Register(Register),
     Set(OrSet),
+    Map(OrMap),
 }
 
 /// État matérialisé d'une entité.
@@ -64,6 +66,8 @@ impl EntityState {
                 inner: match Kind::of(entity) {
                     Kind::Register => Inner::Register(Register::default()),
                     Kind::Set => Inner::Set(OrSet::default()),
+                    Kind::Map => Inner::Map(OrMap::new(Values::Register)),
+                    Kind::MapSet => Inner::Map(OrMap::new(Values::Set)),
                 },
             }),
             class => Err(UnsupportedClass(class)),
@@ -83,6 +87,7 @@ impl EntityState {
                 value: value.to_vec(),
             }),
             Inner::Set(set) => set.snapshot().map(|(hlc, value)| Snapshot { hlc, value }),
+            Inner::Map(map) => map.snapshot().map(|(hlc, value)| Snapshot { hlc, value }),
         }
     }
 
@@ -99,6 +104,7 @@ impl EntityState {
         let latest = match &mut self.inner {
             Inner::Register(register) => return register.apply(entry, dag),
             Inner::Set(set) => return set.apply(entry, dag),
+            Inner::Map(map) => return map.apply(entry, dag),
             Inner::Obs(latest) => latest,
         };
         let candidate = Latest {
@@ -132,6 +138,7 @@ impl EntityState {
             }
             (Inner::Register(register), Inner::Register(theirs)) => register.merge(theirs, dag),
             (Inner::Set(set), Inner::Set(theirs)) => set.merge(theirs, dag),
+            (Inner::Map(map), Inner::Map(theirs)) => map.merge(theirs, dag),
             _ => Err(StateError::KindMismatch),
         }
     }
@@ -156,6 +163,10 @@ impl EntityState {
             }
             Inner::Set(set) => {
                 *set = OrSet::from_entries(entries, dag)?;
+                return Ok(state);
+            }
+            Inner::Map(map) => {
+                *map = OrMap::from_entries(map.values(), entries, dag)?;
                 return Ok(state);
             }
             Inner::Obs(_) => {}

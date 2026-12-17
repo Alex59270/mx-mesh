@@ -83,7 +83,8 @@ Texte `/theatre/cell/class/type/id` :
 - texte complet, `/` compris, d'**au plus 40 o** (D-092).
 
 Le 4e segment (`type`) fixe, pour une entité `state`, le type CRDT (D-150) : `set-…` OR-set (§9),
-`map-…` OR-map, tout autre type registre LWW. Les règles de forme ci-dessus ne changent pas.
+`map-…` OR-map à valeurs registres LWW, `mapset-…` OR-map à valeurs OR-set (D-155), tout autre
+type registre LWW. Les règles de forme ci-dessus ne changent pas.
 
 ### 2.3 Opération
 
@@ -470,7 +471,8 @@ l'opération ne changent pas d'un octet.
 Tout autre contenu est refusé : CBOR non canonique (§2.1), étiquette inconnue, forme ou longueur
 de tableau différente. Le contenu d'une `obs` reste opaque.
 
-Ce tableau vaut pour une entité dont le type n'est pas préfixé `set-` ni `map-` (§2.2, D-150).
+Ce tableau vaut pour une entité dont le type n'est préfixé ni `set-`, ni `map-`, ni `mapset-`
+(§2.2, D-150, D-155).
 Une entité dont le type est préfixé `set-` est un OR-set à ajout gagnant (D-139) :
 
 | Mutation | Contenu |
@@ -483,7 +485,27 @@ Une suppression n'efface que les ajouts du même élément dont elle descend dan
 concurrent survit. Une étiquette qui n'appartient pas au type du nom (`0` dans un OR-set, `1` ou
 `2` dans un registre) est refusée. La valeur publiée d'un OR-set est le tableau CBOR canonique
 des éléments vivants (`bstr`), sans doublon, triés par ordre lexicographique des octets ; elle est
-publiée, vide (`80`) comprise, dès qu'une opération de l'entité a été admise.
+publiée, vide (`80`) comprise, dès qu'une opération de l'entité a eu un effet : un état qui n'a
+reçu que des contenus vides n'a pas de valeur.
+
+Une entité dont le type est préfixé `map-` ou `mapset-` est une OR-map (D-155). Chaque mutation
+ne porte que la clé touchée :
+
+| Mutation | Contenu | Types |
+|---|---|---|
+| poser | tableau CBOR canonique `[3, bstr, bstr]` : l'étiquette `3`, la clé, la valeur (opaque) | `map-` |
+| ajouter | `[4, bstr, bstr]` : l'étiquette `4`, la clé, l'élément | `mapset-` |
+| ôter | `[5, bstr, bstr]` : l'étiquette `5`, la clé, l'élément | `mapset-` |
+| retirer une clé | `[6, bstr]` : l'étiquette `6`, la clé | `map-`, `mapset-` |
+| sans effet | vide | les deux |
+
+Une pose ou un ajout concurrent d'un retrait survit ; un retrait n'efface que les poses, ajouts
+ou éléments de la clé dont il descend dans le DAG, et une pose descendante remplace son ancêtre
+(départage des écritures concurrentes : HLC, auteur, `OpId`). Une étiquette étrangère au type du
+nom est refusée. La valeur publiée est le tableau CBOR canonique des clés vivantes, triées par
+ordre lexicographique des octets : pour `map-`, `[[clé, valeur], …]` ; pour `mapset-`,
+`[[clé, [élément, …]], …]` avec les éléments triés ; une clé sans élément vivant n'y figure pas.
+Elle est publiée, vide (`80`) comprise, dès qu'une opération de l'entité a eu un effet.
 
 ## 10. Gel et évolution
 
