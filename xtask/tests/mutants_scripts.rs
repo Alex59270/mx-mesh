@@ -1,5 +1,6 @@
-//! Mutation sur le cœur (#207) : `mutants-diff.sh` et `mutants-full.sh` tirent la liste des
-//! crates de `scripts/core-packages.sh`, qui lit `CORE` de `xtask/src/rules.rs` (D-111).
+//! Mutation (#207, #260) : `mutants-diff.sh` et `mutants-full.sh` tirent la liste des crates de
+//! `xtask mutated-packages`, qui lit `CORE` et `MUTATION_EXTRA` de `xtask/src/rules.rs` (D-111).
+//! `CORE` ne change pas : `mx-store-mem` n'en fait pas partie, il est seulement muté.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,12 +29,12 @@ fn run(script: &str, args: &[&str]) -> (bool, String, String) {
     )
 }
 
-/// Les noms entre guillemets du tableau `CORE`, lus sans passer par le script.
-fn core_of_rules() -> Vec<String> {
+/// Les noms entre guillemets d'un tableau de `rules.rs`, lus sans passer par la commande.
+fn names_of(constant: &str) -> Vec<String> {
     let rules = read("xtask/src/rules.rs");
-    let start = rules.find("const CORE").expect("CORE");
+    let start = rules.find(constant).expect(constant);
     let body = &rules[start..];
-    let body = &body[..body.find("];").expect("fin de CORE")];
+    let body = &body[..body.find("];").expect("fin du tableau")];
     body.split('"')
         .skip(1)
         .step_by(2)
@@ -42,32 +43,57 @@ fn core_of_rules() -> Vec<String> {
         .collect()
 }
 
+fn mutated_of_rules() -> Vec<String> {
+    let mut names = names_of("const CORE");
+    names.extend(names_of("const MUTATION_EXTRA"));
+    names
+}
+
+fn mutated_packages() -> Vec<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("mutated-packages")
+        .output()
+        .expect("lancement de xtask");
+    assert!(output.status.success());
+    String::from_utf8(output.stdout)
+        .expect("UTF-8")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
 #[test]
-fn la_liste_partagee_est_le_core_de_rules_rs() {
-    let (ok, stdout, stderr) = run("scripts/core-packages.sh", &[]);
-    assert!(ok, "{stderr}");
-    let listed: Vec<String> = stdout.split_whitespace().map(str::to_owned).collect();
-    assert!(listed.len() >= 10, "{listed:?}");
-    assert_eq!(listed, core_of_rules());
+fn la_liste_de_mutation_est_le_core_plus_les_ajouts_de_rules_rs() {
+    let listed = mutated_packages();
+    assert!(listed.len() >= 11, "{listed:?}");
+    assert_eq!(listed, mutated_of_rules());
+}
+
+#[test]
+fn mx_store_mem_est_mute_sans_entrer_dans_le_core() {
+    assert!(mutated_packages().iter().any(|name| name == "mx-store-mem"));
+    assert!(!names_of("const CORE")
+        .iter()
+        .any(|name| name == "mx-store-mem"));
 }
 
 #[test]
 fn les_deux_scripts_lisent_la_liste_partagee_sans_la_recopier() {
     for script in ["scripts/mutants-diff.sh", "scripts/mutants-full.sh"] {
         let text = read(script);
-        assert!(text.contains("core-packages.sh"), "{script}");
+        assert!(text.contains("mutated-packages"), "{script}");
         assert!(!text.contains("\"mx-"), "{script} recopie un crate");
     }
 }
 
 #[test]
-fn l_essai_a_blanc_affiche_la_commande_sur_chaque_crate_du_coeur() {
+fn l_essai_a_blanc_affiche_la_commande_sur_chaque_crate_mute() {
     let (ok, stdout, stderr) = run("scripts/mutants-full.sh", &["--dry-run", "--jobs", "3"]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains("cargo mutants"), "{stdout}");
     assert!(stdout.contains("--jobs 3"), "{stdout}");
     assert!(stdout.contains("target/mutants-full-"), "{stdout}");
-    for name in core_of_rules() {
+    for name in mutated_of_rules() {
         assert!(stdout.contains(&format!("--package {name}")), "{name}");
     }
 }

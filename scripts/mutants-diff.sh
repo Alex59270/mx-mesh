@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# Mutation sur le diff d'une PR, limitée aux crates du cœur (CORE de xtask/src/rules.rs).
-# Un mutant survivant fait échouer le script. Sans changement dans le cœur, il ne teste rien.
+# Mutation sur le diff d'une PR, limitée aux crates mutés (CORE et MUTATION_EXTRA de xtask/src/rules.rs).
+# Un mutant survivant fait échouer le script. Sans changement dans un crate muté, il ne teste rien.
 # Usage : sh scripts/mutants-diff.sh [base]   (base : origin/main par défaut)
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,9 +14,9 @@ diff_file="$(mktemp)"
 trap 'rm -f "$diff_file"' EXIT
 git diff "$base"...HEAD >"$diff_file"
 
-packages=$(sh scripts/core-packages.sh)
+packages=$(cargo run -q -p xtask -- mutated-packages)
 if [ -z "$packages" ]; then
-    echo "mutants-diff : aucun crate du cœur trouvé dans xtask/src/rules.rs" >&2
+    echo "mutants-diff : aucun crate à muter (xtask mutated-packages)" >&2
     exit 1
 fi
 set --

@@ -4,7 +4,7 @@
 //! `check-docs` la cohérence de la documentation, `guard-hook` les garde-fous `PreToolUse`, `session-check` l'avertissement `SessionStart` (worktree sale ou partagé),
 //! `status` et `set-tier` le niveau de risque de la
 //! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture,
-//! et `claim` la prise d'issue via `gh`. Il n'appartient ni au cœur ni à l'architecture
+//! et `claim` la prise d'issue via `gh`, et `mutated-packages` la liste des crates mutés. Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
@@ -47,7 +47,8 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      cargo run -p xtask -- check-review --head <sha> --comments <fichier>\n       \
                      cargo run -p xtask -- project-status [--input <fichier>]\n       \
                      cargo run -p xtask -- claim <n>
-                            cargo run -p xtask -- compare-sessions <séance> <séance>...";
+                            cargo run -p xtask -- mutated-packages
+                                   cargo run -p xtask -- compare-sessions <séance> <séance>...";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -66,6 +67,7 @@ enum Command {
     Claim(u64),
     CompareSessions,
     SessionCheck,
+    MutatedPackages,
 }
 
 impl Command {
@@ -86,6 +88,7 @@ impl Command {
             Self::Claim(_) => "claim",
             Self::CompareSessions => "compare-sessions",
             Self::SessionCheck => "session-check",
+            Self::MutatedPackages => "mutated-packages",
         }
     }
 }
@@ -173,6 +176,7 @@ fn parse(args: &[&str]) -> Option<Options> {
         "guard-hook" => return standalone(Command::GuardHook, rest.is_empty()),
         "status" => return standalone(Command::Status, rest.is_empty()),
         "session-check" => return standalone(Command::SessionCheck, rest.is_empty()),
+        "mutated-packages" => return standalone(Command::MutatedPackages, rest.is_empty()),
         "stamp-ci" => return standalone(Command::StampCi, rest.is_empty()),
         "review-pack" => return standalone(Command::ReviewPack, rest.is_empty()),
         "check-review" => {
@@ -278,6 +282,12 @@ fn main() -> ExitCode {
         }
         Command::Claim(issue) => return claim::run(issue),
         Command::SessionCheck => return session_check::run(),
+        Command::MutatedPackages => {
+            for name in rules::mutated() {
+                println!("{name}");
+            }
+            return ExitCode::SUCCESS;
+        }
         Command::CompareSessions => {
             let files: Vec<&str> = options.sessions.iter().map(String::as_str).collect();
             return compare_sessions::run(&files);
@@ -308,6 +318,7 @@ fn main() -> ExitCode {
             | Command::ProjectStatus
             | Command::CompareSessions
             | Command::SessionCheck
+            | Command::MutatedPackages
             | Command::Claim(_) => Ok(Vec::new()),
         }),
     };
@@ -347,6 +358,8 @@ mod tests {
         assert!(parse(&["guard-hook", "--manifest-path", "x/Cargo.toml"]).is_none());
         assert!(parse(&["session-check"]).is_some());
         assert!(parse(&["session-check", "x"]).is_none());
+        assert!(parse(&["mutated-packages"]).is_some());
+        assert!(parse(&["mutated-packages", "x"]).is_none());
         assert!(parse(&["check-docs"]).is_some());
         assert_eq!(
             parse(&["check-docs", "--root", "tmp/repo"]).map(|opts| opts.docs_root),
