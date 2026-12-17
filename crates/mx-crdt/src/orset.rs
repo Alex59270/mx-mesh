@@ -49,9 +49,6 @@ impl OrSet {
             _ => return Ok(()),
         };
         let slot = self.slots.entry(element).or_default();
-        if slot.adds.contains_key(&entry.id) || slot.removes.contains_key(&entry.id) {
-            return Ok(());
-        }
         for covered in
             reached(dag, entry.parents, &keys(&slot.adds)).map_err(StateError::Causality)?
         {

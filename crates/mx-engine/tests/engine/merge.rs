@@ -387,3 +387,28 @@ fn a_mutation_of_another_type_than_the_name_is_refused_for_a_local_write_and_a_r
         [Ingestion::Refused(Refusal::Mutation(_))]
     ));
 }
+
+#[test]
+fn an_add_received_again_after_a_remove_covered_it_is_not_integrated_twice() {
+    let mut engine = node(SEED_A);
+    let add = reference(
+        SET,
+        1,
+        Vec::new(),
+        mutation(&mx_crdt::Mutation::Add(b"x".to_vec())),
+    );
+    let first = receive_op(&mut engine, &add);
+    let removal = reference(
+        SET,
+        2,
+        vec![inserted_id(&first)],
+        mutation(&mx_crdt::Mutation::Remove(b"x".to_vec())),
+    );
+    receive_op(&mut engine, &removal);
+    let again = receive_op(&mut engine, &add);
+    assert!(matches!(
+        again.ingestions.as_slice(),
+        [Ingestion::AlreadyPresent(_)]
+    ));
+    assert!(published(&[&again]).is_empty());
+}
