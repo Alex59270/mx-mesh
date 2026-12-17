@@ -10,7 +10,9 @@
 //! 3. concordance entre `docs/ARCHITECTURE.md` §4.1 et les répertoires de `crates/` ;
 //! 4. aucun en-tête `> Statut :` hors `docs/FORMAT.md` et `UNDERSTANDING.md` ;
 //! 5. largeur des lignes de prose des fichiers de référence de `docs/*.md` (100 caractères
-//!    au plus, hors tableaux, blocs de code, titres, commentaires HTML et liens/URLs).
+//!    au plus, hors tableaux, blocs de code, titres, commentaires HTML et liens/URLs) ;
+//! 6. chaque fiche `.claude/agents/relecteur-*.md` demande `git -C <arbre relu> status
+//!    --porcelain` (le contrôle porte sur l'arbre relu, pas sur le répertoire courant).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -28,7 +30,39 @@ pub(crate) fn check(root: &Path) -> Result<Vec<String>, String> {
     check_architecture_crates(root, &mut violations)?;
     check_statut_headers(root, &doc_files, &mut violations)?;
     check_prose_width(root, &doc_files, &mut violations)?;
+    check_reviewer_status_tree(root, &mut violations)?;
     Ok(violations)
+}
+
+const REVIEWED_TREE_STATUS: &str = "git -C <arbre relu> status --porcelain";
+
+fn check_reviewer_status_tree(root: &Path, violations: &mut Vec<String>) -> Result<(), String> {
+    let dir = root.join(".claude/agents");
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let error = |err| format!("parcours de {} : {err}", dir.display());
+    let mut files = Vec::new();
+    for entry in fs::read_dir(&dir).map_err(error)? {
+        let path = entry.map_err(error)?.path();
+        let is_reviewer = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("relecteur-") && name.ends_with(".md"));
+        if is_reviewer {
+            files.push(path);
+        }
+    }
+    files.sort();
+    for file in files {
+        if !read_text(&file)?.contains(REVIEWED_TREE_STATUS) {
+            violations.push(format!(
+                "doc : la fiche relecteur {} doit demander `{REVIEWED_TREE_STATUS}`",
+                calls::relative(root, &file)
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn collect_doc_files(root: &Path) -> Result<Vec<PathBuf>, String> {

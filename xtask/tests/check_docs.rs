@@ -332,3 +332,22 @@ fn exempts_tables_code_blocks_headings_comments_links_and_subdirectories_from_wi
     );
     assert_passes(&root);
 }
+
+const REVIEWER_OK: &str = "Termine par `git -C <arbre relu> status --porcelain`.\n";
+
+#[test]
+fn reviewer_agents_must_check_status_with_git_c_and_require_the_tree() {
+    for case in ["standards", "spec"] {
+        let path = format!(".claude/agents/relecteur-{case}.md");
+        let bad = base_fixture(
+            &format!("reviewer-bad-{case}"),
+            &[(path.as_str(), "Termine par `git status --porcelain`.\n")],
+        );
+        assert_violation(&bad, &["relecteur", &path, "git -C"]);
+        let good = base_fixture(
+            &format!("reviewer-ok-{case}"),
+            &[(path.as_str(), REVIEWER_OK)],
+        );
+        assert_passes(&good);
+    }
+}
