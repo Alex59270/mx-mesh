@@ -8,8 +8,8 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent, registry_enrolling, sealed, signer, state_at, stored, stored_ops, FlakyStore,
-    Observer, REFERENCE_HLC, REFERENCE_SEED,
+    name, read_sent, registry_enrolling, sealed, set, signer, state_at, stored, stored_ops,
+    FlakyStore, Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -35,7 +35,7 @@ fn state_write(payload: u8) -> LocalWrite {
     LocalWrite {
         entity: name(STATE),
         priority: Priority::Routine,
-        payload: vec![payload],
+        payload: set(&[payload]),
     }
 }
 
@@ -216,7 +216,7 @@ fn a_cascade_publishes_only_the_write_and_sends_each_operation_in_causal_order()
         panic!("deux opérations émises");
     };
     assert!(merge.payload().is_empty());
-    assert_eq!(last.payload(), [9]);
+    assert_eq!(last.payload(), set(&[9]));
     assert!(merge.hlc() < last.hlc());
     assert_eq!(last.class(), DataClass::State);
 }
@@ -339,11 +339,12 @@ fn a_received_state_child_whose_parent_is_present_replaces_it_as_the_head() {
 }
 
 #[test]
-fn a_received_state_op_is_published_even_when_a_later_one_is_already_stored() {
+fn a_received_concurrent_state_op_older_than_the_stored_one_is_stored_without_publication() {
     let mut engine = node();
     receive(&mut engine, &root(10, 2));
     let output = receive(&mut engine, &root(0, 1));
-    assert!(matches!(output.actions.as_slice(), [Action::Publish(_)]));
+    assert!(output.actions.is_empty());
+    assert_eq!(stored(engine.store()), 2);
 }
 
 #[test]

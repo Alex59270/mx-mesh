@@ -118,6 +118,16 @@ Règle des ensembles et des maps `state` : une suppression n'efface que les ajou
 vus, c'est-à-dire ses ancêtres dans le DAG ; un ajout concurrent survit (D-139).
 _À éviter_ : dernier écrivain gagne (c'est la règle des registres et des `obs`)
 
+**Registre LWW** (`state`) :
+Valeur opaque d'une entité `state` : une écriture descendante remplace toujours son ancêtre ;
+`(hlc, author, OpId)` ne départage que des écritures concurrentes (D-061, D-132, D-139).
+_À éviter_ : registre seul (c'est le registre de clés de `mx-registry`)
+
+**Mutation** :
+Contenu d'une opération `state`, CBOR canonique : « poser » une valeur ou « sans effet ». La
+forme sur le fil est dans `docs/FORMAT.md` (§9, contenu d'une opération `state`).
+_À éviter_ : patch
+
 **Ordre** (`order`) :
 Classe réservée, interface vide ; toute opération `order` est rejetée (D-011).
 _À éviter_ : commande

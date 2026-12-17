@@ -18,4 +18,5 @@ mx-ports.workspace = true
 mx-crypto.workspace = true
 mx-registry.workspace = true
 mx-dag.workspace = true
+mx-crdt.workspace = true
 thiserror.workspace = true

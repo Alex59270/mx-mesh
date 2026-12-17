@@ -8,8 +8,8 @@ use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent, registry_enrolling, sealed, signer, state_at, Observer, Sent, REFERENCE_HLC,
-    REFERENCE_SEED,
+    name, read_sent, registry_enrolling, sealed, set, signer, state_at, Observer, Sent,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -29,6 +29,11 @@ fn node() -> TestEngine {
 }
 
 fn write(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
+    let payload = if entity == STATE {
+        set(&payload)
+    } else {
+        payload
+    };
     engine
         .handle(Event::LocalWrite {
             write: LocalWrite {
@@ -156,7 +161,7 @@ fn a_name_from_a_refused_frame_does_not_make_the_next_write_short() {
 
 #[test]
 fn a_state_write_with_two_or_three_parents_leaves_in_form_3_within_the_default_budget() {
-    for (parents, len) in [(2_u64, 164_usize), (3, 181)] {
+    for (parents, len) in [(2_u64, 168_usize), (3, 185)] {
         let mut engine = linked();
         let heads: Vec<Operation> = (0..parents).map(root).collect();
         for head in &heads {

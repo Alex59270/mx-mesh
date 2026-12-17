@@ -156,8 +156,14 @@ fn state(payload: u8) -> LocalWrite {
     LocalWrite {
         entity: STATE_ENTITY.parse().expect("nom conforme"),
         priority: Priority::Routine,
-        payload: vec![payload],
+        payload: set(&[payload]),
     }
+}
+
+fn set(value: &[u8]) -> Vec<u8> {
+    mx_crdt::Mutation::Set(value.to_vec())
+        .encode()
+        .expect("encodable")
 }
 
 fn heads(sim: &Simulation, node: usize) -> Vec<mx_core::OpId> {
@@ -176,15 +182,15 @@ fn concurrent_state_writes_on_a_and_b_give_the_same_two_heads_on_both() {
     sim.run_until_idle().expect("exécution");
     assert_eq!(heads(&sim, 0).len(), 2);
     assert_eq!(heads(&sim, 0), heads(&sim, 1));
-    assert_eq!(sim.published(0).len(), 2);
-    assert_eq!(sim.published(1).len(), 2);
+    assert_eq!(sim.published(0).last(), sim.published(1).last());
+    assert!(sim.published(0).last().is_some());
 }
 
 fn state_of(payload: u8) -> LocalWrite {
     LocalWrite {
         entity: STATE_ENTITY.parse().expect("nom conforme"),
         priority: Priority::Routine,
-        payload: vec![payload; 32],
+        payload: set(&[payload; 32]),
     }
 }
 
@@ -236,7 +242,7 @@ fn a_merge_after_a_fork_converges_within_the_default_frame_budget() {
     assert_eq!(merged.len(), 1);
     assert_eq!(heads(&sim, 1), merged);
     let merge_len = *sent_lens(&sim, 0).last().expect("trame de la fusion");
-    assert_eq!(merge_len, 164);
+    assert_eq!(merge_len, 168);
     for node in [0, 1] {
         let last = sim.published(node).last().expect("publication");
         assert_eq!(last.value, vec![3; 32], "nœud {node}");

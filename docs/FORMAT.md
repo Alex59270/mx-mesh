@@ -453,6 +453,20 @@ Contenu (`bstr(32)` : clé Ed25519 visée, d'empreinte égale à celle du nom ; 
 Toute autre map, tout autre type, une clé de longueur différente de 32 o ou une clé faible est
 refusé. Le sens de l'horizon et la décision d'autorisation sont ceux de `Registry::is_authorized`.
 
+### Contenu d'une opération `state` hors registre
+
+Le contenu (`payload`, §2.3) d'une opération `state` dont la cellule n'est pas `_mx` est une
+mutation de registre LWW. Il est à l'intérieur de l'octet-chaîne du contenu : l'enveloppe v1 et
+l'opération ne changent pas d'un octet.
+
+| Mutation | Contenu |
+|---|---|
+| sans effet | vide (c'est le contenu d'une opération de fusion de têtes) |
+| poser | tableau CBOR canonique `[0, bstr]` : l'étiquette `0`, puis la valeur, opaque pour mx |
+
+Tout autre contenu est refusé : CBOR non canonique (§2.1), étiquette inconnue, forme ou longueur
+de tableau différente. Le contenu d'une `obs` reste opaque.
+
 ## 10. Gel et évolution
 
 Le format v1 est **gelé** : la version d'opération (1, §2.3) et la version d'enveloppe (1,

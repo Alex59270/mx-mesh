@@ -185,6 +185,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mx-crdt"
+version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "thiserror",
+]
+
+[[package]]
 name = "mx-crypto"
 version = "0.0.1"
 dependencies = [
@@ -209,6 +217,7 @@ name = "mx-engine"
 version = "0.0.1"
 dependencies = [
  "mx-core",
+ "mx-crdt",
  "mx-crypto",
  "mx-dag",
  "mx-ports",
@@ -222,6 +231,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "mx-core",
+ "mx-crdt",
  "mx-crypto",
  "mx-engine",
  "mx-ports",

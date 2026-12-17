@@ -1,0 +1,325 @@
+use mx_core::{Hlc, OpId, Operation, Priority, UnixMillis};
+use mx_crypto::Ed25519Signer;
+use mx_engine::{
+    encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBudget, Ingestion, LinkId,
+    Output, Refusal,
+};
+use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
+use mx_store_mem::MemStore;
+
+use crate::support::{
+    name, registry_enrolling, sealed, set, signer, stored, REFERENCE_HLC, REFERENCE_SEED,
+};
+
+type TestEngine = Engine<MemStore, Ed25519Signer>;
+
+const STATE: &str = "/t1/c42/state/track/7f3a";
+const OBS: &str = "/t1/c42/obs/track/7f3a";
+const SEED_A: [u8; 32] = [0x0a; 32];
+const SEED_B: [u8; 32] = [0x0b; 32];
+const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
+const LINK: LinkId = LinkId(1);
+
+fn node(seed: [u8; 32]) -> TestEngine {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let keys = [
+        signer(SEED_A).public_key(),
+        signer(SEED_B).public_key(),
+        signer(REFERENCE_SEED).public_key(),
+    ];
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(seed),
+        registry_enrolling(&keys),
+        config,
+    );
+    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+}
+
+fn write(engine: &mut TestEngine, payload: Vec<u8>) -> Output {
+    engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(STATE),
+                priority: Priority::Routine,
+                payload,
+            },
+            now: NOW,
+        })
+        .expect("écriture")
+}
+
+fn deliver(engine: &mut TestEngine, frames: &[Frame]) -> Vec<Output> {
+    frames
+        .iter()
+        .map(|frame| {
+            engine
+                .handle(Event::FrameReceived {
+                    from: LINK,
+                    frame: frame.clone(),
+                    now: NOW,
+                })
+                .expect("réception")
+        })
+        .collect()
+}
+
+fn sent(output: &Output) -> Vec<Frame> {
+    output
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Send { frame, .. } => Some(frame.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn published(outputs: &[&Output]) -> Vec<EntityUpdate> {
+    outputs
+        .iter()
+        .flat_map(|output| output.actions.iter())
+        .filter_map(|action| match action {
+            Action::Publish(update) => Some(update.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn receive_op(engine: &mut TestEngine, op: &Operation) -> Output {
+    let frame = encode_envelope_frame(&sealed(op, REFERENCE_SEED), 400).expect("tient");
+    deliver(engine, &[frame]).remove(0)
+}
+
+fn reference(entity: &str, hlc: u64, parents: Vec<OpId>, payload: Vec<u8>) -> Operation {
+    Operation::new(
+        name(entity),
+        parents,
+        Hlc::from_raw(REFERENCE_HLC + hlc),
+        signer(REFERENCE_SEED).public_key(),
+        Priority::Routine,
+        payload,
+    )
+    .expect("au plus 3 parents")
+}
+
+fn inserted_id(output: &Output) -> OpId {
+    match output.ingestions.as_slice() {
+        [Ingestion::Inserted(id)] => *id,
+        other => panic!("une insertion attendue, obtenu {other:?}"),
+    }
+}
+
+#[test]
+fn two_nodes_that_wrote_the_same_entity_during_a_cut_publish_the_same_value_after_reconnection() {
+    let (mut a, mut b) = (node(SEED_A), node(SEED_B));
+    let wrote_a = write(&mut a, set(b"from a"));
+    let wrote_b = write(&mut b, set(b"from b"));
+    let at_b = deliver(&mut b, &sent(&wrote_a));
+    let at_a = deliver(&mut a, &sent(&wrote_b));
+    let seen_by_a = published(&[&wrote_a, &at_a[0]]);
+    let seen_by_b = published(&[&wrote_b, &at_b[0]]);
+    assert_eq!(seen_by_a.last(), seen_by_b.last());
+    assert!(seen_by_a.last().is_some());
+}
+
+#[test]
+fn a_descendant_with_a_smaller_hlc_is_published_over_its_ancestor() {
+    let mut engine = node(SEED_A);
+    let ancestor = reference(STATE, 500, Vec::new(), set(b"ancestor"));
+    let first = receive_op(&mut engine, &ancestor);
+    let child = reference(STATE, 1, vec![inserted_id(&first)], set(b"descendant"));
+    let output = receive_op(&mut engine, &child);
+    assert_eq!(
+        output.actions,
+        vec![Action::Publish(EntityUpdate {
+            entity: name(STATE),
+            hlc: Hlc::from_raw(REFERENCE_HLC + 1),
+            value: b"descendant".to_vec(),
+        })]
+    );
+}
+
+#[test]
+fn a_concurrent_write_that_loses_does_not_change_the_published_value() {
+    let mut engine = node(SEED_A);
+    receive_op(
+        &mut engine,
+        &reference(STATE, 20, Vec::new(), set(b"winner")),
+    );
+    let output = receive_op(
+        &mut engine,
+        &reference(STATE, 10, Vec::new(), set(b"loser")),
+    );
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+    assert!(published(&[&output]).is_empty());
+}
+
+#[test]
+fn a_merge_of_heads_without_content_changes_neither_the_state_nor_the_publication() {
+    let mut engine = node(SEED_A);
+    let low = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 10, Vec::new(), set(b"low")),
+    ));
+    let high = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 20, Vec::new(), set(b"high")),
+    ));
+    let mut parents = vec![low, high];
+    parents.sort();
+    let output = receive_op(&mut engine, &reference(STATE, 30, parents, Vec::new()));
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+    assert!(published(&[&output]).is_empty());
+}
+
+#[test]
+fn a_malformed_mutation_is_refused_with_its_reason_and_nothing_is_stored() {
+    let mut engine = node(SEED_A);
+    let output = receive_op(&mut engine, &reference(STATE, 0, Vec::new(), vec![0x05]));
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Refused(Refusal::Mutation(_))]
+    ));
+    assert!(output.actions.is_empty());
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn a_local_write_with_a_malformed_mutation_is_refused_and_nothing_is_stored() {
+    let mut engine = node(SEED_A);
+    let result = engine.handle(Event::LocalWrite {
+        write: LocalWrite {
+            entity: name(STATE),
+            priority: Priority::Routine,
+            payload: vec![0x05],
+        },
+        now: NOW,
+    });
+    assert!(matches!(result, Err(mx_engine::EngineError::Mutation(_))));
+    assert_eq!(stored(engine.store()), 0);
+}
+
+#[test]
+fn the_value_of_an_obs_is_the_latest_observation_in_both_arrival_orders() {
+    for order in [[0, 1], [1, 0]] {
+        let mut engine = node(SEED_A);
+        let ops = [
+            reference(OBS, 10, Vec::new(), b"old".to_vec()),
+            reference(OBS, 20, Vec::new(), b"new".to_vec()),
+        ];
+        let outputs: Vec<Output> = order
+            .iter()
+            .map(|&i| receive_op(&mut engine, &ops[i]))
+            .collect();
+        let refs: Vec<&Output> = outputs.iter().collect();
+        let last = published(&refs).pop().expect("publication");
+        assert_eq!(last.value, b"new".to_vec());
+    }
+}
+
+fn engine_over(store: MemStore) -> TestEngine {
+    let keys = [signer(REFERENCE_SEED).public_key()];
+    Engine::new(
+        store,
+        signer(SEED_A),
+        registry_enrolling(&keys),
+        EngineConfig::default(),
+    )
+}
+
+fn journal_with(ops: &[&Operation]) -> MemStore {
+    let mut store = MemStore::new();
+    for op in ops {
+        store
+            .insert(mx_crypto::open(sealed(op, REFERENCE_SEED)).expect("signature valide"))
+            .expect("insertion");
+    }
+    store
+}
+
+#[test]
+fn an_engine_started_on_an_existing_journal_merges_with_the_state_already_stored() {
+    let stored_root = reference(STATE, 20, Vec::new(), set(b"stored"));
+    let stored_root_id = mx_crypto::op_id(&stored_root);
+    let stored_child = reference(STATE, 30, vec![stored_root_id], set(b"newer"));
+    let mut engine = engine_over(journal_with(&[&stored_root, &stored_child]));
+    let loser = receive_op(
+        &mut engine,
+        &reference(STATE, 10, Vec::new(), set(b"loser")),
+    );
+    assert!(published(&[&loser]).is_empty());
+    let winner = receive_op(
+        &mut engine,
+        &reference(STATE, 40, Vec::new(), set(b"winner")),
+    );
+    assert_eq!(
+        published(&[&winner])
+            .last()
+            .map(|update| update.value.clone()),
+        Some(b"winner".to_vec())
+    );
+    let covered = receive_op(
+        &mut engine,
+        &reference(STATE, 5, vec![stored_root_id], set(b"sibling")),
+    );
+    assert!(published(&[&covered]).is_empty());
+}
+
+#[test]
+fn an_engine_started_on_an_existing_journal_keeps_the_latest_obs_as_the_value() {
+    let stored = reference(OBS, 20, Vec::new(), b"stored".to_vec());
+    let mut engine = engine_over(journal_with(&[&stored]));
+    let older = receive_op(
+        &mut engine,
+        &reference(OBS, 10, Vec::new(), b"older".to_vec()),
+    );
+    assert!(published(&[&older]).is_empty());
+    let newer = receive_op(
+        &mut engine,
+        &reference(OBS, 30, Vec::new(), b"newer".to_vec()),
+    );
+    assert_eq!(
+        published(&[&newer])
+            .last()
+            .map(|update| update.value.clone()),
+        Some(b"newer".to_vec())
+    );
+}
+
+#[test]
+fn a_write_overwrites_the_heads_it_reaches_only_through_a_content_free_merge() {
+    let mut engine = node(SEED_A);
+    let loud = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 90, Vec::new(), set(b"loud")),
+    ));
+    let other = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 20, Vec::new(), set(b"other")),
+    ));
+    let mut heads = vec![loud, other];
+    heads.sort();
+    let merge = inserted_id(&receive_op(
+        &mut engine,
+        &reference(STATE, 30, heads, Vec::new()),
+    ));
+    let output = receive_op(
+        &mut engine,
+        &reference(STATE, 5, vec![merge], set(b"after")),
+    );
+    assert_eq!(
+        published(&[&output])
+            .last()
+            .map(|update| update.value.clone()),
+        Some(b"after".to_vec())
+    );
+}

@@ -38,7 +38,9 @@ fn run(seed: u64, retry_limit: u32) -> Outcome {
         let write = LocalWrite {
             entity: ENTITY.parse().expect("nom conforme"),
             priority: Priority::Routine,
-            payload: vec![payload],
+            payload: mx_crdt::Mutation::Set(vec![payload])
+                .encode()
+                .expect("encodable"),
         };
         sim.write(0, write).expect("écriture");
     }

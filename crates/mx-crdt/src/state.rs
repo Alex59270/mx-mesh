@@ -1,0 +1,152 @@
+use alloc::vec::Vec;
+use core::cmp::max_by_key;
+
+use mx_core::{DataClass, EntityName, Hlc, OpId, PublicKey};
+
+use crate::register::Register;
+use crate::{Causality, Entry, StateError, UnsupportedClass};
+
+/// Valeur d'une entité, avec le HLC pris en compte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub hlc: Hlc,
+    pub value: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Latest {
+    hlc: Hlc,
+    author: PublicKey,
+    id: OpId,
+    value: Vec<u8>,
+}
+
+impl Latest {
+    fn key(&self) -> (Hlc, PublicKey, OpId) {
+        (self.hlc, self.author, self.id)
+    }
+}
+
+fn newest(held: Option<Latest>, candidate: Latest) -> Latest {
+    match held {
+        Some(held) => max_by_key(held, candidate, Latest::key),
+        None => candidate,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Inner {
+    Obs(Option<Latest>),
+    Register(Register),
+}
+
+/// État matérialisé d'une entité.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityState {
+    inner: Inner,
+}
+
+impl EntityState {
+    /// État vide d'une entité.
+    ///
+    /// # Errors
+    ///
+    /// [`UnsupportedClass`] pour la classe `order`.
+    pub fn new(entity: &EntityName) -> Result<Self, UnsupportedClass> {
+        match entity.class() {
+            DataClass::Obs => Ok(Self {
+                inner: Inner::Obs(None),
+            }),
+            DataClass::State => Ok(Self {
+                inner: Inner::Register(Register::default()),
+            }),
+            class => Err(UnsupportedClass(class)),
+        }
+    }
+
+    /// Valeur courante, `None` tant qu'aucune opération n'en pose une.
+    #[must_use]
+    pub fn snapshot(&self) -> Option<Snapshot> {
+        match &self.inner {
+            Inner::Obs(latest) => latest.as_ref().map(|latest| Snapshot {
+                hlc: latest.hlc,
+                value: latest.value.clone(),
+            }),
+            Inner::Register(register) => register.winner().map(|(hlc, value)| Snapshot {
+                hlc,
+                value: value.to_vec(),
+            }),
+        }
+    }
+
+    /// Intègre une opération.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError`] si la relation causale est illisible.
+    pub fn apply<C: Causality>(
+        &mut self,
+        entry: &Entry<'_>,
+        dag: &C,
+    ) -> Result<(), StateError<C::Error>> {
+        let latest = match &mut self.inner {
+            Inner::Register(register) => return register.apply(entry, dag),
+            Inner::Obs(latest) => latest,
+        };
+        let candidate = Latest {
+            hlc: entry.hlc,
+            author: entry.author,
+            id: entry.id,
+            value: entry.payload.to_vec(),
+        };
+        *latest = Some(newest(latest.take(), candidate));
+        Ok(())
+    }
+
+    /// Fusionne l'état d'un autre réplica de la même entité. `dag` détient toutes les
+    /// opérations des deux états.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::KindMismatch`] si les deux états ne sont pas du même type ;
+    /// [`StateError::Causality`] si la relation causale est illisible.
+    pub fn merge<C: Causality>(
+        &mut self,
+        other: &Self,
+        dag: &C,
+    ) -> Result<(), StateError<C::Error>> {
+        match (&mut self.inner, &other.inner) {
+            (Inner::Obs(latest), Inner::Obs(theirs)) => {
+                if let Some(theirs) = theirs {
+                    *latest = Some(newest(latest.take(), theirs.clone()));
+                }
+                Ok(())
+            }
+            (Inner::Register(register), Inner::Register(theirs)) => register.merge(theirs, dag),
+            _ => Err(StateError::KindMismatch),
+        }
+    }
+
+    /// État de `entity` construit depuis toutes ses opérations, dans n'importe quel ordre.
+    /// `dag` détient toutes ces opérations.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::Class`] pour la classe `order` ; [`StateError::Mutation`] pour une
+    /// mutation illisible ; [`StateError::Causality`] si la relation causale est illisible.
+    pub fn rebuild<'a, C: Causality>(
+        entity: &EntityName,
+        entries: impl IntoIterator<Item = Entry<'a>>,
+        dag: &C,
+    ) -> Result<Self, StateError<C::Error>> {
+        let mut state = Self::new(entity)?;
+        if let Inner::Register(register) = &mut state.inner {
+            *register = Register::from_entries(entries, dag)?;
+            return Ok(state);
+        }
+        for entry in entries {
+            state.apply(&entry, dag)?;
+        }
+        Ok(state)
+    }
+}

@@ -1,4 +1,8 @@
-//! Fusion convergente : dernière valeur par entité pour `obs` (ordre `(hlc, author)`) et CRDT par deltas pour `state` (registre LWW, OR-Set, compteurs, maps).
+//! Fusion convergente : dernière valeur par entité pour `obs` (ordre `(hlc, author, OpId)`) et
+//! CRDT pour `state`, dont le registre LWW à valeur opaque.
+//!
+//! Les opérations `state` sont des mutations pures : la causalité n'est pas sur le fil, elle est
+//! celle du journal, que l'appelant fournit par [`Causality`].
 //!
 //! Cœur sans entrées-sorties. Aucune logique pour la classe `order`.
 #![no_std]
@@ -17,3 +21,18 @@
         clippy::as_conversions
     )
 )]
+
+extern crate alloc;
+
+mod causal;
+mod entry;
+mod error;
+mod mutation;
+mod register;
+mod state;
+
+pub use causal::Causality;
+pub use entry::Entry;
+pub use error::{MutationError, StateError, UnsupportedClass};
+pub use mutation::{validate_payload, Mutation};
+pub use state::{EntityState, Snapshot};

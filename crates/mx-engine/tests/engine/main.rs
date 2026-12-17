@@ -5,6 +5,7 @@ mod frame;
 mod hex;
 mod inactivity;
 mod local_write;
+mod merge;
 mod receive;
 mod registry;
 mod state;

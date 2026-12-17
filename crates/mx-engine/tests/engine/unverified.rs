@@ -14,8 +14,8 @@ use mx_ports::{EntityUpdate, Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, obs_at, read_sent, registry_enrolling, sealed, signer, state_at, stored,
-    FlakyStore, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, obs_at, read_sent, registry_enrolling, sealed, set, set_value, signer, state_at,
+    stored, FlakyStore, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -108,7 +108,10 @@ fn publication(op: &Operation) -> Action {
     Action::Publish(EntityUpdate {
         entity: op.id().clone(),
         hlc: op.hlc(),
-        value: op.payload().to_vec(),
+        value: match op.class() {
+            mx_core::DataClass::Obs => op.payload().to_vec(),
+            _ => set_value(op),
+        },
     })
 }
 
@@ -490,7 +493,7 @@ fn a_name_request_is_answered_with_the_smallest_op_of_the_entity_with_its_full_n
         let sent = read_sent(frame, &observer);
         assert_eq!(
             sent.op().payload(),
-            [7],
+            set(&[7]),
             "tailles {first_size} et {second_size}"
         );
         assert!(matches!(sent, Sent::CompressedFull(_)));
