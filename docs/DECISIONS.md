@@ -3300,3 +3300,28 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `mx-crdt` du PRD #229, qui se teste seul par son API publique).
 - **Conséquences** : amende D-121 (sa ligne de statut le dit, D-112) ; `xtask` (`check-deps`) est
   aligné par #235.
+
+## D-150 : le type CRDT d'une entité `state` est fixé par le préfixe du type de son nom
+
+- **Statut** : acceptée (2026-12-17, cadrage du ticket #236, choix de l'utilisateur) ; précise
+  D-061 et D-139
+- **Contexte** : une entité `state` peut être un registre LWW, un OR-set ou une OR-map. La fusion
+  doit connaître le type avant toute opération, et le même sur tous les réplicas, sans quoi deux
+  premières mutations concurrentes de types différents n'ont pas de départage.
+- **Décision** : le 4e segment (`type`) du nom d'entité porte un préfixe réservé :
+  - `set-…` : OR-set (étiquettes de mutation 1 « ajouter » et 2 « retirer ») ;
+  - `map-…` : OR-map (ticket #237) ;
+  - tout autre type : registre LWW (étiquette 0 « poser »).
+
+  `EntityState::new(nom)` choisit l'état ; `validate_payload(nom, contenu)` refuse (par
+  `MutationError::WrongType`) une mutation dont l'étiquette n'appartient pas au type du nom. Un
+  contenu vide (fusion de têtes) reste admis partout. Les règles de forme du nom (FORMAT §2.2) ne
+  changent pas ; seule l'interprétation du segment s'ajoute. Un type applicatif ne commence plus
+  par `set-` ni `map-` pour autre chose.
+- **Alternatives écartées** : type fixé par la première mutation (départage de premières mutations
+  concurrentes, validation dépendante de l'état) ; déclaration dans `_mx` (dépendance causale,
+  trop lourd pour la tranche 4).
+- **Conséquences** : `GLOSSARY.md` (« Nom d'entité », « Ensemble OR »), `docs/FORMAT.md` §2.2 et
+  §9 ; le format v1 ne change pas d'un octet (le contenu d'une `state` est déjà opaque à
+  l'enveloppe) ; une entité `state` existante dont le type commence par `set-` ou `map-` change
+  d'interprétation (aucune n'existe en production).

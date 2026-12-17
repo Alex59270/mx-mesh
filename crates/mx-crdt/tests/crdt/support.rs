@@ -6,6 +6,7 @@ use mx_crdt::{Causality, Entry};
 
 pub(crate) const OBS: &str = "/t1/c42/obs/track/7f3a";
 pub(crate) const STATE: &str = "/t1/c42/state/track/7f3a";
+pub(crate) const SET: &str = "/t1/c42/state/set-tags/7f3a";
 
 pub(crate) fn name(text: &str) -> EntityName {
     text.parse().expect("nom conforme")

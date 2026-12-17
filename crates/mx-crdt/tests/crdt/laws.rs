@@ -4,7 +4,7 @@ use mx_core::{EntityName, OpId};
 use mx_crdt::{EntityState, Entry, Mutation};
 use proptest::prelude::*;
 
-use crate::support::{author, name, MemDag, OBS, STATE};
+use crate::support::{author, name, MemDag, OBS, SET, STATE};
 
 const CASES: u32 = 4_096;
 const MAX_OPS: usize = 10;
@@ -126,14 +126,26 @@ impl History {
     }
 }
 
-fn payload(kind: u8, value: u8) -> Vec<u8> {
-    match kind % 4 {
-        0 => Vec::new(),
-        _ => Mutation::Set(vec![value]).encode().expect("encodable"),
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    Obs,
+    Register,
+    Set,
 }
 
-fn node_strategy(index: usize, obs: bool) -> impl Strategy<Value = Node> {
+fn payload(flavor: Flavor, kind: u8, value: u8) -> Vec<u8> {
+    let mutation = match (flavor, kind % 4) {
+        (_, 0) => return Vec::new(),
+        (Flavor::Set, 1) => Mutation::Remove(vec![value % ELEMENTS]),
+        (Flavor::Set, _) => Mutation::Add(vec![value % ELEMENTS]),
+        _ => Mutation::Set(vec![value]),
+    };
+    mutation.encode().expect("encodable")
+}
+
+const ELEMENTS: u8 = 3;
+
+fn node_strategy(index: usize, flavor: Flavor) -> impl Strategy<Value = Node> {
     (
         prop::collection::vec(0..MAX_OPS, 0..=3),
         0..6_u64,
@@ -143,7 +155,7 @@ fn node_strategy(index: usize, obs: bool) -> impl Strategy<Value = Node> {
         any::<u8>(),
     )
         .prop_map(move |(raw_parents, hlc, by, salt, kind, value)| {
-            let parents: BTreeSet<usize> = if obs || index == 0 {
+            let parents: BTreeSet<usize> = if flavor == Flavor::Obs || index == 0 {
                 BTreeSet::new()
             } else {
                 raw_parents.into_iter().map(|p| p % index).collect()
@@ -155,24 +167,28 @@ fn node_strategy(index: usize, obs: bool) -> impl Strategy<Value = Node> {
                 parents: parents.into_iter().collect(),
                 hlc,
                 by,
-                payload: if obs {
+                payload: if flavor == Flavor::Obs {
                     vec![value]
                 } else {
-                    payload(kind, value)
+                    payload(flavor, kind, value)
                 },
             }
         })
 }
 
-fn history(obs: bool) -> impl Strategy<Value = History> {
+fn history(flavor: Flavor) -> impl Strategy<Value = History> {
     (1..=MAX_OPS)
         .prop_flat_map(move |len| {
             (0..len)
-                .map(|index| node_strategy(index, obs))
+                .map(|index| node_strategy(index, flavor))
                 .collect::<Vec<_>>()
         })
         .prop_map(move |nodes| History {
-            entity: name(if obs { OBS } else { STATE }),
+            entity: name(match flavor {
+                Flavor::Obs => OBS,
+                Flavor::Register => STATE,
+                Flavor::Set => SET,
+            }),
             nodes,
         })
 }
@@ -190,11 +206,64 @@ fn everything(history: &History) -> BTreeSet<usize> {
 }
 
 fn kinds() -> impl Strategy<Value = History> {
-    prop_oneof![history(true), history(false)]
+    prop_oneof![
+        history(Flavor::Obs),
+        history(Flavor::Register),
+        history(Flavor::Set)
+    ]
+}
+
+impl History {
+    fn is_ancestor(&self, ancestor: usize, of: usize) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending: Vec<usize> = self.nodes[of].parents.clone();
+        while let Some(i) = pending.pop() {
+            if i == ancestor {
+                return true;
+            }
+            if seen.insert(i) {
+                pending.extend(self.nodes[i].parents.iter().copied());
+            }
+        }
+        false
+    }
+
+    /// Définition de l'ajout gagnant, lue sans passer par l'état : un élément est vivant si l'un
+    /// de ses ajouts n'est ancêtre d'aucune suppression de cet élément.
+    fn live_elements(&self, members: &BTreeSet<usize>) -> Vec<u8> {
+        let mutation = |i: usize| Mutation::decode(&self.nodes[i].payload).expect("mutation");
+        let live: BTreeSet<Vec<u8>> = members
+            .iter()
+            .filter_map(|&a| match mutation(a) {
+                Mutation::Add(element) => Some((a, element)),
+                _ => None,
+            })
+            .filter(|(a, element)| {
+                !members.iter().any(|&r| {
+                    matches!(mutation(r), Mutation::Remove(e) if &e == element)
+                        && self.is_ancestor(*a, r)
+                })
+            })
+            .map(|(_, element)| element)
+            .collect();
+        let items = live.into_iter().map(mx_core::Value::Bytes).collect();
+        mx_core::Value::Array(items).encode().expect("encodable")
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    #[test]
+    fn the_members_of_a_set_are_the_adds_no_remove_descends_from(
+        h in history(Flavor::Set), seed in subset(), order in keys(), other in keys()
+    ) {
+        let members = h.closure(&seed);
+        let written = members.iter().any(|&i| !h.nodes[i].payload.is_empty());
+        let expected = written.then(|| h.live_elements(&members));
+        prop_assert_eq!(h.replica(&seed, &order).snapshot().map(|s| s.value), expected.clone());
+        prop_assert_eq!(h.replica(&seed, &other).snapshot().map(|s| s.value), expected);
+    }
 
     #[test]
     fn every_causal_order_of_the_same_operations_gives_the_same_state(
