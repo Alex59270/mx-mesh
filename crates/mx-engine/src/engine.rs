@@ -534,7 +534,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let mut actions = Vec::new();
         for &prefix in request.prefixes() {
             for id in self.store.ops_by_prefix(prefix)? {
-                let Some(held) = self.store.get(&id)? else {
+                let Some(held) = self.relayable(&id)? else {
                     continue;
                 };
                 if let Some(frame) =
@@ -558,6 +558,16 @@ impl<S: Store, G: Signer> Engine<S, G> {
         })
     }
 
+    fn relayable(&self, id: &OpId) -> Result<Option<VerifiedOp>, EngineError> {
+        let Some(held) = self.store.get(id)? else {
+            return Ok(None);
+        };
+        let op = held.op();
+        let registry_op = op.id().cell() == RESERVED_CELL;
+        let valid = registry_op || self.registry.is_authorized(&op.author(), op.hlc());
+        Ok(valid.then_some(held))
+    }
+
     fn name_reply(&self, short: ShortNameId) -> Result<Option<Frame>, EngineError> {
         let candidates = self.names.name_candidates(short);
         let [entity] = candidates.as_slice() else {
@@ -565,7 +575,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         };
         let mut replies = Vec::new();
         for id in self.store.entity_ops(entity)? {
-            let Some(held) = self.store.get(&id)? else {
+            let Some(held) = self.relayable(&id)? else {
                 continue;
             };
             if let Ok(frame) =

@@ -9,6 +9,7 @@ mod local_write;
 mod merge;
 mod receive;
 mod registry;
+mod relay;
 mod state;
 mod support;
 mod unverified;
