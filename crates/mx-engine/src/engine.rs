@@ -953,12 +953,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
         Ok(())
     }
 
-    /// Vrai si `op`, une `obs` absente du journal, n'a été écartée que par une `obs` révoquée :
-    /// le journal ne sait pas retirer cette dernière, qui ne compte plus.
+    /// Vrai si le journal a écarté `op` à cause d'une `obs` révoquée : il ne sait pas retirer cette
+    /// dernière, qui ne compte plus. Sans `obs` dans le journal, ou pour une `obs` plus récente non
+    /// révoquée, rend faux.
     fn outranked_only_by_revoked_obs(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
-        if op.op().class() != DataClass::Obs || self.store.get(&op.id())?.is_some() {
-            return Ok(false);
-        }
         Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
             self.registry
                 .is_revoked_at(&held.op().author(), held.op().hlc())
