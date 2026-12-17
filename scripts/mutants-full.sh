@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Mutation complète des crates du cœur (CORE de xtask/src/rules.rs), en fin de tranche.
+# Mutation complète des crates mutés (CORE et MUTATION_EXTRA de xtask/src/rules.rs), en fin de tranche.
 # Un mutant survivant fait échouer le script. Sorties dans target/mutants-full-<date>/.
 # Usage : sh scripts/mutants-full.sh [--jobs N] [--dry-run]   (N : 4 par défaut)
 #   --dry-run : affiche la commande sans la lancer.
@@ -36,9 +36,9 @@ case "$jobs" in
     ;;
 esac
 
-packages=$(sh scripts/core-packages.sh)
+packages=$(cargo run -q -p xtask -- mutated-packages)
 if [ -z "$packages" ]; then
-    echo "mutants-full : aucun crate du cœur trouvé dans xtask/src/rules.rs" >&2
+    echo "mutants-full : aucun crate à muter (xtask mutated-packages)" >&2
     exit 1
 fi
 set --
