@@ -295,8 +295,9 @@ grandissent en général avec le nombre de répliques [CRDT-OVERVIEW].
 
 **Conséquence.** À 1 kbit/s, une retransmission d'état complet peut durer des heures.
 
-**Piste.** La tranche 4 doit trancher **qui déclare un nœud mort** (décision de gouvernance,
-signée comme une opération de registre ?) pour débloquer la stabilité causale.
+**Piste.** Décider **qui déclare un nœud mort** (décision de gouvernance, signée comme une
+opération de registre ?) pour débloquer la stabilité causale : renvoyé au cadrage de la tranche
+7a (voir ci-dessous).
 
 **Statut final (gel du format v1, 2026-12-08) : reportée** à la tranche 4 (D-082), sans effet sur
 le format.
