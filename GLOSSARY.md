@@ -128,6 +128,13 @@ Contenu d'une opération `state`, CBOR canonique : « poser » une valeur ou « 
 forme sur le fil est dans `docs/FORMAT.md` (§9, contenu d'une opération `state`).
 _À éviter_ : patch
 
+**État fusionné** (`EntityState`, `Snapshot`) :
+Valeur d'une entité calculée par `mx-crdt` à partir de ses opérations : la dernière pour une
+`obs` (ordre `(hlc, author, OpId)`), le gagnant du registre LWW pour une `state`. Le moteur
+le publie à l'hôte par `Action::Publish` (`EntityUpdate`) quand il change. La relation causale
+dont il a besoin lui est fournie par le journal (`Causality`).
+_À éviter_ : vue, cache (un cache d'états est un choix de mémoire, pas ce terme)
+
 **Ordre** (`order`) :
 Classe réservée, interface vide ; toute opération `order` est rejetée (D-011).
 _À éviter_ : commande
@@ -217,6 +224,24 @@ Entité dont le nœud n'a reçu, relayé ni écrit aucune opération depuis une 
 configurable (D-117).
 _À éviter_ : entité morte, entité expirée
 
+**Relance de parents** :
+Nouvelle émission d'une demande de parents restée sans réponse, avec une attente qui double
+et un aléa ; après `parents_retry_limit` relances, l'opération en attente est abandonnée
+(D-126, D-141).
+_À éviter_ : réémission (réservée à la garde)
+
+**Filtre de relais** :
+Règle du moteur : une opération déjà stockée qu'un horizon de révocation connu invalide n'est
+plus renvoyée (réponse à une demande de parents ou de noms). Les opérations du registre sous
+`_mx` sont toujours renvoyées (D-028, D-138).
+_À éviter_ : liste noire
+
+**Profil de classe 0** (`EngineConfig::class_0()`) :
+Réglages du moteur d'un nœud de classe matérielle 0 (microcontrôleur) : tampons réduits, peu
+de relances, vérifications par `Tick` et résolutions plafonnées. Les valeurs sont dans
+`docs/INTEGRATION.md` §4 (D-131, D-142).
+_À éviter_ : mode léger
+
 ## Temps
 
 **HLC** (`Hlc`) :
@@ -243,6 +268,11 @@ _À éviter_ : fenêtre d'admission (pour `state` et `_mx`)
 Avance maximale que l'horloge locale prend sur le temps Unix local en recevant un HLC plus
 avancé ; l'opération est admise, mais l'horloge ne la suit que jusqu'au plafond (D-137).
 _À éviter_ : contagion (c'est l'effet que le plafond borne)
+
+**Anomalie d'horloge** :
+Dépassement du plafond de tirage par l'HLC d'une opération insérée ; le moteur le compte par
+auteur (`Engine::clock_anomalies`, D-137).
+_À éviter_ : dérive (c'est le plafond qui rejette une `obs`)
 
 ## Format sur le fil
 
