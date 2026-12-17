@@ -243,3 +243,45 @@ fn the_other_authors_keep_writing_after_a_revocation() {
         vec![update(REGISTER, BASE + 700, b"other".to_vec())]
     );
 }
+
+fn revoked_obs_then_revocation() -> TestEngine {
+    let mut engine = receiver();
+    from_writer(
+        &mut engine,
+        &obs_at(REFERENCE_SEED, OBS, BASE + 100, vec![1]),
+    );
+    revoke(&mut engine, &writer(), BASE + 50);
+    engine
+}
+
+#[test]
+fn an_honest_obs_older_than_the_revoked_one_becomes_the_value() {
+    let mut engine = revoked_obs_then_revocation();
+    let older = obs_at(OTHER_SEED, OBS, BASE + 70, vec![2]);
+    let output = receive(&mut engine, &older, OTHER_SEED);
+    assert_eq!(output.actions, vec![update(OBS, BASE + 70, vec![2])]);
+}
+
+#[test]
+fn honest_obs_after_a_revocation_converge_whatever_their_arrival_order() {
+    let early = obs_at(OTHER_SEED, OBS, BASE + 70, vec![2]);
+    let late = obs_at(OTHER_SEED, OBS, BASE + 80, vec![3]);
+    for order in [[&early, &late], [&late, &early]] {
+        let mut engine = revoked_obs_then_revocation();
+        let mut view = None;
+        for op in order {
+            for action in receive(&mut engine, op, OTHER_SEED).actions {
+                if let Action::Publish(update) = action {
+                    view = Some(update);
+                }
+            }
+        }
+        assert_eq!(
+            view,
+            Some(match update(OBS, BASE + 80, vec![3]) {
+                Action::Publish(update) => update,
+                other => panic!("{other:?}"),
+            })
+        );
+    }
+}

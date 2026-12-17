@@ -474,16 +474,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
             self.clock = hlc;
         }
         self.names.learn(&write.entity, now);
-        let revoked = registry.and_then(|update| self.registry.apply(update));
+        self.apply_registry(registry, &mut actions)?;
         if merging {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
             actions.splice(0..0, update.map(Action::Publish));
-        }
-        if let Some(author) = revoked {
-            actions.extend(
-                self.merged
-                    .recompute(&self.store, &self.registry, &author)?,
-            );
         }
         Ok(Output {
             actions,
@@ -884,15 +878,19 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
         let inserted = insertion.inserted;
         self.names.learn(&entity, now);
-        let revoked = registry.and_then(|update| self.registry.apply(update));
-        if let Some(author) = revoked {
-            actions.extend(
-                self.merged
-                    .recompute(&self.store, &self.registry, &author)?,
-            );
-        }
+        self.apply_registry(registry, actions)?;
         match inserted {
-            Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
+            Inserted::AlreadyPresent => {
+                let Some(op) = merged_op else {
+                    return Ok(Ingestion::AlreadyPresent(id));
+                };
+                if !self.outranked_only_by_revoked_obs(&op)? {
+                    return Ok(Ingestion::AlreadyPresent(id));
+                }
+                let update = self.merged.fold(&self.store, &entity, &[op])?;
+                actions.extend(update.map(Action::Publish));
+                Ok(Ingestion::Inserted(id))
+            }
             Inserted::New => {
                 if beyond_pull_cap {
                     let count = self.clock_anomalies.entry(author).or_insert(0);
@@ -936,6 +934,35 @@ impl<S: Store, G: Signer> Engine<S, G> {
             beyond_pull_cap: reception.beyond_pull_cap,
             registry,
         })
+    }
+
+    /// Applique une mise à jour du registre ; si elle abaisse l'horizon d'une clé, recalcule les
+    /// entités de cette clé.
+    fn apply_registry(
+        &mut self,
+        update: Option<RegistryUpdate>,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), EngineError> {
+        let Some(author) = update.and_then(|update| self.registry.apply(update)) else {
+            return Ok(());
+        };
+        actions.extend(
+            self.merged
+                .recompute(&self.store, &self.registry, &author)?,
+        );
+        Ok(())
+    }
+
+    /// Vrai si `op`, une `obs` absente du journal, n'a été écartée que par une `obs` révoquée :
+    /// le journal ne sait pas retirer cette dernière, qui ne compte plus.
+    fn outranked_only_by_revoked_obs(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
+        if op.op().class() != DataClass::Obs || self.store.get(&op.id())?.is_some() {
+            return Ok(false);
+        }
+        Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
+            self.registry
+                .is_revoked_at(&held.op().author(), held.op().hlc())
+        }))
     }
 
     fn stage_registry(
