@@ -623,7 +623,7 @@ fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
 fn safety_net_message_cites_the_legitimate_workarounds() {
     for cmd in [
         "gh pr list --json mergedAt",
-        "gh pr create --body 'Merge Danger'",
+        "gh pr list --search merge",
         "git merge-base origin/main HEAD && gh pr list",
     ] {
         let reason = denied_in_both_formats(cmd, ".");
@@ -652,6 +652,154 @@ fn safety_net_leaves_ordinary_commands_alone() {
         "git log --oneline",
     ] {
         allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_ignores_quoted_text_that_is_only_data() {
+    for cmd in [
+        r#"gh pr view 5 --json "mergeStateStatus,mergeable""#,
+        "gh pr view 5 --json 'mergeStateStatus' --jq '.mergeStateStatus'",
+        r#"git push origin docs/x && gh pr create --base "main" --title "docs" --body "x""#,
+        r#"git push -u origin docs/x && gh pr create --base 'main' --head 'docs/x'"#,
+        r#"gh pr comment 5 --body "Ne pas lancer gh pr merge ni git push origin main""#,
+        "gh pr comment 5 --body='git push origin main puis gh pr merge'",
+        r#"gh issue create --title "faux refus" --body "le filet refuse gh pr merge""#,
+        r#"git commit -m "docs: cite gh pr merge et git push origin main""#,
+        r#"echo "gh pr merge 1""#,
+        r#"gh pr list --search "merge""#,
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_ignores_heredoc_bodies_that_are_only_data() {
+    for cmd in [
+        "gh pr comment 5 --body-file - <<'EOF'\nNe pas lancer gh pr merge ni git push origin main\nEOF",
+        "gh pr create --title \"x\" --body-file - <<'EOF'\n## Merge Danger\ngit push origin main, `gh pr merge`, $HOME\nEOF",
+        "cat <<EOF\ngh pr merge 1\nEOF",
+        "cat <<-EOF\n\tgit push origin main\n\tEOF",
+        "git commit -F - <<'EOF'\ngh pr merge cité dans le message\nEOF\ngit status",
+        "cat <<'A' <<'B'\ngh pr merge 1\nA\ngit push origin main\nB",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_still_reads_quoted_text_that_is_executed() {
+    for cmd in [
+        r#"sh -c "gh pr merge 1""#,
+        "bash -c 'git push origin main'",
+        r#"bash -lc "gh pr merge 1""#,
+        r#"pwsh -Command "gh pr merge 1""#,
+        "powershell -NoProfile -Command 'git push origin main'",
+        r#"pwsh -c "gh pr merge 1""#,
+        r#"cmd /c "gh pr merge 1""#,
+        r#"env -C . sh -c "gh pr merge 1""#,
+        "env -u X bash -c 'git push origin main'",
+        r#"env -S "sh -c 'gh pr merge 1'""#,
+        r#"sudo sh -c "gh pr merge 1""#,
+        r#"eval "gh pr merge 1""#,
+        r#"echo "gh pr merge 1" | sh"#,
+        "echo 'git push origin main' | bash",
+        r#"printf "gh pr merge 1" | xargs sh -c"#,
+        "sh <<EOF\ngh pr merge 1\nEOF",
+        "bash <<'EOF'\ngit push origin main\nEOF",
+        "cat <<'EOF' | sh\ngh pr merge 1\nEOF",
+        "cat <<'EOF' | sh -s\ngit push origin main\nEOF",
+        "python3 -c \"import os; os.system('gh pr merge 1')\"",
+        "watch 'gh pr merge 1'",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_ignores_a_body_file_that_is_not_read() {
+    for cmd in [
+        "gh pr comment 5 --body-file corps.md",
+        "gh pr create --title \"x\" --body-file corps.md --base \"main\"",
+        "gh issue create -F issue.md",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_does_not_trust_a_heredoc_hidden_by_a_shell_comment() {
+    for cmd in [
+        "echo ok # <<EOF\ngh pr merge 1\nEOF",
+        "echo ok # <<EOF\ngit push origin main\nEOF",
+        "echo ok # <<'EOF'\ngh pr merge 1\nEOF",
+        "true #<<EOF\ngh pr merge 5\nEOF",
+        "cat # <<EOF\ngit push origin HEAD:main\nEOF",
+        "echo \"a\" # <<EOF\ngh pr merge 1\nEOF",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_does_not_trust_a_heredoc_without_end_line() {
+    for cmd in [
+        "cat <<EOF\ngh pr merge 1",
+        "cat <<'EOF'\ngit push origin main\nEOF2",
+        "cat <<EOF gh pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_still_reads_text_that_the_shell_expands() {
+    for cmd in [
+        r#"echo "$(gh pr merge 1)""#,
+        r#"gh pr comment 5 --body "$(gh pr merge 5)""#,
+        "echo \"`gh pr merge 1`\"",
+        "x='gh pr merge 1'; $x",
+        r#"x="git push origin main"; "$x""#,
+        "echo \\' ; gh pr merge 1 ; echo \\'",
+        "echo \"a\\\\\" ; gh pr merge 1 ; echo \"b\"",
+        r#"gh pr comment 1 --body "ouvert ; gh pr merge 1"#,
+        "cat <<EOF\n$(gh pr merge 1)\nEOF",
+        "cat <<EOF\n`git push origin main`\nEOF",
+        "$'gh' pr merge 1",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn safety_net_still_reads_commands_rebuilt_by_quotes() {
+    for cmd in [
+        r#"gh pr "merge" 1"#,
+        r#"gh "pr" "merge" 1"#,
+        r#"gh pr "mer"ge 1"#,
+        r#"gh pr mer""ge 1"#,
+        r#"g"h" pr merge 1"#,
+        r#""gh" pr merge 1"#,
+        r#"'gh' pr 'merge' 1"#,
+        r#"git push origin "main""#,
+        r#"git push origin "HEAD:main""#,
+        r#"git push -u origin 'main'"#,
+        r#"git push --force "main""#,
+        r#"git "push" origin main"#,
+        r#"git push origin ma"in""#,
+        r#"gh pr comment 5 --body "ok" && gh pr merge 5"#,
+        r#"git push origin 'docs/x' && git push origin main"#,
+        r#"env -C "." gh pr merge 1"#,
+        r#"env -u "X" git push origin main"#,
+        "gh api repos/o/r/pulls/1/merge -X PUT -f x='y'",
+        "gh api graphql -f query='mutation { mergePullRequest(input: {}) }'",
+        "gh api graphql --input - <<'EOF'\n{\"query\":\"mutation { mergePullRequest(input: {}) }\"}\nEOF",
+        "gh alias set m 'pr merge'",
+        "git -c alias.x='!gh pr merge' x",
+        "git rebase -x 'gh pr merge 1' origin/x",
+        "git config alias.m '!gh pr merge'",
+    ] {
+        denied_in_both_formats(cmd, ".");
     }
 }
 
