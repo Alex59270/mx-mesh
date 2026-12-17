@@ -1,12 +1,12 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use mx_core::{DataClass, EntityName, OpId, VerifiedOp};
+use mx_core::{DataClass, EntityName, OpId, PublicKey, VerifiedOp};
 use mx_crdt::{Causality, EntityState, Entry, StateError};
 use mx_ports::{EntityUpdate, Store, StoreError};
 
-use crate::engine::EngineError;
-use mx_registry::RESERVED_CELL;
+use crate::engine::{Action, EngineError};
+use mx_registry::{Registry, RESERVED_CELL};
 
 /// Relation causale lue dans le journal.
 pub(crate) struct JournalCausality<'a, S>(pub(crate) &'a S);
@@ -50,17 +50,14 @@ impl Merged {
     pub(crate) fn load<S: Store>(
         &mut self,
         store: &S,
+        registry: &Registry,
         entity: &EntityName,
     ) -> Result<(), EngineError> {
         if self.states.contains_key(entity) {
             return Ok(());
         }
         let state = if entity.class() == DataClass::State {
-            let mut held = Vec::new();
-            for id in store.entity_ops(entity)? {
-                held.extend(store.get(&id)?);
-            }
-            EntityState::rebuild(entity, held.iter().map(Entry::of), &JournalCausality(store))?
+            rebuild_state(store, Some(registry), entity)?
         } else {
             // Le port `Store` rend `AlreadyPresent` pour une `obs` plus ancienne que la dernière
             // connue : toute `obs` appliquée est la plus récente, l'état vide suffit.
@@ -68,6 +65,41 @@ impl Merged {
         };
         self.states.insert(entity.clone(), state);
         Ok(())
+    }
+
+    /// Recalcule les entités de `author` sans ses écritures au-delà de son horizon de révocation,
+    /// et rend ce qui change pour l'hôte.
+    pub(crate) fn recompute<S: Store>(
+        &mut self,
+        store: &S,
+        registry: &Registry,
+        author: &PublicKey,
+    ) -> Result<Vec<Action>, EngineError> {
+        let mut actions = Vec::new();
+        for entity in store.entities_by_author(author)? {
+            if !is_merged(&entity) {
+                continue;
+            }
+            let before = match self.states.get(&entity) {
+                Some(state) => state.snapshot(),
+                None => rebuild_state(store, None, &entity)?.snapshot(),
+            };
+            let state = rebuild_state(store, Some(registry), &entity)?;
+            let after = state.snapshot();
+            self.states.insert(entity.clone(), state);
+            if after == before {
+                continue;
+            }
+            actions.push(match after {
+                Some(snapshot) => Action::Publish(EntityUpdate {
+                    entity,
+                    hlc: snapshot.hlc,
+                    value: snapshot.value,
+                }),
+                None => Action::Retract(entity),
+            });
+        }
+        Ok(actions)
     }
 
     /// Intègre `ops`, déjà insérées au journal dans cet ordre, et rend la mise à jour à publier
@@ -78,7 +110,6 @@ impl Merged {
         entity: &EntityName,
         ops: &[VerifiedOp],
     ) -> Result<Option<EntityUpdate>, EngineError> {
-        self.load(store, entity)?;
         let Some(state) = self.states.get_mut(entity) else {
             return Ok(None);
         };
@@ -97,4 +128,35 @@ impl Merged {
             _ => None,
         })
     }
+}
+
+/// État de `entity` reconstruit depuis le journal ; avec `registry`, sans les écritures qu'un
+/// horizon de révocation exclut.
+fn rebuild_state<S: Store>(
+    store: &S,
+    registry: Option<&Registry>,
+    entity: &EntityName,
+) -> Result<EntityState, EngineError> {
+    let mut held = Vec::new();
+    let ids = match entity.class() {
+        DataClass::Obs => store
+            .latest_obs(entity)?
+            .map(|op| op.id())
+            .into_iter()
+            .collect(),
+        _ => store.entity_ops(entity)?,
+    };
+    for id in ids {
+        let Some(op) = store.get(&id)? else { continue };
+        let revoked = registry
+            .is_some_and(|registry| registry.is_revoked_at(&op.op().author(), op.op().hlc()));
+        if !revoked {
+            held.push(op);
+        }
+    }
+    Ok(EntityState::rebuild(
+        entity,
+        held.iter().map(Entry::of),
+        &JournalCausality(store),
+    )?)
 }

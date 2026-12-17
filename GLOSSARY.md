@@ -146,7 +146,8 @@ _À éviter_ : patch
 **État fusionné** (`EntityState`, `Snapshot`) :
 Valeur d'une entité calculée par `mx-crdt` à partir de ses opérations : la dernière pour une
 `obs` (ordre `(hlc, author, OpId)`), le gagnant du registre LWW pour une `state`. Le moteur
-le publie à l'hôte par `Action::Publish` (`EntityUpdate`) quand il change. La relation causale
+le publie à l'hôte par `Action::Publish` (`EntityUpdate`) quand il change ; une entité qui n'a plus de
+valeur après une révocation à horizon (D-138) est signalée par `Action::Retract`. La relation causale
 dont il a besoin lui est fournie par le journal (`Causality`).
 _À éviter_ : vue, cache (un cache d'états est un choix de mémoire, pas ce terme)
 

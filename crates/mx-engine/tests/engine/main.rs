@@ -11,6 +11,8 @@ mod merge;
 mod receive;
 mod registry;
 mod relay;
+mod revocation;
+mod revocation_property;
 mod state;
 mod support;
 mod unverified;

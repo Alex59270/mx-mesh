@@ -11,6 +11,7 @@ workspace = true
 
 [dev-dependencies]
 mx-store-mem.workspace = true
+proptest.workspace = true
 
 [dependencies]
 mx-core.workspace = true

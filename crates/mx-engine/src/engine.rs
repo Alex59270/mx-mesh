@@ -192,8 +192,14 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Action {
-    Send { to: LinkId, frame: Frame },
+    Send {
+        to: LinkId,
+        frame: Frame,
+    },
     Publish(EntityUpdate),
+    /// L'entité n'a plus de valeur : toute écriture qui la portait est au-delà d'un horizon de
+    /// révocation. L'hôte oublie la valeur qu'il tenait.
+    Retract(EntityName),
 }
 
 /// Sort de l'opération présentée au journal.
@@ -455,7 +461,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
         let merging = is_merged(&write.entity);
         if merging {
-            self.merged.load(&self.store, &write.entity)?;
+            self.merged
+                .load(&self.store, &self.registry, &write.entity)?;
         }
         let mut inserted = Vec::new();
         for item in built {
@@ -467,12 +474,16 @@ impl<S: Store, G: Signer> Engine<S, G> {
             self.clock = hlc;
         }
         self.names.learn(&write.entity, now);
-        if let Some(update) = registry {
-            self.registry.apply(update);
-        }
+        let revoked = registry.and_then(|update| self.registry.apply(update));
         if merging {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
             actions.splice(0..0, update.map(Action::Publish));
+        }
+        if let Some(author) = revoked {
+            actions.extend(
+                self.merged
+                    .recompute(&self.store, &self.registry, &author)?,
+            );
         }
         Ok(Output {
             actions,
@@ -849,7 +860,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let author = verified.op().author();
         let merging = is_merged(&entity);
         if merging {
-            self.merged.load(&self.store, &entity)?;
+            self.merged.load(&self.store, &self.registry, &entity)?;
         }
         let merged_op = merging.then(|| verified.clone());
         let insertion = match mx_dag::insert(&mut self.store, verified) {
@@ -873,8 +884,12 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
         let inserted = insertion.inserted;
         self.names.learn(&entity, now);
-        if let Some(update) = registry {
-            self.registry.apply(update);
+        let revoked = registry.and_then(|update| self.registry.apply(update));
+        if let Some(author) = revoked {
+            actions.extend(
+                self.merged
+                    .recompute(&self.store, &self.registry, &author)?,
+            );
         }
         match inserted {
             Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
