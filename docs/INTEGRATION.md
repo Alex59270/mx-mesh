@@ -253,6 +253,23 @@ node.run().await?; // jusqu'à node.shutdown()
   PLAN.md). La cellule `_mx` est réservée au registre : une écriture de l'hôte sous `_mx`
   est refusée.
 
+### Atomicité des données en v1 (D-154)
+
+`mx` garantit l'ordre causal et la convergence **à l'intérieur d'une seule entité**
+(`/theatre/cell/state/type/id`). Toute référence à un parent d'une autre entité est rejetée
+(`ForeignParent`) : il n'existe pas de transaction atomique multi-entités en v1.
+
+- **Portée de l'atomicité** : l'atomicité porte sur la **visibilité d'une opération** sur une
+  entité donnée (une écriture locale est signée, stockée, admise et publiée en bloc, ou rejetée).
+- **Lectures déchirées (*torn reads*) entre entités distinctes** : séparer des données liées sur
+  deux entités expose un lecteur à observer l'une sans l'autre, par différence de priorité
+  (`Flash` vs `Routine`, D-013) ou par réplication partielle (`AccessPolicy` en tranche 5, mode
+  `leaf` classe 0).
+- **Mise en garde sur la concurrence** : même au sein d'une seule entité composite (comme une
+  future `OR-map`, ticket `#237`), deux écritures concurrentes fusionnées clé par clé peuvent
+  produire une combinaison de champs qu'aucun auteur n'a écrite ; l'atomicité d'une opération ne
+  garantit pas un invariant métier inter-clés sous partition.
+
 ## 9. Identité et sécurité
 
 - Chaque nœud a sa propre clé Ed25519, générée une fois avec

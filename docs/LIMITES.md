@@ -10,6 +10,10 @@
 > d'architecture post-T3 et des cadrages `/grill-with-docs` des tranches 4, 5, 6 et suivantes
 > (propositions à re-challenger sur L-1, L-3, L-4, L-5, L-13, L-14, L-15, classes matérielles,
 > veille 2025–2026 et séquencement).
+>
+> **Complément de veille (2026-12-17)** : l'audit des 16 axes d'innovation est archivé dans
+> [`docs/recherche/veille-axes-innovation-2026-12-17/README.md`](recherche/veille-axes-innovation-2026-12-17/README.md)
+> (suites tranchées dans D-151 à D-154).
 
 Chaque limite donne : le **constat** dans le dépôt, l'**état de l'art** (sources en fin de
 document), la **conséquence**, des **pistes**, et son **statut** :
@@ -280,9 +284,11 @@ byzantines gardent des **bornes** plutôt qu'une valeur [DOUCEUR-HOWELL].
 franchi dès 1,45 jour à ±20 ppm (`docs/RESULTATS.md`). La règle (pistes 2 et 3) est décidée en
 tranche 4 avec ces chiffres (D-090) ; le plafond actuel est un paramètre, pas un champ du fil.
 
-**Règle (cadrage de la tranche 4, 2026-12-16) : décidée** (D-137). Plus de plafond de dérive sur
-`state` et `_mx`, fenêtre des `obs`, plafond de tirage de l'horloge locale (piste 3) et compteur
-d'anomalie par auteur : les valeurs sont celles de D-137 et de `docs/INTEGRATION.md` §4 (D-111).
+**Règle (cadrage de la tranche 4, 2026-12-16) : décidée** (D-137, complétée par D-151 pour le
+garde-fou d'horloge physique locale à seuil long multi-auteurs en tranche 6). Plus de plafond de
+dérive sur `state` et `_mx`, fenêtre des `obs`, plafond de tirage de l'horloge locale (piste 3) et
+compteur d'anomalie par auteur : les valeurs sont celles de D-137 et de `docs/INTEGRATION.md` §4
+(D-111).
 
 ## L-5 : croissance des CRDT `state`
 
@@ -303,10 +309,11 @@ opération de registre ?) pour débloquer la stabilité causale : renvoyé au ca
 **Statut final (gel du format v1, 2026-12-08) : reportée** à la tranche 4 (D-082), sans effet sur
 le format.
 
-**Cadrage de la tranche 4 (2026-12-16).** La tranche 4 mesure la croissance de l'état et du
-journal (D-140) sans rien compacter. Qui déclare un nœud mort, et l'horizon de purge qui borne la
-rétroactivité de D-028, se tranchent au cadrage de la tranche 7a, avec la purge ; piste candidate :
-une révocation à horizon vaut déclaration de mort.
+**Cadrage de la tranche 4 (2026-12-16, complété par D-153).** La tranche 4 mesure la croissance de
+l'état et du journal (D-140) sans rien purger. Qui déclare un nœud mort, l'horizon de purge qui
+borne la rétroactivité de D-028, la convergence face aux opérations tardives, l'index 16 o et le
+signal d'audit associé se tranchent au cadrage de la tranche 7a (D-153) ; piste candidate : une
+révocation à horizon vaut déclaration de mort.
 
 ## L-6 : pas de voie post-quantique dans 200 o
 
@@ -325,8 +332,11 @@ point.
 **Piste.** Écrire, au gel du format, ce que deviendrait le format post-quantique (lots
 obligatoires ? fragmentation ?), même sans l'implémenter.
 
-**Statut final (gel du format v1, 2026-12-08) : close** (D-095). La voie envisagée (signature des
-seules racines de lots, fragmentation) est écrite dans `docs/FORMAT.md` §8, non implémentée.
+**Statut final (gel du format v1, 2026-12-08) : close** (D-095, complétée par D-154). La voie
+envisagée (signature des seules racines de lots, fragmentation) est écrite dans `docs/FORMAT.md`
+§8, non implémentée. Complément NIST (D-154) : ML-KEM-768 = 1 184 o de clé publique et 1 088 o de
+chiffré (1 568 o est ML-KEM-1024) ; une hybridation `X25519 + ML-KEM-768` n'est envisageable qu'en
+T15 sur le palier 3 (≥ 1 200 o) ; tailles ML-DSA-44 et FN-DSA-512 : `docs/FORMAT.md` §8 (D-111).
 
 ## L-7 : réconciliation par plages sous forte latence
 
@@ -491,6 +501,24 @@ récentes à confirmer sur leurs pages officielles).
 | L-8 | ZIP-215 (seule règle entièrement spécifiée) | à étudier : accepte des encodages non canoniques, vérifier l'effet sur l'`OpId` |
 | L-9 | SHA-256 pour l'`OpId` et le Merkle (même taille que BLAKE3 <!-- historique: D-087 -->) ; Ed25519 est dans FIPS 186-5 | adopter avant le gel si une voie FIPS est voulue |
 | L-10 | Champ privé, constructeur dans le crate qui vérifie | adopter |
+
+### Veille complémentaire du 2026-12-17 (D-151 à D-154)
+
+Audit vérifié sur le Web et sur le code dans
+[`docs/recherche/veille-axes-innovation-2026-12-17/`](recherche/veille-axes-innovation-2026-12-17/README.md).
+Pistes **explicitement écartées du périmètre v1** (D-154) :
+
+| Piste évaluée | Motif du rejet en v1 |
+|---|---|
+| Apprentissage par renforcement / fédéré | Incompatible avec le budget de 200 o, l'absence de traces avant T13 et l'auditabilité D-013 |
+| Communication sémantique neuronale (auto-encodeurs / JSCC) | Reconstruction approximative incompatible avec l'intégrité bit-exacte SHA-256 / Ed25519 (D-081) |
+| Accusations locales MANET entre nœuds terrain | Vecteur trivial de déni de service et de partitionnement logique par vote de voisinage |
+| Signatures PQ à état (HSS-LMS / XMSS) | La capture, le clonage ou un crash flash brisent la sécurité (L-6, `FORMAT.md` §8) |
+| Invariants à coordination sélective (LoRe) / pré-allocation escrow | Exigent un schéma connu du cœur ou une coordination incompatible avec les partitions (D-061) |
+| Transactions atomiques multi-entités sur le fil | Bloquent sous réplication partielle (`AccessPolicy` T5 / `leaf`) ; cloisonnement par entité en v1 |
+| Compression de contenu dynamique / dictionnaires de compression négociés | Coût CPU classe 0, fuites par taille sous AEAD (T8) et désynchronisation sous coupures (distincts de `NameDictionary` / `NameHint`, D-086, D-142) |
+| IETF OMP (`draft-patel-omp-proximity-mesh-00`) | Draft `-00` sans groupe de travail, inclut du routage (D-144) et rejette le registre ancré (D-026) |
+| Matter | Standard domotique IPv6/Thread hors cible DDIL ; la re-signature en passerelle casserait D-028 |
 
 ## Veille : projets concurrents
 
