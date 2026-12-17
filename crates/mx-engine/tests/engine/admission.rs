@@ -3,9 +3,9 @@ use std::num::NonZeroUsize;
 use mx_core::{Millis, OpId, Operation, UnixMillis};
 use mx_crypto::{author_fingerprint, op_id, Ed25519Signer, ResolveError};
 use mx_engine::{
-    encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, Event, FrameBudget, Ingestion, LinkId, Output, ParentsRequest, Refusal,
-    ResolutionTries, RetryLimit, VerifsPerTick,
+    encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame, Action,
+    ClockDriftMs, ClockPullMs, Engine, EngineConfig, Event, FrameBudget, Ingestion, LinkId, Output,
+    ParentsRequest, Refusal, ResolutionTries, RetryLimit, VerifsPerTick,
 };
 use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
@@ -300,7 +300,8 @@ fn a_resolution_limit_above_the_protocol_ceiling_is_not_a_setting() {
 fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimited() {
     let profile = EngineConfig::class_0();
     assert_eq!(profile.name_dictionary_capacity.get(), 64);
-    assert_eq!(profile.max_drift, EngineConfig::default().max_drift);
+    assert_eq!(profile.max_clock_drift, ClockDriftMs(600_000));
+    assert_eq!(profile.max_clock_pull, ClockPullMs(5_000));
     assert_eq!(profile.parents_wait_capacity.get(), 16);
     assert_eq!(profile.unverified_wait_capacity.get(), 16);
     assert_eq!(profile.parents_retry_limit, RetryLimit(3));

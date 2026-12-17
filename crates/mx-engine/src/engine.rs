@@ -138,7 +138,8 @@ impl EngineConfig {
     pub fn class_0() -> Self {
         let sized = |count| NonZeroUsize::new(count).unwrap_or(NonZeroUsize::MIN);
         Self {
-            max_drift: Millis(DEFAULT_MAX_DRIFT_MS),
+            max_clock_drift: DEFAULT_MAX_CLOCK_DRIFT,
+            max_clock_pull: DEFAULT_MAX_CLOCK_PULL,
             frame_budget: DEFAULT_FRAME_BUDGET,
             name_dictionary_capacity: sized(64),
             entity_inactivity: DEFAULT_ENTITY_INACTIVITY,
