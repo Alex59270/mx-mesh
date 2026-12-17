@@ -53,6 +53,7 @@ These four rules are mandatory. They override any skill default.
    rule 4), has no assignee other than `@me`, and is not referenced by an open pull request
    (`Closes #n`, `Fixes #n`, `Resolves #n`, or `Refs #n`), then assigns it to `@me`.
    If the command refuses (exit code 1), stop immediately and report the refusal.
+   At session start, the `SessionStart` hook runs `cargo run -p xtask -- session-check`: it only warns (never blocks, exit code 0) when the worktree is dirty or another agent session is active in it (`orca agent list`, silent if `orca` is missing).
 3. Work in its own branch or worktree; finish by opening a pull request that references
    the ticket (`Closes #<n>`). **Never merge it**: only the user merges, after the
    reviewer's APPROUVÉ and green tests (CLAUDE.md).
