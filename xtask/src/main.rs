@@ -1,7 +1,7 @@
 //! Outil de développement du workspace : `cargo run -p xtask -- check-deps` contrôle la
 //! règle de dépendance du cœur, écrite dans `docs/DECISIONS.md`, `check-core-lints` le bloc
 //! de non-panique de `docs/agents/rust.md` §2, `check-hygiene` l'hygiène du workspace,
-//! `check-docs` la cohérence de la documentation, `guard-hook` les garde-fous `PreToolUse`,
+//! `check-docs` la cohérence de la documentation, `guard-hook` les garde-fous `PreToolUse`, `session-check` l'avertissement `SessionStart` (worktree sale ou partagé),
 //! `status` et `set-tier` le niveau de risque de la
 //! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture,
 //! et `claim` la prise d'issue via `gh`. Il n'appartient ni au cœur ni à l'architecture
@@ -21,6 +21,7 @@ mod project_status;
 mod review;
 mod risk;
 mod rules;
+mod session_check;
 mod stamps;
 
 use std::path::PathBuf;
@@ -64,6 +65,7 @@ enum Command {
     ProjectStatus,
     Claim(u64),
     CompareSessions,
+    SessionCheck,
 }
 
 impl Command {
@@ -83,6 +85,7 @@ impl Command {
             Self::ProjectStatus => "project-status",
             Self::Claim(_) => "claim",
             Self::CompareSessions => "compare-sessions",
+            Self::SessionCheck => "session-check",
         }
     }
 }
@@ -169,6 +172,7 @@ fn parse(args: &[&str]) -> Option<Options> {
         }
         "guard-hook" => return standalone(Command::GuardHook, rest.is_empty()),
         "status" => return standalone(Command::Status, rest.is_empty()),
+        "session-check" => return standalone(Command::SessionCheck, rest.is_empty()),
         "stamp-ci" => return standalone(Command::StampCi, rest.is_empty()),
         "review-pack" => return standalone(Command::ReviewPack, rest.is_empty()),
         "check-review" => {
@@ -273,6 +277,7 @@ fn main() -> ExitCode {
             return project_status::run(options.project_input.as_deref());
         }
         Command::Claim(issue) => return claim::run(issue),
+        Command::SessionCheck => return session_check::run(),
         Command::CompareSessions => {
             let files: Vec<&str> = options.sessions.iter().map(String::as_str).collect();
             return compare_sessions::run(&files);
@@ -302,6 +307,7 @@ fn main() -> ExitCode {
             | Command::CheckReview
             | Command::ProjectStatus
             | Command::CompareSessions
+            | Command::SessionCheck
             | Command::Claim(_) => Ok(Vec::new()),
         }),
     };
@@ -339,6 +345,8 @@ mod tests {
         }
         assert!(parse(&["guard-hook"]).is_some());
         assert!(parse(&["guard-hook", "--manifest-path", "x/Cargo.toml"]).is_none());
+        assert!(parse(&["session-check"]).is_some());
+        assert!(parse(&["session-check", "x"]).is_none());
         assert!(parse(&["check-docs"]).is_some());
         assert_eq!(
             parse(&["check-docs", "--root", "tmp/repo"]).map(|opts| opts.docs_root),

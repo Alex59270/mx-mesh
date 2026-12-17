@@ -28,6 +28,18 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cargo",
+            "args": ["run", "-q", "--manifest-path", "${CLAUDE_PROJECT_DIR}/Cargo.toml", "--target-dir", "${CLAUDE_PROJECT_DIR}/target/guard-hook", "-p", "xtask", "--", "session-check"],
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash|PowerShell|Write|Edit",
