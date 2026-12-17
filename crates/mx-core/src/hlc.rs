@@ -66,14 +66,57 @@ impl Hlc {
         max_drift_ms: u64,
     ) -> Result<Self, HlcError> {
         let physical = Self::at(now)?;
-        if remote.0 >> COUNTER_BITS > now.0.saturating_add(max_drift_ms) {
+        remote.ensure_within_drift(now, max_drift_ms)?;
+        Self::successor(self.max(remote), physical)
+    }
+
+    /// Vérifie que `self`, HLC reçu, ne dépasse pas `now + max_drift_ms` ; seules les
+    /// millisecondes comptent.
+    ///
+    /// # Errors
+    ///
+    /// [`HlcError::DriftExceeded`] au-delà du plafond.
+    pub fn ensure_within_drift(self, now: UnixMillis, max_drift_ms: u64) -> Result<(), HlcError> {
+        if self.0 >> COUNTER_BITS > now.0.saturating_add(max_drift_ms) {
             return Err(HlcError::DriftExceeded {
-                remote,
+                remote: self,
                 now,
                 max_drift_ms,
             });
         }
-        Self::successor(self.max(remote), physical)
+        Ok(())
+    }
+
+    /// HLC du nœud après réception de `remote`, sans refus de dérive : l'horloge ne suit
+    /// `remote` que jusqu'à `now + max_pull_ms` (millisecondes, compteur à 0).
+    ///
+    /// Le résultat est strictement supérieur à `self`. Il est au plus `now + max_pull_ms`, sauf
+    /// si `self` le dépassait déjà. [`Reception::beyond_pull_cap`] dit si `remote` dépassait le
+    /// plafond. En cas d'erreur, l'appelant garde `self`.
+    ///
+    /// # Errors
+    ///
+    /// [`HlcError::PhysicalTimeOutOfRange`] si `now` ne tient pas sur 48 bits ;
+    /// [`HlcError::Exhausted`] s'il n'existe pas d'HLC supérieur.
+    pub fn receive_capped(
+        self,
+        remote: Self,
+        now: UnixMillis,
+        max_pull_ms: u64,
+    ) -> Result<Reception, HlcError> {
+        let physical = Self::at(now)?;
+        let ceiling_ms = now.0.saturating_add(max_pull_ms).min(MAX_MILLIS);
+        let beyond_pull_cap = remote.0 >> COUNTER_BITS > ceiling_ms;
+        let followed = if beyond_pull_cap {
+            Self(ceiling_ms << COUNTER_BITS)
+        } else {
+            remote
+        };
+        let hlc = Self::successor(self.max(followed), physical)?;
+        Ok(Reception {
+            hlc,
+            beyond_pull_cap,
+        })
     }
 
     /// Premier HLC de la milliseconde `now`, compteur à 0.
@@ -91,6 +134,15 @@ impl Hlc {
         let next = seen.0.checked_add(1).ok_or(HlcError::Exhausted)?;
         Ok(Self(next).max(physical))
     }
+}
+
+/// Résultat de [`Hlc::receive_capped`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reception {
+    /// Nouvel HLC du nœud.
+    pub hlc: Hlc,
+    /// Le HLC reçu dépassait le plafond de tirage.
+    pub beyond_pull_cap: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

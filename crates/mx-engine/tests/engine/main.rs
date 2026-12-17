@@ -1,3 +1,4 @@
+mod clock;
 mod compressed;
 mod emit;
 mod equivocation;

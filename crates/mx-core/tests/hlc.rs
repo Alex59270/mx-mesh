@@ -1,6 +1,6 @@
 //! HLC vu par l'API publique de `mx-core` : écriture locale, réception, saturation et dérive.
 
-use mx_core::{Hlc, HlcError, UnixMillis, DEFAULT_MAX_DRIFT_MS};
+use mx_core::{Hlc, HlcError, Reception, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 use proptest::prelude::*;
 
 #[test]
@@ -195,6 +195,123 @@ proptest! {
             prop_assert!(next > last);
             prop_assert!(next >= hlc(now, 0));
             last = next;
+        }
+    }
+}
+
+#[test]
+fn receive_capped_follows_the_remote_hlc_up_to_the_pull_cap() {
+    let now = UnixMillis(NOW);
+    let inside = hlc(NOW + 3_000, 7);
+    assert_eq!(
+        Hlc::default().receive_capped(inside, now, 5_000),
+        Ok(Reception {
+            hlc: hlc(NOW + 3_000, 8),
+            beyond_pull_cap: false
+        })
+    );
+    let at_cap = hlc(NOW + 5_000, 0);
+    assert_eq!(
+        Hlc::default().receive_capped(at_cap, now, 5_000),
+        Ok(Reception {
+            hlc: hlc(NOW + 5_000, 1),
+            beyond_pull_cap: false
+        })
+    );
+}
+
+#[test]
+fn receive_capped_stops_at_the_pull_cap_and_flags_the_excess() {
+    let now = UnixMillis(NOW);
+    let beyond = hlc(NOW + 5_001, 0);
+    assert_eq!(
+        Hlc::default().receive_capped(beyond, now, 5_000),
+        Ok(Reception {
+            hlc: hlc(NOW + 5_000, 1),
+            beyond_pull_cap: true
+        })
+    );
+    let days_ahead = hlc(NOW + 3 * 86_400_000, 9);
+    assert_eq!(
+        Hlc::default().receive_capped(days_ahead, now, 0),
+        Ok(Reception {
+            hlc: hlc(NOW, 1),
+            beyond_pull_cap: true
+        })
+    );
+}
+
+#[test]
+fn receive_capped_never_lowers_the_local_clock_nor_follows_physical_time_backwards() {
+    let now = UnixMillis(NOW);
+    let local = hlc(NOW + 4_000, 3);
+    assert_eq!(
+        local.receive_capped(hlc(NOW + 9_000, 0), now, 1_000),
+        Ok(Reception {
+            hlc: hlc(NOW + 4_000, 4),
+            beyond_pull_cap: true
+        })
+    );
+    assert_eq!(
+        Hlc::default().receive_capped(hlc(NOW - 10, 0), now, 5_000),
+        Ok(Reception {
+            hlc: hlc(NOW, 0),
+            beyond_pull_cap: false
+        })
+    );
+}
+
+#[test]
+fn receive_capped_saturates_the_cap_and_reports_range_errors() {
+    let last_millisecond = UnixMillis((1 << 48) - 1);
+    let largest = Hlc::from_raw(u64::MAX);
+    assert_eq!(
+        Hlc::default().receive_capped(largest, last_millisecond, u64::MAX),
+        Err(HlcError::Exhausted)
+    );
+    assert_eq!(
+        Hlc::default().receive_capped(hlc(NOW, 0), UnixMillis(1 << 48), 5_000),
+        Err(HlcError::PhysicalTimeOutOfRange(UnixMillis(1 << 48)))
+    );
+}
+
+#[test]
+fn ensure_within_drift_compares_milliseconds_only() {
+    let now = UnixMillis(NOW);
+    assert_eq!(
+        hlc(NOW + 100, u16::MAX).ensure_within_drift(now, 100),
+        Ok(())
+    );
+    let beyond = hlc(NOW + 101, 0);
+    assert_eq!(
+        beyond.ensure_within_drift(now, 100),
+        Err(HlcError::DriftExceeded {
+            remote: beyond,
+            now,
+            max_drift_ms: 100
+        })
+    );
+}
+
+proptest! {
+    #[test]
+    fn receive_capped_is_above_both_clocks_and_within_the_cap(
+        local_offset in 0u64..10_000,
+        local_counter in any::<u16>(),
+        remote_offset in 0u64..10_000_000,
+        remote_counter in any::<u16>(),
+        pull in 0u64..10_000,
+    ) {
+        let now = UnixMillis(NOW);
+        let local = hlc(NOW + local_offset % (pull + 1), local_counter);
+        let remote = hlc(NOW + remote_offset, remote_counter);
+        let received = local.receive_capped(remote, now, pull).unwrap();
+        prop_assert!(received.hlc > local);
+        prop_assert_eq!(received.beyond_pull_cap, remote_offset > pull);
+        if remote_offset <= pull {
+            prop_assert!(received.hlc > remote);
+        } else {
+            prop_assert!(received.hlc.to_raw() >> 16 <= NOW + pull + 1);
         }
     }
 }
