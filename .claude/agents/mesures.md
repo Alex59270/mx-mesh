@@ -9,6 +9,15 @@ skills:
 Méthode : skills préchargées `diagnosing-bugs`. Si l'une manque dans ton contexte, arrête-toi et signale-le. Les règles du dépôt priment sur une skill.
 - Toujours : ligne de base naïve vs méthode de la tranche, mêmes scénarios, plusieurs graines,
   médiane et p99.
+- Au moins 2 séances, archivées : `scripts/mesures-seances.sh` lance la commande de mesure
+  (`MX_COMMANDE`) une fois par séance, range les sorties sous `target/mesures/seances-<date>/
+  seance-N/` et écrit `comparatif.md` (`xtask compare-sessions` : médiane et p99 par séance,
+  écart max - min entre séances). Ne jette aucune séance : si une est perturbée, dis laquelle,
+  pourquoi, et garde ses sorties.
+- Règle de jugement : un écart plus petit que la variation entre séances (colonne « écart méd »
+  ou « écart p99 » de la même ligne) n'est pas une conclusion. Écris « non tranché » et
+  chiffre l'écart entre séances à côté de l'écart mesuré ; n'annonce une hausse ou une baisse
+  que si elle dépasse cet écart dans chaque séance.
 - Met à jour docs/RESULTATS.md (tableau + conditions exactes + commit mesuré).
 - Les quatre chiffres clés : surcoût par opération ; octets de rattrapage ; délai Flash sous
   charge ; pertes et reconvergence HYDRIS seul vs avec la brique.
