@@ -138,15 +138,7 @@ fn rebuild_state<S: Store>(
     entity: &EntityName,
 ) -> Result<EntityState, EngineError> {
     let mut held = Vec::new();
-    let ids = match entity.class() {
-        DataClass::Obs => store
-            .latest_obs(entity)?
-            .map(|op| op.id())
-            .into_iter()
-            .collect(),
-        _ => store.entity_ops(entity)?,
-    };
-    for id in ids {
+    for id in store.entity_ops(entity)? {
         let Some(op) = store.get(&id)? else { continue };
         let revoked = registry
             .is_some_and(|registry| registry.is_revoked_at(&op.op().author(), op.op().hlc()));
