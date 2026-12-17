@@ -3286,8 +3286,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-149 : `mx-crdt` dans la liste blanche de `mx-engine`
 
-- **Statut** : proposée (2026-12-16, PR #246 ; découle du PRD #229 validé par l'utilisateur, où
-  l'admission du moteur appelle `mx-crdt` ; à accepter par l'utilisateur) ; amende D-121
+- **Statut** : acceptée (2026-12-17, PR #246, choix de l'utilisateur ; découle du PRD #229, où
+  l'admission du moteur appelle `mx-crdt`) ; amende D-121
 - **Contexte** : le PRD de la tranche 4 (#229) fait appeler `mx-crdt` par le moteur à l'admission
   d'une opération, pour publier l'état fusionné. `mx-crdt` déclare ses premières dépendances avec
   #235 ; la ligne de `mx-engine` de D-121 ne le contient pas.
