@@ -89,8 +89,10 @@ Ce que l'architecture ajoute :
 
 - l'encodage est un ensemble de fonctions de `mx-core`, pas un port (D-017) ; une
   `Operation` en mémoire est toujours valide et son encodage infaillible (D-077) ;
-- le temps Unix est passé en paramètre ; un HLC reçu au-delà de `maintenant + dérive` est
-  rejeté, le plafond étant un paramètre (D-008, D-022) ;
+- le temps Unix est passé en paramètre ; seule une `obs` reçue au-delà de `maintenant + dérive`
+  est rejetée, `state` et `_mx` n'ont pas de plafond de dérive, et l'horloge locale ne suit un
+  HLC reçu que jusqu'au plafond de tirage ; les deux plafonds sont des paramètres (D-008,
+  D-022, D-137) ;
 - selon le principe « compresser le fil, pas la forme signée » (D-081), le récepteur
   reconstruit la forme canonique avant de vérifier ; la résolution passe par le trait pur
   `Resolver` de `mx-core` (non un port) et par le `NameDictionary` de `mx-crypto`, et un
@@ -103,7 +105,7 @@ Ce que l'architecture ajoute :
 
 | Classe | Sémantique | DAG causal | Perte | Garde |
 |---|---|---|---|---|
-| `obs` | dernière valeur par entité, ordre `(hlc, author)` ; fusionnable | non : `parents = []` (D-007) | acceptable | non |
+| `obs` | dernière valeur par entité, ordre `(hlc, author, OpId)` ; fusionnable | non : `parents = []` (D-007) | acceptable | non |
 | `state` | CRDT par deltas (registre LWW, OR-Set, compteurs, maps) | oui, par entité | **jamais** | oui |
 | `order` | réservée, interface vide | — | — | — |
 
@@ -214,16 +216,16 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent ; figé en fin de tranche 1 (D-031, D-045, D-051, D-078) | `mx-core`, `thiserror` | existe ; tranche 1 |
 | `mx-crypto` | `Signer`, `OpId` (SHA-256), signature unitaire, vérification stricte et groupée (`open_all`), arbre de Merkle RFC 9162 et preuves, lot entier et lot avec preuve, formes compressées 3 à 5 (compression et résolution, `MAX_RESOLUTION_TRIES`), `NameDictionary`, empreintes (`key_fingerprint`, `author_fingerprint`, `name_short_id`) (D-018, D-020, D-079, D-083 à D-087, D-093, D-094, D-098, D-102 à D-104) | `mx-core`, `mx-ports`, `sha2` (`default-features = false`), `ed25519-dalek` 3 (`fast`, `zeroize`), `thiserror` | existe ; tranches 1, 2 |
 | `mx-registry` | registre de clés : enrôlements, révocations, horizon, empreinte 64 bits dans le nom (borne interne de 8 o sur le théâtre), requête d'autorisation (`is_authorized`) et candidats par empreinte d'auteur (`author_candidates`) (D-026 à D-029, D-074, D-085, D-098) | `mx-core`, `mx-crypto`, `thiserror` | existe ; tranches 1, 2 |
-| `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports` | existe ; tranche 3 |
+| `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports`, `thiserror` | existe ; tranche 3 |
 | `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-core`, `mx-ports` | existe ; tranche 3 |
-| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt` ; `mx-metrics` (6) ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
-| `mx-crdt` | fusion `obs` (LWW) et `state` (CRDT par deltas), recalculable en excluant un auteur révoqué (D-028) | `mx-core` | existe ; tranche 4 |
+| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt`, `thiserror` ; `mx-metrics` (6) ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
+| `mx-crdt` | état fusionné d'une entité : dernière valeur pour `obs`, registre LWW à valeur opaque pour `state`, mutations canoniques ; la relation causale lui est fournie par le trait `Causality`, il ne lit pas le journal ; ensembles et maps à suivre (D-139) ; recalcul en excluant un auteur révoqué à suivre (D-028, D-138) ; `#![no_std]` (D-142, D-149) | `mx-core`, `thiserror` | existe ; tranche 4 (en cours) |
 | `mx-sched` | `Scheduler` : files par priorité stricte, réserve `Routine` (D-013), budget d'octets, coalescence `obs` ; en tranche 11, choix du lien par classe, fonction pure (D-053) | `mx-core`, `mx-ports` ; le PRD de la tranche 11 fixe où vit le type « état des liens » (D-053) | existe ; tranches 5, 11 |
 | `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » (T5) ; quotas et purge en T7a ; `ScoredPolicy` en T11 (D-054, D-133) | `mx-core`, `mx-ports` | existe ; tranches 5, 7a, 11 |
 | `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (D-066) ; `NaiveHeads`, ligne de base (D-056) | `mx-core`, `mx-ports` ; `negentropy` en test seulement | existe ; tranche 6 |
 | `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) | `mx-core` | prévu, tranche 6 |
 | `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
-| `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
+| `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-crdt` en test seulement (D-149) ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
 | `mx-store-redb` | `Store` persistant avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`) ; suppression pour la purge (D-051, D-054, D-129, D-133) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio` (Palier 1 MVP, D-133) | `mx-core`, `mx-ports` | prévu, tranche 8 |
 | `mx-crypto-link` | décorateur de `Transport` : chiffrement de lien 3 modes opt-out (`Noise_XX`, `AEAD-PSK` 0-RTT, `External`, `#![no_std] + alloc`, D-134) | `mx-core`, `mx-ports`, primitives AEAD/Noise à fixer au PRD T8 | prévu, tranche 8 |
@@ -402,7 +404,7 @@ sequenceDiagram
   Note over E: classe order ou cellule _mx de l'hôte → rejet (D-011, D-029)
   Note over E: vérification stricte (verify_strict, unitaire ou une à une, mx-crypto)
   Note over E: registre auteur autorisé à cet HLC (mx-registry) ; AccessPolicy (tranche 5)
-  Note over E: HLC ≤ maintenant + dérive max (D-022)
+  Note over E: `obs` seulement : HLC ≤ maintenant + dérive max (D-137)
   alt parents absents
     Note over E: mise en attente, demande ciblée des parents
     E-->>F: Send(demande)

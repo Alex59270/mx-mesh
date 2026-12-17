@@ -140,9 +140,11 @@ sur l'hôte les confirme ou les corrige (tranche 4).
   détient le plus (la trame entrante comptée pour son voisin) : un voisin qui inonde
   n'évince que ses propres trames.
 
-Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`,
-`parents_retry_delay`), pas dans le TOML. L'attente est exponentielle avec un aléa dont la
-graine dérive de la clé du nœud ; `parents_retry_seed` ne fait que la décaler.
+Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`, dont les
+valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les
+deux profils), pas dans le TOML. L'attente double à chaque relance, plus un aléa d'au plus la
+moitié du délai ; la graine de l'aléa dérive de la clé du nœud, `parents_retry_seed` ne fait que
+la décaler.
 
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus
@@ -262,10 +264,11 @@ node.run().await?; // jusqu'à node.shutdown()
 - **En partie tranché (Q-1)** : l'exclusion de la clé d'un nœud perdu ou capturé passe par
   le registre de clés (enrôlement et révocation signés par une clé d'administration de
   l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
-  tranche 1 et branché dans le moteur aux tranches 3 à 5. À partir de la tranche 4, une
-  révocation retire aussi les écritures déjà reçues au-delà de l'horizon, et elles ne sont plus
-  relayées (D-028, D-138) : une entité `obs` dont la dernière valeur est retirée **n'a plus de
-  valeur** jusqu'à la prochaine `obs` admise, et l'hôte reçoit ce changement. Reste ouvert :
+  tranche 1 et branché dans le moteur aux tranches 3 à 5. Depuis la tranche 4, le moteur ne
+  renvoie plus une écriture qu'un horizon connu invalide (réponses aux demandes de parents et de
+  noms, D-138). Le retrait de l'état déjà fusionné est à suivre dans la tranche 4 : il fera
+  qu'une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur** jusqu'à la
+  prochaine `obs` admise, et que l'hôte reçoit ce changement (D-028, D-138). Reste ouvert :
   qui a le droit d'écrire sous quel préfixe (`AccessPolicy`, tranche 5). D'ici là, toute clé
   enrôlée peut écrire partout : ne déployez pas hors d'un réseau de confiance.
 
