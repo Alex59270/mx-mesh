@@ -180,6 +180,10 @@ fn map_mutations_are_read_back_and_malformed_ones_refused() {
         Err(MutationError::UnknownTag(7))
     );
     assert_eq!(
+        Mutation::decode(&[0x83, 0x07, 0x01, 0x01]),
+        Err(MutationError::UnknownTag(7))
+    );
+    assert_eq!(
         Mutation::decode(&[0x82, 0x03, 0x40]),
         Err(MutationError::Shape)
     );
