@@ -60,6 +60,6 @@ Espace restant pour désigner les opérations acquittées :
 
 ## 5. Propositions de cadrage pour la tranche 5 (à trancher par l'utilisateur)
 
-1. **Option A (Recommandée) — Conserver le palier 1 (`196 o`) et retenir des accusés individuels groupés par préfixes 16 o (`D-084`) + empreinte gardien 4 o (`D-085`), avec option racine de lot en T6** : 5 à 6 ops/accusé au palier 1, 16–17 au palier 2, zéro changement de `FORMAT.md` §2–§6.
+1. **Option A (Recommandée) — Conserver le palier 1 (`196 o`) et retenir des accusés individuels groupés par préfixes 16 o (`D-084`) + empreinte gardien 4 o (`D-085`), avec option racine de lot en T6** : 4 à 6 ops/accusé au palier 1, 16–17 au palier 2, zéro changement de `FORMAT.md` §2–§6.
 2. **Option B — `OpId` complets 32 o uniquement** : plus simple, mais limité à 2–3 ops/accusé au palier 1 (surcoût radio fort pour `k = 2`).
 3. **Option C — Trancher explicitement « auteur hors `k` »** : exiger `k = 2` gardiens **distincts de l'auteur** pour l'état « sécurisé » (sinon un seul gardien hostile/perdu suffit à perdre une `state` ou une révocation `_mx`).

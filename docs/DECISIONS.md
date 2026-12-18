@@ -3545,9 +3545,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (ESP32, STM32) et justifie `#![no_std]` + `alloc` (D-129), livré sur les 6 crates du cœur et
   `mx-crdt` (D-149). Toutefois, aucun document d'intégration n'indiquait explicitement qu'un
   allocateur global est requis et que le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans
-  allocation dynamique) est hors périmètre v1. Par ailleurs, `#241` reste ouverte et toutes les
-  mesures de `docs/RESULTATS.md` sont à ce jour obtenues sur PC x86_64 uniquement (facteur ×100
-  vers MCU non mesuré).
+  allocation dynamique) est hors périmètre v1. Par ailleurs, aucune mesure de `docs/RESULTATS.md`
+  n'est obtenue sur un microcontrôleur physique : le profil de classe 0 se mesure sur l'hôte, avec
+  une compilation croisée `no_std` (`#241`), et le facteur hôte/MCU n'est pas mesuré.
 - **Décision** :
   - la classe 0 (D-131) est confirmée comme **`no_std + alloc` uniquement** : un allocateur global
     (`alloc` / *heap*) est un prérequis d'intégration ;
@@ -3555,9 +3555,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     périmètre v1 (critère d'arrêt d'intégration dès les entretiens de preuve du besoin D-143) ;
   - un profil minimal `obs`-only sans `alloc` (émission signée, sans DAG ni CRDT) reste envisageable
     en v2 si un intégrateur le demande, pas en v1 ;
-  - la revendication « mesuré sur classe 0 » reste conditionnée à la clôture de `#241` (mesure sur
-    l'hôte + compilation croisée `no_std`) puis à une mesure sur matériel MCU réel (Cortex-M4,
-    ESP32 ou nRF52) ; d'ici là, toute communication externe (D-146) porte la mention « mesure sur
+  - la revendication « mesuré sur classe 0 » reste conditionnée à une mesure sur matériel MCU réel
+    (Cortex-M4, ESP32 ou nRF52), au-delà de la mesure sur l'hôte et de la compilation croisée
+    `no_std` (`#241`) ; d'ici là, toute communication externe (D-146) porte la mention « mesure sur
     hôte uniquement, mesure MCU en attente ».
 - **Alternatives écartées** : réécrire le cœur en `no_std` sans `alloc` (refonte lourde incompatible
   avec le calendrier MVP D-133) ; maintenir deux modes dès la v1.
@@ -3577,8 +3577,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - pour la garde `k` (D-054), **`k` compte uniquement des gardiens distincts de l'auteur** de
     l'opération gardée : `k = 2` (maintenu, non rouvert) signifie 2 gardiens autres que l'auteur
-    (soit un accusé de garde supplémentaire par rapport à un comptage incluant l'auteur, amorti par
-    le groupage) ;
+    (il faut donc les accusés de deux nœuds autres que l'auteur, coût amorti par le groupage) ;
   - **orientation pour le cadrage T5** : l'accusé de garde cible des **préfixes `OpId` de 16 o**
     (D-084) et une empreinte gardien de 4 o (D-085), permettant 4 à 6 opérations par accusé au
     palier 1 (196 o), 16 à 17 au palier 2 (396 o) et 60 à 62 au palier 3 (1 196 o), détail dans

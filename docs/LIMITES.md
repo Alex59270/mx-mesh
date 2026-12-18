@@ -516,8 +516,8 @@ doit fournir une variante dédiée de `Store` (`mx-store-redb-encrypted`). **Sta
 d'`extern crate alloc` (D-129, D-131). **Conséquence.** Un microcontrôleur sans allocateur global
 (Cortex-M0, RTOS statique sans `malloc`) ne peut pas intégrer `mx` en v1 (`docs/INTEGRATION.md`
 §4). Un profil minimal `obs`-only sans `alloc` (émission signée sans DAG ni CRDT) est envisageable
-en v2 si un intégrateur le demande. Par ailleurs, la tenue sur classe 0 reste à confirmer par
-`#241` (hôte + compilation croisée) puis par une mesure sur MCU réel. **Statut (D-158,
+en v2 si un intégrateur le demande. Par ailleurs, la tenue sur classe 0 n'est mesurée que sur
+l'hôte, avec compilation croisée (`#241`) : elle reste à confirmer sur MCU réel. **Statut (D-158,
 2026-12-18) : acceptée en v1.**
 
 ---
