@@ -4,7 +4,8 @@
 # `use std::...` fait échouer la construction). Aucune exécution : la mesure sur carte réelle est
 # hors périmètre.
 # Cibles : thumbv7em-none-eabihf (Cortex-M4F, CAS atomique) et thumbv6m-none-eabi (Cortex-M0,
-# sans CAS atomique : cas le plus étroit ; le cœur exige `alloc`, voir D-158 et L-18). Installation : rustup target add <cible> (faite ici).
+# sans CAS atomique : cas le plus étroit ; le cœur exige `alloc`, voir D-158 et L-18).
+# Le script lance `rustup target add` pour chaque cible.
 # Variables : MX_CIBLES (les deux ci-dessus), MX_CRATES (les 10 crates du cœur, CORE de
 # xtask/src/rules.rs). Hors scripts/ci.sh : la CI vérifie le cœur no_std sur l'hôte.
 # Usage : sh scripts/no-std-croise.sh

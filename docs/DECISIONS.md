@@ -3057,7 +3057,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-138 : révocation à horizon en tranche 4 : `obs` sans valeur après retrait, aucun relais d'écriture révoquée
 
 - **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-028 ; complétée par
-  D-151
+  D-151 et D-160
 - **Contexte** : le recalcul après révocation (D-028) arrive en tranche 4. Le store mémoire ne
   garde que la dernière `obs` par entité (D-007, #191) : si son auteur est révoqué au-delà de son
   horizon, l'`obs` honnête précédente n'existe plus. Par ailleurs, `answer` renvoie des
@@ -3137,7 +3137,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-142 : profil de classe 0 en tranche 4 : réglages du CRDT et de l'admission, mesure sur l'hôte
 
-- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-131
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-131 ;
+  précisée par D-160
 - **Contexte** : D-131 introduit les réglages de profil aux tranches 4 et 5 ; le plan de la
   tranche 4 annonce une mesure « profil cible contrainte ». Le cœur est en `#![no_std]` + `alloc`
   depuis #218.
