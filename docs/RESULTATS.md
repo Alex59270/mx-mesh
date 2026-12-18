@@ -1230,3 +1230,204 @@ cache d'états borné de D-142 n'existe pas encore : tant qu'il manque, une clas
 détient des milliers d'entités d'un même auteur peut geler sur ce recalcul, et un ticket
 l'étalera alors sur plusieurs `Tick` (D-138). Aucun gel constaté à la mesure d'hôte : pas de
 ticket ouvert par cette PR.
+
+## Tranche 4 : taille d'un delta et croissance des CRDT `state` (D-140, D-060, R-10, L-5, #240)
+
+### Verdict
+
+**Une hypothèse tombe en premier : « l'état des CRDT `state` grossit sans fin » (R-10, L-5) n'est
+pas vérifiée à livraison complète.** L'état matérialisé suit les éléments vivants (de 1,5 à 3,3
+marqueurs retenus par élément vivant à N = 1 000, p99 jusqu'à 5,2) et plafonne quand l'univers
+d'éléments est borné (charge « roulement »). Ce qui grossit sans borne, linéairement, est le
+**journal** : de 176 à 211 o par opération, pour 9 à 15 o de contenu, quel que soit le nombre
+d'éléments vivants. La croissance de l'état sous un nœud perdu ou un très long retard, que R-10
+vise, n'est **pas** mesurée ici (voir « Limites »).
+
+- **Taille d'un delta** (`payload_bytes`, définition ci-dessous) : de 2 % (retrait de clé d'une
+  carte) à 10 % (ajout d'un élément à une carte d'ensembles) de l'état publié, médiane ; **un
+  registre LWW n'y gagne rien** : le delta fait 1,11 fois l'état (40 o contre 36 o), puisque la
+  mutation porte la valeur entière plus son étiquette. Le p99 du rapport d'un retrait vaut 11 : un
+  ensemble ou une carte d'un seul élément retiré publie 1 o (`[]`) pour un delta de 11 o.
+- **Courbe** : 30 graines, 3 nœuds, 8 entités, 1 000 opérations, livraison complète par injection.
+  L'état reconstruit depuis le journal est égal à l'état publié par le moteur sur chaque point de
+  chaque graine (la mesure échoue sinon).
+- **Écart entre séances : 0** sur les 748 lignes (mesure déterministe : mêmes graines, mêmes
+  chiffres), donc chaque chiffre ci-dessous est une conclusion au sens de la règle de jugement.
+- **Pas de comparaison aux tranches 1 à 3** : c'est la première mesure de CRDT, il n'y a pas de
+  ligne de base antérieure. Seul le coût du journal se rapproche des tranches 1 et 2 : 176 à 211 o
+  par opération stockée est l'ordre de grandeur de l'enveloppe unitaire d'un `state` (211 o pour un
+  contenu de 32 o en tranche 1).
+
+### Grandeur mesurée : `payload_bytes`
+
+`payload_bytes` est la taille en octets du contenu CBOR d'une mutation (`Mutation::encode`), sans
+enveloppe, sans signature ni trame. Elle se compare à la taille de l'état publié
+(`Snapshot::value`) de la même entité après la mutation. Elle **ne mesure pas le fil** : le coût
+d'un delta sur le fil, enveloppe et trame comprises, est `bytes_tx` (tranche 6, D-152), que la
+tranche 6 reprend sans la confondre avec `payload_bytes`. Entrée du glossaire : « Taille de delta ».
+
+Lecture à ne pas faire : un delta de 11 o dans une enveloppe d'environ 200 o (colonne « journal
+o / op » ci-dessous) coûte plus qu'un ensemble médian publié de 136 à 154 o. Le gain des deltas
+sur le fil dépend de `bytes_tx`, non mesuré ici.
+
+### Ligne de base
+
+Naïve : retransmettre l'état publié entier à chaque mutation (rapport 1,0 par définition). La
+méthode : retransmettre le contenu de la mutation seul (`payload_bytes`). Mêmes entités, mêmes
+graines pour les deux.
+
+### Conditions
+
+- Commit mesuré : `1ee445b4d9e79b42536ae5196e25fff5ae07b2c6` (arbre propre ; l'exemple et le
+  script sont dans ce commit, ce fichier est ajouté après).
+- Machine : windows x86_64, 28 threads logiques ; CPU `Intel64 Family 6 Model 183 Stepping 1,
+  GenuineIntel`. Compilateur : `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
+- Rejeu : `scripts/mesures-crdt.sh` (écrit `target/mesures/crdt/mesures.txt`), environ 40 s.
+  Plusieurs séances : `MX_COMMANDE=scripts/mesures-crdt.sh MX_FICHIER=mesures.txt
+  MX_SEANCES=2 scripts/mesures-seances.sh` (archive sous `target/mesures/seances-<date>/`,
+  `comparatif.md`). Deux séances jouées ce jour-là, puis un rejeu sur le commit propre : trois
+  sorties identiques ligne à ligne. Aucune séance perturbée, aucune écartée.
+- Code : exemple `mx-sim` `mesures_crdt` (`crates/mx-sim/examples/mesures_crdt/`), hors du cœur ;
+  aucun code de production n'a été modifié. Variables : `MX_SEEDS` (30), `MX_PART` (`delta` ou
+  `croissance`).
+- Statistiques : médiane et p99 au rang le plus proche (comme `etude_hlc`). Tailles de delta :
+  échantillon regroupé de 30 graines x 1 000 entités. Courbe : une valeur par graine et par
+  point, médiane et p99 sur les 30 graines.
+
+#### Delta
+
+- 1 000 entités par graine, 30 graines (graine de l'entité : `seed x 0x9E37 xor famille`).
+  Chaque entité est écrite par un seul auteur (chaque mutation a la précédente pour parent), puis
+  reçoit une mutation de mesure.
+- Registre : valeur de 8 à 64 o, remplacée par une valeur de même taille. Ensemble : 1 à 32
+  éléments de 8 o ; ajout d'un élément neuf, ou retrait d'un élément vivant. Carte `map-` : 1 à 32
+  clés de 8 o, valeurs de 8 à 32 o ; pose d'une clé neuve, ou retrait d'une clé vivante. Carte
+  `mapset-` : 1 à 8 clés de 4 éléments ; ajout d'un élément neuf à une clé, ou retrait d'une clé.
+- Les tailles d'état suivent ces tirages : les rapports en dépendent. Le protocole exact du brief
+  (D-060) n'est pas documenté plus finement que « 1 000 entités, rapport delta / état complet » ;
+  ces choix sont ceux de l'exemple, pas ceux du brief.
+- Le delta est mesuré en `payload_bytes` : l'enveloppe de 200 o environ n'y est pas.
+
+#### Courbe
+
+- 3 nœuds sans liens, `Simulation::with_config` avec `EngineConfig::default()`, 1 000 opérations
+  par graine, tirées au hasard sur le nœud (3) et sur l'entité (8 : deux registres LWW, deux
+  ensembles, deux cartes `map-`, deux cartes `mapset-`). Les nœuds écrivent donc de façon
+  concurrente. Toutes les 100 opérations : `run_until_idle`, livraison complète par
+  `Simulation::inject`
+  (chaque nœud reçoit ce qui lui manque, dans l'ordre des HLC), mesure sur le nœud 0.
+- Deux charges. « roulement » : 32 éléments ou clés réutilisés, 40 % de retraits (ou de retraits
+  de clé / ôtements) : un univers borné. « croissant » : chaque ajout est un élément neuf, une
+  mutation sur trois retire un ancien : l'univers grossit.
+- Journal : opérations stockées et octets de leurs enveloppes (`to_envelope().encode()`), toutes
+  les opérations de tous les nœuds après livraison. Les `_mx` (enrôlements) sont exclus.
+- Éléments vivants : 1 par registre, éléments de la liste publiée pour un ensemble, clés pour une
+  carte `map-`, éléments de toutes les clés pour une carte `mapset-`.
+- Marqueurs retenus : `EntityState` n'expose pas sa taille. L'exemple reconstruit l'état de chaque
+  entité depuis le journal (`EntityState::rebuild`, comme le moteur au chargement) et compte les
+  `OpId(` du rendu `Debug` : un par ajout ou retrait que l'état retient (têtes d'un registre,
+  ajouts non couverts, retraits non couverts). C'est un **compte**, pas des octets de mémoire :
+  la taille en mémoire de l'état n'est pas mesurée (elle demanderait un accesseur dans
+  `mx-crdt`, hors du périmètre de ce ticket, ou un allocateur compté, que `unsafe_code = "forbid"`
+  interdit).
+- Trames injectées encodées avec un budget de 1 000 o : une opération à 3 parents fait 253 o, au
+  delà du budget de 200 o du moteur, qui émet alors la forme compressée. L'injection d'enveloppe
+  n'est pas le chemin d'émission du moteur ; le journal mesuré est celui des enveloppes stockées.
+
+### Taille d'un delta, 1 000 entités x 30 graines
+
+| mutation | `payload_bytes` méd | p99 | état publié (o) méd | p99 | rapport méd | p99 | rapport agrégé, 1 000 entités méd | p99 |
+|---|---|---|---|---|---|---|---|---|
+| lww/pose | 40.0 | 68.0 | 36.0 | 64.0 | 1.111 | 1.375 | 1.103 | 1.107 |
+| set/ajout | 11.0 | 11.0 | 154 | 299 | 0.071 | 0.579 | 0.069 | 0.072 |
+| set/retrait | 11.0 | 11.0 | 136 | 281 | 0.081 | 11.000 | 0.079 | 0.082 |
+| map/pose | 32.0 | 45.0 | 556 | 1071 | 0.058 | 0.544 | 0.058 | 0.060 |
+| map/retrait-clé | 11.0 | 11.0 | 485 | 1005 | 0.023 | 11.000 | 0.023 | 0.024 |
+| mapset/ajout | 20.0 | 20.0 | 198 | 386 | 0.101 | 0.351 | 0.091 | 0.093 |
+| mapset/retrait-clé | 11.0 | 11.0 | 142 | 330 | 0.077 | 11.000 | 0.067 | 0.070 |
+
+« rapport » : `payload_bytes` / état publié après la mutation, par entité. « rapport agrégé » :
+somme des `payload_bytes` / somme des états publiés des 1 000 entités d'une graine, médiane et p99
+sur les 30 graines. Un rapport agrégé de 0,069 pour l'ajout d'un élément à un ensemble :
+retransmettre le delta de chacune des 1 000 entités coûte 6,9 % de leur état complet.
+
+### Courbe de croissance
+
+Médiane (p99) sur 30 graines. Les types sont ceux de 2 entités ; N est le nombre d'opérations
+écrites (toutes entités). Les dix points (N = 100 à 1 000) sont dans `mesures.txt` et
+`comparatif.md` de l'archive.
+
+#### Charge « roulement » (univers de 32 éléments par entité)
+
+| type | N | vivants | état publié (o) | marqueurs | marqueurs / vivant | journal (ops) | journal (o) | journal o / op | journal o / vivant |
+|---|---|---|---|---|---|---|---|---|---|
+| lww | 100 | 2.00 (2.00) | 12.0 (12.0) | 6.00 (6.00) | 3.00 (3.00) | 25.0 (32.0) | 4396 (5684) | 176 (178) | 2198 (2842) |
+| lww | 500 | 2.00 (2.00) | 12.0 (12.0) | 6.00 (6.00) | 3.00 (3.00) | 121 (142) | 23692 (27556) | 195 (197) | 11846 (13778) |
+| lww | 1000 | 2.00 (2.00) | 12.0 (12.0) | 6.00 (6.00) | 3.00 (3.00) | 248 (278) | 49100 (54620) | 198 (200) | 24550 (27310) |
+| set | 100 | 13.0 (17.0) | 93.0 (121) | 25.0 (31.0) | 1.80 (2.71) | 26.0 (33.0) | 4684 (6000) | 180 (182) | 348 (520) |
+| set | 500 | 34.0 (41.0) | 240 (289) | 71.0 (89.0) | 2.11 (2.61) | 124 (147) | 24740 (29064) | 199 (201) | 724 (830) |
+| set | 1000 | 40.0 (49.0) | 282 (347) | 96.0 (106) | 2.42 (2.90) | 251 (274) | 50316 (54980) | 201 (203) | 1248 (1707) |
+| map | 100 | 14.0 (19.0) | 212 (287) | 22.0 (32.0) | 1.69 (2.33) | 23.0 (33.0) | 4218 (6154) | 184 (187) | 324 (446) |
+| map | 500 | 34.0 (44.0) | 512 (662) | 74.0 (84.0) | 2.09 (2.65) | 125 (143) | 25276 (28984) | 203 (205) | 737 (981) |
+| map | 1000 | 38.0 (47.0) | 572 (708) | 95.0 (102) | 2.45 (2.74) | 254 (270) | 52037 (55432) | 206 (207) | 1326 (1537) |
+| mapset | 100 | 11.0 (18.0) | 151 (209) | 24.0 (30.0) | 2.07 (4.00) | 24.0 (33.0) | 4544 (6293) | 189 (192) | 411 (787) |
+| mapset | 500 | 33.0 (49.0) | 350 (489) | 83.0 (109) | 2.37 (3.26) | 122 (141) | 25552 (29163) | 208 (211) | 753 (1187) |
+| mapset | 1000 | 37.0 (53.0) | 369 (508) | 127 (149) | 3.31 (5.18) | 249 (279) | 52629 (58441) | 211 (213) | 1357 (2447) |
+
+
+#### Charge « croissant » (éléments toujours neufs)
+
+| type | N | vivants | état publié (o) | marqueurs | marqueurs / vivant | journal (ops) | journal (o) | journal o / op | journal o / vivant |
+|---|---|---|---|---|---|---|---|---|---|
+| lww | 100 | 2.00 (2.00) | 12.0 (12.0) | 6.00 (6.00) | 3.00 (3.00) | 24.0 (34.0) | 4212 (6052) | 176 (178) | 2106 (3026) |
+| lww | 500 | 2.00 (2.00) | 12.0 (12.0) | 6.00 (6.00) | 3.00 (3.00) | 122 (144) | 23876 (27924) | 195 (197) | 11938 (13962) |
+| lww | 1000 | 2.00 (2.00) | 12.0 (12.0) | 6.00 (6.00) | 3.00 (3.00) | 247 (270) | 48746 (53148) | 198 (199) | 24373 (26574) |
+| set | 100 | 16.0 (27.0) | 114 (191) | 23.0 (35.0) | 1.47 (2.08) | 24.0 (35.0) | 4308 (6376) | 180 (182) | 262 (375) |
+| set | 500 | 80.0 (94.0) | 564 (662) | 116 (134) | 1.49 (1.62) | 125 (145) | 24928 (28688) | 199 (200) | 318 (350) |
+| set | 1000 | 155 (181) | 1089 (1271) | 232 (258) | 1.50 (1.66) | 249 (277) | 50280 (55544) | 201 (203) | 329 (367) |
+| map | 100 | 17.0 (26.0) | 257 (392) | 25.0 (33.0) | 1.38 (1.87) | 26.0 (33.0) | 4796 (6182) | 185 (187) | 264 (344) |
+| map | 500 | 80.0 (92.0) | 1204 (1384) | 120 (132) | 1.49 (1.79) | 127 (140) | 25866 (28413) | 203 (205) | 322 (398) |
+| map | 1000 | 159 (177) | 2389 (2659) | 235 (259) | 1.50 (1.67) | 254 (280) | 52251 (57431) | 206 (208) | 335 (376) |
+| mapset | 100 | 11.0 (19.0) | 160 (236) | 24.0 (32.0) | 2.15 (6.00) | 25.0 (37.0) | 4729 (7089) | 189 (192) | 429 (1240) |
+| mapset | 500 | 31.0 (53.0) | 332 (517) | 82.0 (106) | 2.66 (3.80) | 124 (155) | 25922 (31960) | 209 (211) | 833 (1364) |
+| mapset | 1000 | 39.0 (60.0) | 408 (539) | 127 (159) | 3.15 (5.15) | 247 (279) | 52229 (58541) | 211 (213) | 1345 (2364) |
+
+### Ce que les chiffres disent
+
+- **Le journal grossit linéairement, pas l'état.** Du point N = 100 à N = 1 000, le nombre
+  d'opérations stockées d'un type est multiplié par 10 (ensemble : 26 à 251) ; l'état publié d'un
+  ensemble « roulement » par 3 (93 à 282 o) et ses marqueurs par 4 (25 à 96). Chaque point de plus
+  coûte 176 à 211 o de journal, 9 à 15 o de contenu : c'est l'enveloppe (D-033), pas le CRDT.
+- **Sous charge « croissant », l'état suit les éléments vivants** : 155 éléments vivants,
+  232 marqueurs (1,5 par vivant, stable de N = 100 à 1 000) pour l'ensemble. Les retraits laissent
+  leur trace (un marqueur par retrait non couvert) : la croissance de l'état est celle de
+  l'ensemble des éléments jamais retirés plus celle des retraits, et la livraison complète ne
+  compacte rien de plus.
+- **Registre LWW** : 6 marqueurs pour 2 entités, soit 3 têtes par entité : une tête par nœud
+  qui a écrit sans avoir vu l'autre. Borné par le nombre d'écrivains concurrents, pas par les
+  opérations.
+- **Carte `mapset-`** : le rapport marqueurs / vivant est le plus haut (3,3 en médiane, 5,2 au
+  p99 à N = 1 000, charge « roulement ») : un retrait de clé garde sa trace pour effacer ce qu'un
+  réplica en retard ajouterait.
+- **Journal par élément vivant** (colonne « journal o / vivant ») : sous « roulement », il grimpe
+  de 348 à 1 248 o pour l'ensemble de N = 100 à N = 1 000, car les éléments vivants plafonnent
+  alors que le journal continue ; sous « croissant » il se stabilise (262 à 329 o pour l'ensemble),
+  car le journal et les vivants croissent ensemble. Le registre, qui n'a qu'une valeur vivante par
+  entité, atteint 24 550 o de journal par valeur vivante à N = 1 000.
+
+### Limites
+
+- **Nœud perdu, partition longue : non mesuré.** R-10 parle de marqueurs qu'aucune stabilité
+  causale ne compacte quand un nœud est perdu. La courbe livre tout à tous les 100 opérations :
+  aucun nœud n'est silencieux. Elle borne donc ce que coûte l'état dans le cas favorable, pas le
+  pire. Un scénario à nœud muet (ou à livraison retardée de milliers d'opérations) est à ouvrir
+  avant la décision de tranche 7a sur l'horizon de purge (D-140, D-153).
+- **Octets de l'état matérialisé en mémoire : non mesurés** (compte de marqueurs seulement, voir
+  Conditions). Pour des octets, il faut un accesseur de taille sur `EntityState` (code de
+  production, `mx-crdt`) : question remontée à l'orchestrateur.
+- 3 nœuds, 8 entités, 1 000 opérations : la courbe n'extrapole pas au-delà. Les deux charges
+  sont synthétiques (mêmes taux de retrait pour tous les types) et la taille des éléments est
+  fixe (8 o).
+- Le coût de CPU du recalcul de l'état n'est pas dans ce ticket (voir la section précédente et
+  `docs/RESULTATS.md` tranche 4, révocation).
+- Pas de FEC, pas de perte, pas de fil : `bytes_tx` et les pertes sont aux tranches 6 et 10.
