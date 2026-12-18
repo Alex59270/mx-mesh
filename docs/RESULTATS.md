@@ -1436,11 +1436,11 @@ Charge « croissant » :
 | mapset | 1000 | 8674 (10768) | 220 (352) |
 
 Lecture : l'état retenu grossit comme les éléments vivants (ensemble « croissant » : 1 058 o à
-N = 100, 10 672 o à N = 1 000, 69 o par vivant, stable) ; sous « roulement », il croît moins vite que le journal
-(ensemble : 1 132 o à N = 100, 4 212 o à N = 1 000, 106 o par vivant à N = 1 000). Il vaut 7 à 39
-fois l'état publié (ensemble « roulement », N = 1 000 : 4 212 o
-contre 282 o) : l'état publié ne contient ni `OpId`, ni HLC, ni auteur. Un registre LWW retient
-468 o pour 2 entités de 12 o publiés, à tout N (3 têtes de 78 o par entité).
+N = 100, 10 672 o à N = 1 000, 69 o par vivant, stable). Sous « roulement », il croît moins vite
+que le journal (ensemble : 1 132 o à N = 100, 4 212 o à N = 1 000, 106 o par vivant à N = 1 000).
+Il vaut 7 à 39 fois l'état publié (ensemble « roulement », N = 1 000 : 4 212 o contre 282 o) :
+l'état publié ne contient ni `OpId`, ni HLC, ni auteur. Un registre LWW retient 468 o pour 2
+entités de 12 o publiés, à tout N (3 têtes de 78 o par entité).
 
 ### Ce que les chiffres disent
 
