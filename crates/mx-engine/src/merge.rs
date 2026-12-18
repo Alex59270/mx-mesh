@@ -73,34 +73,20 @@ impl Merged {
         }
     }
 
-    fn evict_oldest(&mut self) -> bool {
-        let Some(oldest) = self
+    fn evict_oldest(&mut self) {
+        let oldest = self
             .states
             .iter()
             .min_by_key(|(_, cached)| cached.last_used)
-            .map(|(name, _)| name.clone())
-        else {
-            return false;
-        };
-        self.states.remove(&oldest).is_some()
-    }
-
-    /// Retient `op`, une `obs` appliquée sans être stockée, si elle est plus récente que celle
-    /// déjà retenue pour son entité.
-    pub(crate) fn keep_unstored(&mut self, op: VerifiedOp) {
-        let entity = op.op().id().clone();
-        let newer = self
-            .unstored
-            .get(&entity)
-            .is_none_or(|kept| op.op().hlc() > kept.op().hlc());
-        if newer {
-            self.unstored.insert(entity, op);
+            .map(|(name, _)| name.clone());
+        if let Some(oldest) = oldest {
+            self.states.remove(&oldest);
         }
     }
 
-    /// Oublie l'`obs` retenue de `entity` : une `obs` stockée plus récente la remplace.
-    pub(crate) fn forget_unstored(&mut self, entity: &EntityName) {
-        self.unstored.remove(entity);
+    /// Retient `op`, une `obs` appliquée sans être stockée et qui a changé l'état de son entité.
+    pub(crate) fn keep_unstored(&mut self, op: VerifiedOp) {
+        self.unstored.insert(op.op().id().clone(), op);
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -127,14 +113,15 @@ impl Merged {
             // connue : l'état part de la dernière `obs` appliquée sans être stockée, s'il y en a.
             let mut state = EntityState::new(entity).map_err(StateError::from)?;
             if let Some(op) = self.unstored.get(entity) {
-                if !registry.is_revoked_at(&op.op().author(), op.op().hlc()) {
-                    state.apply(&Entry::of(op), &JournalCausality(store))?;
-                }
+                state.apply(&Entry::of(op), &JournalCausality(store))?;
             }
             state
         };
-        if let Some(capacity) = self.capacity {
-            while self.states.len() >= capacity.get() && self.evict_oldest() {}
+        if self
+            .capacity
+            .is_some_and(|capacity| self.states.len() >= capacity.get())
+        {
+            self.evict_oldest();
         }
         self.states.insert(
             entity.clone(),
@@ -164,6 +151,7 @@ impl Merged {
                 Some(cached) => cached.state.snapshot(),
                 None => rebuild_state(store, None, &entity)?.snapshot(),
             };
+            self.unstored.remove(&entity);
             let state = rebuild_state(store, Some(registry), &entity)?;
             let after = state.snapshot();
             if let Some(cached) = cached {

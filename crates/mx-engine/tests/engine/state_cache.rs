@@ -127,60 +127,131 @@ fn revoking_an_author_does_not_load_all_their_entities_into_a_bounded_cache() {
 
 const OTHER_SEED: [u8; 32] = [0x0c; 32];
 
-#[test]
-fn an_obs_applied_but_not_stored_survives_the_eviction_of_its_entity() {
-    let run = |capacity: Option<usize>| {
-        let keys = [
-            signer(REFERENCE_SEED).public_key(),
-            signer(OTHER_SEED).public_key(),
-        ];
-        let mut config = EngineConfig::default();
-        config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
-        let mut engine = Engine::new(
-            MemStore::new(),
-            signer([0x09; 32]),
-            registry_enrolling(&keys),
-            config,
-        );
-        let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
-            let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
-            engine
-                .handle(Event::FrameReceived {
-                    from: LinkId(7),
-                    frame,
-                    now: NOW,
-                })
-                .expect("réception")
-        };
-        let revoked_obs = obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xa0]);
-        let older_b = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 200, vec![0xb0]);
-        let oldest_c = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 100, vec![0xc0]);
-        let elsewhere = state_at(
-            OTHER_SEED,
-            REGISTER,
-            REFERENCE_HLC + 50,
-            vec![],
-            b"x".to_vec(),
-        );
-        let target = signer(REFERENCE_SEED).public_key();
-        let revocation = revocation_op(&target, 0, 2_000, Vec::new());
-        receive(&revoked_obs, REFERENCE_SEED);
-        receive(&revocation, ADMIN_SEED);
-        let b = receive(&older_b, OTHER_SEED);
-        receive(&elsewhere, OTHER_SEED);
-        let c = receive(&oldest_c, OTHER_SEED);
-        (b, c)
+enum Step {
+    Obs(u64),
+    Elsewhere,
+    Revoke(u64),
+}
+
+/// Rejoue `steps` sur un moteur dont `OBS` porte une `obs` révoquée à `REFERENCE_HLC + 300`.
+fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
+    let keys = [
+        signer(REFERENCE_SEED).public_key(),
+        signer(OTHER_SEED).public_key(),
+    ];
+    let mut config = EngineConfig::default();
+    config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer([0x09; 32]),
+        registry_enrolling(&keys),
+        config,
+    );
+    let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+        let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+        engine
+            .handle(Event::FrameReceived {
+                from: LinkId(7),
+                frame,
+                now: NOW,
+            })
+            .expect("réception")
     };
-    let (unbounded_b, unbounded_c) = run(None);
-    assert!(matches!(
-        unbounded_b.ingestions.as_slice(),
-        [mx_engine::Ingestion::AppliedNotStored(_)]
-    ));
-    let (bounded_b, bounded_c) = run(Some(1));
-    assert_eq!(bounded_b, unbounded_b);
-    assert_eq!(bounded_c, unbounded_c);
-    assert!(!bounded_c
+    let target = signer(REFERENCE_SEED).public_key();
+    let revoked = obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xa0]);
+    receive(&revoked, REFERENCE_SEED);
+    let mut outputs = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        let index = u64::try_from(index).expect("petit");
+        outputs.push(match step {
+            Step::Obs(offset) => {
+                let op = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + offset, vec![0xb0]);
+                receive(&op, OTHER_SEED)
+            }
+            Step::Elsewhere => {
+                let op = state_at(
+                    OTHER_SEED,
+                    REGISTER,
+                    REFERENCE_HLC + 50,
+                    vec![],
+                    b"x".to_vec(),
+                );
+                receive(&op, OTHER_SEED)
+            }
+            Step::Revoke(horizon) => {
+                let horizon = if *horizon == 0 {
+                    0
+                } else {
+                    REFERENCE_HLC + horizon
+                };
+                let op = revocation_op(&target, horizon, 2_000 + index, Vec::new());
+                receive(&op, ADMIN_SEED)
+            }
+        });
+    }
+    outputs
+}
+
+fn published(output: &Output) -> bool {
+    output
         .actions
         .iter()
-        .any(|action| matches!(action, mx_engine::Action::Publish(_))));
+        .any(|action| matches!(action, mx_engine::Action::Publish(_)))
+}
+
+#[test]
+fn an_obs_applied_but_not_stored_survives_the_eviction_of_its_entity() {
+    let steps = [
+        Step::Revoke(0),
+        Step::Obs(200),
+        Step::Elsewhere,
+        Step::Obs(100),
+    ];
+    let unbounded = replay_obs(None, &steps);
+    assert!(matches!(
+        unbounded[1].ingestions.as_slice(),
+        [mx_engine::Ingestion::AppliedNotStored(_)]
+    ));
+    let bounded = replay_obs(Some(1), &steps);
+    assert_eq!(bounded, unbounded);
+    assert!(!published(&bounded[3]));
+}
+
+#[test]
+fn only_the_obs_that_changed_the_state_is_kept_for_the_reload() {
+    let steps = [
+        Step::Revoke(0),
+        Step::Obs(100),
+        Step::Obs(200),
+        Step::Elsewhere,
+        Step::Obs(150),
+    ];
+    let bounded = replay_obs(Some(1), &steps);
+    assert_eq!(bounded, replay_obs(None, &steps));
+    assert!(!published(&bounded[4]));
+
+    let steps = [
+        Step::Revoke(0),
+        Step::Obs(200),
+        Step::Obs(100),
+        Step::Elsewhere,
+        Step::Obs(150),
+    ];
+    let bounded = replay_obs(Some(1), &steps);
+    assert_eq!(bounded, replay_obs(None, &steps));
+    assert!(!published(&bounded[4]));
+}
+
+#[test]
+fn a_recomputed_obs_entity_forgets_the_kept_obs() {
+    let steps = [
+        Step::Revoke(250),
+        Step::Obs(200),
+        Step::Revoke(0),
+        Step::Elsewhere,
+        Step::Obs(150),
+    ];
+    let bounded = replay_obs(Some(1), &steps);
+    assert_eq!(bounded, replay_obs(None, &steps));
+    assert!(published(&bounded[4]));
 }

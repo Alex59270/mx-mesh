@@ -908,7 +908,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 let update = self
                     .merged
                     .fold(&self.store, &entity, core::slice::from_ref(&op))?;
-                self.merged.keep_unstored(op);
+                if update.is_some() {
+                    self.merged.keep_unstored(op);
+                }
                 actions.extend(update.map(Action::Publish));
                 Ok(Ingestion::AppliedNotStored(id))
             }
@@ -918,7 +920,6 @@ impl<S: Store, G: Signer> Engine<S, G> {
                     *count = count.saturating_add(1);
                 }
                 if let Some(op) = merged_op {
-                    self.merged.forget_unstored(&entity);
                     let update = self.merged.fold(&self.store, &entity, &[op])?;
                     actions.extend(update.map(Action::Publish));
                 }
