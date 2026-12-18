@@ -93,6 +93,12 @@ Ce que l'architecture ajoute :
   est rejetée, `state` et `_mx` n'ont pas de plafond de dérive, et l'horloge locale ne suit un
   HLC reçu que jusqu'au plafond de tirage ; les deux plafonds sont des paramètres (D-008,
   D-022, D-137) ;
+- **portée réelle de l'HLC sous partition** (D-137) : sur `state`, l'ordre causal du DAG prime
+  toujours ; l'HLC ne sert qu'à départager des écritures concurrentes (têtes concurrentes d'un
+  registre LWW ou d'une clé d'`OR-map`, ou deux `obs` reçues sous dérive). Sans NTP garanti,
+  les horloges physiques dérivent sous partition multi-jours : le gagnant du départage
+  `(hlc, author, OpId)` est **déterministe** (tous les nœuds convergent vers la même valeur),
+  mais **sémantiquement arbitraire** — ce n'est pas un *last-write-wins* chronologique garanti ;
 - selon le principe « compresser le fil, pas la forme signée » (D-081), le récepteur
   reconstruit la forme canonique avant de vérifier ; la résolution passe par le trait pur
   `Resolver` de `mx-core` (non un port) et par le `NameDictionary` de `mx-crypto`, et un
