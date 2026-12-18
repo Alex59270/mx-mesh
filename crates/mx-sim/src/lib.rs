@@ -61,6 +61,11 @@ pub enum TraceEntry {
         entity: EntityName,
         hlc: Hlc,
     },
+    Retracted {
+        at: UnixMillis,
+        node: usize,
+        entity: EntityName,
+    },
     Sent {
         at: UnixMillis,
         node: usize,
@@ -508,6 +513,9 @@ impl Simulation {
                     if let Some(host) = self.nodes.get_mut(node) {
                         host.published.push(update);
                     }
+                }
+                Action::Retract(entity) => {
+                    self.trace.push(TraceEntry::Retracted { at, node, entity });
                 }
                 Action::Send { to, frame } => self.send(node, to, frame)?,
                 other => return Err(SimError::UnknownAction(other)),

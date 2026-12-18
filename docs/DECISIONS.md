@@ -3495,3 +3495,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   « Mutation ») ; le format v1 ne change pas d'un octet (le contenu d'une `state` est opaque à
   l'enveloppe) ; une entité `state` existante dont le type commence par `mapset-` change
   d'interprétation (aucune n'existe en production).
+
+## D-156 : l'hôte apprend l'absence de valeur d'une entité par `Action::Retract`
+
+- **Statut** : acceptée (utilisateur, 2026-12-17) ; précise D-138
+- **Contexte** : après une révocation à horizon, une entité `obs` peut n'avoir plus de valeur
+  (D-138). `EntityUpdate` porte toujours une valeur, et le trait `Adapter` est gelé (D-051).
+- **Décision** : le moteur signale l'absence de valeur par `Action::Retract(nom)`. `Adapter` reste
+  inchangé ; l'appelant de `Engine::handle` traite l'action. Une `obs` révoquée encore présente
+  dans le journal (le port `Store` ne sait pas supprimer) ne compte plus : la prochaine `obs`
+  admise remplace l'absence de valeur, quel que soit son HLC.
+- **Alternatives écartées** : une méthode `Adapter::retract` (ajout à un port gelé) ; une valeur
+  optionnelle dans `EntityUpdate` (casse tous les consommateurs).
+- **Conséquences** : `mx-sim` trace `Retracted` ; `docs/INTEGRATION.md` le signale ; l'`obs`
+  admise sous une `obs` révoquée est appliquée et publiée sans être dans le journal : elle rend
+  `Ingestion::AppliedNotStored`, pas `Inserted` (L-16).

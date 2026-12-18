@@ -1205,3 +1205,28 @@ Temps par opération (us) et débit (ops/s = 1 / temps), moteur (`Engine::handle
 
 Médianes par graine de la ligne d'entité unique : avant [383.60 381.35 383.70 388.75 382.45], après
 [70.20 70.30 70.20 70.20 70.20] (aucun recouvrement entre les deux séances).
+
+## Tranche 4 : coût du recalcul après révocation à horizon (D-138, D-142)
+
+Mesure d'hôte, non de carte (D-142) : `cargo test --release`, un test jetable (non conservé)
+qui reçoit les opérations d'un auteur, puis la révocation d'horizon plus petit que toutes
+sauf la première opération de chaque entité, et chronomètre l'événement `FrameReceived` de
+la révocation. Une seule exécution, `MemStore`, entités `state` en registre, chaîne causale
+de 1 ou 20 opérations ; avec 20, tous les états changent (pire cas de publication).
+
+| entités de l'auteur | opérations par entité | durée de l'événement | actions rendues |
+|---|---|---|---|
+| 64 | 1 | 0,61 ms | 0 |
+| 64 | 20 | 0,56 ms | 64 |
+| 1 000 | 1 | 1,77 ms | 0 |
+| 1 000 | 20 | 9,11 ms | 1 000 |
+
+Lecture : le coût suit le nombre d'opérations stockées des entités de l'auteur (relecture du
+journal et reconstruction du CRDT), pas le nombre d'entités publiées. Le profil de classe 0
+retient 64 noms (`EngineConfig::class_0`) : 0,6 ms sur l'hôte pour 64 entités de 20
+opérations. Le facteur hôte/microcontrôleur n'est pas mesuré ; à un facteur 100 supposé, 64
+entités coûtent de l'ordre de 60 ms et 1 000 entités de 20 opérations près d'une seconde. Le
+cache d'états borné de D-142 n'existe pas encore : tant qu'il manque, une classe 0 qui
+détient des milliers d'entités d'un même auteur peut geler sur ce recalcul, et un ticket
+l'étalera alors sur plusieurs `Tick` (D-138). Aucun gel constaté à la mesure d'hôte : pas de
+ticket ouvert par cette PR.

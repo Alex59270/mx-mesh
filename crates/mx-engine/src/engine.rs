@@ -192,8 +192,14 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Action {
-    Send { to: LinkId, frame: Frame },
+    Send {
+        to: LinkId,
+        frame: Frame,
+    },
     Publish(EntityUpdate),
+    /// L'entité n'a plus de valeur : toute écriture qui la portait est au-delà d'un horizon de
+    /// révocation. L'hôte oublie la valeur qu'il tenait.
+    Retract(EntityName),
 }
 
 /// Sort de l'opération présentée au journal.
@@ -201,6 +207,9 @@ pub enum Action {
 #[non_exhaustive]
 pub enum Ingestion {
     Inserted(OpId),
+    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée : appliquée à l'état et
+    /// publiée, mais absente du journal, donc ni relayée ni réconciliée.
+    AppliedNotStored(OpId),
     AlreadyPresent(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
     /// parents ont été demandés au lien d'origine.
@@ -455,7 +464,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
         let merging = is_merged(&write.entity);
         if merging {
-            self.merged.load(&self.store, &write.entity)?;
+            self.merged
+                .load(&self.store, &self.registry, &write.entity)?;
         }
         let mut inserted = Vec::new();
         for item in built {
@@ -467,9 +477,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             self.clock = hlc;
         }
         self.names.learn(&write.entity, now);
-        if let Some(update) = registry {
-            self.registry.apply(update);
-        }
+        self.apply_registry(registry, &mut actions)?;
         if merging {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
             actions.splice(0..0, update.map(Action::Publish));
@@ -849,7 +857,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let author = verified.op().author();
         let merging = is_merged(&entity);
         if merging {
-            self.merged.load(&self.store, &entity)?;
+            self.merged.load(&self.store, &self.registry, &entity)?;
         }
         let merged_op = merging.then(|| verified.clone());
         let insertion = match mx_dag::insert(&mut self.store, verified) {
@@ -873,11 +881,19 @@ impl<S: Store, G: Signer> Engine<S, G> {
         }
         let inserted = insertion.inserted;
         self.names.learn(&entity, now);
-        if let Some(update) = registry {
-            self.registry.apply(update);
-        }
+        self.apply_registry(registry, actions)?;
         match inserted {
-            Inserted::AlreadyPresent => Ok(Ingestion::AlreadyPresent(id)),
+            Inserted::AlreadyPresent => {
+                let Some(op) = merged_op else {
+                    return Ok(Ingestion::AlreadyPresent(id));
+                };
+                if !self.outranked_only_by_revoked_obs(&op)? {
+                    return Ok(Ingestion::AlreadyPresent(id));
+                }
+                let update = self.merged.fold(&self.store, &entity, &[op])?;
+                actions.extend(update.map(Action::Publish));
+                Ok(Ingestion::AppliedNotStored(id))
+            }
             Inserted::New => {
                 if beyond_pull_cap {
                     let count = self.clock_anomalies.entry(author).or_insert(0);
@@ -921,6 +937,33 @@ impl<S: Store, G: Signer> Engine<S, G> {
             beyond_pull_cap: reception.beyond_pull_cap,
             registry,
         })
+    }
+
+    /// Applique une mise à jour du registre ; si elle abaisse l'horizon d'une clé, recalcule les
+    /// entités de cette clé.
+    fn apply_registry(
+        &mut self,
+        update: Option<RegistryUpdate>,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), EngineError> {
+        let Some(author) = update.and_then(|update| self.registry.apply(update)) else {
+            return Ok(());
+        };
+        actions.extend(
+            self.merged
+                .recompute(&self.store, &self.registry, &author)?,
+        );
+        Ok(())
+    }
+
+    /// Vrai si le journal a écarté `op` à cause d'une `obs` révoquée : il ne sait pas retirer cette
+    /// dernière, qui ne compte plus. Sans `obs` dans le journal, ou pour une `obs` plus récente non
+    /// révoquée, rend faux.
+    fn outranked_only_by_revoked_obs(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
+        Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
+            self.registry
+                .is_revoked_at(&held.op().author(), held.op().hlc())
+        }))
     }
 
     fn stage_registry(

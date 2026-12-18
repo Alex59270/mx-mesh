@@ -27,6 +27,7 @@
 extern crate alloc;
 
 use alloc::borrow::ToOwned;
+use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -215,14 +216,22 @@ impl Registry {
     }
 
     /// Applique en place une mise à jour obtenue via [`Registry::validate`].
-    pub fn apply(&mut self, update: RegistryUpdate) {
+    ///
+    /// Rend la clé dont l'horizon de révocation vient d'apparaître ou de baisser ; `None` pour un
+    /// enrôlement et pour une révocation qui ne change rien (rejouée ou d'horizon plus grand).
+    pub fn apply(&mut self, update: RegistryUpdate) -> Option<PublicKey> {
         match update.0 {
             UpdateKind::Enrolment {
                 target,
                 author,
                 hlc,
-            } => self.keep_enrolment(target, author, hlc),
-            UpdateKind::Revocation { target, horizon } => self.keep_revocation(target, horizon),
+            } => {
+                self.keep_enrolment(target, author, hlc);
+                None
+            }
+            UpdateKind::Revocation { target, horizon } => {
+                self.keep_revocation(target, horizon).then_some(target)
+            }
         }
     }
 
@@ -324,14 +333,26 @@ impl Registry {
             .insert((author, hlc));
     }
 
-    fn keep_revocation(&mut self, target: PublicKey, horizon: Hlc) {
-        self.revocations
-            .entry(target)
-            .and_modify(|kept| *kept = (*kept).min(horizon))
-            .or_insert(horizon);
+    fn keep_revocation(&mut self, target: PublicKey, horizon: Hlc) -> bool {
+        match self.revocations.entry(target) {
+            Entry::Vacant(slot) => {
+                slot.insert(horizon);
+                true
+            }
+            Entry::Occupied(mut slot) => {
+                let lowered = horizon < *slot.get();
+                if lowered {
+                    slot.insert(horizon);
+                }
+                lowered
+            }
+        }
     }
 
-    fn is_revoked_at(&self, key: &PublicKey, hlc: Hlc) -> bool {
+    /// Vrai si `key` a une révocation dont l'horizon est 0 (même pour `hlc` 0) ou strictement
+    /// inférieur à `hlc`. Ne dit rien de l'enrôlement.
+    #[must_use]
+    pub fn is_revoked_at(&self, key: &PublicKey, hlc: Hlc) -> bool {
         self.revocations
             .get(key)
             .is_some_and(|horizon| *horizon == Hlc::from_raw(0) || hlc > *horizon)

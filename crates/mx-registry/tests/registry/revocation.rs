@@ -77,3 +77,41 @@ fn an_enrolment_received_after_the_revocation_does_not_lift_it() {
     assert!(authorized(&registry, NODE, 500));
     assert!(!authorized(&registry, NODE, 501));
 }
+
+fn applied(
+    registry: &mut mx_registry::Registry,
+    draft: super::support::Draft,
+) -> Option<mx_core::PublicKey> {
+    let update = registry
+        .validate(&draft.signed_by(ADMIN_A))
+        .expect("opération valide");
+    registry.apply(update)
+}
+
+#[test]
+fn applying_a_revocation_names_the_key_only_when_its_horizon_drops() {
+    use super::support::{enrolment_of, revocation_of};
+    use mx_core::Hlc;
+
+    let mut registry = registry();
+    assert_eq!(applied(&mut registry, enrolment_of(&NODE.public())), None);
+    assert_eq!(
+        applied(&mut registry, revocation_of(&NODE.public(), 500)),
+        Some(NODE.public())
+    );
+    assert_eq!(
+        applied(&mut registry, revocation_of(&NODE.public(), 500)),
+        None
+    );
+    assert_eq!(
+        applied(&mut registry, revocation_of(&NODE.public(), 800)),
+        None
+    );
+    assert_eq!(
+        applied(&mut registry, revocation_of(&NODE.public(), 100)),
+        Some(NODE.public())
+    );
+    assert!(registry.is_revoked_at(&NODE.public(), Hlc::from_raw(101)));
+    assert!(!registry.is_revoked_at(&NODE.public(), Hlc::from_raw(100)));
+    assert!(!registry.is_revoked_at(&OTHER_NODE.public(), Hlc::from_raw(u64::MAX)));
+}

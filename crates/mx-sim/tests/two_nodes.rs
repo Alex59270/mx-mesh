@@ -383,3 +383,33 @@ fn a_lost_parent_is_asked_for_after_a_retry_tick_and_published_before_its_child(
     assert_eq!(values, [vec![1], vec![2]]);
     assert_eq!(heads(&sim, 1), heads(&sim, 0));
 }
+
+#[test]
+fn a_revocation_written_on_the_administrator_retracts_the_obs_of_the_revoked_node_on_both() {
+    let mut sim = Simulation::with_administrator(1, 2, 0).expect("simulation");
+    sim.connect(0, 1, params(5, 0)).expect("lien");
+    sim.write(1, obs(0x22)).expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    let revoked = sim.key(1).expect("nœud");
+    let (entity, payload) =
+        mx_registry::revocation("t1", &revoked, Hlc::from_raw(0)).expect("révocation");
+    sim.write(
+        0,
+        LocalWrite {
+            entity,
+            priority: Priority::Flash,
+            payload,
+        },
+    )
+    .expect("écriture");
+    sim.run_until_idle().expect("exécution");
+    let retracted: Vec<usize> = sim
+        .trace()
+        .iter()
+        .filter_map(|entry| match entry {
+            TraceEntry::Retracted { node, entity, .. } if entity.as_str() == ENTITY => Some(*node),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(retracted, vec![0, 1]);
+}
