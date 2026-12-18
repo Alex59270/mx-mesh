@@ -123,6 +123,7 @@ sur l'hôte les confirme ou les corrige (tranche 4).
 | `admission.max_resolution_tries` | 16 (`MAX_RESOLUTION_TRIES`) | 4 |
 | `unverified_wait_capacity` | 16 | 16 |
 | `parents_wait_capacity` | 64 | 16 |
+| `state_cache_capacity` | aucune borne | 8 entités |
 | `name_dictionary_capacity` | 1 024 | 64 |
 | `parents_retry_limit` | 8 | 3 |
 

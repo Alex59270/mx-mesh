@@ -43,7 +43,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-13 | La réponse à une demande de parents n'est pas plafonnée par pair | faible | nouvelle (#177) ; **planifiée T5** (crédits `mx-sched`, M-8) | 5 |
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **correctif pré-T4** (`D-129`, `#214`) | pré-T4 |
 | L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **correctif pré-T4** (`D-129`, `#213`) | pré-T4 |
-| L-16 | La révocation à horizon ne garde pas l'historique des `obs` et remplit le cache d'états | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
+| L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -474,7 +474,7 @@ reporté en T5 via `mx-sched`).
 
 ---
 
-## L-16 : la révocation à horizon ne garde pas l'historique des `obs` et remplit le cache d'états
+## L-16 : la révocation à horizon ne garde pas l'historique des `obs`
 
 **Constat.** Le journal ne garde que la dernière `obs` par entité (D-007), et `Store` ne sait
 pas supprimer. **Conséquence.** (1) L'état final après révocation ne dépend de l'ordre d'arrivée
@@ -482,8 +482,11 @@ que pour les entités `state` : une `obs` honnête supplantée avant la révocat
 (D-138), et la propriété de révocation ne porte pas sur `obs`. (2) Une `obs` admise sous une
 `obs` révoquée est appliquée à l'état et publiée, mais absente du journal
 (`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et disparaît au
-redémarrage. (3) `recompute` charge dans le cache d'états toutes les entités de l'auteur
-révoqué, ce qui pèse sur la mémoire tant que le cache n'est pas borné (D-142, #239). **Statut
+redémarrage. (3) ~~`recompute` charge dans le cache d'états toutes les entités de l'auteur
+révoqué~~ : résolu par #239, `recompute` ne charge plus d'entité absente du cache, qui reste
+borné. (4) Avec un cache borné, l'état d'une `obs` évincée est perdu, et avec lui les `obs`
+appliquées mais non stockées (point 2) : une `obs` plus ancienne arrivée ensuite peut être
+publiée à tort. **Statut
 (D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` est en tranche 7.
 
 ---
