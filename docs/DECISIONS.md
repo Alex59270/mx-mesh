@@ -3057,7 +3057,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-138 : révocation à horizon en tranche 4 : `obs` sans valeur après retrait, aucun relais d'écriture révoquée
 
 - **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-028 ; complétée par
-  D-151
+  D-151 et D-160
 - **Contexte** : le recalcul après révocation (D-028) arrive en tranche 4. Le store mémoire ne
   garde que la dernière `obs` par entité (D-007, #191) : si son auteur est révoqué au-delà de son
   horizon, l'`obs` honnête précédente n'existe plus. Par ailleurs, `answer` renvoie des
@@ -3137,7 +3137,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-142 : profil de classe 0 en tranche 4 : réglages du CRDT et de l'admission, mesure sur l'hôte
 
-- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-131
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-131 ;
+  précisée par D-160
 - **Contexte** : D-131 introduit les réglages de profil aux tranches 4 et 5 ; le plan de la
   tranche 4 annonce une mesure « profil cible contrainte ». Le cœur est en `#![no_std]` + `alloc`
   depuis #218.
@@ -3592,3 +3593,23 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `k = 2` (la garde et la propagation de révocation y redeviennent *best-effort*, inscrit dans
   `docs/LIMITES.md` §L-3) ; la révocation à horizon livrée en T4 (D-028, D-138, D-156) reste
   indépendante de `mx-custody` et conserve une propagation *best-effort* jusqu'à T5/T6 (`L-3`).
+
+## D-160 : le cache de classe 0 reste à 8 ; l'étalement du recalcul de révocation passe en tranche 5
+
+- **Statut** : acceptée (2026-12-18, choix de l'utilisateur) ; précise D-142 ; complète D-138
+- **Contexte** : la mesure de classe 0 sur l'hôte (#241, `docs/RESULTATS.md`) invalide une
+  hypothèse de D-142 : le cache d'états borné ne change pas le résultat, mais il rend `T_recalc`
+  12 fois plus long (64 entités de 20 opérations : 7,1 ms contre 0,57 ms ; 1 000 : 126 ms contre
+  10,5 ms). Le pic de tas transitoire du recalcul (`M_transitoire`, environ 2,2 Ko par entité de
+  l'auteur révoqué) ne dépend pas du cache. D-142 écartait l'étalement du recalcul en tranche 4.
+- **Décision** :
+  - le cache d'états de classe 0 reste à **8** entités. Un cache de 64 supprimerait le facteur 12
+    sur `T_recalc` pour 76 Ko de plus, sans régler le pic de tas ;
+  - l'étalement du recalcul sur plusieurs `Tick` (#275, D-138) devient **obligatoire avant toute
+    revendication « classe 0 »** (D-158), et il est planifié en **tranche 5** ;
+  - le protocole et les noms des grandeurs de #241 (`T_recalc`, `T_adm`, `T_tick`, `D_adm`,
+    `M_pic`, `M_moteur`, `M_transitoire`) sont ceux que la tranche 6 réutilise (D-151).
+- **Alternatives écartées** : un cache de 64 (plus de mémoire, pic inchangé) ; étaler en tranche 4
+  (hors du périmètre fixé par D-142).
+- **Conséquences** : `docs/RESULTATS.md` et `docs/INTEGRATION.md` renvoient à D-160 ; #275 reçoit
+  le jalon de la tranche 5 ; les valeurs de `EngineConfig::class_0()` ne changent pas.

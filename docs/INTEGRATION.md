@@ -115,7 +115,10 @@ mesures des tranches 5 et 6.
 
 Réglages du moteur, pas encore des clés TOML : un intégrateur de microcontrôleur construit
 `EngineConfig::class_0()` (D-131, D-142). Les valeurs sont provisoires ; la mesure de classe 0
-sur l'hôte (`#241`) puis sur cible MCU réelle les confirme ou les corrige.
+sur l'hôte (`docs/RESULTATS.md`, section « Tranche 4 : profil de classe 0 sur l'hôte et
+compilation croisée no_std », #241, D-160) ne change aucune valeur : le cache de 8 entités garde le
+moteur à 20 Ko hors journal, mais rend le recalcul de révocation 12 fois plus long, à étaler en
+tranche 5 (#275). La mesure sur cible MCU réelle les confirmera ou les corrigera.
 
 **Prérequis d'allocation (D-158)** : le cœur compile en `#![no_std]` mais **exige un allocateur
 global (`alloc` / *heap*)**. Le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans `malloc`)
