@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use mx_core::{Hlc, OpId, Value};
 
 use crate::causal::reached;
+use crate::size;
 use crate::{Causality, Entry, Mutation, StateError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -34,6 +35,16 @@ impl OrSet {
             .map(|(element, _)| Value::Bytes(element.clone()))
             .collect();
         Some((*newest, Value::Array(live).encode().ok()?))
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size::total(self.slots.iter().map(|(element, slot)| {
+            let traces = slot.adds.len().saturating_add(slot.removes.len());
+            size::total([
+                element.len(),
+                traces.saturating_mul(size::ID.saturating_add(size::HLC)),
+            ])
+        }))
     }
 
     /// Intègre une opération nouvelle du journal : aucune opération déjà intégrée n'en descend,

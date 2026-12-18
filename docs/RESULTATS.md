@@ -1323,13 +1323,15 @@ graines pour les deux.
   les opérations de tous les nœuds après livraison. Les `_mx` (enrôlements) sont exclus.
 - Éléments vivants : 1 par registre, éléments de la liste publiée pour un ensemble, clés pour une
   carte `map-`, éléments de toutes les clés pour une carte `mapset-`.
-- Marqueurs retenus : `EntityState` n'expose pas sa taille. L'exemple reconstruit l'état de chaque
-  entité depuis le journal (`EntityState::rebuild`, comme le moteur au chargement) et compte les
-  `OpId(` du rendu `Debug` : un par ajout ou retrait que l'état retient (têtes d'un registre,
-  ajouts non couverts, retraits non couverts). C'est un **compte**, pas des octets de mémoire :
-  la taille en mémoire de l'état n'est pas mesurée (elle demanderait un accesseur dans
-  `mx-crdt`, hors du périmètre de ce ticket, ou un allocateur compté, que `unsafe_code = "forbid"`
-  interdit).
+- Marqueurs retenus : nombre d'`OpId` que l'état retient (têtes d'un registre, ajouts et retraits
+  non couverts), compté au commit `1ee445b` sur le rendu `Debug` de l'état reconstruit. L'exemple
+  ne le recalcule plus (il n'analyse plus `Debug`) : les colonnes « marqueurs » ci-dessous sont les
+  chiffres de cette première mesure, non rejouables.
+- État retenu en octets : l'exemple reconstruit l'état de chaque entité depuis le journal
+  (`EntityState::rebuild`, comme le moteur au chargement) et lit `EntityState::retained_bytes`
+  (#271) : octets des valeurs, clés, éléments et identifiants retenus, soit `OpId` 32 o, HLC 8 o et
+  auteur 32 o par écriture (registre, ajout de carte), `OpId` et HLC seuls par retrait. Le surcoût
+  d'allocation des `BTreeMap` n'est pas compté. Somme des 2 entités du type.
 - Trames injectées encodées avec un budget de 1 000 o : une opération à 3 parents fait 253 o, au
   delà du budget de 200 o du moteur, qui émet alors la forme compressée. L'injection d'enveloppe
   n'est pas le chemin d'émission du moteur ; le journal mesuré est celui des enveloppes stockées.
@@ -1392,6 +1394,54 @@ Médiane (p99) sur 30 graines. Les types sont ceux de 2 entités ; N est le nomb
 | mapset | 500 | 31.0 (53.0) | 332 (517) | 82.0 (106) | 2.66 (3.80) | 124 (155) | 25922 (31960) | 209 (211) | 833 (1364) |
 | mapset | 1000 | 39.0 (60.0) | 408 (539) | 127 (159) | 3.15 (5.15) | 247 (279) | 52229 (58541) | 211 (213) | 1345 (2364) |
 
+#### État retenu en octets (#271)
+
+Médiane (p99) sur 30 graines, mêmes graines et mêmes points que ci-dessus ; N = 100, 500 et 1 000
+(les dix points sont dans `mesures.txt`). Rejeu : `MX_PART=croissance scripts/mesures-crdt.sh`
+(écrit `target/mesures/crdt/mesures.txt`, lignes « état retenu » et « état retenu par vivant »).
+L'état publié et les vivants sont inchangés par rapport aux tableaux précédents.
+
+Charge « roulement » :
+
+| type | N | état retenu (o) | état retenu / vivant (o/él) |
+|---|---|---|---|
+| lww | 100 | 468 (468) | 234 (234) |
+| lww | 500 | 468 (468) | 234 (234) |
+| lww | 1000 | 468 (468) | 234 (234) |
+| set | 100 | 1132 (1396) | 81.2 (122) |
+| set | 500 | 3170 (3944) | 94.5 (116) |
+| set | 1000 | 4212 (4624) | 106 (129) |
+| map | 100 | 1566 (2240) | 117 (148) |
+| map | 500 | 4726 (5418) | 133 (158) |
+| map | 1000 | 5666 (6358) | 148 (161) |
+| mapset | 100 | 1522 (2080) | 136 (233) |
+| mapset | 500 | 5544 (6978) | 159 (213) |
+| mapset | 1000 | 8292 (9886) | 215 (336) |
+
+Charge « croissant » :
+
+| type | N | état retenu (o) | état retenu / vivant (o/él) |
+|---|---|---|---|
+| lww | 100 | 468 (468) | 234 (234) |
+| lww | 500 | 468 (468) | 234 (234) |
+| lww | 1000 | 468 (468) | 234 (234) |
+| set | 100 | 1058 (1598) | 67.5 (94.2) |
+| set | 500 | 5336 (6152) | 68.4 (74.1) |
+| set | 1000 | 10672 (11850) | 69.1 (76.2) |
+| map | 100 | 1774 (2500) | 101 (123) |
+| map | 500 | 8678 (9504) | 106 (120) |
+| map | 1000 | 16920 (18426) | 107 (115) |
+| mapset | 100 | 1558 (2138) | 142 (332) |
+| mapset | 500 | 5512 (7210) | 178 (244) |
+| mapset | 1000 | 8674 (10768) | 220 (352) |
+
+Lecture : l'état retenu grossit comme les éléments vivants (ensemble « croissant » : 1 058 o à
+N = 100, 10 672 o à N = 1 000, 69 o par vivant, stable). Sous « roulement », il croît moins vite
+que le journal (ensemble : 1 132 o à N = 100, 4 212 o à N = 1 000, 106 o par vivant à N = 1 000).
+Il vaut 7 à 39 fois l'état publié (ensemble « roulement », N = 1 000 : 4 212 o contre 282 o) :
+l'état publié ne contient ni `OpId`, ni HLC, ni auteur. Un registre LWW retient 468 o pour 2
+entités de 12 o publiés, à tout N (3 têtes de 78 o par entité).
+
 ### Ce que les chiffres disent
 
 - **Le journal grossit linéairement, pas l'état.** Du point N = 100 à N = 1 000, le nombre
@@ -1422,9 +1472,9 @@ Médiane (p99) sur 30 graines. Les types sont ceux de 2 entités ; N est le nomb
   aucun nœud n'est silencieux. Elle borne donc ce que coûte l'état dans le cas favorable, pas le
   pire. Un scénario à nœud muet (ou à livraison retardée de milliers d'opérations) est à ouvrir
   avant la décision de tranche 7a sur l'horizon de purge (D-140, D-153).
-- **Octets de l'état matérialisé en mémoire : non mesurés** (compte de marqueurs seulement, voir
-  Conditions). Pour des octets, il faut un accesseur de taille sur `EntityState` (code de
-  production, `mx-crdt`) : question remontée à l'orchestrateur.
+- **Octets de l'état retenu** : mesurés par `retained_bytes` (modèle de comptage dans
+  Conditions), pas par l'empreinte mémoire du processus ; le surcoût d'allocation des `BTreeMap`
+  n'y est pas.
 - 3 nœuds, 8 entités, 1 000 opérations : la courbe n'extrapole pas au-delà. Les deux charges
   sont synthétiques (mêmes taux de retrait pour tous les types) et la taille des éléments est
   fixe (8 o).

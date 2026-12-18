@@ -5,6 +5,7 @@ use core::ops::Bound;
 use mx_core::{Hlc, OpId, PublicKey, Value};
 
 use crate::causal::reached;
+use crate::size;
 use crate::{Causality, Entry, Mutation, StateError};
 
 /// Type des valeurs d'une OR-map, fixé par le nom de l'entité.
@@ -92,6 +93,25 @@ impl OrMap {
             })
             .collect();
         Some((*newest, Value::Array(entries).encode().ok()?))
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size::total(self.cells.iter().map(|((key, element), cell)| {
+            let adds = cell
+                .adds
+                .values()
+                .map(|write| size::total([size::ID, size::HLC, size::AUTHOR, write.value.len()]));
+            let removes = cell
+                .removes
+                .len()
+                .saturating_mul(size::ID.saturating_add(size::HLC));
+            size::total([
+                key.len(),
+                element.as_ref().map_or(0, Vec::len),
+                size::total(adds),
+                removes,
+            ])
+        }))
     }
 
     fn action(&self, mutation: Mutation) -> Option<(Slot, Act)> {
