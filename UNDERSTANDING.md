@@ -40,11 +40,12 @@ Common tools (synchronised databases, message queues) assume a reachable server 
 | **Batch** | Sign once the root of a hash tree instead of signing each operation | Merkle tree (RFC 9162) | `crates/mx-crypto/src/merkle.rs`, `batch.rs`, `compressed_batch.rs` |
 | **Logical clock** | Orders events even when clocks drift; this is not proof of date | HLC (hybrid logical clock) | `crates/mx-core/src/hlc.rs` |
 | **Key registry** | List of authorised keys: enrolments and revocations signed by administration keys (`key_fingerprint`, D-098; `author_candidates`, D-085) | Growing set (simple CRDT) | `crates/mx-registry/src/lib.rs` |
-| **Revocation horizon** | After a key is captured, its writes before an instant stay valid; its later writes are rejected everywhere | — | `mx-registry` (D-028) |
+| **Revocation horizon** | After a key is captured, its writes before an instant stay valid; its later writes are rejected everywhere, even those already received: the state of its entities is rebuilt without them | — | `mx-registry`, `crates/mx-engine/src/merge.rs` (D-028, D-138, D-156) |
 | **Causal log** | Each `state` cites the writes it knew: we know who wrote after whom. A write whose causes are missing waits, and the node asks for them | DAG per entity, bounded waiting buffers | `crates/mx-dag/src/lib.rs`, `crates/mx-store-mem/src/lib.rs` (D-116, D-123) |
 | **Node engine** | A node is a machine that receives events and returns actions; the same seed replays the same run | State machine with no I/O, deterministic simulation | `crates/mx-engine/src/engine.rs`, `crates/mx-sim/src/lib.rs` (D-114, D-120) |
 | **Equivocation** | One key writing two parallel branches: sign of a copied or captured key; counted in slice 3, not yet punished | — | `mx-dag` (`insert_detecting`), `mx-engine` (D-118) |
-| **Conflict-free merge** | Two concurrent writes merge the same way on every node | CRDT (LWW, OR-map, OR-set by deltas) | `mx-crdt` (slice 4) |
+| **Conflict-free merge** | Two concurrent writes merge the same way on every node; the type (register, set, map) is read from the entity name | CRDT: LWW register, OR-set (add wins), OR-map | `crates/mx-crdt/src/{register,orset,ormap}.rs` (D-139, D-150, D-155) |
+| **Bounded state cache** | A small device keeps the state of a few entities and rebuilds the others from the log; the result never changes | LRU cache | `crates/mx-engine/src/merge.rs` (D-142, D-160) |
 | **Priorities** | `Flash` > `Immediate` > `Routine`: the urgent goes first | Strict priority with reserve | `mx-sched` (slice 5) |
 | **Custody** | "Custodian" nodes keep and re-emit `state` data: data does not die with its author | Custody by k custodians | `mx-custody` (slices 5 to 7) |
 | **Catch-up** | After a cut-off, compare range summaries to find differences quickly | Range reconciliation | `mx-sync` (slice 6) |
@@ -108,7 +109,8 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 | 1 | Model, codec, crypto, registry | done; measurement in `docs/RESULTATS.md` (verdict: too big) |
 | 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | done: the target is met in compressed form (`docs/RESULTATS.md`), and format v1 is **frozen** (git tag `format-v1`, `docs/FORMAT.md` §10) |
 | 3 | Log, minimal engine and simulator | done: causal log, in-memory store, minimal engine (local write, reception of every form, waiting and parents requests, reasoned refusals), minimal deterministic simulator and its scenarios (lost parents, captured key, name load). Not done, by design: the engine does not relay, and a lost last operation with no descendant waits for slice 6 reconciliation (D-126). Insertion measurement: `docs/RESULTATS.md`, section « Tranche 3 ». |
-| 4 to 6 | CRDT (`L-4`), priorities/custody/access (`#89`, `#90`), reconciliation & `mx-console` Phase 1 (after 6 pre-T4 refactors, D-129) | to come (Stage 1 MVP) |
+| 4 | CRDT, HLC rule, revocation horizon, retries, class 0 settings | done: the engine publishes the merged state (LWW register, OR-set, OR-map); revocation rebuilds the state of the revoked author's entities; bounded state cache; 8 retries by default (#211); measurements in `docs/RESULTATS.md`, slice 4 sections. Not done, by design: spreading the revocation recomputation (#275, slice 5) and measurement on a real microcontroller (D-158). |
+| 5 to 6 | Priorities/custody/access (`#89`, `#90`), reconciliation & `mx-console` Phase 1 | to come (Stage 1 MVP) |
 | 7a, 8 | Disk storage (`redb` indexed), `mx-transport-udp` + `mx-crypto-link` opt-out (D-134), Zenoh transport | to come (Stage 1 MVP, parallel) |
 | 9a | Facade `matrix`, `mx-adapter-cot` (XML + TAK Protobuf v2), generic demo & Docker 5-node console (`#144` Phase 2, D-133, D-136) | to come (Stage 1 MVP) |
 | 11, 13, 9b/14, 15 | Link supervision (`mx-link` + `ScoredPolicy`), full `bench/`, optional HYDRIS adapter/benchmark (D-132), polish & E2E v2 | to come (Stage 2) |
@@ -122,6 +124,14 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 - Waiting is **bounded** everywhere, so a captured key cannot fill the memory; **equivocation** (one key, two parallel branches) is counted, not yet punished.
 - A **deterministic simulator** replays a lossy network from a seed: a bug is an issue with its seed.
 - Limit kept on purpose: a last write lost with no descendant is only caught by slice 6 reconciliation (D-126).
+
+**What slice 4 teaches** (course chapter 8; the choices are in D-137 to D-160):
+
+- The engine publishes a **merged state**, not the last write: two nodes that received the same writes show the same value, in any order.
+- The **type of an entity is in its name** (`set-`, `map-`, `mapset-`, otherwise a register), so no two nodes can merge it differently.
+- A write carries a **small mutation** (11 bytes to add to a set); what grows is the signed log, not the state.
+- **Revocation is retroactive**: the state is rebuilt without the revoked writes, and the host learns when a value disappears.
+- On a small device, a **bounded cache** keeps memory flat; the cost moves to revocation, which must be spread over time (slice 5).
 
 Slice 9a puts the direct CoT adapter (`mx-adapter-cot`, D-125, D-132) and a generic demo first in Stage 1 MVP, while `mx-adapter-hydris` and slice 14 move to optional Stage 2 adapters (`T9b`/`T14`, D-132).
 
@@ -144,7 +154,7 @@ Execution order and measurements of each slice: `docs/PLAN.md` §1. Crates for f
 2. `GLOSSARY.md`: the vocabulary, to keep open.
 3. `docs/ARCHITECTURE.md` §1 to §5 (the model and the flows) and [`docs/FORMAT.md`](docs/FORMAT.md) (the byte-for-byte normative wire specification).
 4. The per-crate READMEs (`crates/mx-core/README.md`, `crates/mx-crypto/README.md`, `crates/mx-ports/README.md`, `crates/mx-registry/README.md`), then the code of `mx-core` and `mx-crypto` with their tests (`crates/*/tests`): the tests show usage better than the docs do.
-5. The measurement examples: `crates/mx-crypto/examples/surcout/` (`cargo run -p mx-crypto --example surcout`, real envelope sizes) and `crates/mx-core/examples/etude_hlc/` (`cargo run --release -p mx-core --example etude_hlc`, HLC drift study).
+5. The measurement examples: `crates/mx-crypto/examples/surcout/` (`cargo run -p mx-crypto --example surcout`, real envelope sizes) and `crates/mx-core/examples/etude_hlc/` (`cargo run --release -p mx-core --example etude_hlc`, HLC drift study), `scripts/mesures-crdt.sh` (CRDT delta and growth) and `scripts/mesures-classe0.sh` (class 0 profile).
 6. `docs/PLAN.md` and the parent issue of the current slice, before taking a ticket.
 7. `docs/DECISIONS.md` as needed: search for the D-NNN cited in the code or in an issue.
 
