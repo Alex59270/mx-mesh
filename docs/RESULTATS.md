@@ -1230,6 +1230,223 @@ cache d'états borné de D-142 n'existe pas encore : tant qu'il manque, une clas
 détient des milliers d'entités d'un même auteur peut geler sur ce recalcul, et un ticket
 l'étalera alors sur plusieurs `Tick` (D-138). Aucun gel constaté à la mesure d'hôte : pas de
 ticket ouvert par cette PR.
+Mise à jour (#241) : le cache d'états borné existe depuis #239 et la section suivante le mesure ;
+avec
+lui, `T_recalc` est 12 fois plus long (7,1 ms pour 64 entités de 20 opérations) et le gel est
+constaté
+(#275).
+
+## Tranche 4 : profil de classe 0 sur l'hôte et compilation croisée no_std (D-142, D-138, #241)
+
+### Verdict
+
+**Une hypothèse tombe en premier : « le cache d'états borné de la classe 0 ne change que la
+mémoire, pas le coût du recalcul de révocation » (D-142 : « le résultat ne dépend pas de la taille
+du cache »).** Le résultat n'en dépend pas, mais le temps, si : avec `EngineConfig::class_0()`
+(cache
+de 8 entités), `T_recalc` est **12 fois plus long** que sans borne, à chaque taille mesurée et dans
+les 3 séances (64 entités de 20 opérations : 7,1 ms contre 0,57 ms ; 1 000 : 126 ms contre 10,5 ms).
+La première mesure de la section précédente (0,56 ms pour 64 entités) n'avait pas de cache borné.
+Le pic de tas passager du recalcul (`M_transitoire`) ne dépend pas du cache : 139 Ko pour 64
+entités de l'auteur révoqué, 560 Ko pour 256, soit 2,2 Ko par entité. Le recalcul gèle donc la
+classe 0 (critère et seuil ci-dessous) : l'issue #275 est ouverte pour l'étaler (D-138).
+
+- **Mémoire (`M_moteur`)** : le moteur de classe 0 retient **20,0 Ko** hors journal, que l'auteur
+  détienne 64 entités d'une opération, 64 de 20 ou 256 de 20 (20,0 / 20,0 / 20,7 Ko). Sans borne il
+  retient 95 Ko (64 entités) et 383 Ko (256) : le cache borné tient sa promesse de mémoire. Le pic
+  hors journal (`M_pic - M_journal`) vaut 159 Ko à 64 entités (20,0 Ko retenus + 139 Ko passagers).
+- **Débit d'admission (`D_adm`)** : 8 500 à 8 850 trames/s de classe 0 contre 12 800 à 13 800 sans
+  plafond, dans l'ordre le plus défavorable au cache (un tour des 64 entités à chaque opération) ;
+  dans l'ordre par rafale d'une entité, classe 0 et ligne de base sont **non tranchés** (écart entre
+  séances 340 à 1 130 trames/s, écart mesuré de -490 à +360). Un `Tick` qui vérifie 3 trames dure
+  213
+  à 289 us (`T_tick`) : le plafond de 3 vérifications borne la pause d'un `Tick`.
+- **Cache de 8** : conservé, ni confirmé ni infirmé comme optimum. Il n'a aucun effet sur
+  l'admission (même `T_adm` de 1 à 32 entités), et sur `T_recalc` il ne paie que s'il couvre
+  presque tout l'ensemble actif (8 : 7,0 ms ; 16 : 6,1 ms ; 32 : 4,3 ms ; 64 : 0,59 ms). 64
+  entités en
+  cache coûtent 96 Ko au lieu de 20 Ko. Voir « Taille du cache ».
+- **Compilation croisée no_std** : les 10 crates du cœur se construisent seuls, sans feature par
+  défaut, pour `thumbv7em-none-eabihf` (Cortex-M4F) et `thumbv6m-none-eabi` (Cortex-M0, sans CAS
+  atomique) : 20 sur 20. La même commande échoue sur un crate non `no_std` (`mx-store-mem`).
+
+### Grandeurs nommées (la tranche 6 les réutilise, D-151)
+
+| nom | définition | unité | où |
+|---|---|---|---|
+| `T_recalc` | durée de l'événement `FrameReceived` de la révocation, vérification de sa signature comprise, `MemStore`, auteur de `E` entités de `n` opérations, horizon qui garde la première opération de chaque entité | ms | exemple `mesures_classe0` |
+| `T_adm` | durée d'admission d'une trame : son `FrameReceived` plus sa part des `Tick` qui suivent | us | idem |
+| `T_tick` | durée d'un `Tick` qui traite des trames en attente (classe 0 seulement) | us | idem |
+| `D_adm` | débit d'admission : trames admises par seconde de temps d'hôte (`Instant`), une valeur par graine | trames/s | idem |
+| `M_pic` | pic de tas au-dessus de l'état de départ, de la première trame à la fin du recalcul | o | outil `tools/mesure-alloc` |
+| `M_stable` | tas retenu après l'admission, avant la révocation | o | idem |
+| `M_journal` | tas du même journal seul : les mêmes opérations, ouvertes comme le moteur les ouvre, dans un `MemStore` | o | idem |
+| `M_moteur` | `M_stable - M_journal` : tas retenu par le moteur hors journal | o | idem |
+| `M_transitoire` | `M_pic - M_stable` : surplus passager, ici celui du recalcul | o | idem |
+
+Les opérations sont des registres `state` à parents en chaîne par entité, payload de 16 o. Ordre
+`RoundRobin` : une opération de chaque entité, puis la suivante (pire cas du cache LRU). Ordre
+`Burst` : toutes celles d'une entité, puis l'entité suivante (meilleur cas). Les trames arrivent
+par rafales de 16 (`unverified_wait_capacity` de la classe 0). Avec le plafond de 3 vérifications,
+les trames au-delà attendent, puis des `Tick` successifs les traitent jusqu'à ce que le moteur ne
+demande plus de `Tick` immédiat. `T_recalc` de la classe 0 est mesuré après un `Tick` à vide : sans
+lui, la révocation arrive plafond épuisé et attend le `Tick` suivant (voir « Ce que les chiffres
+disent d'inattendu »). Le seuil de gel est un choix de l'agent de mesure, à confirmer : un seul
+événement qui dépasse 100 ms une fois le facteur 100 hôte/microcontrôleur appliqué. Ce facteur
+n'est pas mesuré (D-142 : mesure d'hôte, non de carte) ; il est repris de la section précédente.
+
+### Ligne de base
+
+Ligne de base naïve : `EngineConfig::default()` (aucun plafond de vérifications, cache d'états non
+borné), mêmes opérations, mêmes graines. Méthode de la tranche : `EngineConfig::class_0()`.
+
+### Conditions
+
+- Commit mesuré : `7a05582d706ba44b05b7ca67fe4399bb0218f64d` (arbre propre ; ce fichier et la
+  documentation sont ajoutés après, aucun code ne change).
+- Machine : windows x86_64, 28 threads logiques ; CPU `Intel64 Family 6 Model 183 Stepping 1,
+  GenuineIntel` ; `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
+- Temps : banc épinglé par `scripts/pin-windows.ps1` (priorité haute, masque `0x5555`). Un essai
+  non épinglé a donné des temps changeant d'un facteur 3 en cours d'exécution (`T_adm` de 59 us
+  à 184 us pour deux réglages équivalents, cache de 64 et cache illimité) et n'est pas retenu. Une
+  seule mesure par graine et par
+  réglage ; médiane et p99 sur les graines (`T_recalc`) ou sur toutes les trames de toutes les
+  graines (`T_adm`, `T_tick`).
+- Graines : 10 (5 pour 1 000 entités de 20 opérations). La graine change la clé de l'auteur et les
+  payloads, donc les signatures ; l'aléa de temps reste celui de la machine. **Le p99 sur 10 (ou 5)
+  valeurs est le maximum** : une borne, pas une queue estimée. Pour `D_adm`, plus grand = meilleur :
+  le « p99 » est le meilleur cas, la queue lente est dans le p99 de `T_adm`.
+- Séances : 3 (`scripts/mesures-seances.sh`), archivées sous `target/mesures/seances-classe0/`
+  (non versionné). **Séance 3 perturbée sur les lignes `base` d'admission** (`D_adm` base 12 769
+  trames/s contre 13 804 et 13 833 ; `T_adm` base 77,8 us contre 71,9 et 71,7), cause non trouvée ;
+  ses sorties sont gardées et comptées dans les écarts. Deux autres jeux ont été écartés et
+  gardés : `seances-classe0-invalide` (le banc perdait des trames, voir plus bas) et
+  `seances-classe0-avant-correction-journal` (`M_journal` calculé avec des opérations non
+  ouvertes).
+- Mémoire : `tools/mesure-alloc`, un `GlobalAlloc` de comptage (octets vivants et maximum) qui
+  délègue à `System`. Déterministe : les 3 séances donnent des sorties identiques (écart 0).
+  Outil hors workspace (voir « Limites »).
+- Rejeu complet : `MX_COMMANDE=scripts/mesures-classe0.sh MX_FICHIER=temps.txt MX_SEANCES=3
+  scripts/mesures-seances.sh` (de l'ordre de 25 minutes ; `MX_SEEDS`,
+  `MX_PART=recalc|admission|cache`,
+  `MX_MEMOIRE=0`). Une séance : `scripts/mesures-classe0.sh [dossier]` (écrit `temps.txt` et
+  `memoire.txt`). Compilation croisée : `sh scripts/no-std-croise.sh`. Rien de cela n'est dans
+  `scripts/ci.sh`.
+
+### T_recalc (ms), médiane par séance S1 / S2 / S3 ; entre crochets, l'écart max - min entre séances
+
+| entités x opérations | ligne de base | classe 0 | rapport |
+|---|---|---|---|
+| 8 x 20 | 0,15 / 0,12 / 0,14 [0,04] | 0,15 / 0,12 / 0,15 [0,03] | non tranché (écart mesuré 0,00 à 0,01) |
+| 64 x 1 | 0,21 / 0,17 / 0,21 [0,04] | 0,27 / 0,23 / 0,28 [0,06] | non tranché (écart mesuré 0,06 à 0,07, entre séances 0,04 à 0,06) |
+| 64 x 20 | 0,57 / 0,47 / 0,60 [0,12] | 7,06 / 7,19 / 7,06 [0,13] | x 12 |
+| 256 x 20 | 2,38 / 2,48 / 2,39 [0,10] | 30,5 / 31,6 / 30,3 [1,3] | x 13 |
+| 1 000 x 1 | 1,96 / 2,01 / 1,94 [0,07] | 2,99 / 2,98 / 2,91 [0,09] | x 1,5 (+1,0 ms, sans action publiée) |
+| 1 000 x 20 | 10,5 / 10,5 / 10,7 [0,2] | 125,9 / 126,4 / 124,3 [2,1] | x 12 |
+
+p99 de classe 0, par séance : 64 x 20 : 7,7 / 8,8 / 7,9 (écart 1,1) ; 256 x 20 : 32,2 / 32,8 /
+32,0 ;
+1 000 x 20 : 135,6 / 130,5 / 127,3 (écart 8,4). Avec 1 000 x 20 et un facteur 100 supposé, le pire
+recalcul de classe 0 vaut de l'ordre de 12 s dans un seul événement ; 64 x 20, de l'ordre de 0,7 s.
+
+### Admission, 64 entités x 20 opérations (1 280 trames)
+
+| mesure | ligne de base S1 / S2 / S3 [écart] | classe 0 S1 / S2 / S3 [écart] | lecture |
+|---|---|---|---|
+| `T_adm` RoundRobin, médiane (us) | 71,9 / 71,7 / 77,8 [6,0] | 105,0 / 105,8 / 108,1 [3,1] | +33 us (+46 %), tranché |
+| `T_adm` RoundRobin, p99 (us) | 86 / 104 / 103 [17] | 184 / 229 / 193 [45] | classe 0 plus lente dans chaque séance |
+| `D_adm` RoundRobin (trames/s) | 13 804 / 13 833 / 12 769 [1 064] | 8 846 / 8 481 / 8 453 [393] | -36 %, tranché |
+| `T_adm` Burst, médiane (us) | 71,9 / 71,4 / 77,6 [6,2] | 73,3 / 73,3 / 74,7 [1,5] | non tranché (+1,4, +1,9, -2,8) |
+| `D_adm` Burst (trames/s) | 13 457 / 13 906 / 12 777 [1 129] | 13 200 / 13 542 / 13 269 [342] | non tranché |
+| `T_tick` RoundRobin, médiane (us) | | 288,8 / 293,8 / 294,9 [6,1] | p99 577 / 772 / 645 |
+| `T_tick` Burst, médiane (us) | | 213,1 / 213,5 / 216,5 [3,4] | p99 625 / 231 / 236 |
+
+Lecture : le coût de la classe 0 vient du cache. Sous `RoundRobin` chaque opération vise une entité
+déjà évincée (64 entités, cache de 8) et le moteur la reconstruit depuis le journal (+33 us par
+trame, pour des chaînes de 10 opérations en moyenne) ; sous `Burst` le cache sert et le plafond de 3
+vérifications ne coûte rien mesurable. Un `Tick` de 3 vérifications dure 213 us (71 us par
+signature vérifiée) ; il monte à 289 us quand le cache échoue.
+
+### Mémoire (o, classe 0 ; `base` entre parenthèses pour `M_moteur` et `M_transitoire`)
+
+| entités x opérations | `M_pic` | `M_stable` | `M_journal` | `M_moteur` | `M_transitoire` |
+|---|---|---|---|---|---|
+| 8 x 20 | 178 493 | 160 118 | 146 572 | 13 546 (12 778) | 18 375 (18 375) |
+| 64 x 1 | 146 416 | 138 206 | 118 180 | 20 026 (95 234) | 8 210 (8 234) |
+| 64 x 20 | 1 325 789 | 1 186 486 | 1 166 460 | 20 026 (95 234) | 139 207 (139 207) |
+| 256 x 20 | 5 244 613 | 4 683 910 | 4 663 164 | 20 746 (382 754) | 559 503 (559 503) |
+
+Le journal est un `MemStore` d'hôte (de l'ordre de 900 o par opération) : il ne représente pas le
+stockage d'un microcontrôleur, d'où `M_moteur` et `M_pic - M_journal` pour le budget de RAM. Écart
+entre séances : 0 sur chaque ligne. Le p99 de `M_pic` dépasse la médiane de 4 Ko au plus (la taille
+des trames varie un peu selon la graine).
+
+### Taille du cache (classe 0, 64 entités x 20 opérations, ordre RoundRobin)
+
+| capacité | `M_moteur` | `T_recalc` médiane S1 / S2 / S3 (ms) | `T_adm` médiane (us) |
+|---|---|---|---|
+| 1 | 12 242 | 8,19 / 8,11 / 8,27 | 104,2 / 104,4 / 105,8 |
+| 2 | 13 354 | 7,64 / 7,90 / 8,30 | |
+| 4 | 15 578 | 7,58 / 7,88 / 7,91 | 102,3 / 100,6 / 105,9 |
+| **8 (classe 0)** | **20 026** | **6,96 / 7,00 / 7,04** | **104,3 / 104,7 / 106,1** |
+| 16 | 32 042 | 6,07 / 6,12 / 6,07 | 104,8 / 106,7 / 106,9 |
+| 32 | 52 858 | 4,26 / 4,21 / 4,28 | 107,0 / 101,6 / 106,7 |
+| 64 | 96 002 | 0,59 / 0,51 / 0,59 | 73,5 / 73,6 / 74,8 |
+| illimité | 96 002 | 0,54 / 0,54 / 0,56 | 73,5 / 73,6 / 74,9 |
+
+Sous l'ordre `Burst` le cache ne change pas `T_adm` (73 us de 1 à illimité). `T_recalc` décroît
+presque linéairement avec la part d'entités hors cache (environ 0,11 ms par entité reconstruite) et
+chaque entité en cache coûte 1,3 Ko. De 8 à 16 : -13 % pour +12 Ko, plus grand que l'écart entre
+séances (0,05 à 0,09 ms) dans les 3 séances. **La valeur 8 reste inchangée** : aucun point
+intermédiaire ne se détache, et seul un cache qui couvre l'ensemble actif (64) supprime le surcoût,
+pour +76 Ko. Le bon levier est l'étalement du recalcul (#275), pas la taille du cache.
+
+### Compilation croisée no_std
+
+`sh scripts/no-std-croise.sh` : `cargo build --release --target <cible> -p <crate> --no-default-
+features`
+pour chacun des 10 crates du cœur (`CORE` de `xtask/src/rules.rs`) et chacune des cibles
+`thumbv7em-none-eabihf` et `thumbv6m-none-eabi` (installées par `rustup target add`). Résultat : 20
+`OK`, 0 `ECHEC`. Preuve que la commande peut échouer : `MX_CRATES=mx-store-mem
+MX_CIBLES=thumbv7em-none-eabihf sh scripts/no-std-croise.sh` échoue (46 erreurs, `std` absent).
+Ce n'est que la construction : rien n'est lié ni exécuté, la taille du code et la mesure sur carte
+sont hors périmètre.
+
+### Ce que les chiffres disent d'inattendu
+
+- Le cache borné multiplie `T_recalc` par 12 (hypothèse de D-142 invalidée, voir Verdict).
+- Le pic de tas du recalcul (2,2 Ko par entité révoquée) est le vrai risque de RAM de la classe 0,
+  pas le tas retenu (20 Ko). Cause non investiguée : hypothèse, le recalcul matérialise les états
+  et les actions de toutes les entités de l'auteur avant de les rendre.
+- Deux erreurs de banc trouvées et corrigées en route (méthode `diagnosing-bugs`, boucle : un test
+  d'exemple qui vérifie le nombre d'actions publiées) : (1) la révocation arrivait plafond de 3
+  épuisé par le dernier `Tick` et attendait le `Tick` suivant (0 action publiée, `T_recalc`
+  trompeur) ; (2) un nombre de `Tick` calculé au lieu d'un `Tick` tant que le moteur en demande
+  un laissait des trames en attente, évincées ensuite (60 entités republiées sur 64). Les tests
+  `class_0_loses_no_frame_of_a_large_workload` et
+  `revocation_republishes_every_entity_that_loses_operations`
+  verrouillent les deux ; le banc échoue maintenant (`assert`) si une révocation ne republie pas
+  toutes les entités touchées. Une première `M_journal` construite avec des opérations non ouvertes
+  faisait croire à 92 o par opération retenus par le moteur : faux, le journal de référence est
+  désormais construit comme le moteur l'ouvre.
+
+### Limites
+
+- Mesure d'hôte, non de carte (D-142) : aucun facteur hôte/microcontrôleur mesuré, le facteur 100
+  est
+  une hypothèse reprise de la section précédente ; le seuil de gel de 100 ms est un choix à
+  confirmer.
+- Le journal est un `MemStore` ; `redb` et le stockage flash ne sont pas mesurés. Un seul auteur
+  révoqué,
+  un seul lien, aucune perte : la tranche 6 ajoute la dimension réseau.
+- Tailles de recalcul mesurées : 1 280, 5 120 et 20 000 opérations ; D-151 demande 1 000, 10 000 et
+  100 000 opérations en tranche 6 : il suffit d'étendre la liste des couples (entités, opérations)
+  de
+  `recalc()` dans l'exemple.
+- `tools/mesure-alloc` est le seul porteur d'un `unsafe impl GlobalAlloc` : hors workspace, comme
+  `fuzz/`, parce que `unsafe_code = "forbid"` l'interdit ailleurs. Il n'est pas dans
+  `scripts/ci.sh` ni
+  dans la CI et peut donc se dégrader sans alerte ; le garder compilable est à décider.
 
 ## Tranche 4 : taille d'un delta et croissance des CRDT `state` (D-140, D-060, R-10, L-5, #240)
 
