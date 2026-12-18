@@ -23,16 +23,21 @@ que mx fait, ce qui est reporté.
   chiffrement d'en-tête v2 (tranche 15, D-108).
 - **Statut.** Parade conçue (D-134, implémentation T8) ; chiffrement E2E reporté (tranche 15).
 
-## M-2 : capture du dictionnaire de noms (D-093, D-128)
+## M-2 : capture du dictionnaire de noms et de l'état local au repos (D-093, D-128, D-157)
 
-- **Menace.** Un nœud capturé livre les noms de son dictionnaire. S'il gardait tous les noms
-  du théâtre, il livrerait la carte de l'organisation (`docs/LIMITES.md` §L-1, risque 5).
-- **Parade retenue.** Le dictionnaire ne contient que les noms des entités que le nœud
-  reçoit, relaie ou écrit. Sa capacité est bornée par classe matérielle (D-131) et il évince
-  d'abord les entités inactives (D-093, D-117, D-128, `#125`) ; un nom oublié est redemandé comme
-  une donnée manquante.
-- **Reporté.** Le stockage chiffré du dictionnaire sur disque (T7/T15).
-- **Statut.** Parade mémoire implémentée et testée en T3 (`#125`) ; stockage chiffré reporté.
+- **Menace.** Un nœud capturé livre son journal persistant (`redb`), stocké en clair sur disque,
+  ainsi que son état CRDT et son dictionnaire de noms en mémoire. S'il gardait tous les noms du
+  théâtre, il livrerait la carte de l'organisation (`docs/LIMITES.md` §L-1 risque 5, §L-17).
+- **Parade retenue.** Le dictionnaire ne contient que les noms des entités que le nœud reçoit,
+  relaie ou écrit ; sa capacité est bornée par classe matérielle (D-131) et il évince d'abord les
+  entités inactives (D-093, D-117, D-128, `#125`). Pour le stockage au repos, `mx` ne chiffre pas
+  le journal `redb` par défaut : le chiffrement du support (système de fichiers chiffré, FBE,
+  LUKS, FileVault, trousseau OS) est un prérequis d'intégration à la charge de l'hôte (D-157,
+  `docs/INTEGRATION.md` §9).
+- **Reporté.** Variante optionnelle de `Store` chiffré (`mx-store-redb-encrypted`) hors store par
+  défaut si un intégrateur l'exige (D-157).
+- **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos accepté
+  en v1 comme responsabilité de l'hôte (D-157, L-17).
 
 ## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135)
 

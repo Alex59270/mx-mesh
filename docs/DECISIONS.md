@@ -1264,7 +1264,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (questions/04, Q5, avec les points 1 à 3 comme recommandés ; la part
   prévue en « tranche 12 » va en tranche 7, D-052) ; amendée par D-133 (`ScoredPolicy` en T11) ;
-  complétée par D-152
+  complétée par D-152 et D-159
 - **Contexte** : le brief demande un facteur k par classe, un score des gardiens, des
   accusés de garde, l'état « sécurisé », des quotas et une purge, et le test « perte
   définitive d'un nœud terrain après écriture → aucun `state` perdu ». Le dépôt n'a qu'une
@@ -2057,7 +2057,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-093 : le dictionnaire de noms ne garde que les noms utiles au nœud
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 3, Q16, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 3, Q16, 2026-12-01) ; complétée par D-157
 - **Contexte** : un nœud capturé qui garde tous les noms du théâtre livre la carte de
   l'organisation (`docs/LIMITES.md` §L-1, risque 5).
 - **Décision** : le dictionnaire ne contient que les noms des entités que le nœud reçoit,
@@ -2852,8 +2852,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
-- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 ;
-  précisée par D-142
+- **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
+  D-158 ; précisée par D-142
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3510,3 +3510,86 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `mx-sim` trace `Retracted` ; `docs/INTEGRATION.md` le signale ; l'`obs`
   admise sous une `obs` révoquée est appliquée et publiée sans être dans le journal : elle rend
   `Ingestion::AppliedNotStored`, pas `Inserted` (L-16).
+
+## D-157 : chiffrement au repos : responsabilité de l'hôte, risque accepté en v1
+
+- **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#273`) ; complète D-093
+- **Contexte** : le modèle de menaces inclut explicitement la capture physique de nœuds
+  (`docs/ARCHITECTURE.md` §2, `docs/SECURITE.md` M-2, M-3 et M-10, `docs/LIMITES.md` §L-3, D-026,
+  D-027 et D-093). Aucune décision ne couvrait le chiffrement au repos du journal `redb` : D-093
+  et `M-2` ne portaient que sur le dictionnaire de noms. Ni le chiffrement de lien
+  (`mx-crypto-link`, D-134, transit) ni l'E2E (D-145, T15 : un nœud autorisé détient les clés des
+  données reçues) ne protègent l'état local au repos. Enfin, `mx` est sans-IO (D-002) et ne gère
+  pas le système d'exploitation ni ses trousseaux de clés.
+- **Décision** :
+  - `mx` ne gère pas le chiffrement au repos en v1 : le journal persistant (`redb`) est stocké en
+    clair sur disque, et un nœud capturé expose son journal ainsi que son état local (CRDT et
+    dictionnaire de noms en mémoire) ;
+  - ce risque est accepté en v1 côté `mx` ; le chiffrement du support relève de l'intégrateur
+    (système de fichiers chiffré, FBE, LUKS, FileVault, trousseau OS) ;
+  - un intégrateur qui exige un chiffrement au repos côté bibliothèque passe par une variante
+    optionnelle de `Store` (`NodeBuilder::store`, ex. un futur `mx-store-redb-encrypted`), sans
+    alourdir le store par défaut.
+- **Alternatives écartées** : chiffrer `mx-store-redb` par défaut dès T7a (sort du périmètre
+  sans-IO et impose la gestion des clés OS à chaque intégrateur) ; reporter silencieusement en T15
+  sans prérequis d'intégration explicite.
+- **Conséquences** : `docs/INTEGRATION.md` (§9), `docs/SECURITE.md` (M-2 étendu au journal `redb`
+  et à l'état local) et `docs/LIMITES.md` (L-17) sont mis à jour ; la future page « Why mx »
+  (D-146) mentionnera explicitement que `mx` ne chiffre pas au repos ; l'issue `#273` est close à
+  la fusion.
+
+## D-158 : classe 0 : prérequis `alloc` explicite, *bare metal* sans *heap* hors périmètre v1
+
+- **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#274`) ; complète D-131
+- **Contexte** : D-131 calibre déjà la classe 0 sur des microcontrôleurs de 128 à 512 Ko de RAM
+  (ESP32, STM32) et justifie `#![no_std]` + `alloc` (D-129), livré sur les 6 crates du cœur et
+  `mx-crdt` (D-149). Toutefois, aucun document d'intégration n'indiquait explicitement qu'un
+  allocateur global est requis et que le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans
+  allocation dynamique) est hors périmètre v1. Par ailleurs, `#241` reste ouverte et toutes les
+  mesures de `docs/RESULTATS.md` sont à ce jour obtenues sur PC x86_64 uniquement (facteur ×100
+  vers MCU non mesuré).
+- **Décision** :
+  - la classe 0 (D-131) est confirmée comme **`no_std + alloc` uniquement** : un allocateur global
+    (`alloc` / *heap*) est un prérequis d'intégration ;
+  - le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans `malloc`) est explicitement hors
+    périmètre v1 (critère d'arrêt d'intégration dès les entretiens de preuve du besoin D-143) ;
+  - un profil minimal `obs`-only sans `alloc` (émission signée, sans DAG ni CRDT) reste envisageable
+    en v2 si un intégrateur le demande, pas en v1 ;
+  - la revendication « mesuré sur classe 0 » reste conditionnée à la clôture de `#241` (mesure sur
+    l'hôte + compilation croisée `no_std`) puis à une mesure sur matériel MCU réel (Cortex-M4,
+    ESP32 ou nRF52) ; d'ici là, toute communication externe (D-146) porte la mention « mesure sur
+    hôte uniquement, mesure MCU en attente ».
+- **Alternatives écartées** : réécrire le cœur en `no_std` sans `alloc` (refonte lourde incompatible
+  avec le calendrier MVP D-133) ; maintenir deux modes dès la v1.
+- **Conséquences** : `docs/INTEGRATION.md` (§4, profil de classe 0) et `docs/LIMITES.md` (L-18) sont
+  mis à jour ; l'issue `#274` est close à la fusion.
+
+## D-159 : garde `k` : auteur hors `k` et orientation d'accusés groupés par préfixes 16 o (T5)
+
+- **Statut** : acceptée (2026-12-18, choix de l'utilisateur) ; complète D-054
+- **Contexte** : D-054 fixe `k = 2` par défaut pour `state` et `_mx` (`k = 0` pour `obs`) avec des
+  accusés de garde signés et groupés, mais laissait ouvert le point « l'auteur compte-t-il parmi
+  les `k` gardiens ? » ainsi que le budget exact d'un accusé au palier 1 (196 o utiles, D-047).
+  Dans D-054 et `mx-ports` (`CustodyPolicy::on_ack`), chaque gardien signe son propre accusé (1
+  signature Ed25519 = 64 o) : le plafond de 196 o borne le nombre d'opérations groupées par
+  accusé, pas `k`. Si l'auteur comptait dans `k = 2`, un seul autre nœud garderait l'opération et
+  la garantie disparaîtrait dès la perte de l'auteur et d'un seul gardien.
+- **Décision** :
+  - pour la garde `k` (D-054), **`k` compte uniquement des gardiens distincts de l'auteur** de
+    l'opération gardée : `k = 2` (maintenu, non rouvert) signifie 2 gardiens autres que l'auteur
+    (soit un accusé de garde supplémentaire par rapport à un comptage incluant l'auteur, amorti par
+    le groupage) ;
+  - **orientation pour le cadrage T5** : l'accusé de garde cible des **préfixes `OpId` de 16 o**
+    (D-084) et une empreinte gardien de 4 o (D-085), permettant 4 à 6 opérations par accusé au
+    palier 1 (196 o), 16 à 17 au palier 2 (396 o) et 60 à 62 au palier 3 (1 196 o), détail dans
+    `docs/recherche/note-k-gardiens-budget.md` ;
+  - le format filaire exact de l'accusé (préfixes 16 o vs `OpId` 32 o, nombre maximal d'entrées,
+    clés autorisées et contexte `mx/v1/sig-custody` de D-039) reste confirmé au cadrage T5 avant
+    tout code `mx-custody`.
+- **Alternatives écartées** : compter l'auteur dans `k` (réduit `k = 2` à un seul gardien externe) ;
+  figer le format filaire binaire avant le PRD T5 ; augmenter le budget du palier 1 au-delà de
+  196 o.
+- **Conséquences** : un réseau de moins de 3 nœuds (auteur + 2 gardiens) ne peut pas satisfaire
+  `k = 2` (la garde et la propagation de révocation y redeviennent *best-effort*, inscrit dans
+  `docs/LIMITES.md` §L-3) ; la révocation à horizon livrée en T4 (D-028, D-138, D-156) reste
+  indépendante de `mx-custody` et conserve une propagation *best-effort* jusqu'à T5/T6 (`L-3`).

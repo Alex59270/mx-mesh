@@ -115,7 +115,11 @@ mesures des tranches 5 et 6.
 
 Réglages du moteur, pas encore des clés TOML : un intégrateur de microcontrôleur construit
 `EngineConfig::class_0()` (D-131, D-142). Les valeurs sont provisoires ; la mesure de classe 0
-sur l'hôte les confirme ou les corrige (tranche 4).
+sur l'hôte (`#241`) puis sur cible MCU réelle les confirme ou les corrige.
+
+**Prérequis d'allocation (D-158)** : le cœur compile en `#![no_std]` mais **exige un allocateur
+global (`alloc` / *heap*)**. Le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans `malloc`)
+est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste envisageable en v2).
 
 | Réglage | Défaut hors classe 0 | Classe 0 |
 |---|---|---|
@@ -314,6 +318,18 @@ M-1).
   (D-046).
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
+
+### Stockage au repos (D-157)
+
+`mx` ne chiffre pas au repos en v1 : le journal persistant (`redb`) est stocké en clair sur disque,
+et un nœud capturé expose son journal ainsi que son état local (`docs/SECURITE.md` M-2,
+`docs/LIMITES.md` L-17).
+
+- **Prérequis d'intégration** : chiffrement du support assuré par l'hôte ou le système
+  d'exploitation (système de fichiers chiffré, FBE, LUKS, FileVault, trousseau OS).
+- **Exigence applicative spécifique** : si un intégrateur exige le chiffrement au repos côté
+  bibliothèque, il branche une variante dédiée de `Store` via `NodeBuilder::store(...)` (par
+  exemple un futur `mx-store-redb-encrypted`), sans modifier le store par défaut.
 
 ### Point d'extension HYDRIS (adaptateur optionnel `T9b`/`T14`, D-061, D-132)
 

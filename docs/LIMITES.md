@@ -44,6 +44,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **correctif pré-T4** (`D-129`, `#214`) | pré-T4 |
 | L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **correctif pré-T4** (`D-129`, `#213`) | pré-T4 |
 | L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
+| L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) | 7a |
+| L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -245,9 +247,12 @@ chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
 
-**Statut (revue post-T3, 2026-12-14) : cadrée pour T5 (D-135, `#89`, `#90`).** Modèle asymétrique
-sans FROST avec 3 verrous anti-abus (horizon profond à seuil *k*, quota `R_max`, invalidation
-post-horizon d'un admin révoqué au seuil *k*) + preuve transmissible et plafond de têtes (`#89`).
+**Statut (revue post-T3, 2026-12-14 ; complété par D-159, 2026-12-18) : cadrée pour T5 (D-135,
+`#89`, `#90`).** Modèle asymétrique sans FROST avec 3 verrous anti-abus (horizon profond à seuil
+*k*, quota `R_max`, invalidation post-horizon d'un admin révoqué au seuil *k*) + preuve
+transmissible et plafond de têtes (`#89`). Limite de déploiement (D-159) : `k = 2` gardiens hors
+auteur exige au moins 3 nœuds ; sous ce seuil, la garde et la propagation de révocation
+redeviennent *best-effort*.
 
 ## L-4 : plafond de dérive HLC et partitions longues
 
@@ -489,6 +494,31 @@ le moteur retient, hors de la borne du cache, la dernière `obs` appliquée sans
 chaque entité, et l'état rechargé en part. Ces entrées n'existent qu'après une révocation ; la
 purge de la tranche 7 (T7a) les supprimera. **Statut
 (D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` est en tranche 7.
+
+---
+
+## L-17 : `mx` ne chiffre pas au repos (D-157)
+
+**Constat.** Le journal persistant (`redb`) est stocké en clair sur disque ; un nœud physiquement
+capturé révèle son journal ainsi que son état CRDT et son dictionnaire de noms en mémoire
+(`docs/SECURITE.md` M-2). Ni le chiffrement de lien (D-134, transit) ni l'E2E (D-145, T15) ne
+couvrent l'état au repos d'un nœud autorisé. **Conséquence.** Le chiffrement du support (système
+de fichiers chiffré, FBE, LUKS, FileVault, trousseau OS) est un prérequis à la charge de l'hôte
+(`docs/INTEGRATION.md` §9). Un intégrateur qui exige un chiffrement au repos côté bibliothèque
+doit fournir une variante dédiée de `Store` (`mx-store-redb-encrypted`). **Statut (D-157,
+2026-12-18) : risque accepté en v1** (responsabilité de l'hôte).
+
+---
+
+## L-18 : le cœur requiert `alloc`, le *bare metal* sans *heap* est hors périmètre v1 (D-158)
+
+**Constat.** Les 6 crates du cœur et `mx-crdt` compilent en `#![no_std]`, mais dépendent tous
+d'`extern crate alloc` (D-129, D-131). **Conséquence.** Un microcontrôleur sans allocateur global
+(Cortex-M0, RTOS statique sans `malloc`) ne peut pas intégrer `mx` en v1 (`docs/INTEGRATION.md`
+§4). Un profil minimal `obs`-only sans `alloc` (émission signée sans DAG ni CRDT) est envisageable
+en v2 si un intégrateur le demande. Par ailleurs, la tenue sur classe 0 reste à confirmer par
+`#241` (hôte + compilation croisée) puis par une mesure sur MCU réel. **Statut (D-158,
+2026-12-18) : acceptée en v1.**
 
 ---
 
