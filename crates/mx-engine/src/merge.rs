@@ -1,5 +1,6 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
 use mx_core::{DataClass, EntityName, OpId, PublicKey, VerifiedOp};
 use mx_crdt::{Causality, EntityState, Entry, StateError};
@@ -31,9 +32,27 @@ impl From<StateError<StoreError>> for EngineError {
 }
 
 /// États matérialisés des entités fusionnées : les `obs` et les `state` hors de `_mx`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Merged {
-    states: BTreeMap<EntityName, EntityState>,
+    states: BTreeMap<EntityName, Cached>,
+    capacity: Option<NonZeroUsize>,
+    tick: Tick,
+    unstored: BTreeMap<EntityName, VerifiedOp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Tick(u64);
+
+impl Tick {
+    fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+#[derive(Debug)]
+struct Cached {
+    state: EntityState,
+    last_used: Tick,
 }
 
 pub(crate) fn is_merged(entity: &EntityName) -> bool {
@@ -45,6 +64,35 @@ pub(crate) fn is_merged(entity: &EntityName) -> bool {
 }
 
 impl Merged {
+    pub(crate) fn new(capacity: Option<NonZeroUsize>) -> Self {
+        Self {
+            states: BTreeMap::new(),
+            capacity,
+            tick: Tick(0),
+            unstored: BTreeMap::new(),
+        }
+    }
+
+    fn evict_oldest(&mut self) {
+        let oldest = self
+            .states
+            .iter()
+            .min_by_key(|(_, cached)| cached.last_used)
+            .map(|(name, _)| name.clone());
+        if let Some(oldest) = oldest {
+            self.states.remove(&oldest);
+        }
+    }
+
+    /// Retient `op`, une `obs` appliquée sans être stockée et qui a changé l'état de son entité.
+    pub(crate) fn keep_unstored(&mut self, op: VerifiedOp) {
+        self.unstored.insert(op.op().id().clone(), op);
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.states.len()
+    }
+
     /// Charge l'état de `entity` depuis le journal s'il n'est pas en mémoire. À appeler avant
     /// d'insérer une opération de `entity`.
     pub(crate) fn load<S: Store>(
@@ -53,17 +101,35 @@ impl Merged {
         registry: &Registry,
         entity: &EntityName,
     ) -> Result<(), EngineError> {
-        if self.states.contains_key(entity) {
+        self.tick = self.tick.next();
+        if let Some(cached) = self.states.get_mut(entity) {
+            cached.last_used = self.tick;
             return Ok(());
         }
         let state = if entity.class() == DataClass::State {
             rebuild_state(store, Some(registry), entity)?
         } else {
             // Le port `Store` rend `AlreadyPresent` pour une `obs` plus ancienne que la dernière
-            // connue : toute `obs` appliquée est la plus récente, l'état vide suffit.
-            EntityState::new(entity).map_err(StateError::from)?
+            // connue : l'état part de la dernière `obs` appliquée sans être stockée, s'il y en a.
+            let mut state = EntityState::new(entity).map_err(StateError::from)?;
+            if let Some(op) = self.unstored.get(entity) {
+                state.apply(&Entry::of(op), &JournalCausality(store))?;
+            }
+            state
         };
-        self.states.insert(entity.clone(), state);
+        if self
+            .capacity
+            .is_some_and(|capacity| self.states.len() >= capacity.get())
+        {
+            self.evict_oldest();
+        }
+        self.states.insert(
+            entity.clone(),
+            Cached {
+                state,
+                last_used: self.tick,
+            },
+        );
         Ok(())
     }
 
@@ -80,13 +146,17 @@ impl Merged {
             if !is_merged(&entity) {
                 continue;
             }
-            let before = match self.states.get(&entity) {
-                Some(state) => state.snapshot(),
+            let cached = self.states.get_mut(&entity);
+            let before = match &cached {
+                Some(cached) => cached.state.snapshot(),
                 None => rebuild_state(store, None, &entity)?.snapshot(),
             };
+            self.unstored.remove(&entity);
             let state = rebuild_state(store, Some(registry), &entity)?;
             let after = state.snapshot();
-            self.states.insert(entity.clone(), state);
+            if let Some(cached) = cached {
+                cached.state = state;
+            }
             if after == before {
                 continue;
             }
@@ -110,7 +180,7 @@ impl Merged {
         entity: &EntityName,
         ops: &[VerifiedOp],
     ) -> Result<Option<EntityUpdate>, EngineError> {
-        let Some(state) = self.states.get_mut(entity) else {
+        let Some(Cached { state, .. }) = self.states.get_mut(entity) else {
             return Ok(None);
         };
         let dag = JournalCausality(store);

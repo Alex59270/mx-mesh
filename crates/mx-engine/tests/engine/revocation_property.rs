@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
+use std::num::NonZeroUsize;
 
 use mx_core::{EntityName, Hlc, OpId, Operation, Priority, PublicKey, UnixMillis, VerifiedOp};
 use mx_crdt::{Causality, EntityState, Entry, Mutation};
@@ -170,6 +171,7 @@ fn host_view(
     engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>,
     scenario: &Scenario,
     ops: &[VerifiedOp],
+    bound: Option<usize>,
 ) -> BTreeMap<EntityName, (Hlc, Vec<u8>)> {
     let target = signer(REFERENCE_SEED).public_key();
     let mut view = BTreeMap::new();
@@ -197,6 +199,9 @@ fn host_view(
                 now: NOW,
             })
             .expect("réception");
+        if let Some(bound) = bound {
+            assert!(engine.cached_states() <= bound);
+        }
         for action in output.actions {
             match action {
                 Action::Publish(update) => {
@@ -246,6 +251,20 @@ fn expected_view(scenario: &Scenario, ops: &[VerifiedOp]) -> BTreeMap<EntityName
     view
 }
 
+fn engine_with_cache(capacity: Option<usize>) -> Engine<MemStore, mx_crypto::Ed25519Signer> {
+    let mut config = EngineConfig::default();
+    config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
+    Engine::new(
+        MemStore::new(),
+        signer([0x09; 32]),
+        registry_enrolling(&[
+            signer(REFERENCE_SEED).public_key(),
+            signer(OTHER_SEED).public_key(),
+        ]),
+        config,
+    )
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -254,16 +273,16 @@ proptest! {
         scenario in scenario(),
     ) {
         let ops = build_ops(&scenario.ops);
-        let mut engine = Engine::new(
-            MemStore::new(),
-            signer([0x09; 32]),
-            registry_enrolling(&[
-                signer(REFERENCE_SEED).public_key(),
-                signer(OTHER_SEED).public_key(),
-            ]),
-            EngineConfig::default(),
-        );
-        let view = host_view(&mut engine, &scenario, &ops);
+        let mut engine = engine_with_cache(None);
+        let view = host_view(&mut engine, &scenario, &ops, None);
+        prop_assert_eq!(view, expected_view(&scenario, &ops));
+    }
+
+    #[test]
+    fn the_same_holds_with_a_cache_of_one_entity(scenario in scenario()) {
+        let ops = build_ops(&scenario.ops);
+        let mut engine = engine_with_cache(Some(1));
+        let view = host_view(&mut engine, &scenario, &ops, Some(1));
         prop_assert_eq!(view, expected_view(&scenario, &ops));
     }
 }

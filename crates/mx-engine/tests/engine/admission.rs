@@ -311,7 +311,10 @@ fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimite
         ResolutionTries::new(4).expect("dans la borne")
     );
 
+    assert_eq!(profile.state_cache_capacity.map(NonZeroUsize::get), Some(8));
+
     let default = EngineConfig::default();
+    assert_eq!(default.state_cache_capacity, None);
     assert_eq!(default.admission.max_verifs_per_tick, None);
     assert_eq!(
         default.admission.max_resolution_tries.get(),

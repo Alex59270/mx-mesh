@@ -115,6 +115,12 @@ pub struct EngineConfig {
     /// Délai avant la première relance ; il double à chaque relance, plus un aléa d'au plus la
     /// moitié du délai.
     pub parents_retry_delay: Millis,
+    /// Nombre maximal d'entités dont l'état fusionné reste en mémoire ; `None` pour aucune borne.
+    /// Une entité évincée est reconstruite depuis le journal quand on en a de nouveau besoin :
+    /// la borne ne change aucun résultat. Hors borne, le moteur retient aussi, par entité `obs`,
+    /// la dernière `obs` appliquée sans être stockée : ces entrées n'existent qu'après une
+    /// révocation.
+    pub state_cache_capacity: Option<NonZeroUsize>,
     /// Réglages d'admission d'un nœud contraint.
     pub admission: AdmissionConfig,
     /// Décalage de la graine de l'aléa des relances ; la graine dérive de la clé publique du
@@ -134,6 +140,7 @@ impl Default for EngineConfig {
             unverified_wait_capacity: DEFAULT_UNVERIFIED_WAIT_CAPACITY,
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
+            state_cache_capacity: None,
             admission: AdmissionConfig::default(),
             parents_retry_seed: RetrySeed(0),
         }
@@ -157,6 +164,7 @@ impl EngineConfig {
             unverified_wait_capacity: sized(16),
             parents_retry_limit: RetryLimit(3),
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
+            state_cache_capacity: Some(sized(8)),
             admission: AdmissionConfig::class_0(),
             parents_retry_seed: RetrySeed(0),
         }
@@ -374,7 +382,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             verifs_spent: 0,
             reopen_blocked: false,
             equivocations: BTreeMap::new(),
-            merged: Merged::default(),
+            merged: Merged::new(config.state_cache_capacity),
             clock_anomalies: BTreeMap::new(),
         }
     }
@@ -409,6 +417,13 @@ impl<S: Store, G: Signer> Engine<S, G> {
     #[must_use]
     pub fn deactivated(&self) -> u64 {
         self.names.deactivated()
+    }
+
+    /// Nombre d'entités dont l'état fusionné est en mémoire ; au plus
+    /// [`EngineConfig::state_cache_capacity`] quand elle est fixée.
+    #[must_use]
+    pub fn cached_states(&self) -> usize {
+        self.merged.len()
     }
 
     /// Équivoques détectées à l'insertion pour `author`, depuis la création (hors opérations de
@@ -890,7 +905,12 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 if !self.outranked_only_by_revoked_obs(&op)? {
                     return Ok(Ingestion::AlreadyPresent(id));
                 }
-                let update = self.merged.fold(&self.store, &entity, &[op])?;
+                let update = self
+                    .merged
+                    .fold(&self.store, &entity, core::slice::from_ref(&op))?;
+                if update.is_some() {
+                    self.merged.keep_unstored(op);
+                }
                 actions.extend(update.map(Action::Publish));
                 Ok(Ingestion::AppliedNotStored(id))
             }

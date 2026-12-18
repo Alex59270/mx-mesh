@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f8b7453979899bca4c0c7723225cc585c2f3ebaacc522c0f8c803629efd7b869 # shrinks to scenario = Scenario { ops: [OpSpec { revoked_author: false, in_set: false, parent_picks: [], element: 0, removing: false }, OpSpec { revoked_author: false, in_set: true, parent_picks: [], element: 0, removing: false }], horizons: [0], arrival: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5] }
+cc 8bbb43b8af129274095c72ec4a7049317250c3bd9c788f83af8b2cd99a217532 # shrinks to scenario = Scenario { ops: [OpSpec { revoked_author: false, in_set: false, parent_picks: [], element: 0, removing: false }, OpSpec { revoked_author: false, in_set: false, parent_picks: [0], element: 0, removing: false }, OpSpec { revoked_author: false, in_set: true, parent_picks: [], element: 0, removing: false }, OpSpec { revoked_author: true, in_set: false, parent_picks: [6371122532531225821], element: 0, removing: false }, OpSpec { revoked_author: false, in_set: true, parent_picks: [0], element: 0, removing: false }, OpSpec { revoked_author: false, in_set: true, parent_picks: [0], element: 0, removing: false }, OpSpec { revoked_author: false, in_set: true, parent_picks: [0], element: 0, removing: false }], horizons: [0, 115816896921600000], arrival: [5768665059564853633, 413479803760909795, 1180262545614744890, 14199941367666630, 1642445353260393380, 3435497112719775700, 0, 0, 0, 0, 143811787653, 14606937586092625357, 6792481165148733850, 13500257558214615907, 618913665891846592, 8453428909419468199] }
