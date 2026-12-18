@@ -2,8 +2,9 @@
 resolver = "2"
 # `xtask` est un outil de développement : hors du cœur et hors de l'architecture (D-035).
 members = ["crates/*", "xtask"]
-# `fuzz/` exige la nightly : hors du workspace et de la CI.
-exclude = ["fuzz"]
+# `fuzz/` exige la nightly : hors du workspace et de la CI. `tools/mesure-alloc` porte un
+# `unsafe impl GlobalAlloc`, interdit par `unsafe_code = "forbid"` ci-dessous (#241).
+exclude = ["fuzz", "tools/mesure-alloc"]
 
 [workspace.package]
 version = "0.0.1"

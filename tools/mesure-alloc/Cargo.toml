@@ -1,0 +1,31 @@
+[package]
+name = "mesure-alloc"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Mesure du tas du moteur en profil de classe 0 (#241) ; hors workspace, seul porteur d'unsafe"
+
+# Hors du workspace du dépôt (comme `fuzz/`) : `unsafe_code = "forbid"` y interdit tout
+# `GlobalAlloc`. Ce crate est le seul à en porter un ; il ne touche pas au cœur et ne fait pas
+# partie de `scripts/ci.sh`. Voir `scripts/mesures-classe0.sh`.
+[workspace]
+
+[dependencies]
+mx-core = { path = "../../crates/mx-core" }
+mx-crdt = { path = "../../crates/mx-crdt" }
+mx-crypto = { path = "../../crates/mx-crypto" }
+mx-engine = { path = "../../crates/mx-engine" }
+mx-ports = { path = "../../crates/mx-ports" }
+mx-registry = { path = "../../crates/mx-registry" }
+mx-store-mem = { path = "../../crates/mx-store-mem" }
+mx-transport-sim = { path = "../../crates/mx-transport-sim" }
+
+[lints.rust]
+unsafe_code = "deny"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"

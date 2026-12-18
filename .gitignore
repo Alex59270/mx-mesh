@@ -1,6 +1,7 @@
 /target
 /.agents/target
 /fuzz/target
+/tools/mesure-alloc/target
 /fuzz/corpus
 /fuzz/artifacts
 **/*.rs.bk
