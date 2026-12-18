@@ -143,6 +143,13 @@ Contenu d'une opération `state`, CBOR canonique : « poser » une valeur (regis
 forme sur le fil est dans `docs/FORMAT.md` (§9, contenu d'une opération `state`).
 _À éviter_ : patch
 
+**Taille de delta** (`payload_bytes`) :
+Taille en octets du contenu CBOR d'une mutation (`Mutation::encode`), sans enveloppe, sans signature
+ni trame. Elle se compare à la taille de l'état publié (`Snapshot::value`) de l'entité. Elle ne
+mesure pas le fil : le fil complet est `bytes_tx` (tranche 6, D-152). Mesures : `docs/RESULTATS.md`
+(tranche 4, #240).
+_À éviter_ : taille du delta sur le fil, bytes_tx (grandeur distincte)
+
 **État fusionné** (`EntityState`, `Snapshot`) :
 Valeur d'une entité calculée par `mx-crdt` à partir de ses opérations : la dernière pour une
 `obs` (ordre `(hlc, author, OpId)`), le gagnant du registre LWW pour une `state`. Le moteur
