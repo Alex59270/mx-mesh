@@ -1230,11 +1230,9 @@ cache d'états borné de D-142 n'existe pas encore : tant qu'il manque, une clas
 détient des milliers d'entités d'un même auteur peut geler sur ce recalcul, et un ticket
 l'étalera alors sur plusieurs `Tick` (D-138). Aucun gel constaté à la mesure d'hôte : pas de
 ticket ouvert par cette PR.
-Mise à jour (#241) : le cache d'états borné existe depuis #239 et la section suivante le mesure ;
-avec
-lui, `T_recalc` est 12 fois plus long (7,1 ms pour 64 entités de 20 opérations) et le gel est
-constaté
-(#275).
+Mise à jour (#241, D-160) : le cache d'états borné existe depuis #239 et la section suivante le
+mesure ; avec lui, `T_recalc` est 12 fois plus long (7,1 ms pour 64 entités de 20 opérations) et
+le gel est constaté (#275).
 
 ## Tranche 4 : profil de classe 0 sur l'hôte et compilation croisée no_std (D-142, D-138, #241)
 
@@ -1249,7 +1247,7 @@ les 3 séances (64 entités de 20 opérations : 7,1 ms contre 0,57 ms ; 1 000 : 
 La première mesure de la section précédente (0,56 ms pour 64 entités) n'avait pas de cache borné.
 Le pic de tas passager du recalcul (`M_transitoire`) ne dépend pas du cache : 139 Ko pour 64
 entités de l'auteur révoqué, 560 Ko pour 256, soit 2,2 Ko par entité. Le recalcul gèle donc la
-classe 0 (critère et seuil ci-dessous) : l'issue #275 est ouverte pour l'étaler (D-138).
+classe 0 (critère et seuil ci-dessous) : l'issue #275 est ouverte pour l'étaler (D-138, D-160).
 
 - **Mémoire (`M_moteur`)** : le moteur de classe 0 retient **20,0 Ko** hors journal, que l'auteur
   détienne 64 entités d'une opération, 64 de 20 ou 256 de 20 (20,0 / 20,0 / 20,7 Ko). Sans borne il
