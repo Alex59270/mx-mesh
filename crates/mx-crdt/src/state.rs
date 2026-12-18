@@ -7,6 +7,7 @@ use crate::mutation::Kind;
 use crate::ormap::{OrMap, Values};
 use crate::orset::OrSet;
 use crate::register::Register;
+use crate::size;
 use crate::{Causality, Entry, StateError, UnsupportedClass};
 
 /// Valeur d'une entité, avec le HLC pris en compte.
@@ -88,6 +89,18 @@ impl EntityState {
             }),
             Inner::Set(set) => set.snapshot().map(|(hlc, value)| Snapshot { hlc, value }),
             Inner::Map(map) => map.snapshot().map(|(hlc, value)| Snapshot { hlc, value }),
+        }
+    }
+
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        match &self.inner {
+            Inner::Obs(latest) => latest.as_ref().map_or(0, |latest| {
+                size::total([size::HLC, size::AUTHOR, size::ID, latest.value.len()])
+            }),
+            Inner::Register(register) => register.retained_bytes(),
+            Inner::Set(set) => set.retained_bytes(),
+            Inner::Map(map) => map.retained_bytes(),
         }
     }
 

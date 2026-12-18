@@ -32,6 +32,7 @@ mod mutation;
 mod ormap;
 mod orset;
 mod register;
+mod size;
 mod state;
 
 pub use causal::Causality;

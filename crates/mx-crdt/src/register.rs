@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use mx_core::{Hlc, OpId, PublicKey};
 
 use crate::causal::reached;
+use crate::size;
 use crate::{Causality, Entry, Mutation, StateError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,14 @@ impl Register {
             .iter()
             .max_by_key(|(id, write)| (write.hlc, write.author, **id))
             .map(|(_, write)| (write.hlc, write.value.as_slice()))
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size::total(
+            self.heads
+                .values()
+                .map(|write| size::total([size::ID, size::HLC, size::AUTHOR, write.value.len()])),
+        )
     }
 
     /// Intègre une opération nouvelle du journal : aucune opération déjà intégrée n'en descend,
