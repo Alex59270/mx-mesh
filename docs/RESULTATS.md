@@ -1407,8 +1407,10 @@ pour chacun des 10 crates du cœur (`CORE` de `xtask/src/rules.rs`) et chacune d
 `thumbv7em-none-eabihf` et `thumbv6m-none-eabi` (installées par `rustup target add`). Résultat : 20
 `OK`, 0 `ECHEC`. Preuve que la commande peut échouer : `MX_CRATES=mx-store-mem
 MX_CIBLES=thumbv7em-none-eabihf sh scripts/no-std-croise.sh` échoue (46 erreurs, `std` absent).
-Ce n'est que la construction : rien n'est lié ni exécuté, la taille du code et la mesure sur carte
-sont hors périmètre.
+Le cœur exige `alloc` (D-158, L-18) : la construction pour `thumbv6m-none-eabi` ne dit pas qu'un
+Cortex-M0 sans allocateur global est supporté, il ne l'est pas en v1. Ce n'est que la
+construction : rien n'est lié ni exécuté, la taille du code et la mesure sur carte sont hors
+périmètre.
 
 ### Ce que les chiffres disent d'inattendu
 
