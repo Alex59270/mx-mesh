@@ -87,3 +87,15 @@ jobs:
         with:
           workspaces: fuzz
       - run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
+  mesure-alloc-check:
+    needs: scope
+    timeout-minutes: 15
+    if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/mesure-alloc
+      - run: cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked
