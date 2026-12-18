@@ -484,9 +484,10 @@ que pour les entités `state` : une `obs` honnête supplantée avant la révocat
 (`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et disparaît au
 redémarrage. (3) ~~`recompute` charge dans le cache d'états toutes les entités de l'auteur
 révoqué~~ : résolu par #239, `recompute` ne charge plus d'entité absente du cache, qui reste
-borné. (4) Avec un cache borné, l'état d'une `obs` évincée est perdu, et avec lui les `obs`
-appliquées mais non stockées (point 2) : une `obs` plus ancienne arrivée ensuite peut être
-publiée à tort. **Statut
+borné. (4) ~~L'éviction d'une `obs` perd les `obs` appliquées mais non stockées~~ : résolu par #239,
+le moteur retient, hors de la borne du cache, la dernière `obs` appliquée sans être stockée de
+chaque entité, et l'état rechargé en part. Ces entrées n'existent qu'après une révocation ; la
+purge de la tranche 7 (T7a) les supprimera. **Statut
 (D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` est en tranche 7.
 
 ---

@@ -8,8 +8,8 @@ use mx_ports::{LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, registry_enrolling, revocation_op, sealed, set, signer, ADMIN_SEED, REFERENCE_HLC,
-    REFERENCE_SEED,
+    name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at, ADMIN_SEED,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -123,4 +123,64 @@ fn revoking_an_author_does_not_load_all_their_entities_into_a_bounded_cache() {
     assert_eq!(small, large);
     assert!(!small.actions.is_empty());
     assert!(bounded.cached_states() <= 1);
+}
+
+const OTHER_SEED: [u8; 32] = [0x0c; 32];
+
+#[test]
+fn an_obs_applied_but_not_stored_survives_the_eviction_of_its_entity() {
+    let run = |capacity: Option<usize>| {
+        let keys = [
+            signer(REFERENCE_SEED).public_key(),
+            signer(OTHER_SEED).public_key(),
+        ];
+        let mut config = EngineConfig::default();
+        config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
+        let mut engine = Engine::new(
+            MemStore::new(),
+            signer([0x09; 32]),
+            registry_enrolling(&keys),
+            config,
+        );
+        let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+            let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+            engine
+                .handle(Event::FrameReceived {
+                    from: LinkId(7),
+                    frame,
+                    now: NOW,
+                })
+                .expect("réception")
+        };
+        let revoked_obs = obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xa0]);
+        let older_b = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 200, vec![0xb0]);
+        let oldest_c = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 100, vec![0xc0]);
+        let elsewhere = state_at(
+            OTHER_SEED,
+            REGISTER,
+            REFERENCE_HLC + 50,
+            vec![],
+            b"x".to_vec(),
+        );
+        let target = signer(REFERENCE_SEED).public_key();
+        let revocation = revocation_op(&target, 0, 2_000, Vec::new());
+        receive(&revoked_obs, REFERENCE_SEED);
+        receive(&revocation, ADMIN_SEED);
+        let b = receive(&older_b, OTHER_SEED);
+        receive(&elsewhere, OTHER_SEED);
+        let c = receive(&oldest_c, OTHER_SEED);
+        (b, c)
+    };
+    let (unbounded_b, unbounded_c) = run(None);
+    assert!(matches!(
+        unbounded_b.ingestions.as_slice(),
+        [mx_engine::Ingestion::AppliedNotStored(_)]
+    ));
+    let (bounded_b, bounded_c) = run(Some(1));
+    assert_eq!(bounded_b, unbounded_b);
+    assert_eq!(bounded_c, unbounded_c);
+    assert!(!bounded_c
+        .actions
+        .iter()
+        .any(|action| matches!(action, mx_engine::Action::Publish(_))));
 }

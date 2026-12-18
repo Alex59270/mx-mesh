@@ -117,7 +117,9 @@ pub struct EngineConfig {
     pub parents_retry_delay: Millis,
     /// Nombre maximal d'entités dont l'état fusionné reste en mémoire ; `None` pour aucune borne.
     /// Une entité évincée est reconstruite depuis le journal quand on en a de nouveau besoin :
-    /// la borne ne change aucun résultat.
+    /// la borne ne change aucun résultat. Hors borne, le moteur retient aussi, par entité `obs`,
+    /// la dernière `obs` appliquée sans être stockée : ces entrées n'existent qu'après une
+    /// révocation.
     pub state_cache_capacity: Option<NonZeroUsize>,
     /// Réglages d'admission d'un nœud contraint.
     pub admission: AdmissionConfig,
@@ -903,7 +905,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 if !self.outranked_only_by_revoked_obs(&op)? {
                     return Ok(Ingestion::AlreadyPresent(id));
                 }
-                let update = self.merged.fold(&self.store, &entity, &[op])?;
+                let update = self
+                    .merged
+                    .fold(&self.store, &entity, core::slice::from_ref(&op))?;
+                self.merged.keep_unstored(op);
                 actions.extend(update.map(Action::Publish));
                 Ok(Ingestion::AppliedNotStored(id))
             }
@@ -913,6 +918,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                     *count = count.saturating_add(1);
                 }
                 if let Some(op) = merged_op {
+                    self.merged.forget_unstored(&entity);
                     let update = self.merged.fold(&self.store, &entity, &[op])?;
                     actions.extend(update.map(Action::Publish));
                 }

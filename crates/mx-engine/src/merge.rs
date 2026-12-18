@@ -36,13 +36,23 @@ impl From<StateError<StoreError>> for EngineError {
 pub(crate) struct Merged {
     states: BTreeMap<EntityName, Cached>,
     capacity: Option<NonZeroUsize>,
-    tick: u64,
+    tick: Tick,
+    unstored: BTreeMap<EntityName, VerifiedOp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Tick(u64);
+
+impl Tick {
+    fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
 }
 
 #[derive(Debug)]
 struct Cached {
     state: EntityState,
-    last_used: u64,
+    last_used: Tick,
 }
 
 pub(crate) fn is_merged(entity: &EntityName) -> bool {
@@ -58,8 +68,39 @@ impl Merged {
         Self {
             states: BTreeMap::new(),
             capacity,
-            tick: 0,
+            tick: Tick(0),
+            unstored: BTreeMap::new(),
         }
+    }
+
+    fn evict_oldest(&mut self) -> bool {
+        let Some(oldest) = self
+            .states
+            .iter()
+            .min_by_key(|(_, cached)| cached.last_used)
+            .map(|(name, _)| name.clone())
+        else {
+            return false;
+        };
+        self.states.remove(&oldest).is_some()
+    }
+
+    /// Retient `op`, une `obs` appliquée sans être stockée, si elle est plus récente que celle
+    /// déjà retenue pour son entité.
+    pub(crate) fn keep_unstored(&mut self, op: VerifiedOp) {
+        let entity = op.op().id().clone();
+        let newer = self
+            .unstored
+            .get(&entity)
+            .is_none_or(|kept| op.op().hlc() > kept.op().hlc());
+        if newer {
+            self.unstored.insert(entity, op);
+        }
+    }
+
+    /// Oublie l'`obs` retenue de `entity` : une `obs` stockée plus récente la remplace.
+    pub(crate) fn forget_unstored(&mut self, entity: &EntityName) {
+        self.unstored.remove(entity);
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -74,7 +115,7 @@ impl Merged {
         registry: &Registry,
         entity: &EntityName,
     ) -> Result<(), EngineError> {
-        self.tick = self.tick.saturating_add(1);
+        self.tick = self.tick.next();
         if let Some(cached) = self.states.get_mut(entity) {
             cached.last_used = self.tick;
             return Ok(());
@@ -83,21 +124,17 @@ impl Merged {
             rebuild_state(store, Some(registry), entity)?
         } else {
             // Le port `Store` rend `AlreadyPresent` pour une `obs` plus ancienne que la dernière
-            // connue : toute `obs` appliquée est la plus récente, l'état vide suffit.
-            EntityState::new(entity).map_err(StateError::from)?
+            // connue : l'état part de la dernière `obs` appliquée sans être stockée, s'il y en a.
+            let mut state = EntityState::new(entity).map_err(StateError::from)?;
+            if let Some(op) = self.unstored.get(entity) {
+                if !registry.is_revoked_at(&op.op().author(), op.op().hlc()) {
+                    state.apply(&Entry::of(op), &JournalCausality(store))?;
+                }
+            }
+            state
         };
         if let Some(capacity) = self.capacity {
-            while self.states.len() >= capacity.get() {
-                let Some(oldest) = self
-                    .states
-                    .iter()
-                    .min_by_key(|(_, cached)| cached.last_used)
-                    .map(|(name, _)| name.clone())
-                else {
-                    break;
-                };
-                self.states.remove(&oldest);
-            }
+            while self.states.len() >= capacity.get() && self.evict_oldest() {}
         }
         self.states.insert(
             entity.clone(),
