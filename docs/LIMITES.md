@@ -476,14 +476,15 @@ reporté en T5 via `mx-sched`).
 
 ## L-16 : la révocation à horizon ne garde pas l'historique des `obs` et remplit le cache d'états
 
-**Constat.** Le journal ne garde que la dernière `obs` par entité (D-007), et `Store` ne sait pas
-supprimer. **Conséquence.** (1) L'état final après révocation ne dépend de l'ordre d'arrivée que
-pour les entités `state` : une `obs` honnête supplantée avant la révocation est perdue (D-138), et
-la propriété de révocation ne porte pas sur `obs`. (2) Une `obs` admise sous une `obs` révoquée est
-appliquée à l'état et publiée, mais absente du journal (`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et
-disparaît au redémarrage. (3) `recompute` charge dans le cache d'états toutes les entités de
-l'auteur révoqué, ce qui pèse sur la mémoire tant que le cache n'est pas borné (D-142, #239).
-**Statut (D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` est en tranche 7.
+**Constat.** Le journal ne garde que la dernière `obs` par entité (D-007), et `Store` ne sait
+pas supprimer. **Conséquence.** (1) L'état final après révocation ne dépend de l'ordre d'arrivée
+que pour les entités `state` : une `obs` honnête supplantée avant la révocation est perdue
+(D-138), et la propriété de révocation ne porte pas sur `obs`. (2) Une `obs` admise sous une
+`obs` révoquée est appliquée à l'état et publiée, mais absente du journal
+(`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et disparaît au
+redémarrage. (3) `recompute` charge dans le cache d'états toutes les entités de l'auteur
+révoqué, ce qui pèse sur la mémoire tant que le cache n'est pas borné (D-142, #239). **Statut
+(D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` est en tranche 7.
 
 ---
 

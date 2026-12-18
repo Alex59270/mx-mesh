@@ -8,7 +8,7 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, revocation_op, sealed, signer, state_at, ADMIN_SEED,
+    name, obs_at, registry_enrolling, revocation_op, sealed, signer, state_at, stored, ADMIN_SEED,
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -260,6 +260,11 @@ fn an_honest_obs_older_than_the_revoked_one_becomes_the_value() {
     let older = obs_at(OTHER_SEED, OBS, BASE + 70, vec![2]);
     let output = receive(&mut engine, &older, OTHER_SEED);
     assert_eq!(output.actions, vec![update(OBS, BASE + 70, vec![2])]);
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::AppliedNotStored(_)]
+    ));
+    assert_eq!(stored(engine.store()), 2);
 }
 
 #[test]

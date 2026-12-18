@@ -207,6 +207,9 @@ pub enum Action {
 #[non_exhaustive]
 pub enum Ingestion {
     Inserted(OpId),
+    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée : appliquée à l'état et
+    /// publiée, mais absente du journal, donc ni relayée ni réconciliée.
+    AppliedNotStored(OpId),
     AlreadyPresent(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
     /// parents ont été demandés au lien d'origine.
@@ -889,7 +892,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 }
                 let update = self.merged.fold(&self.store, &entity, &[op])?;
                 actions.extend(update.map(Action::Publish));
-                Ok(Ingestion::Inserted(id))
+                Ok(Ingestion::AppliedNotStored(id))
             }
             Inserted::New => {
                 if beyond_pull_cap {
