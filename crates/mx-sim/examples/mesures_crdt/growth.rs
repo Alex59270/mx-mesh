@@ -2,9 +2,8 @@
 //! nombre d'opérations. 3 nœuds sans liens, écritures concurrentes, livraison complète par
 //! injection dans `mx-sim` à chaque point de mesure.
 //!
-//! Marqueurs : `EntityState` n'expose pas sa taille. On reconstruit l'état d'une entité depuis le
-//! journal (comme `Merged::load`) et on compte les `OpId(` du rendu `Debug` : un `OpId` par ajout
-//! ou retrait que l'état retient. C'est un compte, pas des octets (voir docs/RESULTATS.md).
+//! État retenu : on reconstruit l'état d'une entité depuis le journal (comme `Merged::load`) et on
+//! lit `EntityState::retained_bytes` (voir docs/RESULTATS.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -180,7 +179,7 @@ fn deliver(sim: &mut Simulation, budget: usize) -> Result<(), String> {
 pub(crate) struct Row {
     pub(crate) live: f64,
     pub(crate) published: f64,
-    pub(crate) markers: f64,
+    pub(crate) state_bytes: f64,
     pub(crate) journal_ops: f64,
     pub(crate) journal_bytes: f64,
     pub(crate) payload_bytes: f64,
@@ -238,7 +237,7 @@ fn measure(sim: &Simulation) -> Result<[Row; 4], String> {
             }
             let state = EntityState::rebuild(&entity, ops.iter().map(Entry::of), &dag)
                 .map_err(|e| format!("{e:?}"))?;
-            row.markers += count(format!("{state:?}").matches("OpId(").count());
+            row.state_bytes += count(state.retained_bytes());
             let Some(snapshot) = state.snapshot() else {
                 continue;
             };
@@ -319,7 +318,7 @@ pub(crate) fn report(workload: Workload, seeds: u64) -> Result<(), String> {
             let label = |metric: &str| format!("{} {ty} N={ops:04} {metric}", workload.name());
             line(&label("vivants"), "él", &pick(|r| r.live));
             line(&label("état publié"), "o", &pick(|r| r.published));
-            line(&label("marqueurs retenus"), "ids", &pick(|r| r.markers));
+            line(&label("état retenu"), "o", &pick(|r| r.state_bytes));
             line(
                 &label("journal opérations"),
                 "ops",
@@ -340,9 +339,9 @@ pub(crate) fn report(workload: Workload, seeds: u64) -> Result<(), String> {
                     .collect()
             };
             line(
-                &label("marqueurs par vivant"),
-                "ids/él",
-                &ratio(|r| r.markers, |r| r.live),
+                &label("état retenu par vivant"),
+                "o/él",
+                &ratio(|r| r.state_bytes, |r| r.live),
             );
             line(
                 &label("journal o par opération"),
