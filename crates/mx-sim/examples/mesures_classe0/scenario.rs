@@ -9,10 +9,14 @@
 //! - `M_journal` : tas du journal seul, les mêmes opérations dans un `MemStore` ;
 //! - `M_moteur` : tas retenu par le moteur une fois le journal ôté (`M_stable` - `M_journal`) ;
 //! - `M_transitoire` : surplus passager du pic sur le tas retenu (`M_pic` - `M_stable`) ;
+//! - `M_recalc` : pic de tas de la seule révocation et de son recalcul, au-dessus de `M_stable` ;
 //! - `D_adm` : débit d'admission, trames admises par seconde de temps d'hôte ;
 //! - `T_adm` : durée d'admission d'une trame, `FrameReceived` plus sa part de `Tick` ;
 //! - `T_tick` : durée d'un `Tick` qui traite des trames en attente (classe 0 seulement) ;
-//! - `T_recalc` : durée de l'événement `FrameReceived` de la révocation, vérification comprise.
+//! - `T_recalc` : durée du pire événement du recalcul de révocation, vérification comprise : le
+//!   `FrameReceived` de la révocation sans budget de recalcul, sinon le plus long de cet
+//!   événement et des `Tick` qui étalent le recalcul ;
+//! - `N_attente` : nombre de `Tick` qu'attend la dernière entité recalculée (0 sans budget).
 
 #![expect(
     dead_code,
@@ -320,11 +324,31 @@ fn drain_timed(node: &mut Node, size: usize) -> Vec<Duration> {
     spent
 }
 
-/// Reçoit la révocation et rend `(durée de l'événement, actions publiées)` : `T_recalc`.
-pub(crate) fn revoke_timed(node: &mut Node, frame: Frame) -> (Duration, usize) {
+/// Reçoit la révocation puis, tant que des entités attendent leur recalcul, fait des `Tick`.
+pub(crate) fn revoke_timed(node: &mut Node, frame: Frame) -> Revocation {
     let started = Instant::now();
-    let published = receive(node, frame);
-    (started.elapsed(), published)
+    let mut published = receive(node, frame);
+    let mut worst = started.elapsed();
+    let mut ticks = 0;
+    while node.awaiting_recalc() > 0 {
+        let started = Instant::now();
+        published += tick(node);
+        worst = worst.max(started.elapsed());
+        ticks += 1;
+    }
+    Revocation {
+        worst,
+        published,
+        ticks,
+    }
+}
+
+/// Ce que coûte la révocation : le pire événement, les actions publiées en tout et les `Tick`
+/// du recalcul étalé.
+pub(crate) struct Revocation {
+    pub(crate) worst: Duration,
+    pub(crate) published: usize,
+    pub(crate) ticks: usize,
 }
 
 /// Journal seul : les mêmes opérations, ouvertes comme le moteur les ouvre (décodage de la trame
