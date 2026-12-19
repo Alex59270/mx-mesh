@@ -597,8 +597,8 @@ _À éviter_ : acquittement (réservé au proche en proche), ack
 
 **Facteur de garde** (k) :
 Nombre de gardiens distincts de l'auteur requis pour qu'une opération soit sécurisée, fixé
-par classe de données : `state` 2, opérations de registre 2, `obs` 0 par défaut. Un nœud qui
-déclare moins de gardiens que k ne démarre pas (D-054, D-159, D-164).
+par classe de données : `state` 2, opérations de registre 2, `obs` 0 par défaut. Un nœud doit
+déclarer au moins k gardiens (D-054, D-159, D-164).
 _À éviter_ : facteur de réplication
 
 **Sécurisée** (opération) :

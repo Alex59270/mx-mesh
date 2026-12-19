@@ -3714,7 +3714,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-054 et D-028
+  et précise D-159 ; complète D-028, D-051 et D-054
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -3737,7 +3737,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     lien vers le gardien n'est ouvert, et l'attente repart au `LinkUp` ; un gardien ne réémet
     pas ;
   - l'assemblage d'un nœud échoue, avec une erreur nommée, s'il déclare moins de gardiens que
-    `k` ; un petit réseau règle `k` explicitement (1 ou 0), en connaissance de L-3.
+    `k`, les gardiens déclarés en mode feuille ne comptant pas (D-165) ; un petit réseau règle `k` explicitement (1 ou 0), en connaissance de L-3.
 - **Alternatives écartées** : `OpId` complets de 32 o (2 à 3 opérations par accusé au palier 1) ;
   racine de lot dès la tranche 5 ; accusé sans HLC (accusés forgés après vol comptés) ; requête
   seule, sans action ; réémission par les gardiens aussi ; réémission toujours en `Routine` ;
