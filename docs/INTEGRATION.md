@@ -275,7 +275,7 @@ node.run().await?; // jusqu'à node.shutdown()
   entité donnée (une écriture locale est signée, stockée, admise et publiée en bloc, ou rejetée).
 - **Lectures déchirées (*torn reads*) entre entités distinctes** : séparer des données liées sur
   deux entités expose un lecteur à observer l'une sans l'autre, par différence de priorité
-  (`Flash` vs `Routine`, D-013) ou par réplication partielle (`AccessPolicy` en tranche 5, mode
+  (`Flash` vs `Routine`, D-013) ou par réplication partielle (`AccessPolicy` en tranche 5b, mode
   `leaf` classe 0).
 - **Mise en garde sur la concurrence** : même au sein d'une seule entité composite (comme une
   future `OR-map`, ticket `#237`), deux écritures concurrentes fusionnées clé par clé peuvent
@@ -298,7 +298,7 @@ node.run().await?; // jusqu'à node.shutdown()
   noms, D-138). Le retrait de l'état déjà fusionné est à suivre dans la tranche 4 : il fera
   qu'une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur** jusqu'à la
   prochaine `obs` admise, et que l'hôte reçoit ce changement (D-028, D-138). Reste ouvert :
-  qui a le droit d'écrire sous quel préfixe (`AccessPolicy`, tranche 5). D'ici là, toute clé
+  qui a le droit d'écrire sous quel préfixe (`AccessPolicy`, tranche 5b). D'ici là, toute clé
   enrôlée peut écrire partout : ne déployez pas hors d'un réseau de confiance.
 
 ### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)

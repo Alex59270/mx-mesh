@@ -30,7 +30,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 |---|---|---|---|---|
 | L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau ; **traitée** | 2 (gel du format) |
 | L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **parade lien T8** (D-134), E2E reporté T15 | 8, 15 |
-| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5** (`#89`, `#90`, D-135) | 3, 5 |
+| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5b** (`#89`, `#90`, D-135, D-161) | 3, 5b |
 | L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée, règle décidée** (D-137) | 2, 4 |
 | L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **mesurée en T4** (D-140), règle en T7a | 4, 7a |
 | L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
@@ -46,6 +46,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
 | L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) | 7a |
 | L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
+| L-19 | Après une révocation, l'hôte peut afficher une valeur révoquée pendant au plus `ceil(N / budget)` `Tick` | faible | nouvelle (cadrage T5) ; **acceptée** (D-162), mesurée en T5 | 5 |
+| L-20 | Un gardien mort sans être révoqué compte encore pour `k` | moyenne | nouvelle (cadrage T5) ; **acceptée** jusqu'à `mx-link` (D-164) | 5, 11 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -241,7 +243,7 @@ chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
    reste possible). D-027 a écarté le seuil pour toutes les révocations ; ce cas restreint
    n'a pas été évalué.
    L-3 ne bloque pas le gel (D-107). La forme du seuil (k révocations ordinaires, ou FROST,
-   signature Ed25519 standard de 64 o) est choisie au cadrage de la tranche 5 (D-113, #90) ;
+   signature Ed25519 standard de 64 o) est choisie au cadrage de la tranche 5b (D-113, D-161, #90) ;
    aucune des deux ne change le fil.
 2. Détection d'équivoque : plusieurs têtes concurrentes du même auteur sur la même entité
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
@@ -520,6 +522,26 @@ en v2 si un intégrateur le demande. Par ailleurs, la tenue sur classe 0 n'est m
 l'hôte, avec compilation croisée (`#241`) : elle reste à confirmer sur MCU réel. **Statut (D-158,
 2026-12-18) : acceptée en v1.**
 
+## L-19 : fenêtre de valeur périmée après une révocation (D-162)
+
+**Constat.** En classe 0, le recalcul après révocation est étalé : au plus `max_recalc_per_tick`
+entités par `Tick` (8 par défaut). **Conséquence.** Une entité de l'auteur révoqué qui n'a pas
+encore été recalculée garde, chez l'hôte, la valeur déjà publiée, qui peut contenir une écriture
+révoquée, pendant au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur). Aucune écriture
+révoquée n'est relayée pendant ce temps, et une entité touchée par un événement est recalculée
+d'abord. Le récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
+D-162. La durée réelle est une mesure de clôture de la tranche 5. **Statut (D-162, 2026-12-19) :
+acceptée.**
+
+## L-20 : un gardien mort sans être révoqué compte encore (D-164)
+
+**Constat.** La garde de la tranche 5 (`StaticPolicy`) ne détecte pas la mort d'un gardien : seul
+`mx-link` (tranche 11) suit la vie des voisins. **Conséquence.** Un accusé reçu d'un gardien
+détruit ensuite compte toujours : une opération peut être dite sécurisée alors qu'une seule copie
+survit hors de l'auteur. Parade en v1 : l'opérateur révoque la clé du gardien perdu ; ses accusés
+postérieurs à l'horizon tombent, l'opération redevient non sécurisée et l'auteur réémet vers les
+gardiens restants (D-164). **Statut (D-164, 2026-12-20) : acceptée jusqu'à la tranche 11.**
+
 ---
 
 ## Ce qui résiste
@@ -564,7 +586,7 @@ Pistes **explicitement écartées du périmètre v1** (D-154) :
 | Accusations locales MANET entre nœuds terrain | Vecteur trivial de déni de service et de partitionnement logique par vote de voisinage |
 | Signatures PQ à état (HSS-LMS / XMSS) | La capture, le clonage ou un crash flash brisent la sécurité (L-6, `FORMAT.md` §8) |
 | Invariants à coordination sélective (LoRe) / pré-allocation escrow | Exigent un schéma connu du cœur ou une coordination incompatible avec les partitions (D-061) |
-| Transactions atomiques multi-entités sur le fil | Bloquent sous réplication partielle (`AccessPolicy` T5 / `leaf`) ; cloisonnement par entité en v1 |
+| Transactions atomiques multi-entités sur le fil | Bloquent sous réplication partielle (`AccessPolicy` T5b / `leaf`) ; cloisonnement par entité en v1 |
 | Compression de contenu dynamique / dictionnaires de compression négociés | Coût CPU classe 0, fuites par taille sous AEAD (T8) et désynchronisation sous coupures (distincts de `NameDictionary` / `NameHint`, D-086, D-142) |
 | IETF OMP (`draft-patel-omp-proximity-mesh-00`) | Draft `-00` sans groupe de travail, inclut du routage (D-144) et rejette le registre ancré (D-026) |
 | Matter | Standard domotique IPv6/Thread hors cible DDIL ; la re-signature en passerelle casserait D-028 |

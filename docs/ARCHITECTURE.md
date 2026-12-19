@@ -112,7 +112,7 @@ Ce que l'architecture ajoute :
 | Classe | Sémantique | DAG causal | Perte | Garde |
 |---|---|---|---|---|
 | `obs` | dernière valeur par entité, ordre `(hlc, author, OpId)` ; fusionnable | non : `parents = []` (D-007) | acceptable | non |
-| `state` | CRDT par deltas (registre LWW, OR-Set, compteurs, maps) | oui, par entité | **jamais** | oui |
+| `state` | CRDT à opérations pures adossées au DAG : registre LWW à valeur opaque, OR-set et OR-map à ajout gagnant, type fixé par le préfixe du nom (D-139, D-150, D-155) ; compteurs reportés (D-060) | oui, par entité | **jamais** | oui |
 | `order` | réservée, interface vide | — | — | — |
 
 ### 3.4 Priorités
@@ -142,7 +142,7 @@ pour `Routine` (D-013).
     D-085) pour la résolution des formes compressées.
 - **Question ouverte (Q-1, reste)** : les droits par préfixe (`/t1/c42/...`). Le registre
   ne donne qu'une autorisation binaire par théâtre ; le port `AccessPolicy` est prévu à la
-  tranche 5. Le branchement du registre dans le moteur (rejet à la réception, retrait de la
+  tranche 5b (D-161). Le branchement du registre dans le moteur (rejet à la réception, retrait de la
   fusion CRDT) se fait aux tranches 3 à 5.
 
 ## 4. Architecture hexagonale
@@ -224,8 +224,8 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-registry` | registre de clés : enrôlements, révocations, horizon, empreinte 64 bits dans le nom (borne interne de 8 o sur le théâtre), requête d'autorisation (`is_authorized`) et candidats par empreinte d'auteur (`author_candidates`) (D-026 à D-029, D-074, D-085, D-098) | `mx-core`, `mx-crypto`, `thiserror` | existe ; tranches 1, 2 |
 | `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports`, `thiserror` | existe ; tranche 3 |
 | `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-core`, `mx-ports` | existe ; tranche 3 |
-| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt`, `thiserror` ; `mx-metrics` (6) ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
-| `mx-crdt` | état fusionné d'une entité : dernière valeur pour `obs`, registre LWW à valeur opaque pour `state`, mutations canoniques ; la relation causale lui est fournie par le trait `Causality`, il ne lit pas le journal ; ensembles et maps à suivre (D-139) ; recalcul en excluant un auteur révoqué à suivre (D-028, D-138) ; `#![no_std]` (D-142, D-149) | `mx-core`, `thiserror` | existe ; tranche 4 (en cours) |
+| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051). Depuis la tranche 4 : publication de l'état fusionné par `mx-crdt`, cache d'états borné à éviction LRU et reconstruction depuis le journal (D-142, D-160), recalcul immédiat après révocation à horizon et filtre de relais (D-138), action `Retract` (D-156) ; l'étalement du recalcul sur plusieurs `Tick` suit en tranche 5 (D-160) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt`, `thiserror` ; `mx-metrics` (6) ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
+| `mx-crdt` | état fusionné d'une entité : dernière valeur pour `obs` ; pour `state`, registre LWW à valeur opaque, OR-set et OR-map (valeurs LWW ou OR-set) à ajout gagnant, type fixé par le préfixe du nom (D-139, D-150, D-155) ; mutations canoniques ; la relation causale lui est fournie par le trait `Causality`, il ne lit pas le journal ; `#![no_std]` + `alloc` (D-149, D-158) | `mx-core`, `thiserror` | existe ; tranche 4 |
 | `mx-sched` | `Scheduler` : files par priorité stricte, réserve `Routine` (D-013), budget d'octets, coalescence `obs` ; en tranche 11, choix du lien par classe, fonction pure (D-053) | `mx-core`, `mx-ports` ; le PRD de la tranche 11 fixe où vit le type « état des liens » (D-053) | existe ; tranches 5, 11 |
 | `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » (T5) ; quotas et purge en T7a ; `ScoredPolicy` en T11 (D-054, D-133) | `mx-core`, `mx-ports` | existe ; tranches 5, 7a, 11 |
 | `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (D-066) ; `NaiveHeads`, ligne de base (D-056) | `mx-core`, `mx-ports` ; `negentropy` en test seulement | existe ; tranche 6 |
@@ -409,7 +409,7 @@ sequenceDiagram
   Note over E: forme compressée → résolution (dictionnaire, registre, journal, borne 16 essais)
   Note over E: classe order ou cellule _mx de l'hôte → rejet (D-011, D-029)
   Note over E: vérification stricte (verify_strict, unitaire ou une à une, mx-crypto)
-  Note over E: registre auteur autorisé à cet HLC (mx-registry) ; AccessPolicy (tranche 5)
+  Note over E: registre auteur autorisé à cet HLC (mx-registry) ; AccessPolicy (tranche 5b)
   Note over E: `obs` seulement : HLC ≤ maintenant + dérive max (D-137)
   alt parents absents
     Note over E: mise en attente, demande ciblée des parents
@@ -456,7 +456,7 @@ Les risques (R-1 à R-15), avec leur parade et leur tranche, sont suivis dans
 
 - **Q-1** (EN PARTIE FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
   (D-026 à D-029, registre en tranche 1) ; reste la politique d'accès par préfixe
-  (`AccessPolicy`, tranche 5). Voir 3.5.
+  (`AccessPolicy`, tranche 5b, D-161). Voir 3.5.
 - **Q-2a** (FERMÉE) : API publique d'HYDRIS. Protobuf sur gRPC (`projectqai/proto`) ;
   envoi d'entités via `WorldService.push` ; plugins TypeScript via `attach()` de
   `@projectqai/proto/device`. Sources : <https://projectqai.github.io/docs/developer> et
