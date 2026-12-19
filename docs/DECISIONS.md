@@ -1148,7 +1148,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
-- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153 et D-164
+- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164 et D-167
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -3686,7 +3686,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-163 : `mx-sched` en tranche 5 : trames composites, demandes de parents, amorçage par `_mx` et `NameHint`, pas de *duty-cycle*
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; précise
-  D-013, D-142 et D-152 ; complète D-147
+  D-013, D-142 et D-152 ; complète D-147 ; complétée par D-167
 - **Contexte** : `Scheduler` (`enqueue`, `next_frame(budget_bytes)`) est figé (D-051). La
   réflexion post-T3 (§B1, §B2, §B4) et D-130 proposent les trames composites, l'amorçage par
   `_mx` et une trame `NameHint` ; D-152 ouvre la question du *duty-cycle* avec cinq objections.
@@ -3714,7 +3714,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-028, D-051 et D-054
+  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -3785,3 +3785,26 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   un verdict Fort et Intégrable avant la tranche 6.
 - **Conséquences** : `docs/PLAN.md` (ligne 6) porte la porte ; les tranches 5 et 5b ne sont pas
   bloquées.
+
+## D-167 : ports de la tranche 5 : `Outgoing` devient une énumération, `CustodyPolicy` reçoit les accusés de garde
+
+- **Statut** : acceptée (2026-12-20, rédaction du PRD de la tranche 5, choix de l'utilisateur) ;
+  complète D-051, D-163 et D-164
+- **Contexte** : `Outgoing` ne porte qu'une opération : le port `Scheduler` ne peut pas ranger
+  par priorité les accusés de garde, les demandes de parents et les `NameHint` d'une trame
+  composite (D-163). `CustodyPolicy` n'a que `take_custody`, `on_ack` (acquittement de proche en
+  proche) et `due_for_retransmit` : rien pour l'accusé de garde ni pour la révocation d'un
+  gardien (D-164). `mx-ports` est figé ; un ajout passe par une décision (D-051).
+- **Décision** :
+  - `Outgoing` devient une énumération : opération, accusé de garde, demande de parents,
+    `NameHint`, chacun avec sa priorité ; `Scheduler` (`enqueue`, `promote`, `next_frame`) garde
+    sa forme et range tous ces éléments en priorité stricte dans la trame composite ;
+  - `CustodyPolicy` reçoit `is_secured` (D-054, D-164), `on_custody_ack(op, gardien, hlc)` et
+    `on_guardian_revoked(gardien, horizon)`, qui rend les opérations redevenues non sécurisées ;
+  - le moteur vérifie la signature de l'accusé et l'autorisation du gardien avant d'appeler le
+    port ; le port tient le compte des accusés par gardien et leur HLC.
+- **Alternatives écartées** : le moteur assemble la trame autour du `Scheduler` (la priorité se
+  déciderait en deux endroits) ; le moteur tient seul les accusés et le port ne reçoit que
+  `is_secured` (une `ScoredPolicy` en T11 ne pourrait pas s'en servir).
+- **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit les ports à la livraison ; les
+  implémentations existantes de `Scheduler` et `CustodyPolicy` (tests, `mx-sim`) suivent.
