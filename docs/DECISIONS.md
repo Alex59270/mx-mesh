@@ -3798,11 +3798,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - `Outgoing` devient une énumération : opération, accusé de garde, demande de parents,
     `NameHint`, chacun avec sa priorité ; `Scheduler` (`enqueue`, `promote`, `next_frame`) garde
-    sa forme et range tous ces éléments en priorité stricte dans la trame composite ;
+    sa forme et range tous ces éléments en priorité stricte dans la trame composite ; la
+    priorité vit à ce seul endroit et se teste à la couture du port `Scheduler` ;
   - `CustodyPolicy` reçoit `is_secured` (D-054, D-164), `on_custody_ack(op, gardien, hlc)` et
     `on_guardian_revoked(gardien, horizon)`, qui rend les opérations redevenues non sécurisées ;
   - le moteur vérifie la signature de l'accusé et l'autorisation du gardien avant d'appeler le
-    port ; le port tient le compte des accusés par gardien et leur HLC.
+    port ; le port tient le compte des accusés par gardien, leur HLC et l'horizon de révocation
+    de chaque gardien, qui écarte les accusés postérieurs.
 - **Alternatives écartées** : le moteur assemble la trame autour du `Scheduler` (la priorité se
   déciderait en deux endroits) ; le moteur tient seul les accusés et le port ne reçoit que
   `is_secured` (une `ScoredPolicy` en T11 ne pourrait pas s'en servir).
