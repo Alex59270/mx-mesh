@@ -3767,7 +3767,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `GLOSSARY.md` (« Nœud feuille ») ; la vérification de `k` (D-164) ne compte
   pas les gardiens déclarés qui sont feuilles.
 
-## D-166 : porte de la preuve du besoin : trois grilles de verdict avant le cadrage de la tranche 6
+## D-166 : porte de la preuve du besoin : trois entretiens comptés avant le cadrage de la tranche 6
 
 - **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143
 - **Contexte** : D-143 verse le résultat des entretiens au cadrage de la tranche 6 et, sans

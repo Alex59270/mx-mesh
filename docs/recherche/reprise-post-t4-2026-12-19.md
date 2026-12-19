@@ -91,7 +91,7 @@ recalcul ; `mx-sched` ; accusé de garde et sécurisation. Après une revue comp
 l'utilisateur (2026-12-20) : D-162 amende D-138 (valeur périmée bornée à `ceil(N / budget)`
 `Tick`, mesurée), défauts 8 en classe 0 et sans limite ailleurs ; bascule de voisin limitée au
 lien direct (D-163) ; réémission sans limite d'essais, suspendue sans lien, refus d'un `k`
-inatteignable (D-164) ; mode feuille comme réglage (D-165) ; porte de trois grilles P19 avant le
+inatteignable (D-164) ; mode feuille comme réglage (D-165) ; porte de trois entretiens P19 comptés avant le
 cadrage de la tranche 6 (D-166). Le PRD (`/to-spec`) et les tickets
 (`/to-tickets`, #275 en tête) suivent, après l'accord sur la PR documentaire.
 
