@@ -530,8 +530,9 @@ encore été recalculée garde, chez l'hôte, la valeur déjà publiée, qui peu
 révoquée, pendant au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur). Aucune écriture
 révoquée n'est relayée pendant ce temps, et une entité touchée par un événement est recalculée
 d'abord. Le récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
-D-162. La durée réelle est une mesure de clôture de la tranche 5. **Statut (D-162, 2026-12-19) :
-acceptée.**
+D-162. La durée réelle est une mesure de clôture de la tranche 5 : 8, 32 et 125 `Tick` pour 64,
+256 et 1 000 entités avec un budget de 8 (`docs/RESULTATS.md`, tranche 5, #275). **Statut (D-162,
+2026-12-19) : acceptée.**
 
 ## L-20 : un gardien mort sans être révoqué compte encore (D-164)
 
