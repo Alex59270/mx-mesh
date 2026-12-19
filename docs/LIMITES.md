@@ -30,7 +30,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 |---|---|---|---|---|
 | L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau ; **traitée** | 2 (gel du format) |
 | L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **parade lien T8** (D-134), E2E reporté T15 | 8, 15 |
-| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5** (`#89`, `#90`, D-135) | 3, 5 |
+| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5b** (`#89`, `#90`, D-135, D-161) | 3, 5b |
 | L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée, règle décidée** (D-137) | 2, 4 |
 | L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **mesurée en T4** (D-140), règle en T7a | 4, 7a |
 | L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
@@ -241,7 +241,7 @@ chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
    reste possible). D-027 a écarté le seuil pour toutes les révocations ; ce cas restreint
    n'a pas été évalué.
    L-3 ne bloque pas le gel (D-107). La forme du seuil (k révocations ordinaires, ou FROST,
-   signature Ed25519 standard de 64 o) est choisie au cadrage de la tranche 5 (D-113, #90) ;
+   signature Ed25519 standard de 64 o) est choisie au cadrage de la tranche 5b (D-113, D-161, #90) ;
    aucune des deux ne change le fil.
 2. Détection d'équivoque : plusieurs têtes concurrentes du même auteur sur la même entité
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
@@ -564,7 +564,7 @@ Pistes **explicitement écartées du périmètre v1** (D-154) :
 | Accusations locales MANET entre nœuds terrain | Vecteur trivial de déni de service et de partitionnement logique par vote de voisinage |
 | Signatures PQ à état (HSS-LMS / XMSS) | La capture, le clonage ou un crash flash brisent la sécurité (L-6, `FORMAT.md` §8) |
 | Invariants à coordination sélective (LoRe) / pré-allocation escrow | Exigent un schéma connu du cœur ou une coordination incompatible avec les partitions (D-061) |
-| Transactions atomiques multi-entités sur le fil | Bloquent sous réplication partielle (`AccessPolicy` T5 / `leaf`) ; cloisonnement par entité en v1 |
+| Transactions atomiques multi-entités sur le fil | Bloquent sous réplication partielle (`AccessPolicy` T5b / `leaf`) ; cloisonnement par entité en v1 |
 | Compression de contenu dynamique / dictionnaires de compression négociés | Coût CPU classe 0, fuites par taille sous AEAD (T8) et désynchronisation sous coupures (distincts de `NameDictionary` / `NameHint`, D-086, D-142) |
 | IETF OMP (`draft-patel-omp-proximity-mesh-00`) | Draft `-00` sans groupe de travail, inclut du routage (D-144) et rejette le registre ancré (D-026) |
 | Matter | Standard domotique IPv6/Thread hors cible DDIL ; la re-signature en passerelle casserait D-028 |

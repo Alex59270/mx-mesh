@@ -409,7 +409,7 @@ sequenceDiagram
   Note over E: forme compressée → résolution (dictionnaire, registre, journal, borne 16 essais)
   Note over E: classe order ou cellule _mx de l'hôte → rejet (D-011, D-029)
   Note over E: vérification stricte (verify_strict, unitaire ou une à une, mx-crypto)
-  Note over E: registre auteur autorisé à cet HLC (mx-registry) ; AccessPolicy (tranche 5)
+  Note over E: registre auteur autorisé à cet HLC (mx-registry) ; AccessPolicy (tranche 5b)
   Note over E: `obs` seulement : HLC ≤ maintenant + dérive max (D-137)
   alt parents absents
     Note over E: mise en attente, demande ciblée des parents
@@ -456,7 +456,7 @@ Les risques (R-1 à R-15), avec leur parade et leur tranche, sont suivis dans
 
 - **Q-1** (EN PARTIE FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
   (D-026 à D-029, registre en tranche 1) ; reste la politique d'accès par préfixe
-  (`AccessPolicy`, tranche 5). Voir 3.5.
+  (`AccessPolicy`, tranche 5b, D-161). Voir 3.5.
 - **Q-2a** (FERMÉE) : API publique d'HYDRIS. Protobuf sur gRPC (`projectqai/proto`) ;
   envoi d'entités via `WorldService.push` ; plugins TypeScript via `attach()` de
   `@projectqai/proto/device`. Sources : <https://projectqai.github.io/docs/developer> et

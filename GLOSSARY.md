@@ -367,6 +367,11 @@ empreinte n'en est un préfixe ni ne lui est égale. Chaque nœud le résout ave
 dictionnaire de noms.
 _À éviter_ : alias, index de nom, ID d'entité
 
+**Indice de nom** (`NameHint`) :
+Message qui associe un identifiant court de nom au nom complet ; le récepteur le vérifie en
+recalculant l'identifiant, sans faire confiance à l'émetteur (D-163).
+_À éviter_ : alias, annonce de nom
+
 **Dictionnaire de noms** (`NameDictionary`) :
 Table propre à un nœud, définie dans `mx-crypto`, de l'identifiant court de nom vers le nom
 complet ; elle ne contient que les noms des entités que le nœud reçoit, relaie ou écrit et
@@ -440,6 +445,12 @@ Bloc d'octets que mx remet au transport (`Transport::send`) ou reçoit de lui
 par l'étiquette de trame et contient des enveloppes, des messages de réconciliation ou des
 acquittements (D-046, D-047).
 _À éviter_ : paquet, datagramme, message ; trame seule pour désigner la trame de lien
+
+**Trame composite** :
+Trame qui réunit plusieurs opérations unitaires, accusés de garde et demandes de parents,
+rangés par priorité jusqu'au budget de trame. Ce n'est pas un lot : chaque opération garde sa
+propre signature (D-163).
+_À éviter_ : lot, paquet groupé
 
 **Budget de trame** (`transport.frame_bytes`, `budget_bytes`) :
 Taille maximale d'une trame, en octets, **en-têtes de transport non compris** : 200 o dans
@@ -567,24 +578,31 @@ pas accusé de garde (D-054).
 _À éviter_ : ack, accusé (seul)
 
 **Gardien** :
-Nœud qui a accepté de conserver une opération `state` et l'a confirmé par un accusé de
-garde. Déclaré par configuration (`StaticPolicy`, tranche 5), puis choisi par score
-(`ScoredPolicy`, tranche 11) (D-054, D-133).
+Nœud, distinct de l'auteur, qui a accepté de conserver une opération `state` et l'a confirmé
+par un accusé de garde. Déclaré par configuration (`StaticPolicy`, tranche 5), puis choisi par
+score (`ScoredPolicy`, tranche 11). Un nœud feuille n'est jamais gardien (D-054, D-131, D-133,
+D-159).
 _À éviter_ : custodian, dépositaire, réplique
 
+**Nœud feuille** (`leaf`) :
+Nœud de classe 0 qui ne garde ni ne relaie les opérations des autres (D-131).
+_À éviter_ : client, nœud passif
+
 **Accusé de garde** :
-Message signé par un gardien, qui confirme la garde d'une ou plusieurs opérations (liste
-d'`OpId` ou racine de lot) ; distinct de l'acquittement de proche en proche (D-054).
+Message signé et horodaté (HLC) par un gardien, qui confirme la garde d'une ou plusieurs
+opérations désignées par préfixe ; distinct de l'acquittement de proche en proche. Un accusé
+postérieur à l'horizon de révocation de son gardien ne compte pas (D-054, D-164).
 _À éviter_ : acquittement (réservé au proche en proche), ack
 
 **Facteur de garde** (k) :
-Nombre de gardiens requis pour qu'une opération soit sécurisée, fixé par classe : `state`
+Nombre de gardiens distincts de l'auteur requis pour qu'une opération soit sécurisée, fixé par classe : `state`
 2, opérations de registre 2, `obs` 0 par défaut (D-054).
 _À éviter_ : facteur de réplication
 
 **Sécurisée** (opération) :
-Opération dont k gardiens ont confirmé la garde par accusé. Seule une opération `state`
-sécurisée peut être purgée (D-054).
+Opération dont k gardiens ont confirmé la garde par un accusé qui compte. Une révocation de
+gardien peut la rendre de nouveau non sécurisée. Seule une opération `state` sécurisée peut
+être purgée (D-054, D-164).
 _À éviter_ : répliquée, persistée, validée
 
 **Quota** :
@@ -715,6 +733,12 @@ HLC porté par une révocation : les opérations de la clé d'HLC inférieur ou 
 valides, les autres sont rejetées partout. Plusieurs révocations : le plus petit horizon
 l'emporte (D-028).
 _À éviter_ : date de révocation, date de coupure
+
+**Entité en attente de recalcul** :
+Entité d'un auteur révoqué dont l'état n'a pas encore été recalculé sans ses écritures
+postérieures à l'horizon. Elle est recalculée avant tout usage, sinon au fil des `Tick`
+(D-162).
+_À éviter_ : entité sale, entité invalide
 
 **Coupure totale** :
 Révocation d'horizon 0 : aucune opération de la clé ne reste valide, y compris une
