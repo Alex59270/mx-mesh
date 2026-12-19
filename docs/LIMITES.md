@@ -46,6 +46,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
 | L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) | 7a |
 | L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
+| L-19 | Après une révocation, l'hôte peut afficher une valeur révoquée pendant au plus `ceil(N / budget)` `Tick` | faible | nouvelle (cadrage T5) ; **acceptée** (D-162), mesurée en T5 | 5 |
+| L-20 | Un gardien mort sans être révoqué compte encore pour `k` | moyenne | nouvelle (cadrage T5) ; **acceptée** jusqu'à `mx-link` (D-164) | 5, 11 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -519,6 +521,26 @@ d'`extern crate alloc` (D-129, D-131). **Conséquence.** Un microcontrôleur san
 en v2 si un intégrateur le demande. Par ailleurs, la tenue sur classe 0 n'est mesurée que sur
 l'hôte, avec compilation croisée (`#241`) : elle reste à confirmer sur MCU réel. **Statut (D-158,
 2026-12-18) : acceptée en v1.**
+
+## L-19 : fenêtre de valeur périmée après une révocation (D-162)
+
+**Constat.** En classe 0, le recalcul après révocation est étalé : au plus `max_recalc_per_tick`
+entités par `Tick` (8 par défaut). **Conséquence.** Une entité de l'auteur révoqué qui n'a pas
+encore été recalculée garde, chez l'hôte, la valeur déjà publiée, qui peut contenir une écriture
+révoquée, pendant au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur). Aucune écriture
+révoquée n'est relayée pendant ce temps, et une entité touchée par un événement est recalculée
+d'abord. Le récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
+D-162. La durée réelle est une mesure de clôture de la tranche 5. **Statut (D-162, 2026-12-19) :
+acceptée.**
+
+## L-20 : un gardien mort sans être révoqué compte encore (D-164)
+
+**Constat.** La garde de la tranche 5 (`StaticPolicy`) ne détecte pas la mort d'un gardien : seul
+`mx-link` (tranche 11) suit la vie des voisins. **Conséquence.** Un accusé reçu d'un gardien
+détruit ensuite compte toujours : une opération peut être dite sécurisée alors qu'une seule copie
+survit hors de l'auteur. Parade en v1 : l'opérateur révoque la clé du gardien perdu ; ses accusés
+postérieurs à l'horizon tombent, l'opération redevient non sécurisée et l'auteur réémet vers les
+gardiens restants (D-164). **Statut (D-164, 2026-12-20) : acceptée jusqu'à la tranche 11.**
 
 ---
 

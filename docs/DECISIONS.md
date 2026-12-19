@@ -3680,8 +3680,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   entités de l'auteur (rafale d'actions, valeurs effacées sans écriture révoquée) ; budget seul,
   sans priorité à la demande.
 - **Conséquences** : la durée d'attente maximale est une mesure de clôture de la tranche 5
-  (D-161) ; `docs/INTEGRATION.md` signale la valeur périmée à la livraison de #275 ; le
-  compteur rejoint `mx-metrics` en tranche 6.
+  (D-161) ; `docs/LIMITES.md` ajoute L-19 ; `docs/INTEGRATION.md` signale la valeur périmée à la
+  livraison de #275 ; le compteur rejoint `mx-metrics` en tranche 6.
 
 ## D-163 : `mx-sched` en tranche 5 : trames composites, demandes de parents, amorçage par `_mx` et `NameHint`, pas de *duty-cycle*
 
@@ -3735,7 +3735,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     exponentielle et aléa (D-141) ; l'intervalle est plafonné par classe, le nombre d'essais
     n'est **pas limité** (« `state` jamais perdu ») ; la réémission est suspendue tant qu'aucun
     lien vers le gardien n'est ouvert, et l'attente repart au `LinkUp` ; un gardien ne réémet
-    pas ;
+    pas ; les réémissions de garde partagent un **budget d'octets par fenêtre de `Tick`**, réglable
+    par classe (bas en classe 0) : au-delà, elles attendent la fenêtre suivante, sans état
+    terminal, ce qui borne l'énergie sans abandonner une opération ;
+  - en cours de vie, un gardien révoqué perd ses accusés postérieurs à son horizon ; l'opération
+    redevient non sécurisée et l'auteur réémet vers les gardiens restants ; si moins de `k`
+    gardiens valides restent, le moteur expose un état « `k` inatteignable » à l'hôte, sans
+    s'arrêter ; la mort d'un gardien non révoqué n'est pas détectée avant `mx-link` (T11, L-20) ;
   - l'assemblage d'un nœud échoue, avec une erreur nommée, s'il déclare moins de gardiens que
     `k`, les gardiens déclarés en mode feuille ne comptant pas (D-165) ; un petit réseau règle
     `k` explicitement (1 ou 0), en connaissance de L-3.
@@ -3745,7 +3751,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   gardien opportuniste de repli (avec `ScoredPolicy`, T11).
 - **Conséquences** : à la livraison, `docs/FORMAT.md` décrit la trame d'accusé, `docs/SECURITE.md`
   cite la règle d'horizon des accusés et `docs/INTEGRATION.md` décrit `Secured`, `Unsecured` et
-  le refus d'un `k` inatteignable.
+  le refus d'un `k` inatteignable ; `docs/LIMITES.md` ajoute L-20.
 
 ## D-165 : le mode feuille est un réglage, actif par défaut dans le profil de classe 0
 
@@ -3768,9 +3774,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   preuve, écrit que la suite reste justifiée par la recherche seule. Au 2026-12-20, aucun
   entretien n'est tenu ; le kit est prêt (`docs/recherche/p19-kit-2026-12-19/`). La tranche 5
   démarre sans preuve, risque assumé (D-161).
-- **Décision** : le cadrage de la tranche 6 ne commence qu'avec **au moins trois grilles de
-  verdict remplies** (`grille-verdict.md`), quel qu'en soit le verdict. Sans elles, le cadrage
-  attend, sauf décision explicite de l'utilisateur de passer outre, écrite dans une `D-NNN`.
+- **Décision** : le cadrage de la tranche 6 ne commence qu'avec **au moins trois entretiens
+  comptés**, quel qu'en soit le verdict. Un entretien compte s'il est un échange synchrone d'au
+  moins 30 minutes avec un opérateur ou un intégrateur civil (ni vendeur, ni proche du projet),
+  d'une organisation distincte des autres, avec la grille de verdict (`grille-verdict.md`)
+  remplie et sa ligne de `suivi.md` renseignée. Si le compte est inférieur à trois à la clôture
+  de la tranche 5b, le cadrage de la tranche 6 ne démarre pas, et l'utilisateur choisit par une
+  `D-NNN` : attendre, ou passer outre en l'écrivant.
 - **Alternatives écartées** : garder D-143 tel quel (la tranche 6 démarre sans entretien) ; exiger
   un verdict Fort et Intégrable avant la tranche 6.
 - **Conséquences** : `docs/PLAN.md` (ligne 6) porte la porte ; les tranches 5 et 5b ne sont pas

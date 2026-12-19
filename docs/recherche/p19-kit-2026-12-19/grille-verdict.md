@@ -3,6 +3,14 @@
 Remplie juste après chaque entretien, une copie par organisation. Le verdict agrégé va au
 cadrage de la tranche 6 (D-143).
 
+## Ce qui compte comme entretien (D-166)
+
+Un échange synchrone d'au moins 30 minutes avec un opérateur ou un intégrateur civil (ni
+vendeur, ni proche du projet), d'une organisation distincte des autres, avec cette grille remplie
+et sa ligne de `suivi.md` renseignée. Il en faut au moins trois avant le cadrage de la tranche 6 ;
+sous trois à la clôture de la tranche 5b, l'utilisateur décide par une `D-NNN` d'attendre ou de
+passer outre.
+
 ## Besoin : Fort / Moyen / Faible
 
 | Verdict | Règle |
