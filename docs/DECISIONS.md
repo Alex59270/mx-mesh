@@ -3737,7 +3737,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     lien vers le gardien n'est ouvert, et l'attente repart au `LinkUp` ; un gardien ne réémet
     pas ;
   - l'assemblage d'un nœud échoue, avec une erreur nommée, s'il déclare moins de gardiens que
-    `k`, les gardiens déclarés en mode feuille ne comptant pas (D-165) ; un petit réseau règle `k` explicitement (1 ou 0), en connaissance de L-3.
+    `k`, les gardiens déclarés en mode feuille ne comptant pas (D-165) ; un petit réseau règle
+    `k` explicitement (1 ou 0), en connaissance de L-3.
 - **Alternatives écartées** : `OpId` complets de 32 o (2 à 3 opérations par accusé au palier 1) ;
   racine de lot dès la tranche 5 ; accusé sans HLC (accusés forgés après vol comptés) ; requête
   seule, sans action ; réémission par les gardiens aussi ; réémission toujours en `Routine` ;
