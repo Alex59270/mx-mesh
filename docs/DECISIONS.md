@@ -1148,7 +1148,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
-- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153
+- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153 et D-164
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -2853,7 +2853,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; précisée par D-142
+  D-158 ; précisée par D-142 et D-165
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3057,7 +3057,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-138 : révocation à horizon en tranche 4 : `obs` sans valeur après retrait, aucun relais d'écriture révoquée
 
 - **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-028 ; complétée par
-  D-151 et D-160 ; précisée par D-162
+  D-151 et D-160 ; amendée par D-162
 - **Contexte** : le recalcul après révocation (D-028) arrive en tranche 4. Le store mémoire ne
   garde que la dernière `obs` par entité (D-007, #191) : si son auteur est révoqué au-delà de son
   horizon, l'`obs` honnête précédente n'existe plus. Par ailleurs, `answer` renvoie des
@@ -3162,7 +3162,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-143 : preuve du besoin menée en parallèle des tranches 4 et 5, avant le cadrage de la tranche 6
 
-- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complétée par D-161
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complétée par D-161 ; amendée par
+  D-166
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P19, note N1) trouve un
   substitut ouvert au pilote 1 (Meshtastic avec son TAKPacket-SDK sous GPL-3.0, CoT compressé
   sous un plafond de 225 o) ;
@@ -3638,7 +3639,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     `obs` ; (3) pire `Tick` de recalcul et pic de tas, indépendants du nombre d'entités de l'auteur
     révoqué ; (4) octets d'accusé de garde par opération sécurisée, `k = 2` ; (5) les grandeurs de
     #241 sur une carte Cortex-M4F (nRF52840-DK), et en option un ESP32-C3, mesurées par
-    l'utilisateur. Le coût selon `k = 1, 2, 3` reste en tranche 6 (D-054).
+    l'utilisateur ; (6) durée maximale d'attente d'une entité après révocation (D-162), en `Tick`
+    et en secondes à la période de `Tick` de la classe 0, pour 64, 256 et 1 000 entités, sur
+    l'hôte et sur carte. Le coût selon `k = 1, 2, 3` reste en tranche 6 (D-054) ;
+  - `expires_at` (tranche 5b) ne contraint pas `mx-sched`, qui ne lit pas le contenu de `_mx`.
 - **Alternatives écartées** : une seule tranche 5 (PRD d'une vingtaine de tickets) ; l'accès et
   l'administration avant l'ordonnanceur (`leaf`, `_mx` au `LinkUp` et `NameHint` en dépendent) ;
   #283 hors des critères de clôture.
@@ -3648,8 +3652,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-162 : étalement du recalcul de révocation : budget en entités par `Tick`, priorité à la demande
 
-- **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; précise
-  D-138 et D-160
+- **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; amende
+  D-138 ; précise D-160
 - **Contexte** : en classe 0, le recalcul immédiat après révocation coûte 126 ms pour 1 000
   entités sur l'hôte, avec un pic de tas d'environ 2,2 Ko par entité (#241, `docs/RESULTATS.md`).
   #275 doit l'étaler. Pendant l'étalement, une entité pas encore recalculée garde un état publié
@@ -3660,6 +3664,14 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     d'entités de l'auteur ;
   - une entité **en attente de recalcul** touchée par un événement (admission, lecture, émission)
     est recalculée avant usage, hors budget ; les autres le sont au fil des `Tick` ;
+  - valeurs par défaut : **8** entités par `Tick` en classe 0 (cache de 8, D-160 ; environ 18 Ko
+    de tas passager) ; **aucune limite** dans les autres classes, qui gardent le recalcul
+    immédiat de la tranche 4 ; la mesure de #283 peut corriger ces valeurs ;
+  - une entité attend au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur révoqué) ;
+    pendant l'attente, l'hôte garde la valeur déjà publiée, qui peut contenir une écriture
+    révoquée, mais aucune écriture révoquée n'est relayée. C'est l'amendement de D-138 : la
+    promesse « ne jamais afficher une valeur révoquée » (récit 19 du PRD #229) devient « ne plus
+    l'afficher après au plus `ceil(N / budget)` `Tick` » ;
   - le moteur expose le nombre d'entités en attente de recalcul ;
   - l'état final ne dépend ni du budget ni de l'ordre des `Tick` (test de propriété de D-140
     rejoué avec un budget minimal).
@@ -3667,8 +3679,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   budget en temps (non déterministe en simulation) ; `Action::Retract` immédiat de toutes les
   entités de l'auteur (rafale d'actions, valeurs effacées sans écriture révoquée) ; budget seul,
   sans priorité à la demande.
-- **Conséquences** : l'hôte peut voir l'état périmé d'une entité en attente pendant quelques
-  `Tick` ; `docs/INTEGRATION.md` le signale ; le compteur rejoint `mx-metrics` en tranche 6.
+- **Conséquences** : la durée d'attente maximale est une mesure de clôture de la tranche 5
+  (D-161) ; `docs/INTEGRATION.md` signale la valeur périmée à la livraison de #275 ; le
+  compteur rejoint `mx-metrics` en tranche 6.
 
 ## D-163 : `mx-sched` en tranche 5 : trames composites, demandes de parents, amorçage par `_mx` et `NameHint`, pas de *duty-cycle*
 
@@ -3684,7 +3697,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     parents, rangés par priorité jusqu'au budget d'octets de la trame ; aucun lot (D-147) ; un
     `Flash` n'attend jamais le remplissage d'une trame ;
   - demandes de parents : budget par pair (L-13), priorité héritée de l'opération qui attend, et
-    **bascule vers un autre voisin** après 3 échecs sur le même (réglable par classe) ;
+    **bascule vers un autre voisin** après 3 échecs sur le même (réglable par classe) : un autre
+    pair joignable par un lien direct ouvert, sans multi-sauts ni table de routage (D-053 reste
+    entier) ;
   - au `LinkUp`, échange de l'empreinte du registre puis synchronisation de `_mx` en `Flash` ;
   - trame **`NameHint`** : `ShortNameId` (8 o) et nom complet, auto-certifiante (le récepteur
     recalcule l'identifiant court), décrite dans `docs/FORMAT.md` §11, hors de l'enveloppe gelée ;
@@ -3693,8 +3708,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     d'octets qu'il passe à `next_frame`.
 - **Alternatives écartées** : une opération par trame ; `NameHint` reporté en tranche 6 ; pas de
   bascule de voisin avant `mx-link` (T11) ; un seau de temps d'antenne dans `mx-sched`.
-- **Conséquences** : `docs/FORMAT.md` décrit la trame composite et `NameHint` ; L-13 se ferme à la
-  livraison ; le délai `Flash` se mesure à la couture `Scheduler` (D-161).
+- **Conséquences** : `docs/FORMAT.md` décrit la trame composite et `NameHint` à la livraison ;
+  L-13 se ferme à la livraison ; le délai `Flash` se mesure à la couture `Scheduler` (D-161).
 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
@@ -3717,10 +3732,45 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     `is_secured` (D-054, décision de port au sens de D-051) ;
   - l'auteur réémet une opération non sécurisée vers les gardiens déclarés qui ne l'ont pas
     accusée, **à la priorité propre de l'opération** (avec l'héritage de D-013), avec attente
-    exponentielle et aléa (D-141) et un plafond par classe ; un gardien ne réémet pas.
+    exponentielle et aléa (D-141) ; l'intervalle est plafonné par classe, le nombre d'essais
+    n'est **pas limité** (« `state` jamais perdu ») ; la réémission est suspendue tant qu'aucun
+    lien vers le gardien n'est ouvert, et l'attente repart au `LinkUp` ; un gardien ne réémet
+    pas ;
+  - l'assemblage d'un nœud échoue, avec une erreur nommée, s'il déclare moins de gardiens que
+    `k` ; un petit réseau règle `k` explicitement (1 ou 0), en connaissance de L-3.
 - **Alternatives écartées** : `OpId` complets de 32 o (2 à 3 opérations par accusé au palier 1) ;
   racine de lot dès la tranche 5 ; accusé sans HLC (accusés forgés après vol comptés) ; requête
   seule, sans action ; réémission par les gardiens aussi ; réémission toujours en `Routine` ;
   gardien opportuniste de repli (avec `ScoredPolicy`, T11).
-- **Conséquences** : `docs/FORMAT.md` décrit la trame d'accusé ; `docs/SECURITE.md` cite la règle
-  d'horizon des accusés ; `docs/INTEGRATION.md` décrit `Secured` et `Unsecured`.
+- **Conséquences** : à la livraison, `docs/FORMAT.md` décrit la trame d'accusé, `docs/SECURITE.md`
+  cite la règle d'horizon des accusés et `docs/INTEGRATION.md` décrit `Secured`, `Unsecured` et
+  le refus d'un `k` inatteignable.
+
+## D-165 : le mode feuille est un réglage, actif par défaut dans le profil de classe 0
+
+- **Statut** : acceptée (2026-12-20, cadrage de la tranche 5, choix de l'utilisateur) ; précise
+  D-131
+- **Contexte** : D-131 écrit « Classe 0 (MCU) en mode feuille (`leaf`, `custodian = false`,
+  `relay = false`) ». On peut y lire qu'une classe 0 est toujours feuille, et seule à l'être.
+- **Décision** : une classe matérielle est un jeu de valeurs par défaut ; le mode feuille est un
+  réglage du moteur, actif par défaut dans le profil de classe 0, désactivable, et disponible
+  dans toute classe (un téléphone sur batterie, par exemple). Un nœud feuille ne garde ni ne
+  relaie les opérations des autres, et ne compte pas comme gardien.
+- **Alternative écartée** : lier le mode feuille à la classe 0.
+- **Conséquences** : `GLOSSARY.md` (« Nœud feuille ») ; la vérification de `k` (D-164) ne compte
+  pas les gardiens déclarés qui sont feuilles.
+
+## D-166 : porte de la preuve du besoin : trois grilles de verdict avant le cadrage de la tranche 6
+
+- **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143
+- **Contexte** : D-143 verse le résultat des entretiens au cadrage de la tranche 6 et, sans
+  preuve, écrit que la suite reste justifiée par la recherche seule. Au 2026-12-20, aucun
+  entretien n'est tenu ; le kit est prêt (`docs/recherche/p19-kit-2026-12-19/`). La tranche 5
+  démarre sans preuve, risque assumé (D-161).
+- **Décision** : le cadrage de la tranche 6 ne commence qu'avec **au moins trois grilles de
+  verdict remplies** (`grille-verdict.md`), quel qu'en soit le verdict. Sans elles, le cadrage
+  attend, sauf décision explicite de l'utilisateur de passer outre, écrite dans une `D-NNN`.
+- **Alternatives écartées** : garder D-143 tel quel (la tranche 6 démarre sans entretien) ; exiger
+  un verdict Fort et Intégrable avant la tranche 6.
+- **Conséquences** : `docs/PLAN.md` (ligne 6) porte la porte ; les tranches 5 et 5b ne sont pas
+  bloquées.

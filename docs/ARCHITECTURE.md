@@ -142,7 +142,7 @@ pour `Routine` (D-013).
     D-085) pour la résolution des formes compressées.
 - **Question ouverte (Q-1, reste)** : les droits par préfixe (`/t1/c42/...`). Le registre
   ne donne qu'une autorisation binaire par théâtre ; le port `AccessPolicy` est prévu à la
-  tranche 5. Le branchement du registre dans le moteur (rejet à la réception, retrait de la
+  tranche 5b (D-161). Le branchement du registre dans le moteur (rejet à la réception, retrait de la
   fusion CRDT) se fait aux tranches 3 à 5.
 
 ## 4. Architecture hexagonale

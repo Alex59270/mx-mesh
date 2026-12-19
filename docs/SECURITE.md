@@ -93,7 +93,7 @@ que mx fait, ce qui est reporté.
   En T5b : port `AccessPolicy` avec droits par préfixe propagés de façon convergente dans `_mx`
   (bloquant avant tout déploiement hors réseau de confiance).
 - **Reporté.** Port et règles `AccessPolicy` (tranche 5b, D-161).
-- **Statut.** Partiellement traitée ; bloquant avant déploiement (tranche 5).
+- **Statut.** Partiellement traitée ; bloquant avant déploiement (tranche 5b, D-161).
 
 ## M-7 : signes de vie et sondes indirectes non authentifiés (R-14 ; D-053, D-064)
 
@@ -140,7 +140,7 @@ que mx fait, ce qui est reporté.
   alerte métrique (sans bannissement automatique pour éviter les faux positifs après perte RAM)
   et plafond souple de 8 à 16 têtes concurrentes non fusionnées par auteur et par entité.
 - **Reporté.** Preuve transmissible et plafond de têtes par auteur/entité (`#89`, tranche 5b).
-- **Statut.** Partiellement traitée (détection T3) ; plafond et preuve planifiés en T5.
+- **Statut.** Partiellement traitée (détection T3) ; plafond et preuve planifiés en T5b (D-161).
 
 ## M-11 : contournement de `VerifiedOp::assume_verified` et limites des hooks d'outillage (L-10 à L-12 ; D-025)
 

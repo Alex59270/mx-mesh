@@ -585,7 +585,8 @@ D-159).
 _À éviter_ : custodian, dépositaire, réplique
 
 **Nœud feuille** (`leaf`) :
-Nœud de classe 0 qui ne garde ni ne relaie les opérations des autres (D-131).
+Nœud qui ne garde ni ne relaie les opérations des autres. C'est un réglage, actif par défaut
+dans le profil de classe 0 et possible dans toute classe matérielle (D-131, D-165).
 _À éviter_ : client, nœud passif
 
 **Accusé de garde** :
@@ -595,8 +596,9 @@ postérieur à l'horizon de révocation de son gardien ne compte pas (D-054, D-1
 _À éviter_ : acquittement (réservé au proche en proche), ack
 
 **Facteur de garde** (k) :
-Nombre de gardiens distincts de l'auteur requis pour qu'une opération soit sécurisée, fixé par classe : `state`
-2, opérations de registre 2, `obs` 0 par défaut (D-054).
+Nombre de gardiens distincts de l'auteur requis pour qu'une opération soit sécurisée, fixé
+par classe de données : `state` 2, opérations de registre 2, `obs` 0 par défaut. Un nœud qui
+déclare moins de gardiens que k ne démarre pas (D-054, D-159, D-164).
 _À éviter_ : facteur de réplication
 
 **Sécurisée** (opération) :

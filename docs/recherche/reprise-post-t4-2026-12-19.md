@@ -87,7 +87,12 @@ envoyé : l'envoi revient à l'utilisateur.
 ## 7. Cadrage T5
 
 D-161 à D-164 (acceptées le 2026-12-19) : découpage T5 / T5b et mesures de clôture ; étalement du
-recalcul ; `mx-sched` ; accusé de garde et sécurisation. Le PRD (`/to-spec`) et les tickets
+recalcul ; `mx-sched` ; accusé de garde et sécurisation. Après une revue complémentaire de
+l'utilisateur (2026-12-20) : D-162 amende D-138 (valeur périmée bornée à `ceil(N / budget)`
+`Tick`, mesurée), défauts 8 en classe 0 et sans limite ailleurs ; bascule de voisin limitée au
+lien direct (D-163) ; réémission sans limite d'essais, suspendue sans lien, refus d'un `k`
+inatteignable (D-164) ; mode feuille comme réglage (D-165) ; porte de trois grilles P19 avant le
+cadrage de la tranche 6 (D-166). Le PRD (`/to-spec`) et les tickets
 (`/to-tickets`, #275 en tête) suivent, après l'accord sur la PR documentaire.
 
 ## 8. En attente d'un arbitrage de l'utilisateur

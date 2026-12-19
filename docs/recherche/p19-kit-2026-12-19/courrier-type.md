@@ -23,7 +23,8 @@ En cinq lignes, ce que `mx` fait déjà (mesuré, `docs/RESULTATS.md` du dépôt
 
 1. chaque donnée est signée par l'appareil qui l'écrit ;
 2. deux équipes qui ont travaillé séparément retrouvent le même état à la reconnexion, sans
-   serveur central, y compris quand leurs horloges ont dérivé ;
+   serveur central, même quand leurs horloges ne sont pas synchronisées (testé jusqu'à une
+   heure d'écart en simulation) ;
 3. un appareil perdu ou volé peut être révoqué hors ligne, et ses écritures après la perte sont
    retirées de l'état de chaque appareil qui reçoit la révocation ;
 4. une modification courante coûte quelques centaines d'octets sur le fil ;
