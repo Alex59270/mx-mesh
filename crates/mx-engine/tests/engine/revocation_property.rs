@@ -216,10 +216,11 @@ fn host_view(
             }
         }
     }
-    while budget.is_some() && engine.awaiting_recalc() > 0 {
+    for _ in 0..2 {
         let output = engine.handle(Event::Tick { now: NOW }).expect("tick");
         apply_to_view(&mut view, output.actions);
     }
+    assert_eq!(engine.awaiting_recalc(), 0);
     view
 }
 
