@@ -46,8 +46,11 @@ Common tools (synchronised databases, message queues) assume a reachable server 
 | **Equivocation** | One key writing two parallel branches: sign of a copied or captured key; counted in slice 3, not yet punished | — | `mx-dag` (`insert_detecting`), `mx-engine` (D-118) |
 | **Conflict-free merge** | Two concurrent writes merge the same way on every node; the type (register, set, map) is read from the entity name | CRDT: LWW register, OR-set (add wins), OR-map | `crates/mx-crdt/src/{register,orset,ormap}.rs` (D-139, D-150, D-155) |
 | **Bounded state cache** | A small device keeps the state of a few entities and rebuilds the others from the log; the result never changes | LRU cache | `crates/mx-engine/src/merge.rs` (D-142, D-160) |
-| **Priorities** | `Flash` > `Immediate` > `Routine`: the urgent goes first | Strict priority with reserve | `mx-sched` (slice 5) |
-| **Custody** | "Custodian" nodes keep and re-emit `state` data: data does not die with its author | Custody by k custodians | `mx-custody` (slices 5 to 7) |
+| **Priorities** | `Flash` > `Immediate` > `Routine`: urgent writes go first, with a small `Routine` reserve, `obs` coalescing and composite frames | Strict priority with reserve | `crates/mx-sched/src/lib.rs`, `crates/mx-engine/src/{engine,frame}.rs` (D-013, D-163, D-169) |
+| **Custody** | "Custodian" nodes keep and acknowledge `state` data with signed HLC-stamped acks; revoked custodians lose post-horizon acks and trigger retransmission | Custody by `k` custodians (`StaticPolicy`) | `crates/mx-custody/src/lib.rs`, `crates/mx-engine/src/custody.rs` (D-054, D-159, D-164, D-170, D-172) |
+| **Leaf mode** | A battery- or RAM-constrained node neither holds custody nor relays other nodes' operations (default in class 0, toggleable in any class) | Engine setting (`EngineConfig::leaf`) | `crates/mx-engine/src/engine.rs`, `crates/mx-custody/src/lib.rs` (D-131, D-165) |
+| **Link bootstrap** | On `LinkUp`, nodes exchange a registry fingerprint (`05`) and sync `_mx` in `Flash` before regular traffic; `NameHint` (`04`) resolves short names | Registry fingerprint + `_mx` bootstrap | `crates/mx-engine/src/{bootstrap,frame}.rs`, `crates/mx-registry/src/lib.rs` (D-163, D-171) |
+| **Spread revocation** | In class 0, revocation recomputation runs in bounded pages per `Tick`, keeping both worst `Tick` time and peak heap flat | Paginated `Store` + per-`Tick` budget | `crates/mx-engine/src/merge.rs`, `crates/mx-store-mem/src/lib.rs` (D-160, D-162, D-168) |
 | **Catch-up** | After a cut-off, compare range summaries to find differences quickly | Range reconciliation | `mx-sync` (slice 6) |
 | **Wire compression** | On the wire, the author, parents and name are abbreviated; the signature always covers the full form | Name dictionary, prefixes (D-081, D-084–D-086, D-092–D-094, D-102–D-104) | `crates/mx-core/src/compressed.rs`, `crates/mx-crypto/src/{compressed,compressed_batch,names}.rs`, `crates/mx-registry/src/lib.rs` |
 
@@ -110,7 +113,9 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 | 2 | Overhead levers, `docs/FORMAT.md`, **freeze of format v1** | done: the target is met in compressed form (`docs/RESULTATS.md`), and format v1 is **frozen** (git tag `format-v1`, `docs/FORMAT.md` §10) |
 | 3 | Log, minimal engine and simulator | done: causal log, in-memory store, minimal engine (local write, reception of every form, waiting and parents requests, reasoned refusals), minimal deterministic simulator and its scenarios (lost parents, captured key, name load). Not done, by design: the engine does not relay, and a lost last operation with no descendant waits for slice 6 reconciliation (D-126). Insertion measurement: `docs/RESULTATS.md`, section « Tranche 3 ». |
 | 4 | CRDT, HLC rule, revocation horizon, retries, class 0 settings | done: the engine publishes the merged state (LWW register, OR-set, OR-map); revocation rebuilds the state of the revoked author's entities; bounded state cache; 8 retries by default (#211); measurements in `docs/RESULTATS.md`, slice 4 sections. Not done, by design: spreading the revocation recomputation (#275, slice 5) and measurement on a real microcontroller (D-158). |
-| 5 to 6 | Priorities/custody/access (`#89`, `#90`), reconciliation & `mx-console` Phase 1 | to come (Stage 1 MVP) |
+| 5 | Class 0, scheduler (`mx-sched`), custody (`mx-custody`), leaf mode | done (code & host measurements): spread revocation with paginated `Store` (`#275`, `#298`), `mx-sched` composite frames & per-peer parent budgets (`#288`, `#289`), `NameHint` (`#290`), `LinkUp` registry bootstrap (`#291`, `#320`), `mx-custody` signed acks, retransmission & custodian revocation (`#292`, `#293`, `#294`), leaf mode (`#295`), 30-seed `mx-sim` custody scenario (`#296`). Remaining from PRD `#286`: physical MCU measurement on nRF52840-DK (`#283`, `ready-for-human`, D-158); `NameHint` emission moved to slice 6 (`#312`). Measurements: `docs/RESULTATS.md`, slice 5 sections. |
+| 5b | Access & administration (`AccessPolicy`, `#90`, equivocation proof, `expires_at`) | to come (Stage 1 MVP, D-161) |
+| 6 | Range reconciliation (`mx-sync`), extended `mx-sim` & `mx-console` Phase 1 | to come (Stage 1 MVP; gated on 3 P19 interviews, D-166) |
 | 7a, 8 | Disk storage (`redb` indexed), `mx-transport-udp` + `mx-crypto-link` opt-out (D-134), Zenoh transport | to come (Stage 1 MVP, parallel) |
 | 9a | Facade `matrix`, `mx-adapter-cot` (XML + TAK Protobuf v2), generic demo & Docker 5-node console (`#144` Phase 2, D-133, D-136) | to come (Stage 1 MVP) |
 | 11, 13, 9b/14, 15 | Link supervision (`mx-link` + `ScoredPolicy`), full `bench/`, optional HYDRIS adapter/benchmark (D-132), polish & E2E v2 | to come (Stage 2) |
@@ -132,6 +137,14 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 - A write carries a **small mutation** (11 bytes to add to a set); what grows is the signed log, not the state.
 - **Revocation is retroactive**: the state is rebuilt without the revoked writes, and the host learns when a value disappears.
 - On a small device, a **bounded cache** keeps memory flat; the cost moves to revocation, which must be spread over time (slice 5).
+
+**What slice 5 teaches** (course chapter 9; the choices are in D-161 to D-172):
+
+- **Bounded revocation on class 0** requires both spreading work over `Tick`s (`max_recalc_per_tick`) and **paginating the store** (`entities_by_author_page`), otherwise listing an author's entities alone grows linearly in heap (D-162, D-168).
+- **Strict priority with a `Routine` reserve** keeps a `Flash` behind at most one frame already on the wire (66.5 bytes median, 109 bytes p99), while `obs` coalescing drops 95 % of redundant bytes under burst (D-013, D-163, D-169).
+- **Custody (`k = 2` custodians distinct from the author)** uses signed, HLC-stamped batched acks (67.8 bytes per secured op at 5 prefixes/ack) so a revoked custodian's post-horizon acks fall away and trigger retransmission to remaining custodians (D-159, D-164, D-170, D-172).
+- **Leaf mode** is an independent engine setting (default in class 0, toggleable anywhere): a leaf neither holds custody nor relays others' operations and does not count toward `k` (D-165).
+- **Deterministic simulation under packet loss catches real protocol bugs**: the 30-seed `mx-sim` scenario with 10–30 % loss caught asymmetric `RegistryFingerprint` loss at `LinkUp` on `SEED=15` (`#320`), fixed with a bounded anti-ping-pong reply.
 
 Slice 9a puts the direct CoT adapter (`mx-adapter-cot`, D-125, D-132) and a generic demo first in Stage 1 MVP, while `mx-adapter-hydris` and slice 14 move to optional Stage 2 adapters (`T9b`/`T14`, D-132).
 
