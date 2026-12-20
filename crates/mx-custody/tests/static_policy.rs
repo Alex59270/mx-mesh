@@ -254,6 +254,28 @@ fn retaking_custody_keeps_acks_and_rearms_a_local_operation() {
         .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
         .expect("attente réarmée au minimum");
     assert!((11_000..=11_500).contains(&due));
+
+    policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(11));
+    assert!(policy.is_secured(&op.id));
+    assert!(policy.take_custody(&op, &node(ME), Millis(50_000)));
+    assert!(
+        policy.due_for_retransmit(Millis(1_000_000)).is_empty(),
+        "une opération sécurisée n'est pas réarmée"
+    );
+
+    let mut guardian = make_retransmit_policy(
+        G3,
+        &[AUTHOR, G1, G2, G3],
+        2,
+        retransmit_config(1_000, 4_000, 7),
+    );
+    let received = meta(2, DataClass::State, AUTHOR);
+    assert!(guardian.take_custody(&received, &node(AUTHOR), Millis(0)));
+    assert!(guardian.take_custody(&received, &node(AUTHOR), Millis(50_000)));
+    assert!(
+        guardian.due_for_retransmit(Millis(1_000_000)).is_empty(),
+        "un gardien ne planifie pas la réémission d'autrui"
+    );
 }
 
 #[test]
