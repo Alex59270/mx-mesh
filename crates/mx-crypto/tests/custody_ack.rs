@@ -110,6 +110,15 @@ fn an_unusable_guardian_key_is_refused() {
 #[test]
 fn signing_refuses_empty_or_too_many_prefixes() {
     let guardian = signer(GUARDIAN_SEED);
+    let five: Vec<ParentPrefix> = (1..=5_u8).map(prefix).collect();
+    let ack = sign_custody_ack(Hlc::from_raw(HLC), five.clone(), &guardian)
+        .expect("cinq préfixes tiennent dans un accusé");
+    assert_eq!(ack.prefixes(), five.as_slice());
+    let mut duplicated = five.clone();
+    duplicated.push(prefix(5));
+    let ack = sign_custody_ack(Hlc::from_raw(HLC), duplicated, &guardian)
+        .expect("un doublon est dédoublonné avant le plafond");
+    assert_eq!(ack.prefixes(), five.as_slice());
     assert_eq!(
         sign_custody_ack(Hlc::from_raw(HLC), Vec::new(), &guardian),
         Err(CustodyAckError::Empty)
