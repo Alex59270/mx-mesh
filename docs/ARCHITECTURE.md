@@ -309,8 +309,9 @@ pub trait CustodyPolicy {
     fn on_ack(&mut self, op: &OpId, by: &NodeId); // proche en proche
     fn is_secured(&self, op: &OpId) -> bool; // k gardiens distincts de l'auteur (D-054, D-164)
     fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc); // accusé de garde
+    // rend les opérations redevenues non sécurisées ; sur plusieurs révocations d'un même
+    // gardien, le plus petit horizon l'emporte ; un accusé postérieur à l'horizon ne compte pas
     fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId>;
-    // rend les opérations redevenues non sécurisées ; un accusé postérieur à l'horizon ne compte pas
     fn due_for_retransmit(&mut self, now: Millis) -> Vec<OpId>;
 }
 
