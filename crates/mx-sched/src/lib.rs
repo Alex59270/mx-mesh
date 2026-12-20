@@ -274,7 +274,11 @@ impl LinkScheduler {
 
     fn account(&mut self, selected: &[Outgoing], high_pending: bool, routine_pending: bool) {
         let percent = self.reserve.percent();
-        if percent == 0 || !high_pending || !routine_pending {
+        if percent == 0 {
+            self.debt = 0;
+            return;
+        }
+        if !high_pending || !routine_pending {
             self.debt = 0;
             return;
         }
@@ -360,8 +364,7 @@ impl Scheduler for LinkScheduler {
         }
         let high_pending = self.has_high_priority();
         let routine_pending = !self.routine.is_empty();
-        let reserve_turn =
-            self.reserve.percent() > 0 && high_pending && routine_pending && self.debt > 0;
+        let reserve_turn = high_pending && routine_pending && self.debt > 0;
         let mut counts = Counts::default();
         let mut stopped = false;
         if reserve_turn {

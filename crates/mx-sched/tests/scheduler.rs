@@ -1,6 +1,8 @@
 use mx_core::{DataClass, EntityName, Hlc, OpId, OpMeta, Priority, PublicKey};
 use mx_ports::{Frame, Outgoing, Scheduler};
-use mx_sched::{LinkScheduler, RoutineReserve};
+use mx_sched::{
+    LinkScheduler, RoutineReserve, TYPE_CUSTODY_ACK, TYPE_NAME_HINT, TYPE_PARENTS_REQUEST,
+};
 use proptest::prelude::*;
 
 const TYPE_ENVELOPE: u8 = 0x00;
@@ -333,6 +335,231 @@ fn routine_reserve_rejects_more_than_fifty_percent() {
     assert!(RoutineReserve::new(50).is_ok());
     assert!(RoutineReserve::new(51).is_err());
     assert_eq!(RoutineReserve::default().percent(), 5);
+}
+
+fn first_marker(frame: &Frame) -> u8 {
+    items(frame)[0].1[0]
+}
+
+#[test]
+fn outgoing_elements_other_than_operations_keep_their_wire_type_and_priority() {
+    let mut sched = scheduler(5);
+    sched.enqueue(Outgoing::ParentRequest {
+        priority: Priority::Routine,
+        bytes: vec![1; 3],
+    });
+    sched.enqueue(Outgoing::CustodyAck {
+        priority: Priority::Immediate,
+        bytes: vec![2; 4],
+    });
+    sched.enqueue(Outgoing::NameHint {
+        priority: Priority::Flash,
+        bytes: vec![3; 5],
+    });
+    let frame = sched.next_frame(1_000).expect("une trame");
+    assert_eq!(
+        items(&frame),
+        vec![
+            (TYPE_NAME_HINT, vec![3; 5]),
+            (TYPE_CUSTODY_ACK, vec![2; 4]),
+            (TYPE_PARENTS_REQUEST, vec![1; 3]),
+        ]
+    );
+}
+
+#[test]
+fn coalescence_does_not_apply_to_state_operations_of_the_same_entity() {
+    let mut sched = scheduler(5);
+    sched.enqueue(operation(Priority::Routine, "/t1/c42/state/track/x", 1, 10));
+    sched.enqueue(operation(Priority::Routine, "/t1/c42/state/track/x", 2, 10));
+    let frame = sched.next_frame(1_000).expect("une trame");
+    assert_eq!(bodies(&frame), vec![1, 2]);
+}
+
+#[test]
+fn a_new_obs_removes_the_queued_one_from_any_priority() {
+    let mut sched = scheduler(5);
+    sched.enqueue(obs(Priority::Immediate, "/t1/c42/obs/track/imm", 1, 10));
+    sched.enqueue(obs(Priority::Routine, "/t1/c42/obs/track/imm", 2, 10));
+    let frame = sched.next_frame(1_000).expect("une trame");
+    assert_eq!(bodies(&frame), vec![2]);
+    assert!(sched.next_frame(1_000).is_none());
+}
+
+#[test]
+fn a_composite_frame_carries_at_most_eight_items() {
+    let mut sched = scheduler(5);
+    for marker in 0..10_u8 {
+        sched.enqueue(operation(
+            Priority::Routine,
+            &format!("/t1/c42/state/track/{marker}"),
+            marker,
+            1,
+        ));
+    }
+    let first = sched.next_frame(200).expect("première trame");
+    assert_eq!(bodies(&first), vec![0, 1, 2, 3, 4, 5, 6, 7]);
+    let second = sched.next_frame(200).expect("seconde trame");
+    assert_eq!(bodies(&second), vec![8, 9]);
+    assert!(sched.next_frame(200).is_none());
+}
+
+#[test]
+fn oversized_bodies_are_never_packed_into_a_composite() {
+    for order in [false, true] {
+        let mut sched = scheduler(5);
+        let huge = Outgoing::Operation {
+            meta: OpMeta {
+                id: OpId([7; 32]),
+                class: DataClass::State,
+                entity: entity("/t1/c42/state/track/h"),
+                priority: Priority::Routine,
+                hlc: Hlc::default(),
+                author: PublicKey([0; 32]),
+                encoded_len: 65_536,
+            },
+            bytes: vec![7; 65_536],
+        };
+        let small = operation(Priority::Routine, "/t1/c42/state/track/s", 8, 1);
+        if order {
+            sched.enqueue(huge);
+            sched.enqueue(small);
+        } else {
+            sched.enqueue(small);
+            sched.enqueue(huge);
+        }
+        let mut markers = Vec::new();
+        let mut frames = 0_usize;
+        while let Some(frame) = sched.next_frame(100_000) {
+            assert!(frame.bytes.len() <= 100_000);
+            frames += 1;
+            markers.extend(bodies(&frame));
+        }
+        assert_eq!(frames, 2);
+        if order {
+            assert_eq!(markers, vec![7, 8]);
+        } else {
+            assert_eq!(markers, vec![8, 7]);
+        }
+    }
+}
+
+#[test]
+fn a_frame_of_exactly_the_budget_is_emitted_and_one_byte_more_is_not() {
+    let mut exact = scheduler(5);
+    exact.enqueue(operation(Priority::Routine, "/t1/c42/state/track/e", 1, 99));
+    let frame = exact.next_frame(100).expect("tient exactement");
+    assert_eq!(frame.bytes.len(), 100);
+
+    let mut too_big = scheduler(5);
+    too_big.enqueue(operation(
+        Priority::Routine,
+        "/t1/c42/state/track/t",
+        1,
+        100,
+    ));
+    assert!(too_big.next_frame(100).is_none());
+}
+
+#[test]
+fn routine_reserve_applies_under_immediate_saturation_too() {
+    let mut sched = scheduler(25);
+    for id in 0..1_500_u32 {
+        let byte = u8::try_from(id % 100).expect("petit");
+        sched.enqueue(operation(
+            Priority::Immediate,
+            &format!("/t1/c42/state/track/i{id}"),
+            240,
+            160,
+        ));
+        sched.enqueue(operation(
+            Priority::Routine,
+            &format!("/t1/c42/state/track/r{id}"),
+            byte,
+            160,
+        ));
+    }
+    let mut routine_frames = 0_usize;
+    for _ in 0..400 {
+        let frame = sched.next_frame(200).expect("saturation continue");
+        if first_marker(&frame) != 240 {
+            routine_frames += 1;
+        }
+    }
+    assert!(routine_frames * 100 >= 400 * 25);
+    assert!(routine_frames * 100 <= 400 * 35);
+}
+
+#[test]
+fn routine_reserve_debt_resets_when_the_high_priority_queue_drains() {
+    let mut sched = scheduler(25);
+    sched.enqueue(operation(
+        Priority::Flash,
+        "/t1/c42/state/track/f0",
+        240,
+        160,
+    ));
+    sched.enqueue(operation(
+        Priority::Routine,
+        "/t1/c42/state/track/r0",
+        1,
+        160,
+    ));
+    assert_eq!(first_marker(&sched.next_frame(200).expect("trame 1")), 240);
+    assert_eq!(first_marker(&sched.next_frame(200).expect("trame 2")), 1);
+    for id in 0..10_u8 {
+        sched.enqueue(operation(
+            Priority::Flash,
+            &format!("/t1/c42/state/track/f{id}"),
+            240,
+            160,
+        ));
+    }
+    for id in 0..5_u8 {
+        sched.enqueue(operation(
+            Priority::Routine,
+            &format!("/t1/c42/state/track/r{id}"),
+            50 + id,
+            160,
+        ));
+    }
+    let markers: Vec<u8> = (0..4)
+        .map(|_| first_marker(&sched.next_frame(200).expect("trame suivante")))
+        .collect();
+    assert_eq!(markers, vec![240, 50, 240, 240]);
+}
+
+#[test]
+fn routine_reserve_debt_resets_when_the_routine_queue_drains() {
+    let mut sched = scheduler(25);
+    for id in 0..10_u8 {
+        sched.enqueue(operation(
+            Priority::Flash,
+            &format!("/t1/c42/state/track/f{id}"),
+            240,
+            160,
+        ));
+    }
+    sched.enqueue(operation(
+        Priority::Routine,
+        "/t1/c42/state/track/r0",
+        1,
+        160,
+    ));
+    let markers: Vec<u8> = (0..3)
+        .map(|_| first_marker(&sched.next_frame(200).expect("trame")))
+        .collect();
+    assert_eq!(markers, vec![240, 1, 240]);
+    sched.enqueue(operation(
+        Priority::Routine,
+        "/t1/c42/state/track/r1",
+        50,
+        160,
+    ));
+    let after: Vec<u8> = (0..2)
+        .map(|_| first_marker(&sched.next_frame(200).expect("trame")))
+        .collect();
+    assert_eq!(after, vec![240, 50]);
 }
 
 proptest! {
