@@ -491,14 +491,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
             }));
         }
         let merging = is_merged(&write.entity);
-        let mut recalculated = Vec::new();
+        let mut recalculated = None;
         if merging {
-            recalculated.extend(self.merged.recompute_if_awaiting(
-                &self.store,
-                &self.registry,
-                &write.entity,
-            )?);
-            self.merged
+            recalculated = self
+                .merged
                 .load(&self.store, &self.registry, &write.entity)?;
         }
         let mut inserted = Vec::new();
@@ -659,6 +655,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn answer(&self, to: LinkId, request: &ParentsRequest) -> Result<Output, EngineError> {
+        // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
         let mut actions = Vec::new();
         for &prefix in request.prefixes() {
             for id in self.store.ops_by_prefix(prefix)? {
@@ -899,12 +896,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let author = verified.op().author();
         let merging = is_merged(&entity);
         if merging {
-            actions.extend(self.merged.recompute_if_awaiting(
-                &self.store,
-                &self.registry,
-                &entity,
-            )?);
-            self.merged.load(&self.store, &self.registry, &entity)?;
+            actions.extend(self.merged.load(&self.store, &self.registry, &entity)?);
         }
         let merged_op = merging.then(|| verified.clone());
         let insertion = match mx_dag::insert(&mut self.store, verified) {

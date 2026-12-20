@@ -100,8 +100,24 @@ impl Merged {
     }
 
     /// Charge l'état de `entity` depuis le journal s'il n'est pas en mémoire. À appeler avant
-    /// d'insérer une opération de `entity`.
+    /// d'insérer une opération de `entity`. Une entité en attente de recalcul est d'abord
+    /// recalculée, hors budget : l'action à publier, s'il y en a une, est rendue.
     pub(crate) fn load<S: Store>(
+        &mut self,
+        store: &S,
+        registry: &Registry,
+        entity: &EntityName,
+    ) -> Result<Option<Action>, EngineError> {
+        let recalculated = if self.awaiting.contains(entity) {
+            self.recompute_entity(store, registry, entity.clone())?
+        } else {
+            None
+        };
+        self.load_state(store, registry, entity)?;
+        Ok(recalculated)
+    }
+
+    fn load_state<S: Store>(
         &mut self,
         store: &S,
         registry: &Registry,
@@ -186,22 +202,6 @@ impl Merged {
             actions.extend(self.recompute_entity(store, registry, entity)?);
         }
         Ok(actions)
-    }
-
-    /// Recalcule `entity` si elle est en attente ; à appeler avant tout usage de son état.
-    pub(crate) fn recompute_if_awaiting<S: Store>(
-        &mut self,
-        store: &S,
-        registry: &Registry,
-        entity: &EntityName,
-    ) -> Result<Vec<Action>, EngineError> {
-        if !self.awaiting.contains(entity) {
-            return Ok(Vec::new());
-        }
-        Ok(self
-            .recompute_entity(store, registry, entity.clone())?
-            .into_iter()
-            .collect())
     }
 
     fn recompute_entity<S: Store>(

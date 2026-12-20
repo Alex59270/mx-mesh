@@ -2,8 +2,8 @@
 //! (`M_stable`), journal seul (`M_journal`), tas du moteur sans le journal (`M_moteur`) et surplus
 //! passager (`M_transitoire` = `M_pic` - `M_stable`), du premier `FrameReceived` à la fin du
 //! recalcul de révocation, `Tick` d'étalement compris ; `M_recalc` : pic de tas de la seule
-//! révocation et de son recalcul, au-dessus du tas retenu avant elle (`M_transitoire` retient aussi le
-//! pic de l'admission).
+//! révocation et de son recalcul, au-dessus du tas retenu avant elle (`M_transitoire` retient
+//! aussi le pic de l'admission).
 //!
 //! Hors workspace : l'allocateur de comptage est un `unsafe impl GlobalAlloc`, interdit par
 //! `unsafe_code = "forbid"` du workspace. Il ne sert qu'ici, jamais dans le cœur. Le scénario

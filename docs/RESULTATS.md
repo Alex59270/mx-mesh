@@ -1714,7 +1714,8 @@ de la séance 3 est de 1,53 ms. Le budget de 8 est donc à confirmer par la mesu
 L'attente d'une entité (`N_attente`) vaut `ceil(N / 8)` `Tick` : 8, 32 et 125 pour 64, 256 et 1 000
 entités, identique dans les 3 séances.
 
-Le tas passager n'est pas ce que #241 annonçait. `M_transitoire` (139 Ko à 64 entités, 560 Ko à
+Le tas passager n'est pas ce que #241 annonçait : son `M_transitoire` est le pic de l'admission,
+pas celui du recalcul (#298). `M_transitoire` (139 Ko à 64 entités, 560 Ko à
 256, 2,38 Mo à 1 000) est **identique en ligne de base et en classe 0, à l'octet près** : c'est le
 pic de l'admission (croissance du journal `MemStore`), pas celui du recalcul. La grandeur
 `M_recalc`, ajoutée ici (pic de la seule révocation et de son recalcul au-dessus du tas retenu

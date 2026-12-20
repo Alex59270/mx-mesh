@@ -2,7 +2,8 @@
 # Rejoue la mesure du profil de classe 0 sur l'hôte (#241, D-142) : T_recalc (pire événement du
 # recalcul de révocation, étalé sur des Tick en classe 0, #275), N_attente, T_adm, T_tick, D_adm
 # et le balayage du cache d'états (exemple mx-sim `mesures_classe0`), puis M_pic et M_moteur
-# (outil `tools/mesure-alloc`, hors workspace, qui ajoute M_recalc, pic du seul recalcul). Ni l'un ni l'autre n'est dans scripts/ci.sh.
+# (outil `tools/mesure-alloc`, hors workspace, qui ajoute M_recalc, pic du seul recalcul). Ni
+# l'un ni l'autre n'est dans scripts/ci.sh.
 # Ne rien lancer d'autre en parallèle. Sortie : $1 (défaut : target/mesures/classe0) ; écrit
 # temps.txt (lisible par `xtask compare-sessions`) et memoire.txt.
 # Sous Windows le banc de temps est lancé par scripts/pin-windows.ps1 (priorité haute, coeurs de
