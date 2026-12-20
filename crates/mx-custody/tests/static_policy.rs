@@ -581,3 +581,36 @@ fn k_unreachable_becomes_true_when_fewer_than_k_valid_guardians_remain() {
     let zero = StaticPolicy::unsecured();
     assert!(!zero.is_k_unreachable());
 }
+
+#[test]
+fn revoking_a_guardian_only_reports_ops_that_transition_from_secured_to_unsecured() {
+    let mut policy =
+        make_retransmit_policy(ME, &[G1, G2, G3], 2, retransmit_config(1_000, 4_000, 7));
+
+    // Opération déjà non sécurisée (1 accusé sur k = 2) : pas signalée par on_guardian_revoked.
+    let partial = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&partial, &node(ME), Millis(0)));
+    policy.on_custody_ack(&partial.id, &node(G1), Hlc::from_raw(200));
+    assert!(!policy.is_secured(&partial.id));
+
+    // Opération sur-sécurisée (3 accusés sur k = 2) : reste sécurisée après perte d'un gardien.
+    let over_secured = meta(2, DataClass::State, ME);
+    assert!(policy.take_custody(&over_secured, &node(ME), Millis(0)));
+    policy.on_custody_ack(&over_secured.id, &node(G1), Hlc::from_raw(200));
+    policy.on_custody_ack(&over_secured.id, &node(G2), Hlc::from_raw(200));
+    policy.on_custody_ack(&over_secured.id, &node(G3), Hlc::from_raw(200));
+    assert!(policy.is_secured(&over_secured.id));
+
+    let dropped = policy.on_guardian_revoked(&node(G1), Hlc::from_raw(100));
+    assert!(
+        dropped.is_empty(),
+        "ni l'opération déjà non sécurisée ni celle à 2 accusés restants ne basculent"
+    );
+    assert!(!policy.is_secured(&partial.id));
+    assert!(policy.is_secured(&over_secured.id));
+    assert!(policy.pending_guardians(&over_secured.id).is_empty());
+    assert_eq!(
+        policy.pending_guardians(&partial.id),
+        vec![node(G2), node(G3)]
+    );
+}
