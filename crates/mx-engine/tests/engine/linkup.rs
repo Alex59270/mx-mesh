@@ -536,9 +536,10 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
         &mut engine,
         LINK,
         NodeId(signer(PEER_SEED).public_key().0),
-        fingerprint,
+        fingerprint.clone(),
     );
-    assert_eq!(again, Output::default());
+    assert_eq!(send_frames(&again), vec![fingerprint]);
+    assert_eq!(engine.next_deadline(), None);
 }
 
 #[test]
@@ -570,4 +571,287 @@ fn a_budget_too_small_for_the_fingerprint_refuses_the_link_up_without_opening_th
         "trame : trame de 35 octets, le budget est de 34"
     );
     assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit() {
+    let author = signer(REFERENCE_SEED);
+    let guardian = signer(PEER_SEED);
+    let enrolled = [author.public_key(), guardian.public_key()];
+
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.parents_retry_delay = Millis(100);
+
+    let policy_a = mx_custody::StaticPolicy::with_factor(
+        author.public_key(),
+        [guardian.public_key()],
+        mx_custody::GuardFactor::new(1),
+    )
+    .expect("politique valide");
+    let policy_b = mx_custody::StaticPolicy::with_factor(
+        guardian.public_key(),
+        [author.public_key(), guardian.public_key()],
+        mx_custody::GuardFactor::new(1),
+    )
+    .expect("politique valide");
+
+    let mut a = Engine::new(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&enrolled),
+        config,
+        policy_a,
+    );
+    let mut b = Engine::new(
+        MemStore::new(),
+        signer(PEER_SEED),
+        registry_enrolling(&enrolled),
+        config,
+        policy_b,
+    );
+    let _ = feed_mx(&mut a, &author.public_key());
+    let _ = feed_mx(&mut b, &author.public_key());
+
+    let written = local_state_write(&mut a, 7);
+    let [Ingestion::Inserted(op_id)] = written.ingestions.as_slice() else {
+        panic!("écriture locale insérée attendue, obtenu {written:?}");
+    };
+    assert!(!a.is_secured(op_id));
+
+    let a_up = a
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp A");
+    let b_up = b
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp B");
+    let a_fp = fingerprint_frame(&a_up, LINK);
+    let b_fp = fingerprint_frame(&b_up, LINK);
+    assert_eq!(a_fp, b_fp);
+
+    // B reçoit l'empreinte de A et sort d'amorçage ; B -> A est perdu.
+    let b_released = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone());
+    assert_eq!(b_released, Output::default());
+    assert_eq!(b.next_deadline(), None);
+
+    // A arme puis émet sa première relance d'empreinte.
+    assert!(send_frames(&tick(&mut a, NOW.0)).is_empty());
+    let a_retry = tick(&mut a, NOW.0 + 100);
+    assert_eq!(send_frames(&a_retry), vec![a_fp.clone()]);
+
+    // B (déjà sorti d'amorçage, differs == false) répond uniquement avec son empreinte.
+    let b_reply = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp);
+    let b_reply_frames = send_frames(&b_reply);
+    assert_eq!(b_reply_frames, vec![b_fp]);
+
+    // A reçoit la réponse de B : enregistre B dans peers et sort d'amorçage.
+    let a_released = deliver(
+        &mut a,
+        LINK,
+        NodeId(guardian.public_key().0),
+        b_reply_frames[0].clone(),
+    );
+    assert_eq!(a_released, Output::default());
+
+    // A peut maintenant réémettre son opération vers B et obtenir l'accusé de garde.
+    let retransmit_at = a.next_deadline().expect("échéance de réémission");
+    let a_retransmit = tick(&mut a, retransmit_at.0);
+    let retransmitted = send_frames(&a_retransmit);
+    assert!(
+        !retransmitted.is_empty(),
+        "A doit réémettre vers B après avoir appris son identité"
+    );
+    let mut to_b = retransmitted;
+    let mut to_a = Vec::new();
+    for _ in 0..4 {
+        for frame in to_b.drain(..) {
+            let out = deliver(&mut b, LINK, NodeId(author.public_key().0), frame);
+            to_a.extend(send_frames(&out));
+        }
+        let b_tick = tick(&mut b, retransmit_at.0);
+        to_a.extend(send_frames(&b_tick));
+        for frame in to_a.drain(..) {
+            let out = deliver(&mut a, LINK, NodeId(guardian.public_key().0), frame);
+            to_b.extend(send_frames(&out));
+        }
+        let a_tick = tick(&mut a, retransmit_at.0);
+        to_b.extend(send_frames(&a_tick));
+        if a.is_secured(op_id) {
+            break;
+        }
+    }
+    assert!(a.is_secured(op_id));
+}
+
+#[test]
+fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() {
+    let author = signer(REFERENCE_SEED);
+    let peer = signer(PEER_SEED);
+
+    for leaf in [false, true] {
+        let mut config_b = EngineConfig::default();
+        config_b.frame_budget = FrameBudget(400);
+        config_b.leaf = leaf;
+
+        let mut a = node(REFERENCE_SEED, registry_enrolling(&[]));
+        let mut b = Engine::new(
+            MemStore::new(),
+            signer(PEER_SEED),
+            registry_enrolling(&[]),
+            config_b,
+            mx_custody::StaticPolicy::unsecured(),
+        );
+        let enrolment_b = feed_mx(&mut b, &peer.public_key());
+
+        let a_up = a
+            .handle(Event::LinkUp {
+                link: LINK,
+                now: NOW,
+            })
+            .expect("LinkUp A");
+        let b_up = b
+            .handle(Event::LinkUp {
+                link: LINK,
+                now: NOW,
+            })
+            .expect("LinkUp B");
+        let a_fp = fingerprint_frame(&a_up, LINK);
+        let b_fp = fingerprint_frame(&b_up, LINK);
+        assert_ne!(a_fp, b_fp);
+
+        // B reçoit l'empreinte de A et sort d'amorçage ; tout ce que B a émis vers A est perdu.
+        let _ = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone());
+        assert_eq!(b.next_deadline(), None);
+
+        // Relance A -> B : B répond avec son empreinte, et _mx en Flash s'il n'est pas feuille.
+        let reply = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp);
+        let frames = send_frames(&reply);
+        assert!(
+            !frames.is_empty(),
+            "B doit répondre à la relance d'empreinte (leaf={leaf})"
+        );
+        assert_eq!(frames[0], b_fp, "l'empreinte de B part en premier");
+
+        let ops = sent_operations(
+            &b,
+            &frames[1..],
+            vec![signer(ADMIN_SEED).public_key(), peer.public_key()],
+        );
+        if leaf {
+            assert!(
+                ops.is_empty(),
+                "un nœud feuille ne relaie pas _mx sur une relance d'empreinte"
+            );
+        } else {
+            assert_eq!(ops.len(), 1, "B doit synchroniser son opération _mx");
+            assert_eq!(ops[0].id().cell(), "_mx");
+            assert_eq!(ops[0].id(), enrolment_b.id());
+            assert_eq!(ops[0].priority(), Priority::Flash);
+        }
+
+        // A reçoit la réponse de B et sort d'amorçage.
+        let mut ingested = Vec::new();
+        for frame in frames {
+            let out = deliver(&mut a, LINK, NodeId(peer.public_key().0), frame);
+            ingested.extend(out.ingestions);
+        }
+        assert_eq!(a.next_deadline(), None);
+        if !leaf {
+            assert!(matches!(
+                ingested.as_slice(),
+                [Ingestion::Inserted(id)] if *id == mx_crypto::op_id(&enrolment_b)
+            ));
+        }
+    }
+}
+
+#[test]
+fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count() {
+    let author = signer(REFERENCE_SEED);
+    let peer = signer(PEER_SEED);
+    let registry = || registry_enrolling(&[author.public_key(), peer.public_key()]);
+    let mut a = node(REFERENCE_SEED, registry());
+    let mut b = node(PEER_SEED, registry());
+
+    // Un lien fermé ignore toute empreinte.
+    let a_up = a
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp A");
+    let b_up = b
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp B");
+    let a_fp = fingerprint_frame(&a_up, LINK);
+    let b_fp = fingerprint_frame(&b_up, LINK);
+    assert_eq!(
+        deliver(&mut b, CLOSED, NodeId(author.public_key().0), a_fp.clone()),
+        Output::default()
+    );
+
+    // Les deux nœuds sortent normalement d'amorçage.
+    assert_eq!(
+        deliver(&mut a, LINK, NodeId(peer.public_key().0), b_fp.clone()),
+        Output::default()
+    );
+    assert_eq!(
+        deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone()),
+        Output::default()
+    );
+
+    // Un doublon d'empreinte déclenche un échange croisé qui doit s'arrêter en un nombre borné.
+    let mut to_b = vec![a_fp.clone()];
+    let mut to_a = Vec::new();
+    let mut replies_a = 0usize;
+    let mut replies_b = 0usize;
+    for _ in 0..32 {
+        for frame in to_b.drain(..) {
+            let out = deliver(&mut b, LINK, NodeId(author.public_key().0), frame);
+            let sent = send_frames(&out);
+            replies_b += sent.len();
+            to_a.extend(sent);
+        }
+        for frame in to_a.drain(..) {
+            let out = deliver(&mut a, LINK, NodeId(peer.public_key().0), frame);
+            let sent = send_frames(&out);
+            replies_a += sent.len();
+            to_b.extend(sent);
+        }
+        if to_a.is_empty() && to_b.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        to_a.is_empty() && to_b.is_empty(),
+        "l'échange d'empreintes doit s'arrêter sans boucle infinie"
+    );
+    assert!(replies_b > 0, "B doit avoir répondu au moins une fois");
+    assert_eq!(replies_b, 8);
+    assert_eq!(replies_a, 8);
+
+    // Après LinkDown + LinkUp, le plafond est réinitialisé.
+    b.handle(Event::LinkDown { link: LINK }).expect("LinkDown");
+    let b_reup = b
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let _ = fingerprint_frame(&b_reup, LINK);
+    assert_eq!(
+        deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone()),
+        Output::default()
+    );
+    let after_reset = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp);
+    assert_eq!(send_frames(&after_reset), vec![b_fp]);
 }
