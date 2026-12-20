@@ -101,6 +101,9 @@ pub struct RetrySeed(pub u64);
 /// Nombre de relances par défaut avant l'abandon d'une opération en attente.
 pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(8);
 
+/// Plafond de réponses d'empreinte par lien après sortie d'amorçage.
+const MAX_FINGERPRINT_REPLIES: u32 = 8;
+
 /// Délai par défaut avant la première relance d'une demande de parents.
 pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
 
@@ -421,6 +424,7 @@ pub struct Engine<S, G, Q = LinkScheduler, C = StaticPolicy> {
     scheduler: Q,
     schedulers: BTreeMap<LinkId, Q>,
     bootstraps: BTreeMap<LinkId, LinkBootstrap>,
+    fingerprint_replies: BTreeMap<LinkId, u32>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
     clock: Hlc,
@@ -479,6 +483,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             scheduler,
             schedulers: BTreeMap::new(),
             bootstraps: BTreeMap::new(),
+            fingerprint_replies: BTreeMap::new(),
             peers: BTreeMap::new(),
             custody,
             clock: Hlc::default(),
@@ -629,6 +634,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);
                 self.bootstraps.remove(&link);
+                self.fingerprint_replies.remove(&link);
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
                 self.custody.drop_deferred_for_link(link);
@@ -653,6 +659,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 self.config.parents_retry_delay,
             ),
         );
+        self.fingerprint_replies.remove(&link);
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
         self.custody.drop_deferred_for_link(link);
@@ -669,9 +676,32 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         &mut self,
         from: LinkId,
         fingerprint: &RegistryFingerprint,
+        actions: &mut Vec<Action>,
     ) -> Result<(), EngineError> {
         let differs = self.registry.fingerprint() != *fingerprint;
-        self.release_bootstrap(from, differs)
+        if self.bootstraps.contains_key(&from) {
+            return self.release_bootstrap(from, differs);
+        }
+        if !self.schedulers.contains_key(&from) {
+            return Ok(());
+        }
+        let replies = self.fingerprint_replies.entry(from).or_insert(0);
+        if *replies == MAX_FINGERPRINT_REPLIES {
+            return Ok(());
+        }
+        *replies = replies.saturating_add(1);
+        let frame = encode_registry_fingerprint_frame(
+            &self.registry.fingerprint(),
+            self.config.frame_budget.0,
+        )?;
+        actions.push(Action::Send { to: from, frame });
+        if differs && !self.config.leaf {
+            let stored = self.stored_registry_operations(&BTreeSet::new())?;
+            for item in stored {
+                self.enqueue_direct(from, item, &[]);
+            }
+        }
+        Ok(())
     }
 
     fn release_bootstrap(&mut self, link: LinkId, sync_registry: bool) -> Result<(), EngineError> {
@@ -933,8 +963,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     ) -> Result<Output, EngineError> {
         let body = match decode_frame(frame) {
             Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
-                self.on_registry_fingerprint(from, &fingerprint)?;
                 let mut output = Output::default();
+                self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
             }
@@ -991,7 +1021,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 return Ok(());
             }
             FrameBody::RegistryFingerprint(fingerprint) => {
-                self.on_registry_fingerprint(from, &fingerprint)?;
+                self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
                 return Ok(());
             }
             other => other,

@@ -366,7 +366,7 @@ fn the_other_nodes_keep_their_keys_when_a_node_holds_the_administrator_key() {
     assert_ne!(plain.key(1), with_admin.key(1));
 }
 
-const LOST_PARENT_SEED: u64 = 5;
+const LOST_PARENT_SEED: u64 = 2;
 
 #[test]
 fn a_lost_parent_is_requested_and_published_before_its_child() {
