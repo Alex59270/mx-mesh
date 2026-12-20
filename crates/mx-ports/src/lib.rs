@@ -64,14 +64,50 @@ pub enum Destination {
     Broadcast,
 }
 
-/// Opération prête à être mise en file pour émission.
+/// Élément prêt à être mis en file pour émission, avec sa priorité.
 ///
-/// Invariant attendu : `meta.encoded_len == bytes.len()`.
+/// Chaque variante porte sa forme encodée ; l'ordonnanceur n'en lit que la priorité et la
+/// taille, et range tous les éléments en priorité stricte dans la trame composite.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outgoing {
-    pub meta: OpMeta,
-    /// Enveloppe encodée ([`mx_core::Envelope`]) : l'opération et son attestation.
-    pub bytes: Vec<u8>,
+pub enum Outgoing {
+    /// Opération : sa priorité est celle de `meta`.
+    ///
+    /// Invariant attendu : `meta.encoded_len == bytes.len()`.
+    Operation {
+        meta: OpMeta,
+        /// Enveloppe encodée ([`mx_core::Envelope`]) : l'opération et son attestation.
+        bytes: Vec<u8>,
+    },
+    /// Accusé de garde, signé par le gardien. Priorité fixée par le moteur.
+    CustodyAck { priority: Priority, bytes: Vec<u8> },
+    /// Demande de parents manquants. Priorité héritée de l'opération qui attend.
+    ParentRequest { priority: Priority, bytes: Vec<u8> },
+    /// Indice de nom : identifiant court et nom complet.
+    NameHint { priority: Priority, bytes: Vec<u8> },
+}
+
+impl Outgoing {
+    /// Priorité sous laquelle l'ordonnanceur range l'élément.
+    #[must_use]
+    pub fn priority(&self) -> Priority {
+        match self {
+            Self::Operation { meta, .. } => meta.priority,
+            Self::CustodyAck { priority, .. }
+            | Self::ParentRequest { priority, .. }
+            | Self::NameHint { priority, .. } => *priority,
+        }
+    }
+
+    /// Taille en octets de la forme encodée, celle qui compte dans le budget de trame.
+    #[must_use]
+    pub fn encoded_len(&self) -> usize {
+        match self {
+            Self::Operation { bytes, .. }
+            | Self::CustodyAck { bytes, .. }
+            | Self::ParentRequest { bytes, .. }
+            | Self::NameHint { bytes, .. } => bytes.len(),
+        }
+    }
 }
 
 /// Clé d'ordre d'une opération dans la réconciliation : par HLC, puis par identifiant.
@@ -342,6 +378,25 @@ pub trait CustodyPolicy {
     /// Acquittement de proche en proche par le voisin `by` : arrête la réémission de `op` vers
     /// ce voisin (distinct d'un accusé de garde).
     fn on_ack(&mut self, op: &OpId, by: &NodeId);
+
+    /// Vrai si `op` est sécurisée : au moins `k` gardiens distincts de l'auteur ont confirmé
+    /// sa garde par un accusé qui compte. Une opération inconnue n'est
+    /// pas sécurisée.
+    fn is_secured(&self, op: &OpId) -> bool;
+
+    /// Enregistre l'accusé de garde de `guardian` pour `op`, daté de `hlc` (HLC signé par le
+    /// gardien). Le moteur a déjà vérifié la signature et l'autorisation du gardien :
+    /// le port tient le compte par gardien, ne compte qu'une fois un même gardien, ignore
+    /// l'auteur de l'opération et écarte un accusé postérieur à l'horizon de révocation de
+    /// ce gardien (voir [`Self::on_guardian_revoked`]). Idempotent. Distinct de
+    /// [`Self::on_ack`].
+    fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc);
+
+    /// Révocation de `guardian` : ses accusés postérieurs à `horizon` ne comptent plus, ceux
+    /// qui arriveront ensuite non plus. Rend les opérations qui, de ce fait, passent de
+    /// sécurisées à non sécurisées, chacune une seule fois, triées par [`OpId`] ; les
+    /// opérations déjà non sécurisées n'y figurent pas.
+    fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId>;
 
     /// Opérations dont la réémission est échue à `now` ; met à jour les échéances internes de
     /// réémission.

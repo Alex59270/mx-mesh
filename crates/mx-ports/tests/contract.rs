@@ -4,10 +4,13 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use mx_core::{
-    Attestation, EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, Signature,
-    UnixMillis, VerifiedOp,
+    Attestation, DataClass, EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Operation, ParentPrefix,
+    Priority, PublicKey, Signature, UnixMillis, VerifiedOp,
 };
-use mx_ports::{Inserted, ReconcileError, Signer, Store, StoreError, SyncKey, TransportError};
+use mx_ports::{
+    CustodyPolicy, Inserted, Outgoing, ReconcileError, Signer, Store, StoreError, SyncKey,
+    TransportError,
+};
 
 /// Implémentation de test : sa compilation prouve que `Signer` demande ces deux méthodes et
 /// aucune autre.
@@ -199,5 +202,105 @@ fn store_default_indexed_methods_scan_and_sort_results() {
     assert_eq!(
         store.entities_by_author(&PublicKey([9; 32])),
         Ok(Vec::new())
+    );
+}
+
+fn meta_with(priority: Priority, encoded_len: usize) -> OpMeta {
+    OpMeta {
+        id: OpId([1; 32]),
+        entity: "/t1/c1/state/track/a".parse().expect("nom"),
+        class: DataClass::State,
+        priority,
+        hlc: Hlc::default(),
+        author: PublicKey([2; 32]),
+        encoded_len,
+    }
+}
+
+#[test]
+fn outgoing_operation_keeps_its_own_priority_and_size() {
+    let item = Outgoing::Operation {
+        meta: meta_with(Priority::Immediate, 3),
+        bytes: vec![0; 3],
+    };
+    assert_eq!(item.priority(), Priority::Immediate);
+    assert_eq!(item.encoded_len(), 3);
+}
+
+#[test]
+fn outgoing_frames_other_than_operations_carry_their_priority() {
+    let items = [
+        (
+            Outgoing::CustodyAck {
+                priority: Priority::Flash,
+                bytes: vec![0; 5],
+            },
+            Priority::Flash,
+        ),
+        (
+            Outgoing::ParentRequest {
+                priority: Priority::Immediate,
+                bytes: vec![0; 5],
+            },
+            Priority::Immediate,
+        ),
+        (
+            Outgoing::NameHint {
+                priority: Priority::Routine,
+                bytes: vec![0; 5],
+            },
+            Priority::Routine,
+        ),
+    ];
+    for (item, expected) in items {
+        assert_eq!(item.priority(), expected);
+        assert_eq!(item.encoded_len(), 5);
+    }
+}
+
+/// Double minimal : sa compilation prouve la forme des trois méthodes ajoutées, et
+/// son usage derrière `dyn` que le trait reste utilisable comme objet.
+#[derive(Default)]
+struct CountingCustody {
+    acks: Vec<(OpId, NodeId, Hlc)>,
+    revoked: Vec<(NodeId, Hlc)>,
+}
+
+impl CustodyPolicy for CountingCustody {
+    fn take_custody(&mut self, _op: &OpMeta, _from: &NodeId, _now: Millis) -> bool {
+        true
+    }
+
+    fn on_ack(&mut self, _op: &OpId, _by: &NodeId) {}
+
+    fn is_secured(&self, op: &OpId) -> bool {
+        self.acks.iter().any(|(id, _, _)| id == op)
+    }
+
+    fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc) {
+        self.acks.push((*op, *guardian, hlc));
+    }
+
+    fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId> {
+        self.revoked.push((*guardian, horizon));
+        Vec::new()
+    }
+
+    fn due_for_retransmit(&mut self, _now: Millis) -> Vec<OpId> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn custody_policy_exposes_secured_ack_and_revocation_as_an_object() {
+    let mut double = CountingCustody::default();
+    let policy: &mut dyn CustodyPolicy = &mut double;
+    let op = OpId([7; 32]);
+    assert!(!policy.is_secured(&op));
+    policy.on_custody_ack(&op, &NodeId([3; 32]), Hlc::default());
+    assert!(policy.is_secured(&op));
+    assert_eq!(
+        policy.on_guardian_revoked(&NodeId([3; 32]), Hlc::default()),
+        Vec::<OpId>::new()
     );
 }
