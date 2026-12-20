@@ -1148,7 +1148,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
-- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167 et D-168
+- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168
+  et D-170
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -3714,7 +3715,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167
+  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167 et D-170
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -3789,7 +3790,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-167 : ports de la tranche 5 : `Outgoing` devient une énumération, `CustodyPolicy` reçoit les accusés de garde
 
 - **Statut** : acceptée (2026-12-20, rédaction du PRD de la tranche 5, choix de l'utilisateur) ;
-  complète D-051, D-163 et D-164
+  complète D-051, D-163 et D-164 ; complétée par D-170
 - **Contexte** : `Outgoing` ne porte qu'une opération : le port `Scheduler` ne peut pas ranger
   par priorité les accusés de garde, les demandes de parents et les `NameHint` d'une trame
   composite (D-163). `CustodyPolicy` n'a que `take_custody`, `on_ack` (acquittement de proche en
@@ -3862,3 +3863,24 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   désactivée par défaut (famine de `Routine` sous charge `Flash` continue).
 - **Conséquences** : `docs/FORMAT.md` §11 porte ce format à la fusion de la PR #303 ; le critère
   de #288 est corrigé ; le format reste modifiable jusqu'au gel `format-v1.0` (T9a).
+
+## D-170 : `CustodyPolicy` désigne les gardiens à relancer et réarme l'attente au `LinkUp`
+
+- **Statut** : proposée (2026-12-20, développement de #293, en l'absence de l'utilisateur ; à
+  accepter ou refuser par lui) ; complète D-051, D-164 et D-167
+- **Contexte** : D-164 veut que l'auteur réémette une opération non sécurisée vers les gardiens
+  déclarés qui ne l'ont pas accusée, et que l'attente reparte au `LinkUp`. Le port
+  `CustodyPolicy` (D-167) n'expose que `due_for_retransmit(now)` : il ne dit ni quels gardiens
+  n'ont pas accusé, ni ne reçoit le `LinkUp`. Le port est gelé (D-051).
+- **Décision** : `CustodyPolicy` reçoit deux méthodes :
+  - `pending_guardians(op)` : les gardiens déclarés de l'opération qui ne l'ont pas encore
+    accusée, vide si elle est sécurisée ou inconnue ;
+  - `on_link_up(gardien, now)` : réarme l'attente des opérations dont ce voisin est un gardien
+    déclaré non encore accusé ;
+  le moteur réémet une opération échue seulement sur les liens ouverts vers un voisin de
+  `pending_guardians`, et appelle `on_link_up` à chaque `LinkUp` dont il connaît le voisin.
+- **Alternatives écartées** : réémettre sur tous les liens ouverts dont le voisin n'a pas accusé
+  (les non-gardiens reçoivent aussi, contraire à D-164, débit et énergie gaspillés) ; laisser le
+  moteur tenir seul la liste des gardiens et des accusés (doublon de l'état du port).
+- **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit les deux méthodes à la livraison de #293 ;
+  la PR de #293 n'est pas fusionnable avant l'acceptation de cette décision.
