@@ -1166,12 +1166,14 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             let Some(entry) = data.get(&send.op) else {
                 continue;
             };
-            if let Some(scheduler) = self.schedulers.get_mut(&send.link) {
-                scheduler.enqueue(Outgoing::Operation {
+            self.queue(
+                send.link,
+                Outgoing::Operation {
                     meta: entry.meta.clone(),
                     bytes: entry.body.clone(),
-                });
-            }
+                },
+                &[],
+            );
         }
         self.custody.defer_sends(postponed, now);
         Ok(())

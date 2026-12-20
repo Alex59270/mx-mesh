@@ -40,7 +40,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | vecteurs 100 à 111 de l'errata de la RFC 8032 | `crates/mx-crypto/src/unit.rs` (module `tests`) |
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
-| trame d'enveloppe, demande de parents, accusé de garde, indice de nom | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
+| trame d'enveloppe, demande de parents, accusé de garde, indice de nom, empreinte du registre | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
 
 ## 1. Conventions
 

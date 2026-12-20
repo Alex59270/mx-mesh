@@ -11,12 +11,12 @@ use mx_crypto::{
 };
 use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
-    decode_frame, encode_custody_ack_frame, encode_envelope_frame, encode_frame_body, Action,
-    Engine, EngineConfig, Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId, Output,
-    RetransmitBudget, VerifsPerTick,
+    decode_frame, encode_custody_ack_frame, encode_envelope_frame, encode_frame_body,
+    encode_registry_fingerprint_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
+    FrameError, Ingestion, LinkId, Output, RetransmitBudget, VerifsPerTick,
 };
 use mx_ports::{CustodyPolicy, Frame, LocalWrite, Signer, Store};
-use mx_registry::Registry;
+use mx_registry::{Registry, RegistryFingerprint};
 use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
 
@@ -996,12 +996,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         EngineConfig::default(),
         policy,
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G2_SEED).0), UnixMillis(0));
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
     let id = mx_crypto::op_id(&state);
     let received = engine
@@ -1022,6 +1017,68 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         sends_by_link(&output).is_empty(),
         "seul l'auteur réémet une opération"
     );
+}
+
+#[test]
+fn a_flash_retransmission_during_bootstrap_is_sent_after_mx() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 1_000, 4_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
+        config,
+    );
+    let state_id = write_state_with_priority(&mut engine, STATE, 1, Priority::Flash);
+
+    let enrolment = enrolment_op(&key(G4_SEED), 1_000);
+    let enrolment_id = mx_crypto::op_id(&enrolment);
+    let fed = engine
+        .handle(Event::FrameReceived {
+            from: LinkId(9),
+            peer: NodeId([0; 32]),
+            frame: encode_envelope_frame(&sealed(&enrolment, ADMIN_SEED), 400).expect("tient"),
+            now: NOW,
+        })
+        .expect("réception de l'enrôlement");
+    assert!(matches!(
+        fed.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    let _ = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    register_peer(&mut engine, LINK, G1_SEED);
+    let at = UnixMillis(NOW.0 + 2_000);
+    let advanced = tick_at(&mut engine, at);
+    assert!(
+        sends_by_link(&advanced).is_empty(),
+        "lien en amorçage : rien n'est émis"
+    );
+
+    let peer_fingerprint = RegistryFingerprint::new([0xab; 32]);
+    let fingerprint_frame =
+        encode_registry_fingerprint_frame(&peer_fingerprint, 400).expect("tient");
+    let released = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(key(G1_SEED).0),
+            frame: fingerprint_frame,
+            now: at,
+        })
+        .expect("empreinte du voisin");
+    let mx_entity = mx_registry::key_entity_name("t1", &key(G4_SEED)).expect("nom");
+    let sent = sent_operations(&engine, &released, &[STATE, mx_entity.as_str()]);
+    assert_eq!(sent.len(), 2, "enrôlement _mx puis état");
+    assert_eq!(sent[0].0, LINK);
+    assert_eq!(sent[0].1, enrolment_id);
+    assert_eq!(sent[0].2, Priority::Flash);
+    assert_eq!(sent[1].1, state_id);
+    assert_eq!(sent[1].2, Priority::Flash);
 }
 
 #[test]
