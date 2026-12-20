@@ -38,7 +38,9 @@ pub(crate) fn frame_priority(body: &FrameBody) -> Priority {
             .map(|entry| entry.priority())
             .fold(Priority::Routine, Priority::max),
         FrameBody::CompressedProof(proof) => proof.entry().priority(),
-        FrameBody::ParentsRequest(_) | FrameBody::Composite(_) => Priority::Routine,
+        FrameBody::ParentsRequest(_) | FrameBody::CustodyAck(_) | FrameBody::Composite(_) => {
+            Priority::Routine
+        }
     }
 }
 

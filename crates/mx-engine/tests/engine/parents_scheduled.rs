@@ -70,7 +70,12 @@ fn request_frame(parents: &[OpId]) -> Frame {
 
 fn deliver(engine: &mut TestEngine, from: LinkId, frame: Frame, now: UnixMillis) -> Output {
     engine
-        .handle(Event::FrameReceived { from, frame, now })
+        .handle(Event::FrameReceived {
+            from,
+            peer: mx_core::NodeId([0; 32]),
+            frame,
+            now,
+        })
         .expect("réception")
 }
 
@@ -116,6 +121,7 @@ fn engine_with_links(configure: impl FnOnce(&mut EngineConfig), links: &[LinkId]
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     for &link in links {
         engine.handle(Event::LinkUp { link }).expect("LinkUp");
@@ -134,6 +140,7 @@ fn neighbour_holding(ops: &[Operation], config: EngineConfig) -> TestEngine {
         signer([0x0a; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     for link in [FIRST, SECOND] {
         engine.handle(Event::LinkUp { link }).expect("LinkUp");

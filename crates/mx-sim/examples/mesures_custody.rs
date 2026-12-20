@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 use mx_core::{EntityName, Hlc, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crypto::{open, seal, Ed25519Signer};
 use mx_custody::{GuardFactor, StaticPolicy};
-use mx_engine::{decode_frame, Action, Engine, EngineConfig, Event, FrameBody, Ingestion, LinkId};
+use mx_engine::{
+    decode_frame, Action, Engine, EngineConfig, Event, FrameBody, Ingestion, LinkId, Output,
+};
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_registry::Registry;
 use mx_sched::LinkScheduler;
@@ -129,6 +131,16 @@ fn tick_guardian(
     secured: &mut BTreeSet<OpId>,
 ) -> usize {
     let output = guardian.handle(Event::Tick { now: NOW }).expect("Tick");
+    collect_guardian_acks(output, author, author_link, guardian_key, secured)
+}
+
+fn collect_guardian_acks(
+    output: Output,
+    author: &mut Node,
+    author_link: LinkId,
+    guardian_key: PublicKey,
+    secured: &mut BTreeSet<OpId>,
+) -> usize {
     let mut ack_bytes = 0_usize;
     for action in output.actions {
         let Action::Send { frame, .. } = action else {
@@ -182,10 +194,13 @@ fn measure_seed(seed: u64) -> (usize, usize) {
                         now: NOW,
                     })
                     .expect("réception G1");
-                assert!(got
-                    .actions
-                    .iter()
-                    .all(|action| !matches!(action, Action::Send { .. })));
+                ack_bytes = ack_bytes.saturating_add(collect_guardian_acks(
+                    got,
+                    &mut author,
+                    link1,
+                    g1_key,
+                    &mut secured,
+                ));
             } else if to == link2 {
                 let got = g2
                     .handle(Event::FrameReceived {
@@ -195,10 +210,13 @@ fn measure_seed(seed: u64) -> (usize, usize) {
                         now: NOW,
                     })
                     .expect("réception G2");
-                assert!(got
-                    .actions
-                    .iter()
-                    .all(|action| !matches!(action, Action::Send { .. })));
+                ack_bytes = ack_bytes.saturating_add(collect_guardian_acks(
+                    got,
+                    &mut author,
+                    link2,
+                    g2_key,
+                    &mut secured,
+                ));
             }
         }
         ack_bytes = ack_bytes.saturating_add(tick_guardian(

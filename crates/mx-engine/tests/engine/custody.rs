@@ -412,6 +412,8 @@ fn a_non_guardian_emits_no_custody_ack() {
 fn a_guardian_batches_up_to_five_prefixes_in_one_ack() {
     let mut guardian = guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2));
     let mut prefixes = Vec::new();
+    let mut acks = Vec::new();
+    let mut frames = Vec::new();
     for index in 0..6_u8 {
         let entity = format!("/t1/c42/state/track/00{index}0");
         let op = state_at(
@@ -422,10 +424,21 @@ fn a_guardian_batches_up_to_five_prefixes_in_one_ack() {
             vec![index; 4],
         );
         prefixes.push(mx_crypto::op_id(&op).prefix());
-        receive_op(&mut guardian, &op, AUTHOR_SEED, NOW);
+        let output = receive_op(&mut guardian, &op, AUTHOR_SEED, NOW);
+        acks.extend(sent_acks(&output));
+        for action in &output.actions {
+            if let Action::Send { frame, .. } = action {
+                frames.push(frame.clone());
+            }
+        }
     }
     let output = tick(&mut guardian);
-    let acks = sent_acks(&output);
+    acks.extend(sent_acks(&output));
+    for action in &output.actions {
+        if let Action::Send { frame, .. } = action {
+            frames.push(frame.clone());
+        }
+    }
     let [grouped, alone] = acks.as_slice() else {
         panic!("deux accusés attendus, obtenu {}", acks.len());
     };
@@ -433,14 +446,6 @@ fn a_guardian_batches_up_to_five_prefixes_in_one_ack() {
     first_batch.sort_unstable();
     assert_eq!(grouped.prefixes(), first_batch.as_slice());
     assert_eq!(alone.prefixes(), &[prefixes[5]]);
-    let frames: Vec<&Frame> = output
-        .actions
-        .iter()
-        .filter_map(|action| match action {
-            Action::Send { frame, .. } => Some(frame),
-            _ => None,
-        })
-        .collect();
     assert_eq!(frames.len(), 2);
     assert!(frames.iter().all(|frame| frame.bytes.len() <= 200));
 }
