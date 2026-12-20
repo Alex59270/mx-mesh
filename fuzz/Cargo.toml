@@ -82,6 +82,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decode_name_hint"
+path = "fuzz_targets/decode_name_hint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "decode_mutation"
 path = "fuzz_targets/decode_mutation.rs"
 test = false

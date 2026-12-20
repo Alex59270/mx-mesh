@@ -1,13 +1,16 @@
+use alloc::borrow::ToOwned;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mx_core::{
     CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, CustodyAck, CustodyAckError,
-    Envelope, ParentPrefix, ShortNameId, Value, WireEnvelope,
+    EntityName, Envelope, NameError, ParentPrefix, ShortNameId, Value, WireEnvelope,
 };
+use mx_crypto::name_short_id;
 use mx_ports::Frame;
 use mx_sched::{
-    MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_PARENTS_REQUEST,
+    MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_NAME_HINT,
+    TYPE_PARENTS_REQUEST,
 };
 
 /// Octets d'étiquette de trame d'une trame qui porte une seule enveloppe.
@@ -103,6 +106,99 @@ fn fixed_items<const N: usize>(items: &[Value]) -> Result<Vec<[u8; N]>, FrameErr
         .collect()
 }
 
+/// Refus d'un indice de nom mal formé ou incohérent.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NameHintError {
+    #[error("indice de nom illisible ou non canonique")]
+    Malformed,
+    #[error("nom invalide dans un indice de nom : {0}")]
+    Name(#[from] NameError),
+    #[error(
+        "indice de nom incohérent : l'identifiant court {claimed:?} ne correspond pas au nom \
+         {name:?}, d'identifiant court {computed:?}"
+    )]
+    Mismatch {
+        claimed: ShortNameId,
+        computed: ShortNameId,
+        name: EntityName,
+    },
+}
+
+/// Indice de nom auto-certifiant : un identifiant court et le nom complet dont il est l'empreinte.
+///
+/// Invariant, vérifié à la construction comme au décodage : l'identifiant court est celui que
+/// [`mx_crypto::name_short_id`] calcule sur le nom complet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameHint {
+    short: ShortNameId,
+    name: EntityName,
+}
+
+impl NameHint {
+    /// Construit un indice en vérifiant que `short` est l'identifiant court de `name`.
+    ///
+    /// # Errors
+    ///
+    /// [`NameHintError::Mismatch`] si les deux diffèrent.
+    pub fn new(short: ShortNameId, name: EntityName) -> Result<Self, NameHintError> {
+        let computed = name_short_id(&name);
+        if short != computed {
+            return Err(NameHintError::Mismatch {
+                claimed: short,
+                computed,
+                name,
+            });
+        }
+        Ok(Self { short, name })
+    }
+
+    #[must_use]
+    pub fn short(&self) -> ShortNameId {
+        self.short
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &EntityName {
+        &self.name
+    }
+
+    /// Encodage CBOR canonique de l'indice : `array(2)` `[bstr(8), tstr]`.
+    ///
+    /// # Errors
+    ///
+    /// [`FrameError::Envelope`] si la valeur dépasse la profondeur maximale, ce qui ne peut
+    /// arriver pour un indice.
+    pub fn encode(&self) -> Result<Vec<u8>, FrameError> {
+        Ok(Value::Array(vec![
+            Value::Bytes(self.short.0.to_vec()),
+            Value::Text(self.name.as_str().to_owned()),
+        ])
+        .encode()?)
+    }
+
+    /// Décode un indice sous sa forme canonique et vérifie son identifiant court.
+    ///
+    /// # Errors
+    ///
+    /// [`NameHintError::Malformed`] si les octets ne sont pas un `array(2)` canonique
+    /// `[bstr(8), tstr]` ; [`NameHintError::Name`] si le texte n'est pas un nom d'entité
+    /// valide ; [`NameHintError::Mismatch`] si l'identifiant court ne correspond pas au nom.
+    pub fn decode(bytes: &[u8]) -> Result<Self, NameHintError> {
+        let Ok(Value::Array(fields)) = Value::decode(bytes) else {
+            return Err(NameHintError::Malformed);
+        };
+        let [Value::Bytes(short), Value::Text(name)] = fields.as_slice() else {
+            return Err(NameHintError::Malformed);
+        };
+        let short = ShortNameId(
+            <[u8; 8]>::try_from(short.as_slice()).map_err(|_| NameHintError::Malformed)?,
+        );
+        let name = name.parse()?;
+        Self::new(short, name)
+    }
+}
+
 /// Contenu d'une trame reçue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -113,6 +209,7 @@ pub enum FrameBody {
     CompressedProof(CompressedBatchProof),
     ParentsRequest(ParentsRequest),
     CustodyAck(CustodyAck),
+    NameHint(NameHint),
     /// Plusieurs éléments unitaires, dans l'ordre de la trame composite.
     Composite(Vec<FrameBody>),
 }
@@ -128,6 +225,8 @@ pub enum FrameError {
     Envelope(#[from] CodecError),
     #[error("accusé de garde refusé : {0}")]
     CustodyAck(#[from] CustodyAckError),
+    #[error("indice de nom refusé : {0}")]
+    NameHint(#[from] NameHintError),
     #[error("demande de parents sans aucune référence")]
     EmptyRequest,
     #[error("demande de {0} références, au plus {MAX_REQUEST_REFS} permises")]
@@ -215,6 +314,19 @@ pub fn encode_custody_ack_frame(
     Ok(Frame { bytes })
 }
 
+/// Trame qui porte `hint` : l'étiquette, puis l'indice canonique.
+///
+/// # Errors
+///
+/// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes`.
+pub fn encode_name_hint_frame(hint: &NameHint, budget_bytes: usize) -> Result<Frame, FrameError> {
+    let body = hint.encode()?;
+    check_tagged_len(body.len(), budget_bytes)?;
+    let mut bytes = vec![TYPE_NAME_HINT];
+    bytes.extend(body);
+    Ok(Frame { bytes })
+}
+
 fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
     match body {
         FrameBody::Envelope(envelope) => Ok((TYPE_ENVELOPE, envelope.encode())),
@@ -223,6 +335,7 @@ fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
         FrameBody::CompressedProof(proof) => Ok((TYPE_ENVELOPE, proof.encode())),
         FrameBody::ParentsRequest(request) => Ok((TYPE_PARENTS_REQUEST, request.encode()?)),
         FrameBody::CustodyAck(ack) => Ok((TYPE_CUSTODY_ACK, ack.encode())),
+        FrameBody::NameHint(hint) => Ok((TYPE_NAME_HINT, hint.encode()?)),
         FrameBody::Composite(_) => Err(FrameError::NestedComposite),
     }
 }
@@ -264,17 +377,20 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
 /// - `00` : une enveloppe canonique ou compressée, de l'une des formes 0 à 5 ;
 /// - `01` : une demande de parents ([`ParentsRequest`]) ;
 /// - `02` : une trame composite ([`FrameBody::Composite`]) de 1 à 8 éléments unitaires
-///   (enveloppe, demande de parents ou accusé de garde) ;
-/// - `03` : un accusé de garde ([`FrameBody::CustodyAck`]).
+///   (enveloppe, demande de parents, accusé de garde ou indice de nom) ;
+/// - `03` : un accusé de garde ([`FrameBody::CustodyAck`]) ;
+/// - `04` : un indice de nom ([`FrameBody::NameHint`]).
 ///
 /// # Errors
 ///
 /// [`FrameError::Empty`] pour une trame sans octet ; [`FrameError::UnknownType`] pour un type
 /// de trame ou d'élément composite que cette version ne définit pas ; [`FrameError::Envelope`]
 /// si l'enveloppe n'est pas canonique ou illisible ; [`FrameError::CustodyAck`] si l'accusé de
-/// garde est illisible, non canonique ou viole ses règles de forme ; [`FrameError::EmptyRequest`],
-/// [`FrameError::TooManyRefs`] ou [`FrameError::NonCanonicalRequest`] pour une demande de
-/// parents invalide ; [`FrameError::EmptyComposite`], [`FrameError::TooManyCompositeItems`],
+/// garde est illisible, non canonique ou viole ses règles de forme ; [`FrameError::NameHint`] si
+/// un indice de nom est illisible, non canonique, invalide ou incohérent ;
+/// [`FrameError::EmptyRequest`], [`FrameError::TooManyRefs`] ou
+/// [`FrameError::NonCanonicalRequest`] pour une demande de parents invalide ;
+/// [`FrameError::EmptyComposite`], [`FrameError::TooManyCompositeItems`],
 /// [`FrameError::TruncatedComposite`] ou [`FrameError::NestedComposite`] pour une trame
 /// composite invalide.
 pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
@@ -286,6 +402,7 @@ pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
             Ok(FrameBody::ParentsRequest(ParentsRequest::decode(body)?))
         }
         Some((&TYPE_CUSTODY_ACK, body)) => Ok(FrameBody::CustodyAck(CustodyAck::decode(body)?)),
+        Some((&TYPE_NAME_HINT, body)) => Ok(FrameBody::NameHint(NameHint::decode(body)?)),
         Some((&other, _)) => Err(FrameError::UnknownType(other)),
     }
 }
@@ -329,6 +446,7 @@ fn decode_composite(body: &[u8]) -> Result<FrameBody, FrameError> {
             TYPE_ENVELOPE => decode_envelope_body(item)?,
             TYPE_PARENTS_REQUEST => FrameBody::ParentsRequest(ParentsRequest::decode(item)?),
             TYPE_CUSTODY_ACK => FrameBody::CustodyAck(CustodyAck::decode(item)?),
+            TYPE_NAME_HINT => FrameBody::NameHint(NameHint::decode(item)?),
             other => return Err(FrameError::UnknownType(other)),
         };
         items.push(decoded);

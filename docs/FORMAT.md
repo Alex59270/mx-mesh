@@ -40,7 +40,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | vecteurs 100 à 111 de l'errata de la RFC 8032 | `crates/mx-crypto/src/unit.rs` (module `tests`) |
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
-| trame d'enveloppe, demande de parents, accusé de garde | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
+| trame d'enveloppe, demande de parents, accusé de garde, indice de nom | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
 
 ## 1. Conventions
 
@@ -541,7 +541,7 @@ trame ; l'en-tête de transport n'en fait pas partie.
 | `01` | demande de parents | une demande (ci-dessous) |
 | `02` | trame composite | de 1 à 8 éléments unitaires (ci-dessous) |
 | `03` | accusé de garde | un accusé (ci-dessous) |
-| `04` | réservé | `NameHint`, à définir par son ticket |
+| `04` | indice de nom | un indice (`NameHint`, ci-dessous) |
 | `05` à `ff` | non définis | une trame de ce type est refusée |
 
 **Trame d'enveloppe.** `00 ‖ enveloppe`. L'étiquette consomme **1 o**, sous la réserve de
@@ -659,6 +659,34 @@ Vecteur, relu par `crates/mx-engine/tests/engine/frame.rs` : gardien de graine `
 50 11111111111111111111111111111111        | préfixe croissant 1
 50 12121212121212121212121212121212        | préfixe croissant 2
 58 40 8c696ee17de736cd039ab30afe02da9110af3a50f3e2178ab18900cead011c8bf897f5edfba63e4e3da69709dd75c69628e4f44dc0c1854d717030bda3b81a0a | signature
+```
+
+**Trame d'indice de nom** (`04`, D-163, D-169). `04 ‖ indice`, où l'indice est la valeur CBOR
+canonique (§2.1) `array(2)` :
+
+| # | Champ | Type CBOR | Taille des données | Règle |
+|---|---|---|---|---|
+| 0 | identifiant court | `bstr(8)` | 8 o | 8 premiers octets de `SHA-256("mx/v1/name-id" ‖ nom)` (§4.1) |
+| 1 | nom complet | `tstr` | 1 à 40 o | nom d'entité valide (§2.2) |
+
+L'indice est **auto-certifiant** : le récepteur recalcule l'identifiant court du nom complet
+(§4.1) et refuse l'indice si les deux diffèrent, sans accorder aucune foi à l'émetteur et
+sans effet sur son dictionnaire de noms. Un indice valide ne certifie qu'un nom et son
+identifiant court : il ne prouve ni signature ni autorisation d'auteur.
+
+Refusées : une trame `04` sans indice ou suivie d'un octet de trop ; une valeur non canonique ;
+un tableau de longueur différente de 2 ou un champ d'un autre type ; un identifiant de longueur
+différente de 8 ; un nom qui n'est pas un nom d'entité valide ; un identifiant différent du
+recalcul ; un corps d'indice invalide dans une trame composite.
+
+Vecteur, relu par `crates/mx-engine/tests/engine/frame.rs` : l'indice du nom de l'`obs` de
+référence (`/t1/c42/obs/track/7f3a`, identifiant court `f151ff9325f1eae6`), 34 o.
+
+```hex trame-indice-nom
+04                                         | type de trame : indice de nom
+82                                         | indice : array(2)
+48 f151ff9325f1eae6                        | identifiant court de nom (8 o)
+76 2f74312f6334322f6f62732f747261636b2f37663361 | nom complet
 ```
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence

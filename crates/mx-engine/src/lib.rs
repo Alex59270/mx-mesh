@@ -48,6 +48,6 @@ pub use engine::{
 };
 pub use frame::{
     decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
-    encode_frame_body, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
-    MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
+    encode_frame_body, encode_name_hint_frame, encode_parents_request_frame, FrameBody, FrameError,
+    NameHint, NameHintError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };

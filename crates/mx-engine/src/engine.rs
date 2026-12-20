@@ -731,17 +731,18 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             });
         }
         let mut output = Output::default();
+        let mut names_learned = false;
         match body {
             FrameBody::Composite(items) => {
                 for item in items {
                     let single =
                         encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?;
-                    self.receive_item(item, from, &single, now, &mut output)?;
+                    self.receive_item(item, from, &single, now, &mut output, &mut names_learned)?;
                 }
             }
-            body => self.receive_item(body, from, frame, now, &mut output)?,
+            body => self.receive_item(body, from, frame, now, &mut output, &mut names_learned)?,
         }
-        self.settle(now, &mut output)?;
+        self.settle(now, names_learned, &mut output)?;
         self.flush_link(from, now, &mut output);
         Ok(output)
     }
@@ -753,10 +754,16 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         frame: &Frame,
         now: UnixMillis,
         output: &mut Output,
+        names_learned: &mut bool,
     ) -> Result<(), EngineError> {
         let body = match body {
             FrameBody::CustodyAck(ack) => {
                 self.receive_custody_ack(&ack, &mut output.actions)?;
+                return Ok(());
+            }
+            FrameBody::NameHint(hint) => {
+                self.names.learn(hint.name(), now);
+                *names_learned = true;
                 return Ok(());
             }
             other => other,
@@ -846,7 +853,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             output.actions.extend(received.actions);
             output.ingestions.extend(received.ingestions);
         }
-        self.settle(now, &mut output)?;
+        self.settle(now, false, &mut output)?;
         let pending_acks = self.custody.take_pending_acks();
         for (link, prefixes, priority) in pending_acks {
             self.enqueue_ack(link, prefixes, priority);
@@ -1022,12 +1029,17 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         }))
     }
 
-    fn settle(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
+    fn settle(
+        &mut self,
+        now: UnixMillis,
+        names_learned: bool,
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
         let inserted = output
             .ingestions
             .iter()
             .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)));
-        if !inserted && !self.reopen_blocked {
+        if !inserted && !names_learned && !self.reopen_blocked {
             return Ok(());
         }
         self.reopen_blocked = false;
@@ -1161,6 +1173,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             FrameBody::CompressedProof(proof) => WireEnvelope::CompressedProof(proof),
             FrameBody::ParentsRequest(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::CustodyAck(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
+            FrameBody::NameHint(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::Composite(_) => {
                 return Ok(Err(Refusal::Frame(FrameError::NestedComposite)));
             }
