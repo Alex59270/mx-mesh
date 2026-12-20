@@ -11,6 +11,7 @@ use mx_core::{
     Priority, PublicKey, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
+use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId, Output};
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
 use mx_registry::{Registry, RegistryError};
@@ -33,6 +34,10 @@ pub enum SimError {
     Engine(#[from] EngineError),
     #[error("registre : {0}")]
     Registry(#[from] RegistryError),
+    #[error("garde : {0}")]
+    Custody(#[from] CustodyError),
+    #[error("aucun lien entre les nœuds {from} et {to}")]
+    NoSuchLink { from: usize, to: usize },
     #[error("nom d'enrôlement refusé : {0}")]
     Name(#[from] NameError),
     #[error("contenu d'enrôlement non encodable : {0}")]
@@ -65,6 +70,16 @@ pub enum TraceEntry {
         at: UnixMillis,
         node: usize,
         entity: EntityName,
+    },
+    Secured {
+        at: UnixMillis,
+        node: usize,
+        op: OpId,
+    },
+    Unsecured {
+        at: UnixMillis,
+        node: usize,
+        op: OpId,
     },
     Sent {
         at: UnixMillis,
@@ -100,7 +115,13 @@ struct Wire {
     to_node: usize,
     to_link: LinkId,
     from_node: usize,
-    link: SimLink,
+    link: Option<SimLink>,
+}
+
+struct CustodySetup<'a> {
+    guardians: &'a [usize],
+    factor: GuardFactor,
+    retransmit: RetransmitConfig,
 }
 
 #[derive(Debug)]
@@ -151,7 +172,7 @@ impl Simulation {
     ///
     /// [`SimError`] si le registre refuse un enrôlement.
     pub fn new(seed: u64, nodes: usize) -> Result<Self, SimError> {
-        Self::build(seed, nodes, None, EngineConfig::default(), &[])
+        Self::build(seed, nodes, None, EngineConfig::default(), &[], None)
     }
 
     /// Comme [`Simulation::new`], avec les réglages `config` pour chaque moteur.
@@ -160,7 +181,7 @@ impl Simulation {
     ///
     /// [`SimError::Registry`] si le registre refuse un enrôlement.
     pub fn with_config(seed: u64, nodes: usize, config: EngineConfig) -> Result<Self, SimError> {
-        Self::build(seed, nodes, None, config, &[])
+        Self::build(seed, nodes, None, config, &[], None)
     }
 
     /// Comme [`Simulation::new`], mais le nœud `administrator` signe avec la clé de
@@ -185,6 +206,7 @@ impl Simulation {
             Some(administrator),
             EngineConfig::default(),
             &[],
+            None,
         )
     }
 
@@ -213,6 +235,45 @@ impl Simulation {
             Some(administrator),
             EngineConfig::default(),
             stale,
+            None,
+        )
+    }
+
+    /// Comme [`Simulation::with_administrator`], avec une politique de garde statique sur chaque
+    /// moteur : gardiens déclarés dans `guardians`, facteur `factor`, réglages de réémission
+    /// `retransmit` et réglages moteur `config`.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `administrator` ou un gardien n'existe pas ;
+    /// [`SimError::Custody`] si un nœud n'a pas assez de gardiens pour `factor` ;
+    /// [`SimError::Registry`] si un registre refuse un enrôlement.
+    pub fn with_custody(
+        seed: u64,
+        nodes: usize,
+        administrator: usize,
+        guardians: &[usize],
+        factor: GuardFactor,
+        retransmit: RetransmitConfig,
+        config: EngineConfig,
+    ) -> Result<Self, SimError> {
+        if administrator >= nodes {
+            return Err(SimError::NoSuchNode(administrator));
+        }
+        if let Some(&missing) = guardians.iter().find(|&&node| node >= nodes) {
+            return Err(SimError::NoSuchNode(missing));
+        }
+        Self::build(
+            seed,
+            nodes,
+            Some(administrator),
+            config,
+            &[],
+            Some(CustodySetup {
+                guardians,
+                factor,
+                retransmit,
+            }),
         )
     }
 
@@ -222,6 +283,7 @@ impl Simulation {
         administrator: Option<usize>,
         config: EngineConfig,
         stale: &[usize],
+        custody: Option<CustodySetup<'_>>,
     ) -> Result<Self, SimError> {
         let mut rng = SplitMix64::new(seed);
         let admin_seed = seed_from(&mut rng);
@@ -237,6 +299,13 @@ impl Simulation {
             })
             .collect();
         let keys: Vec<PublicKey> = signers.iter().map(Signer::public_key).collect();
+        let guardian_keys: Vec<PublicKey> = custody.as_ref().map_or_else(Vec::new, |setup| {
+            setup
+                .guardians
+                .iter()
+                .filter_map(|&index| keys.get(index).copied())
+                .collect()
+        });
         let enrolments = keys
             .iter()
             .enumerate()
@@ -251,14 +320,17 @@ impl Simulation {
                     registry.admit(op)?;
                 }
             }
+            let policy = match &custody {
+                Some(setup) => StaticPolicy::with_retransmit(
+                    key,
+                    guardian_keys.iter().copied(),
+                    setup.factor,
+                    setup.retransmit,
+                )?,
+                None => StaticPolicy::unsecured(),
+            };
             built.push(Node {
-                engine: Engine::new(
-                    MemStore::new(),
-                    signer,
-                    registry,
-                    config,
-                    mx_custody::StaticPolicy::unsecured(),
-                ),
+                engine: Engine::new(MemStore::new(), signer, registry, config, policy),
                 key,
                 published: Vec::new(),
                 outbound: BTreeMap::new(),
@@ -324,6 +396,91 @@ impl Simulation {
         Ok(())
     }
 
+    /// Coupe la liaison active entre `a` et `b`, écarte les trames en vol et remet `LinkDown`
+    /// aux deux moteurs.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::NoSuchLink`] si aucun
+    /// lien actif ne relie `a` et `b` ; [`SimError::Engine`].
+    pub fn disconnect(&mut self, a: usize, b: usize) -> Result<(), SimError> {
+        for node in [a, b] {
+            if node >= self.nodes.len() {
+                return Err(SimError::NoSuchNode(node));
+            }
+        }
+        let (wire_a, link_a, wire_b, link_b) = self.find_pair(a, b, true)?;
+        if let Some(wire) = self.wires.get_mut(wire_a) {
+            wire.link = None;
+        }
+        if let Some(wire) = self.wires.get_mut(wire_b) {
+            wire.link = None;
+        }
+        self.apply(a, Event::LinkDown { link: link_a })?;
+        self.apply(b, Event::LinkDown { link: link_b })?;
+        Ok(())
+    }
+
+    /// Rétablit une liaison coupée entre `a` et `b` avec les mêmes identifiants de lien et de
+    /// nouveaux paramètres, puis remet `LinkUp` aux deux moteurs.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::NoSuchLink`] si aucun
+    /// lien coupé ne relie `a` et `b` ; [`SimError::Engine`].
+    pub fn reconnect(&mut self, a: usize, b: usize, params: LinkParams) -> Result<(), SimError> {
+        for node in [a, b] {
+            if node >= self.nodes.len() {
+                return Err(SimError::NoSuchNode(node));
+            }
+        }
+        let (wire_a, link_a, wire_b, link_b) = self.find_pair(a, b, false)?;
+        if let Some(wire) = self.wires.get_mut(wire_a) {
+            wire.link = Some(SimLink::new(params));
+        }
+        if let Some(wire) = self.wires.get_mut(wire_b) {
+            wire.link = Some(SimLink::new(params));
+        }
+        let now = self.now;
+        self.apply(a, Event::LinkUp { link: link_a, now })?;
+        self.apply(b, Event::LinkUp { link: link_b, now })?;
+        Ok(())
+    }
+
+    fn find_pair(
+        &self,
+        a: usize,
+        b: usize,
+        want_up: bool,
+    ) -> Result<(usize, LinkId, usize, LinkId), SimError> {
+        let Some(node_a) = self.nodes.get(a) else {
+            return Err(SimError::NoSuchNode(a));
+        };
+        let Some((&link_a, &wire_a)) = node_a.outbound.iter().find(|(_, &index)| {
+            self.wires
+                .get(index)
+                .is_some_and(|wire| wire.to_node == b && wire.link.is_some() == want_up)
+        }) else {
+            return Err(SimError::NoSuchLink { from: a, to: b });
+        };
+        let link_b = self
+            .wires
+            .get(wire_a)
+            .map(|wire| wire.to_link)
+            .ok_or(SimError::NoSuchLink { from: a, to: b })?;
+        let wire_b = self
+            .nodes
+            .get(b)
+            .and_then(|node| node.outbound.get(&link_b).copied())
+            .filter(|&index| {
+                self.wires
+                    .get(index)
+                    .is_some_and(|wire| wire.to_node == a && wire.link.is_some() == want_up)
+            })
+            .ok_or(SimError::NoSuchLink { from: b, to: a })?;
+        Ok((wire_a, link_a, wire_b, link_b))
+    }
+
     fn new_link(&self, node: usize) -> Result<LinkId, SimError> {
         let count = self
             .nodes
@@ -349,7 +506,7 @@ impl Simulation {
             to_node: to,
             to_link,
             from_node: from,
-            link: SimLink::new(params),
+            link: Some(SimLink::new(params)),
         });
         if let Some(node) = self.nodes.get_mut(from) {
             node.outbound.insert(from_link, wire);
@@ -375,6 +532,30 @@ impl Simulation {
     /// l'administrateur (le moteur refuse alors l'écriture sous `_mx`).
     pub fn enrol(&mut self, node: usize, target: &PublicKey) -> Result<(), SimError> {
         let (entity, payload) = mx_registry::enrolment(THEATRE, target)?;
+        self.write(
+            node,
+            LocalWrite {
+                entity,
+                priority: Priority::Flash,
+                payload,
+            },
+        )
+    }
+
+    /// Fait écrire par `node` la révocation de `target` à l'horizon `horizon`, qui part sur ses
+    /// liens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si `node` ne détient pas la clé de
+    /// l'administrateur (le moteur refuse alors l'écriture sous `_mx`).
+    pub fn revoke(
+        &mut self,
+        node: usize,
+        target: &PublicKey,
+        horizon: Hlc,
+    ) -> Result<(), SimError> {
+        let (entity, payload) = mx_registry::revocation(THEATRE, target, horizon)?;
         self.write(
             node,
             LocalWrite {
@@ -476,7 +657,7 @@ impl Simulation {
     fn next_delivery(&self) -> Option<Millis> {
         self.wires
             .iter()
-            .filter_map(|wire| wire.link.next_delivery())
+            .filter_map(|wire| wire.link.as_ref().and_then(SimLink::next_delivery))
             .min()
     }
 
@@ -522,7 +703,11 @@ impl Simulation {
             let peer = from_node
                 .and_then(|from_node| self.nodes.get(from_node))
                 .map_or(NodeId([0; 32]), |node| NodeId(node.key.0));
-            for frame in wire.link.deliver_due(now) {
+            let Some(link_sim) = wire.link.as_mut() else {
+                continue;
+            };
+            let delivered = link_sim.deliver_due(now);
+            for frame in delivered {
                 self.trace.push(TraceEntry::Delivered {
                     at: self.now,
                     node,
@@ -576,6 +761,12 @@ impl Simulation {
                 Action::Retract(entity) => {
                     self.trace.push(TraceEntry::Retracted { at, node, entity });
                 }
+                Action::Secured(op) => {
+                    self.trace.push(TraceEntry::Secured { at, node, op });
+                }
+                Action::Unsecured(op) => {
+                    self.trace.push(TraceEntry::Unsecured { at, node, op });
+                }
                 Action::Send { to, frame } => self.send(node, to, frame)?,
                 other => return Err(SimError::UnknownAction(other)),
             }
@@ -591,8 +782,10 @@ impl Simulation {
             .get(node)
             .and_then(|node| node.outbound.get(&link))
             .and_then(|&index| self.wires.get_mut(index));
-        let Some(wire) = wire else { return Ok(()) };
-        let entry = match wire.link.send(Millis(at.0), frame, &mut self.rng) {
+        let Some(link_sim) = wire.and_then(|wire| wire.link.as_mut()) else {
+            return Ok(());
+        };
+        let entry = match link_sim.send(Millis(at.0), frame, &mut self.rng) {
             Sent::Queued(_) => TraceEntry::Sent {
                 at,
                 node,
