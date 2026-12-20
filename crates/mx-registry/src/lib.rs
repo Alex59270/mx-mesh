@@ -416,6 +416,19 @@ impl Registry {
         let canonical = value.encode().unwrap_or_default();
         RegistryFingerprint(registry_fingerprint(&canonical))
     }
+
+    /// Horizon de révocation retenu pour `key`, ou `None` si la clé n'est pas révoquée.
+    #[must_use]
+    pub fn revocation_horizon(&self, key: &PublicKey) -> Option<Hlc> {
+        self.revocations.get(key).copied()
+    }
+
+    /// Clés révoquées et leur plus petit horizon retenu, triées par clé publique.
+    pub fn revocations(&self) -> impl Iterator<Item = (PublicKey, Hlc)> + '_ {
+        self.revocations
+            .iter()
+            .map(|(key, horizon)| (*key, *horizon))
+    }
 }
 
 /// Empreinte lue dans un nom `/{théâtre}/_mx/{classe}/key/{empreinte}`.

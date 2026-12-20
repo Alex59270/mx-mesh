@@ -454,6 +454,13 @@ pub trait CustodyPolicy {
     /// Réarme l'attente de réémission des opérations dont le voisin `neighbor` est un gardien
     /// déclaré non encore accusé : l'attente repart du minimum à `now`.
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
+
+    /// Vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde ;
+    /// faux par défaut.
+    #[must_use]
+    fn is_k_unreachable(&self) -> bool {
+        false
+    }
 }
 
 /// Réconciliation d'ensembles avec un pair après une partition.

@@ -391,3 +391,193 @@ fn a_guardian_never_schedules_a_guard_retransmission() {
     guardian.on_link_up(&node(G3), Millis(500_000));
     assert!(guardian.due_for_retransmit(Millis(1_000_000)).is_empty());
 }
+
+#[test]
+fn revoking_a_guardian_before_its_ack_unsecures_and_rearms_for_remaining_guardians() {
+    let mut policy =
+        make_retransmit_policy(ME, &[G1, G2, G3], 2, retransmit_config(1_000, 4_000, 7));
+    let op1 = meta(2, DataClass::State, ME);
+    let op2 = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op1, &node(ME), Millis(0)));
+    assert!(policy.take_custody(&op2, &node(ME), Millis(0)));
+
+    policy.on_custody_ack(&op1.id, &node(G1), Hlc::from_raw(200));
+    policy.on_custody_ack(&op1.id, &node(G2), Hlc::from_raw(200));
+    policy.on_custody_ack(&op2.id, &node(G1), Hlc::from_raw(200));
+    policy.on_custody_ack(&op2.id, &node(G2), Hlc::from_raw(200));
+    assert!(policy.is_secured(&op1.id));
+    assert!(policy.is_secured(&op2.id));
+    assert_eq!(policy.next_retransmit_deadline(), None);
+
+    let unsecured = policy.on_guardian_revoked(&node(G1), Hlc::from_raw(150));
+    assert_eq!(unsecured, vec![op2.id, op1.id], "triées par OpId");
+    assert!(!policy.is_secured(&op1.id));
+    assert!(!policy.is_secured(&op2.id));
+    assert_eq!(policy.pending_guardians(&op1.id), vec![node(G3)]);
+    assert_eq!(policy.pending_guardians(&op2.id), vec![node(G3)]);
+    assert!(policy.next_retransmit_deadline().is_some());
+    assert_eq!(
+        policy.due_for_retransmit(Millis(500)),
+        vec![op2.id, op1.id],
+        "réarmement immédiat après révocation"
+    );
+
+    // Une seconde révocation au même horizon ou plus grand n'a aucun effet.
+    assert!(policy
+        .on_guardian_revoked(&node(G1), Hlc::from_raw(150))
+        .is_empty());
+    assert!(policy
+        .on_guardian_revoked(&node(G1), Hlc::from_raw(300))
+        .is_empty());
+
+    // Un LinkUp du gardien révoqué ne réarme pas.
+    let deadline_before = policy.next_retransmit_deadline();
+    policy.on_link_up(&node(G1), Millis(50_000));
+    assert_eq!(policy.next_retransmit_deadline(), deadline_before);
+
+    // Un accusé de G3 re-sécurise.
+    policy.on_custody_ack(&op1.id, &node(G3), Hlc::from_raw(250));
+    assert!(policy.is_secured(&op1.id));
+    assert!(policy.pending_guardians(&op1.id).is_empty());
+
+    // Un gardien ne réarme jamais la réémission d'une opération d'autrui devenue non sécurisée.
+    let mut guardian =
+        make_retransmit_policy(G3, &[G1, G2, G3], 2, retransmit_config(1_000, 4_000, 7));
+    let foreign = meta(3, DataClass::State, AUTHOR);
+    assert!(guardian.take_custody(&foreign, &node(AUTHOR), Millis(0)));
+    guardian.on_custody_ack(&foreign.id, &node(G1), Hlc::from_raw(200));
+    guardian.on_custody_ack(&foreign.id, &node(G2), Hlc::from_raw(200));
+    assert!(guardian.is_secured(&foreign.id));
+    assert_eq!(
+        guardian.on_guardian_revoked(&node(G1), Hlc::from_raw(100)),
+        vec![foreign.id]
+    );
+    assert_eq!(guardian.next_retransmit_deadline(), None);
+}
+
+#[test]
+fn acks_at_or_before_horizon_survive_while_horizon_zero_drops_all() {
+    let mut policy = make_policy(ME, &[G1, G2, G3], 2);
+    let op = meta(1, DataClass::State, ME);
+    let _ = policy.take_custody(&op, &node(ME), Millis(0));
+
+    policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(100));
+    policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(100));
+    assert!(policy.is_secured(&op.id));
+
+    assert!(policy
+        .on_guardian_revoked(&node(G1), Hlc::from_raw(100))
+        .is_empty());
+    assert!(
+        policy.is_secured(&op.id),
+        "accusé à l'horizon exact reste valide"
+    );
+
+    // Abaisser ensuite l'horizon sous l'accusé retire l'accusé et rend l'opération non sécurisée.
+    assert_eq!(
+        policy.on_guardian_revoked(&node(G1), Hlc::from_raw(99)),
+        vec![op.id]
+    );
+    assert!(!policy.is_secured(&op.id));
+    policy.on_custody_ack(&op.id, &node(G3), Hlc::from_raw(100));
+    assert!(policy.is_secured(&op.id));
+
+    // Horizon abaissé à 0 : coupure totale, même pour HLC 0.
+    let op_zero = meta(2, DataClass::State, ME);
+    let _ = policy.take_custody(&op_zero, &node(ME), Millis(0));
+    policy.on_custody_ack(&op_zero.id, &node(G2), Hlc::from_raw(0));
+    policy.on_custody_ack(&op_zero.id, &node(G3), Hlc::from_raw(0));
+    assert!(policy.is_secured(&op_zero.id));
+
+    let dropped = policy.on_guardian_revoked(&node(G2), Hlc::from_raw(0));
+    assert_eq!(dropped, vec![op.id, op_zero.id]);
+    assert!(!policy.is_secured(&op.id));
+    assert!(!policy.is_secured(&op_zero.id));
+}
+
+#[test]
+fn ack_and_revocation_order_does_not_change_final_custody_state() {
+    let scenarios = [
+        (100_u64, 150_u64, true),
+        (150_u64, 150_u64, true),
+        (151_u64, 150_u64, false),
+        (0_u64, 0_u64, false),
+    ];
+    for (ack_hlc, horizon, expected_secured) in scenarios {
+        let mut ack_first = make_policy(ME, &[G1, G2], 2);
+        let mut revoke_first = make_policy(ME, &[G1, G2], 2);
+        let op = meta(1, DataClass::State, ME);
+        let _ = ack_first.take_custody(&op, &node(ME), Millis(0));
+        let _ = revoke_first.take_custody(&op, &node(ME), Millis(0));
+
+        ack_first.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(ack_hlc));
+        ack_first.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(50));
+        let _ = ack_first.on_guardian_revoked(&node(G1), Hlc::from_raw(horizon));
+
+        let _ = revoke_first.on_guardian_revoked(&node(G1), Hlc::from_raw(horizon));
+        revoke_first.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(ack_hlc));
+        revoke_first.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(50));
+
+        assert_eq!(ack_first.is_secured(&op.id), expected_secured);
+        assert_eq!(revoke_first.is_secured(&op.id), expected_secured);
+        assert_eq!(
+            ack_first.pending_guardians(&op.id),
+            revoke_first.pending_guardians(&op.id)
+        );
+    }
+
+    // Deux accusés du même gardien à deux HLC différents + révocation entre les deux.
+    let orders = [
+        vec![("ack", 100_u64), ("ack", 200), ("rev", 150)],
+        vec![("ack", 200), ("ack", 100), ("rev", 150)],
+        vec![("rev", 150), ("ack", 200), ("ack", 100)],
+        vec![("ack", 200), ("rev", 150), ("ack", 100)],
+    ];
+    for steps in orders {
+        let mut policy = make_policy(ME, &[G1, G2], 2);
+        let op = meta(1, DataClass::State, ME);
+        let _ = policy.take_custody(&op, &node(ME), Millis(0));
+        policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(50));
+        for (kind, value) in steps {
+            if kind == "ack" {
+                policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(value));
+            } else {
+                let _ = policy.on_guardian_revoked(&node(G1), Hlc::from_raw(value));
+            }
+        }
+        assert!(
+            policy.is_secured(&op.id),
+            "l'accusé antérieur à l'horizon doit prévaloir quel que soit l'ordre"
+        );
+    }
+}
+
+#[test]
+fn k_unreachable_becomes_true_when_fewer_than_k_valid_guardians_remain() {
+    let mut policy = make_policy(ME, &[G1, G2, G3], 2);
+    assert!(!policy.is_k_unreachable());
+
+    // Un non-gardien révoqué ne change rien.
+    let _ = policy.on_guardian_revoked(&node(OUTSIDER), Hlc::from_raw(0));
+    assert!(!policy.is_k_unreachable());
+
+    // 2 gardiens valides restants pour k = 2 : atteignable.
+    let _ = policy.on_guardian_revoked(&node(G1), Hlc::from_raw(100));
+    assert!(!policy.is_k_unreachable());
+
+    // Révocation répétée du même gardien : toujours 2 valides.
+    let _ = policy.on_guardian_revoked(&node(G1), Hlc::from_raw(50));
+    assert!(!policy.is_k_unreachable());
+
+    // 1 gardien valide restant pour k = 2 : inatteignable.
+    let _ = policy.on_guardian_revoked(&node(G2), Hlc::from_raw(100));
+    assert!(policy.is_k_unreachable());
+
+    // 0 gardien valide restant : toujours inatteignable.
+    let _ = policy.on_guardian_revoked(&node(G3), Hlc::from_raw(100));
+    assert!(policy.is_k_unreachable());
+
+    // k = 0 n'est jamais inatteignable.
+    let zero = StaticPolicy::unsecured();
+    assert!(!zero.is_k_unreachable());
+}
