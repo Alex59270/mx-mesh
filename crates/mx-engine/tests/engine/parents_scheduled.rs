@@ -11,8 +11,8 @@ use mx_ports::{Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent_all, registry_enrolling, sealed, set, signer, Observer, REFERENCE_HLC,
-    REFERENCE_SEED,
+    name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, Observer,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -124,12 +124,7 @@ fn engine_with_links(configure: impl FnOnce(&mut EngineConfig), links: &[LinkId]
         mx_custody::StaticPolicy::unsecured(),
     );
     for &link in links {
-        engine
-            .handle(Event::LinkUp {
-                link,
-                now: UnixMillis(0),
-            })
-            .expect("LinkUp");
+        open_link(&mut engine, link);
     }
     engine
 }
@@ -148,12 +143,7 @@ fn neighbour_holding(ops: &[Operation], config: EngineConfig) -> TestEngine {
         mx_custody::StaticPolicy::unsecured(),
     );
     for link in [FIRST, SECOND] {
-        engine
-            .handle(Event::LinkUp {
-                link,
-                now: UnixMillis(0),
-            })
-            .expect("LinkUp");
+        open_link(&mut engine, link);
     }
     engine
 }
@@ -440,12 +430,7 @@ fn without_any_open_link_no_retry_or_failure_is_counted_until_a_link_opens() {
     let output = tick(&mut engine, UnixMillis(due));
     assert!(output.actions.is_empty());
     assert_eq!(engine.abandoned(), 0);
-    engine
-        .handle(Event::LinkUp {
-            link: FIRST,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, FIRST);
     let due = engine.next_deadline().expect("échéance").0;
     let output = tick(&mut engine, UnixMillis(due));
     assert_eq!(

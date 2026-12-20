@@ -14,8 +14,8 @@ use mx_ports::{EntityUpdate, Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, obs_at, read_sent, registry_enrolling, sealed, set, set_value, signer, state_at,
-    stored, FlakyStore, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, obs_at, open_link, read_sent, registry_enrolling, sealed, set, set_value, signer,
+    state_at, stored, FlakyStore, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -39,12 +39,7 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: ORIGIN,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, ORIGIN);
     engine
 }
 
@@ -455,18 +450,8 @@ fn holding(ops: &[Operation], frame_budget: usize) -> TestEngine {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(3),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
-    engine
-        .handle(Event::LinkUp {
-            link: ORIGIN,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(3));
+    open_link(&mut engine, ORIGIN);
     for op in ops {
         deliver(&mut engine, form_0(op, REFERENCE_SEED));
     }

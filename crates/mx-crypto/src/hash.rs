@@ -4,6 +4,7 @@ use mx_core::PublicKey;
 use sha2::{Digest, Sha256};
 
 pub(crate) const KEY_NAME_CONTEXT: &str = "mx/v1/key-name";
+pub(crate) const REGISTRY_FP_CONTEXT: &str = "mx/v1/registry-fp";
 
 /// SHA-256 de `contexte ‖ données`. Les contextes du format sont des chaînes ASCII dont
 /// aucune n'est préfixe d'une autre, ce qui rend la concaténation non ambiguë.
@@ -78,6 +79,12 @@ pub fn envelope_digest(bytes: &[u8]) -> EnvelopeDigest {
     EnvelopeDigest(Sha256::digest(bytes).into())
 }
 
+/// Empreinte du registre : SHA-256 de `"mx/v1/registry-fp" ‖ encodage canonique`.
+#[must_use]
+pub fn registry_fingerprint(canonical: &[u8]) -> [u8; 32] {
+    domain_hash(REGISTRY_FP_CONTEXT, &[canonical])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +106,7 @@ mod tests {
             AUTHOR_FINGERPRINT_CONTEXT.as_bytes(),
             NAME_ID_CONTEXT.as_bytes(),
             SIG_CUSTODY_CONTEXT,
+            REGISTRY_FP_CONTEXT.as_bytes(),
         ];
         for (at, a) in contexts.iter().enumerate() {
             for (other, b) in contexts.iter().enumerate() {

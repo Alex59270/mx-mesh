@@ -1,6 +1,6 @@
 use mx_core::{Hlc, Millis, Operation, Priority, UnixMillis};
 use mx_crypto::{seal, Ed25519Signer, OpenError};
-use mx_engine::{encode_envelope_frame, Ingestion, LinkId};
+use mx_engine::{encode_envelope_frame, EngineConfig, Ingestion, LinkId, RetryLimit};
 use mx_ports::{EntityUpdate, LocalWrite, Signer};
 use mx_sim::{SimError, Simulation, TraceEntry, START};
 use mx_transport_sim::{LinkParams, Permille};
@@ -64,11 +64,13 @@ fn an_obs_written_on_a_is_published_on_b() {
 #[test]
 fn the_trace_of_the_balle_tracante_is_write_send_delivery_ingestion_publication() {
     let mut sim = two_nodes(1, 0);
+    sim.run_until_idle().expect("échange des empreintes");
+    let mark = sim.trace().len();
+    let start = sim.now().0;
     sim.write(0, obs(0x22)).expect("écriture");
     sim.run_until_idle().expect("exécution");
-    let start = START.0;
     assert_eq!(
-        kinds(sim.trace()),
+        kinds(&sim.trace()[mark..]),
         vec![
             ("ingested", start, 0),
             ("published", start, 0),
@@ -111,16 +113,25 @@ fn an_obs_written_on_b_reaches_a_too_and_the_newest_wins_on_both() {
 
 #[test]
 fn a_dead_link_delivers_nothing_and_the_trace_says_lost() {
-    let mut sim = two_nodes(1, 1_000);
+    let mut config = EngineConfig::default();
+    config.parents_retry_limit = RetryLimit(0);
+    config.parents_retry_delay = Millis(10);
+    let mut sim = Simulation::with_config(1, 2, config).expect("simulation");
+    sim.connect(0, 1, params(5, 1_000)).expect("lien");
     sim.write(0, obs(0x22)).expect("écriture");
     sim.run_until_idle().expect("exécution");
     assert!(sim.published(1).is_empty());
     assert_eq!(
         kinds(sim.trace()),
         vec![
+            ("lost", START.0, 0),
+            ("lost", START.0, 1),
             ("ingested", START.0, 0),
             ("published", START.0, 0),
-            ("lost", START.0, 0)
+            ("ticked", START.0, 1),
+            ("ticked", START.0 + 10, 0),
+            ("lost", START.0 + 10, 0),
+            ("ticked", START.0 + 10, 1),
         ]
     );
 }
@@ -128,10 +139,12 @@ fn a_dead_link_delivers_nothing_and_the_trace_says_lost() {
 #[test]
 fn run_until_stops_before_a_frame_still_in_flight() {
     let mut sim = two_nodes(1, 0);
+    sim.run_until_idle().expect("échange des empreintes");
+    let start = sim.now().0;
     sim.write(0, obs(0x22)).expect("écriture");
-    sim.run_until(UnixMillis(START.0 + 4)).expect("exécution");
+    sim.run_until(UnixMillis(start + 4)).expect("exécution");
     assert!(sim.published(1).is_empty());
-    sim.run_until(UnixMillis(START.0 + 5)).expect("exécution");
+    sim.run_until(UnixMillis(start + 5)).expect("exécution");
     assert_eq!(sim.published(1).len(), 1);
 }
 
@@ -194,8 +207,10 @@ fn state_of(payload: u8) -> LocalWrite {
     }
 }
 
-fn sent_lens(sim: &Simulation, node: usize) -> Vec<usize> {
+fn sent_lens(sim: &Simulation, node: usize, since: usize) -> Vec<usize> {
     sim.trace()
+        .get(since..)
+        .expect("trace")
         .iter()
         .filter_map(|entry| match entry {
             TraceEntry::Sent {
@@ -209,11 +224,13 @@ fn sent_lens(sim: &Simulation, node: usize) -> Vec<usize> {
 #[test]
 fn successive_writes_travel_in_form_3_and_are_published_on_both_nodes() {
     let mut sim = two_nodes(1, 0);
+    sim.run_until_idle().expect("échange des empreintes");
+    let mark = sim.trace().len();
     for payload in [0x22, 0x33, 0x44] {
         sim.write(0, obs(payload)).expect("écriture");
     }
     sim.run_until_idle().expect("exécution");
-    let lens = sent_lens(&sim, 0);
+    let lens = sent_lens(&sim, 0, mark);
     let [first, second, third] = lens.as_slice() else {
         panic!("trois trames émises, obtenu {lens:?}");
     };
@@ -241,7 +258,7 @@ fn a_merge_after_a_fork_converges_within_the_default_frame_budget() {
     let merged = heads(&sim, 0);
     assert_eq!(merged.len(), 1);
     assert_eq!(heads(&sim, 1), merged);
-    let merge_len = *sent_lens(&sim, 0).last().expect("trame de la fusion");
+    let merge_len = *sent_lens(&sim, 0, 0).last().expect("trame de la fusion");
     assert_eq!(merge_len, 168);
     for node in [0, 1] {
         let last = sim.published(node).last().expect("publication");
@@ -352,14 +369,16 @@ fn the_other_nodes_keep_their_keys_when_a_node_holds_the_administrator_key() {
 const LOST_PARENT_SEED: u64 = 5;
 
 #[test]
-fn a_lost_parent_is_asked_for_after_a_retry_tick_and_published_before_its_child() {
+fn a_lost_parent_is_requested_and_published_before_its_child() {
     let mut sim = two_nodes(LOST_PARENT_SEED, 500);
+    sim.run_until_idle().expect("échange des empreintes");
+    let mark = sim.trace().len();
+    let start = sim.now().0;
     sim.write(0, state(1)).expect("écriture");
     sim.write(0, state(2)).expect("écriture");
     sim.run_until_idle().expect("exécution");
-    let start = START.0;
     assert_eq!(
-        kinds(sim.trace()),
+        kinds(&sim.trace()[mark..]),
         vec![
             ("ingested", start, 0),
             ("published", start, 0),
@@ -369,16 +388,14 @@ fn a_lost_parent_is_asked_for_after_a_retry_tick_and_published_before_its_child(
             ("sent", start, 0),
             ("delivered", start + 5, 1),
             ("ingested", start + 5, 1),
-            ("lost", start + 5, 1),
-            ("ticked", start + 1_418, 1),
-            ("sent", start + 1_418, 1),
-            ("delivered", start + 1_423, 0),
-            ("sent", start + 1_423, 0),
-            ("delivered", start + 1_428, 1),
-            ("ingested", start + 1_428, 1),
-            ("ingested", start + 1_428, 1),
-            ("published", start + 1_428, 1),
-            ("published", start + 1_428, 1),
+            ("sent", start + 5, 1),
+            ("delivered", start + 10, 0),
+            ("sent", start + 10, 0),
+            ("delivered", start + 15, 1),
+            ("ingested", start + 15, 1),
+            ("ingested", start + 15, 1),
+            ("published", start + 15, 1),
+            ("published", start + 15, 1),
         ]
     );
     let waiting = ingestions(&sim, 1);

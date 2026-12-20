@@ -4,12 +4,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mx_core::{
-    AuthorFingerprint, EntityName, Envelope, Hlc, OpId, Operation, ParentPrefix, Priority,
-    PublicKey, Resolver, ShortNameId, VerifiedOp,
+    AuthorFingerprint, EntityName, Envelope, Hlc, NodeId, OpId, Operation, ParentPrefix, Priority,
+    PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
-use mx_engine::{decode_frame, FrameBody};
-use mx_ports::{Frame, Inserted, Signer, Store, StoreError, SyncKey};
+use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, LinkId};
+use mx_ports::{CustodyPolicy, Frame, Inserted, Scheduler, Signer, Store, StoreError, SyncKey};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
@@ -20,6 +20,39 @@ pub(crate) const ADMIN_SEED: [u8; 32] = [0xa1; 32];
 
 pub(crate) fn signer(seed: [u8; 32]) -> Ed25519Signer {
     Ed25519Signer::from_seed(seed)
+}
+
+/// Ouvre `link` et échange une empreinte de registre identique, pour les tests qui ne portent
+/// pas sur l'amorçage : le lien est libéré et le reste du trafic part comme avant.
+pub(crate) fn open_link<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy>(
+    engine: &mut Engine<S, G, Q, C>,
+    link: LinkId,
+) {
+    let output = engine
+        .handle(Event::LinkUp {
+            link,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
+    let [Action::Send { to, frame }] = output.actions.as_slice() else {
+        panic!(
+            "une trame d'empreinte attendue au LinkUp, obtenu {:?}",
+            output.actions
+        );
+    };
+    assert_eq!(*to, link);
+    assert!(matches!(
+        decode_frame(frame),
+        Ok(FrameBody::RegistryFingerprint(_))
+    ));
+    engine
+        .handle(Event::FrameReceived {
+            from: link,
+            peer: NodeId([0; 32]),
+            frame: frame.clone(),
+            now: UnixMillis(0),
+        })
+        .expect("empreinte identique du pair");
 }
 
 pub(crate) fn name(text: &str) -> EntityName {

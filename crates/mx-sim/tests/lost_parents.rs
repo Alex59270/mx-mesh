@@ -32,6 +32,8 @@ fn run(seed: u64, config: EngineConfig) -> Outcome {
         loss: Permille::try_from(LOSS).expect("au plus 1000"),
     };
     sim.connect(0, 1, link).expect("lien");
+    sim.run_until_idle().expect("échange des empreintes");
+    let start = sim.trace().len();
     for payload in 0..CHAIN {
         let write = LocalWrite {
             entity: ENTITY.parse().expect("nom conforme"),
@@ -46,6 +48,8 @@ fn run(seed: u64, config: EngineConfig) -> Outcome {
 
     let arrived: Vec<bool> = sim
         .trace()
+        .get(start..)
+        .expect("trace")
         .iter()
         .filter_map(|entry| match entry {
             TraceEntry::Sent { node: 0, .. } => Some(true),

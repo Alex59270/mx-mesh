@@ -11,8 +11,8 @@ use mx_ports::{Frame, Signer, Store, StoreError};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, sealed, signer, state_at, stored, FlakyStore, REFERENCE_HLC,
-    REFERENCE_SEED,
+    name, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored, FlakyStore,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -31,12 +31,7 @@ fn receiver() -> TestEngine {
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(7),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(7));
     engine
 }
 

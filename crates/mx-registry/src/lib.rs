@@ -37,7 +37,9 @@ use mx_core::{
     AuthorFingerprint, CodecError, DataClass, EntityName, Hlc, Map, NameError, Priority, PublicKey,
     Value, VerifiedOp,
 };
-use mx_crypto::{author_fingerprint, key_fingerprint, KeyError, KeyFingerprint, UsableKey};
+use mx_crypto::{
+    author_fingerprint, key_fingerprint, registry_fingerprint, KeyError, KeyFingerprint, UsableKey,
+};
 
 /// Cellule réservée aux opérations de registre.
 pub const RESERVED_CELL: &str = "_mx";
@@ -97,6 +99,24 @@ pub struct Registry {
     enrolments: BTreeMap<PublicKey, BTreeSet<(PublicKey, Hlc)>>,
     /// Clé révoquée, puis le plus petit horizon reçu.
     revocations: BTreeMap<PublicKey, Hlc>,
+}
+
+/// Empreinte du registre : 32 octets, SHA-256 de `"mx/v1/registry-fp"` suivi de l'encodage
+/// CBOR canonique de son contenu (docs/FORMAT.md §11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RegistryFingerprint([u8; 32]);
+
+impl RegistryFingerprint {
+    /// Construit une empreinte à partir de ses 32 octets.
+    #[must_use]
+    pub fn new(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
 }
 
 /// Mise à jour pré-validée par [`Registry::validate`], applicable en place par
@@ -356,6 +376,45 @@ impl Registry {
         self.revocations
             .get(key)
             .is_some_and(|horizon| *horizon == Hlc::from_raw(0) || hlc > *horizon)
+    }
+
+    /// Empreinte du registre, fonction de son seul contenu : théâtre, ancre, enrôlements et
+    /// révocations dans l'ordre canonique.
+    #[must_use]
+    pub fn fingerprint(&self) -> RegistryFingerprint {
+        let anchor = self
+            .anchor
+            .iter()
+            .map(|key| Value::Bytes(key.0.to_vec()))
+            .collect();
+        let mut enrolments = Vec::new();
+        for (target, entries) in &self.enrolments {
+            for (author, hlc) in entries {
+                enrolments.push(Value::Array(alloc::vec![
+                    Value::Bytes(target.0.to_vec()),
+                    Value::Bytes(author.0.to_vec()),
+                    Value::Unsigned(hlc.to_raw()),
+                ]));
+            }
+        }
+        let revocations = self
+            .revocations
+            .iter()
+            .map(|(target, horizon)| {
+                Value::Array(alloc::vec![
+                    Value::Bytes(target.0.to_vec()),
+                    Value::Unsigned(horizon.to_raw()),
+                ])
+            })
+            .collect();
+        let value = Value::Array(alloc::vec![
+            Value::Text(self.theatre.clone()),
+            Value::Array(anchor),
+            Value::Array(enrolments),
+            Value::Array(revocations),
+        ]);
+        let canonical = value.encode().unwrap_or_default();
+        RegistryFingerprint(registry_fingerprint(&canonical))
     }
 }
 

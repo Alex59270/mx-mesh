@@ -21,8 +21,8 @@ use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, obs_at, read_sent_all, registry_enrolling, revocation_op, sealed, set,
-    signer, state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
+    enrolment_op, name, obs_at, open_link, read_sent_all, registry_enrolling, revocation_op,
+    sealed, set, signer, state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
 #[derive(Debug)]
@@ -325,12 +325,7 @@ fn guardian_engine(seed: [u8; 32], policy: StaticPolicy) -> TestEngine {
         policy,
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LINK);
     engine
 }
 

@@ -8,8 +8,8 @@ use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, read_sent_all, registry_enrolling, revocation_op, sealed, signer, state_at,
-    stored_ops, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, name, open_link, read_sent_all, registry_enrolling, revocation_op, sealed,
+    signer, state_at, stored_ops, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -62,12 +62,7 @@ fn scene(horizons: &[u64]) -> Scene {
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: FROM,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, FROM);
     let enrolment = enrolment_op(&author(), 1_000);
     let enrolment_id = inserted(&receive(&mut engine, &enrolment, ADMIN_SEED));
     let before = state_at(AUTHOR_SEED, ENTITY, REFERENCE_HLC, Vec::new(), vec![1; 60]);

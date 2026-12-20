@@ -8,7 +8,7 @@ use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent, registry_enrolling, sealed, set, signer, state_at, Observer, Sent,
+    name, open_link, read_sent, registry_enrolling, sealed, set, signer, state_at, Observer, Sent,
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -73,12 +73,7 @@ fn observed(engine: &TestEngine, frame: &Frame) -> Sent {
 
 fn linked() -> TestEngine {
     let mut engine = node();
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(1),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(1));
     engine
 }
 

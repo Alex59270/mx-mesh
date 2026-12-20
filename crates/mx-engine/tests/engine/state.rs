@@ -8,8 +8,8 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent_all, registry_enrolling, sealed, set, signer, state_at, stored, stored_ops,
-    FlakyStore, Observer, REFERENCE_HLC, REFERENCE_SEED,
+    name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, state_at, stored,
+    stored_ops, FlakyStore, Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -203,12 +203,7 @@ fn with_four_known_heads_the_write_is_a_cascade_of_at_most_three_parents_ending_
 #[test]
 fn a_cascade_publishes_only_the_write_and_sends_each_operation_in_causal_order() {
     let (mut engine, _) = with_four_heads();
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(1),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(1));
     let output = write(&mut engine, 9);
     let publishes: Vec<&Action> = output
         .actions
