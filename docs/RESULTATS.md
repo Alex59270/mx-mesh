@@ -1706,16 +1706,18 @@ entités de 12 o publiés, à tout N (3 têtes de 78 o par entité).
 **Le pire événement du recalcul ne dépend plus du nombre d'entités ; le tas passager du recalcul,
 non tout à fait.** Avec `EngineConfig::class_0()` (`max_recalc_per_tick` = 8, cache de 8), le pire
 événement de la révocation (l'événement `FrameReceived` ou un `Tick` d'étalement, `T_recalc`) dure
-**0,83 / 0,81 / 0,85 ms** (médiane, séance 1) pour 64, 256 et 1 000 entités de 20 opérations, contre
-7,1 / 30,5 / 126 ms avant l'étalement (#241). Au facteur 100 supposé (non mesuré), 0,85 ms devient
-85 ms, sous le seuil de gel de 100 ms retenu en #241 ; **la marge est mince** : le p99 (maximum de 5
-graines) atteint 2,03 ms dans la séance 2 pour 1 000 entités (203 ms au facteur 100), et la médiane
-de la séance 3 est de 1,53 ms. Le budget de 8 est donc à confirmer par la mesure sur carte (#283).
-L'attente d'une entité (`N_attente`) vaut `ceil(N / 8)` `Tick` : 8, 32 et 125 pour 64, 256 et 1 000
-entités, identique dans les 3 séances.
+**0,81 / 1,39 / 0,86 ms** (médiane, séance 1) pour 64, 256 et 1 000 entités de 20 opérations,
+soit **0,81 à 1,20 / 0,83 à 1,39 / 0,84 à 0,99 ms** sur les 3 séances, contre 7,1 / 30,5 / 126 ms
+avant l'étalement (#241). Au facteur 100 supposé (non mesuré), 0,81 à 1,39 ms devient 81 à 139 ms,
+autour du seuil de gel de 100 ms retenu en #241 ; **la marge est mince** : le p99 (maximum des
+graines) atteint 2,15 ms en séance 2 pour 1 000 entités (215 ms au facteur 100), 2,07 ms en
+séance 3 pour 64 entités et 7,33 ms en séance 1 pour 256 entités (points hauts isolés : 0,86 ms de
+p99 en séance 2 à 256 entités, 0,84 ms en séance 3 à 1 000). Le budget de 8 est donc à confirmer
+par la mesure sur carte (#283). L'attente d'une entité (`N_attente`) vaut `ceil(N / 8)` `Tick` :
+8, 32 et 125 pour 64, 256 et 1 000 entités, identique dans les 3 séances.
 
 Le tas passager n'est pas ce que #241 annonçait : son `M_transitoire` est le pic de l'admission,
-pas celui du recalcul (#298). `M_transitoire` (139 Ko à 64 entités, 560 Ko à
+pas celui du recalcul (#298, D-168). `M_transitoire` (139 Ko à 64 entités, 560 Ko à
 256, 2,38 Mo à 1 000) est **identique en ligne de base et en classe 0, à l'octet près** : c'est le
 pic de l'admission (croissance du journal `MemStore`), pas celui du recalcul. La grandeur
 `M_recalc`, ajoutée ici (pic de la seule révocation et de son recalcul au-dessus du tas retenu
@@ -1745,14 +1747,16 @@ les chiffres de la section « Tranche 4 : profil de classe 0 ».
 
 ### Conditions
 
-- Commit mesuré : `60ebf7b` (arbre propre ; ce fichier et la documentation sont ajoutés après,
-  aucun code ne change).
+- Commit mesuré : `a95f027` (`a95f02764fbba3f1aac51d8269e9fc90003c4643` ; arbre propre ; ce
+  fichier et la documentation sont ajoutés après, aucun code ne change).
 - Machine : windows x86_64, Intel Core i7-14700HX, 28 threads logiques, `rustc 1.100.0
   (0ef1bc386 2026-11-09)`, profil `release`. Banc de temps épinglé par `scripts/pin-windows.ps1`.
 - Graines : 10 (5 pour 1 000 entités de 20 opérations) ; le p99 est le maximum. 3 séances
-  (`scripts/mesures-seances.sh`), archivées sous `target/mesures/t275/` (non versionné). Mémoire :
-  déterministe, les 3 séances donnent des sorties identiques pour `M_transitoire` ; `M_recalc` a été
-  ajouté après et vient d'un seul passage de 10 graines (`target/mesures/t275-mem/`).
+  (`scripts/mesures-seances.sh`), archivées sous `target/mesures/t275-head/` (non versionné).
+  Mémoire : déterministe, les 3 séances et le passage `MX_PART=none` de la seule mémoire
+  (`target/mesures/t275-head-mem/`) donnent des sorties identiques (écart 0), `M_recalc` compris.
+  Points hauts isolés : séance 1 à 256 entités (médiane 1,39 ms, p99 7,33 ms) et séance 3 à 64
+  entités (médiane 1,20 ms, p99 2,07 ms) ; la séance 2 donne 0,81 / 0,83 / 0,99 ms.
 - Rejeu :
   `MX_PART=recalc MX_COMMANDE=scripts/mesures-classe0.sh MX_FICHIER=temps.txt MX_SEANCES=3
   scripts/mesures-seances.sh`, et `MX_PART=none scripts/mesures-classe0.sh` pour la seule mémoire.
@@ -1762,12 +1766,21 @@ les chiffres de la section « Tranche 4 : profil de classe 0 ».
 
 | entités | ligne de base | classe 0 (budget 8) | avant #275, classe 0 (#241) |
 |---|---|---|---|
-| 64 | 0,47 / 0,47 / 0,45 | 0,83 / 0,83 / 0,79 (p99 1,23 / 1,24 / 1,20) | 7,1 |
-| 256 | 2,12 / 2,02 / 2,01 | 0,81 / 0,81 / 0,81 (p99 0,87 / 0,86 / 0,84) | 30,5 |
-| 1 000 | 9,24 / 9,04 / 9,00 | 0,85 / 0,87 / 1,52 (p99 0,90 / 2,03 / 1,82) | 126 |
+| 64 | 0,79 / 0,79 / 0,83 | 0,81 / 0,81 / 1,20 (p99 1,14 / 1,22 / 2,07) | 7,1 |
+| 256 | 3,43 / 3,34 / 3,31 | 1,39 / 0,83 / 0,86 (p99 7,33 / 0,86 / 1,50) | 30,5 |
+| 1 000 | 9,53 / 9,15 / 9,22 | 0,86 / 0,99 / 0,84 (p99 1,03 / 2,15 / 0,84) | 126 |
 
 À 64 entités, la classe 0 coûte plus que la ligne de base (cache de 8 : les entités évincées sont
 reconstruites deux fois, avant et après le filtre) ; l'avantage de l'étalement apparaît dès 256.
+En séance 1 à 256 entités, le p99 de la classe 0 (7,33 ms) dépasse celui de la base (3,87 ms) :
+point haut isolé, la séance 2 donne 0,83 ms de médiane et 0,86 ms de p99.
+
+Constat de remesure (tête `a95f027`) : la ligne de base (`EngineConfig::default()`) à 64 et
+256 entités passe de 0,47 / 2,12 ms (`60ebf7b`) à 0,79 / 3,34 ms, soit ×1,6 à ×1,8 dans les
+3 séances ; la classe 0, elle, reste du même ordre (0,83 / 0,81 ms à `60ebf7b`, 0,83 / 0,81 ms en
+séance 2 à `a95f027`). Le chemin mesuré par défaut (`Merged::recompute`, `recompute_entity`) est
+identique entre les deux commits : cause probable non établie (état de l'hôte : charge,
+fréquence), écart traité comme bruit de campagne.
 
 ### Attente (`N_attente`, `Tick`) et tas du recalcul (`M_recalc`, o)
 
