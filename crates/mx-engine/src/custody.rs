@@ -53,6 +53,18 @@ impl<C: CustodyPolicy> CustodyState<C> {
         self.policy.is_secured(op) && self.reported.insert(*op)
     }
 
+    pub(crate) fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId> {
+        let unsecured = self.policy.on_guardian_revoked(guardian, horizon);
+        for id in &unsecured {
+            self.reported.remove(id);
+        }
+        unsecured
+    }
+
+    pub(crate) fn is_k_unreachable(&self) -> bool {
+        self.policy.is_k_unreachable()
+    }
+
     pub(crate) fn pending_guardians(&self, op: &OpId) -> Vec<NodeId> {
         self.policy.pending_guardians(op)
     }

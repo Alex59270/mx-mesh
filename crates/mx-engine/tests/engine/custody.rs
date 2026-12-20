@@ -19,6 +19,7 @@ use mx_ports::{CustodyPolicy, Frame, LocalWrite, Signer, Store};
 use mx_registry::{Registry, RegistryFingerprint};
 use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
+use proptest::strategy::Strategy;
 
 use crate::support::{
     enrolment_op, name, obs_at, open_link, open_link_at, read_sent_all, registry_enrolling,
@@ -1278,4 +1279,222 @@ fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
         link_ups.borrow().as_slice(),
         &[(NodeId(key(G1_SEED).0), Millis(when.0))]
     );
+}
+
+fn ack_at(seed: [u8; 32], hlc: u64, prefixes: Vec<ParentPrefix>) -> CustodyAck {
+    sign_custody_ack(Hlc::from_raw(hlc), prefixes, &signer(seed)).expect("accusé")
+}
+
+fn unsecured(output: &Output) -> Vec<OpId> {
+    output
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Unsecured(id) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn feed_revocation(
+    engine: &mut TestEngine,
+    target_seed: [u8; 32],
+    horizon: u64,
+    op_hlc: u64,
+) -> Output {
+    let op = revocation_op(&key(target_seed), horizon, op_hlc, Vec::new());
+    receive_op(engine, &op, ADMIN_SEED, NOW)
+}
+
+#[test]
+fn revoking_a_guardian_after_horizon_emits_unsecured_and_retransmits_to_remaining_guardians() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(
+            AUTHOR_SEED,
+            &[G1_SEED, G2_SEED, G3_SEED],
+            2,
+            1_000,
+            4_000,
+            7,
+        ),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
+        config,
+    );
+    for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED), (LINK3, G3_SEED)] {
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
+        register_peer(&mut engine, link, seed);
+    }
+
+    let id = write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+
+    let _ = feed_ack(
+        &mut engine,
+        &ack_at(G1_SEED, REFERENCE_HLC + 200, vec![id.prefix()]),
+    );
+    let secured_out = feed_ack(
+        &mut engine,
+        &ack_at(G2_SEED, REFERENCE_HLC + 200, vec![id.prefix()]),
+    );
+    assert_eq!(secured(&secured_out), vec![id]);
+    assert!(engine.is_secured(&id));
+    assert!(!engine.is_k_unreachable());
+
+    // Révocation de G1 à un horizon antérieur à son accusé.
+    let revoked = feed_revocation(&mut engine, G1_SEED, REFERENCE_HLC + 100, 2_000);
+    assert_eq!(unsecured(&revoked), vec![id]);
+    assert!(!engine.is_secured(&id));
+    assert!(!engine.is_k_unreachable(), "G2 et G3 restent valides");
+
+    // Au prochain Tick, l'auteur réémet uniquement vers G3 (ni G1 révoqué, ni G2 déjà accusé).
+    let after = tick_at(&mut engine, UnixMillis(NOW.0 + 10));
+    let sent: Vec<(LinkId, OpId)> = sent_operations(&engine, &after, &[STATE])
+        .into_iter()
+        .map(|(link, op, _)| (link, op))
+        .collect();
+    assert_eq!(sent, vec![(LINK3, id)]);
+
+    // G3 accuse : l'opération redevient sécurisée et Action::Secured est réémise.
+    let resecured = feed_ack(
+        &mut engine,
+        &ack_at(G3_SEED, REFERENCE_HLC + 300, vec![id.prefix()]),
+    );
+    assert_eq!(secured(&resecured), vec![id]);
+    assert!(engine.is_secured(&id));
+}
+
+#[test]
+fn an_ack_at_or_before_revocation_horizon_keeps_the_operation_secured() {
+    let mut engine = make_engine(
+        AUTHOR_SEED,
+        policy(AUTHOR_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
+    );
+    let id = write_state(&mut engine, STATE, 1);
+    let _ = feed_ack(
+        &mut engine,
+        &ack_at(G1_SEED, REFERENCE_HLC + 100, vec![id.prefix()]),
+    );
+    let _ = feed_ack(
+        &mut engine,
+        &ack_at(G2_SEED, REFERENCE_HLC + 100, vec![id.prefix()]),
+    );
+    assert!(engine.is_secured(&id));
+
+    // Horizon égal à l'HLC de l'accusé : l'accusé compte toujours.
+    let revoked = feed_revocation(&mut engine, G1_SEED, REFERENCE_HLC + 100, 2_000);
+    assert!(unsecured(&revoked).is_empty());
+    assert!(engine.is_secured(&id));
+
+    // Horizon supérieur à l'HLC de l'accusé de G2 : l'accusé compte toujours.
+    let revoked_g2 = feed_revocation(&mut engine, G2_SEED, REFERENCE_HLC + 500, 2_001);
+    assert!(unsecured(&revoked_g2).is_empty());
+    assert!(engine.is_secured(&id));
+    assert!(engine.is_k_unreachable(), "seul G3 reste valide pour k = 2");
+}
+
+#[test]
+fn fewer_than_k_valid_guardians_exposes_k_unreachable_while_node_continues() {
+    let mut engine = make_engine(
+        AUTHOR_SEED,
+        policy(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+    );
+    assert!(!engine.is_k_unreachable());
+
+    let id1 = write_state(&mut engine, STATE, 1);
+    let _ = feed_ack(
+        &mut engine,
+        &ack_at(G1_SEED, REFERENCE_HLC + 200, vec![id1.prefix()]),
+    );
+    let _ = feed_ack(
+        &mut engine,
+        &ack_at(G2_SEED, REFERENCE_HLC + 200, vec![id1.prefix()]),
+    );
+    assert!(engine.is_secured(&id1));
+
+    let revoked = feed_revocation(&mut engine, G1_SEED, REFERENCE_HLC + 100, 2_000);
+    assert_eq!(unsecured(&revoked), vec![id1]);
+    assert!(engine.is_k_unreachable());
+
+    // Le nœud continue : écriture locale, Tick, réception d'accusé fonctionnent sans erreur.
+    let id2 = write_state(&mut engine, OTHER_STATE, 2);
+    let _ = tick_at(&mut engine, UnixMillis(NOW.0 + 1_000));
+    let _ = feed_ack(
+        &mut engine,
+        &ack_at(G2_SEED, REFERENCE_HLC + 300, vec![id2.prefix()]),
+    );
+    assert!(!engine.is_secured(&id2));
+    assert!(engine.is_k_unreachable());
+
+    // Un moteur construit avec un registre contenant déjà la révocation expose aussi l'état.
+    let pre_revoked = make_engine(
+        AUTHOR_SEED,
+        policy(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2),
+        registry_with_revoked(&[AUTHOR_SEED, G1_SEED, G2_SEED], G1_SEED, 1_000),
+    );
+    assert!(pre_revoked.is_k_unreachable());
+}
+
+proptest::proptest! {
+    #[test]
+    fn ack_and_revocation_arrival_order_never_changes_final_custody_state(
+        ack_g1_offset in 0u64..100,
+        ack_g2_offset in 0u64..100,
+        horizon_g1 in proptest::prop_oneof![
+            proptest::strategy::Just(0u64),
+            (0u64..100).prop_map(|offset| REFERENCE_HLC + offset),
+        ],
+        revoke_g2 in proptest::bool::ANY,
+        horizon_g2 in proptest::prop_oneof![
+            proptest::strategy::Just(0u64),
+            (0u64..100).prop_map(|offset| REFERENCE_HLC + offset),
+        ],
+        perm in proptest::sample::select(vec![
+            [0usize, 1, 2, 3],
+            [0, 2, 1, 3],
+            [2, 0, 1, 3],
+            [2, 3, 0, 1],
+            [3, 1, 2, 0],
+            [1, 3, 0, 2],
+        ]),
+    ) {
+        let run = |order: [usize; 4]| -> (bool, bool) {
+            let mut engine = make_engine(
+                AUTHOR_SEED,
+                policy(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2),
+                registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+            );
+            let id = write_state(&mut engine, STATE, 1);
+            let a1 = ack_at(G1_SEED, REFERENCE_HLC + ack_g1_offset, vec![id.prefix()]);
+            let a2 = ack_at(G2_SEED, REFERENCE_HLC + ack_g2_offset, vec![id.prefix()]);
+            for step in order {
+                match step {
+                    0 => {
+                        let _ = feed_ack(&mut engine, &a1);
+                    }
+                    1 => {
+                        let _ = feed_ack(&mut engine, &a2);
+                    }
+                    2 => {
+                        let _ = feed_revocation(&mut engine, G1_SEED, horizon_g1, 2_000);
+                    }
+                    3 => {
+                        if revoke_g2 {
+                            let _ = feed_revocation(&mut engine, G2_SEED, horizon_g2, 2_001);
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            (engine.is_secured(&id), engine.is_k_unreachable())
+        };
+
+        let baseline = run([0, 1, 2, 3]);
+        let permuted = run(perm);
+        proptest::prop_assert_eq!(permuted, baseline);
+    }
 }

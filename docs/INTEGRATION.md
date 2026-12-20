@@ -190,7 +190,7 @@ Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame
 son propre en-tête sans la fragmenter ; l'adaptateur Zenoh le vérifie au démarrage et
 refuse de démarrer sinon.
 
-### Garde k, action `Secured` et refus d'un k inatteignable (D-054, D-159, D-164)
+### Garde k, actions `Secured` / `Unsecured` et k inatteignable (D-054, D-159, D-164)
 
 Un nœud déclare ses gardiens et son facteur de garde `k` dans sa politique `StaticPolicy`
 (`mx-custody`) : `k = 2` par défaut pour une opération `state` ou `_mx` (gardiens distincts de
@@ -206,8 +206,16 @@ Un gardien déclaré qui reçoit une `state` ou une opération `_mx` émet un ac
 et horodaté (`docs/FORMAT.md` §11). Quand `k` gardiens distincts de l'auteur ont accusé une
 opération, le moteur rend `Action::Secured(OpId)` une seule fois ; `Engine::is_secured(op)`
 répond à la même question tant que le moteur tourne. L'état de garde vit en mémoire seulement :
-`is_secured` n'est pas conservé après un redémarrage de l'hôte. Une révocation de gardien peut
-retirer ses accusés et rendre l'opération non sécurisée (#294).
+`is_secured` n'est pas conservé après un redémarrage de l'hôte.
+
+En cours de vie, si un gardien est révoqué, ses accusés postérieurs à son horizon de révocation
+ne comptent plus (les accusés antérieurs ou égaux à l'horizon restent valides, sauf coupure
+totale à l'horizon 0). Toute opération qui repasse sous `k` redevient non sécurisée : le moteur
+rend `Action::Unsecured(OpId)` et l'auteur réémet vers les gardiens restants. S'il reste moins
+de `k` gardiens valides, `Engine::is_k_unreachable()` passe à `true` et le nœud continue sans
+s'arrêter. Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
+révoqué n'est pas détectée avant `mx-link` (tranche 11) ; ses accusés comptent encore tant que
+l'opérateur n'a pas révoqué la clé du gardien perdu.
 
 ## 5. Assembler un nœud : `NodeBuilder`
 

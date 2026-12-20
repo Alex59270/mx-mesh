@@ -115,3 +115,38 @@ fn applying_a_revocation_names_the_key_only_when_its_horizon_drops() {
     assert!(!registry.is_revoked_at(&NODE.public(), Hlc::from_raw(100)));
     assert!(!registry.is_revoked_at(&OTHER_NODE.public(), Hlc::from_raw(u64::MAX)));
 }
+
+#[test]
+fn revocation_horizon_and_revocations_expose_retained_horizons() {
+    use mx_core::Hlc;
+
+    let mut registry = registry();
+    assert_eq!(registry.revocation_horizon(&NODE.public()), None);
+    assert_eq!(registry.revocations().count(), 0);
+
+    registry
+        .admit(&revocation(NODE, 500).signed_by(ADMIN_A))
+        .expect("révocation");
+    registry
+        .admit(&revocation(OTHER_NODE, 0).signed_by(ADMIN_A))
+        .expect("révocation");
+    registry
+        .admit(&revocation(NODE, 200).signed_by(ADMIN_A))
+        .expect("révocation plus basse");
+
+    assert_eq!(
+        registry.revocation_horizon(&NODE.public()),
+        Some(Hlc::from_raw(200))
+    );
+    assert_eq!(
+        registry.revocation_horizon(&OTHER_NODE.public()),
+        Some(Hlc::from_raw(0))
+    );
+    let mut expected = vec![
+        (NODE.public(), Hlc::from_raw(200)),
+        (OTHER_NODE.public(), Hlc::from_raw(0)),
+    ];
+    expected.sort_by_key(|(key, _)| *key);
+    let actual: Vec<_> = registry.revocations().collect();
+    assert_eq!(actual, expected);
+}

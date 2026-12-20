@@ -20,6 +20,7 @@
 
 extern crate alloc;
 
+use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
@@ -115,8 +116,12 @@ pub enum CustodyError {
 #[derive(Debug, Clone)]
 struct TrackedOp {
     author: PublicKey,
-    acked: BTreeSet<PublicKey>,
+    acked: BTreeMap<PublicKey, Hlc>,
     retransmit: Option<Retransmit>,
+}
+
+fn is_revoked_at(horizon: Hlc, hlc: Hlc) -> bool {
+    horizon == Hlc::from_raw(0) || hlc > horizon
 }
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -150,6 +155,16 @@ impl Retransmit {
         retransmit
     }
 
+    fn due_now(id: &OpId, config: RetransmitConfig) -> Self {
+        let initial_stream = initial_stream(config.seed, id);
+        Self {
+            initial_stream,
+            stream: initial_stream,
+            delay: config.after,
+            due: Millis(0),
+        }
+    }
+
     fn schedule(&mut self, config: RetransmitConfig, now: Millis) {
         self.stream = splitmix64(self.stream);
         let span = (self.delay.0 / 2).saturating_add(1);
@@ -180,6 +195,7 @@ pub struct StaticPolicy {
     local: PublicKey,
     local_is_guardian: bool,
     guardians: BTreeSet<PublicKey>,
+    revoked: BTreeMap<PublicKey, Hlc>,
     factor: GuardFactor,
     retransmit: RetransmitConfig,
     ops: BTreeMap<OpId, TrackedOp>,
@@ -193,6 +209,7 @@ impl StaticPolicy {
             local: PublicKey([0; 32]),
             local_is_guardian: false,
             guardians: BTreeSet::new(),
+            revoked: BTreeMap::new(),
             factor: GuardFactor::NONE,
             retransmit: RetransmitConfig::default(),
             ops: BTreeMap::new(),
@@ -246,6 +263,7 @@ impl StaticPolicy {
             local,
             local_is_guardian,
             guardians,
+            revoked: BTreeMap::new(),
             factor,
             retransmit,
             ops: BTreeMap::new(),
@@ -266,7 +284,7 @@ impl CustodyPolicy for StaticPolicy {
                 op.id,
                 TrackedOp {
                     author: op.author,
-                    acked: BTreeSet::new(),
+                    acked: BTreeMap::new(),
                     retransmit,
                 },
             );
@@ -284,9 +302,16 @@ impl CustodyPolicy for StaticPolicy {
         tracked.acked.len() >= required
     }
 
-    fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, _hlc: Hlc) {
+    fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc) {
         let guardian = PublicKey(guardian.0);
         if !self.guardians.contains(&guardian) {
+            return;
+        }
+        if self
+            .revoked
+            .get(&guardian)
+            .is_some_and(|&horizon| is_revoked_at(horizon, hlc))
+        {
             return;
         }
         let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
@@ -296,14 +321,51 @@ impl CustodyPolicy for StaticPolicy {
         if tracked.author == guardian {
             return;
         }
-        tracked.acked.insert(guardian);
+        tracked
+            .acked
+            .entry(guardian)
+            .and_modify(|existing| *existing = (*existing).min(hlc))
+            .or_insert(hlc);
         if tracked.acked.len() >= required {
             tracked.retransmit = None;
         }
     }
 
-    fn on_guardian_revoked(&mut self, _guardian: &NodeId, _horizon: Hlc) -> Vec<OpId> {
-        Vec::new()
+    fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId> {
+        let key = PublicKey(guardian.0);
+        if !self.guardians.contains(&key) {
+            return Vec::new();
+        }
+        let effective = match self.revoked.entry(key) {
+            Entry::Vacant(slot) => *slot.insert(horizon),
+            Entry::Occupied(mut slot) => {
+                let min = (*slot.get()).min(horizon);
+                *slot.get_mut() = min;
+                min
+            }
+        };
+        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
+        let config = self.retransmit;
+        let local = self.local;
+        let mut unsecured = Vec::new();
+        for (&id, tracked) in &mut self.ops {
+            let was_secured = tracked.acked.len() >= required;
+            let drop_ack = tracked
+                .acked
+                .get(&key)
+                .is_some_and(|&hlc| is_revoked_at(effective, hlc));
+            if !drop_ack {
+                continue;
+            }
+            tracked.acked.remove(&key);
+            if was_secured && tracked.acked.len() < required {
+                if tracked.author == local {
+                    tracked.retransmit = Some(Retransmit::due_now(&id, config));
+                }
+                unsecured.push(id);
+            }
+        }
+        unsecured
     }
 
     fn due_for_retransmit(&mut self, now: Millis) -> Vec<OpId> {
@@ -340,25 +402,34 @@ impl CustodyPolicy for StaticPolicy {
         self.guardians
             .iter()
             .copied()
-            .filter(|guardian| *guardian != tracked.author && !tracked.acked.contains(guardian))
+            .filter(|guardian| {
+                *guardian != tracked.author
+                    && !tracked.acked.contains_key(guardian)
+                    && !self.revoked.contains_key(guardian)
+            })
             .map(|guardian| NodeId(guardian.0))
             .collect()
     }
 
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis) {
         let key = PublicKey(neighbor.0);
-        if !self.guardians.contains(&key) {
+        if !self.guardians.contains(&key) || self.revoked.contains_key(&key) {
             return;
         }
         let config = self.retransmit;
         let local = self.local;
         for tracked in self.ops.values_mut() {
-            if tracked.author != local || tracked.acked.contains(&key) {
+            if tracked.author != local || tracked.acked.contains_key(&key) {
                 continue;
             }
             if let Some(retransmit) = tracked.retransmit.as_mut() {
                 retransmit.rearm(config, now);
             }
         }
+    }
+
+    fn is_k_unreachable(&self) -> bool {
+        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
+        self.guardians.len().saturating_sub(self.revoked.len()) < required
     }
 }

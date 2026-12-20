@@ -324,6 +324,8 @@ pub trait CustodyPolicy {
     // réarme l'attente des opérations dont le voisin `neighbor` est un gardien déclaré non
     // encore accusé, au minimum à partir de `now`
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
+    // vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde
+    fn is_k_unreachable(&self) -> bool { false }
 }
 
 pub trait Reconciler {

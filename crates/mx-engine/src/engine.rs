@@ -274,6 +274,9 @@ pub enum Action {
     /// L'opération a atteint le facteur de garde : `k` gardiens distincts de l'auteur l'ont
     /// accusée.
     Secured(OpId),
+    /// L'opération a cessé d'être sécurisée après la révocation d'un gardien dont l'accusé est
+    /// écarté par son horizon (y compris en coupure totale à horizon 0).
+    Unsecured(OpId),
 }
 
 /// Sort de l'opération présentée au journal.
@@ -455,6 +458,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         custody: C,
     ) -> Self {
         let retry_seed = retry_seed_of(&signer.public_key()) ^ config.parents_retry_seed.0;
+        let mut custody = CustodyState::new(custody);
+        for (key, horizon) in registry.revocations() {
+            let _ = custody.on_guardian_revoked(&NodeId(key.0), horizon);
+        }
         Self {
             store,
             signer,
@@ -465,7 +472,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             schedulers: BTreeMap::new(),
             bootstraps: BTreeMap::new(),
             peers: BTreeMap::new(),
-            custody: CustodyState::new(custody),
+            custody,
             clock: Hlc::default(),
             pending: Pending::new(
                 config.parents_wait_capacity,
@@ -582,6 +589,12 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     #[must_use]
     pub fn is_secured(&self, op: &OpId) -> bool {
         self.custody.is_secured(op)
+    }
+
+    /// Vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde.
+    #[must_use]
+    pub fn is_k_unreachable(&self) -> bool {
+        self.custody.is_k_unreachable()
     }
 
     /// Traite un événement.
@@ -1695,6 +1708,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         let Some(author) = update.and_then(|update| self.registry.apply(update)) else {
             return Ok(());
         };
+        if let Some(horizon) = self.registry.revocation_horizon(&author) {
+            let unsecured = self.custody.on_guardian_revoked(&NodeId(author.0), horizon);
+            actions.extend(unsecured.into_iter().map(Action::Unsecured));
+        }
         if self.config.max_recalc_per_tick.is_some() {
             let budget = self.config.max_recalc_per_tick.map_or(1, NonZeroUsize::get);
             self.merged.defer_recompute(&self.store, &author, budget)
