@@ -25,12 +25,16 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
     configure(&mut config);
-    Engine::new(
+    let mut engine = Engine::new(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
-    )
+    );
+    engine
+        .handle(Event::LinkUp { link: ORIGIN })
+        .expect("LinkUp");
+    engine
 }
 
 fn node() -> TestEngine {
@@ -120,12 +124,16 @@ fn neighbour_holding(ops: Vec<VerifiedOp>, frame_budget: usize) -> TestEngine {
     }
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(frame_budget);
-    Engine::new(
+    let mut engine = Engine::new(
         store,
         signer([0x0a; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
-    )
+    );
+    engine
+        .handle(Event::LinkUp { link: LinkId(3) })
+        .expect("LinkUp");
+    engine
 }
 
 fn alone(op: &Operation) -> VerifiedOp {

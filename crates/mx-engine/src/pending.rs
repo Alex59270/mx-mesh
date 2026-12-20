@@ -6,7 +6,8 @@ use mx_core::{Millis, OpId, UnixMillis, VerifiedOp};
 use mx_crypto::EnvelopeDigest;
 use mx_ports::Frame;
 
-use crate::engine::{Action, LinkId, RetryLimit};
+use crate::engine::{FailoverAfter, LinkId, RetryLimit};
+use crate::parents::{other_open_link, ParentRequest, ParentRequestEmission};
 
 #[derive(Debug)]
 pub(crate) struct ReadyOp {
@@ -26,6 +27,7 @@ pub(crate) struct Pending {
     retry_limit: RetryLimit,
     retry_delay: Millis,
     retry_seed: u64,
+    failover_after: FailoverAfter,
     entries_seen: u64,
     abandoned: u64,
     evicted: u64,
@@ -39,6 +41,7 @@ impl Pending {
         retry_limit: RetryLimit,
         retry_delay: Millis,
         retry_seed: u64,
+        failover_after: FailoverAfter,
     ) -> Self {
         Self {
             awaiting: Buffer::new(parents_capacity),
@@ -48,6 +51,7 @@ impl Pending {
             retry_limit,
             retry_delay,
             retry_seed,
+            failover_after,
             entries_seen: 0,
             abandoned: 0,
             evicted: 0,
@@ -98,87 +102,95 @@ impl Pending {
 
     /// Calendrier d'une nouvelle entrée : chaque entrée tire son aléa d'un flux propre, dérivé de
     /// la graine de l'appelant et du rang d'arrivée.
-    fn new_retry(&mut self, origin: LinkId, request: Option<Frame>, now: UnixMillis) -> Retry {
+    fn new_retry(
+        &mut self,
+        origin: LinkId,
+        request: Option<ParentRequest>,
+        now: UnixMillis,
+    ) -> Retry {
         self.entries_seen = self.entries_seen.wrapping_add(1);
         let stream = splitmix64(self.retry_seed ^ self.entries_seen.wrapping_mul(GOLDEN));
         Retry::new(origin, request, self.retry_delay, stream, now)
     }
 
     /// Met une opération vérifiée en attente de ses parents ; retourne la demande initiale à
-    /// envoyer au lien d'origine, ou `None` si l'opération attend déjà.
+    /// émettre vers le lien d'origine, ou `None` si l'opération attend déjà.
     pub(crate) fn park_op(
         &mut self,
         op: VerifiedOp,
         origin: LinkId,
-        request: Frame,
+        request: ParentRequest,
         now: UnixMillis,
-    ) -> Option<Action> {
+    ) -> Option<ParentRequestEmission> {
         let id = op.id();
+        let initial = ParentRequestEmission {
+            to: origin,
+            request: request.clone(),
+        };
         let entry = Awaiting {
             op,
-            retry: self.new_retry(origin, Some(request.clone()), now),
+            retry: self.new_retry(origin, Some(request), now),
         };
         match self.awaiting.insert(id, entry) {
             InsertOutcome::Duplicate => None,
-            InsertOutcome::Added => Some(Action::Send {
-                to: origin,
-                frame: request,
-            }),
+            InsertOutcome::Added => Some(initial),
             InsertOutcome::Evicted => {
                 self.evicted = self.evicted.saturating_add(1);
-                Some(Action::Send {
-                    to: origin,
-                    frame: request,
-                })
+                Some(initial)
             }
         }
     }
 
-    /// Met une trame non vérifiée en attente ; retourne la demande initiale à envoyer au lien
-    /// d'origine s'il y en a une et que la trame n'était pas déjà en attente.
+    /// Met une trame non vérifiée en attente ; retourne la demande initiale à émettre vers le
+    /// lien d'origine s'il y en a une et que la trame n'était pas déjà en attente.
     pub(crate) fn park_frame(
         &mut self,
         digest: EnvelopeDigest,
         frame: Frame,
         origin: LinkId,
-        request: Option<Frame>,
+        request: Option<ParentRequest>,
         now: UnixMillis,
-    ) -> Option<Action> {
+    ) -> Option<ParentRequestEmission> {
+        let initial = request.clone().map(|request| ParentRequestEmission {
+            to: origin,
+            request,
+        });
         let entry = Unresolved {
             frame,
             retry: self.new_retry(origin, request.clone(), now),
         };
         match self
             .unverified
-            .insert_fair(digest, entry, |entry| entry.retry.origin)
+            .insert_fair(digest, entry, |entry| entry.retry.current)
         {
             InsertOutcome::Duplicate => None,
-            InsertOutcome::Added => request.map(|frame| Action::Send { to: origin, frame }),
+            InsertOutcome::Added => initial,
             InsertOutcome::Evicted => {
                 self.evicted = self.evicted.saturating_add(1);
-                request.map(|frame| Action::Send { to: origin, frame })
+                initial
             }
         }
     }
 
-    /// Fait avancer les relances des deux tampons à `now`, renvoie les demandes dues et
-    /// abandonne les entrées ayant épuisé leurs relances.
-    pub(crate) fn tick(&mut self, now: UnixMillis) -> Vec<Action> {
+    /// Fait avancer les relances des deux tampons à `now`, renvoie les demandes dues vers un
+    /// lien ouvert et abandonne les entrées ayant épuisé leurs relances.
+    pub(crate) fn tick(&mut self, now: UnixMillis, open: &[LinkId]) -> Vec<ParentRequestEmission> {
         let limit = self.retry_limit.0;
-        let mut actions = Vec::new();
+        let failover_after = self.failover_after.0;
+        let mut emissions = Vec::new();
         let mut given_up = Vec::new();
         for (id, entry) in self.awaiting.iter_mut() {
-            match entry.retry.step(now, limit) {
+            match entry.retry.step(now, limit, failover_after, open) {
                 Step::Idle => {}
-                Step::Resend(action) => actions.push(action),
+                Step::Resend(emission) => emissions.push(emission),
                 Step::GiveUp => given_up.push(*id),
             }
         }
         let mut given_up_frames = Vec::new();
         for (digest, entry) in self.unverified.iter_mut() {
-            match entry.retry.step(now, limit) {
+            match entry.retry.step(now, limit, failover_after, open) {
                 Step::Idle => {}
-                Step::Resend(action) => actions.push(action),
+                Step::Resend(emission) => emissions.push(emission),
                 Step::GiveUp => given_up_frames.push(*digest),
             }
         }
@@ -190,7 +202,7 @@ impl Pending {
             self.unverified.remove(&digest);
             self.abandoned = self.abandoned.saturating_add(1);
         }
-        actions
+        emissions
     }
 
     /// Retire et rend la première opération en attente pour laquelle `is_ready` répond vrai.
@@ -213,7 +225,7 @@ impl Pending {
             .and_then(|id| self.awaiting.remove(&id))
             .map(|entry| ReadyOp {
                 op: entry.op,
-                origin: entry.retry.origin,
+                origin: entry.retry.current,
             }))
     }
 
@@ -231,13 +243,13 @@ impl Pending {
     pub(crate) fn unverified_entry(&self, digest: &EnvelopeDigest) -> Option<(Frame, LinkId)> {
         self.unverified
             .get(digest)
-            .map(|entry| (entry.frame.clone(), entry.retry.origin))
+            .map(|entry| (entry.frame.clone(), entry.retry.current))
     }
 
     pub(crate) fn update_unverified_request(
         &mut self,
         digest: &EnvelopeDigest,
-        request: Option<Frame>,
+        request: Option<ParentRequest>,
     ) {
         if let Some(entry) = self.unverified.get_mut(digest) {
             entry.retry.request = request;
@@ -393,12 +405,14 @@ struct Unresolved {
 }
 
 /// Calendrier des relances d'une entrée en attente : la demande, quand il y en a une, repart
-/// au lien d'origine à chaque échéance, jusqu'à l'abandon.
+/// vers le voisin courant, bascule vers un autre lien ouvert après plusieurs échecs, jusqu'à
+/// l'abandon.
 #[derive(Debug)]
 struct Retry {
-    origin: LinkId,
-    request: Option<Frame>,
+    current: LinkId,
+    request: Option<ParentRequest>,
     retries: u32,
+    failures: u32,
     delay: Millis,
     stream: u64,
     due: UnixMillis,
@@ -416,22 +430,23 @@ fn splitmix64(state: u64) -> u64 {
 
 enum Step {
     Idle,
-    Resend(Action),
+    Resend(ParentRequestEmission),
     GiveUp,
 }
 
 impl Retry {
     fn new(
-        origin: LinkId,
-        request: Option<Frame>,
+        current: LinkId,
+        request: Option<ParentRequest>,
         delay: Millis,
         stream: u64,
         now: UnixMillis,
     ) -> Self {
         let mut retry = Self {
-            origin,
+            current,
             request,
             retries: 0,
+            failures: 0,
             delay,
             stream,
             due: now,
@@ -449,8 +464,12 @@ impl Retry {
         self.due = UnixMillis(now.0.saturating_add(self.delay.0).saturating_add(jitter));
     }
 
-    fn step(&mut self, now: UnixMillis, limit: u32) -> Step {
+    fn step(&mut self, now: UnixMillis, limit: u32, failover_after: u32, open: &[LinkId]) -> Step {
         if self.due > now {
+            return Step::Idle;
+        }
+        if open.is_empty() {
+            self.schedule(now);
             return Step::Idle;
         }
         if self.retries >= limit {
@@ -459,13 +478,34 @@ impl Retry {
         self.retries = self.retries.saturating_add(1);
         self.delay = Millis(self.delay.0.saturating_mul(2));
         self.schedule(now);
-        match &self.request {
-            Some(frame) => Step::Resend(Action::Send {
-                to: self.origin,
-                frame: frame.clone(),
-            }),
-            None => Step::Idle,
+        let Some(request) = self.request.clone() else {
+            return Step::Idle;
+        };
+        let mut target = self.current;
+        let mut switched = false;
+        if !open.contains(&self.current) {
+            if let Some(alt) = other_open_link(open, self.current) {
+                self.current = alt;
+                target = alt;
+                self.failures = 0;
+                switched = true;
+            }
         }
+        self.failures = self.failures.saturating_add(1);
+        if !switched && self.failures >= failover_after {
+            if let Some(alt) = other_open_link(open, self.current) {
+                self.current = alt;
+                target = alt;
+                self.failures = 0;
+            }
+        }
+        if !open.contains(&target) {
+            return Step::Idle;
+        }
+        Step::Resend(ParentRequestEmission {
+            to: target,
+            request,
+        })
     }
 }
 
@@ -490,6 +530,22 @@ mod tests {
     fn frame(tag: u8) -> Frame {
         Frame { bytes: vec![tag] }
     }
+
+    fn request(tag: u8) -> ParentRequest {
+        ParentRequest {
+            bytes: vec![tag],
+            priority: Priority::Routine,
+        }
+    }
+
+    fn emission(to: LinkId, tag: u8) -> ParentRequestEmission {
+        ParentRequestEmission {
+            to,
+            request: request(tag),
+        }
+    }
+
+    const OPEN: [LinkId; 2] = [LINK_A, LINK_B];
 
     fn digest(tag: u8) -> EnvelopeDigest {
         envelope_digest(&[tag])
@@ -524,39 +580,37 @@ mod tests {
 
     #[test]
     fn park_op_emits_initial_request_ignores_duplicates_and_tracks_eviction() {
-        let mut pending = Pending::new(cap(2), cap(2), RetryLimit(2), Millis(100), 0);
+        let mut pending = Pending::new(
+            cap(2),
+            cap(2),
+            RetryLimit(2),
+            Millis(100),
+            0,
+            FailoverAfter(3),
+        );
         let op1 = verified_op(1);
         let op2 = verified_op(2);
         let op3 = verified_op(3);
 
         assert_eq!(
-            pending.park_op(op1.clone(), LINK_A, frame(1), UnixMillis(1_000)),
-            Some(Action::Send {
-                to: LINK_A,
-                frame: frame(1),
-            })
+            pending.park_op(op1.clone(), LINK_A, request(1), UnixMillis(1_000)),
+            Some(emission(LINK_A, 1))
         );
         assert_eq!(
-            pending.park_op(op1, LINK_B, frame(9), UnixMillis(1_010)),
+            pending.park_op(op1, LINK_B, request(9), UnixMillis(1_010)),
             None
         );
         assert_eq!(pending.evicted(), 0);
 
         assert_eq!(
-            pending.park_op(op2, LINK_A, frame(2), UnixMillis(1_020)),
-            Some(Action::Send {
-                to: LINK_A,
-                frame: frame(2),
-            })
+            pending.park_op(op2, LINK_A, request(2), UnixMillis(1_020)),
+            Some(emission(LINK_A, 2))
         );
         assert_eq!(pending.evicted(), 0);
 
         assert_eq!(
-            pending.park_op(op3, LINK_B, frame(3), UnixMillis(1_030)),
-            Some(Action::Send {
-                to: LINK_B,
-                frame: frame(3),
-            })
+            pending.park_op(op3, LINK_B, request(3), UnixMillis(1_030)),
+            Some(emission(LINK_B, 3))
         );
         assert_eq!(pending.evicted(), 1);
         assert_in_window(pending.next_deadline(), 1_020, 100);
@@ -566,8 +620,15 @@ mod tests {
     fn two_streams_from_different_seeds_do_not_share_their_due_instants() {
         let dues: Vec<UnixMillis> = (1..=2)
             .map(|seed| {
-                let mut pending = Pending::new(cap(4), cap(4), RetryLimit(2), Millis(1_000), seed);
-                pending.park_op(verified_op(1), LINK_A, frame(1), UnixMillis(0));
+                let mut pending = Pending::new(
+                    cap(4),
+                    cap(4),
+                    RetryLimit(2),
+                    Millis(1_000),
+                    seed,
+                    FailoverAfter(3),
+                );
+                pending.park_op(verified_op(1), LINK_A, request(1), UnixMillis(0));
                 due(&pending)
             })
             .collect();
@@ -582,9 +643,16 @@ mod tests {
 
     #[test]
     fn entries_of_one_node_draw_their_own_jitter() {
-        let mut pending = Pending::new(cap(4), cap(4), RetryLimit(2), Millis(1_000), 0);
-        pending.park_op(verified_op(1), LINK_A, frame(1), UnixMillis(0));
-        pending.park_op(verified_op(2), LINK_A, frame(2), UnixMillis(0));
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(2),
+            Millis(1_000),
+            0,
+            FailoverAfter(3),
+        );
+        pending.park_op(verified_op(1), LINK_A, request(1), UnixMillis(0));
+        pending.park_op(verified_op(2), LINK_A, request(2), UnixMillis(0));
         let dues: Vec<UnixMillis> = pending
             .awaiting
             .iter()
@@ -596,7 +664,14 @@ mod tests {
 
     #[test]
     fn park_frame_handles_absent_request_duplicates_and_eviction() {
-        let mut pending = Pending::new(cap(2), cap(2), RetryLimit(1), Millis(50), 0);
+        let mut pending = Pending::new(
+            cap(2),
+            cap(2),
+            RetryLimit(1),
+            Millis(50),
+            0,
+            FailoverAfter(3),
+        );
 
         assert_eq!(
             pending.park_frame(digest(1), frame(10), LINK_A, None, UnixMillis(100)),
@@ -607,7 +682,7 @@ mod tests {
                 digest(1),
                 frame(10),
                 LINK_B,
-                Some(frame(99)),
+                Some(request(99)),
                 UnixMillis(110)
             ),
             None
@@ -620,26 +695,20 @@ mod tests {
                 digest(2),
                 frame(20),
                 LINK_B,
-                Some(frame(2)),
+                Some(request(2)),
                 UnixMillis(120)
             ),
-            Some(Action::Send {
-                to: LINK_B,
-                frame: frame(2),
-            })
+            Some(emission(LINK_B, 2))
         );
         assert_eq!(
             pending.park_frame(
                 digest(3),
                 frame(30),
                 LINK_A,
-                Some(frame(3)),
+                Some(request(3)),
                 UnixMillis(130)
             ),
-            Some(Action::Send {
-                to: LINK_A,
-                frame: frame(3),
-            })
+            Some(emission(LINK_A, 3))
         );
         assert_eq!(pending.evicted(), 1);
         assert_eq!(pending.unverified_digests(), vec![digest(2), digest(3)]);
@@ -647,10 +716,17 @@ mod tests {
 
     #[test]
     fn next_deadline_picks_earliest_across_both_buffers() {
-        let mut pending = Pending::new(cap(4), cap(4), RetryLimit(2), Millis(100), 0);
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(2),
+            Millis(100),
+            0,
+            FailoverAfter(3),
+        );
         assert_eq!(pending.next_deadline(), None);
 
-        pending.park_op(verified_op(1), LINK_A, frame(1), UnixMillis(500));
+        pending.park_op(verified_op(1), LINK_A, request(1), UnixMillis(500));
         let op_due = due(&pending);
         assert_in_window(Some(op_due), 500, 100);
 
@@ -658,7 +734,7 @@ mod tests {
             digest(1),
             frame(10),
             LINK_B,
-            Some(frame(2)),
+            Some(request(2)),
             UnixMillis(450),
         );
         let frame_due = pending.unverified_due(&digest(1)).expect("échéance");
@@ -667,42 +743,53 @@ mod tests {
 
     #[test]
     fn tick_retries_with_exponential_backoff_and_abandons_after_limit() {
-        let mut pending = Pending::new(cap(4), cap(4), RetryLimit(2), Millis(100), 0);
-        pending.park_op(verified_op(1), LINK_A, frame(1), UnixMillis(1_000));
-        let resend = vec![Action::Send {
-            to: LINK_A,
-            frame: frame(1),
-        }];
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(2),
+            Millis(100),
+            0,
+            FailoverAfter(3),
+        );
+        pending.park_op(verified_op(1), LINK_A, request(1), UnixMillis(1_000));
+        let resend = vec![emission(LINK_A, 1)];
 
         let first = due(&pending);
         assert_in_window(Some(first), 1_000, 100);
-        assert!(pending.tick(UnixMillis(first.0 - 1)).is_empty());
-        assert_eq!(pending.tick(first), resend);
+        assert!(pending.tick(UnixMillis(first.0 - 1), &OPEN).is_empty());
+        assert_eq!(pending.tick(first, &OPEN), resend);
         assert_in_window(pending.next_deadline(), first.0, 200);
 
         let second = due(&pending);
-        assert!(pending.tick(UnixMillis(second.0 - 1)).is_empty());
-        assert_eq!(pending.tick(second), resend);
+        assert!(pending.tick(UnixMillis(second.0 - 1), &OPEN).is_empty());
+        assert_eq!(pending.tick(second, &OPEN), resend);
         assert_in_window(pending.next_deadline(), second.0, 400);
         assert_eq!(pending.abandoned(), 0);
 
         let last = due(&pending);
-        assert!(pending.tick(last).is_empty());
+        assert!(pending.tick(last, &OPEN).is_empty());
         assert_eq!(pending.abandoned(), 1);
         assert_eq!(pending.next_deadline(), None);
     }
 
     #[test]
     fn unverified_without_request_still_expires_and_counts_as_abandoned() {
-        let mut pending = Pending::new(cap(4), cap(4), RetryLimit(1), Millis(100), 0);
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(1),
+            Millis(100),
+            0,
+            FailoverAfter(3),
+        );
         pending.park_frame(digest(1), frame(10), LINK_A, None, UnixMillis(1_000));
 
         let first = due(&pending);
-        assert!(pending.tick(first).is_empty());
+        assert!(pending.tick(first, &OPEN).is_empty());
         assert_eq!(pending.abandoned(), 0);
         assert_in_window(pending.next_deadline(), first.0, 200);
 
-        assert!(pending.tick(due(&pending)).is_empty());
+        assert!(pending.tick(due(&pending), &OPEN).is_empty());
         assert_eq!(pending.abandoned(), 1);
         assert_eq!(pending.unverified_len(), 0);
         assert_eq!(pending.next_deadline(), None);
@@ -710,12 +797,19 @@ mod tests {
 
     #[test]
     fn take_ready_op_removes_the_first_matching_op_and_preserves_origin() {
-        let mut pending = Pending::new(cap(4), cap(4), RetryLimit(2), Millis(100), 0);
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(2),
+            Millis(100),
+            0,
+            FailoverAfter(3),
+        );
         let op1 = verified_op(1);
         let op2 = verified_op(2);
         let target = op2.id();
-        pending.park_op(op1.clone(), LINK_A, frame(1), UnixMillis(1_000));
-        pending.park_op(op2, LINK_B, frame(2), UnixMillis(1_050));
+        pending.park_op(op1.clone(), LINK_A, request(1), UnixMillis(1_000));
+        pending.park_op(op2, LINK_B, request(2), UnixMillis(1_050));
 
         let ready = pending
             .take_ready_op::<()>(|op| Ok(op.id() == target))
@@ -739,12 +833,19 @@ mod tests {
 
     #[test]
     fn unverified_request_can_be_updated_and_entry_removed() {
-        let mut pending = Pending::new(cap(4), cap(4), RetryLimit(2), Millis(100), 0);
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(2),
+            Millis(100),
+            0,
+            FailoverAfter(3),
+        );
         pending.park_frame(
             digest(1),
             frame(10),
             LINK_A,
-            Some(frame(1)),
+            Some(request(1)),
             UnixMillis(1_000),
         );
         assert_eq!(
@@ -752,18 +853,36 @@ mod tests {
             Some((frame(10), LINK_A))
         );
 
-        pending.update_unverified_request(&digest(1), Some(frame(2)));
+        pending.update_unverified_request(&digest(1), Some(request(2)));
         assert_eq!(
-            pending.tick(due(&pending)),
-            vec![Action::Send {
-                to: LINK_A,
-                frame: frame(2),
-            }]
+            pending.tick(due(&pending), &OPEN),
+            vec![emission(LINK_A, 2)]
         );
 
         pending.remove_unverified(&digest(1));
         assert_eq!(pending.unverified_entry(&digest(1)), None);
         assert_eq!(pending.unverified_len(), 0);
         assert_eq!(pending.next_deadline(), None);
+    }
+
+    #[test]
+    fn tick_without_open_link_emits_nothing_and_keeps_the_entry() {
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(2),
+            Millis(100),
+            0,
+            FailoverAfter(3),
+        );
+        pending.park_op(verified_op(1), LINK_A, request(1), UnixMillis(1_000));
+        let first = due(&pending);
+        assert!(pending.tick(first, &[]).is_empty());
+        assert_eq!(pending.abandoned(), 0);
+        assert!(pending.next_deadline().is_some());
+
+        let second = due(&pending);
+        assert_eq!(pending.tick(second, &[LINK_B]), vec![emission(LINK_B, 1)]);
+        assert_eq!(pending.abandoned(), 0);
     }
 }

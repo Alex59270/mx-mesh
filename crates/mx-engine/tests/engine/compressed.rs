@@ -24,12 +24,16 @@ const STATE: &str = "/t1/c42/state/track/7f3a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn receiver() -> TestEngine {
-    Engine::new(
+    let mut engine = Engine::new(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
-    )
+    );
+    engine
+        .handle(Event::LinkUp { link: LinkId(7) })
+        .expect("LinkUp");
+    engine
 }
 
 fn deliver(engine: &mut TestEngine, frame: Frame) -> Output {

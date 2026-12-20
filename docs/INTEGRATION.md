@@ -131,10 +131,12 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `admission.max_resolution_tries` | 16 (`MAX_RESOLUTION_TRIES`) | 4 |
 | `unverified_wait_capacity` | 16 | 16 |
 | `parents_wait_capacity` | 64 | 16 |
+| `parents_answer_capacity` | 64 | 8 |
 | `state_cache_capacity` | aucune borne | 8 entités |
 | `max_recalc_per_tick` | aucune limite | 8 entités |
 | `name_dictionary_capacity` | 1 024 | 64 |
 | `parents_retry_limit` | 8 | 3 |
+| `parents_failover_after` | 3 | 3 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -168,7 +170,15 @@ Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limi
 valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les
 deux profils), pas dans le TOML. L'attente double à chaque relance, plus un aléa d'au plus la
 moitié du délai ; la graine de l'aléa dérive de la clé du nœud, `parents_retry_seed` ne fait que
-la décaler.
+la décaler. Après `parents_failover_after` échecs sur un même voisin (3 par défaut, réglable
+par classe), la demande de parents bascule vers un autre lien direct ouvert, sans multi-sauts,
+et revient au premier quand tous les autres ont échoué ; sans autre voisin ouvert, elle reste
+sur le premier. Les demandes de parents et leurs réponses passent par l'ordonnanceur du lien.
+La file des réponses est bornée par lien (`parents_answer_capacity`) : quand elle est pleine,
+l'excédent est écarté et compté par `Engine::answers_dropped`. Pour un même lien, les réponses
+émises sont plafonnées à un budget de trame par `Tick` ; les réponses en excès attendent le
+`Tick` suivant, que `next_deadline` annonce comme immédiat, et les autres liens restent servis
+(L-13).
 
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus

@@ -62,6 +62,7 @@ fn compressing_keeps_the_name_and_shortens_the_author_and_the_parents() {
         [ParentPrefix([0x33; 16]), ParentPrefix([0x44; 16])]
     );
     assert_eq!(unit.author(), FINGERPRINT);
+    assert_eq!(unit.priority(), Priority::Immediate);
     assert_eq!(unit.signature(), &signature());
 }
 

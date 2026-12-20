@@ -8,7 +8,7 @@ use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, read_sent, registry_enrolling, revocation_op, sealed, signer, state_at,
+    enrolment_op, name, read_sent_all, registry_enrolling, revocation_op, sealed, signer, state_at,
     stored_ops, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -60,6 +60,7 @@ fn scene(horizons: &[u64]) -> Scene {
         registry_enrolling(&[]),
         EngineConfig::default(),
     );
+    engine.handle(Event::LinkUp { link: FROM }).expect("LinkUp");
     let enrolment = enrolment_op(&author(), 1_000);
     let enrolment_id = inserted(&receive(&mut engine, &enrolment, ADMIN_SEED));
     let before = state_at(AUTHOR_SEED, ENTITY, REFERENCE_HLC, Vec::new(), vec![1; 60]);
@@ -89,8 +90,15 @@ fn ask(engine: &mut TestEngine, request: &ParentsRequest) -> Vec<Frame> {
             now: NOW,
         })
         .expect("réception");
-    output
-        .actions
+    let mut actions = output.actions;
+    let mut turns = 0;
+    while engine.next_deadline() == Some(NOW) {
+        let tick = engine.handle(Event::Tick { now: NOW }).expect("tic");
+        actions.extend(tick.actions);
+        turns += 1;
+        assert!(turns < 8, "les réponses attendues ne se vident pas");
+    }
+    actions
         .into_iter()
         .map(|action| match action {
             Action::Send { to, frame } => {
@@ -104,13 +112,18 @@ fn ask(engine: &mut TestEngine, request: &ParentsRequest) -> Vec<Frame> {
 
 fn served(engine: &TestEngine, frames: &[Frame]) -> Vec<Operation> {
     let observer = Observer {
-        keys: vec![author(), signer(REFERENCE_SEED).public_key()],
+        keys: vec![
+            author(),
+            signer(REFERENCE_SEED).public_key(),
+            signer(ADMIN_SEED).public_key(),
+        ],
         names: vec![name(ENTITY)],
         store: engine.store(),
     };
     frames
         .iter()
-        .map(|frame| read_sent(frame, &observer).op().clone())
+        .flat_map(|frame| read_sent_all(frame, &observer))
+        .map(|sent| sent.op().clone())
         .collect()
 }
 
@@ -171,5 +184,5 @@ fn a_revocation_op_is_still_served_after_its_target_is_cut_off() {
         .collect::<Vec<_>>();
     let ids = revocations.iter().collect::<Vec<_>>();
     let frames = ask(&mut scene.engine, &by_prefixes(&ids));
-    assert_eq!(frames.len(), revocations.len());
+    assert_eq!(served(&scene.engine, &frames).len(), revocations.len());
 }

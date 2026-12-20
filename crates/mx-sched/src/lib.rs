@@ -46,6 +46,22 @@ pub const MAX_COMPOSITE_ITEMS: usize = 8;
 
 pub const MAX_ROUTINE_RESERVE_PERCENT: u8 = 50;
 
+/// Taille sur le fil d'une trame portant `item_count` éléments dont les corps totalisent
+/// `body_bytes`, en-tête et longueurs compris ; `None` hors de 1 à [`MAX_COMPOSITE_ITEMS`].
+#[must_use]
+pub fn frame_wire_len(item_count: usize, body_bytes: usize) -> Option<usize> {
+    match item_count {
+        0 => None,
+        count if count > MAX_COMPOSITE_ITEMS => None,
+        1 => Some(body_bytes.saturating_add(1)),
+        count => Some(
+            1_usize
+                .saturating_add(count.saturating_mul(3))
+                .saturating_add(body_bytes),
+        ),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReserveError {
@@ -230,12 +246,9 @@ impl LinkScheduler {
                 counts.has_oversized = true;
             }
             let new_body = counts.body_bytes.saturating_add(body_len);
-            let size = if new_count == 1 {
-                1_usize.saturating_add(new_body)
-            } else {
-                1_usize
-                    .saturating_add(new_count.saturating_mul(3))
-                    .saturating_add(new_body)
+            let Some(size) = frame_wire_len(new_count, new_body) else {
+                *stopped = true;
+                return;
             };
             if size > budget_bytes {
                 *stopped = true;

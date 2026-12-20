@@ -165,6 +165,10 @@ impl CompressedOp {
         self.author
     }
 
+    pub fn priority(&self) -> Priority {
+        self.priority
+    }
+
     /// Forme canonique de l'opération, une fois le nom, l'auteur et les parents résolus.
     ///
     /// La classe de l'[`Operation`] construite provient de `name`, sans vérifier l'égalité
@@ -325,6 +329,10 @@ impl CompressedUnit {
 
     pub fn author(&self) -> AuthorFingerprint {
         self.op.author()
+    }
+
+    pub fn priority(&self) -> Priority {
+        self.op.priority()
     }
 
     pub fn signature(&self) -> &Signature {

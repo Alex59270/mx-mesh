@@ -1,8 +1,8 @@
 use mx_core::{DataClass, EntityName, Hlc, OpId, OpMeta, Priority, PublicKey};
 use mx_ports::{Frame, Outgoing, Scheduler};
 use mx_sched::{
-    LinkScheduler, RoutineReserve, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_NAME_HINT,
-    TYPE_PARENTS_REQUEST,
+    frame_wire_len, LinkScheduler, RoutineReserve, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE,
+    TYPE_NAME_HINT, TYPE_PARENTS_REQUEST,
 };
 use proptest::prelude::*;
 
@@ -69,6 +69,15 @@ fn bodies(frame: &Frame) -> Vec<u8> {
             body[0]
         })
         .collect()
+}
+
+#[test]
+fn frame_wire_len_covers_simple_composite_and_the_item_limit() {
+    assert_eq!(frame_wire_len(0, 0), None);
+    assert_eq!(frame_wire_len(1, 10), Some(11));
+    assert_eq!(frame_wire_len(2, 20), Some(27));
+    assert_eq!(frame_wire_len(8, 8), Some(33));
+    assert_eq!(frame_wire_len(9, 9), None);
 }
 
 #[test]
