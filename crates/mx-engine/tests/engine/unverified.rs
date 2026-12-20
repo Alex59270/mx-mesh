@@ -37,6 +37,7 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine
         .handle(Event::LinkUp { link: ORIGIN })
@@ -75,6 +76,7 @@ fn short_form_3(op: &Operation) -> Frame {
 fn deliver(engine: &mut TestEngine, frame: Frame) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: ORIGIN,
             frame,
             now: NOW,
@@ -369,6 +371,7 @@ fn a_known_author_revoked_at_the_hlc_stays_refused_in_both_forms() {
             signer([0x09; 32]),
             registry_enrolling(&[]),
             EngineConfig::default(),
+            mx_custody::StaticPolicy::unsecured(),
         );
         deliver(
             &mut engine,
@@ -447,6 +450,7 @@ fn holding(ops: &[Operation], frame_budget: usize) -> TestEngine {
         signer([0x0a; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine
         .handle(Event::LinkUp { link: LinkId(3) })
@@ -469,6 +473,7 @@ fn name_request(entity: &str) -> Frame {
 fn asked(engine: &mut TestEngine, entity: &str) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LinkId(3),
             frame: name_request(entity),
             now: NOW,
@@ -541,6 +546,7 @@ fn the_answer_to_a_name_request_unblocks_the_frame_that_carried_the_short_name()
     };
     let reply = neighbour
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LinkId(3),
             frame: request.clone(),
             now: NOW,
@@ -583,8 +589,10 @@ fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     let waiting = engine.handle(Event::FrameReceived {
+        peer: mx_core::NodeId([0; 32]),
         from: ORIGIN,
         frame: form_3(&state(1, vec![OpId([1; 32])])),
         now: NOW,
@@ -599,6 +607,7 @@ fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
     );
     let output = engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: ORIGIN,
             frame: form_0(&order, REFERENCE_SEED),
             now: NOW,

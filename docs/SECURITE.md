@@ -177,9 +177,12 @@ que mx fait, ce qui est reporté.
   contexte `mx/v1/sig-custody` (D-039, `docs/FORMAT.md` §4.1 et §11) et vérifié par la règle
   Ed25519 stricte (§6.4). Un accusé ne compte que si son signataire est un gardien déclaré,
   enrôlé et autorisé par le registre à l'HLC signé de l'accusé ; l'auteur de l'opération ne
-  compte jamais pour `k` (D-159) ; un gardien n'est compté qu'une fois. Un accusé dont l'HLC
-  dépasse l'horizon de révocation de son gardien ne compte pas (D-028, D-164).
-- **Reporté.** La mise en œuvre moteur de l'horizon de révocation des accusés et
-  `Action::Unsecured` arrive avec #294 ; la mort d'un gardien non révoqué n'est pas détectée
-  avant `mx-link` (L-20, tranche 11).
-- **Statut.** Format, signature et comptage disponibles (#292) ; horizon câblé avec #294.
+  compte jamais pour `k` (D-159) ; un gardien n'est compté qu'une fois. La règle d'horizon
+  s'applique à la réception : à l'arrivée d'un accusé, son HLC est confronté à l'horizon de
+  révocation déjà connu de son gardien, et un accusé dont l'HLC dépasse cet horizon ne compte
+  pas (D-028, D-164).
+- **Reporté.** Le retrait après coup d'accusés déjà comptés, quand la révocation d'un gardien
+  arrive plus tard, et `Action::Unsecured` arrivent avec #294 ; la mort d'un gardien non
+  révoqué n'est pas détectée avant `mx-link` (L-20, tranche 11).
+- **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
+  la réception ; révocation après coup câblée avec #294.

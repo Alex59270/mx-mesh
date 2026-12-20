@@ -192,13 +192,17 @@ Un nœud déclare ses gardiens et son facteur de garde `k` dans sa politique `St
 l'auteur), `0` pour une `obs`. Un petit réseau peut régler `k` explicitement à 1 ou 0
 (`GuardFactor::new(1)` ou `GuardFactor::NONE`), en connaissance de L-3. L'assemblage de la
 politique échoue avec l'erreur nommée `CustodyError::TooFewGuardians` si le nœud déclare
-moins de gardiens que `k` : un nœud dont le `k` est inatteignable ne démarre pas.
+moins de `k` gardiens autres que lui-même : le nœud local ne compte jamais parmi ses gardiens
+déclarés (l'accusé de l'auteur ne compte pas pour `k`, D-159). Un nœud dont le `k` est
+inatteignable ne s'assemble donc pas. Le moteur reçoit la politique explicitement à sa
+construction (`Engine::new(..., custody)`) ; `StaticPolicy::unsecured()` écrit `k = 0`.
 
 Un gardien déclaré qui reçoit une `state` ou une opération `_mx` émet un accusé de garde signé
 et horodaté (`docs/FORMAT.md` §11). Quand `k` gardiens distincts de l'auteur ont accusé une
 opération, le moteur rend `Action::Secured(OpId)` une seule fois ; `Engine::is_secured(op)`
-répond à la même question (par exemple après un redémarrage de l'hôte). Une révocation de
-gardien peut retirer ses accusés et rendre l'opération non sécurisée (#294).
+répond à la même question tant que le moteur tourne. L'état de garde vit en mémoire seulement :
+`is_secured` n'est pas conservé après un redémarrage de l'hôte. Une révocation de gardien peut
+retirer ses accusés et rendre l'opération non sécurisée (#294).
 
 ## 5. Assembler un nœud : `NodeBuilder`
 

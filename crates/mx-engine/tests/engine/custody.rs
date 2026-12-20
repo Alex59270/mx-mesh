@@ -1,6 +1,9 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use mx_core::{
-    AuthorFingerprint, CustodyAck, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey,
-    Signature, UnixMillis,
+    AuthorFingerprint, CustodyAck, Hlc, Millis, NodeId, OpId, OpMeta, Operation, ParentPrefix,
+    Priority, PublicKey, Signature, UnixMillis,
 };
 use mx_crypto::{
     author_fingerprint, custody_ack_message, open, seal, sign_custody_ack, verify_custody_ack,
@@ -11,7 +14,7 @@ use mx_engine::{
     decode_frame, encode_custody_ack_frame, encode_envelope_frame, encode_frame_body, Action,
     Engine, EngineConfig, Event, FrameBody, FrameError, Ingestion, LinkId, Output, VerifsPerTick,
 };
-use mx_ports::{Frame, LocalWrite, Signer};
+use mx_ports::{CustodyPolicy, Frame, LocalWrite, Signer};
 use mx_registry::Registry;
 use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
@@ -20,6 +23,34 @@ use crate::support::{
     enrolment_op, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at,
     ADMIN_SEED, REFERENCE_HLC,
 };
+
+#[derive(Debug)]
+struct RecordingPolicy {
+    calls: Rc<RefCell<Vec<(OpId, NodeId)>>>,
+}
+
+impl CustodyPolicy for RecordingPolicy {
+    fn take_custody(&mut self, op: &OpMeta, from: &NodeId, _now: Millis) -> bool {
+        self.calls.borrow_mut().push((op.id, *from));
+        false
+    }
+
+    fn on_ack(&mut self, _op: &OpId, _by: &NodeId) {}
+
+    fn is_secured(&self, _op: &OpId) -> bool {
+        false
+    }
+
+    fn on_custody_ack(&mut self, _op: &OpId, _guardian: &NodeId, _hlc: Hlc) {}
+
+    fn on_guardian_revoked(&mut self, _guardian: &NodeId, _horizon: Hlc) -> Vec<OpId> {
+        Vec::new()
+    }
+
+    fn due_for_retransmit(&mut self, _now: Millis) -> Vec<OpId> {
+        Vec::new()
+    }
+}
 
 type TestEngine = Engine<MemStore, Ed25519Signer, LinkScheduler, StaticPolicy>;
 
@@ -68,7 +99,7 @@ fn make_engine_with_config(
     registry: Registry,
     config: EngineConfig,
 ) -> TestEngine {
-    Engine::with_custody(
+    Engine::new(
         MemStore::new(),
         signer(local_seed),
         registry,
@@ -117,6 +148,7 @@ fn ack_frame(ack: &CustodyAck) -> Frame {
 fn feed_ack(engine: &mut TestEngine, ack: &CustodyAck) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: NodeId([0; 32]),
             from: LINK,
             frame: ack_frame(ack),
             now: NOW,
@@ -144,6 +176,7 @@ fn receive_op(
     let frame = encode_envelope_frame(&sealed(op, author_seed), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
+            peer: NodeId([0; 32]),
             from: LINK,
             frame,
             now,
@@ -322,7 +355,7 @@ fn an_explicit_factor_one_secures_on_the_first_ack_and_zero_emits_nothing() {
 
 #[test]
 fn a_declared_guardian_acks_a_received_state_and_registry_op_but_not_an_obs() {
-    let mut guardian = guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED], 2));
+    let mut guardian = guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2));
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
     let received = receive_op(&mut guardian, &state, AUTHOR_SEED, NOW);
     assert!(matches!(
@@ -377,7 +410,7 @@ fn a_non_guardian_emits_no_custody_ack() {
 
 #[test]
 fn a_guardian_batches_up_to_five_prefixes_in_one_ack() {
-    let mut guardian = guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED], 2));
+    let mut guardian = guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2));
     let mut prefixes = Vec::new();
     for index in 0..6_u8 {
         let entity = format!("/t1/c42/state/track/00{index}0");
@@ -491,4 +524,57 @@ fn an_author_receiving_its_own_operation_back_emits_no_ack() {
         Some(Ingestion::Inserted(_))
     ));
     assert!(sent_acks(&tick(&mut engine)).is_empty());
+}
+
+#[test]
+fn take_custody_receives_the_real_neighbor_and_the_local_node_for_a_local_write() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let policy = RecordingPolicy {
+        calls: Rc::clone(&calls),
+    };
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(AUTHOR_SEED),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
+        EngineConfig::default(),
+        policy,
+    );
+    let local = key(AUTHOR_SEED);
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(STATE),
+                priority: Priority::Routine,
+                payload: set(&[1]),
+            },
+            now: NOW,
+        })
+        .expect("écriture locale");
+    let Some(Ingestion::Inserted(id)) = output.ingestions.first() else {
+        panic!("insertion attendue");
+    };
+    assert_eq!(calls.borrow().as_slice(), &[(*id, NodeId(local.0))]);
+    calls.borrow_mut().clear();
+
+    let peer = key(G1_SEED);
+    let received = state_at(
+        G1_SEED,
+        "/t1/c42/state/track/bbbb",
+        REFERENCE_HLC,
+        Vec::new(),
+        vec![2; 8],
+    );
+    let frame = encode_envelope_frame(&sealed(&received, G1_SEED), 400).expect("tient");
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(peer.0),
+            frame,
+            now: NOW,
+        })
+        .expect("réception");
+    assert_eq!(
+        calls.borrow().as_slice(),
+        &[(mx_crypto::op_id(&received), NodeId(peer.0))]
+    );
 }

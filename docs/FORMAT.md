@@ -25,7 +25,7 @@ Rust. Il couvre six formes sur le fil :
 | 5 | lot avec preuve, forme compressée | §5.4 |
 
 Sources du code : `crates/mx-core/src/{value,operation,envelope,compressed,custody}.rs`,
-`crates/mx-crypto/src/{unit,hash,merkle,batch,compressed,compressed_batch,names}.rs`,
+`crates/mx-crypto/src/{unit,hash,merkle,batch,compressed,compressed_batch,custody,names}.rs`,
 `crates/mx-registry/src/lib.rs` (§9).
 
 Vecteurs de référence commités (valeurs que doit retrouver toute implémentation) :

@@ -1,9 +1,6 @@
 use alloc::vec::Vec;
 
-use mx_core::{
-    AuthorFingerprint, CustodyAck, CustodyAckError, Hlc, ParentPrefix, PublicKey,
-    MAX_CUSTODY_PREFIXES,
-};
+use mx_core::{AuthorFingerprint, CustodyAck, CustodyAckError, Hlc, ParentPrefix, PublicKey};
 use mx_ports::Signer;
 
 use crate::compressed::author_fingerprint;
@@ -17,6 +14,11 @@ pub(crate) const SIG_CUSTODY_CONTEXT: &[u8] = b"mx/v1/sig-custody";
 pub enum CustodyVerifyError {
     #[error("clé du gardien refusée : {0}")]
     Key(#[from] crate::unit::KeyError),
+    #[error("empreinte {claimed:?} différente de celle du gardien {actual:?}")]
+    GuardianMismatch {
+        claimed: AuthorFingerprint,
+        actual: AuthorFingerprint,
+    },
     #[error("signature de l'accusé de garde invalide")]
     InvalidSignature,
 }
@@ -52,12 +54,6 @@ pub fn sign_custody_ack(
 ) -> Result<CustodyAck, CustodyAckError> {
     prefixes.sort_unstable();
     prefixes.dedup();
-    if prefixes.is_empty() {
-        return Err(CustodyAckError::Empty);
-    }
-    if prefixes.len() > MAX_CUSTODY_PREFIXES {
-        return Err(CustodyAckError::TooMany(prefixes.len()));
-    }
     let guardian = author_fingerprint(&signer.public_key());
     let message = custody_ack_message(guardian, hlc, &prefixes);
     let signature = signer.sign(&message);
@@ -74,8 +70,16 @@ pub fn verify_custody_ack(
     guardian: &PublicKey,
     ack: &CustodyAck,
 ) -> Result<(), CustodyVerifyError> {
+    let usable = UsableKey::try_from(*guardian)?;
+    let actual = author_fingerprint(guardian);
+    if actual != ack.guardian() {
+        return Err(CustodyVerifyError::GuardianMismatch {
+            claimed: ack.guardian(),
+            actual,
+        });
+    }
     let message = custody_ack_message(ack.guardian(), ack.hlc(), ack.prefixes());
-    UsableKey::try_from(*guardian)?
+    usable
         .verify_strict_bytes(&message, ack.signature())
         .map_err(|()| CustodyVerifyError::InvalidSignature)
 }

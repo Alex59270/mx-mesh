@@ -63,6 +63,14 @@ fn assembly_refuses_fewer_guardians_than_k_and_accepts_explicit_zero_or_one() {
     assert!(StaticPolicy::with_factor(ME, [G1], GuardFactor::new(1)).is_ok());
     assert!(StaticPolicy::with_factor(ME, [], GuardFactor::NONE).is_ok());
     assert_eq!(
+        StaticPolicy::new(ME, [ME, G1]).err(),
+        Some(CustodyError::TooFewGuardians {
+            declared: 1,
+            required: 2,
+        })
+    );
+    assert!(StaticPolicy::with_factor(ME, [ME, G1, G2], GuardFactor::new(2)).is_ok());
+    assert_eq!(
         StaticPolicy::with_factor(ME, [], GuardFactor::new(1)).err(),
         Some(CustodyError::TooFewGuardians {
             declared: 0,
@@ -118,7 +126,7 @@ fn only_distinct_declared_guardians_other_than_the_author_secure_an_operation() 
 
 #[test]
 fn a_declared_guardian_takes_custody_of_state_but_not_of_obs() {
-    let mut guardian = make_policy(G1, &[G1, G2], 2);
+    let mut guardian = make_policy(G1, &[G1, G2, G3], 2);
     assert!(guardian.take_custody(&meta(1, DataClass::State, AUTHOR), &node(AUTHOR), Millis(0)));
     assert!(!guardian.take_custody(&meta(2, DataClass::Obs, AUTHOR), &node(AUTHOR), Millis(0)));
     assert!(guardian.take_custody(&meta(3, DataClass::State, G1), &node(G1), Millis(0)));

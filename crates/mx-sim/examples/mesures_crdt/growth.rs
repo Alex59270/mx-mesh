@@ -169,7 +169,7 @@ fn deliver(sim: &mut Simulation, budget: usize) -> Result<(), String> {
         }
     }
     for (target, frame) in frames {
-        sim.inject(target, LinkId(0), frame)
+        sim.inject(target, LinkId(0), mx_core::NodeId([0; 32]), frame)
             .map_err(|e| e.to_string())?;
     }
     sim.run_until_idle().map_err(|e| e.to_string())

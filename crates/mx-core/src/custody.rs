@@ -13,7 +13,7 @@ pub enum CustodyAckError {
     Malformed,
     #[error("accusé de garde sans préfixe")]
     Empty,
-    #[error("accusé de garde de {0} préfixes, au plus {MAX_CUSTODY_PREFIXES} permises")]
+    #[error("accusé de garde de {0} préfixes, au plus {MAX_CUSTODY_PREFIXES} permis")]
     TooMany(usize),
     #[error("préfixes non strictement croissants")]
     Unsorted,

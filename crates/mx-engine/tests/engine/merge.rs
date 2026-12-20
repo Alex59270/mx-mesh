@@ -35,6 +35,7 @@ fn node(seed: [u8; 32]) -> TestEngine {
         signer(seed),
         registry_enrolling(&keys),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
     engine
@@ -67,6 +68,7 @@ fn deliver(engine: &mut TestEngine, frames: &[Frame]) -> Vec<Output> {
         .map(|frame| {
             engine
                 .handle(Event::FrameReceived {
+                    peer: mx_core::NodeId([0; 32]),
                     from: LINK,
                     frame: frame.clone(),
                     now: NOW,
@@ -243,6 +245,7 @@ fn engine_over(store: MemStore) -> TestEngine {
         signer(SEED_A),
         registry_enrolling(&keys),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 

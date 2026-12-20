@@ -224,9 +224,11 @@ pub enum Event {
         write: LocalWrite,
         now: UnixMillis,
     },
-    /// `from` est le lien d'où la trame est arrivée.
+    /// `from` est le lien d'où la trame est arrivée ; `peer` est le voisin qui l'a émise,
+    /// tel que l'annonce le transport.
     FrameReceived {
         from: LinkId,
+        peer: NodeId,
         frame: Frame,
         now: UnixMillis,
     },
@@ -391,6 +393,7 @@ pub struct Engine<S, G, Q = LinkScheduler, C = StaticPolicy> {
     config: EngineConfig,
     scheduler: Q,
     schedulers: BTreeMap<LinkId, Q>,
+    peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
     clock: Hlc,
     pending: Pending,
@@ -413,53 +416,11 @@ fn retry_seed_of(key: &PublicKey) -> u64 {
     u64::from_le_bytes(word)
 }
 
-impl<S: Store, G: Signer> Engine<S, G> {
-    /// `registry` décide quels auteurs sont admis à la réception.
-    #[must_use]
-    pub fn new(store: S, signer: G, registry: Registry, config: EngineConfig) -> Self {
-        let scheduler = LinkScheduler::new(config.routine_reserve);
-        Self::with_policies(
-            store,
-            signer,
-            registry,
-            config,
-            scheduler,
-            StaticPolicy::unsecured(),
-        )
-    }
-}
-
-impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q, StaticPolicy> {
-    /// Comme [`Engine::new`], avec l'ordonnanceur `scheduler` cloné pour chaque lien ouvert.
-    #[must_use]
-    pub fn with_scheduler(
-        store: S,
-        signer: G,
-        registry: Registry,
-        config: EngineConfig,
-        scheduler: Q,
-    ) -> Self {
-        Self::with_policies(
-            store,
-            signer,
-            registry,
-            config,
-            scheduler,
-            StaticPolicy::unsecured(),
-        )
-    }
-}
-
 impl<S: Store, G: Signer, C: CustodyPolicy> Engine<S, G, LinkScheduler, C> {
-    /// Comme [`Engine::new`], avec la politique de garde `custody`.
+    /// `registry` décide quels auteurs sont admis à la réception ; `custody` est la politique
+    /// de garde explicite du nœud (`StaticPolicy::unsecured()` pour `k = 0`).
     #[must_use]
-    pub fn with_custody(
-        store: S,
-        signer: G,
-        registry: Registry,
-        config: EngineConfig,
-        custody: C,
-    ) -> Self {
+    pub fn new(store: S, signer: G, registry: Registry, config: EngineConfig, custody: C) -> Self {
         let scheduler = LinkScheduler::new(config.routine_reserve);
         Self::with_policies(store, signer, registry, config, scheduler, custody)
     }
@@ -485,6 +446,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             config,
             scheduler,
             schedulers: BTreeMap::new(),
+            peers: BTreeMap::new(),
             custody: CustodyState::new(custody),
             clock: Hlc::default(),
             pending: Pending::new(
@@ -593,7 +555,15 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now),
-            Event::FrameReceived { from, frame, now } => self.receive(from, &frame, now),
+            Event::FrameReceived {
+                from,
+                peer,
+                frame,
+                now,
+            } => {
+                self.peers.insert(from, peer);
+                self.receive(from, &frame, now)
+            }
             Event::Tick { now } => self.tick(now),
             Event::LinkUp { link } => {
                 self.schedulers.insert(link, self.scheduler.clone());
@@ -1269,8 +1239,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             Err(other) => return Err(other.into()),
         };
         self.clock = clock;
-        if let Some(meta) = custody_meta {
-            let from = NodeId(self.signer.public_key().0);
+        if let (Some(meta), Some(from)) = (custody_meta, self.peers.get(&origin).copied()) {
             if self.custody.take_custody(&meta, &from, Millis(now.0))
                 && meta.author != self.signer.public_key()
             {

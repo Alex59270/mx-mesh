@@ -259,13 +259,24 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
     Ok(Frame { bytes })
 }
 
-/// Lit une trame reçue : une enveloppe de l'une des formes 0 à 5, ou une demande de parents.
+/// Lit une trame reçue et rend son contenu, selon son étiquette :
+///
+/// - `00` : une enveloppe canonique ou compressée, de l'une des formes 0 à 5 ;
+/// - `01` : une demande de parents ([`ParentsRequest`]) ;
+/// - `02` : une trame composite ([`FrameBody::Composite`]) de 1 à 8 éléments unitaires
+///   (enveloppe, demande de parents ou accusé de garde) ;
+/// - `03` : un accusé de garde ([`FrameBody::CustodyAck`]).
 ///
 /// # Errors
 ///
 /// [`FrameError::Empty`] pour une trame sans octet ; [`FrameError::UnknownType`] pour un type
-/// que cette version ne définit pas ; [`FrameError::Envelope`] si l'enveloppe n'est pas
-/// canonique.
+/// de trame ou d'élément composite que cette version ne définit pas ; [`FrameError::Envelope`]
+/// si l'enveloppe n'est pas canonique ou illisible ; [`FrameError::CustodyAck`] si l'accusé de
+/// garde est illisible, non canonique ou viole ses règles de forme ; [`FrameError::EmptyRequest`],
+/// [`FrameError::TooManyRefs`] ou [`FrameError::NonCanonicalRequest`] pour une demande de
+/// parents invalide ; [`FrameError::EmptyComposite`], [`FrameError::TooManyCompositeItems`],
+/// [`FrameError::TruncatedComposite`] ou [`FrameError::NestedComposite`] pour une trame
+/// composite invalide.
 pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
     match frame.bytes.split_first() {
         None => Err(FrameError::Empty),

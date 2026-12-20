@@ -70,6 +70,7 @@ struct TrackedOp {
 #[derive(Debug, Clone)]
 pub struct StaticPolicy {
     local: PublicKey,
+    local_is_guardian: bool,
     guardians: BTreeSet<PublicKey>,
     factor: GuardFactor,
     ops: BTreeMap<OpId, TrackedOp>,
@@ -81,6 +82,7 @@ impl StaticPolicy {
     pub fn unsecured() -> Self {
         Self {
             local: PublicKey([0; 32]),
+            local_is_guardian: false,
             guardians: BTreeSet::new(),
             factor: GuardFactor::NONE,
             ops: BTreeMap::new(),
@@ -109,7 +111,8 @@ impl StaticPolicy {
         guardians: impl IntoIterator<Item = PublicKey>,
         factor: GuardFactor,
     ) -> Result<Self, CustodyError> {
-        let guardians: BTreeSet<PublicKey> = guardians.into_iter().collect();
+        let mut guardians: BTreeSet<PublicKey> = guardians.into_iter().collect();
+        let local_is_guardian = guardians.remove(&local);
         let declared = guardians.len();
         let required = usize::try_from(factor.get()).unwrap_or(usize::MAX);
         if declared < required {
@@ -117,6 +120,7 @@ impl StaticPolicy {
         }
         Ok(Self {
             local,
+            local_is_guardian,
             guardians,
             factor,
             ops: BTreeMap::new(),
@@ -133,7 +137,7 @@ impl CustodyPolicy for StaticPolicy {
             author: op.author,
             acked: BTreeSet::new(),
         });
-        op.author == self.local || self.guardians.contains(&self.local)
+        op.author == self.local || self.local_is_guardian
     }
 
     fn on_ack(&mut self, _op: &OpId, _by: &NodeId) {}

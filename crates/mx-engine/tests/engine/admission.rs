@@ -30,6 +30,7 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     for link in [LinkId(1), LinkId(2)] {
         engine.handle(Event::LinkUp { link }).expect("LinkUp");
@@ -77,6 +78,7 @@ fn form_3(op: &Operation) -> Frame {
 fn deliver_from(engine: &mut TestEngine, from: LinkId, frame: Frame) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from,
             frame,
             now: NOW,
@@ -252,6 +254,7 @@ fn ambiguous_engine(configure: impl FnOnce(&mut EngineConfig)) -> (TestEngine, F
         signer([0x09; 32]),
         registry_enrolling(&keys),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     let op = state_at(first, STATE, REFERENCE_HLC, Vec::new(), vec![1]);
     let unit = mx_crypto::compress(&sealed(&op, first)).expect("compressible");

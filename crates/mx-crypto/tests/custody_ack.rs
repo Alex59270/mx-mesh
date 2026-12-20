@@ -55,7 +55,10 @@ fn another_key_another_message_or_another_context_does_not_verify() {
     let other = signer(OTHER_SEED).public_key();
     assert_eq!(
         verify_custody_ack(&other, &ack),
-        Err(CustodyVerifyError::InvalidSignature)
+        Err(CustodyVerifyError::GuardianMismatch {
+            claimed: ack.guardian(),
+            actual: author_fingerprint(&other),
+        })
     );
 
     let mut signature = *ack.signature();
@@ -105,6 +108,25 @@ fn an_unusable_guardian_key_is_refused() {
         verify_custody_ack(&invalid, &ack),
         Err(CustodyVerifyError::Key(_))
     ));
+}
+
+#[test]
+fn the_fingerprint_must_match_the_guardian_key() {
+    let guardian = signer(GUARDIAN_SEED);
+    let other = signer(OTHER_SEED);
+    let fp_other = author_fingerprint(&other.public_key());
+    let hlc = Hlc::from_raw(HLC);
+    let prefixes = vec![prefix(1)];
+    let message = custody_ack_message(fp_other, hlc, &prefixes);
+    let signature = guardian.sign(&message);
+    let other_fingerprint = CustodyAck::new(fp_other, hlc, prefixes, signature).expect("accusé");
+    assert_eq!(
+        verify_custody_ack(&guardian.public_key(), &other_fingerprint),
+        Err(CustodyVerifyError::GuardianMismatch {
+            claimed: fp_other,
+            actual: author_fingerprint(&guardian.public_key()),
+        })
+    );
 }
 
 #[test]

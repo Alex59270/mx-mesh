@@ -33,6 +33,7 @@ fn receiver() -> TestEngine {
         signer(RECEIVER_SEED),
         registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -40,6 +41,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
     let frame: Frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: NOW,
@@ -207,6 +209,7 @@ fn a_local_revocation_publishes_the_recomputed_state_in_its_own_event() {
         signer(ADMIN_SEED),
         registry_enrolling(&[writer()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     register_chain(&mut engine);
     let op = revocation_op(&writer(), BASE + 200, 2_000, Vec::new());

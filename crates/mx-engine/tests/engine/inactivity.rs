@@ -35,6 +35,7 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -64,6 +65,7 @@ fn form_0(op: &Operation) -> Frame {
 fn deliver(engine: &mut TestEngine, frame: Frame, at: u64) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame,
             now: UnixMillis(at),

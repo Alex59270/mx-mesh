@@ -30,6 +30,7 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine
         .handle(Event::LinkUp { link: ORIGIN })
@@ -57,7 +58,12 @@ fn form_0(op: &Operation) -> Frame {
 
 fn deliver(engine: &mut TestEngine, from: LinkId, frame: Frame, now: UnixMillis) -> Output {
     engine
-        .handle(Event::FrameReceived { from, frame, now })
+        .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
+            from,
+            frame,
+            now,
+        })
         .expect("réception")
 }
 
@@ -129,6 +135,7 @@ fn neighbour_holding(ops: Vec<VerifiedOp>, frame_budget: usize) -> TestEngine {
         signer([0x0a; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine
         .handle(Event::LinkUp { link: LinkId(3) })
@@ -368,6 +375,7 @@ fn two_nodes_waiting_for_the_same_parent_do_not_resend_at_the_same_instant() {
             signer([key; 32]),
             registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
             config,
+            mx_custody::StaticPolicy::unsecured(),
         );
         deliver(&mut engine, ORIGIN, form_0(&child), NOW);
         due(&engine)

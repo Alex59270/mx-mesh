@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use mx_core::{EntityName, Hlc, OpId, Operation, Priority, PublicKey, UnixMillis};
+use mx_core::{EntityName, Hlc, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crypto::{open, seal, Ed25519Signer};
 use mx_custody::{GuardFactor, StaticPolicy};
 use mx_engine::{decode_frame, Action, Engine, EngineConfig, Event, FrameBody, Ingestion, LinkId};
@@ -54,10 +54,14 @@ fn registry() -> Registry {
     registry
 }
 
-fn node(seed: [u8; 32], guardians: [PublicKey; 2], registry: Registry, links: &[LinkId]) -> Node {
-    let policy = StaticPolicy::with_factor(node_key(seed), guardians, GuardFactor::new(2))
-        .expect("politique de garde valide");
-    let mut engine = Engine::with_custody(
+fn node(seed: [u8; 32], guardians: &[PublicKey], registry: Registry, links: &[LinkId]) -> Node {
+    let policy = StaticPolicy::with_factor(
+        node_key(seed),
+        guardians.iter().copied(),
+        GuardFactor::new(2),
+    )
+    .expect("politique de garde valide");
+    let mut engine = Engine::new(
         MemStore::new(),
         node_signer(seed),
         registry,
@@ -95,10 +99,17 @@ fn write_state(engine: &mut Node, seed: u64, index: usize) -> OpId {
     }
 }
 
-fn deliver(engine: &mut Node, from: LinkId, frame: Frame, secured: &mut BTreeSet<OpId>) {
+fn deliver(
+    engine: &mut Node,
+    from: LinkId,
+    peer: NodeId,
+    frame: Frame,
+    secured: &mut BTreeSet<OpId>,
+) {
     let output = engine
         .handle(Event::FrameReceived {
             from,
+            peer,
             frame,
             now: NOW,
         })
@@ -112,6 +123,7 @@ fn deliver(engine: &mut Node, from: LinkId, frame: Frame, secured: &mut BTreeSet
 
 fn tick_guardian(
     guardian: &mut Node,
+    guardian_key: PublicKey,
     author: &mut Node,
     author_link: LinkId,
     secured: &mut BTreeSet<OpId>,
@@ -127,19 +139,22 @@ fn tick_guardian(
             other => panic!("accusé de garde attendu, obtenu {other:?}"),
         }
         ack_bytes = ack_bytes.saturating_add(frame.bytes.len());
-        deliver(author, author_link, frame, secured);
+        deliver(author, author_link, NodeId(guardian_key.0), frame, secured);
     }
     ack_bytes
 }
 
 fn measure_seed(seed: u64) -> (usize, usize) {
     let registry = registry();
-    let guardians = [node_key(G1_SEED), node_key(G2_SEED)];
+    let guardians = [node_key(AUTHOR_SEED), node_key(G1_SEED), node_key(G2_SEED)];
     let link1 = LinkId(1);
     let link2 = LinkId(2);
-    let mut author = node(AUTHOR_SEED, guardians, registry.clone(), &[link1, link2]);
-    let mut g1 = node(G1_SEED, guardians, registry.clone(), &[link1]);
-    let mut g2 = node(G2_SEED, guardians, registry, &[link1]);
+    let author_key = node_key(AUTHOR_SEED);
+    let g1_key = node_key(G1_SEED);
+    let g2_key = node_key(G2_SEED);
+    let mut author = node(AUTHOR_SEED, &guardians, registry.clone(), &[link1, link2]);
+    let mut g1 = node(G1_SEED, &guardians, registry.clone(), &[link1]);
+    let mut g2 = node(G2_SEED, &guardians, registry, &[link1]);
 
     let extra = usize::try_from(seed % 5).expect("petit");
     let operations = 100_usize.saturating_add(extra);
@@ -162,6 +177,7 @@ fn measure_seed(seed: u64) -> (usize, usize) {
                 let got = g1
                     .handle(Event::FrameReceived {
                         from: link1,
+                        peer: NodeId(author_key.0),
                         frame: frame.clone(),
                         now: NOW,
                     })
@@ -174,6 +190,7 @@ fn measure_seed(seed: u64) -> (usize, usize) {
                 let got = g2
                     .handle(Event::FrameReceived {
                         from: link1,
+                        peer: NodeId(author_key.0),
                         frame,
                         now: NOW,
                     })
@@ -184,10 +201,20 @@ fn measure_seed(seed: u64) -> (usize, usize) {
                     .all(|action| !matches!(action, Action::Send { .. })));
             }
         }
-        ack_bytes =
-            ack_bytes.saturating_add(tick_guardian(&mut g1, &mut author, link1, &mut secured));
-        ack_bytes =
-            ack_bytes.saturating_add(tick_guardian(&mut g2, &mut author, link2, &mut secured));
+        ack_bytes = ack_bytes.saturating_add(tick_guardian(
+            &mut g1,
+            g1_key,
+            &mut author,
+            link1,
+            &mut secured,
+        ));
+        ack_bytes = ack_bytes.saturating_add(tick_guardian(
+            &mut g2,
+            g2_key,
+            &mut author,
+            link2,
+            &mut secured,
+        ));
     }
     assert_eq!(
         secured, expected,
