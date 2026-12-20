@@ -47,7 +47,10 @@ fn write(
 
 fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>, link: u32) {
     engine
-        .handle(Event::LinkUp { link: LinkId(link) })
+        .handle(Event::LinkUp {
+            link: LinkId(link),
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
 }
 

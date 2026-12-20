@@ -23,7 +23,7 @@ extern crate alloc;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use mx_core::{DataClass, Hlc, Millis, NodeId, OpId, OpMeta, PublicKey};
+use mx_core::{splitmix64, DataClass, Hlc, Millis, NodeId, OpId, OpMeta, PublicKey};
 use mx_ports::CustodyPolicy;
 
 /// Graine de l'aléa de réémission, fournie par l'appelant.
@@ -35,33 +35,46 @@ pub struct RetransmitSeed(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RetransmitConfig {
-    /// Attente avant la première réémission d'une opération non sécurisée.
-    pub after: Millis,
-    /// Plafond de l'attente entre deux réémissions.
-    pub max_backoff: Millis,
-    /// Graine de l'aléa, combinée à l'identifiant de l'opération.
-    pub seed: RetransmitSeed,
+    after: Millis,
+    max_backoff: Millis,
+    seed: RetransmitSeed,
 }
 
 impl Default for RetransmitConfig {
     fn default() -> Self {
-        Self {
-            after: Millis(5_000),
-            max_backoff: Millis(300_000),
-            seed: RetransmitSeed(0),
-        }
+        Self::new(Millis(5_000), Millis(300_000), RetransmitSeed(0))
     }
 }
 
 impl RetransmitConfig {
-    /// Réglages explicites.
+    /// Construit des réglages explicites ; un plafond inférieur à l'attente est relevé à
+    /// l'attente.
     #[must_use]
-    pub const fn new(after: Millis, max_backoff: Millis, seed: RetransmitSeed) -> Self {
+    pub fn new(after: Millis, max_backoff: Millis, seed: RetransmitSeed) -> Self {
+        let max_backoff = Millis(after.0.max(max_backoff.0));
         Self {
             after,
             max_backoff,
             seed,
         }
+    }
+
+    /// Attente avant la première réémission d'une opération non sécurisée.
+    #[must_use]
+    pub const fn after(self) -> Millis {
+        self.after
+    }
+
+    /// Plafond de l'attente entre deux réémissions, aléa compris.
+    #[must_use]
+    pub const fn max_backoff(self) -> Millis {
+        self.max_backoff
+    }
+
+    /// Graine de l'aléa, combinée à l'identifiant de l'opération.
+    #[must_use]
+    pub const fn seed(self) -> RetransmitSeed {
+        self.seed
     }
 }
 
@@ -108,13 +121,6 @@ struct TrackedOp {
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 
-fn splitmix64(state: u64) -> u64 {
-    let mut mixed = state.wrapping_add(GOLDEN);
-    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    mixed ^ (mixed >> 31)
-}
-
 fn initial_stream(seed: RetransmitSeed, op: &OpId) -> u64 {
     let mut state = seed.0 ^ GOLDEN;
     for byte in op.0 {
@@ -140,27 +146,31 @@ impl Retransmit {
             delay: config.after,
             due: now,
         };
-        retransmit.schedule(now);
+        retransmit.schedule(config, now);
         retransmit
     }
 
-    fn schedule(&mut self, now: Millis) {
+    fn schedule(&mut self, config: RetransmitConfig, now: Millis) {
         self.stream = splitmix64(self.stream);
         let span = (self.delay.0 / 2).saturating_add(1);
         let jitter = self.stream.checked_rem(span).unwrap_or(0);
-        self.due = Millis(now.0.saturating_add(self.delay.0).saturating_add(jitter));
+        let wait = self
+            .delay
+            .0
+            .saturating_add(jitter)
+            .min(config.max_backoff.0);
+        self.due = Millis(now.0.saturating_add(wait));
     }
 
     fn next(&mut self, config: RetransmitConfig, now: Millis) {
-        let cap = config.max_backoff.0.max(config.after.0);
-        self.delay = Millis(self.delay.0.saturating_mul(2).min(cap));
-        self.schedule(now);
+        self.delay = Millis(self.delay.0.saturating_mul(2).min(config.max_backoff.0));
+        self.schedule(config, now);
     }
 
     fn rearm(&mut self, config: RetransmitConfig, now: Millis) {
         self.delay = config.after;
         self.stream = self.initial_stream;
-        self.schedule(now);
+        self.schedule(config, now);
     }
 }
 
@@ -249,25 +259,17 @@ impl CustodyPolicy for StaticPolicy {
             return false;
         }
         let config = self.retransmit;
-        let local_author = op.author == self.local;
-        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
-        match self.ops.get_mut(&op.id) {
-            Some(tracked) => {
-                if local_author && tracked.acked.len() < required {
-                    tracked.retransmit = Some(Retransmit::armed(&op.id, config, now));
-                }
-            }
-            None => {
-                let retransmit = local_author.then(|| Retransmit::armed(&op.id, config, now));
-                self.ops.insert(
-                    op.id,
-                    TrackedOp {
-                        author: op.author,
-                        acked: BTreeSet::new(),
-                        retransmit,
-                    },
-                );
-            }
+        if !self.ops.contains_key(&op.id) {
+            let retransmit =
+                (op.author == self.local).then(|| Retransmit::armed(&op.id, config, now));
+            self.ops.insert(
+                op.id,
+                TrackedOp {
+                    author: op.author,
+                    acked: BTreeSet::new(),
+                    retransmit,
+                },
+            );
         }
         op.author == self.local || self.local_is_guardian
     }
@@ -320,6 +322,13 @@ impl CustodyPolicy for StaticPolicy {
         due
     }
 
+    fn next_retransmit_deadline(&self) -> Option<Millis> {
+        self.ops
+            .values()
+            .filter_map(|tracked| tracked.retransmit.as_ref().map(|retransmit| retransmit.due))
+            .min()
+    }
+
     fn pending_guardians(&self, op: &OpId) -> Vec<NodeId> {
         let Some(tracked) = self.ops.get(op) else {
             return Vec::new();
@@ -336,8 +345,8 @@ impl CustodyPolicy for StaticPolicy {
             .collect()
     }
 
-    fn on_link_up(&mut self, peer: &NodeId, now: Millis) {
-        let key = PublicKey(peer.0);
+    fn on_link_up(&mut self, neighbor: &NodeId, now: Millis) {
+        let key = PublicKey(neighbor.0);
         if !self.guardians.contains(&key) {
             return;
         }

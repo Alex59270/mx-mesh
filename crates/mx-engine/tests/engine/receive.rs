@@ -62,7 +62,10 @@ fn reference_id() -> OpId {
 fn a_valid_obs_frame_is_inserted_and_published_without_relay() {
     let mut engine = receiver();
     engine
-        .handle(Event::LinkUp { link: LinkId(1) })
+        .handle(Event::LinkUp {
+            link: LinkId(1),
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     let output = receive(&mut engine, reference_frame(), REFERENCE_MS);
     assert_eq!(

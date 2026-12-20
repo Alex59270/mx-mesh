@@ -62,7 +62,12 @@ fn scene(horizons: &[u64]) -> Scene {
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine.handle(Event::LinkUp { link: FROM }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: FROM,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     let enrolment = enrolment_op(&author(), 1_000);
     let enrolment_id = inserted(&receive(&mut engine, &enrolment, ADMIN_SEED));
     let before = state_at(AUTHOR_SEED, ENTITY, REFERENCE_HLC, Vec::new(), vec![1; 60]);

@@ -24,7 +24,7 @@ use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
-use crate::custody::CustodyState;
+use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_named_reply_body, encode_op_body, encode_reply_body};
 use crate::frame::{
     decode_frame, encode_frame_body, encode_parents_request_body, FrameBody, FrameError,
@@ -51,7 +51,8 @@ pub struct FrameBudget(pub usize);
 pub const DEFAULT_FRAME_BUDGET: FrameBudget = FrameBudget(200);
 
 /// Budget d'octets des réémissions de garde, partagé par une fenêtre de `Tick` : somme des
-/// octets encodés des opérations réémises, par lien de destination.
+/// octets encodés des opérations réémises, chaque envoi vers un lien de destination compté
+/// séparément.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RetransmitBudget(pub usize);
 
@@ -169,7 +170,7 @@ pub struct EngineConfig {
     /// Part du débit de chaque lien réservée à `Routine`.
     pub routine_reserve: RoutineReserve,
     /// Budget d'octets des réémissions de garde par fenêtre de `Tick`, en octets encodés
-    /// d'opération par lien de destination ; `None` : sans budget.
+    /// d'opération et par envoi vers un lien de destination ; `None` : sans budget.
     pub custody_retransmit_budget: Option<RetransmitBudget>,
 }
 
@@ -245,8 +246,12 @@ pub enum Event {
     Tick {
         now: UnixMillis,
     },
+    /// Lien ouvert à `now`. Si le voisin du lien est inconnu (aucune trame reçue sur ce lien),
+    /// `CustodyPolicy::on_link_up` n'est pas appelé et le lien n'est pas une cible de
+    /// réémission tant qu'aucune trame ne l'a désigné.
     LinkUp {
         link: LinkId,
+        now: UnixMillis,
     },
     LinkDown {
         link: LinkId,
@@ -410,7 +415,6 @@ pub struct Engine<S, G, Q = LinkScheduler, C = StaticPolicy> {
     answer_queues: BTreeMap<LinkId, AnswerQueue>,
     answer_used: BTreeMap<LinkId, usize>,
     emit_due: Option<UnixMillis>,
-    last_now: UnixMillis,
     answers_dropped: u64,
     verifs_spent: usize,
     reopen_blocked: bool,
@@ -471,7 +475,6 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             answer_queues: BTreeMap::new(),
             answer_used: BTreeMap::new(),
             emit_due: None,
-            last_now: UnixMillis(0),
             answers_dropped: 0,
             verifs_spent: 0,
             reopen_blocked: false,
@@ -486,15 +489,25 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         &self.store
     }
 
-    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû, ou
-    /// l'instant courant quand des réponses d'un lien attendent le budget du `Tick` suivant.
-    /// `None` quand rien n'attend dans les deux tampons ni pour les réponses.
+    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû, la
+    /// prochaine échéance de réémission de garde, ou l'instant courant quand des réponses d'un
+    /// lien ou des réémissions de garde différées attendent la fenêtre de `Tick` suivante.
+    /// `None` quand rien n'attend.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
-        match (self.pending.next_deadline(), self.emit_due) {
-            (Some(pending), Some(emit)) => Some(UnixMillis(pending.0.min(emit.0))),
-            (pending, emit) => pending.or(emit),
-        }
+        let custody = self
+            .custody
+            .next_retransmit_deadline()
+            .map(|deadline| UnixMillis(deadline.0));
+        [
+            self.pending.next_deadline(),
+            self.emit_due,
+            custody,
+            self.custody.deferred_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Entrées abandonnées faute de réponse après toutes les relances, depuis la création,
@@ -566,30 +579,24 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     /// trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
-            Event::LocalWrite { write, now } => {
-                self.last_now = now;
-                self.local_write(write, now)
-            }
+            Event::LocalWrite { write, now } => self.local_write(write, now),
             Event::FrameReceived {
                 from,
                 peer,
                 frame,
                 now,
             } => {
-                self.last_now = now;
                 self.peers.insert(from, peer);
                 self.receive(from, &frame, now)
             }
-            Event::Tick { now } => {
-                self.last_now = now;
-                self.tick(now)
-            }
-            Event::LinkUp { link } => {
+            Event::Tick { now } => self.tick(now),
+            Event::LinkUp { link, now } => {
                 self.schedulers.insert(link, self.scheduler.clone());
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
-                if let Some(peer) = self.peers.get(&link).copied() {
-                    self.custody.on_link_up(&peer, Millis(self.last_now.0));
+                self.custody.drop_deferred_for_link(link);
+                if let Some(neighbor) = self.peers.get(&link).copied() {
+                    self.custody.on_link_up(&neighbor, Millis(now.0));
                 }
                 Ok(Output::default())
             }
@@ -597,6 +604,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 self.schedulers.remove(&link);
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
+                self.custody.drop_deferred_for_link(link);
                 if self.answer_queues.values().all(AnswerQueue::is_empty) {
                     self.emit_due = None;
                 }
@@ -886,23 +894,55 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     }
 
     fn retransmit(&mut self, now: UnixMillis) -> Result<(), EngineError> {
-        let due = self.custody.retransmit_due(Millis(now.0));
-        struct Retransmission {
-            id: OpId,
-            meta: OpMeta,
-            body: Vec<u8>,
-            targets: Vec<LinkId>,
+        let deferred = self.custody.take_deferred_sends();
+        let due = self.custody.due_ops(Millis(now.0));
+        let mut ids: BTreeSet<OpId> = BTreeSet::new();
+        for send in &deferred {
+            ids.insert(send.op);
         }
-        let local = self.signer.public_key();
-        let mut items = Vec::new();
-        for id in due {
-            let Some(verified) = self.store.get(&id)? else {
-                continue;
-            };
-            if verified.op().author() != local {
+        ids.extend(due.iter().copied());
+        let mut data: BTreeMap<OpId, RetransmitData> = BTreeMap::new();
+        for id in ids {
+            if let Some(entry) = self.retransmit_data(&id)? {
+                data.insert(id, entry);
+            }
+        }
+
+        let mut candidates: Vec<DeferredSend> = Vec::new();
+        let mut seen: BTreeSet<(OpId, LinkId)> = BTreeSet::new();
+        for send in deferred {
+            if !seen.insert((send.op, send.link)) {
                 continue;
             }
-            let pending = self.custody.pending_guardians(&id);
+            let Some(entry) = data.get(&send.op) else {
+                continue;
+            };
+            if !self.schedulers.contains_key(&send.link) {
+                continue;
+            }
+            let Some(neighbor) = self.peers.get(&send.link) else {
+                continue;
+            };
+            if entry.pending.contains(neighbor) {
+                candidates.push(send);
+            }
+        }
+        let mut fresh: Vec<OpId> = due.into_iter().filter(|id| data.contains_key(id)).collect();
+        fresh.sort_by(|left, right| {
+            let left_priority = data
+                .get(left)
+                .map_or(Priority::Routine, |entry| entry.priority);
+            let right_priority = data
+                .get(right)
+                .map_or(Priority::Routine, |entry| entry.priority);
+            right_priority
+                .cmp(&left_priority)
+                .then_with(|| left.cmp(right))
+        });
+        for id in fresh {
+            let Some(entry) = data.get(&id) else {
+                continue;
+            };
             let targets: Vec<LinkId> = self
                 .schedulers
                 .keys()
@@ -910,61 +950,80 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 .filter(|link| {
                     self.peers
                         .get(link)
-                        .is_some_and(|peer| pending.contains(peer))
+                        .is_some_and(|neighbor| entry.pending.contains(neighbor))
                 })
                 .collect();
-            let entity = verified.op().id();
-            let short_name = self.names.short_name_suffices(entity);
-            let Ok(body) = encode_op_body(
-                &verified.to_envelope(),
-                short_name,
-                self.config.frame_budget.0,
-            ) else {
+            for link in targets {
+                if seen.insert((id, link)) {
+                    candidates.push(DeferredSend { op: id, link });
+                }
+            }
+        }
+
+        let mut admitted: Vec<DeferredSend> = Vec::new();
+        let mut postponed: Vec<DeferredSend> = Vec::new();
+        let mut remaining = self.config.custody_retransmit_budget.map(|budget| budget.0);
+        let mut sent_any = false;
+        for send in candidates {
+            let Some(entry) = data.get(&send.op) else {
                 continue;
             };
-            let meta = op_meta(&verified, body.len());
-            items.push(Retransmission {
-                id,
-                meta,
-                body,
-                targets,
-            });
-        }
-        items.sort_by(|left, right| {
-            right
-                .meta
-                .priority
-                .cmp(&left.meta.priority)
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        if let Some(budget) = self.config.custody_retransmit_budget {
-            let mut remaining = budget.0;
-            let mut cut = None;
-            for (index, item) in items.iter().enumerate() {
-                let cost = item.body.len().saturating_mul(item.targets.len());
-                if cost > remaining {
-                    cut = Some(index);
-                    break;
+            let cost = entry.body.len();
+            let fits = match remaining {
+                None => true,
+                Some(rest) => !sent_any || cost <= rest,
+            };
+            if fits {
+                if let Some(rest) = remaining.as_mut() {
+                    *rest = rest.saturating_sub(cost);
                 }
-                remaining = remaining.saturating_sub(cost);
-            }
-            if let Some(index) = cut {
-                for item in items.drain(index..) {
-                    self.custody.defer(item.id);
-                }
+                sent_any = true;
+                admitted.push(send);
+            } else {
+                postponed.push(send);
             }
         }
-        for item in items {
-            for link in item.targets {
-                if let Some(scheduler) = self.schedulers.get_mut(&link) {
-                    scheduler.enqueue(Outgoing::Operation {
-                        meta: item.meta.clone(),
-                        bytes: item.body.clone(),
-                    });
-                }
+        for send in admitted {
+            let Some(entry) = data.get(&send.op) else {
+                continue;
+            };
+            if let Some(scheduler) = self.schedulers.get_mut(&send.link) {
+                scheduler.enqueue(Outgoing::Operation {
+                    meta: entry.meta.clone(),
+                    bytes: entry.body.clone(),
+                });
             }
         }
+        self.custody.defer_sends(postponed, now);
         Ok(())
+    }
+
+    fn retransmit_data(&self, id: &OpId) -> Result<Option<RetransmitData>, EngineError> {
+        let Some(verified) = self.store.get(id)? else {
+            return Ok(None);
+        };
+        if verified.op().author() != self.signer.public_key() {
+            return Ok(None);
+        }
+        let pending = self.custody.pending_guardians(id);
+        if pending.is_empty() {
+            return Ok(None);
+        }
+        let entity = verified.op().id();
+        let short_name = self.names.short_name_suffices(entity);
+        let Ok(body) = encode_op_body(
+            &verified.to_envelope(),
+            short_name,
+            self.config.frame_budget.0,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(RetransmitData {
+            priority: verified.op().priority(),
+            meta: op_meta(&verified, body.len()),
+            body,
+            pending,
+        }))
     }
 
     fn enqueue_request(&mut self, emission: ParentRequestEmission) {
@@ -1488,6 +1547,13 @@ fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineE
 struct Built {
     verified: VerifiedOp,
     body: Vec<u8>,
+}
+
+struct RetransmitData {
+    priority: Priority,
+    meta: OpMeta,
+    body: Vec<u8>,
+    pending: Vec<NodeId>,
 }
 
 fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {

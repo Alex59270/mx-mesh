@@ -172,9 +172,53 @@ fn explicit_k_one_secures_on_first_ack_and_k_zero_never() {
 #[test]
 fn retransmit_config_defaults_match_the_documented_values() {
     let config = RetransmitConfig::default();
-    assert_eq!(config.after, Millis(5_000));
-    assert_eq!(config.max_backoff, Millis(300_000));
-    assert_eq!(config.seed, RetransmitSeed(0));
+    assert_eq!(config.after(), Millis(5_000));
+    assert_eq!(config.max_backoff(), Millis(300_000));
+    assert_eq!(config.seed(), RetransmitSeed(0));
+}
+
+#[test]
+fn retransmit_config_raises_a_cap_below_the_wait() {
+    let config = RetransmitConfig::new(Millis(1_000), Millis(500), RetransmitSeed(9));
+    assert_eq!(config.after(), Millis(1_000));
+    assert_eq!(config.max_backoff(), Millis(1_000));
+    assert_eq!(config.seed(), RetransmitSeed(9));
+}
+
+#[test]
+fn next_retransmit_deadline_reports_the_earliest_due_then_none_once_secured() {
+    let mut policy =
+        make_retransmit_policy(ME, &[G1, G2, G3], 3, retransmit_config(1_000, 4_000, 7));
+    assert_eq!(policy.next_retransmit_deadline(), None);
+    let op = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    let first = policy.next_retransmit_deadline().expect("échéance armée").0;
+    assert!((1_000..=1_500).contains(&first));
+    assert_eq!(
+        policy.due_for_retransmit(Millis(first)),
+        vec![op.id],
+        "l'échéance annoncée est celle de la réémission"
+    );
+    let later = meta(2, DataClass::State, ME);
+    assert!(policy.take_custody(&later, &node(ME), Millis(5_000)));
+    let next = policy
+        .next_retransmit_deadline()
+        .expect("échéance suivante")
+        .0;
+    assert!(
+        next > first && next < 5_000,
+        "la plus proche échéance est celle de la première opération : {next}"
+    );
+    policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(10));
+    policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(11));
+    policy.on_custody_ack(&op.id, &node(G3), Hlc::from_raw(12));
+    assert!(policy.is_secured(&op.id));
+    assert!(policy.next_retransmit_deadline().is_some());
+    policy.on_custody_ack(&later.id, &node(G1), Hlc::from_raw(13));
+    policy.on_custody_ack(&later.id, &node(G2), Hlc::from_raw(14));
+    policy.on_custody_ack(&later.id, &node(G3), Hlc::from_raw(15));
+    assert!(policy.is_secured(&later.id));
+    assert_eq!(policy.next_retransmit_deadline(), None);
 }
 
 #[test]
@@ -241,19 +285,24 @@ fn pending_guardians_lists_declared_guardians_without_ack_and_link_up_rearms_the
 }
 
 #[test]
-fn retaking_custody_keeps_acks_and_rearms_a_local_operation() {
+fn retaking_custody_keeps_acks_without_rearming_a_local_operation() {
     let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, 7));
     let op = meta(1, DataClass::State, ME);
     assert!(policy.take_custody(&op, &node(ME), Millis(0)));
     policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(10));
     assert_eq!(policy.pending_guardians(&op.id), vec![node(G2)]);
-    assert!(policy.take_custody(&op, &node(ME), Millis(10_000)));
-    assert_eq!(policy.pending_guardians(&op.id), vec![node(G2)]);
-    assert!(policy.due_for_retransmit(Millis(10_999)).is_empty());
-    let due = (11_000..=11_500)
+    let first = (1..=2_000)
         .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
-        .expect("attente réarmée au minimum");
-    assert!((11_000..=11_500).contains(&due));
+        .expect("première échéance");
+    assert!(policy.take_custody(&op, &node(ME), Millis(50_000)));
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G2)]);
+    let due = (first + 1..=9_000)
+        .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+        .expect("échéance non repoussée");
+    assert!(
+        due <= 4_500,
+        "un écho ne réarme pas l'attente : {due} après {first}"
+    );
 
     policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(11));
     assert!(policy.is_secured(&op.id));
@@ -293,9 +342,12 @@ fn retransmission_intervals_grow_to_the_class_cap_and_never_stop() {
     assert!((1_000..=1_500).contains(&due[0]), "{due:?}");
     let gaps: Vec<u64> = due.windows(2).map(|pair| pair[1] - pair[0]).collect();
     assert!((2_000..=3_000).contains(&gaps[0]), "{gaps:?}");
-    assert!((4_000..=6_000).contains(&gaps[1]), "{gaps:?}");
+    assert_eq!(gaps[1], 4_000, "{gaps:?}");
     assert!(due[0] < gaps[0] && gaps[0] < gaps[1], "{due:?} {gaps:?}");
-    assert!(gaps[1..].iter().all(|gap| (4_000..=6_000).contains(gap)));
+    assert!(
+        gaps[1..].iter().all(|gap| *gap == 4_000),
+        "plafond aléa compris : {gaps:?}"
+    );
     let last = *due.last().expect("échéances");
     assert!(last > 100_000, "plafond atteint puis maintenu : {last}");
 }
@@ -323,7 +375,7 @@ fn retransmission_schedule_for_a_reference_seed_is_stable() {
     let due: Vec<u64> = (1..=20_000)
         .filter(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
         .collect();
-    assert_eq!(due, vec![1_408, 3_676, 8_734, 13_933, 18_972]);
+    assert_eq!(due, vec![1_408, 3_676, 7_676, 11_676, 15_676, 19_676]);
 }
 
 #[test]

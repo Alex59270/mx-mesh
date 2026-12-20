@@ -281,8 +281,9 @@ impl Simulation {
         let link_b = self.new_link(b)?;
         self.attach(a, link_a, b, link_b, params);
         self.attach(b, link_b, a, link_a, params);
-        self.apply(a, Event::LinkUp { link: link_a })?;
-        self.apply(b, Event::LinkUp { link: link_b })?;
+        let now = self.now;
+        self.apply(a, Event::LinkUp { link: link_a, now })?;
+        self.apply(b, Event::LinkUp { link: link_b, now })?;
         Ok(())
     }
 

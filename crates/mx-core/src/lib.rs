@@ -28,6 +28,7 @@ mod custody;
 mod envelope;
 mod hlc;
 mod operation;
+mod rng;
 mod value;
 
 pub use compressed::{
@@ -37,6 +38,7 @@ pub use compressed::{
 pub use custody::{CustodyAck, CustodyAckError, MAX_CUSTODY_PREFIXES};
 pub use envelope::{proof_path_len, WireEnvelope, MAX_BATCH_OPS};
 pub use hlc::{Hlc, HlcError, Reception, UnixMillis, DEFAULT_MAX_DRIFT_MS};
+pub use rng::splitmix64;
 pub use value::{Map, Value, MAX_DEPTH};
 
 use alloc::borrow::ToOwned;

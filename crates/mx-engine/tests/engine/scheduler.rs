@@ -27,7 +27,12 @@ fn node() -> TestEngine {
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     engine
 }
 
@@ -163,7 +168,10 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
         mx_custody::StaticPolicy::unsecured(),
     );
     receiver
-        .handle(Event::LinkUp { link: LINK })
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
 
     let other = obs_at(WRITER_SEED, other_name, REFERENCE_HLC, vec![9]);
@@ -230,7 +238,12 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    sender.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    sender
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     let first = obs_write("/t1/c42/obs/track/aaaa", Priority::Routine, 1);
     let second = obs_write("/t1/c42/obs/track/bbbb", Priority::Routine, 2);
     sender

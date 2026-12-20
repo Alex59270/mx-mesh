@@ -32,7 +32,10 @@ fn receiver() -> TestEngine {
         mx_custody::StaticPolicy::unsecured(),
     );
     engine
-        .handle(Event::LinkUp { link: LinkId(7) })
+        .handle(Event::LinkUp {
+            link: LinkId(7),
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     engine
 }

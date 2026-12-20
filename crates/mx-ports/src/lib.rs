@@ -421,9 +421,15 @@ pub trait CustodyPolicy {
     #[must_use]
     fn pending_guardians(&self, op: &OpId) -> Vec<NodeId>;
 
-    /// Réarme l'attente de réémission des opérations dont `peer` est un gardien déclaré non
-    /// encore accusé : l'attente repart du minimum à `now`.
-    fn on_link_up(&mut self, peer: &NodeId, now: Millis);
+    /// La plus proche échéance de réémission connue, ou `None` s'il n'y en a pas.
+    #[must_use]
+    fn next_retransmit_deadline(&self) -> Option<Millis> {
+        None
+    }
+
+    /// Réarme l'attente de réémission des opérations dont le voisin `neighbor` est un gardien
+    /// déclaré non encore accusé : l'attente repart du minimum à `now`.
+    fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
 }
 
 /// Réconciliation d'ensembles avec un pair après une partition.

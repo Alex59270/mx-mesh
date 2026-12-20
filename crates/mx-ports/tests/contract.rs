@@ -310,5 +310,6 @@ fn custody_policy_exposes_secured_ack_and_revocation_as_an_object() {
         Vec::<OpId>::new()
     );
     assert_eq!(policy.pending_guardians(&op), Vec::<NodeId>::new());
+    assert_eq!(policy.next_retransmit_deadline(), None);
     policy.on_link_up(&NodeId([3; 32]), Millis(0));
 }

@@ -316,9 +316,11 @@ pub trait CustodyPolicy {
     // gardiens déclarés de l'opération qui ne l'ont pas encore accusée ; vide si sécurisée
     // ou inconnue
     fn pending_guardians(&self, op: &OpId) -> Vec<NodeId>;
-    // réarme l'attente des opérations dont `peer` est un gardien déclaré non encore accusé,
-    // au minimum à partir de `now`
-    fn on_link_up(&mut self, peer: &NodeId, now: Millis);
+    // plus proche échéance de réémission connue, ou `None`
+    fn next_retransmit_deadline(&self) -> Option<Millis> { None }
+    // réarme l'attente des opérations dont le voisin `neighbor` est un gardien déclaré non
+    // encore accusé, au minimum à partir de `now`
+    fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
 }
 
 pub trait Reconciler {
@@ -367,12 +369,14 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   leur HLC et l'horizon de révocation de chacun. `on_ack` reste l'acquittement de proche en
   proche.
 
-- `CustodyPolicy` reçoit `pending_guardians` et `on_link_up` (#293) : l'auteur réémet une
-  opération échue à la priorité propre de celle-ci, sur les seuls liens ouverts vers un
-  gardien déclaré qui ne l'a pas encore accusée, dans la limite du budget d'octets par
-  fenêtre de `Tick` ; l'attente exponentielle avec aléa de l'appelant est plafonnée par la
-  classe, sans limite d'essais, et repart du minimum au `LinkUp` d'un lien vers un gardien
-  non accusé.
+- `CustodyPolicy` reçoit `pending_guardians`, `on_link_up` et `next_retransmit_deadline`
+  (#293) : l'auteur réémet une opération échue à la priorité propre de celle-ci, sur les
+  seuls liens ouverts vers un gardien déclaré qui ne l'a pas encore accusée, dans la limite
+  du budget d'octets par fenêtre de `Tick` et par envoi ; l'attente exponentielle avec aléa
+  de l'appelant est plafonnée aléa compris, sans limite d'essais, et repart du minimum au
+  `LinkUp` d'un lien vers un gardien non accusé. Un voisin inconnu au `LinkUp` n'appelle pas
+  `on_link_up`. `next_deadline` annonce l'échéance de réémission et réveille pour un envoi
+  différé à la fenêtre suivante.
 
 Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
 en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy`

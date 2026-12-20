@@ -28,6 +28,7 @@ use crate::support::{
 #[derive(Debug)]
 struct RecordingPolicy {
     calls: Rc<RefCell<Vec<(OpId, NodeId)>>>,
+    link_ups: Rc<RefCell<Vec<(NodeId, Millis)>>>,
 }
 
 impl CustodyPolicy for RecordingPolicy {
@@ -56,7 +57,9 @@ impl CustodyPolicy for RecordingPolicy {
         Vec::new()
     }
 
-    fn on_link_up(&mut self, _peer: &NodeId, _now: Millis) {}
+    fn on_link_up(&mut self, neighbor: &NodeId, now: Millis) {
+        self.link_ups.borrow_mut().push((*neighbor, now));
+    }
 }
 
 #[derive(Debug)]
@@ -90,7 +93,7 @@ impl CustodyPolicy for ScriptedRetransmit {
         self.pending.clone()
     }
 
-    fn on_link_up(&mut self, _peer: &NodeId, _now: Millis) {}
+    fn on_link_up(&mut self, _neighbor: &NodeId, _now: Millis) {}
 }
 
 type TestEngine = Engine<MemStore, Ed25519Signer, LinkScheduler, StaticPolicy>;
@@ -180,12 +183,21 @@ fn write_state_with_priority(
     value: u8,
     priority: Priority,
 ) -> OpId {
+    write_state_bytes(engine, entity, vec![value], priority)
+}
+
+fn write_state_bytes(
+    engine: &mut TestEngine,
+    entity: &str,
+    payload: Vec<u8>,
+    priority: Priority,
+) -> OpId {
     let output = engine
         .handle(Event::LocalWrite {
             write: LocalWrite {
                 entity: name(entity),
                 priority,
-                payload: set(&[value]),
+                payload: set(&payload),
             },
             now: NOW,
         })
@@ -313,7 +325,12 @@ fn guardian_engine(seed: [u8; 32], policy: StaticPolicy) -> TestEngine {
         policy,
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     engine
 }
 
@@ -702,6 +719,7 @@ fn take_custody_receives_the_real_neighbor_and_the_local_node_for_a_local_write(
     let calls = Rc::new(RefCell::new(Vec::new()));
     let policy = RecordingPolicy {
         calls: Rc::clone(&calls),
+        link_ups: Rc::new(RefCell::new(Vec::new())),
     };
     let mut engine = Engine::new(
         MemStore::new(),
@@ -760,9 +778,17 @@ fn retransmission_keeps_the_operations_own_priority() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
         config,
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
     engine
-        .handle(Event::LinkUp { link: LINK2 })
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK2,
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G2_SEED);
@@ -802,7 +828,12 @@ fn retransmission_is_suspended_without_an_open_link_and_restarts_at_minimum_on_l
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
         EngineConfig::default(),
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     register_peer(&mut engine, LINK, G1_SEED);
     let id = write_state(&mut engine, STATE, 1);
     let initial = tick_at(&mut engine, NOW);
@@ -819,8 +850,12 @@ fn retransmission_is_suspended_without_an_open_link_and_restarts_at_minimum_on_l
     );
 
     let reopen = UnixMillis(down.0 + 5_000);
-    register_peer_at(&mut engine, LINK, G1_SEED, reopen);
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: reopen,
+        })
+        .expect("LinkUp");
     let just_up = tick_at(&mut engine, reopen);
     assert!(
         sends_by_link(&just_up).is_empty(),
@@ -845,9 +880,17 @@ fn retransmission_only_targets_open_links_toward_pending_guardians() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
         EngineConfig::default(),
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
     engine
-        .handle(Event::LinkUp { link: LINK2 })
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK2,
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G3_SEED);
@@ -864,7 +907,10 @@ fn retransmission_only_targets_open_links_toward_pending_guardians() {
 
     register_peer_at(&mut engine, LINK3, G2_SEED, at);
     engine
-        .handle(Event::LinkUp { link: LINK3 })
+        .handle(Event::LinkUp {
+            link: LINK3,
+            now: at,
+        })
         .expect("LinkUp");
     let _ = tick_at(&mut engine, at);
     let before = tick_at(&mut engine, UnixMillis(at.0 + 999));
@@ -902,7 +948,12 @@ fn retransmissions_beyond_the_tick_window_budget_wait_for_the_next_window() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
         config,
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     register_peer(&mut engine, LINK, G1_SEED);
     let routine = write_state_with_priority(&mut engine, STATE, 1, Priority::Routine);
     let immediate = write_state_with_priority(&mut engine, OTHER_STATE, 2, Priority::Immediate);
@@ -945,10 +996,16 @@ fn a_guardian_never_retransmits_operations_it_guards() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
     );
     guardian
-        .handle(Event::LinkUp { link: LINK })
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     guardian
-        .handle(Event::LinkUp { link: LINK2 })
+        .handle(Event::LinkUp {
+            link: LINK2,
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     register_peer(&mut guardian, LINK2, G2_SEED);
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
@@ -989,7 +1046,12 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         EngineConfig::default(),
         policy,
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
     let id = mx_crypto::op_id(&state);
     let received = engine
@@ -1009,5 +1071,239 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
     assert!(
         sends_by_link(&output).is_empty(),
         "seul l'auteur réémet une opération"
+    );
+}
+
+#[test]
+fn class_0_budget_sends_to_both_guardians_in_two_windows() {
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+        EngineConfig::class_0(),
+    );
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK2,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    register_peer(&mut engine, LINK, G1_SEED);
+    register_peer(&mut engine, LINK2, G2_SEED);
+    let id = write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
+    let body_len = retransmit_body_len(&engine, &id);
+    assert!((165..=175).contains(&body_len), "corps de {body_len} o");
+    assert!(
+        body_len.saturating_mul(2) > 200,
+        "deux envois dépassent le budget de classe 0"
+    );
+    let _ = tick_at(&mut engine, NOW);
+
+    let at = UnixMillis(NOW.0 + 2_000);
+    let first = tick_at(&mut engine, at);
+    let sent_first = sent_operations(&engine, &first, &[STATE]);
+    assert_eq!(sent_first.len(), 1, "première fenêtre : un seul envoi");
+    assert_eq!(sent_first[0].1, id);
+    assert_eq!(sent_first[0].2, Priority::Routine);
+    assert_eq!(
+        engine.next_deadline(),
+        Some(at),
+        "la cible restante réveille le moteur à la fenêtre suivante"
+    );
+
+    let second = tick_at(&mut engine, at);
+    let sent_second = sent_operations(&engine, &second, &[STATE]);
+    assert_eq!(sent_second.len(), 1, "deuxième fenêtre : la cible restante");
+    assert_eq!(sent_second[0].1, id);
+    assert_eq!(sent_second[0].2, Priority::Routine);
+    let first_link = sent_first[0].0;
+    let second_link = sent_second[0].0;
+    assert_ne!(first_link, second_link);
+    assert_eq!(first_link.min(second_link), LINK);
+    assert_eq!(first_link.max(second_link), LINK2);
+    assert_ne!(
+        engine.next_deadline(),
+        Some(at),
+        "sans envoi différé, pas de réveil immédiat"
+    );
+}
+
+#[test]
+fn a_budget_window_can_admit_several_sends_that_fit() {
+    let body_len = {
+        let mut measure = make_engine_with_config(
+            AUTHOR_SEED,
+            policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
+            registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+            EngineConfig::default(),
+        );
+        let id = write_state_bytes(&mut measure, STATE, vec![0x5a; 69], Priority::Routine);
+        retransmit_body_len(&measure, &id)
+    };
+    let mut config = EngineConfig::default();
+    config.custody_retransmit_budget = Some(RetransmitBudget(body_len.saturating_mul(2)));
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+        config,
+    );
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK2,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    register_peer(&mut engine, LINK, G1_SEED);
+    register_peer(&mut engine, LINK2, G2_SEED);
+    let id = write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
+    let _ = tick_at(&mut engine, NOW);
+    let at = UnixMillis(NOW.0 + 2_000);
+    let output = tick_at(&mut engine, at);
+    let mut links: Vec<LinkId> = sent_operations(&engine, &output, &[STATE])
+        .into_iter()
+        .filter(|(_, op, _)| *op == id)
+        .map(|(link, _, _)| link)
+        .collect();
+    links.sort_unstable();
+    assert_eq!(links, vec![LINK, LINK2]);
+}
+
+#[test]
+fn a_tiny_budget_never_starves_both_guardians() {
+    let mut config = EngineConfig::default();
+    config.custody_retransmit_budget = Some(RetransmitBudget(10));
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+        config,
+    );
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK2,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    register_peer(&mut engine, LINK, G1_SEED);
+    register_peer(&mut engine, LINK2, G2_SEED);
+    let id = write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
+    let _ = tick_at(&mut engine, NOW);
+    let at = UnixMillis(NOW.0 + 2_000);
+    let first_output = tick_at(&mut engine, at);
+    let first = sent_operations(&engine, &first_output, &[STATE]);
+    assert_eq!(first.len(), 1, "un envoi garanti par fenêtre");
+    assert_eq!(first[0].1, id);
+    let second_output = tick_at(&mut engine, at);
+    let second = sent_operations(&engine, &second_output, &[STATE]);
+    assert_eq!(second.len(), 1);
+    assert_ne!(first[0].0, second[0].0);
+}
+
+#[test]
+fn a_host_waking_only_at_next_deadline_retransmits() {
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 1_000, 4_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
+        EngineConfig::default(),
+    );
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    register_peer(&mut engine, LINK, G1_SEED);
+    let id = write_state(&mut engine, STATE, 1);
+    let initial = tick_at(&mut engine, NOW);
+    assert!(sent_operations(&engine, &initial, &[STATE])
+        .iter()
+        .any(|(_, op, _)| *op == id));
+
+    let mut retransmitted = false;
+    for _ in 0..4 {
+        let Some(deadline) = engine.next_deadline() else {
+            break;
+        };
+        let output = tick_at(&mut engine, deadline);
+        if sent_operations(&engine, &output, &[STATE])
+            .iter()
+            .any(|(_, op, _)| *op == id)
+        {
+            retransmitted = true;
+            break;
+        }
+    }
+    assert!(
+        retransmitted,
+        "un hôte réveillé seulement par next_deadline doit réémettre"
+    );
+}
+
+#[test]
+fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
+    let link_ups = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(AUTHOR_SEED),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
+        EngineConfig::default(),
+        RecordingPolicy {
+            calls: Rc::new(RefCell::new(Vec::new())),
+            link_ups: Rc::clone(&link_ups),
+        },
+    );
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(123),
+        })
+        .expect("LinkUp");
+    assert!(
+        link_ups.borrow().is_empty(),
+        "un voisin inconnu n'appelle pas on_link_up"
+    );
+
+    let unknown = ack(G1_SEED, vec![ParentPrefix([0xee; 16])]);
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(key(G1_SEED).0),
+            frame: ack_frame(&unknown),
+            now: NOW,
+        })
+        .expect("réception");
+    engine
+        .handle(Event::LinkDown { link: LINK })
+        .expect("LinkDown");
+    let when = UnixMillis(456);
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: when,
+        })
+        .expect("LinkUp");
+    assert_eq!(
+        link_ups.borrow().as_slice(),
+        &[(NodeId(key(G1_SEED).0), Millis(when.0))]
     );
 }
