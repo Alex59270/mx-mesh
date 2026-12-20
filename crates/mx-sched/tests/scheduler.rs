@@ -1,12 +1,10 @@
 use mx_core::{DataClass, EntityName, Hlc, OpId, OpMeta, Priority, PublicKey};
 use mx_ports::{Frame, Outgoing, Scheduler};
 use mx_sched::{
-    LinkScheduler, RoutineReserve, TYPE_CUSTODY_ACK, TYPE_NAME_HINT, TYPE_PARENTS_REQUEST,
+    LinkScheduler, RoutineReserve, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_NAME_HINT,
+    TYPE_PARENTS_REQUEST,
 };
 use proptest::prelude::*;
-
-const TYPE_ENVELOPE: u8 = 0x00;
-const TYPE_COMPOSITE: u8 = 0x02;
 
 fn entity(text: &str) -> EntityName {
     text.parse().expect("nom conforme")
@@ -119,7 +117,7 @@ fn next_frame_packs_a_composite_frame_up_to_the_byte_budget() {
 }
 
 #[test]
-fn an_item_larger_than_the_budget_waits_for_a_larger_budget() {
+fn an_oversized_item_is_dropped_and_counted() {
     let mut sched = scheduler(5);
     sched.enqueue(operation(
         Priority::Routine,
@@ -128,10 +126,23 @@ fn an_item_larger_than_the_budget_waits_for_a_larger_budget() {
         250,
     ));
     assert!(sched.next_frame(200).is_none());
-    let frame = sched.next_frame(400).expect("la trame tient dans 400 o");
-    assert!(frame.bytes.len() <= 400);
-    assert_eq!(bodies(&frame), vec![1]);
+    assert_eq!(sched.oversized_dropped(), 1);
     assert!(sched.next_frame(400).is_none());
+}
+
+#[test]
+fn a_zero_budget_neither_emits_nor_drops() {
+    let mut sched = scheduler(5);
+    sched.enqueue(operation(
+        Priority::Routine,
+        "/t1/c42/state/track/a",
+        1,
+        250,
+    ));
+    assert!(sched.next_frame(0).is_none());
+    assert_eq!(sched.oversized_dropped(), 0);
+    let frame = sched.next_frame(400).expect("la trame tient dans 400 o");
+    assert_eq!(bodies(&frame), vec![1]);
 }
 
 #[test]
@@ -560,6 +571,140 @@ fn routine_reserve_debt_resets_when_the_routine_queue_drains() {
         .map(|_| first_marker(&sched.next_frame(200).expect("trame")))
         .collect();
     assert_eq!(after, vec![240, 50]);
+}
+
+#[test]
+fn a_flash_waits_at_most_one_routine_frame_whatever_the_routine_queue() {
+    for percent in [5_u8, 25, 50] {
+        let mut sched = scheduler(percent);
+        for id in 0..2_000_u32 {
+            let marker = u8::try_from(id % 200).expect("petit");
+            sched.enqueue(operation(
+                Priority::Routine,
+                &format!("/t1/c42/state/track/r{id}"),
+                marker,
+                1,
+            ));
+        }
+        sched.enqueue(operation(
+            Priority::Flash,
+            "/t1/c42/state/track/f0",
+            240,
+            199,
+        ));
+        let first = sched.next_frame(200).expect("première trame");
+        assert_eq!(bodies(&first)[0], 240);
+
+        sched.enqueue(operation(
+            Priority::Flash,
+            "/t1/c42/state/track/f1",
+            200,
+            20,
+        ));
+        let mut routine_frames = 0_usize;
+        let mut flash_seen = false;
+        for _ in 0..20 {
+            let frame = sched.next_frame(200).expect("trame");
+            let markers = bodies(&frame);
+            if let Some(position) = markers.iter().position(|marker| *marker == 200) {
+                assert_eq!(position, 0, "la Flash ouvre sa trame");
+                flash_seen = true;
+                break;
+            }
+            assert!(
+                markers.iter().all(|marker| *marker < 200),
+                "trame Routine attendue"
+            );
+            routine_frames += 1;
+        }
+        assert!(
+            flash_seen,
+            "réserve {percent} : la Flash n'est jamais partie"
+        );
+        assert!(
+            routine_frames <= 1,
+            "réserve {percent} : {routine_frames} trames Routine avant la Flash"
+        );
+    }
+}
+
+#[test]
+fn with_zero_reserve_a_flash_is_in_the_next_frame_whatever_the_routine_queue() {
+    let mut sched = scheduler(0);
+    for id in 0..2_000_u32 {
+        let marker = u8::try_from(id % 200).expect("petit");
+        sched.enqueue(operation(
+            Priority::Routine,
+            &format!("/t1/c42/state/track/r{id}"),
+            marker,
+            1,
+        ));
+    }
+    for _ in 0..5 {
+        let _ = sched.next_frame(200).expect("saturation Routine");
+    }
+    sched.enqueue(operation(Priority::Flash, "/t1/c42/state/track/f", 200, 20));
+    let frame = sched.next_frame(200).expect("trame suivante");
+    let markers = bodies(&frame);
+    assert_eq!(markers[0], 200, "la Flash ouvre la prochaine trame");
+}
+
+#[test]
+fn routine_reserve_share_holds_on_actual_wire_bytes_with_composite_frames() {
+    for percent in [5_u8, 25, 50] {
+        let mut sched = scheduler(percent);
+        for id in 0..16_000_u32 {
+            sched.enqueue(operation(
+                Priority::Flash,
+                &format!("/t1/c42/state/track/h{id}"),
+                240,
+                1,
+            ));
+        }
+        for id in 0..600_u32 {
+            sched.enqueue(operation(
+                Priority::Routine,
+                &format!("/t1/c42/state/track/r{id}"),
+                1,
+                160,
+            ));
+        }
+        let mut routine_bytes = 0_usize;
+        let mut total_bytes = 0_usize;
+        for _ in 0..2_000 {
+            let frame = sched.next_frame(200).expect("saturation continue");
+            assert!(frame.bytes.len() <= 200);
+            total_bytes += frame.bytes.len();
+            if bodies(&frame)[0] != 240 {
+                routine_bytes += frame.bytes.len();
+            }
+        }
+        assert!(
+            routine_bytes * 100 >= total_bytes * usize::from(percent),
+            "réserve {percent} : {routine_bytes} o Routine sur {total_bytes} o"
+        );
+    }
+}
+
+#[test]
+fn an_oversized_head_does_not_block_the_following_items() {
+    for (huge_priority, small_priority) in [
+        (Priority::Routine, Priority::Routine),
+        (Priority::Flash, Priority::Routine),
+    ] {
+        let mut sched = scheduler(5);
+        sched.enqueue(operation(huge_priority, "/t1/c42/state/track/huge", 1, 250));
+        sched.enqueue(operation(
+            small_priority,
+            "/t1/c42/state/track/small",
+            2,
+            10,
+        ));
+        let frame = sched.next_frame(200).expect("l'élément suivant part");
+        assert_eq!(bodies(&frame), vec![2]);
+        assert_eq!(sched.oversized_dropped(), 1);
+        assert!(sched.next_frame(200).is_none());
+    }
 }
 
 proptest! {

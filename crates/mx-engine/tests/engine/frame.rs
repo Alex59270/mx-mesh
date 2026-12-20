@@ -1,7 +1,8 @@
 use mx_core::{CodecError, Envelope, ParentPrefix, ShortNameId};
 use mx_engine::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_frame_body,
+    encode_parents_request_frame, FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN,
+    MAX_REQUEST_REFS,
 };
 use mx_ports::Frame;
 
@@ -348,4 +349,46 @@ fn malformed_composite_frames_are_refused() {
     for (bytes, expected) in cases {
         assert_eq!(decode_frame(&Frame { bytes }), Err(expected));
     }
+}
+
+#[test]
+fn encode_frame_body_round_trips_every_element_type() {
+    let envelope = sealed(&reference_obs(), REFERENCE_SEED);
+    let signer = crate::support::signer(REFERENCE_SEED);
+    let batch = mx_crypto::seal_batch(&[reference_obs()], &signer).expect("lot");
+    let compressed_batch = mx_crypto::compress_batch(&batch).expect("compressible");
+    let proof = mx_crypto::seal_batch_proof(&[reference_obs()], 0, &signer).expect("preuve");
+    let compressed_proof = mx_crypto::compress_proof(&proof).expect("compressible");
+    let request = request(&[0x11], &[]);
+    let frames = [
+        encode_envelope_frame(&envelope, 400).expect("tient"),
+        encode_compressed_frame(
+            &mx_crypto::compress_short(&envelope).expect("compressible"),
+            400,
+        )
+        .expect("tient"),
+        tagged(&compressed_batch.encode()),
+        tagged(&compressed_proof.encode()),
+        encode_parents_request_frame(&request, 400).expect("tient"),
+    ];
+    for frame in frames {
+        let body = decode_frame(&frame).expect("trame valide");
+        assert_eq!(
+            encode_frame_body(&body, usize::MAX),
+            Ok(frame.clone()),
+            "{body:?}"
+        );
+        let len = frame.bytes.len();
+        assert_eq!(
+            encode_frame_body(&body, len - 1),
+            Err(FrameError::TooLarge {
+                len,
+                budget: len - 1
+            })
+        );
+    }
+    assert_eq!(
+        encode_frame_body(&FrameBody::Composite(Vec::new()), 200),
+        Err(FrameError::NestedComposite)
+    );
 }

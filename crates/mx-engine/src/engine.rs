@@ -22,8 +22,8 @@ use mx_sched::{LinkScheduler, RoutineReserve};
 use crate::admission::AdmissionConfig;
 use crate::emission::{encode_op_body, encode_op_frame, encode_reply_frame};
 use crate::frame::{
-    decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
-    MAX_REQUEST_REFS,
+    decode_frame, encode_frame_body, encode_parents_request_frame, FrameBody, FrameError,
+    ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::merge::{is_merged, Merged};
 use crate::names::NameTable;
@@ -641,7 +641,9 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         match body {
             FrameBody::Composite(items) => {
                 for item in items {
-                    self.receive_item(item, from, frame, now, &mut output)?;
+                    let single =
+                        encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?;
+                    self.receive_item(item, from, &single, now, &mut output)?;
                 }
             }
             body => self.receive_item(body, from, frame, now, &mut output)?,

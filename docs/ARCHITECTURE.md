@@ -374,9 +374,9 @@ la tranche 3 ; la forme visée est :
 
 | Événement (entrée) | Action (sortie) |
 |---|---|
-| `LocalWrite(write, now)` | `Send { to, frame }` |
+| `LocalWrite(write, now)` | `Publish(update)` ; mise en file dans le `Scheduler` du lien |
 | `FrameReceived { from, frame, now }` | `Publish(update)` |
-| `Tick(now)` | |
+| `Tick(now)` | `Send { to, frame }` |
 | `LinkUp(peer)`, `LinkDown(peer)` | |
 
 La boucle de la façade (ou de `mx-sim`, en temps virtuel) :

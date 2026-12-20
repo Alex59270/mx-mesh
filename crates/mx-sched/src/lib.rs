@@ -42,13 +42,10 @@ pub const TYPE_CUSTODY_ACK: u8 = 0x03;
 /// Type réservé à un indice de nom seul.
 pub const TYPE_NAME_HINT: u8 = 0x04;
 
-/// Nombre maximal d'éléments d'une trame composite.
 pub const MAX_COMPOSITE_ITEMS: usize = 8;
 
-/// Pourcentage maximal de la réserve `Routine`.
 pub const MAX_ROUTINE_RESERVE_PERCENT: u8 = 50;
 
-/// Erreur de construction d'une réserve `Routine`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReserveError {
@@ -79,7 +76,6 @@ impl RoutineReserve {
         Ok(Self(percent))
     }
 
-    /// Pourcentage réservé.
     #[must_use]
     pub fn percent(self) -> u8 {
         self.0
@@ -123,6 +119,10 @@ fn is_operation_id(item: &Outgoing, id: &OpId) -> bool {
     matches!(item, Outgoing::Operation { meta, .. } if meta.id == *id)
 }
 
+fn fits_budget(item: &Outgoing, budget_bytes: usize) -> bool {
+    item_body(item).len().saturating_add(1) <= budget_bytes
+}
+
 /// Ordonnanceur d'un lien : une file par priorité, priorité stricte, réserve `Routine`,
 /// héritage de priorité et coalescence des `obs`.
 #[derive(Debug, Clone)]
@@ -132,6 +132,8 @@ pub struct LinkScheduler {
     immediate: VecDeque<Outgoing>,
     routine: VecDeque<Outgoing>,
     debt: i64,
+    oversized_dropped: u64,
+    last_was_reserve: bool,
 }
 
 impl LinkScheduler {
@@ -143,7 +145,16 @@ impl LinkScheduler {
             immediate: VecDeque::new(),
             routine: VecDeque::new(),
             debt: 0,
+            oversized_dropped: 0,
+            last_was_reserve: false,
         }
+    }
+
+    /// Éléments retirés de la file par `next_frame` parce que leur trame simple dépasse le
+    /// budget reçu ; ils ne bloquent pas les éléments suivants.
+    #[must_use]
+    pub fn oversized_dropped(&self) -> u64 {
+        self.oversized_dropped
     }
 
     fn queue(&self, priority: Priority) -> &VecDeque<Outgoing> {
@@ -272,7 +283,24 @@ impl LinkScheduler {
         Some(Frame { bytes })
     }
 
-    fn account(&mut self, selected: &[Outgoing], high_pending: bool, routine_pending: bool) {
+    fn drop_oversized(&mut self, budget_bytes: usize) {
+        let mut dropped = 0_u64;
+        for queue in [&mut self.flash, &mut self.immediate, &mut self.routine] {
+            let before = queue.len();
+            queue.retain(|item| fits_budget(item, budget_bytes));
+            let removed = before.saturating_sub(queue.len());
+            dropped = dropped.saturating_add(u64::try_from(removed).unwrap_or(u64::MAX));
+        }
+        self.oversized_dropped = self.oversized_dropped.saturating_add(dropped);
+    }
+
+    fn account(
+        &mut self,
+        frame_bytes: usize,
+        selected: &[Outgoing],
+        high_pending: bool,
+        routine_pending: bool,
+    ) {
         let percent = self.reserve.percent();
         if percent == 0 {
             self.debt = 0;
@@ -282,16 +310,21 @@ impl LinkScheduler {
             self.debt = 0;
             return;
         }
-        let mut high_bytes = 0_usize;
         let mut routine_bytes = 0_usize;
+        let composite = selected.len() > 1;
         for item in selected {
-            let wire_len = item_body(item).len().saturating_add(1);
             if item.priority() == Priority::Routine {
+                let body_len = item_body(item).len();
+                let wire_len = if composite {
+                    body_len.saturating_add(3)
+                } else {
+                    body_len.saturating_add(1)
+                };
                 routine_bytes = routine_bytes.saturating_add(wire_len);
-            } else {
-                high_bytes = high_bytes.saturating_add(wire_len);
             }
         }
+        let routine_bytes = routine_bytes.min(frame_bytes);
+        let high_bytes = frame_bytes.saturating_sub(routine_bytes);
         let high = i64::try_from(high_bytes).unwrap_or(i64::MAX);
         let routine = i64::try_from(routine_bytes).unwrap_or(i64::MAX);
         let added = high.saturating_mul(i64::from(percent));
@@ -362,9 +395,11 @@ impl Scheduler for LinkScheduler {
         if budget_bytes == 0 {
             return None;
         }
+        self.drop_oversized(budget_bytes);
         let high_pending = self.has_high_priority();
         let routine_pending = !self.routine.is_empty();
-        let reserve_turn = high_pending && routine_pending && self.debt > 0;
+        let reserve_turn =
+            high_pending && routine_pending && self.debt > 0 && !self.last_was_reserve;
         let mut counts = Counts::default();
         let mut stopped = false;
         if reserve_turn {
@@ -382,7 +417,8 @@ impl Scheduler for LinkScheduler {
         }
         let selected = self.pop_selected(counts);
         let frame = Self::encode_frame(&selected)?;
-        self.account(&selected, high_pending, routine_pending);
+        self.account(frame.bytes.len(), &selected, high_pending, routine_pending);
+        self.last_was_reserve = reserve_turn;
         Some(frame)
     }
 }

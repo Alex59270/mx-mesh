@@ -29,7 +29,8 @@ fn op_body(envelope: &Envelope, short_name: bool) -> Vec<u8> {
     }
 }
 
-/// Corps encodé d'une opération (sans le type de trame) et sa taille dans le budget.
+/// Corps encodé d'une opération, sans le type de trame ; refuse si la trame simple (type et
+/// corps) dépasse `budget_bytes`.
 pub(crate) fn encode_op_body(
     envelope: &Envelope,
     short_name: bool,

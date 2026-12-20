@@ -1847,7 +1847,8 @@ coalescence (95,0 %) sur le scénario de 160 écritures réparties sur 8 entité
   horloge : elles sont déterministes par graine, seul le binaire change avec le commit.
 - Mesure 35 : 400 `obs` `Routine` réelles (forme 3, nom court, contenu de 1 à 32 o tiré par
   la graine, entités distinctes), en file, budget de trame 200 o, réserve `Routine` 5 % ;
-  une `Flash` de 32 o est injectée pendant une trame `Routine` choisie entre la 6e et la
+  une `Flash` dont le contenu fait 32 o est injectée pendant une trame `Routine` choisie
+  entre la 6e et la
   20e par la graine, à un octet d'émission tiré par la graine ; on vérifie que la trame
   suivante porte la `Flash` en premier élément.
 - Mesure 36 : 8 entités, 20 tours, 160 `obs` par graine (contenu de 1 à 32 o, ordre des

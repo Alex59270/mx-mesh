@@ -1,13 +1,16 @@
 use mx_core::{Priority, UnixMillis};
-use mx_crypto::Ed25519Signer;
+use mx_crypto::{compress, compress_short, name_short_id, op_id, Ed25519Signer};
 use mx_engine::{
-    decode_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, Ingestion, LinkId,
-    Output,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, Action, Engine, EngineConfig,
+    Event, FrameBody, FrameBudget, Ingestion, LinkId, Output,
 };
-use mx_ports::{LocalWrite, Signer};
+use mx_ports::{Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
-use crate::support::{name, read_sent_all, registry_enrolling, signer, Observer, REFERENCE_HLC};
+use crate::support::{
+    name, obs_at, read_sent_all, registry_enrolling, sealed, set, signer, Observer, REFERENCE_HLC,
+    REFERENCE_SEED,
+};
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
 
@@ -27,8 +30,6 @@ fn node() -> TestEngine {
     engine
 }
 
-use crate::support::REFERENCE_SEED;
-
 fn obs_write(entity: &str, priority: Priority, payload: u8) -> LocalWrite {
     LocalWrite {
         entity: name(entity),
@@ -41,7 +42,7 @@ fn state_write(priority: Priority, payload: u8) -> LocalWrite {
     LocalWrite {
         entity: name(STATE),
         priority,
-        payload: crate::support::set(&[payload]),
+        payload: set(&[payload]),
     }
 }
 
@@ -131,8 +132,87 @@ fn a_flash_state_write_promotes_its_queued_parent_before_itself() {
         vec![Priority::Routine, Priority::Flash],
         "le parent promu passe avant son enfant, sa priorité sur le fil ne change pas"
     );
-    assert_eq!(sent[0].1, crate::support::set(&[1]));
-    assert_eq!(sent[1].1, crate::support::set(&[2]));
+    assert_eq!(sent[0].1, set(&[1]));
+    assert_eq!(sent[1].1, set(&[2]));
+}
+
+fn composite(items: &[Frame]) -> Frame {
+    let mut bytes = vec![0x02];
+    for item in items {
+        let (&tag, body) = item.bytes.split_first().expect("élément non vide");
+        let len = u16::try_from(body.len()).expect("corps court");
+        bytes.push(tag);
+        bytes.extend_from_slice(&len.to_be_bytes());
+        bytes.extend_from_slice(body);
+    }
+    Frame { bytes }
+}
+
+#[test]
+fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_resolved() {
+    let unknown_name = "/t1/c42/obs/track/unkn";
+    let other_name = "/t1/c42/obs/track/other";
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let mut receiver = Engine::new(
+        MemStore::new(),
+        signer([0x0b; 32]),
+        registry_enrolling(&[signer(WRITER_SEED).public_key()]),
+        config,
+    );
+    receiver
+        .handle(Event::LinkUp { link: LINK })
+        .expect("LinkUp");
+
+    let other = obs_at(WRITER_SEED, other_name, REFERENCE_HLC, vec![9]);
+    let other_unit = compress(&sealed(&other, WRITER_SEED)).expect("compressible");
+    let other_frame = encode_compressed_frame(&other_unit, 400).expect("tient");
+    let first = obs_at(WRITER_SEED, unknown_name, REFERENCE_HLC, vec![1]);
+    let first_frame = encode_envelope_frame(&sealed(&first, WRITER_SEED), 400).expect("tient");
+    let second = obs_at(WRITER_SEED, unknown_name, REFERENCE_HLC + 1, vec![2]);
+    let second_unit = compress_short(&sealed(&second, WRITER_SEED)).expect("compressible");
+    let second_frame = encode_compressed_frame(&second_unit, 400).expect("tient");
+
+    let output = receiver
+        .handle(Event::FrameReceived {
+            from: LINK,
+            frame: composite(&[other_frame, second_frame]),
+            now: NOW,
+        })
+        .expect("réception composite");
+    assert!(matches!(
+        output.ingestions.first(),
+        Some(Ingestion::Inserted(_))
+    ));
+    let missing_name = name_short_id(&name(unknown_name));
+    assert!(matches!(
+        output.ingestions.get(1),
+        Some(Ingestion::AwaitingReferences { missing, .. })
+            if missing.names == vec![missing_name]
+    ));
+    let second_id = op_id(&second);
+    assert!(Store::get(receiver.store(), &second_id)
+        .expect("lecture")
+        .is_none());
+
+    let resolved = receiver
+        .handle(Event::FrameReceived {
+            from: LINK,
+            frame: first_frame,
+            now: NOW,
+        })
+        .expect("résolution");
+    assert!(resolved
+        .ingestions
+        .iter()
+        .any(|ingestion| matches!(ingestion, Ingestion::Inserted(id) if *id == second_id)));
+    assert!(Store::get(receiver.store(), &second_id)
+        .expect("lecture")
+        .is_some());
+    assert!(resolved.actions.iter().any(|action| matches!(
+        action,
+        Action::Publish(update) if update.entity == name(unknown_name) && update.value == vec![2]
+    )));
 }
 
 #[test]

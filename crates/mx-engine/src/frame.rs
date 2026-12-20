@@ -190,6 +190,31 @@ pub fn encode_parents_request_frame(
     Ok(Frame { bytes })
 }
 
+fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
+    match body {
+        FrameBody::Envelope(envelope) => Ok((TYPE_ENVELOPE, envelope.encode())),
+        FrameBody::CompressedUnit(unit) => Ok((TYPE_ENVELOPE, unit.encode())),
+        FrameBody::CompressedBatch(batch) => Ok((TYPE_ENVELOPE, batch.encode())),
+        FrameBody::CompressedProof(proof) => Ok((TYPE_ENVELOPE, proof.encode())),
+        FrameBody::ParentsRequest(request) => Ok((TYPE_PARENTS_REQUEST, request.encode()?)),
+        FrameBody::Composite(_) => Err(FrameError::NestedComposite),
+    }
+}
+
+/// Trame simple d'un élément décodé : son type, puis son corps réencodé.
+///
+/// # Errors
+///
+/// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes` ; [`FrameError::NestedComposite`]
+/// pour un élément composite.
+pub fn encode_frame_body(body: &FrameBody, budget_bytes: usize) -> Result<Frame, FrameError> {
+    let (tag, encoded) = body_parts(body)?;
+    check_tagged_len(encoded.len(), budget_bytes)?;
+    let mut bytes = vec![tag];
+    bytes.extend(encoded);
+    Ok(Frame { bytes })
+}
+
 pub(crate) fn check_tagged_len(body_len: usize, budget_bytes: usize) -> Result<(), FrameError> {
     let len = body_len.saturating_add(1);
     if len > budget_bytes {
