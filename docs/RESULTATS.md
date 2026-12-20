@@ -1914,7 +1914,7 @@ par opération sécurisée à `k = 2`.
 
 ### Conditions
 
-- Commit mesuré : `44e8f63942737ec89abb2fb5cb48346376c5775a` (arbre propre ; seul ce fichier
+- Commit mesuré : `f53eaeaa761d87e58e380d698217ab7482511194` (arbre propre ; seul ce fichier
   est mis à jour ensuite, aucun code ne change).
 - Machine : windows x86_64, 28 threads logiques ; CPU `Intel(R) Core(TM) i7-14700HX`,
   `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
