@@ -274,8 +274,8 @@ pub enum Action {
     /// L'opération a atteint le facteur de garde : `k` gardiens distincts de l'auteur l'ont
     /// accusée.
     Secured(OpId),
-    /// L'opération a cessé d'être sécurisée après la révocation d'un gardien dont l'accusé
-    /// était postérieur à l'horizon.
+    /// L'opération a cessé d'être sécurisée après la révocation d'un gardien dont l'accusé est
+    /// écarté par son horizon (y compris en coupure totale à horizon 0).
     Unsecured(OpId),
 }
 
