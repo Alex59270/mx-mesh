@@ -5,21 +5,21 @@ use mx_ports::Outgoing;
 
 use crate::engine::RetryLimit;
 
-/// Élément retenu sur un lien tant que l'empreinte du pair n'est pas connue.
+/// Élément retenu sur un lien tant que l'empreinte du voisin n'est pas connue.
 #[derive(Debug)]
 pub(crate) struct HeldItem {
     pub(crate) item: Outgoing,
     pub(crate) parents: Vec<OpId>,
 }
 
-/// Ce qu'un `Tick` fait de l'amorçage d'un lien qui attend encore l'empreinte du pair.
+/// Ce qu'un `Tick` fait de l'amorçage d'un lien qui attend encore l'empreinte du voisin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetryStep {
     /// Rien à émettre : relance armée ou pas encore échue.
     Wait,
     /// Renvoyer l'empreinte du registre.
     Resend,
-    /// Relances épuisées : libérer le lien sans synchronisation.
+    /// Relances épuisées : synchroniser le registre puis libérer le lien.
     Release,
 }
 

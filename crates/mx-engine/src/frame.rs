@@ -420,8 +420,10 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
 ///   (enveloppe, demande de parents, accusé de garde, indice de nom ou empreinte du
 ///   registre) ;
 /// - `03` : un accusé de garde ([`FrameBody::CustodyAck`]) ;
-/// - `04` : un indice de nom ([`FrameBody::NameHint`]).
+/// - `04` : un indice de nom ([`FrameBody::NameHint`]) ;
 /// - `05` : une empreinte du registre ([`FrameBody::RegistryFingerprint`]).
+///
+/// `06` à `ff` ne sont pas définis : une trame de ces types est refusée.
 ///
 /// # Errors
 ///

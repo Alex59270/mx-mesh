@@ -378,7 +378,7 @@ pub enum EngineError {
     Open(#[from] OpenError),
     #[error("stockage : {0}")]
     Store(#[from] StoreError),
-    #[error("trame de l'opération locale : {0}")]
+    #[error("trame : {0}")]
     Frame(#[from] FrameError),
     #[error("journal : {0}")]
     Journal(DagError),
@@ -495,8 +495,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
     /// la prochaine échéance de réémission de garde, l'instant courant quand des réponses
     /// d'un lien ou des réémissions de garde différées attendent la fenêtre de `Tick`
-    /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du pair pour armer ses
-    /// relances. `None` quand rien n'attend.
+    /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
+    /// ses relances. `None` quand rien n'attend.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
         let custody = self
@@ -588,8 +588,9 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     ///
     /// # Errors
     ///
-    /// [`EngineError`] pour une écriture locale impossible ou une panne du stockage. Une
-    /// trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
+    /// [`EngineError`] pour une écriture locale impossible, une ouverture de lien dont la trame
+    /// d'empreinte dépasse le budget, une panne du stockage ou un encodage de trame impossible.
+    /// Une trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now),
@@ -603,9 +604,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 self.receive(from, &frame, now)
             }
             Event::Tick { now } => self.tick(now),
-            Event::LinkUp { link, now } => {
-                self.bring_up(link, now)
-            }
+            Event::LinkUp { link, now } => self.bring_up(link, now),
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);
                 self.bootstraps.remove(&link);
@@ -748,7 +747,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                     )?;
                     actions.push(Action::Send { to: link, frame });
                 }
-                RetryStep::Release => self.release_bootstrap(link, false)?,
+                RetryStep::Release => self.release_bootstrap(link, true)?,
             }
         }
         Ok(())

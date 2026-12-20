@@ -9,8 +9,8 @@ use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, read_sent_all, registry_enrolling, sealed, set, signer, state_at, Observer,
-    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, name, read_sent, read_sent_all, registry_enrolling, sealed, set, signer,
+    state_at, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -126,8 +126,18 @@ fn two_nodes_with_different_registries_sync_the_registry_before_their_state_oper
     let mut b = node(PEER_SEED, registry_enrolling(&[]));
     let enrolment_b = feed_mx(&mut b, &peer.public_key());
 
-    let a_up = a.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
-    let b_up = b.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let a_up = a
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let b_up = b
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let a_fingerprint = fingerprint_frame(&a_up, LINK);
     let b_fingerprint = fingerprint_frame(&b_up, LINK);
     assert_ne!(a_fingerprint, b_fingerprint);
@@ -218,8 +228,18 @@ fn two_nodes_with_identical_registries_exchange_only_the_fingerprint() {
     let _ = feed_mx(&mut a, &author.public_key());
     let _ = feed_mx(&mut b, &author.public_key());
 
-    let a_up = a.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
-    let b_up = b.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let a_up = a
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let b_up = b
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let a_fingerprint = fingerprint_frame(&a_up, LINK);
     let b_fingerprint = fingerprint_frame(&b_up, LINK);
     assert_eq!(a_fingerprint, b_fingerprint);
@@ -256,7 +276,12 @@ fn without_peer_fingerprint_the_link_retries_then_releases_the_held_traffic() {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    let up = engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
     assert_eq!(engine.next_deadline(), Some(UnixMillis(0)));
 
@@ -283,14 +308,78 @@ fn without_peer_fingerprint_the_link_retries_then_releases_the_held_traffic() {
 }
 
 #[test]
+fn the_last_retry_release_syncs_the_registry_before_the_other_traffic() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.parents_retry_limit = RetryLimit(1);
+    config.parents_retry_delay = Millis(100);
+    let admin = signer(ADMIN_SEED);
+    let author = signer(REFERENCE_SEED);
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&[]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+    );
+    let enrolment = feed_mx(&mut engine, &author.public_key());
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let _ = fingerprint_frame(&up, LINK);
+    let written = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(STATE),
+                priority: Priority::Immediate,
+                payload: set(&[7]),
+            },
+            now: NOW,
+        })
+        .expect("écriture locale");
+    let [Ingestion::Inserted(state_id)] = written.ingestions.as_slice() else {
+        panic!("écriture locale insérée attendue, obtenu {written:?}");
+    };
+    assert!(send_frames(&tick(&mut engine, NOW.0)).is_empty());
+    assert_eq!(send_frames(&tick(&mut engine, NOW.0 + 100)).len(), 1);
+
+    let released = tick(&mut engine, NOW.0 + 200);
+    let frames = send_frames(&released);
+    assert!(!frames.is_empty());
+    let ordered = sent_operations(
+        &engine,
+        &frames,
+        vec![admin.public_key(), author.public_key()],
+    );
+    assert_eq!(ordered.len(), 2, "enrôlement puis état");
+    assert_eq!(ordered[0].id().cell(), "_mx");
+    assert_eq!(ordered[0].id(), enrolment.id());
+    assert_eq!(mx_crypto::op_id(&ordered[1]), *state_id);
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
 fn a_registry_operation_held_while_bootstrapping_is_sent_once_before_the_other_traffic() {
     let admin = signer(ADMIN_SEED);
     let target = signer(REFERENCE_SEED);
     let mut a = node(ADMIN_SEED, registry_enrolling(&[]));
-    let up = a.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let up = a
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let _ = fingerprint_frame(&up, LINK);
     let mut b = node(PEER_SEED, registry_enrolling(&[]));
-    let b_up = b.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let b_up = b
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let b_fingerprint = fingerprint_frame(&b_up, LINK);
 
     let state = local_state_write(&mut a, 7);
@@ -337,7 +426,12 @@ fn a_parents_request_answered_while_bootstrapping_waits_for_the_fingerprint() {
         [Ingestion::Inserted(_)]
     ));
 
-    let up = engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
     let request = ParentsRequest::new(vec![mx_crypto::op_id(&state).prefix()], vec![])
         .expect("demande valide");
@@ -365,14 +459,10 @@ fn a_parents_request_answered_while_bootstrapping_waits_for_the_fingerprint() {
         store: engine.store(),
     };
     assert_eq!(
-        mx_crypto::op_id(sent_for(&frames[0], &observer).op()),
+        mx_crypto::op_id(read_sent(&frames[0], &observer).op()),
         mx_crypto::op_id(&state)
     );
     assert_eq!(engine.next_deadline(), None);
-}
-
-fn sent_for<'a>(frame: &Frame, observer: &Observer<'a>) -> crate::support::Sent {
-    crate::support::read_sent(frame, observer)
 }
 
 fn composite(items: &[(u8, &[u8])]) -> Frame {
@@ -389,7 +479,12 @@ fn composite(items: &[(u8, &[u8])]) -> Frame {
 #[test]
 fn a_composite_frame_carries_the_fingerprint_like_a_simple_one() {
     let mut engine = node(REFERENCE_SEED, registry_enrolling(&[]));
-    let up = engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
     let written = local_state_write(&mut engine, 7);
     assert!(send_frames(&written).is_empty());
@@ -408,7 +503,12 @@ fn a_composite_frame_carries_the_fingerprint_like_a_simple_one() {
 #[test]
 fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
     let mut engine = node(REFERENCE_SEED, registry_enrolling(&[]));
-    let up = engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
     assert_eq!(engine.next_deadline(), Some(UnixMillis(0)));
     engine
@@ -416,7 +516,12 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
         .expect("LinkDown");
     assert_eq!(engine.next_deadline(), None);
 
-    let up = engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
     assert_eq!(fingerprint_frame(&up, LINK), fingerprint);
     assert_eq!(engine.next_deadline(), Some(UnixMillis(0)));
     let released = deliver(
@@ -447,12 +552,22 @@ fn a_budget_too_small_for_the_fingerprint_refuses_the_link_up_without_opening_th
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
+    let error = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect_err("budget trop petit");
     assert_eq!(
-        engine.handle(Event::LinkUp { link: LINK }),
-        Err(EngineError::Frame(FrameError::TooLarge {
+        error,
+        EngineError::Frame(FrameError::TooLarge {
             len: 35,
             budget: 34,
-        }))
+        })
+    );
+    assert_eq!(
+        error.to_string(),
+        "trame : trame de 35 octets, le budget est de 34"
     );
     assert_eq!(engine.next_deadline(), None);
 }

@@ -28,12 +28,17 @@ pub(crate) fn open_link<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPol
     engine: &mut Engine<S, G, Q, C>,
     link: LinkId,
 ) {
-    let output = engine
-        .handle(Event::LinkUp {
-            link,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(engine, link, NodeId([0; 32]), UnixMillis(0));
+}
+
+/// Comme [`open_link`], à l'instant `now` et depuis le voisin `peer`.
+pub(crate) fn open_link_at<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy>(
+    engine: &mut Engine<S, G, Q, C>,
+    link: LinkId,
+    peer: NodeId,
+    now: UnixMillis,
+) {
+    let output = engine.handle(Event::LinkUp { link, now }).expect("LinkUp");
     let [Action::Send { to, frame }] = output.actions.as_slice() else {
         panic!(
             "une trame d'empreinte attendue au LinkUp, obtenu {:?}",
@@ -48,11 +53,11 @@ pub(crate) fn open_link<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPol
     engine
         .handle(Event::FrameReceived {
             from: link,
-            peer: NodeId([0; 32]),
+            peer,
             frame: frame.clone(),
-            now: UnixMillis(0),
+            now,
         })
-        .expect("empreinte identique du pair");
+        .expect("empreinte identique du voisin");
 }
 
 pub(crate) fn name(text: &str) -> EntityName {

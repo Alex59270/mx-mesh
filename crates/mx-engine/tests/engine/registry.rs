@@ -249,7 +249,7 @@ fn an_administrator_enrolment_is_sent_in_form_3_unpublished_and_admitted_locally
         names: Vec::new(),
         store: engine.store(),
     };
-    let opened = open_compressed(&unit, &observer).expect("ouvrable par le pair");
+    let opened = open_compressed(&unit, &observer).expect("ouvrable par le voisin");
     assert_eq!(opened.op().author(), signer(ADMIN_SEED).public_key());
     assert_eq!(opened.op().id(), enrolment_op(&newcomer_key(), 0).id());
     assert!(opened.op().parents().is_empty());
@@ -358,7 +358,7 @@ fn more_than_three_concurrent_writes_on_a_registry_entity_never_fold_heads_and_c
                 frame: frame.clone(),
                 now: UnixMillis(REFERENCE_MS),
             })
-            .expect("réception chez le pair");
+            .expect("réception chez le voisin");
         assert!(matches!(
             delivered.ingestions.as_slice(),
             [Ingestion::Inserted(_)]
