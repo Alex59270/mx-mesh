@@ -1835,8 +1835,8 @@ coalescence (95,0 %) sur le scénario de 160 écritures réparties sur 8 entité
 
 ### Conditions
 
-- Commit mesuré : `8997155707f6ca90f6eff1f8fd7e551b48d716a2` (arbre propre ; ce fichier est
-  ajouté après, aucun code ne change).
+- Commit mesuré : `ed438e6eff8f8ffbaa7da8695b98f76a36d67be7` (arbre propre ; seul ce fichier
+  est mis à jour ensuite, aucun code ne change).
 - Machine : windows x86_64, 28 threads logiques ; CPU `Intel(R) Core(TM) i7-14700HX`,
   `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
 - Graines : 1 à 30 ; médiane = moyenne des 15e et 16e valeurs ; p99 = rang
