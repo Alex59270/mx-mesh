@@ -232,7 +232,7 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) | `mx-core` | prévu, tranche 6 |
 | `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
 | `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-crdt` en test seulement (D-149) ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
-| `mx-store-redb` | `Store` persistant avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`) ; suppression pour la purge (D-051, D-054, D-129, D-133) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7a |
+| `mx-store-redb` | `Store` persistant avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`, `entities_by_author_page`) ; suppression pour la purge (D-051, D-054, D-129, D-133, D-168) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio` (Palier 1 MVP, D-133) | `mx-core`, `mx-ports` | prévu, tranche 8 |
 | `mx-crypto-link` | décorateur de `Transport` : chiffrement de lien 3 modes opt-out (`Noise_XX`, `AEAD-PSK` 0-RTT, `External`, `#![no_std] + alloc`, D-134) | `mx-core`, `mx-ports`, primitives AEAD/Noise à fixer au PRD T8 | prévu, tranche 8 |
 | `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058) | `mx-core`, `mx-ports`, `zenoh`, `tokio` | existe ; tranche 8 |
@@ -289,6 +289,9 @@ pub trait Store {
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError>;
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize)
         -> Result<Vec<SyncKey>, StoreError>; // parcours ordonné pour la réconciliation
+    // méthodes indexées, balayage du journal par défaut ; un adaptateur indexé les surcharge :
+    // ops_by_prefix(prefix), entity_ops(entity), entities_by_author(author) et le parcours
+    // paginé entities_by_author_page(author, after: Option<&EntityName>, limit: usize) (D-168)
 }
 
 pub enum Outgoing { // D-167 : chaque variante porte sa priorité (méthode priority())
@@ -355,6 +358,12 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 - `Outgoing` est une énumération (D-167) : opération, accusé de garde, demande de parents,
   `NameHint`. `Scheduler` garde sa forme et range tous ces éléments dans la trame composite ;
   la priorité vit à ce seul endroit (D-163).
+- `Store::entities_by_author_page` (D-168) : parcours paginé des entités d'un auteur, curseur
+  exclusif et nombre maximal, implémentation par défaut repliée sur `entities_by_author` (qui
+  matérialise toute la liste de l'auteur) ;
+  `mx-store-mem` la sert par son index `author_entities`, et le moteur ne garde qu'un curseur
+  par auteur révoqué au lieu de la liste des noms en attente : le pic de tas du recalcul ne
+  dépend plus du nombre d'entités (#298).
 - `CustodyPolicy` reçoit les accusés de garde (D-167, D-164) : `is_secured`,
   `on_custody_ack` et `on_guardian_revoked`. Le moteur vérifie la signature de l'accusé et
   l'autorisation du gardien avant d'appeler le port ; le port tient le compte par gardien,

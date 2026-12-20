@@ -1332,7 +1332,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             return Ok(());
         };
         if self.config.max_recalc_per_tick.is_some() {
-            self.merged.defer_recompute(&self.store, &author)
+            let budget = self.config.max_recalc_per_tick.map_or(1, NonZeroUsize::get);
+            self.merged.defer_recompute(&self.store, &author, budget)
         } else {
             actions.extend(
                 self.merged

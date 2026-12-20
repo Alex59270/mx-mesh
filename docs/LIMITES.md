@@ -540,8 +540,13 @@ révoquée n'est relayée pendant ce temps, et une entité touchée par un évé
 d'abord. Le récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
 D-162. La durée réelle est une mesure de clôture de la tranche 5 : 8, 32 et 125 `Tick` pour 64,
 256 et 1 000 entités avec un budget de 8 (`docs/RESULTATS.md`, tranche 5, #275). Le pic de tas
-du recalcul reste d'environ 120 o par entité de l'auteur révoqué (121 Ko pour 1 000), jusqu'à
-#298 (pagination du port `Store`, D-168). **Statut (D-162, 2026-12-19) : acceptée.**
+du recalcul reste d'environ 120 o par entité de l'auteur révoqué (121 Ko pour 1 000) jusqu'à
+#298 ; depuis le parcours paginé du port `Store` (D-168), avec un store qui l'implémente
+nativement (`mx-store-mem`), il ne dépend plus du nombre d'entités de l'auteur : 25,4, 25,7 et
+25,0 Ko pour 64, 256 et 1 000 entités en classe 0 (`docs/RESULTATS.md`, tranche 5, #298), un
+terme constant. Le repli par défaut du port, replié sur `entities_by_author`, matérialise la
+liste complète des entités de l'auteur et retrouve un pic linéaire. **Statut (D-162,
+2026-12-19) : acceptée.**
 
 ## L-20 : un gardien mort sans être révoqué compte encore (D-164)
 

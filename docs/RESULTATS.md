@@ -1959,3 +1959,85 @@ par opération sécurisée à `k = 2`.
 - Une campagne de fuzzing longue n'a pas été relancée : la cible `decode_custody_ack` est
   ajoutée et sa compilation est vérifiée, avec une graine valide et une graine `decode_frame`
   pour la trame `03`.
+
+## Tranche 5 : parcours paginé des entités d'un auteur et pic de tas du recalcul constant (D-168, D-162, #298)
+
+### Verdict
+
+**Mesure 37 : le pic de tas du recalcul de révocation en classe 0 (`M_recalc`) ne dépend plus du
+nombre d'entités de l'auteur révoqué.** Au commit `7c3e4973c4d00bb4db5fbb7e4862dd9bd4bb9f29`,
+avec `EngineConfig::class_0()` (budget de 8 entités par `Tick`, cache de 8) et 20 opérations par
+entité, `M_recalc` vaut **25 365, 25 669 et 24 989 o** pour 64, 256 et 1 000 entités (p99
+25 733 / 25 733 / 25 709 o), au lieu de **27 165, 43 981 et 121 084 o** avant #298 (`a95f027`) :
+le terme linéaire d'environ 120 o par entité, dû à la liste complète rendue par
+`Store::entities_by_author` et aux noms en attente, a disparu. Le reste (environ 25 Ko) est le
+terme constant de la reconstruction d'une entité de 20 opérations hors cache, déjà relevé en
+#275, plus les états en attente d'application d'un `Tick` (au plus le budget). `N_attente` est
+inchangé (8, 32 et 125 `Tick`) et `T_recalc` reste du même ordre (0,81 / 0,82 / 0,86 ms en
+médiane et 0,85 / 0,87 / 0,94 ms au p99). Sans budget
+(`EngineConfig::default()`), `M_recalc` reste linéaire (12 820, 45 076 et 171 604 o) : le
+recalcul a lieu en entier dans l'événement de révocation, qui rend toutes ses actions d'un
+coup ; c'est l'étalement de la classe 0 que #298 borne.
+
+### Grandeurs nommées
+
+Aucune nouvelle : `M_recalc`, `N_attente` et `T_recalc` sont celles de la section « Tranche 5 :
+recalcul de révocation étalé en classe 0 » (#275).
+
+### Ligne de base
+
+Avant #298 (`a95f027`) : `M_recalc` en classe 0 vaut 27 165 / 43 981 / 121 084 o pour 64 / 256 /
+1 000 entités, soit environ 120 o par entité (`docs/RESULTATS.md`, section #275). La ligne de
+base sans budget (`EngineConfig::default()`) à 64 entités passe de 13 338 o (#275) à 12 820 o :
+le parcours sans budget lit par pages de 16 au lieu de matérialiser la liste complète de
+l'auteur (écart de 518 o) ; à 256 et 1 000 entités, les actions rendues en un seul événement
+dominent et restent 45 076 et 171 604 o, inchangées.
+
+### Conditions
+
+- Commit mesuré : `7c3e4973c4d00bb4db5fbb7e4862dd9bd4bb9f29` (arbre propre ; seul ce fichier et
+  la documentation sont mis à jour ensuite, aucun code ne change).
+- Machine : windows x86_64, Intel Core i7-14700HX, 28 threads logiques, `rustc 1.100.0
+  (0ef1bc386 2026-11-09)`, profil `release`. Banc de temps épinglé par `scripts/pin-windows.ps1`.
+- Graines : 10 (5 pour 1 000 entités de 20 opérations) ; le p99 est le maximum. La mémoire est
+  déterministe par graine.
+- Rejeu : `sh scripts/mesures-classe0.sh` (une séance de temps ; sorties `temps.txt` et
+  `memoire.txt` sous `target/mesures/classe0/`).
+
+### Tableaux
+
+| entités | `N_attente` classe 0 | `M_recalc` base | `M_recalc` classe 0 | p99 `M_recalc` classe 0 | avant #298 |
+|---|---|---|---|---|---|
+| 64 | 8 | 12 820 | 25 365 | 25 733 | 27 165 |
+| 256 | 32 | 45 076 | 25 669 | 25 733 | 43 981 |
+| 1 000 | 125 | 171 604 | 24 989 | 25 709 | 121 084 |
+
+`M_transitoire` (pic de l'admission) est inchangé à la marge près des champs ajoutés par #292 :
+139 231, 559 527 et 2 378 991 o. `T_recalc` en classe 0, une séance, médiane / p99 : 0,81 /
+0,85 ms (64 entités), 0,82 / 0,87 ms (256), 0,86 / 0,94 ms (1 000) ; en ligne de base : 0,49 /
+0,50 ms, 2,06 / 2,21 ms, 9,44 / 9,76 ms.
+
+### Limites
+
+- Le pic de la classe 0 est borné par le budget et par la page lue dans le journal : une page de
+  `recompute_due` porte au plus le budget d'entités plus une sentinelle qui prouve qu'il en
+  reste ; le parcours sans budget lit par pages de 16. Il reste un terme constant d'environ
+  25 Ko (reconstruction d'une entité de 20 opérations hors cache, états en attente d'application
+  d'un `Tick` et actions), qui ne dépend pas de N. Ce pic constant vaut avec un store qui
+  implémente nativement `entities_by_author_page` (`mx-store-mem`) ; le repli par défaut du
+  port, replié sur `entities_by_author`, matérialise la liste complète des entités de l'auteur
+  et retrouve un pic linéaire en N (non mesuré ici).
+- Le décompte initial des entités en attente relit les pages de l'auteur dans l'événement de
+  révocation (temps O(N) en pages, tas constant) : pour 1 000 entités × 1 opération,
+  `T_recalc` de la classe 0 passe de 0,08 ms à 0,21 ms ; pour 20 opérations par entité, le pire
+  événement reste un `Tick`.
+- Les marqueurs `done` des entités recalculées en avance sur le curseur sont bornés par le
+  budget ; au-delà, l'entité reste comptée dans `awaiting_recalc` et est recalculée de nouveau
+  (idempotent, sans publication si l'état en cache est à jour) au passage du curseur.
+- Quand la page est pleine, le parcours lit une page de plus (limite 1) pour savoir s'il reste
+  des entités, sans conserver la liste ; son coût en temps n'est pas isolé (compris dans
+  `T_recalc`).
+- Sans budget, `M_recalc` reste linéaire en N (les actions sont rendues en un seul événement).
+- Mesure d'hôte, journal `MemStore`, entités de 20 opérations, un seul auteur révoqué ; pas de
+  mesure sur carte ni avec `redb`, dont le crate reste un squelette en tranche 7a (seul le repli
+  par défaut du port `Store` est disponible pour lui).

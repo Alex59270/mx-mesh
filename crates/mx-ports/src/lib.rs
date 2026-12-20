@@ -336,6 +336,30 @@ pub trait Store {
         })?;
         Ok(found.into_iter().collect())
     }
+
+    /// Page de noms d'entités distincts pour lesquels au moins une opération de `author` est
+    /// présente dans le journal, triés par [`EntityName`], strictement après `after` (depuis le
+    /// début si `None`), au plus `limit`.
+    ///
+    /// L'implémentation par défaut replie sur [`Self::entities_by_author`] ; un adaptateur indexé
+    /// devrait la surcharger pour ne pas matérialiser toute la liste de l'auteur.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
+    fn entities_by_author_page(
+        &self,
+        author: &PublicKey,
+        after: Option<&EntityName>,
+        limit: usize,
+    ) -> Result<Vec<EntityName>, StoreError> {
+        Ok(self
+            .entities_by_author(author)?
+            .into_iter()
+            .filter(|entity| after.is_none_or(|after| entity > after))
+            .take(limit)
+            .collect())
+    }
 }
 
 const DEFAULT_SCAN_PAGE: usize = 256;
