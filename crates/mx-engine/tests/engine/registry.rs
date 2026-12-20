@@ -10,8 +10,8 @@ use mx_registry::RegistryError;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, enrolment_op_by, obs_at, registry_enrolling, revocation_op, sealed, signer,
-    stored, ADMIN_SEED, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
+    enrolment_op, enrolment_op_by, obs_at, open_link, registry_enrolling, revocation_op, sealed,
+    signer, stored, ADMIN_SEED, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -210,12 +210,7 @@ fn administrator() -> TestEngine {
 #[test]
 fn a_host_write_under_the_reserved_cell_by_a_non_administrator_is_refused() {
     let mut engine = receiver();
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(1),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(1));
     let result = local_write(&mut engine, enrolment_write(&newcomer_key()));
     assert_eq!(
         result,
@@ -239,12 +234,7 @@ fn revocation_write(target: &mx_core::PublicKey, horizon: u64) -> LocalWrite {
 #[test]
 fn an_administrator_enrolment_is_sent_in_form_3_unpublished_and_admitted_locally() {
     let mut engine = administrator();
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(1),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(1));
     let output = local_write(&mut engine, enrolment_write(&newcomer_key())).expect("écriture");
     let [Action::Send { to, frame }] = output.actions.as_slice() else {
         panic!("un seul Send attendu, obtenu {:?}", output.actions);
@@ -259,7 +249,7 @@ fn an_administrator_enrolment_is_sent_in_form_3_unpublished_and_admitted_locally
         names: Vec::new(),
         store: engine.store(),
     };
-    let opened = open_compressed(&unit, &observer).expect("ouvrable par le pair");
+    let opened = open_compressed(&unit, &observer).expect("ouvrable par le voisin");
     assert_eq!(opened.op().author(), signer(ADMIN_SEED).public_key());
     assert_eq!(opened.op().id(), enrolment_op(&newcomer_key(), 0).id());
     assert!(opened.op().parents().is_empty());
@@ -275,12 +265,7 @@ fn an_administrator_enrolment_is_sent_in_form_3_unpublished_and_admitted_locally
 #[test]
 fn a_revocation_by_an_administrator_is_sent_in_form_3_within_200_bytes_and_admitted_by_a_peer() {
     let mut admin = administrator();
-    admin
-        .handle(Event::LinkUp {
-            link: LinkId(1),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut admin, LinkId(1));
     let output = local_write(&mut admin, revocation_write(&newcomer_key(), REFERENCE_HLC))
         .expect("révocation dans le budget de 200 o");
     let [Action::Send { to, frame }] = output.actions.as_slice() else {
@@ -343,12 +328,7 @@ fn more_than_three_concurrent_writes_on_a_registry_entity_never_fold_heads_and_c
     for head_count in 4..=8_u64 {
         let mut admin = administrator();
         let mut peer = administrator();
-        admin
-            .handle(Event::LinkUp {
-                link: LinkId(1),
-                now: UnixMillis(0),
-            })
-            .expect("LinkUp");
+        open_link(&mut admin, LinkId(1));
 
         for offset in 0..head_count {
             let concurrent = enrolment_op(&newcomer_key(), (REFERENCE_MS << 16) + offset);
@@ -378,7 +358,7 @@ fn more_than_three_concurrent_writes_on_a_registry_entity_never_fold_heads_and_c
                 frame: frame.clone(),
                 now: UnixMillis(REFERENCE_MS),
             })
-            .expect("réception chez le pair");
+            .expect("réception chez le voisin");
         assert!(matches!(
             delivered.ingestions.as_slice(),
             [Ingestion::Inserted(_)]
@@ -425,12 +405,7 @@ fn an_anchor_op_outside_mx_in_form_3_is_refused_as_unauthorized_not_held() {
 #[test]
 fn a_parents_request_for_a_registry_op_is_answered_in_form_3() {
     let mut engine = administrator();
-    engine
-        .handle(Event::LinkUp {
-            link: FROM,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, FROM);
     let written = local_write(&mut engine, enrolment_write(&newcomer_key())).expect("écriture");
     let [Ingestion::Inserted(id)] = written.ingestions.as_slice() else {
         panic!("enrôlement inséré attendu, obtenu {written:?}");

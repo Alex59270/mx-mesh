@@ -403,7 +403,7 @@ la tranche 3 ; la forme visée est :
 | `LocalWrite(write, now)` | `Publish(update)` ; mise en file dans le `Scheduler` du lien |
 | `FrameReceived { from, frame, now }` | `Publish(update)` |
 | `Tick(now)` | `Send { to, frame }` |
-| `LinkUp(peer)`, `LinkDown(peer)` | |
+| `LinkUp(peer)`, `LinkDown(peer)` | `Send` de l'empreinte du registre au `LinkUp` ; le trafic attend l'empreinte du voisin |
 
 La boucle de la façade (ou de `mx-sim`, en temps virtuel) :
 

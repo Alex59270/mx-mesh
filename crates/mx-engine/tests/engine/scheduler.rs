@@ -8,8 +8,8 @@ use mx_ports::{Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, read_sent_all, registry_enrolling, sealed, set, signer, Observer, REFERENCE_HLC,
-    REFERENCE_SEED,
+    name, obs_at, open_link, read_sent_all, registry_enrolling, sealed, set, signer, Observer,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -27,12 +27,7 @@ fn node() -> TestEngine {
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LINK);
     engine
 }
 
@@ -167,12 +162,7 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    receiver
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut receiver, LINK);
 
     let other = obs_at(WRITER_SEED, other_name, REFERENCE_HLC, vec![9]);
     let other_unit = compress(&sealed(&other, WRITER_SEED)).expect("compressible");
@@ -238,12 +228,7 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    sender
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut sender, LINK);
     let first = obs_write("/t1/c42/obs/track/aaaa", Priority::Routine, 1);
     let second = obs_write("/t1/c42/obs/track/bbbb", Priority::Routine, 2);
     sender

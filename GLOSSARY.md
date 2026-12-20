@@ -316,11 +316,11 @@ _À éviter_ : paquet, message, trame
 
 **Séparation de domaine** :
 Préfixe ou contexte propre à chaque usage d'un hachage ou d'une signature, pour qu'une
-valeur calculée pour un usage ne soit jamais valide pour un autre. Les 9 contextes exacts
+valeur calculée pour un usage ne soit jamais valide pour un autre. Les 10 contextes exacts
 du format v1, sans préfixe commun, sont : `mx/v1/op-id`, `mx/v1/merkle-leaf`,
 `mx/v1/merkle-node`, `mx/v1/sig-op`, `mx/v1/sig-batch-root` (D-039, D-087),
-`mx/v1/key-name` (D-098), `mx/v1/author-fp` (D-085), `mx/v1/name-id` (D-103) et
-`mx/v1/sig-custody` (D-164 ; voir `docs/FORMAT.md`).
+`mx/v1/key-name` (D-098), `mx/v1/author-fp` (D-085), `mx/v1/name-id` (D-103),
+`mx/v1/sig-custody` (D-164 ; voir `docs/FORMAT.md`) et `mx/v1/registry-fp` (D-142, D-163).
 _À éviter_ : sel, préfixe magique
 
 **Vecteur de référence** :
@@ -393,6 +393,12 @@ caractères hexadécimaux minuscules dans le dernier segment du nom d'une opéra
 registre (D-098). Distincte de l'**empreinte d'auteur** sur 4 octets (`mx/v1/author-fp`,
 D-085) : aucune n'est préfixe de l'autre.
 _À éviter_ : empreinte d'auteur (usage et contexte différents)
+
+**Empreinte du registre** (`RegistryFingerprint`) :
+Les 32 octets de SHA-256(`"mx/v1/registry-fp"` ‖ contenu canonique du registre), échangés au
+`LinkUp` pour décider si les opérations `_mx` manquantes partent en `Flash` avant tout autre
+trafic (D-142, D-163 ; `docs/FORMAT.md` §11).
+_À éviter_ : hash du registre, empreinte d'auteur
 
 **Résolveur** (`Resolver`) :
 Trait pur de `mx-core`, qui n'est pas un port : donne les candidats d'un identifiant court de

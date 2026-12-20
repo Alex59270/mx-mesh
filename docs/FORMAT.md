@@ -40,7 +40,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | vecteurs 100 à 111 de l'errata de la RFC 8032 | `crates/mx-crypto/src/unit.rs` (module `tests`) |
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
-| trame d'enveloppe, demande de parents, accusé de garde, indice de nom | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
+| trame d'enveloppe, demande de parents, accusé de garde, indice de nom, empreinte du registre | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
 
 ## 1. Conventions
 
@@ -200,8 +200,9 @@ contexte n'est préfixe d'un autre (c'est vérifié par un test).
 | `mx/v1/author-fp` | clé publique (32 o) | 4 premiers octets | empreinte d'auteur (forme compressée) |
 | `mx/v1/name-id` | texte du nom complet (octets UTF-8) | 8 premiers octets | identifiant court de nom |
 | `mx/v1/key-name` | clé publique (32 o) | 8 premiers octets | segment de nom de registre (16 hexadécimaux minuscules), hors fil |
+| `mx/v1/registry-fp` | contenu canonique du registre (§11) | 32 o | empreinte du registre |
 
-Les neuf contextes du format v1 se répartissent en six contextes de hachage ci-dessus et
+Les dix contextes du format v1 se répartissent en sept contextes de hachage ci-dessus et
 trois contextes qui ne servent pas à hacher mais à préfixer un message signé par Ed25519
 (Ed25519 hache lui-même) :
 
@@ -542,7 +543,8 @@ trame ; l'en-tête de transport n'en fait pas partie.
 | `02` | trame composite | de 1 à 8 éléments unitaires (ci-dessous) |
 | `03` | accusé de garde | un accusé (ci-dessous) |
 | `04` | indice de nom | un indice (`NameHint`, ci-dessous) |
-| `05` à `ff` | non définis | une trame de ce type est refusée |
+| `05` | empreinte du registre | une empreinte (ci-dessous) |
+| `06` à `ff` | non définis | une trame de ce type est refusée |
 
 **Trame d'enveloppe.** `00 ‖ enveloppe`. L'étiquette consomme **1 o**, sous la réserve de
 4 o du budget de trame (D-047) : une enveloppe de 196 o tient donc dans une trame de 197 o.
@@ -687,6 +689,33 @@ référence (`/t1/c42/obs/track/7f3a`, identifiant court `f151ff9325f1eae6`), 34
 82                                         | indice : array(2)
 48 f151ff9325f1eae6                        | identifiant court de nom (8 o)
 76 2f74312f6334322f6f62732f747261636b2f37663361 | nom complet
+```
+
+**Trame d'empreinte du registre** (`05`, D-142, D-163). Elle sert à l'amorçage d'un lien :
+`05 ‖ empreinte`, où l'empreinte est la valeur CBOR canonique (§2.1) `bstr(32)`. Le type `05`
+est l'étiquette de la trame seule et celle de l'élément dans une trame composite.
+
+L'empreinte du registre est `SHA-256("mx/v1/registry-fp" ‖ contenu)`, où `contenu` est la
+valeur CBOR canonique `array(4)` : `[théâtre, ancre, enrôlements, révocations]`. Le théâtre
+est un `tstr` (§2.2) ; l'ancre est un `array` de `bstr(32)` en ordre croissant des octets ;
+les enrôlements sont un `array` de `array(3)` `[clé enrôlée bstr(32), auteur bstr(32), HLC
+uint]` triés par clé, puis auteur, puis HLC ; les révocations sont un `array` de `array(2)`
+`[clé révoquée bstr(32), horizon uint]` triées par clé. Deux registres de même contenu ont la
+même empreinte ; toute différence de contenu la change.
+
+Une trame `05` fait 35 o (étiquette, tête `58 20`, 32 o). Refusées : une trame `05` sans
+empreinte ou suivie d'un octet de trop ; une valeur non canonique ; un champ d'un autre type
+qu'un `bstr` ou d'une longueur différente de 32.
+
+Vecteur, relu par `crates/mx-engine/tests/engine/frame.rs` et
+`crates/mx-registry/tests/registry/fingerprint.rs` : registre du théâtre `t1`, ancre clé de
+graine `a1` × 32, enrôlement par cette ancre de la clé de graine `07` × 32 à l'HLC 1000
+(empreinte `1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804`).
+
+```hex trame-empreinte-registre
+05                                         | type de trame : empreinte du registre
+5820                                       | bstr(32)
+1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804 | empreinte du registre
 ```
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence

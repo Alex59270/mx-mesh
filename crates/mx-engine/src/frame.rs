@@ -8,9 +8,10 @@ use mx_core::{
 };
 use mx_crypto::name_short_id;
 use mx_ports::Frame;
+use mx_registry::RegistryFingerprint;
 use mx_sched::{
     MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_NAME_HINT,
-    TYPE_PARENTS_REQUEST,
+    TYPE_PARENTS_REQUEST, TYPE_REGISTRY_FINGERPRINT,
 };
 
 /// Octets d'étiquette de trame d'une trame qui porte une seule enveloppe.
@@ -210,6 +211,8 @@ pub enum FrameBody {
     ParentsRequest(ParentsRequest),
     CustodyAck(CustodyAck),
     NameHint(NameHint),
+    /// Empreinte du registre de l'émetteur, en vue de l'amorçage du lien.
+    RegistryFingerprint(RegistryFingerprint),
     /// Plusieurs éléments unitaires, dans l'ordre de la trame composite.
     Composite(Vec<FrameBody>),
 }
@@ -248,6 +251,8 @@ pub enum FrameError {
     TruncatedComposite,
     #[error("trame composite imbriquée dans une trame composite")]
     NestedComposite,
+    #[error("empreinte du registre illisible ou non canonique")]
+    MalformedFingerprint,
 }
 
 /// Trame qui porte `envelope` seule : l'étiquette, puis l'enveloppe canonique.
@@ -327,6 +332,37 @@ pub fn encode_name_hint_frame(hint: &NameHint, budget_bytes: usize) -> Result<Fr
     Ok(Frame { bytes })
 }
 
+/// Trame qui porte `fingerprint` : l'étiquette, puis l'empreinte en CBOR canonique.
+///
+/// # Errors
+///
+/// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes`.
+pub fn encode_registry_fingerprint_frame(
+    fingerprint: &RegistryFingerprint,
+    budget_bytes: usize,
+) -> Result<Frame, FrameError> {
+    let body = encode_fingerprint_body(fingerprint)?;
+    check_tagged_len(body.len(), budget_bytes)?;
+    let mut bytes = vec![TYPE_REGISTRY_FINGERPRINT];
+    bytes.extend(body);
+    Ok(Frame { bytes })
+}
+
+fn encode_fingerprint_body(fingerprint: &RegistryFingerprint) -> Result<Vec<u8>, FrameError> {
+    Value::Bytes(fingerprint.as_bytes().to_vec())
+        .encode()
+        .map_err(|_| FrameError::MalformedFingerprint)
+}
+
+fn decode_fingerprint_body(bytes: &[u8]) -> Result<RegistryFingerprint, FrameError> {
+    let Ok(Value::Bytes(raw)) = Value::decode(bytes) else {
+        return Err(FrameError::MalformedFingerprint);
+    };
+    let array =
+        <[u8; 32]>::try_from(raw.as_slice()).map_err(|_| FrameError::MalformedFingerprint)?;
+    Ok(RegistryFingerprint::new(array))
+}
+
 fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
     match body {
         FrameBody::Envelope(envelope) => Ok((TYPE_ENVELOPE, envelope.encode())),
@@ -336,6 +372,10 @@ fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
         FrameBody::ParentsRequest(request) => Ok((TYPE_PARENTS_REQUEST, request.encode()?)),
         FrameBody::CustodyAck(ack) => Ok((TYPE_CUSTODY_ACK, ack.encode())),
         FrameBody::NameHint(hint) => Ok((TYPE_NAME_HINT, hint.encode()?)),
+        FrameBody::RegistryFingerprint(fingerprint) => Ok((
+            TYPE_REGISTRY_FINGERPRINT,
+            encode_fingerprint_body(fingerprint)?,
+        )),
         FrameBody::Composite(_) => Err(FrameError::NestedComposite),
     }
 }
@@ -377,9 +417,13 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
 /// - `00` : une enveloppe canonique ou compressée, de l'une des formes 0 à 5 ;
 /// - `01` : une demande de parents ([`ParentsRequest`]) ;
 /// - `02` : une trame composite ([`FrameBody::Composite`]) de 1 à 8 éléments unitaires
-///   (enveloppe, demande de parents, accusé de garde ou indice de nom) ;
+///   (enveloppe, demande de parents, accusé de garde, indice de nom ou empreinte du
+///   registre) ;
 /// - `03` : un accusé de garde ([`FrameBody::CustodyAck`]) ;
-/// - `04` : un indice de nom ([`FrameBody::NameHint`]).
+/// - `04` : un indice de nom ([`FrameBody::NameHint`]) ;
+/// - `05` : une empreinte du registre ([`FrameBody::RegistryFingerprint`]).
+///
+/// `06` à `ff` ne sont pas définis : une trame de ces types est refusée.
 ///
 /// # Errors
 ///
@@ -392,7 +436,8 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
 /// [`FrameError::NonCanonicalRequest`] pour une demande de parents invalide ;
 /// [`FrameError::EmptyComposite`], [`FrameError::TooManyCompositeItems`],
 /// [`FrameError::TruncatedComposite`] ou [`FrameError::NestedComposite`] pour une trame
-/// composite invalide.
+/// composite invalide ; [`FrameError::MalformedFingerprint`] pour une empreinte du registre
+/// illisible, non canonique ou de mauvaise longueur.
 pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
     match frame.bytes.split_first() {
         None => Err(FrameError::Empty),
@@ -403,6 +448,9 @@ pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
         }
         Some((&TYPE_CUSTODY_ACK, body)) => Ok(FrameBody::CustodyAck(CustodyAck::decode(body)?)),
         Some((&TYPE_NAME_HINT, body)) => Ok(FrameBody::NameHint(NameHint::decode(body)?)),
+        Some((&TYPE_REGISTRY_FINGERPRINT, body)) => Ok(FrameBody::RegistryFingerprint(
+            decode_fingerprint_body(body)?,
+        )),
         Some((&other, _)) => Err(FrameError::UnknownType(other)),
     }
 }
@@ -447,6 +495,9 @@ fn decode_composite(body: &[u8]) -> Result<FrameBody, FrameError> {
             TYPE_PARENTS_REQUEST => FrameBody::ParentsRequest(ParentsRequest::decode(item)?),
             TYPE_CUSTODY_ACK => FrameBody::CustodyAck(CustodyAck::decode(item)?),
             TYPE_NAME_HINT => FrameBody::NameHint(NameHint::decode(item)?),
+            TYPE_REGISTRY_FINGERPRINT => {
+                FrameBody::RegistryFingerprint(decode_fingerprint_body(item)?)
+            }
             other => return Err(FrameError::UnknownType(other)),
         };
         items.push(decoded);

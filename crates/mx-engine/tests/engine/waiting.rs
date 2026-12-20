@@ -11,8 +11,8 @@ use mx_ports::{EntityUpdate, Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent, registry_enrolling, sealed, set_value, signer, state_at, stored, Observer,
-    Sent, REFERENCE_HLC, REFERENCE_SEED,
+    name, open_link, read_sent, registry_enrolling, sealed, set_value, signer, state_at, stored,
+    Observer, Sent, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -32,12 +32,7 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: ORIGIN,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, ORIGIN);
     engine
 }
 
@@ -140,12 +135,7 @@ fn neighbour_holding(ops: Vec<VerifiedOp>, frame_budget: usize) -> TestEngine {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(3),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(3));
     engine
 }
 

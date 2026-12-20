@@ -41,6 +41,8 @@ pub const TYPE_COMPOSITE: u8 = 0x02;
 pub const TYPE_CUSTODY_ACK: u8 = 0x03;
 /// Type réservé à un indice de nom seul.
 pub const TYPE_NAME_HINT: u8 = 0x04;
+/// Type d'une trame ou d'un élément portant l'empreinte du registre.
+pub const TYPE_REGISTRY_FINGERPRINT: u8 = 0x05;
 
 pub const MAX_COMPOSITE_ITEMS: usize = 8;
 

@@ -7,7 +7,7 @@ use mx_store_mem::MemStore;
 
 use crate::hex::block;
 use crate::support::{
-    name, read_sent, registry_enrolling, signer, stored, Observer, Sent, REFERENCE_NAME,
+    name, open_link, read_sent, registry_enrolling, signer, stored, Observer, Sent, REFERENCE_NAME,
     REFERENCE_SEED,
 };
 
@@ -46,12 +46,7 @@ fn write(
 }
 
 fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>, link: u32) {
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(link),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(engine, LinkId(link));
 }
 
 #[test]

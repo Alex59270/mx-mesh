@@ -7,6 +7,7 @@ mod equivocation;
 mod frame;
 mod hex;
 mod inactivity;
+mod linkup;
 mod local_write;
 mod merge;
 mod name_hint;

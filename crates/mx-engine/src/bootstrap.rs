@@ -1,0 +1,81 @@
+use alloc::vec::Vec;
+
+use mx_core::{Millis, OpId, UnixMillis};
+use mx_ports::Outgoing;
+
+use crate::engine::RetryLimit;
+
+/// Élément retenu sur un lien tant que l'empreinte du voisin n'est pas connue.
+#[derive(Debug)]
+pub(crate) struct HeldItem {
+    pub(crate) item: Outgoing,
+    pub(crate) parents: Vec<OpId>,
+}
+
+/// Ce qu'un `Tick` fait de l'amorçage d'un lien qui attend encore l'empreinte du voisin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetryStep {
+    /// Rien à émettre : relance armée ou pas encore échue.
+    Wait,
+    /// Renvoyer l'empreinte du registre.
+    Resend,
+    /// Relances épuisées : synchroniser le registre puis libérer le lien.
+    Release,
+}
+
+/// Amorçage d'un lien : trafic retenu, relance de l'empreinte, échéance.
+#[derive(Debug)]
+pub(crate) struct LinkBootstrap {
+    held: Vec<HeldItem>,
+    retry_due: Option<UnixMillis>,
+    retries_left: u32,
+    delay_ms: u64,
+}
+
+impl LinkBootstrap {
+    pub(crate) fn new(limit: RetryLimit, delay: Millis) -> Self {
+        Self {
+            held: Vec::new(),
+            retry_due: None,
+            retries_left: limit.0,
+            delay_ms: delay.0,
+        }
+    }
+
+    pub(crate) fn hold(&mut self, item: Outgoing, parents: Vec<OpId>) {
+        self.held.push(HeldItem { item, parents });
+    }
+
+    pub(crate) fn into_held(self) -> Vec<HeldItem> {
+        self.held
+    }
+
+    pub(crate) fn held_operation_ids(&self) -> impl Iterator<Item = OpId> + '_ {
+        self.held.iter().filter_map(|held| match &held.item {
+            Outgoing::Operation { meta, .. } => Some(meta.id),
+            _ => None,
+        })
+    }
+
+    /// Échéance du prochain `Tick` utile : un `Tick` arme la première échéance, puis c'est
+    /// l'instant de la relance.
+    pub(crate) fn next_deadline(&self) -> Option<UnixMillis> {
+        Some(self.retry_due.unwrap_or(UnixMillis(0)))
+    }
+
+    pub(crate) fn retry_step(&mut self, now: UnixMillis) -> RetryStep {
+        let Some(due) = self.retry_due else {
+            self.retry_due = Some(UnixMillis(now.0.saturating_add(self.delay_ms)));
+            return RetryStep::Wait;
+        };
+        if now.0 < due.0 {
+            return RetryStep::Wait;
+        }
+        if self.retries_left == 0 {
+            return RetryStep::Release;
+        }
+        self.retries_left = self.retries_left.saturating_sub(1);
+        self.retry_due = Some(UnixMillis(now.0.saturating_add(self.delay_ms)));
+        RetryStep::Resend
+    }
+}

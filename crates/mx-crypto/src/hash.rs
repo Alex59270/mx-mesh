@@ -4,6 +4,7 @@ use mx_core::PublicKey;
 use sha2::{Digest, Sha256};
 
 pub(crate) const KEY_NAME_CONTEXT: &str = "mx/v1/key-name";
+pub(crate) const REGISTRY_FP_CONTEXT: &str = "mx/v1/registry-fp";
 
 /// SHA-256 de `contexte ‖ données`. Les contextes du format sont des chaînes ASCII dont
 /// aucune n'est préfixe d'une autre, ce qui rend la concaténation non ambiguë.
@@ -78,6 +79,12 @@ pub fn envelope_digest(bytes: &[u8]) -> EnvelopeDigest {
     EnvelopeDigest(Sha256::digest(bytes).into())
 }
 
+/// Empreinte du registre : SHA-256 de `"mx/v1/registry-fp" ‖ encodage canonique`.
+#[must_use]
+pub fn registry_fingerprint(canonical: &[u8]) -> [u8; 32] {
+    domain_hash(REGISTRY_FP_CONTEXT, &[canonical])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +106,7 @@ mod tests {
             AUTHOR_FINGERPRINT_CONTEXT.as_bytes(),
             NAME_ID_CONTEXT.as_bytes(),
             SIG_CUSTODY_CONTEXT,
+            REGISTRY_FP_CONTEXT.as_bytes(),
         ];
         for (at, a) in contexts.iter().enumerate() {
             for (other, b) in contexts.iter().enumerate() {
@@ -132,5 +140,16 @@ mod tests {
             0xf2, 0x00, 0x15, 0xad,
         ];
         assert_eq!(domain_hash("a", &[b"b", b"c"]), expected);
+    }
+
+    #[test]
+    fn the_registry_fingerprint_hashes_the_context_and_the_canonical_bytes() {
+        let expected: [u8; 32] = [
+            0x99, 0x7d, 0x08, 0xbd, 0x3d, 0xf7, 0x1c, 0x64, 0x8c, 0xbc, 0x82, 0x5e, 0x06, 0x5e,
+            0x86, 0x38, 0xa4, 0x38, 0x62, 0xac, 0x75, 0x2b, 0x45, 0x0f, 0xd9, 0x25, 0x30, 0x3d,
+            0x88, 0x72, 0x76, 0x89,
+        ];
+        assert_eq!(registry_fingerprint(b"abc"), expected);
+        assert_ne!(registry_fingerprint(b"abc"), registry_fingerprint(b"abd"));
     }
 }

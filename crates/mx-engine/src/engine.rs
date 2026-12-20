@@ -18,17 +18,18 @@ use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{
     CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler, Signer, Store,
-    StoreError,
+    StoreError, SyncKey,
 };
-use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
+use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
+use crate::bootstrap::{LinkBootstrap, RetryStep};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_named_reply_body, encode_op_body, encode_reply_body};
 use crate::frame::{
-    decode_frame, encode_frame_body, encode_parents_request_body, FrameBody, FrameError,
-    ParentsRequest, MAX_REQUEST_REFS,
+    decode_frame, encode_frame_body, encode_parents_request_body,
+    encode_registry_fingerprint_frame, FrameBody, FrameError, ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::merge::{is_merged, Merged};
 use crate::names::NameTable;
@@ -377,7 +378,7 @@ pub enum EngineError {
     Open(#[from] OpenError),
     #[error("stockage : {0}")]
     Store(#[from] StoreError),
-    #[error("trame de l'opération locale : {0}")]
+    #[error("trame : {0}")]
     Frame(#[from] FrameError),
     #[error("journal : {0}")]
     Journal(DagError),
@@ -408,6 +409,7 @@ pub struct Engine<S, G, Q = LinkScheduler, C = StaticPolicy> {
     config: EngineConfig,
     scheduler: Q,
     schedulers: BTreeMap<LinkId, Q>,
+    bootstraps: BTreeMap<LinkId, LinkBootstrap>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
     clock: Hlc,
@@ -461,6 +463,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             config,
             scheduler,
             schedulers: BTreeMap::new(),
+            bootstraps: BTreeMap::new(),
             peers: BTreeMap::new(),
             custody: CustodyState::new(custody),
             clock: Hlc::default(),
@@ -489,17 +492,18 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         &self.store
     }
 
-    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû, la
-    /// prochaine échéance de réémission de garde, ou l'instant courant quand des réponses d'un
-    /// lien ou des réémissions de garde différées attendent la fenêtre de `Tick` suivante.
-    /// `None` quand rien n'attend.
+    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
+    /// la prochaine échéance de réémission de garde, l'instant courant quand des réponses
+    /// d'un lien ou des réémissions de garde différées attendent la fenêtre de `Tick`
+    /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
+    /// ses relances. `None` quand rien n'attend.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
         let custody = self
             .custody
             .next_retransmit_deadline()
             .map(|deadline| UnixMillis(deadline.0));
-        [
+        let mut deadline = [
             self.pending.next_deadline(),
             self.emit_due,
             custody,
@@ -507,7 +511,16 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         ]
         .into_iter()
         .flatten()
-        .min()
+        .min();
+        for bootstrap in self.bootstraps.values() {
+            if let Some(at) = bootstrap.next_deadline() {
+                deadline = Some(match deadline {
+                    Some(current) => UnixMillis(current.0.min(at.0)),
+                    None => at,
+                });
+            }
+        }
+        deadline
     }
 
     /// Entrées abandonnées faute de réponse après toutes les relances, depuis la création,
@@ -575,8 +588,9 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     ///
     /// # Errors
     ///
-    /// [`EngineError`] pour une écriture locale impossible ou une panne du stockage. Une
-    /// trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
+    /// [`EngineError`] pour une écriture locale impossible, une ouverture de lien dont la trame
+    /// d'empreinte dépasse le budget, une panne du stockage ou un encodage de trame impossible.
+    /// Une trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now),
@@ -590,18 +604,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 self.receive(from, &frame, now)
             }
             Event::Tick { now } => self.tick(now),
-            Event::LinkUp { link, now } => {
-                self.schedulers.insert(link, self.scheduler.clone());
-                self.answer_queues.remove(&link);
-                self.answer_used.remove(&link);
-                self.custody.drop_deferred_for_link(link);
-                if let Some(neighbor) = self.peers.get(&link).copied() {
-                    self.custody.on_link_up(&neighbor, Millis(now.0));
-                }
-                Ok(Output::default())
-            }
+            Event::LinkUp { link, now } => self.bring_up(link, now),
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);
+                self.bootstraps.remove(&link);
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
                 self.custody.drop_deferred_for_link(link);
@@ -611,6 +617,140 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 Ok(Output::default())
             }
         }
+    }
+
+    fn bring_up(&mut self, link: LinkId, now: UnixMillis) -> Result<Output, EngineError> {
+        let frame = encode_registry_fingerprint_frame(
+            &self.registry.fingerprint(),
+            self.config.frame_budget.0,
+        )?;
+        self.schedulers.insert(link, self.scheduler.clone());
+        self.bootstraps.insert(
+            link,
+            LinkBootstrap::new(
+                self.config.parents_retry_limit,
+                self.config.parents_retry_delay,
+            ),
+        );
+        self.answer_queues.remove(&link);
+        self.answer_used.remove(&link);
+        self.custody.drop_deferred_for_link(link);
+        if let Some(neighbor) = self.peers.get(&link).copied() {
+            self.custody.on_link_up(&neighbor, Millis(now.0));
+        }
+        Ok(Output {
+            actions: vec![Action::Send { to: link, frame }],
+            ingestions: Vec::new(),
+        })
+    }
+
+    fn on_registry_fingerprint(
+        &mut self,
+        from: LinkId,
+        fingerprint: &RegistryFingerprint,
+    ) -> Result<(), EngineError> {
+        let differs = self.registry.fingerprint() != *fingerprint;
+        self.release_bootstrap(from, differs)
+    }
+
+    fn release_bootstrap(&mut self, link: LinkId, sync_registry: bool) -> Result<(), EngineError> {
+        let stored = if sync_registry {
+            let Some(bootstrap) = self.bootstraps.get(&link) else {
+                return Ok(());
+            };
+            let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
+            self.stored_registry_operations(&held_ids)?
+        } else {
+            Vec::new()
+        };
+        let Some(bootstrap) = self.bootstraps.remove(&link) else {
+            return Ok(());
+        };
+        let held = bootstrap.into_held();
+        if sync_registry {
+            for item in stored {
+                self.enqueue_direct(link, item, &[]);
+            }
+            let (registry, rest): (Vec<_>, Vec<_>) = held.into_iter().partition(|held| {
+                matches!(
+                    &held.item,
+                    Outgoing::Operation { meta, .. } if meta.entity.cell() == RESERVED_CELL
+                )
+            });
+            for held in registry.into_iter().chain(rest) {
+                self.enqueue_direct(link, held.item, &held.parents);
+            }
+        } else {
+            for held in held {
+                self.enqueue_direct(link, held.item, &held.parents);
+            }
+        }
+        Ok(())
+    }
+
+    fn stored_registry_operations(
+        &self,
+        skip: &BTreeSet<OpId>,
+    ) -> Result<Vec<Outgoing>, EngineError> {
+        const PAGE: usize = 256;
+        let mut items = Vec::new();
+        let mut after: Option<SyncKey> = None;
+        loop {
+            let page = self.store.sync_keys(after.as_ref(), PAGE)?;
+            let Some(last) = page.last().copied() else {
+                break;
+            };
+            for key in &page {
+                if skip.contains(&key.id) {
+                    continue;
+                }
+                let Some(held) = self.store.get(&key.id)? else {
+                    continue;
+                };
+                if held.op().id().cell() != RESERVED_CELL {
+                    continue;
+                }
+                if let Some(body) =
+                    encode_reply_body(&held.to_envelope(), self.config.frame_budget.0)
+                {
+                    items.push(Outgoing::Operation {
+                        meta: op_meta(&held, body.len()),
+                        bytes: body,
+                    });
+                }
+            }
+            after = Some(last);
+        }
+        Ok(items)
+    }
+
+    fn tick_bootstraps(
+        &mut self,
+        now: UnixMillis,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), EngineError> {
+        let links: Vec<LinkId> = self.bootstraps.keys().copied().collect();
+        for link in links {
+            let Some(step) = self
+                .bootstraps
+                .get_mut(&link)
+                .map(|bootstrap| bootstrap.retry_step(now))
+            else {
+                continue;
+            };
+            match step {
+                RetryStep::Wait => {}
+                RetryStep::Resend => {
+                    let frame = encode_registry_fingerprint_frame(
+                        &self.registry.fingerprint(),
+                        self.config.frame_budget.0,
+                    )?;
+                    actions.push(Action::Send { to: link, frame });
+                }
+                RetryStep::Release => self.release_bootstrap(link, true)?,
+            }
+        }
+        Ok(())
     }
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
@@ -661,17 +801,40 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     }
 
     fn enqueue_all(&mut self, outgoing: &[(OpMeta, Vec<u8>, Vec<OpId>)]) {
-        for scheduler in self.schedulers.values_mut() {
+        let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
+        for link in links {
             for (meta, body, parents) in outgoing {
-                for parent in parents {
-                    scheduler.promote(parent, meta.priority);
-                }
-                scheduler.enqueue(Outgoing::Operation {
-                    meta: meta.clone(),
-                    bytes: body.clone(),
-                });
+                self.queue(
+                    link,
+                    Outgoing::Operation {
+                        meta: meta.clone(),
+                        bytes: body.clone(),
+                    },
+                    parents,
+                );
             }
         }
+    }
+
+    fn queue(&mut self, link: LinkId, item: Outgoing, parents: &[OpId]) {
+        if self.bootstraps.contains_key(&link) {
+            if let Some(bootstrap) = self.bootstraps.get_mut(&link) {
+                bootstrap.hold(item, parents.to_vec());
+            }
+        } else {
+            self.enqueue_direct(link, item, parents);
+        }
+    }
+
+    fn enqueue_direct(&mut self, link: LinkId, item: Outgoing, parents: &[OpId]) {
+        let Some(scheduler) = self.schedulers.get_mut(&link) else {
+            return;
+        };
+        let priority = item.priority();
+        for parent in parents {
+            scheduler.promote(parent, priority);
+        }
+        scheduler.enqueue(item);
     }
 
     fn plan_write(
@@ -744,6 +907,12 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         now: UnixMillis,
     ) -> Result<Output, EngineError> {
         let body = match decode_frame(frame) {
+            Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
+                self.on_registry_fingerprint(from, &fingerprint)?;
+                let mut output = Output::default();
+                self.flush_link(from, now, &mut output);
+                return Ok(output);
+            }
             Ok(FrameBody::ParentsRequest(request)) => {
                 self.answer(from, &request)?;
                 let mut output = Output::default();
@@ -794,6 +963,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             FrameBody::NameHint(hint) => {
                 self.names.learn(hint.name(), now);
                 *names_learned = true;
+                return Ok(());
+            }
+            FrameBody::RegistryFingerprint(fingerprint) => {
+                self.on_registry_fingerprint(from, &fingerprint)?;
                 return Ok(());
             }
             other => other,
@@ -860,20 +1033,19 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             return;
         };
         let bytes = ack.encode();
-        if let Some(scheduler) = self.schedulers.get_mut(&link) {
-            scheduler.enqueue(Outgoing::CustodyAck { priority, bytes });
-        }
+        self.queue(link, Outgoing::CustodyAck { priority, bytes }, &[]);
     }
 
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
         self.answer_used.clear();
         self.verifs_spent = 0;
+        let mut output = Output::default();
+        self.tick_bootstraps(now, &mut output.actions)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
         let due = self.pending.tick(now, &open);
         for emission in due {
             self.enqueue_request(emission);
         }
-        let mut output = Output::default();
         self.names.deactivate_due(now);
         while !self.verifs_exhausted() {
             let Some(deferred) = self.pending.take_deferred() else {
@@ -994,12 +1166,14 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             let Some(entry) = data.get(&send.op) else {
                 continue;
             };
-            if let Some(scheduler) = self.schedulers.get_mut(&send.link) {
-                scheduler.enqueue(Outgoing::Operation {
+            self.queue(
+                send.link,
+                Outgoing::Operation {
                     meta: entry.meta.clone(),
                     bytes: entry.body.clone(),
-                });
-            }
+                },
+                &[],
+            );
         }
         self.custody.defer_sends(postponed, now);
         Ok(())
@@ -1034,12 +1208,14 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     }
 
     fn enqueue_request(&mut self, emission: ParentRequestEmission) {
-        if let Some(scheduler) = self.schedulers.get_mut(&emission.to) {
-            scheduler.enqueue(Outgoing::ParentRequest {
+        self.queue(
+            emission.to,
+            Outgoing::ParentRequest {
                 priority: emission.request.priority,
                 bytes: emission.request.bytes,
-            });
-        }
+            },
+            &[],
+        );
     }
 
     fn admit_answers(&mut self, link: LinkId) {
@@ -1064,6 +1240,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     }
 
     fn flush_link(&mut self, link: LinkId, now: UnixMillis, output: &mut Output) {
+        if self.bootstraps.contains_key(&link) {
+            self.refresh_emit_due(now);
+            return;
+        }
         self.admit_answers(link);
         if let Some(scheduler) = self.schedulers.get_mut(&link) {
             while let Some(frame) = scheduler.next_frame(self.config.frame_budget.0) {
@@ -1076,9 +1256,14 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     fn flush_all(&mut self, now: UnixMillis, output: &mut Output) {
         let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
         for &link in &links {
-            self.admit_answers(link);
+            if !self.bootstraps.contains_key(&link) {
+                self.admit_answers(link);
+            }
         }
         for &link in &links {
+            if self.bootstraps.contains_key(&link) {
+                continue;
+            }
             if let Some(scheduler) = self.schedulers.get_mut(&link) {
                 while let Some(frame) = scheduler.next_frame(self.config.frame_budget.0) {
                     output.actions.push(Action::Send { to: link, frame });
@@ -1089,10 +1274,11 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     }
 
     fn refresh_emit_due(&mut self, now: UnixMillis) {
-        let waiting = self
-            .answer_queues
-            .iter()
-            .any(|(link, queue)| self.schedulers.contains_key(link) && !queue.is_empty());
+        let waiting = self.answer_queues.iter().any(|(link, queue)| {
+            self.schedulers.contains_key(link)
+                && !self.bootstraps.contains_key(link)
+                && !queue.is_empty()
+        });
         self.emit_due = if waiting { Some(now) } else { None };
     }
 
@@ -1338,6 +1524,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             FrameBody::ParentsRequest(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::CustodyAck(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::NameHint(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
+            FrameBody::RegistryFingerprint(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::Composite(_) => {
                 return Ok(Err(Refusal::Frame(FrameError::NestedComposite)));
             }

@@ -12,7 +12,7 @@ use mx_store_mem::MemStore;
 
 use crate::hex::block;
 use crate::support::{
-    name, obs_at, reference_obs, registry_enrolling, sealed, signer, stored, FlakyStore,
+    name, obs_at, open_link, reference_obs, registry_enrolling, sealed, signer, stored, FlakyStore,
     REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
@@ -61,12 +61,7 @@ fn reference_id() -> OpId {
 #[test]
 fn a_valid_obs_frame_is_inserted_and_published_without_relay() {
     let mut engine = receiver();
-    engine
-        .handle(Event::LinkUp {
-            link: LinkId(1),
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LinkId(1));
     let output = receive(&mut engine, reference_frame(), REFERENCE_MS);
     assert_eq!(
         output,

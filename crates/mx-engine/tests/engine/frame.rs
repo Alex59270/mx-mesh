@@ -2,8 +2,9 @@ use mx_core::{AuthorFingerprint, CodecError, Envelope, Hlc, ParentPrefix, ShortN
 use mx_crypto::{author_fingerprint, name_short_id, sign_custody_ack, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
-    encode_frame_body, encode_name_hint_frame, encode_parents_request_frame, FrameBody, FrameError,
-    NameHint, NameHintError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
+    encode_frame_body, encode_name_hint_frame, encode_parents_request_frame,
+    encode_registry_fingerprint_frame, FrameBody, FrameError, NameHint, NameHintError,
+    ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };
 use mx_ports::{Frame, Signer};
 
@@ -322,6 +323,89 @@ fn a_request_exposes_its_sorted_references_and_fits_a_budget_of_exactly_its_size
     );
 }
 
+fn reference_fingerprint() -> mx_registry::RegistryFingerprint {
+    crate::support::registry_enrolling(&[crate::support::signer(REFERENCE_SEED).public_key()])
+        .fingerprint()
+}
+
+#[test]
+fn the_registry_fingerprint_frame_of_the_document_is_encoded_and_decoded_byte_for_byte() {
+    let fingerprint = reference_fingerprint();
+    let bytes = block("trame-empreinte-registre");
+    assert_eq!(bytes.len(), 35);
+    assert_eq!(
+        encode_registry_fingerprint_frame(&fingerprint, 200).map(|frame| frame.bytes),
+        Ok(bytes.clone())
+    );
+    assert_eq!(
+        decode_frame(&Frame { bytes }),
+        Ok(FrameBody::RegistryFingerprint(fingerprint))
+    );
+}
+
+#[test]
+fn a_registry_fingerprint_frame_is_refused_one_byte_beyond_the_budget() {
+    let fingerprint = reference_fingerprint();
+    let len = block("trame-empreinte-registre").len();
+    assert_eq!(
+        encode_registry_fingerprint_frame(&fingerprint, len - 1),
+        Err(FrameError::TooLarge {
+            len,
+            budget: len - 1
+        })
+    );
+    assert_eq!(
+        encode_registry_fingerprint_frame(&fingerprint, len).map(|frame| frame.bytes.len()),
+        Ok(len)
+    );
+}
+
+#[test]
+fn malformed_registry_fingerprint_frames_are_refused() {
+    let valid = block("trame-empreinte-registre");
+    let mut trailing = valid.clone();
+    trailing.push(0x00);
+    let mut truncated = valid.clone();
+    truncated.pop();
+    let short_body = [&[0x05, 0x58, 0x1f][..], &[0x11; 31][..]].concat();
+    let empty_body = vec![0x05, 0x40];
+    let long_body = [&[0x05, 0x58, 0x21][..], &[0x11; 33][..]].concat();
+    let non_canonical = [&[0x05, 0x59, 0x00, 0x20][..], &[0x11; 32][..]].concat();
+    let wrong_type = [&[0x05, 0x80][..]].concat();
+    let cases = [
+        vec![0x05],
+        trailing,
+        truncated,
+        short_body,
+        empty_body,
+        long_body,
+        non_canonical,
+        wrong_type,
+    ];
+    for bytes in cases {
+        assert_eq!(
+            decode_frame(&Frame {
+                bytes: bytes.clone()
+            }),
+            Err(FrameError::MalformedFingerprint),
+            "{bytes:02x?}"
+        );
+    }
+}
+
+#[test]
+fn a_composite_frame_carries_the_registry_fingerprint_element() {
+    let fingerprint = reference_fingerprint();
+    let frame = encode_registry_fingerprint_frame(&fingerprint, 200).expect("tient");
+    let body = frame.bytes.get(1..).expect("étiquette");
+    assert_eq!(
+        decode_frame(&composite(&[(0x05, body)])),
+        Ok(FrameBody::Composite(vec![FrameBody::RegistryFingerprint(
+            fingerprint
+        )]))
+    );
+}
+
 fn composite_item(tag: u8, body: &[u8]) -> Vec<u8> {
     let len = u16::try_from(body.len()).expect("corps court");
     let mut item = vec![tag];
@@ -387,6 +471,7 @@ fn encode_frame_body_round_trips_every_element_type() {
     let request = request(&[0x11], &[]);
     let entity = name(REFERENCE_NAME);
     let hint = NameHint::new(name_short_id(&entity), entity).expect("indice cohérent");
+    let fingerprint = reference_fingerprint();
     let frames = [
         encode_envelope_frame(&envelope, 400).expect("tient"),
         encode_compressed_frame(
@@ -398,6 +483,7 @@ fn encode_frame_body_round_trips_every_element_type() {
         tagged(&compressed_proof.encode()),
         encode_parents_request_frame(&request, 400).expect("tient"),
         encode_name_hint_frame(&hint, 400).expect("tient"),
+        encode_registry_fingerprint_frame(&fingerprint, 400).expect("tient"),
     ];
     for frame in frames {
         let body = decode_frame(&frame).expect("trame valide");

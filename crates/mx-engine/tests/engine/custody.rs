@@ -11,18 +11,18 @@ use mx_crypto::{
 };
 use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
-    decode_frame, encode_custody_ack_frame, encode_envelope_frame, encode_frame_body, Action,
-    Engine, EngineConfig, Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId, Output,
-    RetransmitBudget, VerifsPerTick,
+    decode_frame, encode_custody_ack_frame, encode_envelope_frame, encode_frame_body,
+    encode_registry_fingerprint_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
+    FrameError, Ingestion, LinkId, Output, RetransmitBudget, VerifsPerTick,
 };
 use mx_ports::{CustodyPolicy, Frame, LocalWrite, Signer, Store};
-use mx_registry::Registry;
+use mx_registry::{Registry, RegistryFingerprint};
 use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, obs_at, read_sent_all, registry_enrolling, revocation_op, sealed, set,
-    signer, state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
+    enrolment_op, name, obs_at, open_link, open_link_at, read_sent_all, registry_enrolling,
+    revocation_op, sealed, set, signer, state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
 #[derive(Debug)]
@@ -325,12 +325,7 @@ fn guardian_engine(seed: [u8; 32], policy: StaticPolicy) -> TestEngine {
         policy,
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LINK);
     engine
 }
 
@@ -778,18 +773,8 @@ fn retransmission_keeps_the_operations_own_priority() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
         config,
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
-    engine
-        .handle(Event::LinkUp {
-            link: LINK2,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), UnixMillis(0));
+    open_link_at(&mut engine, LINK2, NodeId(key(G2_SEED).0), UnixMillis(0));
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G2_SEED);
     let routine = write_state_with_priority(&mut engine, STATE, 1, Priority::Routine);
@@ -828,12 +813,7 @@ fn retransmission_is_suspended_without_an_open_link_and_restarts_at_minimum_on_l
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
         EngineConfig::default(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), UnixMillis(0));
     register_peer(&mut engine, LINK, G1_SEED);
     let id = write_state(&mut engine, STATE, 1);
     let initial = tick_at(&mut engine, NOW);
@@ -850,12 +830,7 @@ fn retransmission_is_suspended_without_an_open_link_and_restarts_at_minimum_on_l
     );
 
     let reopen = UnixMillis(down.0 + 5_000);
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: reopen,
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), reopen);
     let just_up = tick_at(&mut engine, reopen);
     assert!(
         sends_by_link(&just_up).is_empty(),
@@ -880,18 +855,8 @@ fn retransmission_only_targets_open_links_toward_pending_guardians() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
         EngineConfig::default(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
-    engine
-        .handle(Event::LinkUp {
-            link: LINK2,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), UnixMillis(0));
+    open_link_at(&mut engine, LINK2, NodeId(key(G3_SEED).0), UnixMillis(0));
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G3_SEED);
     let id = write_state(&mut engine, STATE, 1);
@@ -906,12 +871,7 @@ fn retransmission_only_targets_open_links_toward_pending_guardians() {
     );
 
     register_peer_at(&mut engine, LINK3, G2_SEED, at);
-    engine
-        .handle(Event::LinkUp {
-            link: LINK3,
-            now: at,
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK3, NodeId(key(G2_SEED).0), at);
     let _ = tick_at(&mut engine, at);
     let before = tick_at(&mut engine, UnixMillis(at.0 + 999));
     assert!(sends_by_link(&before).is_empty());
@@ -948,12 +908,7 @@ fn retransmissions_beyond_the_tick_window_budget_wait_for_the_next_window() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
         config,
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), UnixMillis(0));
     register_peer(&mut engine, LINK, G1_SEED);
     let routine = write_state_with_priority(&mut engine, STATE, 1, Priority::Routine);
     let immediate = write_state_with_priority(&mut engine, OTHER_STATE, 2, Priority::Immediate);
@@ -995,18 +950,13 @@ fn a_guardian_never_retransmits_operations_it_guards() {
         policy_with_retransmit(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2, 1_000, 4_000, 7),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
     );
-    guardian
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
-    guardian
-        .handle(Event::LinkUp {
-            link: LINK2,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(
+        &mut guardian,
+        LINK,
+        NodeId(key(AUTHOR_SEED).0),
+        UnixMillis(0),
+    );
+    open_link_at(&mut guardian, LINK2, NodeId(key(G2_SEED).0), UnixMillis(0));
     register_peer(&mut guardian, LINK2, G2_SEED);
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
     let received = guardian
@@ -1046,12 +996,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         EngineConfig::default(),
         policy,
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G2_SEED).0), UnixMillis(0));
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
     let id = mx_crypto::op_id(&state);
     let received = engine
@@ -1075,6 +1020,68 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
 }
 
 #[test]
+fn a_flash_retransmission_during_bootstrap_is_sent_after_mx() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 1_000, 4_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
+        config,
+    );
+    let state_id = write_state_with_priority(&mut engine, STATE, 1, Priority::Flash);
+
+    let enrolment = enrolment_op(&key(G4_SEED), 1_000);
+    let enrolment_id = mx_crypto::op_id(&enrolment);
+    let fed = engine
+        .handle(Event::FrameReceived {
+            from: LinkId(9),
+            peer: NodeId([0; 32]),
+            frame: encode_envelope_frame(&sealed(&enrolment, ADMIN_SEED), 400).expect("tient"),
+            now: NOW,
+        })
+        .expect("réception de l'enrôlement");
+    assert!(matches!(
+        fed.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    let _ = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    register_peer(&mut engine, LINK, G1_SEED);
+    let at = UnixMillis(NOW.0 + 2_000);
+    let advanced = tick_at(&mut engine, at);
+    assert!(
+        sends_by_link(&advanced).is_empty(),
+        "lien en amorçage : rien n'est émis"
+    );
+
+    let peer_fingerprint = RegistryFingerprint::new([0xab; 32]);
+    let fingerprint_frame =
+        encode_registry_fingerprint_frame(&peer_fingerprint, 400).expect("tient");
+    let released = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(key(G1_SEED).0),
+            frame: fingerprint_frame,
+            now: at,
+        })
+        .expect("empreinte du voisin");
+    let mx_entity = mx_registry::key_entity_name("t1", &key(G4_SEED)).expect("nom");
+    let sent = sent_operations(&engine, &released, &[STATE, mx_entity.as_str()]);
+    assert_eq!(sent.len(), 2, "enrôlement _mx puis état");
+    assert_eq!(sent[0].0, LINK);
+    assert_eq!(sent[0].1, enrolment_id);
+    assert_eq!(sent[0].2, Priority::Flash);
+    assert_eq!(sent[1].1, state_id);
+    assert_eq!(sent[1].2, Priority::Flash);
+}
+
+#[test]
 fn class_0_budget_sends_to_both_guardians_in_two_windows() {
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
@@ -1082,18 +1089,8 @@ fn class_0_budget_sends_to_both_guardians_in_two_windows() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
         EngineConfig::class_0(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: NOW,
-        })
-        .expect("LinkUp");
-    engine
-        .handle(Event::LinkUp {
-            link: LINK2,
-            now: NOW,
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
+    open_link_at(&mut engine, LINK2, NodeId(key(G2_SEED).0), NOW);
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G2_SEED);
     let id = write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
@@ -1154,18 +1151,8 @@ fn a_budget_window_can_admit_several_sends_that_fit() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
         config,
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: NOW,
-        })
-        .expect("LinkUp");
-    engine
-        .handle(Event::LinkUp {
-            link: LINK2,
-            now: NOW,
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
+    open_link_at(&mut engine, LINK2, NodeId(key(G2_SEED).0), NOW);
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G2_SEED);
     let id = write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
@@ -1191,18 +1178,8 @@ fn a_tiny_budget_never_starves_both_guardians() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
         config,
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: NOW,
-        })
-        .expect("LinkUp");
-    engine
-        .handle(Event::LinkUp {
-            link: LINK2,
-            now: NOW,
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
+    open_link_at(&mut engine, LINK2, NodeId(key(G2_SEED).0), NOW);
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G2_SEED);
     let id = write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
@@ -1226,12 +1203,7 @@ fn a_host_waking_only_at_next_deadline_retransmits() {
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
         EngineConfig::default(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: NOW,
-        })
-        .expect("LinkUp");
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
     register_peer(&mut engine, LINK, G1_SEED);
     let id = write_state(&mut engine, STATE, 1);
     let initial = tick_at(&mut engine, NOW);

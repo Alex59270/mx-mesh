@@ -151,7 +151,7 @@ impl Simulation {
     ///
     /// [`SimError`] si le registre refuse un enrôlement.
     pub fn new(seed: u64, nodes: usize) -> Result<Self, SimError> {
-        Self::build(seed, nodes, None, EngineConfig::default())
+        Self::build(seed, nodes, None, EngineConfig::default(), &[])
     }
 
     /// Comme [`Simulation::new`], avec les réglages `config` pour chaque moteur.
@@ -160,7 +160,7 @@ impl Simulation {
     ///
     /// [`SimError::Registry`] si le registre refuse un enrôlement.
     pub fn with_config(seed: u64, nodes: usize, config: EngineConfig) -> Result<Self, SimError> {
-        Self::build(seed, nodes, None, config)
+        Self::build(seed, nodes, None, config, &[])
     }
 
     /// Comme [`Simulation::new`], mais le nœud `administrator` signe avec la clé de
@@ -179,7 +179,41 @@ impl Simulation {
         if administrator >= nodes {
             return Err(SimError::NoSuchNode(administrator));
         }
-        Self::build(seed, nodes, Some(administrator), EngineConfig::default())
+        Self::build(
+            seed,
+            nodes,
+            Some(administrator),
+            EngineConfig::default(),
+            &[],
+        )
+    }
+
+    /// Comme [`Simulation::with_administrator`], mais les nœuds de `stale` n'ont que l'ancre
+    /// dans leur registre : ils apprennent les enrôlements à la connexion.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `administrator` ou un nœud de `stale` n'existe pas ;
+    /// [`SimError::Registry`] si un registre refuse un enrôlement.
+    pub fn with_administrator_and_stale(
+        seed: u64,
+        nodes: usize,
+        administrator: usize,
+        stale: &[usize],
+    ) -> Result<Self, SimError> {
+        if administrator >= nodes {
+            return Err(SimError::NoSuchNode(administrator));
+        }
+        if let Some(&missing) = stale.iter().find(|&&node| node >= nodes) {
+            return Err(SimError::NoSuchNode(missing));
+        }
+        Self::build(
+            seed,
+            nodes,
+            Some(administrator),
+            EngineConfig::default(),
+            stale,
+        )
     }
 
     fn build(
@@ -187,6 +221,7 @@ impl Simulation {
         nodes: usize,
         administrator: Option<usize>,
         config: EngineConfig,
+        stale: &[usize],
     ) -> Result<Self, SimError> {
         let mut rng = SplitMix64::new(seed);
         let admin_seed = seed_from(&mut rng);
@@ -209,10 +244,12 @@ impl Simulation {
             .map(|(_, key)| enrolment(&admin, key))
             .collect::<Result<Vec<_>, _>>()?;
         let mut built = Vec::with_capacity(nodes);
-        for (signer, key) in signers.into_iter().zip(keys) {
+        for (index, (signer, key)) in signers.into_iter().zip(keys).enumerate() {
             let mut registry = Registry::new(THEATRE, [admin.public_key()])?;
-            for op in &enrolments {
-                registry.admit(op)?;
+            if !stale.contains(&index) {
+                for op in &enrolments {
+                    registry.admit(op)?;
+                }
             }
             built.push(Node {
                 engine: Engine::new(

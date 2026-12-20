@@ -8,7 +8,7 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, registry_enrolling, sealed, set, signer, stored, REFERENCE_HLC, REFERENCE_SEED,
+    name, open_link, registry_enrolling, sealed, set, signer, stored, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -37,12 +37,7 @@ fn node(seed: [u8; 32]) -> TestEngine {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine
-        .handle(Event::LinkUp {
-            link: LINK,
-            now: UnixMillis(0),
-        })
-        .expect("LinkUp");
+    open_link(&mut engine, LINK);
     engine
 }
 
