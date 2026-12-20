@@ -141,4 +141,15 @@ mod tests {
         ];
         assert_eq!(domain_hash("a", &[b"b", b"c"]), expected);
     }
+
+    #[test]
+    fn the_registry_fingerprint_hashes_the_context_and_the_canonical_bytes() {
+        let expected: [u8; 32] = [
+            0x99, 0x7d, 0x08, 0xbd, 0x3d, 0xf7, 0x1c, 0x64, 0x8c, 0xbc, 0x82, 0x5e, 0x06, 0x5e,
+            0x86, 0x38, 0xa4, 0x38, 0x62, 0xac, 0x75, 0x2b, 0x45, 0x0f, 0xd9, 0x25, 0x30, 0x3d,
+            0x88, 0x72, 0x76, 0x89,
+        ];
+        assert_eq!(registry_fingerprint(b"abc"), expected);
+        assert_ne!(registry_fingerprint(b"abc"), registry_fingerprint(b"abd"));
+    }
 }
