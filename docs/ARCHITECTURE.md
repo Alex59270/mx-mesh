@@ -291,7 +291,14 @@ pub trait Store {
         -> Result<Vec<SyncKey>, StoreError>; // parcours ordonné pour la réconciliation
 }
 
-pub trait Scheduler { // une instance par lien
+pub enum Outgoing { // D-167 : chaque variante porte sa priorité (méthode priority())
+    Operation { meta: OpMeta, bytes: Vec<u8> }, // priorité de meta
+    CustodyAck { priority: Priority, bytes: Vec<u8> },
+    ParentRequest { priority: Priority, bytes: Vec<u8> },
+    NameHint { priority: Priority, bytes: Vec<u8> },
+}
+
+pub trait Scheduler { // une instance par lien ; range tous les Outgoing en priorité stricte
     fn enqueue(&mut self, item: Outgoing);
     fn promote(&mut self, id: &OpId, to: Priority); // héritage de priorité (D-013)
     fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame>;
@@ -299,7 +306,11 @@ pub trait Scheduler { // une instance par lien
 
 pub trait CustodyPolicy {
     fn take_custody(&mut self, op: &OpMeta, from: &NodeId, now: Millis) -> bool;
-    fn on_ack(&mut self, op: &OpId, by: &NodeId);
+    fn on_ack(&mut self, op: &OpId, by: &NodeId); // proche en proche
+    fn is_secured(&self, op: &OpId) -> bool; // k gardiens distincts de l'auteur (D-054, D-164)
+    fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc); // accusé de garde
+    fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId>;
+    // rend les opérations redevenues non sécurisées ; un accusé postérieur à l'horizon ne compte pas
     fn due_for_retransmit(&mut self, now: Millis) -> Vec<OpId>;
 }
 
@@ -340,8 +351,18 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   `mx-core` créerait un cycle avec `mx-ports`, et le format, qui définit `OpId`, n'a
   qu'une implémentation légitime. L'encodage devient des fonctions de `mx-core`.
 
+- `Outgoing` est une énumération (D-167) : opération, accusé de garde, demande de parents,
+  `NameHint`. `Scheduler` garde sa forme et range tous ces éléments dans la trame composite ;
+  la priorité vit à ce seul endroit (D-163).
+- `CustodyPolicy` reçoit les accusés de garde (D-167, D-164) : `is_secured`,
+  `on_custody_ack` et `on_guardian_revoked`. Le moteur vérifie la signature de l'accusé et
+  l'autorisation du gardien avant d'appeler le port ; le port tient le compte par gardien,
+  leur HLC et l'horizon de révocation de chacun. `on_ack` reste l'acquittement de proche en
+  proche.
+
 Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
-en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy` en tranche 5,
+en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy`
+en tranche 5, livrée par D-167 ;
 suppression dans `Store` en tranche 7). `Transport` ne change pas pour les multi-liens :
 une instance par lien, et c'est le moteur qui porte l'identifiant de lien dès la tranche 3.
 
