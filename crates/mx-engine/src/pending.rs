@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
-use mx_core::{Millis, OpId, UnixMillis, VerifiedOp};
+use mx_core::{splitmix64, Millis, OpId, UnixMillis, VerifiedOp};
 use mx_crypto::EnvelopeDigest;
 use mx_ports::Frame;
 
@@ -420,14 +420,6 @@ struct Retry {
 
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 
-/// Générateur SplitMix64 : fonction pure de son état, sans hasard propre au cœur.
-fn splitmix64(state: u64) -> u64 {
-    let mut z = state.wrapping_add(GOLDEN);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
 enum Step {
     Idle,
     Resend(ParentRequestEmission),
@@ -633,12 +625,6 @@ mod tests {
             })
             .collect();
         assert_ne!(dues[0], dues[1]);
-    }
-
-    #[test]
-    fn splitmix64_matches_the_reference_sequence() {
-        assert_eq!(splitmix64(0), 0xE220_A839_7B1D_CDAF);
-        assert_eq!(splitmix64(GOLDEN), 0x6E78_9E6A_A1B9_65F4);
     }
 
     #[test]

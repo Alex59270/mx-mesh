@@ -374,6 +374,12 @@ impl CustodyPolicy for CountingCustody {
     fn due_for_retransmit(&mut self, _now: Millis) -> Vec<OpId> {
         Vec::new()
     }
+
+    fn pending_guardians(&self, _op: &OpId) -> Vec<NodeId> {
+        Vec::new()
+    }
+
+    fn on_link_up(&mut self, _peer: &NodeId, _now: Millis) {}
 }
 
 #[test]
@@ -388,4 +394,7 @@ fn custody_policy_exposes_secured_ack_and_revocation_as_an_object() {
         policy.on_guardian_revoked(&NodeId([3; 32]), Hlc::default()),
         Vec::<OpId>::new()
     );
+    assert_eq!(policy.pending_guardians(&op), Vec::<NodeId>::new());
+    assert_eq!(policy.next_retransmit_deadline(), None);
+    policy.on_link_up(&NodeId([3; 32]), Millis(0));
 }

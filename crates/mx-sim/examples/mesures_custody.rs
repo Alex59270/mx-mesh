@@ -72,7 +72,10 @@ fn node(seed: [u8; 32], guardians: &[PublicKey], registry: Registry, links: &[Li
     );
     for link in links {
         engine
-            .handle(Event::LinkUp { link: *link })
+            .handle(Event::LinkUp {
+                link: *link,
+                now: NOW,
+            })
             .expect("LinkUp");
     }
     engine

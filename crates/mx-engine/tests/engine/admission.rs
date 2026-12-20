@@ -33,7 +33,12 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         mx_custody::StaticPolicy::unsecured(),
     );
     for link in [LinkId(1), LinkId(2)] {
-        engine.handle(Event::LinkUp { link }).expect("LinkUp");
+        engine
+            .handle(Event::LinkUp {
+                link,
+                now: UnixMillis(0),
+            })
+            .expect("LinkUp");
     }
     engine
 }

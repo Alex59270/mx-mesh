@@ -40,7 +40,10 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
         mx_custody::StaticPolicy::unsecured(),
     );
     engine
-        .handle(Event::LinkUp { link: ORIGIN })
+        .handle(Event::LinkUp {
+            link: ORIGIN,
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     engine
 }
@@ -453,10 +456,16 @@ fn holding(ops: &[Operation], frame_budget: usize) -> TestEngine {
         mx_custody::StaticPolicy::unsecured(),
     );
     engine
-        .handle(Event::LinkUp { link: LinkId(3) })
+        .handle(Event::LinkUp {
+            link: LinkId(3),
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     engine
-        .handle(Event::LinkUp { link: ORIGIN })
+        .handle(Event::LinkUp {
+            link: ORIGIN,
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     for op in ops {
         deliver(&mut engine, form_0(op, REFERENCE_SEED));

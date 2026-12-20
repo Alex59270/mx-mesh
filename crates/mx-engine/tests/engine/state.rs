@@ -204,7 +204,10 @@ fn with_four_known_heads_the_write_is_a_cascade_of_at_most_three_parents_ending_
 fn a_cascade_publishes_only_the_write_and_sends_each_operation_in_causal_order() {
     let (mut engine, _) = with_four_heads();
     engine
-        .handle(Event::LinkUp { link: LinkId(1) })
+        .handle(Event::LinkUp {
+            link: LinkId(1),
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     let output = write(&mut engine, 9);
     let publishes: Vec<&Action> = output

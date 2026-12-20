@@ -37,7 +37,12 @@ fn node(seed: [u8; 32]) -> TestEngine {
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
-    engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: UnixMillis(0),
+        })
+        .expect("LinkUp");
     engine
 }
 

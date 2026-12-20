@@ -1,16 +1,26 @@
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
-use mx_core::{Hlc, Millis, NodeId, OpId, OpMeta, ParentPrefix, Priority, MAX_CUSTODY_PREFIXES};
+use mx_core::{
+    Hlc, Millis, NodeId, OpId, OpMeta, ParentPrefix, Priority, UnixMillis, MAX_CUSTODY_PREFIXES,
+};
 use mx_ports::CustodyPolicy;
 
 use crate::engine::LinkId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DeferredSend {
+    pub(crate) op: OpId,
+    pub(crate) link: LinkId,
+}
 
 #[derive(Debug)]
 pub(crate) struct CustodyState<C> {
     policy: C,
     reported: BTreeSet<OpId>,
     pending: BTreeMap<LinkId, AckBatch>,
+    deferred: VecDeque<DeferredSend>,
+    deferred_at: Option<UnixMillis>,
 }
 
 #[derive(Debug)]
@@ -25,6 +35,8 @@ impl<C: CustodyPolicy> CustodyState<C> {
             policy,
             reported: BTreeSet::new(),
             pending: BTreeMap::new(),
+            deferred: VecDeque::new(),
+            deferred_at: None,
         }
     }
 
@@ -39,6 +51,57 @@ impl<C: CustodyPolicy> CustodyState<C> {
     pub(crate) fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc) -> bool {
         self.policy.on_custody_ack(op, guardian, hlc);
         self.policy.is_secured(op) && self.reported.insert(*op)
+    }
+
+    pub(crate) fn pending_guardians(&self, op: &OpId) -> Vec<NodeId> {
+        self.policy.pending_guardians(op)
+    }
+
+    pub(crate) fn on_link_up(&mut self, neighbor: &NodeId, now: Millis) {
+        self.policy.on_link_up(neighbor, now);
+    }
+
+    pub(crate) fn next_retransmit_deadline(&self) -> Option<Millis> {
+        self.policy.next_retransmit_deadline()
+    }
+
+    pub(crate) fn due_ops(&mut self, now: Millis) -> Vec<OpId> {
+        self.policy.due_for_retransmit(now)
+    }
+
+    pub(crate) fn take_deferred_sends(&mut self) -> Vec<DeferredSend> {
+        self.deferred_at = None;
+        core::mem::take(&mut self.deferred).into_iter().collect()
+    }
+
+    pub(crate) fn defer_sends(
+        &mut self,
+        sends: impl IntoIterator<Item = DeferredSend>,
+        at: UnixMillis,
+    ) {
+        let mut deferred = false;
+        for send in sends {
+            self.deferred.push_back(send);
+            deferred = true;
+        }
+        if deferred {
+            self.deferred_at = Some(at);
+        }
+    }
+
+    pub(crate) fn deferred_deadline(&self) -> Option<UnixMillis> {
+        if self.deferred.is_empty() {
+            None
+        } else {
+            self.deferred_at
+        }
+    }
+
+    pub(crate) fn drop_deferred_for_link(&mut self, link: LinkId) {
+        self.deferred.retain(|send| send.link != link);
+        if self.deferred.is_empty() {
+            self.deferred_at = None;
+        }
     }
 
     pub(crate) fn queue_ack(
@@ -117,5 +180,32 @@ mod tests {
         assert_eq!(prefixes.len(), 5);
         assert_eq!(priority, Priority::Flash);
         assert!(state.take_pending_acks().is_empty());
+    }
+
+    #[test]
+    fn dropping_deferred_sends_for_a_link_keeps_the_other_links() {
+        let op = OpId([1; 32]);
+        let link_a = LinkId(1);
+        let link_b = LinkId(2);
+        let mut state = CustodyState::new(StaticPolicy::unsecured());
+        state.defer_sends(
+            [
+                DeferredSend { op, link: link_a },
+                DeferredSend { op, link: link_b },
+            ],
+            UnixMillis(100),
+        );
+        assert_eq!(state.deferred_deadline(), Some(UnixMillis(100)));
+        state.drop_deferred_for_link(link_a);
+        assert_eq!(
+            state.take_deferred_sends(),
+            vec![DeferredSend { op, link: link_b }]
+        );
+        assert_eq!(state.deferred_deadline(), None);
+
+        state.defer_sends([DeferredSend { op, link: link_b }], UnixMillis(200));
+        state.drop_deferred_for_link(link_b);
+        assert!(state.take_deferred_sends().is_empty());
+        assert_eq!(state.deferred_deadline(), None);
     }
 }

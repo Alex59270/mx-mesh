@@ -74,7 +74,10 @@ fn observed(engine: &TestEngine, frame: &Frame) -> Sent {
 fn linked() -> TestEngine {
     let mut engine = node();
     engine
-        .handle(Event::LinkUp { link: LinkId(1) })
+        .handle(Event::LinkUp {
+            link: LinkId(1),
+            now: UnixMillis(0),
+        })
         .expect("LinkUp");
     engine
 }
