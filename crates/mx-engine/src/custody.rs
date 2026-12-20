@@ -181,4 +181,31 @@ mod tests {
         assert_eq!(priority, Priority::Flash);
         assert!(state.take_pending_acks().is_empty());
     }
+
+    #[test]
+    fn dropping_deferred_sends_for_a_link_keeps_the_other_links() {
+        let op = OpId([1; 32]);
+        let link_a = LinkId(1);
+        let link_b = LinkId(2);
+        let mut state = CustodyState::new(StaticPolicy::unsecured());
+        state.defer_sends(
+            [
+                DeferredSend { op, link: link_a },
+                DeferredSend { op, link: link_b },
+            ],
+            UnixMillis(100),
+        );
+        assert_eq!(state.deferred_deadline(), Some(UnixMillis(100)));
+        state.drop_deferred_for_link(link_a);
+        assert_eq!(
+            state.take_deferred_sends(),
+            vec![DeferredSend { op, link: link_b }]
+        );
+        assert_eq!(state.deferred_deadline(), None);
+
+        state.defer_sends([DeferredSend { op, link: link_b }], UnixMillis(200));
+        state.drop_deferred_for_link(link_b);
+        assert!(state.take_deferred_sends().is_empty());
+        assert_eq!(state.deferred_deadline(), None);
+    }
 }
