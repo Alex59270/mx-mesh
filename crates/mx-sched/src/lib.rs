@@ -323,7 +323,6 @@ impl LinkScheduler {
                 routine_bytes = routine_bytes.saturating_add(wire_len);
             }
         }
-        let routine_bytes = routine_bytes.min(frame_bytes);
         let high_bytes = frame_bytes.saturating_sub(routine_bytes);
         let high = i64::try_from(high_bytes).unwrap_or(i64::MAX);
         let routine = i64::try_from(routine_bytes).unwrap_or(i64::MAX);

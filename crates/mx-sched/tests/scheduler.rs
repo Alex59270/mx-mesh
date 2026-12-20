@@ -707,6 +707,55 @@ fn an_oversized_head_does_not_block_the_following_items() {
     }
 }
 
+#[test]
+fn single_routine_frames_are_accounted_with_their_actual_wire_bytes() {
+    let mut sched = scheduler(25);
+    for id in 0..20_u32 {
+        sched.enqueue(operation(
+            Priority::Flash,
+            &format!("/t1/c42/state/track/f{id}"),
+            240,
+            147,
+        ));
+        sched.enqueue(operation(
+            Priority::Routine,
+            &format!("/t1/c42/state/track/r{id}"),
+            1,
+            97,
+        ));
+    }
+    let markers: Vec<Vec<u8>> = (0..4)
+        .map(|_| bodies(&sched.next_frame(200).expect("trame")))
+        .collect();
+    assert_eq!(markers, vec![vec![240], vec![1], vec![240], vec![1]]);
+}
+
+#[test]
+fn composite_frames_are_accounted_with_their_actual_wire_bytes() {
+    let mut sched = scheduler(5);
+    for id in 0..400_u32 {
+        sched.enqueue(operation(
+            Priority::Flash,
+            &format!("/t1/c42/state/track/f{id}"),
+            240,
+            15,
+        ));
+        sched.enqueue(operation(
+            Priority::Routine,
+            &format!("/t1/c42/state/track/r{id}"),
+            1,
+            1,
+        ));
+    }
+    let markers: Vec<Vec<u8>> = (0..4)
+        .map(|_| bodies(&sched.next_frame(200).expect("trame")))
+        .collect();
+    assert_eq!(
+        markers,
+        vec![vec![240; 8], vec![1; 8], vec![240; 8], vec![240; 8],]
+    );
+}
+
 proptest! {
     #[test]
     fn every_frame_respects_the_budget_and_preserves_queued_items(
