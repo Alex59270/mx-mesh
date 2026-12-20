@@ -38,9 +38,10 @@ pub(crate) fn frame_priority(body: &FrameBody) -> Priority {
             .map(|entry| entry.priority())
             .fold(Priority::Routine, Priority::max),
         FrameBody::CompressedProof(proof) => proof.entry().priority(),
-        FrameBody::ParentsRequest(_) | FrameBody::CustodyAck(_) | FrameBody::Composite(_) => {
-            Priority::Routine
-        }
+        FrameBody::ParentsRequest(_)
+        | FrameBody::CustodyAck(_)
+        | FrameBody::NameHint(_)
+        | FrameBody::Composite(_) => Priority::Routine,
     }
 }
 
@@ -142,8 +143,10 @@ mod tests {
     use alloc::vec;
 
     use mx_core::{DataClass, EntityName, Hlc, OpId, OpMeta, Priority, PublicKey};
+    use mx_crypto::name_short_id;
 
     use super::*;
+    use crate::frame::NameHint;
 
     fn operation(id_byte: u8, body_len: usize) -> Outgoing {
         let entity: EntityName = "/t1/c42/state/track/a".parse().expect("nom conforme");
@@ -164,6 +167,16 @@ mod tests {
 
     fn fresh_queue() -> AnswerQueue {
         AnswerQueue::new(NonZeroUsize::new(200).expect("capacité non nulle"))
+    }
+
+    #[test]
+    fn a_name_hint_body_has_routine_priority() {
+        let entity: EntityName = "/t1/c42/obs/track/a".parse().expect("nom conforme");
+        let hint = NameHint::new(name_short_id(&entity), entity).expect("indice cohérent");
+        assert_eq!(
+            frame_priority(&FrameBody::NameHint(hint)),
+            Priority::Routine
+        );
     }
 
     #[test]

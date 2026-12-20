@@ -1,14 +1,14 @@
 use mx_core::{AuthorFingerprint, CodecError, Envelope, Hlc, ParentPrefix, ShortNameId};
-use mx_crypto::{author_fingerprint, sign_custody_ack, Ed25519Signer};
+use mx_crypto::{author_fingerprint, name_short_id, sign_custody_ack, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
-    encode_frame_body, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
-    MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
+    encode_frame_body, encode_name_hint_frame, encode_parents_request_frame, FrameBody, FrameError,
+    NameHint, NameHintError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };
 use mx_ports::{Frame, Signer};
 
 use crate::hex::block;
-use crate::support::{reference_obs, sealed, REFERENCE_SEED};
+use crate::support::{name, reference_obs, sealed, REFERENCE_NAME, REFERENCE_SEED};
 
 #[test]
 fn the_envelope_frame_of_the_document_is_the_tag_then_the_unit_envelope() {
@@ -385,6 +385,8 @@ fn encode_frame_body_round_trips_every_element_type() {
     let proof = mx_crypto::seal_batch_proof(&[reference_obs()], 0, &signer).expect("preuve");
     let compressed_proof = mx_crypto::compress_proof(&proof).expect("compressible");
     let request = request(&[0x11], &[]);
+    let entity = name(REFERENCE_NAME);
+    let hint = NameHint::new(name_short_id(&entity), entity).expect("indice cohérent");
     let frames = [
         encode_envelope_frame(&envelope, 400).expect("tient"),
         encode_compressed_frame(
@@ -395,6 +397,7 @@ fn encode_frame_body_round_trips_every_element_type() {
         tagged(&compressed_batch.encode()),
         tagged(&compressed_proof.encode()),
         encode_parents_request_frame(&request, 400).expect("tient"),
+        encode_name_hint_frame(&hint, 400).expect("tient"),
     ];
     for frame in frames {
         let body = decode_frame(&frame).expect("trame valide");
@@ -416,4 +419,174 @@ fn encode_frame_body_round_trips_every_element_type() {
         encode_frame_body(&FrameBody::Composite(Vec::new()), 200),
         Err(FrameError::NestedComposite)
     );
+}
+
+fn reference_name_hint() -> NameHint {
+    let entity = name(REFERENCE_NAME);
+    NameHint::new(name_short_id(&entity), entity).expect("indice cohérent")
+}
+
+fn raw_hint_body(short: &[u8], entity: &str) -> Vec<u8> {
+    mx_core::Value::Array(vec![
+        mx_core::Value::Bytes(short.to_vec()),
+        mx_core::Value::Text(entity.to_owned()),
+    ])
+    .encode()
+    .expect("CBOR")
+}
+
+#[test]
+fn the_name_hint_of_the_document_is_encoded_and_decoded_byte_for_byte() {
+    let hint = reference_name_hint();
+    assert_eq!(
+        hint.short(),
+        ShortNameId([0xf1, 0x51, 0xff, 0x93, 0x25, 0xf1, 0xea, 0xe6])
+    );
+    assert_eq!(hint.name(), &name(REFERENCE_NAME));
+    let bytes = block("trame-indice-nom");
+    assert_eq!(bytes.len(), 34);
+    assert_eq!(
+        encode_name_hint_frame(&hint, 200).map(|frame| frame.bytes),
+        Ok(bytes.clone())
+    );
+    assert_eq!(
+        decode_frame(&Frame { bytes }),
+        Ok(FrameBody::NameHint(hint))
+    );
+}
+
+#[test]
+fn name_hint_frames_round_trip_in_simple_and_composite_frames() {
+    let short_name = name(REFERENCE_NAME);
+    let long_name = name("/t1/c42/obs/track/1234567890123456789012");
+    for (entity, expected_len) in [(short_name, 34), (long_name, 53)] {
+        let hint = NameHint::new(name_short_id(&entity), entity).expect("indice cohérent");
+        let frame = encode_name_hint_frame(&hint, 200).expect("tient");
+        assert_eq!(frame.bytes.len(), expected_len);
+        assert_eq!(decode_frame(&frame), Ok(FrameBody::NameHint(hint.clone())));
+        assert_eq!(
+            encode_name_hint_frame(&hint, expected_len - 1),
+            Err(FrameError::TooLarge {
+                len: expected_len,
+                budget: expected_len - 1,
+            })
+        );
+    }
+
+    let hint = reference_name_hint();
+    let body = hint.encode().expect("CBOR");
+    let frame = composite(&[(0x04, &body)]);
+    assert_eq!(
+        decode_frame(&frame),
+        Ok(FrameBody::Composite(vec![FrameBody::NameHint(hint)]))
+    );
+}
+
+#[test]
+fn a_name_hint_with_a_short_id_that_does_not_match_its_name_is_refused_with_a_reason() {
+    let entity = name(REFERENCE_NAME);
+    let computed = name_short_id(&entity);
+    let claimed = ShortNameId([0xaa; 8]);
+    assert_ne!(claimed, computed);
+
+    let error = NameHint::new(claimed, entity.clone()).expect_err("indice incohérent refusé");
+    assert_eq!(
+        error,
+        NameHintError::Mismatch {
+            claimed,
+            computed,
+            name: entity.clone(),
+        }
+    );
+    assert!(error.to_string().contains("ne correspond pas"));
+
+    let bytes = [&[0x04][..], &raw_hint_body(&claimed.0, entity.as_str())].concat();
+    let decoded = decode_frame(&Frame { bytes }).expect_err("indice incohérent refusé");
+    assert_eq!(
+        decoded,
+        FrameError::NameHint(NameHintError::Mismatch {
+            claimed,
+            computed,
+            name: entity,
+        })
+    );
+    assert!(decoded.to_string().contains("ne correspond pas"));
+}
+
+#[test]
+fn malformed_name_hints_are_refused() {
+    let entity = name(REFERENCE_NAME);
+    let short = name_short_id(&entity);
+    let valid = raw_hint_body(&short.0, entity.as_str());
+
+    let mut trailing = valid.clone();
+    trailing.push(0x00);
+    let non_minimal = [
+        &[0x82, 0x58, 0x08][..],
+        &short.0,
+        &[0x76],
+        entity.as_str().as_bytes(),
+    ]
+    .concat();
+    let cases = [
+        ("vide", Vec::new(), NameHintError::Malformed),
+        (
+            "court",
+            valid.get(..valid.len() - 1).expect("troncature").to_vec(),
+            NameHintError::Malformed,
+        ),
+        ("en trop", trailing, NameHintError::Malformed),
+        ("non minimal", non_minimal, NameHintError::Malformed),
+        (
+            "pas un tableau",
+            mx_core::Value::Unsigned(0).encode().expect("CBOR"),
+            NameHintError::Malformed,
+        ),
+        (
+            "trois champs",
+            mx_core::Value::Array(vec![
+                mx_core::Value::Bytes(short.0.to_vec()),
+                mx_core::Value::Text(entity.as_str().to_owned()),
+                mx_core::Value::Unsigned(0),
+            ])
+            .encode()
+            .expect("CBOR"),
+            NameHintError::Malformed,
+        ),
+        (
+            "mauvais type",
+            mx_core::Value::Array(vec![
+                mx_core::Value::Unsigned(0),
+                mx_core::Value::Text(entity.as_str().to_owned()),
+            ])
+            .encode()
+            .expect("CBOR"),
+            NameHintError::Malformed,
+        ),
+        (
+            "identifiant court de 7 o",
+            raw_hint_body(&[0x11; 7], entity.as_str()),
+            NameHintError::Malformed,
+        ),
+        (
+            "nom invalide",
+            raw_hint_body(&short.0, "pas/un/nom"),
+            NameHintError::Name(mx_core::NameError::MissingLeadingSlash),
+        ),
+    ];
+    for (label, body, expected) in cases {
+        let bytes = [&[0x04][..], &body].concat();
+        assert_eq!(
+            decode_frame(&Frame { bytes }),
+            Err(FrameError::NameHint(expected)),
+            "{label}"
+        );
+    }
+
+    let bad_body = raw_hint_body(&short.0, "pas/un/nom");
+    let composite = composite(&[(0x04, &bad_body)]);
+    assert!(matches!(
+        decode_frame(&composite),
+        Err(FrameError::NameHint(NameHintError::Name(_)))
+    ));
 }

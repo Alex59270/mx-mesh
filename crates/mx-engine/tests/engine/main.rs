@@ -9,6 +9,7 @@ mod hex;
 mod inactivity;
 mod local_write;
 mod merge;
+mod name_hint;
 mod parents_scheduled;
 mod recalc_budget;
 mod receive;
