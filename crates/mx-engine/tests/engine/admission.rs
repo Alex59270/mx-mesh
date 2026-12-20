@@ -308,6 +308,7 @@ fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimite
     assert_eq!(profile.max_clock_pull, ClockPullMs(5_000));
     assert_eq!(profile.parents_wait_capacity.get(), 16);
     assert_eq!(profile.unverified_wait_capacity.get(), 16);
+    assert_eq!(profile.parents_answer_capacity.get(), 8);
     assert_eq!(profile.parents_retry_limit, RetryLimit(3));
     assert_eq!(profile.admission.max_verifs_per_tick, VerifsPerTick::new(3));
     assert_eq!(
@@ -319,6 +320,7 @@ fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimite
 
     let default = EngineConfig::default();
     assert_eq!(default.state_cache_capacity, None);
+    assert_eq!(default.parents_answer_capacity.get(), 64);
     assert_eq!(default.admission.max_verifs_per_tick, None);
     assert_eq!(
         default.admission.max_resolution_tries.get(),

@@ -27,7 +27,9 @@ use crate::frame::{
 };
 use crate::merge::{is_merged, Merged};
 use crate::names::NameTable;
-use crate::parents::{AnswerQueue, ParentRequest, ParentRequestEmission};
+use crate::parents::{
+    frame_priority, AnswerQueue, ParentRequest, ParentRequestEmission, PushOutcome,
+};
 use crate::pending::Pending;
 use crate::resolver::EngineResolver;
 
@@ -57,6 +59,12 @@ pub const DEFAULT_PARENTS_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(
 
 /// Nombre de trames non vérifiées que le moteur garde en attente de références par défaut.
 pub const DEFAULT_UNVERIFIED_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::new(16) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
+/// Nombre de réponses en attente par lien avant que l'excédent soit écarté et compté.
+pub const DEFAULT_PARENTS_ANSWER_CAPACITY: NonZeroUsize = match NonZeroUsize::new(64) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
 };
@@ -122,6 +130,9 @@ pub struct EngineConfig {
     pub parents_wait_capacity: NonZeroUsize,
     /// Capacité du tampon des trames non vérifiées, en attente d'une référence ou d'un auteur.
     pub unverified_wait_capacity: NonZeroUsize,
+    /// Nombre de réponses à des demandes de parents en attente par lien ; au-delà, l'excédent
+    /// est écarté et compté par [`Engine::answers_dropped`].
+    pub parents_answer_capacity: NonZeroUsize,
     /// Relances d'une demande de parents sans réponse, avant l'abandon de l'opération.
     pub parents_retry_limit: RetryLimit,
     /// Délai avant la première relance ; il double à chaque relance, plus un aléa d'au plus la
@@ -159,6 +170,7 @@ impl Default for EngineConfig {
             entity_inactivity: DEFAULT_ENTITY_INACTIVITY,
             parents_wait_capacity: DEFAULT_PARENTS_WAIT_CAPACITY,
             unverified_wait_capacity: DEFAULT_UNVERIFIED_WAIT_CAPACITY,
+            parents_answer_capacity: DEFAULT_PARENTS_ANSWER_CAPACITY,
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             parents_failover_after: DEFAULT_PARENTS_FAILOVER_AFTER,
@@ -186,6 +198,7 @@ impl EngineConfig {
             entity_inactivity: DEFAULT_ENTITY_INACTIVITY,
             parents_wait_capacity: sized(16),
             unverified_wait_capacity: sized(16),
+            parents_answer_capacity: sized(8),
             parents_retry_limit: RetryLimit(3),
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             parents_failover_after: DEFAULT_PARENTS_FAILOVER_AFTER,
@@ -312,7 +325,7 @@ pub type MissingData = MissingRefs;
 /// les vérifier.
 enum Opened {
     Ops(Vec<VerifiedOp>),
-    Unresolved(MissingData),
+    Unresolved(MissingData, Priority),
 }
 
 /// Résultat de [`Engine::handle`] : les actions, dans l'ordre, et le sort de chaque opération
@@ -375,6 +388,7 @@ pub struct Engine<S, G, Q = LinkScheduler> {
     answer_queues: BTreeMap<LinkId, AnswerQueue>,
     answer_used: BTreeMap<LinkId, usize>,
     emit_due: Option<UnixMillis>,
+    answers_dropped: u64,
     verifs_spent: usize,
     reopen_blocked: bool,
     equivocations: BTreeMap<PublicKey, u64>,
@@ -430,6 +444,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             answer_queues: BTreeMap::new(),
             answer_used: BTreeMap::new(),
             emit_due: None,
+            answers_dropped: 0,
             verifs_spent: 0,
             reopen_blocked: false,
             equivocations: BTreeMap::new(),
@@ -444,7 +459,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
     }
 
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû, ou
-    /// l'instant courant quand des réponses à un pair attendent le budget du `Tick` suivant.
+    /// l'instant courant quand des réponses d'un lien attendent le budget du `Tick` suivant.
     /// `None` quand rien n'attend dans les deux tampons ni pour les réponses.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
@@ -466,6 +481,13 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
     #[must_use]
     pub fn evicted(&self) -> u64 {
         self.pending.evicted()
+    }
+
+    /// Réponses à des demandes de parents écartées faute de place dans la file d'un lien, depuis
+    /// la création.
+    #[must_use]
+    pub fn answers_dropped(&self) -> u64 {
+        self.answers_dropped
     }
 
     /// Entités marquées inactives dans le dictionnaire de noms sur `Tick`, depuis la création.
@@ -716,8 +738,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
                     output.ingestions.push(ingestion);
                 }
             }
-            Opened::Unresolved(missing) => {
-                let ingestion = self.wait_for_references(frame, missing, from, now)?;
+            Opened::Unresolved(missing, priority) => {
+                let ingestion = self.wait_for_references(frame, missing, from, now, priority)?;
                 output.ingestions.push(ingestion);
             }
         }
@@ -827,9 +849,15 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
     fn answer(&mut self, to: LinkId, request: &ParentsRequest) -> Result<(), EngineError> {
         // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
         let answers = self.answers_for(request)?;
-        let queue = self.answer_queues.entry(to).or_default();
+        let capacity = self.config.parents_answer_capacity;
+        let queue = self
+            .answer_queues
+            .entry(to)
+            .or_insert_with(|| AnswerQueue::new(capacity));
         for item in answers {
-            queue.push(item);
+            if queue.push(item) == PushOutcome::Dropped {
+                self.answers_dropped = self.answers_dropped.saturating_add(1);
+            }
         }
         Ok(())
     }
@@ -956,8 +984,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
                 Err(error) => Err(Refusal::Frame(error)),
             };
             match opened {
-                Ok(Opened::Unresolved(missing)) => {
-                    let request = self.missing_request(&missing)?;
+                Ok(Opened::Unresolved(missing, priority)) => {
+                    let request = self.missing_request(&missing, priority)?;
                     self.pending.update_unverified_request(&digest, request);
                 }
                 Ok(Opened::Ops(ops)) => {
@@ -976,7 +1004,11 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         Ok(())
     }
 
-    fn missing_request(&self, missing: &MissingData) -> Result<Option<ParentRequest>, EngineError> {
+    fn missing_request(
+        &self,
+        missing: &MissingData,
+        priority: Priority,
+    ) -> Result<Option<ParentRequest>, EngineError> {
         let names: Vec<ShortNameId> = missing
             .names
             .iter()
@@ -988,7 +1020,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         match ParentsRequest::new(prefixes, names) {
             Ok(request) => Ok(Some(ParentRequest {
                 bytes: encode_parents_request_body(&request, self.config.frame_budget.0)?,
-                priority: Priority::Routine,
+                priority,
             })),
             Err(FrameError::EmptyRequest) => Ok(None),
             Err(other) => Err(other.into()),
@@ -1001,9 +1033,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         missing: MissingData,
         origin: LinkId,
         now: UnixMillis,
+        priority: Priority,
     ) -> Result<Ingestion, EngineError> {
         let digest = envelope_digest(frame.bytes.get(1..).unwrap_or_default());
-        let request = self.missing_request(&missing)?;
+        let request = self.missing_request(&missing, priority)?;
         if let Some(emission) = self
             .pending
             .park_frame(digest, frame.clone(), origin, request, now)
@@ -1034,6 +1067,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
     }
 
     fn open_body(&mut self, body: FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
+        let priority = frame_priority(&body);
         let wire = match body {
             FrameBody::Envelope(envelope) => WireEnvelope::Canonical(envelope),
             FrameBody::CompressedUnit(unit) => WireEnvelope::CompressedUnit(unit),
@@ -1054,22 +1088,25 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             self.verifs_spent = self.verifs_spent.saturating_add(1);
         }
         match opened {
-            WireOpened::Verified(ops) => Ok(Ok(self.hold_for_unknown_author(ops))),
-            WireOpened::Unresolved(missing) => Ok(Ok(Opened::Unresolved(missing))),
+            WireOpened::Verified(ops) => Ok(Ok(self.hold_for_unknown_author(ops, priority))),
+            WireOpened::Unresolved(missing) => Ok(Ok(Opened::Unresolved(missing, priority))),
             WireOpened::Refused(error) => Ok(Err(error.into())),
         }
     }
 
-    fn hold_for_unknown_author(&self, ops: Vec<VerifiedOp>) -> Opened {
+    fn hold_for_unknown_author(&self, ops: Vec<VerifiedOp>, priority: Priority) -> Opened {
         let unknown = ops.iter().find(|verified| {
             verified.op().id().cell() != RESERVED_CELL
                 && !self.registry.knows_author(&verified.op().author())
         });
         match unknown {
-            Some(verified) => Opened::Unresolved(MissingData {
-                authors: vec![author_fingerprint(&verified.op().author())],
-                ..MissingData::default()
-            }),
+            Some(verified) => Opened::Unresolved(
+                MissingData {
+                    authors: vec![author_fingerprint(&verified.op().author())],
+                    ..MissingData::default()
+                },
+                priority,
+            ),
             None => Opened::Ops(ops),
         }
     }

@@ -468,6 +468,10 @@ impl Retry {
         if self.due > now {
             return Step::Idle;
         }
+        if open.is_empty() {
+            self.schedule(now);
+            return Step::Idle;
+        }
         if self.retries >= limit {
             return Step::GiveUp;
         }

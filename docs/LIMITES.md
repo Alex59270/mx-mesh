@@ -40,7 +40,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle ; **traitée** par `check-deps` (D-035) | 3 |
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
 | L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
-| L-13 | La réponse à une demande de parents n'est pas plafonnée par pair | faible | nouvelle (#177) ; **traitée** (#289, D-163) | 5 |
+| L-13 | La réponse à une demande de parents n'est pas plafonnée par voisin | faible | nouvelle (#177) ; **traitée** (#289, D-163) | 5 |
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **correctif pré-T4** (`D-129`, `#214`) | pré-T4 |
 | L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **correctif pré-T4** (`D-129`, `#213`) | pré-T4 |
 | L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
@@ -440,23 +440,24 @@ Seul le second filet, `permissions.deny` de `.claude/settings.json`, reste actif
 (variable, concaténation, base64). **Conséquence.** `permissions.deny` et la relecture
 restent les autres filets ; le filet refuse aussi à tort `gh pr list --search merge`.
 
-## L-13 : la réponse à une demande de parents n'est pas plafonnée par pair
+## L-13 : la réponse à une demande de parents n'est pas plafonnée par voisin
 
 **Constat.** Un nœud qui reçoit une demande de parents (FORMAT §11, D-123) parcourt son
 journal pour chaque préfixe demandé et renvoie une trame par opération trouvée. Le coût
 d'une demande est borné (8 références au plus), mais rien ne limite le nombre de demandes
-qu'un pair peut envoyer, ni le nombre de réponses émises vers lui. **Conséquence.** Un pair
+qu'un voisin peut envoyer, ni le nombre de réponses émises vers lui. **Conséquence.** Un voisin
 enrôlé mais défaillant ou hostile peut faire travailler un voisin et occuper le lien radio
 en répétant ses demandes. Relevé à la relecture de #177 (#171). **Statut (revue post-T3,
-2026-12-14) : planifiée en tranche 5** (passage par `mx-sched` avec budget/crédits par pair,
+2026-12-14) : planifiée en tranche 5** (passage par `mx-sched` avec budget/crédits par lien,
 `docs/SECURITE.md` M-8).
 
 **Statut (#289, D-163, 2026-12-20) : traitée.** Les demandes de parents et leurs réponses
 passent par l'ordonnanceur du lien : la demande hérite de la priorité de l'opération qui
-attend et bascule vers un autre lien direct ouvert après 3 échecs sur le même voisin
-(réglable par classe, sans multi-sauts) ; pour un même pair, les réponses émises sont
-plafonnées à un budget de trame par `Tick` (les réponses en excès attendent le `Tick`
-suivant) et les autres pairs restent servis.
+attend et bascule vers un autre lien direct ouvert après trois échecs par défaut sur le même
+voisin (réglable par classe, sans multi-sauts) ; la file des réponses est bornée par lien
+(capacité configurable par classe, excédent écarté et compté) et, pour un même lien, les
+réponses émises sont plafonnées à un budget de trame par `Tick` (les réponses en excès
+attendent le `Tick` suivant) ; les autres liens restent servis.
 
 ---
 

@@ -1,8 +1,11 @@
+use std::num::NonZeroUsize;
+
 use mx_core::{EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, UnixMillis, VerifiedOp};
-use mx_crypto::{op_id, open, Ed25519Signer};
+use mx_crypto::{compress, op_id, open, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, Event, FailoverAfter, FrameBody, Ingestion, LinkId, Output, ParentsRequest,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
+    Action, Engine, EngineConfig, Event, FailoverAfter, FrameBody, Ingestion, LinkId, Output,
+    ParentsRequest, RetryLimit,
 };
 use mx_ports::{Frame, Signer, Store};
 use mx_store_mem::MemStore;
@@ -40,6 +43,11 @@ fn state_op(
 
 fn form_0(op: &Operation) -> Frame {
     encode_envelope_frame(&sealed(op, REFERENCE_SEED), 1_000).expect("tient")
+}
+
+fn form_3(op: &Operation) -> Frame {
+    let unit = compress(&sealed(op, REFERENCE_SEED)).expect("compressible");
+    encode_compressed_frame(&unit, 1_000).expect("tient")
 }
 
 fn composite(items: &[Frame]) -> Frame {
@@ -148,7 +156,7 @@ fn observer<'a>(engine: &'a TestEngine, ops: &[Operation]) -> Observer<'a> {
 }
 
 #[test]
-fn a_flooding_peer_is_capped_at_one_frame_budget_of_answers_per_tick_and_others_are_served() {
+fn a_flooding_neighbour_is_capped_at_one_frame_budget_of_answers_per_link_and_others_are_served() {
     let ops: Vec<Operation> = (0..5_u8)
         .map(|index| {
             state_op(
@@ -169,10 +177,10 @@ fn a_flooding_peer_is_capped_at_one_frame_budget_of_answers_per_tick_and_others_
         frames_to_first.extend(sends_to(&output, FIRST));
     }
     let sent_bytes: usize = frames_to_first.iter().map(|frame| frame.bytes.len()).sum();
-    assert!(sent_bytes > 0, "aucune réponse au pair qui demande");
+    assert!(sent_bytes > 0, "aucune réponse au voisin qui demande");
     assert!(
         sent_bytes <= 200,
-        "{sent_bytes} o envoyés à un pair pour un budget de trame de 200 o"
+        "{sent_bytes} o envoyés sur un lien pour un budget de trame de 200 o"
     );
 
     let output = deliver(
@@ -182,7 +190,7 @@ fn a_flooding_peer_is_capped_at_one_frame_budget_of_answers_per_tick_and_others_
         NOW,
     );
     let frames_to_second = sends_to(&output, SECOND);
-    assert!(!frames_to_second.is_empty(), "l'autre pair doit être servi");
+    assert!(!frames_to_second.is_empty(), "l'autre lien doit être servi");
     assert!(frames_to_second
         .iter()
         .all(|frame| frame.bytes.len() <= 200));
@@ -210,6 +218,45 @@ fn a_flooding_peer_is_capped_at_one_frame_budget_of_answers_per_tick_and_others_
     expected.sort();
     assert_eq!(served, expected);
     assert_eq!(decode(&frames_to_second, &neighbour), vec![op_id(&ops[4])]);
+}
+
+#[test]
+fn a_flooding_link_never_exceeds_the_answers_capacity() {
+    let ops: Vec<Operation> = (0..5_u8)
+        .map(|index| {
+            state_op(
+                STATE,
+                REFERENCE_HLC + u64::from(index) + 1,
+                Vec::new(),
+                Priority::Routine,
+                vec![index; 60],
+            )
+        })
+        .collect();
+    let mut config = EngineConfig::default();
+    config.parents_answer_capacity = NonZeroUsize::new(2).expect("capacité non nulle");
+    let mut neighbour = neighbour_holding(&ops, config);
+    let requests: Vec<Frame> = ops.iter().map(|op| request_frame(&[op_id(op)])).collect();
+    let output = deliver(&mut neighbour, FIRST, composite(&requests), NOW);
+    assert_eq!(neighbour.answers_dropped(), 3);
+
+    let decode = |frames: &[Frame], engine: &TestEngine| -> Vec<OpId> {
+        let observer = observer(engine, &ops);
+        frames
+            .iter()
+            .flat_map(|frame| read_sent_all(frame, &observer))
+            .map(|sent| op_id(sent.op()))
+            .collect()
+    };
+    let mut served = decode(&sends_to(&output, FIRST), &neighbour);
+    let mut turns = 0;
+    while neighbour.next_deadline() == Some(NOW) {
+        let output = tick(&mut neighbour, NOW);
+        served.extend(decode(&sends_to(&output, FIRST), &neighbour));
+        turns += 1;
+        assert!(turns < 8, "les réponses retenues ne se vident pas");
+    }
+    assert_eq!(served, vec![op_id(&ops[0]), op_id(&ops[1])]);
 }
 
 #[test]
@@ -251,7 +298,48 @@ fn a_flash_operation_asks_its_missing_parent_in_flash() {
 }
 
 #[test]
-fn after_three_failures_the_request_fails_over_to_another_open_neighbour() {
+fn a_compressed_flash_operation_asks_its_missing_parent_in_flash() {
+    let routine_parent = OpId([0xbb; 32]);
+    let flash_parent = OpId([0xaa; 32]);
+    let routine = state_op(
+        STATE,
+        REFERENCE_HLC + 1,
+        vec![routine_parent],
+        Priority::Routine,
+        vec![1],
+    );
+    let flash = state_op(
+        STATE,
+        REFERENCE_HLC + 2,
+        vec![flash_parent],
+        Priority::Flash,
+        vec![2],
+    );
+    let mut engine = engine_with_links(|_| {}, &[FIRST]);
+    let output = deliver(
+        &mut engine,
+        FIRST,
+        composite(&[form_0(&routine), form_3(&flash)]),
+        NOW,
+    );
+    assert_eq!(output.ingestions.len(), 2);
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [
+            Ingestion::AwaitingParents { .. },
+            Ingestion::AwaitingReferences { .. }
+        ]
+    ));
+    let requests = request_sequences(&sends_to(&output, FIRST));
+    assert_eq!(
+        requests,
+        vec![vec![flash_parent.prefix()], vec![routine_parent.prefix()]],
+        "la priorité de la forme compressée porte la demande du parent de la Flash"
+    );
+}
+
+#[test]
+fn a_neighbour_receives_three_unanswered_requests_before_failover_to_another_open_link() {
     let parent = OpId([0x11; 32]);
     let child = state_op(
         STATE,
@@ -262,6 +350,7 @@ fn after_three_failures_the_request_fails_over_to_another_open_neighbour() {
     );
     let mut engine = engine_with_links(|_| {}, &[FIRST, SECOND]);
     let output = deliver(&mut engine, FIRST, form_0(&child), NOW);
+    let mut sends_to_first = sends_to(&output, FIRST).len();
     assert_eq!(
         request_sequences(&sends_to(&output, FIRST)),
         vec![vec![parent.prefix()]]
@@ -271,6 +360,7 @@ fn after_three_failures_the_request_fails_over_to_another_open_neighbour() {
     for attempt in 1..=2 {
         let due = engine.next_deadline().expect("échéance").0;
         let output = tick(&mut engine, UnixMillis(due));
+        sends_to_first += sends_to(&output, FIRST).len();
         assert_eq!(
             request_sequences(&sends_to(&output, FIRST)),
             vec![vec![parent.prefix()]],
@@ -278,6 +368,10 @@ fn after_three_failures_the_request_fails_over_to_another_open_neighbour() {
         );
         assert!(sends_to(&output, SECOND).is_empty());
     }
+    assert_eq!(
+        sends_to_first, 3,
+        "le premier voisin reçoit trois envois sans réponse avant la bascule"
+    );
 
     let due = engine.next_deadline().expect("échéance").0;
     let output = tick(&mut engine, UnixMillis(due));
@@ -310,6 +404,36 @@ fn without_another_open_neighbour_the_request_stays_on_the_first() {
             "relance {attempt} sur le premier voisin"
         );
     }
+}
+
+#[test]
+fn without_any_open_link_no_retry_or_failure_is_counted_until_a_link_opens() {
+    let parent = OpId([0x11; 32]);
+    let child = state_op(
+        STATE,
+        REFERENCE_HLC + 1,
+        vec![parent],
+        Priority::Routine,
+        vec![1],
+    );
+    let mut engine = engine_with_links(|config| config.parents_retry_limit = RetryLimit(1), &[]);
+    let output = deliver(&mut engine, FIRST, form_0(&child), NOW);
+    assert!(sends_to(&output, FIRST).is_empty());
+    let due = engine.next_deadline().expect("échéance").0;
+    let output = tick(&mut engine, UnixMillis(due));
+    assert!(output.actions.is_empty());
+    assert_eq!(engine.abandoned(), 0);
+    engine
+        .handle(Event::LinkUp { link: FIRST })
+        .expect("LinkUp");
+    let due = engine.next_deadline().expect("échéance").0;
+    let output = tick(&mut engine, UnixMillis(due));
+    assert_eq!(
+        request_sequences(&sends_to(&output, FIRST)),
+        vec![vec![parent.prefix()]],
+        "aucune relance n'a été consommée sans lien ouvert"
+    );
+    assert_eq!(engine.abandoned(), 0);
 }
 
 #[test]

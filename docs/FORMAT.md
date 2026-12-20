@@ -584,7 +584,8 @@ Il y a de 1 à 8 références en tout (préfixes et noms confondus) : la demande
 fait 1 + 1 + 1 + 8 × 17 + 1 = 140 o au plus, sous le budget de trame. Une demande vide, de plus de
 8 références, aux listes non strictement croissantes, à un élément de mauvaise longueur ou
 suivie d'un octet de trop est refusée. La demande part vers le lien d'où est venue l'opération
-en attente et bascule, après trois échecs sur ce voisin, vers un autre lien direct ouvert
+en attente et bascule, après trois échecs par défaut sur ce voisin (réglable par classe), vers
+un autre lien direct ouvert
 (D-163) ; la réponse est faite d'opérations ordinaires, dans des trames d'enveloppe ou
 composites : aucun type de trame ne la porte. La demande et la réponse passent par
 l'ordonnanceur du lien. Le voisin renvoie, pour un préfixe, les opérations dont l'`OpId`

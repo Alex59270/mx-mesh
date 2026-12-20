@@ -108,18 +108,18 @@ que mx fait, ce qui est reporté.
 
 ## M-8 : déni de service par amplification de requêtes ou saturation CPU (L-13, L-15 ; D-129, D-131)
 
-- **Menace.** Un pair enrôlé défaillant ou hostile peut répéter des `ParentsRequest` ou demandes
+- **Menace.** Un voisin enrôlé défaillant ou hostile peut répéter des `ParentsRequest` ou demandes
   de noms (jusqu'à 8 références par trame), provoquant des parcours complets du journal (L-15),
   une saturation du lien radio (L-13) ou un gel CPU par vérifications Ed25519 en rafale sur les
   petites cibles.
 - **Parade retenue.** Borne `MAX_RESOLUTION_TRIES = 16` (abaissable sur MCU, D-130/D-131) et
   taille de trame bornée en T2–T3 ; **pré-T4 (D-129)** : indexation $O(\log N)$ dans
-  `mx-ports::Store` (clôt L-15) ; **T5** : passage des demandes et des réponses
-  `ParentsRequest` par `mx-sched` avec budget par pair (L-13, #289) et plafond
-  `max_verifs_per_tick` par classe matérielle (D-131).
-- **Reporté.** Néant : index `Store` livré en pré-T4, budget des réponses et plafond CPU
-  livrés en tranche 5.
-- **Statut.** Traitée : L-15 en pré-T4, L-13 et `max_verifs_per_tick` en tranche 5.
+  `mx-ports::Store` (clôt L-15) ; **#289** : demandes et réponses `ParentsRequest` par
+  `mx-sched`, file de réponses bornée par lien (capacité configurable, excédent écarté et
+  compté) et budget de trame par lien et par `Tick` (L-13) ; le plafond `max_verifs_per_tick`
+  par classe matérielle (D-131) est hors du périmètre de cette PR.
+- **Reporté.** Néant pour L-13 : file bornée et budget livrés par #289.
+- **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289.
 
 ## M-9 : blocage de la cellule d'administration `_mx` et révocation hors budget (L-14 ; D-129)
 

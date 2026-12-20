@@ -1,10 +1,13 @@
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
-use mx_core::{OpId, Priority};
+use mx_core::{Envelope, OpId, Priority};
 use mx_ports::Outgoing;
+use mx_sched::frame_wire_len;
 
 use crate::engine::LinkId;
+use crate::frame::FrameBody;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParentRequest {
@@ -18,11 +21,41 @@ pub(crate) struct ParentRequestEmission {
     pub(crate) request: ParentRequest,
 }
 
-/// Réponses en attente pour un pair, dédoublonnées par identifiant d'opération.
-#[derive(Debug, Default)]
+/// Priorité portée par la forme reçue : celle de l'opération, ou la plus haute du lot.
+#[must_use]
+pub(crate) fn frame_priority(body: &FrameBody) -> Priority {
+    match body {
+        FrameBody::Envelope(Envelope::Unit { op, .. }) => op.priority(),
+        FrameBody::Envelope(Envelope::Batch { ops, .. }) => ops
+            .iter()
+            .map(|op| op.priority())
+            .fold(Priority::Routine, Priority::max),
+        FrameBody::Envelope(Envelope::BatchProof { op, .. }) => op.priority(),
+        FrameBody::CompressedUnit(unit) => unit.priority(),
+        FrameBody::CompressedBatch(batch) => batch
+            .entries()
+            .iter()
+            .map(|entry| entry.priority())
+            .fold(Priority::Routine, Priority::max),
+        FrameBody::CompressedProof(proof) => proof.entry().priority(),
+        FrameBody::ParentsRequest(_) | FrameBody::Composite(_) => Priority::Routine,
+    }
+}
+
+/// File des réponses en attente pour un lien, bornée et dédoublonnée par identifiant
+/// d'opération.
+#[derive(Debug)]
 pub(crate) struct AnswerQueue {
+    capacity: NonZeroUsize,
     queue: VecDeque<Outgoing>,
     queued: BTreeSet<OpId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PushOutcome {
+    Added,
+    Duplicate,
+    Dropped,
 }
 
 fn answer_id(item: &Outgoing) -> Option<&OpId> {
@@ -33,22 +66,37 @@ fn answer_id(item: &Outgoing) -> Option<&OpId> {
 }
 
 impl AnswerQueue {
+    pub(crate) fn new(capacity: NonZeroUsize) -> Self {
+        Self {
+            capacity,
+            queue: VecDeque::new(),
+            queued: BTreeSet::new(),
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }
 
-    pub(crate) fn push(&mut self, item: Outgoing) {
+    pub(crate) fn push(&mut self, item: Outgoing) -> PushOutcome {
         if let Some(id) = answer_id(&item) {
-            if !self.queued.insert(*id) {
-                return;
+            if self.queued.contains(id) {
+                return PushOutcome::Duplicate;
             }
         }
+        if self.queue.len() >= self.capacity.get() {
+            return PushOutcome::Dropped;
+        }
+        if let Some(id) = answer_id(&item) {
+            self.queued.insert(*id);
+        }
         self.queue.push_back(item);
+        PushOutcome::Added
     }
 
     /// Retire de la tête les réponses qui tiennent ensemble dans `budget_bytes` une fois
-    /// rangées dans une trame simple ou composite, et rend les réponses retenues avec leur
-    /// taille sur le fil.
+    /// rangées dans une trame simple ou composite d'au plus [`mx_sched::MAX_COMPOSITE_ITEMS`]
+    /// éléments, et rend les réponses retenues avec leur taille sur le fil.
     pub(crate) fn admit(&mut self, budget_bytes: usize) -> (Vec<Outgoing>, usize) {
         let mut admitted = Vec::new();
         let mut body_bytes = 0_usize;
@@ -56,13 +104,9 @@ impl AnswerQueue {
         while let Some(front) = self.queue.front() {
             let body_len = front.encoded_len();
             let count = admitted.len().saturating_add(1);
-            let size = if count == 1 {
-                body_len.saturating_add(1)
-            } else {
-                1_usize
-                    .saturating_add(count.saturating_mul(3))
-                    .saturating_add(body_bytes)
-                    .saturating_add(body_len)
+            let new_body = body_bytes.saturating_add(body_len);
+            let Some(size) = frame_wire_len(count, new_body) else {
+                break;
             };
             if size > budget_bytes {
                 break;
@@ -73,7 +117,7 @@ impl AnswerQueue {
             if let Some(id) = answer_id(&item) {
                 self.queued.remove(id);
             }
-            body_bytes = body_bytes.saturating_add(body_len);
+            body_bytes = new_body;
             wire_bytes = size;
             admitted.push(item);
         }
@@ -116,6 +160,10 @@ mod tests {
         }
     }
 
+    fn fresh_queue() -> AnswerQueue {
+        AnswerQueue::new(NonZeroUsize::new(200).expect("capacité non nulle"))
+    }
+
     #[test]
     fn other_open_link_picks_the_next_open_link_and_wraps_around() {
         const A: LinkId = LinkId(1);
@@ -130,7 +178,7 @@ mod tests {
 
     #[test]
     fn answer_queue_deduplicates_and_requeues_after_admission() {
-        let mut queue = AnswerQueue::default();
+        let mut queue = fresh_queue();
         assert!(queue.is_empty());
         queue.push(operation(1, 8));
         queue.push(operation(1, 8));
@@ -145,7 +193,7 @@ mod tests {
 
     #[test]
     fn admit_accounts_for_the_simple_or_composite_frame_wire_size() {
-        let mut queue = AnswerQueue::default();
+        let mut queue = fresh_queue();
         queue.push(operation(1, 8));
         let (admitted, wire) = queue.admit(8);
         assert!(admitted.is_empty());
@@ -154,19 +202,19 @@ mod tests {
         assert_eq!(admitted.len(), 1);
         assert_eq!(wire, 9);
 
-        let mut pair = AnswerQueue::default();
-        pair.push(operation(2, 8));
-        pair.push(operation(3, 8));
-        let (admitted, wire) = pair.admit(22);
+        let mut two_items = fresh_queue();
+        two_items.push(operation(2, 8));
+        two_items.push(operation(3, 8));
+        let (admitted, wire) = two_items.admit(22);
         assert_eq!(admitted.len(), 1);
         assert_eq!(wire, 9);
-        let (admitted, _) = pair.admit(8);
+        let (admitted, _) = two_items.admit(8);
         assert!(admitted.is_empty());
-        let (admitted, wire) = pair.admit(9);
+        let (admitted, wire) = two_items.admit(9);
         assert_eq!(admitted.len(), 1);
         assert_eq!(wire, 9);
 
-        let mut packed = AnswerQueue::default();
+        let mut packed = fresh_queue();
         packed.push(operation(4, 8));
         packed.push(operation(5, 8));
         let (admitted, wire) = packed.admit(22);
@@ -174,11 +222,36 @@ mod tests {
         assert_eq!(wire, 9);
         let (admitted, _) = packed.admit(8);
         assert!(admitted.is_empty());
-        let mut full = AnswerQueue::default();
+        let mut full = fresh_queue();
         full.push(operation(6, 8));
         full.push(operation(7, 8));
         let (admitted, wire) = full.admit(23);
         assert_eq!(admitted.len(), 2);
         assert_eq!(wire, 23);
+    }
+
+    #[test]
+    fn admit_stops_at_the_composite_item_limit() {
+        let mut queue = fresh_queue();
+        for id in 1..=9_u8 {
+            queue.push(operation(id, 1));
+        }
+        let (admitted, wire) = queue.admit(1_000);
+        assert_eq!(admitted.len(), 8);
+        assert_eq!(wire, 1 + 8 * 3 + 8);
+        let (rest, _) = queue.admit(1_000);
+        assert_eq!(rest.len(), 1);
+    }
+
+    #[test]
+    fn answer_queue_drops_excess_at_capacity_and_frees_slots_after_admission() {
+        let mut queue = AnswerQueue::new(NonZeroUsize::new(2).expect("capacité non nulle"));
+        assert_eq!(queue.push(operation(1, 1)), PushOutcome::Added);
+        assert_eq!(queue.push(operation(1, 1)), PushOutcome::Duplicate);
+        assert_eq!(queue.push(operation(2, 1)), PushOutcome::Added);
+        assert_eq!(queue.push(operation(3, 1)), PushOutcome::Dropped);
+        let (admitted, _) = queue.admit(1_000);
+        assert_eq!(admitted.len(), 2);
+        assert_eq!(queue.push(operation(3, 1)), PushOutcome::Added);
     }
 }
