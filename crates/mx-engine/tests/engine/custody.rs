@@ -1324,9 +1324,7 @@ fn revoking_a_guardian_after_horizon_emits_unsecured_and_retransmits_to_remainin
         config,
     );
     for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED), (LINK3, G3_SEED)] {
-        engine
-            .handle(Event::LinkUp { link, now: NOW })
-            .expect("LinkUp");
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
         register_peer(&mut engine, link, seed);
     }
 
