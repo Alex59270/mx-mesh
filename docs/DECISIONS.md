@@ -3826,7 +3826,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - le chiffre de 2,2 Ko par entité de D-160 est celui de l'admission ; le pic du recalcul est
     `M_recalc` ; la conclusion de D-160 (cache de 8, étalement en tranche 5) est inchangée ;
   - l'écart de #297 est accepté : le temps par `Tick` est borné, le pic reste d'environ 120 o par
-    entité de l'auteur révoqué ; L-19 le mentionne ;
+    entité de l'auteur révoqué ; L-19 le mentionne à la fusion de la PR #297, qui porte cette
+    mise à jour ;
   - le port `Store` reçoit un parcours paginé des entités d'un auteur (curseur et nombre maximal,
     implémentation par défaut repliée sur la méthode actuelle), et le moteur ne garde qu'un curseur
     par auteur révoqué : issue #298, en tranche 5, après #287 ; l'objectif est un `M_recalc`
