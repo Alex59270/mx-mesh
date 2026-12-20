@@ -69,6 +69,7 @@ pub enum Destination {
 /// Chaque variante porte sa forme encodée ; l'ordonnanceur n'en lit que la priorité et la
 /// taille, et range tous les éléments en priorité stricte dans la trame composite.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Outgoing {
     /// Opération : sa priorité est celle de `meta`.
     ///
@@ -380,8 +381,8 @@ pub trait CustodyPolicy {
     fn on_ack(&mut self, op: &OpId, by: &NodeId);
 
     /// Vrai si `op` est sécurisée : au moins `k` gardiens distincts de l'auteur ont confirmé
-    /// sa garde par un accusé qui compte. Une opération inconnue n'est
-    /// pas sécurisée.
+    /// sa garde par un accusé qui compte ; une opération
+    /// inconnue n'est pas sécurisée.
     fn is_secured(&self, op: &OpId) -> bool;
 
     /// Enregistre l'accusé de garde de `guardian` pour `op`, daté de `hlc` (HLC signé par le

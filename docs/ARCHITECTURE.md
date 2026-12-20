@@ -361,8 +361,8 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   proche.
 
 Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
-en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy` en tranche 5,
-livrée par D-167,
+en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy`
+en tranche 5, livrée par D-167 ;
 suppression dans `Store` en tranche 7). `Transport` ne change pas pour les multi-liens :
 une instance par lien, et c'est le moteur qui porte l'identifiant de lien dès la tranche 3.
 
