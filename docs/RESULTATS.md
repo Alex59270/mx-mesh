@@ -1959,3 +1959,71 @@ par opération sécurisée à `k = 2`.
 - Une campagne de fuzzing longue n'a pas été relancée : la cible `decode_custody_ack` est
   ajoutée et sa compilation est vérifiée, avec une graine valide et une graine `decode_frame`
   pour la trame `03`.
+
+## Tranche 5 : parcours paginé des entités d'un auteur et pic de tas du recalcul constant (D-168, D-162, #298)
+
+### Verdict
+
+**Mesure 37 : le pic de tas du recalcul de révocation en classe 0 (`M_recalc`) ne dépend plus du
+nombre d'entités de l'auteur révoqué.** Au commit `2b5c5688dbd1d636630141b9b7688e2aca14771f`,
+avec `EngineConfig::class_0()` (budget de 8 entités par `Tick`, cache de 8) et 20 opérations par
+entité, `M_recalc` vaut **23 997, 24 301 et 23 597 o** pour 64, 256 et 1 000 entités (p99
+24 365 / 24 365 / 24 349 o), au lieu de **27 165, 43 981 et 121 084 o** avant #298 (`a95f027`) :
+le terme linéaire d'environ 120 o par entité, dû à la liste complète rendue par
+`Store::entities_by_author` et aux noms en attente, a disparu. Le reste (environ 24 Ko) est le
+terme constant de la reconstruction d'une entité de 20 opérations hors cache, déjà relevé en
+#275. `N_attente` est inchangé (8, 32 et 125 `Tick`) et `T_recalc` reste du même ordre (0,83 /
+0,84 / 0,86 ms en médiane et 0,86 / 0,90 / 0,87 ms au p99). Sans budget
+(`EngineConfig::default()`), `M_recalc` reste linéaire (12 820, 45 076 et 171 604 o) : le
+recalcul a lieu en entier dans l'événement de révocation, qui rend toutes ses actions d'un
+coup ; c'est l'étalement de la classe 0 que #298 borne.
+
+### Grandeurs nommées
+
+Aucune nouvelle : `M_recalc`, `N_attente` et `T_recalc` sont celles de la section « Tranche 5 :
+recalcul de révocation étalé en classe 0 » (#275).
+
+### Ligne de base
+
+Avant #298 (`a95f027`) : `M_recalc` en classe 0 vaut 27 165 / 43 981 / 121 084 o pour 64 / 256 /
+1 000 entités, soit environ 120 o par entité (`docs/RESULTATS.md`, section #275). Ligne de base
+sans budget : `EngineConfig::default()`, mêmes opérations, mêmes graines.
+
+### Conditions
+
+- Commit mesuré : `2b5c5688dbd1d636630141b9b7688e2aca14771f` (arbre propre ; seul ce fichier et
+  la documentation sont mis à jour ensuite, aucun code ne change).
+- Machine : windows x86_64, Intel Core i7-14700HX, 28 threads logiques, `rustc 1.100.0
+  (0ef1bc386 2026-11-09)`, profil `release`. Banc de temps épinglé par `scripts/pin-windows.ps1`.
+- Graines : 10 (5 pour 1 000 entités de 20 opérations) ; le p99 est le maximum. La mémoire est
+  déterministe par graine.
+- Rejeu : `sh scripts/mesures-classe0.sh` (une séance de temps ; sorties `temps.txt` et
+  `memoire.txt` sous `target/mesures/classe0/`).
+
+### Tableaux
+
+| entités | `N_attente` classe 0 | `M_recalc` base | `M_recalc` classe 0 | p99 `M_recalc` classe 0 | avant #298 |
+|---|---|---|---|---|---|
+| 64 | 8 | 12 820 | 23 997 | 24 365 | 27 165 |
+| 256 | 32 | 45 076 | 24 301 | 24 365 | 43 981 |
+| 1 000 | 125 | 171 604 | 23 597 | 24 349 | 121 084 |
+
+`M_transitoire` (pic de l'admission) est inchangé à la marge près des champs ajoutés par #292 :
+139 231, 559 527 et 2 378 991 o. `T_recalc` en classe 0, une séance, médiane / p99 : 0,83 /
+0,86 ms (64 entités), 0,84 / 0,90 ms (256), 0,86 / 0,87 ms (1 000) ; en ligne de base : 0,47 /
+0,56 ms, 2,06 / 2,21 ms, 9,80 / 13,52 ms.
+
+### Limites
+
+- Le pic de la classe 0 est borné par le budget et par la page lue dans le journal : une page de
+  `recompute_due` porte au plus le budget d'entités plus une sentinelle qui prouve qu'il en
+  reste ; le parcours sans budget lit par pages de 16. Il reste un terme constant d'environ
+  24 Ko (reconstruction d'une entité de 20 opérations hors cache et actions d'un `Tick`), qui
+  ne dépend pas de N.
+- Quand la page est pleine, le parcours lit une page de plus (limite 1) pour savoir s'il reste
+  des entités, sans conserver la liste ; son coût en temps n'est pas isolé (compris dans
+  `T_recalc`).
+- Sans budget, `M_recalc` reste linéaire en N (les actions sont rendues en un seul événement).
+- Mesure d'hôte, journal `MemStore`, entités de 20 opérations, un seul auteur révoqué ; pas de
+  mesure sur carte ni avec `redb`, dont le crate reste un squelette en tranche 7a (seul le repli
+  par défaut du port `Store` est disponible pour lui).
