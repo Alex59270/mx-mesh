@@ -29,7 +29,10 @@ fn node() -> TestEngine {
         mx_custody::StaticPolicy::unsecured(),
     );
     engine
-        .handle(Event::LinkUp { link: ORIGIN })
+        .handle(Event::LinkUp {
+            link: ORIGIN,
+            now: NOW,
+        })
         .expect("LinkUp");
     engine
 }
