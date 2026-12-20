@@ -3851,12 +3851,12 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - la trame composite a l'étiquette `02`, suivie de 1 à 8 éléments ; chaque élément est
     `[type][longueur][corps]`, avec `type` sur 1 octet (étiquette de l'élément seul : `00`
     enveloppe, `01` demande de parents, `03` accusé de garde et `04` `NameHint`, réservés pour
-    leurs tickets), `longueur` sur 2 octets gros-boutiens et le corps ; un élément coûte
+    leurs tickets), `longueur` sur 2 octets gros-boutistes et le corps ; un élément coûte
     `1 + 2 + longueur` octets ; un élément seul part sous sa trame simple, jamais sous `02` ;
-    refus : aucun élément, plus de 8, longueur tronquée, `02` imbriqué, type inconnu ;
+    refus : aucun élément, plus de 8, longueur ou corps tronqué, `02` imbriqué, type inconnu,
+    corps invalide pour son type ;
   - la réserve `Routine` peut retarder un `Flash` en file d'**au plus une trame `Routine`** ; avec
-    une réserve de 0, un `Flash` en file est dans la prochaine trame ; la dette de la réserve
-    compte les octets réellement émis sur le fil, en-têtes de la trame composite compris.
+    une réserve de 0, un `Flash` en file est dans la prochaine trame.
 - **Alternatives écartées** : longueur sur 1 octet (insuffisante au palier 3, 1 200 o) ; un `Flash`
   toujours avant toute `Routine` (la réserve ne jouerait plus que contre `Immediate`) ; réserve
   désactivée par défaut (famine de `Routine` sous charge `Flash` continue).
