@@ -45,7 +45,7 @@ fn write(engine: &mut TestEngine, payload: Vec<u8>) -> Output {
 }
 
 fn write_to(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
-    engine
+    let mut output = engine
         .handle(Event::LocalWrite {
             write: LocalWrite {
                 entity: name(entity),
@@ -54,7 +54,11 @@ fn write_to(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
             },
             now: NOW,
         })
-        .expect("écriture")
+        .expect("écriture");
+    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    output.actions.extend(tick.actions);
+    output.ingestions.extend(tick.ingestions);
+    output
 }
 
 fn deliver(engine: &mut TestEngine, frames: &[Frame]) -> Vec<Output> {

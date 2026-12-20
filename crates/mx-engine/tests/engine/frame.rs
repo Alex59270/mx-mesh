@@ -1,7 +1,8 @@
 use mx_core::{CodecError, Envelope, ParentPrefix, ShortNameId};
 use mx_engine::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_frame_body,
+    encode_parents_request_frame, FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN,
+    MAX_REQUEST_REFS,
 };
 use mx_ports::Frame;
 
@@ -293,5 +294,101 @@ fn a_request_exposes_its_sorted_references_and_fits_a_budget_of_exactly_its_size
     assert_eq!(
         encode_parents_request_frame(&built, size).map(|frame| frame.bytes.len()),
         Ok(size)
+    );
+}
+
+fn composite_item(tag: u8, body: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(body.len()).expect("corps court");
+    let mut item = vec![tag];
+    item.extend_from_slice(&len.to_be_bytes());
+    item.extend_from_slice(body);
+    item
+}
+
+fn composite(items: &[(u8, &[u8])]) -> Frame {
+    let mut bytes = vec![0x02];
+    for (tag, body) in items {
+        bytes.extend(composite_item(*tag, body));
+    }
+    Frame { bytes }
+}
+
+#[test]
+fn a_composite_frame_decodes_its_items_in_order() {
+    let envelope = sealed(&reference_obs(), REFERENCE_SEED);
+    let unit = mx_crypto::compress_short(&envelope).expect("compressible");
+    let body = unit.encode();
+    let frame = composite(&[(0x00, &body), (0x00, &body)]);
+    assert_eq!(
+        decode_frame(&frame),
+        Ok(FrameBody::Composite(vec![
+            FrameBody::CompressedUnit(unit.clone()),
+            FrameBody::CompressedUnit(unit),
+        ]))
+    );
+}
+
+#[test]
+fn malformed_composite_frames_are_refused() {
+    let request_body = block("demande-prefixe");
+    let request_body = request_body.get(1..).expect("corps de demande");
+    let mut too_many = vec![0x02];
+    for _ in 0..9 {
+        too_many.extend(composite_item(0x01, request_body));
+    }
+    let truncated = vec![0x02, 0x00, 0x00, 0x05, 0x01];
+    let nested = composite(&[(0x02, &[0x02])]);
+    let unknown = composite(&[(0x7f, &[0x00])]);
+    let cases = [
+        (vec![0x02], FrameError::EmptyComposite),
+        (too_many, FrameError::TooManyCompositeItems(9)),
+        (truncated, FrameError::TruncatedComposite),
+        (nested.bytes, FrameError::NestedComposite),
+        (unknown.bytes, FrameError::UnknownType(0x7f)),
+    ];
+    for (bytes, expected) in cases {
+        assert_eq!(decode_frame(&Frame { bytes }), Err(expected));
+    }
+}
+
+#[test]
+fn encode_frame_body_round_trips_every_element_type() {
+    let envelope = sealed(&reference_obs(), REFERENCE_SEED);
+    let signer = crate::support::signer(REFERENCE_SEED);
+    let batch = mx_crypto::seal_batch(&[reference_obs()], &signer).expect("lot");
+    let compressed_batch = mx_crypto::compress_batch(&batch).expect("compressible");
+    let proof = mx_crypto::seal_batch_proof(&[reference_obs()], 0, &signer).expect("preuve");
+    let compressed_proof = mx_crypto::compress_proof(&proof).expect("compressible");
+    let request = request(&[0x11], &[]);
+    let frames = [
+        encode_envelope_frame(&envelope, 400).expect("tient"),
+        encode_compressed_frame(
+            &mx_crypto::compress_short(&envelope).expect("compressible"),
+            400,
+        )
+        .expect("tient"),
+        tagged(&compressed_batch.encode()),
+        tagged(&compressed_proof.encode()),
+        encode_parents_request_frame(&request, 400).expect("tient"),
+    ];
+    for frame in frames {
+        let body = decode_frame(&frame).expect("trame valide");
+        assert_eq!(
+            encode_frame_body(&body, usize::MAX),
+            Ok(frame.clone()),
+            "{body:?}"
+        );
+        let len = frame.bytes.len();
+        assert_eq!(
+            encode_frame_body(&body, len - 1),
+            Err(FrameError::TooLarge {
+                len,
+                budget: len - 1
+            })
+        );
+    }
+    assert_eq!(
+        encode_frame_body(&FrameBody::Composite(Vec::new()), 200),
+        Err(FrameError::NestedComposite)
     );
 }

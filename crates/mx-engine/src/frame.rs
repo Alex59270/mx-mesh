@@ -6,9 +6,7 @@ use mx_core::{
     ShortNameId, Value, WireEnvelope,
 };
 use mx_ports::Frame;
-
-const TYPE_ENVELOPE: u8 = 0x00;
-const TYPE_PARENTS_REQUEST: u8 = 0x01;
+use mx_sched::{MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_ENVELOPE, TYPE_PARENTS_REQUEST};
 
 /// Octets d'étiquette de trame d'une trame qui porte une seule enveloppe.
 pub const MAX_ENVELOPE_TAG_LEN: usize = 1;
@@ -112,6 +110,8 @@ pub enum FrameBody {
     CompressedBatch(CompressedBatch),
     CompressedProof(CompressedBatchProof),
     ParentsRequest(ParentsRequest),
+    /// Plusieurs éléments unitaires, dans l'ordre de la trame composite.
+    Composite(Vec<FrameBody>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -136,6 +136,14 @@ pub enum FrameError {
         /// Budget de trame, en octets.
         budget: usize,
     },
+    #[error("trame composite sans élément")]
+    EmptyComposite,
+    #[error("trame composite de {0} éléments, au plus {MAX_COMPOSITE_ITEMS} permises")]
+    TooManyCompositeItems(usize),
+    #[error("trame composite tronquée")]
+    TruncatedComposite,
+    #[error("trame composite imbriquée dans une trame composite")]
+    NestedComposite,
 }
 
 /// Trame qui porte `envelope` seule : l'étiquette, puis l'enveloppe canonique.
@@ -182,22 +190,46 @@ pub fn encode_parents_request_frame(
     Ok(Frame { bytes })
 }
 
-pub(crate) fn encode_compressed_proof_frame(
-    proof: &CompressedBatchProof,
-    budget_bytes: usize,
-) -> Result<Frame, FrameError> {
-    tagged(&proof.encode(), budget_bytes)
+fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
+    match body {
+        FrameBody::Envelope(envelope) => Ok((TYPE_ENVELOPE, envelope.encode())),
+        FrameBody::CompressedUnit(unit) => Ok((TYPE_ENVELOPE, unit.encode())),
+        FrameBody::CompressedBatch(batch) => Ok((TYPE_ENVELOPE, batch.encode())),
+        FrameBody::CompressedProof(proof) => Ok((TYPE_ENVELOPE, proof.encode())),
+        FrameBody::ParentsRequest(request) => Ok((TYPE_PARENTS_REQUEST, request.encode()?)),
+        FrameBody::Composite(_) => Err(FrameError::NestedComposite),
+    }
 }
 
-fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameError> {
-    let mut bytes = vec![TYPE_ENVELOPE];
-    bytes.extend(body);
-    if bytes.len() > budget_bytes {
+/// Trame simple d'un élément décodé : son type, puis son corps réencodé.
+///
+/// # Errors
+///
+/// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes` ; [`FrameError::NestedComposite`]
+/// pour un élément composite.
+pub fn encode_frame_body(body: &FrameBody, budget_bytes: usize) -> Result<Frame, FrameError> {
+    let (tag, encoded) = body_parts(body)?;
+    check_tagged_len(encoded.len(), budget_bytes)?;
+    let mut bytes = vec![tag];
+    bytes.extend(encoded);
+    Ok(Frame { bytes })
+}
+
+pub(crate) fn check_tagged_len(body_len: usize, budget_bytes: usize) -> Result<(), FrameError> {
+    let len = body_len.saturating_add(1);
+    if len > budget_bytes {
         return Err(FrameError::TooLarge {
-            len: bytes.len(),
+            len,
             budget: budget_bytes,
         });
     }
+    Ok(())
+}
+
+pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameError> {
+    check_tagged_len(body.len(), budget_bytes)?;
+    let mut bytes = vec![TYPE_ENVELOPE];
+    bytes.extend(body);
     Ok(Frame { bytes })
 }
 
@@ -211,15 +243,56 @@ fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameError> {
 pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
     match frame.bytes.split_first() {
         None => Err(FrameError::Empty),
-        Some((&TYPE_ENVELOPE, body)) => match WireEnvelope::decode(body)? {
-            WireEnvelope::Canonical(envelope) => Ok(FrameBody::Envelope(envelope)),
-            WireEnvelope::CompressedUnit(unit) => Ok(FrameBody::CompressedUnit(unit)),
-            WireEnvelope::CompressedBatch(batch) => Ok(FrameBody::CompressedBatch(batch)),
-            WireEnvelope::CompressedProof(proof) => Ok(FrameBody::CompressedProof(proof)),
-        },
+        Some((&TYPE_ENVELOPE, body)) => decode_envelope_body(body),
+        Some((&TYPE_COMPOSITE, body)) => decode_composite(body),
         Some((&TYPE_PARENTS_REQUEST, body)) => {
             Ok(FrameBody::ParentsRequest(ParentsRequest::decode(body)?))
         }
         Some((&other, _)) => Err(FrameError::UnknownType(other)),
     }
+}
+
+fn decode_envelope_body(body: &[u8]) -> Result<FrameBody, FrameError> {
+    Ok(match WireEnvelope::decode(body)? {
+        WireEnvelope::Canonical(envelope) => FrameBody::Envelope(envelope),
+        WireEnvelope::CompressedUnit(unit) => FrameBody::CompressedUnit(unit),
+        WireEnvelope::CompressedBatch(batch) => FrameBody::CompressedBatch(batch),
+        WireEnvelope::CompressedProof(proof) => FrameBody::CompressedProof(proof),
+    })
+}
+
+fn decode_composite(body: &[u8]) -> Result<FrameBody, FrameError> {
+    if body.is_empty() {
+        return Err(FrameError::EmptyComposite);
+    }
+    let mut items = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        if items.len() >= MAX_COMPOSITE_ITEMS {
+            return Err(FrameError::TooManyCompositeItems(
+                items.len().saturating_add(1),
+            ));
+        }
+        let Some((&tag, after_tag)) = rest.split_first() else {
+            return Err(FrameError::TruncatedComposite);
+        };
+        let [high, low, after_len @ ..] = after_tag else {
+            return Err(FrameError::TruncatedComposite);
+        };
+        let len = usize::from(u16::from_be_bytes([*high, *low]));
+        let (item, remaining) = after_len
+            .split_at_checked(len)
+            .ok_or(FrameError::TruncatedComposite)?;
+        rest = remaining;
+        if tag == TYPE_COMPOSITE {
+            return Err(FrameError::NestedComposite);
+        }
+        let decoded = match tag {
+            TYPE_ENVELOPE => decode_envelope_body(item)?,
+            TYPE_PARENTS_REQUEST => FrameBody::ParentsRequest(ParentsRequest::decode(item)?),
+            other => return Err(FrameError::UnknownType(other)),
+        };
+        items.push(decoded);
+    }
+    Ok(FrameBody::Composite(items))
 }

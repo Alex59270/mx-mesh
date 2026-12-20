@@ -317,7 +317,8 @@ impl Simulation {
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
         let now = self.now;
-        self.apply(node, Event::LocalWrite { write, now })
+        self.apply(node, Event::LocalWrite { write, now })?;
+        self.apply(node, Event::Tick { now })
     }
 
     /// Fait écrire par `node` l'enrôlement de `target`, qui part sur ses liens.

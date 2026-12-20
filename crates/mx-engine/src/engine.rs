@@ -1,11 +1,11 @@
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
 use mx_core::{
-    DataClass, EntityName, Hlc, HlcError, Millis, OpId, Operation, OperationError, ParentPrefix,
-    Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp, WireEnvelope,
+    DataClass, EntityName, Hlc, HlcError, Millis, OpId, OpMeta, Operation, OperationError,
+    ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp, WireEnvelope,
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
@@ -13,14 +13,17 @@ use mx_crypto::{
     EnvelopeDigest, MissingRefs, OpenError, ResolveError, SealError, WireOpenError, WireOpened,
 };
 use mx_dag::{fold_heads, DagError};
-use mx_ports::{EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError};
+use mx_ports::{
+    EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler, Signer, Store, StoreError,
+};
 use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
+use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
-use crate::emission::{encode_op_frame, encode_reply_frame};
+use crate::emission::{encode_op_body, encode_op_frame, encode_reply_frame};
 use crate::frame::{
-    decode_frame, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
-    MAX_REQUEST_REFS,
+    decode_frame, encode_frame_body, encode_parents_request_frame, FrameBody, FrameError,
+    ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::merge::{is_merged, Merged};
 use crate::names::NameTable;
@@ -130,6 +133,8 @@ pub struct EngineConfig {
     /// Décalage de la graine de l'aléa des relances ; la graine dérive de la clé publique du
     /// nœud, le cœur ne tire aucun hasard lui-même.
     pub parents_retry_seed: RetrySeed,
+    /// Part du débit de chaque lien réservée à `Routine`.
+    pub routine_reserve: RoutineReserve,
 }
 
 impl Default for EngineConfig {
@@ -148,6 +153,7 @@ impl Default for EngineConfig {
             max_recalc_per_tick: None,
             admission: AdmissionConfig::default(),
             parents_retry_seed: RetrySeed(0),
+            routine_reserve: RoutineReserve::DEFAULT,
         }
     }
 }
@@ -173,6 +179,7 @@ impl EngineConfig {
             max_recalc_per_tick: Some(sized(8)),
             admission: AdmissionConfig::class_0(),
             parents_retry_seed: RetrySeed(0),
+            routine_reserve: RoutineReserve::DEFAULT,
         }
     }
 }
@@ -341,13 +348,14 @@ impl From<DagError> for EngineError {
 
 /// Nœud mx sans entrées-sorties : une machine à états synchrone.
 #[derive(Debug)]
-pub struct Engine<S, G> {
+pub struct Engine<S, G, Q = LinkScheduler> {
     store: S,
     signer: G,
     registry: Registry,
     names: NameTable,
     config: EngineConfig,
-    links: BTreeSet<LinkId>,
+    scheduler: Q,
+    schedulers: BTreeMap<LinkId, Q>,
     clock: Hlc,
     pending: Pending,
     verifs_spent: usize,
@@ -369,6 +377,21 @@ impl<S: Store, G: Signer> Engine<S, G> {
     /// `registry` décide quels auteurs sont admis à la réception.
     #[must_use]
     pub fn new(store: S, signer: G, registry: Registry, config: EngineConfig) -> Self {
+        let scheduler = LinkScheduler::new(config.routine_reserve);
+        Self::with_scheduler(store, signer, registry, config, scheduler)
+    }
+}
+
+impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
+    /// Comme [`Engine::new`], avec l'ordonnanceur `scheduler` cloné pour chaque lien ouvert.
+    #[must_use]
+    pub fn with_scheduler(
+        store: S,
+        signer: G,
+        registry: Registry,
+        config: EngineConfig,
+        scheduler: Q,
+    ) -> Self {
         let retry_seed = retry_seed_of(&signer.public_key()) ^ config.parents_retry_seed.0;
         Self {
             store,
@@ -376,7 +399,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
             registry,
             names: NameTable::new(config.name_dictionary_capacity, config.entity_inactivity),
             config,
-            links: BTreeSet::new(),
+            scheduler,
+            schedulers: BTreeMap::new(),
             clock: Hlc::default(),
             pending: Pending::new(
                 config.parents_wait_capacity,
@@ -465,11 +489,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
             Event::FrameReceived { from, frame, now } => self.receive(from, &frame, now),
             Event::Tick { now } => self.tick(now),
             Event::LinkUp { link } => {
-                self.links.insert(link);
+                self.schedulers.insert(link, self.scheduler.clone());
                 Ok(Output::default())
             }
             Event::LinkDown { link } => {
-                self.links.remove(&link);
+                self.schedulers.remove(&link);
                 Ok(Output::default())
             }
         }
@@ -484,12 +508,6 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let id = last.verified.id();
         built.push(last);
         let mut actions: Vec<Action> = Vec::new();
-        for item in &built {
-            actions.extend(self.links.iter().map(|&to| Action::Send {
-                to,
-                frame: item.frame.clone(),
-            }));
-        }
         let merging = is_merged(&write.entity);
         let mut recalculated = None;
         if merging {
@@ -498,13 +516,17 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 .load(&self.store, &self.registry, &write.entity)?;
         }
         let mut inserted = Vec::new();
+        let mut outgoing = Vec::with_capacity(built.len());
         for item in built {
             let hlc = item.verified.op().hlc();
+            let meta = op_meta(&item.verified, item.body.len());
+            let parents = item.verified.op().parents().to_vec();
             if merging {
                 inserted.push(item.verified.clone());
             }
             mx_dag::insert(&mut self.store, item.verified)?;
             self.clock = hlc;
+            outgoing.push((meta, item.body, parents));
         }
         self.names.learn(&write.entity, now);
         self.apply_registry(registry, &mut actions)?;
@@ -513,10 +535,25 @@ impl<S: Store, G: Signer> Engine<S, G> {
             actions.splice(0..0, update.map(Action::Publish));
         }
         actions.splice(0..0, recalculated);
+        self.enqueue_all(&outgoing);
         Ok(Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
         })
+    }
+
+    fn enqueue_all(&mut self, outgoing: &[(OpMeta, Vec<u8>, Vec<OpId>)]) {
+        for scheduler in self.schedulers.values_mut() {
+            for (meta, body, parents) in outgoing {
+                for parent in parents {
+                    scheduler.promote(parent, meta.priority);
+                }
+                scheduler.enqueue(Outgoing::Operation {
+                    meta: meta.clone(),
+                    bytes: body.clone(),
+                });
+            }
+        }
     }
 
     fn plan_write(
@@ -578,8 +615,8 @@ impl<S: Store, G: Signer> Engine<S, G> {
             payload,
         )?;
         let (envelope, verified) = seal_verified(op, &self.signer)?;
-        let frame = encode_op_frame(&envelope, short_name, self.config.frame_budget.0)?;
-        Ok(Built { verified, frame })
+        let body = encode_op_body(&envelope, short_name, self.config.frame_budget.0)?;
+        Ok(Built { verified, body })
     }
 
     fn receive(
@@ -600,11 +637,40 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 ingestions: vec![Ingestion::Deferred],
             });
         }
+        let mut output = Output::default();
+        match body {
+            FrameBody::Composite(items) => {
+                for item in items {
+                    let single =
+                        encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?;
+                    self.receive_item(item, from, &single, now, &mut output)?;
+                }
+            }
+            body => self.receive_item(body, from, frame, now, &mut output)?,
+        }
+        self.settle(now, &mut output)?;
+        Ok(output)
+    }
+
+    fn receive_item(
+        &mut self,
+        body: FrameBody,
+        from: LinkId,
+        frame: &Frame,
+        now: UnixMillis,
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
+        if let FrameBody::ParentsRequest(request) = body {
+            output.actions.extend(self.answer(from, &request)?.actions);
+            return Ok(());
+        }
         let opened = match self.open_body(body)? {
             Ok(opened) => opened,
-            Err(refusal) => return Ok(refused(refusal)),
+            Err(refusal) => {
+                output.ingestions.push(Ingestion::Refused(refusal));
+                return Ok(());
+            }
         };
-        let mut output = Output::default();
         match opened {
             Opened::Ops(ops) => {
                 for verified in ops {
@@ -613,12 +679,11 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 }
             }
             Opened::Unresolved(missing) => {
-                let ingestion = self.wait_for_references(frame, missing, from, now, &mut output)?;
+                let ingestion = self.wait_for_references(frame, missing, from, now, output)?;
                 output.ingestions.push(ingestion);
             }
         }
-        self.settle(now, &mut output)?;
-        Ok(output)
+        Ok(())
     }
 
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
@@ -643,6 +708,12 @@ impl<S: Store, G: Signer> Engine<S, G> {
                 &self.registry,
                 budget.get(),
             )?);
+        }
+        let frame_budget = self.config.frame_budget.0;
+        for (to, scheduler) in self.schedulers.iter_mut() {
+            while let Some(frame) = scheduler.next_frame(frame_budget) {
+                output.actions.push(Action::Send { to: *to, frame });
+            }
         }
         Ok(output)
     }
@@ -845,6 +916,9 @@ impl<S: Store, G: Signer> Engine<S, G> {
             FrameBody::CompressedBatch(batch) => WireEnvelope::CompressedBatch(batch),
             FrameBody::CompressedProof(proof) => WireEnvelope::CompressedProof(proof),
             FrameBody::ParentsRequest(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
+            FrameBody::Composite(_) => {
+                return Ok(Err(Refusal::Frame(FrameError::NestedComposite)));
+            }
         };
         let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
         let opened = open_wire_limited(
@@ -1044,7 +1118,20 @@ fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineE
 
 struct Built {
     verified: VerifiedOp,
-    frame: Frame,
+    body: Vec<u8>,
+}
+
+fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {
+    let op = verified.op();
+    OpMeta {
+        id: verified.id(),
+        entity: op.id().clone(),
+        class: op.class(),
+        priority: op.priority(),
+        hlc: op.hlc(),
+        author: op.author(),
+        encoded_len,
+    }
 }
 
 fn refused(refusal: Refusal) -> Output {

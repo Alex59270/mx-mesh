@@ -1,10 +1,45 @@
+use alloc::vec::Vec;
+
 use mx_core::Envelope;
 use mx_crypto::{compress, compress_proof, compress_proof_short, compress_short};
 use mx_ports::Frame;
 
-use crate::frame::{
-    encode_compressed_frame, encode_compressed_proof_frame, encode_envelope_frame, FrameError,
-};
+use crate::frame::{check_tagged_len, tagged, FrameError};
+
+fn op_body(envelope: &Envelope, short_name: bool) -> Vec<u8> {
+    if matches!(envelope, Envelope::BatchProof { .. }) {
+        let compressed = if short_name {
+            compress_proof_short(envelope)
+        } else {
+            compress_proof(envelope)
+        };
+        return match compressed {
+            Ok(proof) => proof.encode(),
+            Err(_) => envelope.encode(),
+        };
+    }
+    let compressed = if short_name {
+        compress_short(envelope)
+    } else {
+        compress(envelope)
+    };
+    match compressed {
+        Ok(unit) => unit.encode(),
+        Err(_) => envelope.encode(),
+    }
+}
+
+/// Corps encodé d'une opération, sans le type de trame ; refuse si la trame simple (type et
+/// corps) dépasse `budget_bytes`.
+pub(crate) fn encode_op_body(
+    envelope: &Envelope,
+    short_name: bool,
+    budget_bytes: usize,
+) -> Result<Vec<u8>, FrameError> {
+    let body = op_body(envelope, short_name);
+    check_tagged_len(body.len(), budget_bytes)?;
+    Ok(body)
+}
 
 /// Trame d'une opération seule : forme 3 (forme 5 pour une preuve de lot), avec l'identifiant
 /// court de nom ou le nom complet, sinon forme canonique (0 ou 2) quand l'opération n'a pas de
@@ -14,26 +49,8 @@ pub(crate) fn encode_op_frame(
     short_name: bool,
     budget_bytes: usize,
 ) -> Result<Frame, FrameError> {
-    if matches!(envelope, Envelope::BatchProof { .. }) {
-        let compressed = if short_name {
-            compress_proof_short(envelope)
-        } else {
-            compress_proof(envelope)
-        };
-        return match compressed {
-            Ok(proof) => encode_compressed_proof_frame(&proof, budget_bytes),
-            Err(_) => encode_envelope_frame(envelope, budget_bytes),
-        };
-    }
-    let compressed = if short_name {
-        compress_short(envelope)
-    } else {
-        compress(envelope)
-    };
-    match compressed {
-        Ok(unit) => encode_compressed_frame(&unit, budget_bytes),
-        Err(_) => encode_envelope_frame(envelope, budget_bytes),
-    }
+    let body = op_body(envelope, short_name);
+    tagged(&body, budget_bytes)
 }
 
 /// Trame qui répond à une demande de parents : le nom complet si la trame tient dans le

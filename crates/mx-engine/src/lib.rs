@@ -44,6 +44,7 @@ pub use engine::{
     DEFAULT_PARENTS_RETRY_LIMIT, DEFAULT_PARENTS_WAIT_CAPACITY, DEFAULT_UNVERIFIED_WAIT_CAPACITY,
 };
 pub use frame::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_frame_body,
+    encode_parents_request_frame, FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN,
+    MAX_REQUEST_REFS,
 };

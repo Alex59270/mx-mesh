@@ -14,6 +14,7 @@ mod registry;
 mod relay;
 mod revocation;
 mod revocation_property;
+mod scheduler;
 mod state;
 mod state_cache;
 mod support;

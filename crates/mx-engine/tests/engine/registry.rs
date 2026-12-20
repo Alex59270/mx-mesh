@@ -186,10 +186,12 @@ fn enrolment_write(target: &mx_core::PublicKey) -> LocalWrite {
 }
 
 fn local_write(engine: &mut TestEngine, write: LocalWrite) -> Result<Output, EngineError> {
-    engine.handle(Event::LocalWrite {
-        write,
-        now: UnixMillis(REFERENCE_MS),
-    })
+    let now = UnixMillis(REFERENCE_MS);
+    let mut output = engine.handle(Event::LocalWrite { write, now })?;
+    let tick = engine.handle(Event::Tick { now })?;
+    output.actions.extend(tick.actions);
+    output.ingestions.extend(tick.ingestions);
+    Ok(output)
 }
 
 fn administrator() -> TestEngine {

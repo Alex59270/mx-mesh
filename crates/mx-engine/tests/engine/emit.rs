@@ -34,7 +34,7 @@ fn write(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
     } else {
         payload
     };
-    engine
+    let mut output = engine
         .handle(Event::LocalWrite {
             write: LocalWrite {
                 entity: name(entity),
@@ -43,7 +43,11 @@ fn write(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
             },
             now: NOW,
         })
-        .expect("écriture")
+        .expect("écriture");
+    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    output.actions.extend(tick.actions);
+    output.ingestions.extend(tick.ingestions);
+    output
 }
 
 fn sent_frame(output: &Output) -> &Frame {

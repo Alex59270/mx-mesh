@@ -1799,3 +1799,89 @@ fréquence), écart traité comme bruit de campagne.
   #275 « pic de tas indépendant du nombre d'entités » est tenu pour le temps, pas pour le tas.
 - Ce que l'hôte voit pendant l'attente (valeur périmée, L-19) n'est pas mesuré en temps de
   parcours : l'attente est comptée en `Tick`, pas en millisecondes.
+
+## Tranche 5 : ordonnanceur, délai Flash sous saturation Routine et coalescence des obs (D-013, D-161, D-163, #288)
+
+### Verdict
+
+**Mesure 35 :** sous saturation `Routine`, une `Flash` mise en file n'attend que la fin de la
+trame déjà remise au lien : **66,5 o** en médiane et **109 o** au p99 (30 graines), soit
+**532 ms** en médiane et **872 ms** au p99 convertis à 1 kbit/s (1 o = 8 ms). Dans les 30
+graines, la `Flash` ouvre la trame suivante, quel que soit le nombre d'éléments `Routine`
+encore en file ; le délai ne dépend pas de la longueur de cette file et reste sous une trame
+de 200 o (1,6 s à 1 kbit/s).
+
+**Mesure 36 :** la coalescence des `obs` économise **17 295,5 o** par graine en médiane et
+**17 465 o** au p99 (30 graines), soit **518 253 o économisés sur 545 319 o** émis sans
+coalescence (95,0 %) sur le scénario de 160 écritures réparties sur 8 entités.
+
+### Grandeurs nommées
+
+- **Mesure 35** : `octets_avant_flash` = octets restant à émettre de la trame `Routine` en
+  cours d'émission au moment où la `Flash` est mise en file ; la trame suivante contient la
+  `Flash` en premier élément. `delai_a_1kbit_s` = `octets_avant_flash × 8 ms` (8 bits par
+  octet à 1 000 bits/s).
+- **Mesure 36** : `octets_economises` = octets de trames émis quand chaque écriture est
+  vidée seule moins octets de trames émis quand les 160 écritures sont mises en file avant
+  un seul vidage (il reste alors la dernière `obs` de chaque entité).
+
+### Ligne de base
+
+- Mesure 35 : il n'y a pas de ligne de base instrumentée, `mx-sched` est vide avant #288 ;
+  la borne de référence est la trame déjà remise au lien (`budget = 200 o`, soit 1,6 s à
+  1 kbit/s au plus), que la priorité stricte ne peut pas préempter.
+- Mesure 36 : même flux d'écritures vidé après chaque écriture (aucune coalescence), comparé
+  au flux mis en file avant un vidage (coalescence).
+
+### Conditions
+
+- Commit mesuré : `1972e8596b92f9c606604a47f0d41c40f0d14a15` (arbre propre ; seul ce fichier
+  est mis à jour ensuite, aucun code ne change).
+- Machine : windows x86_64, 28 threads logiques ; CPU `Intel(R) Core(TM) i7-14700HX`,
+  `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
+- Graines : 1 à 30 ; médiane = moyenne des 15e et 16e valeurs ; p99 = rang
+  `ceil(0,99 × 30) = 30`, donc le maximum.
+- Rejeu : `sh scripts/mesures-sched.sh` (ou
+  `cargo run --release -p mx-sim --example mesures_sched`, `MX_SEEDS=30` par défaut ;
+  sortie `target/mesures/sched/resultats.txt`). Les mesures comptent des octets, pas une
+  horloge : elles sont déterministes par graine, seul le binaire change avec le commit.
+- Mesure 35 : 400 `obs` `Routine` réelles (forme 3, nom court, contenu de 1 à 32 o tiré par
+  la graine, entités distinctes), en file, budget de trame 200 o, réserve `Routine` 5 % ;
+  une `Flash` dont le contenu fait 32 o est injectée pendant une trame `Routine` choisie
+  entre la 6e et la
+  20e par la graine, à un octet d'émission tiré par la graine ; on vérifie que la trame
+  suivante porte la `Flash` en premier élément.
+- Mesure 36 : 8 entités, 20 tours, 160 `obs` par graine (contenu de 1 à 32 o, ordre des
+  entités tiré par la graine), budget 200 o, réserve 5 % ; le vidage sans coalescence
+  appelle `next_frame` jusqu'à vide après chaque écriture, le vidage avec coalescence
+  n'appelle `next_frame` qu'après les 160 écritures.
+
+### Tableaux
+
+| Mesure | grandeur | médiane | p99 |
+|---|---|---|---|
+| 35 | octets avant la `Flash` | 66,5 | 109 |
+| 35 | délai à 1 kbit/s (ms) | 532,0 | 872 |
+| 36 | octets économisés par graine | 17 295,5 | 17 465 |
+
+| Mesure 36 sur les 30 graines | octets |
+|---|---|
+| sans coalescence | 545 319 |
+| avec coalescence | 27 066 |
+| économisés | 518 253 (95,0 %) |
+
+### Limites
+
+- Mesure 35 à la couture `Scheduler` : aucune latence de transport, de propagation ou de
+  réception n'est modélisée ; les octets avant la `Flash` sont ceux de la trame en cours,
+  pas un temps mesuré. La réserve `Routine` n'est pas sollicitée sous saturation `Routine`
+  (la part `Routine` y vaut 100 %) ; sous saturation `Flash`, une réserve échue peut
+  retarder une `Flash` d'une trame `Routine`, bornée par la réserve configurable. La
+  conversion à 1 kbit/s est conventionnelle (D-152) ; le modèle de débit de `mx-sim` arrive
+  en tranche 6.
+- Mesure 36 : les 160 écritures sont toutes en file avant le vidage, cas maximal de
+  coalescence ; les économies réelles dépendent de la cadence des `Tick` et du nombre
+  d'entités touchées entre deux vidages. Seules les `obs` coalescent (pas les `state`), et
+  les tailles viennent d'`obs` compressées en forme 3 sur nom court.
+- Une campagne de fuzzing longue n'a pas été relancée : la cible `decode_frame` existante
+  couvre le décodeur de trame composite et une graine composite a été ajoutée.

@@ -370,6 +370,10 @@ pub trait Scheduler {
 
     /// Construit la prochaine trame, d'au plus `budget_bytes` octets. `None` si rien n'est
     /// en file.
+    ///
+    /// Un élément dont la trame simple dépasse à lui seul `budget_bytes` ne peut pas être émis :
+    /// il est écarté de la file sans bloquer les éléments suivants, et l'implémentation expose un
+    /// compteur des éléments ainsi écartés. Un budget nul rend `None` sans rien écarter.
     fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame>;
 }
 
