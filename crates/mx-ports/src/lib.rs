@@ -66,8 +66,10 @@ pub enum Destination {
 
 /// Élément prêt à être mis en file pour émission, avec sa priorité.
 ///
-/// Chaque variante porte sa forme encodée ; l'ordonnanceur n'en lit que la priorité et la
-/// taille, et range tous les éléments en priorité stricte dans la trame composite.
+/// Chaque variante porte sa forme encodée ; l'ordonnanceur en lit la priorité et la taille
+/// pour le rangement en priorité stricte dans la trame composite. Pour une opération, il lit
+/// aussi `meta` (identité, entité, classe) pour l'héritage de priorité et la coalescence des
+/// `obs` ; les octets encodés ne sont pas interprétés par l'ordonnanceur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Outgoing {
@@ -353,11 +355,12 @@ fn scan_sync_keys<S: Store + ?Sized>(
 
 /// Ordonnanceur d'un lien : décide quoi émettre dans la prochaine trame.
 ///
-/// Une instance par lien. Priorité stricte `Flash` > `Immediate` > `Routine`, avec une
-/// réserve de débit pour `Routine`. Une `obs` en file remplace la précédente de la même
-/// entité (coalescence).
+/// Une instance par lien. Range les éléments [`Outgoing`] (opérations, accusés de garde,
+/// demandes de parents, indices de nom) en priorité stricte `Flash` > `Immediate` > `Routine`,
+/// avec une réserve de débit pour `Routine`. Une `obs` en file remplace la précédente de la
+/// même entité (coalescence).
 pub trait Scheduler {
-    /// Met une opération en file selon sa priorité.
+    /// Met un élément [`Outgoing`] en file : il sera rangé selon sa priorité.
     fn enqueue(&mut self, item: Outgoing);
 
     /// Élève la priorité d'une opération encore en file (héritage de priorité : une
@@ -370,7 +373,10 @@ pub trait Scheduler {
     fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame>;
 }
 
-/// Garde des opérations `state` : on les conserve et on les réémet jusqu'à acquittement.
+/// Garde des opérations `state` : on les conserve et on les réémet de proche en proche
+/// jusqu'à acquittement, puis jusqu'à la sécurisation par les accusés de garde de `k`
+/// gardiens distincts de l'auteur ; la sécurisation est distincte de l'acquittement de
+/// proche en proche.
 pub trait CustodyPolicy {
     /// Décide de prendre une opération sous garde, reçue de `from` (le nœud local pour une
     /// écriture locale). Si oui, arme sa réémission à partir de `now`.
@@ -381,8 +387,8 @@ pub trait CustodyPolicy {
     fn on_ack(&mut self, op: &OpId, by: &NodeId);
 
     /// Vrai si `op` est sécurisée : au moins `k` gardiens distincts de l'auteur ont confirmé
-    /// sa garde par un accusé qui compte ; une opération
-    /// inconnue n'est pas sécurisée.
+    /// sa garde par un accusé qui compte ; une opération inconnue n'est pas sécurisée.
+    #[must_use]
     fn is_secured(&self, op: &OpId) -> bool;
 
     /// Enregistre l'accusé de garde de `guardian` pour `op`, daté de `hlc` (HLC signé par le
@@ -394,9 +400,10 @@ pub trait CustodyPolicy {
     fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc);
 
     /// Révocation de `guardian` : ses accusés postérieurs à `horizon` ne comptent plus, ceux
-    /// qui arriveront ensuite non plus. Rend les opérations qui, de ce fait, passent de
-    /// sécurisées à non sécurisées, chacune une seule fois, triées par [`OpId`] ; les
-    /// opérations déjà non sécurisées n'y figurent pas.
+    /// qui arriveront ensuite non plus. Sur plusieurs révocations d'un même gardien, le plus
+    /// petit horizon l'emporte. Rend les opérations qui, de ce fait, passent de sécurisées à
+    /// non sécurisées, chacune une seule fois, triées par [`OpId`] ; les opérations déjà non
+    /// sécurisées n'y figurent pas.
     fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId>;
 
     /// Opérations dont la réémission est échue à `now` ; met à jour les échéances internes de
