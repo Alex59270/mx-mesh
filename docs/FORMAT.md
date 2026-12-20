@@ -559,7 +559,7 @@ Vecteur : la trame qui porte l'enveloppe de forme 0 de l'`obs` de référence (a
 Refusées : la trame vide ; `7f ‖ enveloppe` (type inconnu) ; `00 ‖ enveloppe ‖ 00` (octet
 après l'enveloppe).
 
-**Trame composite** (`02`, D-163). Elle réunit de 1 à 8 éléments unitaires, chacun avec son
+**Trame composite** (`02`, D-163, D-169). Elle réunit de 1 à 8 éléments unitaires, chacun avec son
 type et son corps, dans l'ordre de priorité décidé par l'ordonnanceur. Le format est
 `02 ‖ [type][longueur][corps]…` : `type` est l'étiquette de l'élément seul (`00` enveloppe,
 `01` demande de parents, ou le type d'un autre élément défini), `longueur` est le nombre
