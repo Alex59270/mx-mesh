@@ -1,13 +1,17 @@
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
-use mx_core::{Hlc, OpId, Operation, Priority, PublicKey, UnixMillis};
+use mx_core::{
+    EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, UnixMillis, VerifiedOp,
+};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, Event,
     Ingestion, LinkId, Output, ParentsRequest,
 };
-use mx_ports::{EntityUpdate, LocalWrite, Signer};
+use mx_ports::{EntityUpdate, Inserted, LocalWrite, Signer, Store, StoreError, SyncKey};
 use mx_store_mem::MemStore;
 
 use crate::support::{
@@ -31,10 +35,14 @@ fn writer() -> PublicKey {
 }
 
 fn budgeted(budget: Option<usize>) -> TestEngine {
+    budgeted_with(MemStore::new(), budget)
+}
+
+fn budgeted_with<S: Store>(store: S, budget: Option<usize>) -> Engine<S, Ed25519Signer> {
     let mut config = EngineConfig::default();
     config.max_recalc_per_tick = budget.and_then(NonZeroUsize::new);
     Engine::new(
-        MemStore::new(),
+        store,
         signer(RECEIVER_SEED),
         registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
         config,
@@ -42,7 +50,11 @@ fn budgeted(budget: Option<usize>) -> TestEngine {
     )
 }
 
-fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
+fn receive<S: Store>(
+    engine: &mut Engine<S, Ed25519Signer>,
+    op: &Operation,
+    seed: [u8; 32],
+) -> Output {
     let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
@@ -54,11 +66,11 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
         .expect("réception")
 }
 
-fn tick(engine: &mut TestEngine) -> Output {
+fn tick<S: Store>(engine: &mut Engine<S, Ed25519Signer>) -> Output {
     engine.handle(Event::Tick { now: NOW }).expect("tick")
 }
 
-fn revoke(engine: &mut TestEngine, horizon: u64) -> Output {
+fn revoke<S: Store>(engine: &mut Engine<S, Ed25519Signer>, horizon: u64) -> Output {
     let op = revocation_op(&writer(), horizon, 2_000 + horizon, Vec::new());
     receive(engine, &op, ADMIN_SEED)
 }
@@ -82,7 +94,7 @@ fn track(index: usize) -> String {
     format!("/t1/c42/state/track/{index:04x}")
 }
 
-fn write_old_then_new(engine: &mut TestEngine, entity: &str) {
+fn write_old_then_new<S: Store>(engine: &mut Engine<S, Ed25519Signer>, entity: &str) {
     let old = state_at(
         REFERENCE_SEED,
         entity,
@@ -101,12 +113,18 @@ fn write_old_then_new(engine: &mut TestEngine, entity: &str) {
     receive(engine, &new, REFERENCE_SEED);
 }
 
-fn root(engine: &mut TestEngine, seed: [u8; 32], entity: &str, hlc: u64, value: &[u8]) -> OpId {
+fn root<S: Store>(
+    engine: &mut Engine<S, Ed25519Signer>,
+    seed: [u8; 32],
+    entity: &str,
+    hlc: u64,
+    value: &[u8],
+) -> OpId {
     let op = state_at(seed, entity, hlc, Vec::new(), value.to_vec());
     id_of(&receive(engine, &op, seed))
 }
 
-fn two_registers_with_a_revoked_write(engine: &mut TestEngine) -> OpId {
+fn two_registers_with_a_revoked_write<S: Store>(engine: &mut Engine<S, Ed25519Signer>) -> OpId {
     let mut revoked = None;
     for entity in [REGISTER, OTHER_REGISTER] {
         root(engine, OTHER_SEED, entity, BASE + 300, b"honest");
@@ -127,6 +145,64 @@ fn publications(output: &Output) -> Vec<&EntityUpdate> {
         .collect()
 }
 
+/// `MemStore` dont la lecture de la liste complète d'un auteur échoue : le moteur doit passer
+/// par le parcours paginé du port `Store`.
+type PageCalls = Rc<RefCell<Vec<(Option<EntityName>, usize)>>>;
+
+#[derive(Debug, Default)]
+struct PaginatedOnlyStore {
+    inner: MemStore,
+    pages: PageCalls,
+}
+
+impl Store for PaginatedOnlyStore {
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        self.inner.insert(op)
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        self.inner.get(id)
+    }
+
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.inner.heads(entity)
+    }
+
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        self.inner.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        self.inner.missing_parents()
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.inner.sync_keys(after, limit)
+    }
+
+    fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+        self.inner.ops_by_prefix(prefix)
+    }
+
+    fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.inner.entity_ops(entity)
+    }
+
+    fn entities_by_author(&self, _author: &PublicKey) -> Result<Vec<EntityName>, StoreError> {
+        Err(StoreError::Backend("liste complète interdite".into()))
+    }
+
+    fn entities_by_author_page(
+        &self,
+        author: &PublicKey,
+        after: Option<&EntityName>,
+        limit: usize,
+    ) -> Result<Vec<EntityName>, StoreError> {
+        self.pages.borrow_mut().push((after.cloned(), limit));
+        self.inner.entities_by_author_page(author, after, limit)
+    }
+}
+
 #[test]
 fn a_budget_of_8_recalculates_64_revoked_entities_in_8_ticks_of_8() {
     let mut engine = budgeted(Some(8));
@@ -135,13 +211,13 @@ fn a_budget_of_8_recalculates_64_revoked_entities_in_8_ticks_of_8() {
     }
     let output = revoke(&mut engine, BASE + 200);
     assert_eq!(output.actions, Vec::new());
-    assert_eq!(engine.awaiting_recalc(), 64);
+    assert_eq!(engine.awaiting_recalc(), 1);
 
     let mut recalculated = BTreeSet::new();
     for round in 1..=8 {
         let output = tick(&mut engine);
         assert_eq!(output.actions.len(), 8, "Tick {round}");
-        assert_eq!(engine.awaiting_recalc(), 64 - 8 * round);
+        assert_eq!(engine.awaiting_recalc(), usize::from(round < 8));
         for update in publications(&output) {
             assert_eq!(update.value, b"old");
             assert!(recalculated.insert(update.entity.clone()));
@@ -152,25 +228,45 @@ fn a_budget_of_8_recalculates_64_revoked_entities_in_8_ticks_of_8() {
 }
 
 #[test]
-fn a_tick_retracts_an_obs_entity_whose_only_write_is_revoked() {
-    let mut engine = budgeted(Some(1));
-    receive(
-        &mut engine,
-        &obs_at(REFERENCE_SEED, OBS, BASE + 500, vec![0x22; 8]),
-        REFERENCE_SEED,
-    );
-    revoke(&mut engine, BASE + 200);
-    assert_eq!(engine.awaiting_recalc(), 1);
-    assert_eq!(tick(&mut engine).actions, vec![Action::Retract(name(OBS))]);
+fn with_a_budget_the_recalculation_walks_pages_never_the_full_author_list() {
+    let pages = Rc::new(RefCell::new(Vec::new()));
+    let store = PaginatedOnlyStore {
+        inner: MemStore::new(),
+        pages: Rc::clone(&pages),
+    };
+    let mut engine = budgeted_with(store, Some(8));
+    for index in 0..20 {
+        write_old_then_new(&mut engine, &track(index));
+    }
+    let output = revoke(&mut engine, BASE + 200);
+    assert_eq!(output.actions, Vec::new());
+    let mut published = 0;
+    for round in 1..=2 {
+        let output = tick(&mut engine);
+        assert_eq!(output.actions.len(), 8, "Tick {round}");
+        published += publications(&output).len();
+    }
+    let output = tick(&mut engine);
+    assert_eq!(output.actions.len(), 4);
+    published += publications(&output).len();
+    assert_eq!(published, 20);
     assert_eq!(engine.awaiting_recalc(), 0);
+    assert_eq!(tick(&mut engine).actions, Vec::new());
+
+    let calls = pages.borrow();
+    assert!(!calls.is_empty());
+    // Une page porte au plus le budget d'entités plus une sentinelle qui prouve qu'il en reste.
+    assert!(calls.iter().all(|(_, limit)| (1..=9).contains(limit)));
+    assert_eq!(calls[0].0, None);
+    assert!(calls.iter().any(|(after, _)| after.is_some()));
+    assert!(calls.windows(2).all(|pair| pair[0].0 <= pair[1].0));
 }
 
 #[test]
-fn an_admission_on_a_waiting_entity_recalculates_it_first_outside_the_budget() {
-    let mut engine = budgeted(Some(1));
+fn an_admission_on_a_waiting_entity_recalculates_without_the_full_author_list() {
+    let mut engine = budgeted_with(PaginatedOnlyStore::default(), Some(1));
     two_registers_with_a_revoked_write(&mut engine);
     revoke(&mut engine, BASE + 200);
-    assert_eq!(engine.awaiting_recalc(), 2);
 
     let fresh = state_at(
         OTHER_SEED,
@@ -192,6 +288,201 @@ fn an_admission_on_a_waiting_entity_recalculates_it_first_outside_the_budget() {
         tick(&mut engine).actions,
         vec![update(OTHER_REGISTER, BASE + 300, b"honest")]
     );
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn an_admission_on_a_pending_entity_after_the_cursor_recalculates_it_first() {
+    let mut engine = budgeted(Some(1));
+    for index in 0..3 {
+        write_old_then_new(&mut engine, &track(index));
+    }
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![update(&track(0), BASE + 100, b"old")]
+    );
+    assert_eq!(engine.awaiting_recalc(), 1);
+
+    let fresh = state_at(
+        OTHER_SEED,
+        &track(2),
+        BASE + 400,
+        Vec::new(),
+        b"fresh".to_vec(),
+    );
+    let output = receive(&mut engine, &fresh, OTHER_SEED);
+    assert_eq!(
+        output.actions,
+        vec![
+            update(&track(2), BASE + 100, b"old"),
+            update(&track(2), BASE + 400, b"fresh"),
+        ]
+    );
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![update(&track(1), BASE + 100, b"old")]
+    );
+    assert_eq!(tick(&mut engine).actions, Vec::new());
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_again() {
+    let mut config = EngineConfig::default();
+    config.max_recalc_per_tick = NonZeroUsize::new(1);
+    config.state_cache_capacity = NonZeroUsize::new(1);
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+    );
+    two_registers_with_a_revoked_write(&mut engine);
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(engine.awaiting_recalc(), 1);
+
+    let first = state_at(
+        OTHER_SEED,
+        REGISTER,
+        BASE + 400,
+        Vec::new(),
+        b"first".to_vec(),
+    );
+    let output = receive(&mut engine, &first, OTHER_SEED);
+    assert_eq!(
+        output.actions,
+        vec![
+            update(REGISTER, BASE + 300, b"honest"),
+            update(REGISTER, BASE + 400, b"first"),
+        ]
+    );
+    assert_eq!(engine.cached_states(), 1);
+
+    // Toucher l'autre registre en attente évince REGISTER du cache d'états.
+    let other = state_at(
+        OTHER_SEED,
+        OTHER_REGISTER,
+        BASE + 400,
+        Vec::new(),
+        b"other".to_vec(),
+    );
+    let output = receive(&mut engine, &other, OTHER_SEED);
+    assert_eq!(publications(&output).len(), 2);
+    assert_eq!(engine.cached_states(), 1);
+
+    let second = state_at(
+        OTHER_SEED,
+        REGISTER,
+        BASE + 600,
+        Vec::new(),
+        b"second".to_vec(),
+    );
+    let output = receive(&mut engine, &second, OTHER_SEED);
+    assert_eq!(
+        output.actions,
+        vec![update(REGISTER, BASE + 600, b"second")]
+    );
+}
+
+#[test]
+fn a_done_entity_in_a_full_page_keeps_the_cursor_for_the_following_entities() {
+    let mut engine = budgeted(Some(2));
+    for index in 0..5 {
+        write_old_then_new(&mut engine, &track(index));
+    }
+    revoke(&mut engine, BASE + 200);
+    let fresh = state_at(
+        OTHER_SEED,
+        &track(0),
+        BASE + 400,
+        Vec::new(),
+        b"fresh".to_vec(),
+    );
+    let output = receive(&mut engine, &fresh, OTHER_SEED);
+    assert_eq!(
+        output.actions,
+        vec![
+            update(&track(0), BASE + 100, b"old"),
+            update(&track(0), BASE + 400, b"fresh"),
+        ]
+    );
+
+    let first = tick(&mut engine);
+    assert_eq!(
+        first.actions,
+        vec![
+            update(&track(1), BASE + 100, b"old"),
+            update(&track(2), BASE + 100, b"old"),
+        ]
+    );
+    assert_eq!(engine.awaiting_recalc(), 1);
+    let second = tick(&mut engine);
+    assert_eq!(
+        second.actions,
+        vec![
+            update(&track(3), BASE + 100, b"old"),
+            update(&track(4), BASE + 100, b"old"),
+        ]
+    );
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn without_a_budget_the_recalculation_pages_without_the_full_author_list() {
+    let mut engine = budgeted_with(PaginatedOnlyStore::default(), None);
+    for index in 0..20 {
+        write_old_then_new(&mut engine, &track(index));
+    }
+    let output = revoke(&mut engine, BASE + 200);
+    assert_eq!(publications(&output).len(), 20);
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn a_tick_retracts_an_obs_entity_whose_only_write_is_revoked() {
+    let mut engine = budgeted(Some(1));
+    receive(
+        &mut engine,
+        &obs_at(REFERENCE_SEED, OBS, BASE + 500, vec![0x22; 8]),
+        REFERENCE_SEED,
+    );
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(tick(&mut engine).actions, vec![Action::Retract(name(OBS))]);
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn an_admission_on_a_waiting_entity_recalculates_it_first_outside_the_budget() {
+    let mut engine = budgeted(Some(1));
+    two_registers_with_a_revoked_write(&mut engine);
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(engine.awaiting_recalc(), 1);
+
+    let fresh = state_at(
+        OTHER_SEED,
+        REGISTER,
+        BASE + 400,
+        Vec::new(),
+        b"fresh".to_vec(),
+    );
+    let output = receive(&mut engine, &fresh, OTHER_SEED);
+    assert_eq!(
+        output.actions,
+        vec![
+            update(REGISTER, BASE + 300, b"honest"),
+            update(REGISTER, BASE + 400, b"fresh"),
+        ]
+    );
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![update(OTHER_REGISTER, BASE + 300, b"honest")]
+    );
+    assert_eq!(engine.awaiting_recalc(), 0);
 }
 
 #[test]
@@ -221,7 +512,7 @@ fn a_revoked_write_is_not_relayed_while_its_entity_waits() {
     let mut engine = budgeted(Some(1));
     let revoked = two_registers_with_a_revoked_write(&mut engine);
     revoke(&mut engine, BASE + 200);
-    assert_eq!(engine.awaiting_recalc(), 2);
+    assert_eq!(engine.awaiting_recalc(), 1);
 
     let request = ParentsRequest::new(vec![revoked.prefix()], Vec::new()).expect("demande valide");
     let output = engine

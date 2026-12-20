@@ -186,6 +186,23 @@ impl Store for MemStore {
             .cloned()
             .collect())
     }
+
+    fn entities_by_author_page(
+        &self,
+        author: &PublicKey,
+        after: Option<&EntityName>,
+        limit: usize,
+    ) -> Result<Vec<EntityName>, StoreError> {
+        let lower = after.map_or(Bound::Unbounded, Bound::Excluded);
+        Ok(self
+            .author_entities
+            .get(author)
+            .into_iter()
+            .flat_map(|entities| entities.range((lower, Bound::Unbounded)))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -242,7 +259,23 @@ mod tests {
         assert_eq!(store.entity_ops(&obs_entity), Ok(vec![obs_op.id()]));
         assert_eq!(
             store.entities_by_author(&alice),
-            Ok(vec![obs_entity, state_entity])
+            Ok(vec![obs_entity.clone(), state_entity.clone()])
+        );
+        assert_eq!(
+            store.entities_by_author_page(&alice, None, 1),
+            Ok(vec![obs_entity.clone()])
+        );
+        assert_eq!(
+            store.entities_by_author_page(&alice, Some(&obs_entity), 1),
+            Ok(vec![state_entity.clone()])
+        );
+        assert_eq!(
+            store.entities_by_author_page(&alice, None, 0),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            store.entities_by_author_page(&alice, Some(&state_entity), 10),
+            Ok(Vec::new())
         );
     }
 

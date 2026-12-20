@@ -519,7 +519,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         self.merged.len()
     }
 
-    /// Entités dont l'état attend d'être recalculé après une révocation, voir
+    /// Auteurs dont les entités attendent d'être recalculées après une révocation, voir
     /// [`EngineConfig::max_recalc_per_tick`].
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
@@ -1332,7 +1332,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             return Ok(());
         };
         if self.config.max_recalc_per_tick.is_some() {
-            self.merged.defer_recompute(&self.store, &author)
+            self.merged.defer_recompute(&author);
+            Ok(())
         } else {
             actions.extend(
                 self.merged

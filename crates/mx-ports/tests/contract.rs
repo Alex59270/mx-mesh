@@ -205,6 +205,91 @@ fn store_default_indexed_methods_scan_and_sort_results() {
     );
 }
 
+#[test]
+fn store_default_entities_by_author_page_folds_over_entities_by_author() {
+    let mut store = MinimalStore::default();
+    let alice = PublicKey([1; 32]);
+    let bob = PublicKey([2; 32]);
+    let mut salt = 0u16;
+    let mut insert = |store: &mut MinimalStore, entity: &str, author: PublicKey, ms: u64| {
+        salt += 1;
+        let mut bytes = [0u8; 32];
+        bytes[0..2].copy_from_slice(&salt.to_be_bytes());
+        store
+            .insert(dummy_verified(OpId(bytes), entity, author, ms))
+            .expect("insertion");
+    };
+    for i in 0..12u16 {
+        let entity = format!("/t1/c1/state/track/{i:02x}");
+        insert(&mut store, &entity, alice, u64::from(i) + 1);
+        insert(&mut store, &entity, alice, u64::from(i) + 101);
+    }
+    for entity in ["/t1/c1/obs/pos/a", "/t1/c1/obs/pos/b"] {
+        insert(&mut store, entity, alice, 200);
+    }
+    for i in 0..3u16 {
+        let entity = format!("/t1/c1/state/track/bob{i:02x}");
+        insert(&mut store, &entity, bob, u64::from(i) + 1);
+    }
+
+    let expected = store.entities_by_author(&alice).expect("liste");
+    assert_eq!(expected.len(), 14);
+    let mut seen = Vec::new();
+    let mut after: Option<EntityName> = None;
+    loop {
+        let page = store
+            .entities_by_author_page(&alice, after.as_ref(), 4)
+            .expect("page");
+        assert!(page.len() <= 4);
+        if page.is_empty() {
+            break;
+        }
+        if let Some(cursor) = &after {
+            assert!(page.iter().all(|name| name > cursor));
+        }
+        after = page.last().cloned();
+        seen.extend(page);
+    }
+    assert_eq!(seen, expected);
+    assert_eq!(
+        store
+            .entities_by_author_page(&alice, Some(&expected[5]), 4)
+            .expect("page"),
+        expected[6..10]
+    );
+    assert_eq!(
+        store
+            .entities_by_author_page(&alice, None, 0)
+            .expect("page"),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .entities_by_author_page(&alice, None, 100)
+            .expect("page"),
+        expected
+    );
+    assert_eq!(
+        store
+            .entities_by_author_page(&alice, expected.last(), 4)
+            .expect("page"),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .entities_by_author_page(&bob, None, 100)
+            .expect("page")
+            .len(),
+        3
+    );
+    assert_eq!(
+        store
+            .entities_by_author_page(&PublicKey([9; 32]), None, 4)
+            .expect("page"),
+        Vec::new()
+    );
+}
+
 fn meta_with(priority: Priority, encoded_len: usize) -> OpMeta {
     OpMeta {
         id: OpId([1; 32]),

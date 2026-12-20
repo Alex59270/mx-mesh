@@ -68,6 +68,11 @@ fn entities_by_author_tracks_unique_sorted_and_obs_replacement() {
 }
 
 #[test]
+fn entities_by_author_page_walks_sorted_pages_and_drops_superseded_obs() {
+    contract::entities_by_author_page_walks_sorted_pages_and_drops_superseded_obs(MemStore::new());
+}
+
+#[test]
 fn indexed_methods_match_default_fallback() {
     contract::indexed_methods_match_default_fallback(MemStore::new());
 }
@@ -162,6 +167,22 @@ proptest! {
                 store.entities_by_author(&key).unwrap(),
                 fallback.entities_by_author(&key).unwrap()
             );
+            for cursor in [
+                None,
+                Some(contract::name("/t1/c1/obs/pos/a")),
+                Some(contract::name("/t1/c1/state/track/b")),
+            ] {
+                for limit in [0usize, 1, 3, 10] {
+                    prop_assert_eq!(
+                        store
+                            .entities_by_author_page(&key, cursor.as_ref(), limit)
+                            .unwrap(),
+                        fallback
+                            .entities_by_author_page(&key, cursor.as_ref(), limit)
+                            .unwrap()
+                    );
+                }
+            }
         }
     }
 }

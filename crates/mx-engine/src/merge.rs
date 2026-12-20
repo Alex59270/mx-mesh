@@ -38,7 +38,19 @@ pub(crate) struct Merged {
     capacity: Option<NonZeroUsize>,
     tick: Tick,
     unstored: BTreeMap<EntityName, VerifiedOp>,
-    awaiting: BTreeSet<EntityName>,
+    awaiting: BTreeMap<PublicKey, RecalcCursor>,
+}
+
+/// Taille d'une page lue dans le journal pendant un parcours de recalcul.
+const RECALC_PAGE: usize = 16;
+
+/// Parcours en cours des entités d'un auteur révoqué : dernière entité traitée dans l'ordre
+/// trié, et entités déjà recalculées hors parcours (touchées par un événement) qu'il faudra
+/// sauter sans y consumer le budget.
+#[derive(Debug, Default)]
+struct RecalcCursor {
+    after: Option<EntityName>,
+    done: BTreeSet<EntityName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,7 +83,7 @@ impl Merged {
             capacity,
             tick: Tick(0),
             unstored: BTreeMap::new(),
-            awaiting: BTreeSet::new(),
+            awaiting: BTreeMap::new(),
         }
     }
 
@@ -108,13 +120,47 @@ impl Merged {
         registry: &Registry,
         entity: &EntityName,
     ) -> Result<Option<Action>, EngineError> {
-        let recalculated = if self.awaiting.contains(entity) {
-            self.recompute_entity(store, registry, entity.clone())?
+        let recalculated = if let Some(author) = self.awaits_recalc(store, entity)? {
+            let action = self.recompute_entity(store, registry, entity.clone())?;
+            self.mark_recalculated(&author, entity);
+            action
         } else {
             None
         };
         self.load_state(store, registry, entity)?;
         Ok(recalculated)
+    }
+
+    /// Auteur dont le parcours attend encore `entity`, s'il y en a un.
+    fn awaits_recalc<S: Store>(
+        &self,
+        store: &S,
+        entity: &EntityName,
+    ) -> Result<Option<PublicKey>, EngineError> {
+        if self.awaiting.is_empty() {
+            return Ok(None);
+        }
+        for id in store.entity_ops(entity)? {
+            let Some(held) = store.get(&id)? else {
+                continue;
+            };
+            let author = held.op().author();
+            let Some(cursor) = self.awaiting.get(&author) else {
+                continue;
+            };
+            let passed = cursor.after.as_ref().is_some_and(|after| entity <= after);
+            if passed || cursor.done.contains(entity) {
+                continue;
+            }
+            return Ok(Some(author));
+        }
+        Ok(None)
+    }
+
+    fn mark_recalculated(&mut self, author: &PublicKey, entity: &EntityName) {
+        if let Some(cursor) = self.awaiting.get_mut(author) {
+            cursor.done.insert(entity.clone());
+        }
     }
 
     fn load_state<S: Store>(
@@ -164,27 +210,26 @@ impl Merged {
         author: &PublicKey,
     ) -> Result<Vec<Action>, EngineError> {
         let mut actions = Vec::new();
-        for entity in store.entities_by_author(author)? {
-            if is_merged(&entity) {
-                actions.extend(self.recompute_entity(store, registry, entity)?);
+        let mut after: Option<EntityName> = None;
+        loop {
+            let page = store.entities_by_author_page(author, after.as_ref(), RECALC_PAGE)?;
+            let Some(last) = page.last().cloned() else {
+                break;
+            };
+            for entity in page {
+                if is_merged(&entity) {
+                    actions.extend(self.recompute_entity(store, registry, entity)?);
+                }
             }
+            after = Some(last);
         }
         Ok(actions)
     }
 
-    /// Met en attente de recalcul les entités de `author`.
-    pub(crate) fn defer_recompute<S: Store>(
-        &mut self,
-        store: &S,
-        author: &PublicKey,
-    ) -> Result<(), EngineError> {
-        self.awaiting.extend(
-            store
-                .entities_by_author(author)?
-                .into_iter()
-                .filter(is_merged),
-        );
-        Ok(())
+    /// Ouvre le parcours des entités de `author` ; une révocation antérieure non achevée repart
+    /// du début du journal.
+    pub(crate) fn defer_recompute(&mut self, author: &PublicKey) {
+        self.awaiting.insert(*author, RecalcCursor::default());
     }
 
     /// Recalcule au plus `budget` entités en attente.
@@ -195,11 +240,41 @@ impl Merged {
         budget: usize,
     ) -> Result<Vec<Action>, EngineError> {
         let mut actions = Vec::new();
-        for _ in 0..budget {
-            let Some(entity) = self.awaiting.first().cloned() else {
+        let mut remaining = budget;
+        let authors: Vec<PublicKey> = self.awaiting.keys().copied().collect();
+        for author in authors {
+            if remaining == 0 {
                 break;
+            }
+            let Some(mut cursor) = self.awaiting.remove(&author) else {
+                continue;
             };
-            actions.extend(self.recompute_entity(store, registry, entity)?);
+            let limit = remaining.saturating_add(1);
+            let page = store.entities_by_author_page(&author, cursor.after.as_ref(), limit)?;
+            let full = page.len() == limit;
+            for entity in page {
+                if remaining == 0 {
+                    break;
+                }
+                cursor.after = Some(entity.clone());
+                if cursor.done.remove(&entity) {
+                    continue;
+                }
+                if is_merged(&entity) {
+                    actions.extend(self.recompute_entity(store, registry, entity)?);
+                    remaining = remaining.saturating_sub(1);
+                }
+            }
+            let more = if full {
+                !store
+                    .entities_by_author_page(&author, cursor.after.as_ref(), 1)?
+                    .is_empty()
+            } else {
+                false
+            };
+            if more {
+                self.awaiting.insert(author, cursor);
+            }
         }
         Ok(actions)
     }
@@ -221,7 +296,6 @@ impl Merged {
         if let Some(cached) = cached {
             cached.state = state;
         }
-        self.awaiting.remove(&entity);
         if after == before {
             return Ok(None);
         }

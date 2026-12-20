@@ -57,6 +57,7 @@ pub(crate) fn run_all<S: Store>(make: impl Fn() -> S) {
     ops_by_prefix_finds_matching_sorted_and_drops_superseded_obs(make());
     entity_ops_returns_sorted_ops_and_updates_on_obs_replacement(make());
     entities_by_author_tracks_unique_sorted_and_obs_replacement(make());
+    entities_by_author_page_walks_sorted_pages_and_drops_superseded_obs(make());
     indexed_methods_match_default_fallback(make());
 }
 
@@ -497,6 +498,124 @@ pub(crate) fn entities_by_author_tracks_unique_sorted_and_obs_replacement<S: Sto
         .is_empty());
 }
 
+pub(crate) fn entities_by_author_page_walks_sorted_pages_and_drops_superseded_obs<S: Store>(
+    mut store: S,
+) {
+    let alice = signer(1);
+    let bob = signer(2);
+    let carol = signer(3);
+    for i in 0..12u16 {
+        let entity = format!("/t1/c1/state/track/{i:02x}");
+        store
+            .insert(verified(
+                &alice,
+                &entity,
+                vec![],
+                hlc(u64::from(i) + 1),
+                b"1",
+            ))
+            .unwrap();
+        store
+            .insert(verified(
+                &alice,
+                &entity,
+                vec![],
+                hlc(u64::from(i) + 101),
+                b"2",
+            ))
+            .unwrap();
+    }
+    let obs_a = "/t1/c1/obs/pos/a";
+    let obs_b = "/t1/c1/obs/pos/b";
+    store
+        .insert(verified(&alice, obs_a, vec![], hlc(200), b"a"))
+        .unwrap();
+    store
+        .insert(verified(&alice, obs_b, vec![], hlc(201), b"b"))
+        .unwrap();
+    for i in 0..2u16 {
+        let entity = format!("/t1/c1/state/track/bob{i:02x}");
+        store
+            .insert(verified(&bob, &entity, vec![], hlc(u64::from(i) + 1), b"b"))
+            .unwrap();
+    }
+
+    let expected = store.entities_by_author(&alice.public_key()).unwrap();
+    assert_eq!(expected.len(), 14);
+    let mut seen = Vec::new();
+    let mut after: Option<EntityName> = None;
+    loop {
+        let page = store
+            .entities_by_author_page(&alice.public_key(), after.as_ref(), 4)
+            .unwrap();
+        assert!(page.len() <= 4);
+        if page.is_empty() {
+            break;
+        }
+        if let Some(cursor) = &after {
+            assert!(page.iter().all(|entity| entity > cursor));
+        }
+        after = page.last().cloned();
+        seen.extend(page);
+    }
+    assert_eq!(seen, expected);
+    assert_eq!(
+        store
+            .entities_by_author_page(&alice.public_key(), Some(&expected[5]), 4)
+            .unwrap(),
+        expected[6..10]
+    );
+
+    // Bob supplante l'obs b d'Alice : elle quitte le parcours d'Alice et entre dans celui de Bob.
+    store
+        .insert(verified(&bob, obs_b, vec![], hlc(300), b"bob"))
+        .unwrap();
+    let alice_now = store
+        .entities_by_author_page(&alice.public_key(), None, 100)
+        .unwrap();
+    assert_eq!(
+        alice_now,
+        store.entities_by_author(&alice.public_key()).unwrap()
+    );
+    assert_eq!(alice_now.len(), 13);
+    assert!(alice_now.iter().all(|entity| entity != &name(obs_b)));
+
+    let bob_expected = store.entities_by_author(&bob.public_key()).unwrap();
+    assert_eq!(
+        store
+            .entities_by_author_page(&bob.public_key(), None, 100)
+            .unwrap(),
+        bob_expected
+    );
+    assert!(bob_expected.contains(&name(obs_b)));
+    assert_eq!(
+        store
+            .entities_by_author_page(&bob.public_key(), Some(&bob_expected[0]), 2)
+            .unwrap(),
+        bob_expected[1..3]
+    );
+
+    // Limite nulle, curseur au-delà de la dernière, auteur inconnu.
+    assert_eq!(
+        store
+            .entities_by_author_page(&bob.public_key(), None, 0)
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .entities_by_author_page(&bob.public_key(), bob_expected.last(), 2)
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .entities_by_author_page(&carol.public_key(), None, 4)
+            .unwrap(),
+        Vec::new()
+    );
+}
+
 pub(crate) fn indexed_methods_match_default_fallback<S: Store>(mut store: S) {
     let alice = signer(1);
     let bob = signer(2);
@@ -542,5 +661,22 @@ pub(crate) fn indexed_methods_match_default_fallback<S: Store>(mut store: S) {
             store.entities_by_author(&key).unwrap(),
             fallback.entities_by_author(&key).unwrap()
         );
+        let cursors = [
+            None,
+            Some(name(entities[0])),
+            Some(name(entities[entities.len() - 1])),
+        ];
+        for cursor in &cursors {
+            for limit in [0usize, 1, 2, 10] {
+                assert_eq!(
+                    store
+                        .entities_by_author_page(&key, cursor.as_ref(), limit)
+                        .unwrap(),
+                    fallback
+                        .entities_by_author_page(&key, cursor.as_ref(), limit)
+                        .unwrap()
+                );
+            }
+        }
     }
 }
