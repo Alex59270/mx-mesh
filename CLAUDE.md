@@ -18,7 +18,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    `/to-tickets` (sous-issues verticales, relations « blocked by », jalon `Tranche N`),
    selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
 3. **dev-tdd** : une instance par issue, un worktree par issue ; parallélisme seulement
-   entre issues indépendantes sur des crates différentes, 2 instances au maximum.
+   entre issues indépendantes, 2 instances au maximum : sur des crates différentes, ou sur un
+   même crate quand elles touchent des modules distincts (la seconde rebase après la fusion de
+   la première).
 4. **simulation** : scénarios `mx-sim` de la tranche ; tout bug = nouvelle issue avec sa
    graine.
 5. **Relecture** : l'orchestrateur, qui n'a pas codé l'issue, lance la skill
