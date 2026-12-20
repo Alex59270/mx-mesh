@@ -359,7 +359,8 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   `NameHint`. `Scheduler` garde sa forme et range tous ces éléments dans la trame composite ;
   la priorité vit à ce seul endroit (D-163).
 - `Store::entities_by_author_page` (D-168) : parcours paginé des entités d'un auteur, curseur
-  exclusif et nombre maximal, implémentation par défaut repliée sur `entities_by_author` ;
+  exclusif et nombre maximal, implémentation par défaut repliée sur `entities_by_author` (qui
+  matérialise toute la liste de l'auteur) ;
   `mx-store-mem` la sert par son index `author_entities`, et le moteur ne garde qu'un curseur
   par auteur révoqué au lieu de la liste des noms en attente : le pic de tas du recalcul ne
   dépend plus du nombre d'entités (#298).

@@ -155,13 +155,15 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 - `max_recalc_per_tick` borne les entités que `Event::Tick` recalcule après une révocation à
   horizon. Sans limite, le recalcul a lieu en entier dans l'événement qui abaisse l'horizon.
   Avec un budget, le moteur garde un curseur par auteur révoqué et lit ses entités par pages
-  via `Store::entities_by_author_page` (`Engine::awaiting_recalc` donne le nombre d'auteurs dont
-  le parcours reste à faire) ; chaque `Tick` en recalcule au plus `max_recalc_per_tick`, puis
-  publie les `Action::Publish` ou `Action::Retract` correspondantes. Une entité en attente que
-  touche une écriture locale ou une opération reçue est recalculée d'abord, hors budget. Le pic
-  de tas du recalcul (`M_recalc`) est borné par le budget et une page, indépendant du nombre
-  d'entités de l'auteur (D-168, #298). Gardez le budget égal à `state_cache_capacity` : un test
-  lie les deux valeurs de la classe 0.
+  via `Store::entities_by_author_page` (`Engine::awaiting_recalc` donne le nombre d'entités en
+  attente de recalcul) ; chaque `Tick` en recalcule au plus `max_recalc_per_tick`, puis publie
+  les `Action::Publish` ou `Action::Retract` correspondantes. Une entité en attente que touche
+  une écriture locale ou une opération reçue est recalculée d'abord, hors budget. Le pic de tas
+  du recalcul (`M_recalc`) est borné par le budget et une page, indépendant du nombre d'entités
+  de l'auteur, avec un `Store` qui implémente nativement le parcours paginé (`mx-store-mem`,
+  D-168, #298) ; le repli par défaut du port, replié sur `entities_by_author`, matérialise la
+  liste complète des entités de l'auteur. Gardez le budget égal à `state_cache_capacity` : un
+  test lie les deux valeurs de la classe 0.
 - **Fenêtre de valeur périmée (L-19)** : pendant l'attente, l'hôte garde la valeur déjà publiée
   d'une entité de l'auteur révoqué, qui peut contenir une écriture révoquée, au plus `ceil(N /
   budget)` `Tick` (N : entités de l'auteur ; 8, 32 et 125 `Tick` pour 64, 256 et 1 000 entités avec
