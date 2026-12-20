@@ -135,6 +135,7 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `max_recalc_per_tick` | aucune limite | 8 entités |
 | `name_dictionary_capacity` | 1 024 | 64 |
 | `parents_retry_limit` | 8 | 3 |
+| `parents_failover_after` | 3 | 3 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -168,7 +169,13 @@ Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limi
 valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les
 deux profils), pas dans le TOML. L'attente double à chaque relance, plus un aléa d'au plus la
 moitié du délai ; la graine de l'aléa dérive de la clé du nœud, `parents_retry_seed` ne fait que
-la décaler.
+la décaler. Après `parents_failover_after` échecs sur un même voisin (3 par défaut, réglable
+par classe), la demande de parents bascule vers un autre lien direct ouvert, sans multi-sauts,
+et revient au premier quand tous les autres ont échoué ; sans autre voisin ouvert, elle reste
+sur le premier. Les demandes de parents et leurs réponses passent par l'ordonnanceur du lien.
+Pour un même pair, les réponses émises sont plafonnées à un budget de trame par `Tick` ; les
+réponses en excès attendent le `Tick` suivant, que `next_deadline` annonce comme immédiat, et
+les autres pairs restent servis (L-13).
 
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus

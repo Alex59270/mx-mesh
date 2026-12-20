@@ -1,4 +1,4 @@
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
@@ -20,13 +20,14 @@ use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
-use crate::emission::{encode_op_body, encode_op_frame, encode_reply_frame};
+use crate::emission::{encode_named_reply_body, encode_op_body, encode_reply_body};
 use crate::frame::{
-    decode_frame, encode_frame_body, encode_parents_request_frame, FrameBody, FrameError,
+    decode_frame, encode_frame_body, encode_parents_request_body, FrameBody, FrameError,
     ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::merge::{is_merged, Merged};
 use crate::names::NameTable;
+use crate::parents::{AnswerQueue, ParentRequest, ParentRequestEmission};
 use crate::pending::Pending;
 use crate::resolver::EngineResolver;
 
@@ -63,6 +64,14 @@ pub const DEFAULT_UNVERIFIED_WAIT_CAPACITY: NonZeroUsize = match NonZeroUsize::n
 /// Nombre de relances d'une demande de parents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryLimit(pub u32);
+
+/// Nombre d'échecs sur un même voisin avant de basculer une demande de parents vers un autre
+/// lien direct ouvert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailoverAfter(pub u32);
+
+/// Seuil de bascule par défaut : 3 échecs.
+pub const DEFAULT_PARENTS_FAILOVER_AFTER: FailoverAfter = FailoverAfter(3);
 
 /// Décalage de la graine de l'aléa des relances, fourni par l'appelant. Le moteur le combine à
 /// la clé publique du nœud : la valeur 0 suffit à ce que deux nœuds ne relancent pas ensemble.
@@ -118,6 +127,9 @@ pub struct EngineConfig {
     /// Délai avant la première relance ; il double à chaque relance, plus un aléa d'au plus la
     /// moitié du délai.
     pub parents_retry_delay: Millis,
+    /// Échecs sur un même voisin avant de basculer une demande de parents vers un autre lien
+    /// direct ouvert.
+    pub parents_failover_after: FailoverAfter,
     /// Nombre maximal d'entités dont l'état fusionné reste en mémoire ; `None` pour aucune borne.
     /// Une entité évincée est reconstruite depuis le journal quand on en a de nouveau besoin :
     /// la borne ne change aucun résultat. Hors borne, le moteur retient aussi, par entité `obs`,
@@ -149,6 +161,7 @@ impl Default for EngineConfig {
             unverified_wait_capacity: DEFAULT_UNVERIFIED_WAIT_CAPACITY,
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
+            parents_failover_after: DEFAULT_PARENTS_FAILOVER_AFTER,
             state_cache_capacity: None,
             max_recalc_per_tick: None,
             admission: AdmissionConfig::default(),
@@ -175,6 +188,7 @@ impl EngineConfig {
             unverified_wait_capacity: sized(16),
             parents_retry_limit: RetryLimit(3),
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
+            parents_failover_after: DEFAULT_PARENTS_FAILOVER_AFTER,
             state_cache_capacity: Some(sized(8)),
             max_recalc_per_tick: Some(sized(8)),
             admission: AdmissionConfig::class_0(),
@@ -358,6 +372,9 @@ pub struct Engine<S, G, Q = LinkScheduler> {
     schedulers: BTreeMap<LinkId, Q>,
     clock: Hlc,
     pending: Pending,
+    answer_queues: BTreeMap<LinkId, AnswerQueue>,
+    answer_used: BTreeMap<LinkId, usize>,
+    emit_due: Option<UnixMillis>,
     verifs_spent: usize,
     reopen_blocked: bool,
     equivocations: BTreeMap<PublicKey, u64>,
@@ -408,7 +425,11 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
                 config.parents_retry_limit,
                 config.parents_retry_delay,
                 retry_seed,
+                config.parents_failover_after,
             ),
+            answer_queues: BTreeMap::new(),
+            answer_used: BTreeMap::new(),
+            emit_due: None,
             verifs_spent: 0,
             reopen_blocked: false,
             equivocations: BTreeMap::new(),
@@ -422,11 +443,15 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         &self.store
     }
 
-    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû.
-    /// `None` quand rien n'attend dans les deux tampons.
+    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû, ou
+    /// l'instant courant quand des réponses à un pair attendent le budget du `Tick` suivant.
+    /// `None` quand rien n'attend dans les deux tampons ni pour les réponses.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
-        self.pending.next_deadline()
+        match (self.pending.next_deadline(), self.emit_due) {
+            (Some(pending), Some(emit)) => Some(UnixMillis(pending.0.min(emit.0))),
+            (pending, emit) => pending.or(emit),
+        }
     }
 
     /// Entrées abandonnées faute de réponse après toutes les relances, depuis la création,
@@ -490,10 +515,17 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             Event::Tick { now } => self.tick(now),
             Event::LinkUp { link } => {
                 self.schedulers.insert(link, self.scheduler.clone());
+                self.answer_queues.remove(&link);
+                self.answer_used.remove(&link);
                 Ok(Output::default())
             }
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);
+                self.answer_queues.remove(&link);
+                self.answer_used.remove(&link);
+                if self.answer_queues.values().all(AnswerQueue::is_empty) {
+                    self.emit_due = None;
+                }
                 Ok(Output::default())
             }
         }
@@ -626,7 +658,12 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         now: UnixMillis,
     ) -> Result<Output, EngineError> {
         let body = match decode_frame(frame) {
-            Ok(FrameBody::ParentsRequest(request)) => return self.answer(from, &request),
+            Ok(FrameBody::ParentsRequest(request)) => {
+                self.answer(from, &request)?;
+                let mut output = Output::default();
+                self.flush_link(from, now, &mut output);
+                return Ok(output);
+            }
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
@@ -649,6 +686,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             body => self.receive_item(body, from, frame, now, &mut output)?,
         }
         self.settle(now, &mut output)?;
+        self.flush_link(from, now, &mut output);
         Ok(output)
     }
 
@@ -661,7 +699,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         output: &mut Output,
     ) -> Result<(), EngineError> {
         if let FrameBody::ParentsRequest(request) = body {
-            output.actions.extend(self.answer(from, &request)?.actions);
+            self.answer(from, &request)?;
             return Ok(());
         }
         let opened = match self.open_body(body)? {
@@ -679,7 +717,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
                 }
             }
             Opened::Unresolved(missing) => {
-                let ingestion = self.wait_for_references(frame, missing, from, now, output)?;
+                let ingestion = self.wait_for_references(frame, missing, from, now)?;
                 output.ingestions.push(ingestion);
             }
         }
@@ -687,11 +725,14 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
     }
 
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
+        self.answer_used.clear();
         self.verifs_spent = 0;
-        let mut output = Output {
-            actions: self.pending.tick(now),
-            ingestions: Vec::new(),
-        };
+        let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
+        let due = self.pending.tick(now, &open);
+        for emission in due {
+            self.enqueue_request(emission);
+        }
+        let mut output = Output::default();
         self.names.deactivate_due(now);
         while !self.verifs_exhausted() {
             let Some(deferred) = self.pending.take_deferred() else {
@@ -709,13 +750,71 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
                 budget.get(),
             )?);
         }
-        let frame_budget = self.config.frame_budget.0;
-        for (to, scheduler) in self.schedulers.iter_mut() {
-            while let Some(frame) = scheduler.next_frame(frame_budget) {
-                output.actions.push(Action::Send { to: *to, frame });
+        self.flush_all(now, &mut output);
+        Ok(output)
+    }
+
+    fn enqueue_request(&mut self, emission: ParentRequestEmission) {
+        if let Some(scheduler) = self.schedulers.get_mut(&emission.to) {
+            scheduler.enqueue(Outgoing::ParentRequest {
+                priority: emission.request.priority,
+                bytes: emission.request.bytes,
+            });
+        }
+    }
+
+    fn admit_answers(&mut self, link: LinkId) {
+        if !self.schedulers.contains_key(&link) {
+            return;
+        }
+        let used = self.answer_used.get(&link).copied().unwrap_or(0);
+        let remaining = self.config.frame_budget.0.saturating_sub(used);
+        let Some(queue) = self.answer_queues.get_mut(&link) else {
+            return;
+        };
+        let (admitted, wire) = queue.admit(remaining);
+        if admitted.is_empty() {
+            return;
+        }
+        if let Some(scheduler) = self.schedulers.get_mut(&link) {
+            for item in admitted {
+                scheduler.enqueue(item);
             }
         }
-        Ok(output)
+        self.answer_used.insert(link, used.saturating_add(wire));
+    }
+
+    fn flush_link(&mut self, link: LinkId, now: UnixMillis, output: &mut Output) {
+        self.admit_answers(link);
+        if let Some(scheduler) = self.schedulers.get_mut(&link) {
+            while let Some(frame) = scheduler.next_frame(self.config.frame_budget.0) {
+                output.actions.push(Action::Send { to: link, frame });
+            }
+        }
+        self.refresh_emit_due(now);
+    }
+
+    fn flush_all(&mut self, now: UnixMillis, output: &mut Output) {
+        let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
+        for &link in &links {
+            self.admit_answers(link);
+        }
+        for &link in &links {
+            if let Some(scheduler) = self.schedulers.get_mut(&link) {
+                while let Some(frame) = scheduler.next_frame(self.config.frame_budget.0) {
+                    output.actions.push(Action::Send { to: link, frame });
+                }
+            }
+        }
+        self.refresh_emit_due(now);
+    }
+
+    fn refresh_emit_due(&mut self, now: UnixMillis) {
+        let waiting = self
+            .answer_queues
+            .iter()
+            .any(|(link, queue)| self.schedulers.contains_key(link) && !queue.is_empty());
+        self.emit_due = if waiting { Some(now) } else { None };
     }
 
     fn verifs_exhausted(&self) -> bool {
@@ -725,33 +824,43 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             .is_some_and(|limit| self.verifs_spent >= limit.get())
     }
 
-    fn answer(&self, to: LinkId, request: &ParentsRequest) -> Result<Output, EngineError> {
+    fn answer(&mut self, to: LinkId, request: &ParentsRequest) -> Result<(), EngineError> {
         // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
-        let mut actions = Vec::new();
+        let answers = self.answers_for(request)?;
+        let queue = self.answer_queues.entry(to).or_default();
+        for item in answers {
+            queue.push(item);
+        }
+        Ok(())
+    }
+
+    fn answers_for(&self, request: &ParentsRequest) -> Result<Vec<Outgoing>, EngineError> {
+        let mut answers = Vec::new();
+        let mut seen = BTreeSet::new();
         for &prefix in request.prefixes() {
             for id in self.store.ops_by_prefix(prefix)? {
+                if !seen.insert(id) {
+                    continue;
+                }
                 let Some(held) = self.relayable(&id)? else {
                     continue;
                 };
-                if let Some(frame) =
-                    encode_reply_frame(&held.to_envelope(), self.config.frame_budget.0)
+                if let Some(body) =
+                    encode_reply_body(&held.to_envelope(), self.config.frame_budget.0)
                 {
-                    actions.push(Action::Send { to, frame });
+                    answers.push(Outgoing::Operation {
+                        meta: op_meta(&held, body.len()),
+                        bytes: body,
+                    });
                 }
             }
         }
         for &short in request.names() {
-            if let Some(frame) = self.name_reply(short)? {
-                let reply = Action::Send { to, frame };
-                if !actions.contains(&reply) {
-                    actions.push(reply);
-                }
+            if let Some(item) = self.name_answer(short, &mut seen)? {
+                answers.push(item);
             }
         }
-        Ok(Output {
-            actions,
-            ingestions: Vec::new(),
-        })
+        Ok(answers)
     }
 
     fn relayable(&self, id: &OpId) -> Result<Option<VerifiedOp>, EngineError> {
@@ -764,7 +873,11 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         Ok(valid.then_some(held))
     }
 
-    fn name_reply(&self, short: ShortNameId) -> Result<Option<Frame>, EngineError> {
+    fn name_answer(
+        &self,
+        short: ShortNameId,
+        seen: &mut BTreeSet<OpId>,
+    ) -> Result<Option<Outgoing>, EngineError> {
         let candidates = self.names.name_candidates(short);
         let [entity] = candidates.as_slice() else {
             return Ok(None);
@@ -774,16 +887,25 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             let Some(held) = self.relayable(&id)? else {
                 continue;
             };
-            if let Ok(frame) =
-                encode_op_frame(&held.to_envelope(), false, self.config.frame_budget.0)
+            if let Some(body) =
+                encode_named_reply_body(&held.to_envelope(), self.config.frame_budget.0)
             {
-                replies.push((frame.bytes.len(), id, frame));
+                replies.push((body.len(), id, held, body));
             }
         }
-        Ok(replies
+        let Some((_, id, held, body)) = replies
             .into_iter()
-            .min_by_key(|(len, id, _)| (*len, *id))
-            .map(|(_, _, frame)| frame))
+            .min_by_key(|(len, id, _, _)| (*len, *id))
+        else {
+            return Ok(None);
+        };
+        if !seen.insert(id) {
+            return Ok(None);
+        }
+        Ok(Some(Outgoing::Operation {
+            meta: op_meta(&held, body.len()),
+            bytes: body,
+        }))
     }
 
     fn settle(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
@@ -835,7 +957,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             };
             match opened {
                 Ok(Opened::Unresolved(missing)) => {
-                    let request = self.request_frame(&missing)?;
+                    let request = self.missing_request(&missing)?;
                     self.pending.update_unverified_request(&digest, request);
                 }
                 Ok(Opened::Ops(ops)) => {
@@ -854,7 +976,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         Ok(())
     }
 
-    fn request_frame(&self, missing: &MissingData) -> Result<Option<Frame>, EngineError> {
+    fn missing_request(&self, missing: &MissingData) -> Result<Option<ParentRequest>, EngineError> {
         let names: Vec<ShortNameId> = missing
             .names
             .iter()
@@ -864,10 +986,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         let room = MAX_REQUEST_REFS.saturating_sub(names.len());
         let prefixes: Vec<ParentPrefix> = missing.parents.iter().copied().take(room).collect();
         match ParentsRequest::new(prefixes, names) {
-            Ok(request) => Ok(Some(encode_parents_request_frame(
-                &request,
-                self.config.frame_budget.0,
-            )?)),
+            Ok(request) => Ok(Some(ParentRequest {
+                bytes: encode_parents_request_body(&request, self.config.frame_budget.0)?,
+                priority: Priority::Routine,
+            })),
             Err(FrameError::EmptyRequest) => Ok(None),
             Err(other) => Err(other.into()),
         }
@@ -879,15 +1001,14 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         missing: MissingData,
         origin: LinkId,
         now: UnixMillis,
-        output: &mut Output,
     ) -> Result<Ingestion, EngineError> {
         let digest = envelope_digest(frame.bytes.get(1..).unwrap_or_default());
-        let request = self.request_frame(&missing)?;
-        if let Some(action) = self
+        let request = self.missing_request(&missing)?;
+        if let Some(emission) = self
             .pending
             .park_frame(digest, frame.clone(), origin, request, now)
         {
-            output.actions.push(action);
+            self.enqueue_request(emission);
         }
         Ok(Ingestion::AwaitingReferences { digest, missing })
     }
@@ -898,13 +1019,16 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         missing: Vec<OpId>,
         origin: LinkId,
         now: UnixMillis,
-        actions: &mut Vec<Action>,
     ) -> Result<Ingestion, EngineError> {
         let id = verified.id();
+        let priority = verified.op().priority();
         let request = ParentsRequest::new(missing.iter().map(OpId::prefix).collect(), Vec::new())?;
-        let frame = encode_parents_request_frame(&request, self.config.frame_budget.0)?;
-        if let Some(action) = self.pending.park_op(verified, origin, frame, now) {
-            actions.push(action);
+        let request = ParentRequest {
+            bytes: encode_parents_request_body(&request, self.config.frame_budget.0)?,
+            priority,
+        };
+        if let Some(emission) = self.pending.park_op(verified, origin, request, now) {
+            self.enqueue_request(emission);
         }
         Ok(Ingestion::AwaitingParents { id, missing })
     }
@@ -976,7 +1100,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
             Err(DagError::MissingParents { missing, op }) => {
-                return self.wait_for_parents(*op, missing, origin, now, actions)
+                return self.wait_for_parents(*op, missing, origin, now)
             }
             Err(DagError::ForeignParent { parent, entity }) => {
                 return Ok(Ingestion::Refused(Refusal::ForeignParent {

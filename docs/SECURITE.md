@@ -114,11 +114,12 @@ que mx fait, ce qui est reporté.
   petites cibles.
 - **Parade retenue.** Borne `MAX_RESOLUTION_TRIES = 16` (abaissable sur MCU, D-130/D-131) et
   taille de trame bornée en T2–T3 ; **pré-T4 (D-129)** : indexation $O(\log N)$ dans
-  `mx-ports::Store` (clôt L-15) ; **T5** : passage des réponses `ParentsRequest` par `mx-sched`
-  avec budget/crédits par lien (L-13) et plafond `max_verifs_per_tick` par classe matérielle
-  (D-131).
-- **Reporté.** Index `Store` en refactor pré-T4 ; crédits `mx-sched` et budget CPU en tranche 5.
-- **Statut.** Partiellement traitée ; correctif L-15 ouvert en pré-T4, L-13 planifié en T5.
+  `mx-ports::Store` (clôt L-15) ; **T5** : passage des demandes et des réponses
+  `ParentsRequest` par `mx-sched` avec budget par pair (L-13, #289) et plafond
+  `max_verifs_per_tick` par classe matérielle (D-131).
+- **Reporté.** Néant : index `Store` livré en pré-T4, budget des réponses et plafond CPU
+  livrés en tranche 5.
+- **Statut.** Traitée : L-15 en pré-T4, L-13 et `max_verifs_per_tick` en tranche 5.
 
 ## M-9 : blocage de la cellule d'administration `_mx` et révocation hors budget (L-14 ; D-129)
 

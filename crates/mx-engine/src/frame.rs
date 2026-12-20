@@ -179,15 +179,19 @@ pub fn encode_parents_request_frame(
     request: &ParentsRequest,
     budget_bytes: usize,
 ) -> Result<Frame, FrameError> {
+    let body = encode_parents_request_body(request, budget_bytes)?;
     let mut bytes = vec![TYPE_PARENTS_REQUEST];
-    bytes.extend(request.encode()?);
-    if bytes.len() > budget_bytes {
-        return Err(FrameError::TooLarge {
-            len: bytes.len(),
-            budget: budget_bytes,
-        });
-    }
+    bytes.extend(body);
     Ok(Frame { bytes })
+}
+
+pub(crate) fn encode_parents_request_body(
+    request: &ParentsRequest,
+    budget_bytes: usize,
+) -> Result<Vec<u8>, FrameError> {
+    let body = request.encode()?;
+    check_tagged_len(body.len(), budget_bytes)?;
+    Ok(body)
 }
 
 fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {

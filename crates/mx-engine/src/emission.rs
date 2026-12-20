@@ -2,9 +2,12 @@ use alloc::vec::Vec;
 
 use mx_core::Envelope;
 use mx_crypto::{compress, compress_proof, compress_proof_short, compress_short};
+#[cfg(test)]
 use mx_ports::Frame;
 
-use crate::frame::{check_tagged_len, tagged, FrameError};
+#[cfg(test)]
+use crate::frame::tagged;
+use crate::frame::{check_tagged_len, FrameError};
 
 fn op_body(envelope: &Envelope, short_name: bool) -> Vec<u8> {
     if matches!(envelope, Envelope::BatchProof { .. }) {
@@ -44,6 +47,7 @@ pub(crate) fn encode_op_body(
 /// Trame d'une opération seule : forme 3 (forme 5 pour une preuve de lot), avec l'identifiant
 /// court de nom ou le nom complet, sinon forme canonique (0 ou 2) quand l'opération n'a pas de
 /// forme compressée.
+#[cfg(test)]
 pub(crate) fn encode_op_frame(
     envelope: &Envelope,
     short_name: bool,
@@ -53,12 +57,24 @@ pub(crate) fn encode_op_frame(
     tagged(&body, budget_bytes)
 }
 
-/// Trame qui répond à une demande de parents : le nom complet si la trame tient dans le
-/// budget, sinon l'identifiant court ; `None` quand aucune forme ne tient.
-pub(crate) fn encode_reply_frame(envelope: &Envelope, budget_bytes: usize) -> Option<Frame> {
-    [false, true]
-        .into_iter()
-        .find_map(|short_name| encode_op_frame(envelope, short_name, budget_bytes).ok())
+/// Corps d'une réponse à une demande de parents : nom complet si la trame simple tient dans
+/// le budget, sinon identifiant court ; `None` quand aucune forme ne tient.
+pub(crate) fn encode_reply_body(envelope: &Envelope, budget_bytes: usize) -> Option<Vec<u8>> {
+    [false, true].into_iter().find_map(|short_name| {
+        let body = op_body(envelope, short_name);
+        check_tagged_len(body.len(), budget_bytes)
+            .ok()
+            .map(|()| body)
+    })
+}
+
+/// Corps d'une réponse qui porte le nom complet de l'entité ; `None` si la trame simple
+/// dépasse le budget.
+pub(crate) fn encode_named_reply_body(envelope: &Envelope, budget_bytes: usize) -> Option<Vec<u8>> {
+    let body = op_body(envelope, false);
+    check_tagged_len(body.len(), budget_bytes)
+        .ok()
+        .map(|()| body)
 }
 
 #[cfg(test)]

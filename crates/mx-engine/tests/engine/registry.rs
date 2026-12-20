@@ -405,6 +405,7 @@ fn an_anchor_op_outside_mx_in_form_3_is_refused_as_unauthorized_not_held() {
 #[test]
 fn a_parents_request_for_a_registry_op_is_answered_in_form_3() {
     let mut engine = administrator();
+    engine.handle(Event::LinkUp { link: FROM }).expect("LinkUp");
     let written = local_write(&mut engine, enrolment_write(&newcomer_key())).expect("écriture");
     let [Ingestion::Inserted(id)] = written.ingestions.as_slice() else {
         panic!("enrôlement inséré attendu, obtenu {written:?}");

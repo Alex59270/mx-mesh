@@ -25,12 +25,16 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     config.frame_budget = FrameBudget(400);
     config.parents_retry_delay = Millis(DELAY);
     configure(&mut config);
-    Engine::new(
+    let mut engine = Engine::new(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
-    )
+    );
+    for link in [LinkId(1), LinkId(2)] {
+        engine.handle(Event::LinkUp { link }).expect("LinkUp");
+    }
+    engine
 }
 
 fn obs_op(offset: u64) -> Operation {
