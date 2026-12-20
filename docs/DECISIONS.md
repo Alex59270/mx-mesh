@@ -3864,23 +3864,28 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `docs/FORMAT.md` §11 porte ce format à la fusion de la PR #303 ; le critère
   de #288 est corrigé ; le format reste modifiable jusqu'au gel `format-v1.0` (T9a).
 
-## D-170 : `CustodyPolicy` désigne les gardiens à relancer et réarme l'attente au `LinkUp`
+## D-170 : `CustodyPolicy` désigne les gardiens à relancer, donne son échéance et réarme au `LinkUp`
 
 - **Statut** : proposée (2026-12-20, développement de #293, en l'absence de l'utilisateur ; à
   accepter ou refuser par lui) ; complète D-051, D-164 et D-167
 - **Contexte** : D-164 veut que l'auteur réémette une opération non sécurisée vers les gardiens
   déclarés qui ne l'ont pas accusée, et que l'attente reparte au `LinkUp`. Le port
   `CustodyPolicy` (D-167) n'expose que `due_for_retransmit(now)` : il ne dit ni quels gardiens
-  n'ont pas accusé, ni ne reçoit le `LinkUp`. Le port est gelé (D-051).
-- **Décision** : `CustodyPolicy` reçoit deux méthodes :
+  n'ont pas accusé, ni quand la prochaine réémission est due, ni ne reçoit le `LinkUp`. Le port
+  est gelé (D-051).
+- **Décision** : `CustodyPolicy` reçoit trois méthodes :
   - `pending_guardians(op)` : les gardiens déclarés de l'opération qui ne l'ont pas encore
     accusée, vide si elle est sécurisée ou inconnue ;
   - `on_link_up(gardien, now)` : réarme l'attente des opérations dont ce voisin est un gardien
     déclaré non encore accusé ;
+  - `next_retransmit_deadline()` : la plus proche échéance de réémission connue, ou rien ;
+    implémentation par défaut qui ne rend rien ;
   le moteur réémet une opération échue seulement sur les liens ouverts vers un voisin de
-  `pending_guardians`, et appelle `on_link_up` à chaque `LinkUp` dont il connaît le voisin.
+  `pending_guardians`, appelle `on_link_up` à chaque `LinkUp` dont il connaît le voisin, et tient
+  compte de `next_retransmit_deadline` dans sa propre prochaine échéance.
 - **Alternatives écartées** : réémettre sur tous les liens ouverts dont le voisin n'a pas accusé
   (les non-gardiens reçoivent aussi, contraire à D-164, débit et énergie gaspillés) ; laisser le
-  moteur tenir seul la liste des gardiens et des accusés (doublon de l'état du port).
-- **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit les deux méthodes à la livraison de #293 ;
+  moteur tenir seul la liste des gardiens et des accusés (doublon de l'état du port) ; réveiller
+  le moteur à intervalle fixe pour la garde (énergie gaspillée).
+- **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit les trois méthodes à la livraison de #293 ;
   la PR de #293 n'est pas fusionnable avant l'acceptation de cette décision.
