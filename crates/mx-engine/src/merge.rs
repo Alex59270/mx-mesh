@@ -45,12 +45,21 @@ pub(crate) struct Merged {
 const RECALC_PAGE: usize = 16;
 
 /// Parcours en cours des entités d'un auteur révoqué : dernière entité traitée dans l'ordre
-/// trié, et entités déjà recalculées hors parcours (touchées par un événement) qu'il faudra
-/// sauter sans y consumer le budget.
-#[derive(Debug, Default)]
+/// trié, entités déjà recalculées hors parcours (au plus `bound`) à sauter sans y consommer le
+/// budget, et nombre d'entités encore en attente de recalcul.
+#[derive(Debug, Clone)]
 struct RecalcCursor {
     after: Option<EntityName>,
     done: BTreeSet<EntityName>,
+    remaining: usize,
+    bound: usize,
+}
+
+/// Recalcul calculé mais pas encore appliqué : une erreur du journal laisse l'état, le cache et
+/// les curseurs tels qu'avant l'appel.
+struct PendingRecalc {
+    entity: EntityName,
+    state: Option<EntityState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -108,7 +117,9 @@ impl Merged {
     }
 
     pub(crate) fn awaiting_len(&self) -> usize {
-        self.awaiting.len()
+        self.awaiting.values().fold(0usize, |total, cursor| {
+            total.saturating_add(cursor.remaining)
+        })
     }
 
     /// Charge l'état de `entity` depuis le journal s'il n'est pas en mémoire. À appeler avant
@@ -159,7 +170,10 @@ impl Merged {
 
     fn mark_recalculated(&mut self, author: &PublicKey, entity: &EntityName) {
         if let Some(cursor) = self.awaiting.get_mut(author) {
-            cursor.done.insert(entity.clone());
+            if cursor.done.len() < cursor.bound {
+                cursor.done.insert(entity.clone());
+                cursor.remaining = cursor.remaining.saturating_sub(1);
+            }
         }
     }
 
@@ -228,8 +242,37 @@ impl Merged {
 
     /// Ouvre le parcours des entités de `author` ; une révocation antérieure non achevée repart
     /// du début du journal.
-    pub(crate) fn defer_recompute(&mut self, author: &PublicKey) {
-        self.awaiting.insert(*author, RecalcCursor::default());
+    pub(crate) fn defer_recompute<S: Store>(
+        &mut self,
+        store: &S,
+        author: &PublicKey,
+        budget: usize,
+    ) -> Result<(), EngineError> {
+        self.awaiting.insert(
+            *author,
+            RecalcCursor {
+                after: None,
+                done: BTreeSet::new(),
+                remaining: 0,
+                bound: budget,
+            },
+        );
+        let mut remaining = 0usize;
+        let mut after: Option<EntityName> = None;
+        let limit = budget.clamp(1, RECALC_PAGE);
+        loop {
+            let page = store.entities_by_author_page(author, after.as_ref(), limit)?;
+            let Some(last) = page.last().cloned() else {
+                break;
+            };
+            remaining =
+                remaining.saturating_add(page.iter().filter(|entity| is_merged(entity)).count());
+            after = Some(last);
+        }
+        if let Some(cursor) = self.awaiting.get_mut(author) {
+            cursor.remaining = remaining;
+        }
+        Ok(())
     }
 
     /// Recalcule au plus `budget` entités en attente.
@@ -240,30 +283,40 @@ impl Merged {
         budget: usize,
     ) -> Result<Vec<Action>, EngineError> {
         let mut actions = Vec::new();
-        let mut remaining = budget;
+        let mut pending = Vec::new();
+        let mut cursors = Vec::new();
+        let mut remaining_budget = budget;
         let authors: Vec<PublicKey> = self.awaiting.keys().copied().collect();
         for author in authors {
-            if remaining == 0 {
+            if remaining_budget == 0 {
                 break;
             }
-            let Some(mut cursor) = self.awaiting.remove(&author) else {
+            let Some(original) = self.awaiting.get(&author) else {
                 continue;
             };
-            let limit = remaining.saturating_add(1);
+            let mut cursor = original.clone();
+            let limit = remaining_budget.saturating_add(1);
             let page = store.entities_by_author_page(&author, cursor.after.as_ref(), limit)?;
             let full = page.len() == limit;
             for entity in page {
-                if remaining == 0 {
+                if remaining_budget == 0 {
                     break;
                 }
-                cursor.after = Some(entity.clone());
                 if cursor.done.remove(&entity) {
+                    cursor.after = Some(entity);
                     continue;
                 }
                 if is_merged(&entity) {
-                    actions.extend(self.recompute_entity(store, registry, entity)?);
-                    remaining = remaining.saturating_sub(1);
+                    let (action, state) = self.preview_recompute(store, registry, &entity)?;
+                    actions.extend(action);
+                    pending.push(PendingRecalc {
+                        entity: entity.clone(),
+                        state,
+                    });
+                    cursor.remaining = cursor.remaining.saturating_sub(1);
+                    remaining_budget = remaining_budget.saturating_sub(1);
                 }
+                cursor.after = Some(entity);
             }
             let more = if full {
                 !store
@@ -272,11 +325,57 @@ impl Merged {
             } else {
                 false
             };
-            if more {
-                self.awaiting.insert(author, cursor);
+            cursors.push((author, more.then_some(cursor)));
+        }
+        for recalc in pending {
+            self.commit_recompute(&recalc.entity, recalc.state);
+        }
+        for (author, cursor) in cursors {
+            match cursor {
+                Some(cursor) => {
+                    self.awaiting.insert(author, cursor);
+                }
+                None => {
+                    self.awaiting.remove(&author);
+                }
             }
         }
         Ok(actions)
+    }
+
+    fn preview_recompute<S: Store>(
+        &self,
+        store: &S,
+        registry: &Registry,
+        entity: &EntityName,
+    ) -> Result<(Option<Action>, Option<EntityState>), EngineError> {
+        let cached = self.states.get(entity);
+        let before = match cached {
+            Some(cached) => cached.state.snapshot(),
+            None => rebuild_state(store, None, entity)?.snapshot(),
+        };
+        let state = rebuild_state(store, Some(registry), entity)?;
+        let after = state.snapshot();
+        let action = if after == before {
+            None
+        } else {
+            Some(match after {
+                Some(snapshot) => Action::Publish(EntityUpdate {
+                    entity: entity.clone(),
+                    hlc: snapshot.hlc,
+                    value: snapshot.value,
+                }),
+                None => Action::Retract(entity.clone()),
+            })
+        };
+        Ok((action, cached.is_some().then_some(state)))
+    }
+
+    fn commit_recompute(&mut self, entity: &EntityName, state: Option<EntityState>) {
+        self.unstored.remove(entity);
+        if let (Some(cached), Some(state)) = (self.states.get_mut(entity), state) {
+            cached.state = state;
+        }
     }
 
     fn recompute_entity<S: Store>(
@@ -285,28 +384,9 @@ impl Merged {
         registry: &Registry,
         entity: EntityName,
     ) -> Result<Option<Action>, EngineError> {
-        let cached = self.states.get_mut(&entity);
-        let before = match &cached {
-            Some(cached) => cached.state.snapshot(),
-            None => rebuild_state(store, None, &entity)?.snapshot(),
-        };
-        self.unstored.remove(&entity);
-        let state = rebuild_state(store, Some(registry), &entity)?;
-        let after = state.snapshot();
-        if let Some(cached) = cached {
-            cached.state = state;
-        }
-        if after == before {
-            return Ok(None);
-        }
-        Ok(Some(match after {
-            Some(snapshot) => Action::Publish(EntityUpdate {
-                entity,
-                hlc: snapshot.hlc,
-                value: snapshot.value,
-            }),
-            None => Action::Retract(entity),
-        }))
+        let (action, state) = self.preview_recompute(store, registry, &entity)?;
+        self.commit_recompute(&entity, state);
+        Ok(action)
     }
 
     /// Intègre `ops`, déjà insérées au journal dans cet ordre, et rend la mise à jour à publier

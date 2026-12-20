@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
@@ -8,8 +8,8 @@ use mx_core::{
 };
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, Event,
-    Ingestion, LinkId, Output, ParentsRequest,
+    encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, EngineError,
+    Event, Ingestion, LinkId, Output, ParentsRequest,
 };
 use mx_ports::{EntityUpdate, Inserted, LocalWrite, Signer, Store, StoreError, SyncKey};
 use mx_store_mem::MemStore;
@@ -203,6 +203,69 @@ impl Store for PaginatedOnlyStore {
     }
 }
 
+/// `MemStore` qui échoue une fois sur la page suivante ou sur les opérations d'une entité.
+#[derive(Debug, Default)]
+struct FailStore {
+    inner: MemStore,
+    fail_page: Rc<Cell<bool>>,
+    fail_entity: Rc<RefCell<Option<EntityName>>>,
+}
+
+impl Store for FailStore {
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        self.inner.insert(op)
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        self.inner.get(id)
+    }
+
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.inner.heads(entity)
+    }
+
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        self.inner.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        self.inner.missing_parents()
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.inner.sync_keys(after, limit)
+    }
+
+    fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+        self.inner.ops_by_prefix(prefix)
+    }
+
+    fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        let failed = self.fail_entity.borrow().as_ref() == Some(entity);
+        if failed {
+            *self.fail_entity.borrow_mut() = None;
+            return Err(StoreError::Corrupted);
+        }
+        self.inner.entity_ops(entity)
+    }
+
+    fn entities_by_author(&self, author: &PublicKey) -> Result<Vec<EntityName>, StoreError> {
+        self.inner.entities_by_author(author)
+    }
+
+    fn entities_by_author_page(
+        &self,
+        author: &PublicKey,
+        after: Option<&EntityName>,
+        limit: usize,
+    ) -> Result<Vec<EntityName>, StoreError> {
+        if self.fail_page.replace(false) {
+            return Err(StoreError::Corrupted);
+        }
+        self.inner.entities_by_author_page(author, after, limit)
+    }
+}
+
 #[test]
 fn a_budget_of_8_recalculates_64_revoked_entities_in_8_ticks_of_8() {
     let mut engine = budgeted(Some(8));
@@ -211,13 +274,13 @@ fn a_budget_of_8_recalculates_64_revoked_entities_in_8_ticks_of_8() {
     }
     let output = revoke(&mut engine, BASE + 200);
     assert_eq!(output.actions, Vec::new());
-    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.awaiting_recalc(), 64);
 
     let mut recalculated = BTreeSet::new();
     for round in 1..=8 {
         let output = tick(&mut engine);
         assert_eq!(output.actions.len(), 8, "Tick {round}");
-        assert_eq!(engine.awaiting_recalc(), usize::from(round < 8));
+        assert_eq!(engine.awaiting_recalc(), 64 - 8 * round);
         for update in publications(&output) {
             assert_eq!(update.value, b"old");
             assert!(recalculated.insert(update.entity.clone()));
@@ -240,6 +303,7 @@ fn with_a_budget_the_recalculation_walks_pages_never_the_full_author_list() {
     }
     let output = revoke(&mut engine, BASE + 200);
     assert_eq!(output.actions, Vec::new());
+    assert_eq!(engine.awaiting_recalc(), 20);
     let mut published = 0;
     for round in 1..=2 {
         let output = tick(&mut engine);
@@ -258,8 +322,16 @@ fn with_a_budget_the_recalculation_walks_pages_never_the_full_author_list() {
     // Une page porte au plus le budget d'entités plus une sentinelle qui prouve qu'il en reste.
     assert!(calls.iter().all(|(_, limit)| (1..=9).contains(limit)));
     assert_eq!(calls[0].0, None);
-    assert!(calls.iter().any(|(after, _)| after.is_some()));
-    assert!(calls.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    let recompute_start = calls
+        .iter()
+        .rposition(|(after, _)| after.is_none())
+        .expect("parcours de recalcul");
+    assert!(calls[recompute_start..]
+        .iter()
+        .any(|(after, _)| after.is_some()));
+    assert!(calls[recompute_start..]
+        .windows(2)
+        .all(|pair| pair[0].0 <= pair[1].0));
 }
 
 #[test]
@@ -302,7 +374,7 @@ fn an_admission_on_a_pending_entity_after_the_cursor_recalculates_it_first() {
         tick(&mut engine).actions,
         vec![update(&track(0), BASE + 100, b"old")]
     );
-    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.awaiting_recalc(), 2);
 
     let fresh = state_at(
         OTHER_SEED,
@@ -342,7 +414,7 @@ fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_aga
     );
     two_registers_with_a_revoked_write(&mut engine);
     revoke(&mut engine, BASE + 200);
-    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.awaiting_recalc(), 2);
 
     let first = state_at(
         OTHER_SEED,
@@ -418,7 +490,7 @@ fn a_done_entity_in_a_full_page_keeps_the_cursor_for_the_following_entities() {
             update(&track(2), BASE + 100, b"old"),
         ]
     );
-    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.awaiting_recalc(), 2);
     let second = tick(&mut engine);
     assert_eq!(
         second.actions,
@@ -427,6 +499,117 @@ fn a_done_entity_in_a_full_page_keeps_the_cursor_for_the_following_entities() {
             update(&track(4), BASE + 100, b"old"),
         ]
     );
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn a_store_error_on_the_page_keeps_the_cursor_for_the_next_tick() {
+    let fail_page = Rc::new(Cell::new(false));
+    let store = FailStore {
+        inner: MemStore::new(),
+        fail_page: Rc::clone(&fail_page),
+        fail_entity: Rc::new(RefCell::new(None)),
+    };
+    let mut engine = budgeted_with(store, Some(2));
+    for index in 0..3 {
+        write_old_then_new(&mut engine, &track(index));
+    }
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(engine.awaiting_recalc(), 3);
+
+    fail_page.set(true);
+    let error = engine
+        .handle(Event::Tick { now: NOW })
+        .expect_err("la page échoue");
+    assert!(matches!(error, EngineError::Store(StoreError::Corrupted)));
+    assert_eq!(engine.awaiting_recalc(), 3);
+
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![
+            update(&track(0), BASE + 100, b"old"),
+            update(&track(1), BASE + 100, b"old"),
+        ]
+    );
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![update(&track(2), BASE + 100, b"old")]
+    );
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn a_store_error_while_recalculating_an_entity_keeps_the_cursor_intact() {
+    let fail_entity = Rc::new(RefCell::new(None));
+    let store = FailStore {
+        inner: MemStore::new(),
+        fail_page: Rc::new(Cell::new(false)),
+        fail_entity: Rc::clone(&fail_entity),
+    };
+    let mut engine = budgeted_with(store, Some(2));
+    for index in 0..5 {
+        write_old_then_new(&mut engine, &track(index));
+    }
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(engine.awaiting_recalc(), 5);
+
+    *fail_entity.borrow_mut() = Some(name(&track(1)));
+    let error = engine
+        .handle(Event::Tick { now: NOW })
+        .expect_err("le stockage échoue");
+    assert!(matches!(error, EngineError::Store(StoreError::Corrupted)));
+    assert_eq!(engine.awaiting_recalc(), 5);
+
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![
+            update(&track(0), BASE + 100, b"old"),
+            update(&track(1), BASE + 100, b"old"),
+        ]
+    );
+    assert_eq!(engine.awaiting_recalc(), 3);
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![
+            update(&track(2), BASE + 100, b"old"),
+            update(&track(3), BASE + 100, b"old"),
+        ]
+    );
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![update(&track(4), BASE + 100, b"old")]
+    );
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn many_entities_touched_during_the_wait_keep_the_done_markers_bounded_by_the_budget() {
+    let mut engine = budgeted(Some(2));
+    for index in 0..20 {
+        write_old_then_new(&mut engine, &track(index));
+    }
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(engine.awaiting_recalc(), 20);
+    for index in 0..20 {
+        let fresh = state_at(
+            OTHER_SEED,
+            &track(index),
+            BASE + 400,
+            Vec::new(),
+            format!("fresh{index}").into_bytes(),
+        );
+        let output = receive(&mut engine, &fresh, OTHER_SEED);
+        assert_eq!(publications(&output).len(), 2);
+    }
+    assert_eq!(engine.awaiting_recalc(), 18);
+    let mut ticks = 0;
+    while engine.awaiting_recalc() > 0 {
+        let output = tick(&mut engine);
+        assert!(output.actions.len() <= 2, "budget dépassé");
+        ticks += 1;
+        assert!(ticks <= 20, "le parcours doit s'achever");
+    }
     assert_eq!(engine.awaiting_recalc(), 0);
 }
 
@@ -460,7 +643,7 @@ fn an_admission_on_a_waiting_entity_recalculates_it_first_outside_the_budget() {
     let mut engine = budgeted(Some(1));
     two_registers_with_a_revoked_write(&mut engine);
     revoke(&mut engine, BASE + 200);
-    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.awaiting_recalc(), 2);
 
     let fresh = state_at(
         OTHER_SEED,
@@ -512,7 +695,7 @@ fn a_revoked_write_is_not_relayed_while_its_entity_waits() {
     let mut engine = budgeted(Some(1));
     let revoked = two_registers_with_a_revoked_write(&mut engine);
     revoke(&mut engine, BASE + 200);
-    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.awaiting_recalc(), 2);
 
     let request = ParentsRequest::new(vec![revoked.prefix()], Vec::new()).expect("demande valide");
     let output = engine

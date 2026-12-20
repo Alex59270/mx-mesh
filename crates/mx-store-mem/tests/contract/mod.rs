@@ -316,7 +316,8 @@ pub(crate) fn superseded_obs_is_not_reinserted<S: Store>(mut store: S) {
 }
 
 /// Vue d'un `Store` qui ne délègue que les six méthodes de base, afin d'exercer les
-/// implémentations par défaut de `ops_by_prefix`, `entity_ops` et `entities_by_author`.
+/// implémentations par défaut de `ops_by_prefix`, `entity_ops`, `entities_by_author` et
+/// `entities_by_author_page`.
 pub(crate) struct DefaultView<'a, S>(&'a S);
 
 impl<'a, S: Store> DefaultView<'a, S> {
