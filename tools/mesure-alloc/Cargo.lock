@@ -122,6 +122,7 @@ dependencies = [
  "mx-core",
  "mx-crdt",
  "mx-crypto",
+ "mx-custody",
  "mx-engine",
  "mx-ports",
  "mx-registry",
