@@ -1148,8 +1148,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
-- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168
-  et D-170
+- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
+  D-170 et D-172
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -3715,7 +3715,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167 et D-170
+  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170 et D-172
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -3790,7 +3790,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-167 : ports de la tranche 5 : `Outgoing` devient une énumération, `CustodyPolicy` reçoit les accusés de garde
 
 - **Statut** : acceptée (2026-12-20, rédaction du PRD de la tranche 5, choix de l'utilisateur) ;
-  complète D-051, D-163 et D-164 ; complétée par D-170
+  complète D-051, D-163 et D-164 ; complétée par D-170 et D-172
 - **Contexte** : `Outgoing` ne porte qu'une opération : le port `Scheduler` ne peut pas ranger
   par priorité les accusés de garde, les demandes de parents et les `NameHint` d'une trame
   composite (D-163). `CustodyPolicy` n'a que `take_custody`, `on_ack` (acquittement de proche en
@@ -3915,3 +3915,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `docs/FORMAT.md` (§2 et §11) décrit le contexte `mx/v1/registry-fp` et la
   trame `05` à la fusion de la PR #313 ; le format reste modifiable jusqu'au gel `format-v1.0`
   (T9a).
+
+## D-172 : `CustodyPolicy::is_k_unreachable` expose l'état « `k` inatteignable » au moteur
+
+- **Statut** : acceptée (2026-12-20, développement de #294, choix de l'utilisateur) ; complète
+  D-051, D-164 et D-167
+- **Contexte** : D-164 demande que le moteur expose à l'hôte l'état « `k` inatteignable », sans
+  s'arrêter, quand il reste moins de `k` gardiens valides après révocation. `Engine<S, G, Q, C>`
+  est générique sur `C: CustodyPolicy` et ne connaît ni `k` ni la liste des gardiens déclarés,
+  qui vivent dans la politique de garde (`StaticPolicy`, puis `ScoredPolicy` en tranche 11). Le
+  port `CustodyPolicy` est gelé (D-051).
+- **Décision** : `CustodyPolicy` reçoit la méthode `#[must_use] fn is_k_unreachable(&self) -> bool`
+  avec une implémentation par défaut qui rend `false` (compatible objet, sans casser les doubles
+  existants). Le moteur expose `Engine::is_k_unreachable(&self) -> bool`, qui délègue au port.
+- **Alternative écartée** : n'exposer la méthode que sur `impl Engine<S, G, Q, StaticPolicy>`
+  sans toucher `mx-ports` (casse l'abstraction hexagonale pour `ScoredPolicy` en tranche 11).
+- **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit la méthode à la livraison de #294.
