@@ -75,6 +75,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decode_custody_ack"
+path = "fuzz_targets/decode_custody_ack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "decode_mutation"
 path = "fuzz_targets/decode_mutation.rs"
 test = false

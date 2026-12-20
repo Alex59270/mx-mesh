@@ -14,6 +14,7 @@ description = "Mesure du tas du moteur en profil de classe 0 (#241) ; hors works
 mx-core = { path = "../../crates/mx-core" }
 mx-crdt = { path = "../../crates/mx-crdt" }
 mx-crypto = { path = "../../crates/mx-crypto" }
+mx-custody = { path = "../../crates/mx-custody" }
 mx-engine = { path = "../../crates/mx-engine" }
 mx-ports = { path = "../../crates/mx-ports" }
 mx-registry = { path = "../../crates/mx-registry" }

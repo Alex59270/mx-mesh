@@ -29,6 +29,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Vec<Inges
     let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: NOW,
@@ -59,6 +60,7 @@ fn scene(horizons: &[u64]) -> Scene {
         signer(RECEIVER_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine.handle(Event::LinkUp { link: FROM }).expect("LinkUp");
     let enrolment = enrolment_op(&author(), 1_000);
@@ -85,6 +87,7 @@ fn ask(engine: &mut TestEngine, request: &ParentsRequest) -> Vec<Frame> {
     let frame = encode_parents_request_frame(request, 200).expect("tient");
     let output = engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: NOW,

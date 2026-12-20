@@ -19,6 +19,7 @@ fn engine() -> Engine<MemStore, mx_crypto::Ed25519Signer> {
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -194,6 +195,7 @@ fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     let result = write(&mut engine, NOW);
     assert_eq!(
@@ -229,6 +231,7 @@ fn local_write_does_not_self_verify_ed25519_signature() {
         StubSigner(key),
         registry_enrolling(&[]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     let output = engine
         .handle(Event::LocalWrite {

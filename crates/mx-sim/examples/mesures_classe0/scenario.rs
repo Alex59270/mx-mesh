@@ -204,6 +204,7 @@ pub(crate) fn node(config: EngineConfig, generator: &Generator) -> Node {
         signer([0x09; 32]),
         generator.registry(),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -227,6 +228,7 @@ pub(crate) fn verifs_per_tick(config: &EngineConfig) -> Option<usize> {
 /// Remet une trame au moteur ; rend le nombre d'actions publiées.
 pub(crate) fn receive(node: &mut Node, frame: Frame) -> usize {
     node.handle(Event::FrameReceived {
+        peer: mx_core::NodeId([0; 32]),
         from: FROM,
         frame,
         now: now(),

@@ -167,3 +167,22 @@ que mx fait, ce qui est reporté.
   possible sans toucher au format v1.
 - **Reporté.** Voie v2 hors périmètre du prototype v1 (`docs/ARCHITECTURE.md` §1).
 - **Statut.** Risque accepté en v1 ; point d'accroche réservé.
+
+## M-13 : accusé de garde forgé ou postérieur à un horizon de révocation (D-028, D-054, D-159, D-164)
+
+- **Menace.** Un nœud hostile, ou la clé volée d'un gardien révoqué, émet un accusé de garde
+  qui désigne une opération non gardée ; l'auteur croirait son `state` sécurisé, arrêterait sa
+  réémission et pourrait le purger (D-054).
+- **Parade retenue.** L'accusé de garde est signé par la clé de nœud du gardien sous le
+  contexte `mx/v1/sig-custody` (D-039, `docs/FORMAT.md` §4.1 et §11) et vérifié par la règle
+  Ed25519 stricte (§6.4). Un accusé ne compte que si son signataire est un gardien déclaré,
+  enrôlé et autorisé par le registre à l'HLC signé de l'accusé ; l'auteur de l'opération ne
+  compte jamais pour `k` (D-159) ; un gardien n'est compté qu'une fois. La règle d'horizon
+  s'applique à la réception : à l'arrivée d'un accusé, son HLC est confronté à l'horizon de
+  révocation déjà connu de son gardien, et un accusé dont l'HLC dépasse cet horizon ne compte
+  pas (D-028, D-164).
+- **Reporté.** Le retrait après coup d'accusés déjà comptés, quand la révocation d'un gardien
+  arrive plus tard, et `Action::Unsecured` arrivent avec #294 ; la mort d'un gardien non
+  révoqué n'est pas détectée avant `mx-link` (L-20, tranche 11).
+- **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
+  la réception ; révocation après coup câblée avec #294.

@@ -4,22 +4,27 @@ use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
 use mx_core::{
-    DataClass, EntityName, Hlc, HlcError, Millis, OpId, OpMeta, Operation, OperationError,
-    ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp, WireEnvelope,
+    CustodyAck, DataClass, EntityName, Hlc, HlcError, Millis, NodeId, OpId, OpMeta, Operation,
+    OperationError, ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp,
+    WireEnvelope,
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
-    author_fingerprint, envelope_digest, open_wire_limited, seal_verified, BatchResolveError,
-    EnvelopeDigest, MissingRefs, OpenError, ResolveError, SealError, WireOpenError, WireOpened,
+    author_fingerprint, envelope_digest, open_wire_limited, seal_verified, sign_custody_ack,
+    verify_custody_ack, BatchResolveError, EnvelopeDigest, MissingRefs, OpenError, ResolveError,
+    SealError, WireOpenError, WireOpened,
 };
+use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{
-    EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler, Signer, Store, StoreError,
+    CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler, Signer, Store,
+    StoreError,
 };
 use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
+use crate::custody::CustodyState;
 use crate::emission::{encode_named_reply_body, encode_op_body, encode_reply_body};
 use crate::frame::{
     decode_frame, encode_frame_body, encode_parents_request_body, FrameBody, FrameError,
@@ -219,9 +224,11 @@ pub enum Event {
         write: LocalWrite,
         now: UnixMillis,
     },
-    /// `from` est le lien d'où la trame est arrivée.
+    /// `from` est le lien d'où la trame est arrivée ; `peer` est le voisin qui l'a émise,
+    /// tel que l'annonce le transport.
     FrameReceived {
         from: LinkId,
+        peer: NodeId,
         frame: Frame,
         now: UnixMillis,
     },
@@ -248,6 +255,9 @@ pub enum Action {
     /// L'entité n'a plus de valeur : toute écriture qui la portait est au-delà d'un horizon de
     /// révocation. L'hôte oublie la valeur qu'il tenait.
     Retract(EntityName),
+    /// L'opération a atteint le facteur de garde : `k` gardiens distincts de l'auteur l'ont
+    /// accusée.
+    Secured(OpId),
 }
 
 /// Sort de l'opération présentée au journal.
@@ -375,7 +385,7 @@ impl From<DagError> for EngineError {
 
 /// Nœud mx sans entrées-sorties : une machine à états synchrone.
 #[derive(Debug)]
-pub struct Engine<S, G, Q = LinkScheduler> {
+pub struct Engine<S, G, Q = LinkScheduler, C = StaticPolicy> {
     store: S,
     signer: G,
     registry: Registry,
@@ -383,6 +393,8 @@ pub struct Engine<S, G, Q = LinkScheduler> {
     config: EngineConfig,
     scheduler: Q,
     schedulers: BTreeMap<LinkId, Q>,
+    peers: BTreeMap<LinkId, NodeId>,
+    custody: CustodyState<C>,
     clock: Hlc,
     pending: Pending,
     answer_queues: BTreeMap<LinkId, AnswerQueue>,
@@ -404,24 +416,26 @@ fn retry_seed_of(key: &PublicKey) -> u64 {
     u64::from_le_bytes(word)
 }
 
-impl<S: Store, G: Signer> Engine<S, G> {
-    /// `registry` décide quels auteurs sont admis à la réception.
+impl<S: Store, G: Signer, C: CustodyPolicy> Engine<S, G, LinkScheduler, C> {
+    /// `registry` décide quels auteurs sont admis à la réception ; `custody` est la politique
+    /// de garde explicite du nœud (`StaticPolicy::unsecured()` pour `k = 0`).
     #[must_use]
-    pub fn new(store: S, signer: G, registry: Registry, config: EngineConfig) -> Self {
+    pub fn new(store: S, signer: G, registry: Registry, config: EngineConfig, custody: C) -> Self {
         let scheduler = LinkScheduler::new(config.routine_reserve);
-        Self::with_scheduler(store, signer, registry, config, scheduler)
+        Self::with_policies(store, signer, registry, config, scheduler, custody)
     }
 }
 
-impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
-    /// Comme [`Engine::new`], avec l'ordonnanceur `scheduler` cloné pour chaque lien ouvert.
+impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q, C> {
+    /// Assemble le moteur avec l'ordonnanceur `scheduler` et la politique de garde `custody`.
     #[must_use]
-    pub fn with_scheduler(
+    pub fn with_policies(
         store: S,
         signer: G,
         registry: Registry,
         config: EngineConfig,
         scheduler: Q,
+        custody: C,
     ) -> Self {
         let retry_seed = retry_seed_of(&signer.public_key()) ^ config.parents_retry_seed.0;
         Self {
@@ -432,6 +446,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             config,
             scheduler,
             schedulers: BTreeMap::new(),
+            peers: BTreeMap::new(),
+            custody: CustodyState::new(custody),
             clock: Hlc::default(),
             pending: Pending::new(
                 config.parents_wait_capacity,
@@ -524,6 +540,12 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         self.clock_anomalies.get(author).copied().unwrap_or(0)
     }
 
+    /// Vrai si `op` est sécurisée : `k` gardiens distincts de l'auteur l'ont accusée.
+    #[must_use]
+    pub fn is_secured(&self, op: &OpId) -> bool {
+        self.custody.is_secured(op)
+    }
+
     /// Traite un événement.
     ///
     /// # Errors
@@ -533,7 +555,15 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now),
-            Event::FrameReceived { from, frame, now } => self.receive(from, &frame, now),
+            Event::FrameReceived {
+                from,
+                peer,
+                frame,
+                now,
+            } => {
+                self.peers.insert(from, peer);
+                self.receive(from, &frame, now)
+            }
             Event::Tick { now } => self.tick(now),
             Event::LinkUp { link } => {
                 self.schedulers.insert(link, self.scheduler.clone());
@@ -580,6 +610,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             }
             mx_dag::insert(&mut self.store, item.verified)?;
             self.clock = hlc;
+            if meta.class == DataClass::State {
+                let from = NodeId(self.signer.public_key().0);
+                self.custody.take_custody(&meta, &from, Millis(now.0));
+            }
             outgoing.push((meta, item.body, parents));
         }
         self.names.learn(&write.entity, now);
@@ -720,6 +754,13 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         now: UnixMillis,
         output: &mut Output,
     ) -> Result<(), EngineError> {
+        let body = match body {
+            FrameBody::CustodyAck(ack) => {
+                self.receive_custody_ack(&ack, &mut output.actions)?;
+                return Ok(());
+            }
+            other => other,
+        };
         if let FrameBody::ParentsRequest(request) = body {
             self.answer(from, &request)?;
             return Ok(());
@@ -746,6 +787,47 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
         Ok(())
     }
 
+    fn receive_custody_ack(
+        &mut self,
+        ack: &CustodyAck,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), EngineError> {
+        let Some(guardian) = self.verify_ack_guardian(ack)? else {
+            return Ok(());
+        };
+        for prefix in ack.prefixes() {
+            for id in self.store.ops_by_prefix(*prefix)? {
+                if self.custody.on_custody_ack(&id, &guardian, ack.hlc()) {
+                    actions.push(Action::Secured(id));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_ack_guardian(&mut self, ack: &CustodyAck) -> Result<Option<NodeId>, EngineError> {
+        for candidate in self.registry.author_candidates(ack.guardian()) {
+            if !self.registry.is_authorized(&candidate, ack.hlc()) {
+                continue;
+            }
+            self.verifs_spent = self.verifs_spent.saturating_add(1);
+            if verify_custody_ack(&candidate, ack).is_ok() {
+                return Ok(Some(NodeId(candidate.0)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn enqueue_ack(&mut self, link: LinkId, prefixes: Vec<ParentPrefix>, priority: Priority) {
+        let Ok(ack) = sign_custody_ack(self.clock, prefixes, &self.signer) else {
+            return;
+        };
+        let bytes = ack.encode();
+        if let Some(scheduler) = self.schedulers.get_mut(&link) {
+            scheduler.enqueue(Outgoing::CustodyAck { priority, bytes });
+        }
+    }
+
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
         self.answer_used.clear();
         self.verifs_spent = 0;
@@ -765,6 +847,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             output.ingestions.extend(received.ingestions);
         }
         self.settle(now, &mut output)?;
+        let pending_acks = self.custody.take_pending_acks();
+        for (link, prefixes, priority) in pending_acks {
+            self.enqueue_ack(link, prefixes, priority);
+        }
         if let Some(budget) = self.config.max_recalc_per_tick {
             output.actions.extend(self.merged.recompute_due(
                 &self.store,
@@ -1074,6 +1160,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             FrameBody::CompressedBatch(batch) => WireEnvelope::CompressedBatch(batch),
             FrameBody::CompressedProof(proof) => WireEnvelope::CompressedProof(proof),
             FrameBody::ParentsRequest(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
+            FrameBody::CustodyAck(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::Composite(_) => {
                 return Ok(Err(Refusal::Frame(FrameError::NestedComposite)));
             }
@@ -1134,6 +1221,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             actions.extend(self.merged.load(&self.store, &self.registry, &entity)?);
         }
         let merged_op = merging.then(|| verified.clone());
+        let custody_meta = (verified.op().class() == DataClass::State).then(|| {
+            let encoded_len = verified.to_envelope().encode().len();
+            op_meta(&verified, encoded_len)
+        });
         let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
             Err(DagError::MissingParents { missing, op }) => {
@@ -1148,6 +1239,18 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone> Engine<S, G, Q> {
             Err(other) => return Err(other.into()),
         };
         self.clock = clock;
+        if let (Some(meta), Some(from)) = (custody_meta, self.peers.get(&origin).copied()) {
+            if self.custody.take_custody(&meta, &from, Millis(now.0))
+                && meta.author != self.signer.public_key()
+            {
+                if let Some((prefixes, priority)) =
+                    self.custody
+                        .queue_ack(origin, meta.id.prefix(), meta.priority)
+                {
+                    self.enqueue_ack(origin, prefixes, priority);
+                }
+            }
+        }
         let is_registry = registry.is_some();
         if insertion.equivocation && !is_registry {
             let count = self.equivocations.entry(author).or_insert(0);

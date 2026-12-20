@@ -285,7 +285,8 @@ fn an_author_enrolled_by_the_administrator_on_a_is_accepted_on_b_after_waiting()
     sim.connect(0, 1, params(5, 0)).expect("lien");
     let (author, frame) = author_frame([0x42; 32], 7);
 
-    sim.inject(1, LinkId(0), frame.clone()).expect("injection");
+    sim.inject(1, LinkId(0), mx_core::NodeId([0; 32]), frame.clone())
+        .expect("injection");
     assert!(matches!(
         ingestions(&sim, 1).as_slice(),
         [Ingestion::AwaitingReferences { missing, .. }]
@@ -305,7 +306,8 @@ fn an_author_enrolled_by_the_administrator_on_a_is_accepted_on_b_after_waiting()
     ));
     assert_eq!(sim.published(1).len(), 1);
 
-    sim.inject(1, LinkId(0), frame).expect("injection");
+    sim.inject(1, LinkId(0), mx_core::NodeId([0; 32]), frame)
+        .expect("injection");
     assert!(matches!(
         ingestions(&sim, 1).last(),
         Some(Ingestion::AlreadyPresent(_))
@@ -328,7 +330,12 @@ fn only_the_administrator_node_can_write_an_enrolment() {
         Some(SimError::NoSuchNode(2))
     );
     assert_eq!(
-        sim.inject(2, LinkId(0), mx_ports::Frame { bytes: Vec::new() }),
+        sim.inject(
+            2,
+            LinkId(0),
+            mx_core::NodeId([0; 32]),
+            mx_ports::Frame { bytes: Vec::new() }
+        ),
         Err(SimError::NoSuchNode(2))
     );
 }

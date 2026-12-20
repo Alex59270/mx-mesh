@@ -27,6 +27,7 @@ fn receiver() -> TestEngine {
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -34,6 +35,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
     let frame: Frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: UnixMillis(REFERENCE_MS),
@@ -159,6 +161,7 @@ fn a_revocation_waiting_for_its_parent_revokes_nothing_until_it_is_inserted() {
         signer(RECEIVER_SEED),
         registry_enrolling(&[newcomer_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     let missing = mx_core::OpId([9; 32]);
     let revocation = revocation_op(&newcomer_key(), 0, 2_000, vec![missing]);
@@ -200,6 +203,7 @@ fn administrator() -> TestEngine {
         signer(ADMIN_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -293,9 +297,11 @@ fn a_revocation_by_an_administrator_is_sent_in_form_3_within_200_bytes_and_admit
         signer(RECEIVER_SEED),
         registry_enrolling(&[newcomer_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     let delivered = peer
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame: frame.clone(),
             now: UnixMillis(REFERENCE_MS),
@@ -355,6 +361,7 @@ fn more_than_three_concurrent_writes_on_a_registry_entity_never_fold_heads_and_c
 
         let delivered = peer
             .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
                 from: FROM,
                 frame: frame.clone(),
                 now: UnixMillis(REFERENCE_MS),
@@ -388,6 +395,7 @@ fn an_anchor_op_outside_mx_in_form_3_is_refused_as_unauthorized_not_held() {
     let frame = encode_compressed_frame(&unit, 200).expect("tient");
     let output = peer
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: UnixMillis(REFERENCE_MS),
@@ -414,6 +422,7 @@ fn a_parents_request_for_a_registry_op_is_answered_in_form_3() {
     let frame = encode_parents_request_frame(&request, 200).expect("tient");
     let output = engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: UnixMillis(REFERENCE_MS),

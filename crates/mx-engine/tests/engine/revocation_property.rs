@@ -199,6 +199,7 @@ fn host_view(
         let frame = encode_envelope_frame(&sealed(&op, seed), 400).expect("tient");
         let output = engine
             .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
                 from: FROM,
                 frame,
                 now: NOW,
@@ -287,6 +288,7 @@ fn engine_with(
             signer(OTHER_SEED).public_key(),
         ]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 

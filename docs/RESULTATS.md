@@ -1885,3 +1885,77 @@ coalescence (95,0 %) sur le scénario de 160 écritures réparties sur 8 entité
   les tailles viennent d'`obs` compressées en forme 3 sur nom court.
 - Une campagne de fuzzing longue n'a pas été relancée : la cible `decode_frame` existante
   couvre le décodeur de trame composite et une graine composite a été ajoutée.
+
+## Tranche 5 : octets d'accusé de garde par opération sécurisée, k = 2 (D-164, #292)
+
+### Verdict
+
+**Mesure 38 :** pour `k = 2` au palier 1 (budget de trame 200 o), sécuriser une opération
+`state` coûte **67,84 o** d'accusés de garde en médiane et **68,51 o** au p99 (30 graines),
+une fois les préfixes groupés par 5 dans un même accusé. Un accusé de 5 préfixes fait
+**168 o** (33,6 o par opération et par gardien, soit 67,2 o pour les deux gardiens et
+`k = 2`) ; le reste de groupe (0 à 4 opérations selon la graine) ramène le coût par
+opération à 67,2–68,51 o. Sans groupement, un accusé d'un préfixe fait 100 o, soit 200 o
+par opération sécurisée à `k = 2`.
+
+### Grandeurs nommées
+
+- **Mesure 38** : `octets_par_operation_secured` = octets de toutes les trames `03`
+  d'accusé de garde émises par les deux gardiens divisés par le nombre d'opérations
+  effectivement sécurisées (`Action::Secured` reçues par l'auteur).
+- `taille_accuse_par_prefixes` : taille de la trame `03` (étiquette comprise) pour 1 à 5
+  préfixes, avec un HLC de gardien de 9 o : 100, 117, 134, 151 et 168 o.
+
+### Ligne de base
+
+- Il n'y a pas de ligne de base instrumentée : `mx-custody` est vide avant #292. La borne
+  haute est l'accusé d'un seul préfixe (100 o par gardien, 200 o par opération à `k = 2`),
+  sans groupement ; le groupement de 5 préfixes donne 67,2 o par opération à `k = 2`.
+
+### Conditions
+
+- Commit mesuré : `8d5a2914c138a057daa26e9b04c7dd2250420dae` (arbre propre ; seul ce fichier
+  est mis à jour ensuite, aucun code ne change).
+- Machine : windows x86_64, 28 threads logiques ; CPU `Intel(R) Core(TM) i7-14700HX`,
+  `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
+- Graines : 1 à 30 ; médiane = moyenne des 15e et 16e valeurs ; p99 = rang
+  `ceil(0,99 × 30) = 30`, donc le maximum.
+- Rejeu : `sh scripts/mesures-custody.sh` (ou
+  `cargo run --release -p mx-sim --example mesures_custody`, `MX_SEEDS=30` par défaut ;
+  sortie `target/mesures/custody/resultats.txt`). Les mesures comptent des octets, pas une
+  horloge : elles sont déterministes par graine, seul le binaire change avec le commit.
+- Scénario : trois moteurs (`A` auteur, `G1` et `G2` gardiens) munis de `StaticPolicy`
+  (`k = 2`, gardiens déclarés `[G1, G2]` pour l'auteur, `[G1, G2]` pour chaque gardien),
+  registre du théâtre `t1` enrôlant les trois clés ; `A` écrit `100 + (graine mod 5)`
+  opérations `state` (100 à 104, contenu vide, entités distinctes
+  `/t1/c42/state/track/s{graine:02}o{index:04}`) par groupes de 5 au plus ; `A` reçoit un
+  `Tick` après chaque groupe, chaque trame d'opération est remise aux deux gardiens, puis
+  chaque gardien reçoit un `Tick` et ses trames `03` sont remises à `A` sur le lien du
+  gardien ; on vérifie que toutes les opérations écrites sont sécurisées.
+
+### Tableaux
+
+| Mesure | grandeur | médiane | p99 |
+|---|---|---|---|
+| 38 | octets d'accusé par opération sécurisée (`k = 2`) | 67,84 | 68,51 |
+
+| Mesure 38 | taille de trame `03` (o) |
+|---|---|
+| 1 préfixe | 100 |
+| 2 préfixes | 117 |
+| 3 préfixes | 134 |
+| 4 préfixes | 151 |
+| 5 préfixes | 168 |
+
+### Limites
+
+- Les octets comptés sont ceux des trames `03` seules, sans en-tête de transport ni trame
+  composite ; le coût CPU de la signature et de la vérification des accusés n'est pas
+  mesuré ici. Le seul `k` mesuré est 2 ; la taille d'un accusé dépend du nombre de préfixes
+  et de la longueur de l'HLC du gardien (9 o pour un HLC de 2026).
+- Le groupement par 5 suppose que 5 opérations arrivent avant le `Tick` du gardien ; un
+  gardien qui `Tick` après chaque opération émet un accusé par opération (200 o par
+  opération à `k = 2`). Le coût réel dépend de la cadence des `Tick`.
+- Une campagne de fuzzing longue n'a pas été relancée : la cible `decode_custody_ack` est
+  ajoutée et sa compilation est vérifiée, avec une graine valide et une graine `decode_frame`
+  pour la trame `03`.

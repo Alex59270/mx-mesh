@@ -29,6 +29,7 @@ fn receiver() -> TestEngine {
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine
         .handle(Event::LinkUp { link: LinkId(7) })
@@ -39,6 +40,7 @@ fn receiver() -> TestEngine {
 fn deliver(engine: &mut TestEngine, frame: Frame) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame,
             now: NOW,
@@ -343,9 +345,11 @@ fn a_store_failure_while_resolving_a_parent_is_an_engine_error_not_missing_data(
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     scan_fails.set(true);
     let result = engine.handle(Event::FrameReceived {
+        peer: mx_core::NodeId([0; 32]),
         from: LinkId(7),
         frame: full_frame(&child),
         now: NOW,

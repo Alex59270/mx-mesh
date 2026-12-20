@@ -1,6 +1,7 @@
 mod admission;
 mod clock;
 mod compressed;
+mod custody;
 mod emit;
 mod equivocation;
 mod frame;

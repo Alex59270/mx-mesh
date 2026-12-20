@@ -28,6 +28,7 @@ fn node() -> TestEngine {
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -59,6 +60,7 @@ fn frame_of(op: &Operation) -> Frame {
 fn receive(engine: &mut TestEngine, op: &Operation) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame: frame_of(op),
             now: NOW,
@@ -253,6 +255,7 @@ fn a_cascade_beyond_the_frame_budget_stores_nothing() {
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     for i in 0..4 {
         receive(&mut engine, &root(i, 1));
@@ -276,6 +279,7 @@ fn a_state_write_whose_insertion_fails_reports_the_store_error() {
         signer(WRITER_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     let result = engine.handle(Event::LocalWrite {
         write: state_write(1),

@@ -28,6 +28,7 @@ fn node(capacity: Option<usize>) -> TestEngine {
         signer(REFERENCE_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -112,6 +113,7 @@ fn revoking_an_author_does_not_load_all_their_entities_into_a_bounded_cache() {
     let receive = |engine: &mut TestEngine| {
         engine
             .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
                 from: LinkId(7),
                 frame: frame.clone(),
                 now: NOW,
@@ -146,11 +148,13 @@ fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
         signer([0x09; 32]),
         registry_enrolling(&keys),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
         let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
         engine
             .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
                 from: LinkId(7),
                 frame,
                 now: NOW,

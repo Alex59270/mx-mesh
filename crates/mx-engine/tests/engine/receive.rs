@@ -29,12 +29,14 @@ fn receiver() -> TestEngine {
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
 fn receive(engine: &mut TestEngine, frame: Frame, now_ms: u64) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: UnixMillis(now_ms),
@@ -328,6 +330,7 @@ fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     let ahead = obs_at(
         REFERENCE_SEED,
@@ -336,6 +339,7 @@ fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
         vec![1],
     );
     let failed = engine.handle(Event::FrameReceived {
+        peer: mx_core::NodeId([0; 32]),
         from: FROM,
         frame: frame_of(&ahead, REFERENCE_SEED),
         now: UnixMillis(REFERENCE_MS),

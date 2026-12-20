@@ -1,0 +1,121 @@
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec::Vec;
+
+use mx_core::{Hlc, Millis, NodeId, OpId, OpMeta, ParentPrefix, Priority, MAX_CUSTODY_PREFIXES};
+use mx_ports::CustodyPolicy;
+
+use crate::engine::LinkId;
+
+#[derive(Debug)]
+pub(crate) struct CustodyState<C> {
+    policy: C,
+    reported: BTreeSet<OpId>,
+    pending: BTreeMap<LinkId, AckBatch>,
+}
+
+#[derive(Debug)]
+struct AckBatch {
+    prefixes: BTreeSet<ParentPrefix>,
+    priority: Priority,
+}
+
+impl<C: CustodyPolicy> CustodyState<C> {
+    pub(crate) fn new(policy: C) -> Self {
+        Self {
+            policy,
+            reported: BTreeSet::new(),
+            pending: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn is_secured(&self, op: &OpId) -> bool {
+        self.policy.is_secured(op)
+    }
+
+    pub(crate) fn take_custody(&mut self, op: &OpMeta, from: &NodeId, now: Millis) -> bool {
+        self.policy.take_custody(op, from, now)
+    }
+
+    pub(crate) fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc) -> bool {
+        self.policy.on_custody_ack(op, guardian, hlc);
+        self.policy.is_secured(op) && self.reported.insert(*op)
+    }
+
+    pub(crate) fn queue_ack(
+        &mut self,
+        link: LinkId,
+        prefix: ParentPrefix,
+        priority: Priority,
+    ) -> Option<(Vec<ParentPrefix>, Priority)> {
+        let batch = self.pending.entry(link).or_insert_with(|| AckBatch {
+            prefixes: BTreeSet::new(),
+            priority,
+        });
+        batch.prefixes.insert(prefix);
+        batch.priority = batch.priority.max(priority);
+        if batch.prefixes.len() >= MAX_CUSTODY_PREFIXES {
+            let batch = self.pending.remove(&link)?;
+            Some((batch.prefixes.into_iter().collect(), batch.priority))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn take_pending_acks(&mut self) -> Vec<(LinkId, Vec<ParentPrefix>, Priority)> {
+        core::mem::take(&mut self.pending)
+            .into_iter()
+            .map(|(link, batch)| (link, batch.prefixes.into_iter().collect(), batch.priority))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use mx_custody::StaticPolicy;
+
+    #[test]
+    fn ack_batch_keeps_the_highest_priority_and_flushes_at_five_prefixes() {
+        let link = LinkId(1);
+        let mut state = CustodyState::new(StaticPolicy::unsecured());
+        assert_eq!(
+            state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine),
+            None
+        );
+        assert_eq!(
+            state.queue_ack(link, ParentPrefix([2; 16]), Priority::Immediate),
+            None
+        );
+        assert_eq!(
+            state.queue_ack(link, ParentPrefix([3; 16]), Priority::Routine),
+            None
+        );
+        assert_eq!(
+            state.take_pending_acks(),
+            vec![(
+                link,
+                vec![
+                    ParentPrefix([1; 16]),
+                    ParentPrefix([2; 16]),
+                    ParentPrefix([3; 16])
+                ],
+                Priority::Immediate
+            )]
+        );
+        assert!(state.take_pending_acks().is_empty());
+
+        for byte in 0..4_u8 {
+            assert_eq!(
+                state.queue_ack(link, ParentPrefix([byte; 16]), Priority::Routine),
+                None
+            );
+        }
+        let (prefixes, priority) = state
+            .queue_ack(link, ParentPrefix([9; 16]), Priority::Flash)
+            .expect("lot complet");
+        assert_eq!(prefixes.len(), 5);
+        assert_eq!(priority, Priority::Flash);
+        assert!(state.take_pending_acks().is_empty());
+    }
+}

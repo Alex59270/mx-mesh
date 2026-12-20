@@ -23,12 +23,14 @@ fn node() -> TestEngine {
         signer([0x09; 32]),
         registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
 fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame: encode_envelope_frame(&sealed(op, seed), 200).expect("tient"),
             now: NOW,

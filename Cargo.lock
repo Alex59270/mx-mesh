@@ -320,6 +320,11 @@ dependencies = [
 [[package]]
 name = "mx-custody"
 version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
+ "thiserror",
+]
 
 [[package]]
 name = "mx-dag"
@@ -339,6 +344,7 @@ dependencies = [
  "mx-core",
  "mx-crdt",
  "mx-crypto",
+ "mx-custody",
  "mx-dag",
  "mx-ports",
  "mx-registry",
@@ -387,6 +393,7 @@ dependencies = [
  "mx-core",
  "mx-crdt",
  "mx-crypto",
+ "mx-custody",
  "mx-engine",
  "mx-ports",
  "mx-registry",

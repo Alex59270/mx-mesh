@@ -38,6 +38,7 @@ fn budgeted(budget: Option<usize>) -> TestEngine {
         signer(RECEIVER_SEED),
         registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -45,6 +46,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
     let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
             now: NOW,
@@ -224,6 +226,7 @@ fn a_revoked_write_is_not_relayed_while_its_entity_waits() {
     let request = ParentsRequest::new(vec![revoked.prefix()], Vec::new()).expect("demande valide");
     let output = engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame: encode_parents_request_frame(&request, 200).expect("tient"),
             now: NOW,

@@ -25,6 +25,7 @@ fn node() -> TestEngine {
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     engine.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
     engine
@@ -159,6 +160,7 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
         signer([0x0b; 32]),
         registry_enrolling(&[signer(WRITER_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     receiver
         .handle(Event::LinkUp { link: LINK })
@@ -175,6 +177,7 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
 
     let output = receiver
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: composite(&[other_frame, second_frame]),
             now: NOW,
@@ -197,6 +200,7 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
 
     let resolved = receiver
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: first_frame,
             now: NOW,
@@ -224,6 +228,7 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     sender.handle(Event::LinkUp { link: LINK }).expect("LinkUp");
     let first = obs_write("/t1/c42/obs/track/aaaa", Priority::Routine, 1);
@@ -265,9 +270,11 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
         signer([0x0b; 32]),
         registry_enrolling(&[signer(WRITER_SEED).public_key()]),
         config,
+        mx_custody::StaticPolicy::unsecured(),
     );
     let output = receiver
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: frame.clone(),
             now: NOW,

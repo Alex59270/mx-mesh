@@ -2,11 +2,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mx_core::{
-    CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, Envelope, ParentPrefix,
-    ShortNameId, Value, WireEnvelope,
+    CodecError, CompressedBatch, CompressedBatchProof, CompressedUnit, CustodyAck, CustodyAckError,
+    Envelope, ParentPrefix, ShortNameId, Value, WireEnvelope,
 };
 use mx_ports::Frame;
-use mx_sched::{MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_ENVELOPE, TYPE_PARENTS_REQUEST};
+use mx_sched::{
+    MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_PARENTS_REQUEST,
+};
 
 /// Octets d'étiquette de trame d'une trame qui porte une seule enveloppe.
 pub const MAX_ENVELOPE_TAG_LEN: usize = 1;
@@ -110,6 +112,7 @@ pub enum FrameBody {
     CompressedBatch(CompressedBatch),
     CompressedProof(CompressedBatchProof),
     ParentsRequest(ParentsRequest),
+    CustodyAck(CustodyAck),
     /// Plusieurs éléments unitaires, dans l'ordre de la trame composite.
     Composite(Vec<FrameBody>),
 }
@@ -123,6 +126,8 @@ pub enum FrameError {
     UnknownType(u8),
     #[error("enveloppe de la trame refusée : {0}")]
     Envelope(#[from] CodecError),
+    #[error("accusé de garde refusé : {0}")]
+    CustodyAck(#[from] CustodyAckError),
     #[error("demande de parents sans aucune référence")]
     EmptyRequest,
     #[error("demande de {0} références, au plus {MAX_REQUEST_REFS} permises")]
@@ -194,6 +199,22 @@ pub(crate) fn encode_parents_request_body(
     Ok(body)
 }
 
+/// Trame qui porte `ack` : l'étiquette, puis l'accusé canonique.
+///
+/// # Errors
+///
+/// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes`.
+pub fn encode_custody_ack_frame(
+    ack: &CustodyAck,
+    budget_bytes: usize,
+) -> Result<Frame, FrameError> {
+    let body = ack.encode();
+    check_tagged_len(body.len(), budget_bytes)?;
+    let mut bytes = vec![TYPE_CUSTODY_ACK];
+    bytes.extend(body);
+    Ok(Frame { bytes })
+}
+
 fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
     match body {
         FrameBody::Envelope(envelope) => Ok((TYPE_ENVELOPE, envelope.encode())),
@@ -201,6 +222,7 @@ fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
         FrameBody::CompressedBatch(batch) => Ok((TYPE_ENVELOPE, batch.encode())),
         FrameBody::CompressedProof(proof) => Ok((TYPE_ENVELOPE, proof.encode())),
         FrameBody::ParentsRequest(request) => Ok((TYPE_PARENTS_REQUEST, request.encode()?)),
+        FrameBody::CustodyAck(ack) => Ok((TYPE_CUSTODY_ACK, ack.encode())),
         FrameBody::Composite(_) => Err(FrameError::NestedComposite),
     }
 }
@@ -237,13 +259,24 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
     Ok(Frame { bytes })
 }
 
-/// Lit une trame reçue : une enveloppe de l'une des formes 0 à 5, ou une demande de parents.
+/// Lit une trame reçue et rend son contenu, selon son étiquette :
+///
+/// - `00` : une enveloppe canonique ou compressée, de l'une des formes 0 à 5 ;
+/// - `01` : une demande de parents ([`ParentsRequest`]) ;
+/// - `02` : une trame composite ([`FrameBody::Composite`]) de 1 à 8 éléments unitaires
+///   (enveloppe, demande de parents ou accusé de garde) ;
+/// - `03` : un accusé de garde ([`FrameBody::CustodyAck`]).
 ///
 /// # Errors
 ///
 /// [`FrameError::Empty`] pour une trame sans octet ; [`FrameError::UnknownType`] pour un type
-/// que cette version ne définit pas ; [`FrameError::Envelope`] si l'enveloppe n'est pas
-/// canonique.
+/// de trame ou d'élément composite que cette version ne définit pas ; [`FrameError::Envelope`]
+/// si l'enveloppe n'est pas canonique ou illisible ; [`FrameError::CustodyAck`] si l'accusé de
+/// garde est illisible, non canonique ou viole ses règles de forme ; [`FrameError::EmptyRequest`],
+/// [`FrameError::TooManyRefs`] ou [`FrameError::NonCanonicalRequest`] pour une demande de
+/// parents invalide ; [`FrameError::EmptyComposite`], [`FrameError::TooManyCompositeItems`],
+/// [`FrameError::TruncatedComposite`] ou [`FrameError::NestedComposite`] pour une trame
+/// composite invalide.
 pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
     match frame.bytes.split_first() {
         None => Err(FrameError::Empty),
@@ -252,6 +285,7 @@ pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
         Some((&TYPE_PARENTS_REQUEST, body)) => {
             Ok(FrameBody::ParentsRequest(ParentsRequest::decode(body)?))
         }
+        Some((&TYPE_CUSTODY_ACK, body)) => Ok(FrameBody::CustodyAck(CustodyAck::decode(body)?)),
         Some((&other, _)) => Err(FrameError::UnknownType(other)),
     }
 }
@@ -294,6 +328,7 @@ fn decode_composite(body: &[u8]) -> Result<FrameBody, FrameError> {
         let decoded = match tag {
             TYPE_ENVELOPE => decode_envelope_body(item)?,
             TYPE_PARENTS_REQUEST => FrameBody::ParentsRequest(ParentsRequest::decode(item)?),
+            TYPE_CUSTODY_ACK => FrameBody::CustodyAck(CustodyAck::decode(item)?),
             other => return Err(FrameError::UnknownType(other)),
         };
         items.push(decoded);

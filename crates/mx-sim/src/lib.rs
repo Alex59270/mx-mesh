@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use mx_core::{
-    CodecError, EntityName, Hlc, Millis, NameError, OpId, Operation, OperationError, Priority,
-    PublicKey, UnixMillis, VerifiedOp,
+    CodecError, EntityName, Hlc, Millis, NameError, NodeId, OpId, Operation, OperationError,
+    Priority, PublicKey, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_engine::{Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId, Output};
@@ -99,6 +99,7 @@ pub enum TraceEntry {
 struct Wire {
     to_node: usize,
     to_link: LinkId,
+    from_node: usize,
     link: SimLink,
 }
 
@@ -214,7 +215,13 @@ impl Simulation {
                 registry.admit(op)?;
             }
             built.push(Node {
-                engine: Engine::new(MemStore::new(), signer, registry, config),
+                engine: Engine::new(
+                    MemStore::new(),
+                    signer,
+                    registry,
+                    config,
+                    mx_custody::StaticPolicy::unsecured(),
+                ),
                 key,
                 published: Vec::new(),
                 outbound: BTreeMap::new(),
@@ -303,6 +310,7 @@ impl Simulation {
         self.wires.push(Wire {
             to_node: to,
             to_link,
+            from_node: from,
             link: SimLink::new(params),
         });
         if let Some(node) = self.nodes.get_mut(from) {
@@ -339,13 +347,19 @@ impl Simulation {
         )
     }
 
-    /// Remet à `node` une trame venue de hors de la simulation, par son lien `link`, à
-    /// l'instant virtuel courant.
+    /// Remet à `node` une trame venue de hors de la simulation, par son lien `link`, émise par
+    /// le voisin `peer`, à l'instant virtuel courant.
     ///
     /// # Errors
     ///
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`].
-    pub fn inject(&mut self, node: usize, link: LinkId, frame: Frame) -> Result<(), SimError> {
+    pub fn inject(
+        &mut self,
+        node: usize,
+        link: LinkId,
+        peer: NodeId,
+        frame: Frame,
+    ) -> Result<(), SimError> {
         if node >= self.nodes.len() {
             return Err(SimError::NoSuchNode(node));
         }
@@ -360,6 +374,7 @@ impl Simulation {
             node,
             Event::FrameReceived {
                 from: link,
+                peer,
                 frame,
                 now,
             },
@@ -461,10 +476,14 @@ impl Simulation {
     fn deliver_due(&mut self) -> Result<(), SimError> {
         let now = Millis(self.now.0);
         for index in 0..self.wires.len() {
+            let from_node = self.wires.get(index).map(|wire| wire.from_node);
             let Some(wire) = self.wires.get_mut(index) else {
                 continue;
             };
             let (node, link) = (wire.to_node, wire.to_link);
+            let peer = from_node
+                .and_then(|from_node| self.nodes.get(from_node))
+                .map_or(NodeId([0; 32]), |node| NodeId(node.key.0));
             for frame in wire.link.deliver_due(now) {
                 self.trace.push(TraceEntry::Delivered {
                     at: self.now,
@@ -474,6 +493,7 @@ impl Simulation {
                 });
                 let event = Event::FrameReceived {
                     from: link,
+                    peer,
                     frame,
                     now: self.now,
                 };

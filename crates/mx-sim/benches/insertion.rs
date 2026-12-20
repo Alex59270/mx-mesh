@@ -184,6 +184,7 @@ fn new_engine(fixture: &Fixture) -> Engine<MemStore, Ed25519Signer> {
         Ed25519Signer::from_seed([0x55; 32]),
         fixture.registry.clone(),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -192,6 +193,7 @@ fn events(fixture: &Fixture) -> Vec<Event> {
         .frames
         .iter()
         .map(|frame| Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: frame.clone(),
             now: NOW,
@@ -653,9 +655,11 @@ fn new_prefilled_engine(fixture: &Form3Fixture) -> Engine<MemStore, Ed25519Signe
         Ed25519Signer::from_seed([0x55; 32]),
         fixture.registry.clone(),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     );
     let output = engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: fixture.warmup_frame.clone(),
             now: NOW,
@@ -681,6 +685,7 @@ fn check_inserted_form3(fixture: &Form3Fixture) {
     for frame in &fixture.frames {
         let output = engine
             .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
                 from: LINK,
                 frame: frame.clone(),
                 now: NOW,
@@ -740,6 +745,7 @@ fn run_form3(runs: usize, measures: usize) {
             .frames
             .iter()
             .map(|frame| Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
                 from: LINK,
                 frame: frame.clone(),
                 now: NOW,
@@ -765,6 +771,7 @@ fn run_form3(runs: usize, measures: usize) {
             .frames
             .iter()
             .map(|frame| Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
                 from: LINK,
                 frame: frame.clone(),
                 now: NOW,

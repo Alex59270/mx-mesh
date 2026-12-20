@@ -64,10 +64,20 @@ fn a_captured_key_forking_an_entity_raises_only_its_own_counter_on_10_seeds() {
 
         sim.write(WITNESS, state(1)).expect("écriture");
         sim.write(HONEST, state(2)).expect("écriture");
-        sim.inject(WITNESS, LinkId(0), root_frame(&captured, 1, 3))
-            .expect("injection");
-        sim.inject(WITNESS, LinkId(0), root_frame(&captured, 2, 4))
-            .expect("injection");
+        sim.inject(
+            WITNESS,
+            LinkId(0),
+            mx_core::NodeId([0; 32]),
+            root_frame(&captured, 1, 3),
+        )
+        .expect("injection");
+        sim.inject(
+            WITNESS,
+            LinkId(0),
+            mx_core::NodeId([0; 32]),
+            root_frame(&captured, 2, 4),
+        )
+        .expect("injection");
         sim.run_until_idle().expect("exécution");
 
         assert_eq!(

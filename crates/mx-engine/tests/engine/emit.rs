@@ -25,6 +25,7 @@ fn node() -> TestEngine {
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
     )
 }
 
@@ -92,6 +93,7 @@ fn receive_form_0(engine: &mut TestEngine, op: &Operation) {
     let frame = encode_envelope_frame(&sealed(op, REFERENCE_SEED), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame,
             now: NOW,
@@ -151,6 +153,7 @@ fn a_name_from_a_refused_frame_does_not_make_the_next_write_short() {
     bytes[last] ^= 0x01;
     engine
         .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame: Frame { bytes },
             now: NOW,
