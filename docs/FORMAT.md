@@ -537,7 +537,10 @@ trame ; l'en-tête de transport n'en fait pas partie.
 |---|---|---|
 | `00` | trame d'enveloppe | une enveloppe, seule, jusqu'à la fin de la trame : canonique (§3, formes 0 à 2) ou compressée (§5, formes 3 à 5) |
 | `01` | demande de parents | une demande (ci-dessous) |
-| `02` à `ff` | non définis | une trame de ce type est refusée |
+| `02` | trame composite | de 1 à 8 éléments unitaires (ci-dessous) |
+| `03` | réservé | accusé de garde, à définir par le ticket de la garde |
+| `04` | réservé | `NameHint`, à définir par son ticket |
+| `05` à `ff` | non définis | une trame de ce type est refusée |
 
 **Trame d'enveloppe.** `00 ‖ enveloppe`. L'étiquette consomme **1 o**, sous la réserve de
 4 o du budget de trame (D-047) : une enveloppe de 196 o tient donc dans une trame de 197 o.
@@ -555,6 +558,19 @@ Vecteur : la trame qui porte l'enveloppe de forme 0 de l'`obs` de référence (a
 
 Refusées : la trame vide ; `7f ‖ enveloppe` (type inconnu) ; `00 ‖ enveloppe ‖ 00` (octet
 après l'enveloppe).
+
+**Trame composite** (`02`, D-163). Elle réunit de 1 à 8 éléments unitaires, chacun avec son
+type et son corps, dans l'ordre de priorité décidé par l'ordonnanceur. Le format est
+`02 ‖ [type][longueur][corps]…` : `type` est l'étiquette de l'élément seul (`00` enveloppe,
+`01` demande de parents, ou le type d'un autre élément défini), `longueur` est le nombre
+d'octets du corps en entier non signé gros-boutiste sur **2 o**, et `corps` est exactement le
+corps que l'élément porte dans une trame simple. Un émetteur qui n'a qu'un élément le met sous
+son type simple, jamais sous `02` ; un récepteur accepte `02` dès un élément. Chaque appel à
+`next_frame` respecte le budget de trame, étiquette `02` et longueurs comprises : un élément
+coûte `1 + 2 + longueur` octets dans une trame composite.
+
+Refusées : `02` sans élément ; plus de 8 éléments ; longueur ou corps tronqué ; un élément de
+type `02` imbriqué ; un type d'élément inconnu ; un corps d'élément invalide pour son type.
 
 **Trame de demande de parents** (`01`, D-123). `01 ‖ demande`, où la demande est la valeur CBOR
 canonique (§2.1) `array(2)` : `[préfixes, noms]`.

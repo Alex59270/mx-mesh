@@ -249,7 +249,23 @@ impl Sent {
 }
 
 pub(crate) fn read_sent(frame: &Frame, observer: &Observer<'_>) -> Sent {
+    let mut all = read_sent_all(frame, observer);
+    assert_eq!(all.len(), 1, "un seul élément attendu dans la trame");
+    all.remove(0)
+}
+
+pub(crate) fn read_sent_all(frame: &Frame, observer: &Observer<'_>) -> Vec<Sent> {
     match decode_frame(frame).expect("trame valide") {
+        FrameBody::Composite(items) => items
+            .into_iter()
+            .map(|item| read_sent_body(item, observer))
+            .collect(),
+        body => vec![read_sent_body(body, observer)],
+    }
+}
+
+fn read_sent_body(body: FrameBody, observer: &Observer<'_>) -> Sent {
+    match body {
         FrameBody::Envelope(envelope) => {
             Sent::Canonical(open(envelope).expect("signature valide").op().clone())
         }

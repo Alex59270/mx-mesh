@@ -20,4 +20,5 @@ mx-crypto.workspace = true
 mx-registry.workspace = true
 mx-dag.workspace = true
 mx-crdt.workspace = true
+mx-sched.workspace = true
 thiserror.workspace = true

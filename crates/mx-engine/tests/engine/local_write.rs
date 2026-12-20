@@ -34,10 +34,14 @@ fn write(
     engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>,
     now: UnixMillis,
 ) -> Result<mx_engine::Output, EngineError> {
-    engine.handle(Event::LocalWrite {
+    let mut output = engine.handle(Event::LocalWrite {
         write: obs_write(vec![0x22; 32]),
         now,
-    })
+    })?;
+    let tick = engine.handle(Event::Tick { now })?;
+    output.actions.extend(tick.actions);
+    output.ingestions.extend(tick.ingestions);
+    Ok(output)
 }
 
 fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>, link: u32) {
@@ -167,7 +171,7 @@ fn a_physical_time_out_of_range_fails_without_consuming_the_clock() {
 }
 
 #[test]
-fn a_tick_has_no_effect_yet() {
+fn a_tick_with_an_empty_queue_has_no_effect() {
     let mut engine = engine();
     link_up(&mut engine, 1);
     let output = engine.handle(Event::Tick { now: NOW }).expect("Tick");

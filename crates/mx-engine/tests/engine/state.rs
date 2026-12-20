@@ -8,7 +8,7 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, read_sent, registry_enrolling, sealed, set, signer, state_at, stored, stored_ops,
+    name, read_sent_all, registry_enrolling, sealed, set, signer, state_at, stored, stored_ops,
     FlakyStore, Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -40,12 +40,16 @@ fn state_write(payload: u8) -> LocalWrite {
 }
 
 fn write(engine: &mut TestEngine, payload: u8) -> Output {
-    engine
+    let mut output = engine
         .handle(Event::LocalWrite {
             write: state_write(payload),
             now: NOW,
         })
-        .expect("écriture")
+        .expect("écriture");
+    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    output.actions.extend(tick.actions);
+    output.ingestions.extend(tick.ingestions);
+    output
 }
 
 fn frame_of(op: &Operation) -> Frame {
@@ -111,7 +115,8 @@ fn sent_ops(engine: &TestEngine, output: &Output) -> Vec<Operation> {
             Action::Send { frame, .. } => Some(frame),
             _ => None,
         })
-        .map(|frame| read_sent(frame, &observer).op().clone())
+        .flat_map(|frame| read_sent_all(frame, &observer))
+        .map(|sent| sent.op().clone())
         .collect()
 }
 
