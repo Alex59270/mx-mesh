@@ -173,6 +173,12 @@ pub struct EngineConfig {
     /// Budget d'octets des réémissions de garde par fenêtre de `Tick`, en octets encodés
     /// d'opération et par envoi vers un lien de destination ; `None` : sans budget.
     pub custody_retransmit_budget: Option<RetransmitBudget>,
+    /// Mode feuille : le nœud n'émet ni accusé de garde ni réponse de relais (demandes de
+    /// parents, demandes de noms, relais d'opérations des autres, synchronisation `_mx` à
+    /// l'amorçage) pour les opérations des autres ; il continue d'émettre ses propres écritures
+    /// et de recevoir et fusionner celles des autres. `false` par défaut, `true` dans
+    /// [`EngineConfig::class_0`].
+    pub leaf: bool,
 }
 
 impl Default for EngineConfig {
@@ -195,14 +201,15 @@ impl Default for EngineConfig {
             parents_retry_seed: RetrySeed(0),
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: None,
+            leaf: false,
         }
     }
 }
 
 impl EngineConfig {
     /// Profil d'un nœud de classe 0 (microcontrôleur, 128 à 512 Ko de RAM) : tampons réduits,
-    /// peu de relances, vérifications et résolutions plafonnées. Les valeurs sont celles de
-    /// `docs/INTEGRATION.md` §4.
+    /// peu de relances, vérifications et résolutions plafonnées, mode feuille actif. Les valeurs
+    /// sont celles de `docs/INTEGRATION.md` §4.
     #[must_use]
     pub fn class_0() -> Self {
         let sized = |count| NonZeroUsize::new(count).unwrap_or(NonZeroUsize::MIN);
@@ -224,6 +231,7 @@ impl EngineConfig {
             parents_retry_seed: RetrySeed(0),
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: Some(RetransmitBudget(DEFAULT_FRAME_BUDGET.0)),
+            leaf: true,
         }
     }
 }
@@ -668,11 +676,15 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
 
     fn release_bootstrap(&mut self, link: LinkId, sync_registry: bool) -> Result<(), EngineError> {
         let stored = if sync_registry {
-            let Some(bootstrap) = self.bootstraps.get(&link) else {
-                return Ok(());
-            };
-            let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
-            self.stored_registry_operations(&held_ids)?
+            if self.config.leaf {
+                Vec::new()
+            } else {
+                let Some(bootstrap) = self.bootstraps.get(&link) else {
+                    return Ok(());
+                };
+                let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
+                self.stored_registry_operations(&held_ids)?
+            }
         } else {
             Vec::new()
         };
@@ -1354,7 +1366,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         let op = held.op();
         let registry_op = op.id().cell() == RESERVED_CELL;
         let valid = registry_op || self.registry.is_authorized(&op.author(), op.hlc());
-        Ok(valid.then_some(held))
+        let relayable = !self.config.leaf || op.author() == self.signer.public_key();
+        Ok((valid && relayable).then_some(held))
     }
 
     fn name_answer(
@@ -1617,8 +1630,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         };
         self.clock = clock;
         if let (Some(meta), Some(from)) = (custody_meta, self.peers.get(&origin).copied()) {
-            if self.custody.take_custody(&meta, &from, Millis(now.0))
-                && meta.author != self.signer.public_key()
+            let foreign = meta.author != self.signer.public_key();
+            if (!self.config.leaf || !foreign)
+                && self.custody.take_custody(&meta, &from, Millis(now.0))
+                && foreign
             {
                 if let Some((prefixes, priority)) =
                     self.custody

@@ -137,6 +137,7 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `name_dictionary_capacity` | 1 024 | 64 |
 | `parents_retry_limit` | 8 | 3 |
 | `parents_failover_after` | 3 | 3 |
+| `leaf` | `false` | `true` |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -144,6 +145,14 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
   `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
   demande de parents ne dépensent rien.
+- **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
+  (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la
+  synchronisation `_mx` à l'amorçage) pour les opérations des autres. Il continue d'émettre
+  ses propres écritures locales et de recevoir et fusionner les opérations des autres. Le mode
+  est actif par défaut en classe 0 (`EngineConfig::class_0().leaf == true`), désactivable en
+  classe 0 et activable dans toute classe par `EngineConfig::leaf` (D-131, D-165). Un gardien
+  déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à
+  l'assemblage et ne reçoit pas de réémission de garde.
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
@@ -199,8 +208,10 @@ l'auteur), `0` pour une `obs`. Un petit réseau peut régler `k` explicitement �
 politique échoue avec l'erreur nommée `CustodyError::TooFewGuardians` si le nœud déclare
 moins de `k` gardiens autres que lui-même : le nœud local ne compte jamais parmi ses gardiens
 déclarés (l'accusé de l'auteur ne compte pas pour `k`, D-159). Un nœud dont le `k` est
-inatteignable ne s'assemble donc pas. Le moteur reçoit la politique explicitement à sa
-construction (`Engine::new(..., custody)`) ; `StaticPolicy::unsecured()` écrit `k = 0`.
+inatteignable ne s'assemble donc pas. Un gardien déclaré en mode feuille (`Guardian::leaf`) ne
+compte pas dans cette vérification et n'est retenu ni pour les accusés ni pour les réémissions
+(D-165). Le moteur reçoit la politique explicitement à sa construction
+(`Engine::new(..., custody)`) ; `StaticPolicy::unsecured()` écrit `k = 0`.
 
 Un gardien déclaré qui reçoit une `state` ou une opération `_mx` émet un accusé de garde signé
 et horodaté (`docs/FORMAT.md` §11). Quand `k` gardiens distincts de l'auteur ont accusé une

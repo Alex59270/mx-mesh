@@ -1,5 +1,7 @@
 use mx_core::{DataClass, EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, PublicKey};
-use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
+use mx_custody::{
+    CustodyError, GuardFactor, Guardian, RetransmitConfig, RetransmitSeed, StaticPolicy,
+};
 use mx_ports::CustodyPolicy;
 
 const ME: PublicKey = PublicKey([1; 32]);
@@ -80,7 +82,7 @@ fn assembly_refuses_fewer_guardians_than_k_and_accepts_explicit_zero_or_one() {
     );
     assert!(StaticPolicy::new(ME, [G1, G2]).is_ok());
     assert!(StaticPolicy::with_factor(ME, [G1], GuardFactor::new(1)).is_ok());
-    assert!(StaticPolicy::with_factor(ME, [], GuardFactor::NONE).is_ok());
+    assert!(StaticPolicy::with_factor(ME, [] as [PublicKey; 0], GuardFactor::NONE).is_ok());
     assert_eq!(
         StaticPolicy::new(ME, [ME, G1]).err(),
         Some(CustodyError::TooFewGuardians {
@@ -90,7 +92,7 @@ fn assembly_refuses_fewer_guardians_than_k_and_accepts_explicit_zero_or_one() {
     );
     assert!(StaticPolicy::with_factor(ME, [ME, G1, G2], GuardFactor::new(2)).is_ok());
     assert_eq!(
-        StaticPolicy::with_factor(ME, [], GuardFactor::new(1)).err(),
+        StaticPolicy::with_factor(ME, [] as [PublicKey; 0], GuardFactor::new(1)).err(),
         Some(CustodyError::TooFewGuardians {
             declared: 0,
             required: 1,
@@ -102,6 +104,104 @@ fn assembly_refuses_fewer_guardians_than_k_and_accepts_explicit_zero_or_one() {
             declared: 2,
             required: 3,
         })
+    );
+}
+
+#[test]
+fn a_declared_leaf_guardian_does_not_count_toward_k_at_assembly() {
+    assert_eq!(
+        StaticPolicy::with_factor(
+            ME,
+            [Guardian::new(G1), Guardian::leaf(G2)],
+            GuardFactor::new(2),
+        )
+        .err(),
+        Some(CustodyError::TooFewGuardians {
+            declared: 1,
+            required: 2,
+        })
+    );
+    assert!(StaticPolicy::with_factor(
+        ME,
+        [Guardian::new(G1), Guardian::leaf(G2)],
+        GuardFactor::new(1),
+    )
+    .is_ok());
+    assert_eq!(
+        StaticPolicy::with_factor(
+            ME,
+            [Guardian::leaf(G1), Guardian::leaf(G2)],
+            GuardFactor::new(1),
+        )
+        .err(),
+        Some(CustodyError::TooFewGuardians {
+            declared: 0,
+            required: 1,
+        })
+    );
+    assert_eq!(
+        StaticPolicy::with_factor(
+            ME,
+            [Guardian::leaf(ME), Guardian::new(G1)],
+            GuardFactor::new(2),
+        )
+        .err(),
+        Some(CustodyError::TooFewGuardians {
+            declared: 1,
+            required: 2,
+        })
+    );
+    assert!(StaticPolicy::with_factor(
+        ME,
+        [Guardian::leaf(G1), Guardian::leaf(G2)],
+        GuardFactor::NONE,
+    )
+    .is_ok());
+    assert_eq!(
+        StaticPolicy::with_factor(
+            ME,
+            [Guardian::new(G1), Guardian::leaf(G1), Guardian::new(G2)],
+            GuardFactor::new(2),
+        )
+        .err(),
+        Some(CustodyError::TooFewGuardians {
+            declared: 1,
+            required: 2,
+        }),
+        "une clé déclarée feuille ne compte pas, même déclarée complète par ailleurs"
+    );
+    assert!(StaticPolicy::new(ME, [G1, G2]).is_ok());
+}
+
+#[test]
+fn a_declared_leaf_guardian_is_not_a_guardian() {
+    let mut policy = StaticPolicy::with_factor(
+        ME,
+        [Guardian::new(G1), Guardian::leaf(G2)],
+        GuardFactor::new(1),
+    )
+    .expect("politique valide");
+    let op = meta(1, DataClass::State, AUTHOR);
+    let _ = policy.take_custody(&op, &node(ME), Millis(0));
+    assert_eq!(
+        policy.pending_guardians(&op.id),
+        vec![node(G1)],
+        "pas de réémission vers un gardien feuille"
+    );
+    policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(10));
+    assert!(
+        !policy.is_secured(&op.id),
+        "l'accusé d'un gardien déclaré feuille ne compte pas"
+    );
+    policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(10));
+    assert!(policy.is_secured(&op.id));
+    assert!(!policy.is_k_unreachable());
+
+    let unsecured = policy.on_guardian_revoked(&node(G1), Hlc::from_raw(5));
+    assert_eq!(unsecured, vec![op.id]);
+    assert!(
+        policy.is_k_unreachable(),
+        "un gardien déclaré feuille ne rend pas k atteignable"
     );
 }
 

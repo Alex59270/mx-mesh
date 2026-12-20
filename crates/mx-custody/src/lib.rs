@@ -100,13 +100,52 @@ impl GuardFactor {
     }
 }
 
+/// Déclaration d'un gardien : sa clé publique et s'il est en mode feuille. Un gardien déclaré
+/// en mode feuille ne compte ni pour `k` ni pour la garde : il ne reçoit pas de réémission et
+/// son accusé est ignoré.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guardian {
+    key: PublicKey,
+    leaf: bool,
+}
+
+impl Guardian {
+    /// Gardien complet : il garde les opérations qu'il reçoit et compte pour `k`.
+    #[must_use]
+    pub const fn new(key: PublicKey) -> Self {
+        Self { key, leaf: false }
+    }
+
+    /// Gardien déclaré en mode feuille : il ne compte pas pour `k`.
+    #[must_use]
+    pub const fn leaf(key: PublicKey) -> Self {
+        Self { key, leaf: true }
+    }
+
+    #[must_use]
+    pub const fn key(self) -> PublicKey {
+        self.key
+    }
+
+    #[must_use]
+    pub const fn is_leaf(self) -> bool {
+        self.leaf
+    }
+}
+
+impl From<PublicKey> for Guardian {
+    fn from(key: PublicKey) -> Self {
+        Self::new(key)
+    }
+}
+
 /// Refus d'assemblage d'une politique de garde.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum CustodyError {
     #[error("moins de gardiens déclarés ({declared}) que le facteur de garde k ({required})")]
     TooFewGuardians {
-        /// Nombre de gardiens déclarés distincts.
+        /// Nombre de gardiens déclarés distincts hors mode feuille.
         declared: usize,
         /// Nombre requis par le facteur de garde.
         required: usize,
@@ -221,9 +260,9 @@ impl StaticPolicy {
     /// # Errors
     ///
     /// [`CustodyError::TooFewGuardians`] si moins de `k` gardiens sont déclarés.
-    pub fn new(
+    pub fn new<G: Into<Guardian>>(
         local: PublicKey,
-        guardians: impl IntoIterator<Item = PublicKey>,
+        guardians: impl IntoIterator<Item = G>,
     ) -> Result<Self, CustodyError> {
         Self::with_factor(local, guardians, GuardFactor::DEFAULT)
     }
@@ -233,9 +272,9 @@ impl StaticPolicy {
     /// # Errors
     ///
     /// [`CustodyError::TooFewGuardians`] si moins de `k` gardiens sont déclarés.
-    pub fn with_factor(
+    pub fn with_factor<G: Into<Guardian>>(
         local: PublicKey,
-        guardians: impl IntoIterator<Item = PublicKey>,
+        guardians: impl IntoIterator<Item = G>,
         factor: GuardFactor,
     ) -> Result<Self, CustodyError> {
         Self::with_retransmit(local, guardians, factor, RetransmitConfig::default())
@@ -246,15 +285,27 @@ impl StaticPolicy {
     /// # Errors
     ///
     /// [`CustodyError::TooFewGuardians`] si moins de `k` gardiens sont déclarés.
-    pub fn with_retransmit(
+    pub fn with_retransmit<G: Into<Guardian>>(
         local: PublicKey,
-        guardians: impl IntoIterator<Item = PublicKey>,
+        guardians: impl IntoIterator<Item = G>,
         factor: GuardFactor,
         retransmit: RetransmitConfig,
     ) -> Result<Self, CustodyError> {
-        let mut guardians: BTreeSet<PublicKey> = guardians.into_iter().collect();
-        let local_is_guardian = guardians.remove(&local);
-        let declared = guardians.len();
+        let mut declared_keys: BTreeSet<PublicKey> = BTreeSet::new();
+        let mut leaf_keys: BTreeSet<PublicKey> = BTreeSet::new();
+        for guardian in guardians {
+            let guardian = guardian.into();
+            if guardian.is_leaf() {
+                leaf_keys.insert(guardian.key());
+            } else {
+                declared_keys.insert(guardian.key());
+            }
+        }
+        for leaf in &leaf_keys {
+            declared_keys.remove(leaf);
+        }
+        let local_is_guardian = declared_keys.remove(&local);
+        let declared = declared_keys.len();
         let required = usize::try_from(factor.get()).unwrap_or(usize::MAX);
         if declared < required {
             return Err(CustodyError::TooFewGuardians { declared, required });
@@ -262,7 +313,7 @@ impl StaticPolicy {
         Ok(Self {
             local,
             local_is_guardian,
-            guardians,
+            guardians: declared_keys,
             revoked: BTreeMap::new(),
             factor,
             retransmit,
