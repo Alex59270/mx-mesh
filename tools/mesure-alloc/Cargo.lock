@@ -181,6 +181,7 @@ dependencies = [
  "mx-dag",
  "mx-ports",
  "mx-registry",
+ "mx-sched",
  "thiserror",
 ]
 
@@ -198,6 +199,15 @@ version = "0.0.1"
 dependencies = [
  "mx-core",
  "mx-crypto",
+ "thiserror",
+]
+
+[[package]]
+name = "mx-sched"
+version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
  "thiserror",
 ]
 
