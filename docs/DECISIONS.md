@@ -1148,7 +1148,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
-- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164 et D-167
+- **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167 et D-168
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -3599,7 +3599,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-160 : le cache de classe 0 reste à 8 ; l'étalement du recalcul de révocation passe en tranche 5
 
 - **Statut** : acceptée (2026-12-18, choix de l'utilisateur) ; précise D-142 ; complète D-138 ;
-  complétée par D-161 ; précisée par D-162
+  complétée par D-161 ; précisée par D-162 et D-168
 - **Contexte** : la mesure de classe 0 sur l'hôte (#241, `docs/RESULTATS.md`) invalide une
   hypothèse de D-142 : le cache d'états borné ne change pas le résultat, mais il rend `T_recalc`
   12 fois plus long (64 entités de 20 opérations : 7,1 ms contre 0,57 ms ; 1 000 : 126 ms contre
@@ -3653,7 +3653,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-162 : étalement du recalcul de révocation : budget en entités par `Tick`, priorité à la demande
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; amende
-  D-138 ; précise D-160
+  D-138 ; précise D-160 ; précisée par D-168
 - **Contexte** : en classe 0, le recalcul immédiat après révocation coûte 126 ms pour 1 000
   entités sur l'hôte, avec un pic de tas d'environ 2,2 Ko par entité (#241, `docs/RESULTATS.md`).
   #275 doit l'étaler. Pendant l'étalement, une entité pas encore recalculée garde un état publié
@@ -3810,3 +3810,28 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `is_secured` (une `ScoredPolicy` en T11 ne pourrait pas s'en servir).
 - **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit les ports à la livraison ; les
   implémentations existantes de `Scheduler` et `CustodyPolicy` (tests, `mx-sim`) suivent.
+
+## D-168 : pic de tas du recalcul : lecture rectifiée de #241, écart accepté, parcours paginé en tranche 5
+
+- **Statut** : acceptée (2026-12-20, relecture de la PR #297, choix de l'utilisateur) ; précise
+  D-160 et D-162 ; complète D-051
+- **Contexte** : D-160 attribue au recalcul après révocation un pic de tas d'environ 2,2 Ko par
+  entité, tiré de `M_transitoire` (#241). La relecture de la PR #297 (#275) a vérifié que
+  `M_transitoire` est le maximum du pic d'admission et du pic de révocation, identique avec ou sans
+  cache : les 2,2 Ko par entité mesurent l'admission. La PR #297 mesure le pic du recalcul à part
+  (`M_recalc`) : 27,2, 44,0 et 121,1 Ko pour 64, 256 et 1 000 entités en classe 0, soit environ
+  120 o par entité, à cause de la liste complète rendue par `Store::entities_by_author` et des noms
+  en attente. D-162 voulait un pic borné par le budget.
+- **Décision** :
+  - le chiffre de 2,2 Ko par entité de D-160 est celui de l'admission ; le pic du recalcul est
+    `M_recalc` ; la conclusion de D-160 (cache de 8, étalement en tranche 5) est inchangée ;
+  - l'écart de #297 est accepté : le temps par `Tick` est borné, le pic reste d'environ 120 o par
+    entité de l'auteur révoqué ; L-19 le mentionne ;
+  - le port `Store` reçoit un parcours paginé des entités d'un auteur (curseur et nombre maximal,
+    implémentation par défaut repliée sur la méthode actuelle), et le moteur ne garde qu'un curseur
+    par auteur révoqué : issue #298, en tranche 5, après #287 ; l'objectif est un `M_recalc`
+    constant pour 64, 256 et 1 000 entités.
+- **Alternatives écartées** : paginer dans #275 (PR plus grosse, port gelé touché dans le même
+  ticket) ; accepter définitivement 120 o par entité.
+- **Conséquences** : `docs/RESULTATS.md` distingue `M_transitoire` (admission) et `M_recalc` (PR
+  #297) ; `docs/ARCHITECTURE.md` §4.2 décrit le parcours paginé à la livraison de #298.
