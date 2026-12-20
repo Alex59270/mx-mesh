@@ -2,8 +2,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use mx_engine::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_frame_body,
-    encode_parents_request_frame, FrameBody,
+    decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
+    encode_frame_body, encode_parents_request_frame, FrameBody,
 };
 use mx_ports::Frame;
 
@@ -23,6 +23,7 @@ fuzz_target!(|data: &[u8]| {
         Ok(FrameBody::ParentsRequest(request)) => {
             encode_parents_request_frame(&request, usize::MAX)
         }
+        Ok(FrameBody::CustodyAck(ack)) => encode_custody_ack_frame(&ack, usize::MAX),
         Ok(FrameBody::Composite(items)) => {
             let mut bytes = vec![0x02];
             for item in &items {

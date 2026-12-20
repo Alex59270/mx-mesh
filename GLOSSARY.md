@@ -316,11 +316,11 @@ _À éviter_ : paquet, message, trame
 
 **Séparation de domaine** :
 Préfixe ou contexte propre à chaque usage d'un hachage ou d'une signature, pour qu'une
-valeur calculée pour un usage ne soit jamais valide pour un autre. Les 8 contextes exacts
+valeur calculée pour un usage ne soit jamais valide pour un autre. Les 9 contextes exacts
 du format v1, sans préfixe commun, sont : `mx/v1/op-id`, `mx/v1/merkle-leaf`,
 `mx/v1/merkle-node`, `mx/v1/sig-op`, `mx/v1/sig-batch-root` (D-039, D-087),
-`mx/v1/key-name` (D-098), `mx/v1/author-fp` (D-085) et `mx/v1/name-id` (D-103 ; voir
-`docs/FORMAT.md`).
+`mx/v1/key-name` (D-098), `mx/v1/author-fp` (D-085), `mx/v1/name-id` (D-103) et
+`mx/v1/sig-custody` (D-164 ; voir `docs/FORMAT.md`).
 _À éviter_ : sel, préfixe magique
 
 **Vecteur de référence** :

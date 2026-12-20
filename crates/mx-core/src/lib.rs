@@ -24,6 +24,7 @@
 extern crate alloc;
 
 mod compressed;
+mod custody;
 mod envelope;
 mod hlc;
 mod operation;
@@ -33,6 +34,7 @@ pub use compressed::{
     AuthorFingerprint, CompressedBatch, CompressedBatchProof, CompressedOp, CompressedUnit,
     NameRef, ParentPrefix, Resolver, ShortNameId, TryResolver,
 };
+pub use custody::{CustodyAck, CustodyAckError, MAX_CUSTODY_PREFIXES};
 pub use envelope::{proof_path_len, WireEnvelope, MAX_BATCH_OPS};
 pub use hlc::{Hlc, HlcError, Reception, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use value::{Map, Value, MAX_DEPTH};

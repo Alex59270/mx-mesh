@@ -43,7 +43,7 @@ pub(crate) const NON_CORE: [&str; 9] = [
 /// Liste blanche des dépendances directes normales, internes et externes : exactement la
 /// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune
 /// dépendance : il ajoute sa ligne quand il déclare la première.
-const WHITELIST: [(&str, &[&str]); 8] = [
+const WHITELIST: [(&str, &[&str]); 9] = [
     ("mx-core", &["minicbor", "thiserror"]),
     ("mx-ports", &["mx-core", "thiserror"]),
     (
@@ -54,6 +54,7 @@ const WHITELIST: [(&str, &[&str]); 8] = [
     ("mx-dag", &["mx-core", "mx-ports", "thiserror"]),
     ("mx-crdt", &["mx-core", "thiserror"]),
     ("mx-sched", &["mx-core", "mx-ports", "thiserror"]),
+    ("mx-custody", &["mx-core", "mx-ports", "thiserror"]),
     (
         "mx-engine",
         &[
@@ -64,6 +65,7 @@ const WHITELIST: [(&str, &[&str]); 8] = [
             "mx-dag",
             "mx-crdt",
             "mx-sched",
+            "mx-custody",
             "thiserror",
         ],
     ),
@@ -240,7 +242,7 @@ mod tests {
 
     #[test]
     fn whitelist_is_d035_plus_the_journal_merge_and_engine_rows() {
-        let d035: [(&str, &str); 8] = [
+        let d035: [(&str, &str); 9] = [
             ("mx-core", "minicbor thiserror"),
             ("mx-ports", "mx-core thiserror"),
             ("mx-crypto", "mx-core mx-ports sha2 ed25519-dalek thiserror"),
@@ -248,9 +250,10 @@ mod tests {
             ("mx-dag", "mx-core mx-ports thiserror"),
             ("mx-crdt", "mx-core thiserror"),
             ("mx-sched", "mx-core mx-ports thiserror"),
+            ("mx-custody", "mx-core mx-ports thiserror"),
             (
                 "mx-engine",
-                "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched thiserror",
+                "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody thiserror",
             ),
         ];
         let actual: Vec<(&str, String)> = WHITELIST

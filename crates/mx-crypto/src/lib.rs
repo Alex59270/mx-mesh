@@ -27,6 +27,7 @@ extern crate alloc;
 mod batch;
 mod compressed;
 mod compressed_batch;
+mod custody;
 mod hash;
 mod merkle;
 mod names;
@@ -41,6 +42,7 @@ pub use compressed_batch::{
     compress_batch, compress_batch_short, compress_proof, compress_proof_short,
     open_compressed_batch, open_compressed_proof, BatchResolveError, UnresolvedEntry,
 };
+pub use custody::{custody_ack_message, sign_custody_ack, verify_custody_ack, CustodyVerifyError};
 pub use hash::{envelope_digest, key_fingerprint, EnvelopeDigest, KeyFingerprint};
 pub use names::{Learned, NameDictionary};
 pub use signer::Ed25519Signer;

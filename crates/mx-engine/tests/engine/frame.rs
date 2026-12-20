@@ -1,10 +1,11 @@
-use mx_core::{CodecError, Envelope, ParentPrefix, ShortNameId};
+use mx_core::{AuthorFingerprint, CodecError, Envelope, Hlc, ParentPrefix, ShortNameId};
+use mx_crypto::{author_fingerprint, sign_custody_ack, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_frame_body,
-    encode_parents_request_frame, FrameBody, FrameError, ParentsRequest, MAX_ENVELOPE_TAG_LEN,
-    MAX_REQUEST_REFS,
+    decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
+    encode_frame_body, encode_parents_request_frame, FrameBody, FrameError, ParentsRequest,
+    MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };
-use mx_ports::Frame;
+use mx_ports::{Frame, Signer};
 
 use crate::hex::block;
 use crate::support::{reference_obs, sealed, REFERENCE_SEED};
@@ -192,6 +193,30 @@ fn the_parents_requests_of_the_document_are_encoded_and_decoded_byte_for_byte() 
             "{tag}"
         );
     }
+}
+
+#[test]
+fn the_custody_ack_of_the_document_is_encoded_and_decoded_byte_for_byte() {
+    let signer = Ed25519Signer::from_seed([0x11; 32]);
+    assert_eq!(
+        author_fingerprint(&signer.public_key()),
+        AuthorFingerprint([0x71, 0x10, 0xad, 0xa8])
+    );
+    let ack = sign_custody_ack(
+        Hlc::from_raw(0x019b_76da_a800_0000),
+        vec![ParentPrefix([0x12; 16]), ParentPrefix([0x11; 16])],
+        &signer,
+    )
+    .expect("accusé");
+    let bytes = block("trame-accuse-gardien");
+    assert_eq!(
+        encode_custody_ack_frame(&ack, 200).map(|frame| frame.bytes),
+        Ok(bytes.clone())
+    );
+    assert_eq!(
+        decode_frame(&Frame { bytes }),
+        Ok(FrameBody::CustodyAck(ack))
+    );
 }
 
 #[test]

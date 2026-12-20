@@ -89,14 +89,25 @@ impl TryFrom<PublicKey> for UsableKey {
     }
 }
 
+impl UsableKey {
+    pub(crate) fn verify_strict_bytes(
+        &self,
+        message: &[u8],
+        signature: &Signature,
+    ) -> Result<(), ()> {
+        self.0
+            .verify_strict(message, &DalekSignature::from_bytes(&signature.0))
+            .map_err(|_| ())
+    }
+}
+
 pub(crate) fn verify_strict(
     author: PublicKey,
     message: &[u8],
     signature: &Signature,
 ) -> Result<(), OpenError> {
     UsableKey::try_from(author)?
-        .0
-        .verify_strict(message, &DalekSignature::from_bytes(&signature.0))
+        .verify_strict_bytes(message, signature)
         .map_err(|_| OpenError::InvalidSignature)
 }
 

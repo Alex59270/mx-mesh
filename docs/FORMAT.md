@@ -24,7 +24,7 @@ Rust. Il couvre six formes sur le fil :
 | 4 | lot entier, forme compressée | §5.3 |
 | 5 | lot avec preuve, forme compressée | §5.4 |
 
-Sources du code : `crates/mx-core/src/{value,operation,envelope,compressed}.rs`,
+Sources du code : `crates/mx-core/src/{value,operation,envelope,compressed,custody}.rs`,
 `crates/mx-crypto/src/{unit,hash,merkle,batch,compressed,compressed_batch,names}.rs`,
 `crates/mx-registry/src/lib.rs` (§9).
 
@@ -40,7 +40,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | vecteurs 100 à 111 de l'errata de la RFC 8032 | `crates/mx-crypto/src/unit.rs` (module `tests`) |
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
-| trame d'enveloppe, demande de parents | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
+| trame d'enveloppe, demande de parents, accusé de garde | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
 
 ## 1. Conventions
 
@@ -201,13 +201,15 @@ contexte n'est préfixe d'un autre (c'est vérifié par un test).
 | `mx/v1/name-id` | texte du nom complet (octets UTF-8) | 8 premiers octets | identifiant court de nom |
 | `mx/v1/key-name` | clé publique (32 o) | 8 premiers octets | segment de nom de registre (16 hexadécimaux minuscules), hors fil |
 
-Deux autres contextes ne servent pas à hacher mais à préfixer un message signé par Ed25519
+Les neuf contextes du format v1 se répartissent en six contextes de hachage ci-dessus et
+trois contextes qui ne servent pas à hacher mais à préfixer un message signé par Ed25519
 (Ed25519 hache lui-même) :
 
 | Contexte | Message signé |
 |---|---|
 | `mx/v1/sig-op` | `"mx/v1/sig-op" ‖ OpId` (12 + 32 = 44 o) |
 | `mx/v1/sig-batch-root` | `"mx/v1/sig-batch-root" ‖ N ‖ racine` (20 + 4 + 32 = 56 o), `N` en `u32` gros-boutiste |
+| `mx/v1/sig-custody` | `"mx/v1/sig-custody" ‖ empreinte du gardien (4 o) ‖ HLC (u64 gros-boutiste) ‖ préfixes (16 o chacun)` (§11) |
 
 Changer l'une de ces chaînes change le format.
 
@@ -538,7 +540,7 @@ trame ; l'en-tête de transport n'en fait pas partie.
 | `00` | trame d'enveloppe | une enveloppe, seule, jusqu'à la fin de la trame : canonique (§3, formes 0 à 2) ou compressée (§5, formes 3 à 5) |
 | `01` | demande de parents | une demande (ci-dessous) |
 | `02` | trame composite | de 1 à 8 éléments unitaires (ci-dessous) |
-| `03` | réservé | accusé de garde, à définir par le ticket de la garde |
+| `03` | accusé de garde | un accusé (ci-dessous) |
 | `04` | réservé | `NameHint`, à définir par son ticket |
 | `05` à `ff` | non définis | une trame de ce type est refusée |
 
@@ -621,7 +623,43 @@ identifiant court `22`×8 ; deux préfixes (`11`×16 et `12`×16) et un identifi
 Refusées : `01 82 80 80` (demande vide) ; deux fois le même préfixe, ou deux préfixes
 décroissants ; neuf références ; `01 ‖ demande ‖ 00` (octet après la demande).
 
-L'acquittement est ajouté par la tranche qui le définit.
+**Trame d'accusé de garde** (`03`, D-164). `03 ‖ accusé`, où l'accusé est la valeur CBOR
+canonique (§2.1) `array(4)` :
+
+| # | Champ | Type CBOR | Taille des données | Règle |
+|---|---|---|---|---|
+| 0 | empreinte du gardien | `bstr(4)` | 4 o | empreinte d'auteur du gardien (§4.1, D-085) |
+| 1 | HLC du gardien | `uint` | comme §2.4 | horodatage du gardien au moment de l'accusé |
+| 2 | préfixes | `array` de `bstr(16)` | 1 à 5 éléments, 17 o chacun | préfixes d'`OpId` gardés (§5.1), **strictement croissants** (ordre des octets) |
+| 3 | signature | `bstr(64)` | 64 o | signature Ed25519 du gardien (§6.4) |
+
+La signature porte sur le message
+`"mx/v1/sig-custody" ‖ empreinte (4 o) ‖ HLC (u64 gros-boutiste, 8 o) ‖ préfixes (16 o chacun,
+dans l'ordre du fil)`, sous la clé de nœud du gardien. Un accusé ne porte donc que des
+préfixes de 16 o : au palier 1 (196 o utiles), 5 préfixes font une trame de **168 o** (167 o
+de corps au HLC nominal de 9 o, plus l'étiquette), soit 4 à 5 opérations par accusé (D-159,
+D-164). Un émetteur groupe au plus 5 préfixes par accusé et envoie les suivants dans un autre
+accusé.
+
+Refusées : une trame `03` sans accusé ou suivie d'un octet de trop ; une valeur non canonique ;
+un tableau de longueur différente de 4 ou un champ d'un autre type ; une empreinte de longueur
+différente de 4, une signature de longueur différente de 64 ou un préfixe de longueur
+différente de 16 ; aucun préfixe, plus de 5 préfixes, ou des préfixes non strictement
+croissants.
+
+Vecteur, relu par `crates/mx-engine/tests/engine/frame.rs` : gardien de graine `11` × 32
+(empreinte `7110ada8`), HLC `0x019b76daa8000000`, préfixes `11`×16 et `12`×16.
+
+```hex trame-accuse-gardien
+03                                         | type de trame : accusé de garde
+84                                         | accusé : array(4)
+44 7110ada8                                | empreinte du gardien
+1b 019b76daa8000000                        | HLC du gardien
+82                                         | préfixes : array(2)
+50 11111111111111111111111111111111        | préfixe croissant 1
+50 12121212121212121212121212121212        | préfixe croissant 2
+58 40 8c696ee17de736cd039ab30afe02da9110af3a50f3e2178ab18900cead011c8bf897f5edfba63e4e3da69709dd75c69628e4f44dc0c1854d717030bda3b81a0a | signature
+```
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence
 
