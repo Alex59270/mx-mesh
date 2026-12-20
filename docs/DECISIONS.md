@@ -2829,7 +2829,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-130 : gel de travail (`v1-rc`) jusqu'au palier MVP (`T9a`) et trois paliers de budget de trame
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-046, D-047 et D-097 ;
-  complétée par D-147, D-153 et D-169
+  complétée par D-147, D-153, D-169 et D-171
 - **Contexte** : aucun déployeur externe n'utilise encore le format v1 ; les tailles réelles
   d'entités terrain (CoT/TAK Protobuf v2, deltas CRDT riches, entités HYDRIS 176–251 o) montrent
   qu'un plafond dur unique de 200 o crée des contorsions artificielles sur des liens capables de
@@ -3687,7 +3687,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-163 : `mx-sched` en tranche 5 : trames composites, demandes de parents, amorçage par `_mx` et `NameHint`, pas de *duty-cycle*
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; précise
-  D-013, D-142 et D-152 ; complète D-147 ; complétée par D-167 ; précisée par D-169
+  D-013, D-142 et D-152 ; complète D-147 ; complétée par D-167 ; précisée par D-169 et D-171
 - **Contexte** : `Scheduler` (`enqueue`, `next_frame(budget_bytes)`) est figé (D-051). La
   réflexion post-T3 (§B1, §B2, §B4) et D-130 proposent les trames composites, l'amorçage par
   `_mx` et une trame `NameHint` ; D-152 ouvre la question du *duty-cycle* avec cinq objections.
@@ -3841,7 +3841,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-169 : format de la trame composite ; la réserve `Routine` retarde un `Flash` d'au plus une trame
 
 - **Statut** : acceptée (2026-12-20, relecture de la PR #303, choix de l'utilisateur) ; précise
-  D-013 et D-163 ; complète D-130
+  D-013 et D-163 ; complète D-130 ; complétée par D-171
 - **Contexte** : D-163 décide la trame composite et renvoie son format à `docs/FORMAT.md` §11 ;
   D-130 exige une décision pour tout ajout au format avant le gel `format-v1.0`. La PR #303
   (#288) propose une disposition des octets. Sa relecture relève aussi que la réserve `Routine` de
@@ -3866,8 +3866,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-170 : `CustodyPolicy` désigne les gardiens à relancer, donne son échéance et réarme au `LinkUp`
 
-- **Statut** : proposée (2026-12-20, développement de #293, en l'absence de l'utilisateur ; à
-  accepter ou refuser par lui) ; complète D-051, D-164 et D-167
+- **Statut** : acceptée (2026-12-20, validation de l'utilisateur) ; complète D-051, D-164 et D-167
 - **Contexte** : D-164 veut que l'auteur réémette une opération non sécurisée vers les gardiens
   déclarés qui ne l'ont pas accusée, et que l'attente reparte au `LinkUp`. Le port
   `CustodyPolicy` (D-167) n'expose que `due_for_retransmit(now)` : il ne dit ni quels gardiens
@@ -3889,3 +3888,30 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   le moteur à intervalle fixe pour la garde (énergie gaspillée).
 - **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit les trois méthodes à la livraison de #293 ;
   la PR de #293 n'est pas fusionnable avant l'acceptation de cette décision.
+
+## D-171 : trame d'empreinte du registre (`05`) et synchronisation complète de `_mx` en tranche 5
+
+- **Statut** : acceptée (2026-12-20, relecture de la PR #313, choix de l'utilisateur) ; précise
+  D-163 ; complète D-130 et D-169
+- **Contexte** : D-163 prévoit au `LinkUp` l'échange de l'empreinte du registre puis la
+  synchronisation de `_mx` en `Flash`, sans en fixer les octets. D-130 exige une décision pour
+  tout ajout au format avant le gel `format-v1.0`. Par ailleurs, #291 et D-163 parlent des
+  opérations manquantes de `_mx`, mais un envoi différentiel demande une réconciliation, qui relève
+  de `mx-sync` en tranche 6.
+- **Décision** :
+  - la trame d'empreinte du registre porte l'étiquette `05` (trame simple et élément de trame
+    composite, D-169), suivie du corps CBOR canonique `bstr(32)` (35 o au total) ;
+  - l'empreinte est `SHA-256("mx/v1/registry-fp" ‖ contenu)`, nouveau contexte de séparation de
+    domaine sans préfixe commun avec les neuf contextes existants (D-039, D-087) ;
+  - `contenu` est la valeur CBOR canonique `array(4)` : `[théâtre, ancre, enrôlements,
+    révocations]` (`tstr`, `array` trié de `bstr(32)`, `array` trié de `[clé, auteur, HLC]`,
+    `array` trié de `[clé, horizon]`) ;
+  - en tranche 5, quand les empreintes diffèrent (ou après épuisement des relances d'empreinte),
+    le nœud envoie l'ensemble des opérations `_mx` stockées en `Flash` ; la synchronisation
+    différentielle relève de `mx-sync` en tranche 6.
+- **Alternatives écartées** : envoi différentiel dès la tranche 5 (dupliquerait une partie de
+  `mx-sync` avant la tranche 6) ; empreinte tronquée à moins de 32 o (gain faible sur une trame
+  d'amorçage de 35 o déjà très inférieure au budget de 200 o).
+- **Conséquences** : `docs/FORMAT.md` (§2 et §11) décrit le contexte `mx/v1/registry-fp` et la
+  trame `05` à la fusion de la PR #313 ; le format reste modifiable jusqu'au gel `format-v1.0`
+  (T9a).
