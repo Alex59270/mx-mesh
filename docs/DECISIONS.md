@@ -168,7 +168,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-013 : ordonnancement strict, héritage de priorité, réserve `Routine`
 
 - **Statut** : acceptée (questions/04, Q3 : priorité stricte retenue contre le DRR avec
-  vieillissement du brief) ; complétée par D-152 ; précisée par D-163
+  vieillissement du brief) ; complétée par D-152 ; précisée par D-163 et D-169
 - **Décision** : priorité stricte `Flash` > `Immediate` > `Routine`. Une opération qui
   attend des parents leur transmet sa priorité. `Routine` dispose d'une réserve minimale
   de débit (5 % par défaut, configurable, 0 possible) pour ne pas être affamée
@@ -2828,7 +2828,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-130 : gel de travail (`v1-rc`) jusqu'au palier MVP (`T9a`) et trois paliers de budget de trame
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-046, D-047 et D-097 ;
-  complétée par D-147 et D-153
+  complétée par D-147, D-153 et D-169
 - **Contexte** : aucun déployeur externe n'utilise encore le format v1 ; les tailles réelles
   d'entités terrain (CoT/TAK Protobuf v2, deltas CRDT riches, entités HYDRIS 176–251 o) montrent
   qu'un plafond dur unique de 200 o crée des contorsions artificielles sur des liens capables de
@@ -3686,7 +3686,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-163 : `mx-sched` en tranche 5 : trames composites, demandes de parents, amorçage par `_mx` et `NameHint`, pas de *duty-cycle*
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; précise
-  D-013, D-142 et D-152 ; complète D-147 ; complétée par D-167
+  D-013, D-142 et D-152 ; complète D-147 ; complétée par D-167 ; précisée par D-169
 - **Contexte** : `Scheduler` (`enqueue`, `next_frame(budget_bytes)`) est figé (D-051). La
   réflexion post-T3 (§B1, §B2, §B4) et D-130 proposent les trames composites, l'amorçage par
   `_mx` et une trame `NameHint` ; D-152 ouvre la question du *duty-cycle* avec cinq objections.
@@ -3836,3 +3836,29 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   ticket) ; accepter définitivement 120 o par entité.
 - **Conséquences** : `docs/RESULTATS.md` distingue `M_transitoire` (admission) et `M_recalc` (PR
   #297) ; `docs/ARCHITECTURE.md` §4.2 décrit le parcours paginé à la livraison de #298.
+
+## D-169 : format de la trame composite ; la réserve `Routine` retarde un `Flash` d'au plus une trame
+
+- **Statut** : acceptée (2026-12-20, relecture de la PR #303, choix de l'utilisateur) ; précise
+  D-013 et D-163 ; complète D-130
+- **Contexte** : D-163 décide la trame composite et renvoie son format à `docs/FORMAT.md` §11 ;
+  D-130 exige une décision pour tout ajout au format avant le gel `format-v1.0`. La PR #303
+  (#288) propose une disposition des octets. Sa relecture relève aussi que la réserve `Routine` de
+  D-013 laisse partir une trame `Routine` avant un `Flash` déjà en file, alors que le critère de
+  #288 disait « un `Flash` est dans la prochaine trame ». D-013 a retenu l'option A de
+  `questions/04` Q3 : priorité stricte « sauf la réserve `Routine` ».
+- **Décision** :
+  - la trame composite a l'étiquette `02`, suivie de 1 à 8 éléments ; chaque élément est
+    `[type][longueur][corps]`, avec `type` sur 1 octet (étiquette de l'élément seul : `00`
+    enveloppe, `01` demande de parents, `03` accusé de garde et `04` `NameHint`, réservés pour
+    leurs tickets), `longueur` sur 2 octets gros-boutistes et le corps ; un élément coûte
+    `1 + 2 + longueur` octets ; un élément seul part sous sa trame simple, jamais sous `02` ;
+    refus : aucun élément, plus de 8, longueur ou corps tronqué, `02` imbriqué, type inconnu,
+    corps invalide pour son type ;
+  - la réserve `Routine` peut retarder un `Flash` en file d'**au plus une trame `Routine`** ; avec
+    une réserve de 0, un `Flash` en file est dans la prochaine trame.
+- **Alternatives écartées** : longueur sur 1 octet (insuffisante au palier 3, 1 200 o) ; un `Flash`
+  toujours avant toute `Routine` (la réserve ne jouerait plus que contre `Immediate`) ; réserve
+  désactivée par défaut (famine de `Routine` sous charge `Flash` continue).
+- **Conséquences** : `docs/FORMAT.md` §11 porte ce format à la fusion de la PR #303 ; le critère
+  de #288 est corrigé ; le format reste modifiable jusqu'au gel `format-v1.0` (T9a).
