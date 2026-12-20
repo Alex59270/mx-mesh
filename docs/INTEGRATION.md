@@ -117,8 +117,9 @@ Réglages du moteur, pas encore des clés TOML : un intégrateur de microcontrô
 `EngineConfig::class_0()` (D-131, D-142). Les valeurs sont provisoires ; la mesure de classe 0
 sur l'hôte (`docs/RESULTATS.md`, section « Tranche 4 : profil de classe 0 sur l'hôte et
 compilation croisée no_std », #241, D-160) ne change aucune valeur : le cache de 8 entités garde le
-moteur à 20 Ko hors journal, mais rend le recalcul de révocation 12 fois plus long, à étaler en
-tranche 5 (#275). La mesure sur cible MCU réelle les confirmera ou les corrigera.
+moteur à 20 Ko hors journal, mais rend le recalcul de révocation 12 fois plus long, d'où le
+recalcul étalé (`max_recalc_per_tick`, #275, D-162, ci-dessous). La mesure sur cible MCU réelle
+les confirmera ou les corrigera.
 
 **Prérequis d'allocation (D-158)** : le cœur compile en `#![no_std]` mais **exige un allocateur
 global (`alloc` / *heap*)**. Le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans `malloc`)
@@ -131,6 +132,7 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `unverified_wait_capacity` | 16 | 16 |
 | `parents_wait_capacity` | 64 | 16 |
 | `state_cache_capacity` | aucune borne | 8 entités |
+| `max_recalc_per_tick` | aucune limite | 8 entités |
 | `name_dictionary_capacity` | 1 024 | 64 |
 | `parents_retry_limit` | 8 | 3 |
 
@@ -147,6 +149,20 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   `unverified_wait_capacity`. Pleins, ils évincent la plus ancienne trame du voisin qui en
   détient le plus (la trame entrante comptée pour son voisin) : un voisin qui inonde
   n'évince que ses propres trames.
+
+- `max_recalc_per_tick` borne les entités que `Event::Tick` recalcule après une révocation à
+  horizon. Sans limite, le recalcul a lieu en entier dans l'événement qui abaisse l'horizon.
+  Avec un budget, les entités de l'auteur passent en attente (`Engine::awaiting_recalc` donne leur
+  nombre) et chaque `Tick` en recalcule au plus `max_recalc_per_tick`, puis publie les
+  `Action::Publish` ou `Action::Retract` correspondantes. Une entité en attente que touche une
+  écriture locale ou une opération reçue est recalculée d'abord, hors budget. Gardez le budget égal
+  à `state_cache_capacity` : un test lie les deux valeurs de la classe 0.
+- **Fenêtre de valeur périmée (L-19)** : pendant l'attente, l'hôte garde la valeur déjà publiée
+  d'une entité de l'auteur révoqué, qui peut contenir une écriture révoquée, au plus `ceil(N /
+  budget)` `Tick` (N : entités de l'auteur ; 8, 32 et 125 `Tick` pour 64, 256 et 1 000 entités avec
+  le budget de 8). Aucune écriture révoquée n'est relayée ni répondue pendant ce temps. Un hôte qui
+  ne peut pas tolérer cette fenêtre fixe un budget plus grand, au prix d'un `Tick` plus long
+  (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
 
 Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`, dont les
 valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les

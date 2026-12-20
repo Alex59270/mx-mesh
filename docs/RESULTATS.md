@@ -1698,3 +1698,91 @@ entités de 12 o publiés, à tout N (3 têtes de 78 o par entité).
 - Le coût de CPU du recalcul de l'état n'est pas dans ce ticket (voir la section précédente et
   `docs/RESULTATS.md` tranche 4, révocation).
 - Pas de FEC, pas de perte, pas de fil : `bytes_tx` et les pertes sont aux tranches 6 et 10.
+
+## Tranche 5 : recalcul de révocation étalé en classe 0 (D-162, D-160, D-138, #275)
+
+### Verdict
+
+**Le pire événement du recalcul ne dépend plus du nombre d'entités ; le tas passager du recalcul,
+non tout à fait.** Avec `EngineConfig::class_0()` (`max_recalc_per_tick` = 8, cache de 8), le pire
+événement de la révocation (l'événement `FrameReceived` ou un `Tick` d'étalement, `T_recalc`) dure
+**0,83 / 0,81 / 0,85 ms** (médiane, séance 1) pour 64, 256 et 1 000 entités de 20 opérations, contre
+7,1 / 30,5 / 126 ms avant l'étalement (#241). Au facteur 100 supposé (non mesuré), 0,85 ms devient
+85 ms, sous le seuil de gel de 100 ms retenu en #241 ; **la marge est mince** : le p99 (maximum de 5
+graines) atteint 2,03 ms dans la séance 2 pour 1 000 entités (203 ms au facteur 100), et la médiane
+de la séance 3 est de 1,53 ms. Le budget de 8 est donc à confirmer par la mesure sur carte (#283).
+L'attente d'une entité (`N_attente`) vaut `ceil(N / 8)` `Tick` : 8, 32 et 125 pour 64, 256 et 1 000
+entités, identique dans les 3 séances.
+
+Le tas passager n'est pas ce que #241 annonçait : son `M_transitoire` est le pic de l'admission,
+pas celui du recalcul (#298). `M_transitoire` (139 Ko à 64 entités, 560 Ko à
+256, 2,38 Mo à 1 000) est **identique en ligne de base et en classe 0, à l'octet près** : c'est le
+pic de l'admission (croissance du journal `MemStore`), pas celui du recalcul. La grandeur
+`M_recalc`, ajoutée ici (pic de la seule révocation et de son recalcul au-dessus du tas retenu
+avant elle), vaut 13,3 / 45,1 / 171,6 Ko en ligne de base et **27,2 / 44,0 / 121,1 Ko en classe 0**
+pour 64 / 256 / 1 000 entités : environ 120 o par entité de l'auteur, les noms des entités en
+attente (le port `Store::entities_by_author` rend toute la liste d'un coup), plus un terme constant
+d'environ 25 Ko, la reconstruction d'une entité de 20 opérations hors cache. L'hypothèse de #241
+(« le recalcul matérialise les états et les actions de toutes les entités de l'auteur », 2,2 Ko par
+entité) est **infirmée** : l'étalement ne réduit pas un pic de 2,2 Ko par entité, il réduit le
+temps.
+Le terme linéaire restant ne disparaît qu'avec une lecture paginée des entités d'un auteur dans le
+port `Store`, hors périmètre de #275.
+
+### Grandeurs nommées
+
+Celles de la section « Tranche 4 : profil de classe 0 » (D-151), plus : `N_attente` (`Tick`
+qu'attend
+la dernière entité recalculée, 0 sans budget) et `M_recalc` (voir Verdict). `T_recalc` devient le
+pire événement du recalcul : la révocation seule sans budget, le plus long de la révocation et des
+`Tick` d'étalement avec un budget.
+
+### Ligne de base
+
+`EngineConfig::default()` (aucune limite : recalcul dans l'événement de la révocation), mêmes
+opérations, mêmes graines. Méthode : `EngineConfig::class_0()`. Comparaison avec l'état avant #275 :
+les chiffres de la section « Tranche 4 : profil de classe 0 ».
+
+### Conditions
+
+- Commit mesuré : `60ebf7b` (arbre propre ; ce fichier et la documentation sont ajoutés après,
+  aucun code ne change).
+- Machine : windows x86_64, Intel Core i7-14700HX, 28 threads logiques, `rustc 1.100.0
+  (0ef1bc386 2026-11-09)`, profil `release`. Banc de temps épinglé par `scripts/pin-windows.ps1`.
+- Graines : 10 (5 pour 1 000 entités de 20 opérations) ; le p99 est le maximum. 3 séances
+  (`scripts/mesures-seances.sh`), archivées sous `target/mesures/t275/` (non versionné). Mémoire :
+  déterministe, les 3 séances donnent des sorties identiques pour `M_transitoire` ; `M_recalc` a été
+  ajouté après et vient d'un seul passage de 10 graines (`target/mesures/t275-mem/`).
+- Rejeu :
+  `MX_PART=recalc MX_COMMANDE=scripts/mesures-classe0.sh MX_FICHIER=temps.txt MX_SEANCES=3
+  scripts/mesures-seances.sh`, et `MX_PART=none scripts/mesures-classe0.sh` pour la seule mémoire.
+  Les lignes sont `T_recalc`, `N_attente`, `M_recalc` et `M_transitoire`.
+
+### T_recalc (ms), pire événement de la révocation, médiane S1 / S2 / S3, 20 opérations par entité
+
+| entités | ligne de base | classe 0 (budget 8) | avant #275, classe 0 (#241) |
+|---|---|---|---|
+| 64 | 0,47 / 0,47 / 0,45 | 0,83 / 0,83 / 0,79 (p99 1,23 / 1,24 / 1,20) | 7,1 |
+| 256 | 2,12 / 2,02 / 2,01 | 0,81 / 0,81 / 0,81 (p99 0,87 / 0,86 / 0,84) | 30,5 |
+| 1 000 | 9,24 / 9,04 / 9,00 | 0,85 / 0,87 / 1,52 (p99 0,90 / 2,03 / 1,82) | 126 |
+
+À 64 entités, la classe 0 coûte plus que la ligne de base (cache de 8 : les entités évincées sont
+reconstruites deux fois, avant et après le filtre) ; l'avantage de l'étalement apparaît dès 256.
+
+### Attente (`N_attente`, `Tick`) et tas du recalcul (`M_recalc`, o)
+
+| entités | `N_attente` classe 0 | `M_recalc` base | `M_recalc` classe 0 | `M_transitoire` (base = classe 0) |
+|---|---|---|---|---|
+| 64 | 8 | 13 338 | 27 165 | 139 207 |
+| 256 | 32 | 45 076 | 43 981 | 559 503 |
+| 1 000 | 125 | 171 604 | 121 084 | 2 378 967 |
+
+### Limites
+
+- Mesure d'hôte : le facteur hôte/microcontrôleur de 100 n'est pas mesuré, la valeur du budget est
+  à confirmer par #283.
+- Un seul auteur révoqué, entités de 20 opérations, journal `MemStore`.
+- `M_recalc` reste linéaire en nombre d'entités de l'auteur (les noms en attente) : le critère de
+  #275 « pic de tas indépendant du nombre d'entités » est tenu pour le temps, pas pour le tas.
+- Ce que l'hôte voit pendant l'attente (valeur périmée, L-19) n'est pas mesuré en temps de
+  parcours : l'attente est comptée en `Tick`, pas en millisecondes.

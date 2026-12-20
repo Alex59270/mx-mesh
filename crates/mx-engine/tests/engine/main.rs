@@ -8,6 +8,7 @@ mod hex;
 mod inactivity;
 mod local_write;
 mod merge;
+mod recalc_budget;
 mod receive;
 mod registry;
 mod relay;

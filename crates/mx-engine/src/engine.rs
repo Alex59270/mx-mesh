@@ -121,6 +121,10 @@ pub struct EngineConfig {
     /// la dernière `obs` appliquée sans être stockée : ces entrées n'existent qu'après une
     /// révocation.
     pub state_cache_capacity: Option<NonZeroUsize>,
+    /// Entités recalculées au plus par `Tick` après une révocation ; `None` : le recalcul a lieu
+    /// en entier dans l'événement qui abaisse l'horizon. Une entité en attente que touche un
+    /// événement est recalculée avant usage, hors de ce budget.
+    pub max_recalc_per_tick: Option<NonZeroUsize>,
     /// Réglages d'admission d'un nœud contraint.
     pub admission: AdmissionConfig,
     /// Décalage de la graine de l'aléa des relances ; la graine dérive de la clé publique du
@@ -141,6 +145,7 @@ impl Default for EngineConfig {
             parents_retry_limit: DEFAULT_PARENTS_RETRY_LIMIT,
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             state_cache_capacity: None,
+            max_recalc_per_tick: None,
             admission: AdmissionConfig::default(),
             parents_retry_seed: RetrySeed(0),
         }
@@ -165,6 +170,7 @@ impl EngineConfig {
             parents_retry_limit: RetryLimit(3),
             parents_retry_delay: DEFAULT_PARENTS_RETRY_DELAY,
             state_cache_capacity: Some(sized(8)),
+            max_recalc_per_tick: Some(sized(8)),
             admission: AdmissionConfig::class_0(),
             parents_retry_seed: RetrySeed(0),
         }
@@ -426,6 +432,13 @@ impl<S: Store, G: Signer> Engine<S, G> {
         self.merged.len()
     }
 
+    /// Entités dont l'état attend d'être recalculé après une révocation, voir
+    /// [`EngineConfig::max_recalc_per_tick`].
+    #[must_use]
+    pub fn awaiting_recalc(&self) -> usize {
+        self.merged.awaiting_len()
+    }
+
     /// Équivoques détectées à l'insertion pour `author`, depuis la création (hors opérations de
     /// registre sous `_mx`, émises sans parents).
     #[must_use]
@@ -478,8 +491,10 @@ impl<S: Store, G: Signer> Engine<S, G> {
             }));
         }
         let merging = is_merged(&write.entity);
+        let mut recalculated = None;
         if merging {
-            self.merged
+            recalculated = self
+                .merged
                 .load(&self.store, &self.registry, &write.entity)?;
         }
         let mut inserted = Vec::new();
@@ -497,6 +512,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
             actions.splice(0..0, update.map(Action::Publish));
         }
+        actions.splice(0..0, recalculated);
         Ok(Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
@@ -621,6 +637,13 @@ impl<S: Store, G: Signer> Engine<S, G> {
             output.ingestions.extend(received.ingestions);
         }
         self.settle(now, &mut output)?;
+        if let Some(budget) = self.config.max_recalc_per_tick {
+            output.actions.extend(self.merged.recompute_due(
+                &self.store,
+                &self.registry,
+                budget.get(),
+            )?);
+        }
         Ok(output)
     }
 
@@ -632,6 +655,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
     }
 
     fn answer(&self, to: LinkId, request: &ParentsRequest) -> Result<Output, EngineError> {
+        // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
         let mut actions = Vec::new();
         for &prefix in request.prefixes() {
             for id in self.store.ops_by_prefix(prefix)? {
@@ -872,7 +896,7 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let author = verified.op().author();
         let merging = is_merged(&entity);
         if merging {
-            self.merged.load(&self.store, &self.registry, &entity)?;
+            actions.extend(self.merged.load(&self.store, &self.registry, &entity)?);
         }
         let merged_op = merging.then(|| verified.clone());
         let insertion = match mx_dag::insert(&mut self.store, verified) {
@@ -969,11 +993,15 @@ impl<S: Store, G: Signer> Engine<S, G> {
         let Some(author) = update.and_then(|update| self.registry.apply(update)) else {
             return Ok(());
         };
-        actions.extend(
-            self.merged
-                .recompute(&self.store, &self.registry, &author)?,
-        );
-        Ok(())
+        if self.config.max_recalc_per_tick.is_some() {
+            self.merged.defer_recompute(&self.store, &author)
+        } else {
+            actions.extend(
+                self.merged
+                    .recompute(&self.store, &self.registry, &author)?,
+            );
+            Ok(())
+        }
     }
 
     /// Vrai si le journal a écarté `op` à cause d'une `obs` révoquée : il ne sait pas retirer cette

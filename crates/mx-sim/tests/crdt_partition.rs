@@ -405,3 +405,11 @@ fn partition_then_reconnection_converges_with_loss_and_clock_drift_together() {
 fn partition_then_reconnection_converges_with_drift_far_beyond_the_pull_cap() {
     sweep(|seed| Scenario::new(seed).drifting(3_600_000));
 }
+
+#[test]
+fn partition_then_reconnection_converges_with_the_class_0_profile_on_30_seeds() {
+    sweep(|seed| Scenario {
+        config: EngineConfig::class_0(),
+        ..Scenario::new(seed)
+    });
+}

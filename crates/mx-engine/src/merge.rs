@@ -1,4 +1,4 @@
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
@@ -38,6 +38,7 @@ pub(crate) struct Merged {
     capacity: Option<NonZeroUsize>,
     tick: Tick,
     unstored: BTreeMap<EntityName, VerifiedOp>,
+    awaiting: BTreeSet<EntityName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,6 +71,7 @@ impl Merged {
             capacity,
             tick: Tick(0),
             unstored: BTreeMap::new(),
+            awaiting: BTreeSet::new(),
         }
     }
 
@@ -93,9 +95,29 @@ impl Merged {
         self.states.len()
     }
 
+    pub(crate) fn awaiting_len(&self) -> usize {
+        self.awaiting.len()
+    }
+
     /// Charge l'état de `entity` depuis le journal s'il n'est pas en mémoire. À appeler avant
-    /// d'insérer une opération de `entity`.
+    /// d'insérer une opération de `entity`. Une entité en attente de recalcul est d'abord
+    /// recalculée, hors budget : l'action à publier, s'il y en a une, est rendue.
     pub(crate) fn load<S: Store>(
+        &mut self,
+        store: &S,
+        registry: &Registry,
+        entity: &EntityName,
+    ) -> Result<Option<Action>, EngineError> {
+        let recalculated = if self.awaiting.contains(entity) {
+            self.recompute_entity(store, registry, entity.clone())?
+        } else {
+            None
+        };
+        self.load_state(store, registry, entity)?;
+        Ok(recalculated)
+    }
+
+    fn load_state<S: Store>(
         &mut self,
         store: &S,
         registry: &Registry,
@@ -143,33 +165,74 @@ impl Merged {
     ) -> Result<Vec<Action>, EngineError> {
         let mut actions = Vec::new();
         for entity in store.entities_by_author(author)? {
-            if !is_merged(&entity) {
-                continue;
+            if is_merged(&entity) {
+                actions.extend(self.recompute_entity(store, registry, entity)?);
             }
-            let cached = self.states.get_mut(&entity);
-            let before = match &cached {
-                Some(cached) => cached.state.snapshot(),
-                None => rebuild_state(store, None, &entity)?.snapshot(),
-            };
-            self.unstored.remove(&entity);
-            let state = rebuild_state(store, Some(registry), &entity)?;
-            let after = state.snapshot();
-            if let Some(cached) = cached {
-                cached.state = state;
-            }
-            if after == before {
-                continue;
-            }
-            actions.push(match after {
-                Some(snapshot) => Action::Publish(EntityUpdate {
-                    entity,
-                    hlc: snapshot.hlc,
-                    value: snapshot.value,
-                }),
-                None => Action::Retract(entity),
-            });
         }
         Ok(actions)
+    }
+
+    /// Met en attente de recalcul les entités de `author`.
+    pub(crate) fn defer_recompute<S: Store>(
+        &mut self,
+        store: &S,
+        author: &PublicKey,
+    ) -> Result<(), EngineError> {
+        self.awaiting.extend(
+            store
+                .entities_by_author(author)?
+                .into_iter()
+                .filter(is_merged),
+        );
+        Ok(())
+    }
+
+    /// Recalcule au plus `budget` entités en attente.
+    pub(crate) fn recompute_due<S: Store>(
+        &mut self,
+        store: &S,
+        registry: &Registry,
+        budget: usize,
+    ) -> Result<Vec<Action>, EngineError> {
+        let mut actions = Vec::new();
+        for _ in 0..budget {
+            let Some(entity) = self.awaiting.first().cloned() else {
+                break;
+            };
+            actions.extend(self.recompute_entity(store, registry, entity)?);
+        }
+        Ok(actions)
+    }
+
+    fn recompute_entity<S: Store>(
+        &mut self,
+        store: &S,
+        registry: &Registry,
+        entity: EntityName,
+    ) -> Result<Option<Action>, EngineError> {
+        let cached = self.states.get_mut(&entity);
+        let before = match &cached {
+            Some(cached) => cached.state.snapshot(),
+            None => rebuild_state(store, None, &entity)?.snapshot(),
+        };
+        self.unstored.remove(&entity);
+        let state = rebuild_state(store, Some(registry), &entity)?;
+        let after = state.snapshot();
+        if let Some(cached) = cached {
+            cached.state = state;
+        }
+        self.awaiting.remove(&entity);
+        if after == before {
+            return Ok(None);
+        }
+        Ok(Some(match after {
+            Some(snapshot) => Action::Publish(EntityUpdate {
+                entity,
+                hlc: snapshot.hlc,
+                value: snapshot.value,
+            }),
+            None => Action::Retract(entity),
+        }))
     }
 
     /// Intègre `ops`, déjà insérées au journal dans cet ordre, et rend la mise à jour à publier

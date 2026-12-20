@@ -33,22 +33,26 @@ fn work(entities: usize, ops: usize, order: Order, seed: u64) -> Workload {
     }
 }
 
-/// `(T_recalc en ms, actions publiées)` pour une graine.
-fn recalc_once(config: &EngineConfig, workload: Workload) -> (f64, usize) {
+/// `(T_recalc en ms, actions publiées, Tick d'attente)` pour une graine.
+fn recalc_once(config: &EngineConfig, workload: Workload) -> (f64, usize, usize) {
     let mut generator = Generator::new(workload);
     let mut node = scenario::node(*config, &generator);
     scenario::admit_all(&mut node, &mut generator, scenario::verifs_per_tick(config));
-    let (spent, published) = scenario::revoke_timed(&mut node, generator.revocation());
+    let revocation = scenario::revoke_timed(&mut node, generator.revocation());
     let expected = if workload.ops > 1 {
         workload.entities
     } else {
         0
     };
     assert_eq!(
-        published, expected,
-        "la révocation doit être recalculée dans son propre événement"
+        revocation.published, expected,
+        "toutes les entités doivent être recalculées"
     );
-    (millis(spent), published)
+    (
+        millis(revocation.worst),
+        revocation.published,
+        revocation.ticks,
+    )
 }
 
 fn recalc_report(label: &str, config: &EngineConfig, entities: usize, ops: usize, seeds: u64) {
@@ -57,20 +61,24 @@ fn recalc_report(label: &str, config: &EngineConfig, entities: usize, ops: usize
     } else {
         seeds
     };
-    let mut times = Vec::new();
+    let (mut times, mut waits) = (Vec::new(), Vec::new());
     let mut published = 0;
     for seed in 1..=seeds {
-        let (spent, actions) = recalc_once(config, work(entities, ops, Order::RoundRobin, seed));
+        let (spent, actions, ticks) =
+            recalc_once(config, work(entities, ops, Order::RoundRobin, seed));
         times.push(spent);
+        waits.push(ticks as f64);
         published = actions;
     }
+    let tag = format!("{label} {entities} entités x {ops} ops");
     line(
-        &format!(
-            "T_recalc {label} {entities} entités x {ops} ops (n={seeds}, {published} actions)"
-        ),
+        &format!("T_recalc {tag} (n={seeds}, {published} actions)"),
         "ms",
         &times,
     );
+    if config.max_recalc_per_tick.is_some() {
+        line(&format!("N_attente {tag}"), "ticks", &waits);
+    }
 }
 
 fn recalc(seeds: u64) {
@@ -193,7 +201,7 @@ mod tests {
     #[test]
     fn revocation_republishes_every_entity_that_loses_operations() {
         for config in [EngineConfig::default(), EngineConfig::class_0()] {
-            let (_, published) = recalc_once(&config, work(8, 3, Order::RoundRobin, 1));
+            let (_, published, _) = recalc_once(&config, work(8, 3, Order::RoundRobin, 1));
             assert_eq!(published, 8);
         }
     }
@@ -215,9 +223,19 @@ mod tests {
     #[test]
     fn class_0_loses_no_frame_of_a_large_workload() {
         // 1 280 trames : toute trame perdue dans les rafales ferait manquer une entité au recalcul.
-        let (_, published) =
+        let (_, published, _) =
             recalc_once(&EngineConfig::class_0(), work(64, 20, Order::RoundRobin, 1));
         assert_eq!(published, 64);
+    }
+
+    #[test]
+    fn class_0_spreads_the_recalculation_over_one_tick_per_8_entities() {
+        let (_, published, ticks) =
+            recalc_once(&EngineConfig::class_0(), work(64, 20, Order::RoundRobin, 1));
+        assert_eq!((published, ticks), (64, 8));
+        let (_, _, ticks) =
+            recalc_once(&EngineConfig::default(), work(64, 20, Order::RoundRobin, 1));
+        assert_eq!(ticks, 0);
     }
 
     #[test]

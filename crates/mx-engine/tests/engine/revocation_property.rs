@@ -59,6 +59,7 @@ struct Scenario {
     ops: Vec<OpSpec>,
     horizons: Vec<u64>,
     arrival: Vec<usize>,
+    ticks: Vec<usize>,
 }
 
 fn scenario() -> impl Strategy<Value = Scenario> {
@@ -66,11 +67,13 @@ fn scenario() -> impl Strategy<Value = Scenario> {
         prop::collection::vec(op_spec(), 1..=8),
         prop::collection::vec(horizon(), 1..=2),
         prop::collection::vec(any::<usize>(), 16),
+        prop::collection::vec(0usize..3, 16),
     )
-        .prop_map(|(ops, horizons, arrival)| Scenario {
+        .prop_map(|(ops, horizons, arrival, ticks)| Scenario {
             ops,
             horizons,
             arrival,
+            ticks,
         })
 }
 
@@ -172,9 +175,11 @@ fn host_view(
     scenario: &Scenario,
     ops: &[VerifiedOp],
     bound: Option<usize>,
+    budget: Option<usize>,
 ) -> BTreeMap<EntityName, (Hlc, Vec<u8>)> {
     let target = signer(REFERENCE_SEED).public_key();
     let mut view = BTreeMap::new();
+    let mut ticks = scenario.ticks.iter().cycle();
     for item in arrival_order(scenario, ops) {
         let (op, seed): (Operation, [u8; 32]) = match item {
             Item::Op(index) => (
@@ -202,19 +207,35 @@ fn host_view(
         if let Some(bound) = bound {
             assert!(engine.cached_states() <= bound);
         }
-        for action in output.actions {
-            match action {
-                Action::Publish(update) => {
-                    view.insert(update.entity, (update.hlc, update.value));
-                }
-                Action::Retract(entity) => {
-                    view.remove(&entity);
-                }
-                _ => {}
+        apply_to_view(&mut view, output.actions);
+        if let Some(budget) = budget {
+            for _ in 0..ticks.next().copied().unwrap_or(0) {
+                let output = engine.handle(Event::Tick { now: NOW }).expect("tick");
+                assert!(output.actions.len() <= budget);
+                apply_to_view(&mut view, output.actions);
             }
         }
     }
+    for _ in 0..2 {
+        let output = engine.handle(Event::Tick { now: NOW }).expect("tick");
+        apply_to_view(&mut view, output.actions);
+    }
+    assert_eq!(engine.awaiting_recalc(), 0);
     view
+}
+
+fn apply_to_view(view: &mut BTreeMap<EntityName, (Hlc, Vec<u8>)>, actions: Vec<Action>) {
+    for action in actions {
+        match action {
+            Action::Publish(update) => {
+                view.insert(update.entity, (update.hlc, update.value));
+            }
+            Action::Retract(entity) => {
+                view.remove(&entity);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn author_seed(author: PublicKey) -> [u8; 32] {
@@ -251,9 +272,13 @@ fn expected_view(scenario: &Scenario, ops: &[VerifiedOp]) -> BTreeMap<EntityName
     view
 }
 
-fn engine_with_cache(capacity: Option<usize>) -> Engine<MemStore, mx_crypto::Ed25519Signer> {
+fn engine_with(
+    capacity: Option<usize>,
+    budget: Option<usize>,
+) -> Engine<MemStore, mx_crypto::Ed25519Signer> {
     let mut config = EngineConfig::default();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
+    config.max_recalc_per_tick = budget.and_then(NonZeroUsize::new);
     Engine::new(
         MemStore::new(),
         signer([0x09; 32]),
@@ -273,16 +298,26 @@ proptest! {
         scenario in scenario(),
     ) {
         let ops = build_ops(&scenario.ops);
-        let mut engine = engine_with_cache(None);
-        let view = host_view(&mut engine, &scenario, &ops, None);
+        let mut engine = engine_with(None, None);
+        let view = host_view(&mut engine, &scenario, &ops, None, None);
         prop_assert_eq!(view, expected_view(&scenario, &ops));
     }
 
     #[test]
     fn the_same_holds_with_a_cache_of_one_entity(scenario in scenario()) {
         let ops = build_ops(&scenario.ops);
-        let mut engine = engine_with_cache(Some(1));
-        let view = host_view(&mut engine, &scenario, &ops, Some(1));
+        let mut engine = engine_with(Some(1), None);
+        let view = host_view(&mut engine, &scenario, &ops, Some(1), None);
+        prop_assert_eq!(view, expected_view(&scenario, &ops));
+    }
+
+    #[test]
+    fn the_same_holds_with_a_budget_of_one_entity_per_tick_and_a_cache_of_one_entity(
+        scenario in scenario(),
+    ) {
+        let ops = build_ops(&scenario.ops);
+        let mut engine = engine_with(Some(1), Some(1));
+        let view = host_view(&mut engine, &scenario, &ops, Some(1), Some(1));
         prop_assert_eq!(view, expected_view(&scenario, &ops));
     }
 }

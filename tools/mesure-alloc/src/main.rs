@@ -1,6 +1,9 @@
 //! Mémoire du moteur en profil de classe 0 (#241) : pic de tas (`M_pic`), tas retenu
 //! (`M_stable`), journal seul (`M_journal`), tas du moteur sans le journal (`M_moteur`) et surplus
-//! passager (`M_transitoire` = `M_pic` - `M_stable`).
+//! passager (`M_transitoire` = `M_pic` - `M_stable`), du premier `FrameReceived` à la fin du
+//! recalcul de révocation, `Tick` d'étalement compris ; `M_recalc` : pic de tas de la seule
+//! révocation et de son recalcul, au-dessus du tas retenu avant elle (`M_transitoire` retient
+//! aussi le pic de l'admission).
 //!
 //! Hors workspace : l'allocateur de comptage est un `unsafe impl GlobalAlloc`, interdit par
 //! `unsafe_code = "forbid"` du workspace. Il ne sert qu'ici, jamais dans le cœur. Le scénario
@@ -114,7 +117,10 @@ fn measure(config: &EngineConfig, workload: Workload) -> Heap {
     let ingest_peak = peak() - base;
     let stable = live() - base;
     reset_peak();
-    let published = scenario::receive(&mut node, revocation);
+    let mut published = scenario::receive(&mut node, revocation);
+    while node.awaiting_recalc() > 0 {
+        published += scenario::tick(&mut node);
+    }
     let expected = if workload.ops > 1 {
         workload.entities
     } else {
@@ -122,7 +128,7 @@ fn measure(config: &EngineConfig, workload: Workload) -> Heap {
     };
     assert_eq!(
         published, expected,
-        "la révocation doit être recalculée dans son événement"
+        "toutes les entités doivent être recalculées"
     );
     let revoke_peak = peak() - base;
     drop(node);
@@ -146,8 +152,14 @@ fn octets(value: usize) -> f64 {
 }
 
 fn report(label: &str, config: &EngineConfig, entities: usize, ops: usize, seeds: u64) {
-    let (mut pic, mut stable, mut journal, mut engine, mut transient) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut pic, mut stable, mut journal, mut engine, mut transient, mut recalc) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
     for seed in 1..=seeds {
         let workload = Workload {
             entities,
@@ -159,6 +171,7 @@ fn report(label: &str, config: &EngineConfig, entities: usize, ops: usize, seeds
         let peak = heap.ingest_peak.max(heap.revoke_peak);
         pic.push(octets(peak));
         transient.push(octets(peak.saturating_sub(heap.stable)));
+        recalc.push(octets(heap.revoke_peak.saturating_sub(heap.stable)));
         stable.push(octets(heap.stable));
         journal.push(octets(heap.journal));
         engine.push(octets(heap.stable.saturating_sub(heap.journal)));
@@ -169,6 +182,7 @@ fn report(label: &str, config: &EngineConfig, entities: usize, ops: usize, seeds
     stats::line(&format!("M_journal {tag}"), "o", &journal);
     stats::line(&format!("M_moteur {tag}"), "o", &engine);
     stats::line(&format!("M_transitoire {tag}"), "o", &transient);
+    stats::line(&format!("M_recalc {tag}"), "o", &recalc);
 }
 
 fn main() {
@@ -178,7 +192,7 @@ fn main() {
         .unwrap_or(10);
     println!("## Mémoire du moteur, hôte (allocateur de comptage), {seeds} graines\n");
     let class_0 = EngineConfig::class_0();
-    for (entities, ops) in [(8, 20), (64, 1), (64, 20), (256, 20)] {
+    for (entities, ops) in [(8, 20), (64, 1), (64, 20), (256, 20), (1_000, 20)] {
         report("base", &scenario::baseline_config(), entities, ops, seeds);
         report("classe0", &class_0, entities, ops, seeds);
     }
