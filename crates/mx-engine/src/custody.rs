@@ -11,6 +11,7 @@ pub(crate) struct CustodyState<C> {
     policy: C,
     reported: BTreeSet<OpId>,
     pending: BTreeMap<LinkId, AckBatch>,
+    deferred: BTreeSet<OpId>,
 }
 
 #[derive(Debug)]
@@ -25,6 +26,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
             policy,
             reported: BTreeSet::new(),
             pending: BTreeMap::new(),
+            deferred: BTreeSet::new(),
         }
     }
 
@@ -39,6 +41,24 @@ impl<C: CustodyPolicy> CustodyState<C> {
     pub(crate) fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc) -> bool {
         self.policy.on_custody_ack(op, guardian, hlc);
         self.policy.is_secured(op) && self.reported.insert(*op)
+    }
+
+    pub(crate) fn pending_guardians(&self, op: &OpId) -> Vec<NodeId> {
+        self.policy.pending_guardians(op)
+    }
+
+    pub(crate) fn on_link_up(&mut self, peer: &NodeId, now: Millis) {
+        self.policy.on_link_up(peer, now);
+    }
+
+    pub(crate) fn retransmit_due(&mut self, now: Millis) -> Vec<OpId> {
+        let mut due: BTreeSet<OpId> = core::mem::take(&mut self.deferred);
+        due.extend(self.policy.due_for_retransmit(now));
+        due.into_iter().collect()
+    }
+
+    pub(crate) fn defer(&mut self, op: OpId) {
+        self.deferred.insert(op);
     }
 
     pub(crate) fn queue_ack(

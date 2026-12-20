@@ -313,6 +313,12 @@ pub trait CustodyPolicy {
     // gardien, le plus petit horizon l'emporte ; un accusé postérieur à l'horizon ne compte pas
     fn on_guardian_revoked(&mut self, guardian: &NodeId, horizon: Hlc) -> Vec<OpId>;
     fn due_for_retransmit(&mut self, now: Millis) -> Vec<OpId>;
+    // gardiens déclarés de l'opération qui ne l'ont pas encore accusée ; vide si sécurisée
+    // ou inconnue
+    fn pending_guardians(&self, op: &OpId) -> Vec<NodeId>;
+    // réarme l'attente des opérations dont `peer` est un gardien déclaré non encore accusé,
+    // au minimum à partir de `now`
+    fn on_link_up(&mut self, peer: &NodeId, now: Millis);
 }
 
 pub trait Reconciler {
@@ -360,6 +366,13 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   l'autorisation du gardien avant d'appeler le port ; le port tient le compte par gardien,
   leur HLC et l'horizon de révocation de chacun. `on_ack` reste l'acquittement de proche en
   proche.
+
+- `CustodyPolicy` reçoit `pending_guardians` et `on_link_up` (#293) : l'auteur réémet une
+  opération échue à la priorité propre de celle-ci, sur les seuls liens ouverts vers un
+  gardien déclaré qui ne l'a pas encore accusée, dans la limite du budget d'octets par
+  fenêtre de `Tick` ; l'attente exponentielle avec aléa de l'appelant est plafonnée par la
+  classe, sans limite d'essais, et repart du minimum au `LinkUp` d'un lien vers un gardien
+  non accusé.
 
 Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
 en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy`

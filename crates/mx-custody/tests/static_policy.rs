@@ -1,5 +1,5 @@
 use mx_core::{DataClass, EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Priority, PublicKey};
-use mx_custody::{CustodyError, GuardFactor, StaticPolicy};
+use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_ports::CustodyPolicy;
 
 const ME: PublicKey = PublicKey([1; 32]);
@@ -34,6 +34,25 @@ fn meta(id: u8, class: DataClass, author: PublicKey) -> OpMeta {
 fn make_policy(local: PublicKey, guardians: &[PublicKey], k: u32) -> StaticPolicy {
     StaticPolicy::with_factor(local, guardians.iter().copied(), GuardFactor::new(k))
         .expect("politique valide")
+}
+
+fn retransmit_config(after: u64, max_backoff: u64, seed: u64) -> RetransmitConfig {
+    RetransmitConfig::new(Millis(after), Millis(max_backoff), RetransmitSeed(seed))
+}
+
+fn make_retransmit_policy(
+    local: PublicKey,
+    guardians: &[PublicKey],
+    k: u32,
+    retransmit: RetransmitConfig,
+) -> StaticPolicy {
+    StaticPolicy::with_retransmit(
+        local,
+        guardians.iter().copied(),
+        GuardFactor::new(k),
+        retransmit,
+    )
+    .expect("politique valide")
 }
 
 #[test]
@@ -148,4 +167,153 @@ fn explicit_k_one_secures_on_first_ack_and_k_zero_never() {
     let op = meta(2, DataClass::State, AUTHOR);
     assert!(!zero.take_custody(&op, &node(ME), Millis(0)));
     assert!(!zero.is_secured(&op.id));
+}
+
+#[test]
+fn retransmit_config_defaults_match_the_documented_values() {
+    let config = RetransmitConfig::default();
+    assert_eq!(config.after, Millis(5_000));
+    assert_eq!(config.max_backoff, Millis(300_000));
+    assert_eq!(config.seed, RetransmitSeed(0));
+}
+
+#[test]
+fn pending_guardians_lists_declared_guardians_without_ack_and_link_up_rearms_the_wait() {
+    let mut policy =
+        make_retransmit_policy(ME, &[G1, G2, G3], 3, retransmit_config(1_000, 4_000, 7));
+    let op = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    assert_eq!(
+        policy.pending_guardians(&op.id),
+        vec![node(G1), node(G2), node(G3)]
+    );
+    assert!(policy.pending_guardians(&OpId([0xff; 32])).is_empty());
+
+    policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(10));
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G2), node(G3)]);
+
+    let first = (1..=2_000)
+        .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+        .expect("première échéance");
+    assert!((1_000..=1_500).contains(&first));
+
+    policy.on_link_up(&node(G2), Millis(4_000));
+    let second = (4_001..=6_000)
+        .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+        .expect("échéance réarmée");
+    assert!(
+        (5_000..=5_500).contains(&second),
+        "l'attente repart du minimum : {second}"
+    );
+
+    policy.on_link_up(&node(G1), Millis(20_000));
+    let third = (second + 1..=9_000)
+        .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+        .expect("un gardien déjà accusé ne réarme pas");
+    assert!(
+        third <= 8_500,
+        "l'échéance ne doit pas être repoussée à 21 s : {third}"
+    );
+
+    policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(11));
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G3)]);
+    policy.on_custody_ack(&op.id, &node(G3), Hlc::from_raw(12));
+    assert!(policy.is_secured(&op.id));
+    assert!(policy.pending_guardians(&op.id).is_empty());
+    assert!(policy.due_for_retransmit(Millis(100_000)).is_empty());
+
+    let mut received_policy = make_retransmit_policy(
+        G3,
+        &[AUTHOR, G1, G2, G3],
+        2,
+        retransmit_config(1_000, 4_000, 7),
+    );
+    let received = meta(2, DataClass::State, AUTHOR);
+    assert!(received_policy.take_custody(&received, &node(AUTHOR), Millis(0)));
+    assert_eq!(
+        received_policy.pending_guardians(&received.id),
+        vec![node(G1), node(G2)]
+    );
+    received_policy.on_link_up(&node(G2), Millis(10_000));
+    assert!(received_policy
+        .due_for_retransmit(Millis(1_000_000))
+        .is_empty());
+}
+
+#[test]
+fn retaking_custody_keeps_acks_and_rearms_a_local_operation() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, 7));
+    let op = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(10));
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G2)]);
+    assert!(policy.take_custody(&op, &node(ME), Millis(10_000)));
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G2)]);
+    assert!(policy.due_for_retransmit(Millis(10_999)).is_empty());
+    let due = (11_000..=11_500)
+        .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+        .expect("attente réarmée au minimum");
+    assert!((11_000..=11_500).contains(&due));
+}
+
+#[test]
+fn retransmission_intervals_grow_to_the_class_cap_and_never_stop() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, 7));
+    let op = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    let due: Vec<u64> = (1..=120_000)
+        .filter(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+        .collect();
+    assert!(
+        due.len() >= 20,
+        "la réémission ne s'arrête jamais : {due:?}"
+    );
+    assert!((1_000..=1_500).contains(&due[0]), "{due:?}");
+    let gaps: Vec<u64> = due.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert!((2_000..=3_000).contains(&gaps[0]), "{gaps:?}");
+    assert!((4_000..=6_000).contains(&gaps[1]), "{gaps:?}");
+    assert!(due[0] < gaps[0] && gaps[0] < gaps[1], "{due:?} {gaps:?}");
+    assert!(gaps[1..].iter().all(|gap| (4_000..=6_000).contains(gap)));
+    let last = *due.last().expect("échéances");
+    assert!(last > 100_000, "plafond atteint puis maintenu : {last}");
+}
+
+#[test]
+fn retransmission_jitter_is_replayed_by_seed() {
+    fn schedule(seed: u64) -> Vec<u64> {
+        let mut policy =
+            make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, seed));
+        let op = meta(1, DataClass::State, ME);
+        assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+        (1..=30_000)
+            .filter(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+            .collect()
+    }
+    assert_eq!(schedule(42), schedule(42));
+    assert_ne!(schedule(42), schedule(43));
+}
+
+#[test]
+fn retransmission_schedule_for_a_reference_seed_is_stable() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, 7));
+    let op = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    let due: Vec<u64> = (1..=20_000)
+        .filter(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
+        .collect();
+    assert_eq!(due, vec![1_408, 3_676, 8_734, 13_933, 18_972]);
+}
+
+#[test]
+fn a_guardian_never_schedules_a_guard_retransmission() {
+    let mut guardian =
+        make_retransmit_policy(G1, &[G1, G2, G3], 2, retransmit_config(1_000, 4_000, 7));
+    let op = meta(1, DataClass::State, AUTHOR);
+    assert!(guardian.take_custody(&op, &node(AUTHOR), Millis(0)));
+    for t in (0..=120_000).step_by(1_000) {
+        assert!(guardian.due_for_retransmit(Millis(t)).is_empty());
+    }
+    guardian.on_link_up(&node(G2), Millis(500_000));
+    guardian.on_link_up(&node(G3), Millis(500_000));
+    assert!(guardian.due_for_retransmit(Millis(1_000_000)).is_empty());
 }

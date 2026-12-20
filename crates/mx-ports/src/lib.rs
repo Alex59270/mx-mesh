@@ -415,6 +415,15 @@ pub trait CustodyPolicy {
     /// Opérations dont la réémission est échue à `now` ; met à jour les échéances internes de
     /// réémission.
     fn due_for_retransmit(&mut self, now: Millis) -> Vec<OpId>;
+
+    /// Gardiens déclarés de `op` qui ne l'ont pas encore accusée, triés par [`NodeId`] ; vide
+    /// si `op` est sécurisée ou inconnue.
+    #[must_use]
+    fn pending_guardians(&self, op: &OpId) -> Vec<NodeId>;
+
+    /// Réarme l'attente de réémission des opérations dont `peer` est un gardien déclaré non
+    /// encore accusé : l'attente repart du minimum à `now`.
+    fn on_link_up(&mut self, peer: &NodeId, now: Millis);
 }
 
 /// Réconciliation d'ensembles avec un pair après une partition.
