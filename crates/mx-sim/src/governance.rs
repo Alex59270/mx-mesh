@@ -27,9 +27,13 @@ pub const SEEDS: u64 = 30;
 
 const LATENCY: Millis = Millis(5);
 const TICK_STEP_MS: u64 = 100;
-const INJECTION_BUDGET: usize = 4_096;
-const SETTLE_MAX_MS: u64 = 60_000;
-const SETTLE_ROUNDS: u8 = 8;
+const FRAME_BUDGET: usize = 200;
+// Une enveloppe canonique d'opération de registre _mx peut dépasser 200 o ; ces injections
+// sont un rattrapage hors transport.
+const INJECTED_FRAME_BUDGET: usize = 4_096;
+const NETWORK_WINDOW_MS: u64 = 1_000;
+const SETTLE_ROUNDS: u8 = 16;
+const ENROLMENT_TTL_MS: u64 = 60_000;
 
 const ADMIN0: usize = 0;
 const ADMIN1: usize = 1;
@@ -47,6 +51,7 @@ const ADMIN_COUNT: usize = 3;
 const GUARDIANS: [usize; 3] = [G1, G2, G3];
 
 const ALL_NODES: [usize; NODES] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const ONLINE_BEFORE_LEAF: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 const HONEST_NODES: [usize; 10] = [ADMIN0, ADMIN1, W1, W2, W3, W4, G1, G2, G3, LEAF];
 const SIDE_A: [usize; 6] = [ADMIN0, ADMIN1, W1, W2, G1, LEAF];
 const SIDE_B: [usize; 5] = [ADMIN2, W3, W4, G2, G3];
@@ -58,24 +63,18 @@ const PROBE_PAIRS: [(usize, usize); 6] = [
     (W3, G3),
     (W4, G1),
 ];
-const ADMIN_PAIRS: [(usize, usize); 3] = [(ADMIN0, ADMIN1), (ADMIN0, ADMIN2), (ADMIN1, ADMIN2)];
-const WRITERS: [usize; 7] = [ADMIN0, ADMIN1, ADMIN2, W1, W2, W3, W4];
 
-const ANTI_ENTROPY_LINK: LinkId = LinkId(u32::MAX);
+const INJECTION_LINK: LinkId = LinkId(u32::MAX);
 const CAPTURED_TAG: u64 = 0xC0FF_EE00_0000_0001;
 const GHOST_TAG: u64 = 0x6057_0000_0000_0002;
 
-fn partition_edges() -> Vec<(usize, usize)> {
-    let mut edges: Vec<(usize, usize)> = ADMIN_PAIRS.to_vec();
-    for writer in WRITERS {
-        for guardian in GUARDIANS {
-            edges.push((writer, guardian));
+fn topology_edges() -> Vec<(usize, usize)> {
+    let mut edges = Vec::new();
+    for a in 0..NODES {
+        for b in (a + 1)..NODES {
+            edges.push((a, b));
         }
     }
-    for guardian in GUARDIANS {
-        edges.push((LEAF, guardian));
-    }
-    edges.push((LEAF, ADMIN0));
     edges
 }
 
@@ -83,20 +82,27 @@ fn partition_edges() -> Vec<(usize, usize)> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GovernanceSummary {
-    /// Graine du scénario.
     pub seed: u64,
     /// Perte appliquée à chaque lien, en pour mille.
     pub loss_permille: u16,
-    /// Trames confiées au transport, perdues comprises.
+    /// Trames confiées aux liens simulés, perdues comprises ; hors injections directes.
     pub frames_sent: u64,
-    /// Trames perdues par les liens.
+    /// Trames perdues par les liens simulés.
     pub frames_lost: u64,
-    /// Trames livrées aux nœuds, injections d'anti-entropie comprises.
+    /// Trames livrées par les liens simulés ; hors injections directes.
     pub frames_delivered: u64,
-    /// Trames injectées par l'anti-entropie de stabilisation.
+    /// Trames injectées directement, toutes causes confondues : anti-entropie de
+    /// stabilisation, écritures de l'adversaire, sondes et rétractation dirigée.
+    pub injected_frames: u64,
+    /// Sous-ensemble de [`GovernanceSummary::injected_frames`] injecté par l'anti-entropie
+    /// de stabilisation.
     pub anti_entropy_frames: u64,
-    /// Rounds de `tick_all` depuis la reconnexion jusqu'à la convergence.
-    pub ticks_to_convergence: u64,
+    /// Rounds de `tick_all` entre la reconnexion des liens et la convergence complète du
+    /// registre et des états publiés, rattrapage anti-entropie compris.
+    pub reconnection_ticks: u64,
+    /// Rounds de `tick_all` sur toute la graine ; les `tick` ciblés d'un seul nœud sont
+    /// exclus.
+    pub total_ticks: u64,
     /// Preuves d'équivoque émises, tous nœuds confondus.
     pub equivocation_proofs: u64,
     /// Refus `TooManyHeads` observés, tous nœuds confondus.
@@ -115,7 +121,11 @@ pub enum GovernanceInvariant {
     ExpectedRefusal { node: usize, entity: EntityName },
     #[error("opération {op:?} du nœud {node} non sécurisée")]
     NotSecured { node: usize, op: OpId },
-    #[error("blocs _mx divergents après synchronisation sans perte sur {nodes} nœuds")]
+    #[error("anti-entropie injectée ({injected} trames) sans perte hors partition")]
+    LosslessAntiEntropy { injected: u64 },
+    #[error(
+        "opérations de registre _mx divergentes après synchronisation sans perte sur {nodes} nœuds"
+    )]
     RegistryOpsDiverged { nodes: usize },
     #[error("empreinte du registre absente sur le nœud {node}")]
     MissingFingerprint { node: usize },
@@ -204,14 +214,130 @@ pub fn run_seed_trace(
     run(seed, loss)
 }
 
+struct Plan {
+    admin2_key: PublicKey,
+    w1_key: PublicKey,
+    w2_key: PublicKey,
+    w3_key: PublicKey,
+    w4_key: PublicKey,
+    leaf_key: PublicKey,
+    captured_key: PublicKey,
+    ghost: Ed25519Signer,
+    ghost_key: PublicKey,
+    g1: EntityName,
+    g2: EntityName,
+    g3: EntityName,
+    out: EntityName,
+    part: EntityName,
+    e0: EntityName,
+    e1: EntityName,
+    lock1: EntityName,
+    q0: EntityName,
+    q1: EntityName,
+    c51_probe: EntityName,
+    ghost_a: EntityName,
+    ghost_b: EntityName,
+    ghost_mid: EntityName,
+    ghost_late: EntityName,
+    bomb: EntityName,
+    c50: Vec<EntityName>,
+    p_guarded: EntityPrefix,
+    p_c90: EntityPrefix,
+    p_c50: EntityPrefix,
+    p_c51: EntityPrefix,
+    p_c60: EntityPrefix,
+    p_c70: EntityPrefix,
+    expiry: Hlc,
+    c50_horizon: Hlc,
+    tracked: Vec<(usize, OpId)>,
+}
+
+impl Plan {
+    fn new(sim: &Simulation, seed: u64) -> Result<Self, GovernanceError> {
+        let key = |node: usize| -> Result<PublicKey, GovernanceError> {
+            sim.key(node)
+                .ok_or_else(|| SimError::NoSuchNode(node).into())
+        };
+        let ghost = external_signer(seed, GHOST_TAG);
+        let captured_key = external_signer(seed, CAPTURED_TAG).public_key();
+        let ghost_key = ghost.public_key();
+        let mut c50 = Vec::with_capacity(10);
+        for index in 0..10 {
+            c50.push(entity(&format!("/t1/c50/state/track/p{index}"))?);
+        }
+        Ok(Self {
+            admin2_key: key(ADMIN2)?,
+            w1_key: key(W1)?,
+            w2_key: key(W2)?,
+            w3_key: key(W3)?,
+            w4_key: key(W4)?,
+            leaf_key: key(LEAF)?,
+            captured_key,
+            ghost,
+            ghost_key,
+            g1: entity("/t1/c42/state/track/g1")?,
+            g2: entity("/t1/c42/state/track/g2")?,
+            g3: entity("/t1/c42/state/track/g3")?,
+            out: entity("/t1/c23/state/track/out")?,
+            part: entity("/t1/c42/state/track/part")?,
+            e0: entity("/t1/c90/state/track/e0")?,
+            e1: entity("/t1/c90/state/track/e1")?,
+            lock1: entity("/t1/c90/state/track/lock1")?,
+            q0: entity("/t1/c51/state/track/q0")?,
+            q1: entity("/t1/c51/state/track/q1")?,
+            c51_probe: entity("/t1/c51/state/track/probe")?,
+            ghost_a: entity("/t1/c70/state/track/ghost-a")?,
+            ghost_b: entity("/t1/c70/state/track/ghost-b")?,
+            ghost_mid: entity("/t1/c70/state/track/ghost-mid")?,
+            ghost_late: entity("/t1/c70/state/track/ghost-late")?,
+            bomb: entity("/t1/c60/state/track/bomb")?,
+            c50,
+            p_guarded: prefix("c42/state/track")?,
+            p_c90: prefix("c90/state")?,
+            p_c50: prefix("c50/state")?,
+            p_c51: prefix("c51/state")?,
+            p_c60: prefix("c60/state")?,
+            p_c70: prefix("c70/state")?,
+            expiry: Hlc::from_raw(0),
+            c50_horizon: Hlc::from_raw(0),
+            tracked: Vec::new(),
+        })
+    }
+
+    fn all_entities(&self) -> Vec<EntityName> {
+        let mut entities = vec![
+            self.g1.clone(),
+            self.g2.clone(),
+            self.g3.clone(),
+            self.out.clone(),
+            self.part.clone(),
+            self.e0.clone(),
+            self.e1.clone(),
+            self.lock1.clone(),
+            self.q0.clone(),
+            self.q1.clone(),
+            self.c51_probe.clone(),
+            self.ghost_a.clone(),
+            self.ghost_b.clone(),
+            self.ghost_mid.clone(),
+            self.ghost_late.clone(),
+            self.bomb.clone(),
+        ];
+        entities.extend(self.c50.iter().cloned());
+        entities
+    }
+}
+
 struct Scenario {
     seed: u64,
     loss: u16,
     params: LinkParams,
     sim: Simulation,
-    ticks: u64,
-    convergence_ticks: u64,
+    plan: Plan,
+    total_ticks: u64,
+    reconnection_ticks: u64,
     anti_entropy_frames: u64,
+    partition_anti_entropy: u64,
 }
 
 fn run(seed: u64, loss: u16) -> Result<(GovernanceSummary, Vec<TraceEntry>), GovernanceError> {
@@ -226,82 +352,63 @@ fn run(seed: u64, loss: u16) -> Result<(GovernanceSummary, Vec<TraceEntry>), Gov
         .with_fail_closed(true)
         .with_initial_enrolments(false);
     let sim = Simulation::from_setup(setup)?;
+    let plan = Plan::new(&sim, seed)?;
     let mut scenario = Scenario {
         seed,
         loss,
         params,
         sim,
-        ticks: 0,
-        convergence_ticks: 0,
+        plan,
+        total_ticks: 0,
+        reconnection_ticks: 0,
         anti_entropy_frames: 0,
+        partition_anti_entropy: 0,
     };
     scenario.execute()?;
-    let summary = scenario.summary()?;
+    let summary = scenario.summary();
     let trace = scenario.sim.trace().to_vec();
     Ok((summary, trace))
 }
 
 impl Scenario {
     fn execute(&mut self) -> Result<(), GovernanceError> {
-        let admin2_key = self.key(ADMIN2)?;
-        let w1_key = self.key(W1)?;
-        let w2_key = self.key(W2)?;
-        let w3_key = self.key(W3)?;
-        let w4_key = self.key(W4)?;
-        let leaf_key = self.key(LEAF)?;
-        let captured = external_signer(self.seed, CAPTURED_TAG);
-        let captured_key = captured.public_key();
-        let ghost = external_signer(self.seed, GHOST_TAG);
-        let ghost_key = ghost.public_key();
+        self.seq1_bootstrap()?;
+        self.seq2_access_and_custody()?;
+        self.seq3_compromise_and_recovery()?;
+        self.seq4_acl_retraction()?;
+        self.seq5_branch_bomb_and_verify()
+    }
 
-        let g1 = entity("/t1/c42/state/track/g1")?;
-        let g2 = entity("/t1/c42/state/track/g2")?;
-        let g3 = entity("/t1/c42/state/track/g3")?;
-        let out = entity("/t1/c23/state/track/out")?;
-        let part = entity("/t1/c42/state/track/part")?;
-        let e0 = entity("/t1/c90/state/track/e0")?;
-        let e1 = entity("/t1/c90/state/track/e1")?;
-        let lock1 = entity("/t1/c90/state/track/lock1")?;
-        let q0 = entity("/t1/c51/state/track/q0")?;
-        let q1 = entity("/t1/c51/state/track/q1")?;
-        let c51_probe = entity("/t1/c51/state/track/probe")?;
-        let ghost_a = entity("/t1/c70/state/track/ghost-a")?;
-        let ghost_b = entity("/t1/c70/state/track/ghost-b")?;
-        let ghost_mid = entity("/t1/c70/state/track/ghost-mid")?;
-        let ghost_late = entity("/t1/c70/state/track/ghost-late")?;
-        let bomb = entity("/t1/c60/state/track/bomb")?;
-        let mut c50 = Vec::new();
-        for index in 0..10 {
-            c50.push(entity(&format!("/t1/c50/state/track/p{index}"))?);
-        }
-
-        let p_guarded = prefix("c42/state/track")?;
-        let p_c90 = prefix("c90/state")?;
-        let p_c50 = prefix("c50/state")?;
-        let p_c51 = prefix("c51/state")?;
-        let p_c60 = prefix("c60/state")?;
-        let p_c70 = prefix("c70/state")?;
-
-        // Réseau initial : triangle des administrateurs et chaque écrivain relié aux trois
-        // gardiens ; le nœud feuille arrive après les enrôlements.
-        for (a, b) in ADMIN_PAIRS {
-            self.sim.connect(a, b, self.params)?;
-        }
-        for writer in WRITERS {
-            for guardian in GUARDIANS {
-                self.sim.connect(writer, guardian, self.params)?;
+    fn seq1_bootstrap(&mut self) -> Result<(), GovernanceError> {
+        for (a, b) in topology_edges() {
+            if a < LEAF && b < LEAF {
+                self.sim.connect(a, b, self.params)?;
             }
         }
-        self.pump(3_000)?;
+        self.settle_subset(&ONLINE_BEFORE_LEAF)?;
 
-        // Séquence 1 : enrôlements (dont un expirant), octrois ACL, puis arrivée du nœud
-        // feuille qui apprend le registre au LinkUp par la trame 05.
-        let expiry = Hlc::from_raw((self.sim.now().0.saturating_add(10_000)) << 16);
+        let expiry = Hlc::from_raw((self.sim.now().0.saturating_add(ENROLMENT_TTL_MS)) << 16);
+        self.plan.expiry = expiry;
+        let w4_key = self.plan.w4_key;
+        let w1_key = self.plan.w1_key;
+        let w2_key = self.plan.w2_key;
+        let w3_key = self.plan.w3_key;
+        let leaf_key = self.plan.leaf_key;
+        let captured_key = self.plan.captured_key;
+        let g1_key = self.key(G1)?;
+        let g2_key = self.key(G2)?;
+        let g3_key = self.key(G3)?;
+        let p_guarded = self.plan.p_guarded.clone();
+        let p_c90 = self.plan.p_c90.clone();
+        let p_c50 = self.plan.p_c50.clone();
+        let p_c51 = self.plan.p_c51.clone();
+        let p_c60 = self.plan.p_c60.clone();
+
         self.sim.enrol_with_expiry(ADMIN0, &w4_key, expiry)?;
         for key in [&w1_key, &w2_key, &w3_key, &leaf_key] {
             self.sim.enrol(ADMIN0, key)?;
         }
-        for key in [self.key(G1)?, self.key(G2)?, self.key(G3)?, captured_key] {
+        for key in [g1_key, g2_key, g3_key, captured_key] {
             self.sim.enrol(ADMIN0, &key)?;
         }
         for key in [&w1_key, &w2_key, &w3_key, &captured_key] {
@@ -311,59 +418,59 @@ impl Scenario {
         self.sim.grant_acl(ADMIN1, &w4_key, &p_c90)?;
         self.sim.grant_acl(ADMIN1, &leaf_key, &p_c50)?;
         self.sim.grant_acl(ADMIN1, &leaf_key, &p_c51)?;
-        self.pump(500)?;
+        self.settle_subset(&ONLINE_BEFORE_LEAF)?;
+        self.reject_lossless_injections()?;
 
         self.sim.connect(LEAF, ADMIN0, self.params)?;
-        if self.loss == 0 {
-            if !self.pump_until_registry_equal(&[ADMIN0, LEAF], 30_000)? {
-                let nodes = self.registry_divergence(&[ADMIN0, LEAF])?;
-                return Err(GovernanceInvariant::RegistryOpsDiverged { nodes }.into());
-            }
-            if self.registry_ops(LEAF)? != self.registry_ops(ADMIN0)? {
-                return Err(GovernanceInvariant::RegistryOpsDiverged { nodes: 1 }.into());
-            }
-        } else {
-            self.pump(1_000)?;
-        }
-        for guardian in GUARDIANS {
-            self.sim.connect(LEAF, guardian, self.params)?;
-        }
-        if self.loss == 0 {
-            if !self.pump_until_registry_equal(&[ADMIN0, LEAF], 30_000)? {
-                let nodes = self.registry_divergence(&[ADMIN0, LEAF])?;
-                return Err(GovernanceInvariant::RegistryOpsDiverged { nodes }.into());
-            }
-        } else {
-            self.pump(2_000)?;
-        }
+        self.settle_subset(&[ADMIN0, LEAF])?;
         if self.sim.registry_fingerprint(LEAF).is_none() {
             return Err(GovernanceInvariant::MissingFingerprint { node: LEAF }.into());
         }
-        self.anti_entropy(&ALL_NODES)?;
+        if self.loss == 0 && self.registry_ops(LEAF)? != self.registry_ops(ADMIN0)? {
+            let nodes = self.registry_divergence(&[ADMIN0, LEAF])?;
+            return Err(GovernanceInvariant::RegistryOpsDiverged { nodes }.into());
+        }
+        for peer in 1..LEAF {
+            self.sim.connect(LEAF, peer, self.params)?;
+        }
         self.settle()?;
+        self.reject_lossless_injections()
+    }
 
-        // Séquence 2 : écritures autorisées et refusées, expiration puis renouvellement.
-        let mut tracked: Vec<(usize, OpId)> = vec![
-            (W1, self.expect_write(W1, &g1, "v1")?),
-            (W2, self.expect_write(W2, &g2, "w2-v1")?),
-            (W3, self.expect_write(W3, &g3, "w3-v1")?),
-            (W4, self.expect_write(W4, &e0, "before-expiry")?),
-        ];
-        let c50_horizon = Hlc::from_raw((self.sim.now().0.saturating_add(1)) << 16);
+    fn seq2_access_and_custody(&mut self) -> Result<(), GovernanceError> {
+        let g1 = self.plan.g1.clone();
+        let g2 = self.plan.g2.clone();
+        let g3 = self.plan.g3.clone();
+        let out = self.plan.out.clone();
+        let e0 = self.plan.e0.clone();
+        let e1 = self.plan.e1.clone();
+        let c50: Vec<EntityName> = self.plan.c50[..6].to_vec();
+        let w4_key = self.plan.w4_key;
+        let expiry = self.plan.expiry;
+        self.plan.c50_horizon = Hlc::from_raw((self.sim.now().0.saturating_add(1)) << 16);
+
+        let first_op = self.expect_write(W1, &g1, "v1")?;
+        self.plan.tracked.push((W1, first_op));
+        let op = self.expect_write(W2, &g2, "w2-v1")?;
+        self.plan.tracked.push((W2, op));
+        let op = self.expect_write(W3, &g3, "w3-v1")?;
+        self.plan.tracked.push((W3, op));
+        let op = self.expect_write(W4, &e0, "before-expiry")?;
+        self.plan.tracked.push((W4, op));
         let pre_values = ["pre-0", "pre-1", "pre-2", "pre-3", "pre-4", "pre-5"];
         for (index, value) in pre_values.iter().enumerate() {
-            let id = self.expect_write(LEAF, &c50[index], value)?;
-            tracked.push((LEAF, id));
+            let op = self.expect_write(LEAF, &c50[index], value)?;
+            self.plan.tracked.push((LEAF, op));
         }
         self.expect_refused(W1, &out, "out-of-prefix")?;
         self.expect_refused(G1, &g1, "guardian")?;
 
-        self.pump(20_000)?;
-        self.expect_secured(&tracked)?;
-        if !self.has_secured(W1, tracked[0].1) {
+        self.settle()?;
+        self.expect_secured()?;
+        if !self.has_secured(W1, first_op) {
             return Err(GovernanceInvariant::NotSecured {
                 node: W1,
-                op: tracked[0].1,
+                op: first_op,
             }
             .into());
         }
@@ -373,31 +480,44 @@ impl Scenario {
         self.expect_refused(W4, &e1, "expired")?;
 
         self.sim.enrol(ADMIN1, &w4_key)?;
-        self.anti_entropy(&ALL_NODES)?;
-        self.pump(500)?;
+        self.settle()?;
         let e1_op = self.expect_write(W4, &e1, "after-renewal")?;
-        tracked.push((W4, e1_op));
-        self.pump(20_000)?;
-        self.expect_secured(&tracked)?;
+        self.plan.tracked.push((W4, e1_op));
+        self.settle()?;
+        self.expect_secured()?;
+        self.reject_lossless_injections()
+    }
 
-        // Partition en deux camps ; le camp B porte l'administrateur compromis.
-        for (a, b) in partition_edges() {
+    fn seq3_compromise_and_recovery(&mut self) -> Result<(), GovernanceError> {
+        let part = self.plan.part.clone();
+        let w1_key = self.plan.w1_key;
+        let w2_key = self.plan.w2_key;
+        let w3_key = self.plan.w3_key;
+        let w4_key = self.plan.w4_key;
+        let leaf_key = self.plan.leaf_key;
+        let admin2_key = self.plan.admin2_key;
+        let ghost_key = self.plan.ghost_key;
+        let ghost = external_signer(self.seed, GHOST_TAG);
+        let ghost_a = self.plan.ghost_a.clone();
+        let ghost_b = self.plan.ghost_b.clone();
+        let ghost_mid = self.plan.ghost_mid.clone();
+        let lock1 = self.plan.lock1.clone();
+        let c51_probe = self.plan.c51_probe.clone();
+        let g1 = self.plan.g1.clone();
+        let g2 = self.plan.g2.clone();
+        let g3 = self.plan.g3.clone();
+        let p_c70 = self.plan.p_c70.clone();
+
+        for (a, b) in topology_edges() {
             if SIDE_A.contains(&a) != SIDE_A.contains(&b) {
                 self.sim.disconnect(a, b)?;
             }
         }
-        self.pump(200)?;
-
-        // Écritures concurrentes de part et d'autre de la partition.
         self.expect_write(W2, &part, "part-a")?;
         self.expect_write(W3, &part, "part-b")?;
-        self.anti_entropy(&SIDE_A)?;
-        self.anti_entropy(&SIDE_B)?;
 
-        // Séquence 3 : compromission de l'administrateur 2.
         self.advance_to(self.sim.now().0.saturating_add(1_000))?;
-        let attack_now = self.sim.now().0;
-        let recent_horizon = Hlc::from_raw(attack_now << 16);
+        let recent_horizon = Hlc::from_raw(self.sim.now().0 << 16);
         let burst_targets = [
             (W1, &w1_key),
             (W2, &w2_key),
@@ -410,8 +530,8 @@ impl Scenario {
         self.sim.revoke(ADMIN2, &w4_key, Hlc::from_raw(0))?;
         self.sim.enrol(ADMIN2, &ghost_key)?;
         self.sim.grant_acl(ADMIN2, &ghost_key, &p_c70)?;
-        self.anti_entropy(&SIDE_B)?;
-        self.pump(500)?;
+        self.settle_subset(&SIDE_B)?;
+
         let ghost_hlc = Hlc::from_raw((self.sim.now().0 << 16).saturating_add(0x100));
         let ghost_frame_a = signed_state_frame(&ghost, &ghost_a, ghost_hlc, "ghost-a")?;
         let ghost_frame_b = signed_state_frame(
@@ -421,18 +541,17 @@ impl Scenario {
             "ghost-b",
         )?;
         for &node in &SIDE_B {
-            self.sim.inject(
-                node,
-                ANTI_ENTROPY_LINK,
-                NodeId([0; 32]),
-                ghost_frame_a.clone(),
-            )?;
-            self.sim.inject(
-                node,
-                ANTI_ENTROPY_LINK,
-                NodeId([0; 32]),
-                ghost_frame_b.clone(),
-            )?;
+            self.sim
+                .inject(node, INJECTION_LINK, NodeId([0; 32]), ghost_frame_a.clone())?;
+            self.sim
+                .inject(node, INJECTION_LINK, NodeId([0; 32]), ghost_frame_b.clone())?;
+            if self.sim.published_state(node, &ghost_a) != Some(b"ghost-a".as_slice()) {
+                return Err(GovernanceInvariant::MissingState {
+                    node,
+                    entity: ghost_a.clone(),
+                }
+                .into());
+            }
         }
         for &node in &SIDE_A {
             if self.sim.published_state(node, &ghost_a).is_some() {
@@ -444,18 +563,17 @@ impl Scenario {
             }
         }
 
-        // Reconnexion.
-        for (a, b) in partition_edges() {
+        for (a, b) in topology_edges() {
             if SIDE_A.contains(&a) != SIDE_A.contains(&b) {
                 self.sim.reconnect(a, b, self.params)?;
             }
         }
-        self.ticks = 0;
-        self.pump(3_000)?;
-        self.anti_entropy(&ALL_NODES)?;
+        let reconnect_start = self.total_ticks;
         self.settle()?;
+        self.reconnection_ticks = self.total_ticks.saturating_sub(reconnect_start);
+        self.assert_converged_known()?;
+        self.partition_anti_entropy = self.anti_entropy_frames;
 
-        // Épreuves avant récupération : verrou 1, verrou 2, nœud fantôme publié.
         for node in ALL_NODES {
             if self.sim.published_state(node, &ghost_a) != Some(b"ghost-a".as_slice()) {
                 return Err(GovernanceInvariant::MissingState {
@@ -466,14 +584,13 @@ impl Scenario {
             }
         }
         let lock1_op = self.expect_write(W4, &lock1, "lock1-ok")?;
-        tracked.push((W4, lock1_op));
+        self.plan.tracked.push((W4, lock1_op));
         for (node, target_entity) in [(W1, &g1), (W2, &g2), (W3, &g3)] {
             self.expect_refused(node, target_entity, "burst-solo")?;
         }
         let lock2_op = self.expect_write(LEAF, &c51_probe, "lock2-ok")?;
-        tracked.push((LEAF, lock2_op));
-        self.anti_entropy(&ALL_NODES)?;
-        self.pump(3_000)?;
+        self.plan.tracked.push((LEAF, lock2_op));
+        self.settle()?;
         for node in HONEST_NODES {
             for (entity, value) in [(&lock1, b"lock1-ok"), (&c51_probe, b"lock2-ok")] {
                 if self.sim.published_state(node, entity) != Some(value.as_slice()) {
@@ -486,7 +603,6 @@ impl Scenario {
             }
         }
 
-        // Récupération : révocation de l'administrateur compromis par les deux autres.
         self.sim.revoke(ADMIN0, &admin2_key, Hlc::from_raw(0))?;
         self.settle()?;
         let mid_frame = signed_state_frame(
@@ -498,7 +614,7 @@ impl Scenario {
         let mid_mark = self.sim.trace().len();
         for node in ALL_NODES {
             self.sim
-                .inject(node, ANTI_ENTROPY_LINK, NodeId([0; 32]), mid_frame.clone())?;
+                .inject(node, INJECTION_LINK, NodeId([0; 32]), mid_frame.clone())?;
         }
         let mid_accepted = self.sim.trace().get(mid_mark..).is_some_and(|entries| {
             entries.iter().any(|entry| {
@@ -518,23 +634,38 @@ impl Scenario {
         }
         self.sim.revoke(ADMIN1, &admin2_key, Hlc::from_raw(0))?;
         self.settle()?;
-        tracked.push((W1, self.expect_restored_write(W1, &g1, "v2")?));
-        tracked.push((W2, self.expect_restored_write(W2, &g2, "w2-v2")?));
-        tracked.push((W3, self.expect_restored_write(W3, &g3, "w3-v2")?));
-        tracked.push((W2, self.expect_restored_write(W2, &part, "part-merge")?));
+        let op = self.expect_restored_write(W1, &g1, "v2")?;
+        self.plan.tracked.push((W1, op));
+        let op = self.expect_restored_write(W2, &g2, "w2-v2")?;
+        self.plan.tracked.push((W2, op));
+        let op = self.expect_restored_write(W3, &g3, "w3-v2")?;
+        self.plan.tracked.push((W3, op));
+        let op = self.expect_restored_write(W2, &part, "part-merge")?;
+        self.plan.tracked.push((W2, op));
         self.settle()?;
-        self.expect_secured(&tracked)?;
+        self.expect_secured()?;
+        self.reject_lossless_outside_partition()
+    }
 
-        // Séquence 4 : écritures post-horizon puis retrait ACL du préfixe c50/state.
-        for (index, entity) in c50.iter().enumerate().skip(6) {
+    fn seq4_acl_retraction(&mut self) -> Result<(), GovernanceError> {
+        let c50 = self.plan.c50.clone();
+        let q0 = self.plan.q0.clone();
+        let q1 = self.plan.q1.clone();
+        let leaf_key = self.plan.leaf_key;
+        let p_c50 = self.plan.p_c50.clone();
+        let horizon = self.plan.c50_horizon;
+
+        for (index, entity_name) in c50.iter().enumerate().skip(6) {
             let text = format!("post-{index}");
-            let id = self.expect_write(LEAF, entity, &text)?;
-            tracked.push((LEAF, id));
+            let op = self.expect_write(LEAF, entity_name, &text)?;
+            self.plan.tracked.push((LEAF, op));
         }
-        let p5_post = self.expect_write(LEAF, &c50[5], "post-5")?;
-        tracked.push((LEAF, p5_post));
-        tracked.push((LEAF, self.expect_write(LEAF, &q0, "keep-0")?));
-        tracked.push((LEAF, self.expect_write(LEAF, &q1, "keep-1")?));
+        let op = self.expect_write(LEAF, &c50[5], "post-5")?;
+        self.plan.tracked.push((LEAF, op));
+        let op = self.expect_write(LEAF, &q0, "keep-0")?;
+        self.plan.tracked.push((LEAF, op));
+        let op = self.expect_write(LEAF, &q1, "keep-1")?;
+        self.plan.tracked.push((LEAF, op));
         self.settle()?;
         for node in HONEST_NODES {
             for (entity, value) in [
@@ -564,8 +695,7 @@ impl Scenario {
             .into());
         }
         let before_revoke = self.sim.trace().len();
-        self.sim
-            .revoke_acl(ADMIN1, &leaf_key, &p_c50, c50_horizon)?;
+        self.sim.revoke_acl(ADMIN1, &leaf_key, &p_c50, horizon)?;
         let retraction =
             inserted_after(&self.sim, ADMIN1, before_revoke).ok_or(SimError::NoSuchNode(ADMIN1))?;
         let op = self
@@ -575,9 +705,9 @@ impl Scenario {
             .store()
             .get(&retraction)?
             .ok_or(SimError::NoSuchNode(ADMIN1))?;
-        let frame = encode_envelope_frame(&op.to_envelope(), INJECTION_BUDGET)?;
+        let frame = encode_envelope_frame(&op.to_envelope(), INJECTED_FRAME_BUDGET)?;
         self.sim
-            .inject(LEAF, ANTI_ENTROPY_LINK, NodeId([0; 32]), frame)?;
+            .inject(LEAF, INJECTION_LINK, NodeId([0; 32]), frame)?;
         let awaiting = self
             .sim
             .engine(LEAF)
@@ -617,12 +747,17 @@ impl Scenario {
             .into());
         }
         self.expect_refused(LEAF, &c50[0], "acl-retracted")?;
-        tracked.push((LEAF, self.expect_write(LEAF, &q0, "keep-0b")?));
+        let op = self.expect_write(LEAF, &q0, "keep-0b")?;
+        self.plan.tracked.push((LEAF, op));
         self.settle()?;
-        self.expect_secured(&tracked)?;
-        self.convergence_ticks = self.ticks;
+        self.expect_secured()?;
+        self.reject_lossless_outside_partition()
+    }
 
-        // Séquence 5 : équivoque et bombe de branches sur le nœud feuille classe 0.
+    fn seq5_branch_bomb_and_verify(&mut self) -> Result<(), GovernanceError> {
+        let bomb = self.plan.bomb.clone();
+        let captured = external_signer(self.seed, CAPTURED_TAG);
+        let captured_key = self.plan.captured_key;
         let branches = 20 + (self.seed % 21);
         let bomb_mark = self.sim.trace().len();
         for offset in 1..=branches {
@@ -636,9 +771,9 @@ impl Scenario {
                 Priority::Routine,
                 payload,
             )?;
-            let frame = encode_envelope_frame(&seal(&op, &captured)?, INJECTION_BUDGET)?;
+            let frame = encode_envelope_frame(&seal(&op, &captured)?, FRAME_BUDGET)?;
             self.sim
-                .inject(LEAF, ANTI_ENTROPY_LINK, NodeId([0; 32]), frame)?;
+                .inject(LEAF, INJECTION_LINK, NodeId([0; 32]), frame)?;
             self.sim.tick(LEAF)?;
         }
         let ceiling = EngineConfig::class_0().max_heads_per_author.get();
@@ -697,9 +832,13 @@ impl Scenario {
             return Err(GovernanceInvariant::MissingEquivocationProof.into());
         }
 
-        // Vérifications finales d'état et d'empreinte.
         for node in ALL_NODES {
-            for entity in [&ghost_a, &ghost_b, &ghost_mid, &ghost_late] {
+            for entity in [
+                &self.plan.ghost_a,
+                &self.plan.ghost_b,
+                &self.plan.ghost_mid,
+                &self.plan.ghost_late,
+            ] {
                 if self.sim.published_state(node, entity).is_some() {
                     return Err(GovernanceInvariant::GhostPublished {
                         node,
@@ -709,28 +848,17 @@ impl Scenario {
                 }
             }
         }
-        for node in HONEST_NODES {
-            for entity in &c50[6..] {
-                if self.sim.published_state(node, entity).is_some() {
-                    return Err(GovernanceInvariant::PostHorizonPublished {
-                        node,
-                        entity: entity.clone(),
-                    }
-                    .into());
-                }
-            }
-        }
-        let mut expected: Vec<(EntityName, &[u8])> = vec![
-            (g1.clone(), b"v2"),
-            (g2.clone(), b"w2-v2"),
-            (g3.clone(), b"w3-v2"),
-            (part.clone(), b"part-merge"),
-            (e0.clone(), b"before-expiry"),
-            (e1.clone(), b"after-renewal"),
-            (lock1.clone(), b"lock1-ok"),
-            (c51_probe.clone(), b"lock2-ok"),
-            (q0.clone(), b"keep-0b"),
-            (q1.clone(), b"keep-1"),
+        let mut expected: Vec<(EntityName, &'static [u8])> = vec![
+            (self.plan.g1.clone(), b"v2"),
+            (self.plan.g2.clone(), b"w2-v2"),
+            (self.plan.g3.clone(), b"w3-v2"),
+            (self.plan.part.clone(), b"part-merge"),
+            (self.plan.e0.clone(), b"before-expiry"),
+            (self.plan.e1.clone(), b"after-renewal"),
+            (self.plan.lock1.clone(), b"lock1-ok"),
+            (self.plan.c51_probe.clone(), b"lock2-ok"),
+            (self.plan.q0.clone(), b"keep-0b"),
+            (self.plan.q1.clone(), b"keep-1"),
         ];
         for (index, value) in [
             b"pre-0".as_slice(),
@@ -743,9 +871,8 @@ impl Scenario {
         .iter()
         .enumerate()
         {
-            expected.push((c50[index].clone(), value));
+            expected.push((self.plan.c50[index].clone(), value));
         }
-        let reference = ADMIN0;
         for node in HONEST_NODES {
             for (entity, value) in &expected {
                 if self.sim.published_state(node, entity) != Some(*value) {
@@ -755,18 +882,9 @@ impl Scenario {
                     }
                     .into());
                 }
-                if self.sim.published_state(reference, entity) != Some(*value) {
-                    return Err(GovernanceInvariant::StateDiverged {
-                        node: reference,
-                        entity: entity.clone(),
-                    }
-                    .into());
-                }
             }
-            for entity in &c50[6..] {
-                if self.sim.published_state(node, entity).is_some()
-                    || self.sim.published_state(reference, entity).is_some()
-                {
+            for entity in &self.plan.c50[6..] {
+                if self.sim.published_state(node, entity).is_some() {
                     return Err(GovernanceInvariant::PostHorizonPublished {
                         node,
                         entity: entity.clone(),
@@ -777,14 +895,14 @@ impl Scenario {
         }
 
         let late_frame = signed_state_frame(
-            &ghost,
-            &ghost_late,
+            &self.plan.ghost,
+            &self.plan.ghost_late,
             Hlc::from_raw(self.sim.now().0 << 16),
             "ghost-late",
         )?;
         let mark = self.sim.trace().len();
         self.sim
-            .inject(W1, ANTI_ENTROPY_LINK, NodeId([0; 32]), late_frame)?;
+            .inject(W1, INJECTION_LINK, NodeId([0; 32]), late_frame)?;
         let refused_late = self.sim.trace().get(mark..).is_some_and(|entries| {
             entries.iter().any(|entry| {
                 matches!(
@@ -814,10 +932,39 @@ impl Scenario {
         Ok(())
     }
 
-    fn summary(&self) -> Result<GovernanceSummary, GovernanceError> {
+    fn assert_converged_known(&self) -> Result<(), GovernanceError> {
+        let reference = self.registry_ops(ADMIN0)?;
+        let mut diverged = 0_usize;
+        for node in ALL_NODES {
+            if self.registry_ops(node)? != reference {
+                diverged = diverged.saturating_add(1);
+            }
+        }
+        if diverged > 0 {
+            return Err(GovernanceInvariant::RegistryOpsDiverged { nodes: diverged }.into());
+        }
+        let entities = self.plan.all_entities();
+        for node in ALL_NODES {
+            for entity in &entities {
+                if self.sim.published_state(node, entity)
+                    != self.sim.published_state(ADMIN0, entity)
+                {
+                    return Err(GovernanceInvariant::StateDiverged {
+                        node,
+                        entity: entity.clone(),
+                    }
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn summary(&self) -> GovernanceSummary {
         let mut frames_sent = 0_u64;
         let mut frames_lost = 0_u64;
         let mut frames_delivered = 0_u64;
+        let mut injected_frames = 0_u64;
         let mut equivocation_proofs = 0_u64;
         let mut too_many_heads_refusals = 0_u64;
         for entry in self.sim.trace() {
@@ -826,6 +973,9 @@ impl Scenario {
                 TraceEntry::Lost { .. } => {
                     frames_sent = frames_sent.saturating_add(1);
                     frames_lost = frames_lost.saturating_add(1);
+                }
+                TraceEntry::Delivered { link, .. } if *link == INJECTION_LINK => {
+                    injected_frames = injected_frames.saturating_add(1);
                 }
                 TraceEntry::Delivered { .. } => {
                     frames_delivered = frames_delivered.saturating_add(1);
@@ -840,38 +990,28 @@ impl Scenario {
                 _ => {}
             }
         }
-        Ok(GovernanceSummary {
+        GovernanceSummary {
             seed: self.seed,
             loss_permille: self.loss,
             frames_sent,
             frames_lost,
             frames_delivered,
+            injected_frames,
             anti_entropy_frames: self.anti_entropy_frames,
-            ticks_to_convergence: self.convergence_ticks,
+            reconnection_ticks: self.reconnection_ticks,
+            total_ticks: self.total_ticks,
             equivocation_proofs,
             too_many_heads_refusals,
-        })
+        }
     }
 
     fn key(&self, node: usize) -> Result<PublicKey, GovernanceError> {
         self.sim.key(node).ok_or(SimError::NoSuchNode(node).into())
     }
 
-    fn pump(&mut self, duration_ms: u64) -> Result<(), GovernanceError> {
-        let target = self.sim.now().0.saturating_add(duration_ms);
-        while self.sim.now().0 < target {
-            let next = self.sim.now().0.saturating_add(TICK_STEP_MS).min(target);
-            self.sim.run_until(UnixMillis(next))?;
-            self.sim.tick_all()?;
-            self.ticks = self.ticks.saturating_add(1);
-        }
-        Ok(())
-    }
-
     fn advance_to(&mut self, until_ms: u64) -> Result<(), GovernanceError> {
-        let now = self.sim.now().0;
-        if now < until_ms {
-            self.pump(until_ms.saturating_sub(now))?;
+        if self.sim.now().0 < until_ms {
+            self.sim.run_until(UnixMillis(until_ms))?;
         }
         Ok(())
     }
@@ -889,40 +1029,9 @@ impl Scenario {
             let next = self.sim.now().0.saturating_add(TICK_STEP_MS).min(deadline);
             self.sim.run_until(UnixMillis(next))?;
             self.sim.tick_all()?;
-            self.ticks = self.ticks.saturating_add(1);
+            self.total_ticks = self.total_ticks.saturating_add(1);
         }
         Ok(predicate(&self.sim))
-    }
-
-    fn pump_until_registry_equal(
-        &mut self,
-        nodes: &[usize],
-        max_ms: u64,
-    ) -> Result<bool, GovernanceError> {
-        let Some(&first) = nodes.first() else {
-            return Ok(true);
-        };
-        let deadline = self.sim.now().0.saturating_add(max_ms);
-        loop {
-            let reference = self.registry_ops(first)?;
-            let mut equal = true;
-            for &node in nodes {
-                if self.registry_ops(node)? != reference {
-                    equal = false;
-                    break;
-                }
-            }
-            if equal {
-                return Ok(true);
-            }
-            if self.sim.now().0 >= deadline {
-                return Ok(false);
-            }
-            let next = self.sim.now().0.saturating_add(TICK_STEP_MS).min(deadline);
-            self.sim.run_until(UnixMillis(next))?;
-            self.sim.tick_all()?;
-            self.ticks = self.ticks.saturating_add(1);
-        }
     }
 
     fn anti_entropy(&mut self, nodes: &[usize]) -> Result<u64, GovernanceError> {
@@ -933,16 +1042,97 @@ impl Scenario {
 
     fn settle(&mut self) -> Result<(), GovernanceError> {
         for _ in 0..SETTLE_ROUNDS {
-            self.anti_entropy(&ALL_NODES)?;
-            let settled = self.pump_until(SETTLE_MAX_MS, all_settled)?;
-            if settled {
-                let extra = self.anti_entropy(&ALL_NODES)?;
-                if extra == 0 && all_settled(&self.sim) {
-                    return Ok(());
+            let mut ready = false;
+            let deadline = self.sim.now().0.saturating_add(NETWORK_WINDOW_MS);
+            loop {
+                if all_settled(&self.sim) || self.is_converged()? {
+                    ready = true;
+                    break;
                 }
+                if self.sim.now().0 >= deadline {
+                    break;
+                }
+                let next = self.sim.now().0.saturating_add(TICK_STEP_MS).min(deadline);
+                self.sim.run_until(UnixMillis(next))?;
+                self.sim.tick_all()?;
+                self.total_ticks = self.total_ticks.saturating_add(1);
+            }
+            if !ready {
+                ready = all_settled(&self.sim) || self.is_converged()?;
+            }
+            let injected = self.anti_entropy(&ALL_NODES)?;
+            if injected == 0 && ready {
+                return Ok(());
             }
         }
         Err(GovernanceInvariant::NotSettled.into())
+    }
+
+    fn settle_subset(&mut self, nodes: &[usize]) -> Result<(), GovernanceError> {
+        let predicate = |sim: &Simulation| all_settled_nodes(sim, nodes);
+        for _ in 0..SETTLE_ROUNDS {
+            let quiet = self.pump_until(NETWORK_WINDOW_MS, predicate)?;
+            let injected = self.anti_entropy(nodes)?;
+            if injected == 0 && quiet {
+                return Ok(());
+            }
+        }
+        Err(GovernanceInvariant::NotSettled.into())
+    }
+
+    fn is_converged(&self) -> Result<bool, GovernanceError> {
+        let reference = self.registry_ops(ADMIN0)?;
+        for node in ALL_NODES {
+            if self.registry_ops(node)? != reference {
+                return Ok(false);
+            }
+            let engine = self.sim.engine(node).ok_or(SimError::NoSuchNode(node))?;
+            if engine.awaiting_recalc() != 0 {
+                return Ok(false);
+            }
+        }
+        let entities = self.plan.all_entities();
+        for node in ALL_NODES {
+            for entity in &entities {
+                if self.sim.published_state(node, entity)
+                    != self.sim.published_state(ADMIN0, entity)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        for &(node, op) in &self.plan.tracked {
+            if !self
+                .sim
+                .engine(node)
+                .is_some_and(|engine| engine.is_secured(&op))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn reject_lossless_injections(&self) -> Result<(), GovernanceError> {
+        if self.loss == 0 && self.anti_entropy_frames != 0 {
+            return Err(GovernanceInvariant::LosslessAntiEntropy {
+                injected: self.anti_entropy_frames,
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    fn reject_lossless_outside_partition(&self) -> Result<(), GovernanceError> {
+        if self.loss == 0 {
+            let injected = self
+                .anti_entropy_frames
+                .saturating_sub(self.partition_anti_entropy);
+            if injected != 0 {
+                return Err(GovernanceInvariant::LosslessAntiEntropy { injected }.into());
+            }
+        }
+        Ok(())
     }
 
     fn expect_write(
@@ -1001,8 +1191,8 @@ impl Scenario {
         }
     }
 
-    fn expect_secured(&self, tracked: &[(usize, OpId)]) -> Result<(), GovernanceError> {
-        for &(node, op) in tracked {
+    fn expect_secured(&self) -> Result<(), GovernanceError> {
+        for &(node, op) in &self.plan.tracked {
             let secured = self
                 .sim
                 .engine(node)
@@ -1114,10 +1304,7 @@ fn signed_state_frame(
         Priority::Routine,
         state_payload(value)?,
     )?;
-    Ok(encode_envelope_frame(
-        &seal(&op, signer)?,
-        INJECTION_BUDGET,
-    )?)
+    Ok(encode_envelope_frame(&seal(&op, signer)?, FRAME_BUDGET)?)
 }
 
 fn inserted_since(
@@ -1153,7 +1340,11 @@ fn inserted_after(sim: &Simulation, node: usize, before: usize) -> Option<OpId> 
 }
 
 fn all_settled(sim: &Simulation) -> bool {
-    ALL_NODES.iter().all(|&node| {
+    all_settled_nodes(sim, &ALL_NODES)
+}
+
+fn all_settled_nodes(sim: &Simulation, nodes: &[usize]) -> bool {
+    nodes.iter().all(|&node| {
         sim.engine(node)
             .is_some_and(|engine| engine.awaiting_recalc() == 0 && engine.next_deadline().is_none())
     })
@@ -1198,8 +1389,8 @@ fn anti_entropy(sim: &mut Simulation, nodes: &[usize]) -> Result<u64, Governance
                 continue;
             }
             if let Some(op) = ops.get(id) {
-                let frame = encode_envelope_frame(&op.to_envelope(), INJECTION_BUDGET)?;
-                sim.inject(target, ANTI_ENTROPY_LINK, NodeId([0; 32]), frame)?;
+                let frame = encode_envelope_frame(&op.to_envelope(), INJECTED_FRAME_BUDGET)?;
+                sim.inject(target, INJECTION_LINK, NodeId([0; 32]), frame)?;
                 injected = injected.saturating_add(1);
             }
         }

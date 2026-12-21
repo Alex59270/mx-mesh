@@ -38,8 +38,20 @@ fn governance_scenario_converges_without_loss_on_30_seeds() {
         );
         assert!(summary.frames_sent > 0, "graine {seed} : aucune trame");
         assert!(
-            summary.ticks_to_convergence > 0,
+            summary.reconnection_ticks > 0,
             "graine {seed} : aucun tick de convergence"
+        );
+        assert!(
+            summary.total_ticks >= summary.reconnection_ticks,
+            "graine {seed} : ticks totaux inférieurs aux ticks de reconnexion"
+        );
+        assert!(
+            summary.injected_frames >= summary.anti_entropy_frames,
+            "graine {seed} : injections incohérentes"
+        );
+        assert!(
+            summary.frames_delivered > summary.anti_entropy_frames.saturating_mul(2),
+            "graine {seed} : les liens doivent livrer la majorité des trames"
         );
         assert!(
             summary.equivocation_proofs >= 1,
@@ -65,6 +77,14 @@ fn governance_scenario_converges_with_10_to_30_percent_loss_on_30_seeds() {
             .unwrap_or_else(|error| panic!("graine {seed} (perte {loss} pour mille) : {error}"));
         assert_eq!(summary.loss_permille, loss, "graine {seed}");
         total_lost = total_lost.saturating_add(summary.frames_lost);
+        assert!(
+            summary.reconnection_ticks > 0,
+            "graine {seed} : aucun tick de convergence"
+        );
+        assert!(
+            summary.frames_delivered > summary.anti_entropy_frames.saturating_mul(2),
+            "graine {seed} : le réseau doit livrer la majorité des trames"
+        );
         assert!(
             summary.equivocation_proofs >= 1,
             "graine {seed} : aucune preuve d'équivoque"
