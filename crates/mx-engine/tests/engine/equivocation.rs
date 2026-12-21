@@ -1,5 +1,5 @@
 use mx_core::{EquivocationProof, OpId, Operation, PublicKey, UnixMillis};
-use mx_crypto::{Ed25519Signer, VerifyEquivocation};
+use mx_crypto::{op_id, Ed25519Signer, VerifyEquivocation};
 use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId, Output};
 use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
@@ -210,6 +210,37 @@ fn a_shared_parent_equivocation_is_detected_when_the_first_is_no_longer_a_head()
     assert_eq!(proofs.len(), 1);
     assert_eq!(proofs.first().map(EquivocationProof::verify), Some(Ok(())));
     assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 1);
+}
+
+#[test]
+fn the_proof_is_ordered_by_op_id_whichever_operation_arrives_first() {
+    let first = root(REFERENCE_SEED, STATE, 1, 1);
+    let second = root(REFERENCE_SEED, STATE, 2, 2);
+    let (low, high) = if op_id(&first) < op_id(&second) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+
+    let mut engine = node();
+    let early = receive(&mut engine, &low, REFERENCE_SEED);
+    assert!(equivocation_proofs(&early).is_empty());
+    let output = receive(&mut engine, &high, REFERENCE_SEED);
+    let proofs = equivocation_proofs(&output);
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(proofs.first().map(EquivocationProof::op_a), Some(&low));
+    assert_eq!(proofs.first().map(EquivocationProof::op_b), Some(&high));
+    assert_eq!(proofs.first().map(EquivocationProof::verify), Some(Ok(())));
+
+    let mut engine = node();
+    let early = receive(&mut engine, &high, REFERENCE_SEED);
+    assert!(equivocation_proofs(&early).is_empty());
+    let output = receive(&mut engine, &low, REFERENCE_SEED);
+    let proofs = equivocation_proofs(&output);
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(proofs.first().map(EquivocationProof::op_a), Some(&low));
+    assert_eq!(proofs.first().map(EquivocationProof::op_b), Some(&high));
+    assert_eq!(proofs.first().map(EquivocationProof::verify), Some(Ok(())));
 }
 
 #[test]

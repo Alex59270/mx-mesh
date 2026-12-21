@@ -1,6 +1,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::num::NonZeroUsize;
 
 use mx_core::{
@@ -1735,9 +1736,6 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             return Ok(());
         };
         for other_id in self.store.entity_ops(entity)? {
-            if other_id == id {
-                continue;
-            }
             let Some(other) = self.store.get(&other_id)? else {
                 continue;
             };
@@ -1745,21 +1743,17 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             {
                 continue;
             }
-            let proof = if id < other_id {
-                EquivocationProof::new(
-                    held.op().clone(),
-                    held.attestation().clone(),
-                    other.op().clone(),
-                    other.attestation().clone(),
-                )
-            } else {
-                EquivocationProof::new(
-                    other.op().clone(),
-                    other.attestation().clone(),
-                    held.op().clone(),
-                    held.attestation().clone(),
-                )
+            let (first, second) = match id.cmp(&other_id) {
+                Ordering::Less => (&held, &other),
+                Ordering::Greater => (&other, &held),
+                Ordering::Equal => continue,
             };
+            let proof = EquivocationProof::new(
+                first.op().clone(),
+                first.attestation().clone(),
+                second.op().clone(),
+                second.attestation().clone(),
+            );
             self.reported_equivocations.insert((author, entity.clone()));
             let count = self.equivocations.entry(author).or_insert(0);
             *count = count.saturating_add(1);

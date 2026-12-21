@@ -275,6 +275,51 @@ fn a_non_canonical_order_is_rejected() {
     ));
 }
 
+fn tampered_unit(attestation: &Attestation) -> Attestation {
+    let Attestation::Unit(signature) = attestation else {
+        panic!("attestation unitaire attendue");
+    };
+    let mut tampered = *signature;
+    tampered.0[0] ^= 0x01;
+    Attestation::Unit(tampered)
+}
+
+fn tampered_batch(attestation: &Attestation) -> Attestation {
+    let Attestation::BatchProof {
+        position,
+        batch_size,
+        siblings,
+        mut root_signature,
+    } = attestation.clone()
+    else {
+        panic!("preuve de lot attendue");
+    };
+    root_signature.0[0] ^= 0x01;
+    Attestation::BatchProof {
+        position,
+        batch_size,
+        siblings,
+        root_signature,
+    }
+}
+
+fn malformed_batch(attestation: &Attestation) -> Attestation {
+    let Attestation::BatchProof {
+        siblings,
+        root_signature,
+        ..
+    } = attestation.clone()
+    else {
+        panic!("preuve de lot attendue");
+    };
+    Attestation::BatchProof {
+        position: 0,
+        batch_size: 3,
+        siblings,
+        root_signature,
+    }
+}
+
 #[test]
 fn an_invalid_signature_or_inclusion_proof_is_rejected() {
     let alice = signer(1);
@@ -282,26 +327,31 @@ fn an_invalid_signature_or_inclusion_proof_is_rejected() {
     let a = state_payload(STATE, author, 1, Vec::new(), 1);
     let b = state_payload(STATE, author, 2, Vec::new(), 2);
 
-    let mut proof = proof_of(
+    let unit_proof = proof_of(
         &a,
         unit_attestation(&a, &alice),
         &b,
         unit_attestation(&b, &alice),
     );
-    if let Attestation::Unit(signature) = proof.attestation_b().clone() {
-        let mut tampered = signature;
-        tampered.0[0] ^= 0x01;
-        proof = EquivocationProof::new(
-            proof.op_a().clone(),
-            proof.attestation_a().clone(),
-            proof.op_b().clone(),
-            Attestation::Unit(tampered),
+    for proof in [
+        EquivocationProof::new(
+            unit_proof.op_a().clone(),
+            tampered_unit(unit_proof.attestation_a()),
+            unit_proof.op_b().clone(),
+            unit_proof.attestation_b().clone(),
+        ),
+        EquivocationProof::new(
+            unit_proof.op_a().clone(),
+            unit_proof.attestation_a().clone(),
+            unit_proof.op_b().clone(),
+            tampered_unit(unit_proof.attestation_b()),
+        ),
+    ] {
+        assert_eq!(
+            proof.verify(),
+            Err(EquivocationVerifyError::InvalidSignature)
         );
     }
-    assert_eq!(
-        proof.verify(),
-        Err(EquivocationVerifyError::InvalidSignature)
-    );
 
     let roots = vec![a.clone(), b.clone()];
     let batch_proof = proof_of(
@@ -310,51 +360,48 @@ fn an_invalid_signature_or_inclusion_proof_is_rejected() {
         &b,
         batch_attestation(&roots, 1, &alice),
     );
-    let Attestation::BatchProof {
-        position,
-        batch_size,
-        siblings,
-        mut root_signature,
-    } = batch_proof.attestation_b().clone()
-    else {
-        panic!("preuve de lot attendue");
-    };
-    root_signature.0[0] ^= 0x01;
-    let tampered = EquivocationProof::new(
-        batch_proof.op_a().clone(),
-        batch_proof.attestation_a().clone(),
-        batch_proof.op_b().clone(),
-        Attestation::BatchProof {
-            position,
-            batch_size,
-            siblings: siblings.clone(),
-            root_signature,
-        },
-    );
-    assert_eq!(
-        tampered.verify(),
-        Err(EquivocationVerifyError::InvalidSignature)
-    );
-
-    let malformed = EquivocationProof::new(
-        batch_proof.op_a().clone(),
-        batch_proof.attestation_a().clone(),
-        batch_proof.op_b().clone(),
-        Attestation::BatchProof {
-            position: 0,
-            batch_size: 3,
-            siblings,
-            root_signature,
-        },
-    );
-    assert_eq!(
-        malformed.verify(),
-        Err(EquivocationVerifyError::InvalidProof {
-            position: 0,
-            batch_size: 3,
-            siblings: 1,
-        })
-    );
+    for proof in [
+        EquivocationProof::new(
+            batch_proof.op_a().clone(),
+            tampered_batch(batch_proof.attestation_a()),
+            batch_proof.op_b().clone(),
+            batch_proof.attestation_b().clone(),
+        ),
+        EquivocationProof::new(
+            batch_proof.op_a().clone(),
+            batch_proof.attestation_a().clone(),
+            batch_proof.op_b().clone(),
+            tampered_batch(batch_proof.attestation_b()),
+        ),
+    ] {
+        assert_eq!(
+            proof.verify(),
+            Err(EquivocationVerifyError::InvalidSignature)
+        );
+    }
+    for proof in [
+        EquivocationProof::new(
+            batch_proof.op_a().clone(),
+            malformed_batch(batch_proof.attestation_a()),
+            batch_proof.op_b().clone(),
+            batch_proof.attestation_b().clone(),
+        ),
+        EquivocationProof::new(
+            batch_proof.op_a().clone(),
+            batch_proof.attestation_a().clone(),
+            batch_proof.op_b().clone(),
+            malformed_batch(batch_proof.attestation_b()),
+        ),
+    ] {
+        assert_eq!(
+            proof.verify(),
+            Err(EquivocationVerifyError::InvalidProof {
+                position: 0,
+                batch_size: 3,
+                siblings: 1,
+            })
+        );
+    }
 
     let invalid_key = PublicKey([0xff; 32]);
     let k1 = state_payload(STATE, invalid_key, 1, Vec::new(), 1);

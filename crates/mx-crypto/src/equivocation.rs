@@ -1,3 +1,5 @@
+use core::cmp::Ordering;
+
 use mx_core::{Attestation, DataClass, EquivocationError, EquivocationProof, OpId, Operation};
 
 use crate::batch::root_message;
@@ -70,8 +72,15 @@ fn check_invariants(
     id_a: OpId,
     id_b: OpId,
 ) -> Result<(), EquivocationError> {
-    if op_a == op_b || id_a == id_b {
-        return Err(EquivocationError::IdenticalOps);
+    match id_a.cmp(&id_b) {
+        Ordering::Equal => return Err(EquivocationError::IdenticalOps),
+        Ordering::Greater => {
+            return Err(EquivocationError::NotCanonicalOrder {
+                first: id_a,
+                other: id_b,
+            });
+        }
+        Ordering::Less => {}
     }
     if op_a.author() != op_b.author() {
         return Err(EquivocationError::AuthorMismatch {
@@ -93,12 +102,6 @@ fn check_invariants(
     }
     if !share_parent_or_double_root(op_a, op_b) {
         return Err(EquivocationError::NoSharedParent);
-    }
-    if id_a > id_b {
-        return Err(EquivocationError::NotCanonicalOrder {
-            first: id_a,
-            other: id_b,
-        });
     }
     Ok(())
 }
