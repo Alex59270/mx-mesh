@@ -2041,3 +2041,158 @@ dominent et restent 45 076 et 171 604 o, inchangées.
 - Mesure d'hôte, journal `MemStore`, entités de 20 opérations, un seul auteur révoqué ; pas de
   mesure sur carte ni avec `redb`, dont le crate reste un squelette en tranche 7a (seul le repli
   par défaut du port `Store` est disponible pour lui).
+
+## Tranche 6 : profil classe 0 sur émulateur Cortex-M4F Renode nRF52840 (D-158, D-160, D-162, D-168, #324)
+
+### Verdict
+
+**Le moteur `mx-engine` (`EngineConfig::class_0()`) compile, se lie et s'exécute sans modification
+du cœur sur Cortex-M4F émulé (`thumbv7em-none-eabihf`, Renode `nRF52840`, 1 Mo Flash, 256 Ko RAM) ;
+avec un journal en RAM (`BTreeStore`), la limite des 256 Ko est atteinte à `12×20` (240 opérations),
+bien avant `64×20` et `256×20`.** Trois constats majeurs ressortent avant le passage sur carte
+(#283) :
+
+- **Moteur, recalcul et pile tiennent dans 256 Ko de RAM** : le moteur hors journal retient
+  **11,0 à 16,2 Ko** (`M_moteur`), le pic du recalcul étalé vaut **20,6 à 26,0 Ko** à `12×20`
+  (`M_recalc`, conforme aux ~25 Ko mesurés sur hôte en #298), et le watermark de pile atteint
+  **17 376 o (17,0 Ko)** sur tous les cas (`stack_overflow = false` avec 32 712 o réservés).
+  L'ensemble moteur + recalcul + pile consomme donc ~55 à 60 Ko de RAM.
+- **Un journal en RAM ne tient pas `64×20` dans 256 Ko** : `BTreeStore` consomme ~730 à 750 o par
+  opération en 32 bits (~20 % de moins que `MemStore` 64 bits sur hôte). Sur un tas de 229 376 o
+  (224 Ko), `12×20` (240 ops) réussit (`M_pic = 217 725 o`), `13×20` (260 ops) sature par OOM
+  pendant le recalcul (`live = 227 604 o`), `64×20` (1 280 ops) sature en admission à
+  **240 / 1 280 ops**, et `256×1` / `256×2` saturent en admission à **160 ops** (plus d'entités
+  distinctes dans les index). Pour tenir `64×20` sur nRF52840 (#283), un journal sur Flash (interne
+  ou QSPI) est indispensable.
+- **Empreinte Flash et limite `256×20`** : le binaire seul (sans corpus, `opt-level = "s"`, LTO,
+  `ed25519-dalek` avec `fast` et `zeroize`) pèse **396 472 o (~387 Ko, 37,8 % de 1 Mo Flash)** ; le
+  corpus `64×20` (254 292 o) porte l'image à 650 800 o (62,1 % de 1 Mo). En revanche, le corpus
+  pré-signé canonique `256×20` pèse **1 015 764 o** à lui seul et fait déborder la Flash interne de
+  1 Mo de **363 704 o** à l'édition de liens.
+- **Pile minimale à prévoir** : le watermark de **17 376 o** montre qu'une pile MCU classique de
+  8 ou 16 Ko déborderait ; prévoir au moins 24 à 32 Ko de pile sur nRF52840.
+
+### Conditions et rejeu
+
+- Commit mesuré : `97d75183f4087277c381819e3daaccc4bc7d1f94` (basé sur `8faf77d`, harnais
+  `tools/mesure-mcu/` hors workspace racine et hors cœur ; aucun fichier sous `crates/` n'est
+  modifié ; `Engine::with_access(..., AllowAll)` comme `scenario.rs` ; ce fichier est mis à jour
+  après).
+- Compilateur et cible : `rustc 1.100.0 (0ef1bc386 2026-11-09)`, cible `thumbv7em-none-eabihf`,
+  profil `release` (`opt-level = "s"`, `lto = true`, `codegen-units = 1`).
+- Émulateur : image Docker `antmicro/renode:latest` (`Renode v1.16.1.16973`, `.NET 8.0.25`),
+  plateforme standard `platforms/cpus/nrf52840.repl` (Cortex-M4F, Flash 1 Mo à `0x0000_0000`, RAM
+  256 Ko à `0x2000_0000`, sortie série `UARTE0` EasyDMA à `0x4000_2000`).
+- Partition RAM du firmware : `.bss` hors tas = 56 o, `.data` = 0 o, tas statique
+  `linked_list_allocator` = **229 376 o** (224 Ko), pile réservée = **32 712 o** (31,9 Ko), peinte
+  au démarrage avec la sentinelle `0xA5A5_5A5A` puis balayée en fin de passe (ou dans le
+  `panic_handler` en cas d'OOM, sans allocation, avant émission de `END_BENCH` sur UART0).
+- Corpus pré-signé : généré sur l'hôte (`mcu-gen gen-corpus`, même scénario `RoundRobin` que
+  `scenario.rs` : registre LWW, contenu 16 o, rafales de 16 trames, révocation à horizon qui garde
+  la première opération de chaque entité, recalcul étalé à 8 entités/`Tick`) et embarqué en lecture
+  seule dans `.rodata`. Le moteur reçoit un `CountingSigner` factice et ne signe aucune opération
+  (`sign_calls = 0` vérifié sur toutes les passes réussies). Il continue de vérifier les signatures
+  des trames reçues (`verify_strict`), aucun comportement du cœur n'étant altéré.
+- Rejeu (Windows PowerShell et POSIX/Git Bash) :
+  - `powershell -File scripts/mesures-mcu.ps1`
+  - `sh scripts/mesures-mcu.sh`
+  - Variables : `MX_CASES` (`"8x20 11x20 12x20 13x20 64x1 64x20 256x1 256x20"`), `MX_SEED` (`1`),
+    `MX_HEAP_BYTES` (`229376`), `MX_RENODE_IMAGE` (`antmicro/renode:latest`).
+  - Les résultats sont écrits dans `target/mesures/mcu/resultats.txt`.
+
+### Empreinte statique Flash / RAM / pile (ELF32 Cortex-M4F, `nRF52840`)
+
+Tailles extraites du binaire ELF par `mcu-gen elf-size` (`ram_total = 262 144 o`, `.data = 0 o`,
+`.bss = 229 432 o` dont 229 376 o de tas et 56 o de compteurs, `stack_reserved = 32 712 o`).
+
+| cas | corpus Flash (o) | `.text` + vecteurs (o) | `.rodata` totale (o) | Flash totale (o) | part de 1 Mo | statut lien |
+|---|---|---|---|---|---|---|
+| firmware seul (déduit) | 0 | 381 284 | 15 188 | 396 472 | 37,8 % | OK |
+| `64×1` | 11 092 | 381 264 | 26 280 | 407 544 | 38,9 % | OK |
+| `8×20` | 32 196 | 381 284 | 47 384 | 428 668 | 40,9 % | OK |
+| `11×20` | 44 094 | 381 312 | 59 288 | 440 600 | 42,0 % | OK |
+| `12×20` | 48 060 | 381 312 | 63 248 | 444 560 | 42,4 % | OK |
+| `13×20` | 52 026 | 381 324 | 67 216 | 448 540 | 42,8 % | OK |
+| `256×1` | 42 964 | 381 308 | 58 152 | 439 460 | 41,9 % | OK |
+| `256×2` | 94 164 | 381 336 | 109 352 | 490 688 | 46,8 % | OK |
+| `64×20` | 254 292 | 381 320 | 269 480 | 650 800 | 62,1 % | OK |
+| `256×20` | 1 015 764 | — | — | > 1 048 576 | +363 704 o | débordement Flash |
+
+### Tas, watermark de pile et limite mémoire sur Renode `nRF52840` (256 Ko RAM)
+
+Graine `1` (et graines `2` et `3` sur le maximum `12×20`). `sign_calls = 0` et `stack_overflow =
+false` sur tous les cas exécutés. En cas d'OOM, la sortie UART0 reste complète (`END_BENCH`) et
+indique la phase et le nombre exact d'opérations admises avant saturation du tas de 229 376 o.
+
+| cas (graine) | statut | admises | `N_attente` | `M_pic` (o) | `M_stable` (o) | `M_journal` (o) | `M_moteur` (o) | `M_transitoire` (o) | `M_recalc` (o) | pile utilisée (o) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `64×1` (1) | OK | 64 / 64 | 8 | 122 212 | 109 448 | 93 292 | 16 156 | 12 764 | 12 764 | 17 376 |
+| `8×20` (1) | OK | 160 / 160 | 1 | 140 964 | 127 600 | 116 588 | 11 012 | 13 364 | 13 364 | 17 376 |
+| `11×20` (1) | OK | 220 / 220 | 2 | 194 217 | 170 468 | 159 384 | 11 084 | 23 749 | 23 749 | 17 376 |
+| `12×20` (1) | OK (max) | 240 / 240 | 2 | 217 725 | 191 752 | 179 524 | 12 228 | 25 973 | 25 973 | 17 376 |
+| `12×20` (2) | OK (max) | 240 / 240 | 2 | 211 173 | 189 824 | 177 596 | 12 228 | 21 349 | 21 349 | 17 376 |
+| `12×20` (3) | OK (max) | 240 / 240 | 2 | 213 821 | 193 192 | 180 964 | 12 228 | 20 629 | 20 629 | 17 376 |
+| `13×20` (1) | OOM (`revoke`) | 260 / 260 | — | 227 604 | — | — | — | — | — | 17 376 |
+| `64×20` (1) | OOM (`admit`) | 240 / 1 280 | — | 226 025 | — | — | — | — | — | 17 376 |
+| `256×1` (1) | OOM (`admit`) | 160 / 256 | — | 226 464 | — | — | — | — | — | 17 376 |
+| `256×2` (1) | OOM (`admit`) | 160 / 512 | — | 226 464 | — | — | — | — | — | 17 376 |
+| `256×20` (1) | Flash overflow | — | — | — | — | — | — | — | — | — |
+
+Lecture : les trois graines de `12×20` confirment un `M_moteur` exactement constant (**12 228 o**),
+un watermark de pile identique (**17 376 o**), et un `M_recalc` compris entre **20 629 et 25 973 o**
+(variation due au découpage des nœuds `BTreeMap` selon les `OpId`). À `13×20`, les 260 opérations
+entrent en RAM mais le pic de recalcul fait échouer une allocation de 408 o (`heap_free = 1 476 o`,
+fragmentation + reste insuffisant). À `256×2` (préfixe exact des 512 premières opérations de
+`256×20` en ordre `RoundRobin`), l'OOM survient au même rang `160` qu'à `256×1` (`oom_req = 316 o`,
+`heap_free = 2 760 o`).
+
+### Instructions ARM exécutées (émulé, pas carte)
+
+Comptées par le hook symbolique `mx_renode_snapshot_insns` sur `sysbus.cpu ExecutedInstructions` de
+Renode (**émulé, pas carte** : nombre d'instructions Thumb-2 exécutées par l'émulateur, sans modèle
+de pipeline, d'états d'attente Flash ni de cycles réels).
+
+| cas (graine) | admission totale (insns, émulé) | `FrameReceived` révocation (insns, émulé) | pire `Tick` recalcul (insns, émulé) | pire événement révocation (insns, émulé) | révocation totale (insns, émulé) |
+|---|---|---|---|---|---|
+| `64×1` (1) | 126 012 777 | 2 333 651 | 511 954 | 2 333 651 | 6 143 269 |
+| `8×20` (1) | 326 836 502 | 2 204 357 | 1 211 561 | 2 204 357 | 3 416 136 |
+| `11×20` (1) | 656 127 101 | 2 258 572 | 11 210 946 | 11 210 946 | 14 173 894 |
+| `12×20` (1) | 727 626 102 | 2 287 958 | 14 777 085 | 14 777 085 | 17 891 494 |
+| `12×20` (2) | 726 455 027 | 2 281 689 | 15 144 634 | 15 144 634 | 18 317 790 |
+| `12×20` (3) | 731 234 592 | 2 292 293 | 15 062 319 | 15 062 319 | 18 325 739 |
+
+Lecture (émulé, pas carte) : à `8×20`, les 8 entités tiennent dans le cache d'états de classe 0
+(capacité 8), et le `Tick` de recalcul ne coûte que 1,21 M instructions (moins que le
+`FrameReceived` de révocation à 2,20 M, dominé par la vérification Ed25519). Dès `11×20` et `12×20`
+(éviction du cache LRU de 8), la reconstruction hors cache fait bondir le pire `Tick` de recalcul à
+11,2–15,1 M instructions — on retrouve directement sur Cortex-M4 l'effet du cache borné observé sur
+hôte en #241 et #275 (D-160).
+
+### Comparaison aux chiffres hôte (`docs/RESULTATS.md`, #241, #275, #298)
+
+| grandeur / cas | hôte x86_64 (`MemStore`, 64 bits) | Renode `nRF52840` (`BTreeStore`, 32 bits) | écart |
+|---|---|---|---|
+| `8×20` : `M_moteur` | 13 546 o (#241) | 11 012 o | −18,7 % |
+| `8×20` : `M_journal` | 146 572 o (#241) | 116 588 o | −20,5 % |
+| `8×20` : `M_pic` | 178 493 o (#241) | 140 964 o | −21,0 % |
+| `64×1` : `M_moteur` | 20 026 o (#241) | 16 156 o | −19,3 % |
+| `64×1` : `M_journal` | 118 180 o (#241) | 93 292 o | −21,1 % |
+| `M_recalc` hors cache (`12×20` MCU vs `64×20` hôte #298) | 25 365 o (p99 25 733 o) | 20 629–25 973 o (3 graines) | même ordre (~25 Ko) |
+| `64×20` en 256 Ko RAM | 1 325 789 o (`M_pic`, hôte) | OOM à 240 / 1 280 ops | journal RAM trop gros |
+| `N_attente` (`64×1`) | 8 `Tick` | 8 `Tick` | identique |
+
+### Limites de l'émulateur et ce qu'il ne prouve pas
+
+- **Limites du harnais** : le store `BTreeStore` est entièrement en RAM (le stockage Flash réel,
+  `redb` ou journal NOR/QSPI n'est pas encore évalué), un seul auteur est révoqué, et
+  `tools/mesure-mcu` vit hors du workspace principal et de `scripts/ci.sh` (comme
+  `tools/mesure-alloc`, pour isoler l'`unsafe` requis par `GlobalAlloc` et le démarrage bare-metal).
+- **Ce que l'émulateur ne prouve pas** : Renode ne prouve ni le **temps réel** (latence d'horloge,
+  états d'attente Flash, cache d'instructions, interruptions concurrentes, facteur hôte/MCU ×100
+  toujours non mesuré), ni la **radio** (portée, débit, *duty-cycle*, pertes RF), ni la
+  **consommation énergétique** (courant actif, veille profonde, batterie), ni la cohabitation avec
+  une **pile BLE / SoftDevice** (qui occupe une part importante de la Flash et de la RAM sur
+  nRF52840), ni la **crypto MCU réelle** (coût matériel d'Ed25519 et SHA-256, accélérateur
+  CryptoCell CC310). Cette mesure dérisque l'empreinte mémoire et la pile en `no_std + alloc` mais
+  **ne remplace pas #283 et ne permet pas de revendiquer « mesuré sur carte » (D-158, D-160)**.
+  Le périmètre d'usage reste inchangé (D-124).
