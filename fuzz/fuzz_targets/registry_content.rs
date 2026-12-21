@@ -11,24 +11,26 @@ const TARGET: &str = "6171a7afa3e2221c";
 
 fuzz_target!(|data: &[u8]| {
     let signer = Ed25519Signer::from_seed([0xa1; 32]);
-    let op = Operation::new(
-        format!("/t1/_mx/state/key/{TARGET}")
-            .parse()
-            .expect("nom de référence"),
-        Vec::new(),
-        Hlc::from_raw(0),
-        signer.public_key(),
-        Priority::Flash,
-        data.to_vec(),
-    )
-    .expect("state sans parent");
-    let verified = open(seal(&op, &signer).expect("auteur du signataire")).expect("signature");
     let mut registry = Registry::new("t1", [signer.public_key()]).expect("théâtre valide");
-    if registry.admit(&verified).is_ok() {
-        let value = Value::decode(data).expect("un contenu admis se décode");
-        assert_eq!(value.encode().expect("profondeur"), data);
-        let mut merged = registry.clone();
-        merged.merge(&registry).expect("même théâtre et même ancre");
-        assert_eq!(merged, registry);
+    for kind in ["key", "acl"] {
+        let op = Operation::new(
+            format!("/t1/_mx/state/{kind}/{TARGET}")
+                .parse()
+                .expect("nom de référence"),
+            Vec::new(),
+            Hlc::from_raw(0),
+            signer.public_key(),
+            Priority::Flash,
+            data.to_vec(),
+        )
+        .expect("state sans parent");
+        let verified = open(seal(&op, &signer).expect("auteur du signataire")).expect("signature");
+        if registry.admit(&verified).is_ok() {
+            let value = Value::decode(data).expect("un contenu admis se décode");
+            assert_eq!(value.encode().expect("profondeur"), data);
+            let mut merged = registry.clone();
+            merged.merge(&registry).expect("même théâtre et même ancre");
+            assert_eq!(merged, registry);
+        }
     }
 });

@@ -649,10 +649,13 @@ impl Registry {
 
 impl AccessPolicy for Registry {
     fn can_write(&self, author: &PublicKey, entity: &EntityName, hlc: Hlc) -> bool {
-        if entity.theatre() != self.theatre
-            || entity.cell() == RESERVED_CELL
-            || entity.class() == DataClass::Order
-        {
+        if entity.theatre() != self.theatre {
+            return false;
+        }
+        if entity.cell() == RESERVED_CELL {
+            return false;
+        }
+        if entity.class() == DataClass::Order {
             return false;
         }
         if !self.is_authorized(author, hlc) {

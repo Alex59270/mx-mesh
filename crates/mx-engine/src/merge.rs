@@ -217,8 +217,8 @@ impl Merged {
         Ok(())
     }
 
-    /// Recalcule les entités de `author` sans ses écritures au-delà de son horizon de révocation,
-    /// et rend ce qui change pour l'hôte.
+    /// Recalcule les entités de `author` sans ses écritures exclues par un horizon de révocation
+    /// ou un retrait ACL, et rend ce qui change pour l'hôte.
     pub(crate) fn recompute<S: Store, A: AccessPolicy>(
         &mut self,
         store: &S,
@@ -243,8 +243,8 @@ impl Merged {
         Ok(actions)
     }
 
-    /// Ouvre le parcours des entités de `author` ; une révocation antérieure non achevée repart
-    /// du début du journal.
+    /// Ouvre le parcours des entités de `author` ; un retrait antérieur non achevé repart du début
+    /// du journal.
     pub(crate) fn defer_recompute<S: Store>(
         &mut self,
         store: &S,

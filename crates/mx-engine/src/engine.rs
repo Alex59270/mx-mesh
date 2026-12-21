@@ -1910,8 +1910,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         })
     }
 
-    /// Applique une mise à jour du registre ; si elle abaisse l'horizon d'une clé, recalcule les
-    /// entités de cette clé.
+    /// Applique une mise à jour du registre ; si elle fait apparaître ou baisser un horizon de
+    /// révocation ou de retrait ACL, recalcule les entités de la clé cible.
     fn apply_registry(
         &mut self,
         update: Option<RegistryUpdate>,
@@ -1921,7 +1921,6 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             return Ok(());
         };
         let target = match change {
-            RegistryChange::None => return Ok(()),
             RegistryChange::KeyRevoked(author) => {
                 if let Some(horizon) = self.registry.revocation_horizon(&author) {
                     let unsecured = self.custody.on_guardian_revoked(&NodeId(author.0), horizon);
@@ -1946,9 +1945,9 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         }
     }
 
-    /// Vrai si le journal a écarté `op` à cause d'une `obs` révoquée : il ne sait pas retirer cette
-    /// dernière, qui ne compte plus. Sans `obs` dans le journal, ou pour une `obs` plus récente non
-    /// révoquée, rend faux.
+    /// Vrai si le journal a écarté `op` à cause d'une `obs` plus récente qu'un horizon de
+    /// révocation ou un retrait ACL exclut : il ne sait pas retirer cette dernière, qui ne compte
+    /// plus. Sans `obs` dans le journal, ou pour une `obs` plus récente encore autorisée, rend faux.
     fn outranked_only_by_revoked_obs(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
         Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
             let author = held.op().author();
