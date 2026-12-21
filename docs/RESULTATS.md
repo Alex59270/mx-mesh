@@ -2196,3 +2196,356 @@ hôte en #241 et #275 (D-160).
   CryptoCell CC310). Cette mesure dérisque l'empreinte mémoire et la pile en `no_std + alloc` mais
   **ne remplace pas #283 et ne permet pas de revendiquer « mesuré sur carte » (D-158, D-160)**.
   Le périmètre d'usage reste inchangé (D-124).
+
+## Tranche 5b : accès par préfixe, seuil d'administration et équivoque (D-174, D-175, D-176, D-177)
+
+### Verdict
+
+**Périmètre : hôte uniquement (allocateur de comptage x86_64), mesure sur carte MCU `#283` en
+attente (D-158) ; aucune revendication de mesure sur carte ni de mesure sur classe 0 n'en
+découle.** Les trois séries ci-dessous portent sur le commit
+`ea2766322b0dde56715fec4d9b357a4755645dc1`.
+
+**Série 1 — tailles filaires : 39 des 40 lignes tiennent dans 196 o ; une seule ne tient pas.**
+En forme 3, le retrait ACL du préfixe le plus long (`c42/state/track/7f3a`, 20 o) avec un théâtre
+de 8 o (`t1234567`) et le nom complet pèse **200 o** (marge **-4 o**) : il faut le `ShortNameId`
+(**167 o**, marge +29 o) ou le palier 2. L'octroi du même préfixe en nom complet 8 o pèse 190 o
+(marge +6 o). En nom complet, les retraits ACL pèsent exactement `180 + len(préfixe)` o au pire
+cas (théâtre 8 o : 180, 183, 189 et 200 o), ce qui vérifie la formule de D-174 ; en `t1`, 6 o de
+moins (174, 177, 183 et 194 o). En `ShortNameId`, la taille ne dépend plus du théâtre : les
+octrois vont de 137 à 157 o et les retraits de 147 à 167 o. Les enrôlements sans `expires_at`
+pèsent 162 à 168 o en nom complet et 135 o en `ShortNameId` ; avec `expires_at`, +10 o, soit
+**172 à 178 o** en nom complet (marge +18 à +24 o) et 145 o en `ShortNameId`, conformément à
+D-176. La preuve d'équivoque pèse **355 o** (deux racines, 0 parent) et **423 o** (1 parent
+commun) en CBOR canonique, hors fil 200 o ; l'écart de 68 o est la paire de préfixes de parents
+(2 × 34 o).
+
+**Série 2 — évaluation du registre.** `is_authorized` sur une clé autorisée croît avec le nombre
+de clés : 62,5 / 71,3–71,5 / 82,3–83,0 ns en médiane pour 10 / 100 / 1 000 clés. Les écarts
+10→100 (8,8 à 9,1 ns) et 100→1 000 (10,8 à 11,5 ns) dépassent les écarts inter-séances des
+mêmes lignes (0,24 à 0,74 ns) dans les 3 séances ; le p99 suit (68,6–69,5 / 80,6–81,4 /
+88,0–88,6 ns). Le cas d'une clé révoquée reste à 118,3–121,5 ns : son évolution avec N est
+**non tranchée** (écart 10→1 000 de 1,10 à 1,24 ns, inférieur aux écarts inter-séances de
+2,16 ns sur la ligne 10 clés et de 2,04 ns sur la ligne 1 000 clés), mais il coûte 37 à 58 ns
+de plus que le cas autorisé, au-delà de l'écart inter-séances (≤2,50 ns). `can_write` croît
+avec le nombre de règles ACL portées par l'auteur : 1 083,9–1 092,2 / 8 059,0–8 097,0 /
+75 810–76 105 ns en médiane pour 10 / 100 / 1 000 règles (×7,4 puis ×9,4). Les écarts
+10→100 (6 972 à 7 013 ns) et 100→1 000 (67 745 à 68 046 ns) dépassent les écarts
+inter-séances (8,3 à 38 ns puis 295 ns) dans les 3 séances ; l'appel autorisé coûte 187 à
+518 ns de plus que le refus à 10 et 100 règles et 1 695 à 1 930 ns de plus à 1 000 (écarts
+inter-séances ≤295 ns), et environ ×30–37 la ligne de base `AllowAll` (29,6–29,9 ns,
+p99 32,6–34,3 ns). Le `can_write` balaye donc toutes les règles de l'auteur, refus compris.
+
+**Série 2 — recalcul de classe 0.** En `EngineConfig::class_0()`, `M_recalc` **reste borné
+indépendamment du nombre d'entités**, comme après #298 (D-168) : pour 64, 256 et 1 000
+entités × 20 opérations, il vaut en médiane 26 613 / 26 877 / 26 261 o après retrait ACL et
+26 741 / 27 453 / 26 301 o après révocation d'administrateur au seuil `k_admin = 2`
+(p99 de 26 645 à 27 829 o). La variation entre tailles est de 616 o (retrait ACL) et
+1 152 o (révocation d'admin), sans tendance monotone, contre 27 165 → 121 084 o (+93 919 o)
+avant #298 (section #275) ; c'est 1,2 à 1,8 Ko (+5 à +7 %) au-dessus des 24 989–25 669 o de
+#298 (p99 25 709–25 733 o), terme constant de même ordre sans terme linéaire. `M_pic`
+(1 327 963 / 5 246 787 / 20 874 515 o), `M_stable` (1 188 711 / 4 686 135 / 18 495 599 o),
+`M_journal` (1 166 460 / 4 663 164 / 18 472 628 o), `M_moteur` (22 251 / 22 971 / 22 971 o)
+et `M_transitoire` (139 156 / 559 452 / 2 378 916 o) sont identiques entre les deux
+déclencheurs à l'octet près (médianes) : ils ne mesurent que l'admission et le journal.
+`N_attente` vaut 8, 32 et 125 `Tick` dans les 3 séances, identique à #298. Le pire événement
+`T_recalc` vaut en médiane 0,92–0,93 / 0,93–0,95 / 0,98–1,36 ms (retrait ACL) et 0,83–0,84 /
+0,84–0,86 / 0,87–1,08 ms (révocation admin) pour 64 / 256 / 1 000 entités : l'écart 64→256
+(0,004 à 0,022 ms, écart inter-séances 0,01 à 0,02 ms) n'est pas au-dessus de l'écart dans
+les 3 séances, donc **non tranché** ; de même 256→1 000 (0,028 à 0,43 ms contre 0,21 à
+0,38 ms à 1 000 entités), **non tranché**. Les p99 (0,86–1,10 ms à 64/256, 1,02–1,91 ms à
+1 000) sont **non tranchés** de même (écart inter-séances 0,59–0,78 ms à 1 000 entités). En
+revanche, à 64 et 256 entités, le retrait ACL coûte 0,07 à 0,10 ms de plus que la
+révocation d'admin (écarts 0,086 à 0,099 ms, au-delà des 0,01 à 0,02 ms d'écart
+inter-séances) ; à 1 000 entités, l'écart entre déclencheurs est **non tranché** (−0,03 à
++0,29 ms contre 0,38 ms d'écart inter-séances sur la ligne ACL).
+
+**Série 3 — scénario de gouvernance sur 30 graines.** Sans perte, les 30 graines convergent
+avec 2 051 trames émises en médiane (p99 2 067), 24 trames d'anti-entropie (p99 24), 74,5 trames
+injectées (p99 87), 4 `Tick` de reconnexion (p99 4), 25 `Tick` au total (p99 25), 1 preuve
+d'équivoque par graine et 19,5 refus `TooManyHeads` en médiane (p99 32). Avec les pertes de
+`loss_for_seed(graine)` (10 à 30 %), la convergence tient sur les 30 graines : 2 034,5 trames
+émises en médiane (p99 2 248), 346,5 trames perdues (p99 662), 105 trames d'anti-entropie
+(p99 160), 154,5 trames injectées (p99 222), 11 `Tick` de reconnexion (p99 20), 114 `Tick` au
+total (p99 213), toujours 1 preuve d'équivoque par graine et 19,5 refus `TooManyHeads`
+(p99 32). Le nombre de refus `TooManyHeads` ne dépend pas des pertes : la bombe de branches est
+locale au nœud feuille, dont le plafond de classe 0 est 8 têtes par auteur et par entité.
+
+### Grandeurs nommées
+
+Celles de « Tranche 5 : recalcul de révocation étalé en classe 0 » (#275) et « Tranche 5 :
+parcours paginé des entités d'un auteur » (#298) : `T_recalc` (pire événement du déclencheur ou
+d'un `Tick` de recalcul, ms), `N_attente` (`Tick` d'étalement), `M_pic`, `M_stable`,
+`M_journal`, `M_moteur`, `M_transitoire` et `M_recalc` (octets). S'y ajoutent :
+
+- `E_forme3` : taille en octets de l'enveloppe compressée en forme 3 (`CompressedUnit::encode`),
+  jugée contre le plafond de 196 o (D-047) ; `marge = 196 - E_forme3`.
+- `C_equivocation` : taille CBOR canonique de `EquivocationProof::encode`, opérations `state`
+  de contenu 32 o, prise hors fil 200 o.
+- `T_registre` : temps par appel en ns, moyenne d'un lot chronométré d'appels consécutifs
+  (lot de 5 000 pour `is_authorized`, 1 000 / 200 / 20 pour `can_write` à 10 / 100 / 1 000
+  règles, 100 000 pour `AllowAll`), 20 échantillons par graine et 10 graines.
+- Série 3 : les neuf champs de `mx_sim::governance::GovernanceSummary` (`frames_sent`,
+  `frames_delivered`, `frames_lost`, `anti_entropy_frames`, `injected_frames`,
+  `reconnection_ticks`, `total_ticks`, `equivocation_proofs`, `too_many_heads_refusals`).
+
+### Ligne de base
+
+- Série 1 : plafond de 196 o de D-047 (trame de 200 o moins 4 o d'étiquette) et formule de
+  D-174 (`180 + len(préfixe)` o au pire cas). Il n'y a pas de ligne de base instrumentée.
+- Série 2, registre : `AllowAll` pour `can_write` ; registre à 10 clés et 10 règles ACL comme
+  ligne de base des tailles 100 et 1 000. `is_authorized` n'a pas d'équivalent `AllowAll`.
+- Série 2, recalcul : mêmes grandeurs et même protocole que #241 / #298 ; avant #298, `M_recalc`
+  en classe 0 valait 27 165 / 43 981 / 121 084 o pour 64 / 256 / 1 000 entités (section #275),
+  contre 24 989 à 25 733 o après #298. Aucune nouvelle ligne de base n'est instrumentée :
+  `M_recalc` est comparé aux chiffres de #298 et à `EngineConfig::class_0()` seul.
+- Série 3 : il n'y a pas de ligne de base naive ; les invariants du scénario de #332 sont
+  vérifiés par `run_seed`. Les 30 graines sans perte et les 30 graines avec pertes sont
+  comparées entre elles.
+
+### Conditions
+
+- Commit mesuré : `ea2766322b0dde56715fec4d9b357a4755645dc1` (arbre propre ; seul ce fichier est
+  ajouté après, aucun code ne change).
+- Machine : windows x86_64, CPU `Intel(R) Core(TM) i7-14700HX`, 20 cœurs physiques et 28 threads
+  logiques, 14,7 Go de RAM ; `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`. Banc de
+  temps épinglé par `scripts/pin-windows.ps1` (priorité haute, masque `MX_AFFINITY=21845`).
+- Séances : 3 séances complètes, archivées sous `target/mesures/seances-5b/` (non versionné ;
+  chaque séance contient `temps.txt`, `tailles.txt`, `gouvernance.txt` et `memoire.txt`).
+  Les tailles, la synthèse de gouvernance et la mémoire sont déterministes : elles donnent des
+  sorties identiques sur les 3 séances (écart 0).
+- Graines : `MX_SEEDS=10` pour la latence du registre et le recalcul (5 pour 1 000 entités ×
+  20 opérations, comme #241 / #298) ; 30 graines (1 à 30) pour le scénario de gouvernance.
+  Médiane et p99 de la série 2 : rang le plus proche (`ceil(0,5 n)` et `ceil(0,99 n)`), le p99
+  de 10 graines est le maximum ; série 3 : médiane par moyenne des 15e et 16e valeurs, p99 au
+  rang `ceil(0,99 × 30) = 30`, donc le maximum.
+- Série 1 : opérations construites avec `seal` / `seal_verified` puis `compress` (nom complet)
+  ou `compress_short` (`ShortNameId`) ; HLC de référence `0x019b_76da_a800_0000` (2026),
+  expiration à +24 h et horizon à l'HLC de référence, tous codés sur 8 octets CBOR ; graine et
+  horloge sans effet.
+- Série 2, registre : un administrateur dans l'ancre, N clés enrôlées (N = 10, 100, 1 000) et
+  N règles ACL portées par la première clé (`c0000/state` à `c0999/state`), une clé révoquée à
+  l'horizon 0 ; cas autorisé et cas refusé pour chaque méthode ; appels variés dans chaque lot
+  (clé et HLC pour `is_authorized`, entité et HLC pour `can_write`).
+- Série 2, recalcul : `Engine::new` avec le registre comme politique d'accès (*fail-closed*),
+  `EngineConfig::class_0()` (budget de 8 entités par `Tick`, cache de 8) et `MemStore`.
+  Entités `/t1/c42/state/track/{index}` de 20 opérations `state` en chaîne, contenu `Set` de
+  16 o. Retrait ACL : ancre d'un administrateur, auteur enrôlé et autorisé sur `c42/state`,
+  retrait du préfixe à l'horizon qui garde la première opération de chaque entité (N actions
+  `Publish`). Révocation d'administrateur : ancre de 3 clés à `k_admin = 2`, administrateur
+  compromis auteur de l'enrôlement et de l'octroi ACL de l'auteur, deux votes de révocation à
+  l'horizon 0 (administrateurs 0 et 1), soit N actions `Retract`. `T_recalc` est le plus long
+  des événements de déclencheur (votes compris) et des `Tick` de recalcul.
+  Mémoire : outil `tools/mesure-alloc` en `MX_MODE=5b`, même protocole, `M_recalc` mesuré
+  au-dessus de `M_stable` sur la réception des trames de déclencheur et les `Tick` de recalcul.
+- Rejeu :
+  `MX_COMMANDE=scripts/mesures-5b.sh MX_FICHIER=temps.txt MX_SEANCES=3
+  scripts/mesures-seances.sh target/mesures/seances-5b` (3 séances complètes) ;
+  une séance seule : `scripts/mesures-5b.sh target/mesures/5b` ; mémoire seule :
+  `MX_MODE=5b cargo run --release --manifest-path tools/mesure-alloc/Cargo.toml`.
+  Sorties `temps.txt` (comparé par `xtask compare-sessions`), `tailles.txt`, `gouvernance.txt`
+  et `memoire.txt`.
+
+### Séances
+
+| mesure | méd S1 | méd S2 | méd S3 | écart méd | p99 S1 | p99 S2 | p99 S3 | écart p99 |
+|---|---|---|---|---|---|---|---|---|
+| can_write AllowAll (base) | 29.91 | 29.77 | 29.61 | 0.30 | 32.57 | 32.89 | 34.33 | 1.76 |
+| is_authorized 10 clés autorisée | 62.50 | 62.68 | 62.42 | 0.26 | 68.62 | 69.48 | 69.02 | 0.86 |
+| is_authorized 10 clés révoquée | 118.30 | 120.44 | 118.28 | 2.16 | 121.22 | 123.56 | 121.06 | 2.50 |
+| can_write 10 clés autorisée | 1092.20 | 1084.80 | 1083.90 | 8.30 | 1119.30 | 1121.50 | 1124.40 | 5.10 |
+| can_write 10 clés refusée | 899.50 | 898.20 | 896.50 | 3.00 | 939.40 | 935.20 | 949.00 | 13.80 |
+| is_authorized 100 clés autorisée | 71.30 | 71.54 | 71.48 | 0.24 | 80.62 | 80.78 | 81.38 | 0.76 |
+| is_authorized 100 clés révoquée | 118.48 | 119.84 | 118.68 | 1.36 | 121.54 | 123.10 | 122.06 | 1.56 |
+| can_write 100 clés autorisée | 8064.50 | 8059.00 | 8097.00 | 38.00 | 8335.00 | 8263.50 | 8754.50 | 491.00 |
+| can_write 100 clés refusée | 7590.00 | 7566.00 | 7579.00 | 24.00 | 8143.00 | 7934.50 | 7869.00 | 274.00 |
+| is_authorized 1000 clés autorisée | 82.30 | 82.22 | 82.96 | 0.74 | 88.64 | 88.64 | 88.02 | 0.62 |
+| is_authorized 1000 clés révoquée | 119.54 | 121.54 | 119.50 | 2.04 | 122.42 | 129.78 | 124.18 | 7.36 |
+| can_write 1000 clés autorisée | 75810.00 | 76105.00 | 75945.00 | 295.00 | 78005.00 | 78030.00 | 78135.00 | 130.00 |
+| can_write 1000 clés refusée | 74115.00 | 74175.00 | 74170.00 | 60.00 | 76810.00 | 77450.00 | 76275.00 | 1175.00 |
+| T_recalc retrait ACL 64 entités x 20 ops (n=10, 64 actions) | 0.92 | 0.93 | 0.93 | 0.01 | 0.97 | 0.96 | 0.97 | 0.01 |
+| N_attente retrait ACL 64 entités x 20 ops | 8.00 | 8.00 | 8.00 | 0.00 | 8.00 | 8.00 | 8.00 | 0.00 |
+| T_recalc révocation admin k_admin=2 64 entités x 20 ops (n=10, 64 actions) | 0.83 | 0.84 | 0.84 | 0.01 | 0.87 | 0.88 | 1.09 | 0.22 |
+| N_attente révocation admin k_admin=2 64 entités x 20 ops | 8.00 | 8.00 | 8.00 | 0.00 | 8.00 | 8.00 | 8.00 | 0.00 |
+| T_recalc retrait ACL 256 entités x 20 ops (n=10, 256 actions) | 0.94 | 0.95 | 0.93 | 0.01 | 0.97 | 1.10 | 1.00 | 0.13 |
+| N_attente retrait ACL 256 entités x 20 ops | 32.00 | 32.00 | 32.00 | 0.00 | 32.00 | 32.00 | 32.00 | 0.00 |
+| T_recalc révocation admin k_admin=2 256 entités x 20 ops (n=10, 256 actions) | 0.84 | 0.85 | 0.86 | 0.02 | 0.87 | 0.86 | 1.06 | 0.20 |
+| N_attente révocation admin k_admin=2 256 entités x 20 ops | 32.00 | 32.00 | 32.00 | 0.00 | 32.00 | 32.00 | 32.00 | 0.00 |
+| T_recalc retrait ACL 1000 entités x 20 ops (n=5, 1000 actions) | 0.98 | 0.99 | 1.36 | 0.38 | 1.02 | 1.80 | 1.47 | 0.78 |
+| N_attente retrait ACL 1000 entités x 20 ops | 125.00 | 125.00 | 125.00 | 0.00 | 125.00 | 125.00 | 125.00 | 0.00 |
+| T_recalc révocation admin k_admin=2 1000 entités x 20 ops (n=5, 1000 actions) | 0.87 | 1.02 | 1.08 | 0.21 | 1.32 | 1.91 | 1.32 | 0.59 |
+| N_attente révocation admin k_admin=2 1000 entités x 20 ops | 125.00 | 125.00 | 125.00 | 0.00 | 125.00 | 125.00 | 125.00 | 0.00 |
+
+Les trois séances complètes donnent, pour chaque ligne temporelle, les écarts médiane et p99
+ci-dessus. Les lignes déterministes (`N_attente`, tailles, gouvernance) et la mémoire ont un
+écart nul. Pour les temps, l'écart médian vaut 0,24 à 38 ns hors `can_write` à 1 000 clés
+(295 ns) et l'écart p99 jusqu'à 1 175 ns (`can_write` 1 000 clés refusée) ; `T_recalc` donne
+0,01 à 0,02 ms d'écart médian à 64 et 256 entités, 0,21 à 0,38 ms à 1 000 entités, et
+0,59 à 0,78 ms d'écart p99 à 1 000 entités. Les conclusions ci-dessus appliquent la règle de
+jugement : un écart inférieur à cet écart inter-séances est écrit « non tranché » avec sa
+valeur. Aucune séance n'est écartée : la séance 2 porte les p99 hauts à 1 000 entités
+(1,796 et 1,909 ms) et la séance 3 un point haut de médiane (1,363 ms pour le retrait ACL à
+1 000 entités) et de p99 (1,092 ms à 64 entités pour la révocation admin) ; ces points
+restent dans les sorties archivées.
+
+La mémoire est déterministe : `xtask compare-sessions` sur les trois `memoire.txt` donne un
+écart médiane et p99 de 0 sur les 36 lignes (`M_pic`, `M_stable`, `M_journal`, `M_moteur`,
+`M_transitoire`, `M_recalc` pour 2 déclencheurs × 3 tailles).
+
+### Série 1 : tailles filaires exactes en forme 3
+
+Mesure `E_forme3` en octets ; `marge = 196 - E_forme3` ; « tient » si `E_forme3 <= 196 o`.
+
+Enrôlements `_mx` :
+
+| opération | théâtre | nom | taille forme 3 (o) | marge (o) | verdict |
+|---|---|---|---|---|---|
+| enrôlement | `t1` | complet | 162 | +34 | tient |
+| enrôlement + `expires_at` | `t1` | complet | 172 | +24 | tient |
+| enrôlement | `t1` | `ShortNameId` | 135 | +61 | tient |
+| enrôlement + `expires_at` | `t1` | `ShortNameId` | 145 | +51 | tient |
+| enrôlement | `t1234567` | complet | 168 | +28 | tient |
+| enrôlement + `expires_at` | `t1234567` | complet | 178 | +18 | tient |
+| enrôlement | `t1234567` | `ShortNameId` | 135 | +61 | tient |
+| enrôlement + `expires_at` | `t1234567` | `ShortNameId` | 145 | +51 | tient |
+
+Octrois ACL (`acl_grant`) :
+
+| théâtre | nom | préfixe | taille forme 3 (o) | marge (o) | verdict |
+|---|---|---|---|---|---|
+| `t1` | complet | `""` | 164 | +32 | tient |
+| `t1` | complet | `c42` | 167 | +29 | tient |
+| `t1` | complet | `c42/state` | 173 | +23 | tient |
+| `t1` | complet | `c42/state/track/7f3a` | 184 | +12 | tient |
+| `t1` | `ShortNameId` | `""` | 137 | +59 | tient |
+| `t1` | `ShortNameId` | `c42` | 140 | +56 | tient |
+| `t1` | `ShortNameId` | `c42/state` | 146 | +50 | tient |
+| `t1` | `ShortNameId` | `c42/state/track/7f3a` | 157 | +39 | tient |
+| `t1234567` | complet | `""` | 170 | +26 | tient |
+| `t1234567` | complet | `c42` | 173 | +23 | tient |
+| `t1234567` | complet | `c42/state` | 179 | +17 | tient |
+| `t1234567` | complet | `c42/state/track/7f3a` | 190 | +6 | tient |
+| `t1234567` | `ShortNameId` | `""` | 137 | +59 | tient |
+| `t1234567` | `ShortNameId` | `c42` | 140 | +56 | tient |
+| `t1234567` | `ShortNameId` | `c42/state` | 146 | +50 | tient |
+| `t1234567` | `ShortNameId` | `c42/state/track/7f3a` | 157 | +39 | tient |
+
+Retraits ACL (`revoke_acl`, à l'horizon de référence) :
+
+| théâtre | nom | préfixe | taille forme 3 (o) | marge (o) | verdict |
+|---|---|---|---|---|---|
+| `t1` | complet | `""` | 174 | +22 | tient |
+| `t1` | complet | `c42` | 177 | +19 | tient |
+| `t1` | complet | `c42/state` | 183 | +13 | tient |
+| `t1` | complet | `c42/state/track/7f3a` | 194 | +2 | tient |
+| `t1` | `ShortNameId` | `""` | 147 | +49 | tient |
+| `t1` | `ShortNameId` | `c42` | 150 | +46 | tient |
+| `t1` | `ShortNameId` | `c42/state` | 156 | +40 | tient |
+| `t1` | `ShortNameId` | `c42/state/track/7f3a` | 167 | +29 | tient |
+| `t1234567` | complet | `""` | 180 | +16 | tient |
+| `t1234567` | complet | `c42` | 183 | +13 | tient |
+| `t1234567` | complet | `c42/state` | 189 | +7 | tient |
+| `t1234567` | complet | `c42/state/track/7f3a` | 200 | -4 | ne tient pas |
+| `t1234567` | `ShortNameId` | `""` | 147 | +49 | tient |
+| `t1234567` | `ShortNameId` | `c42` | 150 | +46 | tient |
+| `t1234567` | `ShortNameId` | `c42/state` | 156 | +40 | tient |
+| `t1234567` | `ShortNameId` | `c42/state/track/7f3a` | 167 | +29 | tient |
+
+Preuve d'équivoque (`EquivocationProof::encode`, CBOR canonique, hors fil 200 o), opérations
+`state` de référence `/t1/c42/state/track/7f3a`, contenu 32 o :
+
+| opération `state` | parents | contenu (o) | `C_equivocation` (o) | hors fil 200 o |
+|---|---|---|---|---|
+| deux racines | 0 | 32 | 355 | oui |
+| un parent commun | 1 | 32 | 423 | oui |
+
+### Série 2 : latence de `is_authorized` et `can_write`
+
+| mesure | médiane S1 / S2 / S3 (ns) | p99 S1 / S2 / S3 (ns) | écart méd / p99 (ns) |
+|---|---|---|---|
+| `can_write` `AllowAll` (base) | 29.91 / 29.77 / 29.61 | 32.57 / 32.89 / 34.33 | 0.30 / 1.76 |
+| `is_authorized` 10 clés, autorisée | 62.50 / 62.68 / 62.42 | 68.62 / 69.48 / 69.02 | 0.26 / 0.86 |
+| `is_authorized` 10 clés, révoquée | 118.30 / 120.44 / 118.28 | 121.22 / 123.56 / 121.06 | 2.16 / 2.50 |
+| `can_write` 10 clés, autorisée | 1092.20 / 1084.80 / 1083.90 | 1119.30 / 1121.50 / 1124.40 | 8.30 / 5.10 |
+| `can_write` 10 clés, refusée | 899.50 / 898.20 / 896.50 | 939.40 / 935.20 / 949.00 | 3.00 / 13.80 |
+| `is_authorized` 100 clés, autorisée | 71.30 / 71.54 / 71.48 | 80.62 / 80.78 / 81.38 | 0.24 / 0.76 |
+| `is_authorized` 100 clés, révoquée | 118.48 / 119.84 / 118.68 | 121.54 / 123.10 / 122.06 | 1.36 / 1.56 |
+| `can_write` 100 clés, autorisée | 8064.50 / 8059.00 / 8097.00 | 8335.00 / 8263.50 / 8754.50 | 38.00 / 491.00 |
+| `can_write` 100 clés, refusée | 7590.00 / 7566.00 / 7579.00 | 8143.00 / 7934.50 / 7869.00 | 24.00 / 274.00 |
+| `is_authorized` 1 000 clés, autorisée | 82.30 / 82.22 / 82.96 | 88.64 / 88.64 / 88.02 | 0.74 / 0.62 |
+| `is_authorized` 1 000 clés, révoquée | 119.54 / 121.54 / 119.50 | 122.42 / 129.78 / 124.18 | 2.04 / 7.36 |
+| `can_write` 1 000 clés, autorisée | 75810.00 / 76105.00 / 75945.00 | 78005.00 / 78030.00 / 78135.00 | 295.00 / 130.00 |
+| `can_write` 1 000 clés, refusée | 74115.00 / 74175.00 / 74170.00 | 76810.00 / 77450.00 / 76275.00 | 60.00 / 1175.00 |
+
+### Série 2 : recalcul de classe 0, retrait ACL et révocation d'administrateur
+
+| déclencheur | entités | `N_attente` | `T_recalc` médiane S1 / S2 / S3 (ms) | p99 S1 / S2 / S3 (ms) | écart méd / p99 (ms) |
+|---|---|---|---|---|---|
+| retrait ACL | 64 | 8 | 0.921 / 0.931 / 0.929 | 0.966 / 0.957 / 0.969 | 0.01 / 0.01 |
+| révocation admin `k_admin = 2` | 64 | 8 | 0.835 / 0.842 / 0.841 | 0.874 / 0.883 / 1.092 | 0.01 / 0.22 |
+| retrait ACL | 256 | 32 | 0.943 / 0.947 / 0.933 | 0.968 / 1.097 / 1.000 | 0.01 / 0.13 |
+| révocation admin `k_admin = 2` | 256 | 32 | 0.844 / 0.854 / 0.861 | 0.869 / 0.863 / 1.065 | 0.02 / 0.20 |
+| retrait ACL | 1 000 | 125 | 0.980 / 0.989 / 1.363 | 1.017 / 1.796 / 1.471 | 0.38 / 0.78 |
+| révocation admin `k_admin = 2` | 1 000 | 125 | 0.872 / 1.019 / 1.078 | 1.316 / 1.909 / 1.319 | 0.21 / 0.59 |
+
+Graines : n = 10 pour 64 et 256 entités × 20 opérations, n = 5 pour 1 000 entités × 20
+opérations, comme #241 / #298 ; chaque entité produit une action (`Publish` pour le retrait
+ACL, `Retract` pour la révocation d'administrateur). Le détail mémoire par métrique est dans
+le tableau suivant (`MX_MODE=5b`, 10 graines, 5 pour 1 000 entités).
+
+| déclencheur | entités | `M_pic` méd. / p99 (o) | `M_stable` méd. / p99 (o) | `M_journal` méd. / p99 (o) | `M_moteur` méd. / p99 (o) | `M_transitoire` méd. / p99 (o) | `M_recalc` méd. / p99 (o) |
+|---|---|---|---|---|---|---|---|
+| retrait ACL | 64 | 1 327 963 / 1 332 123 | 1 188 711 / 1 191 015 | 1 166 460 / 1 168 764 | 22 251 / 22 251 | 139 156 / 143 316 | 26 613 / 27 381 |
+| retrait ACL | 256 | 5 246 787 / 5 250 851 | 4 686 135 / 4 689 831 | 4 663 164 / 4 666 860 | 22 971 / 22 971 | 559 452 / 565 260 | 26 877 / 26 941 |
+| retrait ACL | 1 000 | 20 874 515 / 20 884 179 | 18 495 599 / 18 510 975 | 18 472 628 / 18 488 004 | 22 971 / 22 971 | 2 378 916 / 2 392 996 | 26 261 / 26 917 |
+| révocation admin `k_admin = 2` | 64 | 1 327 963 / 1 332 123 | 1 188 711 / 1 191 015 | 1 166 460 / 1 168 764 | 22 251 / 22 251 | 139 156 / 143 316 | 26 741 / 27 389 |
+| révocation admin `k_admin = 2` | 256 | 5 246 787 / 5 250 851 | 4 686 135 / 4 689 831 | 4 663 164 / 4 666 860 | 22 971 / 22 971 | 559 452 / 565 260 | 27 453 / 27 829 |
+| révocation admin `k_admin = 2` | 1 000 | 20 874 515 / 20 884 179 | 18 495 599 / 18 510 975 | 18 472 628 / 18 488 004 | 22 971 / 22 971 | 2 378 916 / 2 392 996 | 26 301 / 26 645 |
+
+### Série 3 : synthèse du scénario de gouvernance `mx-sim`, 30 graines
+
+`mx_sim::governance::{SEEDS, loss_for_seed, run_seed}`, graines 1 à 30, sans perte et avec les
+pertes `loss_for_seed(graine)` (100 à 300 pour mille, soit 10 à 30 %). Médiane = moyenne des 15e
+et 16e valeurs ; p99 = rang 30 (maximum).
+
+| grandeur | sans perte, médiane | sans perte, p99 | pertes 10–30 %, médiane | pertes 10–30 %, p99 |
+|---|---|---|---|---|
+| `frames_sent` | 2 051,0 | 2 067,0 | 2 034,5 | 2 248,0 |
+| `frames_delivered` | 2 039,0 | 2 054,0 | 1 647,5 | 1 828,0 |
+| `frames_lost` | 0,0 | 0,0 | 346,5 | 662,0 |
+| `anti_entropy_frames` | 24,0 | 24,0 | 105,0 | 160,0 |
+| `injected_frames` | 74,5 | 87,0 | 154,5 | 222,0 |
+| `reconnection_ticks` | 4,0 | 4,0 | 11,0 | 20,0 |
+| `total_ticks` | 25,0 | 25,0 | 114,0 | 213,0 |
+| `equivocation_proofs` | 1,0 | 1,0 | 1,0 | 1,0 |
+| `too_many_heads_refusals` | 19,5 | 32,0 | 19,5 | 32,0 |
+
+### Limites
+
+- **Hôte uniquement (allocateur de comptage x86_64), mesure sur carte MCU `#283` en attente
+  (D-158)** : le facteur hôte/microcontrôleur n'est pas mesuré et aucune revendication de
+  mesure sur carte ne découle de cette section.
+- Série 1 : tailles d'enveloppes forme 3 sans en-tête de transport ; l'étiquette de trame
+  (1 o) porte la trame à 161 à 201 o selon la ligne, le seuil de jugement restant 196 o
+  (D-047). Seuls les théâtres de 2 et 8 o et les quatre préfixes demandés sont mesurés ; tout
+  autre préfixe ajoute `len(préfixe) - len(préfixe_mesuré)` o. Le contenu CBOR suppose des HLC
+  de 2026 (entiers sur 8 o) et une clé cible de 32 o.
+- Série 1, preuve d'équivoque : `C_equivocation` ne comprend ni le transport ni une éventuelle
+  enveloppe de trame (hors fil 200 o, D-177) ; seules les attestations unitaires (forme 0) et
+  des contenus de 32 o sont mesurées.
+- Série 2, registre : mesure mono-thread, registre en mémoire, 10 graines d'un administrateur ;
+  la latence de `can_write` dépend du nombre de règles portées par l'auteur (balayage linéaire
+  de ses préfixes), pas seulement du nombre de clés. Les lots chronométrés lissent le p99 par
+  appel ; aucun coût de concurrence ni de persistance n'est mesuré.
+- Série 2, recalcul : un seul auteur révoqué, entités de 20 opérations, contenu `Set` de 16 o,
+  journal `MemStore` (parcours paginé natif). Le pic constant vaut pour un store qui implémente
+  `entities_by_author_page` ; le repli par défaut du port reste linéaire (limite de #298). Le
+  cas « révocation d'administrateur » mesure un administrateur compromis auteur de l'enrôlement
+  et de l'octroi ACL de l'auteur ; les autres combinaisons de droits terrain invalidés
+  (révocations de nœuds, retraits ACL, plusieurs cibles) ne sont pas mesurées séparément.
+  `redb` n'est pas mesuré (squelette en 7a).
+- Série 3 : scénario `mx-sim` déterministe (11 nœuds, temps virtuel, topologie complète), sans
+  radio ni transport réel ; les métriques sont des comptes, pas des temps. `run_seed` vérifie
+  les invariants de convergence, de seuil `k_admin`, d'ACL, de recouvrement et d'équivoque à
+  chaque graine ; un échec arrête le banc. Les pertes suivent `loss_for_seed` (10 à 30 %), pas
+  une distribution arbitraire.
