@@ -1,7 +1,7 @@
 //! Seuil d'administration `k_admin` à la couture du moteur : recalcul différé, garde des
 //! gardiens et filtre de relais après franchissement du seuil.
 
-use mx_core::{Millis, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
+use mx_core::{Hlc, Millis, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
@@ -67,6 +67,26 @@ fn admitted(registry: &mut Registry, op: &Operation, seed: [u8; 32]) {
     registry
         .admit(&verified(op, seed))
         .expect("opération de registre valide");
+}
+
+fn enrolment_with_expiry_by(
+    seed: [u8; 32],
+    target: &PublicKey,
+    hlc: u64,
+    expires_at: u64,
+) -> Operation {
+    let (entity, payload) =
+        mx_registry::enrolment_with_expiry("t1", target, Hlc::from_raw(expires_at))
+            .expect("enrôlement expirant");
+    Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(hlc),
+        signer(seed).public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state sans parent")
 }
 
 fn registry_with_author_and_guardian(admin_seed: [u8; 32]) -> Registry {
@@ -535,4 +555,100 @@ fn an_engine_started_with_a_revoked_admin_treats_its_enrolled_guardian_as_revoke
         policy,
     );
     assert!(engine.is_k_unreachable());
+}
+
+#[test]
+fn an_acl_only_target_is_not_marked_revoked_at_startup() {
+    let mut registry = admin_registry();
+    admitted(
+        &mut registry,
+        &acl_grant_op_by(ADMIN_SEED, &guardian(), "c42/state", 1_000),
+        ADMIN_SEED,
+    );
+    for (seed, hlc) in [(SECOND_ADMIN_SEED, 2_000), (THIRD_ADMIN_SEED, 2_001)] {
+        admitted(
+            &mut registry,
+            &revocation_op_by(seed, &admin1(), 0, hlc, Vec::new()),
+            seed,
+        );
+    }
+    let policy = StaticPolicy::with_factor(author(), [guardian()], GuardFactor::new(1))
+        .expect("politique de garde valide");
+    let engine = Engine::new(
+        MemStore::new(),
+        signer(AUTHOR_SEED),
+        registry,
+        EngineConfig::default(),
+        policy,
+    );
+    assert!(!engine.is_k_unreachable());
+}
+
+#[test]
+fn a_threshold_admin_revocation_recalculates_writes_past_the_remaining_expiry() {
+    let mut registry = admin_registry();
+    let expiry = BASE + 500;
+    admitted(
+        &mut registry,
+        &enrolment_with_expiry_by(SECOND_ADMIN_SEED, &author(), 50, expiry),
+        SECOND_ADMIN_SEED,
+    );
+    admitted(
+        &mut registry,
+        &enrolment_op_by(ADMIN_SEED, &author(), 200),
+        ADMIN_SEED,
+    );
+    admitted(
+        &mut registry,
+        &acl_grant_op_by(SECOND_ADMIN_SEED, &author(), "c42/state", 100),
+        SECOND_ADMIN_SEED,
+    );
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry,
+        EngineConfig::default(),
+        StaticPolicy::unsecured(),
+    );
+    let old = state_at(
+        AUTHOR_SEED,
+        STATE_A,
+        BASE + 100,
+        Vec::new(),
+        b"old".to_vec(),
+    );
+    let old_id = inserted_id(&receive(&mut engine, &old, AUTHOR_SEED));
+    let new = state_at(
+        AUTHOR_SEED,
+        STATE_A,
+        BASE + 700,
+        vec![old_id],
+        b"new".to_vec(),
+    );
+    let written = receive(&mut engine, &new, AUTHOR_SEED);
+    assert!(written
+        .actions
+        .iter()
+        .any(|action| matches!(action, Action::Publish(update) if update.value == b"new")));
+
+    let first = receive(
+        &mut engine,
+        &revocation_op_by(SECOND_ADMIN_SEED, &admin1(), 0, 2_000, Vec::new()),
+        SECOND_ADMIN_SEED,
+    );
+    assert!(first.actions.is_empty());
+    let second = receive(
+        &mut engine,
+        &revocation_op_by(THIRD_ADMIN_SEED, &admin1(), 0, 2_001, Vec::new()),
+        THIRD_ADMIN_SEED,
+    );
+    assert!(
+        second.actions.iter().any(|action| matches!(
+            action,
+            Action::Publish(update) if update.hlc == Hlc::from_raw(BASE + 100)
+                && update.value == b"old"
+        )),
+        "recalcul attendu vers « old », obtenu {:?}",
+        second.actions
+    );
 }

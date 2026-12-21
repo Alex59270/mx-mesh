@@ -4,8 +4,9 @@
 use std::sync::OnceLock;
 
 use super::support::{
-    acl_grant, acl_retraction, authorized, enrolment, registry, revocation, revocation_of, Draft,
-    Key, ADMIN_A, ADMIN_B, ADMIN_C, ADMIN_D, NODE, NODE_C, NODE_D, OTHER_NODE, OUTSIDER,
+    acl_grant, acl_retraction, authorized, enrolment, enrolment_expiring, registry, revocation,
+    revocation_of, Draft, Key, ADMIN_A, ADMIN_B, ADMIN_C, ADMIN_D, NODE, NODE_C, NODE_D,
+    OTHER_NODE, OUTSIDER,
 };
 use mx_core::{EntityName, Hlc, Millis, VerifiedOp};
 use mx_ports::AccessPolicy;
@@ -286,6 +287,22 @@ fn lock_one_applies_to_acl_retractions() {
         "/t1/c42/state/track/a",
         hlc(deep)
     ));
+
+    let mut zero = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+    admit(&mut zero, enrolment(NODE).at(1_000), ADMIN_A);
+    admit(&mut zero, acl_grant(NODE, "c42/state").at(1_000), ADMIN_A);
+    admit(
+        &mut zero,
+        acl_retraction(NODE, "c42/state", 0).at_hlc(hlc(1_000)),
+        ADMIN_A,
+    );
+    assert!(can_write(&zero, NODE, "/t1/c42/state/track/a", hlc(0)));
+    admit(
+        &mut zero,
+        acl_retraction(NODE, "c42/state", 0).at_hlc(hlc(1_000)),
+        ADMIN_B,
+    );
+    assert!(!can_write(&zero, NODE, "/t1/c42/state/track/a", hlc(0)));
 }
 
 #[test]
@@ -1074,4 +1091,168 @@ fn quota_orders_targets_by_their_earliest_hlc_in_the_window() {
         Some(op(3_000))
     );
     assert_eq!(registry.revocation_horizon(&NODE_D.public()), None);
+}
+
+#[test]
+fn administration_votes_do_not_consume_the_solo_quota_on_keys() {
+    let base = 10 * HOUR_MS;
+    let op = |offset: u64| hlc(base + offset);
+    let targets = [(NODE, 2_000), (OTHER_NODE, 3_000), (NODE_C, 4_000)];
+    for admin_first in [true, false] {
+        let mut registry = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+        let admin_vote = revocation(ADMIN_C, 500)
+            .at_hlc(op(1_000))
+            .signed_by(ADMIN_A);
+        let node_votes: Vec<_> = targets
+            .iter()
+            .map(|(target, offset)| {
+                revocation_of(&target.public(), op(*offset).to_raw())
+                    .at_hlc(op(*offset))
+                    .signed_by(ADMIN_A)
+            })
+            .collect();
+        let mut ops = Vec::with_capacity(4);
+        if admin_first {
+            ops.push(admin_vote);
+            ops.extend(node_votes);
+        } else {
+            ops.extend(node_votes);
+            ops.push(admin_vote);
+        }
+        for op in &ops {
+            registry.admit(op).expect("vu par le registre");
+        }
+        assert_eq!(registry.revocation_horizon(&ADMIN_C.public()), None);
+        for (target, offset) in targets {
+            assert_eq!(
+                registry.revocation_horizon(&target.public()),
+                Some(op(offset)),
+                "cible {target:?}, vote admin en premier : {admin_first}"
+            );
+        }
+    }
+}
+
+#[test]
+fn administration_votes_do_not_consume_the_solo_quota_on_acl_retractions() {
+    let base = 10 * HOUR_MS;
+    let op = |offset: u64| hlc(base + offset);
+    let prefixes = ["c42", "c7", "c4"];
+    for admin_first in [true, false] {
+        let mut registry = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+        admit(&mut registry, enrolment(NODE).at(100), ADMIN_B);
+        for prefix in prefixes {
+            admit(&mut registry, acl_grant(NODE, prefix).at(100), ADMIN_B);
+        }
+        let admin_vote = revocation(ADMIN_C, 500)
+            .at_hlc(op(1_000))
+            .signed_by(ADMIN_A);
+        let acl_votes: Vec<_> = prefixes
+            .iter()
+            .enumerate()
+            .map(|(index, prefix)| {
+                let offset = 2_000 + 1_000 * u64::try_from(index).expect("index court");
+                acl_retraction(NODE, prefix, op(offset).to_raw())
+                    .at_hlc(op(offset))
+                    .signed_by(ADMIN_A)
+            })
+            .collect();
+        let mut ops = Vec::with_capacity(4);
+        if admin_first {
+            ops.push(admin_vote);
+            ops.extend(acl_votes);
+        } else {
+            ops.extend(acl_votes);
+            ops.push(admin_vote);
+        }
+        for op in &ops {
+            registry.admit(op).expect("vu par le registre");
+        }
+        for prefix in prefixes {
+            let name = format!("/t1/{prefix}/obs/track/a");
+            let entity = name.parse().expect("nom valide");
+            assert!(
+                !registry.can_write(&NODE.public(), &entity, op(5_000)),
+                "préfixe {prefix}, vote admin en premier : {admin_first}"
+            );
+        }
+    }
+}
+
+#[test]
+fn revoking_an_admin_reports_the_loss_of_an_enrolment_renewal() {
+    let mut registry = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+    admit(
+        &mut registry,
+        enrolment_expiring(NODE, 1_000).at(50),
+        ADMIN_B,
+    );
+    admit(&mut registry, enrolment(NODE).at(200), ADMIN_A);
+    admit(&mut registry, revocation(ADMIN_A, 100).at(1_000), ADMIN_B);
+    let update = registry
+        .validate(&revocation(ADMIN_A, 100).at(1_000).signed_by(ADMIN_C))
+        .expect("vote valide");
+    let change = registry.apply(update);
+    assert!(change.keys.contains(&NODE.public()));
+}
+
+#[test]
+fn extending_an_enrolment_coverage_reports_the_key() {
+    let mut registry = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+    admit(
+        &mut registry,
+        enrolment_expiring(NODE, 1_000).at(50),
+        ADMIN_B,
+    );
+    let update = registry
+        .validate(&enrolment(NODE).at(200).signed_by(ADMIN_A))
+        .expect("enrôlement valide");
+    let change = registry.apply(update);
+    assert!(change.keys.contains(&NODE.public()));
+}
+
+#[test]
+fn authorization_cutoff_uses_the_maximum_enrolment_expiry_and_the_smallest_horizon() {
+    let mut registry = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+    admit(
+        &mut registry,
+        enrolment_expiring(NODE, 1_000).at(50),
+        ADMIN_B,
+    );
+    admit(
+        &mut registry,
+        enrolment_expiring(NODE, 2_000).at(60),
+        ADMIN_A,
+    );
+    assert_eq!(
+        registry.authorization_cutoff(&NODE.public()),
+        Some(Hlc::from_raw(2_000))
+    );
+    admit(&mut registry, revocation(NODE, 1_500).at(1_000), ADMIN_A);
+    assert_eq!(
+        registry.authorization_cutoff(&NODE.public()),
+        Some(Hlc::from_raw(1_500))
+    );
+    admit(&mut registry, revocation(NODE, 500).at(1_000), ADMIN_A);
+    assert_eq!(
+        registry.authorization_cutoff(&NODE.public()),
+        Some(Hlc::from_raw(500))
+    );
+}
+
+#[test]
+fn enrolment_targets_lists_only_enrolments_signed_by_the_admin() {
+    let mut registry = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+    admit(&mut registry, enrolment(NODE).at(100), ADMIN_A);
+    admit(&mut registry, enrolment(OTHER_NODE).at(100), ADMIN_B);
+    admit(&mut registry, enrolment(NODE_C).at(100), ADMIN_A);
+    admit(&mut registry, acl_grant(NODE_D, "c42").at(100), ADMIN_A);
+    let mut expected_a = vec![NODE.public(), NODE_C.public()];
+    expected_a.sort();
+    assert_eq!(registry.enrolment_targets(&ADMIN_A.public()), expected_a);
+    assert_eq!(
+        registry.enrolment_targets(&ADMIN_B.public()),
+        vec![OTHER_NODE.public()]
+    );
+    assert!(registry.enrolment_targets(&ADMIN_C.public()).is_empty());
 }

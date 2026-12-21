@@ -278,10 +278,17 @@ struct PrefixDescriptor {
     cut: Option<Hlc>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EnrolmentCoverage {
+    None,
+    Until(Hlc),
+    Unlimited,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct KeyDescriptor {
     own_horizon: Option<Hlc>,
-    has_valid_enrolment: bool,
+    enrolment_coverage: EnrolmentCoverage,
     cutoff: Option<Hlc>,
     acl: BTreeMap<EntityPrefix, PrefixDescriptor>,
 }
@@ -290,12 +297,8 @@ fn physical_ms(hlc: Hlc) -> u64 {
     hlc.to_raw().wrapping_shr(HLC_COUNTER_BITS)
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "la fenêtre est validée strictement positive à la construction du registre"
-)]
 fn slice_of(hlc: Hlc, window_ms: u64) -> u64 {
-    physical_ms(hlc) / window_ms
+    physical_ms(hlc).checked_div(window_ms).unwrap_or(0)
 }
 
 fn cutoff_lowered(before: Option<Hlc>, after: Option<Hlc>) -> Option<Hlc> {
@@ -557,7 +560,7 @@ impl Registry {
             };
             let description = self.describe(&key);
             if previous.own_horizon != description.own_horizon
-                || previous.has_valid_enrolment != description.has_valid_enrolment
+                || previous.enrolment_coverage != description.enrolment_coverage
             {
                 change.keys.insert(key);
             }
@@ -586,9 +589,8 @@ impl Registry {
                 candidates.insert(*target);
                 if self.anchor.contains(target) {
                     candidates.extend(self.targets_of_admin(target));
-                } else {
-                    self.add_window_peers(&mut candidates, author, *op_hlc);
                 }
+                self.add_window_peers(&mut candidates, author, *op_hlc);
             }
             UpdateKind::AclRetraction {
                 target,
@@ -611,6 +613,9 @@ impl Registry {
     ) {
         let window = self.window_index(op_hlc);
         for (target, entries) in &self.revocations {
+            if self.anchor.contains(target) {
+                continue;
+            }
             for (entry_author, entry_hlc, _) in entries {
                 if entry_author != author {
                     continue;
@@ -667,7 +672,11 @@ impl Registry {
     fn describe(&self, key: &PublicKey) -> KeyDescriptor {
         let own_horizon = self.revocation_horizon(key);
         let is_anchor = self.anchor.contains(key);
-        let has_valid_enrolment = !is_anchor && self.valid_enrolment(key);
+        let enrolment_coverage = if is_anchor {
+            EnrolmentCoverage::None
+        } else {
+            self.enrolment_coverage(key)
+        };
         let cutoff = self.authorization_cutoff(key);
         let mut prefixes: BTreeSet<EntityPrefix> = BTreeSet::new();
         if let Some(by_prefix) = self.acl_grants.get(key) {
@@ -702,18 +711,27 @@ impl Registry {
             .collect();
         KeyDescriptor {
             own_horizon,
-            has_valid_enrolment,
+            enrolment_coverage,
             cutoff,
             acl,
         }
     }
 
-    fn valid_enrolment(&self, key: &PublicKey) -> bool {
-        self.enrolments.get(key).is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|(author, hlc, _)| !self.is_revoked_at(author, *hlc))
-        })
+    fn enrolment_coverage(&self, key: &PublicKey) -> EnrolmentCoverage {
+        let Some(entries) = self.enrolments.get(key) else {
+            return EnrolmentCoverage::None;
+        };
+        let mut coverage = EnrolmentCoverage::None;
+        for (author, hlc, expires_at) in entries {
+            if self.is_revoked_at(author, *hlc) {
+                continue;
+            }
+            coverage = match expires_at {
+                None => EnrolmentCoverage::Unlimited,
+                Some(expires_at) => coverage.max(EnrolmentCoverage::Until(*expires_at)),
+            };
+        }
+        coverage
     }
 
     /// Fait entrer une opération d'enrôlement, de révocation, d'octroi ACL ou de retrait ACL.
@@ -735,8 +753,9 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// [`RegistryError::MismatchedTheatre`] ou [`RegistryError::MismatchedAnchor`] si le
-    /// théâtre ou l'ancre de `other` diffèrent ; `self` reste inchangé.
+    /// [`RegistryError::MismatchedTheatre`], [`RegistryError::MismatchedAnchor`] ou
+    /// [`RegistryError::MismatchedConfig`] si le théâtre, l'ancre ou la configuration de
+    /// `other` diffèrent ; `self` reste inchangé.
     pub fn merge(&mut self, other: &Self) -> Result<(), RegistryError> {
         if self.theatre != other.theatre {
             return Err(RegistryError::MismatchedTheatre {
@@ -921,6 +940,9 @@ impl Registry {
         let window = self.window_index(op_hlc);
         let mut earliest: BTreeMap<TerrainTarget, Hlc> = BTreeMap::new();
         for (target_key, entries) in &self.revocations {
+            if self.anchor.contains(target_key) {
+                continue;
+            }
             for (entry_author, entry_hlc, _) in entries {
                 if entry_author != author {
                     continue;
@@ -1093,18 +1115,33 @@ impl Registry {
         }
     }
 
-    /// Horizon à partir duquel `key` n'est plus autorisée pour la garde : son horizon de
-    /// révocation effectif si elle a un enrôlement valide ou appartient à l'ancre, zéro si elle
-    /// n'a plus d'enrôlement valide, `None` si elle reste autorisée sans horizon.
+    /// Horizon à partir duquel `key` n'est plus autorisée pour la garde : le plus petit entre
+    /// son horizon de révocation effectif et la fin de sa couverture d'enrôlement valide, zéro
+    /// si elle n'a plus d'enrôlement valide, `None` si elle reste autorisée sans horizon.
     #[must_use]
     pub fn authorization_cutoff(&self, key: &PublicKey) -> Option<Hlc> {
-        let is_anchor = self.anchor.contains(key);
-        let has_valid_enrolment = !is_anchor && self.valid_enrolment(key);
-        if is_anchor || has_valid_enrolment {
-            self.revocation_horizon(key)
-        } else {
-            Some(Hlc::from_raw(0))
+        if self.anchor.contains(key) {
+            return self.revocation_horizon(key);
         }
+        let own_horizon = self.revocation_horizon(key);
+        match self.enrolment_coverage(key) {
+            EnrolmentCoverage::None => Some(Hlc::from_raw(0)),
+            EnrolmentCoverage::Until(expires_at) => Some(match own_horizon {
+                Some(horizon) => horizon.min(expires_at),
+                None => expires_at,
+            }),
+            EnrolmentCoverage::Unlimited => own_horizon,
+        }
+    }
+
+    /// Clés cibles d'un enrôlement signé par `admin`, triées par clé publique.
+    #[must_use]
+    pub fn enrolment_targets(&self, admin: &PublicKey) -> Vec<PublicKey> {
+        self.enrolments
+            .iter()
+            .filter(|(_, entries)| entries.iter().any(|(author, _, _)| author == admin))
+            .map(|(target, _)| *target)
+            .collect()
     }
 
     /// Clés cibles dont un enrôlement, une révocation, un octroi ACL ou un retrait ACL a été

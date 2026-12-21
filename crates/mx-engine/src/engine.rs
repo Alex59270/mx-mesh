@@ -627,7 +627,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         for (key, horizon) in registry.revocations() {
             let _ = custody.on_guardian_revoked(&NodeId(key.0), horizon);
             if registry.is_anchor(&key) {
-                for target in registry.affected_by_revocation(&key) {
+                for target in registry.enrolment_targets(&key) {
                     if let Some(horizon) = registry.authorization_cutoff(&target) {
                         let _ = custody.on_guardian_revoked(&NodeId(target.0), horizon);
                     }
@@ -2051,9 +2051,10 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         })
     }
 
-    /// Applique une mise à jour du registre ; si elle fait apparaître ou baisser un horizon de
-    /// révocation ou de retrait ACL, recalcule les entités des clés cibles concernées, y compris
-    /// celles qu'une clé d'administration révoquée avait enrôlées ou autorisées par ACL.
+    /// Applique une mise à jour du registre : met à jour la garde pour chaque coupure de
+    /// révocation, puis recalcule les entités des clés dont l'autorisation, l'horizon de
+    /// révocation ou la couverture d'enrôlement a changé, et sous politique d'accès par défaut
+    /// celles dont les règles ACL ont changé ; immédiat ou étalé par `max_recalc_per_tick`.
     fn apply_registry(
         &mut self,
         update: Option<RegistryUpdate>,
