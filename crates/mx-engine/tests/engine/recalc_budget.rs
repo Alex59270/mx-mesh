@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
@@ -19,7 +20,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const REGISTER: &str = "/t1/c42/state/track/0001";
 const OTHER_REGISTER: &str = "/t1/c42/state/track/0002";
@@ -39,10 +40,10 @@ fn budgeted(budget: Option<usize>) -> TestEngine {
     budgeted_with(MemStore::new(), budget)
 }
 
-fn budgeted_with<S: Store>(store: S, budget: Option<usize>) -> Engine<S, Ed25519Signer> {
+fn budgeted_with<S: Store>(store: S, budget: Option<usize>) -> Engine<S, Ed25519Signer, AllowAll> {
     let mut config = EngineConfig::default();
     config.max_recalc_per_tick = budget.and_then(NonZeroUsize::new);
-    Engine::new(
+    Engine::with_access(
         store,
         signer(RECEIVER_SEED),
         registry_enrolling(&[
@@ -52,11 +53,12 @@ fn budgeted_with<S: Store>(store: S, budget: Option<usize>) -> Engine<S, Ed25519
         ]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
 fn receive<S: Store>(
-    engine: &mut Engine<S, Ed25519Signer>,
+    engine: &mut Engine<S, Ed25519Signer, AllowAll>,
     op: &Operation,
     seed: [u8; 32],
 ) -> Output {
@@ -71,11 +73,11 @@ fn receive<S: Store>(
         .expect("réception")
 }
 
-fn tick<S: Store>(engine: &mut Engine<S, Ed25519Signer>) -> Output {
+fn tick<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>) -> Output {
     engine.handle(Event::Tick { now: NOW }).expect("tick")
 }
 
-fn revoke<S: Store>(engine: &mut Engine<S, Ed25519Signer>, horizon: u64) -> Output {
+fn revoke<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>, horizon: u64) -> Output {
     let op = revocation_op(&writer(), horizon, 2_000 + horizon, Vec::new());
     receive(engine, &op, ADMIN_SEED)
 }
@@ -99,7 +101,7 @@ fn track(index: usize) -> String {
     format!("/t1/c42/state/track/{index:04x}")
 }
 
-fn write_old_then_new<S: Store>(engine: &mut Engine<S, Ed25519Signer>, entity: &str) {
+fn write_old_then_new<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>, entity: &str) {
     let old = state_at(
         REFERENCE_SEED,
         entity,
@@ -119,7 +121,7 @@ fn write_old_then_new<S: Store>(engine: &mut Engine<S, Ed25519Signer>, entity: &
 }
 
 fn root<S: Store>(
-    engine: &mut Engine<S, Ed25519Signer>,
+    engine: &mut Engine<S, Ed25519Signer, AllowAll>,
     seed: [u8; 32],
     entity: &str,
     hlc: u64,
@@ -129,7 +131,9 @@ fn root<S: Store>(
     id_of(&receive(engine, &op, seed))
 }
 
-fn two_registers_with_a_revoked_write<S: Store>(engine: &mut Engine<S, Ed25519Signer>) -> OpId {
+fn two_registers_with_a_revoked_write<S: Store>(
+    engine: &mut Engine<S, Ed25519Signer, AllowAll>,
+) -> OpId {
     let mut revoked = None;
     for entity in [REGISTER, OTHER_REGISTER] {
         root(engine, OTHER_SEED, entity, BASE + 300, b"honest");
@@ -410,7 +414,7 @@ fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_aga
     let mut config = EngineConfig::default();
     config.max_recalc_per_tick = NonZeroUsize::new(1);
     config.state_cache_capacity = NonZeroUsize::new(1);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[
@@ -420,6 +424,7 @@ fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_aga
         ]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     two_registers_with_a_revoked_write(&mut engine);
     revoke(&mut engine, BASE + 200);

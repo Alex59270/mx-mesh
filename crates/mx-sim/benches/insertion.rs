@@ -16,6 +16,7 @@
 //! `cargo bench -p mx-sim --bench insertion` ; `MX_RUNS` et `MX_MEASURES` réduisent la mesure
 //! pour un essai.
 
+use mx_ports::AllowAll;
 use std::collections::HashMap;
 use std::hint::black_box;
 use std::process::Command;
@@ -178,13 +179,14 @@ fn fixture(kind: Kind, form: Form, n: usize, seed: u8) -> Fixture {
     }
 }
 
-fn new_engine(fixture: &Fixture) -> Engine<MemStore, Ed25519Signer> {
-    Engine::new(
+fn new_engine(fixture: &Fixture) -> Engine<MemStore, Ed25519Signer, AllowAll> {
+    Engine::with_access(
         MemStore::new(),
         Ed25519Signer::from_seed([0x55; 32]),
         fixture.registry.clone(),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -645,17 +647,18 @@ fn form3_fixture(
     }
 }
 
-fn new_prefilled_engine(fixture: &Form3Fixture) -> Engine<MemStore, Ed25519Signer> {
+fn new_prefilled_engine(fixture: &Form3Fixture) -> Engine<MemStore, Ed25519Signer, AllowAll> {
     let mut store = MemStore::new();
     for op in &fixture.prefill {
         store.insert(op.clone()).expect("insertion pré-remplissage");
     }
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         store,
         Ed25519Signer::from_seed([0x55; 32]),
         fixture.registry.clone(),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let output = engine
         .handle(Event::FrameReceived {

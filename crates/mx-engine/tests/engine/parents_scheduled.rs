@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
 use mx_core::{EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, UnixMillis, VerifiedOp};
@@ -15,7 +16,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
@@ -116,12 +117,13 @@ fn request_sequences(frames: &[Frame]) -> Vec<Vec<ParentPrefix>> {
 fn engine_with_links(configure: impl FnOnce(&mut EngineConfig), links: &[LinkId]) -> TestEngine {
     let mut config = EngineConfig::default();
     configure(&mut config);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     for &link in links {
         open_link(&mut engine, link);
@@ -135,12 +137,13 @@ fn neighbour_holding(ops: &[Operation], config: EngineConfig) -> TestEngine {
         let verified: VerifiedOp = open(sealed(op, REFERENCE_SEED)).expect("signature valide");
         store.insert(verified).expect("insertion");
     }
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         store,
         signer([0x0a; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     for link in [FIRST, SECOND] {
         open_link(&mut engine, link);

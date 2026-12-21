@@ -3,11 +3,13 @@
 //! Octets et signature régénérés par le code ; `OpId` recoupé avec SHA-256 de Python
 //! (`hashlib`) sur l'encodage de l'opération.
 
-use mx_core::{Envelope, Hlc, OpId, Priority, Signature};
+use mx_core::{EntityPrefix, Envelope, Hlc, OpId, Priority, Signature};
 use mx_crypto::{op_id, open, seal, Ed25519Signer};
 use mx_registry::Registry;
 
-use super::support::{enrolment, hex_bytes as hex, name, revocation, ADMIN_A, NODE, OUTSIDER};
+use super::support::{
+    acl_name, enrolment, hex_bytes as hex, name, revocation, ADMIN_A, NODE, OUTSIDER,
+};
 
 const FORMAT: &str = include_str!("../../../../docs/FORMAT.md");
 const OP_ID: &str = "7c692066058b37a4c40425442ca841494bbdb05347804cdc376dceb19a451fce";
@@ -67,6 +69,58 @@ fn sealing_the_reference_enrolment_gives_its_committed_bytes() {
         }
     );
     assert_eq!(envelope.encode(), hex(ENVELOPE));
+}
+
+#[test]
+fn the_acl_grant_payload_is_the_committed_vector() {
+    let prefix: EntityPrefix = "c42/state".parse().expect("préfixe");
+    let payload = mx_registry::acl_grant_payload(&NODE.public(), &prefix).expect("contenu");
+    let expected = format_block("octroi-acl");
+    assert_eq!(payload, expected);
+    assert_eq!(payload.len(), 49);
+}
+
+#[test]
+fn the_acl_retraction_payload_is_the_committed_vector() {
+    let prefix: EntityPrefix = "c42/state".parse().expect("préfixe");
+    let payload =
+        mx_registry::acl_retraction_payload(&NODE.public(), &prefix, Hlc::from_raw(REFERENCE_HLC))
+            .expect("contenu");
+    let expected = format_block("retrait-acl");
+    assert_eq!(payload, expected);
+    assert_eq!(payload.len(), 59);
+}
+
+#[test]
+fn the_acl_constructors_produce_the_committed_name_and_payloads() {
+    let prefix: EntityPrefix = "c42/state".parse().expect("préfixe");
+    let (grant_name, grant_payload) =
+        mx_registry::acl_grant("t1", &NODE.public(), &prefix).expect("octroi");
+    assert_eq!(grant_name.as_str(), acl_name("t1", &NODE.public()));
+    assert_eq!(
+        grant_name.as_str(),
+        format!("/t1/_mx/state/acl/{REFERENCE_FINGERPRINT}")
+    );
+    assert_eq!(
+        grant_name,
+        mx_registry::acl_entity_name("t1", &NODE.public()).expect("nom")
+    );
+    assert_eq!(grant_payload, format_block("octroi-acl"));
+    assert!(
+        FORMAT.contains(&format!("(empreinte `{REFERENCE_FINGERPRINT}`)")),
+        "empreinte de la prose §9"
+    );
+
+    let (retraction_name, retraction_payload) =
+        mx_registry::acl_retraction("t1", &NODE.public(), &prefix, Hlc::from_raw(REFERENCE_HLC))
+            .expect("retrait");
+    assert_eq!(retraction_name, grant_name);
+    assert_eq!(
+        retraction_payload,
+        mx_registry::acl_retraction_payload(&NODE.public(), &prefix, Hlc::from_raw(REFERENCE_HLC))
+            .expect("contenu")
+    );
+    assert_eq!(retraction_payload, format_block("retrait-acl"));
 }
 
 #[test]

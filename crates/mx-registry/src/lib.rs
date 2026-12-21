@@ -1,10 +1,13 @@
-//! Registre de clés d'un théâtre : enrôlements et révocations signés par une clé
-//! d'administration de l'ancre de confiance, horizon de révocation, constructeurs purs de la
-//! cellule réservée `_mx` et requêtes sur les clés connues ([`Registry::is_authorized`],
-//! [`Registry::is_anchor`], [`Registry::knows_author`] et [`Registry::author_candidates`], qui
-//! inclut les clés enrôlées et celles de l'ancre).
+//! Registre de clés d'un théâtre : enrôlements, révocations et règles ACL par préfixe, signés
+//! par une clé d'administration de l'ancre de confiance, horizon de révocation, constructeurs
+//! purs de la cellule réservée `_mx` et requêtes sur les clés connues
+//! ([`Registry::is_authorized`], [`Registry::is_anchor`], [`Registry::knows_author`] et
+//! [`Registry::author_candidates`], qui inclut les clés enrôlées et celles de l'ancre).
 //!
-//! Bibliothèque pure du cœur, sans entrées-sorties ; dépend de `mx-core` et de
+//! `Registry` implémente [`AccessPolicy`] en mode *fail-closed* par défaut : sans octroi ACL
+//! valide, aucune écriture n'est autorisée.
+//!
+//! Bibliothèque pure du cœur, sans entrées-sorties ; dépend de `mx-core`, de `mx-ports` et de
 //! `mx-crypto`. Le registre ne fait que croître et sa fusion est une union. Aucune logique
 //! de commandement : la classe `order` reste vide.
 #![no_std]
@@ -34,16 +37,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mx_core::{
-    AuthorFingerprint, CodecError, DataClass, EntityName, Hlc, Map, NameError, Priority, PublicKey,
-    Value, VerifiedOp,
+    AuthorFingerprint, CodecError, DataClass, EntityName, EntityPrefix, EntityPrefixError, Hlc,
+    Map, NameError, Priority, PublicKey, Value, VerifiedOp,
 };
 use mx_crypto::{
     author_fingerprint, key_fingerprint, registry_fingerprint, KeyError, KeyFingerprint, UsableKey,
 };
+use mx_ports::AccessPolicy;
 
 /// Cellule réservée aux opérations de registre.
 pub const RESERVED_CELL: &str = "_mx";
 const KEY_TYPE: &str = "key";
+const ACL_TYPE: &str = "acl";
 
 const MAX_THEATRE_LEN: usize = 8;
 
@@ -56,7 +61,9 @@ pub enum RegistryError {
     TheatreTooLong { max: usize, found: usize },
     #[error("théâtre {found:?} au lieu de {expected:?}")]
     ForeignTheatre { expected: String, found: String },
-    #[error("nom hors de `/{{théâtre}}/_mx/state/key/{{16 hexadécimaux minuscules}}` : {0:?}")]
+    #[error(
+        "nom hors de `/{{théâtre}}/_mx/state/{{key|acl}}/{{16 hexadécimaux minuscules}}` : {0:?}"
+    )]
     MalformedName(EntityName),
     #[error("classe {0:?} au lieu de `state`")]
     WrongClass(DataClass),
@@ -67,7 +74,7 @@ pub enum RegistryError {
     #[error("contenu illisible : {0}")]
     InvalidContent(CodecError),
     #[error(
-        "contenu autre que l'enrôlement `{{0: 0, 2: clé}}`, l'enrôlement expirant `{{0: 0, 2: clé, 3: expires_at}}` ou la révocation `{{0: 1, 1: horizon, 2: clé}}` : {0:?}"
+        "contenu autre que l'enrôlement `{{0: 0, 2: clé}}`, l'enrôlement expirant `{{0: 0, 2: clé, 3: expires_at}}`, la révocation `{{0: 1, 1: horizon, 2: clé}}`, l'octroi ACL `{{0: 2, 2: cible, 3: préfixe}}` ou le retrait ACL `{{0: 3, 1: horizon, 2: cible, 3: préfixe}}` : {0:?}"
     )]
     UnknownContent(Value),
     #[error("la clé {key:?} du contenu n'a pas l'empreinte du nom {name:?}")]
@@ -76,6 +83,8 @@ pub enum RegistryError {
     Key(#[from] KeyError),
     #[error("clé visée : clé d'administration : {0:?}")]
     AdministrationKey(PublicKey),
+    #[error("préfixe ACL refusé : {0}")]
+    InvalidPrefix(#[from] EntityPrefixError),
     #[error("théâtre {found:?} au lieu de {expected:?}")]
     MismatchedTheatre { expected: String, found: String },
     #[error("ancre {found:?} au lieu de {expected:?}")]
@@ -84,6 +93,9 @@ pub enum RegistryError {
         found: BTreeSet<PublicKey>,
     },
 }
+
+type AclGrants = BTreeMap<PublicKey, BTreeMap<EntityPrefix, BTreeSet<(PublicKey, Hlc)>>>;
+type AclRetractions = BTreeMap<PublicKey, BTreeMap<EntityPrefix, BTreeSet<(PublicKey, Hlc, Hlc)>>>;
 
 /// Registre de clés d'un théâtre.
 ///
@@ -99,6 +111,10 @@ pub struct Registry {
     enrolments: BTreeMap<PublicKey, BTreeSet<(PublicKey, Hlc, Option<Hlc>)>>,
     /// Clé révoquée, puis le plus petit horizon reçu.
     revocations: BTreeMap<PublicKey, Hlc>,
+    /// Clé cible, puis préfixe, puis (auteur, HLC) de chacun de ses octrois ACL.
+    acl_grants: AclGrants,
+    /// Clé cible, puis préfixe, puis (auteur, HLC de l'opération, horizon) de chaque retrait ACL.
+    acl_retractions: AclRetractions,
 }
 
 /// Empreinte du registre : 32 octets, SHA-256 de `"mx/v1/registry-fp"` suivi de l'encodage
@@ -121,10 +137,10 @@ impl RegistryFingerprint {
 
 /// Mise à jour pré-validée par [`Registry::validate`], applicable en place par
 /// [`Registry::apply`] sans cloner le registre.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryUpdate(UpdateKind);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum UpdateKind {
     Enrolment {
         target: PublicKey,
@@ -136,19 +152,55 @@ enum UpdateKind {
         target: PublicKey,
         horizon: Hlc,
     },
+    AclGrant {
+        target: PublicKey,
+        author: PublicKey,
+        hlc: Hlc,
+        prefix: EntityPrefix,
+    },
+    AclRetraction {
+        target: PublicKey,
+        author: PublicKey,
+        op_hlc: Hlc,
+        horizon: Hlc,
+        prefix: EntityPrefix,
+    },
+}
+
+/// Effet d'une mise à jour du registre sur les droits d'écriture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RegistryChange {
+    /// La mise à jour ne fait apparaître aucun horizon de révocation ni de retrait ACL.
+    None,
+    /// L'horizon de révocation de la clé a apparu ou baissé.
+    KeyRevoked(PublicKey),
+    /// Un horizon de retrait ACL de la clé a apparu ou baissé.
+    AclRetracted(PublicKey),
 }
 
 enum Content {
     Enrolment(PublicKey, Option<Hlc>),
     Revocation(PublicKey, Hlc),
+    AclGrant(PublicKey, EntityPrefix),
+    AclRetraction(PublicKey, Hlc, EntityPrefix),
 }
 
 impl Content {
     fn key(&self) -> PublicKey {
         match self {
-            Self::Enrolment(key, _) | Self::Revocation(key, _) => *key,
+            Self::Enrolment(key, _)
+            | Self::Revocation(key, _)
+            | Self::AclGrant(key, _)
+            | Self::AclRetraction(key, _, _) => *key,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntityKind {
+    Key,
+    Acl,
 }
 
 impl Registry {
@@ -172,11 +224,13 @@ impl Registry {
             anchor: anchor.into_iter().collect(),
             enrolments: BTreeMap::new(),
             revocations: BTreeMap::new(),
+            acl_grants: BTreeMap::new(),
+            acl_retractions: BTreeMap::new(),
         })
     }
 
-    /// Valide une opération d'enrôlement ou de révocation sans modifier le registre. Les `parents`
-    /// sont ignorés.
+    /// Valide une opération de registre (enrôlement, révocation, octroi ou retrait ACL) sans
+    /// modifier le registre. Les `parents` sont ignorés.
     ///
     /// Nom, classe, priorité, auteur et contenu attendus : `docs/FORMAT.md` §9.
     ///
@@ -186,10 +240,11 @@ impl Registry {
     /// [`RegistryError::ForeignTheatre`], [`RegistryError::MalformedName`],
     /// [`RegistryError::WrongClass`], [`RegistryError::WrongPriority`],
     /// [`RegistryError::AuthorOutsideAnchor`], [`RegistryError::InvalidContent`] ou
-    /// [`RegistryError::UnknownContent`], [`RegistryError::KeyMismatch`],
+    /// [`RegistryError::UnknownContent`] ou [`RegistryError::InvalidPrefix`],
+    /// [`RegistryError::KeyMismatch`],
     /// [`RegistryError::Key`] (clé visée faible ou illisible) et
-    /// [`RegistryError::AdministrationKey`] (enrôlement seulement : une révocation peut la
-    /// viser).
+    /// [`RegistryError::AdministrationKey`] (enrôlement et ACL seulement : une révocation de clé
+    /// peut viser une clé d'administration).
     pub fn validate(&self, op: &VerifiedOp) -> Result<RegistryUpdate, RegistryError> {
         let op = op.op();
         let name = op.id();
@@ -199,7 +254,7 @@ impl Registry {
                 found: name.theatre().to_owned(),
             });
         }
-        let fingerprint =
+        let (kind, fingerprint) =
             name_fingerprint(name).ok_or_else(|| RegistryError::MalformedName(name.clone()))?;
         if op.class() != DataClass::State {
             return Err(RegistryError::WrongClass(op.class()));
@@ -210,7 +265,7 @@ impl Registry {
         if !self.anchor.contains(&op.author()) {
             return Err(RegistryError::AuthorOutsideAnchor(op.author()));
         }
-        let content = check_content(op.payload())?;
+        let content = check_content(op.payload(), kind)?;
         let target = content.key();
         if key_fingerprint(&target) != fingerprint {
             return Err(RegistryError::KeyMismatch {
@@ -234,14 +289,38 @@ impl Registry {
             Content::Revocation(_, horizon) => {
                 Ok(RegistryUpdate(UpdateKind::Revocation { target, horizon }))
             }
+            Content::AclGrant(_, prefix) => {
+                if self.anchor.contains(&target) {
+                    return Err(RegistryError::AdministrationKey(target));
+                }
+                Ok(RegistryUpdate(UpdateKind::AclGrant {
+                    target,
+                    author: op.author(),
+                    hlc: op.hlc(),
+                    prefix,
+                }))
+            }
+            Content::AclRetraction(_, horizon, prefix) => {
+                if self.anchor.contains(&target) {
+                    return Err(RegistryError::AdministrationKey(target));
+                }
+                Ok(RegistryUpdate(UpdateKind::AclRetraction {
+                    target,
+                    author: op.author(),
+                    op_hlc: op.hlc(),
+                    horizon,
+                    prefix,
+                }))
+            }
         }
     }
 
     /// Applique en place une mise à jour obtenue via [`Registry::validate`].
     ///
-    /// Rend la clé dont l'horizon de révocation vient d'apparaître ou de baisser ; `None` pour un
-    /// enrôlement et pour une révocation qui ne change rien (rejouée ou d'horizon plus grand).
-    pub fn apply(&mut self, update: RegistryUpdate) -> Option<PublicKey> {
+    /// Rend l'effet observable par le moteur : une clé dont l'horizon de révocation a apparu ou
+    /// baissé, une clé cible dont l'horizon de retrait ACL a apparu ou baissé, ou rien pour un
+    /// enrôlement, un octroi, un rejeu ou un horizon plus grand.
+    pub fn apply(&mut self, update: RegistryUpdate) -> RegistryChange {
         match update.0 {
             UpdateKind::Enrolment {
                 target,
@@ -250,10 +329,41 @@ impl Registry {
                 expires_at,
             } => {
                 self.keep_enrolment(target, author, hlc, expires_at);
-                None
+                RegistryChange::None
             }
             UpdateKind::Revocation { target, horizon } => {
-                self.keep_revocation(target, horizon).then_some(target)
+                if self.keep_revocation(target, horizon) {
+                    RegistryChange::KeyRevoked(target)
+                } else {
+                    RegistryChange::None
+                }
+            }
+            UpdateKind::AclGrant {
+                target,
+                author,
+                hlc,
+                prefix,
+            } => {
+                self.keep_acl_grant(target, author, hlc, prefix);
+                RegistryChange::None
+            }
+            UpdateKind::AclRetraction {
+                target,
+                author,
+                op_hlc,
+                horizon,
+                prefix,
+            } => {
+                let before = self.acl_retraction_horizon(&target, &prefix);
+                let inserted =
+                    self.keep_acl_retraction(target, author, op_hlc, horizon, prefix.clone());
+                let after = self.acl_retraction_horizon(&target, &prefix);
+                let lowered = after.is_some_and(|after| before.is_none_or(|before| after < before));
+                if inserted && lowered {
+                    RegistryChange::AclRetracted(target)
+                } else {
+                    RegistryChange::None
+                }
             }
         }
     }
@@ -298,6 +408,20 @@ impl Registry {
         }
         for (target, horizon) in &other.revocations {
             self.keep_revocation(*target, *horizon);
+        }
+        for (target, by_prefix) in &other.acl_grants {
+            for (prefix, entries) in by_prefix {
+                for (author, hlc) in entries {
+                    self.keep_acl_grant(*target, *author, *hlc, prefix.clone());
+                }
+            }
+        }
+        for (target, by_prefix) in &other.acl_retractions {
+            for (prefix, entries) in by_prefix {
+                for (author, op_hlc, horizon) in entries {
+                    self.keep_acl_retraction(*target, *author, *op_hlc, *horizon, prefix.clone());
+                }
+            }
         }
         Ok(())
     }
@@ -381,6 +505,52 @@ impl Registry {
         }
     }
 
+    fn keep_acl_grant(
+        &mut self,
+        target: PublicKey,
+        author: PublicKey,
+        hlc: Hlc,
+        prefix: EntityPrefix,
+    ) {
+        self.acl_grants
+            .entry(target)
+            .or_default()
+            .entry(prefix)
+            .or_default()
+            .insert((author, hlc));
+    }
+
+    fn keep_acl_retraction(
+        &mut self,
+        target: PublicKey,
+        author: PublicKey,
+        op_hlc: Hlc,
+        horizon: Hlc,
+        prefix: EntityPrefix,
+    ) -> bool {
+        self.acl_retractions
+            .entry(target)
+            .or_default()
+            .entry(prefix)
+            .or_default()
+            .insert((author, op_hlc, horizon))
+    }
+
+    /// Plus petit horizon parmi les retraits ACL valides du couple `(target, prefix)`, c'est-à-dire
+    /// dont l'auteur n'est pas révoqué à l'HLC de l'opération de retrait.
+    fn acl_retraction_horizon(&self, target: &PublicKey, prefix: &EntityPrefix) -> Option<Hlc> {
+        self.acl_retractions
+            .get(target)
+            .and_then(|by_prefix| by_prefix.get(prefix))
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .filter(|(author, op_hlc, _)| !self.is_revoked_at(author, *op_hlc))
+                    .map(|(_, _, horizon)| *horizon)
+                    .min()
+            })
+    }
+
     /// Vrai si `key` a une révocation dont l'horizon est 0 (même pour `hlc` 0) ou strictement
     /// inférieur à `hlc`. Ne dit rien de l'enrôlement.
     #[must_use]
@@ -391,7 +561,8 @@ impl Registry {
     }
 
     /// Empreinte du registre, fonction de son seul contenu : théâtre, ancre, enrôlements
-    /// (avec leur expiration éventuelle) et révocations dans l'ordre canonique.
+    /// (avec leur expiration éventuelle), révocations, octrois ACL et retraits ACL dans l'ordre
+    /// canonique.
     #[must_use]
     pub fn fingerprint(&self) -> RegistryFingerprint {
         let anchor = self
@@ -423,11 +594,40 @@ impl Registry {
                 ])
             })
             .collect();
+        let mut acl_grants = Vec::new();
+        for (target, by_prefix) in &self.acl_grants {
+            for (prefix, entries) in by_prefix {
+                for (author, hlc) in entries {
+                    acl_grants.push(Value::Array(alloc::vec![
+                        Value::Bytes(target.0.to_vec()),
+                        Value::Text(prefix.as_str().to_owned()),
+                        Value::Bytes(author.0.to_vec()),
+                        Value::Unsigned(hlc.to_raw()),
+                    ]));
+                }
+            }
+        }
+        let mut acl_retractions = Vec::new();
+        for (target, by_prefix) in &self.acl_retractions {
+            for (prefix, entries) in by_prefix {
+                for (author, op_hlc, horizon) in entries {
+                    acl_retractions.push(Value::Array(alloc::vec![
+                        Value::Bytes(target.0.to_vec()),
+                        Value::Text(prefix.as_str().to_owned()),
+                        Value::Bytes(author.0.to_vec()),
+                        Value::Unsigned(op_hlc.to_raw()),
+                        Value::Unsigned(horizon.to_raw()),
+                    ]));
+                }
+            }
+        }
         let value = Value::Array(alloc::vec![
             Value::Text(self.theatre.clone()),
             Value::Array(anchor),
             Value::Array(enrolments),
             Value::Array(revocations),
+            Value::Array(acl_grants),
+            Value::Array(acl_retractions),
         ]);
         let canonical = value.encode().unwrap_or_default();
         RegistryFingerprint(registry_fingerprint(&canonical))
@@ -447,10 +647,41 @@ impl Registry {
     }
 }
 
-/// Empreinte lue dans un nom `/{théâtre}/_mx/{classe}/key/{empreinte}`.
-fn name_fingerprint(name: &EntityName) -> Option<KeyFingerprint> {
+impl AccessPolicy for Registry {
+    fn can_write(&self, author: &PublicKey, entity: &EntityName, hlc: Hlc) -> bool {
+        if entity.theatre() != self.theatre
+            || entity.cell() == RESERVED_CELL
+            || entity.class() == DataClass::Order
+        {
+            return false;
+        }
+        if !self.is_authorized(author, hlc) {
+            return false;
+        }
+        let Some(by_prefix) = self.acl_grants.get(author) else {
+            return false;
+        };
+        by_prefix.iter().any(|(prefix, entries)| {
+            prefix.matches(entity)
+                && entries
+                    .iter()
+                    .any(|(admin, grant_hlc)| !self.is_revoked_at(admin, *grant_hlc))
+                && !self.acl_cut_at(author, prefix, hlc)
+        })
+    }
+}
+
+impl Registry {
+    fn acl_cut_at(&self, target: &PublicKey, prefix: &EntityPrefix, hlc: Hlc) -> bool {
+        self.acl_retraction_horizon(target, prefix)
+            .is_some_and(|horizon| horizon == Hlc::from_raw(0) || hlc > horizon)
+    }
+}
+
+/// Nature et empreinte lues dans un nom `/{théâtre}/_mx/{classe}/{key|acl}/{empreinte}`.
+fn name_fingerprint(name: &EntityName) -> Option<(EntityKind, KeyFingerprint)> {
     let mut parts = name.as_str().split('/').skip(1);
-    let (_, Some(RESERVED_CELL), _, Some(KEY_TYPE), Some(id), None) = (
+    let (_, Some(RESERVED_CELL), _, Some(kind), Some(id), None) = (
         parts.next(),
         parts.next(),
         parts.next(),
@@ -460,10 +691,15 @@ fn name_fingerprint(name: &EntityName) -> Option<KeyFingerprint> {
     ) else {
         return None;
     };
-    KeyFingerprint::from_hex(id)
+    let kind = match kind {
+        KEY_TYPE => EntityKind::Key,
+        ACL_TYPE => EntityKind::Acl,
+        _ => return None,
+    };
+    KeyFingerprint::from_hex(id).map(|fingerprint| (kind, fingerprint))
 }
 
-fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
+fn check_content(payload: &[u8], kind: EntityKind) -> Result<Content, RegistryError> {
     let value = Value::decode(payload).map_err(RegistryError::InvalidContent)?;
     let Value::Map(map) = &value else {
         return Err(RegistryError::UnknownContent(value));
@@ -475,8 +711,8 @@ fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
     let Some(key) = key else {
         return Err(RegistryError::UnknownContent(value));
     };
-    match map.get(&Value::Unsigned(0)) {
-        Some(Value::Unsigned(0)) => match map.len() {
+    match (kind, map.get(&Value::Unsigned(0))) {
+        (EntityKind::Key, Some(Value::Unsigned(0))) => match map.len() {
             2 => Ok(Content::Enrolment(key, None)),
             3 => match map.get(&Value::Unsigned(3)) {
                 Some(Value::Unsigned(expires_at)) => {
@@ -486,19 +722,62 @@ fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
             },
             _ => Err(RegistryError::UnknownContent(value)),
         },
-        Some(Value::Unsigned(1)) => match (map.len(), map.get(&Value::Unsigned(1))) {
-            (3, Some(Value::Unsigned(horizon))) => {
-                Ok(Content::Revocation(key, Hlc::from_raw(*horizon)))
+        (EntityKind::Key, Some(Value::Unsigned(1))) => {
+            match (map.len(), map.get(&Value::Unsigned(1))) {
+                (3, Some(Value::Unsigned(horizon))) => {
+                    Ok(Content::Revocation(key, Hlc::from_raw(*horizon)))
+                }
+                _ => Err(RegistryError::UnknownContent(value)),
+            }
+        }
+        (EntityKind::Acl, Some(Value::Unsigned(2))) => match map.len() {
+            3 => {
+                let prefix = acl_prefix(&value, map)?;
+                Ok(Content::AclGrant(key, prefix))
             }
             _ => Err(RegistryError::UnknownContent(value)),
         },
+        (EntityKind::Acl, Some(Value::Unsigned(3))) => {
+            match (map.len(), map.get(&Value::Unsigned(1))) {
+                (4, Some(Value::Unsigned(horizon))) => {
+                    let prefix = acl_prefix(&value, map)?;
+                    Ok(Content::AclRetraction(key, Hlc::from_raw(*horizon), prefix))
+                }
+                _ => Err(RegistryError::UnknownContent(value)),
+            }
+        }
         _ => Err(RegistryError::UnknownContent(value)),
     }
+}
+
+fn acl_prefix(value: &Value, map: &Map) -> Result<EntityPrefix, RegistryError> {
+    let Some(Value::Text(text)) = map.get(&Value::Unsigned(3)) else {
+        return Err(RegistryError::UnknownContent(value.clone()));
+    };
+    text.parse::<EntityPrefix>()
+        .map_err(RegistryError::InvalidPrefix)
 }
 
 fn check_usable(key: PublicKey) -> Result<(), RegistryError> {
     UsableKey::try_from(key)?;
     Ok(())
+}
+
+fn registry_entity_name(
+    theatre: &str,
+    kind: &str,
+    target: &PublicKey,
+) -> Result<EntityName, RegistryError> {
+    if theatre.len() > MAX_THEATRE_LEN {
+        return Err(RegistryError::TheatreTooLong {
+            max: MAX_THEATRE_LEN,
+            found: theatre.len(),
+        });
+    }
+    let fingerprint = key_fingerprint(target);
+    format!("/{theatre}/{RESERVED_CELL}/state/{kind}/{fingerprint}")
+        .parse::<EntityName>()
+        .map_err(RegistryError::InvalidTheatre)
 }
 
 /// Nom d'entité de registre `/{theatre}/_mx/state/key/{empreinte}` pour `target`.
@@ -508,16 +787,17 @@ fn check_usable(key: PublicKey) -> Result<(), RegistryError> {
 /// [`RegistryError::TheatreTooLong`] si `theatre` dépasse 8 octets ;
 /// [`RegistryError::InvalidTheatre`] si `theatre` n'est pas un segment valide.
 pub fn key_entity_name(theatre: &str, target: &PublicKey) -> Result<EntityName, RegistryError> {
-    if theatre.len() > MAX_THEATRE_LEN {
-        return Err(RegistryError::TheatreTooLong {
-            max: MAX_THEATRE_LEN,
-            found: theatre.len(),
-        });
-    }
-    let fingerprint = key_fingerprint(target);
-    format!("/{theatre}/{RESERVED_CELL}/state/{KEY_TYPE}/{fingerprint}")
-        .parse::<EntityName>()
-        .map_err(RegistryError::InvalidTheatre)
+    registry_entity_name(theatre, KEY_TYPE, target)
+}
+
+/// Nom d'entité ACL `/{theatre}/_mx/state/acl/{empreinte}` pour `target`.
+///
+/// # Errors
+///
+/// Mêmes erreurs que [`key_entity_name`] ; l'empreinte est celle de la clé cible, ce qui tient
+/// le nom dans 40 o même pour un théâtre de 8 octets.
+pub fn acl_entity_name(theatre: &str, target: &PublicKey) -> Result<EntityName, RegistryError> {
+    registry_entity_name(theatre, ACL_TYPE, target)
 }
 
 /// Contenu CBOR canonique `{0: 0, 2: target, 3: expires_at}` d'une opération d'enrôlement
@@ -617,5 +897,77 @@ pub fn revocation(
     Ok((
         key_entity_name(theatre, target)?,
         revocation_payload(target, horizon)?,
+    ))
+}
+
+/// Contenu CBOR canonique `{0: 2, 2: target, 3: prefix}` d'un octroi ACL.
+///
+/// # Errors
+///
+/// [`RegistryError::InvalidContent`] si l'encodage CBOR échoue.
+pub fn acl_grant_payload(
+    target: &PublicKey,
+    prefix: &EntityPrefix,
+) -> Result<Vec<u8>, RegistryError> {
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(2));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    content.insert(Value::Unsigned(3), Value::Text(prefix.as_str().to_owned()));
+    Value::Map(content)
+        .encode()
+        .map_err(RegistryError::InvalidContent)
+}
+
+/// Contenu CBOR canonique `{0: 3, 1: horizon, 2: target, 3: prefix}` d'un retrait ACL à horizon.
+///
+/// # Errors
+///
+/// [`RegistryError::InvalidContent`] si l'encodage CBOR échoue.
+pub fn acl_retraction_payload(
+    target: &PublicKey,
+    prefix: &EntityPrefix,
+    horizon: Hlc,
+) -> Result<Vec<u8>, RegistryError> {
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(3));
+    content.insert(Value::Unsigned(1), Value::Unsigned(horizon.to_raw()));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    content.insert(Value::Unsigned(3), Value::Text(prefix.as_str().to_owned()));
+    Value::Map(content)
+        .encode()
+        .map_err(RegistryError::InvalidContent)
+}
+
+/// Nom d'entité et contenu CBOR canonique d'un octroi ACL pour `target` sous `prefix`.
+///
+/// # Errors
+///
+/// Mêmes erreurs que [`acl_entity_name`] et [`acl_grant_payload`].
+pub fn acl_grant(
+    theatre: &str,
+    target: &PublicKey,
+    prefix: &EntityPrefix,
+) -> Result<(EntityName, Vec<u8>), RegistryError> {
+    Ok((
+        acl_entity_name(theatre, target)?,
+        acl_grant_payload(target, prefix)?,
+    ))
+}
+
+/// Nom d'entité et contenu CBOR canonique d'un retrait ACL pour `target` sous `prefix`, à
+/// l'horizon `horizon`.
+///
+/// # Errors
+///
+/// Mêmes erreurs que [`acl_entity_name`] et [`acl_retraction_payload`].
+pub fn acl_retraction(
+    theatre: &str,
+    target: &PublicKey,
+    prefix: &EntityPrefix,
+    horizon: Hlc,
+) -> Result<(EntityName, Vec<u8>), RegistryError> {
+    Ok((
+        acl_entity_name(theatre, target)?,
+        acl_retraction_payload(target, prefix, horizon)?,
     ))
 }

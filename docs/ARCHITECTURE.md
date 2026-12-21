@@ -140,11 +140,14 @@ pour `Routine` (D-013).
     à « la clé K est-elle autorisée pour une opération d'HLC h ? » (`is_authorized`) et
     fournit les clés enrôlées correspondant à une empreinte d'auteur (`author_candidates`,
     D-085) pour la résolution des formes compressées.
-- **Droits par préfixe (Q-1, tranche 5b)** : le registre ne donne aujourd'hui qu'une autorisation
-  binaire par théâtre ; le port `AccessPolicy` (écriture seule, règles par préfixe relatif
-  propagées dans `_mx` en mode *fail-closed* avec retrait à horizon) est cadré pour la tranche 5b
-  (D-161, D-174). Le branchement du registre dans le moteur (rejet à la réception, retrait de la
-  fusion CRDT) est en place depuis les tranches 3 à 5.
+  - **règles ACL par préfixe** (tranche 5b, D-174) : octroi et retrait à horizon sur
+    `/{théâtre}/_mx/state/acl/{empreinte}` ; `Registry` implémente `AccessPolicy` en mode
+    *fail-closed* par défaut, et le moteur l'applique aux écritures, au filtre de relais et au
+    recalcul CRDT (D-138, D-162).
+- **Droits par préfixe (Q-1, tranche 5b)** : le port `AccessPolicy` (écriture seule, règles par
+  préfixe relatif propagées dans `_mx` en mode *fail-closed* avec retrait à horizon) est
+  implémenté par `Registry` (D-161, D-174). Le branchement du registre dans le moteur (rejet à
+  la réception, retrait de la fusion CRDT) est en place depuis les tranches 3 à 5.
 
 ## 4. Architecture hexagonale
 
@@ -200,6 +203,7 @@ flowchart TB
   ENG --> LNK
   ENG --> MET
   REG --> CRY
+  REG -. implémente .-> P
   ENG -. générique sur .-> P
   SCH -. implémente .-> P
   CUS -. implémente .-> P
@@ -222,10 +226,10 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-core` | types du domaine (`EntityName`, `Operation`, `Envelope`, `Attestation`, `VerifiedOp`, `OpMeta`, `Hlc`, `UnixMillis`, `Millis`, `DataClass`, `Priority`, `OpId`, `PublicKey`, `NodeId`, `Signature`), formes compressées et résolution (`CompressedOp`, `CompressedUnit`, `CompressedBatch`, `CompressedBatchProof`, `Resolver`, `AuthorFingerprint`, `ShortNameId`, `NameRef`, `ParentPrefix`), valeurs génériques (`Value`, `Map`), bornes (`MAX_NAME_LEN`, `MAX_PARENTS`, `MAX_DEPTH`, `MAX_BATCH_OPS`), validation des noms, HLC, encodage et décodage canoniques, `CodecError` (D-017, D-019, D-021, D-022, D-050, D-077, D-081, D-084 à D-086, D-091, D-092) | `minicbor`, `thiserror` | existe ; tranches 1, 2 |
 | `mx-ports` | les traits (voir 4.2) et les types qu'ils échangent ; figé en fin de tranche 1 (D-031, D-045, D-051, D-078) | `mx-core`, `thiserror` | existe ; tranche 1 |
 | `mx-crypto` | `Signer`, `OpId` (SHA-256), signature unitaire, vérification stricte et groupée (`open_all`), arbre de Merkle RFC 9162 et preuves, lot entier et lot avec preuve, formes compressées 3 à 5 (compression et résolution, `MAX_RESOLUTION_TRIES`), `NameDictionary`, empreintes (`key_fingerprint`, `author_fingerprint`, `name_short_id`) (D-018, D-020, D-079, D-083 à D-087, D-093, D-094, D-098, D-102 à D-104) | `mx-core`, `mx-ports`, `sha2` (`default-features = false`), `ed25519-dalek` 3 (`fast`, `zeroize`), `thiserror` | existe ; tranches 1, 2 |
-| `mx-registry` | registre de clés : enrôlements, révocations, horizon, empreinte 64 bits dans le nom (borne interne de 8 o sur le théâtre), requête d'autorisation (`is_authorized`) et candidats par empreinte d'auteur (`author_candidates`) (D-026 à D-029, D-074, D-085, D-098) | `mx-core`, `mx-crypto`, `thiserror` | existe ; tranches 1, 2 |
+| `mx-registry` | registre de clés : enrôlements, révocations, horizon, empreinte 64 bits dans le nom (borne interne de 8 o sur le théâtre), requête d'autorisation (`is_authorized`), candidats par empreinte d'auteur (`author_candidates`) et règles ACL par préfixe : octrois et retraits à horizon, `AccessPolicy` *fail-closed* (D-026 à D-029, D-074, D-085, D-098, D-174) | `mx-core`, `mx-ports`, `mx-crypto`, `thiserror` | existe ; tranches 1, 2, 5b |
 | `mx-dag` | journal : insertion causale par entité, têtes, parents manquants | `mx-core`, `mx-ports`, `thiserror` | existe ; tranche 3 |
 | `mx-store-mem` | `Store` en mémoire (tests, simulation) | `mx-core`, `mx-ports` | existe ; tranche 3 |
-| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051). Depuis la tranche 4 : publication de l'état fusionné par `mx-crdt`, cache d'états borné à éviction LRU et reconstruction depuis le journal (D-142, D-160), recalcul immédiat après révocation à horizon et filtre de relais (D-138), action `Retract` (D-156) ; l'étalement du recalcul sur plusieurs `Tick` suit en tranche 5 (D-160). En tranche 5, l'émission passe par un `Scheduler` par lien (D-163, D-167), la garde par un `CustodyPolicy` : accusés de garde et `Action::Secured` (D-164) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `thiserror` ; `mx-metrics` (6) ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
+| `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051). Depuis la tranche 4 : publication de l'état fusionné par `mx-crdt`, cache d'états borné à éviction LRU et reconstruction depuis le journal (D-142, D-160), recalcul immédiat après révocation à horizon et filtre de relais (D-138), action `Retract` (D-156) ; l'étalement du recalcul sur plusieurs `Tick` suit en tranche 5 (D-160). En tranche 5, l'émission passe par un `Scheduler` par lien (D-163, D-167), la garde par un `CustodyPolicy` : accusés de garde et `Action::Secured` (D-164) ; en tranche 5b, le port `AccessPolicy` contrôle les écritures, le relais et le recalcul en mode *fail-closed* par défaut via `Registry` (D-174) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `thiserror` ; `mx-metrics` (6) ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
 | `mx-crdt` | état fusionné d'une entité : dernière valeur pour `obs` ; pour `state`, registre LWW à valeur opaque, OR-set et OR-map (valeurs LWW ou OR-set) à ajout gagnant, type fixé par le préfixe du nom (D-139, D-150, D-155) ; mutations canoniques ; la relation causale lui est fournie par le trait `Causality`, il ne lit pas le journal ; `#![no_std]` + `alloc` (D-149, D-158) | `mx-core`, `thiserror` | existe ; tranche 4 |
 | `mx-sched` | `Scheduler` : files par priorité stricte, réserve `Routine` (D-013), budget d'octets, coalescence `obs`, trame composite ; en tranche 11, choix du lien par classe, fonction pure (D-053) | `mx-core`, `mx-ports`, `thiserror` ; le PRD de la tranche 11 fixe où vit le type « état des liens » (D-053) | existe ; tranches 5, 11 |
 | `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » (T5) ; quotas et purge en T7a ; `ScoredPolicy` en T11 (D-054, D-133) | `mx-core`, `mx-ports`, `thiserror` | existe ; tranches 5, 7a, 11 |
@@ -257,9 +261,10 @@ sous `crates/` (D-072).
 `mx-metrics`, `mx-link`) ne
 dépend de Zenoh, d'HYDRIS, d'un stockage précis ni d'un runtime asynchrone. La règle est une
 **liste blanche de crates externes par crate du cœur** (D-017, D-035) : `minicbor` et
-`thiserror` pour `mx-core`, `thiserror` pour `mx-ports` et `mx-registry`, `sha2`
-(`default-features = false`), `ed25519-dalek` (`fast`, `zeroize`) et `thiserror` pour
-`mx-crypto` (D-087), etc. Le contrôle est en place via `xtask` (`check-deps`, qui vérifie
+`thiserror` pour `mx-core` ; `thiserror` pour `mx-ports` ; `mx-core`, `mx-ports`, `mx-crypto`
+et `thiserror` pour `mx-registry` ; `sha2` (`default-features = false`), `ed25519-dalek`
+(`fast`, `zeroize`) et `thiserror` pour `mx-crypto` (D-087), etc. Le contrôle est en place via
+`xtask` (`check-deps`, qui vérifie
 aussi que `VerifiedOp::assume_verified` n'est appelé que par `mx-crypto` et du code de test,
 D-025 ; `check-core-lints` ; `check-hygiene`).
 
@@ -351,8 +356,8 @@ pub trait AccessPolicy { // écriture seule : ni la garde ni le relais (D-174)
     fn can_write(&self, author: &PublicKey, entity: &EntityName, hlc: Hlc) -> bool;
 }
 // AllowAll : hors `_mx` et `order` ; StaticAccessPolicy : règles `(PublicKey, EntityPrefix)`
-// statiques, *fail-closed* par défaut ; `mx-registry::Registry` l'implémentera avec les
-// octrois propagés dans `_mx`.
+// statiques, *fail-closed* par défaut ; `mx-registry::Registry` l'implémente avec les octrois
+// et retraits propagés dans `_mx` (D-174).
 
 pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 ```
@@ -399,8 +404,9 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 
 - `AccessPolicy` (D-174) : port d'écriture seule `can_write(author, entity, hlc)`. `AllowAll`
   autorise hors `_mx` et `order` ; `StaticAccessPolicy` est *fail-closed* par défaut avec des
-  règles statiques `(PublicKey, EntityPrefix)`. `mx-registry::Registry` l'implémentera avec
-  les octrois propagés dans `_mx` ; la garde et le relais ne consultent pas ce port.
+  règles statiques `(PublicKey, EntityPrefix)`. `mx-registry::Registry` l'implémente avec les
+  octrois et retraits propagés dans `_mx` ; la garde ne consulte pas ce port et le relais
+  vérifie les droits de l'auteur de l'écriture, jamais ceux du relais.
 
 Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
 en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy`

@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
@@ -171,7 +172,7 @@ impl Causality for Journal {
 }
 
 fn host_view(
-    engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>,
+    engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer, AllowAll>,
     scenario: &Scenario,
     ops: &[VerifiedOp],
     bound: Option<usize>,
@@ -276,11 +277,11 @@ fn expected_view(scenario: &Scenario, ops: &[VerifiedOp]) -> BTreeMap<EntityName
 fn engine_with(
     capacity: Option<usize>,
     budget: Option<usize>,
-) -> Engine<MemStore, mx_crypto::Ed25519Signer> {
+) -> Engine<MemStore, mx_crypto::Ed25519Signer, AllowAll> {
     let mut config = EngineConfig::default();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
     config.max_recalc_per_tick = budget.and_then(NonZeroUsize::new);
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[
@@ -289,6 +290,7 @@ fn engine_with(
         ]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 

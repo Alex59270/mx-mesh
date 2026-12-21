@@ -4,7 +4,7 @@ use core::num::NonZeroUsize;
 
 use mx_core::{DataClass, EntityName, OpId, PublicKey, VerifiedOp};
 use mx_crdt::{Causality, EntityState, Entry, StateError};
-use mx_ports::{EntityUpdate, Store, StoreError};
+use mx_ports::{AccessPolicy, EntityUpdate, Store, StoreError};
 
 use crate::engine::{Action, EngineError};
 use mx_registry::{Registry, RESERVED_CELL};
@@ -125,20 +125,21 @@ impl Merged {
     /// Charge l'état de `entity` depuis le journal s'il n'est pas en mémoire. À appeler avant
     /// d'insérer une opération de `entity`. Une entité en attente de recalcul est d'abord
     /// recalculée, hors budget : l'action à publier, s'il y en a une, est rendue.
-    pub(crate) fn load<S: Store>(
+    pub(crate) fn load<S: Store, A: AccessPolicy>(
         &mut self,
         store: &S,
         registry: &Registry,
+        access: Option<&A>,
         entity: &EntityName,
     ) -> Result<Option<Action>, EngineError> {
         let recalculated = if let Some(author) = self.awaits_recalc(store, entity)? {
-            let action = self.recompute_entity(store, registry, entity.clone())?;
+            let action = self.recompute_entity(store, registry, access, entity.clone())?;
             self.mark_recalculated(&author, entity);
             action
         } else {
             None
         };
-        self.load_state(store, registry, entity)?;
+        self.load_state(store, registry, access, entity)?;
         Ok(recalculated)
     }
 
@@ -177,10 +178,11 @@ impl Merged {
         }
     }
 
-    fn load_state<S: Store>(
+    fn load_state<S: Store, A: AccessPolicy>(
         &mut self,
         store: &S,
         registry: &Registry,
+        access: Option<&A>,
         entity: &EntityName,
     ) -> Result<(), EngineError> {
         self.tick = self.tick.next();
@@ -189,7 +191,7 @@ impl Merged {
             return Ok(());
         }
         let state = if entity.class() == DataClass::State {
-            rebuild_state(store, Some(registry), entity)?
+            rebuild_state(store, Some(registry), access, entity)?
         } else {
             // Le port `Store` rend `AlreadyPresent` pour une `obs` plus ancienne que la dernière
             // connue : l'état part de la dernière `obs` appliquée sans être stockée, s'il y en a.
@@ -217,10 +219,11 @@ impl Merged {
 
     /// Recalcule les entités de `author` sans ses écritures au-delà de son horizon de révocation,
     /// et rend ce qui change pour l'hôte.
-    pub(crate) fn recompute<S: Store>(
+    pub(crate) fn recompute<S: Store, A: AccessPolicy>(
         &mut self,
         store: &S,
         registry: &Registry,
+        access: Option<&A>,
         author: &PublicKey,
     ) -> Result<Vec<Action>, EngineError> {
         let mut actions = Vec::new();
@@ -232,7 +235,7 @@ impl Merged {
             };
             for entity in page {
                 if is_merged(&entity) {
-                    actions.extend(self.recompute_entity(store, registry, entity)?);
+                    actions.extend(self.recompute_entity(store, registry, access, entity)?);
                 }
             }
             after = Some(last);
@@ -276,10 +279,11 @@ impl Merged {
     }
 
     /// Recalcule au plus `budget` entités en attente.
-    pub(crate) fn recompute_due<S: Store>(
+    pub(crate) fn recompute_due<S: Store, A: AccessPolicy>(
         &mut self,
         store: &S,
         registry: &Registry,
+        access: Option<&A>,
         budget: usize,
     ) -> Result<Vec<Action>, EngineError> {
         let mut actions = Vec::new();
@@ -307,7 +311,8 @@ impl Merged {
                     continue;
                 }
                 if is_merged(&entity) {
-                    let (action, state) = self.preview_recompute(store, registry, &entity)?;
+                    let (action, state) =
+                        self.preview_recompute(store, registry, access, &entity)?;
                     actions.extend(action);
                     pending.push(PendingRecalc {
                         entity: entity.clone(),
@@ -343,18 +348,19 @@ impl Merged {
         Ok(actions)
     }
 
-    fn preview_recompute<S: Store>(
+    fn preview_recompute<S: Store, A: AccessPolicy>(
         &self,
         store: &S,
         registry: &Registry,
+        access: Option<&A>,
         entity: &EntityName,
     ) -> Result<(Option<Action>, Option<EntityState>), EngineError> {
         let cached = self.states.get(entity);
         let before = match cached {
             Some(cached) => cached.state.snapshot(),
-            None => rebuild_state(store, None, entity)?.snapshot(),
+            None => rebuild_state::<S, A>(store, None, None, entity)?.snapshot(),
         };
-        let state = rebuild_state(store, Some(registry), entity)?;
+        let state = rebuild_state(store, Some(registry), access, entity)?;
         let after = state.snapshot();
         let action = if after == before {
             None
@@ -378,13 +384,14 @@ impl Merged {
         }
     }
 
-    fn recompute_entity<S: Store>(
+    fn recompute_entity<S: Store, A: AccessPolicy>(
         &mut self,
         store: &S,
         registry: &Registry,
+        access: Option<&A>,
         entity: EntityName,
     ) -> Result<Option<Action>, EngineError> {
-        let (action, state) = self.preview_recompute(store, registry, &entity)?;
+        let (action, state) = self.preview_recompute(store, registry, access, &entity)?;
         self.commit_recompute(&entity, state);
         Ok(action)
     }
@@ -417,19 +424,27 @@ impl Merged {
     }
 }
 
-/// État de `entity` reconstruit depuis le journal ; avec `registry`, sans les écritures qu'un
-/// horizon de révocation exclut.
-fn rebuild_state<S: Store>(
+/// État de `entity` reconstruit depuis le journal ; avec un registre et une politique d'accès,
+/// sans les écritures qu'un horizon de révocation ou un préfixe retiré exclut.
+fn rebuild_state<S: Store, A: AccessPolicy>(
     store: &S,
     registry: Option<&Registry>,
+    access: Option<&A>,
     entity: &EntityName,
 ) -> Result<EntityState, EngineError> {
     let mut held = Vec::new();
     for id in store.entity_ops(entity)? {
         let Some(op) = store.get(&id)? else { continue };
-        let revoked = registry
-            .is_some_and(|registry| registry.is_revoked_at(&op.op().author(), op.op().hlc()));
-        if !revoked {
+        let allowed = registry.is_none_or(|registry| {
+            let author = op.op().author();
+            let hlc = op.op().hlc();
+            !registry.is_revoked_at(&author, hlc)
+                && match access {
+                    Some(policy) => policy.can_write(&author, op.op().id(), hlc),
+                    None => registry.can_write(&author, op.op().id(), hlc),
+                }
+        });
+        if allowed {
             held.push(op);
         }
     }

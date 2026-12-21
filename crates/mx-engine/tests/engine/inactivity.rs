@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
 use mx_core::{Millis, OpId, Operation, Priority, Signature, UnixMillis};
@@ -15,7 +16,7 @@ use crate::support::{
     name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const RECEIVER_SEED: [u8; 32] = [0x09; 32];
 const LINK: LinkId = LinkId(7);
@@ -30,12 +31,13 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     let mut config = EngineConfig::default();
     config.entity_inactivity = Millis(INACTIVITY);
     configure(&mut config);
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 

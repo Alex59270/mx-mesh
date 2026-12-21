@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -98,7 +99,7 @@ impl CustodyPolicy for ScriptedRetransmit {
     fn on_link_up(&mut self, _neighbor: &NodeId, _now: Millis) {}
 }
 
-type TestEngine = Engine<MemStore, Ed25519Signer, LinkScheduler, StaticPolicy>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll, LinkScheduler, StaticPolicy>;
 
 const AUTHOR_SEED: [u8; 32] = [0x09; 32];
 const G1_SEED: [u8; 32] = [0x11; 32];
@@ -166,12 +167,13 @@ fn make_engine_with_config(
     registry: Registry,
     config: EngineConfig,
 ) -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(local_seed),
         registry,
         config,
         policy,
+        AllowAll,
     )
 }
 
@@ -743,12 +745,13 @@ fn take_custody_receives_the_real_neighbor_and_the_local_node_for_a_local_write(
         calls: Rc::clone(&calls),
         link_ups: Rc::new(RefCell::new(Vec::new())),
     };
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
         EngineConfig::default(),
         policy,
+        AllowAll,
     );
     let local = key(AUTHOR_SEED);
     let output = engine
@@ -1016,12 +1019,13 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         due: Rc::clone(&due),
         pending: vec![NodeId(key(G2_SEED).0)],
     };
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(G1_SEED),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
         EngineConfig::default(),
         policy,
+        AllowAll,
     );
     open_link_at(&mut engine, LINK, NodeId(key(G2_SEED).0), UnixMillis(0));
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
@@ -1261,7 +1265,7 @@ fn a_host_waking_only_at_next_deadline_retransmits() {
 #[test]
 fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
     let link_ups = Rc::new(RefCell::new(Vec::new()));
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
@@ -1270,6 +1274,7 @@ fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
             calls: Rc::new(RefCell::new(Vec::new())),
             link_ups: Rc::clone(&link_ups),
         },
+        AllowAll,
     );
     engine
         .handle(Event::LinkUp {

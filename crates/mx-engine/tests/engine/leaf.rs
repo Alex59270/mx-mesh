@@ -6,6 +6,7 @@ use mx_engine::{
     encode_registry_fingerprint_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
     Ingestion, LinkId, Output, ParentsRequest,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_registry::RegistryFingerprint;
 use mx_store_mem::MemStore;
@@ -15,7 +16,7 @@ use crate::support::{
     state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const LEAF_SEED: [u8; 32] = [0x31; 32];
 const AUTHOR_SEED: [u8; 32] = [0x32; 32];
@@ -42,12 +43,13 @@ fn plain(seed: [u8; 32], config: EngineConfig) -> TestEngine {
 }
 
 fn plain_enrolled(seed: [u8; 32], config: EngineConfig, enrolled: &[PublicKey]) -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(seed),
         registry_enrolling(enrolled),
         config,
         StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -134,12 +136,13 @@ fn custody_acks(local_seed: [u8; 32], author_seed: [u8; 32], config: EngineConfi
     let g3 = key(G3_SEED);
     let policy = StaticPolicy::with_factor(local, [local, g2, g3], GuardFactor::new(2))
         .expect("politique de garde valide");
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(local_seed),
         registry_enrolling(&[key(author_seed), local, g2, g3]),
         config,
         policy,
+        AllowAll,
     );
     open_link(&mut engine, LINK);
     let state = state_at(author_seed, ENTITY, REFERENCE_HLC, Vec::new(), vec![1; 8]);

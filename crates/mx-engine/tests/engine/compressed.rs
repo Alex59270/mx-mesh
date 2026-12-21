@@ -7,6 +7,7 @@ use mx_engine::{
     encode_compressed_frame, Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId,
     MissingData, Output, Refusal,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, Signer, Store, StoreError};
 use mx_store_mem::MemStore;
 
@@ -15,7 +16,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const RECEIVER_SEED: [u8; 32] = [0x09; 32];
 const OBS: &str = "/t1/c42/obs/track/7f3a";
@@ -24,12 +25,13 @@ const STATE: &str = "/t1/c42/state/track/7f3a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn receiver() -> TestEngine {
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, LinkId(7));
     engine
@@ -338,12 +340,13 @@ fn a_store_failure_while_resolving_a_parent_is_an_engine_error_not_missing_data(
     );
     let store = FlakyStore::new(std::rc::Rc::new(std::cell::Cell::new(false)));
     let scan_fails = std::rc::Rc::clone(&store.fail_scan);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         store,
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     scan_fails.set(true);
     let result = engine.handle(Event::FrameReceived {

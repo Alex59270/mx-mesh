@@ -23,6 +23,7 @@
     reason = "l'exemple de temps et l'outil de mémoire n'emploient chacun qu'une partie du protocole"
 )]
 
+use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
@@ -37,7 +38,7 @@ use mx_registry::Registry;
 use mx_store_mem::MemStore;
 use mx_transport_sim::{Random, SplitMix64};
 
-pub(crate) type Node = Engine<MemStore, Ed25519Signer>;
+pub(crate) type Node = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const ADMIN_SEED: [u8; 32] = [0xa1; 32];
 const BASE: u64 = 0x019b_76da_a800_0000;
@@ -199,12 +200,13 @@ impl Generator {
 
 /// Moteur récepteur, `MemStore`, qui connaît l'auteur de `generator`.
 pub(crate) fn node(config: EngineConfig, generator: &Generator) -> Node {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         generator.registry(),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 

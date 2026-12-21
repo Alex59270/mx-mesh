@@ -4,6 +4,7 @@
 //! Hors cœur ; non réexporté par la façade `matrix`.
 #![forbid(unsafe_code)]
 
+use mx_ports::AllowAll;
 use std::collections::BTreeMap;
 
 use mx_core::{
@@ -23,7 +24,7 @@ pub const START: UnixMillis = UnixMillis(1_767_225_600_000);
 
 const THEATRE: &str = "t1";
 
-type SimEngine = Engine<MemStore, Ed25519Signer>;
+type SimEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -335,7 +336,14 @@ impl Simulation {
                 None => StaticPolicy::unsecured(),
             };
             built.push(Node {
-                engine: Engine::new(MemStore::new(), signer, registry, config, policy),
+                engine: Engine::with_access(
+                    MemStore::new(),
+                    signer,
+                    registry,
+                    config,
+                    policy,
+                    AllowAll,
+                ),
                 key,
                 published: Vec::new(),
                 outbound: BTreeMap::new(),

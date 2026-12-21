@@ -7,14 +7,36 @@ use mx_crypto::{open, seal, Ed25519Signer};
 use mx_registry::{Registry, RegistryFingerprint};
 
 use super::support::{
-    enrolment, enrolment_expiring, hex_bytes, public_key, registry, revocation, ADMIN_A, ADMIN_B,
-    NODE, OTHER_NODE,
+    enrolment, enrolment_expiring, public_key, registry, revocation, ADMIN_A, ADMIN_B, NODE,
+    OTHER_NODE,
 };
 
-const REFERENCE_FINGERPRINT: &str =
-    "1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804";
-const REFERENCE_EXPIRY_FINGERPRINT: &str =
-    "9d918a4852cfba4231192502c71fb1650639a67fcb901cb4b386aec033f3efe1";
+const FORMAT: &str = include_str!("../../../../docs/FORMAT.md");
+
+/// Lit l'empreinte de la trame `05` d'un bloc hex de `docs/FORMAT.md` : étiquette, `bstr(32)`,
+/// puis les 32 octets.
+fn format_fingerprint(tag: &str) -> RegistryFingerprint {
+    let opening = format!("```hex {tag}");
+    let mut lines = FORMAT.lines().skip_while(|line| line.trim_end() != opening);
+    assert!(lines.next().is_some(), "bloc `{tag}` absent de FORMAT.md");
+    let mut bytes = Vec::new();
+    for line in lines.take_while(|line| !line.starts_with("```")) {
+        let content = line.split('|').next().unwrap_or_default().trim();
+        let digits: String = content.split_whitespace().collect();
+        assert!(
+            digits.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f')),
+            "bloc `{tag}` : octets illisibles dans {line:?}"
+        );
+        bytes.extend(
+            (0..digits.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&digits[at..at + 2], 16).expect("hexadécimal")),
+        );
+    }
+    assert_eq!(bytes.len(), 35, "bloc `{tag}` : trame 05 attendue");
+    let raw: [u8; 32] = bytes[3..].try_into().expect("32 octets");
+    RegistryFingerprint::new(raw)
+}
 
 fn empty() -> Registry {
     Registry::new("t1", [ADMIN_A.public()]).expect("théâtre valide")
@@ -79,11 +101,7 @@ fn reference_with_expiry() -> Registry {
 
 #[test]
 fn the_fingerprint_of_the_reference_registry_with_expiry_is_the_committed_vector() {
-    let expected = RegistryFingerprint::new(
-        hex_bytes(REFERENCE_EXPIRY_FINGERPRINT)
-            .try_into()
-            .expect("32 octets"),
-    );
+    let expected = format_fingerprint("trame-empreinte-registre-expirant");
     assert_eq!(reference_with_expiry().fingerprint(), expected);
     assert_eq!(
         reference_with_expiry().fingerprint(),
@@ -133,11 +151,7 @@ fn the_fingerprint_of_expiring_enrolments_does_not_depend_on_the_order() {
 
 #[test]
 fn the_fingerprint_of_the_reference_registry_is_the_committed_vector() {
-    let expected = RegistryFingerprint::new(
-        hex_bytes(REFERENCE_FINGERPRINT)
-            .try_into()
-            .expect("32 octets"),
-    );
+    let expected = format_fingerprint("trame-empreinte-registre");
     let fingerprint = reference().fingerprint();
     assert_eq!(fingerprint, expected);
     assert_eq!(fingerprint.as_bytes(), expected.as_bytes());

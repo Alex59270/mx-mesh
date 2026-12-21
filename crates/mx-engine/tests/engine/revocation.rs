@@ -4,6 +4,7 @@ use mx_crypto::Ed25519Signer;
 use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, Event, Ingestion, LinkId, Output,
 };
+use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
@@ -12,7 +13,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const REGISTER: &str = "/t1/c42/state/track/7f3a";
 const SET: &str = "/t1/c42/state/set-tags/7f3a";
@@ -28,12 +29,13 @@ fn writer() -> PublicKey {
 }
 
 fn receiver() -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -204,12 +206,13 @@ fn a_replayed_or_larger_revocation_changes_nothing_and_the_smallest_horizon_is_k
 
 #[test]
 fn a_local_revocation_publishes_the_recomputed_state_in_its_own_event() {
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(ADMIN_SEED),
         registry_enrolling(&[writer()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     register_chain(&mut engine);
     let op = revocation_op(&writer(), BASE + 200, 2_000, Vec::new());

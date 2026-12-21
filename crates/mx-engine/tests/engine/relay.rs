@@ -4,6 +4,7 @@ use mx_engine::{
     encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, Event,
     Ingestion, LinkId, ParentsRequest,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
@@ -12,7 +13,7 @@ use crate::support::{
     signer, state_at, stored_ops, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const RECEIVER_SEED: [u8; 32] = [0x09; 32];
 const AUTHOR_SEED: [u8; 32] = [0x0b; 32];
@@ -55,12 +56,13 @@ struct Scene {
 /// Un auteur écrit une opération avant l'horizon et une après ; le nœud apprend ensuite des
 /// révocations de cet auteur aux horizons donnés.
 fn scene(horizons: &[u64]) -> Scene {
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, FROM);
     let enrolment = enrolment_op(&author(), 1_000);

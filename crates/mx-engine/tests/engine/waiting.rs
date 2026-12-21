@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
 use mx_core::{Millis, OpId, Operation, UnixMillis, VerifiedOp};
@@ -15,7 +16,7 @@ use crate::support::{
     Observer, Sent, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const ORIGIN: LinkId = LinkId(7);
@@ -25,12 +26,13 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
     configure(&mut config);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, ORIGIN);
     engine
@@ -128,12 +130,13 @@ fn neighbour_holding(ops: Vec<VerifiedOp>, frame_budget: usize) -> TestEngine {
     }
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(frame_budget);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         store,
         signer([0x0a; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, LinkId(3));
     engine
@@ -366,12 +369,13 @@ fn two_nodes_waiting_for_the_same_parent_do_not_resend_at_the_same_instant() {
     let first_resend = |key: u8, offset: u64| {
         let mut config = EngineConfig::default();
         config.parents_retry_seed = RetrySeed(offset);
-        let mut engine = Engine::new(
+        let mut engine = Engine::with_access(
             MemStore::new(),
             signer([key; 32]),
             registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
             config,
             mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
         );
         deliver(&mut engine, ORIGIN, form_0(&child), NOW);
         due(&engine)

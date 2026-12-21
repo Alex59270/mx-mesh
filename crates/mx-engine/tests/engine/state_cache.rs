@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
 use mx_core::{Priority, UnixMillis};
@@ -12,7 +13,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const REGISTER: &str = "/t1/c42/state/track/7f3a";
 const SET: &str = "/t1/c42/state/set-tags/7f3a";
@@ -23,12 +24,13 @@ const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 fn node(capacity: Option<usize>) -> TestEngine {
     let mut config = EngineConfig::default();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -143,12 +145,13 @@ fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
     ];
     let mut config = EngineConfig::default();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&keys),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
         let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");

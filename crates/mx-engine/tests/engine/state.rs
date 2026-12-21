@@ -4,6 +4,7 @@ use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBudget,
     FrameError, Ingestion, LinkId, Output, Refusal,
 };
+use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
@@ -12,7 +13,7 @@ use crate::support::{
     stored_ops, FlakyStore, Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const OTHER_STATE: &str = "/t1/c42/state/track/9999";
@@ -23,12 +24,13 @@ const NOW: UnixMillis = UnixMillis(NOW_MS);
 fn node() -> TestEngine {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -248,12 +250,13 @@ fn a_long_cascade_of_six_heads_still_ends_in_one_head_with_bounded_parents() {
 fn a_cascade_beyond_the_frame_budget_stores_nothing() {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(10);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     for i in 0..4 {
         receive(&mut engine, &root(i, 1));
@@ -272,12 +275,13 @@ fn a_cascade_beyond_the_frame_budget_stores_nothing() {
 #[test]
 fn a_state_write_whose_insertion_fails_reports_the_store_error() {
     let fail = std::rc::Rc::new(std::cell::Cell::new(true));
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         FlakyStore::new(std::rc::Rc::clone(&fail)),
         signer(WRITER_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let result = engine.handle(Event::LocalWrite {
         write: state_write(1),

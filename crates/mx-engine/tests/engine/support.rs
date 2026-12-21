@@ -4,12 +4,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mx_core::{
-    AuthorFingerprint, EntityName, Envelope, Hlc, NodeId, OpId, Operation, ParentPrefix, Priority,
-    PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
+    AuthorFingerprint, EntityName, EntityPrefix, Envelope, Hlc, NodeId, OpId, Operation,
+    ParentPrefix, Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
 use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, LinkId};
-use mx_ports::{CustodyPolicy, Frame, Inserted, Scheduler, Signer, Store, StoreError, SyncKey};
+use mx_ports::{
+    AccessPolicy, CustodyPolicy, Frame, Inserted, Scheduler, Signer, Store, StoreError, SyncKey,
+};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
@@ -24,16 +26,28 @@ pub(crate) fn signer(seed: [u8; 32]) -> Ed25519Signer {
 
 /// Ouvre `link` et échange une empreinte de registre identique, pour les tests qui ne portent
 /// pas sur l'amorçage : le lien est libéré et le reste du trafic part comme avant.
-pub(crate) fn open_link<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy>(
-    engine: &mut Engine<S, G, Q, C>,
+pub(crate) fn open_link<
+    S: Store,
+    G: Signer,
+    A: AccessPolicy,
+    Q: Scheduler + Clone,
+    C: CustodyPolicy,
+>(
+    engine: &mut Engine<S, G, A, Q, C>,
     link: LinkId,
 ) {
     open_link_at(engine, link, NodeId([0; 32]), UnixMillis(0));
 }
 
 /// Comme [`open_link`], à l'instant `now` et depuis le voisin `peer`.
-pub(crate) fn open_link_at<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy>(
-    engine: &mut Engine<S, G, Q, C>,
+pub(crate) fn open_link_at<
+    S: Store,
+    G: Signer,
+    A: AccessPolicy,
+    Q: Scheduler + Clone,
+    C: CustodyPolicy,
+>(
+    engine: &mut Engine<S, G, A, Q, C>,
     link: LinkId,
     peer: NodeId,
     now: UnixMillis,
@@ -135,6 +149,79 @@ pub(crate) fn stored_ops<S: Store>(store: &S) -> Vec<VerifiedOp> {
 
 pub(crate) fn sealed(op: &Operation, seed: [u8; 32]) -> Envelope {
     seal(op, &signer(seed)).expect("auteur du signataire")
+}
+
+pub(crate) fn verified(op: &Operation, seed: [u8; 32]) -> VerifiedOp {
+    open(sealed(op, seed)).expect("signature valide")
+}
+
+pub(crate) fn acl_prefix(text: &str) -> EntityPrefix {
+    text.parse().expect("préfixe valide")
+}
+
+pub(crate) fn acl_grant_op_by(
+    author_seed: [u8; 32],
+    target: &PublicKey,
+    prefix: &str,
+    hlc: u64,
+) -> Operation {
+    let (entity, payload) =
+        mx_registry::acl_grant("t1", target, &acl_prefix(prefix)).expect("octroi ACL");
+    Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(hlc),
+        signer(author_seed).public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state sans parent")
+}
+
+pub(crate) fn acl_grant_op(target: &PublicKey, prefix: &str, hlc: u64) -> Operation {
+    acl_grant_op_by(ADMIN_SEED, target, prefix, hlc)
+}
+
+pub(crate) fn acl_retraction_op_by(
+    author_seed: [u8; 32],
+    target: &PublicKey,
+    prefix: &str,
+    horizon: u64,
+    hlc: u64,
+) -> Operation {
+    let (entity, payload) =
+        mx_registry::acl_retraction("t1", target, &acl_prefix(prefix), Hlc::from_raw(horizon))
+            .expect("retrait ACL");
+    Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(hlc),
+        signer(author_seed).public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state sans parent")
+}
+
+pub(crate) fn acl_retraction_op(
+    target: &PublicKey,
+    prefix: &str,
+    horizon: u64,
+    hlc: u64,
+) -> Operation {
+    acl_retraction_op_by(ADMIN_SEED, target, prefix, horizon, hlc)
+}
+
+/// Registre du théâtre `t1` qui enrôle `keys` puis porte les octrois ACL de `grants`.
+pub(crate) fn registry_with_grants(keys: &[PublicKey], grants: &[(PublicKey, &str)]) -> Registry {
+    let mut registry = registry_enrolling(keys);
+    for (target, prefix) in grants {
+        let op = acl_grant_op(target, prefix, 1_000);
+        registry
+            .admit(&verified(&op, ADMIN_SEED))
+            .expect("octroi ACL valide");
+    }
+    registry
 }
 
 pub(crate) fn enrolment_op(target: &PublicKey, hlc: u64) -> Operation {
