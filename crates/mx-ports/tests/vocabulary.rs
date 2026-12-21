@@ -53,3 +53,21 @@ fn removed_names_are_gone() {
 fn payload_is_not_described_as_deterministic_cbor() {
     assert_eq!(files_containing("CBOR déterministe"), Vec::<PathBuf>::new());
 }
+
+#[test]
+fn access_policy_is_documented_as_a_write_only_port() {
+    let sources = files_containing("pub trait AccessPolicy");
+    assert_eq!(sources.len(), 1);
+    let text = fs::read_to_string(&sources[0]).expect("source UTF-8");
+    for needle in [
+        "pub trait AccessPolicy",
+        "fn can_write",
+        "écriture seule",
+        "garde",
+        "relais",
+        "AllowAll",
+        "StaticAccessPolicy",
+    ] {
+        assert!(text.contains(needle), "{needle}");
+    }
+}
