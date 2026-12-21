@@ -442,7 +442,7 @@ ou compressée) de nature particulière. Elles ne changent rien au fil : seul co
 
 | Champ | Valeur imposée |
 |---|---|
-| nom | `/{théâtre}/_mx/state/key/{empreinte}` : théâtre de 1 à 8 o (segment du §2.2), cellule `_mx`, type `key`, `empreinte` = 16 hexadécimaux minuscules de la clé visée (`mx/v1/key-name`, §4.1) ; le nom complet tient donc dans 40 o |
+| nom | `/{théâtre}/_mx/state/key/{empreinte}` pour une clé ou `/{théâtre}/_mx/state/acl/{empreinte}` pour une règle ACL : théâtre de 1 à 8 o (segment du §2.2), cellule `_mx`, `empreinte` = 16 hexadécimaux minuscules de la clé visée (`mx/v1/key-name`, §4.1) ; le nom complet tient donc dans 40 o |
 | classe | `state` (1) |
 | priorité | `Flash` (2) |
 | auteur | une clé de l'ancre de confiance du théâtre (clés d'administration) |
@@ -456,6 +456,8 @@ Contenu (`bstr(32)` : clé Ed25519 visée, d'empreinte égale à celle du nom ; 
 |---|---|---|
 | enrôlement | `{0: 0, 2: bstr(32)}` ou `{0: 0, 2: bstr(32), 3: expires_at}` | clé `3` optionnelle (`uint`, HLC brut, +10 o) ; refusé si la clé visée est une clé d'administration |
 | révocation | `{0: 1, 1: uint, 2: bstr(32)}` | la clé `1` est l'horizon de révocation ; une révocation PEUT viser une clé d'administration |
+| octroi ACL | `{0: 2, 2: bstr(32), 3: tstr}` | clé cible et préfixe relatif au théâtre ; refusé si la clé visée est une clé d'administration |
+| retrait ACL | `{0: 3, 1: uint, 2: bstr(32), 3: tstr}` | la clé `1` est l'horizon du retrait ; refusé si la clé visée est une clé d'administration |
 
 Toute autre map, tout autre type, une clé de longueur différente de 32 o ou une clé faible est
 refusé. Le sens de l'horizon et la décision d'autorisation sont ceux de `Registry::is_authorized`.
@@ -479,6 +481,42 @@ a3                                         | map(3)
 00 00                                      | clé 0 : enrôlement
 02 58 20 8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c | clé 2 : clé cible
 03 1b 019b76daa8000000                     | clé 3 : expires_at (HLC brut)
+```
+
+Les entités de type `acl` portent les règles de contrôle d'accès (D-174). L'empreinte du nom
+est celle de la clé cible (`mx/v1/key-name`, comme pour `key`), si bien que le nom tient dans
+40 o même pour un théâtre de 8 o. La cible est une clé de nœud utilisable ; une clé
+d'administration, une clé faible ou une empreinte non concordante est refusée. Le préfixe est
+un `tstr` validé comme `EntityPrefix` relatif au théâtre (§2.2) : segments complets, sans
+joker, jamais sous `_mx` ni `order`, au plus 4 segments et 37 o. Tout autre champ, code ou
+CBOR non canonique est refusé.
+
+Un octroi autorise la clé cible en écriture (`AccessPolicy::can_write`) sous son préfixe, par
+segments complets (`"c42"` ne couvre pas `"c420"`), si la clé est autorisée à l'HLC demandé et
+si l'auteur de l'octroi n'est pas révoqué à l'HLC de l'octroi. Un retrait du même couple
+`(cible, préfixe)` coupe l'octroi à partir de l'HLC suivant son horizon : `horizon == 0 || hlc >
+horizon` (coupure totale à 0), et sur plusieurs retraits valides du même couple le plus petit
+horizon l'emporte ; un retrait dont l'auteur est révoqué à l'HLC de l'opération ne compte pas.
+Sans octroi valide, aucune écriture n'est autorisée (*fail-closed*).
+
+Vecteurs de contenu, relus par `crates/mx-registry/tests/registry/vector.rs` : octroi (49 o)
+puis retrait (59 o) ACL de la clé de graine `01` × 32 (empreinte `6171a7afa3e2221c`) sous le
+préfixe `c42/state` ; le retrait porte l'horizon HLC `0x019b76daa8000000`. Ces contenus ne
+portent ni la clé d'administration signataire ni la priorité de l'opération.
+
+```hex octroi-acl
+a3                                         | map(3)
+00 02                                      | clé 0 : octroi
+02 58 20 8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c | clé 2 : clé cible
+03 69 63 34 32 2f 73 74 61 74 65            | clé 3 : préfixe « c42/state »
+```
+
+```hex retrait-acl
+a4                                         | map(4)
+00 03                                      | clé 0 : retrait ACL
+01 1b 019b76daa8000000                     | clé 1 : horizon (HLC brut)
+02 58 20 8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c | clé 2 : clé cible
+03 69 63 34 32 2f 73 74 61 74 65            | clé 3 : préfixe « c42/state »
 ```
 
 ### Contenu d'une opération `state` hors registre
@@ -717,14 +755,18 @@ référence (`/t1/c42/obs/track/7f3a`, identifiant court `f151ff9325f1eae6`), 34
 est l'étiquette de la trame seule et celle de l'élément dans une trame composite.
 
 L'empreinte du registre est `SHA-256("mx/v1/registry-fp" ‖ contenu)`, où `contenu` est la
-valeur CBOR canonique `array(4)` : `[théâtre, ancre, enrôlements, révocations]`. Le théâtre
-est un `tstr` (§2.2) ; l'ancre est un `array` de `bstr(32)` en ordre croissant des octets ;
-les enrôlements sont un `array` de `array(3)` `[clé enrôlée bstr(32), auteur bstr(32), HLC
-uint]` sans expiration ou de `array(4)` `[clé enrôlée bstr(32), auteur bstr(32), HLC uint,
-expires_at uint]` avec expiration, triés par clé, puis auteur, puis HLC, puis absence
-d'expiration avant expiration croissante ; les révocations sont un `array` de `array(2)`
-`[clé révoquée bstr(32), horizon uint]` triées par clé. Deux registres de même contenu ont la
-même empreinte ; toute différence de contenu la change.
+valeur CBOR canonique `array(6)` : `[théâtre, ancre, enrôlements, révocations, octrois ACL,
+retraits ACL]`. Le théâtre est un `tstr` (§2.2) ; l'ancre est un `array` de `bstr(32)` en ordre
+croissant des octets ; les enrôlements sont un `array` de `array(3)` `[clé enrôlée bstr(32),
+auteur bstr(32), HLC uint]` sans expiration ou de `array(4)` `[clé enrôlée bstr(32), auteur
+bstr(32), HLC uint, expires_at uint]` avec expiration, triés par clé, puis auteur, puis HLC,
+puis absence d'expiration avant expiration croissante ; les révocations sont un `array` de
+`array(2)` `[clé révoquée bstr(32), horizon uint]` triées par clé ; les octrois ACL sont un
+`array` de `array(4)` `[cible bstr(32), préfixe tstr, auteur bstr(32), HLC uint]` triés par
+cible, préfixe, auteur, HLC ; les retraits ACL sont un `array` de `array(5)` `[cible bstr(32),
+préfixe tstr, auteur bstr(32), HLC de l'opération uint, horizon uint]` triés par cible,
+préfixe, auteur, HLC, horizon. Deux registres de même contenu ont la même empreinte ; toute
+différence de contenu la change.
 
 Une trame `05` fait 35 o (étiquette, tête `58 20`, 32 o). Refusées : une trame `05` sans
 empreinte ou suivie d'un octet de trop ; une valeur non canonique ; un champ d'un autre type
@@ -733,24 +775,24 @@ qu'un `bstr` ou d'une longueur différente de 32.
 Vecteur, relu par `crates/mx-engine/tests/engine/frame.rs` et
 `crates/mx-registry/tests/registry/fingerprint.rs` : registre du théâtre `t1`, ancre clé de
 graine `a1` × 32, enrôlement par cette ancre de la clé de graine `07` × 32 à l'HLC 1000
-(empreinte `1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804`).
+(empreinte `d8ba738e9591902947fc9fb801b98e4b02fb6d16aed8881aa15898829ff29daf`).
 
 ```hex trame-empreinte-registre
 05                                         | type de trame : empreinte du registre
 5820                                       | bstr(32)
-1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804 | empreinte du registre
+d8ba738e9591902947fc9fb801b98e4b02fb6d16aed8881aa15898829ff29daf | empreinte du registre
 ```
 
 Vecteur du même registre avec `expires_at` égal à 2000, relu par
 `crates/mx-engine/tests/engine/frame.rs` et
 `crates/mx-registry/tests/registry/fingerprint.rs` : l'enrôlement est l'`array(4)`
 `[clé, auteur, 1000, 2000]` (empreinte
-`9d918a4852cfba4231192502c71fb1650639a67fcb901cb4b386aec033f3efe1`).
+`d0ec2feeec6ecc683c1cea6aea62558a53fca65217352494b4a51dc0ff38b4de`).
 
 ```hex trame-empreinte-registre-expirant
 05                                         | type de trame : empreinte du registre
 5820                                       | bstr(32)
-9d918a4852cfba4231192502c71fb1650639a67fcb901cb4b386aec033f3efe1 | empreinte du registre avec expiration
+d0ec2feeec6ecc683c1cea6aea62558a53fca65217352494b4a51dc0ff38b4de | empreinte du registre avec expiration
 ```
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence

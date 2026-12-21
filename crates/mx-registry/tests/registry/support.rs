@@ -140,6 +140,53 @@ pub(crate) fn revocation_of(key: &PublicKey, horizon: u64) -> Draft {
     }
 }
 
+/// Nom d'entité ACL de `key` dans `theatre` : `/{théâtre}/_mx/state/acl/{empreinte}`.
+pub(crate) fn acl_name(theatre: &str, key: &PublicKey) -> String {
+    format!("/{theatre}/_mx/state/acl/{}", fingerprint_hex(key))
+}
+
+/// Contenu brut d'un octroi ACL : `{0: 2, 2: clé cible, 3: préfixe}`.
+pub(crate) fn acl_grant_payload_of(key: &PublicKey, prefix: &str) -> Vec<u8> {
+    let mut content = mx_core::Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(2));
+    content.insert(Value::Unsigned(2), Value::Bytes(key.0.to_vec()));
+    content.insert(Value::Unsigned(3), Value::Text(prefix.to_owned()));
+    Value::Map(content).encode().expect("contenu encodable")
+}
+
+/// Contenu brut d'un retrait ACL : `{0: 3, 1: horizon, 2: clé cible, 3: préfixe}`.
+pub(crate) fn acl_retraction_payload_of(key: &PublicKey, prefix: &str, horizon: u64) -> Vec<u8> {
+    let mut content = mx_core::Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(3));
+    content.insert(Value::Unsigned(1), Value::Unsigned(horizon));
+    content.insert(Value::Unsigned(2), Value::Bytes(key.0.to_vec()));
+    content.insert(Value::Unsigned(3), Value::Text(prefix.to_owned()));
+    Value::Map(content).encode().expect("contenu encodable")
+}
+
+pub(crate) fn acl_grant(target: Key, prefix: &str) -> Draft {
+    acl_grant_of(&target.public(), prefix)
+}
+
+pub(crate) fn acl_grant_of(key: &PublicKey, prefix: &str) -> Draft {
+    Draft {
+        name: acl_name("t1", key),
+        payload: acl_grant_payload_of(key, prefix),
+        ..enrolment_of(key)
+    }
+}
+
+pub(crate) fn acl_retraction(target: Key, prefix: &str, horizon: u64) -> Draft {
+    acl_retraction_of(&target.public(), prefix, horizon)
+}
+
+pub(crate) fn acl_retraction_of(key: &PublicKey, prefix: &str, horizon: u64) -> Draft {
+    Draft {
+        payload: acl_retraction_payload_of(key, prefix, horizon),
+        ..acl_grant_of(key, prefix)
+    }
+}
+
 impl Draft {
     pub(crate) fn at(self, hlc: u64) -> Self {
         Self { hlc, ..self }

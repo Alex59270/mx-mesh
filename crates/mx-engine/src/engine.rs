@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -18,10 +19,12 @@ use mx_crypto::{
 use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{
-    CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler, Signer, Store,
-    StoreError, SyncKey,
+    AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler,
+    Signer, Store, StoreError, SyncKey,
 };
-use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
+use mx_registry::{
+    Registry, RegistryChange, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL,
+};
 use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
@@ -219,9 +222,9 @@ pub struct EngineConfig {
     /// la dernière `obs` appliquée sans être stockée : ces entrées n'existent qu'après une
     /// révocation.
     pub state_cache_capacity: Option<NonZeroUsize>,
-    /// Entités recalculées au plus par `Tick` après une révocation ; `None` : le recalcul a lieu
-    /// en entier dans l'événement qui abaisse l'horizon. Une entité en attente que touche un
-    /// événement est recalculée avant usage, hors de ce budget.
+    /// Entités recalculées au plus par `Tick` après une révocation ou un retrait ACL ; `None` :
+    /// le recalcul a lieu en entier dans l'événement qui abaisse l'horizon. Une entité en
+    /// attente que touche un événement est recalculée avant usage, hors de ce budget.
     pub max_recalc_per_tick: Option<NonZeroUsize>,
     /// Réglages d'admission d'un nœud contraint.
     pub admission: AdmissionConfig,
@@ -342,7 +345,7 @@ pub enum Action {
     },
     Publish(EntityUpdate),
     /// L'entité n'a plus de valeur : toute écriture qui la portait est au-delà d'un horizon de
-    /// révocation. L'hôte oublie la valeur qu'il tenait.
+    /// révocation ou d'un retrait ACL. L'hôte oublie la valeur qu'il tenait.
     Retract(EntityName),
     /// L'opération a atteint le facteur de garde : `k` gardiens distincts de l'auteur l'ont
     /// accusée.
@@ -361,8 +364,8 @@ pub enum Action {
 #[non_exhaustive]
 pub enum Ingestion {
     Inserted(OpId),
-    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée : appliquée à l'état et
-    /// publiée, mais absente du journal, donc ni relayée ni réconciliée.
+    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée ou retirée par ACL :
+    /// appliquée à l'état et publiée, mais absente du journal, donc ni relayée ni réconciliée.
     AppliedNotStored(OpId),
     AlreadyPresent(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
@@ -396,6 +399,12 @@ pub enum Refusal {
     UnsupportedClass(DataClass),
     #[error("auteur {author:?} non autorisé à {hlc:?}")]
     Unauthorized { author: PublicKey, hlc: Hlc },
+    #[error("auteur {author:?} sans droit d'écriture sur {entity:?} à {hlc:?}")]
+    AccessDenied {
+        author: PublicKey,
+        entity: EntityName,
+        hlc: Hlc,
+    },
     #[error("horloge : {0}")]
     Clock(HlcError),
     #[error("opération de registre refusée à la réception : {0}")]
@@ -473,6 +482,12 @@ pub enum EngineError {
     Journal(DagError),
     #[error("écriture de registre refusée : {0}")]
     Registry(#[from] RegistryError),
+    #[error("auteur {author:?} sans droit d'écriture sur {entity:?} à {hlc:?}")]
+    AccessDenied {
+        author: PublicKey,
+        entity: EntityName,
+        hlc: Hlc,
+    },
     #[error("mutation locale refusée : {0}")]
     Mutation(#[from] MutationError),
     #[error("fusion : {0}")]
@@ -490,10 +505,11 @@ impl From<DagError> for EngineError {
 
 /// Nœud mx sans entrées-sorties : une machine à états synchrone.
 #[derive(Debug)]
-pub struct Engine<S, G, Q = LinkScheduler, C = StaticPolicy> {
+pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     store: S,
     signer: G,
     registry: Registry,
+    access: Option<Box<A>>,
     names: NameTable,
     config: EngineConfig,
     scheduler: Q,
@@ -524,9 +540,10 @@ fn retry_seed_of(key: &PublicKey) -> u64 {
     u64::from_le_bytes(word)
 }
 
-impl<S: Store, G: Signer, C: CustodyPolicy> Engine<S, G, LinkScheduler, C> {
-    /// `registry` décide quels auteurs sont admis à la réception ; `custody` est la politique
-    /// de garde explicite du nœud (`StaticPolicy::unsecured()` pour `k = 0`).
+impl<S: Store, G: Signer, C: CustodyPolicy> Engine<S, G, Registry, LinkScheduler, C> {
+    /// `registry` décide quels auteurs sont admis à la réception et porte, par défaut, la
+    /// politique d'accès *fail-closed* ; `custody` est la politique de garde explicite du nœud
+    /// (`StaticPolicy::unsecured()` pour `k = 0`).
     #[must_use]
     pub fn new(store: S, signer: G, registry: Registry, config: EngineConfig, custody: C) -> Self {
         let scheduler = LinkScheduler::new(config.routine_reserve);
@@ -534,8 +551,27 @@ impl<S: Store, G: Signer, C: CustodyPolicy> Engine<S, G, LinkScheduler, C> {
     }
 }
 
-impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q, C> {
-    /// Assemble le moteur avec l'ordonnanceur `scheduler` et la politique de garde `custody`.
+impl<S: Store, G: Signer, A: AccessPolicy, C: CustodyPolicy> Engine<S, G, A, LinkScheduler, C> {
+    /// Assemble le moteur avec une politique d'accès explicite `access` (`AllowAll`,
+    /// `StaticAccessPolicy`, ou toute autre implémentation) ; sans elle, [`Engine::new`] applique
+    /// la politique *fail-closed* du registre.
+    #[must_use]
+    pub fn with_access(
+        store: S,
+        signer: G,
+        registry: Registry,
+        config: EngineConfig,
+        custody: C,
+        access: A,
+    ) -> Self {
+        let scheduler = LinkScheduler::new(config.routine_reserve);
+        Self::with_policies_and_access(store, signer, registry, config, scheduler, custody, access)
+    }
+}
+
+impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Registry, Q, C> {
+    /// Assemble le moteur avec l'ordonnanceur `scheduler`, la politique de garde `custody` et la
+    /// politique d'accès *fail-closed* du registre.
     #[must_use]
     pub fn with_policies(
         store: S,
@@ -544,6 +580,49 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         config: EngineConfig,
         scheduler: Q,
         custody: C,
+    ) -> Self {
+        Self::assemble(store, signer, registry, config, scheduler, custody, None)
+    }
+}
+
+impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>
+    Engine<S, G, A, Q, C>
+{
+    /// Assemble le moteur avec l'ordonnanceur `scheduler`, la politique de garde `custody` et la
+    /// politique d'accès explicite `access`.
+    #[must_use]
+    pub fn with_policies_and_access(
+        store: S,
+        signer: G,
+        registry: Registry,
+        config: EngineConfig,
+        scheduler: Q,
+        custody: C,
+        access: A,
+    ) -> Self {
+        Self::assemble(
+            store,
+            signer,
+            registry,
+            config,
+            scheduler,
+            custody,
+            Some(Box::new(access)),
+        )
+    }
+}
+
+impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>
+    Engine<S, G, A, Q, C>
+{
+    fn assemble(
+        store: S,
+        signer: G,
+        registry: Registry,
+        config: EngineConfig,
+        scheduler: Q,
+        custody: C,
+        access: Option<Box<A>>,
     ) -> Self {
         let retry_seed = retry_seed_of(&signer.public_key()) ^ config.parents_retry_seed.0;
         let mut custody = CustodyState::new(custody);
@@ -554,6 +633,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             store,
             signer,
             registry,
+            access,
             names: NameTable::new(config.name_dictionary_capacity, config.entity_inactivity),
             config,
             scheduler,
@@ -587,6 +667,13 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     #[must_use]
     pub fn store(&self) -> &S {
         &self.store
+    }
+
+    fn can_write(&self, author: &PublicKey, entity: &EntityName, hlc: Hlc) -> bool {
+        match &self.access {
+            Some(policy) => policy.can_write(author, entity, hlc),
+            None => self.registry.can_write(author, entity, hlc),
+        }
     }
 
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
@@ -654,7 +741,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         self.merged.len()
     }
 
-    /// Entités dont l'état attend d'être recalculé après une révocation, voir
+    /// Entités dont l'état attend d'être recalculé après une révocation ou un retrait ACL, voir
     /// [`EngineConfig::max_recalc_per_tick`].
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
@@ -886,10 +973,21 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     }
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
+        let (mut built, last) = self.plan_write(&write, now)?;
+        if write.entity.cell() != RESERVED_CELL {
+            let author = self.signer.public_key();
+            let hlc = last.verified.op().hlc();
+            if !self.can_write(&author, &write.entity, hlc) {
+                return Err(EngineError::AccessDenied {
+                    author,
+                    entity: write.entity.clone(),
+                    hlc,
+                });
+            }
+        }
         if is_merged(&write.entity) {
             validate_payload(&write.entity, &write.payload)?;
         }
-        let (mut built, last) = self.plan_write(&write, now)?;
         let registry = self.stage_registry(&last.verified)?;
         let id = last.verified.id();
         built.push(last);
@@ -897,9 +995,12 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         let merging = is_merged(&write.entity);
         let mut recalculated = None;
         if merging {
-            recalculated = self
-                .merged
-                .load(&self.store, &self.registry, &write.entity)?;
+            recalculated = self.merged.load(
+                &self.store,
+                &self.registry,
+                self.access.as_deref(),
+                &write.entity,
+            )?;
         }
         let mut inserted = Vec::new();
         let mut outgoing = Vec::with_capacity(built.len());
@@ -1196,6 +1297,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             output.actions.extend(self.merged.recompute_due(
                 &self.store,
                 &self.registry,
+                self.access.as_deref(),
                 budget.get(),
             )?);
         }
@@ -1312,7 +1414,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
     }
 
     fn retransmit_data(&self, id: &OpId) -> Result<Option<RetransmitData>, EngineError> {
-        let Some(verified) = self.store.get(id)? else {
+        let Some(verified) = self.relayable(id)? else {
             return Ok(None);
         };
         if verified.op().author() != self.signer.public_key() {
@@ -1472,7 +1574,9 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         };
         let op = held.op();
         let registry_op = op.id().cell() == RESERVED_CELL;
-        let valid = registry_op || self.registry.is_authorized(&op.author(), op.hlc());
+        let valid = registry_op
+            || (self.registry.is_authorized(&op.author(), op.hlc())
+                && self.can_write(&op.author(), op.id(), op.hlc()));
         let relayable = !self.config.leaf || op.author() == self.signer.public_key();
         Ok((valid && relayable).then_some(held))
     }
@@ -1745,7 +1849,12 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         }
         let merging = is_merged(&entity);
         if merging {
-            actions.extend(self.merged.load(&self.store, &self.registry, &entity)?);
+            actions.extend(self.merged.load(
+                &self.store,
+                &self.registry,
+                self.access.as_deref(),
+                &entity,
+            )?);
         }
         let merged_op = merging.then(|| verified.clone());
         let custody_meta = (verified.op().class() == DataClass::State).then(|| {
@@ -1911,6 +2020,13 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 hlc: op.hlc(),
             });
         }
+        if registry.is_none() && !self.can_write(&op.author(), op.id(), op.hlc()) {
+            return Err(Refusal::AccessDenied {
+                author: op.author(),
+                entity: op.id().clone(),
+                hlc: op.hlc(),
+            });
+        }
         if registry.is_none() {
             validate_payload(op.id(), op.payload())?;
         }
@@ -1930,39 +2046,63 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         })
     }
 
-    /// Applique une mise à jour du registre ; si elle abaisse l'horizon d'une clé, recalcule les
-    /// entités de cette clé.
+    /// Applique une mise à jour du registre ; si elle fait apparaître ou baisser un horizon de
+    /// révocation ou de retrait ACL, recalcule les entités des clés cibles concernées, y compris
+    /// celles qu'une clé d'administration révoquée avait enrôlées ou autorisées par ACL.
     fn apply_registry(
         &mut self,
         update: Option<RegistryUpdate>,
         actions: &mut Vec<Action>,
     ) -> Result<(), EngineError> {
-        let Some(author) = update.and_then(|update| self.registry.apply(update)) else {
+        let Some(change) = update.map(|update| self.registry.apply(update)) else {
             return Ok(());
         };
-        if let Some(horizon) = self.registry.revocation_horizon(&author) {
-            let unsecured = self.custody.on_guardian_revoked(&NodeId(author.0), horizon);
-            actions.extend(unsecured.into_iter().map(Action::Unsecured));
+        let mut targets = BTreeSet::new();
+        match change {
+            RegistryChange::KeyRevoked(author) => {
+                if let Some(horizon) = self.registry.revocation_horizon(&author) {
+                    let unsecured = self.custody.on_guardian_revoked(&NodeId(author.0), horizon);
+                    actions.extend(unsecured.into_iter().map(Action::Unsecured));
+                }
+                targets.insert(author);
+                targets.extend(self.registry.affected_by_revocation(&author));
+            }
+            RegistryChange::AclRetracted(target) => {
+                if self.access.is_some() {
+                    return Ok(());
+                }
+                targets.insert(target);
+            }
+            _ => return Ok(()),
         }
         if self.config.max_recalc_per_tick.is_some() {
             let budget = self.config.max_recalc_per_tick.map_or(1, NonZeroUsize::get);
-            self.merged.defer_recompute(&self.store, &author, budget)
+            for target in &targets {
+                self.merged.defer_recompute(&self.store, target, budget)?;
+            }
+            Ok(())
         } else {
-            actions.extend(
-                self.merged
-                    .recompute(&self.store, &self.registry, &author)?,
-            );
+            for target in &targets {
+                actions.extend(self.merged.recompute(
+                    &self.store,
+                    &self.registry,
+                    self.access.as_deref(),
+                    target,
+                )?);
+            }
             Ok(())
         }
     }
 
-    /// Vrai si le journal a écarté `op` à cause d'une `obs` révoquée : il ne sait pas retirer cette
-    /// dernière, qui ne compte plus. Sans `obs` dans le journal, ou pour une `obs` plus récente non
-    /// révoquée, rend faux.
+    /// Vrai si le journal a écarté `op` à cause d'une `obs` plus récente qu'un horizon de
+    /// révocation ou un retrait ACL exclut : il ne sait pas retirer cette dernière, qui ne compte
+    /// plus. Sans `obs` dans le journal, ou pour une `obs` plus récente encore autorisée, rend faux.
     fn outranked_only_by_revoked_obs(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
         Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
-            self.registry
-                .is_revoked_at(&held.op().author(), held.op().hlc())
+            let author = held.op().author();
+            let hlc = held.op().hlc();
+            !self.registry.is_authorized(&author, hlc)
+                || !self.can_write(&author, held.op().id(), hlc)
         }))
     }
 

@@ -2,6 +2,7 @@ use mx_core::{DataClass, Hlc, HlcError, Priority, UnixMillis};
 use mx_engine::{
     Action, Engine, EngineConfig, EngineError, Event, FrameBudget, FrameError, Ingestion, LinkId,
 };
+use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
@@ -13,13 +14,14 @@ use crate::support::{
 
 const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
 
-fn engine() -> Engine<MemStore, mx_crypto::Ed25519Signer> {
-    Engine::new(
+fn engine() -> Engine<MemStore, mx_crypto::Ed25519Signer, AllowAll> {
+    Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -32,7 +34,7 @@ fn obs_write(payload: Vec<u8>) -> LocalWrite {
 }
 
 fn write(
-    engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>,
+    engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer, AllowAll>,
     now: UnixMillis,
 ) -> Result<mx_engine::Output, EngineError> {
     let mut output = engine.handle(Event::LocalWrite {
@@ -45,7 +47,7 @@ fn write(
     Ok(output)
 }
 
-fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer>, link: u32) {
+fn link_up(engine: &mut Engine<MemStore, mx_crypto::Ed25519Signer, AllowAll>, link: u32) {
     open_link(engine, LinkId(link));
 }
 
@@ -188,12 +190,13 @@ fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
     let len = compressed.encode().len() + 1;
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(len - 1);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let result = write(&mut engine, NOW);
     assert_eq!(
@@ -224,12 +227,13 @@ fn local_write_does_not_self_verify_ed25519_signature() {
     }
 
     let key = signer(REFERENCE_SEED).public_key();
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         StubSigner(key),
         registry_enrolling(&[]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let output = engine
         .handle(Event::LocalWrite {

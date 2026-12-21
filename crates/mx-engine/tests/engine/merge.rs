@@ -4,6 +4,7 @@ use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBudget, Ingestion, LinkId,
     Output, Refusal,
 };
+use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
@@ -11,7 +12,7 @@ use crate::support::{
     name, open_link, registry_enrolling, sealed, set, signer, stored, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const SET: &str = "/t1/c42/state/set-tags/7f3a";
@@ -30,12 +31,13 @@ fn node(seed: [u8; 32]) -> TestEngine {
         signer(SEED_B).public_key(),
         signer(REFERENCE_SEED).public_key(),
     ];
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(seed),
         registry_enrolling(&keys),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, LINK);
     engine
@@ -240,12 +242,13 @@ fn the_value_of_an_obs_is_the_latest_observation_in_both_arrival_orders() {
 
 fn engine_over(store: MemStore) -> TestEngine {
     let keys = [signer(REFERENCE_SEED).public_key()];
-    Engine::new(
+    Engine::with_access(
         store,
         signer(SEED_A),
         registry_enrolling(&keys),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 

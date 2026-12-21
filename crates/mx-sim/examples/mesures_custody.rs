@@ -3,6 +3,7 @@
 //! `cargo run --release -p mx-sim --example mesures_custody` (voir
 //! `scripts/mesures-custody.sh`). Variables : `MX_SEEDS` (30).
 
+use mx_ports::AllowAll;
 use std::collections::BTreeSet;
 
 use mx_core::{EntityName, Hlc, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
@@ -25,7 +26,7 @@ const AUTHOR_SEED: [u8; 32] = [0x09; 32];
 const G1_SEED: [u8; 32] = [0x11; 32];
 const G2_SEED: [u8; 32] = [0x12; 32];
 
-type Node = Engine<MemStore, Ed25519Signer, LinkScheduler, StaticPolicy>;
+type Node = Engine<MemStore, Ed25519Signer, AllowAll, LinkScheduler, StaticPolicy>;
 
 fn node_signer(seed: [u8; 32]) -> Ed25519Signer {
     Ed25519Signer::from_seed(seed)
@@ -63,12 +64,13 @@ fn node(seed: [u8; 32], guardians: &[PublicKey], registry: Registry, links: &[Li
         GuardFactor::new(2),
     )
     .expect("politique de garde valide");
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         node_signer(seed),
         registry,
         EngineConfig::default(),
         policy,
+        AllowAll,
     );
     for link in links {
         engine

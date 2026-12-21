@@ -5,6 +5,7 @@ use mx_engine::{
     Action, Engine, EngineConfig, EngineError, Event, FrameBody, Ingestion, LinkId, Output,
     ParentsRequest, Refusal,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_registry::RegistryError;
 use mx_store_mem::MemStore;
@@ -15,7 +16,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const RECEIVER_SEED: [u8; 32] = [0x09; 32];
 const NEWCOMER_SEED: [u8; 32] = [0x0b; 32];
@@ -23,12 +24,13 @@ const REFERENCE_MS: u64 = REFERENCE_HLC >> 16;
 const FROM: LinkId = LinkId(7);
 
 fn receiver() -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -75,12 +77,13 @@ fn newcomer_key() -> mx_core::PublicKey {
 }
 
 fn receiver_enrolling_until(expires_at: u64) -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling_with_expiry(&[newcomer_key()], expires_at),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -226,12 +229,13 @@ fn after_a_revocation_an_op_with_a_later_hlc_is_refused_and_one_up_to_the_horizo
 
 #[test]
 fn a_revocation_waiting_for_its_parent_revokes_nothing_until_it_is_inserted() {
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[newcomer_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let missing = mx_core::OpId([9; 32]);
     let revocation = revocation_op(&newcomer_key(), 0, 2_000, vec![missing]);
@@ -268,12 +272,13 @@ fn local_write(engine: &mut TestEngine, write: LocalWrite) -> Result<Output, Eng
 }
 
 fn administrator() -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(ADMIN_SEED),
         registry_enrolling(&[]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -356,12 +361,13 @@ fn a_revocation_by_an_administrator_is_sent_in_form_3_within_200_bytes_and_admit
         unit.encode().len()
     );
 
-    let mut peer = Engine::new(
+    let mut peer = Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[newcomer_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let delivered = peer
         .handle(Event::FrameReceived {

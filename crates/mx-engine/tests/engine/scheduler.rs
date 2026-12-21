@@ -4,6 +4,7 @@ use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, Action, Engine, EngineConfig,
     Event, FrameBody, FrameBudget, Ingestion, LinkId, Output,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
@@ -12,7 +13,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const WRITER_SEED: [u8; 32] = [0x09; 32];
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
@@ -20,12 +21,13 @@ const LINK: LinkId = LinkId(1);
 const STATE: &str = "/t1/c42/state/track/cccc";
 
 fn node() -> TestEngine {
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, LINK);
     engine
@@ -155,12 +157,13 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
     let other_name = "/t1/c42/obs/track/other";
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
-    let mut receiver = Engine::new(
+    let mut receiver = Engine::with_access(
         MemStore::new(),
         signer([0x0b; 32]),
         registry_enrolling(&[signer(WRITER_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut receiver, LINK);
 
@@ -221,12 +224,13 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
 fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
-    let mut sender = Engine::new(
+    let mut sender = Engine::with_access(
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut sender, LINK);
     let first = obs_write("/t1/c42/obs/track/aaaa", Priority::Routine, 1);
@@ -263,12 +267,13 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
     };
     assert_eq!(items.len(), 2);
 
-    let mut receiver = Engine::new(
+    let mut receiver = Engine::with_access(
         MemStore::new(),
         signer([0x0b; 32]),
         registry_enrolling(&[signer(WRITER_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let output = receiver
         .handle(Event::FrameReceived {

@@ -3,10 +3,11 @@
 //! émettre, mises à jour à publier).
 //!
 //! Il assemble le journal et la fusion CRDT, et reste générique sur les ports
-//! `Scheduler`, `CustodyPolicy`, `Reconciler`, `Store` et `Signer` ; l'encodage est
-//! appelé directement dans `mx-core`, le registre dans `mx-registry`. La
-//! façade `matrix` et le simulateur `mx-sim` le pilotent tous deux : l'assemblage d'un nœud
-//! n'existe qu'ici (voir docs/PLAN.md, proposition P-1).
+//! `Scheduler`, `CustodyPolicy`, `AccessPolicy`, `Reconciler`, `Store` et `Signer` ;
+//! l'encodage est appelé directement dans `mx-core`, le registre (y compris ses règles ACL et
+//! leur politique d'accès) dans `mx-registry`. La façade `matrix` et le simulateur `mx-sim` le
+//! pilotent tous deux : l'assemblage d'un nœud n'existe qu'ici (voir docs/PLAN.md,
+//! proposition P-1).
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(

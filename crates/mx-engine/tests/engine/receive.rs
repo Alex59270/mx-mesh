@@ -4,6 +4,7 @@ use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameError, Ingestion, LinkId,
     Output, Refusal,
 };
+use mx_ports::AllowAll;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const RECEIVER_SEED: [u8; 32] = [0x09; 32];
 const OUTSIDER_SEED: [u8; 32] = [0x0b; 32];
@@ -24,12 +25,13 @@ const REFERENCE_MS: u64 = REFERENCE_HLC >> 16;
 const FROM: LinkId = LinkId(7);
 
 fn receiver() -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -323,12 +325,13 @@ fn a_refused_frame_does_not_move_the_local_clock() {
 #[test]
 fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
     let fail = Rc::new(Cell::new(true));
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         FlakyStore::new(Rc::clone(&fail)),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let ahead = obs_at(
         REFERENCE_SEED,

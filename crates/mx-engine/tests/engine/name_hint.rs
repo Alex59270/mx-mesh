@@ -7,6 +7,7 @@ use mx_engine::{
     EngineConfig, Event, FrameError, Ingestion, LinkId, NameHint, NameHintError, Output,
     ParentsRequest, Refusal,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
@@ -15,19 +16,20 @@ use crate::support::{
     REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const ORIGIN: LinkId = LinkId(7);
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const OBS: &str = "/t1/c42/obs/track/7f3a";
 
 fn node() -> TestEngine {
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, ORIGIN);
     engine

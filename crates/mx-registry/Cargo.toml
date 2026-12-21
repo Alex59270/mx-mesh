@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 mx-core.workspace = true
+mx-ports.workspace = true
 mx-crypto.workspace = true
 thiserror.workspace = true
 

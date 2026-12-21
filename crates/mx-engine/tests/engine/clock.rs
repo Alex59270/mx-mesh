@@ -4,6 +4,7 @@ use mx_engine::{
     encode_envelope_frame, Action, ClockDriftMs, ClockPullMs, Engine, EngineConfig, Event,
     Ingestion, LinkId, Output, Refusal, DEFAULT_MAX_CLOCK_DRIFT, DEFAULT_MAX_CLOCK_PULL,
 };
+use mx_ports::AllowAll;
 use mx_ports::{LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
@@ -12,7 +13,7 @@ use crate::support::{
     ADMIN_SEED, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const OTHER_SEED: [u8; 32] = [0x0c; 32];
@@ -27,12 +28,13 @@ fn author(seed: [u8; 32]) -> PublicKey {
 fn node_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     let mut config = EngineConfig::default();
     configure(&mut config);
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 

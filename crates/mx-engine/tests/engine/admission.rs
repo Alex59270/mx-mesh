@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
 use mx_core::{Millis, OpId, Operation, UnixMillis};
@@ -15,7 +16,7 @@ use crate::support::{
     REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
@@ -26,12 +27,13 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     config.frame_budget = FrameBudget(400);
     config.parents_retry_delay = Millis(DELAY);
     configure(&mut config);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     for link in [LinkId(1), LinkId(2)] {
         open_link(&mut engine, link);
@@ -250,12 +252,13 @@ fn ambiguous_engine(configure: impl FnOnce(&mut EngineConfig)) -> (TestEngine, F
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
     configure(&mut config);
-    let engine = Engine::new(
+    let engine = Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&keys),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let op = state_at(first, STATE, REFERENCE_HLC, Vec::new(), vec![1]);
     let unit = mx_crypto::compress(&sealed(&op, first)).expect("compressible");

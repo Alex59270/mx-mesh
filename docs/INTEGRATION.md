@@ -387,11 +387,11 @@ node.run().await?; // jusqu'à node.shutdown()
   l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
   tranche 1 et branché dans le moteur aux tranches 3 à 5. Depuis la tranche 4, le moteur ne
   renvoie plus une écriture qu'un horizon connu invalide (réponses aux demandes de parents et de
-  noms, D-138). Le retrait de l'état déjà fusionné est à suivre dans la tranche 4 : il fera
-  qu'une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur** jusqu'à la
-  prochaine `obs` admise, et que l'hôte reçoit ce changement (D-028, D-138). Reste ouvert :
-  qui a le droit d'écrire sous quel préfixe (`AccessPolicy`, tranche 5b). D'ici là, toute clé
-  enrôlée peut écrire partout : ne déployez pas hors d'un réseau de confiance.
+  noms, D-138). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
+  jusqu'à la prochaine `obs` admise, et l'hôte reçoit ce changement (D-028, D-138). Depuis la
+  tranche 5b, le contrôle d'accès par préfixe (`AccessPolicy`) est branché en mode *fail-closed*
+  (voir « Contrôle d'accès par préfixe » ci-dessous, D-174) : une clé enrôlée ne peut plus
+  écrire que sous les préfixes qui lui sont octroyés.
 - **Expiration d'enrôlement (`expires_at`, D-176)** : un enrôlement `_mx` peut porter une
   expiration HLC (`{0: 0, 2: cible, 3: expires_at}`, `docs/FORMAT.md` §9) ; au-delà, cet
   enrôlement n'autorise plus la clé, et un nouvel enrôlement la renouvelle. **Limite anti-vol
@@ -399,6 +399,35 @@ node.run().await?; // jusqu'à node.shutdown()
   écritures sous `expires_at`. L'expiration ne couvre qu'un nœud honnête oublié hors ligne,
   jamais un vol de clé ; une clé volée se retire par la révocation à horizon (D-028), qui
   l'emporte toujours sur un enrôlement non expiré.
+
+### Contrôle d'accès par préfixe (`AccessPolicy`, D-174)
+
+Par défaut, `Engine` applique le registre en mode *fail-closed* : sans octroi ACL valide,
+aucune écriture d'opération (`obs` ou `state` hors `_mx`) n'est admise. Une politique explicite
+peut être injectée à la construction (`Engine::with_access(..., AllowAll)` ou
+`StaticAccessPolicy`, ou toute implémentation de `AccessPolicy`) ; `AllowAll` autorise tout
+hors `_mx` et `order`.
+
+- **Opérations `_mx`** : un octroi `{0: 2, 2: cible, 3: préfixe}` et un retrait à horizon
+  `{0: 3, 1: horizon, 2: cible, 3: préfixe}` s'écrivent sur
+  `/{théâtre}/_mx/state/acl/{empreinte}` (priorité `Flash`, parents ignorés, signés par une clé
+  de l'ancre ; `docs/FORMAT.md` §9). Le préfixe est relatif au théâtre, par segments complets,
+  sans joker, jamais sous `_mx` ni `order`. La clé cible doit être enrôlée et disposer d'un
+  octroi valide ; la cible d'un octroi ou d'un retrait ne peut pas être une clé
+  d'administration.
+- **Horizon de retrait** : un retrait du couple `(cible, préfixe)` coupe l'octroi pour les HLC
+  strictement supérieurs à son horizon (0 = coupure totale ; sur plusieurs retraits du même
+  couple, le plus petit horizon l'emporte). Un octroi ou un retrait dont l'auteur est révoqué à
+  l'HLC de l'opération ne compte pas.
+- **Portée** : `AccessPolicy` contrôle l'écriture locale, la réception, le filtre de relais
+  (D-138) et le recalcul CRDT (D-162). Un retrait ACL reçu déclenche le recalcul ciblé des
+  entités de la clé cible (immédiat hors classe 0, étalé par `max_recalc_per_tick` en classe 0),
+  avec `Action::Retract` sur une `obs` sans valeur restante. Un gardien n'a pas besoin de droit
+  d'écriture sur une entité pour en émettre l'accusé de garde (`is_authorized` suffit), ni un
+  relais pour relayer une écriture encore autorisée pour son auteur.
+- **Limites** : contrôle d'écriture seule, sans confidentialité ni filtrage de lecture ; l'ancre
+  détient les octrois et retraits. Un nœud qui attend l'état ACL sous partition reste
+  *fail-closed* (aucune écriture) jusqu'à réception de l'octroi.
 
 ### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)
 

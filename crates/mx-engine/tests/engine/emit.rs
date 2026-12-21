@@ -4,6 +4,7 @@ use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameError, LinkId, Output,
     DEFAULT_FRAME_BUDGET,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
@@ -12,7 +13,7 @@ use crate::support::{
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const WRITER_SEED: [u8; 32] = [0x09; 32];
 const STATE: &str = "/t1/c42/state/track/7f3a";
@@ -20,12 +21,13 @@ const OBS: &str = "/t1/c42/obs/track/7f3a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn node() -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 

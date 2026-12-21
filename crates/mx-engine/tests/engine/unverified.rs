@@ -1,3 +1,4 @@
+use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
 use mx_core::{Millis, OpId, Operation, UnixMillis};
@@ -18,7 +19,7 @@ use crate::support::{
     state_at, stored, FlakyStore, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const OBS: &str = "/t1/c42/obs/track/7f3a";
@@ -32,12 +33,13 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     config.frame_budget = FrameBudget(400);
     config.parents_retry_delay = Millis(DELAY);
     configure(&mut config);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, ORIGIN);
     engine
@@ -364,12 +366,13 @@ fn without_enrolment_an_unknown_author_expires_after_the_total_delay_of_the_retr
 fn a_known_author_revoked_at_the_hlc_stays_refused_in_both_forms() {
     let enrolled = signer(STRANGER_SEED).public_key();
     for (form, frame) in stranger_frames() {
-        let mut engine = Engine::new(
+        let mut engine = Engine::with_access(
             MemStore::new(),
             signer([0x09; 32]),
             registry_enrolling(&[]),
             EngineConfig::default(),
             mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
         );
         deliver(
             &mut engine,
@@ -443,12 +446,13 @@ fn a_short_name_unknown_is_asked_by_its_short_identifier() {
 fn holding(ops: &[Operation], frame_budget: usize) -> TestEngine {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(frame_budget);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer([0x0a; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     open_link(&mut engine, LinkId(3));
     open_link(&mut engine, ORIGIN);
@@ -578,12 +582,13 @@ fn a_request_for_a_prefix_and_for_the_name_of_the_same_root_gets_one_reply() {
 fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
     let store = FlakyStore::new(std::rc::Rc::new(std::cell::Cell::new(false)));
     let scan_fails = std::rc::Rc::clone(&store.fail_scan);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         store,
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let waiting = engine.handle(Event::FrameReceived {
         peer: mx_core::NodeId([0; 32]),

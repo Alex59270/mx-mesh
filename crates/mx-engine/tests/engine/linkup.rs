@@ -5,6 +5,7 @@ use mx_engine::{
     EngineConfig, EngineError, Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId,
     Output, ParentsRequest, RetryLimit,
 };
+use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
@@ -13,7 +14,7 @@ use crate::support::{
     state_at, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const LINK: LinkId = LinkId(4);
 const CLOSED: LinkId = LinkId(9);
@@ -24,12 +25,13 @@ const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 fn node(seed: [u8; 32], registry: mx_registry::Registry) -> TestEngine {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer(seed),
         registry,
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
@@ -269,12 +271,13 @@ fn without_peer_fingerprint_the_link_retries_then_releases_the_held_traffic() {
     config.frame_budget = FrameBudget(400);
     config.parents_retry_limit = RetryLimit(1);
     config.parents_retry_delay = Millis(100);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let up = engine
         .handle(Event::LinkUp {
@@ -315,12 +318,13 @@ fn the_last_retry_release_syncs_the_registry_before_the_other_traffic() {
     config.parents_retry_delay = Millis(100);
     let admin = signer(ADMIN_SEED);
     let author = signer(REFERENCE_SEED);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let enrolment = feed_mx(&mut engine, &author.public_key());
     let up = engine
@@ -546,12 +550,13 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
 fn a_budget_too_small_for_the_fingerprint_refuses_the_link_up_without_opening_the_link() {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(34);
-    let mut engine = Engine::new(
+    let mut engine = Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     );
     let error = engine
         .handle(Event::LinkUp {
@@ -596,19 +601,21 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
     )
     .expect("politique valide");
 
-    let mut a = Engine::new(
+    let mut a = Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&enrolled),
         config,
         policy_a,
+        AllowAll,
     );
-    let mut b = Engine::new(
+    let mut b = Engine::with_access(
         MemStore::new(),
         signer(PEER_SEED),
         registry_enrolling(&enrolled),
         config,
         policy_b,
+        AllowAll,
     );
     let _ = feed_mx(&mut a, &author.public_key());
     let _ = feed_mx(&mut b, &author.public_key());
@@ -700,12 +707,13 @@ fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() 
         config_b.leaf = leaf;
 
         let mut a = node(REFERENCE_SEED, registry_enrolling(&[]));
-        let mut b = Engine::new(
+        let mut b = Engine::with_access(
             MemStore::new(),
             signer(PEER_SEED),
             registry_enrolling(&[]),
             config_b,
             mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
         );
         let enrolment_b = feed_mx(&mut b, &peer.public_key());
 

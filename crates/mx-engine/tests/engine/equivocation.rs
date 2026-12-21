@@ -1,6 +1,7 @@
 use mx_core::{EquivocationProof, OpId, Operation, PublicKey, UnixMillis};
 use mx_crypto::{op_id, Ed25519Signer, VerifyEquivocation};
 use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId, Output};
+use mx_ports::AllowAll;
 use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
 
@@ -9,7 +10,7 @@ use crate::support::{
     REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const OTHER_STATE: &str = "/t1/c42/state/track/9999";
@@ -21,12 +22,13 @@ fn author(seed: [u8; 32]) -> PublicKey {
 }
 
 fn node() -> TestEngine {
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
