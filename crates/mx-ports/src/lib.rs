@@ -6,6 +6,7 @@
 //! | [`Store`] | `mx-store-mem`, `mx-store-redb` | le moteur, le journal, la réconciliation |
 //! | [`Scheduler`] | `mx-sched` | le moteur |
 //! | [`CustodyPolicy`] | `mx-custody` | le moteur |
+//! | [`AccessPolicy`] | `AllowAll`, `StaticAccessPolicy` | le moteur |
 //! | [`Reconciler`] | `mx-sync` | le moteur |
 //! | [`Transport`] | `mx-transport-sim`, `mx-transport-zenoh`, `mx-fec` (décorateur) | la façade |
 //! | [`Adapter`] | l'intégrateur (par exemple `mx-adapter-hydris`) | la façade |
@@ -41,6 +42,10 @@
 )]
 
 extern crate alloc;
+
+mod access;
+
+pub use access::{AccessPolicy, AllowAll, StaticAccessPolicy};
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;

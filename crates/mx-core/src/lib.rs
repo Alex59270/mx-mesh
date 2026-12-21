@@ -28,6 +28,7 @@ mod custody;
 mod envelope;
 mod hlc;
 mod operation;
+mod prefix;
 mod rng;
 mod value;
 
@@ -38,6 +39,7 @@ pub use compressed::{
 pub use custody::{CustodyAck, CustodyAckError, MAX_CUSTODY_PREFIXES};
 pub use envelope::{proof_path_len, WireEnvelope, MAX_BATCH_OPS};
 pub use hlc::{Hlc, HlcError, Reception, UnixMillis, DEFAULT_MAX_DRIFT_MS};
+pub use prefix::{EntityPrefix, EntityPrefixError, MAX_PREFIX_LEN};
 pub use rng::splitmix64;
 pub use value::{Map, Value, MAX_DEPTH};
 
@@ -92,6 +94,10 @@ impl EntityName {
 
     fn segment(&self, index: usize) -> &str {
         self.text.split('/').skip(1).nth(index).unwrap_or_default()
+    }
+
+    pub(crate) fn relative_segments(&self) -> impl Iterator<Item = &str> {
+        self.text.split('/').skip(2)
     }
 }
 

@@ -347,6 +347,13 @@ pub trait Adapter { // côté système hôte, implémenté par l'intégrateur
     fn publish(&mut self, update: EntityUpdate);
 }
 
+pub trait AccessPolicy { // écriture seule : ni la garde ni le relais (D-174)
+    fn can_write(&self, author: &PublicKey, entity: &EntityName, hlc: Hlc) -> bool;
+}
+// AllowAll : hors `_mx` et `order` ; StaticAccessPolicy : règles `(PublicKey, EntityPrefix)`
+// statiques, *fail-closed* par défaut ; `mx-registry::Registry` l'implémentera avec les
+// octrois propagés dans `_mx`.
+
 pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 ```
 
@@ -390,9 +397,14 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   `on_link_up`. `next_deadline` annonce l'échéance de réémission et réveille pour un envoi
   différé à la fenêtre suivante.
 
+- `AccessPolicy` (D-174) : port d'écriture seule `can_write(author, entity, hlc)`. `AllowAll`
+  autorise hors `_mx` et `order` ; `StaticAccessPolicy` est *fail-closed* par défaut avec des
+  règles statiques `(PublicKey, EntityPrefix)`. `mx-registry::Registry` l'implémentera avec
+  les octrois propagés dans `_mx` ; la garde et le relais ne consultent pas ce port.
+
 Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
 en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy`
-en tranche 5, livrée par D-167 ;
+en tranche 5, livrée par D-167 ; `AccessPolicy` en tranche 5b, D-174 ;
 suppression dans `Store` en tranche 7). `Transport` ne change pas pour les multi-liens :
 une instance par lien, et c'est le moteur qui porte l'identifiant de lien dès la tranche 3.
 

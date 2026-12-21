@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use mx_core::{
-    Attestation, DataClass, EntityName, Hlc, Millis, NodeId, OpId, OpMeta, Operation, ParentPrefix,
-    Priority, PublicKey, Signature, UnixMillis, VerifiedOp,
+    Attestation, DataClass, EntityName, EntityPrefix, Hlc, Millis, NodeId, OpId, OpMeta, Operation,
+    ParentPrefix, Priority, PublicKey, Signature, UnixMillis, VerifiedOp,
 };
 use mx_ports::{
-    CustodyPolicy, Inserted, Outgoing, ReconcileError, Signer, Store, StoreError, SyncKey,
-    TransportError,
+    AccessPolicy, AllowAll, CustodyPolicy, Inserted, Outgoing, ReconcileError, Signer,
+    StaticAccessPolicy, Store, StoreError, SyncKey, TransportError,
 };
 
 /// Implémentation de test : sa compilation prouve que `Signer` demande ces deux méthodes et
@@ -398,4 +398,114 @@ fn custody_policy_exposes_secured_ack_and_revocation_as_an_object() {
     assert_eq!(policy.next_retransmit_deadline(), None);
     assert!(!policy.is_k_unreachable());
     policy.on_link_up(&NodeId([3; 32]), Millis(0));
+}
+
+struct AlwaysDeny;
+
+impl AccessPolicy for AlwaysDeny {
+    fn can_write(&self, _author: &PublicKey, _entity: &EntityName, _hlc: Hlc) -> bool {
+        false
+    }
+}
+
+#[test]
+fn access_policy_can_write_is_callable_through_a_trait_object() {
+    let policy: &dyn AccessPolicy = &AlwaysDeny;
+    let alice = PublicKey([1; 32]);
+    let entity: EntityName = "/t1/c42/state/track/a".parse().expect("nom");
+    assert!(!policy.can_write(&alice, &entity, Hlc::default()));
+}
+
+#[test]
+fn allow_all_authorizes_everything_but_the_reserved_cell_and_order() {
+    let policy = AllowAll;
+    let author = PublicKey([1; 32]);
+    let hlc = Hlc::from_raw(7);
+    for name in ["/t1/c42/obs/track/1", "/t1/c42/state/track/1"] {
+        let entity: EntityName = name.parse().expect("nom");
+        assert!(policy.can_write(&author, &entity, hlc), "{name}");
+    }
+    for name in [
+        "/t1/_mx/state/key/0123456789abcdef",
+        "/t1/c42/order/track/1",
+    ] {
+        let entity: EntityName = name.parse().expect("nom");
+        assert!(!policy.can_write(&author, &entity, hlc), "{name}");
+    }
+    let other: EntityName = "/t2/c7/obs/pos/a".parse().expect("nom");
+    assert!(AllowAll.can_write(&author, &other, Hlc::default()));
+}
+
+#[test]
+fn static_access_policy_is_fail_closed_by_default() {
+    let alice = PublicKey([1; 32]);
+    let entity: EntityName = "/t1/c42/state/track/a".parse().expect("nom");
+    let default = StaticAccessPolicy::default();
+    let empty = StaticAccessPolicy::new();
+    assert!(!default.can_write(&alice, &entity, Hlc::default()));
+    assert!(!empty.can_write(&alice, &entity, Hlc::default()));
+}
+
+#[test]
+fn static_access_policy_authorizes_only_granted_authors_and_prefixes() {
+    let alice = PublicKey([1; 32]);
+    let bob = PublicKey([2; 32]);
+    let mut policy = StaticAccessPolicy::new();
+    policy.allow(alice, "c42/state".parse::<EntityPrefix>().expect("préfixe"));
+    policy.allow(alice, "c7".parse::<EntityPrefix>().expect("préfixe"));
+    policy.allow(alice, "c42/state".parse::<EntityPrefix>().expect("préfixe"));
+    let hlc = Hlc::from_raw(42);
+
+    for name in ["/t1/c42/state/track/a", "/t1/c7/obs/track/b"] {
+        let entity: EntityName = name.parse().expect("nom");
+        assert!(policy.can_write(&alice, &entity, hlc), "{name}");
+        assert!(!policy.can_write(&bob, &entity, hlc), "{name}");
+    }
+    for name in [
+        "/t1/c42/obs/track/a",
+        "/t1/c420/state/track/a",
+        "/t1/c4/state/track/a",
+    ] {
+        let entity: EntityName = name.parse().expect("nom");
+        assert!(!policy.can_write(&alice, &entity, hlc), "{name}");
+    }
+
+    let deduplicated = StaticAccessPolicy::from_rules([
+        (alice, "c42/state".parse::<EntityPrefix>().expect("préfixe")),
+        (alice, "c7".parse::<EntityPrefix>().expect("préfixe")),
+    ]);
+    assert_eq!(policy, deduplicated);
+    let reordered = StaticAccessPolicy::from_rules([
+        (alice, "c7".parse::<EntityPrefix>().expect("préfixe")),
+        (alice, "c42/state".parse::<EntityPrefix>().expect("préfixe")),
+    ]);
+    assert_eq!(policy, reordered);
+}
+
+#[test]
+fn static_access_policy_with_the_empty_prefix_excludes_reserved_entities() {
+    let alice = PublicKey([1; 32]);
+    let policy = StaticAccessPolicy::from_rules([(alice, "".parse().expect("préfixe"))]);
+    for name in ["/t1/c42/obs/track/a", "/t2/c9/state/set-tags/x"] {
+        let entity: EntityName = name.parse().expect("nom");
+        assert!(policy.can_write(&alice, &entity, Hlc::default()), "{name}");
+    }
+    for name in [
+        "/t1/_mx/state/key/0123456789abcdef",
+        "/t1/c42/order/track/a",
+    ] {
+        let entity: EntityName = name.parse().expect("nom");
+        assert!(!policy.can_write(&alice, &entity, Hlc::default()), "{name}");
+    }
+}
+
+#[test]
+fn access_policy_implementations_work_behind_a_dyn_reference() {
+    let alice = PublicKey([1; 32]);
+    let entity: EntityName = "/t1/c42/obs/track/a".parse().expect("nom");
+    let allow: &dyn AccessPolicy = &AllowAll;
+    assert!(allow.can_write(&alice, &entity, Hlc::default()));
+    let static_policy = StaticAccessPolicy::from_rules([(alice, "c42".parse().expect("préfixe"))]);
+    let dynamic: &dyn AccessPolicy = &static_policy;
+    assert!(dynamic.can_write(&alice, &entity, Hlc::default()));
 }
