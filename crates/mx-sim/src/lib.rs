@@ -215,6 +215,24 @@ impl Simulation {
         )
     }
 
+    /// Comme [`Simulation::with_administrator`], avec les réglages `config` pour chaque moteur.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `administrator` n'est pas un nœud ; [`SimError::Registry`] si
+    /// un registre refuse un enrôlement.
+    pub fn with_administrator_and_config(
+        seed: u64,
+        nodes: usize,
+        administrator: usize,
+        config: EngineConfig,
+    ) -> Result<Self, SimError> {
+        if administrator >= nodes {
+            return Err(SimError::NoSuchNode(administrator));
+        }
+        Self::build(seed, nodes, Some(administrator), config, &[], None)
+    }
+
     /// Comme [`Simulation::with_administrator`], mais les nœuds de `stale` n'ont que l'ancre
     /// dans leur registre : ils apprennent les enrôlements à la connexion.
     ///
