@@ -193,6 +193,7 @@ fn measure_5b(config: &EngineConfig, workload: scenario_5b::Workload) -> Heap {
     let per_tick = scenario_5b::verifs_per_tick(config);
 
     let mut generator = scenario_5b::Generator::new(workload);
+    let frames = generator.trigger_frames();
     let base = live();
     let mut node = scenario_5b::node(*config, &generator);
     reset_peak();
@@ -200,7 +201,6 @@ fn measure_5b(config: &EngineConfig, workload: scenario_5b::Workload) -> Heap {
     let ingest_peak = peak() - base;
     let stable = live() - base;
     reset_peak();
-    let frames = generator.trigger_frames();
     let published = scenario_5b::revoke(&mut node, frames);
     assert_eq!(
         published,

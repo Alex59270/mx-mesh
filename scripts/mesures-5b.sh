@@ -11,8 +11,9 @@
 # Sous Windows le banc de temps est lancé par scripts/pin-windows.ps1 (priorité haute, coeurs de
 # masque MX_AFFINITY, défaut 21845 = 0x5555) : sans cela, le planificateur déplace le banc sur un
 # coeur lent en cours d'exécution et les temps changent d'un facteur 3 à 6 (docs/RESULTATS.md).
-# Variables : MX_SEEDS (10), MX_PART (tailles | temps | gouvernance, tout par défaut),
-# MX_MEMOIRE (1 par défaut ; 0 saute l'outil de mémoire).
+# Variables : MX_SEEDS (10), MX_MEMOIRE (1 par défaut ; 0 saute l'outil de mémoire).
+# MX_PART (tailles | temps | gouvernance, tout par défaut) ne s'applique qu'au binaire
+# `mesures_5b` lancé à la main : ce script exécute les parties en séquence.
 # Plusieurs séances : MX_COMMANDE=scripts/mesures-5b.sh MX_FICHIER=temps.txt MX_SEANCES=3 \
 #   scripts/mesures-seances.sh
 set -euo pipefail
