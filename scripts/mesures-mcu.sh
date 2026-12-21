@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Rejoue la mesure du profil de classe 0 sur émulateur Cortex-M4F (Renode nRF52840, #324).
+# Hors scripts/ci.sh : requiert la cible Rust `thumbv7em-none-eabihf` et Docker (`antmicro/renode`).
+# Usage : sh scripts/mesures-mcu.sh [dossier_sortie]
+# Variables : MX_CASES (ex. "8x20 12x20 13x20 64x1 64x20 256x2 256x20"), MX_SEED (1),
+#   MX_HEAP_BYTES (229376), MX_RENODE_IMAGE (antmicro/renode:latest).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+out="${1:-target/mesures/mcu}"
+
+if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
+    PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+seed="${MX_SEED:-1}"
+heap_bytes="${MX_HEAP_BYTES:-229376}"
+renode_image="${MX_RENODE_IMAGE:-antmicro/renode:latest}"
+cases="${MX_CASES:-8x20 11x20 12x20 13x20 64x1 64x20 256x1 256x20}"
+
+mkdir -p "$out"
+out_abs="$(cd "$out" && pwd)"
+resc_dir="$root/tools/mesure-mcu/renode"
+summary="$out_abs/resultats.txt"
+
+windows=false
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=true ;; esac
+
+docker_path() {
+    if $windows; then
+        cygpath -w "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+echo "==> Construction de mcu-gen (hôte)"
+cargo build --release -q --manifest-path tools/mesure-mcu/Cargo.toml -p mcu-gen
+mcu_gen="$root/tools/mesure-mcu/target/release/mcu-gen"
+if $windows && [ -x "${mcu_gen}.exe" ]; then
+    mcu_gen="${mcu_gen}.exe"
+fi
+
+{
+    echo "## Mesure classe 0 sur émulateur Renode nRF52840 (Cortex-M4F, 1 Mo Flash, 256 Ko RAM)"
+    echo "seed=$seed heap_bytes=$heap_bytes image=$renode_image"
+    echo ""
+} > "$summary"
+
+for case_spec in $cases; do
+    entities="${case_spec%x*}"
+    ops="${case_spec#*x}"
+    case_dir="$out_abs/$case_spec"
+    mkdir -p "$case_dir"
+
+    printf '\n==> Cas %s (seed=%s)\n' "$case_spec" "$seed"
+    corpus_path="$case_dir/corpus.bin"
+    gen_out="$("$mcu_gen" gen-corpus --entities "$entities" --ops "$ops" --seed "$seed" --out "$corpus_path")"
+    corpus_len="$(wc -c < "$corpus_path" | tr -d ' ')"
+    echo "    $gen_out"
+
+    {
+        echo "### $case_spec"
+        echo "$gen_out"
+    } >> "$summary"
+
+    build_log="$case_dir/build.log"
+    if ! MX_CORPUS_PATH="$corpus_path" MX_HEAP_BYTES="$heap_bytes" \
+        cargo build --release --manifest-path tools/mesure-mcu/firmware/Cargo.toml --target thumbv7em-none-eabihf >"$build_log" 2>&1; then
+        if grep -qE "region .FLASH.:? overflowed" "$build_log"; then
+            overflow="$(sed -n "s/.*region .FLASH.:\{0,1\} overflowed by \([0-9]*\) bytes.*/\1/p" "$build_log" | head -n 1)"
+            msg="RESULT status=flash_overflow entities=$entities ops=$ops seed=$seed corpus_flash_bytes=$corpus_len overflow_bytes=${overflow:-unknown}"
+            echo "    $msg"
+            printf '%s\n\n' "$msg" >> "$summary"
+            continue
+        fi
+        echo "Échec de compilation pour $case_spec (voir $build_log)" >&2
+        cat "$build_log" >&2
+        exit 1
+    fi
+
+    elf_src="$root/tools/mesure-mcu/firmware/target/thumbv7em-none-eabihf/release/mesure-mcu-firmware"
+    elf_dst="$case_dir/firmware.elf"
+    cp "$elf_src" "$elf_dst"
+
+    elf_out="$("$mcu_gen" elf-size --elf "$elf_dst")"
+    echo "    $elf_out"
+    echo "$elf_out" >> "$summary"
+
+    uart_log="$case_dir/uart.log"
+    rm -f "$uart_log"
+    renode_log="$case_dir/renode.log"
+    MSYS_NO_PATHCONV=1 docker run --rm \
+        -v "$(docker_path "$case_dir"):/work" \
+        -v "$(docker_path "$resc_dir"):/resc:ro" \
+        "$renode_image" renode --disable-xwt --plain --console -e 'include @/resc/nrf52840.resc' \
+        >"$renode_log" 2>&1 || true
+
+    if [ ! -f "$uart_log" ] || ! grep -q '^END_BENCH' "$uart_log"; then
+        echo "END_BENCH absent pour $case_spec (voir $uart_log et $renode_log)" >&2
+        exit 1
+    fi
+    while IFS= read -r line; do
+        line="${line%$'\r'}"
+        echo "    $line"
+        echo "$line" >> "$summary"
+    done < "$uart_log"
+    echo "" >> "$summary"
+done
+
+echo "fin : mesures mcu terminées" >> "$summary"
+echo "Résultats écrits dans $summary"

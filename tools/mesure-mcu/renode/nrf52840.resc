@@ -1,0 +1,21 @@
+# Script Renode portable pour le harnais de mesure classe 0 (#324) sur nRF52840.
+# Variables attendues (définies avant `include @...` via `-e`) :
+#   $bin      : chemin vers le binaire ELF thumbv7em-none-eabihf (syntaxe @/...)
+#   $uart_log : chemin vers le fichier de sortie UART0 (chaîne "/...")
+
+$bin?=@/work/firmware.elf
+$uart_log?="/work/uart.log"
+
+mach create "nrf52840"
+machine LoadPlatformDescription @platforms/cpus/nrf52840.repl
+
+sysbus.uart0 CreateFileBackend $uart_log true
+sysbus LoadELF $bin
+
+# Hook symbolique : écrit cpu.ExecutedInstructions (émulé, pas carte) à l'adresse pointée par r0.
+sysbus.cpu AddSymbolHook "mx_renode_snapshot_insns" "ptr = self.GetRegisterUlong(0); cnt = self.ExecutedInstructions; self.Bus.WriteDoubleWord(ptr, cnt & 0xFFFFFFFF); self.Bus.WriteDoubleWord(ptr + 4, (cnt >> 32) & 0xFFFFFFFF)"
+
+# Arrêt propre depuis un thread dédié (évite l'auto-blocage du thread CPU) dès réception de END_BENCH.
+sysbus.uart0 AddLineHook "END_BENCH" "import System; from System.Threading import Thread, ThreadStart; Thread(ThreadStart(lambda: System.Environment.Exit(0))).Start()"
+
+emulation RunFor "0:30:00"

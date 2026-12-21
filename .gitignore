@@ -2,6 +2,8 @@
 /.agents/target
 /fuzz/target
 /tools/mesure-alloc/target
+/tools/mesure-mcu/target
+/tools/mesure-mcu/firmware/target
 /fuzz/corpus
 /fuzz/artifacts
 **/*.rs.bk

@@ -1,0 +1,20 @@
+[package]
+name = "mcu-gen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Générateur hôte de corpus pré-signés et lecteur de tailles ELF32 pour mesure-mcu (#324)"
+
+[lints]
+workspace = true
+
+[dependencies]
+mcu-core = { path = "../mcu-core" }
+mx-core = { path = "../../../crates/mx-core" }
+mx-crdt = { path = "../../../crates/mx-crdt" }
+mx-crypto = { path = "../../../crates/mx-crypto" }
+mx-engine = { path = "../../../crates/mx-engine" }
+mx-ports = { path = "../../../crates/mx-ports" }
+mx-registry = { path = "../../../crates/mx-registry" }
+mx-transport-sim = { path = "../../../crates/mx-transport-sim" }

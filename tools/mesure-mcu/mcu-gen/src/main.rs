@@ -1,0 +1,134 @@
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use mcu_gen::corpus::generate_corpus;
+use mcu_gen::elf::parse_elf32_sizes;
+
+const DEFAULT_RAM_ORIGIN: u64 = 0x2000_0000;
+const DEFAULT_RAM_SIZE: u64 = 0x4_0000; // 256 Ko (nRF52840)
+
+fn parse_u64_hex_or_dec(raw: &str) -> Option<u64> {
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        raw.parse().ok()
+    }
+}
+
+fn run_gen_corpus(args: &[String]) -> Result<(), String> {
+    let mut entities: Option<usize> = None;
+    let mut ops: Option<usize> = None;
+    let mut seed: u64 = 1;
+    let mut out: Option<PathBuf> = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        let flag = args[idx].as_str();
+        let val = args
+            .get(idx + 1)
+            .ok_or_else(|| format!("valeur manquante pour {flag}"))?;
+        match flag {
+            "--entities" => {
+                entities = Some(
+                    val.parse()
+                        .map_err(|_| format!("entier invalide : {val}"))?,
+                );
+            }
+            "--ops" => {
+                ops = Some(
+                    val.parse()
+                        .map_err(|_| format!("entier invalide : {val}"))?,
+                );
+            }
+            "--seed" => {
+                seed = val
+                    .parse()
+                    .map_err(|_| format!("graine invalide : {val}"))?;
+            }
+            "--out" => {
+                out = Some(PathBuf::from(val));
+            }
+            other => return Err(format!("option inconnue : {other}")),
+        }
+        idx += 2;
+    }
+    let entities = entities.ok_or("option --entities requise")?;
+    let ops = ops.ok_or("option --ops requise")?;
+    let out = out.ok_or("option --out requise")?;
+    let blob = generate_corpus(entities, ops, seed);
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("création répertoire : {e}"))?;
+    }
+    fs::write(&out, &blob).map_err(|e| format!("écriture {} : {e}", out.display()))?;
+    println!(
+        "corpus_gen entities={entities} ops={ops} seed={seed} bytes={} path={}",
+        blob.len(),
+        out.display()
+    );
+    Ok(())
+}
+
+fn run_elf_size(args: &[String]) -> Result<(), String> {
+    let mut elf: Option<PathBuf> = None;
+    let mut ram_origin = DEFAULT_RAM_ORIGIN;
+    let mut ram_size = DEFAULT_RAM_SIZE;
+    let mut idx = 0;
+    while idx < args.len() {
+        let flag = args[idx].as_str();
+        let val = args
+            .get(idx + 1)
+            .ok_or_else(|| format!("valeur manquante pour {flag}"))?;
+        match flag {
+            "--elf" => elf = Some(PathBuf::from(val)),
+            "--ram-origin" => {
+                ram_origin = parse_u64_hex_or_dec(val)
+                    .ok_or_else(|| format!("ram-origin invalide : {val}"))?;
+            }
+            "--ram-size" => {
+                ram_size = parse_u64_hex_or_dec(val)
+                    .ok_or_else(|| format!("ram-size invalide : {val}"))?;
+            }
+            other => return Err(format!("option inconnue : {other}")),
+        }
+        idx += 2;
+    }
+    let elf = elf.ok_or("option --elf requise")?;
+    let bytes = fs::read(&elf).map_err(|e| format!("lecture {} : {e}", elf.display()))?;
+    let sizes = parse_elf32_sizes(&bytes, ram_origin, ram_size)
+        .map_err(|e| format!("analyse ELF {} : {e}", elf.display()))?;
+    println!(
+        "elf_size flash={} text={} rodata={} data={} bss={} uninit={} ram_static={} stack_reserved={} ram_total={}",
+        sizes.flash_bytes,
+        sizes.text_bytes,
+        sizes.rodata_bytes,
+        sizes.data_bytes,
+        sizes.bss_bytes,
+        sizes.uninit_bytes,
+        sizes.ram_static_bytes,
+        sizes.stack_reserved_bytes,
+        sizes.ram_total_bytes,
+    );
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("gen-corpus") => run_gen_corpus(&args[1..]),
+        Some("elf-size") => run_elf_size(&args[1..]),
+        _ => Err(
+            "usage : mcu-gen gen-corpus --entities <E> --ops <O> [--seed <S>] --out <PATH>\n        \
+             mcu-gen elf-size --elf <PATH> [--ram-origin <HEX>] [--ram-size <HEX>]"
+                .to_owned(),
+        ),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("mcu-gen : {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
