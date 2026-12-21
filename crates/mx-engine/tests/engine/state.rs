@@ -1,5 +1,5 @@
 use mx_core::{DataClass, Hlc, OpId, Operation, Priority, UnixMillis, VerifiedOp};
-use mx_crypto::Ed25519Signer;
+use mx_crypto::{Ed25519Signer, VerifyEquivocation};
 use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBudget,
     FrameError, Ingestion, LinkId, Output, Refusal,
@@ -350,7 +350,13 @@ fn a_received_concurrent_state_op_older_than_the_stored_one_is_stored_without_pu
     let mut engine = node();
     receive(&mut engine, &root(10, 2));
     let output = receive(&mut engine, &root(0, 1));
-    assert!(output.actions.is_empty());
+    let [Action::Equivocation(proof)] = output.actions.as_slice() else {
+        panic!(
+            "preuve d'équivoque attendue sans publication, obtenu {:?}",
+            output.actions
+        );
+    };
+    assert_eq!(proof.verify(), Ok(()));
     assert_eq!(stored(engine.store()), 2);
 }
 

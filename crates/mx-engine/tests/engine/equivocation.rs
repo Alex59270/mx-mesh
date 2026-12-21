@@ -1,10 +1,13 @@
-use mx_core::{OpId, Operation, PublicKey, UnixMillis};
-use mx_crypto::Ed25519Signer;
+use mx_core::{EquivocationProof, OpId, Operation, PublicKey, UnixMillis};
+use mx_crypto::{Ed25519Signer, VerifyEquivocation};
 use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId, Output};
-use mx_ports::Signer;
+use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
 
-use crate::support::{registry_enrolling, sealed, signer, state_at, REFERENCE_HLC, REFERENCE_SEED};
+use crate::support::{
+    enrolment_op_by, name, registry_enrolling, sealed, signer, state_at, ADMIN_SEED, REFERENCE_HLC,
+    REFERENCE_SEED,
+};
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
 
@@ -127,4 +130,161 @@ fn ops_of_one_author_on_two_entities_count_no_equivocation() {
         REFERENCE_SEED,
     );
     assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 0);
+}
+
+fn equivocation_proofs(output: &Output) -> Vec<EquivocationProof> {
+    output
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            mx_engine::Action::Equivocation(proof) => Some(proof.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn heads(engine: &TestEngine, entity: &str) -> Vec<OpId> {
+    engine
+        .store()
+        .heads(&name(entity))
+        .expect("têtes de l'entité")
+}
+
+#[test]
+fn an_equivocation_between_roots_is_detected_when_the_first_is_no_longer_a_head() {
+    let mut engine = node();
+    let first = root(REFERENCE_SEED, STATE, 1, 1);
+    let first_id = inserted_id(&receive(&mut engine, &first, REFERENCE_SEED));
+    let citing = state_at(
+        OTHER_SEED,
+        STATE,
+        REFERENCE_HLC + 2,
+        vec![first_id],
+        vec![9],
+    );
+    let citing_id = inserted_id(&receive(&mut engine, &citing, OTHER_SEED));
+    assert_eq!(heads(&engine, STATE), vec![citing_id]);
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 0);
+
+    let second = root(REFERENCE_SEED, STATE, 3, 2);
+    let output = receive(&mut engine, &second, REFERENCE_SEED);
+    let proofs = equivocation_proofs(&output);
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(proofs.first().map(EquivocationProof::verify), Some(Ok(())));
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 1);
+}
+
+#[test]
+fn a_shared_parent_equivocation_is_detected_when_the_first_is_no_longer_a_head() {
+    let mut engine = node();
+    let parent = root(OTHER_SEED, STATE, 1, 5);
+    let parent_id = inserted_id(&receive(&mut engine, &parent, OTHER_SEED));
+    let first = state_at(
+        REFERENCE_SEED,
+        STATE,
+        REFERENCE_HLC + 2,
+        vec![parent_id],
+        vec![1],
+    );
+    let first_id = inserted_id(&receive(&mut engine, &first, REFERENCE_SEED));
+    let citing = state_at(
+        OTHER_SEED,
+        STATE,
+        REFERENCE_HLC + 3,
+        vec![first_id],
+        vec![6],
+    );
+    let citing_id = inserted_id(&receive(&mut engine, &citing, OTHER_SEED));
+    assert_eq!(heads(&engine, STATE), vec![citing_id]);
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 0);
+
+    let second = state_at(
+        REFERENCE_SEED,
+        STATE,
+        REFERENCE_HLC + 4,
+        vec![parent_id],
+        vec![2],
+    );
+    let output = receive(&mut engine, &second, REFERENCE_SEED);
+    let proofs = equivocation_proofs(&output);
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(proofs.first().map(EquivocationProof::verify), Some(Ok(())));
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 1);
+}
+
+#[test]
+fn registry_ops_under_the_reserved_cell_never_emit_an_equivocation_action() {
+    let mut engine = node();
+    let target = author(REFERENCE_SEED);
+    for offset in [1, 2] {
+        let op = enrolment_op_by(ADMIN_SEED, &target, REFERENCE_HLC + offset);
+        let output = receive(&mut engine, &op, ADMIN_SEED);
+        assert!(matches!(
+            output.ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+        assert!(equivocation_proofs(&output).is_empty());
+    }
+    assert_eq!(engine.equivocations(&author(ADMIN_SEED)), 0);
+}
+
+#[test]
+fn one_equivocation_per_author_and_entity_without_automatic_revocation() {
+    let mut engine = node();
+    let first = receive(
+        &mut engine,
+        &root(REFERENCE_SEED, STATE, 1, 1),
+        REFERENCE_SEED,
+    );
+    assert!(equivocation_proofs(&first).is_empty());
+    let second = receive(
+        &mut engine,
+        &root(REFERENCE_SEED, STATE, 2, 2),
+        REFERENCE_SEED,
+    );
+    let proofs = equivocation_proofs(&second);
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(proofs.first().map(EquivocationProof::verify), Some(Ok(())));
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 1);
+
+    let third_output = receive(
+        &mut engine,
+        &root(REFERENCE_SEED, STATE, 3, 3),
+        REFERENCE_SEED,
+    );
+    let third_id = inserted_id(&third_output);
+    assert!(equivocation_proofs(&third_output).is_empty());
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 1);
+
+    let _ = receive(
+        &mut engine,
+        &root(REFERENCE_SEED, OTHER_STATE, 4, 4),
+        REFERENCE_SEED,
+    );
+    let other = receive(
+        &mut engine,
+        &root(REFERENCE_SEED, OTHER_STATE, 5, 5),
+        REFERENCE_SEED,
+    );
+    let other_proofs = equivocation_proofs(&other);
+    assert_eq!(other_proofs.len(), 1);
+    assert_eq!(
+        other_proofs.first().map(EquivocationProof::verify),
+        Some(Ok(()))
+    );
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 2);
+
+    let later = state_at(
+        REFERENCE_SEED,
+        STATE,
+        REFERENCE_HLC + 6,
+        vec![third_id],
+        vec![6],
+    );
+    let output = receive(&mut engine, &later, REFERENCE_SEED);
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 2);
 }

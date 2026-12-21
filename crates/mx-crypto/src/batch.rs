@@ -57,7 +57,7 @@ impl Batch<'_> {
     }
 }
 
-fn root_message(size: u32, root: &[u8; 32]) -> Vec<u8> {
+pub(crate) fn root_message(size: u32, root: &[u8; 32]) -> Vec<u8> {
     [SIG_BATCH_ROOT_CONTEXT, &size.to_be_bytes(), root].concat()
 }
 

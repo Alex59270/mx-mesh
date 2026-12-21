@@ -28,6 +28,7 @@ mod batch;
 mod compressed;
 mod compressed_batch;
 mod custody;
+mod equivocation;
 mod hash;
 mod merkle;
 mod names;
@@ -43,6 +44,7 @@ pub use compressed_batch::{
     open_compressed_batch, open_compressed_proof, BatchResolveError, UnresolvedEntry,
 };
 pub use custody::{custody_ack_message, sign_custody_ack, verify_custody_ack, CustodyVerifyError};
+pub use equivocation::{verify_equivocation, EquivocationVerifyError, VerifyEquivocation};
 pub use hash::{
     envelope_digest, key_fingerprint, registry_fingerprint, EnvelopeDigest, KeyFingerprint,
 };

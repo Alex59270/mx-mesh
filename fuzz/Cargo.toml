@@ -94,3 +94,10 @@ path = "fuzz_targets/decode_mutation.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decode_equivocation_proof"
+path = "fuzz_targets/decode_equivocation_proof.rs"
+test = false
+doc = false
+bench = false

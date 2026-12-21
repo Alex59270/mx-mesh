@@ -26,6 +26,7 @@ extern crate alloc;
 mod compressed;
 mod custody;
 mod envelope;
+mod equivocation;
 mod hlc;
 mod operation;
 mod rng;
@@ -37,6 +38,7 @@ pub use compressed::{
 };
 pub use custody::{CustodyAck, CustodyAckError, MAX_CUSTODY_PREFIXES};
 pub use envelope::{proof_path_len, WireEnvelope, MAX_BATCH_OPS};
+pub use equivocation::{EquivocationError, EquivocationProof};
 pub use hlc::{Hlc, HlcError, Reception, UnixMillis, DEFAULT_MAX_DRIFT_MS};
 pub use rng::splitmix64;
 pub use value::{Map, Value, MAX_DEPTH};

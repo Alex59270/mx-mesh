@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use mx_core::{
-    CodecError, EntityName, Hlc, Millis, NameError, NodeId, OpId, Operation, OperationError,
-    Priority, PublicKey, UnixMillis, VerifiedOp,
+    CodecError, EntityName, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId, Operation,
+    OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
@@ -80,6 +80,11 @@ pub enum TraceEntry {
         at: UnixMillis,
         node: usize,
         op: OpId,
+    },
+    Equivocation {
+        at: UnixMillis,
+        node: usize,
+        proof: EquivocationProof,
     },
     Sent {
         at: UnixMillis,
@@ -766,6 +771,10 @@ impl Simulation {
                 }
                 Action::Unsecured(op) => {
                     self.trace.push(TraceEntry::Unsecured { at, node, op });
+                }
+                Action::Equivocation(proof) => {
+                    self.trace
+                        .push(TraceEntry::Equivocation { at, node, proof });
                 }
                 Action::Send { to, frame } => self.send(node, to, frame)?,
                 other => return Err(SimError::UnknownAction(other)),
