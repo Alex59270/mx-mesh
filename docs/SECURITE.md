@@ -39,19 +39,21 @@ que mx fait, ce qui est reporté.
 - **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos accepté
   en v1 comme responsabilité de l'hôte (D-157, L-17).
 
-## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135)
+## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135, D-175)
 
 - **Menace.** Une clé d'administration capturée peut tenter une révocation massive à l'horizon 0,
-  des révocations en rafale de nœuds terrain, des enrôlements antidatés sous son horizon ou des
-  écritures pendant une partition (`docs/LIMITES.md` §L-3).
-- **Parade retenue.** Modèle asymétrique sans FROST dans le cœur (D-135, `#90`, T5b) : 1 admin
-  seul pour une révocation urgente de nœud terrain à horizon récent (plafonnée par quota
-  anti-rafale `R_max`), et *k* révocations ordinaires asynchrones pour révoquer un admin ou
-  déclencher un horizon rétroactif profond (`== 0`). Lorsque *k* admins sains révoquent un admin
-  à l'horizon `t_vol`, ses opérations `_mx` postérieures à `t_vol` sont invalidées de façon
-  convergente (amende D-027).
-- **Reporté.** Implémentation du seuil *k* sur *n* et des trois verrous (`#90`, tranche 5b, D-161).
-- **Statut.** Parade cadrée (D-135), implémentation planifiée en tranche 5b (`#90`, D-161).
+  des révocations en rafale de nœuds terrain ou d'ACL, des enrôlements antidatés sous son horizon
+  ou des écritures pendant une partition (`docs/LIMITES.md` §L-3).
+- **Parade retenue.** Modèle asymétrique sans FROST dans le cœur (D-135, D-175, `#90`, T5b) :
+  1 admin seul pour une révocation urgente de nœud terrain ou d'ACL à horizon récent (plafonnée
+  par quota anti-rafale convergent `R_max = 3` cibles distinctes / admin / tranche HLC d'une
+  heure), et `k_admin` révocations ordinaires asynchrones pour révoquer un admin ou imposer un
+  horizon profond (`== 0` ou `op_hlc - horizon > Δ`, défaut 24 h). Règle sans circularité : toute
+  révocation d'ancre compte pour atteindre `k_admin` sur un admin ; une fois révoqué à `t_vol`,
+  ses opérations `_mx` visant des nœuds terrain (enrôlements, révocations, ACL) postérieures à
+  `t_vol` sont invalidées selon D-028/D-074.
+- **Reporté.** Implémentation du seuil `k_admin` et des trois verrous (`#90`, tranche 5b, D-175).
+- **Statut.** Parade spécifiée (D-135, D-175), implémentation en tranche 5b (`#90`, D-161).
 
 ## M-4 : signature Ed25519 malléable ou d'ordre faible (R-4 ; D-079, D-083, L-8)
 
@@ -84,16 +86,17 @@ que mx fait, ce qui est reporté.
   ou une `obs` dans la fenêtre de 10 min.
 - **Statut.** Règle décidée (D-137) ; implémentation en tranche 4.
 
-## M-6 : absence de contrôle d'accès par préfixe (R-8 ; Q-1, D-026 à D-029)
+## M-6 : absence de contrôle d'accès par préfixe (R-8 ; Q-1, D-026 à D-029, D-174)
 
 - **Menace.** Sans politique d'accès par préfixe, toute clé de nœud enrôlée dans un théâtre peut
   écrire sur n'importe quelle entité de ce théâtre (`docs/PLAN.md` R-8).
-- **Parade retenue.** En T1–T3 : séparation stricte entre clés de nœud et clés d'administration,
+- **Parade retenue.** En T1–T5 : séparation stricte entre clés de nœud et clés d'administration,
   blocage de la cellule `_mx` pour l'hôte (D-029), rejet mécanique de la classe `order` (D-011).
-  En T5b : port `AccessPolicy` avec droits par préfixe propagés de façon convergente dans `_mx`
-  (bloquant avant tout déploiement hors réseau de confiance).
-- **Reporté.** Port et règles `AccessPolicy` (tranche 5b, D-161).
-- **Statut.** Partiellement traitée ; bloquant avant déploiement (tranche 5b, D-161).
+  En T5b (D-174) : port `AccessPolicy` en écriture seule (`can_write`) avec règles par préfixe
+  relatif propagées dans `_mx` en mode *fail-closed* par défaut, retrait définitif à horizon HLC
+  déclenchant le recalcul étalé (D-162) et le filtre de relais (D-138), soumis aux verrous D-175.
+- **Reporté.** Implémentation du port et des règles `AccessPolicy` (tranche 5b, D-161, D-174).
+- **Statut.** Cadrée (D-174), implémentation en tranche 5b ; bloquant avant déploiement.
 
 ## M-7 : signes de vie et sondes indirectes non authentifiés (R-14 ; D-053, D-064)
 
@@ -132,16 +135,18 @@ que mx fait, ce qui est reporté.
 - **Reporté.** Implémentation dans l'issue de refactor pré-T4 dédiée.
 - **Statut.** Non traitée dans le code ; correctif acté (D-129) et ouvert en pré-T4.
 
-## M-10 : équivoque et bombe de branches concurrentes (L-3 ; `#89`, D-118)
+## M-10 : équivoque et bombe de branches concurrentes (L-3, L-21 ; `#89`, D-118, D-177)
 
 - **Menace.** Une clé de nœud capturée ou dupliquée peut émettre des centaines de têtes
   concurrentes sur une même entité, saturant le journal et les fusions (`docs/LIMITES.md` §L-3).
-- **Parade retenue.** Détection et comptage des équivoques par auteur implémentés en T3
-  (`mx-dag::insert_detecting`, D-118, `#89`). En T5b : preuve cryptographique transmissible +
-  alerte métrique (sans bannissement automatique pour éviter les faux positifs après perte RAM)
-  et plafond souple de 8 à 16 têtes concurrentes non fusionnées par auteur et par entité.
-- **Reporté.** Preuve transmissible et plafond de têtes par auteur/entité (`#89`, tranche 5b).
-- **Statut.** Partiellement traitée (détection T3) ; plafond et preuve planifiés en T5b (D-161).
+- **Parade retenue.** Détection et comptage des équivoques par auteur livrés en T3 (`mx-dag`,
+  D-118, `#89`). En T5b (D-177) : preuve auto-portante `EquivocationProof` (deux racines ou parent
+  commun) détectée sur `entity_ops` indépendamment de l'ordre d'arrivée, remontée une fois par
+  `(auteur, entité)` via `Action::Equivocation` (hors fil 200 o, sans bannissement automatique) et
+  plafond `max_heads_per_author` (8 en classe 0, 16 hors classe 0) rejetant l'excédent par
+  `Refusal::TooManyHeads` (compromis L-21).
+- **Reporté.** Implémentation de la preuve auto-portante et du plafond (tranche 5b, D-177).
+- **Statut.** Partiellement traitée (détection T3) ; cadrée pour T5b (D-161, D-177).
 
 ## M-11 : contournement de `VerifiedOp::assume_verified` et limites des hooks d'outillage (L-10 à L-12 ; D-025)
 

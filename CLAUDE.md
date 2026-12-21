@@ -55,7 +55,7 @@ Toutes les 3 tranches **réalisées** (pas en numéros, D-052 ; ordre d'exécuti
 `docs/PLAN.md` §1) : `/improve-codebase-architecture` (nouvelles décisions + issues de
 refactor) et liste des menaces à jour, reportée dans `docs/SECURITE.md` (D-064).
 
-`docs/LIMITES.md` recense les limites connues (L-1 à L-20), la veille et l'audit : à lire au
+`docs/LIMITES.md` recense les limites connues (L-1 à L-21), la veille et l'audit : à lire au
 cadrage de chaque tranche, et à tenir à jour quand une limite est décidée ou écartée.
 
 `docs/recherche/reflexion-post-t3.md` rassemble la réflexion stratégique et technique de fin de
@@ -95,7 +95,9 @@ L'orchestrateur contrôle en outre après chaque passage :
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
 - La relecture tourne en Sonnet, à la demande de l'utilisateur : `relecteur-standards` et
   `relecteur-spec` portent `model: sonnet` dans leur fichier, et tout agent ad hoc de relecture
-  est lancé en Sonnet. Ne change pas ce choix sans son accord.
+  est lancé en Sonnet. Ne change pas ce choix sans son accord. **Dérogation à l'essai sur la
+  tranche 5b (D-173)** : relecture croisée multi-modèles (fournisseur/modèle distinct de
+  `dev-tdd` sur les deux axes) jusqu'au bilan du `/retro` de fin de 5b.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
 - Aucune issue n'est fusionnée sans APPROUVÉ de la relecture `code-review` et tests verts.

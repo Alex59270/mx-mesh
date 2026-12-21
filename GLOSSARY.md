@@ -45,6 +45,12 @@ Preuve locale, liée au SHA de HEAD et à un arbre propre, qu'une étape a réus
 et niveau). Un nouveau commit le rend périmé (D-099).
 _À éviter_ : stamp, visa, attestation
 
+**Relecture croisée** :
+Règle à l'essai sur la tranche 5b : les deux axes de `code-review` (Standards et Spec) sont
+relus par un agent d'un fournisseur ou modèle distinct de celui qui a codé la pull request
+(D-173).
+_À éviter_ : double relecture (les deux axes étaient déjà séparés)
+
 **Point d'extension** :
 Endroit prévu dans le format ou l'architecture pour un sujet hors périmètre (bout en bout,
 post-quantique, Bundle Protocol…), sans code (D-069).
@@ -239,8 +245,20 @@ _À éviter_ : opération orpheline, opération pendante
 
 **Équivoque** :
 Plusieurs têtes concurrentes d'un même auteur sur une même entité. Un écrivain honnête n'en
-produit pas : c'est l'indice d'une clé capturée ou dupliquée (L-3, D-118).
+produit pas : c'est l'indice d'une clé capturée ou dupliquée (L-3, D-118, D-177).
 _À éviter_ : fork, conflit (un conflit entre auteurs différents est normal)
+
+**Preuve d'équivoque** (`EquivocationProof`) :
+Paire canonique de deux opérations `state` signées distinctes d'un même auteur sur une même
+entité, soit deux racines, soit partageant au moins un parent commun ; vérifiable sans le DAG
+et transmissible hors fil 200 o pour décision d'administration (D-177).
+_À éviter_ : preuve de fork, alerte d'équivoque (l'alerte est l'action qui la porte)
+
+**Plafond de têtes** (`max_heads_per_author`) :
+Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur une
+entité `state` ; au-delà, les opérations entrantes de cet auteur sont refusées localement
+(`Refusal::TooManyHeads`, L-21, D-177).
+_À éviter_ : quota d'opérations, limite de branches
 
 **Entité inactive** :
 Entité dont le nœud n'a reçu, relayé ni écrit aucune opération depuis une durée
@@ -722,13 +740,36 @@ théâtre ; répond à « la clé K est-elle autorisée pour une opération d'HL
 _À éviter_ : annuaire, liste blanche, trousseau
 
 **Opération de registre** :
-Enrôlement ou révocation : opération `state` de priorité `Flash` (D-029, D-098). Nom et contenu
-sur le fil : `docs/FORMAT.md` §9.
+Enrôlement, révocation, octroi ou retrait d'accès par préfixe : opération `state` de priorité
+`Flash` dans la cellule réservée `_mx` (D-029, D-098, D-174). Nom et contenu sur le fil :
+`docs/FORMAT.md` §9.
 
 **Enrôlement** :
 Opération de registre, signée par une clé d'administration, qui autorise une clé de nœud
-dans le théâtre (D-026).
+dans le théâtre, éventuellement jusqu'à une expiration d'enrôlement (D-026, D-176).
 _À éviter_ : inscription, ajout, autorisation (c'est son effet)
+
+**Expiration d'enrôlement** (`expires_at`) :
+HLC optionnel porté par un enrôlement : au-delà, cet enrôlement n'autorise plus la clé (un
+nouvel enrôlement la renouvelle). Couvre un nœud honnête oublié hors ligne, jamais un vol de
+clé (D-153, D-176).
+_À éviter_ : TTL seul, révocation automatique
+
+**Seuil d'administration** (`k_admin`) :
+Nombre minimal de clés d'administration distinctes requis pour révoquer une clé
+d'administration, imposer un horizon profond ou dépasser le quota anti-rafale (D-135, D-175).
+_À éviter_ : quorum seul, multi-signature
+
+**Préfixe d'entité** :
+Préfixe de segments complets relatif au théâtre (`""`, `"c42"`, `"c42/state"`, …), sans
+joker, jamais sous `_mx` ni `order`, qui borne le droit d'écriture d'une clé (D-174).
+_À éviter_ : motif, expression de clé, wildcard
+
+**Politique d'accès** (`AccessPolicy`) :
+Règle d'écriture par préfixe d'entité (`can_write`), propagée dans le registre en mode
+*fail-closed* par défaut (octroi et retrait définitif à horizon) ou fournie statiquement ; ne
+s'applique ni à la garde ni au relais (D-174).
+_À éviter_ : ACL seule pour le port, contrôle de lecture
 
 **Révocation** :
 Opération de registre, signée par une clé d'administration, qui retire définitivement
