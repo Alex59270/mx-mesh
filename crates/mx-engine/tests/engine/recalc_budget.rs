@@ -26,6 +26,7 @@ const OTHER_REGISTER: &str = "/t1/c42/state/track/0002";
 const OBS: &str = "/t1/c42/obs/track/0001";
 const RECEIVER_SEED: [u8; 32] = [0x09; 32];
 const OTHER_SEED: [u8; 32] = [0x0c; 32];
+const THIRD_SEED: [u8; 32] = [0x0d; 32];
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const FROM: LinkId = LinkId(7);
 const BASE: u64 = REFERENCE_HLC;
@@ -44,7 +45,11 @@ fn budgeted_with<S: Store>(store: S, budget: Option<usize>) -> Engine<S, Ed25519
     Engine::new(
         store,
         signer(RECEIVER_SEED),
-        registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
+        registry_enrolling(&[
+            writer(),
+            signer(OTHER_SEED).public_key(),
+            signer(THIRD_SEED).public_key(),
+        ]),
         config,
         mx_custody::StaticPolicy::unsecured(),
     )
@@ -341,13 +346,13 @@ fn an_admission_on_a_waiting_entity_recalculates_without_the_full_author_list() 
     revoke(&mut engine, BASE + 200);
 
     let fresh = state_at(
-        OTHER_SEED,
+        THIRD_SEED,
         REGISTER,
         BASE + 400,
         Vec::new(),
         b"fresh".to_vec(),
     );
-    let output = receive(&mut engine, &fresh, OTHER_SEED);
+    let output = receive(&mut engine, &fresh, THIRD_SEED);
     assert_eq!(
         output.actions,
         vec![
@@ -408,7 +413,11 @@ fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_aga
     let mut engine = Engine::new(
         MemStore::new(),
         signer(RECEIVER_SEED),
-        registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
+        registry_enrolling(&[
+            writer(),
+            signer(OTHER_SEED).public_key(),
+            signer(THIRD_SEED).public_key(),
+        ]),
         config,
         mx_custody::StaticPolicy::unsecured(),
     );
@@ -417,13 +426,13 @@ fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_aga
     assert_eq!(engine.awaiting_recalc(), 2);
 
     let first = state_at(
-        OTHER_SEED,
+        THIRD_SEED,
         REGISTER,
         BASE + 400,
         Vec::new(),
         b"first".to_vec(),
     );
-    let output = receive(&mut engine, &first, OTHER_SEED);
+    let output = receive(&mut engine, &first, THIRD_SEED);
     assert_eq!(
         output.actions,
         vec![
@@ -431,28 +440,29 @@ fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_aga
             update(REGISTER, BASE + 400, b"first"),
         ]
     );
+    let first_id = id_of(&output);
     assert_eq!(engine.cached_states(), 1);
 
     // Toucher l'autre registre en attente évince REGISTER du cache d'états.
     let other = state_at(
-        OTHER_SEED,
+        THIRD_SEED,
         OTHER_REGISTER,
         BASE + 400,
         Vec::new(),
         b"other".to_vec(),
     );
-    let output = receive(&mut engine, &other, OTHER_SEED);
+    let output = receive(&mut engine, &other, THIRD_SEED);
     assert_eq!(publications(&output).len(), 2);
     assert_eq!(engine.cached_states(), 1);
 
     let second = state_at(
-        OTHER_SEED,
+        THIRD_SEED,
         REGISTER,
         BASE + 600,
-        Vec::new(),
+        vec![first_id],
         b"second".to_vec(),
     );
-    let output = receive(&mut engine, &second, OTHER_SEED);
+    let output = receive(&mut engine, &second, THIRD_SEED);
     assert_eq!(
         output.actions,
         vec![update(REGISTER, BASE + 600, b"second")]
@@ -646,13 +656,13 @@ fn an_admission_on_a_waiting_entity_recalculates_it_first_outside_the_budget() {
     assert_eq!(engine.awaiting_recalc(), 2);
 
     let fresh = state_at(
-        OTHER_SEED,
+        THIRD_SEED,
         REGISTER,
         BASE + 400,
         Vec::new(),
         b"fresh".to_vec(),
     );
-    let output = receive(&mut engine, &fresh, OTHER_SEED);
+    let output = receive(&mut engine, &fresh, THIRD_SEED);
     assert_eq!(
         output.actions,
         vec![

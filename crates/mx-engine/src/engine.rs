@@ -1,12 +1,13 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 use core::num::NonZeroUsize;
 
 use mx_core::{
-    CustodyAck, DataClass, EntityName, Hlc, HlcError, Millis, NodeId, OpId, OpMeta, Operation,
-    OperationError, ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis, VerifiedOp,
-    WireEnvelope,
+    CustodyAck, DataClass, EntityName, EquivocationProof, Hlc, HlcError, Millis, NodeId, OpId,
+    OpMeta, Operation, OperationError, ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis,
+    VerifiedOp, WireEnvelope,
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
@@ -288,6 +289,10 @@ pub enum Action {
     /// L'opération a cessé d'être sécurisée après la révocation d'un gardien dont l'accusé est
     /// écarté par son horizon (y compris en coupure totale à horizon 0).
     Unsecured(OpId),
+    /// Deux opérations `state` d'un même auteur sur une même entité sont deux racines ou
+    /// partagent un parent : la preuve d'équivoque est émise une fois par couple
+    /// `(auteur, entité)`.
+    Equivocation(EquivocationProof),
 }
 
 /// Sort de l'opération présentée au journal.
@@ -436,6 +441,7 @@ pub struct Engine<S, G, Q = LinkScheduler, C = StaticPolicy> {
     verifs_spent: usize,
     reopen_blocked: bool,
     equivocations: BTreeMap<PublicKey, u64>,
+    reported_equivocations: BTreeSet<(PublicKey, EntityName)>,
     merged: Merged,
     clock_anomalies: BTreeMap<PublicKey, u64>,
 }
@@ -502,6 +508,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             verifs_spent: 0,
             reopen_blocked: false,
             equivocations: BTreeMap::new(),
+            reported_equivocations: BTreeSet::new(),
             merged: Merged::new(config.state_cache_capacity),
             clock_anomalies: BTreeMap::new(),
         }
@@ -584,8 +591,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         self.merged.awaiting_len()
     }
 
-    /// Équivoques détectées à l'insertion pour `author`, depuis la création (hors opérations de
-    /// registre sous `_mx`, émises sans parents).
+    /// Équivoques prouvées pour `author`, une par entité, depuis la création (hors opérations
+    /// de registre sous `_mx`).
     #[must_use]
     pub fn equivocations(&self, author: &PublicKey) -> u64 {
         self.equivocations.get(author).copied().unwrap_or(0)
@@ -1636,6 +1643,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         let id = verified.id();
         let entity = verified.op().id().clone();
         let author = verified.op().author();
+        let class = verified.op().class();
         let merging = is_merged(&entity);
         if merging {
             actions.extend(self.merged.load(&self.store, &self.registry, &entity)?);
@@ -1674,9 +1682,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             }
         }
         let is_registry = registry.is_some();
-        if insertion.equivocation && !is_registry {
-            let count = self.equivocations.entry(author).or_insert(0);
-            *count = count.saturating_add(1);
+        if class == DataClass::State && !is_registry {
+            self.note_equivocation(id, &entity, author, actions)?;
         }
         let inserted = insertion.inserted;
         self.names.learn(&entity, now);
@@ -1710,6 +1717,50 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 Ok(Ingestion::Inserted(id))
             }
         }
+    }
+
+    fn note_equivocation(
+        &mut self,
+        id: OpId,
+        entity: &EntityName,
+        author: PublicKey,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), EngineError> {
+        if self
+            .reported_equivocations
+            .contains(&(author, entity.clone()))
+        {
+            return Ok(());
+        }
+        let Some(held) = self.store.get(&id)? else {
+            return Ok(());
+        };
+        for other_id in self.store.entity_ops(entity)? {
+            let Some(other) = self.store.get(&other_id)? else {
+                continue;
+            };
+            if other.op().author() != author || !share_parent_or_double_root(held.op(), other.op())
+            {
+                continue;
+            }
+            let (first, second) = match id.cmp(&other_id) {
+                Ordering::Less => (&held, &other),
+                Ordering::Greater => (&other, &held),
+                Ordering::Equal => continue,
+            };
+            let proof = EquivocationProof::new(
+                first.op().clone(),
+                first.attestation().clone(),
+                second.op().clone(),
+                second.attestation().clone(),
+            );
+            self.reported_equivocations.insert((author, entity.clone()));
+            let count = self.equivocations.entry(author).or_insert(0);
+            *count = count.saturating_add(1);
+            actions.push(Action::Equivocation(proof));
+            return Ok(());
+        }
+        Ok(())
     }
 
     fn admit(&self, verified: &VerifiedOp, now: UnixMillis) -> Result<Admitted, Refusal> {
@@ -1805,6 +1856,14 @@ fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineE
         }
     }
     Ok(true)
+}
+
+fn share_parent_or_double_root(op_a: &Operation, op_b: &Operation) -> bool {
+    (op_a.parents().is_empty() && op_b.parents().is_empty())
+        || op_a
+            .parents()
+            .iter()
+            .any(|parent| op_b.parents().contains(parent))
 }
 
 struct Built {
