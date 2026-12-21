@@ -140,10 +140,11 @@ pour `Routine` (D-013).
     à « la clé K est-elle autorisée pour une opération d'HLC h ? » (`is_authorized`) et
     fournit les clés enrôlées correspondant à une empreinte d'auteur (`author_candidates`,
     D-085) pour la résolution des formes compressées.
-- **Question ouverte (Q-1, reste)** : les droits par préfixe (`/t1/c42/...`). Le registre
-  ne donne qu'une autorisation binaire par théâtre ; le port `AccessPolicy` est prévu à la
-  tranche 5b (D-161). Le branchement du registre dans le moteur (rejet à la réception, retrait de la
-  fusion CRDT) se fait aux tranches 3 à 5.
+- **Droits par préfixe (Q-1, tranche 5b)** : le registre ne donne aujourd'hui qu'une autorisation
+  binaire par théâtre ; le port `AccessPolicy` (écriture seule, règles par préfixe relatif
+  propagées dans `_mx` en mode *fail-closed* avec retrait à horizon) est cadré pour la tranche 5b
+  (D-161, D-174). Le branchement du registre dans le moteur (rejet à la réception, retrait de la
+  fusion CRDT) est en place depuis les tranches 3 à 5.
 
 ## 4. Architecture hexagonale
 

@@ -465,7 +465,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-026 : registre de clés, bibliothèque pure dans le crate `mx-registry`
 
-- **Statut** : acceptée (questions/01, Q1 ; crate tranché sans question) ; complétée par D-153
+- **Statut** : acceptée (questions/01, Q1 ; crate tranché sans question) ; complétée par D-153,
+  D-174 et D-176
 - **Contexte** : il faut pouvoir exclure la clé d'un nœud perdu ou capturé (R-8, Q-1). Le
   rejet effectif à la réception demande le journal (tranche 3) et le recalcul des CRDT
   (tranche 4).
@@ -498,7 +499,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-027 : ancre de confiance : clés d'administration listées dans la configuration
 
-- **Statut** : acceptée (questions/01, Q4) ; amendée par D-135
+- **Statut** : acceptée (questions/01, Q4) ; amendée par D-135 ; complétée par D-175
 - **Contexte** : il faut des clés dont les opérations de registre font foi, dans un réseau
   partitionné pendant des jours où un nœud peut être capturé.
 - **Décision** :
@@ -524,7 +525,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-028 : horizon de révocation
 
-- **Statut** : acceptée (questions/01, Q5) ; précisée par D-138 ; complétée par D-153 et D-164
+- **Statut** : acceptée (questions/01, Q5) ; précisée par D-138 ; complétée par D-153, D-164,
+  D-174 et D-175
 - **Contexte** : une clé capturée peut signer des opérations antidatées : l'HLC n'est pas
   une preuve de date. La règle doit donner le même résultat sur tous les nœuds, quel que soit
   l'ordre de réception.
@@ -551,7 +553,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-029 : nommage des opérations de registre, cellule réservée `_mx`
 
-- **Statut** : acceptée (questions/01, Q6) ; amendée par D-129
+- **Statut** : acceptée (questions/01, Q6) ; amendée par D-129 ; complétée par D-174
 - **Contexte** : une opération de registre est une opération : il lui faut un nom d'entité
   (D-015), une classe et une priorité. Elle ne doit jamais être perdue et doit circuler en
   premier.
@@ -1149,7 +1151,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170 et D-172
+  D-170, D-172 et D-174
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -2361,7 +2363,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-109 : le verdict de relecture est posté en commentaire de la pull request
 
-- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122 ;
+  complétée par D-173
 - **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
   visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
   Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
@@ -2533,7 +2536,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-118 : équivoque : compteur dans le moteur, sans quota en tranche 3
 
-- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #89)
+- **Statut** : acceptée (cadrage de la tranche 3, 2026-12-08, #89) ; complétée par D-177
 - **Décision** : le moteur compte, par auteur, les équivoques (GLOSSARY) ; le compteur est
   interrogeable et un scénario `mx-sim` « clé capturée » le vérifie. Aucun quota de têtes et aucune
   action nouvelle en tranche 3 ; le quota et la preuve transmissible pour la révocation sont cadrés
@@ -2829,7 +2832,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-130 : gel de travail (`v1-rc`) jusqu'au palier MVP (`T9a`) et trois paliers de budget de trame
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-046, D-047 et D-097 ;
-  complétée par D-147, D-153, D-169 et D-171
+  complétée par D-147, D-153, D-169, D-171, D-174, D-175 et D-176
 - **Contexte** : aucun déployeur externe n'utilise encore le format v1 ; les tailles réelles
   d'entités terrain (CoT/TAK Protobuf v2, deltas CRDT riches, entités HYDRIS 176–251 o) montrent
   qu'un plafond dur unique de 200 o crée des contorsions artificielles sur des liens capables de
@@ -2969,7 +2972,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-135 : garde-fous anti-abus du seuil d'administration asymétrique (`#90`, tranche 5)
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; complète D-113, amende
-  D-027
+  D-027 ; précisée par D-175
 - **Contexte** : D-113 laissait ouvert le choix entre *k* révocations ordinaires et FROST pour
   `#90`. Or FROST impose 2 tours synchrones incompatibles avec un réseau partitionné et ajoute
   une crate complexe dans le cœur. À l'inverse, un seuil asymétrique sans garde-fou laisse une
@@ -3406,7 +3409,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrages A4, A5 et A6 revus après
-  relecture) ; complète D-026, D-028, D-051, D-130, D-133, D-134 et D-147
+  relecture) ; complète D-026, D-028, D-051, D-130, D-133, D-134 et D-147 ; précisée par D-176
 - **Contexte** : trois pistes techniques issues de la veille (`notes/N1`, `notes/N3`, `notes/N4`)
   doivent nourrir les cadrages T5, T7a–T9a et T8 sans figer prématurément de signatures de ports
   (D-051) ni introduire de régression de convergence ou de vocabulaire (`GLOSSARY.md`).
@@ -3621,7 +3624,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-161 : tranche 5 recentrée sur la classe 0, l'ordonnanceur et la garde ; l'accès et l'administration passent en tranche 5b
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; amende la
-  ligne 5 de `docs/PLAN.md` ; complète D-143, D-158 et D-160
+  ligne 5 de `docs/PLAN.md` ; complète D-143, D-158 et D-160 ; complétée par D-174 et D-177
 - **Contexte** : la ligne 5 du plan réunit trois blocs : la classe 0 tenable (#275, `leaf`, `_mx`
   au `LinkUp`, `NameHint`), `mx-sched` avec `mx-custody`, et l'accès et l'administration
   (`AccessPolicy`, #90 et D-135, #89, `expires_at` de D-153). Le premier dépend de l'ordonnanceur
@@ -3654,7 +3657,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-162 : étalement du recalcul de révocation : budget en entités par `Tick`, priorité à la demande
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; amende
-  D-138 ; précise D-160 ; précisée par D-168
+  D-138 ; précise D-160 ; précisée par D-168 ; complétée par D-174
 - **Contexte** : en classe 0, le recalcul immédiat après révocation coûte 126 ms pour 1 000
   entités sur l'hôte, avec un pic de tas d'environ 2,2 Ko par entité (#241, `docs/RESULTATS.md`).
   #275 doit l'étaler. Pendant l'étalement, une entité pas encore recalculée garde un état publié
@@ -3892,7 +3895,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-171 : trame d'empreinte du registre (`05`) et synchronisation complète de `_mx` en tranche 5
 
 - **Statut** : acceptée (2026-12-20, relecture de la PR #313, choix de l'utilisateur) ; précise
-  D-163 ; complète D-130 et D-169
+  D-163 ; complète D-130 et D-169 ; complétée par D-175
 - **Contexte** : D-163 prévoit au `LinkUp` l'échange de l'empreinte du registre puis la
   synchronisation de `_mx` en `Flash`, sans en fixer les octets. D-130 exige une décision pour
   tout ajout au format avant le gel `format-v1.0`. Par ailleurs, #291 et D-163 parlent des
@@ -3931,3 +3934,166 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternative écartée** : n'exposer la méthode que sur `impl Engine<S, G, Q, StaticPolicy>`
   sans toucher `mx-ports` (casse l'abstraction hexagonale pour `ScoredPolicy` en tranche 11).
 - **Conséquences** : `docs/ARCHITECTURE.md` §4.2 décrit la méthode à la livraison de #294.
+
+## D-173 : essai de relecture croisée multi-modèles maintenu pour la tranche 5b
+
+- **Statut** : acceptée (2026-12-21, clôture de la tranche 5 et cadrage 5b, choix de
+  l'utilisateur) ; complète D-109
+- **Contexte** : `CLAUDE.md` et `AGENTS.md` fixaient la relecture (`code-review`, axes Standards
+  et Spec) en Sonnet seul. En fin de tranche 5 (PR #303 à #323), un essai de relecture croisée
+  multi-modèles (relecteur d'un autre fournisseur/modèle que `dev-tdd`, notamment DeepSeek et
+  Antigravity) a été mené avec succès et a relevé des défauts réels sans ralentir la tranche.
+- **Décision** :
+  - l'essai de **relecture croisée** est maintenu pour toute la durée de la tranche **5b** : sur
+    chaque pull request, les deux axes de `code-review` (Standards et Spec) sont relus par un
+    agent d'un fournisseur ou modèle distinct de celui qui a écrit la PR ;
+  - cette règle vaut dérogation temporaire à la règle « relecture en Sonnet seul » de `CLAUDE.md`
+    et `AGENTS.md` ; les exigences de D-109 et D-122 (verdict posté en commentaire avec le SHA
+    relu, deux axes séparés, contrôle `git -C <arbre relu> status --porcelain`) restent intactes ;
+  - le maintien définitif ou le retour à Sonnet seul sera tranché au `/retro` de fin de tranche
+    5b.
+- **Alternatives écartées** : revenir à Sonnet seul dès la 5b ; rendre la relecture croisée
+  définitive sans bilan de fin de tranche ; relâcher la séparation des deux axes.
+- **Conséquences** : `CLAUDE.md`, `AGENTS.md` et `GLOSSARY.md` (« Relecture croisée ») sont mis à
+  jour ; l'essai de parallélisme sur un même crate (modules distincts, 2026-12-20) reste distinct.
+
+## D-174 : contrôle d'accès par préfixe (`AccessPolicy`) en 5b : écriture seule, `_mx` *fail-closed* et retrait à horizon
+
+- **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; complète
+  D-026, D-028, D-029, D-051, D-130, D-161 et D-162
+- **Contexte** : le registre n'offre qu'une autorisation binaire par théâtre (Q-1, R-8, M-6) :
+  toute clé enrôlée écrit partout hors `_mx`. Un contrôle de lecture/relais par préfixe casserait
+  la garde (T5) et la réconciliation globale (T6) sans apporter de confidentialité avant l'E2E
+  (T15). Par ailleurs, un défaut *fail-open* sous partition laisserait une clé écrire hors
+  périmètre tant que sa règle ACL n'est pas reçue.
+- **Décision** :
+  - **port `AccessPolicy` dans `mx-ports` (D-051)** : trait pur d'écriture seule
+    `can_write(&self, author: &PublicKey, entity: &EntityName, hlc: Hlc) -> bool`, accompagné
+    d'implémentations statiques légères (`AllowAll` pour les tests et réseaux de confiance,
+    `StaticAccessPolicy` pour règles locales statiques par préfixe) ;
+  - **état ACL propagé dans `_mx`** : vit dans `mx-registry::Registry` (qui implémente
+    `AccessPolicy`, ***fail-closed* par défaut** : sans octroi valide, aucune écriture n'est
+    permise). Entité `/{théâtre}/_mx/state/acl/{empreinte}` (`state`, `Flash`, `parents = []`,
+    signée par une clé de l'ancre), contenu CBOR canonique `{0: 2, 2: cible, 3: préfixe}` (octroi)
+    et `{0: 3, 1: horizon, 2: cible, 3: préfixe}` (retrait définitif à horizon HLC, même règle
+    D-028/D-074 que les clés) ;
+  - **préfixe relatif au théâtre** : chaîne relative au théâtre du registre (`""` pour tout le
+    théâtre, `"c42"`, `"c42/state"`, `"c42/state/track"`, `"c42/state/track/7f3a"`), correspondance
+    par segments complets sans wildcard (`/t1/c4` ne correspond pas à `/t1/c42`), jamais `_mx` ni
+    `order`. La clé cible de 32 o reste dans le contenu (anti-collision 64 bits). En forme 3 nom
+    complet (pire cas théâtre 8 o), un retrait ACL pèse `181 + len(préfixe)` o (tient dans 196 o
+    pour un préfixe relatif ≤ 15 o ; les préfixes d'entité plus longs passent en `ShortNameId` ou
+    en palier 2) ;
+  - **recalcul et portée** : un retrait de préfixe ACL déclenche le même recalcul CRDT étalé
+    (D-162) et le même filtre de relais (D-138) que la révocation de clé. `AccessPolicy` ne porte
+    que sur les **écritures d'opérations** (`obs`/`state` hors `_mx`) : un gardien n'a pas besoin
+    de droit d'écriture sur une entité pour en émettre l'accusé de garde (`03`).
+- **Alternatives écartées** : filtrage lecture/relais dès 5b ; politique statique seule sans `_mx` ;
+  défaut *fail-open* ; préfixe absolu répétant `/{théâtre}` (+9 o) ; séparation de l'état ACL hors
+  de `Registry` (empêche d'appliquer directement les verrous D-135) ; retrait ré-octroyable par
+  LWW ou octroi seul sans retrait.
+- **Conséquences** : `docs/FORMAT.md` (§9), `docs/ARCHITECTURE.md` (§3.5, §4.2), `docs/SECURITE.md`
+  (M-6), `docs/INTEGRATION.md` et `GLOSSARY.md` sont mis à jour à la livraison ; le format
+  d'enveloppe v1 ne change pas (additif dans `_mx`, `v1-rc`, D-130).
+
+## D-175 : seuil d'administration asymétrique (`#90`), verrous convergents et trame `05` étendue
+
+- **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; précise
+  D-135 ; complète D-027, D-028, D-130 et D-171
+- **Contexte** : D-135 pose le modèle asymétrique sans FROST et ses trois verrous anti-abus, mais
+  laisse ouverts : la règle de non-circularité quand des administrateurs se révoquent mutuellement
+  (D-027 vs D-135), l'alignement `hlc ≥ t_vol` vs `hlc > horizon` (D-028/D-074), la convergence du
+  quota `R_max` indépendamment de l'ordre d'arrivée, l'application des verrous aux retraits ACL
+  (D-174) et le contenu de l'empreinte du registre (trame `05`, D-171).
+- **Décision** :
+  - **seuil `k_admin`** : paramètre explicite du registre (`1 <= k_admin <= |ancre|`, défaut `2`
+    dès 3 clés d'ancre ; erreur nommée hors bornes). Une révocation de clé d'administration exige
+    `k_admin` clés d'administration distinctes ; son horizon effectif est le `k_admin`-ième plus
+    petit ;
+  - **règle sans circularité** : pour atteindre `k_admin` sur une **clé d'administration**, toute
+    révocation signée par une clé de l'ancre compte toujours (comme D-027 : si deux groupes de
+    `k_admin` se révoquent mutuellement, tous tombent en échec fermé). Une fois un administrateur
+    révoqué au seuil `k_admin` à l'horizon `t_vol`, **toutes ses opérations `_mx` visant des nœuds
+    terrain** (enrôlements, révocations de nœuds, octrois et retraits ACL) sont invalidées selon
+    la règle d'horizon unique D-028/D-074 (`t_vol == 0 || hlc > t_vol`), en conservant les
+    enregistrements complets `(cible, auteur, hlc_op, horizon)` dans `Registry` ;
+  - **verrou 1 (horizon profond)** : toute révocation de clé de nœud **ou retrait ACL** dont
+    `horizon == 0` ou `op_hlc - horizon > Δ` (défaut `Δ = 24 h`, configurable) exige `k_admin`
+    signatures distinctes ;
+  - **verrou 2 (quota anti-rafale convergent)** : par tranches HLC fixes
+    (`op_hlc.physical_ms() / fenêtre`, défaut `fenêtre = 1 h`, `R_max = 3` cibles distinctes par
+    administrateur et par tranche, configurable), pour les révocations de clés de nœuds et les
+    retraits ACL. Les cibles d'une tranche sont triées par `(op_hlc, cible)` : seules les `R_max`
+    premières comptent en solo, les suivantes exigent `k_admin` ; l'évaluation est commutative,
+    associative et idempotente ;
+  - **trame `05` (`RegistryFingerprint`)** : l'encodage canonique haché par `mx/v1/registry-fp`
+    (D-171, `docs/FORMAT.md` §11) est étendu pour couvrir les votes partiels de révocation par
+    auteur, les octrois/retraits ACL (D-174) et `expires_at` (D-176), afin que l'amorçage `LinkUp`
+    détecte tout écart de registre.
+- **Alternatives écartées** : point fixe circulaire entre administrateurs ; fenêtre glissante
+  dépendante de l'ordre d'arrivée ; exempter les retraits ACL des verrous 1 et 2 (vecteur de DoS
+  équivalent) ; ne pas mettre à jour la trame `05` (votes partiels et ACL invisibles au `LinkUp`).
+- **Conséquences** : `docs/FORMAT.md` (§11, vecteur `trame-empreinte-registre`), `docs/SECURITE.md`
+  (M-3), `docs/LIMITES.md` (L-3) et `GLOSSARY.md` sont mis à jour à la livraison ; la trame `05`
+  reste modifiable avant le gel `format-v1.0` de T9a (D-130).
+
+## D-176 : expiration optionnelle `expires_at` des enrôlements `_mx`
+
+- **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; précise
+  D-153 ; complète D-026 et D-130
+- **Contexte** : D-153 ouvrait au cadrage de la 5b la question d'une expiration à TTL long dans les
+  enrôlements `_mx`, dernière fenêtre avant le gel `format-v1.0` de T9a.
+- **Décision** :
+  - un enrôlement `_mx` accepte une clé CBOR optionnelle `3: expires_at` (`uint`, HLC brut) :
+    `{0: 0, 2: cible}` (sans expiration, 0 o ajouté) ou `{0: 0, 2: cible, 3: expires_at}` (+10 o,
+    environ 174 o en forme 3, tient dans 196 o) ;
+  - **règle de fusion par union** : une clé de nœud est autorisée à `hlc` (hors révocation) s'il
+    existe au moins un enrôlement valide (auteur non révoqué à l'HLC de l'enrôlement) sans
+    `expires_at` ou tel que `hlc <= expires_at`. Plusieurs enrôlements d'une même clé se fusionnent
+    par union (commutatif, associatif, idempotent) ; un nouvel enrôlement renouvelle la clé ;
+  - **limite assumée** : l'HLC étant choisi par l'auteur, une clé volée peut antidater sous
+    `expires_at`. L'expiration ne couvre qu'un nœud honnête oublié hors ligne, jamais un vol
+    (qui relève de la révocation à horizon D-028).
+- **Alternative écartée** : écarter `expires_at` de la v1 (prive les déploiements d'une hygiène
+  d'expiration longue avant le gel `format-v1.0`).
+- **Conséquences** : `docs/FORMAT.md` (§9), `docs/INTEGRATION.md` et `GLOSSARY.md` documentent le
+  champ et sa limite anti-vol ; `RegistryFingerprint` (D-175) inclut `expires_at`.
+
+## D-177 : équivoque (`#89`) : preuve auto-portante, `Action::Equivocation`, plafond de têtes et mesures de clôture 5b
+
+- **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; complète
+  D-118 et D-161
+- **Contexte** : la détection d'équivoque de la tranche 3 (D-118) ne regarde que les têtes
+  courantes et dépend de l'ordre d'arrivée (relevé sur `#90`). De plus, deux opérations signées
+  pèsent environ 300 à 400 o et ne tiennent pas dans une trame palier 1 de 200 o. Enfin, aucun
+  plafond ne borne encore une bombe de branches concurrentes (L-3, M-10), et les mesures de clôture
+  de la tranche 5b restaient à fixer (`docs/PLAN.md`).
+- **Décision** :
+  - **preuve auto-portante `EquivocationProof`** : paire canonique (`op_a.id() < op_b.id()`) de
+    deux opérations `state` signées distinctes du même auteur sur la même entité (hors `_mx`),
+    soit deux racines (`parents = []`), soit partageant au moins un parent commun. Une fonction
+    pure `EquivocationProof::verify` vérifie les deux signatures Ed25519 strictes et ces invariants
+    sans accès au DAG ni au `Store`. La preuve est encodable en CBOR canonique pour export vers un
+    opérateur/administrateur, **hors fil 200 o** (aucun nouveau type de trame) ;
+  - **détection indépendante de l'ordre et dédoublonnage** : à l'ingestion d'une opération `state`,
+    la recherche de conflit s'appuie sur `store.entity_ops(entity)` (déjà indexé, D-129). Le moteur
+    émet `Action::Equivocation(EquivocationProof)` **une seule fois par couple `(auteur, entité)`**
+    (y compris si la détection survient sur une opération refusée par le plafond), sans aucun
+    bannissement automatique ;
+  - **plafond de têtes concurrentes par auteur et par entité** : réglage `max_heads_per_author` de
+    `EngineConfig` (défaut **8** en classe 0, **16** hors classe 0). Une opération `state` entrante
+    qui porterait les têtes non fusionnées de son auteur au-delà du plafond est rejetée localement
+    par `Refusal::TooManyHeads` (ni stockée ni relayée). Compromis anti-DoS vs convergence des
+    branches excédentaires assumé et inscrit en L-21 (`docs/LIMITES.md`) ;
+  - **mesures de clôture de la tranche 5b (`docs/RESULTATS.md`)** : (1) tailles filaires exactes
+    en forme 3 des opérations `_mx` (`expires_at`, octroi et retrait ACL contre 196 o) et taille
+    CBOR d'`EquivocationProof` ; (2) latence médiane et p99 de `is_authorized`/`can_write` (100 et
+    1 000 clés/règles) + pic de tas `M_recalc` en classe 0 après retrait ACL et après révocation
+    d'un administrateur au seuil `k_admin` ; (3) scénario `mx-sim` sur 30 graines avec pertes
+    vérifiant la convergence du registre (`k_admin`, `Δ`, `R_max`, récupération, ACL, équivoque et
+    plafond de têtes).
+- **Alternatives écartées** : nouvelle trame de preuve sur le fil dès 5b (hors budget 200 o) ;
+  détection limitée aux têtes courantes (dépendante de l'ordre) ; alerte sans refus au plafond
+  (laisse saturer le `Store`) ; émission répétée d'`Action::Equivocation` à chaque fork.
+- **Conséquences** : `docs/LIMITES.md` ajoute L-21 ; `docs/PLAN.md` (ligne 5b), `docs/SECURITE.md`
+  (M-10) et `GLOSSARY.md` sont mis à jour.

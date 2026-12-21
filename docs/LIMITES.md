@@ -30,7 +30,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 |---|---|---|---|---|
 | L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau ; **traitée** | 2 (gel du format) |
 | L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **parade lien T8** (D-134), E2E reporté T15 | 8, 15 |
-| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5b** (`#89`, `#90`, D-135, D-161) | 3, 5b |
+| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5b** (`#89`, `#90`, D-135, D-161, D-175, D-177) | 3, 5b |
 | L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée, règle décidée** (D-137) | 2, 4 |
 | L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **mesurée en T4** (D-140), règle en T7a | 4, 7a |
 | L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
@@ -48,6 +48,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
 | L-19 | Après une révocation, l'hôte peut afficher une valeur révoquée pendant au plus `ceil(N / budget)` `Tick` | faible | nouvelle (cadrage T5) ; **acceptée** (D-162), mesurée en T5 | 5 |
 | L-20 | Un gardien mort sans être révoqué compte encore pour `k` | moyenne | nouvelle (cadrage T5) ; **acceptée** jusqu'à `mx-link` (D-164) | 5, 11 |
+| L-21 | Au-delà du plafond de têtes d'un auteur, le refus local prime sur la convergence des branches excédentaires | faible | nouvelle (cadrage T5b) ; **acceptée** (D-177) | 5b |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -249,12 +250,12 @@ chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
 
-**Statut (revue post-T3, 2026-12-14 ; complété par D-159, 2026-12-18) : cadrée pour T5 (D-135,
-`#89`, `#90`).** Modèle asymétrique sans FROST avec 3 verrous anti-abus (horizon profond à seuil
-*k*, quota `R_max`, invalidation post-horizon d'un admin révoqué au seuil *k*) + preuve
-transmissible et plafond de têtes (`#89`). Limite de déploiement (D-159) : `k = 2` gardiens hors
-auteur exige au moins 3 nœuds ; sous ce seuil, la garde et la propagation de révocation
-redeviennent *best-effort*.
+**Statut (revue post-T3, 2026-12-14 ; complété par D-159, D-175 et D-177) : cadrée pour T5b.**
+Modèle asymétrique sans FROST avec 3 verrous convergents (`k_admin`, horizon profond `Δ`, quota
+`R_max` par tranches HLC fixes, invalidation sans circularité des opérations terrain post-horizon
+d'un admin révoqué au seuil `k_admin`, y compris ACL) + preuve auto-portante et plafond de têtes
+(`#89`, D-177). Limite de déploiement (D-159) : `k = 2` gardiens hors auteur exige au moins 3
+nœuds ; sous ce seuil, la garde et la propagation de révocation redeviennent *best-effort*.
 
 ## L-4 : plafond de dérive HLC et partitions longues
 
@@ -556,6 +557,18 @@ détruit ensuite compte toujours : une opération peut être dite sécurisée al
 survit hors de l'auteur. Parade en v1 : l'opérateur révoque la clé du gardien perdu ; ses accusés
 postérieurs à l'horizon tombent, l'opération redevient non sécurisée et l'auteur réémet vers les
 gardiens restants (D-164). **Statut (D-164, 2026-12-20) : acceptée jusqu'à la tranche 11.**
+
+## L-21 : refus local au plafond de têtes concurrentes (D-177)
+
+**Constat.** Pour bloquer une bombe de branches d'une clé capturée (`#89`, L-3), le moteur rejette
+localement (`Refusal::TooManyHeads`) toute opération `state` entrante qui porterait les têtes
+concurrentes non fusionnées de son auteur sur une entité au-delà de `max_heads_per_author` (8 en
+classe 0, 16 hors classe 0). **Conséquence.** Si un auteur équivoque massivement et que deux nœuds
+reçoivent ses branches dans un ordre différent (ou qu'un nœud fusionne plus tôt qu'un autre), ils
+peuvent ne pas retenir exactement les mêmes branches excédentaires tant que l'auteur n'est pas
+révoqué. Un écrivain honnête ne maintient qu'une tête de sa propre clé ; l'anti-DoS prime ici sur
+la convergence des branches excédentaires d'un auteur fautif. **Statut (D-177, 2026-12-21) :
+acceptée.**
 
 ---
 
