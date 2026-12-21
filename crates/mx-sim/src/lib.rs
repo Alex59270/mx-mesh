@@ -4,27 +4,136 @@
 //! Hors cœur ; non réexporté par la façade `matrix`.
 #![forbid(unsafe_code)]
 
-use mx_ports::AllowAll;
 use std::collections::BTreeMap;
 
 use mx_core::{
-    CodecError, EntityName, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId, Operation,
-    OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
+    CodecError, EntityName, EntityPrefix, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId,
+    Operation, OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
-use mx_engine::{Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId, Output};
-use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
-use mx_registry::{Registry, RegistryError};
+use mx_engine::{
+    decode_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBody, Ingestion, LinkId,
+    Output,
+};
+use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer};
+use mx_registry::{Registry, RegistryConfig, RegistryError, RegistryFingerprint};
+use mx_sched::TYPE_REGISTRY_FINGERPRINT;
 use mx_store_mem::MemStore;
 use mx_transport_sim::{LinkParams, Random, Sent, SimLink, SplitMix64};
+
+pub mod governance;
 
 /// Instant virtuel de départ : 2026-01-01T00:00:00Z.
 pub const START: UnixMillis = UnixMillis(1_767_225_600_000);
 
 const THEATRE: &str = "t1";
 
-type SimEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
+/// Moteur d'un nœud simulé : politique d'accès ouverte (`AllowAll`) ou décidée par le
+/// registre en mode *fail-closed*.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct SimEngine {
+    inner: EngineKind,
+}
+
+#[derive(Debug)]
+enum EngineKind {
+    AllowAll(Engine<MemStore, Ed25519Signer, AllowAll>),
+    Registry(Engine<MemStore, Ed25519Signer, Registry>),
+}
+
+impl SimEngine {
+    fn allow_all(engine: Engine<MemStore, Ed25519Signer, AllowAll>) -> Self {
+        Self {
+            inner: EngineKind::AllowAll(engine),
+        }
+    }
+
+    fn registry(engine: Engine<MemStore, Ed25519Signer, Registry>) -> Self {
+        Self {
+            inner: EngineKind::Registry(engine),
+        }
+    }
+
+    fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
+        match &mut self.inner {
+            EngineKind::AllowAll(engine) => engine.handle(event),
+            EngineKind::Registry(engine) => engine.handle(event),
+        }
+    }
+
+    fn next_deadline(&self) -> Option<UnixMillis> {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.next_deadline(),
+            EngineKind::Registry(engine) => engine.next_deadline(),
+        }
+    }
+
+    #[must_use]
+    pub fn store(&self) -> &MemStore {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.store(),
+            EngineKind::Registry(engine) => engine.store(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_secured(&self, op: &OpId) -> bool {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.is_secured(op),
+            EngineKind::Registry(engine) => engine.is_secured(op),
+        }
+    }
+
+    #[must_use]
+    pub fn equivocations(&self, author: &PublicKey) -> u64 {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.equivocations(author),
+            EngineKind::Registry(engine) => engine.equivocations(author),
+        }
+    }
+
+    #[must_use]
+    pub fn clock_anomalies(&self, author: &PublicKey) -> u64 {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.clock_anomalies(author),
+            EngineKind::Registry(engine) => engine.clock_anomalies(author),
+        }
+    }
+
+    #[must_use]
+    pub fn deactivated(&self) -> u64 {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.deactivated(),
+            EngineKind::Registry(engine) => engine.deactivated(),
+        }
+    }
+
+    #[must_use]
+    pub fn awaiting_recalc(&self) -> usize {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.awaiting_recalc(),
+            EngineKind::Registry(engine) => engine.awaiting_recalc(),
+        }
+    }
+
+    #[must_use]
+    pub fn cached_states(&self) -> usize {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.cached_states(),
+            EngineKind::Registry(engine) => engine.cached_states(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_k_unreachable(&self) -> bool {
+        match &self.inner {
+            EngineKind::AllowAll(engine) => engine.is_k_unreachable(),
+            EngineKind::Registry(engine) => engine.is_k_unreachable(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -55,6 +164,8 @@ pub enum SimError {
     UnknownSendOutcome(Sent),
     #[error("{0} liens sur un nœud, plus que n'en compte un identifiant de lien")]
     TooManyLinks(usize),
+    #[error("nombre d'administrateurs {requested} hors de 1..={nodes}")]
+    InvalidAdministrators { requested: usize, nodes: usize },
 }
 
 /// Ce qui s'est passé, dans l'ordre et à l'instant virtuel où cela s'est passé.
@@ -135,7 +246,115 @@ struct Node {
     engine: SimEngine,
     key: PublicKey,
     published: Vec<EntityUpdate>,
+    states: BTreeMap<EntityName, Vec<u8>>,
     outbound: BTreeMap<LinkId, usize>,
+    fingerprint: Option<RegistryFingerprint>,
+}
+
+/// Plan de simulation multi-nœuds : `administrators` premiers nœuds portent chacun une clé
+/// d'administration distincte formant l'ancre, les suivants une clé de nœud. La politique
+/// d'accès est *fail-closed* (registre) par défaut.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SimulationSetup {
+    seed: u64,
+    nodes: usize,
+    administrators: usize,
+    registry_config: RegistryConfig,
+    engine_config: EngineConfig,
+    node_configs: BTreeMap<usize, EngineConfig>,
+    custody: Option<SetupCustody>,
+    fail_closed: bool,
+    initial_enrolments: bool,
+    stale: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+struct SetupCustody {
+    guardians: Vec<usize>,
+    factor: GuardFactor,
+    retransmit: RetransmitConfig,
+}
+
+impl SimulationSetup {
+    /// Plan de `nodes` nœuds dont les `administrators` premiers sont les clés de l'ancre.
+    #[must_use]
+    pub fn new(seed: u64, nodes: usize, administrators: usize) -> Self {
+        Self {
+            seed,
+            nodes,
+            administrators,
+            registry_config: RegistryConfig::for_anchor(administrators),
+            engine_config: EngineConfig::default(),
+            node_configs: BTreeMap::new(),
+            custody: None,
+            fail_closed: true,
+            initial_enrolments: true,
+            stale: Vec::new(),
+        }
+    }
+
+    /// Configuration du registre (seuil `k_admin` et verrous anti-abus), partagée par les
+    /// registres de tous les nœuds.
+    #[must_use]
+    pub fn with_registry_config(mut self, config: RegistryConfig) -> Self {
+        self.registry_config = config;
+        self
+    }
+
+    /// Réglages moteur par défaut de tous les nœuds.
+    #[must_use]
+    pub fn with_engine_config(mut self, config: EngineConfig) -> Self {
+        self.engine_config = config;
+        self
+    }
+
+    /// Réglages moteur propres au nœud `node`, qui priment sur ceux par défaut.
+    #[must_use]
+    pub fn with_node_engine_config(mut self, node: usize, config: EngineConfig) -> Self {
+        self.node_configs.insert(node, config);
+        self
+    }
+
+    /// Politique de garde statique de chaque nœud : gardiens désignés par leur indice, facteur
+    /// de garde et réglages de réémission. Sans appel, aucun nœud n'a de garde.
+    #[must_use]
+    pub fn with_custody(
+        mut self,
+        guardians: &[usize],
+        factor: GuardFactor,
+        retransmit: RetransmitConfig,
+    ) -> Self {
+        self.custody = Some(SetupCustody {
+            guardians: guardians.to_vec(),
+            factor,
+            retransmit,
+        });
+        self
+    }
+
+    /// Politique d'accès des moteurs : `true` pour celle du registre (*fail-closed*), `false`
+    /// pour [`AllowAll`].
+    #[must_use]
+    pub fn with_fail_closed(mut self, fail_closed: bool) -> Self {
+        self.fail_closed = fail_closed;
+        self
+    }
+
+    /// Enrôlement initial des clés de nœud par la première clé d'administration, hors nœuds de
+    /// `stale` ; `false` laisse tous les registres à la seule ancre.
+    #[must_use]
+    pub fn with_initial_enrolments(mut self, initial: bool) -> Self {
+        self.initial_enrolments = initial;
+        self
+    }
+
+    /// Nœuds qui ne reçoivent pas les enrôlements initiaux : ils les apprennent au `LinkUp`.
+    #[must_use]
+    pub fn with_stale(mut self, stale: &[usize]) -> Self {
+        self.stale = stale.to_vec();
+        self
+    }
 }
 
 /// N moteurs, leurs liaisons et l'horloge virtuelle.
@@ -344,17 +563,153 @@ impl Simulation {
                 None => StaticPolicy::unsecured(),
             };
             built.push(Node {
-                engine: Engine::with_access(
+                engine: SimEngine::allow_all(Engine::with_access(
                     MemStore::new(),
                     signer,
                     registry,
                     config,
                     policy,
                     AllowAll,
-                ),
+                )),
                 key,
                 published: Vec::new(),
+                states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
+                fingerprint: None,
+            });
+        }
+        Ok(Self {
+            now: START,
+            rng,
+            nodes: built,
+            wires: Vec::new(),
+            trace: Vec::new(),
+        })
+    }
+
+    /// Construit la simulation décrite par `setup`.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::InvalidAdministrators`] si le nombre d'administrateurs est nul ou dépasse le
+    /// nombre de nœuds ; [`SimError::NoSuchNode`] si un nœud configuré, enrôlé d'avance ou
+    /// gardien n'existe pas ; [`SimError::Registry`] ou [`SimError::Custody`] si un registre ou
+    /// une politique de garde refuse la configuration.
+    pub fn from_setup(setup: SimulationSetup) -> Result<Self, SimError> {
+        let SimulationSetup {
+            seed,
+            nodes,
+            administrators,
+            registry_config,
+            engine_config,
+            node_configs,
+            custody,
+            fail_closed,
+            initial_enrolments,
+            stale,
+        } = setup;
+        if administrators == 0 || administrators > nodes {
+            return Err(SimError::InvalidAdministrators {
+                requested: administrators,
+                nodes,
+            });
+        }
+        if let Some(&missing) = stale.iter().find(|&&node| node >= nodes) {
+            return Err(SimError::NoSuchNode(missing));
+        }
+        if let Some(&missing) = node_configs.keys().find(|&&node| node >= nodes) {
+            return Err(SimError::NoSuchNode(missing));
+        }
+        if let Some(setup) = &custody {
+            if let Some(&missing) = setup.guardians.iter().find(|&&node| node >= nodes) {
+                return Err(SimError::NoSuchNode(missing));
+            }
+        }
+        let mut rng = SplitMix64::new(seed);
+        let admin_seeds: Vec<[u8; 32]> = (0..administrators).map(|_| seed_from(&mut rng)).collect();
+        let admin_signers: Vec<Ed25519Signer> = admin_seeds
+            .iter()
+            .map(|seed| Ed25519Signer::from_seed(*seed))
+            .collect();
+        let anchor: Vec<PublicKey> = admin_signers.iter().map(Signer::public_key).collect();
+        let mut signers = Vec::with_capacity(nodes);
+        for index in 0..nodes {
+            let seed = if let Some(seed) = admin_seeds.get(index) {
+                *seed
+            } else {
+                seed_from(&mut rng)
+            };
+            signers.push(Ed25519Signer::from_seed(seed));
+        }
+        let keys: Vec<PublicKey> = signers.iter().map(Signer::public_key).collect();
+        let enrolments = if initial_enrolments {
+            let admin = admin_signers
+                .first()
+                .ok_or(SimError::InvalidAdministrators {
+                    requested: administrators,
+                    nodes,
+                })?;
+            let mut ops = Vec::new();
+            for (index, key) in keys.iter().enumerate() {
+                if index >= administrators {
+                    ops.push(enrolment(admin, key)?);
+                }
+            }
+            ops
+        } else {
+            Vec::new()
+        };
+        let guardian_keys: Vec<PublicKey> = custody.as_ref().map_or_else(Vec::new, |setup| {
+            setup
+                .guardians
+                .iter()
+                .filter_map(|&index| keys.get(index).copied())
+                .collect()
+        });
+        let mut built = Vec::with_capacity(nodes);
+        for (index, (signer, key)) in signers.into_iter().zip(keys).enumerate() {
+            let mut registry =
+                Registry::with_config(THEATRE, anchor.iter().copied(), registry_config)?;
+            if !stale.contains(&index) {
+                for op in &enrolments {
+                    registry.admit(op)?;
+                }
+            }
+            let policy = match &custody {
+                Some(setup) => StaticPolicy::with_retransmit(
+                    key,
+                    guardian_keys.iter().copied(),
+                    setup.factor,
+                    setup.retransmit,
+                )?,
+                None => StaticPolicy::unsecured(),
+            };
+            let config = node_configs.get(&index).copied().unwrap_or(engine_config);
+            let engine = if fail_closed {
+                SimEngine::registry(Engine::new(
+                    MemStore::new(),
+                    signer,
+                    registry,
+                    config,
+                    policy,
+                ))
+            } else {
+                SimEngine::allow_all(Engine::with_access(
+                    MemStore::new(),
+                    signer,
+                    registry,
+                    config,
+                    policy,
+                    AllowAll,
+                ))
+            };
+            built.push(Node {
+                engine,
+                key,
+                published: Vec::new(),
+                states: BTreeMap::new(),
+                outbound: BTreeMap::new(),
+                fingerprint: None,
             });
         }
         Ok(Self {
@@ -380,6 +735,23 @@ impl Simulation {
     #[must_use]
     pub fn engine(&self, node: usize) -> Option<&SimEngine> {
         self.nodes.get(node).map(|node| &node.engine)
+    }
+
+    /// Dernier état publié par le nœud pour `entity`, `None` s'il n'a rien publié ou si une
+    /// rétractation l'a effacé.
+    #[must_use]
+    pub fn published_state(&self, node: usize, entity: &EntityName) -> Option<&[u8]> {
+        self.nodes
+            .get(node)
+            .and_then(|node| node.states.get(entity))
+            .map(Vec::as_slice)
+    }
+
+    /// Empreinte du registre portée par la dernière trame `05` émise par le nœud, `None` s'il
+    /// n'en a pas encore émis.
+    #[must_use]
+    pub fn registry_fingerprint(&self, node: usize) -> Option<RegistryFingerprint> {
+        self.nodes.get(node).and_then(|node| node.fingerprint)
     }
 
     /// Mises à jour publiées à l'hôte du nœud, dans l'ordre ; vide si le nœud n'existe pas.
@@ -563,6 +935,30 @@ impl Simulation {
         )
     }
 
+    /// Fait écrire par `node` l'enrôlement de `target` expirant à `expires_at`, qui part sur
+    /// ses liens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si `node` ne détient pas la clé de
+    /// l'administrateur.
+    pub fn enrol_with_expiry(
+        &mut self,
+        node: usize,
+        target: &PublicKey,
+        expires_at: Hlc,
+    ) -> Result<(), SimError> {
+        let (entity, payload) = mx_registry::enrolment_with_expiry(THEATRE, target, expires_at)?;
+        self.write(
+            node,
+            LocalWrite {
+                entity,
+                priority: Priority::Flash,
+                payload,
+            },
+        )
+    }
+
     /// Fait écrire par `node` la révocation de `target` à l'horizon `horizon`, qui part sur ses
     /// liens.
     ///
@@ -577,6 +973,55 @@ impl Simulation {
         horizon: Hlc,
     ) -> Result<(), SimError> {
         let (entity, payload) = mx_registry::revocation(THEATRE, target, horizon)?;
+        self.write(
+            node,
+            LocalWrite {
+                entity,
+                priority: Priority::Flash,
+                payload,
+            },
+        )
+    }
+
+    /// Fait écrire par `node` l'octroi à `target` du préfixe relatif `prefix`, qui part sur
+    /// ses liens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si `node` ne détient pas la clé de
+    /// l'administrateur.
+    pub fn grant_acl(
+        &mut self,
+        node: usize,
+        target: &PublicKey,
+        prefix: &EntityPrefix,
+    ) -> Result<(), SimError> {
+        let (entity, payload) = mx_registry::acl_grant(THEATRE, target, prefix)?;
+        self.write(
+            node,
+            LocalWrite {
+                entity,
+                priority: Priority::Flash,
+                payload,
+            },
+        )
+    }
+
+    /// Fait écrire par `node` le retrait du préfixe `prefix` pour `target` à l'horizon
+    /// `horizon`, qui part sur ses liens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si `node` ne détient pas la clé de
+    /// l'administrateur.
+    pub fn revoke_acl(
+        &mut self,
+        node: usize,
+        target: &PublicKey,
+        prefix: &EntityPrefix,
+        horizon: Hlc,
+    ) -> Result<(), SimError> {
+        let (entity, payload) = mx_registry::acl_retraction(THEATRE, target, prefix, horizon)?;
         self.write(
             node,
             LocalWrite {
@@ -776,11 +1221,20 @@ impl Simulation {
                         hlc: update.hlc,
                     });
                     if let Some(host) = self.nodes.get_mut(node) {
+                        host.states
+                            .insert(update.entity.clone(), update.value.clone());
                         host.published.push(update);
                     }
                 }
                 Action::Retract(entity) => {
-                    self.trace.push(TraceEntry::Retracted { at, node, entity });
+                    self.trace.push(TraceEntry::Retracted {
+                        at,
+                        node,
+                        entity: entity.clone(),
+                    });
+                    if let Some(host) = self.nodes.get_mut(node) {
+                        host.states.remove(&entity);
+                    }
                 }
                 Action::Secured(op) => {
                     self.trace.push(TraceEntry::Secured { at, node, op });
@@ -802,6 +1256,13 @@ impl Simulation {
     fn send(&mut self, node: usize, link: LinkId, frame: Frame) -> Result<(), SimError> {
         let at = self.now;
         let len = frame.bytes.len();
+        if frame.bytes.first() == Some(&TYPE_REGISTRY_FINGERPRINT) {
+            if let Ok(FrameBody::RegistryFingerprint(fingerprint)) = decode_frame(&frame) {
+                if let Some(host) = self.nodes.get_mut(node) {
+                    host.fingerprint = Some(fingerprint);
+                }
+            }
+        }
         let wire = self
             .nodes
             .get(node)
