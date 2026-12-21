@@ -154,6 +154,21 @@ pub(crate) fn enrolment_op_by(author_seed: [u8; 32], target: &PublicKey, hlc: u6
     .expect("state sans parent")
 }
 
+pub(crate) fn enrolment_op_with_expiry(target: &PublicKey, hlc: u64, expires_at: u64) -> Operation {
+    let (entity, payload) =
+        mx_registry::enrolment_with_expiry("t1", target, Hlc::from_raw(expires_at))
+            .expect("enrôlement expirant");
+    Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(hlc),
+        signer(ADMIN_SEED).public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state sans parent")
+}
+
 pub(crate) fn revocation_op(
     target: &PublicKey,
     horizon: u64,
@@ -179,12 +194,31 @@ fn enrolment(target: &PublicKey) -> VerifiedOp {
         .expect("signature valide")
 }
 
+fn enrolment_with_expiry(target: &PublicKey, expires_at: u64) -> VerifiedOp {
+    let admin = signer(ADMIN_SEED);
+    let op = enrolment_op_with_expiry(target, 1_000, expires_at);
+    open(seal(&op, &admin).expect("auteur du signataire")).expect("signature valide")
+}
+
 /// Registre du théâtre `t1` d'administrateur `ADMIN_SEED`, qui enrôle `keys`.
 pub(crate) fn registry_enrolling(keys: &[PublicKey]) -> Registry {
     let mut registry =
         Registry::new("t1", [signer(ADMIN_SEED).public_key()]).expect("théâtre valide");
     for key in keys {
         registry.admit(&enrolment(key)).expect("enrôlement valide");
+    }
+    registry
+}
+
+/// Registre du théâtre `t1` d'administrateur `ADMIN_SEED`, qui enrôle `keys` jusqu'à
+/// `expires_at`.
+pub(crate) fn registry_enrolling_with_expiry(keys: &[PublicKey], expires_at: u64) -> Registry {
+    let mut registry =
+        Registry::new("t1", [signer(ADMIN_SEED).public_key()]).expect("théâtre valide");
+    for key in keys {
+        registry
+            .admit(&enrolment_with_expiry(key, expires_at))
+            .expect("enrôlement valide");
     }
     registry
 }

@@ -2,6 +2,7 @@ mod controls;
 mod convergence;
 mod enrolment;
 mod evaluation;
+mod expiry;
 mod fingerprint;
 mod resolution;
 mod revocation;

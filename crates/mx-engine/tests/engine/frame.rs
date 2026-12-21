@@ -9,7 +9,9 @@ use mx_engine::{
 use mx_ports::{Frame, Signer};
 
 use crate::hex::block;
-use crate::support::{name, reference_obs, sealed, REFERENCE_NAME, REFERENCE_SEED};
+use crate::support::{
+    name, reference_obs, registry_enrolling_with_expiry, sealed, REFERENCE_NAME, REFERENCE_SEED,
+};
 
 #[test]
 fn the_envelope_frame_of_the_document_is_the_tag_then_the_unit_envelope() {
@@ -332,6 +334,25 @@ fn reference_fingerprint() -> mx_registry::RegistryFingerprint {
 fn the_registry_fingerprint_frame_of_the_document_is_encoded_and_decoded_byte_for_byte() {
     let fingerprint = reference_fingerprint();
     let bytes = block("trame-empreinte-registre");
+    assert_eq!(bytes.len(), 35);
+    assert_eq!(
+        encode_registry_fingerprint_frame(&fingerprint, 200).map(|frame| frame.bytes),
+        Ok(bytes.clone())
+    );
+    assert_eq!(
+        decode_frame(&Frame { bytes }),
+        Ok(FrameBody::RegistryFingerprint(fingerprint))
+    );
+}
+
+#[test]
+fn the_expiring_registry_fingerprint_frame_of_the_document_is_encoded_and_decoded() {
+    let fingerprint = registry_enrolling_with_expiry(
+        &[crate::support::signer(REFERENCE_SEED).public_key()],
+        2_000,
+    )
+    .fingerprint();
+    let bytes = block("trame-empreinte-registre-expirant");
     assert_eq!(bytes.len(), 35);
     assert_eq!(
         encode_registry_fingerprint_frame(&fingerprint, 200).map(|frame| frame.bytes),

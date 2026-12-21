@@ -332,7 +332,7 @@ fn a_content_with_an_unknown_key_or_value_is_refused() {
         enrol(&[0x02, 0x60]),
         enrol(&[&[0x02][..], &short].concat()),
         enrol(&[&[0x02][..], &long].concat()),
-        enrol(&[0x03, 0x00]),
+        enrol(&[0x03, 0x60]),
         [
             &[0xa3, 0x00, 0x00, 0x01, 0x05][..],
             &enrol_payload(&key)[3..],

@@ -10,8 +10,9 @@ use mx_registry::RegistryError;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, enrolment_op_by, obs_at, open_link, registry_enrolling, revocation_op, sealed,
-    signer, stored, ADMIN_SEED, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
+    enrolment_op, enrolment_op_by, enrolment_op_with_expiry, obs_at, open_link, registry_enrolling,
+    registry_enrolling_with_expiry, revocation_op, sealed, signer, stored, ADMIN_SEED,
+    REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -71,6 +72,75 @@ fn newcomer_obs() -> Operation {
 
 fn newcomer_key() -> mx_core::PublicKey {
     signer(NEWCOMER_SEED).public_key()
+}
+
+fn receiver_enrolling_until(expires_at: u64) -> TestEngine {
+    Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry_enrolling_with_expiry(&[newcomer_key()], expires_at),
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+    )
+}
+
+#[test]
+fn an_op_beyond_the_enrolment_expiry_is_refused_as_unauthorized() {
+    let mut engine = receiver_enrolling_until(REFERENCE_HLC);
+    let at_expiry = receive(&mut engine, &newcomer_obs(), NEWCOMER_SEED);
+    assert!(matches!(
+        at_expiry.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+    assert_eq!(stored(engine.store()), 1);
+
+    let later = obs_at(NEWCOMER_SEED, REFERENCE_NAME, REFERENCE_HLC + 1, vec![2]);
+    let output = receive(&mut engine, &later, NEWCOMER_SEED);
+    assert_eq!(
+        output,
+        Output {
+            actions: Vec::new(),
+            ingestions: vec![Ingestion::Refused(Refusal::Unauthorized {
+                author: newcomer_key(),
+                hlc: Hlc::from_raw(REFERENCE_HLC + 1),
+            })],
+        }
+    );
+    assert_eq!(stored(engine.store()), 1);
+}
+
+#[test]
+fn receiving_a_renewal_enrolment_reauthorizes_later_writes() {
+    let mut engine = receiver_enrolling_until(REFERENCE_HLC);
+    let at_expiry = receive(&mut engine, &newcomer_obs(), NEWCOMER_SEED);
+    assert!(matches!(
+        at_expiry.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    let later = obs_at(NEWCOMER_SEED, REFERENCE_NAME, REFERENCE_HLC + 1, vec![2]);
+    let refused = receive(&mut engine, &later, NEWCOMER_SEED);
+    assert_eq!(
+        refused.ingestions,
+        vec![Ingestion::Refused(Refusal::Unauthorized {
+            author: newcomer_key(),
+            hlc: Hlc::from_raw(REFERENCE_HLC + 1),
+        })]
+    );
+
+    let renewal = enrolment_op_with_expiry(&newcomer_key(), 1_000, REFERENCE_HLC + 10_000);
+    let renewed = receive(&mut engine, &renewal, ADMIN_SEED);
+    assert!(matches!(
+        renewed.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    let admitted = receive(&mut engine, &later, NEWCOMER_SEED);
+    assert!(matches!(
+        admitted.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+    assert_eq!(stored(engine.store()), 2);
 }
 
 #[test]
