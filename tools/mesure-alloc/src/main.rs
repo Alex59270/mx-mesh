@@ -19,6 +19,8 @@ use mx_engine::EngineConfig;
 
 #[path = "../../../crates/mx-sim/examples/mesures_classe0/scenario.rs"]
 mod scenario;
+#[path = "../../../crates/mx-sim/examples/mesures_5b/scenario.rs"]
+mod scenario_5b;
 #[path = "../../../crates/mx-sim/examples/mesures_classe0/stats.rs"]
 mod stats;
 
@@ -185,11 +187,113 @@ fn report(label: &str, config: &EngineConfig, entities: usize, ops: usize, seeds
     stats::line(&format!("M_recalc {tag}"), "o", &recalc);
 }
 
+/// Même découpage de tas que [`measure`], pour le protocole de la tranche 5b (retrait ACL ou
+/// révocation d'administrateur au seuil `k_admin = 2`).
+fn measure_5b(config: &EngineConfig, workload: scenario_5b::Workload) -> Heap {
+    let per_tick = scenario_5b::verifs_per_tick(config);
+
+    let mut generator = scenario_5b::Generator::new(workload);
+    let base = live();
+    let mut node = scenario_5b::node(*config, &generator);
+    reset_peak();
+    scenario_5b::admit_all(&mut node, &mut generator, per_tick);
+    let ingest_peak = peak() - base;
+    let stable = live() - base;
+    reset_peak();
+    let frames = generator.trigger_frames();
+    let published = scenario_5b::revoke(&mut node, frames);
+    assert_eq!(
+        published,
+        scenario_5b::expected(workload),
+        "toutes les entités doivent être recalculées"
+    );
+    let revoke_peak = peak() - base;
+    drop(node);
+
+    let mut generator = scenario_5b::Generator::new(workload);
+    let base = live();
+    let store = scenario_5b::journal_only(&mut generator);
+    let journal = live() - base;
+    drop(store);
+
+    Heap {
+        ingest_peak,
+        stable,
+        revoke_peak,
+        journal,
+    }
+}
+
+fn report_5b(config: &EngineConfig, workload: scenario_5b::Workload, seeds: u64) {
+    let seeds = if workload.entities * workload.ops >= 10_000 {
+        seeds.min(5)
+    } else {
+        seeds
+    };
+    let (mut pic, mut stable, mut journal, mut engine, mut transient, mut recalc) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    for seed in 1..=seeds {
+        let heap = measure_5b(config, scenario_5b::Workload { seed, ..workload });
+        let peak = heap.ingest_peak.max(heap.revoke_peak);
+        pic.push(octets(peak));
+        transient.push(octets(peak.saturating_sub(heap.stable)));
+        recalc.push(octets(heap.revoke_peak.saturating_sub(heap.stable)));
+        stable.push(octets(heap.stable));
+        journal.push(octets(heap.journal));
+        engine.push(octets(heap.stable.saturating_sub(heap.journal)));
+    }
+    let tag = format!(
+        "{} {} entités x {} ops",
+        workload.case.label(),
+        workload.entities,
+        workload.ops
+    );
+    stats::line(&format!("M_pic {tag}"), "o", &pic);
+    stats::line(&format!("M_stable {tag}"), "o", &stable);
+    stats::line(&format!("M_journal {tag}"), "o", &journal);
+    stats::line(&format!("M_moteur {tag}"), "o", &engine);
+    stats::line(&format!("M_transitoire {tag}"), "o", &transient);
+    stats::line(&format!("M_recalc {tag}"), "o", &recalc);
+}
+
 fn main() {
     let seeds: u64 = std::env::var("MX_SEEDS")
         .ok()
         .and_then(|text| text.parse().ok())
         .unwrap_or(10);
+    let mode = std::env::var("MX_MODE").unwrap_or_default();
+    if mode == "5b" {
+        println!(
+            "## Mémoire du moteur, tranche 5b (retrait ACL et révocation admin k_admin=2), \
+             hôte (allocateur de comptage), {seeds} graines\n"
+        );
+        let class_0 = EngineConfig::class_0();
+        for (entities, ops) in [(64, 20), (256, 20), (1_000, 20)] {
+            for case in [
+                scenario_5b::Case::AclRetraction,
+                scenario_5b::Case::AdminThreshold,
+            ] {
+                report_5b(
+                    &class_0,
+                    scenario_5b::Workload {
+                        case,
+                        entities,
+                        ops,
+                        seed: 1,
+                    },
+                    seeds,
+                );
+            }
+        }
+        println!("\nfin : mesures terminées");
+        return;
+    }
     println!("## Mémoire du moteur, hôte (allocateur de comptage), {seeds} graines\n");
     let class_0 = EngineConfig::class_0();
     for (entities, ops) in [(8, 20), (64, 1), (64, 20), (256, 20), (1_000, 20)] {
