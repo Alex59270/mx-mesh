@@ -471,7 +471,7 @@ antidater ses opérations sous `expires_at` : l'expiration ne couvre qu'un nœud
 hors ligne, jamais un vol de clé (qui relève de la révocation à horizon).
 
 Vecteur de contenu, relu par `crates/mx-registry/tests/registry/vector.rs` : enrôlement de la
-clé de graine `01` × 32 (empreinte `6171a7afa3e22216`), `expires_at` égal au HLC
+clé de graine `01` × 32 (empreinte `6171a7afa3e2221c`), `expires_at` égal au HLC
 `0x019b76daa8000000` (2026-01-01T00:00:00Z), 48 o.
 
 ```hex enrolement-expirant
@@ -722,9 +722,9 @@ est un `tstr` (§2.2) ; l'ancre est un `array` de `bstr(32)` en ordre croissant 
 les enrôlements sont un `array` de `array(3)` `[clé enrôlée bstr(32), auteur bstr(32), HLC
 uint]` sans expiration ou de `array(4)` `[clé enrôlée bstr(32), auteur bstr(32), HLC uint,
 expires_at uint]` avec expiration, triés par clé, puis auteur, puis HLC, puis absence
-d'expiration avant expiration ; les révocations sont un `array` de `array(2)` `[clé révoquée
-bstr(32), horizon uint]` triées par clé. Deux registres de même contenu ont la même empreinte ;
-toute différence de contenu la change.
+d'expiration avant expiration croissante ; les révocations sont un `array` de `array(2)`
+`[clé révoquée bstr(32), horizon uint]` triées par clé. Deux registres de même contenu ont la
+même empreinte ; toute différence de contenu la change.
 
 Une trame `05` fait 35 o (étiquette, tête `58 20`, 32 o). Refusées : une trame `05` sans
 empreinte ou suivie d'un octet de trop ; une valeur non canonique ; un champ d'un autre type

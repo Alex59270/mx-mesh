@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mx_core::{
-    AuthorFingerprint, EntityName, Envelope, Hlc, Map, NodeId, OpId, Operation, ParentPrefix,
-    Priority, PublicKey, Resolver, ShortNameId, UnixMillis, Value, VerifiedOp,
+    AuthorFingerprint, EntityName, Envelope, Hlc, NodeId, OpId, Operation, ParentPrefix, Priority,
+    PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
 use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, LinkId};
@@ -155,12 +155,9 @@ pub(crate) fn enrolment_op_by(author_seed: [u8; 32], target: &PublicKey, hlc: u6
 }
 
 pub(crate) fn enrolment_op_with_expiry(target: &PublicKey, hlc: u64, expires_at: u64) -> Operation {
-    let entity = mx_registry::key_entity_name("t1", target).expect("nom d'enrôlement");
-    let mut content = Map::new();
-    content.insert(Value::Unsigned(0), Value::Unsigned(0));
-    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
-    content.insert(Value::Unsigned(3), Value::Unsigned(expires_at));
-    let payload = Value::Map(content).encode().expect("contenu encodable");
+    let (entity, payload) =
+        mx_registry::enrolment_with_expiry("t1", target, Hlc::from_raw(expires_at))
+            .expect("enrôlement expirant");
     Operation::new(
         entity,
         Vec::new(),

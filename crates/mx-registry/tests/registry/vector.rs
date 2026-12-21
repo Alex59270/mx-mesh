@@ -9,11 +9,33 @@ use mx_registry::Registry;
 
 use super::support::{enrolment, hex_bytes as hex, name, revocation, ADMIN_A, NODE, OUTSIDER};
 
+const FORMAT: &str = include_str!("../../../../docs/FORMAT.md");
 const OP_ID: &str = "7c692066058b37a4c40425442ca841494bbdb05347804cdc376dceb19a451fce";
 const SIGNATURE: &str = "f93c372b7e924f1e1434720a8c2184011fe1ba7782000a7516de6be8da148548574913e5b60a22e7d8c0f8aeb09ddbd641b5f01acc5b4379b821e181d4b0260f";
 const ENVELOPE: &str = "840100880178222f74312f5f6d782f73746174652f6b65792f36313731613761666133653232323163801b019b76daa80000005820bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a501025826a200000258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c5840f93c372b7e924f1e1434720a8c2184011fe1ba7782000a7516de6be8da148548574913e5b60a22e7d8c0f8aeb09ddbd641b5f01acc5b4379b821e181d4b0260f";
-const EXPIRING_PAYLOAD: &str = "a300000258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c031b019b76daa8000000";
 const REFERENCE_HLC: u64 = 1_767_225_600_000 << 16;
+const REFERENCE_FINGERPRINT: &str = "6171a7afa3e2221c";
+
+fn format_block(tag: &str) -> Vec<u8> {
+    let opening = format!("```hex {tag}");
+    let mut lines = FORMAT.lines().skip_while(|line| line.trim_end() != opening);
+    assert!(lines.next().is_some(), "bloc `{tag}` absent de FORMAT.md");
+    let mut bytes = Vec::new();
+    for line in lines.take_while(|line| !line.starts_with("```")) {
+        let content = line.split('|').next().unwrap_or_default().trim();
+        let digits: String = content.split_whitespace().collect();
+        assert!(
+            digits.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f')),
+            "bloc `{tag}` : octets illisibles dans {line:?}"
+        );
+        bytes.extend(
+            (0..digits.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&digits[at..at + 2], 16).expect("hexadécimal")),
+        );
+    }
+    bytes
+}
 
 fn reference() -> mx_core::Operation {
     mx_core::Operation::new(
@@ -62,7 +84,7 @@ fn the_expiring_enrolment_payload_is_the_committed_vector() {
     let payload =
         mx_registry::enrolment_payload_with_expiry(&NODE.public(), Hlc::from_raw(REFERENCE_HLC))
             .expect("contenu d'enrôlement expirant");
-    assert_eq!(payload, hex(EXPIRING_PAYLOAD));
+    assert_eq!(payload, format_block("enrolement-expirant"));
     assert_eq!(payload.len(), 48);
 }
 
@@ -71,8 +93,19 @@ fn the_expiring_enrolment_constructor_produces_the_same_name_and_payload() {
     let (name, payload) =
         mx_registry::enrolment_with_expiry("t1", &NODE.public(), Hlc::from_raw(REFERENCE_HLC))
             .expect("enrôlement expirant");
-    assert_eq!(name.as_str(), super::support::name("t1", &NODE.public()));
-    assert_eq!(payload, hex(EXPIRING_PAYLOAD));
+    assert_eq!(
+        name.as_str(),
+        format!("/t1/_mx/state/key/{REFERENCE_FINGERPRINT}")
+    );
+    assert_eq!(
+        name,
+        mx_registry::key_entity_name("t1", &NODE.public()).expect("nom de référence")
+    );
+    assert_eq!(payload, format_block("enrolement-expirant"));
+    assert!(
+        FORMAT.contains(&format!("(empreinte `{REFERENCE_FINGERPRINT}`)")),
+        "empreinte de la prose §9"
+    );
 }
 
 /// Révocation de la même clé, même auteur, d'horizon 2026-01-01T00:00:00Z, écrite une
