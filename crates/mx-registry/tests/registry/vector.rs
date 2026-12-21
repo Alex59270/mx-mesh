@@ -12,6 +12,8 @@ use super::support::{enrolment, hex_bytes as hex, name, revocation, ADMIN_A, NOD
 const OP_ID: &str = "7c692066058b37a4c40425442ca841494bbdb05347804cdc376dceb19a451fce";
 const SIGNATURE: &str = "f93c372b7e924f1e1434720a8c2184011fe1ba7782000a7516de6be8da148548574913e5b60a22e7d8c0f8aeb09ddbd641b5f01acc5b4379b821e181d4b0260f";
 const ENVELOPE: &str = "840100880178222f74312f5f6d782f73746174652f6b65792f36313731613761666133653232323163801b019b76daa80000005820bc7cbcb5636375fa1d82434d466724d92377f53b980695dd49d26d0ce12205a501025826a200000258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c5840f93c372b7e924f1e1434720a8c2184011fe1ba7782000a7516de6be8da148548574913e5b60a22e7d8c0f8aeb09ddbd641b5f01acc5b4379b821e181d4b0260f";
+const EXPIRING_PAYLOAD: &str = "a300000258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c031b019b76daa8000000";
+const REFERENCE_HLC: u64 = 1_767_225_600_000 << 16;
 
 fn reference() -> mx_core::Operation {
     mx_core::Operation::new(
@@ -53,6 +55,24 @@ fn the_committed_enrolment_opens_and_is_admitted() {
     registry.admit(&verified).expect("enrôlement valide");
     assert!(registry.is_authorized(&NODE.public(), Hlc::from_raw(0)));
     assert!(!registry.is_authorized(&OUTSIDER.public(), Hlc::from_raw(0)));
+}
+
+#[test]
+fn the_expiring_enrolment_payload_is_the_committed_vector() {
+    let payload =
+        mx_registry::enrolment_payload_with_expiry(&NODE.public(), Hlc::from_raw(REFERENCE_HLC))
+            .expect("contenu d'enrôlement expirant");
+    assert_eq!(payload, hex(EXPIRING_PAYLOAD));
+    assert_eq!(payload.len(), 48);
+}
+
+#[test]
+fn the_expiring_enrolment_constructor_produces_the_same_name_and_payload() {
+    let (name, payload) =
+        mx_registry::enrolment_with_expiry("t1", &NODE.public(), Hlc::from_raw(REFERENCE_HLC))
+            .expect("enrôlement expirant");
+    assert_eq!(name.as_str(), super::support::name("t1", &NODE.public()));
+    assert_eq!(payload, hex(EXPIRING_PAYLOAD));
 }
 
 /// Révocation de la même clé, même auteur, d'horizon 2026-01-01T00:00:00Z, écrite une

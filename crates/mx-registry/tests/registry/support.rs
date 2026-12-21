@@ -1,6 +1,6 @@
 //! Opérations de test : scellées puis ouvertes par `mx-crypto`, jamais construites à la main.
 
-use mx_core::{Hlc, Operation, Priority, PublicKey, VerifiedOp};
+use mx_core::{Hlc, Operation, Priority, PublicKey, Value, VerifiedOp};
 use mx_crypto::{author_fingerprint, key_fingerprint, open, seal, Ed25519Signer, SealError};
 
 /// Clés publiques des graines `[octet; 32]`, calculées à part avec `cryptography` : un
@@ -74,6 +74,15 @@ pub(crate) fn enrol_payload(key: &PublicKey) -> Vec<u8> {
     mx_registry::enrolment_payload(key).expect("contenu d'enrôlement encodable")
 }
 
+/// Contenu brut `{0: 0, 2: clé, 3: expires_at}` d'un enrôlement avec expiration.
+pub(crate) fn enrol_payload_expiring(key: &PublicKey, expires_at: u64) -> Vec<u8> {
+    let mut content = mx_core::Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(0));
+    content.insert(Value::Unsigned(2), Value::Bytes(key.0.to_vec()));
+    content.insert(Value::Unsigned(3), Value::Unsigned(expires_at));
+    Value::Map(content).encode().expect("contenu encodable")
+}
+
 /// Une opération de registre que l'on peut dégrader champ par champ.
 pub(crate) struct Draft {
     pub(crate) name: String,
@@ -94,6 +103,17 @@ pub(crate) fn enrolment_of(key: &PublicKey) -> Draft {
         payload: enrol_payload(key),
         hlc: 1_000,
         parents: Vec::new(),
+    }
+}
+
+pub(crate) fn enrolment_expiring(target: Key, expires_at: u64) -> Draft {
+    enrolment_of_expiring(&target.public(), expires_at)
+}
+
+pub(crate) fn enrolment_of_expiring(key: &PublicKey, expires_at: u64) -> Draft {
+    Draft {
+        payload: enrol_payload_expiring(key, expires_at),
+        ..enrolment_of(key)
     }
 }
 

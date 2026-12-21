@@ -369,6 +369,13 @@ node.run().await?; // jusqu'à node.shutdown()
   prochaine `obs` admise, et que l'hôte reçoit ce changement (D-028, D-138). Reste ouvert :
   qui a le droit d'écrire sous quel préfixe (`AccessPolicy`, tranche 5b). D'ici là, toute clé
   enrôlée peut écrire partout : ne déployez pas hors d'un réseau de confiance.
+- **Expiration d'enrôlement (`expires_at`, D-176)** : un enrôlement `_mx` peut porter une
+  expiration HLC (`{0: 0, 2: cible, 3: expires_at}`, `docs/FORMAT.md` §9) ; au-delà, cet
+  enrôlement n'autorise plus la clé, et un nouvel enrôlement la renouvelle. **Limite anti-vol
+  assumée** : l'HLC d'une opération étant choisi par son auteur, une clé volée peut antidater ses
+  écritures sous `expires_at`. L'expiration ne couvre qu'un nœud honnête oublié hors ligne,
+  jamais un vol de clé ; une clé volée se retire par la révocation à horizon (D-028), qui
+  l'emporte toujours sur un enrôlement non expiré.
 
 ### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)
 

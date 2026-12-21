@@ -454,11 +454,32 @@ Contenu (`bstr(32)` : clé Ed25519 visée, d'empreinte égale à celle du nom ; 
 
 | Opération | Contenu | Remarque |
 |---|---|---|
-| enrôlement | `{0: 0, 2: bstr(32)}` | refusé si la clé visée est une clé d'administration |
+| enrôlement | `{0: 0, 2: bstr(32)}` ou `{0: 0, 2: bstr(32), 3: expires_at}` | clé `3` optionnelle (`uint`, HLC brut, +10 o) ; refusé si la clé visée est une clé d'administration |
 | révocation | `{0: 1, 1: uint, 2: bstr(32)}` | la clé `1` est l'horizon de révocation ; une révocation PEUT viser une clé d'administration |
 
 Toute autre map, tout autre type, une clé de longueur différente de 32 o ou une clé faible est
 refusé. Le sens de l'horizon et la décision d'autorisation sont ceux de `Registry::is_authorized`.
+
+Un enrôlement sans clé `3` n'ajoute aucun octet au contenu. Avec `3: expires_at` (HLC brut,
+`uint`), l'enrôlement n'autorise la clé cible qu'aux HLC inférieurs ou égaux à `expires_at` :
+`Registry::is_authorized` est vrai si la clé n'est pas révoquée à l'HLC demandé, si l'auteur de
+l'enrôlement n'est pas révoqué à l'HLC de cet enrôlement, et si au moins un enrôlement valide
+n'a pas d'expiration ou vérifie `hlc <= expires_at`. Les enrôlements d'une même clé se
+fusionnent par union (commutatif, associatif, idempotent) : un nouvel enrôlement renouvelle la
+clé, et une révocation l'emporte toujours. L'HLC étant choisi par l'auteur, une clé volée peut
+antidater ses opérations sous `expires_at` : l'expiration ne couvre qu'un nœud honnête oublié
+hors ligne, jamais un vol de clé (qui relève de la révocation à horizon).
+
+Vecteur de contenu, relu par `crates/mx-registry/tests/registry/vector.rs` : enrôlement de la
+clé de graine `01` × 32 (empreinte `6171a7afa3e22216`), `expires_at` égal au HLC
+`0x019b76daa8000000` (2026-01-01T00:00:00Z), 48 o.
+
+```hex enrolement-expirant
+a3                                         | map(3)
+00 00                                      | clé 0 : enrôlement
+02 58 20 8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c | clé 2 : clé cible
+03 1b 019b76daa8000000                     | clé 3 : expires_at (HLC brut)
+```
 
 ### Contenu d'une opération `state` hors registre
 
@@ -699,9 +720,11 @@ L'empreinte du registre est `SHA-256("mx/v1/registry-fp" ‖ contenu)`, où `con
 valeur CBOR canonique `array(4)` : `[théâtre, ancre, enrôlements, révocations]`. Le théâtre
 est un `tstr` (§2.2) ; l'ancre est un `array` de `bstr(32)` en ordre croissant des octets ;
 les enrôlements sont un `array` de `array(3)` `[clé enrôlée bstr(32), auteur bstr(32), HLC
-uint]` triés par clé, puis auteur, puis HLC ; les révocations sont un `array` de `array(2)`
-`[clé révoquée bstr(32), horizon uint]` triées par clé. Deux registres de même contenu ont la
-même empreinte ; toute différence de contenu la change.
+uint]` sans expiration ou de `array(4)` `[clé enrôlée bstr(32), auteur bstr(32), HLC uint,
+expires_at uint]` avec expiration, triés par clé, puis auteur, puis HLC, puis absence
+d'expiration avant expiration ; les révocations sont un `array` de `array(2)` `[clé révoquée
+bstr(32), horizon uint]` triées par clé. Deux registres de même contenu ont la même empreinte ;
+toute différence de contenu la change.
 
 Une trame `05` fait 35 o (étiquette, tête `58 20`, 32 o). Refusées : une trame `05` sans
 empreinte ou suivie d'un octet de trop ; une valeur non canonique ; un champ d'un autre type
@@ -716,6 +739,18 @@ graine `a1` × 32, enrôlement par cette ancre de la clé de graine `07` × 32 �
 05                                         | type de trame : empreinte du registre
 5820                                       | bstr(32)
 1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804 | empreinte du registre
+```
+
+Vecteur du même registre avec `expires_at` égal à 2000, relu par
+`crates/mx-engine/tests/engine/frame.rs` et
+`crates/mx-registry/tests/registry/fingerprint.rs` : l'enrôlement est l'`array(4)`
+`[clé, auteur, 1000, 2000]` (empreinte
+`9d918a4852cfba4231192502c71fb1650639a67fcb901cb4b386aec033f3efe1`).
+
+```hex trame-empreinte-registre-expirant
+05                                         | type de trame : empreinte du registre
+5820                                       | bstr(32)
+9d918a4852cfba4231192502c71fb1650639a67fcb901cb4b386aec033f3efe1 | empreinte du registre avec expiration
 ```
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence

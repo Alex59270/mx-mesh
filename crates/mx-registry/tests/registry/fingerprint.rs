@@ -7,11 +7,14 @@ use mx_crypto::{open, seal, Ed25519Signer};
 use mx_registry::{Registry, RegistryFingerprint};
 
 use super::support::{
-    enrolment, hex_bytes, public_key, registry, revocation, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
+    enrolment, enrolment_expiring, hex_bytes, public_key, registry, revocation, ADMIN_A, ADMIN_B,
+    NODE, OTHER_NODE,
 };
 
 const REFERENCE_FINGERPRINT: &str =
     "1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804";
+const REFERENCE_EXPIRY_FINGERPRINT: &str =
+    "9d918a4852cfba4231192502c71fb1650639a67fcb901cb4b386aec033f3efe1";
 
 fn empty() -> Registry {
     Registry::new("t1", [ADMIN_A.public()]).expect("théâtre valide")
@@ -52,6 +55,80 @@ fn reference() -> Registry {
     let mut registry = Registry::new("t1", [ADMIN_A.public()]).expect("théâtre");
     registry.admit(&verified).expect("admission");
     registry
+}
+
+/// Même registre de référence, avec `expires_at` égal à 2 000 (vecteur de `docs/FORMAT.md` §11).
+fn reference_with_expiry() -> Registry {
+    let admin = Ed25519Signer::from_seed([0xa1; 32]);
+    let target = public_key("ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c");
+    let payload = super::support::enrol_payload_expiring(&target, 2_000);
+    let op = Operation::new(
+        mx_registry::key_entity_name("t1", &target).expect("nom"),
+        Vec::new(),
+        Hlc::from_raw(1_000),
+        ADMIN_A.public(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("opération valide");
+    let verified = open(seal(&op, &admin).expect("signature")).expect("ouverture");
+    let mut registry = Registry::new("t1", [ADMIN_A.public()]).expect("théâtre");
+    registry.admit(&verified).expect("admission");
+    registry
+}
+
+#[test]
+fn the_fingerprint_of_the_reference_registry_with_expiry_is_the_committed_vector() {
+    let expected = RegistryFingerprint::new(
+        hex_bytes(REFERENCE_EXPIRY_FINGERPRINT)
+            .try_into()
+            .expect("32 octets"),
+    );
+    assert_eq!(reference_with_expiry().fingerprint(), expected);
+    assert_eq!(
+        reference_with_expiry().fingerprint(),
+        reference_with_expiry().fingerprint()
+    );
+}
+
+#[test]
+fn the_fingerprint_covers_the_expiry_and_its_absence() {
+    let with = |expires_at| {
+        let mut registry = empty();
+        registry
+            .admit(&enrolment_expiring(NODE, expires_at).signed_by(ADMIN_A))
+            .expect("enrôlement valide");
+        registry
+    };
+    let without = enrolled(NODE);
+    assert_ne!(without.fingerprint(), with(5_000).fingerprint());
+    assert_ne!(with(5_000).fingerprint(), with(6_000).fingerprint());
+    assert_ne!(with(5_000).fingerprint(), with(0).fingerprint());
+}
+
+#[test]
+fn the_fingerprint_of_expiring_enrolments_does_not_depend_on_the_order() {
+    let forward = {
+        let mut registry = registry();
+        registry
+            .admit(&enrolment_expiring(NODE, 5_000).signed_by(ADMIN_A))
+            .expect("enrôlement valide");
+        registry
+            .admit(&enrolment(OTHER_NODE).signed_by(ADMIN_B))
+            .expect("enrôlement valide");
+        registry
+    };
+    let backward = {
+        let mut registry = registry();
+        registry
+            .admit(&enrolment(OTHER_NODE).signed_by(ADMIN_B))
+            .expect("enrôlement valide");
+        registry
+            .admit(&enrolment_expiring(NODE, 5_000).signed_by(ADMIN_A))
+            .expect("enrôlement valide");
+        registry
+    };
+    assert_eq!(forward.fingerprint(), backward.fingerprint());
 }
 
 #[test]

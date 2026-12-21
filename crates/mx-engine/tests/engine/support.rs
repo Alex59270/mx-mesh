@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mx_core::{
-    AuthorFingerprint, EntityName, Envelope, Hlc, NodeId, OpId, Operation, ParentPrefix, Priority,
-    PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
+    AuthorFingerprint, EntityName, Envelope, Hlc, Map, NodeId, OpId, Operation, ParentPrefix,
+    Priority, PublicKey, Resolver, ShortNameId, UnixMillis, Value, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
 use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, LinkId};
@@ -154,6 +154,24 @@ pub(crate) fn enrolment_op_by(author_seed: [u8; 32], target: &PublicKey, hlc: u6
     .expect("state sans parent")
 }
 
+pub(crate) fn enrolment_op_with_expiry(target: &PublicKey, hlc: u64, expires_at: u64) -> Operation {
+    let entity = mx_registry::key_entity_name("t1", target).expect("nom d'enrôlement");
+    let mut content = Map::new();
+    content.insert(Value::Unsigned(0), Value::Unsigned(0));
+    content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    content.insert(Value::Unsigned(3), Value::Unsigned(expires_at));
+    let payload = Value::Map(content).encode().expect("contenu encodable");
+    Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(hlc),
+        signer(ADMIN_SEED).public_key(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state sans parent")
+}
+
 pub(crate) fn revocation_op(
     target: &PublicKey,
     horizon: u64,
@@ -179,12 +197,31 @@ fn enrolment(target: &PublicKey) -> VerifiedOp {
         .expect("signature valide")
 }
 
+fn enrolment_with_expiry(target: &PublicKey, expires_at: u64) -> VerifiedOp {
+    let admin = signer(ADMIN_SEED);
+    let op = enrolment_op_with_expiry(target, 1_000, expires_at);
+    open(seal(&op, &admin).expect("auteur du signataire")).expect("signature valide")
+}
+
 /// Registre du théâtre `t1` d'administrateur `ADMIN_SEED`, qui enrôle `keys`.
 pub(crate) fn registry_enrolling(keys: &[PublicKey]) -> Registry {
     let mut registry =
         Registry::new("t1", [signer(ADMIN_SEED).public_key()]).expect("théâtre valide");
     for key in keys {
         registry.admit(&enrolment(key)).expect("enrôlement valide");
+    }
+    registry
+}
+
+/// Registre du théâtre `t1` d'administrateur `ADMIN_SEED`, qui enrôle `keys` jusqu'à
+/// `expires_at`.
+pub(crate) fn registry_enrolling_with_expiry(keys: &[PublicKey], expires_at: u64) -> Registry {
+    let mut registry =
+        Registry::new("t1", [signer(ADMIN_SEED).public_key()]).expect("théâtre valide");
+    for key in keys {
+        registry
+            .admit(&enrolment_with_expiry(key, expires_at))
+            .expect("enrôlement valide");
     }
     registry
 }

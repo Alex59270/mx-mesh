@@ -67,7 +67,7 @@ pub enum RegistryError {
     #[error("contenu illisible : {0}")]
     InvalidContent(CodecError),
     #[error(
-        "contenu autre que l'enrôlement `{{0: 0, 2: clé}}` ou la révocation `{{0: 1, 1: horizon, 2: clé}}` : {0:?}"
+        "contenu autre que l'enrôlement `{{0: 0, 2: clé}}`, l'enrôlement expirant `{{0: 0, 2: clé, 3: expires_at}}` ou la révocation `{{0: 1, 1: horizon, 2: clé}}` : {0:?}"
     )]
     UnknownContent(Value),
     #[error("la clé {key:?} du contenu n'a pas l'empreinte du nom {name:?}")]
@@ -95,8 +95,8 @@ pub enum RegistryError {
 pub struct Registry {
     theatre: String,
     anchor: BTreeSet<PublicKey>,
-    /// Clé enrôlée, puis (auteur, HLC) de chacun de ses enrôlements.
-    enrolments: BTreeMap<PublicKey, BTreeSet<(PublicKey, Hlc)>>,
+    /// Clé enrôlée, puis (auteur, HLC, expiration) de chacun de ses enrôlements.
+    enrolments: BTreeMap<PublicKey, BTreeSet<(PublicKey, Hlc, Option<Hlc>)>>,
     /// Clé révoquée, puis le plus petit horizon reçu.
     revocations: BTreeMap<PublicKey, Hlc>,
 }
@@ -130,6 +130,7 @@ enum UpdateKind {
         target: PublicKey,
         author: PublicKey,
         hlc: Hlc,
+        expires_at: Option<Hlc>,
     },
     Revocation {
         target: PublicKey,
@@ -138,14 +139,14 @@ enum UpdateKind {
 }
 
 enum Content {
-    Enrolment(PublicKey),
+    Enrolment(PublicKey, Option<Hlc>),
     Revocation(PublicKey, Hlc),
 }
 
 impl Content {
     fn key(&self) -> PublicKey {
         match self {
-            Self::Enrolment(key) | Self::Revocation(key, _) => *key,
+            Self::Enrolment(key, _) | Self::Revocation(key, _) => *key,
         }
     }
 }
@@ -219,7 +220,7 @@ impl Registry {
         }
         check_usable(target)?;
         match content {
-            Content::Enrolment(_) => {
+            Content::Enrolment(_, expires_at) => {
                 if self.anchor.contains(&target) {
                     return Err(RegistryError::AdministrationKey(target));
                 }
@@ -227,6 +228,7 @@ impl Registry {
                     target,
                     author: op.author(),
                     hlc: op.hlc(),
+                    expires_at,
                 }))
             }
             Content::Revocation(_, horizon) => {
@@ -245,8 +247,9 @@ impl Registry {
                 target,
                 author,
                 hlc,
+                expires_at,
             } => {
-                self.keep_enrolment(target, author, hlc);
+                self.keep_enrolment(target, author, hlc, expires_at);
                 None
             }
             UpdateKind::Revocation { target, horizon } => {
@@ -289,8 +292,8 @@ impl Registry {
             });
         }
         for (target, enrolments) in &other.enrolments {
-            for (author, hlc) in enrolments {
-                self.keep_enrolment(*target, *author, *hlc);
+            for (author, hlc, expires_at) in enrolments {
+                self.keep_enrolment(*target, *author, *hlc, *expires_at);
             }
         }
         for (target, horizon) in &other.revocations {
@@ -300,7 +303,9 @@ impl Registry {
     }
 
     /// Vrai si `key` n'est pas une clé d'administration, n'est pas révoquée à `hlc`, et a
-    /// au moins un enrôlement dont l'auteur n'était pas révoqué à l'HLC de cet enrôlement.
+    /// au moins un enrôlement dont l'auteur n'était pas révoqué à l'HLC de cet enrôlement et
+    /// qui n'est pas expiré à `hlc` (sans expiration, ou `hlc` inférieur ou égal à son
+    /// `expires_at`).
     ///
     /// Une clé est révoquée à `hlc` si elle a une révocation et que son plus petit horizon
     /// est 0 (même pour `hlc` 0) ou strictement inférieur à `hlc`.
@@ -309,9 +314,10 @@ impl Registry {
         !self.anchor.contains(key)
             && !self.is_revoked_at(key, hlc)
             && self.enrolments.get(key).is_some_and(|enrolments| {
-                enrolments
-                    .iter()
-                    .any(|(author, at)| !self.is_revoked_at(author, *at))
+                enrolments.iter().any(|(author, at, expires_at)| {
+                    !self.is_revoked_at(author, *at)
+                        && expires_at.is_none_or(|expires| hlc <= expires)
+                })
             })
     }
 
@@ -346,11 +352,17 @@ impl Registry {
         candidates
     }
 
-    fn keep_enrolment(&mut self, target: PublicKey, author: PublicKey, hlc: Hlc) {
+    fn keep_enrolment(
+        &mut self,
+        target: PublicKey,
+        author: PublicKey,
+        hlc: Hlc,
+        expires_at: Option<Hlc>,
+    ) {
         self.enrolments
             .entry(target)
             .or_default()
-            .insert((author, hlc));
+            .insert((author, hlc, expires_at));
     }
 
     fn keep_revocation(&mut self, target: PublicKey, horizon: Hlc) -> bool {
@@ -378,8 +390,8 @@ impl Registry {
             .is_some_and(|horizon| *horizon == Hlc::from_raw(0) || hlc > *horizon)
     }
 
-    /// Empreinte du registre, fonction de son seul contenu : théâtre, ancre, enrôlements et
-    /// révocations dans l'ordre canonique.
+    /// Empreinte du registre, fonction de son seul contenu : théâtre, ancre, enrôlements
+    /// (avec leur expiration éventuelle) et révocations dans l'ordre canonique.
     #[must_use]
     pub fn fingerprint(&self) -> RegistryFingerprint {
         let anchor = self
@@ -389,12 +401,16 @@ impl Registry {
             .collect();
         let mut enrolments = Vec::new();
         for (target, entries) in &self.enrolments {
-            for (author, hlc) in entries {
-                enrolments.push(Value::Array(alloc::vec![
+            for (author, hlc, expires_at) in entries {
+                let mut entry = alloc::vec![
                     Value::Bytes(target.0.to_vec()),
                     Value::Bytes(author.0.to_vec()),
                     Value::Unsigned(hlc.to_raw()),
-                ]));
+                ];
+                if let Some(expires_at) = expires_at {
+                    entry.push(Value::Unsigned(expires_at.to_raw()));
+                }
+                enrolments.push(Value::Array(entry));
             }
         }
         let revocations = self
@@ -456,16 +472,26 @@ fn check_content(payload: &[u8]) -> Result<Content, RegistryError> {
         Some(Value::Bytes(bytes)) => <[u8; 32]>::try_from(bytes.as_slice()).ok().map(PublicKey),
         _ => None,
     };
-    match (
-        key,
-        map.len(),
-        map.get(&Value::Unsigned(0)),
-        map.get(&Value::Unsigned(1)),
-    ) {
-        (Some(key), 2, Some(Value::Unsigned(0)), None) => Ok(Content::Enrolment(key)),
-        (Some(key), 3, Some(Value::Unsigned(1)), Some(Value::Unsigned(horizon))) => {
-            Ok(Content::Revocation(key, Hlc::from_raw(*horizon)))
-        }
+    let Some(key) = key else {
+        return Err(RegistryError::UnknownContent(value));
+    };
+    match map.get(&Value::Unsigned(0)) {
+        Some(Value::Unsigned(0)) => match map.len() {
+            2 => Ok(Content::Enrolment(key, None)),
+            3 => match map.get(&Value::Unsigned(3)) {
+                Some(Value::Unsigned(expires_at)) => {
+                    Ok(Content::Enrolment(key, Some(Hlc::from_raw(*expires_at))))
+                }
+                _ => Err(RegistryError::UnknownContent(value)),
+            },
+            _ => Err(RegistryError::UnknownContent(value)),
+        },
+        Some(Value::Unsigned(1)) => match (map.len(), map.get(&Value::Unsigned(1))) {
+            (3, Some(Value::Unsigned(horizon))) => {
+                Ok(Content::Revocation(key, Hlc::from_raw(*horizon)))
+            }
+            _ => Err(RegistryError::UnknownContent(value)),
+        },
         _ => Err(RegistryError::UnknownContent(value)),
     }
 }
@@ -494,15 +520,38 @@ pub fn key_entity_name(theatre: &str, target: &PublicKey) -> Result<EntityName, 
         .map_err(RegistryError::InvalidTheatre)
 }
 
-/// Contenu CBOR canonique `{0: 0, 2: target}` d'une opération d'enrôlement.
+/// Contenu CBOR canonique `{0: 0, 2: target, 3: expires_at}` d'une opération d'enrôlement
+/// expirant à `expires_at` (HLC brut).
+///
+/// # Errors
+///
+/// [`RegistryError::InvalidContent`] si l'encodage CBOR échoue.
+pub fn enrolment_payload_with_expiry(
+    target: &PublicKey,
+    expires_at: Hlc,
+) -> Result<Vec<u8>, RegistryError> {
+    enrolment_payload_of(target, Some(expires_at))
+}
+
+/// Contenu CBOR canonique `{0: 0, 2: target}` d'une opération d'enrôlement sans expiration.
 ///
 /// # Errors
 ///
 /// [`RegistryError::InvalidContent`] si l'encodage CBOR échoue.
 pub fn enrolment_payload(target: &PublicKey) -> Result<Vec<u8>, RegistryError> {
+    enrolment_payload_of(target, None)
+}
+
+fn enrolment_payload_of(
+    target: &PublicKey,
+    expires_at: Option<Hlc>,
+) -> Result<Vec<u8>, RegistryError> {
     let mut content = Map::new();
     content.insert(Value::Unsigned(0), Value::Unsigned(0));
     content.insert(Value::Unsigned(2), Value::Bytes(target.0.to_vec()));
+    if let Some(expires_at) = expires_at {
+        content.insert(Value::Unsigned(3), Value::Unsigned(expires_at.to_raw()));
+    }
     Value::Map(content)
         .encode()
         .map_err(RegistryError::InvalidContent)
@@ -535,6 +584,23 @@ pub fn enrolment(
     Ok((
         key_entity_name(theatre, target)?,
         enrolment_payload(target)?,
+    ))
+}
+
+/// Nom d'entité et contenu CBOR canonique d'un enrôlement expirant à `expires_at` pour
+/// `target` dans `theatre`.
+///
+/// # Errors
+///
+/// Mêmes erreurs que [`key_entity_name`] et [`enrolment_payload_with_expiry`].
+pub fn enrolment_with_expiry(
+    theatre: &str,
+    target: &PublicKey,
+    expires_at: Hlc,
+) -> Result<(EntityName, Vec<u8>), RegistryError> {
+    Ok((
+        key_entity_name(theatre, target)?,
+        enrolment_payload_with_expiry(target, expires_at)?,
     ))
 }
 

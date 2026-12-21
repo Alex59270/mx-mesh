@@ -23,7 +23,8 @@ use proptest::strategy::Strategy;
 
 use crate::support::{
     enrolment_op, name, obs_at, open_link, open_link_at, read_sent_all, registry_enrolling,
-    revocation_op, sealed, set, signer, state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
+    registry_enrolling_with_expiry, revocation_op, sealed, set, signer, state_at, Observer,
+    ADMIN_SEED, REFERENCE_HLC,
 };
 
 #[derive(Debug)]
@@ -210,7 +211,7 @@ fn write_state_bytes(
 }
 
 fn ack(seed: [u8; 32], prefixes: Vec<ParentPrefix>) -> CustodyAck {
-    sign_custody_ack(Hlc::from_raw(REFERENCE_HLC), prefixes, &signer(seed)).expect("accusé")
+    ack_at(seed, REFERENCE_HLC, prefixes)
 }
 
 fn wrong_context(seed: [u8; 32], prefixes: Vec<ParentPrefix>) -> CustodyAck {
@@ -456,6 +457,31 @@ fn the_authors_own_ack_does_not_count_toward_k() {
 
     let output = feed_ack(&mut engine, &ack(G2_SEED, prefixes));
     assert_eq!(secured(&output), vec![id]);
+    assert!(engine.is_secured(&id));
+}
+
+#[test]
+fn a_custody_ack_beyond_the_guardian_expiry_does_not_count() {
+    let mut engine = make_engine(
+        AUTHOR_SEED,
+        policy(AUTHOR_SEED, &[G1_SEED], 1),
+        registry_enrolling_with_expiry(&[key(AUTHOR_SEED), key(G1_SEED)], REFERENCE_HLC),
+    );
+    let id = write_state(&mut engine, STATE, 1);
+    let prefixes = vec![id.prefix()];
+
+    let beyond = feed_ack(
+        &mut engine,
+        &ack_at(G1_SEED, REFERENCE_HLC + 1, prefixes.clone()),
+    );
+    assert!(
+        secured(&beyond).is_empty(),
+        "accusé au-delà de l'expiration"
+    );
+    assert!(!engine.is_secured(&id));
+
+    let at_expiry = feed_ack(&mut engine, &ack_at(G1_SEED, REFERENCE_HLC, prefixes));
+    assert_eq!(secured(&at_expiry), vec![id]);
     assert!(engine.is_secured(&id));
 }
 
