@@ -499,10 +499,10 @@ horizon` (coupure totale à 0), et sur plusieurs retraits valides du même coupl
 horizon l'emporte ; un retrait dont l'auteur est révoqué à l'HLC de l'opération ne compte pas.
 Sans octroi valide, aucune écriture n'est autorisée (*fail-closed*).
 
-Vecteurs de contenu, relus par `crates/mx-registry/tests/registry/vector.rs` : octroi puis
-retrait ACL de la clé de graine `01` × 32 (empreinte `6171a7afa3e2221c`) sous le préfixe
-`c42/state`, par la clé d'administration de graine `a1` × 32 ; le retrait porte l'horizon HLC
-`0x019b76daa8000000`.
+Vecteurs de contenu, relus par `crates/mx-registry/tests/registry/vector.rs` : octroi (49 o)
+puis retrait (59 o) ACL de la clé de graine `01` × 32 (empreinte `6171a7afa3e2221c`) sous le
+préfixe `c42/state` ; le retrait porte l'horizon HLC `0x019b76daa8000000`. Ces contenus ne
+portent ni la clé d'administration signataire ni la priorité de l'opération.
 
 ```hex octroi-acl
 a3                                         | map(3)
@@ -775,7 +775,7 @@ qu'un `bstr` ou d'une longueur différente de 32.
 Vecteur, relu par `crates/mx-engine/tests/engine/frame.rs` et
 `crates/mx-registry/tests/registry/fingerprint.rs` : registre du théâtre `t1`, ancre clé de
 graine `a1` × 32, enrôlement par cette ancre de la clé de graine `07` × 32 à l'HLC 1000
-(empreinte `1c845cce37dd98445798c0ac474bd9f3d8f9c447fd5a68bd1f6eefa96480d804`).
+(empreinte `d8ba738e9591902947fc9fb801b98e4b02fb6d16aed8881aa15898829ff29daf`).
 
 ```hex trame-empreinte-registre
 05                                         | type de trame : empreinte du registre
@@ -787,7 +787,7 @@ Vecteur du même registre avec `expires_at` égal à 2000, relu par
 `crates/mx-engine/tests/engine/frame.rs` et
 `crates/mx-registry/tests/registry/fingerprint.rs` : l'enrôlement est l'`array(4)`
 `[clé, auteur, 1000, 2000]` (empreinte
-`9d918a4852cfba4231192502c71fb1650639a67fcb901cb4b386aec033f3efe1`).
+`d0ec2feeec6ecc683c1cea6aea62558a53fca65217352494b4a51dc0ff38b4de`).
 
 ```hex trame-empreinte-registre-expirant
 05                                         | type de trame : empreinte du registre

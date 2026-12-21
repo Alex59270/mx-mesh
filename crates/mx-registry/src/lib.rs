@@ -368,7 +368,8 @@ impl Registry {
         }
     }
 
-    /// Fait entrer une opération d'enrôlement ou de révocation. Les `parents` sont ignorés.
+    /// Fait entrer une opération d'enrôlement, de révocation, d'octroi ACL ou de retrait ACL.
+    /// Les `parents` sont ignorés.
     ///
     /// Équivalent à [`Registry::validate`] suivi de [`Registry::apply`].
     ///
@@ -637,6 +638,36 @@ impl Registry {
     #[must_use]
     pub fn revocation_horizon(&self, key: &PublicKey) -> Option<Hlc> {
         self.revocations.get(key).copied()
+    }
+
+    /// Clés cibles dont un enrôlement, un octroi ACL ou un retrait ACL a été signé par `admin` :
+    /// une révocation de `admin` peut invalider ces règles et impose leur recalcul. Rend les
+    /// clés cibles triées par clé publique, sans doublon.
+    #[must_use]
+    pub fn affected_by_revocation(&self, admin: &PublicKey) -> Vec<PublicKey> {
+        let mut affected = BTreeSet::new();
+        for (target, enrolments) in &self.enrolments {
+            if enrolments.iter().any(|(author, _, _)| author == admin) {
+                affected.insert(*target);
+            }
+        }
+        for (target, by_prefix) in &self.acl_grants {
+            if by_prefix
+                .values()
+                .any(|entries| entries.iter().any(|(author, _)| author == admin))
+            {
+                affected.insert(*target);
+            }
+        }
+        for (target, by_prefix) in &self.acl_retractions {
+            if by_prefix
+                .values()
+                .any(|entries| entries.iter().any(|(author, _, _)| author == admin))
+            {
+                affected.insert(*target);
+            }
+        }
+        affected.into_iter().collect()
     }
 
     /// Clés révoquées et leur plus petit horizon retenu, triées par clé publique.

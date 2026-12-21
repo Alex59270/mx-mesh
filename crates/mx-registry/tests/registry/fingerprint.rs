@@ -245,3 +245,23 @@ fn the_fingerprint_covers_the_anchor_order_the_enrolment_author_and_its_hlc() {
         revoked(OTHER_NODE, 10).fingerprint()
     );
 }
+
+#[test]
+fn the_fingerprint_prose_of_the_document_matches_the_committed_blocks() {
+    let joined = FORMAT.split_whitespace().collect::<Vec<_>>().join(" ");
+    for tag in [
+        "trame-empreinte-registre",
+        "trame-empreinte-registre-expirant",
+    ] {
+        let fingerprint = format_fingerprint(tag);
+        let hex: String = fingerprint
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert!(
+            joined.contains(&format!("(empreinte `{hex}`)")),
+            "prose de `{tag}` : empreinte `{hex}` absente"
+        );
+    }
+}

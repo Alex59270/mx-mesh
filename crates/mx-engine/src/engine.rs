@@ -166,9 +166,9 @@ pub struct EngineConfig {
     /// la dernière `obs` appliquée sans être stockée : ces entrées n'existent qu'après une
     /// révocation.
     pub state_cache_capacity: Option<NonZeroUsize>,
-    /// Entités recalculées au plus par `Tick` après une révocation ; `None` : le recalcul a lieu
-    /// en entier dans l'événement qui abaisse l'horizon. Une entité en attente que touche un
-    /// événement est recalculée avant usage, hors de ce budget.
+    /// Entités recalculées au plus par `Tick` après une révocation ou un retrait ACL ; `None` :
+    /// le recalcul a lieu en entier dans l'événement qui abaisse l'horizon. Une entité en
+    /// attente que touche un événement est recalculée avant usage, hors de ce budget.
     pub max_recalc_per_tick: Option<NonZeroUsize>,
     /// Réglages d'admission d'un nœud contraint.
     pub admission: AdmissionConfig,
@@ -284,7 +284,7 @@ pub enum Action {
     },
     Publish(EntityUpdate),
     /// L'entité n'a plus de valeur : toute écriture qui la portait est au-delà d'un horizon de
-    /// révocation. L'hôte oublie la valeur qu'il tenait.
+    /// révocation ou d'un retrait ACL. L'hôte oublie la valeur qu'il tenait.
     Retract(EntityName),
     /// L'opération a atteint le facteur de garde : `k` gardiens distincts de l'auteur l'ont
     /// accusée.
@@ -303,8 +303,8 @@ pub enum Action {
 #[non_exhaustive]
 pub enum Ingestion {
     Inserted(OpId),
-    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée : appliquée à l'état et
-    /// publiée, mais absente du journal, donc ni relayée ni réconciliée.
+    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée ou retirée par ACL :
+    /// appliquée à l'état et publiée, mais absente du journal, donc ni relayée ni réconciliée.
     AppliedNotStored(OpId),
     AlreadyPresent(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
@@ -671,7 +671,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         self.merged.len()
     }
 
-    /// Entités dont l'état attend d'être recalculé après une révocation, voir
+    /// Entités dont l'état attend d'être recalculé après une révocation ou un retrait ACL, voir
     /// [`EngineConfig::max_recalc_per_tick`].
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
@@ -1344,7 +1344,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     }
 
     fn retransmit_data(&self, id: &OpId) -> Result<Option<RetransmitData>, EngineError> {
-        let Some(verified) = self.store.get(id)? else {
+        let Some(verified) = self.relayable(id)? else {
             return Ok(None);
         };
         if verified.op().author() != self.signer.public_key() {
@@ -1911,7 +1911,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     }
 
     /// Applique une mise à jour du registre ; si elle fait apparaître ou baisser un horizon de
-    /// révocation ou de retrait ACL, recalcule les entités de la clé cible.
+    /// révocation ou de retrait ACL, recalcule les entités des clés cibles concernées, y compris
+    /// celles qu'une clé d'administration révoquée avait enrôlées ou autorisées par ACL.
     fn apply_registry(
         &mut self,
         update: Option<RegistryUpdate>,
@@ -1920,27 +1921,39 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let Some(change) = update.map(|update| self.registry.apply(update)) else {
             return Ok(());
         };
-        let target = match change {
+        let mut targets = BTreeSet::new();
+        match change {
             RegistryChange::KeyRevoked(author) => {
                 if let Some(horizon) = self.registry.revocation_horizon(&author) {
                     let unsecured = self.custody.on_guardian_revoked(&NodeId(author.0), horizon);
                     actions.extend(unsecured.into_iter().map(Action::Unsecured));
                 }
-                author
+                targets.insert(author);
+                targets.extend(self.registry.affected_by_revocation(&author));
             }
-            RegistryChange::AclRetracted(target) => target,
+            RegistryChange::AclRetracted(target) => {
+                if self.access.is_some() {
+                    return Ok(());
+                }
+                targets.insert(target);
+            }
             _ => return Ok(()),
-        };
+        }
         if self.config.max_recalc_per_tick.is_some() {
             let budget = self.config.max_recalc_per_tick.map_or(1, NonZeroUsize::get);
-            self.merged.defer_recompute(&self.store, &target, budget)
+            for target in &targets {
+                self.merged.defer_recompute(&self.store, target, budget)?;
+            }
+            Ok(())
         } else {
-            actions.extend(self.merged.recompute(
-                &self.store,
-                &self.registry,
-                self.access.as_deref(),
-                &target,
-            )?);
+            for target in &targets {
+                actions.extend(self.merged.recompute(
+                    &self.store,
+                    &self.registry,
+                    self.access.as_deref(),
+                    target,
+                )?);
+            }
             Ok(())
         }
     }
@@ -1952,7 +1965,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
             let author = held.op().author();
             let hlc = held.op().hlc();
-            self.registry.is_revoked_at(&author, hlc)
+            !self.registry.is_authorized(&author, hlc)
                 || !self.can_write(&author, held.op().id(), hlc)
         }))
     }

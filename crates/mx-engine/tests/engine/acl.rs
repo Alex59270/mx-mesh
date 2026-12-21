@@ -1,9 +1,11 @@
 //! Contrôle d'accès par préfixe à la couture du moteur : politique *fail-closed* par défaut,
 //! écriture locale, réception, relais, garde et recalcul CRDT sur retrait ACL.
 
-use mx_core::{EntityName, Hlc, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
+use std::num::NonZeroUsize;
+
+use mx_core::{EntityName, Hlc, Millis, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crypto::{name_short_id, Ed25519Signer};
-use mx_custody::GuardFactor;
+use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
     EngineConfig, EngineError, Event, FrameBody, Ingestion, LinkId, Output, ParentsRequest,
@@ -13,14 +15,15 @@ use mx_ports::{
     AccessPolicy, CustodyPolicy, EntityUpdate, Frame, LocalWrite, Scheduler, Signer,
     StaticAccessPolicy, Store,
 };
+use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    acl_grant_op, acl_prefix, acl_retraction_op, name, obs_at, open_link, read_sent_all,
-    registry_enrolling, registry_with_grants, sealed, set, signer, state_at, stored, Observer,
-    ADMIN_SEED, REFERENCE_HLC,
+    acl_grant_op, acl_grant_op_by, acl_prefix, acl_retraction_op, enrolment_op_by, name, obs_at,
+    open_link, open_link_at, read_sent_all, registry_enrolling, registry_with_grants,
+    revocation_op_by, sealed, set, signer, state_at, stored, verified, Observer, ADMIN_SEED,
+    REFERENCE_HLC,
 };
-use mx_custody::StaticPolicy;
 
 type RegistryEngine = Engine<MemStore, Ed25519Signer>;
 
@@ -29,12 +32,15 @@ const AUTHOR_SEED: [u8; 32] = [0x0b; 32];
 const OTHER_SEED: [u8; 32] = [0x0c; 32];
 const GUARDIAN_SEED: [u8; 32] = [0x11; 32];
 const SECOND_GUARDIAN_SEED: [u8; 32] = [0x12; 32];
+const SECOND_ADMIN_SEED: [u8; 32] = [0xa2; 32];
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const FROM: LinkId = LinkId(7);
+const ADMIN_LINK: LinkId = LinkId(9);
 const BASE: u64 = REFERENCE_HLC;
 const STATE_A: &str = "/t1/c42/state/track/aaaa";
 const STATE_C7: &str = "/t1/c7/state/track/bbbb";
 const OBS_A: &str = "/t1/c42/obs/track/aaaa";
+const OBS_OTHER: &str = "/t1/c42/obs/track/bbbb";
 
 fn author() -> PublicKey {
     signer(AUTHOR_SEED).public_key()
@@ -63,13 +69,24 @@ fn receive<S: Store, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>(
     op: &Operation,
     seed: [u8; 32],
 ) -> Output {
+    receive_as(engine, FROM, NodeId([0; 32]), op, seed, NOW)
+}
+
+fn receive_as<S: Store, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>(
+    engine: &mut Engine<S, Ed25519Signer, A, Q, C>,
+    link: LinkId,
+    peer: NodeId,
+    op: &Operation,
+    seed: [u8; 32],
+    now: UnixMillis,
+) -> Output {
     let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
-            peer: NodeId([0; 32]),
-            from: FROM,
+            peer,
+            from: link,
             frame,
-            now: NOW,
+            now,
         })
         .expect("réception")
 }
@@ -649,7 +666,7 @@ fn a_name_request_does_not_serve_a_write_revoked_by_an_acl_retraction() {
 }
 
 #[test]
-fn a_without_acl_retraction_both_writes_are_served_under_the_allow_all_policy() {
+fn without_acl_retraction_both_writes_are_served_under_the_allow_all_policy() {
     let mut engine = Engine::with_access(
         MemStore::new(),
         signer(RECEIVER_SEED),
@@ -679,4 +696,257 @@ fn a_without_acl_retraction_both_writes_are_served_under_the_allow_all_policy() 
         .expect("demande valide");
     let frames = ask(&mut engine, &request);
     assert_eq!(served(&engine, &frames, STATE_A), vec![old, new]);
+}
+
+fn two_admin_registry(
+    admin1: PublicKey,
+    admin2: PublicKey,
+    targets: &[PublicKey],
+    prefix: &str,
+) -> Registry {
+    let mut registry = Registry::new("t1", [admin1, admin2]).expect("théâtre valide");
+    for target in targets {
+        registry
+            .admit(&verified(
+                &enrolment_op_by(ADMIN_SEED, target, 1_000),
+                ADMIN_SEED,
+            ))
+            .expect("enrôlement valide");
+        registry
+            .admit(&verified(
+                &acl_grant_op_by(ADMIN_SEED, target, prefix, 1_000),
+                ADMIN_SEED,
+            ))
+            .expect("octroi ACL valide");
+    }
+    registry
+}
+
+#[test]
+fn an_administration_key_revocation_recomputes_the_targets_it_had_authorized() {
+    let admin1 = signer(ADMIN_SEED).public_key();
+    let admin2 = signer(SECOND_ADMIN_SEED).public_key();
+    let registry = || two_admin_registry(admin1, admin2, &[author()], "c42/obs");
+    let obs = obs_at(AUTHOR_SEED, OBS_A, BASE + 100, vec![1]);
+    let revocation = revocation_op_by(SECOND_ADMIN_SEED, &admin1, 0, 2_000, Vec::new());
+
+    let mut forward = Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry(),
+        EngineConfig::default(),
+        StaticPolicy::unsecured(),
+    );
+    let written = receive(&mut forward, &obs, AUTHOR_SEED);
+    assert_eq!(written.actions, vec![update(OBS_A, BASE + 100, &[1])]);
+    let retracted = receive(&mut forward, &revocation, SECOND_ADMIN_SEED);
+    assert_eq!(retracted.actions, vec![Action::Retract(name(OBS_A))]);
+    assert_eq!(forward.awaiting_recalc(), 0);
+
+    let mut backward = Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry(),
+        EngineConfig::default(),
+        StaticPolicy::unsecured(),
+    );
+    let revoked = receive(&mut backward, &revocation, SECOND_ADMIN_SEED);
+    assert!(revoked.actions.is_empty());
+    let refused = receive(&mut backward, &obs, AUTHOR_SEED);
+    assert_eq!(
+        refused.ingestions,
+        vec![Ingestion::Refused(Refusal::Unauthorized {
+            author: author(),
+            hlc: Hlc::from_raw(BASE + 100),
+        })]
+    );
+    assert!(refused.actions.is_empty());
+}
+
+#[test]
+fn an_administration_key_revocation_defers_recalc_of_every_affected_target() {
+    let admin1 = signer(ADMIN_SEED).public_key();
+    let admin2 = signer(SECOND_ADMIN_SEED).public_key();
+    let mut config = EngineConfig::default();
+    config.max_recalc_per_tick = Some(NonZeroUsize::new(1).expect("budget non nul"));
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        two_admin_registry(admin1, admin2, &[author(), other()], "c42/obs"),
+        config,
+        StaticPolicy::unsecured(),
+    );
+    let obs_author = obs_at(AUTHOR_SEED, OBS_A, BASE + 100, vec![1]);
+    let obs_other = obs_at(OTHER_SEED, OBS_OTHER, BASE + 100, vec![2]);
+    assert_eq!(
+        receive(&mut engine, &obs_author, AUTHOR_SEED).actions,
+        vec![update(OBS_A, BASE + 100, &[1])]
+    );
+    assert_eq!(
+        receive(&mut engine, &obs_other, OTHER_SEED).actions,
+        vec![update(OBS_OTHER, BASE + 100, &[2])]
+    );
+    let revocation = revocation_op_by(SECOND_ADMIN_SEED, &admin1, 0, 2_000, Vec::new());
+    let retracted = receive(&mut engine, &revocation, SECOND_ADMIN_SEED);
+    assert!(retracted.actions.is_empty(), "recalcul différé attendu");
+    assert_eq!(engine.awaiting_recalc(), 2);
+
+    let first = engine
+        .handle(Event::Tick { now: NOW })
+        .expect("premier tick");
+    let second = engine
+        .handle(Event::Tick { now: NOW })
+        .expect("second tick");
+    assert_eq!(first.actions.len(), 1);
+    assert_eq!(second.actions.len(), 1);
+    assert_eq!(engine.awaiting_recalc(), 0);
+    let mut retracted: Vec<EntityName> = first
+        .actions
+        .iter()
+        .chain(&second.actions)
+        .filter_map(|action| match action {
+            Action::Retract(entity) => Some(entity.clone()),
+            _ => None,
+        })
+        .collect();
+    retracted.sort();
+    let mut expected = vec![name(OBS_A), name(OBS_OTHER)];
+    expected.sort();
+    assert_eq!(retracted, expected);
+}
+
+#[test]
+fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
+    let policy = StaticPolicy::with_retransmit(
+        author(),
+        [guardian_key()],
+        GuardFactor::new(1),
+        RetransmitConfig::new(Millis(1_000), Millis(4_000), RetransmitSeed(7)),
+    )
+    .expect("politique de garde valide");
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer(AUTHOR_SEED),
+        registry_with_grants(&[author(), guardian_key()], &[(author(), "c42/state")]),
+        EngineConfig::default(),
+        policy,
+    );
+    open_link_at(&mut engine, FROM, NodeId(guardian_key().0), NOW);
+    let written = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(STATE_A),
+                priority: Priority::Routine,
+                payload: set(b"v"),
+            },
+            now: NOW,
+        })
+        .expect("écriture locale");
+    let _ = inserted_id(&written);
+    let initial = engine
+        .handle(Event::Tick { now: NOW })
+        .expect("tick initial");
+    assert!(
+        initial
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Send { .. })),
+        "l'écriture initiale part vers le gardien"
+    );
+
+    let retraction = acl_retraction_op(&author(), "c42/state", 0, 2_000);
+    let _ = receive_as(
+        &mut engine,
+        ADMIN_LINK,
+        NodeId([0; 32]),
+        &retraction,
+        ADMIN_SEED,
+        NOW,
+    );
+
+    let at = UnixMillis(NOW.0 + 2_000);
+    let output = engine
+        .handle(Event::Tick { now: at })
+        .expect("tick de réémission");
+    let sent: Vec<Frame> = output
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Send { frame, .. } => Some(frame.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        sent.is_empty(),
+        "aucune réémission de garde attendue, {} trame(s)",
+        sent.len()
+    );
+}
+
+#[test]
+fn an_acl_retraction_does_not_trigger_recalc_under_an_explicit_access_policy() {
+    let mut config = EngineConfig::default();
+    config.max_recalc_per_tick = Some(NonZeroUsize::new(1).expect("budget non nul"));
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(AUTHOR_SEED),
+        registry_enrolling(&[author()]),
+        config,
+        StaticPolicy::unsecured(),
+        mx_ports::AllowAll,
+    );
+    let written = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(STATE_A),
+                priority: Priority::Routine,
+                payload: set(b"v"),
+            },
+            now: NOW,
+        })
+        .expect("écriture locale");
+    assert!(matches!(
+        written.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+    let retraction = acl_retraction_op(&author(), "c42/state", 0, 2_000);
+    let output = receive(&mut engine, &retraction, ADMIN_SEED);
+    assert!(output.actions.is_empty());
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn under_an_explicit_policy_an_administration_key_revocation_still_recomputes_the_target() {
+    let admin1 = signer(ADMIN_SEED).public_key();
+    let admin2 = signer(SECOND_ADMIN_SEED).public_key();
+    let mut registry = Registry::new("t1", [admin1, admin2]).expect("théâtre valide");
+    registry
+        .admit(&verified(
+            &enrolment_op_by(ADMIN_SEED, &author(), 1_000),
+            ADMIN_SEED,
+        ))
+        .expect("enrôlement valide");
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(AUTHOR_SEED),
+        registry,
+        EngineConfig::default(),
+        StaticPolicy::unsecured(),
+        mx_ports::AllowAll,
+    );
+    let written = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(OBS_A),
+                priority: Priority::Routine,
+                payload: vec![1],
+            },
+            now: NOW,
+        })
+        .expect("écriture locale sous AllowAll");
+    assert_eq!(written.actions, vec![update(OBS_A, BASE, &[1])]);
+    let revocation = revocation_op_by(SECOND_ADMIN_SEED, &admin1, 0, 2_000, Vec::new());
+    let retracted = receive(&mut engine, &revocation, SECOND_ADMIN_SEED);
+    assert_eq!(retracted.actions, vec![Action::Retract(name(OBS_A))]);
+    assert_eq!(engine.awaiting_recalc(), 0);
 }

@@ -438,7 +438,7 @@ fn rebuild_state<S: Store, A: AccessPolicy>(
         let allowed = registry.is_none_or(|registry| {
             let author = op.op().author();
             let hlc = op.op().hlc();
-            !registry.is_revoked_at(&author, hlc)
+            registry.is_authorized(&author, hlc)
                 && match access {
                     Some(policy) => policy.can_write(&author, op.op().id(), hlc),
                     None => registry.can_write(&author, op.op().id(), hlc),

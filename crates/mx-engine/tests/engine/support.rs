@@ -262,13 +262,23 @@ pub(crate) fn revocation_op(
     hlc: u64,
     parents: Vec<OpId>,
 ) -> Operation {
+    revocation_op_by(ADMIN_SEED, target, horizon, hlc, parents)
+}
+
+pub(crate) fn revocation_op_by(
+    author_seed: [u8; 32],
+    target: &PublicKey,
+    horizon: u64,
+    hlc: u64,
+    parents: Vec<OpId>,
+) -> Operation {
     let (entity, payload) =
         mx_registry::revocation("t1", target, Hlc::from_raw(horizon)).expect("révocation");
     Operation::new(
         entity,
         parents,
         Hlc::from_raw(hlc),
-        signer(ADMIN_SEED).public_key(),
+        signer(author_seed).public_key(),
         Priority::Flash,
         payload,
     )

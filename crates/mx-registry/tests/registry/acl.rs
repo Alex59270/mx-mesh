@@ -741,6 +741,11 @@ fn acl_pool() -> &'static [VerifiedOp] {
     POOL.get_or_init(|| {
         let mut ops = Vec::new();
         for author in [ADMIN_A, ADMIN_B] {
+            for target in [NODE, OTHER_NODE, ADMIN_A, ADMIN_B] {
+                for horizon in ACL_HLCS {
+                    ops.push(revocation(target, horizon).signed_by(author));
+                }
+            }
             for target in [NODE, OTHER_NODE] {
                 ops.push(enrolment(target).at(1).signed_by(author));
                 for prefix in ACL_PREFIXES {
@@ -851,4 +856,39 @@ fn the_fingerprint_covers_every_acl_difference() {
             assert_ne!(first, second, "{index} et un autre vecteur d'ACL");
         }
     }
+}
+
+#[test]
+fn affected_by_revocation_lists_targets_of_enrolments_grants_and_retractions_signed_by_the_admin() {
+    let mut registry = registry();
+    registry
+        .admit(&enrolment(OUTSIDER).signed_by(ADMIN_A))
+        .expect("enrôlement valide");
+    registry
+        .admit(&enrolment(OTHER_NODE).signed_by(ADMIN_B))
+        .expect("enrôlement valide");
+    registry
+        .admit(&acl_grant(OTHER_NODE, "c7").signed_by(ADMIN_B))
+        .expect("octroi valide");
+    registry
+        .admit(&acl_retraction(OTHER_NODE, "c7", 500).signed_by(ADMIN_A))
+        .expect("retrait valide");
+    registry
+        .admit(&enrolment(NODE).signed_by(ADMIN_B))
+        .expect("enrôlement valide");
+    registry
+        .admit(&acl_grant(NODE, "c42").signed_by(ADMIN_A))
+        .expect("octroi valide");
+
+    assert_eq!(
+        registry.affected_by_revocation(&ADMIN_A.public()),
+        vec![OTHER_NODE.public(), OUTSIDER.public(), NODE.public()]
+    );
+    assert_eq!(
+        registry.affected_by_revocation(&ADMIN_B.public()),
+        vec![OTHER_NODE.public(), NODE.public()]
+    );
+    assert!(registry
+        .affected_by_revocation(&mx_core::PublicKey([0; 32]))
+        .is_empty());
 }
