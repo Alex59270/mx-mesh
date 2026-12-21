@@ -26,9 +26,10 @@ backed by `EntityPrefix` in `mx-core`:
   horizon rule). `AllowAll` and `StaticAccessPolicy` remain available for tests and static
   deployments.
 - **Bounded recalculation**: an ACL retraction triggers the same paginated, per-`Tick` CRDT
-  recalculation (`M_recalc` flat at 25.9–26.6 Ko median on host across 64 to 1 000 entities,
-  `docs/RESULTATS.md`; physical MCU measurement stays open in `#283`, D-158) and stops relaying
-  and custody-retransmitting revoked writes (D-138, D-162).
+  recalculation (`M_recalc` flat at 26.0–26.6 Ko median on host for ACL retractions, and
+  25.9–27.0 Ko across both ACL retractions and `k_admin = 2` admin revocations over 64 to 1 000
+  entities, `docs/RESULTATS.md`; physical MCU measurement stays open in `#283`, D-158) and stops
+  relaying and custody-retransmitting revoked writes (D-138, D-162).
 
 ## Asymmetric administration threshold `k_admin` and 3 convergent locks (D-135, D-175)
 
@@ -56,9 +57,10 @@ Instead of synchronous threshold signing (FROST), `mx-registry` stores complete 
 ## Optional enrolment expiry `expires_at` (D-176)
 
 Enrolments accept an optional CBOR key `3: expires_at` (`uint` raw HLC, +10 bytes: 172–178 bytes
-in form 3 full name, 145 bytes with `ShortNameId`). Multiple enrolments for the same key merge by
-union (renewing is just a new enrolment), while revocation always wins. Because an author sets its
-own HLC, `expires_at` only handles forgotten honest nodes, never key theft.
+in form 3 full name, 145 bytes with `ShortNameId`, `docs/RESULTATS.md`). Multiple enrolments for
+the same key merge by union (renewing is just a new enrolment), while revocation always wins.
+Because an author sets its own HLC, `expires_at` only handles forgotten honest nodes, never key
+theft.
 
 ## Self-contained equivocation proof and heads ceiling (D-177, `L-21`)
 
@@ -67,7 +69,8 @@ own HLC, `expires_at` only handles forgotten honest nodes, never key theft.
   parent) regardless of arrival order, emitting `Action::Equivocation(EquivocationProof)` once per
   `(author, entity)` with no automatic ban. `mx_crypto::verify_equivocation` verifies both strict
   Ed25519 signatures and all invariants purely without DAG or `Store` access. Canonical CBOR weighs
-  355 bytes (0 parent) or 423 bytes (1 parent), exported off-wire outside the 200-byte budget.
+  355 bytes (0 parent) or 423 bytes (1 parent) (`docs/RESULTATS.md`), exported off-wire outside the
+  200-byte budget.
 - **Per-author heads ceiling**: `EngineConfig::max_heads_per_author` (default `8` in `class_0()`,
   `16` otherwise; `0` rejected at construction) refuses incoming `state` writes that would push an
   author's unmerged heads past the cap (`Refusal::TooManyHeads`) after checking `AlreadyPresent`,
