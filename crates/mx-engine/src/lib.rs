@@ -41,9 +41,10 @@ mod resolver;
 pub use admission::{AdmissionConfig, ResolutionTries, VerifsPerTick};
 pub use engine::{
     Action, ClockDriftMs, ClockPullMs, Engine, EngineConfig, EngineError, Event, FailoverAfter,
-    FrameBudget, Ingestion, LinkId, MissingData, Output, Refusal, RetransmitBudget, RetryLimit,
-    RetrySeed, DEFAULT_ENTITY_INACTIVITY, DEFAULT_FRAME_BUDGET, DEFAULT_MAX_CLOCK_DRIFT,
-    DEFAULT_MAX_CLOCK_PULL, DEFAULT_NAME_DICTIONARY_CAPACITY, DEFAULT_PARENTS_ANSWER_CAPACITY,
+    FrameBudget, Ingestion, LinkId, MaxHeadsError, MaxHeadsPerAuthor, MissingData, Output, Refusal,
+    RetransmitBudget, RetryLimit, RetrySeed, DEFAULT_ENTITY_INACTIVITY, DEFAULT_FRAME_BUDGET,
+    DEFAULT_MAX_CLOCK_DRIFT, DEFAULT_MAX_CLOCK_PULL, DEFAULT_MAX_HEADS_PER_AUTHOR,
+    DEFAULT_NAME_DICTIONARY_CAPACITY, DEFAULT_PARENTS_ANSWER_CAPACITY,
     DEFAULT_PARENTS_FAILOVER_AFTER, DEFAULT_PARENTS_RETRY_DELAY, DEFAULT_PARENTS_RETRY_LIMIT,
     DEFAULT_PARENTS_WAIT_CAPACITY, DEFAULT_UNVERIFIED_WAIT_CAPACITY,
 };

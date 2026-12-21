@@ -138,6 +138,7 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `parents_retry_limit` | 8 | 3 |
 | `parents_failover_after` | 3 | 3 |
 | `leaf` | `false` | `true` |
+| `max_heads_per_author` | 16 | 8 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -198,6 +199,28 @@ l'excédent est écarté et compté par `Engine::answers_dropped`. Pour un même
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus
 son propre en-tête sans la fragmenter ; l'adaptateur Zenoh le vérifie au démarrage et
 refuse de démarrer sinon.
+
+### Plafond de têtes par auteur (`max_heads_per_author`, L-21)
+
+`EngineConfig::max_heads_per_author` borne le nombre de têtes concurrentes non fusionnées
+qu'un même auteur peut maintenir sur une entité `state` hors cellule `_mx` : par défaut **16**
+hors classe 0 et **8** dans `EngineConfig::class_0()`. La valeur se construit avec
+`MaxHeadsPerAuthor::try_new(n)` ou `TryFrom<usize>` ; `0` est refusé à la construction par
+`MaxHeadsError::Zero`.
+
+À l'ingestion d'une opération `state` entrante, le moteur calcule les têtes que l'insertion
+produirait, `(heads(entity) \ op.parents) ∪ {op.id}`, et compte celles dont l'auteur est
+`op.author`. Au-delà du plafond, l'opération est refusée localement avec
+`Refusal::TooManyHeads` : elle n'entre pas dans le `Store`, n'est ni fusionnée ni relayée. Le
+plafond est propre à chaque auteur : atteindre le sien ne bloque pas les écritures d'un autre
+auteur sur la même entité, et une opération de cet auteur qui cite et fusionne ses propres
+têtes reste admise tant que le nombre de têtes de l'auteur ne dépasse pas le plafond.
+
+Si l'opération refusée forme avec une opération déjà reçue une preuve d'équivoque
+(`EquivocationProof`) et qu'aucune `Action::Equivocation` n'a encore été émise pour ce couple
+`(auteur, entité)`, le moteur émet quand même `Action::Equivocation` avant de rendre
+`Refusal::TooManyHeads`. Cette limite est un compromis anti-DoS assumé contre la convergence
+des branches excédentaires d'un auteur fautif : voir **L-21** dans `docs/LIMITES.md`.
 
 ### Garde k, actions `Secured` / `Unsecured` et k inatteignable (D-054, D-159, D-164)
 

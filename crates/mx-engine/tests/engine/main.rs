@@ -5,6 +5,7 @@ mod custody;
 mod emit;
 mod equivocation;
 mod frame;
+mod heads;
 mod hex;
 mod inactivity;
 mod leaf;

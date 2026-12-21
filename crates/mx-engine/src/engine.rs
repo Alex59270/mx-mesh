@@ -127,6 +127,62 @@ pub struct ClockPullMs(pub u64);
 /// Plafond de tirage par défaut : 5 secondes.
 pub const DEFAULT_MAX_CLOCK_PULL: ClockPullMs = ClockPullMs(5_000);
 
+/// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur une
+/// entité `state`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MaxHeadsPerAuthor(NonZeroUsize);
+
+/// Refus d'un plafond de têtes nul.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MaxHeadsError {
+    #[error("le plafond de têtes par auteur doit être au moins 1")]
+    Zero,
+}
+
+/// Plafond de têtes par auteur hors classe 0 : 16.
+pub const DEFAULT_MAX_HEADS_PER_AUTHOR: MaxHeadsPerAuthor = match NonZeroUsize::new(16) {
+    Some(max) => MaxHeadsPerAuthor(max),
+    None => MaxHeadsPerAuthor(NonZeroUsize::MIN),
+};
+
+const CLASS_0_MAX_HEADS_PER_AUTHOR: MaxHeadsPerAuthor = match NonZeroUsize::new(8) {
+    Some(max) => MaxHeadsPerAuthor(max),
+    None => MaxHeadsPerAuthor(NonZeroUsize::MIN),
+};
+
+impl MaxHeadsPerAuthor {
+    /// Construit un plafond à partir du nombre maximal de têtes concurrentes par auteur.
+    ///
+    /// # Errors
+    ///
+    /// [`MaxHeadsError::Zero`] si `count` vaut 0.
+    pub fn try_new(count: usize) -> Result<Self, MaxHeadsError> {
+        NonZeroUsize::new(count)
+            .map(Self)
+            .ok_or(MaxHeadsError::Zero)
+    }
+
+    #[must_use]
+    pub fn get(self) -> usize {
+        self.0.get()
+    }
+}
+
+impl TryFrom<usize> for MaxHeadsPerAuthor {
+    type Error = MaxHeadsError;
+
+    fn try_from(count: usize) -> Result<Self, Self::Error> {
+        Self::try_new(count)
+    }
+}
+
+impl core::fmt::Display for MaxHeadsPerAuthor {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -183,6 +239,9 @@ pub struct EngineConfig {
     /// et de recevoir et fusionner celles des autres. `false` par défaut, `true` dans
     /// [`EngineConfig::class_0`].
     pub leaf: bool,
+    /// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur
+    /// une entité `state` ; une opération entrante qui le dépasserait est refusée localement.
+    pub max_heads_per_author: MaxHeadsPerAuthor,
 }
 
 impl Default for EngineConfig {
@@ -206,6 +265,7 @@ impl Default for EngineConfig {
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: None,
             leaf: false,
+            max_heads_per_author: DEFAULT_MAX_HEADS_PER_AUTHOR,
         }
     }
 }
@@ -236,6 +296,7 @@ impl EngineConfig {
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: Some(RetransmitBudget(DEFAULT_FRAME_BUDGET.0)),
             leaf: true,
+            max_heads_per_author: CLASS_0_MAX_HEADS_PER_AUTHOR,
         }
     }
 }
@@ -341,6 +402,15 @@ pub enum Refusal {
     Registry(#[from] RegistryError),
     #[error("le parent {parent:?} n'appartient pas à l'entité {entity:?}")]
     ForeignParent { parent: OpId, entity: EntityName },
+    #[error(
+        "l'auteur {author:?} aurait {heads} têtes concurrentes sur {entity:?}, au-delà du plafond de {max}"
+    )]
+    TooManyHeads {
+        author: PublicKey,
+        entity: EntityName,
+        heads: usize,
+        max: MaxHeadsPerAuthor,
+    },
     #[error("mutation refusée : {0}")]
     Mutation(#[from] MutationError),
     #[error("forme compressée refusée : {0}")]
@@ -1644,6 +1714,35 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         let entity = verified.op().id().clone();
         let author = verified.op().author();
         let class = verified.op().class();
+        if class == DataClass::State
+            && entity.cell() != RESERVED_CELL
+            && self.store.get(&id)?.is_none()
+        {
+            match self.parent_blocker(&verified)? {
+                Some(ParentBlocker::Missing(missing)) => {
+                    return self.wait_for_parents(verified, missing, origin, now);
+                }
+                Some(ParentBlocker::Foreign(parent)) => {
+                    return Ok(Ingestion::Refused(Refusal::ForeignParent {
+                        parent,
+                        entity,
+                    }));
+                }
+                None => {
+                    let heads = self.author_heads_after_insertion(&verified)?;
+                    let max = self.config.max_heads_per_author;
+                    if heads > max.get() {
+                        self.note_equivocation(&verified, &entity, author, actions)?;
+                        return Ok(Ingestion::Refused(Refusal::TooManyHeads {
+                            author,
+                            entity,
+                            heads,
+                            max,
+                        }));
+                    }
+                }
+            }
+        }
         let merging = is_merged(&entity);
         if merging {
             actions.extend(self.merged.load(&self.store, &self.registry, &entity)?);
@@ -1683,7 +1782,9 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         }
         let is_registry = registry.is_some();
         if class == DataClass::State && !is_registry {
-            self.note_equivocation(id, &entity, author, actions)?;
+            if let Some(held) = self.store.get(&id)? {
+                self.note_equivocation(&held, &entity, author, actions)?;
+            }
         }
         let inserted = insertion.inserted;
         self.names.learn(&entity, now);
@@ -1721,7 +1822,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
 
     fn note_equivocation(
         &mut self,
-        id: OpId,
+        held: &VerifiedOp,
         entity: &EntityName,
         author: PublicKey,
         actions: &mut Vec<Action>,
@@ -1732,9 +1833,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         {
             return Ok(());
         }
-        let Some(held) = self.store.get(&id)? else {
-            return Ok(());
-        };
+        let id = held.id();
         for other_id in self.store.entity_ops(entity)? {
             let Some(other) = self.store.get(&other_id)? else {
                 continue;
@@ -1744,8 +1843,8 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 continue;
             }
             let (first, second) = match id.cmp(&other_id) {
-                Ordering::Less => (&held, &other),
-                Ordering::Greater => (&other, &held),
+                Ordering::Less => (held, &other),
+                Ordering::Greater => (&other, held),
                 Ordering::Equal => continue,
             };
             let proof = EquivocationProof::new(
@@ -1761,6 +1860,43 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             return Ok(());
         }
         Ok(())
+    }
+
+    fn parent_blocker(&self, verified: &VerifiedOp) -> Result<Option<ParentBlocker>, EngineError> {
+        let op = verified.op();
+        let mut missing = Vec::new();
+        for parent in op.parents() {
+            match self.store.get(parent)? {
+                None => missing.push(*parent),
+                Some(found) if found.op().id() != op.id() => {
+                    return Ok(Some(ParentBlocker::Foreign(*parent)));
+                }
+                Some(_) => {}
+            }
+        }
+        if missing.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(ParentBlocker::Missing(missing)))
+        }
+    }
+
+    fn author_heads_after_insertion(&self, verified: &VerifiedOp) -> Result<usize, EngineError> {
+        let op = verified.op();
+        let mut heads = 1usize;
+        for head in self.store.heads(op.id())? {
+            if op.parents().contains(&head) {
+                continue;
+            }
+            if self
+                .store
+                .get(&head)?
+                .is_some_and(|stored| stored.op().author() == op.author())
+            {
+                heads = heads.saturating_add(1);
+            }
+        }
+        Ok(heads)
     }
 
     fn admit(&self, verified: &VerifiedOp, now: UnixMillis) -> Result<Admitted, Refusal> {
@@ -1847,6 +1983,11 @@ struct Admitted {
     clock: Hlc,
     beyond_pull_cap: bool,
     registry: Option<RegistryUpdate>,
+}
+
+enum ParentBlocker {
+    Missing(Vec<OpId>),
+    Foreign(OpId),
 }
 
 fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineError> {
