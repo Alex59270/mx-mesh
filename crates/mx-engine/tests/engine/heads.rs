@@ -6,6 +6,7 @@ use mx_engine::{
 };
 use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
+use proptest::prelude::*;
 
 use crate::support::{
     enrolment_op_by, name, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored,
@@ -15,6 +16,7 @@ use crate::support::{
 type TestEngine = Engine<MemStore, Ed25519Signer>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
+const OTHER_STATE: &str = "/t1/c42/state/track/9999";
 const OBS: &str = "/t1/c42/obs/track/7f3a";
 const OTHER_SEED: [u8; 32] = [0x0c; 32];
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
@@ -89,6 +91,12 @@ fn the_ceiling_defaults_to_16_outside_class_0_and_8_in_class_0() {
         MaxHeadsPerAuthor::try_from(3).map(MaxHeadsPerAuthor::get),
         Ok(3)
     );
+    assert_eq!(
+        MaxHeadsPerAuthor::try_new(8)
+            .expect("plafond non nul")
+            .to_string(),
+        "8"
+    );
 }
 
 #[test]
@@ -136,7 +144,7 @@ fn the_head_beyond_the_ceiling_is_refused_not_stored_and_not_relayed() {
             })] if *refused_author == author(REFERENCE_SEED)
                 && *refused_entity == name(STATE)
                 && *refused_heads == 3
-                && *refused_max == 2
+                && refused_max.get() == 2
         ),
         "refus TooManyHeads attendu, obtenu {:?}",
         output.ingestions
@@ -323,4 +331,202 @@ fn an_operation_already_stored_is_already_present_even_at_the_ceiling() {
     assert!(again.actions.is_empty());
     assert_eq!(stored(engine.store()), 2);
     assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 0);
+}
+
+#[test]
+fn receiving_the_current_head_again_at_the_ceiling_is_already_present() {
+    let mut engine = node_with_max(1);
+    let op = root(REFERENCE_SEED, STATE, 1, 1);
+    let id = inserted_id(&receive(&mut engine, &op, REFERENCE_SEED));
+    let again = receive(&mut engine, &op, REFERENCE_SEED);
+    assert_eq!(again.ingestions, vec![Ingestion::AlreadyPresent(id)]);
+    assert!(again.actions.is_empty());
+    assert_eq!(stored(engine.store()), 1);
+    assert_eq!(heads(&engine, STATE), vec![id]);
+}
+
+#[test]
+fn an_out_of_order_chain_waits_for_its_parent_instead_of_hitting_the_ceiling() {
+    let mut engine = node_with_max(1);
+    let first = root(REFERENCE_SEED, STATE, 1, 1);
+    let second = child(REFERENCE_SEED, STATE, 2, vec![op_id(&first)], 2);
+    let third = child(REFERENCE_SEED, STATE, 3, vec![op_id(&second)], 3);
+    let first_id = inserted_id(&receive(&mut engine, &first, REFERENCE_SEED));
+
+    let waiting = receive(&mut engine, &third, REFERENCE_SEED);
+    assert_eq!(
+        waiting.ingestions,
+        vec![Ingestion::AwaitingParents {
+            id: op_id(&third),
+            missing: vec![op_id(&second)],
+        }]
+    );
+    assert_eq!(stored(engine.store()), 1);
+    assert_eq!(heads(&engine, STATE), vec![first_id]);
+
+    let arrival = receive(&mut engine, &second, REFERENCE_SEED);
+    assert_eq!(
+        arrival.ingestions,
+        vec![
+            Ingestion::Inserted(op_id(&second)),
+            Ingestion::Inserted(op_id(&third)),
+        ]
+    );
+    assert_eq!(stored(engine.store()), 3);
+    assert_eq!(heads(&engine, STATE), vec![op_id(&third)]);
+}
+
+#[test]
+fn a_foreign_parent_is_refused_before_the_ceiling_without_equivocation() {
+    let mut engine = node_with_max(1);
+    let head = inserted_id(&receive(
+        &mut engine,
+        &root(REFERENCE_SEED, STATE, 1, 1),
+        REFERENCE_SEED,
+    ));
+    let foreign = root(REFERENCE_SEED, OTHER_STATE, 2, 2);
+    let foreign_id = inserted_id(&receive(&mut engine, &foreign, REFERENCE_SEED));
+    let citing = child(REFERENCE_SEED, STATE, 3, vec![foreign_id], 3);
+
+    let output = receive(&mut engine, &citing, REFERENCE_SEED);
+    assert_eq!(
+        output.ingestions,
+        vec![Ingestion::Refused(Refusal::ForeignParent {
+            parent: foreign_id,
+            entity: name(STATE),
+        })]
+    );
+    assert!(output.actions.is_empty());
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 0);
+    assert_eq!(stored(engine.store()), 2);
+    assert_eq!(heads(&engine, STATE), vec![head]);
+}
+
+#[test]
+fn a_pending_operation_is_refused_at_the_ceiling_when_its_parent_arrives() {
+    let mut engine = node_with_max(1);
+    inserted_id(&receive(
+        &mut engine,
+        &root(REFERENCE_SEED, STATE, 1, 1),
+        REFERENCE_SEED,
+    ));
+    let parent = root(OTHER_SEED, STATE, 2, 2);
+    let parent_id = op_id(&parent);
+    let waiting = child(REFERENCE_SEED, STATE, 3, vec![parent_id], 3);
+    let waiting_output = receive(&mut engine, &waiting, REFERENCE_SEED);
+    assert_eq!(
+        waiting_output.ingestions,
+        vec![Ingestion::AwaitingParents {
+            id: op_id(&waiting),
+            missing: vec![parent_id],
+        }]
+    );
+
+    let arrival = receive(&mut engine, &parent, OTHER_SEED);
+    assert_eq!(arrival.ingestions.len(), 2);
+    assert!(matches!(
+        arrival.ingestions.first(),
+        Some(Ingestion::Inserted(id)) if *id == parent_id
+    ));
+    assert!(matches!(
+        arrival.ingestions.get(1),
+        Some(Ingestion::Refused(Refusal::TooManyHeads { .. }))
+    ));
+    assert_eq!(stored(engine.store()), 2);
+    assert!(Store::get(engine.store(), &op_id(&waiting))
+        .expect("lecture")
+        .is_none());
+    assert_eq!(heads(&engine, STATE).len(), 2);
+}
+
+#[test]
+fn a_pending_operation_emits_its_equivocation_when_settle_refuses_it_at_the_ceiling() {
+    let mut engine = node_with_max(1);
+    let shared = root(OTHER_SEED, STATE, 1, 1);
+    let shared_id = inserted_id(&receive(&mut engine, &shared, OTHER_SEED));
+    let first = child(REFERENCE_SEED, STATE, 2, vec![shared_id], 1);
+    inserted_id(&receive(&mut engine, &first, REFERENCE_SEED));
+    let missing = child(OTHER_SEED, STATE, 3, vec![shared_id], 3);
+    let missing_id = op_id(&missing);
+    let waiting = child(REFERENCE_SEED, STATE, 4, vec![shared_id, missing_id], 2);
+    let waiting_output = receive(&mut engine, &waiting, REFERENCE_SEED);
+    assert_eq!(
+        waiting_output.ingestions,
+        vec![Ingestion::AwaitingParents {
+            id: op_id(&waiting),
+            missing: vec![missing_id],
+        }]
+    );
+
+    let arrival = receive(&mut engine, &missing, OTHER_SEED);
+    assert_eq!(arrival.ingestions.len(), 2);
+    assert!(matches!(
+        arrival.ingestions.first(),
+        Some(Ingestion::Inserted(id)) if *id == missing_id
+    ));
+    assert!(matches!(
+        arrival.ingestions.get(1),
+        Some(Ingestion::Refused(Refusal::TooManyHeads { .. }))
+    ));
+    let proofs: Vec<_> = arrival
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Equivocation(proof) => Some(proof),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(proofs.len(), 1);
+    assert_eq!(proofs.first().map(|proof| proof.verify()), Some(Ok(())));
+    assert!(
+        proofs
+            .first()
+            .is_some_and(|proof| proof.op_a() == &waiting || proof.op_b() == &waiting),
+        "la preuve doit porter l'opération ré-ingérée"
+    );
+    assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 1);
+    assert_eq!(stored(engine.store()), 3);
+    assert!(Store::get(engine.store(), &op_id(&waiting))
+        .expect("lecture")
+        .is_none());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn the_number_of_heads_of_one_author_never_exceeds_the_ceiling(
+        max in 1usize..=4,
+        plans in prop::collection::vec(
+            (0u8..3, prop::collection::vec(0usize..8, 0..=2)),
+            0..=12,
+        ),
+    ) {
+        let mut engine = node_with_max(max);
+        for (index, (payload, picks)) in plans.into_iter().enumerate() {
+            let offset = u64::try_from(index).expect("petit") + 1;
+            let current = heads(&engine, STATE);
+            let parents = if current.is_empty() || picks.is_empty() {
+                Vec::new()
+            } else {
+                picks
+                    .iter()
+                    .map(|pick| current[pick % current.len()])
+                    .collect()
+            };
+            let op = child(REFERENCE_SEED, STATE, offset, parents, payload);
+            receive(&mut engine, &op, REFERENCE_SEED);
+            let owned = heads(&engine, STATE)
+                .into_iter()
+                .filter(|id| {
+                    engine
+                        .store()
+                        .get(id)
+                        .expect("lecture")
+                        .is_some_and(|held| held.op().author() == author(REFERENCE_SEED))
+                })
+                .count();
+            prop_assert!(owned <= max, "graine {index}: {owned} têtes pour un plafond de {max}");
+        }
+    }
 }

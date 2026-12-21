@@ -202,17 +202,7 @@ impl Simulation {
         nodes: usize,
         administrator: usize,
     ) -> Result<Self, SimError> {
-        if administrator >= nodes {
-            return Err(SimError::NoSuchNode(administrator));
-        }
-        Self::build(
-            seed,
-            nodes,
-            Some(administrator),
-            EngineConfig::default(),
-            &[],
-            None,
-        )
+        Self::with_administrator_and_config(seed, nodes, administrator, EngineConfig::default())
     }
 
     /// Comme [`Simulation::with_administrator`], avec les réglages `config` pour chaque moteur.

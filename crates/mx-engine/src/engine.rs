@@ -177,6 +177,12 @@ impl TryFrom<usize> for MaxHeadsPerAuthor {
     }
 }
 
+impl core::fmt::Display for MaxHeadsPerAuthor {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
 /// Réglages du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -403,7 +409,7 @@ pub enum Refusal {
         author: PublicKey,
         entity: EntityName,
         heads: usize,
-        max: usize,
+        max: MaxHeadsPerAuthor,
     },
     #[error("mutation refusée : {0}")]
     Mutation(#[from] MutationError),
@@ -1704,22 +1710,39 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
             Ok(admitted) => admitted,
             Err(refusal) => return Ok(Ingestion::Refused(refusal)),
         };
-        if let Some(heads) = self.head_count_above_ceiling(&verified)? {
-            let author = verified.op().author();
-            let entity = verified.op().id().clone();
-            let max = self.config.max_heads_per_author.get();
-            self.note_equivocation(&verified, &entity, author, actions)?;
-            return Ok(Ingestion::Refused(Refusal::TooManyHeads {
-                author,
-                entity,
-                heads,
-                max,
-            }));
-        }
         let id = verified.id();
         let entity = verified.op().id().clone();
         let author = verified.op().author();
         let class = verified.op().class();
+        if class == DataClass::State
+            && entity.cell() != RESERVED_CELL
+            && self.store.get(&id)?.is_none()
+        {
+            match self.parent_blocker(&verified)? {
+                Some(ParentBlocker::Missing(missing)) => {
+                    return self.wait_for_parents(verified, missing, origin, now);
+                }
+                Some(ParentBlocker::Foreign(parent)) => {
+                    return Ok(Ingestion::Refused(Refusal::ForeignParent {
+                        parent,
+                        entity,
+                    }));
+                }
+                None => {
+                    let heads = self.author_heads_after_insertion(&verified)?;
+                    let max = self.config.max_heads_per_author;
+                    if heads > max.get() {
+                        self.note_equivocation(&verified, &entity, author, actions)?;
+                        return Ok(Ingestion::Refused(Refusal::TooManyHeads {
+                            author,
+                            entity,
+                            heads,
+                            max,
+                        }));
+                    }
+                }
+            }
+        }
         let merging = is_merged(&entity);
         if merging {
             actions.extend(self.merged.load(&self.store, &self.registry, &entity)?);
@@ -1839,17 +1862,27 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
         Ok(())
     }
 
-    fn head_count_above_ceiling(
-        &self,
-        verified: &VerifiedOp,
-    ) -> Result<Option<usize>, EngineError> {
+    fn parent_blocker(&self, verified: &VerifiedOp) -> Result<Option<ParentBlocker>, EngineError> {
         let op = verified.op();
-        if op.class() != DataClass::State || op.id().cell() == RESERVED_CELL {
-            return Ok(None);
+        let mut missing = Vec::new();
+        for parent in op.parents() {
+            match self.store.get(parent)? {
+                None => missing.push(*parent),
+                Some(found) if found.op().id() != op.id() => {
+                    return Ok(Some(ParentBlocker::Foreign(*parent)));
+                }
+                Some(_) => {}
+            }
         }
-        if self.store.get(&verified.id())?.is_some() {
-            return Ok(None);
+        if missing.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(ParentBlocker::Missing(missing)))
         }
+    }
+
+    fn author_heads_after_insertion(&self, verified: &VerifiedOp) -> Result<usize, EngineError> {
+        let op = verified.op();
         let mut heads = 1usize;
         for head in self.store.heads(op.id())? {
             if op.parents().contains(&head) {
@@ -1863,11 +1896,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, Q
                 heads = heads.saturating_add(1);
             }
         }
-        if heads > self.config.max_heads_per_author.get() {
-            Ok(Some(heads))
-        } else {
-            Ok(None)
-        }
+        Ok(heads)
     }
 
     fn admit(&self, verified: &VerifiedOp, now: UnixMillis) -> Result<Admitted, Refusal> {
@@ -1954,6 +1983,11 @@ struct Admitted {
     clock: Hlc,
     beyond_pull_cap: bool,
     registry: Option<RegistryUpdate>,
+}
+
+enum ParentBlocker {
+    Missing(Vec<OpId>),
+    Foreign(OpId),
 }
 
 fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineError> {
