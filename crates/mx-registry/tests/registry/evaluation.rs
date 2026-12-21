@@ -6,7 +6,7 @@ use mx_crypto::KeyError;
 use mx_registry::{Registry, RegistryError};
 
 #[test]
-fn a_revocation_counts_even_when_its_author_is_revoked() {
+fn a_terrain_revocation_by_a_revoked_author_does_not_count() {
     let mut registry = registry();
     registry
         .admit(&enrolment(NODE).signed_by(ADMIN_A))
@@ -17,7 +17,10 @@ fn a_revocation_counts_even_when_its_author_is_revoked() {
     registry
         .admit(&revocation(NODE, 500).signed_by(ADMIN_B))
         .expect("révocation de NODE par B, révoqué");
-    assert!(authorized(&registry, NODE, 500));
+    assert!(authorized(&registry, NODE, 501));
+    registry
+        .admit(&revocation(NODE, 500).signed_by(ADMIN_A))
+        .expect("révocation de NODE par A");
     assert!(!authorized(&registry, NODE, 501));
 }
 

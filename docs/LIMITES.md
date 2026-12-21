@@ -250,12 +250,13 @@ chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
    sont un signal ; l'exposer en métrique, voire en preuve transmissible pour révocation.
 3. Quota de têtes par auteur et par entité dans `mx-dag` (tranche 3).
 
-**Statut (revue post-T3, 2026-12-14 ; complété par D-159, D-175 et D-177) : cadrée pour T5b.**
-Modèle asymétrique sans FROST avec 3 verrous convergents (`k_admin`, horizon profond `Δ`, quota
-`R_max` par tranches HLC fixes, invalidation sans circularité des opérations terrain post-horizon
-d'un admin révoqué au seuil `k_admin`, y compris ACL) + preuve auto-portante et plafond de têtes
-(`#89`, D-177). Limite de déploiement (D-159) : `k = 2` gardiens hors auteur exige au moins 3
-nœuds ; sous ce seuil, la garde et la propagation de révocation redeviennent *best-effort*.
+**Statut (revue post-T3, 2026-12-14 ; complété par D-159, D-175 et D-177) : mise en œuvre en 5b.**
+Seuil `k_admin`, trois verrous convergents (`k_admin`, horizon profond `Δ`, quota `R_max` par
+tranches HLC fixes, invalidation sans circularité des opérations terrain post-horizon d'un admin
+révoqué au seuil `k_admin`, y compris ACL) et trame `05` étendue livrés par `#90` ; preuve
+auto-portante et plafond de têtes (`#89`, D-177). Limite de déploiement (D-159) : `k = 2`
+gardiens hors auteur exige au moins 3 nœuds ; sous ce seuil, la garde et la propagation de
+révocation redeviennent *best-effort*.
 
 ## L-4 : plafond de dérive HLC et partitions longues
 

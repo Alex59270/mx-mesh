@@ -11,7 +11,7 @@ use super::support::{
 use mx_core::{EntityName, EntityPrefixError, Hlc, NameError, Priority, Value, VerifiedOp};
 use mx_crypto::KeyError;
 use mx_ports::AccessPolicy;
-use mx_registry::{Registry, RegistryChange, RegistryError};
+use mx_registry::{Registry, RegistryError};
 use proptest::prelude::*;
 
 fn entity(text: &str) -> EntityName {
@@ -654,7 +654,10 @@ fn apply_signals_an_acl_retraction_horizon_appearing_or_lowering() {
     let grant = registry
         .validate(&acl_grant(NODE, "c42").signed_by(ADMIN_A))
         .expect("octroi valide");
-    assert_eq!(registry.apply(grant), RegistryChange::None);
+    let grant_change = registry.apply(grant);
+    assert!(!grant_change.is_empty());
+    assert!(grant_change.acl_targets.contains(&NODE.public()));
+    assert!(grant_change.keys.is_empty());
 
     let first = registry
         .validate(
@@ -663,10 +666,9 @@ fn apply_signals_an_acl_retraction_horizon_appearing_or_lowering() {
                 .signed_by(ADMIN_A),
         )
         .expect("retrait valide");
-    assert_eq!(
-        registry.apply(first),
-        RegistryChange::AclRetracted(NODE.public())
-    );
+    let first_change = registry.apply(first);
+    assert!(first_change.acl_targets.contains(&NODE.public()));
+    assert!(first_change.keys.is_empty());
     let replay = registry
         .validate(
             &acl_retraction(NODE, "c42", 500)
@@ -674,7 +676,7 @@ fn apply_signals_an_acl_retraction_horizon_appearing_or_lowering() {
                 .signed_by(ADMIN_A),
         )
         .expect("rejeu valide");
-    assert_eq!(registry.apply(replay), RegistryChange::None);
+    assert!(registry.apply(replay).is_empty());
     let higher = registry
         .validate(
             &acl_retraction(NODE, "c42", 700)
@@ -682,7 +684,7 @@ fn apply_signals_an_acl_retraction_horizon_appearing_or_lowering() {
                 .signed_by(ADMIN_A),
         )
         .expect("retrait plus haut");
-    assert_eq!(registry.apply(higher), RegistryChange::None);
+    assert!(registry.apply(higher).is_empty());
     let lower = registry
         .validate(
             &acl_retraction(NODE, "c42", 300)
@@ -690,17 +692,13 @@ fn apply_signals_an_acl_retraction_horizon_appearing_or_lowering() {
                 .signed_by(ADMIN_A),
         )
         .expect("retrait plus bas");
-    assert_eq!(
-        registry.apply(lower),
-        RegistryChange::AclRetracted(NODE.public())
-    );
+    let lower_change = registry.apply(lower);
+    assert!(lower_change.acl_targets.contains(&NODE.public()));
     let key_revocation = registry
         .validate(&revocation(NODE, 100).at(1_003).signed_by(ADMIN_A))
         .expect("révocation valide");
-    assert_eq!(
-        registry.apply(key_revocation),
-        RegistryChange::KeyRevoked(NODE.public())
-    );
+    let key_change = registry.apply(key_revocation);
+    assert!(key_change.keys.contains(&NODE.public()));
 }
 
 fn built(ops: &[VerifiedOp]) -> Registry {

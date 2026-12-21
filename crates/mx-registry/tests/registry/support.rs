@@ -13,6 +13,14 @@ pub(crate) const ADMIN_B: Key = Key(
     0xa2,
     "65e8f9b0bc6eae124169f0576f97362d295a8cf5f770b45e14357ce647d33eec",
 );
+pub(crate) const ADMIN_C: Key = Key(
+    0xa3,
+    "acf12b4acc1c660a8326aed34039efb728a5e496488240f50a932ab7aba51751",
+);
+pub(crate) const ADMIN_D: Key = Key(
+    0xa4,
+    "a0a0c227d8a1254393590789c18060efeaa0937196a6b7bdb7061841907975a7",
+);
 pub(crate) const NODE: Key = Key(
     0x01,
     "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
@@ -24,6 +32,14 @@ pub(crate) const OTHER_NODE: Key = Key(
 pub(crate) const OUTSIDER: Key = Key(
     0xee,
     "814722de71c5b14e748dff322ae7f7c415cee558766495292cd6c4c0a6a9df28",
+);
+pub(crate) const NODE_C: Key = Key(
+    0x03,
+    "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+);
+pub(crate) const NODE_D: Key = Key(
+    0x04,
+    "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
 );
 
 /// Les huit points d'ordre faible d'Ed25519.
@@ -39,7 +55,7 @@ pub(crate) const WEAK_KEYS: [&str; 8] = [
 ];
 
 /// Graine et clé publique en hexadécimal.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Key(pub(crate) u8, pub(crate) &'static str);
 
 impl Key {
@@ -190,6 +206,13 @@ pub(crate) fn acl_retraction_of(key: &PublicKey, prefix: &str, horizon: u64) -> 
 impl Draft {
     pub(crate) fn at(self, hlc: u64) -> Self {
         Self { hlc, ..self }
+    }
+
+    pub(crate) fn at_hlc(self, hlc: Hlc) -> Self {
+        Self {
+            hlc: hlc.to_raw(),
+            ..self
+        }
     }
 
     /// Scellée par `author`, ouverte par `mx-crypto`.

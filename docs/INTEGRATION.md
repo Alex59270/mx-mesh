@@ -429,6 +429,25 @@ hors `_mx` et `order`.
   détient les octrois et retraits. Un nœud qui attend l'état ACL sous partition reste
   *fail-closed* (aucune écriture) jusqu'à réception de l'octroi.
 
+### Seuil d'administration (`k_admin`, D-135, D-175)
+
+La configuration du registre (`mx_registry::RegistryConfig`, passée par `Registry::with_config`,
+ou par défaut `RegistryConfig::for_anchor(|ancre|)`) fixe le seuil `k_admin` : 2 dès 3 clés
+d'ancre, 1 pour 1 ou 2 clés, borné à `1..=ancre.len()` (`RegistryError::InvalidAdminThreshold`
+sinon). Une révocation de clé d'administration exige `k_admin` administrateurs distincts ; son
+horizon effectif est le `k_admin`-ième plus petit, et toute révocation signée par une clé de
+l'ancre compte pour atteindre ce seuil (deux groupes qui se révoquent mutuellement tombent tous
+deux). Une fois un administrateur révoqué à `t_vol`, ses enrôlements, révocations, octrois et
+retraits ACL visant des nœuds terrain sont invalidés pour `hlc > t_vol` (ou tous si `t_vol == 0`).
+
+Deux verrous convergents s'appliquent aux révocations de nœuds terrain et aux retraits ACL : un
+horizon profond (`horizon == 0` ou `op_hlc - horizon > Δ`, défaut `Δ = 24 h`) et un quota
+anti-rafale (`R_max = 3` cibles terrain distinctes par administrateur et tranche HLC fixe de
+`1 h`, les cibles étant triées par `(hlc_op, cible)`) exigent `k_admin` administrateurs valides
+distincts. Le moteur recalcule les entités affectées (immédiat hors classe 0, étalé par
+`max_recalc_per_tick` en classe 0), met à jour la garde (`Action::Unsecured` si un gardien perd
+son autorisation) et son filtre de relais dès que le seuil est franchi.
+
 ### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)
 
 Le format d'enveloppe v1 **ne chiffre pas** le contenu ni les en-têtes. Sur un lien nu, un

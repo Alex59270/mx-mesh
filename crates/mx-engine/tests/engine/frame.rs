@@ -10,7 +10,8 @@ use mx_ports::{Frame, Signer};
 
 use crate::hex::block;
 use crate::support::{
-    name, reference_obs, registry_enrolling_with_expiry, sealed, REFERENCE_NAME, REFERENCE_SEED,
+    name, reference_obs, registry_enrolling, registry_enrolling_with_expiry, revocation_op, sealed,
+    verified, ADMIN_SEED, REFERENCE_NAME, REFERENCE_SEED,
 };
 
 #[test]
@@ -326,8 +327,7 @@ fn a_request_exposes_its_sorted_references_and_fits_a_budget_of_exactly_its_size
 }
 
 fn reference_fingerprint() -> mx_registry::RegistryFingerprint {
-    crate::support::registry_enrolling(&[crate::support::signer(REFERENCE_SEED).public_key()])
-        .fingerprint()
+    registry_enrolling(&[crate::support::signer(REFERENCE_SEED).public_key()]).fingerprint()
 }
 
 #[test]
@@ -353,6 +353,27 @@ fn the_expiring_registry_fingerprint_frame_of_the_document_is_encoded_and_decode
     )
     .fingerprint();
     let bytes = block("trame-empreinte-registre-expirant");
+    assert_eq!(bytes.len(), 35);
+    assert_eq!(
+        encode_registry_fingerprint_frame(&fingerprint, 200).map(|frame| frame.bytes),
+        Ok(bytes.clone())
+    );
+    assert_eq!(
+        decode_frame(&Frame { bytes }),
+        Ok(FrameBody::RegistryFingerprint(fingerprint))
+    );
+}
+
+#[test]
+fn the_revoked_registry_fingerprint_frame_of_the_document_is_encoded_and_decoded() {
+    let target = crate::support::signer(REFERENCE_SEED).public_key();
+    let mut registry = registry_enrolling(&[target]);
+    let revocation = revocation_op(&target, 500, 1_000, Vec::new());
+    registry
+        .admit(&verified(&revocation, ADMIN_SEED))
+        .expect("révocation valide");
+    let fingerprint = registry.fingerprint();
+    let bytes = block("trame-empreinte-registre-revocation");
     assert_eq!(bytes.len(), 35);
     assert_eq!(
         encode_registry_fingerprint_frame(&fingerprint, 200).map(|frame| frame.bytes),
