@@ -2214,7 +2214,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-100 : la porte de D-099 est optionnelle ; relecteurs inchangés
 
-- **Statut** : acceptée (2026-12-07)
+- **Statut** : acceptée (2026-12-07) ; amendée temporairement par D-173
 - **Contexte** : la porte brouillon / prêt de D-099 et l'exigence d'un relecteur d'un autre modèle
   ralentissent l'avancée du projet ; dev-tdd et les relecteurs tournent sur sonnet, et des
   relecteurs opus ajouteraient de la latence.
@@ -3938,24 +3938,27 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-173 : essai de relecture croisée multi-modèles maintenu pour la tranche 5b
 
 - **Statut** : acceptée (2026-12-21, clôture de la tranche 5 et cadrage 5b, choix de
-  l'utilisateur) ; complète D-109
-- **Contexte** : `CLAUDE.md` et `AGENTS.md` fixaient la relecture (`code-review`, axes Standards
-  et Spec) en Sonnet seul. En fin de tranche 5 (PR #303 à #323), un essai de relecture croisée
-  multi-modèles (relecteur d'un autre fournisseur/modèle que `dev-tdd`, notamment DeepSeek et
-  Antigravity) a été mené avec succès et a relevé des défauts réels sans ralentir la tranche.
+  l'utilisateur) ; amende temporairement D-100 ; complète D-109
+- **Contexte** : D-100, `CLAUDE.md` et `AGENTS.md` fixaient la relecture (`code-review`, axes
+  Standards et Spec) en Sonnet seul (avec relecture croisée optionnelle). En fin de tranche 5
+  (PR #303 à #323), un essai de relecture croisée multi-modèles (relecteur d'un autre
+  fournisseur/modèle que `dev-tdd`, notamment DeepSeek et Antigravity) a été mené avec succès et
+  a relevé des défauts réels sans ralentir la tranche.
 - **Décision** :
   - l'essai de **relecture croisée** est maintenu pour toute la durée de la tranche **5b** : sur
     chaque pull request, les deux axes de `code-review` (Standards et Spec) sont relus par un
     agent d'un fournisseur ou modèle distinct de celui qui a écrit la PR ;
-  - cette règle vaut dérogation temporaire à la règle « relecture en Sonnet seul » de `CLAUDE.md`
-    et `AGENTS.md` ; les exigences de D-109 et D-122 (verdict posté en commentaire avec le SHA
-    relu, deux axes séparés, contrôle `git -C <arbre relu> status --porcelain`) restent intactes ;
+  - cette règle amende temporairement D-100 (« relecteurs sur sonnet, relecture croisée
+    optionnelle ») dans `CLAUDE.md` (inclus par `AGENTS.md`) ; les exigences de D-109 et D-122
+    (verdict posté en commentaire avec le SHA relu, deux axes séparés, contrôle
+    `git -C <arbre relu> status --porcelain`) restent intactes ;
   - le maintien définitif ou le retour à Sonnet seul sera tranché au `/retro` de fin de tranche
     5b.
 - **Alternatives écartées** : revenir à Sonnet seul dès la 5b ; rendre la relecture croisée
   définitive sans bilan de fin de tranche ; relâcher la séparation des deux axes.
-- **Conséquences** : `CLAUDE.md`, `AGENTS.md` et `GLOSSARY.md` (« Relecture croisée ») sont mis à
-  jour ; l'essai de parallélisme sur un même crate (modules distincts, 2026-12-20) reste distinct.
+- **Conséquences** : `CLAUDE.md` (propagé à `AGENTS.md` par inclusion) et `GLOSSARY.md`
+  (« Relecture croisée ») sont mis à jour ; l'essai de parallélisme sur un même crate (modules
+  distincts, 2026-12-20) reste distinct.
 
 ## D-174 : contrôle d'accès par préfixe (`AccessPolicy`) en 5b : écriture seule, `_mx` *fail-closed* et retrait à horizon
 
@@ -3981,8 +3984,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     théâtre, `"c42"`, `"c42/state"`, `"c42/state/track"`, `"c42/state/track/7f3a"`), correspondance
     par segments complets sans wildcard (`/t1/c4` ne correspond pas à `/t1/c42`), jamais `_mx` ni
     `order`. La clé cible de 32 o reste dans le contenu (anti-collision 64 bits). En forme 3 nom
-    complet (pire cas théâtre 8 o), un retrait ACL pèse `181 + len(préfixe)` o (tient dans 196 o
-    pour un préfixe relatif ≤ 15 o ; les préfixes d'entité plus longs passent en `ShortNameId` ou
+    complet (pire cas théâtre 8 o), un retrait ACL pèse `180 + len(préfixe)` o (tient dans 196 o
+    pour un préfixe relatif ≤ 16 o ; les préfixes d'entité plus longs passent en `ShortNameId` ou
     en palier 2) ;
   - **recalcul et portée** : un retrait de préfixe ACL déclenche le même recalcul CRDT étalé
     (D-162) et le même filtre de relais (D-138) que la révocation de clé. `AccessPolicy` ne porte
@@ -4046,7 +4049,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - un enrôlement `_mx` accepte une clé CBOR optionnelle `3: expires_at` (`uint`, HLC brut) :
     `{0: 0, 2: cible}` (sans expiration, 0 o ajouté) ou `{0: 0, 2: cible, 3: expires_at}` (+10 o,
-    environ 174 o en forme 3, tient dans 196 o) ;
+    172 à 178 o en forme 3 selon la longueur du théâtre, tient dans 196 o) ;
   - **règle de fusion par union** : une clé de nœud est autorisée à `hlc` (hors révocation) s'il
     existe au moins un enrôlement valide (auteur non révoqué à l'HLC de l'enrôlement) sans
     `expires_at` ou tel que `hlc <= expires_at`. Plusieurs enrôlements d'une même clé se fusionnent
