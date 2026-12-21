@@ -92,28 +92,26 @@ fn applied(
 fn applying_a_revocation_names_the_key_only_when_its_horizon_drops() {
     use super::support::{enrolment_of, revocation_of};
     use mx_core::Hlc;
-    use mx_registry::RegistryChange;
 
     let mut registry = registry();
+    let enrolled = applied(&mut registry, enrolment_of(&NODE.public()));
+    assert!(!enrolled.is_empty());
+    assert!(enrolled.keys.contains(&NODE.public()));
+    assert!(enrolled.revocation_cutoffs.is_empty());
+    let first = applied(&mut registry, revocation_of(&NODE.public(), 500));
+    assert!(!first.is_empty());
+    assert!(first.keys.contains(&NODE.public()));
     assert_eq!(
-        applied(&mut registry, enrolment_of(&NODE.public())),
-        RegistryChange::None
+        first.revocation_cutoffs.get(&NODE.public()),
+        Some(&Hlc::from_raw(500))
     );
+    assert!(applied(&mut registry, revocation_of(&NODE.public(), 500)).is_empty());
+    assert!(applied(&mut registry, revocation_of(&NODE.public(), 800)).is_empty());
+    let lowered = applied(&mut registry, revocation_of(&NODE.public(), 100));
+    assert!(lowered.keys.contains(&NODE.public()));
     assert_eq!(
-        applied(&mut registry, revocation_of(&NODE.public(), 500)),
-        RegistryChange::KeyRevoked(NODE.public())
-    );
-    assert_eq!(
-        applied(&mut registry, revocation_of(&NODE.public(), 500)),
-        RegistryChange::None
-    );
-    assert_eq!(
-        applied(&mut registry, revocation_of(&NODE.public(), 800)),
-        RegistryChange::None
-    );
-    assert_eq!(
-        applied(&mut registry, revocation_of(&NODE.public(), 100)),
-        RegistryChange::KeyRevoked(NODE.public())
+        lowered.revocation_cutoffs.get(&NODE.public()),
+        Some(&Hlc::from_raw(100))
     );
     assert!(registry.is_revoked_at(&NODE.public(), Hlc::from_raw(101)));
     assert!(!registry.is_revoked_at(&NODE.public(), Hlc::from_raw(100)));

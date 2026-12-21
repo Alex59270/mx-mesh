@@ -7,8 +7,8 @@ use mx_crypto::{open, seal, Ed25519Signer};
 use mx_registry::{Registry, RegistryFingerprint};
 
 use super::support::{
-    enrolment, enrolment_expiring, public_key, registry, revocation, ADMIN_A, ADMIN_B, NODE,
-    OTHER_NODE,
+    enrolment, enrolment_expiring, public_key, registry, revocation, revocation_of, ADMIN_A,
+    ADMIN_B, ADMIN_C, NODE, OTHER_NODE,
 };
 
 const FORMAT: &str = include_str!("../../../../docs/FORMAT.md");
@@ -97,6 +97,34 @@ fn reference_with_expiry() -> Registry {
     let mut registry = Registry::new("t1", [ADMIN_A.public()]).expect("théâtre");
     registry.admit(&verified).expect("admission");
     registry
+}
+
+fn reference_with_revocation() -> Registry {
+    let admin = Ed25519Signer::from_seed([0xa1; 32]);
+    let target = public_key("ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c");
+    let (name, payload) =
+        mx_registry::revocation("t1", &target, Hlc::from_raw(500)).expect("révocation");
+    let op = Operation::new(
+        name,
+        Vec::new(),
+        Hlc::from_raw(1_000),
+        ADMIN_A.public(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("opération valide");
+    let verified = open(seal(&op, &admin).expect("signature")).expect("ouverture");
+    let mut registry = reference();
+    registry.admit(&verified).expect("admission");
+    registry
+}
+
+#[test]
+fn the_fingerprint_of_the_reference_registry_with_revocation_is_the_committed_vector() {
+    assert_eq!(
+        reference_with_revocation().fingerprint(),
+        format_fingerprint("trame-empreinte-registre-revocation")
+    );
 }
 
 #[test]
@@ -247,11 +275,77 @@ fn the_fingerprint_covers_the_anchor_order_the_enrolment_author_and_its_hlc() {
 }
 
 #[test]
+fn the_fingerprint_changes_on_a_partial_administration_revocation_vote() {
+    let three_admins = || {
+        Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public(), ADMIN_C.public()])
+            .expect("théâtre valide")
+    };
+    let base = {
+        let mut registry = three_admins();
+        registry
+            .admit(&enrolment(NODE).signed_by(ADMIN_A))
+            .expect("enrôlement valide");
+        registry
+    };
+    let voted = |author: super::support::Key, hlc: u64, horizon: u64| {
+        let mut registry = base.clone();
+        registry
+            .admit(
+                &revocation_of(&ADMIN_C.public(), horizon)
+                    .at(hlc)
+                    .signed_by(author),
+            )
+            .expect("vote valide");
+        registry
+    };
+    let by_a = voted(ADMIN_A, 1_000, 500);
+    let by_b = voted(ADMIN_B, 1_000, 500);
+    let other_hlc = voted(ADMIN_A, 1_001, 500);
+    let other_horizon = voted(ADMIN_A, 1_000, 400);
+    for registry in [&by_a, &by_b, &other_hlc, &other_horizon] {
+        assert_eq!(registry.revocation_horizon(&ADMIN_C.public()), None);
+    }
+    let fingerprints = [
+        base.fingerprint(),
+        by_a.fingerprint(),
+        by_b.fingerprint(),
+        other_hlc.fingerprint(),
+        other_horizon.fingerprint(),
+    ];
+    for (index, first) in fingerprints.iter().enumerate() {
+        for second in fingerprints.iter().skip(index + 1) {
+            assert_ne!(first, second, "vote partiel {index} et un autre");
+        }
+    }
+}
+
+#[test]
+fn the_fingerprint_changes_on_a_partial_deep_revocation_vote() {
+    let deep_op = Hlc::from_raw(200_000_000_u64 << 16);
+    let deep_horizon = Hlc::from_raw((200_000_000_u64 - 86_400_001) << 16);
+    let mut base = Registry::new("t1", [ADMIN_A.public(), ADMIN_B.public(), ADMIN_C.public()])
+        .expect("théâtre valide");
+    base.admit(&enrolment(NODE).signed_by(ADMIN_A))
+        .expect("enrôlement valide");
+    let mut voted = base.clone();
+    voted
+        .admit(
+            &revocation_of(&NODE.public(), deep_horizon.to_raw())
+                .at(deep_op.to_raw())
+                .signed_by(ADMIN_A),
+        )
+        .expect("vote valide");
+    assert_eq!(voted.revocation_horizon(&NODE.public()), None);
+    assert_ne!(base.fingerprint(), voted.fingerprint());
+}
+
+#[test]
 fn the_fingerprint_prose_of_the_document_matches_the_committed_blocks() {
     let joined = FORMAT.split_whitespace().collect::<Vec<_>>().join(" ");
     for tag in [
         "trame-empreinte-registre",
         "trame-empreinte-registre-expirant",
+        "trame-empreinte-registre-revocation",
     ] {
         let fingerprint = format_fingerprint(tag);
         let hex: String = fingerprint

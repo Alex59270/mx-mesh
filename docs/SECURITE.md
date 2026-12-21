@@ -52,8 +52,11 @@ que mx fait, ce qui est reporté.
   révocation d'ancre compte pour atteindre `k_admin` sur un admin ; une fois révoqué à `t_vol`,
   ses opérations `_mx` visant des nœuds terrain (enrôlements, révocations, ACL) postérieures à
   `t_vol` sont invalidées selon D-028/D-074.
-- **Reporté.** Implémentation du seuil `k_admin` et des trois verrous (`#90`, tranche 5b, D-175).
-- **Statut.** Parade spécifiée (D-135, D-175), implémentation en tranche 5b (`#90`, D-161).
+- **Mise en œuvre.** Tranche 5b (`#90`, D-175) : `RegistryConfig` (`k_admin`, Δ, `R_max`,
+  fenêtre), enregistrements complets `(cible, auteur, op_hlc, horizon)`, verrous convergents sur
+  les clés et les ACL, invalidation des opérations terrain d'un admin révoqué et empreinte `05`
+  étendue aux votes partiels.
+- **Statut.** Traitée en tranche 5b (`#90`, D-175) ; la limite de déploiement L-3 (D-159) reste.
 
 ## M-4 : signature Ed25519 malléable ou d'ordre faible (R-4 ; D-079, D-083, L-8)
 

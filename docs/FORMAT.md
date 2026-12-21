@@ -761,12 +761,13 @@ croissant des octets ; les enrôlements sont un `array` de `array(3)` `[clé enr
 auteur bstr(32), HLC uint]` sans expiration ou de `array(4)` `[clé enrôlée bstr(32), auteur
 bstr(32), HLC uint, expires_at uint]` avec expiration, triés par clé, puis auteur, puis HLC,
 puis absence d'expiration avant expiration croissante ; les révocations sont un `array` de
-`array(2)` `[clé révoquée bstr(32), horizon uint]` triées par clé ; les octrois ACL sont un
-`array` de `array(4)` `[cible bstr(32), préfixe tstr, auteur bstr(32), HLC uint]` triés par
-cible, préfixe, auteur, HLC ; les retraits ACL sont un `array` de `array(5)` `[cible bstr(32),
-préfixe tstr, auteur bstr(32), HLC de l'opération uint, horizon uint]` triés par cible,
-préfixe, auteur, HLC, horizon. Deux registres de même contenu ont la même empreinte ; toute
-différence de contenu la change.
+`array(4)` `[clé révoquée bstr(32), auteur bstr(32), HLC de l'opération uint, horizon uint]`
+triées par clé, auteur, HLC, horizon ; les octrois ACL sont un `array` de `array(4)` `[cible
+bstr(32), préfixe tstr, auteur bstr(32), HLC uint]` triés par cible, préfixe, auteur, HLC ; les
+retraits ACL sont un `array` de `array(5)` `[cible bstr(32), préfixe tstr, auteur bstr(32),
+HLC de l'opération uint, horizon uint]` triés par cible, préfixe, auteur, HLC, horizon. Deux
+registres de même contenu ont la même empreinte ; toute différence de contenu la change, y
+compris un vote de révocation partiel d'administration.
 
 Une trame `05` fait 35 o (étiquette, tête `58 20`, 32 o). Refusées : une trame `05` sans
 empreinte ou suivie d'un octet de trop ; une valeur non canonique ; un champ d'un autre type
@@ -793,6 +794,18 @@ Vecteur du même registre avec `expires_at` égal à 2000, relu par
 05                                         | type de trame : empreinte du registre
 5820                                       | bstr(32)
 d0ec2feeec6ecc683c1cea6aea62558a53fca65217352494b4a51dc0ff38b4de | empreinte du registre avec expiration
+```
+
+Vecteur du même registre avec une révocation de la clé de graine `07` × 32 par l'ancre à
+l'HLC 1000, horizon 500, relu par `crates/mx-engine/tests/engine/frame.rs` et
+`crates/mx-registry/tests/registry/fingerprint.rs` : la révocation est l'`array(4)`
+`[clé, auteur, 1000, 500]` (empreinte
+`a846eb3833423f385a4e35df0492721a198f61ca054e4e60b15e070ed3a7e975`).
+
+```hex trame-empreinte-registre-revocation
+05                                         | type de trame : empreinte du registre
+5820                                       | bstr(32)
+a846eb3833423f385a4e35df0492721a198f61ca054e4e60b15e070ed3a7e975 | empreinte du registre avec révocation
 ```
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence

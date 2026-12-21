@@ -22,9 +22,7 @@ use mx_ports::{
     AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler,
     Signer, Store, StoreError, SyncKey,
 };
-use mx_registry::{
-    Registry, RegistryChange, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL,
-};
+use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
@@ -628,6 +626,13 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let mut custody = CustodyState::new(custody);
         for (key, horizon) in registry.revocations() {
             let _ = custody.on_guardian_revoked(&NodeId(key.0), horizon);
+            if registry.is_anchor(&key) {
+                for target in registry.affected_by_revocation(&key) {
+                    if let Some(horizon) = registry.authorization_cutoff(&target) {
+                        let _ = custody.on_guardian_revoked(&NodeId(target.0), horizon);
+                    }
+                }
+            }
         }
         Self {
             store,
@@ -2057,23 +2062,16 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let Some(change) = update.map(|update| self.registry.apply(update)) else {
             return Ok(());
         };
-        let mut targets = BTreeSet::new();
-        match change {
-            RegistryChange::KeyRevoked(author) => {
-                if let Some(horizon) = self.registry.revocation_horizon(&author) {
-                    let unsecured = self.custody.on_guardian_revoked(&NodeId(author.0), horizon);
-                    actions.extend(unsecured.into_iter().map(Action::Unsecured));
-                }
-                targets.insert(author);
-                targets.extend(self.registry.affected_by_revocation(&author));
-            }
-            RegistryChange::AclRetracted(target) => {
-                if self.access.is_some() {
-                    return Ok(());
-                }
-                targets.insert(target);
-            }
-            _ => return Ok(()),
+        for (key, horizon) in &change.revocation_cutoffs {
+            let unsecured = self.custody.on_guardian_revoked(&NodeId(key.0), *horizon);
+            actions.extend(unsecured.into_iter().map(Action::Unsecured));
+        }
+        let mut targets = change.keys;
+        if self.access.is_none() {
+            targets.extend(change.acl_targets);
+        }
+        if targets.is_empty() {
+            return Ok(());
         }
         if self.config.max_recalc_per_tick.is_some() {
             let budget = self.config.max_recalc_per_tick.map_or(1, NonZeroUsize::get);
