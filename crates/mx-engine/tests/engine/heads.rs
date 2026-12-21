@@ -4,7 +4,7 @@ use mx_engine::{
     encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, Event,
     Ingestion, LinkId, MaxHeadsError, MaxHeadsPerAuthor, Output, ParentsRequest, Refusal,
 };
-use mx_ports::{Signer, Store};
+use mx_ports::{AllowAll, Signer, Store};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
@@ -13,7 +13,7 @@ use crate::support::{
     ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer>;
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const OTHER_STATE: &str = "/t1/c42/state/track/9999";
@@ -29,12 +29,13 @@ fn author(seed: [u8; 32]) -> PublicKey {
 fn node_with_max(max: usize) -> TestEngine {
     let mut config = EngineConfig::default();
     config.max_heads_per_author = MaxHeadsPerAuthor::try_new(max).expect("plafond non nul");
-    Engine::new(
+    Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
         config,
         mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
     )
 }
 
