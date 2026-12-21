@@ -1,0 +1,24 @@
+[package]
+name = "mcu-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Store no_std + alloc, lecteur de corpus pré-signé et protocole de mesure classe 0 (#324)"
+
+[lints]
+workspace = true
+
+[dependencies]
+mx-core = { path = "../../../crates/mx-core", default-features = false }
+mx-crypto = { path = "../../../crates/mx-crypto", default-features = false }
+mx-custody = { path = "../../../crates/mx-custody", default-features = false }
+mx-engine = { path = "../../../crates/mx-engine", default-features = false }
+mx-ports = { path = "../../../crates/mx-ports", default-features = false }
+mx-registry = { path = "../../../crates/mx-registry", default-features = false }
+
+[dev-dependencies]
+mx-crdt = { path = "../../../crates/mx-crdt" }
+mx-store-mem = { path = "../../../crates/mx-store-mem" }
+mx-transport-sim = { path = "../../../crates/mx-transport-sim" }
+proptest = "1"
