@@ -27,7 +27,5 @@ mx-sched.workspace = true
 mx-custody.workspace = true
 mx-store-mem.workspace = true
 mx-transport-sim.workspace = true
-thiserror.workspace = true
-
-[dev-dependencies]
 mx-crdt.workspace = true
+thiserror.workspace = true
