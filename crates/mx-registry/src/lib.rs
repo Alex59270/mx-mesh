@@ -30,11 +30,12 @@
 extern crate alloc;
 
 use alloc::borrow::ToOwned;
-use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::borrow::Borrow;
+use core::cell::Cell;
 
 use mx_core::{
     AuthorFingerprint, CodecError, DataClass, EntityName, EntityPrefix, EntityPrefixError, Hlc,
@@ -170,8 +171,65 @@ impl RegistryConfig {
     }
 }
 
-type AclGrants = BTreeMap<PublicKey, BTreeMap<EntityPrefix, BTreeSet<(PublicKey, Hlc)>>>;
-type AclRetractions = BTreeMap<(PublicKey, EntityPrefix), BTreeSet<(PublicKey, Hlc, Hlc)>>;
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct PrefixKey(EntityPrefix);
+
+impl Borrow<str> for PrefixKey {
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+trait AclKey {
+    fn key_parts(&self) -> (PublicKey, &str);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct AclRetractionKey {
+    target: PublicKey,
+    prefix: EntityPrefix,
+}
+
+impl AclKey for AclRetractionKey {
+    fn key_parts(&self) -> (PublicKey, &str) {
+        (self.target, self.prefix.as_str())
+    }
+}
+
+impl AclKey for (PublicKey, &str) {
+    fn key_parts(&self) -> (PublicKey, &str) {
+        *self
+    }
+}
+
+impl<'a> Borrow<dyn AclKey + 'a> for AclRetractionKey {
+    fn borrow(&self) -> &(dyn AclKey + 'a) {
+        self
+    }
+}
+
+impl PartialEq for dyn AclKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+}
+
+impl Eq for dyn AclKey + '_ {}
+
+impl PartialOrd for dyn AclKey + '_ {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for dyn AclKey + '_ {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.key_parts().cmp(&other.key_parts())
+    }
+}
+
+type AclGrants = BTreeMap<PublicKey, BTreeMap<PrefixKey, BTreeSet<(PublicKey, Hlc)>>>;
+type AclRetractions = BTreeMap<AclRetractionKey, BTreeSet<(PublicKey, Hlc, Hlc)>>;
 
 /// Registre de clés d'un théâtre.
 ///
@@ -179,7 +237,7 @@ type AclRetractions = BTreeMap<(PublicKey, EntityPrefix), BTreeSet<(PublicKey, H
 /// [`Registry::merge`] : une violation est une
 /// erreur et le registre reste inchangé. La validité est évaluée à la requête, pas à
 /// l'entrée : l'état ne dépend pas de l'ordre de réception.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Registry {
     theatre: String,
     anchor: BTreeSet<PublicKey>,
@@ -190,9 +248,43 @@ pub struct Registry {
     revocations: BTreeMap<PublicKey, BTreeSet<(PublicKey, Hlc, Hlc)>>,
     /// Clé cible, puis préfixe, puis (auteur, HLC) de chacun de ses octrois ACL.
     acl_grants: AclGrants,
-    /// Clé cible et préfixe, puis (auteur, HLC de l'opération, horizon) de chaque retrait ACL.
+    /// Clé cible, puis préfixe, puis (auteur, HLC de l'opération, horizon) de chaque retrait ACL.
     acl_retractions: AclRetractions,
+    cached_fingerprint: Cell<Option<RegistryFingerprint>>,
+    #[cfg(test)]
+    fingerprint_computations: Cell<usize>,
 }
+
+impl Clone for Registry {
+    fn clone(&self) -> Self {
+        Self {
+            theatre: self.theatre.clone(),
+            anchor: self.anchor.clone(),
+            config: self.config,
+            enrolments: self.enrolments.clone(),
+            revocations: self.revocations.clone(),
+            acl_grants: self.acl_grants.clone(),
+            acl_retractions: self.acl_retractions.clone(),
+            cached_fingerprint: Cell::new(self.cached_fingerprint.get()),
+            #[cfg(test)]
+            fingerprint_computations: Cell::new(0),
+        }
+    }
+}
+
+impl PartialEq for Registry {
+    fn eq(&self, other: &Self) -> bool {
+        self.theatre == other.theatre
+            && self.anchor == other.anchor
+            && self.config == other.config
+            && self.enrolments == other.enrolments
+            && self.revocations == other.revocations
+            && self.acl_grants == other.acl_grants
+            && self.acl_retractions == other.acl_retractions
+    }
+}
+
+impl Eq for Registry {}
 
 /// Empreinte du registre : 32 octets, SHA-256 de `"mx/v1/registry-fp"` suivi de l'encodage
 /// CBOR canonique de son contenu (docs/FORMAT.md §11).
@@ -266,10 +358,10 @@ impl RegistryChange {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum TerrainTarget {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TerrainTargetRef<'a> {
     Key(PublicKey),
-    Acl(PublicKey, EntityPrefix),
+    Acl(PublicKey, &'a str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,16 +402,89 @@ fn cutoff_lowered(before: Option<Hlc>, after: Option<Hlc>) -> Option<Hlc> {
     }
 }
 
-fn keep_min_horizon(map: &mut BTreeMap<PublicKey, Hlc>, author: PublicKey, horizon: Hlc) {
-    match map.entry(author) {
-        Entry::Vacant(slot) => {
-            slot.insert(horizon);
-        }
-        Entry::Occupied(mut slot) => {
-            let current = *slot.get();
-            slot.insert(current.min(horizon));
-        }
+fn update_best(floor: Option<Hlc>, candidate: Hlc, best: &mut Option<Hlc>, ties: &mut usize) {
+    if floor.is_some_and(|bound| candidate <= bound) {
+        return;
     }
+    match *best {
+        None => {
+            *best = Some(candidate);
+            *ties = 1;
+        }
+        Some(current) if candidate < current => {
+            *best = Some(candidate);
+            *ties = 1;
+        }
+        Some(current) if candidate == current => {
+            *ties = ties.saturating_add(1);
+        }
+        Some(_) => {}
+    }
+}
+
+/// Calcule le `k`-ième plus petit des plus petits horizons par auteur distinct présent dans
+/// `entries` (trié par auteur) et satisfaisant `include`, sans allocation.
+fn kth_smallest_author_horizon(
+    entries: &BTreeSet<(PublicKey, Hlc, Hlc)>,
+    k: usize,
+    mut include: impl FnMut(&PublicKey, Hlc) -> bool,
+) -> Option<Hlc> {
+    let mut floor: Option<Hlc> = None;
+    let mut remaining = k;
+    loop {
+        let mut best: Option<Hlc> = None;
+        let mut ties = 0_usize;
+        let mut current: Option<(PublicKey, Hlc)> = None;
+        for (author, op_hlc, horizon) in entries {
+            if !include(author, *op_hlc) {
+                continue;
+            }
+            match &mut current {
+                Some((prev_author, min_horizon)) if prev_author == author => {
+                    *min_horizon = (*min_horizon).min(*horizon);
+                }
+                _ => {
+                    if let Some((_, min_horizon)) = current {
+                        update_best(floor, min_horizon, &mut best, &mut ties);
+                    }
+                    current = Some((*author, *horizon));
+                }
+            }
+        }
+        if let Some((_, min_horizon)) = current {
+            update_best(floor, min_horizon, &mut best, &mut ties);
+        }
+        let found = best?;
+        if remaining <= ties {
+            return Some(found);
+        }
+        remaining = remaining.saturating_sub(ties);
+        floor = Some(found);
+    }
+}
+
+/// Les cinq préfixes relatifs au théâtre qui couvrent `entity`, de `""` au nom relatif complet.
+fn entity_prefixes(entity: &EntityName) -> [&str; 5] {
+    let Some((_, after_leading)) = entity.as_str().split_once('/') else {
+        return [""; 5];
+    };
+    let Some((_, relative)) = after_leading.split_once('/') else {
+        return [""; 5];
+    };
+    let mut slashes = relative.match_indices('/').map(|(pos, _)| pos);
+    let p1 = slashes
+        .next()
+        .and_then(|pos| relative.get(..pos))
+        .unwrap_or(relative);
+    let p2 = slashes
+        .next()
+        .and_then(|pos| relative.get(..pos))
+        .unwrap_or(relative);
+    let p3 = slashes
+        .next()
+        .and_then(|pos| relative.get(..pos))
+        .unwrap_or(relative);
+    ["", p1, p2, p3, relative]
 }
 
 enum Content {
@@ -403,6 +568,9 @@ impl Registry {
             revocations: BTreeMap::new(),
             acl_grants: BTreeMap::new(),
             acl_retractions: BTreeMap::new(),
+            cached_fingerprint: Cell::new(None),
+            #[cfg(test)]
+            fingerprint_computations: Cell::new(0),
         })
     }
 
@@ -548,11 +716,12 @@ impl Registry {
                 prefix,
             } => {
                 self.acl_retractions
-                    .entry((target, prefix))
+                    .entry(AclRetractionKey { target, prefix })
                     .or_default()
                     .insert((author, op_hlc, horizon));
             }
         }
+        self.cached_fingerprint.set(None);
         let mut change = RegistryChange::default();
         for key in candidates {
             let Some(previous) = before.get(&key) else {
@@ -627,7 +796,7 @@ impl Registry {
                 break;
             }
         }
-        for ((target, _), entries) in &self.acl_retractions {
+        for (retraction_key, entries) in &self.acl_retractions {
             for (entry_author, entry_hlc, _) in entries {
                 if entry_author != author {
                     continue;
@@ -635,7 +804,7 @@ impl Registry {
                 if self.window_index(*entry_hlc) != window {
                     continue;
                 }
-                candidates.insert(*target);
+                candidates.insert(retraction_key.target);
                 break;
             }
         }
@@ -661,9 +830,9 @@ impl Registry {
                 targets.insert(*target);
             }
         }
-        for ((target, _), entries) in &self.acl_retractions {
+        for (retraction_key, entries) in &self.acl_retractions {
             if entries.iter().any(|(author, _, _)| author == admin) {
-                targets.insert(*target);
+                targets.insert(retraction_key.target);
             }
         }
         targets
@@ -680,11 +849,11 @@ impl Registry {
         let cutoff = self.authorization_cutoff(key);
         let mut prefixes: BTreeSet<EntityPrefix> = BTreeSet::new();
         if let Some(by_prefix) = self.acl_grants.get(key) {
-            prefixes.extend(by_prefix.keys().cloned());
+            prefixes.extend(by_prefix.keys().map(|prefix| prefix.0.clone()));
         }
-        for (target, prefix) in self.acl_retractions.keys() {
-            if target == key {
-                prefixes.insert(prefix.clone());
+        for retraction_key in self.acl_retractions.keys() {
+            if retraction_key.target == *key {
+                prefixes.insert(retraction_key.prefix.clone());
             }
         }
         let acl = prefixes
@@ -693,13 +862,13 @@ impl Registry {
                 let has_valid_grant = self
                     .acl_grants
                     .get(key)
-                    .and_then(|by_prefix| by_prefix.get(&prefix))
+                    .and_then(|by_prefix| by_prefix.get(prefix.as_str()))
                     .is_some_and(|entries| {
                         entries
                             .iter()
                             .any(|(author, hlc)| !self.is_revoked_at(author, *hlc))
                     });
-                let cut = self.acl_retraction_horizon(key, &prefix);
+                let cut = self.acl_retraction_horizon(key, prefix.as_str());
                 (
                     prefix,
                     PrefixDescriptor {
@@ -791,18 +960,19 @@ impl Registry {
         for (target, by_prefix) in &other.acl_grants {
             for (prefix, entries) in by_prefix {
                 for (author, hlc) in entries {
-                    self.keep_acl_grant(*target, *author, *hlc, prefix.clone());
+                    self.keep_acl_grant(*target, *author, *hlc, prefix.0.clone());
                 }
             }
         }
-        for ((target, prefix), entries) in &other.acl_retractions {
+        for (retraction_key, entries) in &other.acl_retractions {
             for (author, op_hlc, horizon) in entries {
                 self.acl_retractions
-                    .entry((*target, prefix.clone()))
+                    .entry(retraction_key.clone())
                     .or_default()
                     .insert((*author, *op_hlc, *horizon));
             }
         }
+        self.cached_fingerprint.set(None);
         Ok(())
     }
 
@@ -830,6 +1000,11 @@ impl Registry {
     #[must_use]
     pub fn is_anchor(&self, key: &PublicKey) -> bool {
         self.anchor.contains(key)
+    }
+
+    /// Clés d'administration de l'ancre, en ordre croissant.
+    pub fn anchor(&self) -> impl Iterator<Item = PublicKey> + '_ {
+        self.anchor.iter().copied()
     }
 
     /// Vrai si `author` est connue du registre (clé d'administration de l'ancre ou clé enrôlée),
@@ -879,7 +1054,7 @@ impl Registry {
         self.acl_grants
             .entry(target)
             .or_default()
-            .entry(prefix)
+            .entry(PrefixKey(prefix))
             .or_default()
             .insert((author, hlc));
     }
@@ -889,19 +1064,7 @@ impl Registry {
     /// de `k_admin` auteurs distincts ont voté.
     fn admin_horizon(&self, admin: &PublicKey) -> Option<Hlc> {
         let entries = self.revocations.get(admin)?;
-        let mut per_author: BTreeMap<PublicKey, Hlc> = BTreeMap::new();
-        for (author, _, horizon) in entries {
-            keep_min_horizon(&mut per_author, *author, *horizon);
-        }
-        if per_author.len() < self.config.k_admin {
-            return None;
-        }
-        let mut horizons: Vec<Hlc> = per_author.into_values().collect();
-        horizons.sort_unstable();
-        self.config
-            .k_admin
-            .checked_sub(1)
-            .and_then(|index| horizons.get(index).copied())
+        kth_smallest_author_horizon(entries, self.config.k_admin, |_, _| true)
     }
 
     fn window_index(&self, hlc: Hlc) -> u64 {
@@ -918,84 +1081,84 @@ impl Registry {
         !self.is_revoked_at(author, op_hlc)
     }
 
-    fn add_terrain_entries(
-        earliest: &mut BTreeMap<TerrainTarget, Hlc>,
-        target: TerrainTarget,
-        op_hlc: Hlc,
-    ) {
-        match earliest.entry(target) {
-            Entry::Vacant(slot) => {
-                slot.insert(op_hlc);
-            }
-            Entry::Occupied(mut slot) => {
-                let current = *slot.get();
-                slot.insert(current.min(op_hlc));
-            }
-        }
+    fn earliest_in_window(
+        &self,
+        entries: &BTreeSet<(PublicKey, Hlc, Hlc)>,
+        author: &PublicKey,
+        window: u64,
+    ) -> Option<Hlc> {
+        let start = (*author, Hlc::from_raw(0), Hlc::from_raw(0));
+        entries
+            .range(start..)
+            .take_while(|(entry_author, _, _)| entry_author == author)
+            .find_map(|(_, entry_hlc, _)| {
+                (self.window_index(*entry_hlc) == window).then_some(*entry_hlc)
+            })
     }
 
     /// Vrai si `author` n'a pas dépassé son quota de cibles terrain distinctes dans la tranche
     /// de `op_hlc` pour `target`.
-    fn within_solo_quota(&self, author: &PublicKey, op_hlc: Hlc, target: &TerrainTarget) -> bool {
+    fn within_solo_quota(
+        &self,
+        author: &PublicKey,
+        op_hlc: Hlc,
+        target: TerrainTargetRef<'_>,
+        target_entries: &BTreeSet<(PublicKey, Hlc, Hlc)>,
+    ) -> bool {
+        let limit = self.config.solo_revocations_per_window;
+        if limit == 0 {
+            return false;
+        }
         let window = self.window_index(op_hlc);
-        let mut earliest: BTreeMap<TerrainTarget, Hlc> = BTreeMap::new();
+        let Some(target_earliest) = self.earliest_in_window(target_entries, author, window) else {
+            return false;
+        };
+        let mut before = 0_usize;
         for (target_key, entries) in &self.revocations {
             if self.anchor.contains(target_key) {
                 continue;
             }
-            for (entry_author, entry_hlc, _) in entries {
-                if entry_author != author {
-                    continue;
+            let candidate = TerrainTargetRef::Key(*target_key);
+            if let Some(earliest) = self.earliest_in_window(entries, author, window) {
+                if (earliest, candidate) < (target_earliest, target) {
+                    before = before.saturating_add(1);
+                    if before == limit {
+                        return false;
+                    }
                 }
-                if self.window_index(*entry_hlc) != window {
-                    continue;
-                }
-                Self::add_terrain_entries(
-                    &mut earliest,
-                    TerrainTarget::Key(*target_key),
-                    *entry_hlc,
-                );
             }
         }
-        for ((target_key, prefix), entries) in &self.acl_retractions {
-            for (entry_author, entry_hlc, _) in entries {
-                if entry_author != author {
-                    continue;
+        for (retraction_key, entries) in &self.acl_retractions {
+            let candidate =
+                TerrainTargetRef::Acl(retraction_key.target, retraction_key.prefix.as_str());
+            if let Some(earliest) = self.earliest_in_window(entries, author, window) {
+                if (earliest, candidate) < (target_earliest, target) {
+                    before = before.saturating_add(1);
+                    if before == limit {
+                        return false;
+                    }
                 }
-                if self.window_index(*entry_hlc) != window {
-                    continue;
-                }
-                Self::add_terrain_entries(
-                    &mut earliest,
-                    TerrainTarget::Acl(*target_key, prefix.clone()),
-                    *entry_hlc,
-                );
             }
         }
-        let mut ranked: Vec<(Hlc, TerrainTarget)> = earliest
-            .into_iter()
-            .map(|(target, hlc)| (hlc, target))
-            .collect();
-        ranked.sort_unstable();
-        ranked
-            .iter()
-            .take(self.config.solo_revocations_per_window)
-            .any(|(_, candidate)| candidate == target)
+        true
     }
 
-    fn terrain_horizon(&self, target: &TerrainTarget) -> Option<Hlc> {
+    fn terrain_horizon(&self, target: TerrainTargetRef<'_>) -> Option<Hlc> {
         let entries = match target {
-            TerrainTarget::Key(key) => self.revocations.get(key)?,
-            TerrainTarget::Acl(key, prefix) => self.acl_retractions.get(&(*key, prefix.clone()))?,
+            TerrainTargetRef::Key(key) => self.revocations.get(&key)?,
+            TerrainTargetRef::Acl(key, prefix) => {
+                let lookup: &dyn AclKey = &(key, prefix);
+                self.acl_retractions.get(lookup)?
+            }
         };
         let mut solo: Option<Hlc> = None;
-        let mut per_author: BTreeMap<PublicKey, Hlc> = BTreeMap::new();
         for (author, op_hlc, horizon) in entries {
             if !self.record_valid(author, *op_hlc) {
                 continue;
             }
-            keep_min_horizon(&mut per_author, *author, *horizon);
-            if self.is_deep(*op_hlc, *horizon) || !self.within_solo_quota(author, *op_hlc, target) {
+            if self.is_deep(*op_hlc, *horizon)
+                || !self.within_solo_quota(author, *op_hlc, target, entries)
+            {
                 continue;
             }
             solo = Some(match solo {
@@ -1003,16 +1166,9 @@ impl Registry {
                 None => *horizon,
             });
         }
-        let threshold = if per_author.len() >= self.config.k_admin {
-            let mut horizons: Vec<Hlc> = per_author.into_values().collect();
-            horizons.sort_unstable();
-            self.config
-                .k_admin
-                .checked_sub(1)
-                .and_then(|index| horizons.get(index).copied())
-        } else {
-            None
-        };
+        let threshold = kth_smallest_author_horizon(entries, self.config.k_admin, |author, hlc| {
+            self.record_valid(author, hlc)
+        });
         match (solo, threshold) {
             (Some(left), Some(right)) => Some(left.min(right)),
             (Some(only), None) | (None, Some(only)) => Some(only),
@@ -1021,8 +1177,8 @@ impl Registry {
     }
 
     /// Horizon effectif de retrait ACL du couple `(target, prefix)`.
-    fn acl_retraction_horizon(&self, target: &PublicKey, prefix: &EntityPrefix) -> Option<Hlc> {
-        self.terrain_horizon(&TerrainTarget::Acl(*target, prefix.clone()))
+    fn acl_retraction_horizon(&self, target: &PublicKey, prefix: &str) -> Option<Hlc> {
+        self.terrain_horizon(TerrainTargetRef::Acl(*target, prefix))
     }
 
     /// Vrai si l'horizon effectif de révocation de `key` est 0 (même pour `hlc` 0) ou
@@ -1038,6 +1194,18 @@ impl Registry {
     /// canonique.
     #[must_use]
     pub fn fingerprint(&self) -> RegistryFingerprint {
+        if let Some(cached) = self.cached_fingerprint.get() {
+            return cached;
+        }
+        let fingerprint = self.compute_fingerprint();
+        self.cached_fingerprint.set(Some(fingerprint));
+        fingerprint
+    }
+
+    fn compute_fingerprint(&self) -> RegistryFingerprint {
+        #[cfg(test)]
+        self.fingerprint_computations
+            .set(self.fingerprint_computations.get().saturating_add(1));
         let anchor = self
             .anchor
             .iter()
@@ -1074,7 +1242,7 @@ impl Registry {
                 for (author, hlc) in entries {
                     acl_grants.push(Value::Array(alloc::vec![
                         Value::Bytes(target.0.to_vec()),
-                        Value::Text(prefix.as_str().to_owned()),
+                        Value::Text(prefix.0.as_str().to_owned()),
                         Value::Bytes(author.0.to_vec()),
                         Value::Unsigned(hlc.to_raw()),
                     ]));
@@ -1082,11 +1250,11 @@ impl Registry {
             }
         }
         let mut acl_retractions = Vec::new();
-        for ((target, prefix), entries) in &self.acl_retractions {
+        for (retraction_key, entries) in &self.acl_retractions {
             for (author, op_hlc, horizon) in entries {
                 acl_retractions.push(Value::Array(alloc::vec![
-                    Value::Bytes(target.0.to_vec()),
-                    Value::Text(prefix.as_str().to_owned()),
+                    Value::Bytes(retraction_key.target.0.to_vec()),
+                    Value::Text(retraction_key.prefix.as_str().to_owned()),
                     Value::Bytes(author.0.to_vec()),
                     Value::Unsigned(op_hlc.to_raw()),
                     Value::Unsigned(horizon.to_raw()),
@@ -1111,7 +1279,7 @@ impl Registry {
         if self.anchor.contains(key) {
             self.admin_horizon(key)
         } else {
-            self.terrain_horizon(&TerrainTarget::Key(*key))
+            self.terrain_horizon(TerrainTargetRef::Key(*key))
         }
     }
 
@@ -1177,18 +1345,19 @@ impl AccessPolicy for Registry {
         let Some(by_prefix) = self.acl_grants.get(author) else {
             return false;
         };
-        by_prefix.iter().any(|(prefix, entries)| {
-            prefix.matches(entity)
-                && entries
+        entity_prefixes(entity).into_iter().any(|prefix| {
+            by_prefix.get(prefix).is_some_and(|entries| {
+                entries
                     .iter()
                     .any(|(admin, grant_hlc)| !self.is_revoked_at(admin, *grant_hlc))
-                && !self.acl_cut_at(author, prefix, hlc)
+                    && !self.acl_cut_at(author, prefix, hlc)
+            })
         })
     }
 }
 
 impl Registry {
-    fn acl_cut_at(&self, target: &PublicKey, prefix: &EntityPrefix, hlc: Hlc) -> bool {
+    fn acl_cut_at(&self, target: &PublicKey, prefix: &str, hlc: Hlc) -> bool {
         self.acl_retraction_horizon(target, prefix)
             .is_some_and(|horizon| horizon == Hlc::from_raw(0) || hlc > horizon)
     }
@@ -1486,4 +1655,189 @@ pub fn acl_retraction(
         acl_entity_name(theatre, target)?,
         acl_retraction_payload(target, prefix, horizon)?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mx_core::Operation;
+    use mx_crypto::{open, seal, Ed25519Signer};
+    use mx_ports::Signer;
+
+    fn signed_op(
+        signer: &Ed25519Signer,
+        entity: EntityName,
+        payload: Vec<u8>,
+        hlc: u64,
+    ) -> VerifiedOp {
+        let op = Operation::new(
+            entity,
+            Vec::new(),
+            Hlc::from_raw(hlc),
+            signer.public_key(),
+            Priority::Flash,
+            payload,
+        )
+        .expect("opération valide");
+        open(seal(&op, signer).expect("signature valide")).expect("ouverture valide")
+    }
+
+    #[test]
+    fn fingerprint_is_cached_and_invalidated_only_on_admitted_mutations() {
+        let admin = Ed25519Signer::from_seed([0xa1; 32]);
+        let outsider = Ed25519Signer::from_seed([0xee; 32]);
+        let node = Ed25519Signer::from_seed([0x01; 32]).public_key();
+        let other = Ed25519Signer::from_seed([0x02; 32]).public_key();
+
+        let mut reg = Registry::new("t1", [admin.public_key()]).expect("registre valide");
+        let fp0 = reg.fingerprint();
+        assert_eq!(reg.fingerprint(), fp0);
+        assert_eq!(reg.fingerprint(), fp0);
+        assert_eq!(
+            reg.fingerprint_computations.get(),
+            1,
+            "les appels répétés doivent lire le cache sans rehacher"
+        );
+
+        // Une admission refusée n'invalide pas le cache.
+        let (bad_name, bad_payload) = enrolment("t1", &node).expect("enrôlement");
+        let bad_op = signed_op(&outsider, bad_name, bad_payload, 100);
+        assert!(reg.admit(&bad_op).is_err());
+        assert_eq!(reg.fingerprint(), fp0);
+        assert_eq!(reg.fingerprint_computations.get(), 1);
+
+        // Un enrôlement admis invalide le cache et recalcule l'empreinte.
+        let (enrol_name, enrol_payload) = enrolment("t1", &node).expect("enrôlement");
+        let enrol_op = signed_op(&admin, enrol_name, enrol_payload, 100);
+        reg.admit(&enrol_op).expect("enrôlement valide");
+        let fp1 = reg.fingerprint();
+        assert_ne!(fp1, fp0);
+        assert_eq!(reg.fingerprint(), fp1);
+        assert_eq!(reg.fingerprint_computations.get(), 2);
+
+        // Un octroi ACL invalide le cache.
+        let prefix: EntityPrefix = "c42/state".parse().expect("préfixe");
+        let (grant_name, grant_payload) = acl_grant("t1", &node, &prefix).expect("octroi");
+        reg.admit(&signed_op(&admin, grant_name, grant_payload, 200))
+            .expect("octroi valide");
+        let fp2 = reg.fingerprint();
+        assert_ne!(fp2, fp1);
+        assert_eq!(reg.fingerprint_computations.get(), 3);
+
+        // Un retrait ACL invalide le cache.
+        let (ret_name, ret_payload) =
+            acl_retraction("t1", &node, &prefix, Hlc::from_raw(150)).expect("retrait");
+        reg.admit(&signed_op(&admin, ret_name, ret_payload, 300))
+            .expect("retrait valide");
+        let fp3 = reg.fingerprint();
+        assert_ne!(fp3, fp2);
+        assert_eq!(reg.fingerprint_computations.get(), 4);
+
+        // Une révocation invalide le cache.
+        let (rev_name, rev_payload) = revocation("t1", &node, Hlc::from_raw(250)).expect("rév.");
+        reg.admit(&signed_op(&admin, rev_name, rev_payload, 400))
+            .expect("révocation valide");
+        let fp4 = reg.fingerprint();
+        assert_ne!(fp4, fp3);
+        assert_eq!(reg.fingerprint_computations.get(), 5);
+
+        // Un merge invalide le cache ; un merge refusé non.
+        let wrong_theatre = Registry::new("t2", [admin.public_key()]).expect("registre t2");
+        assert!(reg.merge(&wrong_theatre).is_err());
+        assert_eq!(reg.fingerprint(), fp4);
+        assert_eq!(reg.fingerprint_computations.get(), 5);
+
+        let mut remote = Registry::new("t1", [admin.public_key()]).expect("registre distant");
+        let (other_name, other_payload) = enrolment("t1", &other).expect("enrôlement");
+        remote
+            .admit(&signed_op(&admin, other_name, other_payload, 500))
+            .expect("enrôlement distant");
+        reg.merge(&remote).expect("fusion valide");
+        let fp5 = reg.fingerprint();
+        assert_ne!(fp5, fp4);
+        assert_eq!(reg.fingerprint(), fp5);
+        assert_eq!(reg.fingerprint_computations.get(), 6);
+
+        // Deux registres de même contenu restent égaux indépendamment de l'état du cache.
+        let uncached = reg.clone();
+        uncached.cached_fingerprint.set(None);
+        assert_eq!(reg, uncached);
+        assert_eq!(uncached.fingerprint(), fp5);
+        assert_eq!(uncached.fingerprint_computations.get(), 1);
+
+        let fresh_copy = Registry::new("t1", [admin.public_key()]).expect("copie");
+        let fresh_cached = fresh_copy.clone();
+        let _ = fresh_cached.fingerprint();
+        assert_eq!(fresh_copy, fresh_cached);
+    }
+
+    #[test]
+    fn registry_equality_distinguishes_every_semantic_field() {
+        let admin_a = Ed25519Signer::from_seed([0xa1; 32]);
+        let admin_b = Ed25519Signer::from_seed([0xa2; 32]);
+        let node = Ed25519Signer::from_seed([0x01; 32]).public_key();
+        let base = Registry::new("t1", [admin_a.public_key()]).expect("base");
+
+        assert_ne!(
+            base,
+            Registry::new("t2", [admin_a.public_key()]).expect("t2")
+        );
+        assert_ne!(
+            base,
+            Registry::new("t1", [admin_b.public_key()]).expect("ancre")
+        );
+        assert_ne!(
+            base,
+            Registry::with_config(
+                "t1",
+                [admin_a.public_key()],
+                RegistryConfig::for_anchor(1).with_solo_revocations_per_window(1),
+            )
+            .expect("config")
+        );
+
+        let mut with_enrol = base.clone();
+        let (n, p) = enrolment("t1", &node).expect("enrôlement");
+        with_enrol
+            .admit(&signed_op(&admin_a, n, p, 10))
+            .expect("ok");
+        assert_ne!(base, with_enrol);
+
+        let mut with_rev = base.clone();
+        let (n, p) = revocation("t1", &node, Hlc::from_raw(5)).expect("rév.");
+        with_rev.admit(&signed_op(&admin_a, n, p, 10)).expect("ok");
+        assert_ne!(base, with_rev);
+
+        let prefix: EntityPrefix = "c42".parse().expect("préfixe");
+        let mut with_grant = base.clone();
+        let (n, p) = acl_grant("t1", &node, &prefix).expect("octroi");
+        with_grant
+            .admit(&signed_op(&admin_a, n, p, 10))
+            .expect("ok");
+        assert_ne!(base, with_grant);
+
+        let mut with_ret = base.clone();
+        let (n, p) = acl_retraction("t1", &node, &prefix, Hlc::from_raw(5)).expect("retrait");
+        with_ret.admit(&signed_op(&admin_a, n, p, 10)).expect("ok");
+        assert_ne!(base, with_ret);
+
+        let anchor: Vec<PublicKey> = base.anchor().collect();
+        assert_eq!(anchor, alloc::vec![admin_a.public_key()]);
+
+        let k1 = AclRetractionKey {
+            target: node,
+            prefix: "c42".parse().expect("préfixe"),
+        };
+        let k2 = AclRetractionKey {
+            target: node,
+            prefix: "c43".parse().expect("préfixe"),
+        };
+        let r1: &dyn AclKey = &k1;
+        let r2: &dyn AclKey = &k2;
+        let borrowed: &dyn AclKey = &(node, "c42");
+        assert!(r1 == borrowed);
+        assert!(r1 != r2);
+        assert_eq!(r1.partial_cmp(borrowed), Some(core::cmp::Ordering::Equal));
+        assert_eq!(r1.partial_cmp(r2), Some(core::cmp::Ordering::Less));
+    }
 }

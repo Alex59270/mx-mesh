@@ -20,13 +20,13 @@ use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler,
-    Signer, Store, StoreError, SyncKey,
+    Signer, Store, StoreError,
 };
 use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
-use crate::bootstrap::{LinkBootstrap, RetryStep};
+use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_named_reply_body, encode_op_body, encode_reply_body};
 use crate::frame::{
@@ -513,6 +513,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     scheduler: Q,
     schedulers: BTreeMap<LinkId, Q>,
     bootstraps: BTreeMap<LinkId, LinkBootstrap>,
+    registry_syncs: BTreeMap<LinkId, RegistrySync>,
     fingerprint_replies: BTreeMap<LinkId, u32>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
@@ -644,6 +645,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             scheduler,
             schedulers: BTreeMap::new(),
             bootstraps: BTreeMap::new(),
+            registry_syncs: BTreeMap::new(),
             fingerprint_replies: BTreeMap::new(),
             peers: BTreeMap::new(),
             custody,
@@ -803,11 +805,14 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);
                 self.bootstraps.remove(&link);
+                self.registry_syncs.remove(&link);
                 self.fingerprint_replies.remove(&link);
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
                 self.custody.drop_deferred_for_link(link);
-                if self.answer_queues.values().all(AnswerQueue::is_empty) {
+                if self.answer_queues.values().all(AnswerQueue::is_empty)
+                    && self.registry_syncs.is_empty()
+                {
                     self.emit_due = None;
                 }
                 Ok(Output::default())
@@ -828,6 +833,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 self.config.parents_retry_delay,
             ),
         );
+        self.registry_syncs.remove(&link);
         self.fingerprint_replies.remove(&link);
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
@@ -864,37 +870,28 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             self.config.frame_budget.0,
         )?;
         actions.push(Action::Send { to: from, frame });
-        if differs && !self.config.leaf {
-            let stored = self.stored_registry_operations(&BTreeSet::new())?;
-            for item in stored {
-                self.enqueue_direct(from, item, &[]);
-            }
+        if differs && !self.config.leaf && !self.registry_syncs.contains_key(&from) {
+            self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
         }
         Ok(())
     }
 
     fn release_bootstrap(&mut self, link: LinkId, sync_registry: bool) -> Result<(), EngineError> {
-        let stored = if sync_registry {
-            if self.config.leaf {
-                Vec::new()
-            } else {
-                let Some(bootstrap) = self.bootstraps.get(&link) else {
-                    return Ok(());
-                };
-                let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
-                self.stored_registry_operations(&held_ids)?
-            }
-        } else {
-            Vec::new()
-        };
         let Some(bootstrap) = self.bootstraps.remove(&link) else {
             return Ok(());
         };
+        let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
         let held = bootstrap.into_held();
-        if sync_registry {
-            for item in stored {
-                self.enqueue_direct(link, item, &[]);
-            }
+        if sync_registry && !self.config.leaf {
+            self.start_registry_sync(link, held_ids, held)?;
+        } else {
+            self.enqueue_held(link, held, sync_registry);
+        }
+        Ok(())
+    }
+
+    fn enqueue_held(&mut self, link: LinkId, held: Vec<HeldItem>, registry_first: bool) {
+        if registry_first {
             let (registry, rest): (Vec<_>, Vec<_>) = held.into_iter().partition(|held| {
                 matches!(
                     &held.item,
@@ -909,43 +906,137 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 self.enqueue_direct(link, held.item, &held.parents);
             }
         }
+    }
+
+    fn start_registry_sync(
+        &mut self,
+        link: LinkId,
+        skip: BTreeSet<OpId>,
+        held: Vec<HeldItem>,
+    ) -> Result<(), EngineError> {
+        let admins: Vec<PublicKey> = self.registry.anchor().collect();
+        let mut sync = RegistrySync::new(admins, skip, held);
+        if self.step_registry_sync(link, &mut sync)? {
+            self.enqueue_held(link, sync.into_held(), true);
+        } else {
+            self.registry_syncs.insert(link, sync);
+        }
         Ok(())
     }
 
-    fn stored_registry_operations(
-        &self,
-        skip: &BTreeSet<OpId>,
-    ) -> Result<Vec<Outgoing>, EngineError> {
-        const PAGE: usize = 256;
-        let mut items = Vec::new();
-        let mut after: Option<SyncKey> = None;
-        loop {
-            let page = self.store.sync_keys(after.as_ref(), PAGE)?;
-            let Some(last) = page.last().copied() else {
-                break;
+    fn pump_registry_syncs(&mut self) -> Result<(), EngineError> {
+        let links: Vec<LinkId> = self.registry_syncs.keys().copied().collect();
+        for link in links {
+            let Some(mut sync) = self.registry_syncs.remove(&link) else {
+                continue;
             };
-            for key in &page {
-                if skip.contains(&key.id) {
-                    continue;
-                }
-                let Some(held) = self.store.get(&key.id)? else {
-                    continue;
-                };
-                if held.op().id().cell() != RESERVED_CELL {
-                    continue;
-                }
-                if let Some(body) =
-                    encode_reply_body(&held.to_envelope(), self.config.frame_budget.0)
-                {
-                    items.push(Outgoing::Operation {
-                        meta: op_meta(&held, body.len()),
-                        bytes: body,
-                    });
-                }
+            if self.step_registry_sync(link, &mut sync)? {
+                self.enqueue_held(link, sync.into_held(), true);
+            } else {
+                self.registry_syncs.insert(link, sync);
             }
-            after = Some(last);
         }
-        Ok(items)
+        Ok(())
+    }
+
+    fn step_registry_sync(
+        &mut self,
+        link: LinkId,
+        sync: &mut RegistrySync,
+    ) -> Result<bool, EngineError> {
+        const ENTITY_PAGE: usize = 16;
+        let limit = self.config.parents_answer_capacity.get();
+        let mut enqueued = 0_usize;
+
+        while let Some(&admin) = sync.admins.get(sync.admin_index) {
+            if let Some(entity) = sync.current_entity.clone() {
+                if !self.enqueue_registry_entity(
+                    link,
+                    admin,
+                    &entity,
+                    sync,
+                    limit,
+                    &mut enqueued,
+                )? {
+                    return Ok(false);
+                }
+                sync.after_entity = Some(entity);
+                sync.current_entity = None;
+                sync.after_op = None;
+            }
+            let page = self.store.entities_by_author_page(
+                &admin,
+                sync.after_entity.as_ref(),
+                ENTITY_PAGE,
+            )?;
+            if page.is_empty() {
+                sync.admin_index = sync.admin_index.saturating_add(1);
+                sync.after_entity = None;
+                continue;
+            }
+            for entity in page {
+                if entity.cell() != RESERVED_CELL {
+                    sync.after_entity = Some(entity);
+                    continue;
+                }
+                sync.current_entity = Some(entity.clone());
+                sync.after_op = None;
+                if !self.enqueue_registry_entity(
+                    link,
+                    admin,
+                    &entity,
+                    sync,
+                    limit,
+                    &mut enqueued,
+                )? {
+                    return Ok(false);
+                }
+                sync.after_entity = Some(entity);
+                sync.current_entity = None;
+                sync.after_op = None;
+            }
+        }
+        Ok(true)
+    }
+
+    fn enqueue_registry_entity(
+        &mut self,
+        link: LinkId,
+        admin: PublicKey,
+        entity: &EntityName,
+        sync: &mut RegistrySync,
+        limit: usize,
+        enqueued: &mut usize,
+    ) -> Result<bool, EngineError> {
+        for id in self.store.entity_ops(entity)? {
+            if sync.after_op.is_some_and(|after| id <= after) {
+                continue;
+            }
+            if sync.skip.contains(&id) {
+                continue;
+            }
+            let Some(held) = self.store.get(&id)? else {
+                continue;
+            };
+            if held.op().author() != admin {
+                continue;
+            }
+            let Some(body) = encode_reply_body(&held.to_envelope(), self.config.frame_budget.0)
+            else {
+                continue;
+            };
+            if *enqueued == limit {
+                return Ok(false);
+            }
+            let item = Outgoing::Operation {
+                meta: op_meta(&held, body.len()),
+                bytes: body,
+            };
+            self.enqueue_direct(link, item, &[]);
+            *enqueued = enqueued.saturating_add(1);
+            sync.after_op = Some(id);
+        }
+        Ok(true)
     }
 
     fn tick_bootstraps(
@@ -1278,6 +1369,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         self.answer_used.clear();
         self.verifs_spent = 0;
         let mut output = Output::default();
+        self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
         let due = self.pending.tick(now, &open);
@@ -1513,11 +1605,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     }
 
     fn refresh_emit_due(&mut self, now: UnixMillis) {
-        let waiting = self.answer_queues.iter().any(|(link, queue)| {
+        let answers_waiting = self.answer_queues.iter().any(|(link, queue)| {
             self.schedulers.contains_key(link)
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
         });
+        let waiting = answers_waiting || !self.registry_syncs.is_empty();
         self.emit_due = if waiting { Some(now) } else { None };
     }
 

@@ -863,3 +863,638 @@ fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count(
     let after_reset = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp);
     assert_eq!(send_frames(&after_reset), vec![b_fp]);
 }
+
+#[derive(Debug, Default)]
+struct NoScanStore {
+    inner: MemStore,
+    gets: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl NoScanStore {
+    fn new() -> (Self, std::rc::Rc<std::cell::Cell<usize>>) {
+        let gets = std::rc::Rc::new(std::cell::Cell::new(0));
+        (
+            Self {
+                inner: MemStore::new(),
+                gets: std::rc::Rc::clone(&gets),
+            },
+            gets,
+        )
+    }
+}
+
+impl mx_ports::Store for NoScanStore {
+    fn insert(
+        &mut self,
+        op: mx_core::VerifiedOp,
+    ) -> Result<mx_ports::Inserted, mx_ports::StoreError> {
+        self.inner.insert(op)
+    }
+
+    fn get(&self, id: &mx_core::OpId) -> Result<Option<mx_core::VerifiedOp>, mx_ports::StoreError> {
+        self.gets.set(self.gets.get().saturating_add(1));
+        self.inner.get(id)
+    }
+
+    fn heads(
+        &self,
+        entity: &mx_core::EntityName,
+    ) -> Result<Vec<mx_core::OpId>, mx_ports::StoreError> {
+        self.inner.heads(entity)
+    }
+
+    fn latest_obs(
+        &self,
+        entity: &mx_core::EntityName,
+    ) -> Result<Option<mx_core::VerifiedOp>, mx_ports::StoreError> {
+        self.inner.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<mx_core::OpId>, mx_ports::StoreError> {
+        self.inner.missing_parents()
+    }
+
+    fn sync_keys(
+        &self,
+        _after: Option<&mx_ports::SyncKey>,
+        _limit: usize,
+    ) -> Result<Vec<mx_ports::SyncKey>, mx_ports::StoreError> {
+        Err(mx_ports::StoreError::Backend(
+            "scan complet du journal interdit".into(),
+        ))
+    }
+
+    fn ops_by_prefix(
+        &self,
+        prefix: mx_core::ParentPrefix,
+    ) -> Result<Vec<mx_core::OpId>, mx_ports::StoreError> {
+        self.inner.ops_by_prefix(prefix)
+    }
+
+    fn entity_ops(
+        &self,
+        entity: &mx_core::EntityName,
+    ) -> Result<Vec<mx_core::OpId>, mx_ports::StoreError> {
+        self.inner.entity_ops(entity)
+    }
+
+    fn entities_by_author(
+        &self,
+        _author: &mx_core::PublicKey,
+    ) -> Result<Vec<mx_core::EntityName>, mx_ports::StoreError> {
+        Err(mx_ports::StoreError::Backend(
+            "liste complète par auteur interdite".into(),
+        ))
+    }
+
+    fn entities_by_author_page(
+        &self,
+        author: &mx_core::PublicKey,
+        after: Option<&mx_core::EntityName>,
+        limit: usize,
+    ) -> Result<Vec<mx_core::EntityName>, mx_ports::StoreError> {
+        self.inner.entities_by_author_page(author, after, limit)
+    }
+}
+
+#[test]
+fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
+    let admin_a = signer(ADMIN_SEED);
+    let admin_b_seed = [0xa2; 32];
+    let admin_b = signer(admin_b_seed);
+    let author = signer(REFERENCE_SEED);
+    let peer = signer(PEER_SEED);
+    let third = signer([0x11; 32]);
+
+    let registry = mx_registry::Registry::new("t1", [admin_a.public_key(), admin_b.public_key()])
+        .expect("registre valide");
+    let (store, gets) = NoScanStore::new();
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let mut engine = Engine::with_access(
+        store,
+        signer(REFERENCE_SEED),
+        registry,
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+
+    // 4 opérations _mx : deux admins, deux opérations sur la même entité _mx (enrôlement + révocation).
+    let mx_ops = [
+        enrolment_op(&author.public_key(), 1_000),
+        enrolment_op(&peer.public_key(), 1_001),
+        enrolment_op(&third.public_key(), 1_002),
+        {
+            let (entity, payload) =
+                mx_registry::revocation("t1", &third.public_key(), mx_core::Hlc::from_raw(900))
+                    .expect("révocation");
+            mx_core::Operation::new(
+                entity,
+                Vec::new(),
+                mx_core::Hlc::from_raw(1_003),
+                admin_b.public_key(),
+                Priority::Flash,
+                payload,
+            )
+            .expect("opération valide")
+        },
+    ];
+    for (index, op) in mx_ops.iter().enumerate() {
+        let seed = if index == 3 { admin_b_seed } else { ADMIN_SEED };
+        let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+        let out = engine
+            .handle(Event::FrameReceived {
+                from: CLOSED,
+                peer: NodeId([0; 32]),
+                frame,
+                now: NOW,
+            })
+            .expect("ingestion _mx");
+        assert!(matches!(
+            out.ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+    }
+
+    // 200 opérations applicatives dans le journal.
+    for index in 0..200_u64 {
+        let entity = format!("/t1/c42/state/track/e{index:04}");
+        let op = state_at(
+            REFERENCE_SEED,
+            &entity,
+            REFERENCE_HLC + index + 1,
+            Vec::new(),
+            set(&[u8::try_from(index % 250).unwrap_or(0)]),
+        );
+        let frame = encode_envelope_frame(&sealed(&op, REFERENCE_SEED), 400).expect("tient");
+        let out = engine
+            .handle(Event::FrameReceived {
+                from: CLOSED,
+                peer: NodeId([0; 32]),
+                frame,
+                now: NOW,
+            })
+            .expect("ingestion applicative");
+        assert!(matches!(
+            out.ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+    }
+
+    let mut other = node(PEER_SEED, registry_enrolling(&[]));
+    let other_up = other
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let other_fp = fingerprint_frame(&other_up, LINK);
+
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let _ = fingerprint_frame(&up, LINK);
+
+    gets.set(0);
+    let released = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(peer.public_key().0),
+            frame: other_fp.clone(),
+            now: NOW,
+        })
+        .expect("la synchronisation _mx ne doit pas scanner tout le journal");
+    let gets_during_bootstrap = gets.get();
+    assert!(
+        gets_during_bootstrap <= 16,
+        "trop de lectures du store ({gets_during_bootstrap}) : les opérations applicatives ne doivent pas être lues"
+    );
+
+    let sent_ids: std::collections::BTreeSet<_> = {
+        let observer = Observer {
+            keys: vec![admin_a.public_key(), admin_b.public_key()],
+            names: mx_ops.iter().map(|op| op.id().clone()).collect(),
+            store: &engine.store().inner,
+        };
+        send_frames(&released)
+            .iter()
+            .flat_map(|frame| read_sent_all(frame, &observer))
+            .map(|sent| mx_crypto::op_id(sent.op()))
+            .collect()
+    };
+    let expected_ids: std::collections::BTreeSet<_> = mx_ops.iter().map(mx_crypto::op_id).collect();
+    assert_eq!(sent_ids, expected_ids);
+
+    // Même exigence sur une relance d'empreinte divergente après sortie d'amorçage.
+    gets.set(0);
+    let reply = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(peer.public_key().0),
+            frame: other_fp,
+            now: NOW,
+        })
+        .expect("la réponse après amorçage ne doit pas scanner tout le journal");
+    assert!(
+        gets.get() <= 16,
+        "trop de lectures sur relance : {}",
+        gets.get()
+    );
+    let reply_frames = send_frames(&reply);
+    let observer = Observer {
+        keys: vec![admin_a.public_key(), admin_b.public_key()],
+        names: mx_ops.iter().map(|op| op.id().clone()).collect(),
+        store: &engine.store().inner,
+    };
+    let reply_ids: std::collections::BTreeSet<_> = reply_frames[1..]
+        .iter()
+        .flat_map(|frame| read_sent_all(frame, &observer))
+        .map(|sent| mx_crypto::op_id(sent.op()))
+        .collect();
+    assert_eq!(reply_ids, expected_ids);
+}
+
+#[test]
+fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
+    let admin_a = signer(ADMIN_SEED);
+    let admin_b_seed = [0xa2; 32];
+    let admin_b = signer(admin_b_seed);
+    let peer = signer(PEER_SEED);
+
+    let registry = mx_registry::Registry::new("t1", [admin_a.public_key(), admin_b.public_key()])
+        .expect("registre valide");
+    let (store, _) = NoScanStore::new();
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.parents_answer_capacity = core::num::NonZeroUsize::new(2).expect("non nul");
+    let mut engine = Engine::with_access(
+        store,
+        signer(ADMIN_SEED),
+        registry,
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+
+    let mut targets = Vec::new();
+    let mut expected_stored_ids = std::collections::BTreeSet::new();
+    let mut all_names = vec![name(STATE)];
+    for byte in 0x10..0x15_u8 {
+        let key = signer([byte; 32]).public_key();
+        targets.push(key);
+        let op = enrolment_op(&key, 1_000 + u64::from(byte));
+        all_names.push(op.id().clone());
+        expected_stored_ids.insert(mx_crypto::op_id(&op));
+        let frame = encode_envelope_frame(&sealed(&op, ADMIN_SEED), 400).expect("tient");
+        let out = engine
+            .handle(Event::FrameReceived {
+                from: CLOSED,
+                peer: NodeId([0; 32]),
+                frame,
+                now: NOW,
+            })
+            .expect("ingestion");
+        assert!(matches!(
+            out.ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+    }
+    // Une 6e opération _mx signée par admin_b sur la même entité que la première.
+    let shared_rev = {
+        let (entity, payload) =
+            mx_registry::revocation("t1", &targets[0], mx_core::Hlc::from_raw(500))
+                .expect("révocation");
+        mx_core::Operation::new(
+            entity,
+            Vec::new(),
+            mx_core::Hlc::from_raw(2_000),
+            admin_b.public_key(),
+            Priority::Flash,
+            payload,
+        )
+        .expect("opération valide")
+    };
+    expected_stored_ids.insert(mx_crypto::op_id(&shared_rev));
+    let frame = encode_envelope_frame(&sealed(&shared_rev, admin_b_seed), 400).expect("tient");
+    engine
+        .handle(Event::FrameReceived {
+            from: CLOSED,
+            peer: NodeId([0; 32]),
+            frame,
+            now: NOW,
+        })
+        .expect("ingestion");
+
+    let mut other = node(PEER_SEED, registry_enrolling(&[]));
+    let other_up = other
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let other_fp = fingerprint_frame(&other_up, LINK);
+
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let _ = fingerprint_frame(&up, LINK);
+
+    // Trafic retenu pendant l'amorçage : une écriture d'état et une opération _mx locale.
+    let state_written = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(STATE),
+                priority: Priority::Flash,
+                payload: set(&[7]),
+            },
+            now: NOW,
+        })
+        .expect("état local");
+    let [Ingestion::Inserted(state_id)] = state_written.ingestions.as_slice() else {
+        panic!("état attendu");
+    };
+    let held_target = signer([0x20; 32]).public_key();
+    let held_mx_draft = enrolment_op(&held_target, 3_000);
+    all_names.push(held_mx_draft.id().clone());
+    let held_mx_written = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: held_mx_draft.id().clone(),
+                priority: Priority::Flash,
+                payload: held_mx_draft.payload().to_vec(),
+            },
+            now: NOW,
+        })
+        .expect("enrôlement local");
+    let [Ingestion::Inserted(held_mx_id)] = held_mx_written.ingestions.as_slice() else {
+        panic!("enrôlement attendu");
+    };
+
+    let keys = vec![admin_a.public_key(), admin_b.public_key()];
+
+    let first = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(peer.public_key().0),
+            frame: other_fp,
+            now: NOW,
+        })
+        .expect("divergence");
+    let first_ops: Vec<_> = {
+        let observer = Observer {
+            keys: keys.clone(),
+            names: all_names.clone(),
+            store: &engine.store().inner,
+        };
+        send_frames(&first)
+            .iter()
+            .flat_map(|frame| read_sent_all(frame, &observer))
+            .collect()
+    };
+    assert!(
+        first_ops.len() <= 2 && !first_ops.is_empty(),
+        "le premier lot doit être borné à 2 opérations _mx, obtenu {}",
+        first_ops.len()
+    );
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    let mut emitted_order = Vec::new();
+    emitted_order.extend(first_ops.iter().map(|sent| mx_crypto::op_id(sent.op())));
+
+    for step in 1..=8_u64 {
+        if engine.next_deadline().is_none() {
+            break;
+        }
+        let ticked = engine
+            .handle(Event::Tick {
+                now: UnixMillis(NOW.0 + step),
+            })
+            .expect("tic");
+        let batch: Vec<_> = {
+            let observer = Observer {
+                keys: keys.clone(),
+                names: all_names.clone(),
+                store: &engine.store().inner,
+            };
+            send_frames(&ticked)
+                .iter()
+                .flat_map(|frame| read_sent_all(frame, &observer))
+                .collect()
+        };
+        let mx_in_batch = batch
+            .iter()
+            .filter(|op| op.op().id().cell() == "_mx" && mx_crypto::op_id(op.op()) != *held_mx_id)
+            .count();
+        assert!(
+            mx_in_batch <= 2,
+            "chaque Tick doit émettre au plus 2 opérations _mx du journal, obtenu {mx_in_batch}"
+        );
+        emitted_order.extend(batch.iter().map(|sent| mx_crypto::op_id(sent.op())));
+    }
+
+    assert_eq!(engine.next_deadline(), None);
+    let unique: std::collections::BTreeSet<_> = emitted_order.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        emitted_order.len(),
+        "aucun doublon parmi les opérations émises"
+    );
+    let mut expected_all = expected_stored_ids;
+    expected_all.insert(*held_mx_id);
+    expected_all.insert(*state_id);
+    assert_eq!(unique, expected_all);
+    assert_eq!(
+        emitted_order.last(),
+        Some(state_id),
+        "le trafic applicatif retenu part après toutes les opérations _mx"
+    );
+}
+
+#[test]
+fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
+    let admin = signer(ADMIN_SEED);
+    let target = signer(REFERENCE_SEED).public_key();
+    let peer = signer(PEER_SEED);
+
+    let registry = mx_registry::Registry::new("t1", [admin.public_key()]).expect("registre");
+    let (store, _) = NoScanStore::new();
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.parents_answer_capacity = core::num::NonZeroUsize::new(2).expect("non nul");
+    let mut engine = Engine::with_access(
+        store,
+        signer(REFERENCE_SEED),
+        registry,
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+
+    // 5 opérations ACL sur la MÊME entité `/t1/_mx/state/acl/{fp}` : oblige la reprise intra-entité.
+    let mut expected_ids = std::collections::BTreeSet::new();
+    let mut acl_entity = None;
+    for index in 0..5_u64 {
+        let prefix: mx_core::EntityPrefix = format!("c{index}").parse().expect("préfixe");
+        let (entity, payload) = mx_registry::acl_grant("t1", &target, &prefix).expect("octroi");
+        acl_entity = Some(entity.clone());
+        let op = mx_core::Operation::new(
+            entity,
+            Vec::new(),
+            mx_core::Hlc::from_raw(1_000 + index),
+            admin.public_key(),
+            Priority::Flash,
+            payload,
+        )
+        .expect("op valide");
+        expected_ids.insert(mx_crypto::op_id(&op));
+        let frame = encode_envelope_frame(&sealed(&op, ADMIN_SEED), 400).expect("tient");
+        let out = engine
+            .handle(Event::FrameReceived {
+                from: CLOSED,
+                peer: NodeId([0; 32]),
+                frame,
+                now: NOW,
+            })
+            .expect("ingestion");
+        assert!(matches!(
+            out.ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+    }
+
+    let mut other = node(PEER_SEED, registry_enrolling(&[]));
+    let other_up = other
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let other_fp = fingerprint_frame(&other_up, LINK);
+
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let _ = fingerprint_frame(&up, LINK);
+
+    let first = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(peer.public_key().0),
+            frame: other_fp.clone(),
+            now: NOW,
+        })
+        .expect("premier lot");
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    // Une empreinte divergente reçue pendant une synchronisation en cours ne la réinitialise pas.
+    let mid_retry = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(peer.public_key().0),
+            frame: other_fp.clone(),
+            now: NOW,
+        })
+        .expect("empreinte en cours");
+    assert_eq!(send_frames(&mid_retry).len(), 1);
+
+    let mut emitted = Vec::new();
+    let names = vec![acl_entity.expect("entité ACL")];
+    let keys = vec![admin.public_key()];
+    {
+        let observer = Observer {
+            keys: keys.clone(),
+            names: names.clone(),
+            store: &engine.store().inner,
+        };
+        emitted.extend(
+            send_frames(&first)
+                .iter()
+                .flat_map(|f| read_sent_all(f, &observer))
+                .map(|s| mx_crypto::op_id(s.op())),
+        );
+    }
+    assert_eq!(emitted.len(), 2);
+
+    for step in 1..=4_u64 {
+        if engine.next_deadline().is_none() {
+            break;
+        }
+        let ticked = engine
+            .handle(Event::Tick {
+                now: UnixMillis(NOW.0 + step),
+            })
+            .expect("tic");
+        let observer = Observer {
+            keys: keys.clone(),
+            names: names.clone(),
+            store: &engine.store().inner,
+        };
+        let batch: Vec<_> = send_frames(&ticked)
+            .iter()
+            .flat_map(|f| read_sent_all(f, &observer))
+            .map(|s| mx_crypto::op_id(s.op()))
+            .collect();
+        assert!(batch.len() <= 2);
+        emitted.extend(batch);
+    }
+    assert_eq!(engine.next_deadline(), None);
+    let unique: std::collections::BTreeSet<_> = emitted.iter().copied().collect();
+    assert_eq!(unique.len(), emitted.len(), "aucun doublon intra-entité");
+    assert_eq!(unique, expected_ids);
+
+    // LinkDown sur un autre lien ne doit pas effacer l'échéance de la reprise en cours sur LINK.
+    const OTHER_LINK: LinkId = LinkId(5);
+    engine
+        .handle(Event::LinkDown { link: LINK })
+        .expect("LinkDown");
+    let _ = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: NOW,
+        })
+        .expect("LinkUp");
+    let _ = engine
+        .handle(Event::LinkUp {
+            link: OTHER_LINK,
+            now: NOW,
+        })
+        .expect("LinkUp OTHER");
+    let _ = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(peer.public_key().0),
+            frame: other_fp,
+            now: NOW,
+        })
+        .expect("reprise");
+    engine
+        .handle(Event::LinkDown { link: OTHER_LINK })
+        .expect("LinkDown OTHER_LINK");
+    assert_eq!(
+        engine.next_deadline(),
+        Some(NOW),
+        "couper un autre lien ne doit pas effacer l'échéance de la synchronisation _mx en cours"
+    );
+
+    // LinkDown sur LINK annule la reprise et efface l'échéance.
+    engine
+        .handle(Event::LinkDown { link: LINK })
+        .expect("LinkDown mid-sync");
+    assert_eq!(engine.next_deadline(), None);
+    let after_down = engine
+        .handle(Event::Tick {
+            now: UnixMillis(NOW.0 + 10),
+        })
+        .expect("tic après coupure");
+    assert!(send_frames(&after_down).is_empty());
+}
