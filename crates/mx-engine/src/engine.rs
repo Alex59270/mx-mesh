@@ -6,9 +6,9 @@ use core::cmp::Ordering;
 use core::num::NonZeroUsize;
 
 use mx_core::{
-    CustodyAck, DataClass, EntityName, EquivocationProof, Hlc, HlcError, Millis, NodeId, OpId,
-    OpMeta, Operation, OperationError, ParentPrefix, Priority, PublicKey, ShortNameId, UnixMillis,
-    VerifiedOp, WireEnvelope,
+    CustodyAck, DataClass, EntityName, Envelope, EquivocationProof, Hlc, HlcError, Millis, NodeId,
+    OpId, OpMeta, Operation, OperationError, ParentPrefix, Priority, PublicKey, ShortNameId,
+    UnixMillis, VerifiedOp, WireEnvelope,
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
@@ -28,10 +28,11 @@ use mx_sched::{LinkScheduler, RoutineReserve};
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
 use crate::custody::{CustodyState, DeferredSend};
-use crate::emission::{encode_named_reply_body, encode_op_body, encode_reply_body};
+use crate::emission::{encode_link_body, encode_reply_body, ShortName};
 use crate::frame::{
-    decode_frame, encode_frame_body, encode_parents_request_body,
-    encode_registry_fingerprint_frame, FrameBody, FrameError, ParentsRequest, MAX_REQUEST_REFS,
+    decode_frame, encode_frame_body, encode_name_hint_body, encode_parents_request_body,
+    encode_registry_fingerprint_frame, FrameBody, FrameError, NameHint, ParentsRequest,
+    MAX_REQUEST_REFS,
 };
 use crate::merge::{is_merged, Merged};
 use crate::names::NameTable;
@@ -355,6 +356,9 @@ pub enum Action {
     /// partagent un parent : la preuve d'équivoque est émise une fois par couple
     /// `(auteur, entité)`.
     Equivocation(EquivocationProof),
+    /// Aucun lien ouvert ne peut porter cette opération locale : elle est stockée, mais elle
+    /// dépasse le budget de chaque lien ouvert.
+    NoLinkFits(OpId),
 }
 
 /// Sort de l'opération présentée au journal.
@@ -512,6 +516,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     config: EngineConfig,
     scheduler: Q,
     schedulers: BTreeMap<LinkId, Q>,
+    link_budgets: BTreeMap<LinkId, FrameBudget>,
     bootstraps: BTreeMap<LinkId, LinkBootstrap>,
     registry_syncs: BTreeMap<LinkId, RegistrySync>,
     fingerprint_replies: BTreeMap<LinkId, u32>,
@@ -644,6 +649,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             config,
             scheduler,
             schedulers: BTreeMap::new(),
+            link_budgets: BTreeMap::new(),
             bootstraps: BTreeMap::new(),
             registry_syncs: BTreeMap::new(),
             fingerprint_replies: BTreeMap::new(),
@@ -674,6 +680,32 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     #[must_use]
     pub fn store(&self) -> &S {
         &self.store
+    }
+
+    /// Fixe le budget de trame de `link`, en octets, en-tête de transport non compris. Il
+    /// survit à `LinkDown` ; sans réglage, le lien suit [`EngineConfig::frame_budget`].
+    pub fn set_link_frame_budget(&mut self, link: LinkId, budget: FrameBudget) {
+        self.link_budgets.insert(link, budget);
+    }
+
+    /// Budget de trame de `link` : celui qui lui est fixé, sinon [`EngineConfig::frame_budget`].
+    #[must_use]
+    pub fn link_frame_budget(&self, link: LinkId) -> FrameBudget {
+        self.link_budgets
+            .get(&link)
+            .copied()
+            .unwrap_or(self.config.frame_budget)
+    }
+
+    fn budget_of(&self, link: LinkId) -> usize {
+        self.link_frame_budget(link).0
+    }
+
+    fn widest_budget(&self) -> usize {
+        self.link_budgets
+            .values()
+            .map(|budget| budget.0)
+            .fold(self.config.frame_budget.0, usize::max)
     }
 
     fn can_write(&self, author: &PublicKey, entity: &EntityName, hlc: Hlc) -> bool {
@@ -821,10 +853,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     }
 
     fn bring_up(&mut self, link: LinkId, now: UnixMillis) -> Result<Output, EngineError> {
-        let frame = encode_registry_fingerprint_frame(
-            &self.registry.fingerprint(),
-            self.config.frame_budget.0,
-        )?;
+        let frame =
+            encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(link))?;
         self.schedulers.insert(link, self.scheduler.clone());
         self.bootstraps.insert(
             link,
@@ -865,10 +895,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             return Ok(());
         }
         *replies = replies.saturating_add(1);
-        let frame = encode_registry_fingerprint_frame(
-            &self.registry.fingerprint(),
-            self.config.frame_budget.0,
-        )?;
+        let frame =
+            encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(from))?;
         actions.push(Action::Send { to: from, frame });
         if differs && !self.config.leaf && !self.registry_syncs.contains_key(&from) {
             self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
@@ -1021,8 +1049,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             if held.op().author() != admin {
                 continue;
             }
-            let Some(body) = encode_reply_body(&held.to_envelope(), self.config.frame_budget.0)
-            else {
+            let Some(body) = encode_reply_body(&held.to_envelope(), self.budget_of(link)) else {
                 continue;
             };
             if *enqueued == limit {
@@ -1058,7 +1085,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 RetryStep::Resend => {
                     let frame = encode_registry_fingerprint_frame(
                         &self.registry.fingerprint(),
-                        self.config.frame_budget.0,
+                        self.budget_of(link),
                     )?;
                     actions.push(Action::Send { to: link, frame });
                 }
@@ -1069,7 +1096,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     }
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
-        let (mut built, last) = self.plan_write(&write, now)?;
+        let (mut built, last, short) = self.plan_write(&write, now)?;
         if write.entity.cell() != RESERVED_CELL {
             let author = self.signer.public_key();
             let hlc = last.verified.op().hlc();
@@ -1102,7 +1129,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let mut outgoing = Vec::with_capacity(built.len());
         for item in built {
             let hlc = item.verified.op().hlc();
-            let meta = op_meta(&item.verified, item.body.len());
+            let meta = op_meta(&item.verified, item.envelope.encode().len());
             let parents = item.verified.op().parents().to_vec();
             if merging {
                 inserted.push(item.verified.clone());
@@ -1113,7 +1140,11 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 let from = NodeId(self.signer.public_key().0);
                 self.custody.take_custody(&meta, &from, Millis(now.0));
             }
-            outgoing.push((meta, item.body, parents));
+            outgoing.push(Emission {
+                meta,
+                envelope: item.envelope,
+                parents,
+            });
         }
         self.names.learn(&write.entity, now);
         self.apply_registry(registry, &mut actions)?;
@@ -1122,25 +1153,33 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             actions.splice(0..0, update.map(Action::Publish));
         }
         actions.splice(0..0, recalculated);
-        self.enqueue_all(&outgoing);
+        self.enqueue_all(&outgoing, short, &mut actions);
         Ok(Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
         })
     }
 
-    fn enqueue_all(&mut self, outgoing: &[(OpMeta, Vec<u8>, Vec<OpId>)]) {
+    fn enqueue_all(&mut self, outgoing: &[Emission], short: ShortName, actions: &mut Vec<Action>) {
         let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
-        for link in links {
-            for (meta, body, parents) in outgoing {
-                self.queue(
-                    link,
-                    Outgoing::Operation {
-                        meta: meta.clone(),
-                        bytes: body.clone(),
-                    },
-                    parents,
-                );
+        for emission in outgoing {
+            let mut bodies: BTreeMap<usize, Option<Vec<u8>>> = BTreeMap::new();
+            let mut carried = false;
+            for &link in &links {
+                let budget = self.budget_of(link);
+                let body = bodies
+                    .entry(budget)
+                    .or_insert_with(|| encode_link_body(&emission.envelope, short, budget).ok());
+                let Some(bytes) = body.clone() else {
+                    continue;
+                };
+                carried = true;
+                let mut meta = emission.meta.clone();
+                meta.encoded_len = bytes.len();
+                self.queue(link, Outgoing::Operation { meta, bytes }, &emission.parents);
+            }
+            if !carried && !links.is_empty() {
+                actions.push(Action::NoLinkFits(emission.meta.id));
             }
         }
     }
@@ -1170,7 +1209,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         &self,
         write: &LocalWrite,
         now: UnixMillis,
-    ) -> Result<(Vec<Built>, Built), EngineError> {
+    ) -> Result<(Vec<Built>, Built, ShortName), EngineError> {
         let class = write.entity.class();
         let parents = match class {
             DataClass::Obs => Vec::new(),
@@ -1178,7 +1217,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             DataClass::State => self.store.heads(&write.entity)?,
             DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
         };
-        let short_name = self.names.short_name_suffices(&write.entity);
+        let short = self.names.short_name_for(&write.entity);
         let mut clock = self.clock;
         let mut merges = Vec::new();
         let parents = fold_heads(parents, |group| {
@@ -1189,7 +1228,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 clock,
                 write.priority,
                 Vec::new(),
-                short_name,
+                short,
             )?;
             let id = merge.verified.id();
             merges.push(merge);
@@ -1202,9 +1241,9 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             clock,
             write.priority,
             write.payload.clone(),
-            short_name,
+            short,
         )?;
-        Ok((merges, last))
+        Ok((merges, last, short))
     }
 
     fn build(
@@ -1214,7 +1253,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         hlc: Hlc,
         priority: Priority,
         payload: Vec<u8>,
-        short_name: bool,
+        short: ShortName,
     ) -> Result<Built, EngineError> {
         let op = Operation::new(
             entity.clone(),
@@ -1225,8 +1264,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             payload,
         )?;
         let (envelope, verified) = seal_verified(op, &self.signer)?;
-        let body = encode_op_body(&envelope, short_name, self.config.frame_budget.0)?;
-        Ok(Built { verified, body })
+        encode_link_body(&envelope, short, self.widest_budget())?;
+        Ok(Built { verified, envelope })
     }
 
     fn receive(
@@ -1470,7 +1509,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             }
         }
 
-        let mut admitted: Vec<DeferredSend> = Vec::new();
+        let mut admitted: Vec<(DeferredSend, Vec<u8>)> = Vec::new();
         let mut postponed: Vec<DeferredSend> = Vec::new();
         let mut remaining = self.config.custody_retransmit_budget.map(|budget| budget.0);
         let mut sent_any = false;
@@ -1478,7 +1517,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             let Some(entry) = data.get(&send.op) else {
                 continue;
             };
-            let cost = entry.body.len();
+            let Ok(body) =
+                encode_link_body(&entry.envelope, entry.short, self.budget_of(send.link))
+            else {
+                continue;
+            };
+            let cost = body.len();
             let fits = match remaining {
                 None => true,
                 Some(rest) => !sent_any || cost <= rest,
@@ -1488,23 +1532,18 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                     *rest = rest.saturating_sub(cost);
                 }
                 sent_any = true;
-                admitted.push(send);
+                admitted.push((send, body));
             } else {
                 postponed.push(send);
             }
         }
-        for send in admitted {
+        for (send, bytes) in admitted {
             let Some(entry) = data.get(&send.op) else {
                 continue;
             };
-            self.queue(
-                send.link,
-                Outgoing::Operation {
-                    meta: entry.meta.clone(),
-                    bytes: entry.body.clone(),
-                },
-                &[],
-            );
+            let mut meta = entry.meta.clone();
+            meta.encoded_len = bytes.len();
+            self.queue(send.link, Outgoing::Operation { meta, bytes }, &[]);
         }
         self.custody.defer_sends(postponed, now);
         Ok(())
@@ -1521,19 +1560,16 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         if pending.is_empty() {
             return Ok(None);
         }
-        let entity = verified.op().id();
-        let short_name = self.names.short_name_suffices(entity);
-        let Ok(body) = encode_op_body(
-            &verified.to_envelope(),
-            short_name,
-            self.config.frame_budget.0,
-        ) else {
-            return Ok(None);
+        let envelope = verified.to_envelope();
+        let short = match self.names.short_name_for(verified.op().id()) {
+            ShortName::Known => ShortName::Known,
+            ShortName::Fallback | ShortName::Unusable => ShortName::Unusable,
         };
         Ok(Some(RetransmitData {
             priority: verified.op().priority(),
-            meta: op_meta(&verified, body.len()),
-            body,
+            meta: op_meta(&verified, envelope.encode().len()),
+            envelope,
+            short,
             pending,
         }))
     }
@@ -1554,7 +1590,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             return;
         }
         let used = self.answer_used.get(&link).copied().unwrap_or(0);
-        let remaining = self.config.frame_budget.0.saturating_sub(used);
+        let remaining = self.budget_of(link).saturating_sub(used);
         let Some(queue) = self.answer_queues.get_mut(&link) else {
             return;
         };
@@ -1576,8 +1612,9 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             return;
         }
         self.admit_answers(link);
+        let budget = self.budget_of(link);
         if let Some(scheduler) = self.schedulers.get_mut(&link) {
-            while let Some(frame) = scheduler.next_frame(self.config.frame_budget.0) {
+            while let Some(frame) = scheduler.next_frame(budget) {
                 output.actions.push(Action::Send { to: link, frame });
             }
         }
@@ -1595,8 +1632,9 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             if self.bootstraps.contains_key(&link) {
                 continue;
             }
+            let budget = self.budget_of(link);
             if let Some(scheduler) = self.schedulers.get_mut(&link) {
-                while let Some(frame) = scheduler.next_frame(self.config.frame_budget.0) {
+                while let Some(frame) = scheduler.next_frame(budget) {
                     output.actions.push(Action::Send { to: link, frame });
                 }
             }
@@ -1623,7 +1661,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn answer(&mut self, to: LinkId, request: &ParentsRequest) -> Result<(), EngineError> {
         // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
-        let answers = self.answers_for(request)?;
+        let answers = self.answers_for(to, request)?;
         let capacity = self.config.parents_answer_capacity;
         let queue = self
             .answer_queues
@@ -1637,7 +1675,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         Ok(())
     }
 
-    fn answers_for(&self, request: &ParentsRequest) -> Result<Vec<Outgoing>, EngineError> {
+    fn answers_for(
+        &self,
+        to: LinkId,
+        request: &ParentsRequest,
+    ) -> Result<Vec<Outgoing>, EngineError> {
+        let budget = self.budget_of(to);
         let mut answers = Vec::new();
         let mut seen = BTreeSet::new();
         for &prefix in request.prefixes() {
@@ -1648,9 +1691,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 let Some(held) = self.relayable(&id)? else {
                     continue;
                 };
-                if let Some(body) =
-                    encode_reply_body(&held.to_envelope(), self.config.frame_budget.0)
-                {
+                if let Some(body) = encode_reply_body(&held.to_envelope(), budget) {
                     answers.push(Outgoing::Operation {
                         meta: op_meta(&held, body.len()),
                         bytes: body,
@@ -1659,7 +1700,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             }
         }
         for &short in request.names() {
-            if let Some(item) = self.name_answer(short, &mut seen)? {
+            if let Some(item) = self.name_answer(short, budget)? {
                 answers.push(item);
             }
         }
@@ -1682,36 +1723,29 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     fn name_answer(
         &self,
         short: ShortNameId,
-        seen: &mut BTreeSet<OpId>,
+        budget: usize,
     ) -> Result<Option<Outgoing>, EngineError> {
         let candidates = self.names.name_candidates(short);
         let [entity] = candidates.as_slice() else {
             return Ok(None);
         };
-        let mut replies = Vec::new();
+        let mut priority = None;
         for id in self.store.entity_ops(entity)? {
-            let Some(held) = self.relayable(&id)? else {
-                continue;
-            };
-            if let Some(body) =
-                encode_named_reply_body(&held.to_envelope(), self.config.frame_budget.0)
-            {
-                replies.push((body.len(), id, held, body));
+            if let Some(held) = self.relayable(&id)? {
+                let urgency = held.op().priority();
+                priority = Some(priority.map_or(urgency, |best: Priority| best.max(urgency)));
             }
         }
-        let Some((_, id, held, body)) = replies
-            .into_iter()
-            .min_by_key(|(len, id, _, _)| (*len, *id))
-        else {
+        let Some(priority) = priority else {
             return Ok(None);
         };
-        if !seen.insert(id) {
+        let Ok(hint) = NameHint::new(short, entity.clone()) else {
             return Ok(None);
-        }
-        Ok(Some(Outgoing::Operation {
-            meta: op_meta(&held, body.len()),
-            bytes: body,
-        }))
+        };
+        let Ok(bytes) = encode_name_hint_body(&hint, budget) else {
+            return Ok(None);
+        };
+        Ok(Some(Outgoing::NameHint { priority, bytes }))
     }
 
     fn settle(
@@ -1768,7 +1802,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             };
             match opened {
                 Ok(Opened::Unresolved(missing, priority)) => {
-                    let request = self.missing_request(&missing, priority)?;
+                    let request = self.missing_request(&missing, priority, origin)?;
                     self.pending.update_unverified_request(&digest, request);
                 }
                 Ok(Opened::Ops(ops)) => {
@@ -1791,6 +1825,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         &self,
         missing: &MissingData,
         priority: Priority,
+        link: LinkId,
     ) -> Result<Option<ParentRequest>, EngineError> {
         let names: Vec<ShortNameId> = missing
             .names
@@ -1802,7 +1837,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let prefixes: Vec<ParentPrefix> = missing.parents.iter().copied().take(room).collect();
         match ParentsRequest::new(prefixes, names) {
             Ok(request) => Ok(Some(ParentRequest {
-                bytes: encode_parents_request_body(&request, self.config.frame_budget.0)?,
+                bytes: encode_parents_request_body(&request, self.budget_of(link))?,
                 priority,
             })),
             Err(FrameError::EmptyRequest) => Ok(None),
@@ -1819,7 +1854,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         priority: Priority,
     ) -> Result<Ingestion, EngineError> {
         let digest = envelope_digest(frame.bytes.get(1..).unwrap_or_default());
-        let request = self.missing_request(&missing, priority)?;
+        let request = self.missing_request(&missing, priority, origin)?;
         if let Some(emission) = self
             .pending
             .park_frame(digest, frame.clone(), origin, request, now)
@@ -1840,7 +1875,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let priority = verified.op().priority();
         let request = ParentsRequest::new(missing.iter().map(OpId::prefix).collect(), Vec::new())?;
         let request = ParentRequest {
-            bytes: encode_parents_request_body(&request, self.config.frame_budget.0)?,
+            bytes: encode_parents_request_body(&request, self.budget_of(origin))?,
             priority,
         };
         if let Some(emission) = self.pending.park_op(verified, origin, request, now) {
@@ -2241,13 +2276,20 @@ fn share_parent_or_double_root(op_a: &Operation, op_b: &Operation) -> bool {
 
 struct Built {
     verified: VerifiedOp,
-    body: Vec<u8>,
+    envelope: Envelope,
+}
+
+struct Emission {
+    meta: OpMeta,
+    envelope: Envelope,
+    parents: Vec<OpId>,
 }
 
 struct RetransmitData {
     priority: Priority,
     meta: OpMeta,
-    body: Vec<u8>,
+    envelope: Envelope,
+    short: ShortName,
     pending: Vec<NodeId>,
 }
 

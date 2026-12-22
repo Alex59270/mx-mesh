@@ -1,8 +1,8 @@
 use mx_core::{OpId, Operation, PublicKey, UnixMillis};
 use mx_crypto::{name_short_id, Ed25519Signer};
 use mx_engine::{
-    encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, Event,
-    Ingestion, LinkId, ParentsRequest,
+    decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
+    EngineConfig, Event, FrameBody, Ingestion, LinkId, ParentsRequest,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, Signer};
@@ -150,10 +150,19 @@ fn a_parents_request_is_not_answered_with_an_op_past_the_revocation_horizon() {
 }
 
 #[test]
-fn a_name_request_is_not_answered_with_an_op_past_the_revocation_horizon() {
+fn a_name_request_is_answered_with_a_hint_while_an_op_before_the_revocation_horizon_is_served() {
     let mut scene = scene(&[HORIZON]);
     let frames = ask(&mut scene.engine, &by_name());
-    assert_eq!(served(&scene.engine, &frames), vec![scene.before]);
+    let [frame] = frames.as_slice() else {
+        panic!("un indice attendu, obtenu {frames:?}");
+    };
+    assert!(matches!(decode_frame(frame), Ok(FrameBody::NameHint(_))));
+}
+
+#[test]
+fn a_name_request_gets_no_hint_when_every_op_of_the_entity_is_past_the_revocation_horizon() {
+    let mut scene = scene(&[REFERENCE_HLC - 1]);
+    assert!(ask(&mut scene.engine, &by_name()).is_empty());
 }
 
 #[test]

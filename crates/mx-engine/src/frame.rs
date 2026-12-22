@@ -303,6 +303,15 @@ pub(crate) fn encode_parents_request_body(
     Ok(body)
 }
 
+pub(crate) fn encode_name_hint_body(
+    hint: &NameHint,
+    budget_bytes: usize,
+) -> Result<Vec<u8>, FrameError> {
+    let body = hint.encode()?;
+    check_tagged_len(body.len(), budget_bytes)?;
+    Ok(body)
+}
+
 /// Trame qui porte `ack` : l'étiquette, puis l'accusé canonique.
 ///
 /// # Errors
@@ -325,8 +334,7 @@ pub fn encode_custody_ack_frame(
 ///
 /// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes`.
 pub fn encode_name_hint_frame(hint: &NameHint, budget_bytes: usize) -> Result<Frame, FrameError> {
-    let body = hint.encode()?;
-    check_tagged_len(body.len(), budget_bytes)?;
+    let body = encode_name_hint_body(hint, budget_bytes)?;
     let mut bytes = vec![TYPE_NAME_HINT];
     bytes.extend(body);
     Ok(Frame { bytes })

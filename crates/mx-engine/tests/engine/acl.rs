@@ -652,7 +652,10 @@ fn a_name_request_does_not_serve_a_write_revoked_by_an_acl_retraction() {
     let request = ParentsRequest::new(Vec::new(), vec![name_short_id(&name(STATE_A))])
         .expect("demande valide");
     let frames = ask(&mut engine, &request);
-    assert_eq!(served(&engine, &frames, STATE_A), vec![op.clone()]);
+    let [frame] = frames.as_slice() else {
+        panic!("un indice attendu, obtenu {frames:?}");
+    };
+    assert!(matches!(decode_frame(frame), Ok(FrameBody::NameHint(_))));
 
     let retraction = acl_retraction_op(&author(), "c42/state", BASE + 200, 2_000);
     assert!(matches!(
@@ -661,8 +664,7 @@ fn a_name_request_does_not_serve_a_write_revoked_by_an_acl_retraction() {
             .as_slice(),
         [Ingestion::Inserted(_)]
     ));
-    let frames = ask(&mut engine, &request);
-    assert!(served(&engine, &frames, STATE_A).is_empty());
+    assert!(ask(&mut engine, &request).is_empty());
 }
 
 #[test]
