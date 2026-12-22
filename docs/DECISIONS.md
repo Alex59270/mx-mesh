@@ -977,7 +977,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-046 : budget de trame : 200 o pour mx, en-têtes de transport non compris
 
-- **Statut** : acceptée (questions/03, Q1 ; T-2 et T-4 acceptés tels quels) ; amendée par D-130
+- **Statut** : acceptée (questions/03, Q1 ; T-2 et T-4 acceptés tels quels) ; amendée par D-130 ;
+  complétée par D-180
 - **Contexte** : ARCHITECTURE §2 parlait de « trame utile ≥ 200 octets » et le glossaire du
   « budget d'octets du lien », sans dire si les 200 o comprennent l'en-tête de transport
   (Zenoh, transport de l'intégrateur). Le port figé (`Transport::send`, D-031, D-045) et la
@@ -1151,7 +1152,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172 et D-174
+  D-170, D-172, D-174, D-180 et D-181
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -1307,7 +1308,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-055 : `mx-sim` multi-liens, fenêtres de disponibilité et scénarios de référence en tranche 6
 
-- **Statut** : acceptée (questions/04, Q6)
+- **Statut** : acceptée (questions/04, Q6) ; précisée par D-182
 - **Contexte** : le brief demande plusieurs liens par paire de nœuds, chacun avec débit,
   latence, perte et fenêtres de disponibilité ; des scénarios en fichiers ; le test de
   référence « 3 nœuds, partition de 10 min, écritures des deux côtés, réunion → états
@@ -1329,7 +1330,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-056 : ligne de base `NaiveHeads` et mesure Naive vs Range (chiffre clé n° 2)
 
-- **Statut** : acceptée (questions/04, Q7)
+- **Statut** : acceptée (questions/04, Q7) ; précisée par D-181
 - **Contexte** : le brief demande une synchronisation naïve comme ligne de base et la
   mesure des octets et allers-retours, naïve vs par plages, sur des journaux de 10k, 100k
   et 1M opérations avec 0,1, 1 et 10 % de différence.
@@ -1537,7 +1538,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-066 : réconciliation par plages écrite par nous ; `negentropy` en oracle de test (P-2)
 
-- **Statut** : acceptée (questions/04, Q16 ; était la proposition P-2 de PLAN §2)
+- **Statut** : acceptée (questions/04, Q16 ; était la proposition P-2 de PLAN §2) ; précisée par
+  D-181
 - **Contexte** : `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4 096 o ; le
   budget de trame est de 200 o (D-046).
 - **Décision** : `mx-sync` implémente une réconciliation par plages à messages bornés par le
@@ -1947,7 +1949,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-086 : identifiant court de nom de 8 o, empreinte du nom complet
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q8, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q8, 2026-12-01) ; complétée par D-180
 - **Contexte** : le nom complet (23 o pour l'`obs` de référence) est répété à chaque
   opération. Étude dans `docs/LIMITES.md` §L-1.
 - **Décision** : dans la forme compressée, le nom peut être remplacé par l'**identifiant
@@ -2833,7 +2835,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-130 : gel de travail (`v1-rc`) jusqu'au palier MVP (`T9a`) et trois paliers de budget de trame
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-046, D-047 et D-097 ;
-  complétée par D-147, D-153, D-169, D-171, D-174, D-175 et D-176
+  complétée par D-147, D-153, D-169, D-171, D-174, D-175 et D-176 ; amendée par D-179 et D-180
 - **Contexte** : aucun déployeur externe n'utilise encore le format v1 ; les tailles réelles
   d'entités terrain (CoT/TAK Protobuf v2, deltas CRDT riches, entités HYDRIS 176–251 o) montrent
   qu'un plafond dur unique de 200 o crée des contorsions artificielles sur des liens capables de
@@ -3167,8 +3169,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-143 : preuve du besoin menée en parallèle des tranches 4 et 5, avant le cadrage de la tranche 6
 
-- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complétée par D-161 ; amendée par
-  D-166
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complétée par D-161 et D-179 ;
+  amendée par D-166
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P19, note N1) trouve un
   substitut ouvert au pilote 1 (Meshtastic avec son TAKPacket-SDK sous GPL-3.0, CoT compressé
   sous un plafond de 225 o) ;
@@ -3243,7 +3245,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-147 : calendrier des suites techniques de l'étude : lots en T6, contrôles du lien en T8, crates après T6, vecteurs en T9a
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-018, D-130,
-  D-134 et D-052 ; complétée par D-153 et D-163
+  D-134 et D-052 ; complétée par D-153, D-163 et D-179
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P03, P06, P09, note N3) laisse
   quatre choix de calendrier sans réponse.
   - Les formes de lot du format v1 ne sont jamais émises. Mesure : 36 o par opération pour un lot
@@ -3343,7 +3345,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrages A1 et A2 revus après relecture) ;
-  complète D-060, D-137, D-138 et D-140
+  complète D-060, D-137, D-138 et D-140 ; précisée par D-182
 - **Contexte** : l'audit des mesures (`notes/N1` et `notes/N3`) identifie deux manques utiles :
   - le coût de révocation rétroactive D-028 (différenciateur central) et le délai de reconvergence
     `t_converge` manquent encore aux mesures publiées, sans jeu TOML de référence ouvert ;
@@ -3520,7 +3522,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-157 : chiffrement au repos : responsabilité de l'hôte, risque accepté en v1
 
-- **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#273`) ; complète D-093
+- **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#273`) ; complète D-093 ; complétée
+  par D-179
 - **Contexte** : le modèle de menaces inclut explicitement la capture physique de nœuds
   (`docs/ARCHITECTURE.md` §2, `docs/SECURITE.md` M-2, M-3 et M-10, `docs/LIMITES.md` §L-3, D-026,
   D-027 et D-093). Aucune décision ne couvrait le chiffrement au repos du journal `redb` : D-093
@@ -3548,7 +3551,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-158 : classe 0 : prérequis `alloc` explicite, *bare metal* sans *heap* hors périmètre v1
 
 - **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#274`) ; complète D-131 ;
-  complétée par D-161
+  complétée par D-161 et D-179
 - **Contexte** : D-131 calibre déjà la classe 0 sur des microcontrôleurs de 128 à 512 Ko de RAM
   (ESP32, STM32) et justifie `#![no_std]` + `alloc` (D-129), livré sur les 6 crates du cœur et
   `mx-crdt` (D-149). Toutefois, aucun document d'intégration n'indiquait explicitement qu'un
@@ -3691,7 +3694,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-163 : `mx-sched` en tranche 5 : trames composites, demandes de parents, amorçage par `_mx` et `NameHint`, pas de *duty-cycle*
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; précise
-  D-013, D-142 et D-152 ; complète D-147 ; complétée par D-167 ; précisée par D-169 et D-171
+  D-013, D-142 et D-152 ; complète D-147 ; complétée par D-167 et D-180 ; précisée par D-169 et
+  D-171
 - **Contexte** : `Scheduler` (`enqueue`, `next_frame(budget_bytes)`) est figé (D-051). La
   réflexion post-T3 (§B1, §B2, §B4) et D-130 proposent les trames composites, l'amorçage par
   `_mx` et une trame `NameHint` ; D-152 ouvre la question du *duty-cycle* avec cinq objections.
@@ -3774,7 +3778,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-166 : porte de la preuve du besoin : trois entretiens comptés avant le cadrage de la tranche 6
 
-- **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143
+- **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143 ; complétée par D-179
 - **Contexte** : D-143 verse le résultat des entretiens au cadrage de la tranche 6 et, sans
   preuve, écrit que la suite reste justifiée par la recherche seule. Au 2026-12-20, aucun
   entretien n'est tenu ; le kit est prêt (`docs/recherche/p19-kit-2026-12-19/`). La tranche 5
@@ -3896,7 +3900,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-171 : trame d'empreinte du registre (`05`) et synchronisation complète de `_mx` en tranche 5
 
 - **Statut** : acceptée (2026-12-20, relecture de la PR #313, choix de l'utilisateur) ; précise
-  D-163 ; complète D-130 et D-169 ; complétée par D-175
+  D-163 ; complète D-130 et D-169 ; complétée par D-175 et D-181
 - **Contexte** : D-163 prévoit au `LinkUp` l'échange de l'empreinte du registre puis la
   synchronisation de `_mx` en `Flash`, sans en fixer les octets. D-130 exige une décision pour
   tout ajout au format avant le gel `format-v1.0`. Par ailleurs, #291 et D-163 parlent des
@@ -3965,7 +3969,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-174 : contrôle d'accès par préfixe (`AccessPolicy`) en 5b : écriture seule, `_mx` *fail-closed* et retrait à horizon
 
 - **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; complète
-  D-026, D-028, D-029, D-051, D-130, D-161 et D-162
+  D-026, D-028, D-029, D-051, D-130, D-161 et D-162 ; complétée par D-180
 - **Contexte** : le registre n'offre qu'une autorisation binaire par théâtre (Q-1, R-8, M-6) :
   toute clé enrôlée écrit partout hors `_mx`. Un contrôle de lecture/relais par préfixe casserait
   la garde (T5) et la réconciliation globale (T6) sans apporter de confidentialité avant l'E2E
@@ -4138,3 +4142,173 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `CLAUDE.md`, `AGENTS.md`, `GLOSSARY.md` (« Relecture croisée ») et
   `docs/agents/triage-labels.md` sont mis à jour ; la règle « le même modèle peut relire » pour
   `risk:low` disparaît au profit de la relecture croisée systématique.
+
+## D-179 : franchissement de D-166, découpage T6a / T6b et report du stockage Flash classe 0 (`#342`)
+
+- **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
+  l'utilisateur) ; amende D-130 ; complète D-143, D-147, D-157, D-158 et D-166
+- **Contexte** : le 2026-12-22, trois entretiens civils distincts ont été menés et consignés dans
+  `docs/recherche/p19-kit-2026-12-19/` (`entretien-01-drones-autonomes.md`, Fort / Intégrable ;
+  `entretien-02-moyens-essai-drones.md`, Moyen / Intégrable sous réserve MTU LoRa ;
+  `entretien-03-veille-acoustique.md`, Faible / Intégrable ; `suivi.md` 3/3), franchissant la porte
+  D-166 sans outrepassement (d'autres entretiens se poursuivent en parallèle). En parallèle, la
+  ligne T6 du plan accumulait l'équivalent de deux tranches (`mx-sync`, `mx-metrics`, simulateur
+  étendu, lots, garde-fou horloge, benchmark taille/cargaison, évaluations IBLT/FEC, console
+  `#144` Phase 1 et stockage Flash MCU `#342`), au risque de diluer le chemin critique vers le MVP
+  (`T7a`/`T8`/`T9a`). Par ailleurs, l'audit interne a mis en évidence des coûts O(N) cachés dans
+  `stored_registry_operations` et `Registry::within_solo_quota` qui fausseraient les mesures T6.
+- **Décision** :
+  - **porte D-166 franchie** : aucune décision d'outrepassement n'est nécessaire ; les enseignements
+    terrain (flotte 2–10 drones MANET IP saturé 10 Hz + `Flash`, balises ESP32-S3 LoRa, stations
+    acoustiques sans GPS) guident les scénarios et la grille de mesure T6 ;
+  - **découpage en deux tranches séquencées `T6a` et `T6b`** :
+    - **T6a (socle & chiffre clé n° 2)**, livrée dans l'ordre de fusion strict : **(0)** correctifs
+      de performance préalables (`stored_registry_operations` sans scan complet du journal, cache
+      de `Registry::fingerprint()`, chemin rapide sans allocation dans `within_solo_quota`) ;
+      **(1)** extension `mx-ports` (D-181) surchargée dans `MemStore` (`redb` en T7a) ;
+      **(2)** `mx-sync` (`Range` trame `06` + `NaiveHeads` + oracle `negentropy`) ;
+      **(3)** câblage moteur (`Outgoing::Sync`, budget par lien, nom court ciblé, `NameHint` `#312`,
+      garde-fou horloge D-182) ;
+      **(4)** `mx-transport-sim` / `mx-sim` socle (débit/sérialisation, file bornée, Gilbert-Elliott
+      piloté par le temps, fenêtres, horloges par nœud, `S1`/`S2`, test 3 nœuds, **chiffre clé
+      n° 2**) ;
+      **(5)** `mx-metrics` et proxy énergétique à 4 compteurs (D-057, D-152) ;
+    - **T6b (mesures complètes, évaluations & console)** : lots forme `4` en rattrapage (`Routine`
+      uniquement, auteur local, `N = 1/4/8/16`, plafond de taille et de temps, D-147), scénarios
+      `S3`/`S4` à 30 graines et perte définitive d'un nœud, **benchmark taille/cargaison en 2 vagues
+      → frontière de Pareto par profil** (D-180), évaluation **Rateless IBLT** hors cœur (D-062),
+      verdict du **critère FEC** (D-067) et **console d'observation `tools/mx-console/` Phase 1**
+      (`#144`, D-136) ;
+  - **stockage Flash classe 0 (`#342`) reporté en T7a** (avec les règles de quotas et de purge ; ou
+    prototype borné sans GC hors format de production si nécessaire pour l'essai ESP32-S3 `#2`,
+    sans bloquer T6a/T6b ni `#283`). La frontière de confiance du stockage local est précisée
+    (cohérente avec D-157 / L-17) : le `Store` local est supposé non hostile, protégé contre la
+    corruption matérielle par CRC32/CRC64 sans re-vérification Ed25519 de tout le journal au boot
+    (un relais ne dispense jamais un pair distant de vérifier à la réception).
+- **Alternatives écartées** : conserver une unique tranche T6 monolithique incluant `#342` et
+  `#144` ; re-vérifier les 1 280 signatures Ed25519 au démarrage sur MCU (plusieurs secondes de
+  blocage).
+- **Conséquences** : `docs/PLAN.md` scinde la ligne 6 en `6a` et `6b` et rattache `#342` à `7a` ;
+  `docs/LIMITES.md` (L-17) et `docs/SECURITE.md` (M-2) documentent la frontière de confiance du
+  `Store` local.
+
+## D-180 : paliers provisoires, `budget_mx_utile`, budget par lien et `NameHint` (`#312`)
+
+- **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
+  l'utilisateur) ; amende D-130 ; complète D-046, D-051, D-086, D-163 et D-174
+- **Contexte** : la note de recherche `docs/recherche/tailles-trames-liens-2026-12-22.md` (PR
+  `#352`) montre que les plafonds radio réels forment un continuum (`51, 115, 184, 233, 242, 255,
+  256, 340, 383, 464, 500, 1 232, 1 472, 1 500 o`), que le moteur applique encore un unique
+  `config.frame_budget` à tous les liens, et que le retrait ACL long (`200 o` en nom complet,
+  `167 o` en `ShortNameId`, `docs/RESULTATS.md` 5b) nécessite un producteur de `NameHint` (`#312`).
+  En outre, appliquer les compromis des petits liens (`ShortNameId`, empreinte réduite) sur de
+  gros liens (`≥ 400 o` / `1 200 o`) expose inutilement à des risques de désynchronisation de
+  dictionnaire.
+- **Décision** :
+  - **paliers provisoires et grille de benchmark T6b en deux vagues** : les paliers `200 / 400 /
+    1 200 o` de D-130 deviennent **provisoires** ; les seuils définitifs sont arrêtés par `D-NNN`
+    en fin de T6b avant T9a. Le benchmark T6b mesure d'abord à format `v1-rc` constant : **Vague 1**
+    (`128, 160, 184 o` + `200–1 500 o` par pas de `100 o` + points externes ci-dessus × cargaisons
+    synthétiques `16–1 024 o` et 3 profils nommés hors GPL : balise/acoustique `16–64 o`, drone/CoT
+    compact `64–225 o`, HYDRIS/état riche `176–256 o`), puis **Vague 2** (autour des meilleurs
+    points : composites `1–8`, nom court/long, lots `N = 10/50`, pertes `0–50 %`, débits
+    `1–50 kbit/s`, proxy 4 compteurs, Renode) → **frontière de Pareto par profil** et réglage
+    recommandé ;
+  - **points de mesure `< 200 o` et `budget_mx_utile`** : `128 / 160 / 184 o` restent de simples
+    **points de mesure** en T6 (`D-046`/`D-130` restent à `>= 200 o` minimum configuré jusqu'à
+    `D-NNN` post-T6b). Chaque profil de benchmark explicite la formule `budget_mx_utile =
+    MTU_physique − en-tête_radio − surcoût_chiffrement_T8` (aucune promesse « 200 o chiffré »
+    avant T8). **LoRaWAN lent (`51 / 115 o`), IEEE 802.15.4 (`~104 o`) et le pire cas `197 o`
+    sur MeshCore `184 o` sont documentés hors périmètre v1** sans fermer la porte v2. Un éventuel
+    ajustement de `v1-rc` avant T9a exige un **gain mesuré ≥ 5 %** sur un profil de référence
+    (30 graines, au-delà de l'écart inter-séances) ou le franchissement d'un plafond réel ;
+  - **budget par lien (niveau 1) et règle d'encodage asymétrique** : `mx-engine` porte un
+    `FrameBudget` par lien (`LinkId → FrameBudget`, format `v1-rc` inchangé). Les contraintes de
+    compression agressive (`ShortNameId`, empreinte sync réduite) ne s'appliquent **que sur les
+    liens dont le budget l'exige** ; sur les gros liens où le nom complet tient confortablement, le
+    moteur émet en **nom complet** pour éviter tout risque inutile de dictionnaire. Une opération
+    dépassant `frame_budget(lien)` est **skippée sur ce lien** (et exclue de `to_send` en
+    réconciliation sur ce lien, pour éviter toute boucle de redemande), jamais rejetée globalement ;
+  - **ACL long et `#312` (`NameHint`)** : nom court ciblé uniquement si le nom complet dépasse le
+    budget du lien (repli palier 2 si le lien le permet), et émission de `Outgoing::NameHint` par
+    `mx-engine` en réponse à une demande de nom (`#312`, priorité héritée) au lieu de parcourir et
+    ré-encoder toutes les opérations de l'entité.
+- **Alternatives écartées** : abaisser dès T6a la borne `D-046` sous `200 o` avant mesure ; ouvrir
+  une fragmentation dans le cœur pour LoRaWAN `51/115 o` ; comprimer le nom sur tous les liens y
+  compris `1 200 o`.
+- **Conséquences** : `GLOSSARY.md` ajoute *Budget par lien*, *Budget mx utile* et *Frontière de
+  Pareto* ; la mesure du MTU réel sur ESP32-S3 est un prérequis avant l'essai terrain `#2`.
+
+## D-181 : extension `mx-ports` (D-051) et protocole `mx-sync` (trame `06`) en tranche 6a
+
+- **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
+  l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066
+- **Contexte** : `mx_ports::SyncKey` ne porte pas la priorité, `Store` n'expose pas de digest de
+  plage (un répondeur stateless qui scanne `sync_keys` coûterait O(N) par message, créant un
+  vecteur DoS CPU et faussant la grille 1M), `Outgoing` n'a pas de variante de synchronisation, et
+  `_mx` dispose déjà de son amorçage dédié par empreinte `05` (D-171).
+- **Décision** :
+  - **extension ciblée de `mx-ports` (D-051)** : `SyncKey` reste gelé ; `Store` gagne trois
+    méthodes avec implémentation par défaut de repli (surchargées nativement dans `MemStore` en
+    T6a, puis dans `redb` en T7a) : `sync_keys_by_priority`, `sync_digest(range, priority)` et
+    `max_local_hlc(author)`. `Outgoing` gagne la variante `Outgoing::Sync { priority, bytes }` pour
+    passer par `Scheduler` dans le budget du lien ;
+  - **périmètre et format de `mx-sync` (trame `06`)** : `_mx` reste synchronisé par l'amorçage sur
+    empreinte `05` (D-171) ; `mx-sync` réconcilie les opérations applicatives en deux passes
+    (`Flash` d'abord, puis `Immediate`/`Routine`). La trame `06` est encodée en CBOR canonique
+    (`docs/FORMAT.md` §11) : répondeur **stateless** avec plafond de travail par message et par
+    pair (anti-DoS), session initiateur `(LinkId, SessionId)` bornée en mémoire (classe 0 comprise),
+    empreinte de plage `16 o` par défaut (parité oracle `negentropy`, réglable à `8 o` sur liens
+    `≤ 200 o`), bascule `IdList` plafonnée **en octets** (pas en nombre fixe) et bornes d'intervalle
+    explicites ;
+  - **protocole du chiffre clé n° 2 (`NaiveHeads` vs `Range`)** : parité stricte de retry, framing,
+    priorités et politique d'oversize entre `NaiveHeads` et `Range` ; mesure rapportée en **octets
+    et en RTT total** (transfert des opérations inclus) ; grille `10k / 100k / 1M × 0,1 / 1 / 10 %`
+    mesurée sur `Reconciler` pur avec jeu synthétique documenté, et `10k` sous perte sur le moteur
+    complet dans `mx-sim`.
+- **Alternatives écartées** : modifier l'ordre de `SyncKey` (casse le contrat de tous les stores) ;
+  recalculer le digest par scan linéaire de `sync_keys` ; envoyer les messages de réconciliation
+  hors `Scheduler` ; dupliquer la synchronisation de `_mx` dans `mx-sync`.
+- **Conséquences** : `docs/FORMAT.md` §11 ajoutera la trame `06` lors de l'implémentation de
+  `mx-sync` ; le repli par défaut O(N) de `sync_digest` n'est jamais utilisé dans les mesures T6.
+
+## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
+
+- **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
+  l'utilisateur) ; précise D-055 et D-151
+- **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
+  rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
+  les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
+  reset RTC à 1970 ou un saut en cours d'exécution menace la monotonie HLC, tandis que le maximum
+  global des HLC du `Store` est empoisonnable par un pair compromis (`state` sans plafond de dérive,
+  D-137) et qu'une longue extinction légitime ne doit pas déclencher de faux positif.
+- **Décision** :
+  - **`mx-transport-sim` / `mx-sim` (T6a)** : ajout du temps de sérialisation (`frame_bytes × 8 /
+    débit`), d'une file de service bornée distinguant `Dropped` (file pleine) de `Lost` (canal),
+    d'un modèle de pertes en rafales **Gilbert-Elliott piloté par le temps** par direction, de
+    fenêtres de disponibilité, d'horloges par nœud à domaines de temps séparés (conversion
+    déterministe des échéances vers le temps global du simulateur) et d'un profil de charge
+    concurrente optionnel. Les paramètres des scénarios D-055 / `S1–S4` sont alignés sur les cas
+    civils et les entretiens P19 (flotte 2–10 drones `obs` 10 Hz + `Flash`, balises/relais) sans
+    multiplier les fichiers TOML ;
+  - **garde-fou d'horloge physique locale en mode diagnostic + holdover** :
+    - au démarrage, la borne inférieure d'horloge est `max(BUILD_EPOCH, max_local_hlc)` issue des
+      seules opérations **émises localement par ce signataire** (ou d'un état persisté par l'hôte,
+      **jamais** du maximum global du `Store`), bloquant tout recul type 1970 sans faux positif lors
+      d'une extinction prolongée ;
+    - en cours d'exécution, les sauts brutaux sont détectés à chaque `Tick` par comparaison de
+      l'horloge murale contre le temps monotone fourni par l'hôte (`holdover` local en cas de saut
+      anormal) ;
+    - côté pairs, un diagnostic complémentaire vérifie un quorum d'au moins **2 auteurs distincts
+      autorisés, mutuellement concordants** sur des **échanges frais** (jamais sur des opérations
+      différées de rattrapage) à un écart supérieur au seuil long configuré (défaut `6 h`) ;
+    - réaction : émission de `Action::ClockFault` (mode diagnostic + holdover, préservant la
+      disponibilité du nœud sans jamais rejeter `state`/`_mx` ni provoquer d'arrêt automatique). Le
+      risque résiduel d'une horloge en retard face à un horizon de révocation est inscrit en `L-22`
+      (`docs/LIMITES.md`) et dans `docs/SECURITE.md` (M-5).
+- **Alternatives écartées** : Gilbert-Elliott piloté par paquet (confond durée de rafale et débit) ;
+  initialisation au reboot sur le `max_hlc` global du `Store` (empoisonnable) ; rejet d'un saut en
+  avant au boot (faux positif sur longue extinction) ; blocage des écritures locales
+  (`EngineError::ClockUntrusted`) ou arrêt automatique à la CockroachDB (indisponibilité terrain).
+- **Conséquences** : `GLOSSARY.md` ajoute *Défaut d'horloge locale* ; `docs/LIMITES.md` ajoute
+  `L-22` ; `docs/SECURITE.md` (M-5) est mis à jour.
