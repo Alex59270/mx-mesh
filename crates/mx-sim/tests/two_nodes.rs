@@ -222,7 +222,7 @@ fn sent_lens(sim: &Simulation, node: usize, since: usize) -> Vec<usize> {
 }
 
 #[test]
-fn successive_writes_travel_in_form_3_and_are_published_on_both_nodes() {
+fn successive_writes_travel_in_form_3_with_the_full_name_and_are_published_on_both_nodes() {
     let mut sim = two_nodes(1, 0);
     sim.run_until_idle().expect("échange des empreintes");
     let mark = sim.trace().len();
@@ -234,7 +234,10 @@ fn successive_writes_travel_in_form_3_and_are_published_on_both_nodes() {
     let [first, second, third] = lens.as_slice() else {
         panic!("trois trames émises, obtenu {lens:?}");
     };
-    assert_eq!(first - second, 14, "le nom complet de 22 o devient 8 o");
+    assert_eq!(
+        first, second,
+        "le nom complet de 22 o tient : il reste complet"
+    );
     assert_eq!(second, third);
     assert!(*first <= 200);
     for node in [0, 1] {
@@ -259,7 +262,7 @@ fn a_merge_after_a_fork_converges_within_the_default_frame_budget() {
     assert_eq!(merged.len(), 1);
     assert_eq!(heads(&sim, 1), merged);
     let merge_len = *sent_lens(&sim, 0, 0).last().expect("trame de la fusion");
-    assert_eq!(merge_len, 168);
+    assert_eq!(merge_len, 185);
     for node in [0, 1] {
         let last = sim.published(node).last().expect("publication");
         assert_eq!(last.value, vec![3; 32], "nœud {node}");

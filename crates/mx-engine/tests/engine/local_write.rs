@@ -187,9 +187,16 @@ fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
         REFERENCE_SEED,
     ))
     .expect("compressible");
+    let short = mx_crypto::compress_short(&crate::support::sealed(
+        &crate::support::reference_obs(),
+        REFERENCE_SEED,
+    ))
+    .expect("compressible");
     let len = compressed.encode().len() + 1;
+    let narrowest = short.encode().len() + 1;
+    assert!(narrowest < len);
     let mut config = EngineConfig::default();
-    config.frame_budget = FrameBudget(len - 1);
+    config.frame_budget = FrameBudget(narrowest - 1);
     let mut engine = Engine::with_access(
         MemStore::new(),
         signer(REFERENCE_SEED),
@@ -203,7 +210,7 @@ fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
         result,
         Err(EngineError::Frame(FrameError::TooLarge {
             len,
-            budget: len - 1
+            budget: narrowest - 1
         }))
     );
     assert_eq!(stored(engine.store()), 0);

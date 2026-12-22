@@ -102,23 +102,32 @@ fn receive_form_0(engine: &mut TestEngine, op: &Operation) {
 }
 
 #[test]
-fn the_first_write_of_an_entity_carries_the_full_name_and_the_next_ones_the_short_id() {
+fn an_entity_keeps_its_full_name_on_every_write_while_the_full_name_fits_the_budget() {
     let mut engine = linked();
-    let first = write(&mut engine, OBS, vec![1; 32]);
-    let second = write(&mut engine, OBS, vec![2; 32]);
-    let third = write(&mut engine, OBS, vec![3; 32]);
-    assert!(matches!(
-        observed(&engine, sent_frame(&first)),
-        Sent::CompressedFull(_)
-    ));
-    assert!(matches!(
-        observed(&engine, sent_frame(&second)),
-        Sent::CompressedShort(_)
-    ));
-    assert!(matches!(
-        observed(&engine, sent_frame(&third)),
-        Sent::CompressedShort(_)
-    ));
+    for round in 1..=3 {
+        let output = write(&mut engine, OBS, vec![round; 32]);
+        assert!(
+            matches!(
+                observed(&engine, sent_frame(&output)),
+                Sent::CompressedFull(_)
+            ),
+            "écriture {round}"
+        );
+    }
+}
+
+#[test]
+fn a_write_whose_full_name_exceeds_the_budget_carries_the_short_id_from_the_first_one() {
+    let mut engine = linked();
+    for round in 1..=2 {
+        let output = write(&mut engine, OBS, vec![round; 100]);
+        let frame = sent_frame(&output);
+        assert!(frame.bytes.len() <= DEFAULT_FRAME_BUDGET.0);
+        assert!(
+            matches!(observed(&engine, frame), Sent::CompressedShort(_)),
+            "écriture {round}"
+        );
+    }
 }
 
 #[test]
@@ -133,13 +142,13 @@ fn another_entity_starts_again_with_its_full_name() {
 }
 
 #[test]
-fn a_name_learned_from_a_reception_is_sent_short_from_the_first_own_write() {
+fn a_name_learned_from_a_reception_does_not_shorten_a_name_that_fits() {
     let mut engine = linked();
     receive_form_0(&mut engine, &root(0));
     let output = write(&mut engine, STATE, vec![2; 32]);
     assert!(matches!(
         observed(&engine, sent_frame(&output)),
-        Sent::CompressedShort(_)
+        Sent::CompressedFull(_)
     ));
 }
 
@@ -168,7 +177,7 @@ fn a_name_from_a_refused_frame_does_not_make_the_next_write_short() {
 
 #[test]
 fn a_state_write_with_two_or_three_parents_leaves_in_form_3_within_the_default_budget() {
-    for (parents, len) in [(2_u64, 168_usize), (3, 185)] {
+    for (parents, len, short) in [(2_u64, 185_usize, false), (3, 185, true)] {
         let mut engine = linked();
         let heads: Vec<Operation> = (0..parents).map(root).collect();
         for head in &heads {
@@ -179,8 +188,9 @@ fn a_state_write_with_two_or_three_parents_leaves_in_form_3_within_the_default_b
         assert_eq!(frame.bytes.len(), len, "{parents} parents");
         assert!(frame.bytes.len() <= DEFAULT_FRAME_BUDGET.0);
         let sent = observed(&engine, frame);
-        assert!(
+        assert_eq!(
             matches!(sent, Sent::CompressedShort(_)),
+            short,
             "{parents} parents"
         );
         let mut expected: Vec<OpId> = heads.iter().map(mx_crypto::op_id).collect();

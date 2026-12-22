@@ -7,16 +7,16 @@ use mx_crypto::{
     ResolveError,
 };
 use mx_engine::{
-    encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, Event, FrameBudget, Ingestion, LinkId, MissingData, Output, ParentsRequest,
-    Refusal, RetryLimit,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
+    Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, Ingestion, LinkId, MissingData,
+    NameHint, Output, ParentsRequest, Refusal, RetryLimit,
 };
 use mx_ports::{EntityUpdate, Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, obs_at, open_link, read_sent, registry_enrolling, sealed, set, set_value, signer,
-    state_at, stored, FlakyStore, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, obs_at, open_link, registry_enrolling, sealed, set_value, signer, state_at,
+    stored, FlakyStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -417,7 +417,7 @@ fn a_batch_missing_more_references_than_a_request_holds_asks_for_the_first_eight
     let [Action::Send { frame: request, .. }] = output.actions.as_slice() else {
         panic!("une demande attendue, obtenu {output:?}");
     };
-    let Ok(mx_engine::FrameBody::ParentsRequest(request)) = mx_engine::decode_frame(request) else {
+    let Ok(FrameBody::ParentsRequest(request)) = decode_frame(request) else {
         panic!("demande attendue");
     };
     assert_eq!(request.names().len(), mx_engine::MAX_REQUEST_REFS);
@@ -490,7 +490,7 @@ fn root_of_size(offset: u64, size: usize) -> Operation {
 }
 
 #[test]
-fn a_name_request_is_answered_with_the_smallest_op_of_the_entity_with_its_full_name() {
+fn a_name_request_is_answered_with_one_name_hint_whatever_the_operations_of_the_entity() {
     for (first_size, second_size) in [(1, 40), (40, 1)] {
         let first = root_of_size(0, first_size);
         let second = root_of_size(1, second_size);
@@ -501,31 +501,27 @@ fn a_name_request_is_answered_with_the_smallest_op_of_the_entity_with_its_full_n
             panic!("une réponse attendue, obtenu {output:?}");
         };
         assert_eq!(*to, LinkId(3));
-        let observer = Observer {
-            keys: vec![signer(REFERENCE_SEED).public_key()],
-            names: Vec::new(),
-            store: neighbour.store(),
-        };
-        let sent = read_sent(frame, &observer);
+        let hint = NameHint::new(
+            mx_crypto::name_short_id(&crate::support::name(STATE)),
+            crate::support::name(STATE),
+        )
+        .expect("indice cohérent");
         assert_eq!(
-            sent.op().payload(),
-            set(&[7]),
+            decode_frame(frame),
+            Ok(FrameBody::NameHint(hint)),
             "tailles {first_size} et {second_size}"
         );
-        assert!(matches!(sent, Sent::CompressedFull(_)));
     }
 }
 
 #[test]
-fn a_name_request_stays_unanswered_when_the_name_is_unknown_or_nothing_fits() {
+fn a_name_request_stays_unanswered_when_the_name_is_unknown() {
     let root = root_of_size(0, 1);
     let mut neighbour = holding(std::slice::from_ref(&root), 400);
     assert_eq!(
         asked(&mut neighbour, "/t1/c42/state/track/0000"),
         Output::default()
     );
-    let mut tight = holding(std::slice::from_ref(&root), 40);
-    assert_eq!(asked(&mut tight, STATE), Output::default());
 }
 
 #[test]
@@ -554,13 +550,8 @@ fn the_answer_to_a_name_request_unblocks_the_frame_that_carried_the_short_name()
         panic!("une réponse attendue, obtenu {reply:?}");
     };
     let output = deliver(&mut receiver, frame.clone());
-    assert_eq!(
-        output.ingestions,
-        vec![
-            Ingestion::Inserted(op_id(&first)),
-            Ingestion::Inserted(op_id(&second)),
-        ]
-    );
+    assert_eq!(output.ingestions, vec![Ingestion::Inserted(op_id(&second))]);
+    assert_eq!(stored(receiver.store()), 1);
 }
 
 #[test]
@@ -575,7 +566,18 @@ fn a_request_for_a_prefix_and_for_the_name_of_the_same_root_gets_one_reply() {
     .expect("deux références");
     let frame = encode_parents_request_frame(&request, 200).expect("tient");
     let output = deliver(&mut neighbour, frame);
-    assert_eq!(output.actions.len(), 1);
+    let [Action::Send { frame, .. }] = output.actions.as_slice() else {
+        panic!("une trame attendue, obtenu {output:?}");
+    };
+    let Ok(FrameBody::Composite(items)) = decode_frame(frame) else {
+        panic!("trame composite attendue");
+    };
+    let hints = items
+        .iter()
+        .filter(|item| matches!(item, FrameBody::NameHint(_)))
+        .count();
+    assert_eq!(items.len(), 2);
+    assert_eq!(hints, 1);
 }
 
 #[test]

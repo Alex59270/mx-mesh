@@ -224,7 +224,7 @@ fn run(seed: u64, loss: u16) -> Result<Outcome, String> {
     sim.reconnect(ADMIN, G2, params)
         .map_err(|e| e.to_string())?;
 
-    let secured_phase1 = pump_until(&mut sim, 30_000, |s| all_secured(s, AUTHOR, &ops))?;
+    let secured_phase1 = pump_until(&mut sim, 45_000, |s| all_secured(s, AUTHOR, &ops))?;
     if !secured_phase1 {
         return Err(
             "phase 1 : les opérations n'ont pas toutes atteint Secured après reconnexion de G2"

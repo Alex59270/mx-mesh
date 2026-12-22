@@ -6,6 +6,8 @@ use core::num::NonZeroUsize;
 use mx_core::{EntityName, Millis, ShortNameId, UnixMillis};
 use mx_crypto::name_short_id;
 
+use crate::emission::ShortNameUse;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Slot {
     Name(EntityName),
@@ -114,11 +116,18 @@ impl NameTable {
         }
     }
 
-    /// Vrai si la table résout l'identifiant court de `entity` en ce nom précisément : inconnu,
-    /// en conflit ou pris par un autre nom, il faut envoyer le nom complet.
+    /// Si l'identifiant court de `entity` peut l'annoncer : résolu en ce nom précisément ou libre ;
+    /// pris par un autre nom ou en conflit, il faut envoyer le nom complet.
     #[must_use]
-    pub(crate) fn short_name_suffices(&self, entity: &EntityName) -> bool {
-        self.name_candidates(name_short_id(entity)) == [entity.clone()]
+    pub(crate) fn short_name_use(&self, entity: &EntityName) -> ShortNameUse {
+        match self.entries.get(&name_short_id(entity)) {
+            None => ShortNameUse::Usable,
+            Some(Entry {
+                slot: Slot::Name(known),
+                ..
+            }) if known == entity => ShortNameUse::Usable,
+            Some(_) => ShortNameUse::Unusable,
+        }
     }
 }
 
@@ -146,11 +155,11 @@ mod tests {
     fn learn_resolves_short_name_and_allows_short_form() {
         let mut names = NameTable::new(cap(4), Millis(1_000));
         let a = entity("a");
-        assert!(!names.short_name_suffices(&a));
+        assert_eq!(names.short_name_use(&a), ShortNameUse::Usable);
         assert!(names.name_candidates(name_short_id(&a)).is_empty());
 
         names.learn(&a, UnixMillis(100));
-        assert!(names.short_name_suffices(&a));
+        assert_eq!(names.short_name_use(&a), ShortNameUse::Usable);
         assert_eq!(names.name_candidates(name_short_id(&a)), vec![a]);
     }
 
@@ -190,9 +199,9 @@ mod tests {
         assert_eq!(names.deactivated(), 1);
 
         names.learn(&c, UnixMillis(1_100));
-        assert!(names.short_name_suffices(&b));
-        assert!(names.short_name_suffices(&c));
-        assert!(!names.short_name_suffices(&a));
+        assert_eq!(names.short_name_use(&b), ShortNameUse::Usable);
+        assert_eq!(names.short_name_use(&c), ShortNameUse::Usable);
+        assert_eq!(names.short_name_use(&a), ShortNameUse::Usable);
     }
 
     #[test]
@@ -226,7 +235,22 @@ mod tests {
         assert!(names.name_candidates(short).is_empty());
 
         names.learn(&c, UnixMillis(300));
-        assert!(names.short_name_suffices(&c));
+        assert_eq!(names.short_name_use(&c), ShortNameUse::Usable);
         assert!(names.name_candidates(short).is_empty());
+    }
+
+    #[test]
+    fn a_short_id_taken_by_another_name_or_in_conflict_is_unusable() {
+        let mut names = NameTable::new(cap(4), Millis(1_000));
+        let a = entity("a");
+        let b = entity("b");
+        let taken = name_short_id(&a);
+
+        names.learn_under(taken, &b, UnixMillis(100));
+        assert_eq!(names.short_name_use(&a), ShortNameUse::Unusable);
+
+        names.learn_under(taken, &a, UnixMillis(200));
+        assert_eq!(names.short_name_use(&a), ShortNameUse::Unusable);
+        assert_eq!(names.short_name_use(&b), ShortNameUse::Usable);
     }
 }
