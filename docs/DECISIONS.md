@@ -2214,7 +2214,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-100 : la porte de D-099 est optionnelle ; relecteurs inchangés
 
-- **Statut** : acceptée (2026-12-07) ; amendée temporairement par D-173
+- **Statut** : acceptée (2026-12-07) ; amendée temporairement par D-173, puis amendée
+  définitivement par D-178
 - **Contexte** : la porte brouillon / prêt de D-099 et l'exigence d'un relecteur d'un autre modèle
   ralentissent l'avancée du projet ; dev-tdd et les relecteurs tournent sur sonnet, et des
   relecteurs opus ajouteraient de la latence.
@@ -2364,7 +2365,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-109 : le verdict de relecture est posté en commentaire de la pull request
 
 - **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122 ;
-  complétée par D-173
+  complétée par D-173 et D-178
 - **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
   visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
   Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
@@ -3937,8 +3938,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-173 : essai de relecture croisée multi-modèles maintenu pour la tranche 5b
 
-- **Statut** : acceptée (2026-12-21, clôture de la tranche 5 et cadrage 5b, choix de
-  l'utilisateur) ; amende temporairement D-100 ; complète D-109
+- **Statut** : remplacée par D-178 (2026-12-22, clôture de la tranche 5b) ; acceptée
+  (2026-12-21, clôture de la tranche 5 et cadrage 5b, choix de l'utilisateur) ; amende
+  temporairement D-100 ; complète D-109
 - **Contexte** : D-100, `CLAUDE.md` et `AGENTS.md` fixaient la relecture (`code-review`, axes
   Standards et Spec) en Sonnet seul (avec relecture croisée optionnelle). En fin de tranche 5
   (PR #303 à #323), un essai de relecture croisée multi-modèles (relecteur d'un autre
@@ -4100,3 +4102,39 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (laisse saturer le `Store`) ; émission répétée d'`Action::Equivocation` à chaque fork.
 - **Conséquences** : `docs/LIMITES.md` ajoute L-21 ; `docs/PLAN.md` (ligne 5b), `docs/SECURITE.md`
   (M-10) et `GLOSSARY.md` sont mis à jour.
+
+## D-178 : relecture croisée multi-modèles permanente et durcissement du parallélisme même-crate
+
+- **Statut** : acceptée (2026-12-22, clôture et `/retro` de la tranche 5b, choix de
+  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109
+- **Contexte** : l'essai de relecture croisée multi-modèles mené sur la tranche 5b (D-173) a
+  couvert 11 PR (`#325`, `#334` à `#338`, `#341`, `#343` à `#346`) et a intercepté de vrais
+  défauts critiques avant fusion sur 7 PR sur 11 (logique de protocole, recalcul après révocation
+  d'administrateur, quota `R_max`, `expires_at`, cohérence des vecteurs et mesures), avec 0 mutant
+  survivant sur les 1 578 mutants de `sh scripts/mutants-full.sh`. En parallèle, l'essai de
+  parallélisme sur un même crate (2026-12-20) a révélé un incident sur `#337` + `#338`
+  (`mx-engine`) : fusionnées sans rebase malgré l'absence de conflit Git, elles ont cassé 12 tests
+  de `heads.rs` sur `main` (`#340` / PR `#341`) parce que `#338` modifiait le défaut
+  d'`Engine::new`.
+- **Décision** :
+  - **relecture croisée multi-modèles permanente** : sur chaque pull request (code, specs ou
+    documentation), les deux axes indépendants de `code-review` (`Standards` et `Spec`) sont relus
+    par un fournisseur ou modèle distinct de celui qui a écrit la PR. Cette règle amende
+    définitivement D-100 (« relecteurs sur sonnet, relecture croisée optionnelle ») et remplace
+    l'essai temporaire D-173 ; D-109 et D-122 (verdict commenté avec SHA relu, deux axes séparés,
+    contrôle `git -C <arbre relu> status --porcelain`) restent intacts ;
+  - **parallélisme sur un même crate encadré** : deux issues parallèles sur un même crate ne sont
+    autorisées que si elles touchent des modules distincts **et** qu'aucune ne modifie un
+    constructeur, une signature ou un comportement par défaut partagé ; la seconde PR est
+    obligatoirement rebasée et revérifiée en CI après la fusion de la première (recommandation :
+    activer la règle GitHub « Require branches to be up to date » sur `main`) ;
+  - **suivi `/retro` 5b** : deux issues outillage ciblées sont ouvertes (`#347` pour la parité
+    `scripts/ci.sh` / `scripts/ci.ps1` + vérifications `--locked` de `tools/mesure-alloc` et
+    `fuzz`, `#348` pour affiner `guard-hook` L-12) ; la revue d'architecture
+    `/improve-codebase-architecture` reste planifiée après la tranche 6 (`docs/PLAN.md` §1).
+- **Alternatives écartées** : revenir à Sonnet seul ; prolonger D-173 à titre temporaire sur T6 ;
+  autoriser le parallélisme même-crate sans restriction de constructeur/défaut ; déclencher la revue
+  d'architecture dès la fin de 5b.
+- **Conséquences** : `CLAUDE.md`, `AGENTS.md`, `GLOSSARY.md` (« Relecture croisée ») et
+  `docs/agents/triage-labels.md` sont mis à jour ; la règle « le même modèle peut relire » pour
+  `risk:low` disparaît au profit de la relecture croisée systématique.
