@@ -247,6 +247,8 @@ dependencies = [
  "mx-engine",
  "mx-ports",
  "mx-registry",
+ "mx-store-mem",
+ "mx-sync",
 ]
 
 [[package]]
@@ -274,6 +276,23 @@ dependencies = [
  "mx-core",
  "mx-ports",
  "thiserror",
+]
+
+[[package]]
+name = "mx-store-mem"
+version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
+]
+
+[[package]]
+name = "mx-sync"
+version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
+ "sha2",
 ]
 
 [[package]]

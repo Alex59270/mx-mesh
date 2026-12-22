@@ -15,6 +15,8 @@ mx-crypto = { path = "../crates/mx-crypto" }
 mx-engine = { path = "../crates/mx-engine" }
 mx-ports = { path = "../crates/mx-ports" }
 mx-registry = { path = "../crates/mx-registry" }
+mx-store-mem = { path = "../crates/mx-store-mem" }
+mx-sync = { path = "../crates/mx-sync" }
 
 [workspace]
 
@@ -98,6 +100,13 @@ bench = false
 [[bin]]
 name = "decode_equivocation_proof"
 path = "fuzz_targets/decode_equivocation_proof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sync_message"
+path = "fuzz_targets/sync_message.rs"
 test = false
 doc = false
 bench = false
