@@ -1064,6 +1064,10 @@ impl Scenario {
             if injected == 0 && ready {
                 return Ok(());
             }
+            if injected > 0 {
+                self.sim.tick_all()?;
+                self.total_ticks = self.total_ticks.saturating_add(1);
+            }
         }
         Err(GovernanceInvariant::NotSettled.into())
     }

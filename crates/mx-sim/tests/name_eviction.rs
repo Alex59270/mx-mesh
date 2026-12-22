@@ -31,7 +31,7 @@ fn obs(index: usize, payload: u8) -> LocalWrite {
     LocalWrite {
         entity: entity(index),
         priority: Priority::Routine,
-        payload: vec![payload; 16],
+        payload: vec![payload; 100],
     }
 }
 
