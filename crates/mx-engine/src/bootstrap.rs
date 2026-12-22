@@ -1,6 +1,7 @@
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mx_core::{Millis, OpId, UnixMillis};
+use mx_core::{EntityName, Millis, OpId, PublicKey, UnixMillis};
 use mx_ports::Outgoing;
 
 use crate::engine::RetryLimit;
@@ -77,5 +78,36 @@ impl LinkBootstrap {
         self.retries_left = self.retries_left.saturating_sub(1);
         self.retry_due = Some(UnixMillis(now.0.saturating_add(self.delay_ms)));
         RetryStep::Resend
+    }
+}
+
+/// Parcours borné des opérations `_mx` stockées à émettre sur un lien après divergence
+/// d'empreinte, repris de `Tick` en `Tick` sans parcourir les opérations applicatives.
+#[derive(Debug)]
+pub(crate) struct RegistrySync {
+    pub(crate) admins: Vec<PublicKey>,
+    pub(crate) admin_index: usize,
+    pub(crate) after_entity: Option<EntityName>,
+    pub(crate) current_entity: Option<EntityName>,
+    pub(crate) after_op: Option<OpId>,
+    pub(crate) skip: BTreeSet<OpId>,
+    held: Vec<HeldItem>,
+}
+
+impl RegistrySync {
+    pub(crate) fn new(admins: Vec<PublicKey>, skip: BTreeSet<OpId>, held: Vec<HeldItem>) -> Self {
+        Self {
+            admins,
+            admin_index: 0,
+            after_entity: None,
+            current_entity: None,
+            after_op: None,
+            skip,
+            held,
+        }
+    }
+
+    pub(crate) fn into_held(self) -> Vec<HeldItem> {
+        self.held
     }
 }

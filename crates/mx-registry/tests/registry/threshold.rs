@@ -521,6 +521,71 @@ fn custom_limits_change_the_effective_horizon() {
 }
 
 #[test]
+fn lock_two_with_zero_quota_requires_threshold_and_admin_revocations_do_not_consume_terrain_quota()
+{
+    let base = 10 * HOUR_MS;
+    let op = |offset: u64| hlc(base + offset);
+
+    let zero_config = RegistryConfig::for_anchor(3).with_solo_revocations_per_window(0);
+    let mut zero = anchored_with(&[ADMIN_A, ADMIN_B, ADMIN_C], zero_config);
+    admit(
+        &mut zero,
+        revocation_of(&NODE.public(), op(500).to_raw()).at_hlc(op(1_000)),
+        ADMIN_A,
+    );
+    assert_eq!(zero.revocation_horizon(&NODE.public()), None);
+    admit(
+        &mut zero,
+        revocation_of(&NODE.public(), op(500).to_raw()).at_hlc(op(1_000)),
+        ADMIN_B,
+    );
+    assert_eq!(zero.revocation_horizon(&NODE.public()), Some(op(500)));
+
+    let mut reg = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C]);
+    admit(
+        &mut reg,
+        revocation_of(&ADMIN_C.public(), op(100).to_raw()).at_hlc(op(100)),
+        ADMIN_A,
+    );
+    for (target, offset) in [(NODE, 1_000), (OTHER_NODE, 2_000), (NODE_C, 3_000)] {
+        admit(
+            &mut reg,
+            revocation_of(&target.public(), op(offset - 500).to_raw()).at_hlc(op(offset)),
+            ADMIN_A,
+        );
+    }
+    for (target, offset) in [(NODE, 1_000), (OTHER_NODE, 2_000), (NODE_C, 3_000)] {
+        assert_eq!(
+            reg.revocation_horizon(&target.public()),
+            Some(op(offset - 500))
+        );
+    }
+}
+
+#[test]
+fn tied_admin_horizons_and_same_author_order_select_the_k_admin_th_horizon() {
+    let mut reg = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C, ADMIN_D]);
+    admit(&mut reg, revocation(ADMIN_D, 600).at(1_000), ADMIN_A);
+    admit(&mut reg, revocation(ADMIN_D, 400).at(1_001), ADMIN_A);
+    admit(&mut reg, revocation(ADMIN_D, 400).at(1_002), ADMIN_B);
+    admit(&mut reg, revocation(ADMIN_D, 800).at(1_003), ADMIN_C);
+    assert_eq!(
+        reg.revocation_horizon(&ADMIN_D.public()),
+        Some(Hlc::from_raw(400))
+    );
+
+    let config_k3 = RegistryConfig::for_anchor(4).with_k_admin(3);
+    let mut reg3 = anchored_with(&[ADMIN_A, ADMIN_B, ADMIN_C, ADMIN_D], config_k3);
+    admit(&mut reg3, revocation(ADMIN_D, 400).at(1_000), ADMIN_A);
+    admit(&mut reg3, revocation(ADMIN_D, 400).at(1_001), ADMIN_B);
+    admit(&mut reg3, revocation(ADMIN_D, 800).at(1_002), ADMIN_C);
+    assert_eq!(
+        reg3.revocation_horizon(&ADMIN_D.public()),
+        Some(Hlc::from_raw(800))
+    );
+}
+
+#[test]
 fn mutual_revocation_of_two_admin_groups_fails_closed() {
     let mut registry = anchored(&[ADMIN_A, ADMIN_B, ADMIN_C, ADMIN_D]);
     for target in [ADMIN_C, ADMIN_D] {

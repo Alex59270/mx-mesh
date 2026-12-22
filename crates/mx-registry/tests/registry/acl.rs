@@ -93,6 +93,10 @@ fn a_grant_authorizes_only_its_prefix_by_complete_segments() {
     let track = enrolled_granted(NODE, &["c42/state/track"]);
     assert!(can_write(&track, NODE, "/t1/c42/state/track/7f3a", 1_000));
     assert!(!can_write(&track, NODE, "/t1/c42/state/other/7f3a", 1_000));
+
+    let exact = enrolled_granted(NODE, &["c42/state/track/7f3a"]);
+    assert!(can_write(&exact, NODE, "/t1/c42/state/track/7f3a", 1_000));
+    assert!(!can_write(&exact, NODE, "/t1/c42/state/track/7f3b", 1_000));
 }
 
 #[test]
