@@ -6,7 +6,7 @@ use mx_core::{
     VerifiedOp,
 };
 use mx_crypto::{op_id, open, seal, Ed25519Signer};
-use mx_ports::{Inserted, Signer, Store, StoreError, SyncKey};
+use mx_ports::{Inserted, Signer, Store, StoreError, SyncDigest, SyncKey, SyncRange};
 
 pub(crate) fn signer(seed: u8) -> Ed25519Signer {
     Ed25519Signer::from_seed([seed; 32])
@@ -22,11 +22,12 @@ pub(crate) fn name(text: &str) -> EntityName {
     text.parse().expect("nom valide")
 }
 
-pub(crate) fn verified(
+pub(crate) fn verified_with_priority(
     signer: &Ed25519Signer,
     entity: &str,
     parents: Vec<OpId>,
     at: Hlc,
+    priority: Priority,
     payload: &[u8],
 ) -> VerifiedOp {
     let op = Operation::new(
@@ -34,11 +35,21 @@ pub(crate) fn verified(
         parents,
         at,
         signer.public_key(),
-        Priority::Routine,
+        priority,
         payload.to_vec(),
     )
     .expect("opération valide");
     open(seal(&op, signer).expect("auteur = signataire")).expect("signature valide")
+}
+
+pub(crate) fn verified(
+    signer: &Ed25519Signer,
+    entity: &str,
+    parents: Vec<OpId>,
+    at: Hlc,
+    payload: &[u8],
+) -> VerifiedOp {
+    verified_with_priority(signer, entity, parents, at, Priority::Routine, payload)
 }
 
 const STATE: &str = "/t1/c1/state/track/a";
@@ -58,6 +69,9 @@ pub(crate) fn run_all<S: Store>(make: impl Fn() -> S) {
     entity_ops_returns_sorted_ops_and_updates_on_obs_replacement(make());
     entities_by_author_tracks_unique_sorted_and_obs_replacement(make());
     entities_by_author_page_walks_sorted_pages_and_drops_superseded_obs(make());
+    sync_keys_by_priority_pages_by_priority_and_excludes_mx_and_superseded_obs(make());
+    sync_digest_tracks_ranges_priorities_and_obs_replacement(make());
+    max_local_hlc_ignores_other_authors_including_future_state_and_tracks_obs_replacement(make());
     indexed_methods_match_default_fallback(make());
 }
 
@@ -617,6 +631,188 @@ pub(crate) fn entities_by_author_page_walks_sorted_pages_and_drops_superseded_ob
     );
 }
 
+pub(crate) fn sync_keys_by_priority_pages_by_priority_and_excludes_mx_and_superseded_obs<
+    S: Store,
+>(
+    mut store: S,
+) {
+    let alice = signer(1);
+    let mx_entity = "/t1/_mx/state/key/0123456789abcdef";
+    let mx_op = verified_with_priority(&alice, mx_entity, vec![], hlc(5), Priority::Flash, b"reg");
+    let flash_a = verified_with_priority(&alice, STATE, vec![], hlc(10), Priority::Flash, b"fa");
+    let flash_b = verified_with_priority(&alice, STATE, vec![], hlc(30), Priority::Flash, b"fb");
+    let imm_a = verified_with_priority(&alice, STATE, vec![], hlc(20), Priority::Immediate, b"ia");
+    let old_obs = verified_with_priority(&alice, OBS, vec![], hlc(15), Priority::Routine, b"old");
+    let new_obs = verified_with_priority(&alice, OBS, vec![], hlc(25), Priority::Immediate, b"new");
+
+    for op in [&mx_op, &flash_b, &flash_a, &imm_a, &old_obs, &new_obs] {
+        store.insert(op.clone()).unwrap();
+    }
+
+    let flash_expected = [
+        SyncKey {
+            hlc: flash_a.op().hlc(),
+            id: flash_a.id(),
+        },
+        SyncKey {
+            hlc: flash_b.op().hlc(),
+            id: flash_b.id(),
+        },
+    ];
+    let imm_expected = vec![
+        SyncKey {
+            hlc: imm_a.op().hlc(),
+            id: imm_a.id(),
+        },
+        SyncKey {
+            hlc: new_obs.op().hlc(),
+            id: new_obs.id(),
+        },
+    ];
+
+    assert_eq!(
+        store
+            .sync_keys_by_priority(Priority::Flash, None, 1)
+            .unwrap(),
+        vec![flash_expected[0]]
+    );
+    assert_eq!(
+        store
+            .sync_keys_by_priority(Priority::Flash, Some(&flash_expected[0]), 10)
+            .unwrap(),
+        vec![flash_expected[1]]
+    );
+    assert_eq!(
+        store
+            .sync_keys_by_priority(Priority::Flash, None, 0)
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        store
+            .sync_keys_by_priority(Priority::Immediate, None, 10)
+            .unwrap(),
+        imm_expected
+    );
+    assert_eq!(
+        store
+            .sync_keys_by_priority(Priority::Routine, None, 10)
+            .unwrap(),
+        Vec::new()
+    );
+}
+
+pub(crate) fn sync_digest_tracks_ranges_priorities_and_obs_replacement<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let mx_entity = "/t1/_mx/state/key/0123456789abcdef";
+    let mx_op = verified_with_priority(&alice, mx_entity, vec![], hlc(5), Priority::Flash, b"reg");
+    let f1 = verified_with_priority(&alice, STATE, vec![], hlc(10), Priority::Flash, b"f1");
+    let f2 = verified_with_priority(&alice, STATE, vec![], hlc(20), Priority::Flash, b"f2");
+    let f3 = verified_with_priority(&alice, STATE, vec![], hlc(30), Priority::Flash, b"f3");
+    let obs_old = verified_with_priority(&alice, OBS, vec![], hlc(15), Priority::Flash, b"o1");
+    let obs_new = verified_with_priority(&alice, OBS, vec![], hlc(25), Priority::Routine, b"o2");
+
+    for op in [&mx_op, &f1, &f2, &f3, &obs_old] {
+        store.insert(op.clone()).unwrap();
+    }
+    let before = store.sync_digest(SyncRange::ALL, Priority::Flash).unwrap();
+    assert_eq!(before.count, 4);
+
+    // Remplacement de obs_old (Flash) par obs_new (Routine) : disparaît du digest Flash, entre en Routine.
+    store.insert(obs_new.clone()).unwrap();
+    let after_flash = store.sync_digest(SyncRange::ALL, Priority::Flash).unwrap();
+    let mut expected_flash = SyncDigest::EMPTY;
+    for op in [&f1, &f2, &f3] {
+        expected_flash.add_id(&op.id());
+    }
+    assert_eq!(after_flash, expected_flash);
+    assert_eq!(
+        store
+            .sync_digest(SyncRange::ALL, Priority::Routine)
+            .unwrap(),
+        SyncDigest::singleton(&obs_new.id())
+    );
+    assert_eq!(
+        store
+            .sync_digest(SyncRange::ALL, Priority::Immediate)
+            .unwrap(),
+        SyncDigest::EMPTY
+    );
+
+    let k1 = SyncKey {
+        hlc: f1.op().hlc(),
+        id: f1.id(),
+    };
+    let k2 = SyncKey {
+        hlc: f2.op().hlc(),
+        id: f2.id(),
+    };
+    let k3 = SyncKey {
+        hlc: f3.op().hlc(),
+        id: f3.id(),
+    };
+    assert_eq!(
+        store
+            .sync_digest(SyncRange::new(Some(k1), Some(k3)), Priority::Flash)
+            .unwrap(),
+        SyncDigest::singleton(&f1.id()).combine(SyncDigest::singleton(&f2.id()))
+    );
+    assert_eq!(
+        store
+            .sync_digest(SyncRange::new(Some(k2), Some(k2)), Priority::Flash)
+            .unwrap(),
+        SyncDigest::EMPTY
+    );
+    assert_eq!(
+        store
+            .sync_digest(SyncRange::new(Some(k3), Some(k1)), Priority::Flash)
+            .unwrap(),
+        SyncDigest::EMPTY
+    );
+}
+
+pub(crate) fn max_local_hlc_ignores_other_authors_including_future_state_and_tracks_obs_replacement<
+    S: Store,
+>(
+    mut store: S,
+) {
+    let local = signer(1);
+    let hostile = signer(2);
+    let unknown = signer(3);
+
+    assert_eq!(store.max_local_hlc(&local.public_key()).unwrap(), None);
+
+    let local_state = verified(&local, STATE, vec![], hlc(1_000), b"local");
+    let one_year_ms: u64 = 365 * 24 * 3_600 * 1_000;
+    let hostile_state = verified(&hostile, STATE, vec![], hlc(1_000 + one_year_ms), b"future");
+    store.insert(local_state).unwrap();
+    store.insert(hostile_state).unwrap();
+
+    assert_eq!(
+        store.max_local_hlc(&local.public_key()).unwrap(),
+        Some(hlc(1_000))
+    );
+    assert_eq!(
+        store.max_local_hlc(&hostile.public_key()).unwrap(),
+        Some(hlc(1_000 + one_year_ms))
+    );
+    assert_eq!(store.max_local_hlc(&unknown.public_key()).unwrap(), None);
+
+    // Obs locale plus récente, puis supplantée par hostile : revient au max des ops restantes de local.
+    let local_obs = verified(&local, OBS, vec![], hlc(5_000), b"obs-local");
+    store.insert(local_obs).unwrap();
+    assert_eq!(
+        store.max_local_hlc(&local.public_key()).unwrap(),
+        Some(hlc(5_000))
+    );
+    let hostile_obs = verified(&hostile, OBS, vec![], hlc(6_000), b"obs-hostile");
+    store.insert(hostile_obs).unwrap();
+    assert_eq!(
+        store.max_local_hlc(&local.public_key()).unwrap(),
+        Some(hlc(1_000))
+    );
+}
+
 pub(crate) fn indexed_methods_match_default_fallback<S: Store>(mut store: S) {
     let alice = signer(1);
     let bob = signer(2);
@@ -628,16 +824,46 @@ pub(crate) fn indexed_methods_match_default_fallback<S: Store>(mut store: S) {
         "/t1/c1/state/track/absent",
     ];
     let ops = vec![
-        verified(&alice, STATE, vec![], hlc(10), b"s1"),
-        verified(&bob, STATE, vec![], hlc(11), b"s2"),
-        verified(&alice, "/t1/c1/state/track/b", vec![], hlc(12), b"s3"),
-        verified(&alice, OBS, vec![], hlc(10), b"o1"),
-        verified(&bob, OBS, vec![], hlc(20), b"o2"),
-        verified(&alice, OBS, vec![], hlc(5), b"o-old"),
-        verified(&bob, "/t1/c1/obs/pos/b", vec![], hlc(15), b"o3"),
+        verified_with_priority(&alice, STATE, vec![], hlc(10), Priority::Flash, b"s1"),
+        verified_with_priority(&bob, STATE, vec![], hlc(11), Priority::Immediate, b"s2"),
+        verified_with_priority(
+            &alice,
+            "/t1/c1/state/track/b",
+            vec![],
+            hlc(12),
+            Priority::Routine,
+            b"s3",
+        ),
+        verified_with_priority(
+            &alice,
+            "/t1/_mx/state/key/0123456789abcdef",
+            vec![],
+            hlc(13),
+            Priority::Flash,
+            b"reg",
+        ),
+        verified_with_priority(&alice, OBS, vec![], hlc(10), Priority::Flash, b"o1"),
+        verified_with_priority(&bob, OBS, vec![], hlc(20), Priority::Immediate, b"o2"),
+        verified_with_priority(&alice, OBS, vec![], hlc(5), Priority::Routine, b"o-old"),
+        verified_with_priority(
+            &bob,
+            "/t1/c1/obs/pos/b",
+            vec![],
+            hlc(15),
+            Priority::Routine,
+            b"o3",
+        ),
     ];
     let mut prefixes: Vec<ParentPrefix> = ops.iter().map(|op| op.id().prefix()).collect();
     prefixes.push(ParentPrefix([0xff; 16]));
+    let mut keys: Vec<SyncKey> = ops
+        .iter()
+        .map(|op| SyncKey {
+            hlc: op.op().hlc(),
+            id: op.id(),
+        })
+        .collect();
+    keys.sort();
     for op in ops {
         store.insert(op).unwrap();
     }
@@ -662,6 +888,10 @@ pub(crate) fn indexed_methods_match_default_fallback<S: Store>(mut store: S) {
             store.entities_by_author(&key).unwrap(),
             fallback.entities_by_author(&key).unwrap()
         );
+        assert_eq!(
+            store.max_local_hlc(&key).unwrap(),
+            fallback.max_local_hlc(&key).unwrap()
+        );
         let cursors = [
             None,
             Some(name(entities[0])),
@@ -676,6 +906,35 @@ pub(crate) fn indexed_methods_match_default_fallback<S: Store>(mut store: S) {
                     fallback
                         .entities_by_author_page(&key, cursor.as_ref(), limit)
                         .unwrap()
+                );
+            }
+        }
+    }
+    let bounds = [
+        None,
+        keys.first().copied(),
+        keys.get(keys.len() / 2).copied(),
+        keys.last().copied(),
+    ];
+    for priority in [Priority::Flash, Priority::Immediate, Priority::Routine] {
+        for cursor in &bounds {
+            for limit in [0usize, 1, 2, 10] {
+                assert_eq!(
+                    store
+                        .sync_keys_by_priority(priority, cursor.as_ref(), limit)
+                        .unwrap(),
+                    fallback
+                        .sync_keys_by_priority(priority, cursor.as_ref(), limit)
+                        .unwrap()
+                );
+            }
+        }
+        for lo in bounds {
+            for hi in bounds {
+                let range = SyncRange::new(lo, hi);
+                assert_eq!(
+                    store.sync_digest(range, priority).unwrap(),
+                    fallback.sync_digest(range, priority).unwrap()
                 );
             }
         }

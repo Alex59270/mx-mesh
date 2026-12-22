@@ -43,6 +43,8 @@ pub const TYPE_CUSTODY_ACK: u8 = 0x03;
 pub const TYPE_NAME_HINT: u8 = 0x04;
 /// Type d'une trame ou d'un élément portant l'empreinte du registre.
 pub const TYPE_REGISTRY_FINGERPRINT: u8 = 0x05;
+/// Type d'une trame ou d'un élément portant un message de réconciliation.
+pub const TYPE_SYNC: u8 = 0x06;
 
 pub const MAX_COMPOSITE_ITEMS: usize = 8;
 
@@ -112,6 +114,7 @@ fn item_tag(item: &Outgoing) -> Option<u8> {
         Outgoing::ParentRequest { .. } => Some(TYPE_PARENTS_REQUEST),
         Outgoing::CustodyAck { .. } => Some(TYPE_CUSTODY_ACK),
         Outgoing::NameHint { .. } => Some(TYPE_NAME_HINT),
+        Outgoing::Sync { .. } => Some(TYPE_SYNC),
         _ => None,
     }
 }
@@ -121,7 +124,8 @@ fn item_body(item: &Outgoing) -> &[u8] {
         Outgoing::Operation { bytes, .. }
         | Outgoing::CustodyAck { bytes, .. }
         | Outgoing::ParentRequest { bytes, .. }
-        | Outgoing::NameHint { bytes, .. } => bytes.as_slice(),
+        | Outgoing::NameHint { bytes, .. }
+        | Outgoing::Sync { bytes, .. } => bytes.as_slice(),
         _ => &[],
     }
 }

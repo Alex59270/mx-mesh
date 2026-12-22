@@ -9,7 +9,7 @@ use mx_core::{
 };
 use mx_ports::{
     AccessPolicy, AllowAll, CustodyPolicy, Inserted, Outgoing, ReconcileError, Signer,
-    StaticAccessPolicy, Store, StoreError, SyncKey, TransportError,
+    StaticAccessPolicy, Store, StoreError, SyncDigest, SyncKey, SyncRange, TransportError,
 };
 
 /// Implémentation de test : sa compilation prouve que `Signer` demande ces deux méthodes et
@@ -104,7 +104,13 @@ impl Store for MinimalStore {
     }
 }
 
-fn dummy_verified(id: OpId, entity: &str, author: PublicKey, ms: u64) -> VerifiedOp {
+fn dummy_verified_with_priority(
+    id: OpId,
+    entity: &str,
+    author: PublicKey,
+    ms: u64,
+    priority: Priority,
+) -> VerifiedOp {
     let hlc = Hlc::default()
         .local_write(UnixMillis(ms))
         .expect("horloge valide");
@@ -113,16 +119,53 @@ fn dummy_verified(id: OpId, entity: &str, author: PublicKey, ms: u64) -> Verifie
         Vec::new(),
         hlc,
         author,
-        Priority::Routine,
+        priority,
         Vec::new(),
     )
     .expect("opération valide");
     VerifiedOp::assume_verified(id, op, Attestation::Unit(Signature([0; 64])))
 }
 
+fn dummy_verified(id: OpId, entity: &str, author: PublicKey, ms: u64) -> VerifiedOp {
+    dummy_verified_with_priority(id, entity, author, ms, Priority::Routine)
+}
+
+#[test]
+fn sync_key_contract_remains_hlc_then_id() {
+    let early = Hlc::default()
+        .local_write(UnixMillis(10))
+        .expect("horloge valide");
+    let late = Hlc::default()
+        .local_write(UnixMillis(20))
+        .expect("horloge valide");
+    let lo_id = OpId([1; 32]);
+    let hi_id = OpId([2; 32]);
+
+    let a = SyncKey {
+        hlc: early,
+        id: lo_id,
+    };
+    let b = SyncKey {
+        hlc: early,
+        id: hi_id,
+    };
+    let c = SyncKey {
+        hlc: late,
+        id: lo_id,
+    };
+    assert!(a < b);
+    assert!(b < c);
+    assert_eq!(a.hlc, early);
+    assert_eq!(a.id, lo_id);
+}
+
 #[test]
 fn store_remains_object_safe_with_indexed_defaults() {
-    fn assert_dyn_store(_: &dyn Store) {}
+    fn assert_dyn_store(store: &dyn Store) {
+        let _ = store.sync_keys_by_priority(Priority::Flash, None, 1);
+        let _ = store.sync_digest(SyncRange::ALL, Priority::Flash);
+        let _ = store.max_local_hlc(&PublicKey([0; 32]));
+    }
     let store = MinimalStore::default();
     assert_dyn_store(&store);
 }
@@ -290,6 +333,197 @@ fn store_default_entities_by_author_page_folds_over_entities_by_author() {
     );
 }
 
+#[test]
+fn sync_digest_arithmetic_handles_carries_borrows_and_identities() {
+    assert_eq!(SyncDigest::EMPTY, SyncDigest::default());
+
+    let mut all_ff = [0xff_u8; 32];
+    let mut one = [0_u8; 32];
+    one[0] = 1;
+    let d_ff = SyncDigest::singleton(&OpId(all_ff));
+    let d_one = SyncDigest::singleton(&OpId(one));
+
+    // Retenue propagée sur les 4 mots de 64 bits puis modulo 2^256.
+    let wrapped = d_ff.combine(d_one);
+    assert_eq!(wrapped.count, 2);
+    assert_eq!(wrapped.sum, [0_u8; 32]);
+    assert_eq!(wrapped.difference(d_one), Some(d_ff));
+    assert_eq!(wrapped.difference(d_ff), Some(d_one));
+    assert_eq!(d_one.difference(wrapped), None);
+
+    // Retenue secondaire (c1 == false, c2 == true) et emprunt secondaire (b1 == false, b2 == true).
+    let mut carry_chain_a = [0_u8; 32];
+    let mut carry_chain_b = [0_u8; 32];
+    carry_chain_a[0..8].copy_from_slice(&u64::MAX.to_le_bytes());
+    carry_chain_a[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+    carry_chain_a[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
+    carry_chain_b[0] = 1;
+    let da = SyncDigest::singleton(&OpId(carry_chain_a));
+    let db = SyncDigest::singleton(&OpId(carry_chain_b));
+    let sum = da.combine(db);
+    let mut expected = [0_u8; 32];
+    expected[24] = 1;
+    assert_eq!(sum.sum, expected);
+    assert_eq!(sum.difference(db), Some(da));
+    assert_eq!(sum.difference(da), Some(db));
+
+    // Commutativité et add_id.
+    all_ff[7] = 0x12;
+    all_ff[15] = 0x34;
+    all_ff[23] = 0x56;
+    let mut acc = SyncDigest::EMPTY;
+    acc.add_id(&OpId(all_ff));
+    acc.add_id(&OpId(carry_chain_a));
+    assert_eq!(
+        acc,
+        SyncDigest::singleton(&OpId(carry_chain_a)).combine(SyncDigest::singleton(&OpId(all_ff)))
+    );
+}
+
+#[test]
+fn store_default_sync_keys_by_priority_and_digest_exclude_mx() {
+    let mut store = MinimalStore::default();
+    let alice = PublicKey([1; 32]);
+    let mut flash_keys = Vec::new();
+    let mut imm_keys = Vec::new();
+    let mut rout_keys = Vec::new();
+
+    // Plus de 256 entrées pour couvrir la pagination interne du repli par défaut.
+    for i in 1u16..=300 {
+        let mut bytes = [0u8; 32];
+        bytes[0..2].copy_from_slice(&i.to_be_bytes());
+        bytes[31] = u8::try_from(i % 251).expect("modulo");
+        let id = OpId(bytes);
+        let (entity, priority) = match i % 4 {
+            0 => ("/t1/_mx/state/key/0123456789abcdef", Priority::Flash),
+            1 => ("/t1/c1/state/track/f", Priority::Flash),
+            2 => ("/t1/c1/state/track/i", Priority::Immediate),
+            _ => ("/t1/c1/obs/pos/r", Priority::Routine),
+        };
+        let op = dummy_verified_with_priority(id, entity, alice, u64::from(i), priority);
+        let key = SyncKey {
+            hlc: op.op().hlc(),
+            id,
+        };
+        store.insert(op).expect("insertion");
+        if entity != "/t1/_mx/state/key/0123456789abcdef" {
+            match priority {
+                Priority::Flash => flash_keys.push(key),
+                Priority::Immediate => imm_keys.push(key),
+                Priority::Routine => rout_keys.push(key),
+            }
+        }
+    }
+    flash_keys.sort();
+    imm_keys.sort();
+    rout_keys.sort();
+
+    for (priority, expected) in [
+        (Priority::Flash, &flash_keys),
+        (Priority::Immediate, &imm_keys),
+        (Priority::Routine, &rout_keys),
+    ] {
+        assert_eq!(
+            store.sync_keys_by_priority(priority, None, 0).expect("0"),
+            Vec::new()
+        );
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = store
+                .sync_keys_by_priority(priority, cursor.as_ref(), 13)
+                .expect("page");
+            assert!(page.len() <= 13);
+            let Some(last) = page.last().copied() else {
+                break;
+            };
+            seen.extend(page);
+            cursor = Some(last);
+        }
+        assert_eq!(&seen, expected);
+
+        let full = store
+            .sync_digest(SyncRange::ALL, priority)
+            .expect("digest complet");
+        let mut expected_digest = SyncDigest::EMPTY;
+        for key in expected {
+            expected_digest.add_id(&key.id);
+        }
+        assert_eq!(full, expected_digest);
+
+        let mid = expected[expected.len() / 2];
+        let left = store
+            .sync_digest(SyncRange::new(None, Some(mid)), priority)
+            .expect("gauche");
+        let right = store
+            .sync_digest(SyncRange::new(Some(mid), None), priority)
+            .expect("droite");
+        assert_eq!(left.combine(right), full);
+
+        let sub = store
+            .sync_digest(
+                SyncRange::new(Some(expected[5]), Some(expected[20])),
+                priority,
+            )
+            .expect("sous-plage");
+        let mut expected_sub = SyncDigest::EMPTY;
+        for key in &expected[5..20] {
+            expected_sub.add_id(&key.id);
+        }
+        assert_eq!(sub, expected_sub);
+
+        assert!(SyncRange::new(Some(mid), Some(mid)).is_empty());
+        assert!(SyncRange::new(Some(expected[20]), Some(expected[5])).is_empty());
+        assert_eq!(
+            store
+                .sync_digest(SyncRange::new(Some(mid), Some(mid)), priority)
+                .expect("vide"),
+            SyncDigest::EMPTY
+        );
+        assert_eq!(
+            store
+                .sync_digest(
+                    SyncRange::new(Some(expected[20]), Some(expected[5])),
+                    priority
+                )
+                .expect("inversé"),
+            SyncDigest::EMPTY
+        );
+        assert!(SyncRange::new(Some(expected[5]), Some(expected[20])).contains(&expected[5]));
+        assert!(!SyncRange::new(Some(expected[5]), Some(expected[20])).contains(&expected[20]));
+    }
+}
+
+#[test]
+fn store_default_max_local_hlc_ignores_foreign_authors() {
+    let mut store = MinimalStore::default();
+    let local = PublicKey([1; 32]);
+    let hostile = PublicKey([9; 32]);
+    let unknown = PublicKey([7; 32]);
+
+    assert_eq!(store.max_local_hlc(&local), Ok(None));
+
+    let local_early = dummy_verified(OpId([1; 32]), "/t1/c1/state/track/a", local, 1_000);
+    let local_late = dummy_verified(OpId([2; 32]), "/t1/c1/obs/pos/a", local, 5_000);
+    let one_year_ms: u64 = 365 * 24 * 3_600 * 1_000;
+    let hostile_future = dummy_verified(
+        OpId([3; 32]),
+        "/t1/c1/state/track/a",
+        hostile,
+        5_000 + one_year_ms,
+    );
+
+    let expected_local = local_late.op().hlc();
+    let expected_hostile = hostile_future.op().hlc();
+    store.insert(local_early).expect("insertion");
+    store.insert(local_late).expect("insertion");
+    store.insert(hostile_future).expect("insertion");
+
+    assert_eq!(store.max_local_hlc(&local), Ok(Some(expected_local)));
+    assert_eq!(store.max_local_hlc(&hostile), Ok(Some(expected_hostile)));
+    assert_eq!(store.max_local_hlc(&unknown), Ok(None));
+}
+
 fn meta_with(priority: Priority, encoded_len: usize) -> OpMeta {
     OpMeta {
         id: OpId([1; 32]),
@@ -335,6 +569,13 @@ fn outgoing_frames_other_than_operations_carry_their_priority() {
                 bytes: vec![0; 5],
             },
             Priority::Routine,
+        ),
+        (
+            Outgoing::Sync {
+                priority: Priority::Flash,
+                bytes: vec![0; 5],
+            },
+            Priority::Flash,
         ),
     ];
     for (item, expected) in items {
