@@ -13,8 +13,9 @@ Follow-on from [UNDERSTANDING.md](../../UNDERSTANDING.md). Each chapter explains
 | 7 | [A node as a state machine, and the simulator that runs it](07-engine-and-simulator.md) | event/action engine, admission gates, deterministic simulation | `mx-engine`, `mx-sim`, `mx-transport-sim` |
 | 8 | [Merging without a referee: CRDTs, revocation and a bounded memory](08-crdt.md) | LWW register, OR-set, OR-map, retroactive revocation, LRU state cache | `mx-crdt`, `mx-engine/src/merge.rs` |
 | 9 | [Priorities, custody and keeping class 0 flat](09-priorities-custody-and-class0.md) | composite scheduler, `k`-custody, leaf mode, `LinkUp` bootstrap, paginated revocation | `mx-sched`, `mx-custody`, `mx-engine`, `mx-store-mem` |
+| 10 | [Access control, asymmetric governance and equivocation](10-access-governance-and-equivocation.md) | `AccessPolicy`, `_mx` ACL, `k_admin` & 3 locks, `expires_at`, `EquivocationProof`, heads ceiling | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-engine`, `mx-sim` |
 
-Chapters to write: key registry (`mx-registry`, slices 1–2), access and administration (slice 5b), range reconciliation and deterministic simulation (slice 6), fuzzing and mutation testing.
+Chapters to write: key registry (`mx-registry`, slices 1–2), range reconciliation and deterministic simulation (slice 6), fuzzing and mutation testing.
 
 ## Crate map
 
@@ -22,19 +23,19 @@ The code-writing rule (`docs/agents/rust.md` §1) forbids status banners in the 
 
 | Crate | Role | Status | Slice |
 |---|---|---|---|
-| `mx-core` | types, names, HLC, canonical & compressed wire forms, `Resolver` | implemented | 1, 2 |
-| `mx-crypto` | SHA-256, Ed25519, Merkle, batches, compression & `NameDictionary` | implemented | 1, 2 |
-| `mx-registry` | authorised keys, revocation, author lookup, registry fingerprint | implemented | 1, 2, 5 |
-| `mx-ports` | contracts (traits) of the core (`Store` pagination, `Outgoing` enum, `CustodyPolicy`) | contracts only | 0, 1, 5 |
+| `mx-core` | types, names, `EntityPrefix`, `EquivocationProof`, HLC, canonical & compressed wire forms, `Resolver` | implemented | 1, 2, 5b |
+| `mx-crypto` | SHA-256, Ed25519, Merkle, batches, compression, `NameDictionary`, pure equivocation verification | implemented | 1, 2, 5b |
+| `mx-registry` | authorised keys, `expires_at`, `_mx` *fail-closed* ACL, `k_admin` & 3 convergent locks, extended frame `05` | implemented | 1, 2, 5, 5b |
+| `mx-ports` | contracts (traits) of the core (`Store` pagination, `Outgoing` enum, `CustodyPolicy`, `AccessPolicy`) | contracts only | 0, 1, 5, 5b |
 | `mx-dag` | causal log per entity, waiting buffer | implemented | 3 |
 | `mx-store-mem` | in-memory `Store`, incremental heads index, paginated author lookup, under mutation testing | implemented | 3, 4, 5 |
-| `mx-engine` | node state machine: merged state, spread revocation, `LinkUp` bootstrap, `NameHint`, leaf mode, custody | implemented, enriched up to slice 11 | 3, 4, 5 |
+| `mx-engine` | node state machine: CRDT merge, spread revocation, `LinkUp` bootstrap, `NameHint`, leaf mode, custody, `AccessPolicy`, equivocation & heads ceiling | implemented, enriched up to slice 11 | 3, 4, 5, 5b |
 | `mx-crdt` | conflict-free merge: LWW register, OR-set, OR-map, retained size | implemented | 4 |
 | `mx-sched` | strict priority with `Routine` reserve, `obs` coalescing, composite frames | implemented | 5, 11 |
 | `mx-custody` | `StaticPolicy` custody by `k` custodians, HLC-stamped acks, revocation & retransmission | implemented | 5 to 7 |
 | `mx-sync` | range reconciliation | skeleton | 6 |
 | `mx-transport-sim` | simulated link (latency, loss) | minimal | 3, 6 |
-| `mx-sim` | deterministic simulator (multi-node custody, 30-seed lossy scenarios) | minimal, enriched in slice 5 | 3, 5, 6 |
+| `mx-sim` | deterministic simulator (30-seed lossy custody & 5b governance scenarios, benchmark examples) | minimal, enriched in slices 5 & 5b | 3, 5, 5b, 6 |
 | `mx-store-redb` | persistent `Store` | skeleton | 7 |
 | `mx-transport-zenoh` | Zenoh transport | skeleton | 8 |
 | `matrix` | facade: configuration, assembly | skeleton | 9 |
