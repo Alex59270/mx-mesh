@@ -369,3 +369,66 @@ fn scope_checkout_fetches_the_full_history_for_the_base_diff() {
     assert!(has_line(&scope, "fetch-depth: 0"), "{scope}");
     assert!(!scope.contains("&& 0 ||"), "0 est faux dans une expression");
 }
+
+fn ci_commands(script: &str) -> Vec<String> {
+    read(script)
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if let Some(command) = line.strip_prefix("step ") {
+                return Some(command.to_owned());
+            }
+            let arguments = line.strip_prefix("Invoke-Step @(")?.strip_suffix(')')?;
+            let mut command = String::from("cargo");
+            for argument in arguments.split('\'').skip(1).step_by(2) {
+                command.push(' ');
+                command.push_str(argument);
+            }
+            Some(command)
+        })
+        .collect()
+}
+
+fn no_default_features_crates(commands: &[String]) -> Vec<String> {
+    let mut crates = Vec::new();
+    for command in commands.iter().filter(|command| {
+        command.starts_with("cargo check") && command.contains(" --no-default-features")
+    }) {
+        let tokens: Vec<&str> = command.split_whitespace().collect();
+        for pair in tokens.windows(2) {
+            if pair[0] == "-p" {
+                crates.push(pair[1].to_owned());
+            }
+        }
+    }
+    crates
+}
+
+#[test]
+fn local_ci_scripts_check_the_same_crates_and_locked_out_of_workspace_manifests() {
+    let sh = ci_commands("scripts/ci.sh");
+    let ps1 = ci_commands("scripts/ci.ps1");
+
+    let sh_no_std = no_default_features_crates(&sh);
+    let ps1_no_std = no_default_features_crates(&ps1);
+    assert_eq!(
+        sh_no_std, ps1_no_std,
+        "scripts/ci.sh et scripts/ci.ps1 doivent vérifier les mêmes crates --no-default-features"
+    );
+    assert!(
+        sh_no_std.iter().any(|name| name == "mx-crdt"),
+        "mx-crdt absent de la vérification --no-default-features : {sh_no_std:?}"
+    );
+
+    for command in [
+        "cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked",
+        "cargo check --manifest-path fuzz/Cargo.toml --bins --locked",
+    ] {
+        for (script, commands) in [("scripts/ci.sh", &sh), ("scripts/ci.ps1", &ps1)] {
+            assert!(
+                commands.iter().any(|candidate| candidate == command),
+                "{script} ne lance pas `{command}`"
+            );
+        }
+    }
+}
