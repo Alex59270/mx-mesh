@@ -36,8 +36,10 @@ que mx fait, ce qui est reporté.
   `docs/INTEGRATION.md` §9).
 - **Reporté.** Variante optionnelle de `Store` chiffré (`mx-store-redb-encrypted`) hors store par
   défaut si un intégrateur l'exige (D-157).
-- **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos accepté
-  en v1 comme responsabilité de l'hôte (D-157, L-17).
+- **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos et
+  intégrité du `Store` local acceptés en v1 comme responsabilité de l'hôte (D-157, D-179, L-17 ;
+  CRC32/CRC64 contre la corruption matérielle seulement, sans re-vérification Ed25519 au démarrage
+  sur MCU ; un pair distant re-vérifie toujours à la réception).
 
 ## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135, D-175)
 
@@ -87,7 +89,10 @@ que mx fait, ce qui est reporté.
   voisins, en option en tranche 11 (`mx-link`). Risque résiduel accepté (D-137) : un nœud compromis
   non révoqué peut avancer son HLC pour gagner un départage strictement concurrent sur `state`,
   ou une `obs` dans la fenêtre de 10 min.
-- **Statut.** Règle décidée (D-137) ; implémentation en tranche 4.
+- **Statut.** Règle HLC implémentée en tranche 4 (D-137) ; garde-fou d'horloge physique locale en
+  mode diagnostic + *holdover* (`Action::ClockFault`, borne de boot `max_local_hlc` non
+  empoisonnable, sauts bornés par `Tick` contre le temps monotone, quorum concordant sur échanges
+  frais) cadré pour T6a (D-182), avec risque résiduel d'horloge en retard inscrit en `L-22`.
 
 ## M-6 : absence de contrôle d'accès par préfixe (R-8 ; Q-1, D-026 à D-029, D-174)
 

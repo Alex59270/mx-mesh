@@ -315,6 +315,13 @@ Dépassement du plafond de tirage par l'HLC d'une opération insérée ; le mote
 auteur (`Engine::clock_anomalies`, D-137).
 _À éviter_ : dérive (c'est le plafond qui rejette une `obs`)
 
+**Défaut d'horloge locale** (`ClockFault`) :
+Diagnostic émis par le moteur (`Action::ClockFault`) lorsqu'une panne d'horloge physique locale
+est détectée (recul au boot sous `max(BUILD_EPOCH, max_local_hlc)`, saut brutal en cours de run
+contre le temps monotone, ou écart prolongé face à un quorum concordant de pairs sur échanges
+frais) ; déclenche le mode *holdover* sans arrêter le nœud ni rejeter `state`/`_mx` (D-182).
+_À éviter_ : anomalie d'horloge (réservée à un pair en avance, D-137), dérive
+
 ## Format sur le fil
 
 **Forme canonique** :
@@ -481,6 +488,19 @@ Taille maximale d'une trame, en octets, **en-têtes de transport non compris** :
 l'hypothèse de dimensionnement, au moins 200 o par configuration (D-046). C'est la valeur
 passée en `budget_bytes` à l'ordonnanceur et à la réconciliation.
 _À éviter_ : trame utile, MTU, taille de trame (ambigu avec la trame de lien)
+
+**Budget par lien** (`FrameBudget`) :
+Budget de trame propre à chaque lien d'un nœud (`LinkId → FrameBudget`), sans modifier le format
+sur le fil ; les contraintes des petits liens (`ShortNameId`, empreinte sync réduite) ne
+s'appliquent que sur les liens dont le budget l'exige, et une opération dépassant ce budget est
+ignorée sur ce lien seulement (D-180).
+_À éviter_ : budget global
+
+**Budget mx utile** :
+Charge utile réellement disponible pour une trame mx sur un lien physique donné, égale à
+`MTU_physique − en-tête_radio − surcoût_chiffrement_T8` ; sert à qualifier les profils du
+benchmark T6b sans masquer le coût du chiffrement de lien (D-180).
+_À éviter_ : MTU (qui inclut les en-têtes)
 
 **Étiquette de trame** :
 Octets que mx place en tête de chaque trame pour que le récepteur sache ce qu'elle
@@ -849,3 +869,9 @@ _À éviter_ : dashboard, interface de contrôle
 Journal NDJSON versionné produit par `mx-sim --trace` ou par le banc Docker, en mode `détaillé`
 ou `métriques seules`, lu par la console d'observation (`#144`, D-136).
 _À éviter_ : log, dump
+
+**Frontière de Pareto** (par profil) :
+Ensemble des réglages (`frame_bytes`, mode d'encodage, lots) qui ne sont dominés par aucun autre
+sur les métriques mesurées (octets sur le fil par octet utile, délai à débit fixé, convergence)
+pour un profil donné de lien et de cargaison ; sortie du benchmark T6b (D-180).
+_À éviter_ : optimum unique, taille universelle

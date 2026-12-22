@@ -49,6 +49,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-19 | Après une révocation, l'hôte peut afficher une valeur révoquée pendant au plus `ceil(N / budget)` `Tick` | faible | nouvelle (cadrage T5) ; **acceptée** (D-162), mesurée en T5 | 5 |
 | L-20 | Un gardien mort sans être révoqué compte encore pour `k` | moyenne | nouvelle (cadrage T5) ; **acceptée** jusqu'à `mx-link` (D-164) | 5, 11 |
 | L-21 | Au-delà du plafond de têtes d'un auteur, le refus local prime sur la convergence des branches excédentaires | faible | nouvelle (cadrage T5b) ; **acceptée** (D-177) | 5b |
+| L-22 | En mode *holdover* / diagnostic (`Action::ClockFault`), un nœud dont l'horloge reste en retard peut émettre des opérations antérieures à un horizon de révocation futur ; LoRaWAN lent (`51/115 o`) et 802.15.4 (`~104 o`) hors périmètre v1 | moyenne | nouvelle (cadrage T6) ; **acceptée v1** (D-180, D-182) | 6a, 6b |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -525,7 +526,9 @@ couvrent l'état au repos d'un nœud autorisé. **Conséquence.** Le chiffrement
 de fichiers chiffré, FBE, LUKS, FileVault, trousseau OS) est un prérequis à la charge de l'hôte
 (`docs/INTEGRATION.md` §9). Un intégrateur qui exige un chiffrement au repos côté bibliothèque
 doit fournir une variante dédiée de `Store` (`mx-store-redb-encrypted`). **Statut (D-157,
-2026-12-18) : risque accepté en v1** (responsabilité de l'hôte).
+2026-12-18 ; complétée par D-179, 2026-12-22) : risque accepté en v1** (responsabilité de l'hôte).
+Le `Store` local est dans la frontière de confiance (CRC32/CRC64 contre la corruption matérielle
+seulement, sans re-vérification Ed25519 de tout le journal au démarrage sur MCU).
 
 ---
 
@@ -577,6 +580,20 @@ peuvent ne pas retenir exactement les mêmes branches excédentaires tant que l'
 révoqué. Un écrivain honnête ne maintient qu'une tête de sa propre clé ; l'anti-DoS prime ici sur
 la convergence des branches excédentaires d'un auteur fautif. **Statut (D-177, 2026-12-21) :
 acceptée.**
+
+## L-22 : horloge locale en retard en mode *holdover* et liens ultra-étroits hors v1 (D-180, D-182)
+
+**Constat.** (1) Le garde-fou d'horloge physique locale (D-182) privilégie la disponibilité en mode
+diagnostic + *holdover* (`Action::ClockFault`) plutôt que le blocage des écritures locales : un
+nœud isolé dont l'horloge reste durablement en retard continue d'émettre. (2) Les liens à charge
+utile inférieure à une opération compressée (`LoRaWAN` DR0–DR3 `51 / 115 o`, `IEEE 802.15.4`
+`~104 o`, et pire cas `197 o` sur `MeshCore` `184 o`) ne peuvent porter les opérations v1 sans
+fragmentation ni format dédié (D-180). **Conséquence.** (1) Des écritures locales émises sous
+horloge en retard perdent les arbitrages LWW sur `obs` et peuvent porter un HLC antérieur à un
+horizon de révocation choisi sur l'horloge de l'administrateur (d'où la recommandation de calibrer
+l'horizon sur le dernier HLC observé de la clé). (2) Les capteurs LoRaWAN SF9–SF12 et 802.15.4 pur
+sont hors périmètre v1 (voie v2 ou fragmentation sous AEAD côté transport). **Statut (D-180, D-182,
+2026-12-22) : acceptée en v1.**
 
 ---
 
