@@ -421,6 +421,14 @@ version = "0.0.1"
 [[package]]
 name = "mx-sync"
 version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
+ "mx-store-mem",
+ "negentropy",
+ "proptest",
+ "sha2",
+]
 
 [[package]]
 name = "mx-transport-sim"
@@ -434,6 +442,12 @@ dependencies = [
 [[package]]
 name = "mx-transport-zenoh"
 version = "0.0.1"
+
+[[package]]
+name = "negentropy"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd6f12461d14b5768028d39fab3cdfbcefb0bc7f09e95f413a00b6fdedcc9c2d"
 
 [[package]]
 name = "num-traits"
