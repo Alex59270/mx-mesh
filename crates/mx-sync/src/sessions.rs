@@ -90,6 +90,17 @@ mod tests {
     }
 
     #[test]
+    fn the_table_describes_itself_without_its_contents() {
+        let mut sessions = Sessions::new(3);
+        sessions.insert(key(1, 0), 'a');
+        sessions.insert(key(1, 1), 'b');
+        assert_eq!(
+            alloc::format!("{sessions:?}"),
+            "Sessions { open: 2, capacity: 3 }"
+        );
+    }
+
+    #[test]
     fn replacing_a_session_keeps_the_others_and_makes_it_the_newest() {
         let mut sessions = Sessions::new(2);
         sessions.insert(key(1, 0), 'a');

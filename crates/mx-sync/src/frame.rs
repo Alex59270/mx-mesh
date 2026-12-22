@@ -13,7 +13,7 @@ const ID_LEN: usize = 32;
 const FLAG_REST: u64 = 1;
 const FLAG_RESPONDER: u64 = 2;
 const FLAG_SHORT: u64 = 4;
-const FLAGS_MASK: u64 = FLAG_REST | FLAG_RESPONDER | FLAG_SHORT;
+const FLAGS_MASK: u64 = 0b111;
 
 /// Une passe réconcilie un ensemble de priorités : `Flash` d'abord, puis le reste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,22 +144,15 @@ impl Message {
     }
 
     fn flags(&self) -> u64 {
-        let rest = if self.pass == Pass::Rest {
-            FLAG_REST
-        } else {
-            0
-        };
-        let responder = if self.role == Role::Responder {
-            FLAG_RESPONDER
-        } else {
-            0
-        };
-        let short = if self.fp == FpLen::Short {
-            FLAG_SHORT
-        } else {
-            0
-        };
-        rest | responder | short
+        [
+            (self.pass == Pass::Rest, FLAG_REST),
+            (self.role == Role::Responder, FLAG_RESPONDER),
+            (self.fp == FpLen::Short, FLAG_SHORT),
+        ]
+        .into_iter()
+        .filter(|(set, _)| *set)
+        .map(|(_, flag)| flag)
+        .sum()
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -306,11 +299,11 @@ fn put_head(out: &mut Vec<u8>, major: u8, n: u64) {
     let major = major.wrapping_shl(5);
     let [b0, b1, b2, b3, b4, b5, b6, b7] = n.to_be_bytes();
     match head_len(n) {
-        1 => out.push(major | b7),
-        2 => out.extend([major | 24, b7]),
-        3 => out.extend([major | 25, b6, b7]),
-        5 => out.extend([major | 26, b4, b5, b6, b7]),
-        _ => out.extend([major | 27, b0, b1, b2, b3, b4, b5, b6, b7]),
+        1 => out.push(major.wrapping_add(b7)),
+        2 => out.extend([major.wrapping_add(24), b7]),
+        3 => out.extend([major.wrapping_add(25), b6, b7]),
+        5 => out.extend([major.wrapping_add(26), b4, b5, b6, b7]),
+        _ => out.extend([major.wrapping_add(27), b0, b1, b2, b3, b4, b5, b6, b7]),
     }
 }
 

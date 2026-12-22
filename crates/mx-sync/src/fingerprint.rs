@@ -20,22 +20,21 @@ pub(crate) fn fingerprint(digest: &SyncDigest) -> [u8; FINGERPRINT_MAX] {
 }
 
 fn varint(n: u64) -> Vec<u8> {
-    let mut groups = Vec::new();
-    let mut rest = n;
-    loop {
-        let [low, ..] = rest.to_le_bytes();
-        groups.push(low & 0x7f);
-        rest = rest.wrapping_shr(7);
-        if rest == 0 {
-            break;
-        }
-    }
-    groups.reverse();
-    let continued = groups.len().saturating_sub(1);
-    for group in groups.iter_mut().take(continued) {
-        *group |= 0x80;
-    }
-    groups
+    let groups = u64::BITS
+        .saturating_sub(n.leading_zeros())
+        .div_ceil(7)
+        .max(1);
+    (0..groups)
+        .rev()
+        .map(|index| {
+            let [low, ..] = n.wrapping_shr(index.wrapping_mul(7)).to_le_bytes();
+            if index == 0 {
+                low & 0x7f
+            } else {
+                low | 0x80
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -86,5 +85,12 @@ mod tests {
         assert_eq!(varint(128), [0x81, 0x00]);
         assert_eq!(varint(300), [0x82, 0x2c]);
         assert_eq!(varint(1 << 32), [0x90, 0x80, 0x80, 0x80, 0x00]);
+        assert_eq!(varint(129), [0x81, 0x01]);
+        assert_eq!(varint(0x4080), [0x81, 0x81, 0x00]);
+        assert_eq!(
+            varint(u64::MAX),
+            [0x81, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]
+        );
+        assert_eq!(varint(1 << 63).len(), 10);
     }
 }

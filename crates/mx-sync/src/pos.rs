@@ -121,7 +121,9 @@ impl Pos {
         let mut out = [0; POS_LEN];
         let carried = core::iter::once(&0).chain(self.0.iter());
         for ((slot, byte), above) in out.iter_mut().zip(self.0.iter()).zip(carried) {
-            *slot = byte.wrapping_shr(bits) | above.wrapping_shl(8_u32.wrapping_sub(bits));
+            *slot = byte
+                .wrapping_shr(bits)
+                .wrapping_add(above.wrapping_shl(8_u32.wrapping_sub(bits)));
         }
         Self(out)
     }
@@ -255,6 +257,26 @@ mod tests {
             Pos::from_key(&same_hlc) < Pos::from_key(&low),
             same_hlc < low
         );
+    }
+
+    #[test]
+    fn truncating_keeps_the_leading_bytes_and_zeroes_the_others() {
+        let pos = Pos([7; POS_LEN]);
+        let kept = pos.truncated(10);
+        assert_eq!(kept.0.iter().filter(|byte| **byte == 7).count(), 10);
+        assert_eq!(kept.0.get(9), Some(&7));
+        assert_eq!(kept.0.get(10), Some(&0));
+        assert_eq!(pos.truncated(0), Pos::MIN);
+        assert_eq!(pos.truncated(POS_LEN), pos);
+    }
+
+    #[test]
+    fn shifting_right_moves_bits_across_bytes() {
+        assert_eq!(pos_of(0x1_00).shr(4), pos_of(0x10));
+        assert_eq!(pos_of(0xff).shr(1), pos_of(0x7f));
+        assert_eq!(pos_of(0xfff0).shr(4), pos_of(0xfff));
+        assert_eq!(pos_of(1_u128 << 100).shr(4), pos_of(1_u128 << 96));
+        assert_eq!(pos_of(0x0101).shr(1), pos_of(0x80));
     }
 
     #[test]

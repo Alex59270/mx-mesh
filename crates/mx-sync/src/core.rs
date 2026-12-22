@@ -79,6 +79,9 @@ impl View<'_> {
         limit: usize,
     ) -> Result<Vec<SyncKey>, StoreError> {
         let mut keys = Vec::new();
+        if limit == 0 {
+            return Ok(keys);
+        }
         for priority in self.pass.priorities() {
             keys.extend(self.store.sync_keys_by_priority(*priority, after, limit)?);
         }
@@ -90,15 +93,11 @@ impl View<'_> {
     fn keys_in(
         &self,
         lower: Pos,
-        upper: Option<Pos>,
         limit: usize,
         work: &mut Work,
     ) -> Result<Vec<SyncKey>, StoreError> {
         let after = lower.pred().map(Pos::to_key);
-        let mut keys = self.keys_after(after.as_ref(), limit)?;
-        if let Some(upper) = upper.map(Pos::to_key) {
-            keys.retain(|key| *key < upper);
-        }
+        let keys = self.keys_after(after.as_ref(), limit)?;
         work.spend(keys.len());
         Ok(keys)
     }
@@ -288,7 +287,7 @@ impl Responder<'_> {
             Body::Ids(theirs) => {
                 let digest = self.view.digest(range, &mut self.work)?;
                 if self.work.affords(count_of(&digest)) {
-                    self.compare(lower, entry.upper, &digest, theirs)?;
+                    self.compare(lower, &digest, theirs)?;
                     self.settle(entry.upper)
                 } else {
                     self.answer(lower, entry.upper, &digest)
@@ -316,13 +315,10 @@ impl Responder<'_> {
     fn compare(
         &mut self,
         lower: Pos,
-        upper: Option<Pos>,
         digest: &SyncDigest,
         theirs: &[OpId],
     ) -> Result<(), StoreError> {
-        let keys = self
-            .view
-            .keys_in(lower, upper, count_of(digest), &mut self.work)?;
+        let keys = self.view.keys_in(lower, count_of(digest), &mut self.work)?;
         let theirs_set: BTreeSet<OpId> = theirs.iter().copied().collect();
         let mine: BTreeSet<OpId> = keys.iter().map(|key| key.id).collect();
         self.to_send.extend(
@@ -344,7 +340,7 @@ impl Responder<'_> {
     ) -> Result<Flow, StoreError> {
         let count = count_of(digest);
         if self.listable(count) {
-            let keys = self.view.keys_in(lower, upper, count, &mut self.work)?;
+            let keys = self.view.keys_in(lower, count, &mut self.work)?;
             return self.push_list(lower, upper, &keys);
         }
         let (from, to) = match upper {
@@ -364,7 +360,7 @@ impl Responder<'_> {
             let piece = self.view.digest(range_of(start, end), &mut self.work)?;
             let count = count_of(&piece);
             let flow = if self.listable(count) {
-                let keys = self.view.keys_in(start, end, count, &mut self.work)?;
+                let keys = self.view.keys_in(start, count, &mut self.work)?;
                 self.push_list(start, end, &keys)?
             } else {
                 let body = Body::Fingerprint(self.truncated(&piece));
@@ -484,12 +480,7 @@ pub(crate) fn opening(
     let digest = view.digest(SyncRange::ALL, &mut work)?;
     let count = count_of(&digest);
     let body = if count <= id_cap(budget) {
-        Body::Ids(sorted_ids(&view.keys_in(
-            Pos::MIN,
-            None,
-            count,
-            &mut work,
-        )?))
+        Body::Ids(sorted_ids(&view.keys_in(Pos::MIN, count, &mut work)?))
     } else {
         Body::Fingerprint(
             fingerprint(&digest)

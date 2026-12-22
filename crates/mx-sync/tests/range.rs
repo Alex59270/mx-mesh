@@ -430,3 +430,47 @@ fn a_budget_of_the_floor_is_what_a_smaller_budget_gets() {
         .expect("ouverture");
     assert_eq!(floor, below);
 }
+
+fn many_empty_ranges(pass_flag: u64) -> SyncMessage {
+    let entry = |at: u64| {
+        mx_core::Value::Array(vec![
+            mx_core::Value::Array(vec![
+                mx_core::Value::Unsigned(1_000 + at),
+                mx_core::Value::Bytes(vec![]),
+            ]),
+            mx_core::Value::Bytes(vec![0; 16]),
+        ])
+    };
+    let message = mx_core::Value::Array(vec![
+        mx_core::Value::Unsigned(0),
+        mx_core::Value::Unsigned(pass_flag),
+        mx_core::Value::Array((1..=255).map(entry).collect()),
+    ]);
+    let mut bytes = vec![0x06];
+    bytes.extend(message.encode().expect("profondeur"));
+    SyncMessage { bytes }
+}
+
+#[test]
+fn the_configured_work_limit_is_the_one_that_stops_the_responder() {
+    let store = store_of(&(0..200).map(routine).collect::<Vec<_>>());
+    let message = many_empty_ranges(1);
+    let work_of = |config: RangeConfig| {
+        let counting = Counting::new(&store);
+        let step = RangeReconciler::new(config)
+            .handle(&counting, &NODE_A, &message, 1_200)
+            .expect("réponse");
+        assert!(step.reply.is_some());
+        counting.calls.get()
+    };
+    let limited = work_of(RangeConfig::new().with_work(WorkLimits::new(mx_sync::MIN_WORK_UNITS)));
+    assert!(
+        (mx_sync::MIN_WORK_UNITS..=mx_sync::MIN_WORK_UNITS + 4).contains(&limited),
+        "{limited}"
+    );
+    assert_eq!(work_of(RangeConfig::default()), 255 * 2);
+    assert_eq!(
+        work_of(RangeConfig::new().with_work(WorkLimits::new(300))),
+        300 + 2
+    );
+}
