@@ -7,8 +7,8 @@ use mx_core::{
     Priority, PublicKey, Signature, UnixMillis,
 };
 use mx_crypto::{
-    author_fingerprint, compress_short, custody_ack_message, open, seal, sign_custody_ack,
-    verify_custody_ack, Ed25519Signer,
+    author_fingerprint, compress, compress_short, custody_ack_message, open, seal,
+    sign_custody_ack, verify_custody_ack, Ed25519Signer,
 };
 use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
@@ -388,7 +388,12 @@ fn retransmit_body_len(engine: &TestEngine, id: &OpId) -> usize {
         .get(id)
         .expect("lecture")
         .expect("opération stockée");
-    compress_short(&verified.to_envelope())
+    let envelope = verified.to_envelope();
+    let full = compress(&envelope).expect("compressible").encode().len();
+    if full < mx_engine::DEFAULT_FRAME_BUDGET.0 {
+        return full;
+    }
+    compress_short(&envelope)
         .expect("compressible")
         .encode()
         .len()
@@ -1126,7 +1131,7 @@ fn class_0_budget_sends_to_both_guardians_in_two_windows() {
     register_peer(&mut engine, LINK2, G2_SEED);
     let id = write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
     let body_len = retransmit_body_len(&engine, &id);
-    assert!((165..=175).contains(&body_len), "corps de {body_len} o");
+    assert!((183..=191).contains(&body_len), "corps de {body_len} o");
     assert!(
         body_len.saturating_mul(2) > 200,
         "deux envois dépassent le budget de classe 0"

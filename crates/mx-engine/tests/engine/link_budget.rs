@@ -92,7 +92,7 @@ fn an_unset_link_follows_the_configured_budget_and_a_set_link_its_own() {
 }
 
 #[test]
-fn a_large_link_gets_the_full_name_by_default_and_a_small_one_the_short_id() {
+fn a_full_name_that_fits_goes_in_full_on_a_small_link_as_on_a_large_one() {
     let mut engine = node_with_two_links();
     write(&mut engine, OBS, 32);
     let output = write(&mut engine, OBS, 32);
@@ -100,9 +100,10 @@ fn a_large_link_gets_the_full_name_by_default_and_a_small_one_the_short_id() {
     let large = frames_to(&output, LARGE);
     assert_eq!(small.len(), 1);
     assert_eq!(large.len(), 1);
+    assert!(small[0].bytes.len() <= 200);
     assert!(matches!(
         observed(&engine, small[0]),
-        Sent::CompressedShort(_)
+        Sent::CompressedFull(_)
     ));
     assert!(matches!(
         observed(&engine, large[0]),

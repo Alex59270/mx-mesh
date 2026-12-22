@@ -32,44 +32,31 @@ fn op_body(envelope: &Envelope, short_name: bool) -> Vec<u8> {
     }
 }
 
-/// Budget de trame à partir duquel un lien porte le nom complet par défaut : en deçà, l'identifiant
-/// court d'un nom déjà connu est préféré.
-pub(crate) const FULL_NAME_BUDGET: usize = 400;
-
-/// Ce que le nœud peut dire du nom d'une entité à l'émission.
+/// Ce que l'identifiant court d'un nom permet d'émettre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShortName {
-    /// L'identifiant court ne désigne pas ce nom dans le dictionnaire : seul le nom complet part.
+pub(crate) enum ShortNameUse {
+    /// L'identifiant court désigne ce nom dans le dictionnaire, ou sera libre dès qu'il sera appris.
+    Usable,
+    /// L'identifiant court est pris par un autre nom ou en conflit : seul le nom complet part.
     Unusable,
-    /// L'identifiant court désignera ce nom, mais le voisin ne l'a pas forcément appris : il ne
-    /// part que si le nom complet ne tient pas.
-    Fallback,
-    /// Le nom est déjà connu du dictionnaire : un lien étroit le porte en identifiant court.
-    Known,
 }
 
 /// Corps encodé d'une opération pour un lien de budget `budget_bytes`, sans le type de trame.
 ///
-/// Le nom complet est la forme par défaut ; l'identifiant court passe en premier sur un lien
-/// étroit (budget sous [`FULL_NAME_BUDGET`]) pour un nom [`ShortName::Known`], et sert de repli
-/// quand le nom complet ne tient pas. Refuse, avec la taille de la première forme essayée, si
-/// aucune forme n'a une trame simple (type et corps) dans le budget.
+/// Le nom complet part dès que sa trame simple (type et corps) tient dans le budget ; sinon
+/// l'identifiant court, s'il est utilisable. Refuse, avec la taille du nom complet, si aucune forme
+/// ne tient.
 pub(crate) fn encode_link_body(
     envelope: &Envelope,
-    short: ShortName,
+    short: ShortNameUse,
     budget_bytes: usize,
 ) -> Result<Vec<u8>, FrameError> {
-    let (first, second) = match (short, budget_bytes < FULL_NAME_BUDGET) {
-        (ShortName::Unusable, _) => (false, None),
-        (ShortName::Known, true) => (true, Some(false)),
-        (ShortName::Known | ShortName::Fallback, _) => (false, Some(true)),
-    };
-    let body = op_body(envelope, first);
+    let body = op_body(envelope, false);
     let Err(error) = check_tagged_len(body.len(), budget_bytes) else {
         return Ok(body);
     };
-    if let Some(second) = second {
-        let body = op_body(envelope, second);
+    if short == ShortNameUse::Usable {
+        let body = op_body(envelope, true);
         if check_tagged_len(body.len(), budget_bytes).is_ok() {
             return Ok(body);
         }
@@ -93,7 +80,7 @@ pub(crate) fn encode_op_frame(
 /// Corps d'une réponse à une demande de parents : nom complet si la trame simple tient dans
 /// le budget, sinon identifiant court ; `None` quand aucune forme ne tient.
 pub(crate) fn encode_reply_body(envelope: &Envelope, budget_bytes: usize) -> Option<Vec<u8>> {
-    encode_link_body(envelope, ShortName::Fallback, budget_bytes).ok()
+    encode_link_body(envelope, ShortNameUse::Usable, budget_bytes).ok()
 }
 
 #[cfg(test)]
@@ -192,21 +179,11 @@ mod tests {
     }
 
     #[test]
-    fn a_known_name_goes_short_on_a_link_below_the_full_name_budget_and_full_from_it() {
-        let envelope = obs_with_payload(100);
-        let narrow =
-            encode_link_body(&envelope, ShortName::Known, FULL_NAME_BUDGET - 1).expect("tient");
-        let wide = encode_link_body(&envelope, ShortName::Known, FULL_NAME_BUDGET).expect("tient");
-        assert!(is_short(&narrow));
-        assert!(!is_short(&wide));
-    }
-
-    #[test]
-    fn a_name_that_is_not_known_goes_full_when_it_fits() {
+    fn a_full_name_that_fits_is_sent_in_full_whatever_the_link_and_the_dictionary() {
         let envelope = obs_with_payload(100);
         let (full_len, _) = frame_lens(&envelope);
-        for short in [ShortName::Fallback, ShortName::Unusable] {
-            for budget in [full_len, FULL_NAME_BUDGET - 1, 1_200] {
+        for short in [ShortNameUse::Usable, ShortNameUse::Unusable] {
+            for budget in [full_len, 399, 400, 1_200] {
                 let body = encode_link_body(&envelope, short, budget).expect("tient");
                 assert!(!is_short(&body), "{short:?} sur {budget}");
             }
@@ -217,14 +194,12 @@ mod tests {
     fn the_short_id_is_the_fallback_when_the_full_name_exceeds_the_budget() {
         let envelope = obs_with_payload(100);
         let (full_len, short_len) = frame_lens(&envelope);
-        assert!(short_len < full_len && full_len < FULL_NAME_BUDGET);
-        for short in [ShortName::Fallback, ShortName::Known] {
-            let body = encode_link_body(&envelope, short, full_len - 1).expect("tient");
-            assert!(is_short(&body), "{short:?}");
-            assert_eq!(body.len() + 1, short_len);
-        }
+        assert!(short_len < full_len);
+        let body = encode_link_body(&envelope, ShortNameUse::Usable, full_len - 1).expect("tient");
+        assert!(is_short(&body));
+        assert_eq!(body.len() + 1, short_len);
         assert_eq!(
-            encode_link_body(&envelope, ShortName::Unusable, full_len - 1),
+            encode_link_body(&envelope, ShortNameUse::Unusable, full_len - 1),
             Err(FrameError::TooLarge {
                 len: full_len,
                 budget: full_len - 1
@@ -233,24 +208,17 @@ mod tests {
     }
 
     #[test]
-    fn nothing_leaves_when_no_form_fits_and_the_error_names_the_first_form_tried() {
+    fn nothing_leaves_when_no_form_fits_and_the_error_names_the_full_name() {
         let envelope = obs_with_payload(100);
         let (full_len, short_len) = frame_lens(&envelope);
         assert_eq!(
-            encode_link_body(&envelope, ShortName::Fallback, short_len - 1),
+            encode_link_body(&envelope, ShortNameUse::Usable, short_len - 1),
             Err(FrameError::TooLarge {
                 len: full_len,
                 budget: short_len - 1
             })
         );
-        assert_eq!(
-            encode_link_body(&envelope, ShortName::Known, short_len - 1),
-            Err(FrameError::TooLarge {
-                len: short_len,
-                budget: short_len - 1
-            })
-        );
-        assert!(encode_link_body(&envelope, ShortName::Known, short_len).is_ok());
+        assert!(encode_link_body(&envelope, ShortNameUse::Usable, short_len).is_ok());
     }
 
     #[test]

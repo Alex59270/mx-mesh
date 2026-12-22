@@ -28,7 +28,7 @@ use mx_sched::{LinkScheduler, RoutineReserve};
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
 use crate::custody::{CustodyState, DeferredSend};
-use crate::emission::{encode_link_body, encode_reply_body, ShortName};
+use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
 use crate::frame::{
     decode_frame, encode_frame_body, encode_name_hint_body, encode_parents_request_body,
     encode_registry_fingerprint_frame, FrameBody, FrameError, NameHint, ParentsRequest,
@@ -1160,7 +1160,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         })
     }
 
-    fn enqueue_all(&mut self, outgoing: &[Emission], short: ShortName, actions: &mut Vec<Action>) {
+    fn enqueue_all(
+        &mut self,
+        outgoing: &[Emission],
+        short: ShortNameUse,
+        actions: &mut Vec<Action>,
+    ) {
         let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
         for emission in outgoing {
             let mut bodies: BTreeMap<usize, Option<Vec<u8>>> = BTreeMap::new();
@@ -1174,9 +1179,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                     continue;
                 };
                 carried = true;
-                let mut meta = emission.meta.clone();
-                meta.encoded_len = bytes.len();
-                self.queue(link, Outgoing::Operation { meta, bytes }, &emission.parents);
+                let item = operation_item(&emission.meta, bytes);
+                self.queue(link, item, &emission.parents);
             }
             if !carried && !links.is_empty() {
                 actions.push(Action::NoLinkFits(emission.meta.id));
@@ -1209,7 +1213,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         &self,
         write: &LocalWrite,
         now: UnixMillis,
-    ) -> Result<(Vec<Built>, Built, ShortName), EngineError> {
+    ) -> Result<(Vec<Built>, Built, ShortNameUse), EngineError> {
         let class = write.entity.class();
         let parents = match class {
             DataClass::Obs => Vec::new(),
@@ -1217,7 +1221,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             DataClass::State => self.store.heads(&write.entity)?,
             DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
         };
-        let short = self.names.short_name_for(&write.entity);
+        let short = self.names.short_name_use(&write.entity);
         let mut clock = self.clock;
         let mut merges = Vec::new();
         let parents = fold_heads(parents, |group| {
@@ -1253,7 +1257,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         hlc: Hlc,
         priority: Priority,
         payload: Vec<u8>,
-        short: ShortName,
+        short: ShortNameUse,
     ) -> Result<Built, EngineError> {
         let op = Operation::new(
             entity.clone(),
@@ -1541,9 +1545,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             let Some(entry) = data.get(&send.op) else {
                 continue;
             };
-            let mut meta = entry.meta.clone();
-            meta.encoded_len = bytes.len();
-            self.queue(send.link, Outgoing::Operation { meta, bytes }, &[]);
+            let item = operation_item(&entry.meta, bytes);
+            self.queue(send.link, item, &[]);
         }
         self.custody.defer_sends(postponed, now);
         Ok(())
@@ -1561,10 +1564,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             return Ok(None);
         }
         let envelope = verified.to_envelope();
-        let short = match self.names.short_name_for(verified.op().id()) {
-            ShortName::Known => ShortName::Known,
-            ShortName::Fallback | ShortName::Unusable => ShortName::Unusable,
-        };
+        let short = self.names.short_name_use(verified.op().id());
         Ok(Some(RetransmitData {
             priority: verified.op().priority(),
             meta: op_meta(&verified, envelope.encode().len()),
@@ -2289,8 +2289,14 @@ struct RetransmitData {
     priority: Priority,
     meta: OpMeta,
     envelope: Envelope,
-    short: ShortName,
+    short: ShortNameUse,
     pending: Vec<NodeId>,
+}
+
+fn operation_item(meta: &OpMeta, bytes: Vec<u8>) -> Outgoing {
+    let mut meta = meta.clone();
+    meta.encoded_len = bytes.len();
+    Outgoing::Operation { meta, bytes }
 }
 
 fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {
