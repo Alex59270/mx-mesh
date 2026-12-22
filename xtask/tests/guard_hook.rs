@@ -592,10 +592,10 @@ fn env_chdir_moves_the_effective_cwd_for_paths() {
     }
 }
 
-const SAFETY_NET: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Si ce n'est pas le cas, reformule : passe le corps par `--body-file`, écris les fichiers avec l'outil d'écriture plutôt qu'un heredoc, et sépare `git` et `gh` dans des commandes distinctes.";
+const SAFETY_NET: &str = "commande d'écriture de fusion interdite : `gh pr merge`, `gh api .../merge` et `git push ... main` sont bloqués ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main.";
 
 #[test]
-fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
+fn safety_net_refuses_obfuscated_merge_writes() {
     for cmd in [
         "env -S 'gh pr #x' merge 1",
         r"env -S 'gh pr\_merge 1'",
@@ -611,8 +611,6 @@ fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
         "nice git push origin HEAD:refs/heads/main",
         "GH PR MERGE 1",
         "xargs git push origin main",
-        "gh pr list --search merge",
-        "git push origin feature-main",
     ] {
         let reason = denied_in_both_formats(cmd, ".");
         assert_eq!(reason, SAFETY_NET, "{cmd}");
@@ -620,24 +618,14 @@ fn safety_net_refuses_any_command_mentioning_gh_merge_or_git_push_main() {
 }
 
 #[test]
-fn safety_net_message_cites_the_legitimate_workarounds() {
-    for cmd in [
-        "gh pr list --json mergedAt",
-        "gh pr list --search merge",
-        "git merge-base origin/main HEAD && gh pr list",
-    ] {
-        let reason = denied_in_both_formats(cmd, ".");
-        for fragment in [
-            "--body-file",
-            "outil d'écriture",
-            "heredoc",
-            "commandes distinctes",
-        ] {
-            assert!(
-                reason.contains(fragment),
-                "le message doit citer « {fragment} » ({cmd}) : {reason}"
-            );
-        }
+fn safety_net_message_names_the_forbidden_merge_writes() {
+    let reason = denied_in_both_formats("nice gh pr merge 1", ".");
+    assert_eq!(reason, SAFETY_NET);
+    for fragment in ["gh pr merge", "gh api .../merge", "git push ... main"] {
+        assert!(
+            reason.contains(fragment),
+            "le message doit citer « {fragment} » : {reason}"
+        );
     }
 }
 
@@ -912,4 +900,99 @@ fn env_split_string_nested_beyond_the_depth_limit_is_refused() {
     }
     let reason = denied_in_both_formats(&cmd, ".");
     assert!(reason.contains("non vérifiable"), "{reason}");
+}
+
+#[test]
+fn allows_gh_pr_view_json_merge_fields() {
+    for cmd in [
+        "gh pr view 123 --json state,mergedAt,mergeStateStatus",
+        "gh pr view 123 --json mergedAt",
+        "gh pr view 123 --json mergeStateStatus",
+        "gh pr list --json mergedAt",
+        "gh pr list --search merge",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn allows_gh_issue_create_mentioning_merge() {
+    for cmd in [
+        r#"gh issue create --title "fix: merge garde" --body "corps avec merge""#,
+        r#"gh issue create --title 'merge' --body 'gh pr merge est interdit'"#,
+        "gh issue create --title merge --body merge",
+        r#"gh issue create --title "x" --body "le filet refuse gh api repos/o/r/pulls/1/merge""#,
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn allows_git_merge_ff_only_chained_with_gh_pr_view() {
+    for cmd in [
+        "git fetch origin; git merge --ff-only origin/main",
+        "git fetch origin; git merge --ff-only origin/main; gh pr view 123 --json state",
+        "git fetch origin && git merge --ff-only origin/main && gh pr view 123 --json state,mergedAt,mergeStateStatus",
+        "git merge-base origin/main HEAD && gh pr list",
+        "git push origin feature-main",
+    ] {
+        allowed_in_both_formats(cmd, ".");
+    }
+}
+
+#[test]
+fn blocks_merge_writes_with_interleaved_flags_and_shell_separators() {
+    for cmd in [
+        "gh pr merge",
+        "gh pr merge 123",
+        "gh pr merge 123 --squash",
+        "gh pr merge --squash 123",
+        "gh -R owner/repo pr merge 123",
+        "gh --repo owner/repo pr merge 123",
+        "gh pr --repo owner/repo merge 123",
+        "gh pr --repo=owner/repo merge 123",
+        "gh pr -R owner/repo merge 123",
+        "gh pr --repo owner/repo --squash merge 123",
+        "gh pr merge 123 --repo owner/repo",
+        "echo ok; gh pr merge 123",
+        "echo ok && gh pr merge 123",
+        "echo ok || gh pr merge 123",
+        "echo ok | gh pr merge 123",
+        "(gh pr merge 123)",
+        "echo $(gh pr merge 123)",
+        "& gh pr merge 123",
+        "gh api repos/o/r/pulls/1/merge",
+        "gh api repos/o/r/pulls/1/merge -X PUT",
+        "gh api -X PUT repos/o/r/pulls/1/merge",
+        "gh api --method PUT repos/o/r/pulls/1/merge",
+        "gh api -H \"Accept: application/json\" repos/o/r/pulls/1/merge -X PUT",
+        "gh api -X PUT /repos/o/r/pulls/9/merge?sha=abc",
+        "gh api repos/o/r/merges -X POST",
+        "gh api -X POST repos/o/r/merges",
+        "gh api graphql -f query='mutation { mergePullRequest(input: {}) }'",
+        "git push origin main",
+        "git push origin HEAD:main",
+        "git push origin HEAD:refs/heads/main",
+        "git push --force-with-lease origin main",
+        "git push --all",
+        "git push --mirror origin",
+        "git push origin main && git status",
+        "git push origin feature && git push origin main",
+        "echo hi > docs/adr/001.md",
+        "echo hi >> docs/adr/001.md",
+        "mkdir -p docs/adr",
+        "touch docs/adr/001.md",
+        "Set-Content -Path docs/adr/001.md -Value x",
+    ] {
+        denied_in_both_formats(cmd, ".");
+    }
+
+    for tool in ["write_file", "edit_file"] {
+        let response = invoke_hook(&file_payload(tool, "docs/adr/001.md"));
+        assert_denied(&response, &format!("{tool} docs/adr/001.md"));
+    }
+    for tool in ["Write", "Edit"] {
+        let response = invoke_hook(&claude_file_payload(tool, "docs/adr/001.md", "."));
+        assert_claude_denied(&response, &format!("{tool} docs/adr/001.md"));
+    }
 }

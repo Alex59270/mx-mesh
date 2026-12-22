@@ -39,7 +39,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-9 | Positionnement face à l'existant (chiffrement, FIPS) | faible | connue en partie (R-9) ; **traitée** pour le format (D-087) | 15 |
 | L-10 | `VerifiedOp::assume_verified` est publique | faible | nouvelle ; **traitée** par `check-deps` (D-035) | 3 |
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
-| L-12 | Le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell | faible | nouvelle | outillage |
+| L-12 | Le filet de `guard-hook` ne voit pas un mot de fusion reconstruit par le shell | faible | nouvelle | outillage |
 | L-13 | La réponse à une demande de parents n'est pas plafonnée par voisin | faible | nouvelle (#177) ; **traitée** (#289, D-163) | 5 |
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **correctif pré-T4** (`D-129`, `#214`) | pré-T4 |
 | L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **correctif pré-T4** (`D-129`, `#213`) | pré-T4 |
@@ -435,12 +435,19 @@ possible si ce contrôle se révèle insuffisant.
 passer l'outil (comportement par défaut, gardé sur décision de l'utilisateur). **Conséquence.**
 Seul le second filet, `permissions.deny` de `.claude/settings.json`, reste actif.
 
-## L-12 : le filet brut de `guard-hook` ne voit pas un mot reconstruit par le shell
+## L-12 : le filet de `guard-hook` ne voit pas un mot de fusion reconstruit par le shell
 
-**Constat.** Le filet de `xtask guard-hook` lit les mots du texte brut de la commande
-(`gh`…`merge`, `git`…`push`…`main`) ; il ne voit pas un mot construit à l'exécution
-(variable, concaténation, base64). **Conséquence.** `permissions.deny` et la relecture
-restent les autres filets ; le filet refuse aussi à tort `gh pr list --search merge`.
+**Constat.** `xtask guard-hook` découpe la commande shell en segments (guillemets simples et
+doubles respectés ; séparateurs `;`, `&&`, `||`, `|`, retours à la ligne), puis analyse les
+jetons de chaque segment. Il bloque les écritures de fusion (`gh pr merge`, `gh api .../merge`
+ou mutation GraphQL `mergePullRequest`, `git push` vers `main`) et les écritures sous
+`docs/adr/`, y compris dans un wrapper, un alias ou une chaîne exécutée, sans bloquer les
+lectures (`gh pr view` avec `mergedAt`/`mergeStateStatus`, `gh issue create` dont le titre ou
+le corps cite `merge`, `gh pr list --search merge`) ni `git merge --ff-only`. Un mot construit
+à l'exécution (variable, concaténation, base64) ou un contenu de fichier lu par un programme
+(`--body-file`, `-F`, `--input`, heredoc écrit puis exécuté) échappe encore au filet ; un texte
+cité dans une ligne mêlant commande de données et autre programme peut aussi être analysé.
+**Conséquence.** `permissions.deny` et la relecture restent les autres filets.
 
 ## L-13 : la réponse à une demande de parents n'est pas plafonnée par voisin
 

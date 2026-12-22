@@ -90,7 +90,7 @@ fn evaluate_with_format(
         }
         Ok(Some(Call::Shell(command_line))) => {
             let reading = quoting::read(command_line);
-            if mentions_forbidden_words(&reading.net_text) {
+            if mentions_forbidden_command(&reading.net_text) {
                 Decision::Deny(SAFETY_NET_DENIED.to_owned())
             } else {
                 evaluate_command(
@@ -104,12 +104,35 @@ fn evaluate_with_format(
     (format, decision)
 }
 
-const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh…merge (ou git…push…main) ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main. Si ce n'est pas le cas, reformule : passe le corps par `--body-file`, écris les fichiers avec l'outil d'écriture plutôt qu'un heredoc, et sépare `git` et `gh` dans des commandes distinctes.";
+const SAFETY_NET_DENIED: &str = "commande d'écriture de fusion interdite : `gh pr merge`, `gh api .../merge` et `git push ... main` sont bloqués ; seule l'utilisatrice ou l'utilisateur fusionne et pousse sur main.";
 
-/// Filet brut, indépendant de l'analyse des segments : mots du texte de la commande, en
-/// minuscules, séparés par tout caractère non alphanumérique. Refuse `gh` avec un mot
-/// contenant `merge`, ou `git` avec `push` et `main`. Les faux refus hors texte cité
-/// (`--search merge`, `feature-main`) sont assumés.
+const GH_API_VALUE_FLAGS: [&str; 19] = [
+    "-X",
+    "--method",
+    "-H",
+    "--header",
+    "-f",
+    "--raw-field",
+    "-F",
+    "--field",
+    "-q",
+    "--jq",
+    "-t",
+    "--template",
+    "--input",
+    "--cache",
+    "--hostname",
+    "-R",
+    "--repo",
+    "-p",
+    "--preview",
+];
+
+/// Filet par segments et jetons, indépendant de l'analyse structurée : refuse une commande
+/// qui écrit une fusion (`gh pr merge`, `gh api .../merge(s)`, mutation GraphQL
+/// `mergePullRequest`, `git push` vers `main`), y compris cachée dans un wrapper, un alias ou
+/// une chaîne exécutée. Les lectures (`gh pr view --json mergedAt`, `gh issue create --title
+/// "merge"`) et `git merge` ne sont pas des écritures de fusion et passent.
 ///
 /// Le texte reçu est celui de `quoting::read` : sans chaînes entre guillemets ni corps de
 /// heredoc tant qu'ils sont des données (`--body "…"`, `-m '…'`, `cat <<'EOF'`), la ligne
@@ -119,15 +142,243 @@ const SAFETY_NET_DENIED: &str = "filet de sécurité : la commande mentionne gh�
 /// accent grave, antislash), guillemet non fermé. Le contenu des fichiers de `--body-file` ou
 /// `-F` n'est jamais lu. Limite connue : un heredoc écrit dans un fichier (`cat > x.sh <<'EOF'`)
 /// puis exécuté par une autre commande n'est pas vu, comme une écriture par l'outil d'écriture.
-fn mentions_forbidden_words(command_line: &str) -> bool {
-    let lowered = command_line.to_lowercase();
-    let words: Vec<&str> = lowered
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let has = |wanted: &str| words.contains(&wanted);
-    (has("gh") && words.iter().any(|word| word.contains("merge")))
-        || (has("git") && has("push") && has("main"))
+fn mentions_forbidden_command(command_line: &str) -> bool {
+    let mut has_gh_api_graphql = false;
+    for segment in split_shell_segments(command_line) {
+        let words = flattened_words(&segment);
+        for (start, word) in words.iter().enumerate() {
+            let rest = words.get(start + 1..).unwrap_or_default();
+            if is_program_word(word, "gh") {
+                if gh_mentions_merge(rest) {
+                    return true;
+                }
+                if gh_mentions_graphql(rest) {
+                    has_gh_api_graphql = true;
+                }
+            } else if is_program_word(word, "git") && git_mentions_push_main(rest) {
+                return true;
+            }
+        }
+    }
+    has_gh_api_graphql
+        && command_line
+            .to_ascii_lowercase()
+            .contains("mergepullrequest")
+}
+
+/// Éclate chaque jeton d'un segment en mots, en retirant la ponctuation shell qui peut
+/// séparer une commande cachée dans un argument cité. Un `#` coupe le reste du jeton
+/// (commentaire d'une chaîne `env -S`) et `\_` sépare comme l'interprète `env -S`.
+fn flattened_words(tokens: &[String]) -> Vec<String> {
+    let mut words = Vec::new();
+    for token in tokens {
+        let chars: Vec<char> = token.chars().collect();
+        let mut current = String::new();
+        let mut i = 0;
+        while let Some(&ch) = chars.get(i) {
+            if ch == '#' {
+                break;
+            }
+            if ch == '\\' {
+                flush_word(&mut current, &mut words);
+                i += if chars.get(i + 1) == Some(&'_') { 2 } else { 1 };
+                continue;
+            }
+            if is_word_char(ch) {
+                current.push(ch);
+            } else {
+                flush_word(&mut current, &mut words);
+            }
+            i += 1;
+        }
+        flush_word(&mut current, &mut words);
+    }
+    words
+}
+
+fn flush_word(current: &mut String, words: &mut Vec<String>) {
+    if !current.is_empty() {
+        words.push(std::mem::take(current));
+    }
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric()
+        || matches!(
+            ch,
+            '_' | '-' | '/' | '.' | ':' | '=' | '+' | '@' | '%' | '~'
+        )
+}
+
+fn is_program_word(word: &str, expected: &str) -> bool {
+    let candidate = if is_env_assignment(word) {
+        word.split_once('=').map_or(word, |(_, value)| value)
+    } else {
+        word
+    };
+    executable_name(candidate) == expected
+}
+
+fn gh_subcommand(args: &[String]) -> Option<(String, &[String])> {
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        let arg = arg.as_str();
+        if matches!(arg, "-R" | "--repo" | "--hostname") {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some((
+            arg.to_ascii_lowercase(),
+            args.get(i + 1..).unwrap_or_default(),
+        ));
+    }
+    None
+}
+
+fn gh_mentions_merge(args: &[String]) -> bool {
+    let Some((subcommand, rest)) = gh_subcommand(args) else {
+        return false;
+    };
+    match subcommand.as_str() {
+        "pr" => pr_mentions_merge(rest),
+        "api" => api_mentions_merge(rest),
+        "alias" => rest.iter().enumerate().any(|(start, _)| {
+            rest.get(start..).is_some_and(|suffix| {
+                let Some((sub, sub_rest)) = gh_subcommand(suffix) else {
+                    return false;
+                };
+                match sub.as_str() {
+                    "pr" => pr_mentions_merge(sub_rest),
+                    "api" => api_mentions_merge(sub_rest),
+                    _ => false,
+                }
+            })
+        }),
+        _ => false,
+    }
+}
+
+fn gh_mentions_graphql(args: &[String]) -> bool {
+    let Some((subcommand, rest)) = gh_subcommand(args) else {
+        return false;
+    };
+    subcommand == "api"
+        && rest
+            .iter()
+            .any(|word| word.trim_matches('/').eq_ignore_ascii_case("graphql"))
+}
+
+fn pr_mentions_merge(args: &[String]) -> bool {
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        let arg = arg.as_str();
+        if matches!(arg, "-R" | "--repo" | "--hostname") {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return arg.eq_ignore_ascii_case("merge");
+    }
+    false
+}
+
+fn api_mentions_merge(args: &[String]) -> bool {
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        let arg = arg.as_str();
+        if GH_API_VALUE_FLAGS.contains(&arg) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        let lowered = arg.to_ascii_lowercase();
+        if gh_api_targets_merge(arg) || lowered.contains("mergepullrequest") {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn git_mentions_push_main(args: &[String]) -> bool {
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        let arg = arg.as_str();
+        if matches!(
+            arg,
+            "-C" | "-c"
+                | "--git-dir"
+                | "--work-tree"
+                | "--namespace"
+                | "--super-prefix"
+                | "--config-env"
+        ) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        if !arg.eq_ignore_ascii_case("push") {
+            return false;
+        }
+        return push_args_mention_main(args.get(i + 1..).unwrap_or_default());
+    }
+    false
+}
+
+fn push_args_mention_main(args: &[String]) -> bool {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut end_of_flags = false;
+    let mut i = 0;
+    while let Some(arg) = args.get(i).map(String::as_str) {
+        if !end_of_flags {
+            if arg == "--" {
+                end_of_flags = true;
+                i += 1;
+                continue;
+            }
+            if matches!(arg, "--all" | "--branches" | "--mirror") {
+                return true;
+            }
+            if arg == "--repo" {
+                i += 2;
+                continue;
+            }
+            if matches!(arg, "-o" | "--push-option" | "--receive-pack" | "--exec") {
+                i += 2;
+                continue;
+            }
+            if arg.starts_with('-') {
+                i += 1;
+                continue;
+            }
+        }
+        positionals.push(arg);
+        i += 1;
+    }
+    positionals
+        .iter()
+        .any(|spec| refspec_targets_main_literally(spec))
+}
+
+fn refspec_targets_main_literally(spec: &str) -> bool {
+    let spec = spec.strip_prefix('+').unwrap_or(spec);
+    match spec.split_once(':') {
+        Some((_, destination)) => destination == "main" || destination == "refs/heads/main",
+        None => spec == "main" || spec == "refs/heads/main",
+    }
 }
 
 const WRITE_TO_ADR_DENIED: &str =
@@ -734,27 +985,7 @@ fn check_gh(args: &[String], cwd: &str) -> Option<String> {
         let mut j = 0;
         while j < rest.len() {
             let arg = rest[j].as_str();
-            if matches!(
-                arg,
-                "-X" | "--method"
-                    | "-H"
-                    | "--header"
-                    | "-f"
-                    | "--raw-field"
-                    | "-F"
-                    | "--field"
-                    | "-q"
-                    | "--jq"
-                    | "-t"
-                    | "--template"
-                    | "--input"
-                    | "--cache"
-                    | "--hostname"
-                    | "-R"
-                    | "--repo"
-                    | "-p"
-                    | "--preview"
-            ) {
+            if GH_API_VALUE_FLAGS.contains(&arg) {
                 j += 2;
                 continue;
             }
@@ -1095,6 +1326,38 @@ mod tests {
             "gh api repos/o/r/issues/1/comments -f body=\"ready\"",
         ] {
             assert_eq!(run_cmd(cmd, Some("main")), Decision::Allow, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn allows_gh_reads_issue_mentions_and_chained_git_merge_ff_only() {
+        for cmd in [
+            "gh pr view 123 --json state,mergedAt,mergeStateStatus",
+            "gh pr list --search merge",
+            r#"gh issue create --title "fix: merge garde" --body "mentionne gh pr merge sans l'exécuter""#,
+            "gh issue create --title merge --body merge",
+            "git fetch origin && git merge --ff-only origin/main && gh pr view 123 --json state,mergedAt,mergeStateStatus",
+        ] {
+            assert_eq!(run_cmd(cmd, Some("feat/x")), Decision::Allow, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn denies_merge_writes_with_interleaved_flags_and_separators() {
+        for cmd in [
+            "gh pr --repo owner/repo merge 123",
+            "gh pr -R owner/repo --squash merge 123",
+            "echo ok; gh pr merge 123",
+            "echo ok || gh pr merge 123",
+            "(gh pr merge 123)",
+            "& gh pr merge 123",
+            "gh api --method PUT repos/o/r/pulls/1/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {}) }'",
+        ] {
+            assert!(
+                matches!(run_cmd(cmd, Some("feat/x")), Decision::Deny(_)),
+                "devait bloquer : {cmd}"
+            );
         }
     }
 
