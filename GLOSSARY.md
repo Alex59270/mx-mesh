@@ -46,9 +46,9 @@ et niveau). Un nouveau commit le rend périmé (D-099).
 _À éviter_ : stamp, visa, attestation
 
 **Relecture croisée** :
-Règle à l'essai sur la tranche 5b : les deux axes de `code-review` (Standards et Spec) sont
-relus par un agent d'un fournisseur ou modèle distinct de celui qui a codé la pull request
-(D-173).
+Règle permanente (D-178, issue de l'essai D-173) : sur chaque pull request, les deux axes de
+`code-review` (Standards et Spec) sont relus par un fournisseur ou modèle distinct de celui qui a
+écrit la pull request.
 _À éviter_ : double relecture (les deux axes étaient déjà séparés)
 
 **Point d'extension** :

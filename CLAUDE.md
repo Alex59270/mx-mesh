@@ -19,8 +19,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
 3. **dev-tdd** : une instance par issue, un worktree par issue ; parallélisme seulement
    entre issues indépendantes, 2 instances au maximum : sur des crates différentes, ou sur un
-   même crate quand elles touchent des modules distincts (la seconde rebase après la fusion de
-   la première ; règle à l'essai depuis le 2026-12-20).
+   même crate uniquement si elles touchent des modules distincts **et** qu'aucune ne modifie
+   un constructeur, une signature ou un défaut partagé (la seconde PR est obligatoirement
+   rebasée et revérifiée en CI après la fusion de la première, D-178).
 4. **simulation** : scénarios `mx-sim` de la tranche ; tout bug = nouvelle issue avec sa
    graine.
 5. **Relecture** : l'orchestrateur, qui n'a pas codé l'issue, lance la skill
@@ -93,11 +94,11 @@ L'orchestrateur contrôle en outre après chaque passage :
 ### Règles
 
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
-- La relecture tourne en Sonnet, à la demande de l'utilisateur : `relecteur-standards` et
-  `relecteur-spec` portent `model: sonnet` dans leur fichier, et tout agent ad hoc de relecture
-  est lancé en Sonnet. Ne change pas ce choix sans son accord. **Dérogation à l'essai sur la
-  tranche 5b (D-173)** : relecture croisée multi-modèles (fournisseur/modèle distinct de
-  `dev-tdd` sur les deux axes) jusqu'au bilan du `/retro` de fin de 5b.
+- **Relecture croisée multi-modèles permanente (D-178)** : sur chaque pull request, les deux
+  axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) sont relus
+  par un fournisseur ou modèle distinct de celui qui a écrit la PR (amende définitivement
+  D-100 et remplace l'essai D-173 ; D-109 et D-122 restent intacts). Ne change pas ce choix
+  sans l'accord de l'utilisateur.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
 - Aucune issue n'est fusionnée sans APPROUVÉ de la relecture `code-review` et tests verts.

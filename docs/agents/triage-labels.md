@@ -22,7 +22,7 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 | `area:mesh` | Domaine d'une issue : technique projet `mx` (protocole, crates, specs, tests/fuzz ciblés, mesures, outils de simu/démo comme `#144`). |
 | `area:repo` | Domaine d'une issue : bonnes pratiques et hygiène du dépôt (CI, lints, qualité, `xtask` hors agents, discipline documentaire D-111). |
 | `area:agents` | Domaine d'une issue : orchestration des agents (hooks `guard-hook`, skills, workflow de relecture, coordination multi-agents, D-099). |
-| `risk:low` | Niveau de risque d'une PR : uniquement des fichiers sous `docs/`, hors `DECISIONS.md` et `ARCHITECTURE.md`. Le même modèle peut relire. |
+| `risk:low` | Niveau de risque d'une PR : uniquement des fichiers sous `docs/`, hors `DECISIONS.md` et `ARCHITECTURE.md`. Soumise à la relecture croisée multi-modèles (D-178). |
 | `risk:med` | Niveau de risque d'une PR : tout le reste (crates hors cœur, `xtask/`, `scripts/`, tests, `.claude/agents/`). Information : la règle « relecteur ≠ auteur » ne s'applique qu'avec `XTASK_GATE=1`. |
 | `risk:high` | Niveau de risque d'une PR : crate du cœur, configuration (`Cargo.toml` racine, hooks, CI, `clippy.toml`, `deny.toml`), `DECISIONS.md`, `ARCHITECTURE.md`, ou plus de 400 lignes. Information : la règle « relecteur ≠ auteur » ne s'applique qu'avec `XTASK_GATE=1`. |
 | Milestone `Tranche 1` … `Tranche 10` | One per slice of `docs/PLAN.md`. The PRD and all its tickets carry the same milestone. |
