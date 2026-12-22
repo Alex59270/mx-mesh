@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{DataClass, EntityName, EntityPrefix, Hlc, PublicKey};
 
-const RESERVED_CELL: &str = "_mx";
+pub(crate) const RESERVED_CELL: &str = "_mx";
 
 /// Politique d'accès en écriture : décide si `author` peut écrire `entity` à l'horloge `hlc`.
 ///

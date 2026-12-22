@@ -2,8 +2,8 @@ mod contract;
 
 use std::collections::HashSet;
 
-use mx_core::{OpId, ParentPrefix};
-use mx_ports::{Inserted, Signer, Store};
+use mx_core::{OpId, ParentPrefix, Priority};
+use mx_ports::{Inserted, Signer, Store, SyncKey, SyncRange};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
@@ -70,6 +70,25 @@ fn entities_by_author_tracks_unique_sorted_and_obs_replacement() {
 #[test]
 fn entities_by_author_page_walks_sorted_pages_and_drops_superseded_obs() {
     contract::entities_by_author_page_walks_sorted_pages_and_drops_superseded_obs(MemStore::new());
+}
+
+#[test]
+fn sync_keys_by_priority_pages_by_priority_and_excludes_mx_and_superseded_obs() {
+    contract::sync_keys_by_priority_pages_by_priority_and_excludes_mx_and_superseded_obs(
+        MemStore::new(),
+    );
+}
+
+#[test]
+fn sync_digest_tracks_ranges_priorities_and_obs_replacement() {
+    contract::sync_digest_tracks_ranges_priorities_and_obs_replacement(MemStore::new());
+}
+
+#[test]
+fn max_local_hlc_ignores_other_authors_including_future_state_and_tracks_obs_replacement() {
+    contract::max_local_hlc_ignores_other_authors_including_future_state_and_tracks_obs_replacement(
+        MemStore::new(),
+    );
 }
 
 #[test]
@@ -180,6 +199,86 @@ proptest! {
                         fallback
                             .entities_by_author_page(&key, cursor.as_ref(), limit)
                             .unwrap()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sync_and_hlc_methods_match_default_over_arbitrary_sequences(
+        steps in proptest::collection::vec(
+            (0usize..3, 0usize..5, 0usize..3, 1u64..12, any::<u8>()),
+            1..32,
+        ),
+    ) {
+        let signers = [contract::signer(1), contract::signer(2), contract::signer(3)];
+        let entities = [
+            "/t1/c1/state/track/a",
+            "/t1/c1/state/track/b",
+            "/t1/c1/obs/pos/a",
+            "/t1/c1/obs/pos/b",
+            "/t1/_mx/state/key/0123456789abcdef",
+        ];
+        let priorities = [Priority::Routine, Priority::Immediate, Priority::Flash];
+        let mut store = MemStore::new();
+        let mut inserted_keys = Vec::new();
+        for (author_idx, entity_idx, prio_idx, ms, payload) in steps {
+            let entity = entities[entity_idx];
+            let priority = if entity.contains("/_mx/") {
+                Priority::Flash
+            } else {
+                priorities[prio_idx]
+            };
+            let op = contract::verified_with_priority(
+                &signers[author_idx],
+                entity,
+                vec![],
+                contract::hlc(ms),
+                priority,
+                &[payload],
+            );
+            inserted_keys.push(SyncKey {
+                hlc: op.op().hlc(),
+                id: op.id(),
+            });
+            store.insert(op).unwrap();
+        }
+        inserted_keys.sort();
+        inserted_keys.dedup();
+        let fallback = contract::DefaultView::new(&store);
+        for who in &signers {
+            let key = who.public_key();
+            prop_assert_eq!(
+                store.max_local_hlc(&key).unwrap(),
+                fallback.max_local_hlc(&key).unwrap()
+            );
+        }
+        let sample_bounds = [
+            None,
+            inserted_keys.first().copied(),
+            inserted_keys.get(inserted_keys.len() / 2).copied(),
+            inserted_keys.last().copied(),
+        ];
+        for priority in priorities {
+            for cursor in &sample_bounds {
+                for limit in [0usize, 1, 3, 20] {
+                    prop_assert_eq!(
+                        store
+                            .sync_keys_by_priority(priority, cursor.as_ref(), limit)
+                            .unwrap(),
+                        fallback
+                            .sync_keys_by_priority(priority, cursor.as_ref(), limit)
+                            .unwrap()
+                    );
+                }
+            }
+            for lo in sample_bounds {
+                for hi in sample_bounds {
+                    let range = SyncRange::new(lo, hi);
+                    prop_assert_eq!(
+                        store.sync_digest(range, priority).unwrap(),
+                        fallback.sync_digest(range, priority).unwrap()
                     );
                 }
             }

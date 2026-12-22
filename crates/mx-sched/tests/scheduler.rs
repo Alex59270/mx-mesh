@@ -2,7 +2,7 @@ use mx_core::{DataClass, EntityName, Hlc, OpId, OpMeta, Priority, PublicKey};
 use mx_ports::{Frame, Outgoing, Scheduler};
 use mx_sched::{
     frame_wire_len, LinkScheduler, RoutineReserve, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE,
-    TYPE_NAME_HINT, TYPE_PARENTS_REQUEST,
+    TYPE_NAME_HINT, TYPE_PARENTS_REQUEST, TYPE_SYNC,
 };
 use proptest::prelude::*;
 
@@ -376,15 +376,77 @@ fn outgoing_elements_other_than_operations_keep_their_wire_type_and_priority() {
         priority: Priority::Flash,
         bytes: vec![3; 5],
     });
+    sched.enqueue(Outgoing::Sync {
+        priority: Priority::Immediate,
+        bytes: vec![4; 6],
+    });
     let frame = sched.next_frame(1_000).expect("une trame");
     assert_eq!(
         items(&frame),
         vec![
             (TYPE_NAME_HINT, vec![3; 5]),
             (TYPE_CUSTODY_ACK, vec![2; 4]),
+            (TYPE_SYNC, vec![4; 6]),
             (TYPE_PARENTS_REQUEST, vec![1; 3]),
         ]
     );
+}
+
+#[test]
+fn outgoing_sync_uses_frame_type_06_and_respects_priority_and_budget() {
+    assert_eq!(TYPE_SYNC, 0x06);
+
+    // Trame simple : étiquette 0x06 suivie du corps.
+    let mut single = scheduler(5);
+    single.enqueue(Outgoing::Sync {
+        priority: Priority::Flash,
+        bytes: vec![0xaa, 0xbb, 0xcc],
+    });
+    let frame = single.next_frame(200).expect("trame sync seule");
+    assert_eq!(frame.bytes, vec![TYPE_SYNC, 0xaa, 0xbb, 0xcc]);
+
+    // Priorité stricte dans le budget : Sync Flash passe avant Operation Immediate et Sync Routine.
+    let mut sched = scheduler(5);
+    sched.enqueue(Outgoing::Sync {
+        priority: Priority::Routine,
+        bytes: vec![0x01; 20],
+    });
+    sched.enqueue(operation(
+        Priority::Immediate,
+        "/t1/c42/state/track/i",
+        0x02,
+        20,
+    ));
+    sched.enqueue(Outgoing::Sync {
+        priority: Priority::Flash,
+        bytes: vec![0x03; 20],
+    });
+    // Budget suffisant pour 2 éléments composites (1 + 2*(3 + 20) = 47) mais pas 3 (70).
+    let first = sched.next_frame(50).expect("première trame");
+    assert!(first.bytes.len() <= 50);
+    assert_eq!(
+        items(&first),
+        vec![(TYPE_SYNC, vec![0x03; 20]), (TYPE_ENVELOPE, vec![0x02; 20]),]
+    );
+    let second = sched.next_frame(50).expect("seconde trame");
+    assert_eq!(items(&second), vec![(TYPE_SYNC, vec![0x01; 20])]);
+    assert!(sched.next_frame(50).is_none());
+
+    // Dépassement de budget : Sync trop grand écarté et compté sans bloquer la suite.
+    let mut overflow = scheduler(5);
+    overflow.enqueue(Outgoing::Sync {
+        priority: Priority::Flash,
+        bytes: vec![0xff; 200],
+    });
+    overflow.enqueue(Outgoing::Sync {
+        priority: Priority::Routine,
+        bytes: vec![0x42; 10],
+    });
+    assert!(overflow.next_frame(0).is_none());
+    assert_eq!(overflow.oversized_dropped(), 0);
+    let kept = overflow.next_frame(200).expect("élément suivant");
+    assert_eq!(items(&kept), vec![(TYPE_SYNC, vec![0x42; 10])]);
+    assert_eq!(overflow.oversized_dropped(), 1);
 }
 
 #[test]
@@ -795,6 +857,53 @@ proptest! {
             for (_, body) in items(&frame) {
                 let marker = usize::from(body[0]);
                 let priority = priorities[marker];
+                prop_assert!(priority <= previous);
+                previous = priority;
+                emitted.push(marker);
+            }
+        }
+        emitted.sort_unstable();
+        prop_assert_eq!(emitted, (0..specs.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn sync_items_preserve_priority_order_and_budget_in_mixed_queues(
+        specs in prop::collection::vec((0_u8..3, any::<bool>(), 1_usize..60), 0..24),
+        budget in 80_usize..=220,
+    ) {
+        let mut sched = scheduler(5);
+        let mut expected = Vec::new();
+        for (index, (choice, is_sync, len)) in specs.iter().enumerate() {
+            let priority = match choice {
+                0 => Priority::Routine,
+                1 => Priority::Immediate,
+                _ => Priority::Flash,
+            };
+            let marker = u8::try_from(index).expect("moins de 24");
+            if *is_sync {
+                sched.enqueue(Outgoing::Sync {
+                    priority,
+                    bytes: vec![marker; *len],
+                });
+                expected.push((priority, TYPE_SYNC));
+            } else {
+                sched.enqueue(operation(
+                    priority,
+                    &format!("/t1/c42/state/track/{index}"),
+                    marker,
+                    *len,
+                ));
+                expected.push((priority, TYPE_ENVELOPE));
+            }
+        }
+        let mut emitted = Vec::new();
+        while let Some(frame) = sched.next_frame(budget) {
+            prop_assert!(frame.bytes.len() <= budget);
+            let mut previous = Priority::Flash;
+            for (tag, body) in items(&frame) {
+                let marker = usize::from(body[0]);
+                let (priority, expected_tag) = expected[marker];
+                prop_assert_eq!(tag, expected_tag);
                 prop_assert!(priority <= previous);
                 previous = priority;
                 emitted.push(marker);

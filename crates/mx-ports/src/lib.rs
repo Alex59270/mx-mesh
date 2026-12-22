@@ -45,6 +45,7 @@ extern crate alloc;
 
 mod access;
 
+use access::RESERVED_CELL;
 pub use access::{AccessPolicy, AllowAll, StaticAccessPolicy};
 
 use alloc::collections::BTreeSet;
@@ -92,6 +93,8 @@ pub enum Outgoing {
     ParentRequest { priority: Priority, bytes: Vec<u8> },
     /// Indice de nom : identifiant court et nom complet.
     NameHint { priority: Priority, bytes: Vec<u8> },
+    /// Message de réconciliation par plages. Priorité héritée de la passe en cours.
+    Sync { priority: Priority, bytes: Vec<u8> },
 }
 
 impl Outgoing {
@@ -102,7 +105,8 @@ impl Outgoing {
             Self::Operation { meta, .. } => meta.priority,
             Self::CustodyAck { priority, .. }
             | Self::ParentRequest { priority, .. }
-            | Self::NameHint { priority, .. } => *priority,
+            | Self::NameHint { priority, .. }
+            | Self::Sync { priority, .. } => *priority,
         }
     }
 
@@ -113,7 +117,8 @@ impl Outgoing {
             Self::Operation { bytes, .. }
             | Self::CustodyAck { bytes, .. }
             | Self::ParentRequest { bytes, .. }
-            | Self::NameHint { bytes, .. } => bytes.len(),
+            | Self::NameHint { bytes, .. }
+            | Self::Sync { bytes, .. } => bytes.len(),
         }
     }
 }
@@ -125,6 +130,135 @@ impl Outgoing {
 pub struct SyncKey {
     pub hlc: Hlc,
     pub id: OpId,
+}
+
+/// Intervalle semi-ouvert `[lower, upper)` de clés de réconciliation.
+///
+/// `lower: None` ouvre la plage depuis le début ; `upper: None` l'étend jusqu'à la fin. Un
+/// intervalle dont `lower >= upper` est vide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct SyncRange {
+    pub lower: Option<SyncKey>,
+    pub upper: Option<SyncKey>,
+}
+
+impl SyncRange {
+    pub const ALL: Self = Self {
+        lower: None,
+        upper: None,
+    };
+
+    #[must_use]
+    pub const fn new(lower: Option<SyncKey>, upper: Option<SyncKey>) -> Self {
+        Self { lower, upper }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        matches!((self.lower, self.upper), (Some(lo), Some(hi)) if lo >= hi)
+    }
+
+    #[must_use]
+    pub fn contains(&self, key: &SyncKey) -> bool {
+        self.lower.is_none_or(|lo| *key >= lo) && self.upper.is_none_or(|hi| *key < hi)
+    }
+}
+
+/// Empreinte additive d'une plage d'opérations : nombre d'éléments et somme modulo 2^256
+/// (petit-boutiste) de leurs [`OpId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub struct SyncDigest {
+    pub count: u64,
+    pub sum: [u8; 32],
+}
+
+impl SyncDigest {
+    pub const EMPTY: Self = Self {
+        count: 0,
+        sum: [0; 32],
+    };
+
+    #[must_use]
+    pub const fn singleton(id: &OpId) -> Self {
+        Self {
+            count: 1,
+            sum: id.0,
+        }
+    }
+
+    pub fn add_id(&mut self, id: &OpId) {
+        self.count = self.count.saturating_add(1);
+        self.sum = add_u256_le(self.sum, id.0);
+    }
+
+    #[must_use]
+    pub fn combine(self, other: Self) -> Self {
+        Self {
+            count: self.count.saturating_add(other.count),
+            sum: add_u256_le(self.sum, other.sum),
+        }
+    }
+
+    /// Différence `self - prefix` pour deux préfixes emboîtés ; `None` si `self.count < prefix.count`.
+    #[must_use]
+    pub fn difference(self, prefix: Self) -> Option<Self> {
+        let count = self.count.checked_sub(prefix.count)?;
+        Some(Self {
+            count,
+            sum: sub_u256_le(self.sum, prefix.sum),
+        })
+    }
+}
+
+fn to_limbs(bytes: [u8; 32]) -> [u64; 4] {
+    let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19, b20, b21, b22, b23, b24, b25, b26, b27, b28, b29, b30, b31] =
+        bytes;
+    [
+        u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]),
+        u64::from_le_bytes([b8, b9, b10, b11, b12, b13, b14, b15]),
+        u64::from_le_bytes([b16, b17, b18, b19, b20, b21, b22, b23]),
+        u64::from_le_bytes([b24, b25, b26, b27, b28, b29, b30, b31]),
+    ]
+}
+
+fn from_limbs(limbs: [u64; 4]) -> [u8; 32] {
+    let [l0, l1, l2, l3] = limbs;
+    let [b0, b1, b2, b3, b4, b5, b6, b7] = l0.to_le_bytes();
+    let [b8, b9, b10, b11, b12, b13, b14, b15] = l1.to_le_bytes();
+    let [b16, b17, b18, b19, b20, b21, b22, b23] = l2.to_le_bytes();
+    let [b24, b25, b26, b27, b28, b29, b30, b31] = l3.to_le_bytes();
+    [
+        b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19,
+        b20, b21, b22, b23, b24, b25, b26, b27, b28, b29, b30, b31,
+    ]
+}
+
+fn add_u256_le(lhs: [u8; 32], rhs: [u8; 32]) -> [u8; 32] {
+    let a = to_limbs(lhs);
+    let b = to_limbs(rhs);
+    let mut out = [0_u64; 4];
+    let mut carry = false;
+    for ((slot, x), y) in out.iter_mut().zip(a).zip(b) {
+        let (s1, c1) = x.overflowing_add(y);
+        let (s2, c2) = s1.overflowing_add(u64::from(carry));
+        *slot = s2;
+        carry = c1 || c2;
+    }
+    from_limbs(out)
+}
+
+fn sub_u256_le(lhs: [u8; 32], rhs: [u8; 32]) -> [u8; 32] {
+    let a = to_limbs(lhs);
+    let b = to_limbs(rhs);
+    let mut out = [0_u64; 4];
+    let mut borrow = false;
+    for ((slot, x), y) in out.iter_mut().zip(a).zip(b) {
+        let (d1, b1) = x.overflowing_sub(y);
+        let (d2, b2) = d1.overflowing_sub(u64::from(borrow));
+        *slot = d2;
+        borrow = b1 || b2;
+    }
+    from_limbs(out)
 }
 
 /// Message de réconciliation, opaque pour le moteur. Sa taille respecte le budget reçu.
@@ -365,6 +499,105 @@ pub trait Store {
             .take(limit)
             .collect())
     }
+
+    /// Clés de réconciliation de priorité `priority` strictement supérieures à `after` (toutes si
+    /// `None`), dans l'ordre croissant, au plus `limit`, en excluant la cellule réservée `_mx`.
+    ///
+    /// L'implémentation par défaut parcourt le journal via [`Self::sync_keys`] et [`Self::get`] ;
+    /// un adaptateur indexé devrait la surcharger.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
+    fn sync_keys_by_priority(
+        &self,
+        priority: Priority,
+        after: Option<&SyncKey>,
+        limit: usize,
+    ) -> Result<Vec<SyncKey>, StoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        let mut cursor = after.copied();
+        while found.len() < limit {
+            let page = self.sync_keys(cursor.as_ref(), DEFAULT_SCAN_PAGE)?;
+            let Some(last) = page.last().copied() else {
+                break;
+            };
+            for key in page {
+                if let Some(held) = self.get(&key.id)? {
+                    let op = held.op();
+                    if op.priority() == priority && op.id().cell() != RESERVED_CELL {
+                        found.push(key);
+                        if found.len() == limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            cursor = Some(last);
+        }
+        Ok(found)
+    }
+
+    /// Empreinte additive de la plage semi-ouverte `range` pour les opérations applicatives de
+    /// priorité `priority` (hors cellule réservée `_mx`).
+    ///
+    /// L'implémentation par défaut parcourt [`Self::sync_keys_by_priority`] ; un adaptateur indexé
+    /// devrait la surcharger pour répondre sans balayage linéaire.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
+    fn sync_digest(&self, range: SyncRange, priority: Priority) -> Result<SyncDigest, StoreError> {
+        if range.is_empty() {
+            return Ok(SyncDigest::EMPTY);
+        }
+        let mut digest = SyncDigest::EMPTY;
+        let mut cursor = None;
+        loop {
+            let page = self.sync_keys_by_priority(priority, cursor.as_ref(), DEFAULT_SCAN_PAGE)?;
+            let Some(last) = page.last().copied() else {
+                break;
+            };
+            for key in page {
+                if let Some(upper) = range.upper {
+                    if key >= upper {
+                        return Ok(digest);
+                    }
+                }
+                if range.lower.is_none_or(|lower| key >= lower) {
+                    digest.add_id(&key.id);
+                }
+            }
+            cursor = Some(last);
+        }
+        Ok(digest)
+    }
+
+    /// Plus grand [`Hlc`] parmi les opérations présentes dans le journal dont l'auteur est
+    /// `author`, ou `None` si aucune opération de cet auteur n'y figure.
+    ///
+    /// Ignore toute opération d'un autre auteur. L'implémentation par défaut parcourt le journal
+    /// via [`Self::sync_keys`] et [`Self::get`] ; un adaptateur indexé devrait la surcharger.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue.
+    fn max_local_hlc(&self, author: &PublicKey) -> Result<Option<Hlc>, StoreError> {
+        let mut best: Option<Hlc> = None;
+        scan_sync_keys(self, |key| {
+            if let Some(held) = self.get(&key.id)? {
+                if held.op().author() == *author {
+                    let hlc = held.op().hlc();
+                    best = Some(best.map_or(hlc, |prev| prev.max(hlc)));
+                }
+            }
+            Ok(())
+        })?;
+        Ok(best)
+    }
 }
 
 const DEFAULT_SCAN_PAGE: usize = 256;
@@ -387,9 +620,9 @@ fn scan_sync_keys<S: Store + ?Sized>(
 /// Ordonnanceur d'un lien : décide quoi émettre dans la prochaine trame.
 ///
 /// Une instance par lien. Range les éléments [`Outgoing`] (opérations, accusés de garde,
-/// demandes de parents, indices de nom) en priorité stricte `Flash` > `Immediate` > `Routine`,
-/// avec une réserve de débit pour `Routine`. Une `obs` en file remplace la précédente de la
-/// même entité (coalescence).
+/// demandes de parents, indices de nom, messages de réconciliation) en priorité stricte
+/// `Flash` > `Immediate` > `Routine`, avec une réserve de débit pour `Routine`. Une `obs` en file
+/// remplace la précédente de la même entité (coalescence).
 pub trait Scheduler {
     /// Met un élément [`Outgoing`] en file : il sera rangé selon sa priorité.
     fn enqueue(&mut self, item: Outgoing);
