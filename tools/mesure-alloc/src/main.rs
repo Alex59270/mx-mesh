@@ -29,6 +29,12 @@ use scenario::{Generator, Order, Workload};
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
+std::thread_local! {
+    static THREAD_ALLOC_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static THREAD_ALLOC_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Compte les octets vivants et leur maximum ; délègue tout à `System`.
 #[derive(Debug)]
 struct Counting;
@@ -36,6 +42,14 @@ struct Counting;
 fn grow(by: usize) {
     let live = LIVE.fetch_add(by, Relaxed) + by;
     PEAK.fetch_max(live, Relaxed);
+    #[cfg(test)]
+    record_thread_alloc(by);
+}
+
+#[cfg(test)]
+fn record_thread_alloc(bytes: usize) {
+    let _ = THREAD_ALLOC_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
+    let _ = THREAD_ALLOC_BYTES.try_with(|total| total.set(total.get().saturating_add(bytes)));
 }
 
 #[expect(
@@ -319,4 +333,250 @@ fn main() {
         "
 fin : mesures terminées"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::hint::black_box;
+
+    use mx_core::{EntityName, EntityPrefix, Hlc, Operation, Priority, PublicKey};
+    use mx_crypto::{seal_verified, Ed25519Signer};
+    use mx_ports::{AccessPolicy, Signer};
+    use mx_registry::Registry;
+
+    use super::{THREAD_ALLOC_BYTES, THREAD_ALLOC_COUNT};
+
+    const THEATRE: &str = "t1";
+    const HLC_BASE: u64 = 0x019b_76da_a800_0000;
+    const ADMIN_A: [u8; 32] = [0xa1; 32];
+    const ADMIN_B: [u8; 32] = [0xa2; 32];
+    const ADMIN_C: [u8; 32] = [0xa3; 32];
+
+    fn measure_allocations<R>(call: impl FnOnce() -> R) -> (R, usize, usize) {
+        THREAD_ALLOC_COUNT.with(|count| count.set(0));
+        THREAD_ALLOC_BYTES.with(|bytes| bytes.set(0));
+        let result = call();
+        let count = THREAD_ALLOC_COUNT.with(std::cell::Cell::get);
+        let bytes = THREAD_ALLOC_BYTES.with(std::cell::Cell::get);
+        (result, count, bytes)
+    }
+
+    fn key_seed(index: usize) -> [u8; 32] {
+        let mut bytes = [0x11; 32];
+        bytes[..8].copy_from_slice(&u64::try_from(index).unwrap_or(u64::MAX).to_be_bytes());
+        bytes
+    }
+
+    fn admit(
+        registry: &mut Registry,
+        signer: &Ed25519Signer,
+        entity: EntityName,
+        payload: Vec<u8>,
+        hlc: u64,
+    ) {
+        let op = Operation::new(
+            entity,
+            Vec::new(),
+            Hlc::from_raw(hlc),
+            signer.public_key(),
+            Priority::Flash,
+            payload,
+        )
+        .expect("opération de registre valide");
+        let (_, verified) = seal_verified(op, signer).expect("signature valide");
+        registry.admit(&verified).expect("admission valide");
+    }
+
+    fn assert_zero_alloc(label: &str, expected: bool, call: impl FnOnce() -> bool) {
+        let (actual, alloc_count, alloc_bytes) = measure_allocations(call);
+        assert_eq!(actual, expected, "{label} : verdict inattendu");
+        assert_eq!(
+            alloc_count, 0,
+            "{label} : attendu 0 allocation, mesuré {alloc_count} ({alloc_bytes} o)"
+        );
+        assert_eq!(
+            alloc_bytes, 0,
+            "{label} : attendu 0 octet alloué, mesuré {alloc_bytes} o"
+        );
+    }
+
+    #[test]
+    fn counting_allocator_detects_real_heap_allocations() {
+        let (buf, alloc_count, alloc_bytes) =
+            measure_allocations(|| black_box(Vec::<u8>::with_capacity(64)));
+        assert!(buf.capacity() >= 64);
+        assert!(
+            alloc_count >= 1 && alloc_bytes >= 64,
+            "l'allocateur de comptage doit détecter les allocations (count={alloc_count}, bytes={alloc_bytes})"
+        );
+    }
+
+    #[test]
+    fn is_authorized_and_can_write_perform_zero_allocations_on_100_and_1000_acl_rules() {
+        let admin_a = Ed25519Signer::from_seed(ADMIN_A);
+        let admin_b = Ed25519Signer::from_seed(ADMIN_B);
+        let admin_c = Ed25519Signer::from_seed(ADMIN_C);
+
+        for rule_count in [100_usize, 1_000] {
+            let mut registry = Registry::new(
+                THEATRE,
+                [
+                    admin_a.public_key(),
+                    admin_b.public_key(),
+                    admin_c.public_key(),
+                ],
+            )
+            .expect("registre valide");
+
+            let keys: Vec<PublicKey> = (0..rule_count)
+                .map(|i| Ed25519Signer::from_seed(key_seed(i)).public_key())
+                .collect();
+            let author = keys[0];
+            let revoked_deep = keys[1];
+            let revoked_solo = keys[2];
+
+            for (i, key) in keys.iter().enumerate() {
+                let (entity, payload) = mx_registry::enrolment(THEATRE, key).expect("enrôlement");
+                admit(
+                    &mut registry,
+                    &admin_a,
+                    entity,
+                    payload,
+                    HLC_BASE + u64::try_from(i).unwrap_or(0),
+                );
+            }
+            for i in 0..rule_count {
+                let prefix: EntityPrefix = format!("c{i:04}/state").parse().expect("préfixe");
+                let (entity, payload) =
+                    mx_registry::acl_grant(THEATRE, &author, &prefix).expect("octroi");
+                admit(
+                    &mut registry,
+                    &admin_a,
+                    entity,
+                    payload,
+                    HLC_BASE + u64::try_from(rule_count + i).unwrap_or(0),
+                );
+            }
+
+            let op_ms = (HLC_BASE >> 16) + 10_000;
+            let op_hlc = op_ms << 16;
+            let shallow_horizon = (op_ms - 1_000) << 16;
+
+            // Révocation profonde au seuil k_admin=2.
+            let (deep_entity, deep_payload) =
+                mx_registry::revocation(THEATRE, &revoked_deep, Hlc::from_raw(0))
+                    .expect("révocation profonde");
+            admit(
+                &mut registry,
+                &admin_a,
+                deep_entity.clone(),
+                deep_payload.clone(),
+                op_hlc,
+            );
+            admit(&mut registry, &admin_b, deep_entity, deep_payload, op_hlc);
+
+            // Révocation récente en solo (exerce within_solo_quota).
+            let (solo_entity, solo_payload) =
+                mx_registry::revocation(THEATRE, &revoked_solo, Hlc::from_raw(shallow_horizon))
+                    .expect("révocation solo");
+            admit(&mut registry, &admin_a, solo_entity, solo_payload, op_hlc);
+
+            // 16 retraits ACL récents par admin_a dans la même tranche : les 2 premiers entrent
+            // dans le quota solo (avec revoked_solo = 3 cibles), les suivants le dépassent.
+            for i in 0..16_usize {
+                let prefix: EntityPrefix = format!("c{i:04}/state").parse().expect("préfixe");
+                let (entity, payload) = mx_registry::acl_retraction(
+                    THEATRE,
+                    &author,
+                    &prefix,
+                    Hlc::from_raw(shallow_horizon),
+                )
+                .expect("retrait ACL");
+                admit(
+                    &mut registry,
+                    &admin_a,
+                    entity,
+                    payload,
+                    op_hlc + u64::try_from(i + 1).unwrap_or(0),
+                );
+            }
+
+            let query_hlc = Hlc::from_raw((op_ms + 5_000) << 16);
+            let last = rule_count - 1;
+            let allowed_entity: EntityName = format!("/t1/c{last:04}/state/track/0001")
+                .parse()
+                .expect("nom");
+            let refused_entity: EntityName = "/t1/refus/state/track/0001".parse().expect("nom");
+            let retracted_in_quota: EntityName = "/t1/c0000/state/track/0001".parse().expect("nom");
+            let retracted_over_quota: EntityName =
+                "/t1/c0015/state/track/0001".parse().expect("nom");
+
+            assert_zero_alloc(
+                &format!("is_authorized autorisée ({rule_count} règles)"),
+                true,
+                || registry.is_authorized(black_box(&author), black_box(query_hlc)),
+            );
+            assert_zero_alloc(
+                &format!("is_authorized révoquée seuil ({rule_count} règles)"),
+                false,
+                || registry.is_authorized(black_box(&revoked_deep), black_box(query_hlc)),
+            );
+            assert_zero_alloc(
+                &format!("is_authorized révoquée solo-quota ({rule_count} règles)"),
+                false,
+                || registry.is_authorized(black_box(&revoked_solo), black_box(query_hlc)),
+            );
+            assert_zero_alloc(
+                &format!("can_write autorisée ({rule_count} règles)"),
+                true,
+                || {
+                    registry.can_write(
+                        black_box(&author),
+                        black_box(&allowed_entity),
+                        black_box(query_hlc),
+                    )
+                },
+            );
+            assert_zero_alloc(
+                &format!("can_write refusée ({rule_count} règles)"),
+                false,
+                || {
+                    registry.can_write(
+                        black_box(&author),
+                        black_box(&refused_entity),
+                        black_box(query_hlc),
+                    )
+                },
+            );
+            assert_zero_alloc(
+                &format!("can_write retrait dans quota solo ({rule_count} règles)"),
+                false,
+                || {
+                    registry.can_write(
+                        black_box(&author),
+                        black_box(&retracted_in_quota),
+                        black_box(query_hlc),
+                    )
+                },
+            );
+            assert_zero_alloc(
+                &format!("can_write retrait hors quota solo ({rule_count} règles)"),
+                true,
+                || {
+                    registry.can_write(
+                        black_box(&author),
+                        black_box(&retracted_over_quota),
+                        black_box(query_hlc),
+                    )
+                },
+            );
+
+            // L'empreinte en cache n'alloue pas non plus au second appel.
+            let expected_fp = registry.fingerprint();
+            let (cached_fp, fp_allocs, fp_bytes) = measure_allocations(|| registry.fingerprint());
+            assert_eq!(cached_fp, expected_fp);
+            assert_eq!(fp_allocs, 0, "fingerprint en cache doit allouer 0 fois");
+            assert_eq!(fp_bytes, 0, "fingerprint en cache doit allouer 0 octet");
+        }
+    }
 }
