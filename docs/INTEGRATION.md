@@ -140,6 +140,7 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `leaf` | `false` | `true` |
 | `max_heads_per_author` | 16 | 8 |
 | `sync_period` | 30 s | 120 s |
+| `sync_period_max` | 1 h | 1 h |
 | `sync_messages_per_tick` | 16 | 4 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
@@ -155,7 +156,10 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   ne l'annonce pas, donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`.
   `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
   deux `Tick` (l'excédent est ignoré). Une opération qui dépasse le budget du lien n'est pas
-  envoyée sur ce lien, ni ses descendants. `reconcile = false` coupe tout cela.
+  envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
+  d'utile alors que les ensembles diffèrent double la période du lien, jusqu'à `sync_period_max` ;
+  elle revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle
+  (D-189). `reconcile = false` coupe tout cela.
   `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveHeads`).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
   (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la

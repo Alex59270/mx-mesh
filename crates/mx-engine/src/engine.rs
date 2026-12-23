@@ -99,6 +99,9 @@ pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
 pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
 
+/// Plafond de la période d'un lien dont les réconciliations restent vaines (une heure).
+pub const DEFAULT_SYNC_PERIOD_MAX: Millis = Millis(3_600_000);
+
 /// Nombre de relances d'une demande de parents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryLimit(pub u32);
@@ -274,6 +277,11 @@ pub struct EngineConfig {
     /// [`Engine::next_deadline`] ne l'annonce pas, l'hôte envoie un `Tick` au moins une fois par
     /// période.
     pub sync_period: Millis,
+    /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
+    /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
+    /// revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle.
+    /// Une valeur inférieure à `sync_period` laisse la période inchangée.
+    pub sync_period_max: Millis,
     /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
     /// reçus qui sont traités entre deux `Tick`. L'excédent est ignoré, sans réponse.
     pub sync_messages_per_tick: NonZeroUsize,
@@ -304,6 +312,7 @@ impl Default for EngineConfig {
             clock_guard: ClockGuardConfig::default(),
             reconcile: true,
             sync_period: DEFAULT_SYNC_PERIOD,
+            sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
         }
     }
@@ -339,6 +348,7 @@ impl EngineConfig {
             clock_guard: ClockGuardConfig::default(),
             reconcile: true,
             sync_period: Millis(DEFAULT_SYNC_PERIOD.0.saturating_mul(4)),
+            sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: sized(4),
         }
     }
@@ -1370,6 +1380,7 @@ impl<
                 inserted.push(item.verified.clone());
             }
             mx_dag::insert(&mut self.store, item.verified)?;
+            self.syncs.restart(self.config.sync_period);
             self.clock = hlc;
             if meta.class == DataClass::State {
                 let from = NodeId(self.signer.public_key().0);
@@ -2325,6 +2336,7 @@ impl<
                 Ok(Ingestion::AppliedNotStored(id))
             }
             Inserted::New => {
+                self.syncs.restart(self.config.sync_period);
                 if beyond_pull_cap {
                     let count = self.clock_anomalies.entry(author).or_insert(0);
                     *count = count.saturating_add(1);
