@@ -4374,9 +4374,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     preuve si son auteur est autorisé à cette date ;
   - **Horloge locale en avance** : seuil de 6 h et concordance de 1 h inchangés ;
   - les deux sens ont des réglages distincts et des preuves tenues à part ; le quorum reste de deux
-    auteurs distincts autorisés et concordants, la réaction reste `Action::ClockFault` sans rejet.
+    auteurs distincts autorisés et concordants, la réaction reste `Action::ClockFault` sans rejet ;
+  - **sortie du *holdover*** (décision de l'utilisateur, 2026-12-23, relecture de #376) : après un
+    `Jump`, seulement si l'horloge murale revient au temps dérivé du monotone (dans la tolérance,
+    pendant `holdover_exit_ticks` `Tick` consécutifs), ou si l'hôte confirme l'heure murale par
+    `Engine::confirm_wall_clock`, dans les deux sens, y compris antérieure à l'HLC local (l'HLC
+    reste monotone, seul le temps physique est corrigé) ; la confirmation efface les preuves
+    retenues. Après `BelowFloor`, la sortie automatique reste celle de l'horloge qui suit le
+    monotone au-dessus du plancher, et la confirmation de l'hôte y marche aussi ;
+  - un accusé de garde ne prouve une avance que si l'opération accusée n'est pas elle-même datée
+    au-delà du plafond de tirage sur le temps physique actuel.
 - **Alternatives écartées** : un seuil unique de 10 min pour les deux sens (un décalage d'horodatage
   de gardien de quelques minutes deviendrait un diagnostic) ; un seuil unique de 6 h (aucun
   diagnostic entre 10 min et 6 h alors que les `obs` sont déjà refusées).
 - **Conséquences** : `ClockGuardConfig` porte `late_threshold` (`None` : `max_clock_drift`),
-  `late_concordance`, `early_threshold` et `early_concordance`.
+  `late_concordance`, `early_threshold` et `early_concordance` ; `Engine` gagne
+  `confirm_wall_clock`.
