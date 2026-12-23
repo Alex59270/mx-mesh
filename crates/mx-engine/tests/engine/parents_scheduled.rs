@@ -12,8 +12,8 @@ use mx_ports::{Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, Observer,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, open_link, open_link_at, read_sent_all, registry_enrolling, sealed, set, signer,
+    Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -433,7 +433,12 @@ fn without_any_open_link_no_retry_or_failure_is_counted_until_a_link_opens() {
     let output = tick(&mut engine, UnixMillis(due));
     assert!(output.actions.is_empty());
     assert_eq!(engine.abandoned(), 0);
-    open_link(&mut engine, FIRST);
+    open_link_at(
+        &mut engine,
+        FIRST,
+        mx_core::NodeId([0; 32]),
+        UnixMillis(due),
+    );
     let due = engine.next_deadline().expect("échéance").0;
     let output = tick(&mut engine, UnixMillis(due));
     assert_eq!(

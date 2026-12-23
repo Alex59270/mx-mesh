@@ -1323,7 +1323,7 @@ fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
     engine
         .handle(Event::LinkDown { link: LINK })
         .expect("LinkDown");
-    let when = UnixMillis(456);
+    let when = UnixMillis(NOW.0 + 456);
     engine
         .handle(Event::LinkUp {
             link: LINK,

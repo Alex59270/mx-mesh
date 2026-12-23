@@ -299,6 +299,13 @@ Temps local en millisecondes, pour les échéances ; ne circule pas et ne s'ordo
 nœuds.
 _À éviter_ : horodatage
 
+**Instant de l'hôte** (`HostTime`) :
+Temps Unix et temps local monotone lus ensemble par l'hôte, portés par chaque événement daté
+(`LocalWrite`, `FrameReceived`, `LinkUp`, `Tick`) ; le moteur compare l'un à l'autre à chaque
+événement pour détecter un saut de l'horloge murale (D-187). Le temps monotone doit continuer
+pendant la veille.
+_À éviter_ : now (nu), horodatage
+
 **Plafond de dérive** :
 Avance maximale admise de l'HLC d'une `obs` reçue sur le temps Unix local ; au-delà, l'`obs`
 est rejetée. Une opération `state` ou `_mx` n'a pas de plafond de dérive (D-008, D-022,
@@ -318,9 +325,9 @@ _À éviter_ : dérive (c'est le plafond qui rejette une `obs`)
 **Défaut d'horloge locale** (`ClockFault`) :
 Diagnostic émis par le moteur (`Action::ClockFault`) lorsqu'une panne d'horloge physique locale
 est détectée (recul au boot sous `max(BUILD_EPOCH, max_local_hlc)`, saut brutal en cours de run
-contre le temps monotone, ou écart prolongé face à un quorum concordant de pairs sur échanges
+contre le temps monotone à chaque événement daté, ou écart prolongé face à un quorum concordant de pairs sur échanges
 frais) ; le recul au boot et le saut brutal déclenchent le mode *holdover*, le diagnostic des
-pairs non ; jamais d'arrêt du nœud ni de rejet de `state`/`_mx` (D-182, D-185).
+pairs non ; jamais d'arrêt du nœud ni de rejet de `state`/`_mx` (D-182, D-185, D-187).
 _À éviter_ : anomalie d'horloge (réservée à un pair en avance, D-137), dérive
 
 ## Format sur le fil

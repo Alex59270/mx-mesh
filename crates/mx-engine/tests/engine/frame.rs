@@ -810,7 +810,7 @@ fn a_reconciliation_frame_received_by_the_engine_has_no_effect_before_the_wiring
                 from: LinkId(1),
                 peer: NodeId([5; 32]),
                 frame,
-                now: host(UnixMillis(1_000)),
+                now: host(UnixMillis(crate::support::REFERENCE_HLC >> 16)),
             })
             .expect("réception");
         assert_eq!(output, Output::default());

@@ -4275,7 +4275,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184 et D-185
+  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185 et D-187
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
   rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
   les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
@@ -4417,3 +4417,35 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une PR et deux relectures par issue.
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
   500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.
+
+## D-187 : le garde-fou d'horloge contrôle chaque événement daté, `HostTime` les date (#378)
+
+- **Statut** : acceptée (2026-12-23, relecture de #376, choix de l'utilisateur) ; précise D-182 et
+  D-185
+- **Contexte** : D-182 ne compare l'horloge murale au temps monotone qu'au `Tick`. Une écriture
+  faite après un saut et avant le `Tick` suivant était datée de l'heure sautée (reproduit avec un
+  saut vers 2099) ; l'HLC étant monotone, une seule écriture suffit à bloquer durablement
+  l'horloge du nœud.
+- **Décision** :
+  - `Event::LocalWrite`, `Event::FrameReceived`, `Event::LinkUp` et `Event::Tick` portent le même
+    type `HostTime` : le temps Unix et le temps monotone, lus ensemble. Le moteur contrôle le saut
+    à chaque événement daté, avant de dater quoi que ce soit, et émet `Action::ClockFault` en tête
+    de la sortie de cet événement ; `LinkDown` ne porte aucun temps. `Engine::confirm_wall_clock`
+    prend lui aussi un `HostTime` ;
+  - le contrôle est le même pour tous les événements : tolérance de `jump_tolerance` plus un
+    millième du temps écoulé depuis la dernière référence saine, temps monotone ramené à son
+    dernier maximum, un défaut par entrée en *holdover*. Le plancher de démarrage se vérifie au
+    premier événement daté, quel qu'il soit ;
+  - la sortie du *holdover* n'avance qu'au `Tick` (`holdover_exit_ticks`) : plusieurs trames reçues
+    au même instant ne prouvent pas que l'horloge murale a repris sa marche ;
+  - l'hôte fournit un temps monotone qui continue pendant la veille (sous Linux
+    `CLOCK_BOOTTIME`) ; `docs/INTEGRATION.md` dit quoi faire de chaque `Action::ClockFault` et
+    quand appeler `Engine::confirm_wall_clock`.
+- **Alternatives écartées** : deux champs `now` et `monotonic` sur chaque variante (chaque ajout
+  futur d'une lecture d'horloge retoucherait tous les appels) ; compter tous les événements dans la
+  sortie du *holdover* (un paquet de trames au même instant suffirait à en sortir) ; ne rien changer
+  au `Tick` seul (une écriture entre deux `Tick` date de l'heure sautée).
+- **Conséquences** : `Event` et `confirm_wall_clock` changent de signature (les appelants de
+  `mx-sim`, des benchmarks, des exemples et de `tools/mesure-mcu` suivent) ; `GLOSSARY.md` ajoute
+  *Instant de l'hôte* ; `docs/LIMITES.md` (L-22) retire le saut suivi d'un événement daté et cite
+  le saut survenu pendant un *holdover* de démarrage.

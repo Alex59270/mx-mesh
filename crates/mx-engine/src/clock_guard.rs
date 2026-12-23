@@ -39,10 +39,14 @@ pub struct ClockGuardConfig {
     /// Plancher de l'horloge au démarrage : l'horloge locale ne démarre jamais en dessous. Date de
     /// construction du binaire, fournie par l'hôte ; 0 : aucun plancher.
     pub build_epoch: UnixMillis,
-    /// Écart toléré entre l'horloge murale et le temps monotone entre deux `Tick`, auquel
-    /// s'ajoute un millième du temps écoulé.
+    /// Écart toléré entre l'horloge murale et le temps monotone entre deux événements datés,
+    /// auquel s'ajoute un millième du temps écoulé.
     pub jump_tolerance: Millis,
     /// `Tick` consécutifs où l'horloge murale suit le temps monotone avant de sortir du *holdover*.
+    /// Seuls les `Tick` comptent, pas les autres événements datés. Après un saut (`Jump`), elle
+    /// doit être revenue au temps dérivé du monotone ; après un démarrage sous le plancher
+    /// (`BelowFloor`), elle doit seulement suivre le monotone en restant au-dessus du plancher et
+    /// de l'HLC local, au plafond de tirage près.
     pub holdover_exit_ticks: NonZeroUsize,
     /// Avance d'une opération d'un pair sur l'heure locale au-delà de laquelle elle prouve une
     /// horloge locale en retard ; `None` : la fenêtre des `obs` (`max_clock_drift`).
@@ -78,9 +82,10 @@ impl Default for ClockGuardConfig {
 
 /// Instant de l'hôte : le temps Unix et le temps local monotone lus ensemble, au même moment.
 ///
-/// Le temps monotone ne recule jamais et continue pendant la mise en veille de l'hôte (sous
-/// Linux `CLOCK_BOOTTIME`, pas `CLOCK_MONOTONIC`) : sinon une veille d'une heure ressemble à un
-/// saut d'une heure du temps Unix, et le nœud reste en *holdover* avec une heure de retard.
+/// L'hôte fournit un temps monotone qui ne recule jamais et qui **continue pendant la mise en
+/// veille** (sous Linux `CLOCK_BOOTTIME`, pas `CLOCK_MONOTONIC`). Sinon une veille d'une heure
+/// ressemble à un saut d'une heure du temps Unix, et le nœud reste en *holdover* avec une heure
+/// de retard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HostTime {
@@ -99,11 +104,11 @@ impl HostTime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ClockFault {
-    /// Au premier `Tick`, l'horloge murale est sous le plancher : le plus grand de la date de
-    /// construction et de l'HLC de la dernière opération locale.
+    /// Au premier événement daté, l'horloge murale est sous le plancher : le plus grand de la date
+    /// de construction et de l'HLC de la dernière opération locale.
     BelowFloor { wall: UnixMillis, floor: UnixMillis },
-    /// Entre deux `Tick`, l'horloge murale n'a pas avancé comme le temps monotone ; `deviation_ms`
-    /// est l'écart signé (positif : saut en avant).
+    /// Entre deux événements datés, l'horloge murale n'a pas avancé comme le temps monotone ;
+    /// `deviation_ms` est l'écart signé (positif : saut en avant).
     Jump { deviation_ms: i64 },
     /// Au moins deux auteurs autorisés datent des opérations au-delà de l'heure locale de plus du
     /// seuil : l'horloge locale retarde d'environ `offset_ms`.
@@ -290,7 +295,7 @@ impl ClockGuard {
         self.early.clear();
     }
 
-    /// Temps physique que le moteur utilise à la place de `now`.
+    /// Temps physique que le moteur utilise à la place de `now`, une fois l'événement observé.
     pub(crate) fn physical(&self, now: UnixMillis) -> UnixMillis {
         match self.reference {
             Some(reference) if self.holdover => UnixMillis(
@@ -299,8 +304,7 @@ impl ClockGuard {
                     .0
                     .saturating_add(self.last_mono.0.saturating_sub(reference.mono.0)),
             ),
-            Some(_) => now,
-            None => UnixMillis(now.0.max(self.floor_ms)),
+            _ => now,
         }
     }
 
@@ -317,22 +321,40 @@ impl ClockGuard {
         wall.saturating_sub(monotonic)
     }
 
-    /// Un `Tick` : met à jour la référence ou le *holdover* et rend le défaut constaté, une fois
-    /// par entrée en *holdover*. `clock` est l'HLC local.
+    /// Un `Tick` : contrôle le saut, fait avancer la sortie du *holdover* et rend le défaut
+    /// constaté, une fois par entrée en *holdover*. `clock` est l'HLC local.
     pub(crate) fn tick(&mut self, now: UnixMillis, mono: Millis, clock: Hlc) -> Option<ClockFault> {
+        let fault = self.observe(now, mono, Some(hlc_ms(clock)));
+        self.late.expire(self.last_mono, self.config.evidence_ttl);
+        self.early.expire(self.last_mono, self.config.evidence_ttl);
+        fault
+    }
+
+    /// Un événement daté autre que `Tick` : contrôle le saut avant que le moteur ne date quoi que
+    /// ce soit, sans faire avancer la sortie du *holdover*.
+    pub(crate) fn event(&mut self, now: UnixMillis, mono: Millis) -> Option<ClockFault> {
+        self.observe(now, mono, None)
+    }
+
+    fn observe(
+        &mut self,
+        now: UnixMillis,
+        mono: Millis,
+        exit_clock_ms: Option<u64>,
+    ) -> Option<ClockFault> {
         let mono = Millis(mono.0.max(self.last_mono.0));
         let fault = match self.reference {
             None => self.first_tick(now, mono),
             Some(reference) if !self.holdover => self.healthy_tick(now, mono, reference),
             Some(_) => {
-                self.holdover_tick(now, mono, hlc_ms(clock));
+                if let Some(clock_ms) = exit_clock_ms {
+                    self.holdover_tick(now, mono, clock_ms);
+                }
                 None
             }
         };
         self.previous = Some(Reference { wall: now, mono });
         self.last_mono = mono;
-        self.late.expire(mono, self.config.evidence_ttl);
-        self.early.expire(mono, self.config.evidence_ttl);
         fault
     }
 
@@ -475,12 +497,22 @@ mod tests {
     }
 
     #[test]
-    fn before_the_first_tick_the_physical_time_is_never_below_the_floor() {
+    fn the_first_dated_event_of_any_kind_is_checked_against_the_floor() {
+        let floor = 1_000_000;
         let mut guard = guard();
-        guard.set_floor(at(1_000));
-        assert_eq!(guard.physical(UnixMillis(10)), UnixMillis(1_000));
-        assert_eq!(guard.physical(UnixMillis(1_000)), UnixMillis(1_000));
-        assert_eq!(guard.physical(UnixMillis(2_000)), UnixMillis(2_000));
+        guard.set_floor(at(floor));
+        assert_eq!(
+            guard.event(UnixMillis(floor - SLACK - 1), Millis(0)),
+            Some(ClockFault::BelowFloor {
+                wall: UnixMillis(floor - SLACK - 1),
+                floor: UnixMillis(floor)
+            })
+        );
+        assert_eq!(guard.physical(UnixMillis(0)), UnixMillis(floor));
+        let mut inside = self::guard();
+        inside.set_floor(at(floor));
+        assert_eq!(inside.event(UnixMillis(floor - SLACK), Millis(0)), None);
+        assert!(!inside.in_holdover());
     }
 
     #[test]

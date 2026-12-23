@@ -333,6 +333,32 @@ rappeler au plus tard. mx ne crée aucun fil d'exécution en mode A.
 node.run().await?; // jusqu'à node.shutdown()
 ```
 
+### Horloge de l'hôte et `Action::ClockFault` (D-182, D-185, D-187)
+
+Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `Tick`) porte un `HostTime` : le
+temps Unix et le temps monotone, lus ensemble au même instant. Le moteur compare l'un à l'autre à
+chaque événement, avant de dater quoi que ce soit.
+
+Le temps monotone doit **continuer pendant la veille** : sous Linux `CLOCK_BOOTTIME`, pas
+`CLOCK_MONOTONIC`. Sinon une veille d'une heure ressemble à un saut d'une heure de l'horloge
+murale, et le nœud reste en *holdover* avec une heure de retard.
+
+Un défaut n'arrête rien et ne rejette rien : le nœud reste disponible. Pendant un *holdover*, il
+date ses opérations de l'heure dérivée du temps monotone, pas de l'horloge murale.
+
+| `Action::ClockFault` | Sens | Quoi faire |
+|---|---|---|
+| `BelowFloor` | au premier événement daté, l'horloge murale est sous le plancher (date de construction, ou HLC de la dernière opération signée par ce nœud) : RTC remis à zéro | corriger l'heure (NTP, GPS), puis `confirm_wall_clock` |
+| `Jump` | l'horloge murale a sauté, en avant ou en arrière, de plus de `jump_tolerance` (1 s par défaut) plus un millième du temps écoulé | si c'était transitoire, rien : le nœud sort seul du *holdover* quand l'horloge murale revient au temps dérivé pendant `holdover_exit_ticks` `Tick` consécutifs ; si l'hôte l'a corrigée, `confirm_wall_clock` |
+| `LocalLate`, `LocalEarly` | au moins deux pairs autorisés et concordants datent leurs opérations (ou leurs accusés de garde) très loin de l'heure locale : l'horloge locale retarde ou avance d'environ `offset_ms` | corriger l'heure de l'hôte ; pas de *holdover*, le diagnostic se réarme après `confirm_wall_clock` ou à l'expiration des preuves |
+
+**Quand appeler `Engine::confirm_wall_clock(HostTime)`** : après une correction NTP ou GPS de plus
+de `jump_tolerance`, ou pour sortir d'un *holdover* de démarrage, une fois l'heure murale jugée
+fiable. Sans cet appel, un nœud dont l'horloge a été corrigée ne sort plus seul du *holdover*, parce
+qu'elle ne suit plus le temps dérivé. Lisez le temps Unix et le temps monotone en même temps. La
+confirmation vaut dans les deux sens, y compris une heure antérieure à l'HLC local : l'HLC reste
+monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de pairs retenues.
+
 ## 8. Noms et contenus
 
 - Un nom d'entité a exactement 5 segments : `/theatre/cell/class/type/id`, chacun en

@@ -874,27 +874,33 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn guard_clock(&mut self, event: Event) -> (Event, Option<ClockFault>) {
         match event {
-            Event::LocalWrite { write, now } => (
-                Event::LocalWrite {
-                    write,
-                    now: self.dated(now),
-                },
-                None,
-            ),
+            Event::LocalWrite { write, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LocalWrite {
+                        write,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             Event::FrameReceived {
                 from,
                 peer,
                 frame,
                 now,
-            } => (
-                Event::FrameReceived {
-                    from,
-                    peer,
-                    frame,
-                    now: self.dated(now),
-                },
-                None,
-            ),
+            } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::FrameReceived {
+                        from,
+                        peer,
+                        frame,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             Event::Tick { now } => {
                 let fault = self.guard.tick(now.unix, now.monotonic, self.clock);
                 (
@@ -904,13 +910,16 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                     fault,
                 )
             }
-            Event::LinkUp { link, now } => (
-                Event::LinkUp {
-                    link,
-                    now: self.dated(now),
-                },
-                None,
-            ),
+            Event::LinkUp { link, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LinkUp {
+                        link,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             down @ Event::LinkDown { .. } => (down, None),
         }
     }

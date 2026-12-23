@@ -41,7 +41,12 @@ pub(crate) fn open_link<
     engine: &mut Engine<S, G, A, Q, C>,
     link: LinkId,
 ) {
-    open_link_at(engine, link, NodeId([0; 32]), UnixMillis(0));
+    open_link_at(
+        engine,
+        link,
+        NodeId([0; 32]),
+        UnixMillis(REFERENCE_HLC >> 16),
+    );
 }
 
 /// Comme [`open_link`], à l'instant `now` et depuis le voisin `peer`.

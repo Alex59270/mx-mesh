@@ -164,6 +164,7 @@ fn a_physical_time_out_of_range_fails_without_consuming_the_clock() {
             UnixMillis(u64::MAX)
         )))
     );
+    engine.confirm_wall_clock(host(NOW));
     let output = write(&mut engine, NOW).expect("écriture");
     assert!(matches!(
         output.actions.as_slice(),
