@@ -368,9 +368,10 @@ pub enum Action {
     /// Aucun lien ouvert ne peut porter cette opération locale : elle est stockée, mais elle
     /// dépasse le budget de chaque lien ouvert.
     NoLinkFits(OpId),
-    /// L'horloge physique locale ne tient pas : le nœud reste disponible, rien n'est rejeté à
-    /// cause d'elle, et le moteur utilise le temps dérivé du temps monotone tant que dure le
-    /// *holdover*.
+    /// L'horloge physique locale ne tient pas : le nœud reste disponible et rien n'est rejeté à
+    /// cause d'elle. `BelowFloor` et `Jump` mettent le moteur en *holdover* : il utilise le temps
+    /// dérivé du temps monotone jusqu'à la sortie. `LocalLate` et `LocalEarly` ne sont qu'un
+    /// diagnostic.
     ClockFault(ClockFault),
 }
 
@@ -897,7 +898,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 None,
             ),
             Event::Tick { now, monotonic } => {
-                let fault = self.guard.tick(now, monotonic, self.clock.to_raw() >> 16);
+                let fault = self.guard.tick(now, monotonic, self.clock);
                 (
                     Event::Tick {
                         now: self.guard.physical(now),
@@ -922,6 +923,14 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     #[must_use]
     pub fn in_holdover(&self) -> bool {
         self.guard.in_holdover()
+    }
+
+    /// L'hôte confirme l'heure murale `now` (après NTP ou GPS), lue en même temps que le temps
+    /// monotone `monotonic` : le *holdover* prend fin et les preuves retenues sont oubliées. Vaut
+    /// aussi quand `now` précède l'HLC local : l'HLC reste monotone, seul le temps physique est
+    /// corrigé.
+    pub fn confirm_wall_clock(&mut self, now: UnixMillis, monotonic: Millis) {
+        self.guard.confirm(now, monotonic);
     }
 
     /// Preuves de pairs retenues par le garde-fou d'horloge, tous sens confondus.
@@ -1439,7 +1448,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     ) -> Result<(), EngineError> {
         let body = match body {
             FrameBody::CustodyAck(ack) => {
-                self.receive_custody_ack(&ack, &mut output.actions)?;
+                self.receive_custody_ack(&ack, now, &mut output.actions)?;
                 return Ok(());
             }
             FrameBody::NameHint(hint) => {
@@ -1482,6 +1491,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     fn receive_custody_ack(
         &mut self,
         ack: &CustodyAck,
+        now: UnixMillis,
         actions: &mut Vec<Action>,
     ) -> Result<(), EngineError> {
         let Some(guardian) = self.verify_ack_guardian(ack)? else {
@@ -1492,7 +1502,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 if self.custody.on_custody_ack(&id, &guardian, ack.hlc()) {
                     actions.push(Action::Secured(id));
                 }
-                self.observe_ack_clock(&id, &guardian, ack.hlc(), actions)?;
+                self.observe_ack_clock(&id, &guardian, ack.hlc(), now, actions)?;
             }
         }
         Ok(())
@@ -1503,6 +1513,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         id: &OpId,
         guardian: &NodeId,
         ack_hlc: Hlc,
+        now: UnixMillis,
         actions: &mut Vec<Action>,
     ) -> Result<(), EngineError> {
         let Some(held) = self.store.get(id)? else {
@@ -1513,7 +1524,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         }
         let fault = self
             .guard
-            .observe_ack(PublicKey(guardian.0), held.op().hlc(), ack_hlc);
+            .observe_ack(PublicKey(guardian.0), held.op().hlc(), ack_hlc, now);
         actions.extend(fault.map(Action::ClockFault));
         Ok(())
     }

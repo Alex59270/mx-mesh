@@ -299,37 +299,89 @@ fn every_event_that_carries_a_time_sees_the_derived_time_during_holdover() {
     ));
 }
 
+const Y2099: u64 = 4_070_908_800_000;
+
 #[test]
-fn holdover_ends_once_the_wall_clock_has_followed_the_monotonic_time_for_enough_ticks() {
-    let mut engine = node_over(MemStore::new(), peers_registry(), |config| {
-        config.clock_guard.holdover_exit_ticks = NonZeroUsize::new(3).expect("non nul");
-    });
+fn holdover_after_a_jump_ends_once_the_wall_clock_returns_to_the_derived_time() {
+    let mut engine = node();
     tick(&mut engine, NOW_MS, 0);
-    let jumped = NOW_MS + 3 * HOUR;
-    tick(&mut engine, jumped, 1_000);
+    tick(&mut engine, NOW_MS + 3 * HOUR + 1_000, 1_000);
     assert!(engine.in_holdover());
     for step in 2..=3 {
-        tick(&mut engine, jumped + (step - 1) * 1_000, step * 1_000);
+        tick(&mut engine, NOW_MS + step * 1_000, step * 1_000);
         assert!(engine.in_holdover(), "tic {step}");
     }
-    let output = tick(&mut engine, jumped + 3_000, 4_000);
+    let output = tick(&mut engine, NOW_MS + 4_000, 4_000);
     assert!(faults(&output).is_empty());
     assert!(!engine.in_holdover());
-    let hlc_ms = written_hlc(&write_at(&mut engine, jumped + 3_500)).to_raw() >> 16;
-    assert!(hlc_ms >= jumped + 3_500);
+    let hlc_ms = written_hlc(&write_at(&mut engine, NOW_MS + 4_500)).to_raw() >> 16;
+    assert!(
+        (NOW_MS + 4_500..NOW_MS + 9_500).contains(&hlc_ms),
+        "{hlc_ms}"
+    );
 }
 
 #[test]
-fn holdover_after_a_forward_jump_ends_once_the_wall_clock_passes_the_local_hlc() {
+fn a_stable_clock_after_a_jump_to_2099_stays_in_holdover_and_writes_at_the_derived_time() {
     let mut engine = node();
-    write_at(&mut engine, NOW_MS);
     tick(&mut engine, NOW_MS, 0);
-    let jumped = NOW_MS + 3 * HOUR;
-    tick(&mut engine, jumped, 1_000);
-    assert!(engine.in_holdover());
-    for step in 2..=4 {
-        tick(&mut engine, jumped + (step - 1) * 1_000, step * 1_000);
+    tick(&mut engine, NOW_MS + 1_000, 1_000);
+    for step in 0..50 {
+        tick(&mut engine, Y2099 + step * 1_000, 2_000 + step * 1_000);
+        assert!(engine.in_holdover(), "tic {step}");
     }
+    let hlc_ms = written_hlc(&write_at(&mut engine, Y2099 + 50_000)).to_raw() >> 16;
+    assert!((NOW_MS..NOW_MS + 100_000).contains(&hlc_ms), "{hlc_ms}");
+}
+
+#[test]
+fn the_host_confirming_the_wall_clock_ends_holdover_forwards_and_backwards() {
+    for confirmed in [Y2099, NOW_MS - 8 * HOUR] {
+        let mut engine = node();
+        write_at(&mut engine, NOW_MS);
+        tick(&mut engine, NOW_MS, 0);
+        tick(&mut engine, NOW_MS + 3 * HOUR, 1_000);
+        assert!(engine.in_holdover());
+        engine.confirm_wall_clock(UnixMillis(confirmed), Millis(2_000));
+        assert!(!engine.in_holdover(), "{confirmed}");
+        let written = written_hlc(&write_at(&mut engine, confirmed + 500));
+        assert!(written > Hlc::from_raw(raw(NOW_MS)), "{written:?}");
+        let obs = obs_at(
+            REFERENCE_SEED,
+            REFERENCE_NAME,
+            raw(confirmed + 1_000),
+            vec![1],
+        );
+        let output = receive_op(&mut engine, &obs, REFERENCE_SEED, confirmed + 1_000);
+        assert!(
+            matches!(output.ingestions.as_slice(), [Ingestion::Inserted(_)]),
+            "{confirmed}"
+        );
+        assert!(faults(&tick(&mut engine, confirmed + 2_000, 3_500)).is_empty());
+    }
+}
+
+#[test]
+fn the_host_confirmation_forgets_the_retained_evidence() {
+    let mut engine = node();
+    tick(&mut engine, NOW_MS, 0);
+    receive_op(
+        &mut engine,
+        &state_ahead(REFERENCE_SEED, 7 * HOUR),
+        REFERENCE_SEED,
+        NOW_MS,
+    );
+    assert_eq!(engine.clock_evidence_len(), 1);
+    engine.confirm_wall_clock(UnixMillis(NOW_MS + 1_000), Millis(1_000));
+    assert_eq!(engine.clock_evidence_len(), 0);
+}
+
+#[test]
+fn the_host_confirmation_also_ends_a_holdover_started_below_the_floor() {
+    let mut engine = node_over(store_with_local_op_at(NOW_MS), peers_registry(), |_| {});
+    tick(&mut engine, 0, 0);
+    assert!(engine.in_holdover());
+    engine.confirm_wall_clock(UnixMillis(NOW_MS - 5 * HOUR), Millis(1_000));
     assert!(!engine.in_holdover());
 }
 
@@ -724,6 +776,34 @@ fn two_guardians_whose_acks_predate_my_operation_by_more_than_the_threshold_rais
     );
     let third = feed_ack(&mut fixture, THIRD_SEED, NOW_MS - 7 * HOUR);
     assert!(faults(&third).is_empty());
+}
+
+#[test]
+fn acks_at_the_true_time_after_a_confirmed_correction_do_not_blame_the_corrected_clock() {
+    let mut engine = node();
+    let early = NOW_MS;
+    let truth = NOW_MS - 8 * HOUR;
+    tick(&mut engine, early, 0);
+    let id = written_id(&write_at(&mut engine, early));
+    engine.confirm_wall_clock(UnixMillis(truth), Millis(1_000));
+    for seed in [REFERENCE_SEED, OTHER_SEED] {
+        let ack = sign_custody_ack(
+            Hlc::from_raw(raw(truth + 9_000)),
+            vec![id.prefix()],
+            &signer(seed),
+        )
+        .expect("accusé");
+        let output = engine
+            .handle(Event::FrameReceived {
+                peer: NodeId(key(seed).0),
+                from: LinkId(3),
+                frame: encode_custody_ack_frame(&ack, 400).expect("tient"),
+                now: UnixMillis(truth + 9_000),
+            })
+            .expect("réception");
+        assert!(faults(&output).is_empty());
+    }
+    assert_eq!(engine.clock_evidence_len(), 0);
 }
 
 #[test]
