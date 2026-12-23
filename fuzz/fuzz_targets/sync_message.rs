@@ -54,6 +54,7 @@ fuzz_target!(|data: &[u8]| {
     let mut range = RangeReconciler::new(RangeConfig::new().with_work(WorkLimits::new(0)));
     let mut naive = NaiveIds::default();
     let mut heads = NaiveHeads::default();
+    assert!(heads.initiate(&store, &peer, budget).is_ok());
     let outcomes = [
         range.handle(&store, &peer, &message, budget),
         naive.handle(&store, &peer, &message, budget),

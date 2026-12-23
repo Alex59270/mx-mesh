@@ -607,7 +607,10 @@ abandonne une poursuite dont la réponse ne répond à rien, mais il n'a pas de 
 d'identifiants d'une session. **Conséquence.** Un pair hostile peut répondre par des parents
 toujours nouveaux et occuper le pilote, en mémoire (identifiants déjà demandés) et en messages.
 `NaiveHeads` est une ligne de base de mesure, non câblée dans `mx-engine` : le risque ne touche pas
-un nœud en production. **Statut (D-188, 2026-12-23) : acceptée.**
+un nœud en production. Côté serveur, `heads_after` balaie le journal depuis le curseur sans
+`WorkLimits` : une demande de têtes coûte un parcours du journal, et un pair qui en enchaîne peut
+occuper le CPU du serveur, sans plafond comme en a `Range`.
+**Statut (D-188, 2026-12-23) : acceptée.**
 
 ---
 
