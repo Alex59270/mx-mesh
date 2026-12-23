@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mx_core::{DataClass, EntityName, NodeId, OpId};
+use mx_core::{DataClass, EntityName, NodeId, OpId, PublicKey};
 use mx_ports::{
     ReconcileError, ReconcileStep, Reconciler, Store, StoreError, SyncKey, SyncMessage,
 };
@@ -160,11 +160,18 @@ impl Drive {
                 continue;
             }
             match item {
-                Lineage::Absent(_) | Lineage::Obs { .. } => {}
+                Lineage::Absent(_) => {}
                 Lineage::State { parents, .. } => {
                     wanted.push(id);
                     for parent in parents {
                         self.consider(store, *parent)?;
+                    }
+                }
+                Lineage::Obs {
+                    name, hlc, author, ..
+                } => {
+                    if !holds_newer(store, name, (*hlc, *author, id))? {
+                        wanted.push(id);
                     }
                 }
             }
@@ -179,6 +186,18 @@ impl Drive {
         }
         Ok(wanted)
     }
+}
+
+fn holds_newer(
+    store: &dyn Store,
+    name: &EntityName,
+    rank: (u64, PublicKey, OpId),
+) -> Result<bool, ReconcileError> {
+    let latest = store.latest_obs(name).map_err(ReconcileError::Store)?;
+    Ok(
+        latest
+            .is_some_and(|mine| (mine.op().hlc().to_raw(), mine.op().author(), mine.id()) >= rank),
+    )
 }
 
 /// Fin du tour d'un pilote : le message qui donne la main (ou clôt la session), et si la session
@@ -223,7 +242,10 @@ fn is_head(
             }
             Ok(cache.get(entity).is_some_and(|heads| heads.contains(id)))
         }
-        DataClass::Obs | DataClass::Order => Ok(false),
+        DataClass::Obs => Ok(store
+            .latest_obs(entity)?
+            .is_some_and(|latest| latest.id() == *id)),
+        DataClass::Order => Ok(false),
     }
 }
 
@@ -260,11 +282,17 @@ fn lineage_of(store: &dyn Store, id: &OpId) -> Result<Lineage, StoreError> {
     };
     let op = held.op();
     Ok(match op.class() {
+        DataClass::Obs => Lineage::Obs {
+            id: *id,
+            name: op.id().clone(),
+            hlc: op.hlc().to_raw(),
+            author: op.author(),
+        },
         DataClass::State => Lineage::State {
             id: *id,
             parents: op.parents().to_vec(),
         },
-        DataClass::Obs | DataClass::Order => Lineage::Absent(*id),
+        DataClass::Order => Lineage::Absent(*id),
     })
 }
 

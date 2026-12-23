@@ -1045,6 +1045,7 @@ proptest! {
     ) {
         let store = store_of(&(0..80).map(flash).collect::<Vec<_>>());
         let mut peer = NaiveHeads::default();
+        peer.initiate(&store, &NODE_A, budget).expect("ouverture");
         let mut with_tag = vec![0x06];
         with_tag.extend(&bytes);
         for bytes in [bytes, with_tag] {
