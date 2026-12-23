@@ -17,30 +17,35 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
 2. **Spec et tickets, en session** : `/to-spec` (le PRD est l'issue parente) puis
    `/to-tickets` (sous-issues verticales, relations « blocked by », jalon `Tranche N`),
    selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
-3. **dev-tdd** : une instance par issue, un worktree par issue ; parallélisme seulement
-   entre issues indépendantes, 2 instances au maximum : sur des crates différentes, ou sur un
-   même crate uniquement si elles touchent des modules distincts **et** qu'aucune ne modifie
-   un constructeur, une signature ou un défaut partagé (la seconde PR est obligatoirement
-   rebasée et revérifiée en CI après la fusion de la première, D-178).
+3. **dev-tdd** : une instance par issue, un worktree par issue. Les issues liées par
+   « blocked by » forment une **chaîne** sur une branche d'intégration `chaine/<n°>` (D-186) :
+   une PR par issue vers cette branche, CI verte, sans relecture individuelle. L'orchestrateur
+   annonce la chaîne une seule fois ; une fois validée, les issues s'enchaînent. Parallélisme
+   seulement entre issues indépendantes, 2 instances au maximum : sur des crates différentes, ou
+   sur un même crate uniquement si elles touchent des modules distincts **et** qu'aucune ne
+   modifie un constructeur, une signature ou un défaut partagé (la seconde PR est rebasée et
+   revérifiée en CI après la fusion de la première, D-178).
 4. **simulation** : scénarios `mx-sim` de la tranche ; tout bug = nouvelle issue avec sa
    graine.
-5. **Relecture** : l'orchestrateur, qui n'a pas codé l'issue, lance la skill
-   `code-review` sur la branche de la PR, point fixe `origin/main` : ses deux sous-agents
-   `relecteur-standards` (`docs/agents/rust.md`, CLAUDE.md, D-NNN, GLOSSARY) et
-   `relecteur-spec` (l'issue) partent d'un contexte neuf et sont rapportés séparément. L'axe Spec vérifie le tableau Tests de
-   la PR (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou
-   dont le rouge n'est ni prouvé ni justifié est une remarque bloquante. Verdict :
-   APPROUVÉ (aucun bloquant ni important), ou les remarques classées bloquant / important /
-   mineur dans chaque axe ; les mineurs sont notés dans la PR, sans nouveau tour.
-   Chaque verdict, APPROUVÉ compris, est posté en commentaire de la PR avec le SHA relu
-   (« code-review : APPROUVÉ @<sha> », les deux axes, les mineurs) ; pas de fusion sans lui (D-109).
-   Puis contrôle `git -C <arbre relu> status --porcelain` (voir Contrôles).
+5. **Relecture** : l'orchestrateur, qui n'a pas codé la chaîne, lance la skill `code-review`
+   sur la branche d'intégration, point fixe `origin/main`, avec un modèle distinct de l'auteur
+   (D-178). Un seul relecteur couvre Standards (`docs/agents/rust.md`, CLAUDE.md, D-NNN,
+   GLOSSARY) et Spec (les issues de la chaîne) ; les deux sous-agents `relecteur-standards` et
+   `relecteur-spec`, de contexte neuf et rapportés séparément, restent pour une chaîne sensible
+   (format, crypto, D-NNN, règles). L'axe Spec vérifie le tableau Tests de chaque PR de la
+   chaîne (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
+   le rouge n'est ni prouvé ni justifié est bloquant. Verdict : APPROUVÉ (aucun bloquant ni
+   important), ou les remarques classées bloquant / important / mineur ; les mineurs sont notés
+   dans la PR, sans nouveau tour. Le verdict est posté sur la PR vers `main` avec le SHA relu :
+   « code-review : APPROUVÉ @<sha> » suivi de « vérifié : N critères, N tests », le détail
+   seulement s'il y a des remarques (D-109, D-186) ; pas de fusion sans lui. Puis contrôle
+   `git -C <arbre relu> status --porcelain` (voir Contrôles).
 6. **Correction** : retour à 3 avec les remarques bloquantes et importantes, puis nouvelle
    relecture du seul delta (point fixe : le dernier commit relu).
 7. **mesures** : si la tranche annonce une mesure, mise à jour de `docs/RESULTATS.md`
    (ligne de base vs méthode, plusieurs graines, médiane et p99).
-8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR « prête à fusionner »
-   (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
+8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR de la chaîne « prête à
+   fusionner » (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
    Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
 9. **Fin de tranche** : `cargo mutants` complet sur les crates du cœur (`sh scripts/mutants-full.sh`,
    `docs/agents/rust.md` §5 ; chaque PR a déjà passé `cargo mutants --in-diff` en CI), chaque mutant survivant
@@ -94,10 +99,11 @@ L'orchestrateur contrôle en outre après chaque passage :
 ### Règles
 
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
-- **Relecture croisée multi-modèles permanente (D-178)** : sur chaque pull request, les deux
-  axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) sont relus
-  par un fournisseur ou modèle distinct de celui qui a écrit la PR (amende définitivement
-  D-100 et remplace l'essai D-173 ; D-109 et D-122 restent intacts). Ne change pas ce choix
+- **Relecture croisée multi-modèles permanente (D-178, amendée par D-186)** : la relecture de
+  chaque chaîne est faite par un fournisseur ou modèle distinct de celui qui a écrit la PR ;
+  les deux axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) ne
+  sont exigés que pour une chaîne sensible, un seul relecteur suffit sinon (D-109 et D-122
+  restent intacts). Ne change pas ce choix
   sans l'accord de l'utilisateur.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
