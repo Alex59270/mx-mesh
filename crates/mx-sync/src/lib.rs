@@ -23,12 +23,12 @@ mod config;
 mod core;
 mod fingerprint;
 mod frame;
-mod naive;
+mod ids;
 mod pos;
 mod range;
 mod sessions;
 
 pub use config::{RangeConfig, WorkLimits, MIN_BUDGET_BYTES, MIN_WORK_UNITS};
 pub use frame::message_priority;
-pub use naive::NaiveHeads;
+pub use ids::NaiveIds;
 pub use range::RangeReconciler;

@@ -27,12 +27,12 @@ struct Session {
 /// trame, mêmes passes et même budget que [`RangeReconciler`](crate::RangeReconciler) ; le
 /// répondeur compare chaque tranche à son journal sans plafond de travail.
 #[derive(Debug)]
-pub struct NaiveHeads {
+pub struct NaiveIds {
     sessions: Sessions<Session>,
     next_session: u32,
 }
 
-impl NaiveHeads {
+impl NaiveIds {
     /// `max_sessions` : nombre maximal de sessions d'initiateur ouvertes, au moins 1.
     #[must_use]
     pub fn new(max_sessions: usize) -> Self {
@@ -83,7 +83,7 @@ impl NaiveHeads {
     }
 }
 
-impl Default for NaiveHeads {
+impl Default for NaiveIds {
     fn default() -> Self {
         Self::new(DEFAULT_MAX_SESSIONS)
     }
@@ -126,7 +126,7 @@ fn chunk(
     ))
 }
 
-impl Reconciler for NaiveHeads {
+impl Reconciler for NaiveIds {
     fn initiate(
         &mut self,
         store: &dyn Store,
