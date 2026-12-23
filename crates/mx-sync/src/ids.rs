@@ -1,7 +1,9 @@
 use alloc::vec::Vec;
 
 use mx_core::{NodeId, OpId};
-use mx_ports::{ReconcileError, ReconcileStep, Reconciler, Store, StoreError, SyncMessage};
+use mx_ports::{
+    ReconcileError, ReconcileStep, Reconciler, Store, StoreError, SyncKey, SyncMessage,
+};
 
 use crate::config::{effective_budget, WorkLimits};
 use crate::core::{answer_initiator, View};
@@ -89,17 +91,18 @@ impl Default for NaiveIds {
     }
 }
 
-/// La tranche qui commence à `start`, et le début de la suivante s'il y en a une.
-fn chunk(
-    store: &dyn Store,
-    pass: Pass,
-    session: u32,
+/// Nombre d'identifiants d'une tranche pour ce budget : au moins un.
+pub(crate) fn chunk_capacity(budget: usize) -> usize {
+    (budget.saturating_sub(CHUNK_OVERHEAD) / ID_BYTES).max(1)
+}
+
+/// Les entrées de la tranche qui commence à `start` et porte les `capacity` premières de `keys`
+/// (qui en compte au plus une de plus), et le début de la suivante s'il y en a une.
+pub(crate) fn chunk_entries(
+    keys: &[SyncKey],
+    capacity: usize,
     start: Pos,
-    budget: usize,
-) -> Result<(Message, Option<Pos>), StoreError> {
-    let capacity = (budget.saturating_sub(CHUNK_OVERHEAD) / ID_BYTES).max(1);
-    let after = start.pred().map(Pos::to_key);
-    let keys = View { store, pass }.keys_after(after.as_ref(), capacity.saturating_add(1))?;
+) -> (Vec<Entry>, Option<Pos>) {
     let next = keys.get(capacity).map(Pos::from_key);
     let mut ids: Vec<OpId> = keys.iter().take(capacity).map(|key| key.id).collect();
     ids.sort();
@@ -114,6 +117,21 @@ fn chunk(
         upper: next,
         body: Body::Ids(ids),
     });
+    (entries, next)
+}
+
+/// La tranche qui commence à `start`, et le début de la suivante s'il y en a une.
+fn chunk(
+    store: &dyn Store,
+    pass: Pass,
+    session: u32,
+    start: Pos,
+    budget: usize,
+) -> Result<(Message, Option<Pos>), StoreError> {
+    let capacity = chunk_capacity(budget);
+    let after = start.pred().map(Pos::to_key);
+    let keys = View { store, pass }.keys_after(after.as_ref(), capacity.saturating_add(1))?;
+    let (entries, next) = chunk_entries(&keys, capacity, start);
     Ok((
         Message {
             session,

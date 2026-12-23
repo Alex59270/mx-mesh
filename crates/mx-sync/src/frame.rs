@@ -74,6 +74,13 @@ pub(crate) enum Body {
     Parents(Vec<Lineage>),
 }
 
+pub(crate) fn parents_len(items: &[Lineage]) -> usize {
+    items.iter().fold(
+        2_usize.saturating_add(head_len(len_u64(items.len()))),
+        |len, item| len.saturating_add(item.encoded_len()),
+    )
+}
+
 /// Ce qu'un pair répond pour un identifiant dont on lui a demandé les parents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Lineage {
@@ -91,6 +98,12 @@ pub(crate) enum Lineage {
 }
 
 impl Lineage {
+    pub(crate) fn id(&self) -> OpId {
+        match self {
+            Self::Absent(id) | Self::State { id, .. } | Self::Obs { id, .. } => *id,
+        }
+    }
+
     pub(crate) fn encoded_len(&self) -> usize {
         1_usize.saturating_add(ID_BYTES).saturating_add(match self {
             Self::Absent(_) => 0,
@@ -160,10 +173,7 @@ impl Entry {
             Body::AskParents(ids) => 2_usize
                 .saturating_add(head_len(len_u64(ids.len())))
                 .saturating_add(ids.len().saturating_mul(ID_BYTES)),
-            Body::Parents(items) => items.iter().fold(
-                2_usize.saturating_add(head_len(len_u64(items.len()))),
-                |len, item| len.saturating_add(item.encoded_len()),
-            ),
+            Body::Parents(items) => parents_len(items),
         };
         1_usize.saturating_add(bound).saturating_add(body)
     }

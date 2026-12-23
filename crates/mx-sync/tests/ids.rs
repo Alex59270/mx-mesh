@@ -1,53 +1,10 @@
 mod common;
 
-use std::collections::BTreeSet;
-
 use mx_core::{OpId, Priority, Value};
 use mx_ports::{ReconcileStep, Reconciler};
 use mx_sync::{message_priority, NaiveIds, RangeReconciler};
 
 use common::*;
-
-fn flash(seed: u64) -> Spec {
-    spec(seed, Priority::Flash)
-}
-
-fn routine(seed: u64) -> Spec {
-    spec(seed, Priority::Routine)
-}
-
-fn immediate(seed: u64) -> Spec {
-    spec(seed, Priority::Immediate)
-}
-
-fn cases() -> Vec<(Vec<Spec>, Vec<Spec>)> {
-    let big: Vec<Spec> = (0..400).map(routine).collect();
-    let (last, rest) = big.split_last().expect("non vide");
-    vec![
-        (big.clone(), big.clone()),
-        (big.clone(), rest.to_vec()),
-        (vec![*last], big.clone()),
-        (
-            (0..120).map(routine).collect(),
-            (1_000..1_150).map(immediate).collect(),
-        ),
-        ((0..90).map(flash).collect(), vec![]),
-        (vec![], (0..90).map(flash).collect()),
-        (vec![], vec![]),
-        (
-            (0..40)
-                .map(flash)
-                .chain((100..160).map(routine))
-                .chain((200..230).map(immediate))
-                .collect(),
-            (20..30).map(flash).chain((300..320).map(routine)).collect(),
-        ),
-    ]
-}
-
-fn union(a: &[Spec], b: &[Spec]) -> BTreeSet<OpId> {
-    ids_of(a).union(&ids_of(b)).copied().collect()
-}
 
 #[test]
 fn naive_ids_converge_on_the_cases_of_the_range_reconciler() {
