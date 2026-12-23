@@ -4370,8 +4370,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
      branche `chaine/<n° de l'issue de tête>`. `dev-tdd` ouvre une PR par issue vers cette
      branche, avec CI verte ; ces PR n'ont pas de relecture individuelle.
   2. **Une relecture par chaîne** : `code-review` relit la branche entière contre `origin/main`,
-     modèle distinct de l'auteur (D-178 inchangée). Un seul relecteur couvre Standards et Spec ;
-     les deux axes séparés restent pour toute chaîne sensible (format, crypto, D-NNN, règles).
+     modèle distinct de l'auteur (D-178 conservée sur ce point). Un seul relecteur couvre Standards
+     et Spec : D-178 est amendée, ses deux axes indépendants ne sont plus exigés que pour une
+     chaîne sensible (format, crypto, D-NNN, règles).
   3. **Une PR vers `main` par chaîne** : l'utilisateur seul la fusionne. Le statut `code-review`
      (D-122) porte sur cette PR.
   4. **Verdict** : APPROUVÉ tient en une ligne « code-review : APPROUVÉ @<sha> » suivie de

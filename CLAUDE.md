@@ -99,10 +99,11 @@ L'orchestrateur contrôle en outre après chaque passage :
 ### Règles
 
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
-- **Relecture croisée multi-modèles permanente (D-178)** : sur chaque pull request, les deux
-  axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) sont relus
-  par un fournisseur ou modèle distinct de celui qui a écrit la PR (amende définitivement
-  D-100 et remplace l'essai D-173 ; D-109 et D-122 restent intacts). Ne change pas ce choix
+- **Relecture croisée multi-modèles permanente (D-178, amendée par D-185)** : la relecture de
+  chaque chaîne est faite par un fournisseur ou modèle distinct de celui qui a écrit la PR ;
+  les deux axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) ne
+  sont exigés que pour une chaîne sensible, un seul relecteur suffit sinon (D-109 et D-122
+  restent intacts). Ne change pas ce choix
   sans l'accord de l'utilisateur.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.
