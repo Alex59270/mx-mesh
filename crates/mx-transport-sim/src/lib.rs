@@ -130,12 +130,44 @@ impl Burst {
     }
 }
 
+/// Intervalle `[start, end)` pendant lequel le lien fonctionne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    start: Millis,
+    end: Millis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProfileError {
+    #[error("fenêtre vide ou inversée : de {start:?} à {end:?}")]
+    EmptyWindow { start: Millis, end: Millis },
+    #[error("la fenêtre ouverte en {start:?} chevauche la précédente ou la précède")]
+    Overlap { start: Millis },
+}
+
+impl Window {
+    /// # Errors
+    /// [`ProfileError::EmptyWindow`] si `end` n'est pas strictement après `start`.
+    pub fn new(start: Millis, end: Millis) -> Result<Self, ProfileError> {
+        if end.0 <= start.0 {
+            return Err(ProfileError::EmptyWindow { start, end });
+        }
+        Ok(Self { start, end })
+    }
+
+    fn contains(self, at: u64) -> bool {
+        self.start.0 <= at && at < self.end.0
+    }
+}
+
 /// Réglages d'un lien dégradé ; le défaut reproduit le lien de [`SimLink::new`].
 #[derive(Debug, Clone, Default)]
 pub struct LinkProfile {
     rate_bps: Option<NonZeroU64>,
     queue_bytes: Option<usize>,
     burst: Option<(GilbertElliott, u64)>,
+    windows: Vec<Window>,
 }
 
 impl LinkProfile {
@@ -152,6 +184,25 @@ impl LinkProfile {
     pub fn burst_loss(mut self, channel: GilbertElliott, seed: u64) -> Self {
         self.burst = Some((channel, seed));
         self
+    }
+
+    /// Le lien ne fonctionne que dans ces fenêtres, triées et disjointes. Une trame dont la
+    /// sérialisation n'a pas commencé attend l'ouverture suivante ; celle que la fermeture coupe,
+    /// ou dont la livraison tombe hors fenêtre, est perdue.
+    ///
+    /// # Errors
+    /// [`ProfileError::Overlap`] si une fenêtre commence avant la fin de la précédente.
+    pub fn windows(mut self, windows: Vec<Window>) -> Result<Self, ProfileError> {
+        if let Some(pair) = windows
+            .windows(2)
+            .find(|pair| pair[1].start.0 < pair[0].end.0)
+        {
+            return Err(ProfileError::Overlap {
+                start: pair[1].start,
+            });
+        }
+        self.windows = windows;
+        Ok(self)
     }
 
     /// Borne de la file de service, en octets : trames acceptées dont la sérialisation n'est pas
@@ -173,6 +224,7 @@ pub struct SimLink {
     scale: u128,
     service_per_byte: u128,
     burst: Option<Burst>,
+    windows: Vec<Window>,
     queue_bytes: Option<usize>,
     backlog: VecDeque<(u128, usize)>,
     busy_until: u128,
@@ -198,6 +250,7 @@ impl SimLink {
                 transitions: SplitMix64::new(seed),
                 losses: SplitMix64::new(!seed),
             }),
+            windows: profile.windows,
             queue_bytes: profile.queue_bytes,
             backlog: VecDeque::new(),
             busy_until: 0,
@@ -228,13 +281,34 @@ impl SimLink {
         {
             return Sent::Dropped;
         }
-        let start = self.busy_until.max(now_scaled);
+        let mut start = self.busy_until.max(now_scaled);
+        let mut closing = u128::MAX;
+        if !self.windows.is_empty() {
+            let scale = self.scale;
+            let Some(open) = self
+                .windows
+                .iter()
+                .find(|w| u128::from(w.end.0).saturating_mul(scale) > start)
+            else {
+                return Sent::Lost;
+            };
+            start = start.max(u128::from(open.start.0).saturating_mul(scale));
+            closing = u128::from(open.end.0).saturating_mul(scale);
+        }
         let service = u128::try_from(len)
             .unwrap_or(u128::MAX)
             .saturating_mul(self.service_per_byte);
-        let end = start.saturating_add(service);
+        let cut = start.saturating_add(service) > closing;
+        let end = start.saturating_add(service).min(closing);
         self.busy_until = end;
         self.backlog.push_back((end, len));
+        let served = u64::try_from(end.div_ceil(self.scale)).unwrap_or(u64::MAX);
+        let at = Millis(served.saturating_add(self.params.latency.0));
+        let open_at_delivery =
+            self.windows.is_empty() || self.windows.iter().any(|w| w.contains(at.0));
+        if cut || !open_at_delivery {
+            return Sent::Lost;
+        }
         let lost = match &mut self.burst {
             Some(burst) => {
                 burst.lost_at(u64::try_from(start.div_euclid(self.scale)).unwrap_or(u64::MAX))
@@ -244,8 +318,6 @@ impl SimLink {
         if lost {
             return Sent::Lost;
         }
-        let served = u64::try_from(end.div_ceil(self.scale)).unwrap_or(u64::MAX);
-        let at = Millis(served.saturating_add(self.params.latency.0));
         self.in_flight.push_back((at, frame));
         Sent::Queued(at)
     }

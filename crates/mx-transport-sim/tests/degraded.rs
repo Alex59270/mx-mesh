@@ -2,7 +2,9 @@ use std::num::NonZeroU64;
 
 use mx_core::Millis;
 use mx_ports::Frame;
-use mx_transport_sim::{GilbertElliott, LinkParams, LinkProfile, Permille, Random, Sent, SimLink};
+use mx_transport_sim::{
+    GilbertElliott, LinkParams, LinkProfile, Permille, ProfileError, Random, Sent, SimLink, Window,
+};
 
 struct Fixed(u64);
 
@@ -265,4 +267,73 @@ fn burst_loss_draws_nothing_from_the_callers_generator() {
         link.send(Millis(i), frame(1), &mut rng);
     }
     assert_eq!(rng.0, 0);
+}
+
+fn window(start: u64, end: u64) -> Window {
+    Window::new(Millis(start), Millis(end)).expect("fenêtre non vide")
+}
+
+fn windowed(latency: u64, windows: Vec<Window>) -> SimLink {
+    SimLink::with_profile(
+        params(latency, 0),
+        LinkProfile::default()
+            .rate_bps(rate(8_000))
+            .windows(windows)
+            .expect("fenêtres ordonnées"),
+    )
+}
+
+#[test]
+fn a_frame_sent_while_the_link_is_closed_waits_for_the_next_opening() {
+    let mut link = windowed(0, vec![window(100, 200)]);
+    assert_eq!(
+        link.send(Millis(10), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(101))
+    );
+    assert!(link.deliver_due(Millis(100)).is_empty());
+    assert_eq!(link.deliver_due(Millis(101)), vec![frame(1)]);
+}
+
+#[test]
+fn a_frame_with_no_later_window_is_lost() {
+    let mut link = windowed(0, vec![window(0, 10)]);
+    assert_eq!(link.send(Millis(10), frame(1), &mut Fixed(0)), Sent::Lost);
+    assert_eq!(link.next_delivery(), None);
+}
+
+#[test]
+fn a_serialization_cut_by_the_closing_is_lost_and_the_queue_resumes_at_the_next_opening() {
+    let mut link = windowed(0, vec![window(0, 10), window(100, 200)]);
+    assert_eq!(link.send(Millis(0), frame(20), &mut Fixed(0)), Sent::Lost);
+    assert_eq!(
+        link.send(Millis(0), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(101))
+    );
+}
+
+#[test]
+fn a_frame_whose_delivery_falls_outside_a_window_is_lost_and_the_end_is_exclusive() {
+    let mut link = windowed(10, vec![window(0, 50)]);
+    assert_eq!(
+        link.send(Millis(30), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(41))
+    );
+    assert_eq!(
+        link.send(Millis(38), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(49))
+    );
+    assert_eq!(link.send(Millis(39), frame(1), &mut Fixed(0)), Sent::Lost);
+}
+
+#[test]
+fn windows_must_be_non_empty_ordered_and_disjoint() {
+    assert!(Window::new(Millis(5), Millis(5)).is_err());
+    assert!(Window::new(Millis(6), Millis(5)).is_err());
+    let link = || LinkProfile::default();
+    assert!(link().windows(vec![window(0, 10), window(10, 20)]).is_ok());
+    assert!(matches!(
+        link().windows(vec![window(0, 10), window(9, 20)]),
+        Err(ProfileError::Overlap { .. })
+    ));
+    assert!(link().windows(vec![window(10, 20), window(0, 5)]).is_err());
 }
