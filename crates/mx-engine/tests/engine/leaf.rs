@@ -102,7 +102,12 @@ fn ask(engine: &mut TestEngine, request: &ParentsRequest) -> Vec<Frame> {
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+        let tick = engine
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
+            .expect("Tick");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");
@@ -149,7 +154,12 @@ fn custody_acks(local_seed: [u8; 32], author_seed: [u8; 32], config: EngineConfi
     let received = deliver(&mut engine, &state, author_seed, LINK, NOW);
     let _ = inserted(&received);
     let mut actions = received.actions;
-    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     actions.extend(tick.actions);
     actions
         .iter()
@@ -309,7 +319,12 @@ fn a_leaf_still_emits_its_own_write_and_serves_requests_for_it() {
         })
         .expect("écriture locale");
     let id = inserted(&written);
-    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     let frames = sends(&tick);
     assert!(
         !frames.is_empty(),

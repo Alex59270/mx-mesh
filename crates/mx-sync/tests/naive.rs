@@ -166,6 +166,26 @@ fn naive_heads_open_sessions_are_bounded_and_unknown_replies_ignored() {
     );
 }
 
+#[test]
+fn naive_heads_drop_the_sessions_of_a_closed_peer_only() {
+    let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
+    let mut initiator = NaiveHeads::default();
+    let mut responder = NaiveHeads::default();
+    let to_b = initiator.initiate(&store, &NODE_B, 200).expect("B");
+    initiator.initiate(&store, &NODE_A, 200).expect("A");
+    initiator.close_sessions(&NODE_B);
+    assert_eq!(initiator.open_sessions(), 1);
+    let reply = responder
+        .handle(&store, &NODE_A, &to_b, 200)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    assert_eq!(
+        initiator.handle(&store, &NODE_B, &reply, 200),
+        Ok(ReconcileStep::default())
+    );
+}
+
 fn listed(message: &mx_ports::SyncMessage) -> usize {
     let Ok(Value::Array(parts)) = Value::decode(&message.bytes[1..]) else {
         panic!("message illisible");

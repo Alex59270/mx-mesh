@@ -3,10 +3,12 @@ use mx_crypto::{author_fingerprint, name_short_id, sign_custody_ack, Ed25519Sign
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
     encode_frame_body, encode_name_hint_frame, encode_parents_request_frame,
-    encode_registry_fingerprint_frame, FrameBody, FrameError, NameHint, NameHintError,
-    ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
+    encode_registry_fingerprint_frame, encode_sync_frame, FrameBody, FrameError, NameHint,
+    NameHintError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };
-use mx_ports::{Frame, Signer};
+use mx_ports::{Frame, Reconciler, Signer, SyncMessage};
+use mx_store_mem::MemStore;
+use mx_sync::RangeReconciler;
 
 use crate::hex::block;
 use crate::support::{
@@ -717,4 +719,101 @@ fn malformed_name_hints_are_refused() {
         decode_frame(&composite),
         Err(FrameError::NameHint(NameHintError::Name(_)))
     ));
+}
+
+fn reconciliation_message() -> SyncMessage {
+    RangeReconciler::default()
+        .initiate(&MemStore::new(), &mx_core::NodeId([5; 32]), 200)
+        .expect("ouverture")
+}
+
+#[test]
+fn a_reconciliation_frame_decodes_to_its_message_alone_or_in_a_composite() {
+    let message = reconciliation_message();
+    let frame = Frame {
+        bytes: message.bytes.clone(),
+    };
+    assert_eq!(decode_frame(&frame), Ok(FrameBody::Sync(message.clone())));
+    let body = message.bytes.get(1..).expect("étiquette");
+    assert_eq!(
+        decode_frame(&composite(&[(0x06, body), (0x06, body)])),
+        Ok(FrameBody::Composite(vec![
+            FrameBody::Sync(message.clone()),
+            FrameBody::Sync(message),
+        ]))
+    );
+}
+
+#[test]
+fn a_reconciliation_frame_is_encoded_within_the_budget_and_round_trips() {
+    let message = reconciliation_message();
+    let len = message.bytes.len();
+    assert_eq!(
+        encode_sync_frame(&message, len).map(|frame| frame.bytes),
+        Ok(message.bytes.clone())
+    );
+    assert_eq!(
+        encode_sync_frame(&message, len - 1),
+        Err(FrameError::TooLarge {
+            len,
+            budget: len - 1
+        })
+    );
+    let body = FrameBody::Sync(message.clone());
+    assert_eq!(
+        encode_frame_body(&body, len).map(|frame| frame.bytes),
+        Ok(message.bytes)
+    );
+}
+
+#[test]
+fn a_malformed_reconciliation_frame_is_refused() {
+    let message = reconciliation_message();
+    let mut trailing = message.bytes.clone();
+    trailing.push(0x00);
+    for bytes in [vec![0x06], vec![0x06, 0xff], trailing] {
+        assert_eq!(
+            decode_frame(&Frame {
+                bytes: bytes.clone()
+            }),
+            Err(FrameError::MalformedSync),
+            "{bytes:?}"
+        );
+    }
+    assert_eq!(
+        decode_frame(&composite(&[(0x06, &[0xff])])),
+        Err(FrameError::MalformedSync)
+    );
+}
+
+#[test]
+fn a_reconciliation_frame_received_by_the_engine_has_no_effect_before_the_wiring() {
+    use mx_core::{NodeId, UnixMillis};
+    use mx_engine::{Engine, EngineConfig, Event, LinkId, Output};
+    let message = reconciliation_message();
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        crate::support::signer([0x31; 32]),
+        registry_enrolling(&[]),
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        mx_ports::AllowAll,
+    );
+    crate::support::open_link(&mut engine, LinkId(1));
+    let alone = Frame {
+        bytes: message.bytes.clone(),
+    };
+    let body = message.bytes.get(1..).expect("étiquette");
+    for frame in [alone, composite(&[(0x06, body)])] {
+        let output = engine
+            .handle(Event::FrameReceived {
+                from: LinkId(1),
+                peer: NodeId([5; 32]),
+                frame,
+                now: UnixMillis(1_000),
+            })
+            .expect("réception");
+        assert_eq!(output, Output::default());
+    }
+    assert_eq!(crate::support::stored(engine.store()), 0);
 }

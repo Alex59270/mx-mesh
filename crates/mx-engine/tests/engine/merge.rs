@@ -58,7 +58,12 @@ fn write_to(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
             now: NOW,
         })
         .expect("écriture");
-    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     output

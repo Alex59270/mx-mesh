@@ -70,6 +70,7 @@ const WHITELIST: [(&str, &[&str]); 10] = [
             "mx-crdt",
             "mx-sched",
             "mx-custody",
+            "mx-sync",
             "thiserror",
         ],
     ),
@@ -260,7 +261,7 @@ mod tests {
             ("mx-sync", "mx-core mx-ports sha2"),
             (
                 "mx-engine",
-                "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody thiserror",
+                "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync thiserror",
             ),
         ];
         let actual: Vec<(&str, String)> = WHITELIST

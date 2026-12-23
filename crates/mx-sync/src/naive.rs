@@ -163,4 +163,8 @@ impl Reconciler for NaiveHeads {
             Role::Responder => self.advance(store, peer, &message, budget),
         }
     }
+
+    fn close_sessions(&mut self, peer: &NodeId) {
+        self.sessions.remove_peer(peer);
+    }
 }

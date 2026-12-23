@@ -1152,7 +1152,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180 et D-181
+  D-170, D-172, D-174, D-180, D-181 et D-184
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -4275,7 +4275,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; précise D-055 et D-151
+  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
   rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
   les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
@@ -4333,3 +4333,27 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une fonction pure, déjà admise par D-087).
 - **Conséquences** : la liste blanche de `xtask` et `docs/ARCHITECTURE.md` §4.1 portent `sha2` pour
   `mx-sync`.
+
+
+## D-184 : câblage de `mx-sync` dans `mx-engine`, fermeture des sessions d'un pair et preuves du quorum d'horloge
+
+- **Statut** : acceptée (2026-12-23, choix de l'utilisateur avant le lancement de #359) ; complète
+  D-051 ; précise D-182
+- **Contexte** : le ticket #359 câble le `Reconciler` de `mx-sync` dans le moteur et ajoute le
+  garde-fou d'horloge physique locale. Il demande trois choix que les décisions précédentes ne
+  fixent pas : la dépendance du moteur, la fin des sessions d'un pair qui disparaît, et ce que
+  « échanges frais » veut dire pour le quorum de D-182.
+- **Décision** :
+  1. **Dépendance** : `mx-engine` dépend de `mx-sync`, avec `RangeReconciler` par défaut et
+     `NaiveHeads` injectable, comme pour `mx-sched` et `mx-custody` ; `Engine::new` garde sa
+     signature. La liste blanche de `xtask` et `docs/ARCHITECTURE.md` §4.1 en portent la trace.
+  2. **Port `Reconciler` (D-051)** : ajout additif d'une méthode de fermeture des sessions d'un
+     pair, sans effet par défaut, implémentée par `RangeReconciler` et `NaiveHeads` ; le moteur
+     l'appelle quand le dernier lien vers ce pair tombe.
+  3. **« Échanges frais » du quorum d'horloge (D-182)** : seules comptent des preuves causales.
+     Horloge locale en retard : opération d'un auteur autorisé datée au-delà de `now + seuil`.
+     Horloge locale en avance : accusé de garde vérifié d'une opération émise par ce nœud, daté de
+     plus du seuil avant l'HLC de cette opération. Un retard de livraison ne produit ni l'un ni
+     l'autre.
+- **Conséquences** : `docs/ARCHITECTURE.md` §4.1 et la liste blanche de `xtask` ajoutent `mx-sync`
+  à `mx-engine` ; le trait `Reconciler` gagne `close_sessions`.

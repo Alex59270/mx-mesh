@@ -233,6 +233,7 @@ dependencies = [
  "mx-ports",
  "mx-registry",
  "mx-sched",
+ "mx-sync",
  "thiserror",
 ]
 

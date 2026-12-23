@@ -302,11 +302,21 @@ fn receive_op(
 }
 
 fn tick(engine: &mut TestEngine) -> Output {
-    engine.handle(Event::Tick { now: NOW }).expect("Tick")
+    engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: Millis(NOW.0),
+        })
+        .expect("Tick")
 }
 
 fn tick_at(engine: &mut TestEngine, at: UnixMillis) -> Output {
-    engine.handle(Event::Tick { now: at }).expect("Tick")
+    engine
+        .handle(Event::Tick {
+            now: at,
+            monotonic: Millis(at.0),
+        })
+        .expect("Tick")
 }
 
 fn sent_acks(output: &Output) -> Vec<CustodyAck> {
@@ -1048,7 +1058,12 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         Some(Ingestion::Inserted(_))
     ));
     due.borrow_mut().push(id);
-    let output = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let output = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: Millis(NOW.0),
+        })
+        .expect("Tick");
     assert!(
         sends_by_link(&output).is_empty(),
         "seul l'auteur réémet une opération"

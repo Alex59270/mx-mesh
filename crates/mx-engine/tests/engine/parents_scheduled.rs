@@ -81,7 +81,12 @@ fn deliver(engine: &mut TestEngine, from: LinkId, frame: Frame, now: UnixMillis)
 }
 
 fn tick(engine: &mut TestEngine, now: UnixMillis) -> Output {
-    engine.handle(Event::Tick { now }).expect("tic")
+    engine
+        .handle(Event::Tick {
+            now,
+            monotonic: mx_core::Millis(now.0),
+        })
+        .expect("tic")
 }
 
 fn sends_to(output: &Output, link: LinkId) -> Vec<Frame> {

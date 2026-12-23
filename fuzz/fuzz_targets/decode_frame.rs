@@ -4,7 +4,7 @@ use libfuzzer_sys::fuzz_target;
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
     encode_frame_body, encode_name_hint_frame, encode_parents_request_frame,
-    encode_registry_fingerprint_frame, FrameBody,
+    encode_registry_fingerprint_frame, encode_sync_frame, FrameBody,
 };
 use mx_ports::Frame;
 
@@ -29,6 +29,7 @@ fuzz_target!(|data: &[u8]| {
         Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
             encode_registry_fingerprint_frame(&fingerprint, usize::MAX)
         }
+        Ok(FrameBody::Sync(message)) => encode_sync_frame(&message, usize::MAX),
         Ok(FrameBody::Composite(items)) => {
             let mut bytes = vec![0x02];
             for item in &items {
