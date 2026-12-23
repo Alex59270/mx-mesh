@@ -241,6 +241,13 @@ struct CustodySetup<'a> {
     retransmit: RetransmitConfig,
 }
 
+/// Le simulateur attend l'absence d'échéance pour s'arrêter : la réconciliation périodique, qui en
+/// a toujours une, n'y est pas pilotée avant le simulateur étendu.
+fn without_reconciliation(mut config: EngineConfig) -> EngineConfig {
+    config.sync.initiates = false;
+    config
+}
+
 #[derive(Debug)]
 struct Node {
     engine: SimEngine,
@@ -567,7 +574,7 @@ impl Simulation {
                     MemStore::new(),
                     signer,
                     registry,
-                    config,
+                    without_reconciliation(config),
                     policy,
                     AllowAll,
                 )),
@@ -690,7 +697,7 @@ impl Simulation {
                     MemStore::new(),
                     signer,
                     registry,
-                    config,
+                    without_reconciliation(config),
                     policy,
                 ))
             } else {
@@ -698,7 +705,7 @@ impl Simulation {
                     MemStore::new(),
                     signer,
                     registry,
-                    config,
+                    without_reconciliation(config),
                     policy,
                     AllowAll,
                 ))
