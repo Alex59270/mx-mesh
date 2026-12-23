@@ -917,6 +917,10 @@ opération `state`, `parents` étant les 0 à 3 `OpId` de ses parents, stricteme
 son auteur (`bstr(32)`). Une réponse au nom d'une entité qui n'est pas de classe `obs` est
 refusée.
 
+Le pilote rapproche chaque réponse de parents de sa demande par identifiant : l'ordre n'importe
+pas ; une réponse à un identifiant qui n'a pas été demandé, ou répétée, est ignorée ; un identifiant
+demandé sans réponse est demandé de nouveau tant que la réponse en contient au moins une.
+
 Un message de l'initiateur ou du pair qui ne contient aucune entrée *relaie* : il donne le tour de
 pilote pour la passe de son en-tête. Un message de répondeur sans entrée, adressé à l'initiateur,
 clôt la session. L'ordre des tours est : l'initiateur sur la passe 0, le pair sur la passe 0,

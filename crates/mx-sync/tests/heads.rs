@@ -824,4 +824,22 @@ proptest! {
         prop_assert!(outcome.largest <= budget);
         prop_assert_eq!(a.open_sessions() + b.open_sessions(), 0);
     }
+
+    #[test]
+    fn arbitrary_bytes_never_break_a_peer_and_its_replies_fit_the_budget(
+        bytes in proptest::collection::vec(any::<u8>(), 0..300),
+        budget in 1_usize..1_500,
+    ) {
+        let store = store_of(&(0..80).map(flash).collect::<Vec<_>>());
+        let mut peer = NaiveHeads::default();
+        let mut with_tag = vec![0x06];
+        with_tag.extend(&bytes);
+        for bytes in [bytes, with_tag] {
+            if let Ok(step) = peer.handle(&store, &NODE_A, &SyncMessage { bytes }, budget) {
+                if let Some(reply) = step.reply {
+                    prop_assert!(reply.bytes.len() <= budget.max(mx_sync::MIN_BUDGET_BYTES));
+                }
+            }
+        }
+    }
 }
