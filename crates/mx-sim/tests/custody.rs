@@ -157,6 +157,12 @@ struct Outcome {
     trace_len: usize,
 }
 
+fn without_reconciliation() -> EngineConfig {
+    let mut config = EngineConfig::default();
+    config.reconcile = false;
+    config
+}
+
 fn run(seed: u64, loss: u16) -> Result<Outcome, String> {
     let retransmit = RetransmitConfig::new(Millis(500), Millis(4_000), RetransmitSeed(seed));
     let mut sim = Simulation::with_custody(
@@ -166,7 +172,7 @@ fn run(seed: u64, loss: u16) -> Result<Outcome, String> {
         &GUARDIANS,
         GUARD_FACTOR,
         retransmit,
-        EngineConfig::default(),
+        without_reconciliation(),
     )
     .map_err(|e| e.to_string())?;
     let params = link(loss);

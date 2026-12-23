@@ -25,6 +25,7 @@ const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
+    config.sync_period = Millis(u64::MAX);
     configure(&mut config);
     let mut engine = Engine::with_access(
         MemStore::new(),

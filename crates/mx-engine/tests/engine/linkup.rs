@@ -11,7 +11,7 @@ use mx_store_mem::MemStore;
 
 use crate::support::{
     enrolment_op, host, name, read_sent, read_sent_all, registry_enrolling, sealed, set, signer,
-    state_at, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    state_at, without_sync, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -253,8 +253,8 @@ fn two_nodes_with_identical_registries_exchange_only_the_fingerprint() {
         b_fingerprint,
     );
     let second = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fingerprint);
-    assert_eq!(first, Output::default());
-    assert_eq!(second, Output::default());
+    assert_eq!(without_sync(first), Output::default());
+    assert_eq!(without_sync(second), Output::default());
 }
 
 fn tick(engine: &mut TestEngine, at: u64) -> Output {
@@ -534,7 +534,7 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
         NodeId(signer(PEER_SEED).public_key().0),
         fingerprint.clone(),
     );
-    assert_eq!(released, Output::default());
+    assert_eq!(without_sync(released), Output::default());
     assert_eq!(engine.next_deadline(), None);
     let again = deliver(
         &mut engine,
@@ -644,7 +644,7 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
 
     // B reçoit l'empreinte de A et sort d'amorçage ; B -> A est perdu.
     let b_released = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone());
-    assert_eq!(b_released, Output::default());
+    assert_eq!(without_sync(b_released), Output::default());
     assert_eq!(b.next_deadline(), None);
 
     // A arme puis émet sa première relance d'empreinte.
@@ -664,7 +664,7 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
         NodeId(guardian.public_key().0),
         b_reply_frames[0].clone(),
     );
-    assert_eq!(a_released, Output::default());
+    assert_eq!(without_sync(a_released), Output::default());
 
     // A peut maintenant réémettre son opération vers B et obtenir l'accusé de garde.
     let retransmit_at = a.next_deadline().expect("échéance de réémission");
@@ -803,17 +803,32 @@ fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count(
     let a_fp = fingerprint_frame(&a_up, LINK);
     let b_fp = fingerprint_frame(&b_up, LINK);
     assert_eq!(
-        deliver(&mut b, CLOSED, NodeId(author.public_key().0), a_fp.clone()),
+        without_sync(deliver(
+            &mut b,
+            CLOSED,
+            NodeId(author.public_key().0),
+            a_fp.clone()
+        )),
         Output::default()
     );
 
     // Les deux nœuds sortent normalement d'amorçage.
     assert_eq!(
-        deliver(&mut a, LINK, NodeId(peer.public_key().0), b_fp.clone()),
+        without_sync(deliver(
+            &mut a,
+            LINK,
+            NodeId(peer.public_key().0),
+            b_fp.clone()
+        )),
         Output::default()
     );
     assert_eq!(
-        deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone()),
+        without_sync(deliver(
+            &mut b,
+            LINK,
+            NodeId(author.public_key().0),
+            a_fp.clone()
+        )),
         Output::default()
     );
 
@@ -857,7 +872,12 @@ fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count(
         .expect("LinkUp");
     let _ = fingerprint_frame(&b_reup, LINK);
     assert_eq!(
-        deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone()),
+        without_sync(deliver(
+            &mut b,
+            LINK,
+            NodeId(author.public_key().0),
+            a_fp.clone()
+        )),
         Output::default()
     );
     let after_reset = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp);
@@ -912,6 +932,23 @@ impl mx_ports::Store for NoScanStore {
 
     fn missing_parents(&self) -> Result<Vec<mx_core::OpId>, mx_ports::StoreError> {
         self.inner.missing_parents()
+    }
+
+    fn sync_keys_by_priority(
+        &self,
+        priority: Priority,
+        after: Option<&mx_ports::SyncKey>,
+        limit: usize,
+    ) -> Result<Vec<mx_ports::SyncKey>, mx_ports::StoreError> {
+        self.inner.sync_keys_by_priority(priority, after, limit)
+    }
+
+    fn sync_digest(
+        &self,
+        range: mx_ports::SyncRange,
+        priority: Priority,
+    ) -> Result<mx_ports::SyncDigest, mx_ports::StoreError> {
+        self.inner.sync_digest(range, priority)
     }
 
     fn sync_keys(

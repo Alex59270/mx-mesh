@@ -1,7 +1,9 @@
 use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
-use mx_core::{EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, UnixMillis, VerifiedOp};
+use mx_core::{
+    EntityName, Hlc, Millis, OpId, Operation, ParentPrefix, Priority, UnixMillis, VerifiedOp,
+};
 use mx_crypto::{compress, op_id, open, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
@@ -116,6 +118,7 @@ fn request_sequences(frames: &[Frame]) -> Vec<Vec<ParentPrefix>> {
 
 fn engine_with_links(configure: impl FnOnce(&mut EngineConfig), links: &[LinkId]) -> TestEngine {
     let mut config = EngineConfig::default();
+    config.sync_period = Millis(u64::MAX);
     configure(&mut config);
     let mut engine = Engine::with_access(
         MemStore::new(),

@@ -8,9 +8,10 @@ use mx_core::{
     ParentPrefix, Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
-use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, HostTime, LinkId};
+use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, HostTime, LinkId, Output};
 use mx_ports::{
-    AccessPolicy, CustodyPolicy, Frame, Inserted, Scheduler, Signer, Store, StoreError, SyncKey,
+    AccessPolicy, CustodyPolicy, Frame, Inserted, Reconciler, Scheduler, Signer, Store, StoreError,
+    SyncKey,
 };
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
@@ -25,6 +26,18 @@ pub(crate) fn host(unix: UnixMillis) -> HostTime {
     HostTime::new(unix, Millis(unix.0))
 }
 
+/// `output` sans les messages de réconciliation que l'ouverture d'un lien déclenche : les
+/// tests de `reconcile.rs` les couvrent, les autres portent sur autre chose.
+pub(crate) fn without_sync(mut output: Output) -> Output {
+    output.actions.retain(|action| {
+        !matches!(
+            action,
+            Action::Send { frame, .. } if matches!(decode_frame(frame), Ok(FrameBody::Sync(_)))
+        )
+    });
+    output
+}
+
 pub(crate) fn signer(seed: [u8; 32]) -> Ed25519Signer {
     Ed25519Signer::from_seed(seed)
 }
@@ -37,8 +50,9 @@ pub(crate) fn open_link<
     A: AccessPolicy,
     Q: Scheduler + Clone,
     C: CustodyPolicy,
+    R: Reconciler,
 >(
-    engine: &mut Engine<S, G, A, Q, C>,
+    engine: &mut Engine<S, G, A, Q, C, R>,
     link: LinkId,
 ) {
     open_link_at(
@@ -56,8 +70,9 @@ pub(crate) fn open_link_at<
     A: AccessPolicy,
     Q: Scheduler + Clone,
     C: CustodyPolicy,
+    R: Reconciler,
 >(
-    engine: &mut Engine<S, G, A, Q, C>,
+    engine: &mut Engine<S, G, A, Q, C, R>,
     link: LinkId,
     peer: NodeId,
     now: UnixMillis,
@@ -416,7 +431,8 @@ impl Resolver for Observer<'_> {
     }
 }
 
-/// Ce qu'une trame émise porte : la forme, et l'opération une fois ouverte.
+/// Ce qu'une trame émise porte : la forme, et l'opération une fois ouverte. Les messages de
+/// réconciliation ne sont pas des opérations : `read_sent_all` les ignore.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Sent {
     Canonical(Operation),
@@ -442,8 +458,10 @@ pub(crate) fn read_sent_all(frame: &Frame, observer: &Observer<'_>) -> Vec<Sent>
     match decode_frame(frame).expect("trame valide") {
         FrameBody::Composite(items) => items
             .into_iter()
+            .filter(|item| !matches!(item, FrameBody::Sync(_)))
             .map(|item| read_sent_body(item, observer))
             .collect(),
+        FrameBody::Sync(_) => Vec::new(),
         body => vec![read_sent_body(body, observer)],
     }
 }
