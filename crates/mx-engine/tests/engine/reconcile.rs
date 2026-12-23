@@ -1116,3 +1116,23 @@ fn the_traffic_of_an_operation_held_on_one_side_only_is_bounded_over_an_hour() {
     assert!(spaced <= 80, "{spaced} messages en une heure");
     assert!(spaced * 8 < baseline, "{spaced} messages contre {baseline}");
 }
+
+#[test]
+fn an_operation_left_out_for_lack_of_room_is_sent_by_a_later_reconciliation() {
+    let mut a = node(A_SEED, RangeReconciler::default());
+    let mut b = node(B_SEED, RangeReconciler::default());
+    a.set_link_frame_budget(LINK, FrameBudget(1_200));
+    write_bytes(&mut a, FIRST, Priority::Flash, &[7; 400], NOW);
+    write(&mut a, SECOND, Priority::Flash, 9, NOW);
+    a.set_link_frame_budget(LINK, FrameBudget(240));
+
+    link_up(&mut a, &mut b, NOW);
+    assert_eq!(ids(&b).len(), 1, "seule l'opération qui tient est arrivée");
+    assert_ne!(ids(&a), ids(&b));
+
+    a.set_link_frame_budget(LINK, FrameBudget(1_200));
+    tick_both(&mut a, &mut b, at(DEFAULT_SYNC_PERIOD.0));
+
+    assert_eq!(ids(&a).len(), 2);
+    assert_eq!(ids(&a), ids(&b));
+}

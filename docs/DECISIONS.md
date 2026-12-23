@@ -4479,6 +4479,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - le moteur ne voit ni le rôle ni l'identifiant de session : une session ouverte par le pair sur
     le même lien est comptée avec la nôtre. Une fin de session du pair peut donc en masquer
     l'interruption de la nôtre ; l'effet est un doublement tardif, jamais un trafic plus dense.
+  - toute opération mise en file d'envoi rend la session utile, même si le pair la refuse ensuite
+    (signature, droits, horloge) : un écart « refusé » côté émetteur n'espace donc jamais ; seule
+    la vue du côté qui ne reçoit rien (opération à demander, jamais insérée) double sa période.
+    Limite assumée, comportement inchangé.
 - **Alternatives écartées** : jugement à la fin de la session (une demande d'opérations n'a de
   réponse qu'après elle) ; arrêt définitif des réconciliations d'un lien (une écriture ou une
   reconnexion doit les rouvrir) ; période fixe plus longue (pénalise les liens sains).
