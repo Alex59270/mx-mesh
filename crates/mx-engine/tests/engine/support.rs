@@ -4,11 +4,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use mx_core::{
-    AuthorFingerprint, EntityName, EntityPrefix, Envelope, Hlc, NodeId, OpId, Operation,
+    AuthorFingerprint, EntityName, EntityPrefix, Envelope, Hlc, Millis, NodeId, OpId, Operation,
     ParentPrefix, Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
-use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, LinkId};
+use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, HostTime, LinkId};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, Frame, Inserted, Scheduler, Signer, Store, StoreError, SyncKey,
 };
@@ -19,6 +19,11 @@ pub(crate) const REFERENCE_SEED: [u8; 32] = [0x07; 32];
 pub(crate) const REFERENCE_NAME: &str = "/t1/c42/obs/track/7f3a";
 pub(crate) const REFERENCE_HLC: u64 = 0x019b_76da_a800_0000;
 pub(crate) const ADMIN_SEED: [u8; 32] = [0xa1; 32];
+
+/// Instant de l'hôte dont le temps Unix et le temps monotone valent tous deux `unix`.
+pub(crate) fn host(unix: UnixMillis) -> HostTime {
+    HostTime::new(unix, Millis(unix.0))
+}
 
 pub(crate) fn signer(seed: [u8; 32]) -> Ed25519Signer {
     Ed25519Signer::from_seed(seed)
@@ -36,7 +41,12 @@ pub(crate) fn open_link<
     engine: &mut Engine<S, G, A, Q, C>,
     link: LinkId,
 ) {
-    open_link_at(engine, link, NodeId([0; 32]), UnixMillis(0));
+    open_link_at(
+        engine,
+        link,
+        NodeId([0; 32]),
+        UnixMillis(REFERENCE_HLC >> 16),
+    );
 }
 
 /// Comme [`open_link`], à l'instant `now` et depuis le voisin `peer`.
@@ -52,7 +62,12 @@ pub(crate) fn open_link_at<
     peer: NodeId,
     now: UnixMillis,
 ) {
-    let output = engine.handle(Event::LinkUp { link, now }).expect("LinkUp");
+    let output = engine
+        .handle(Event::LinkUp {
+            link,
+            now: host(now),
+        })
+        .expect("LinkUp");
     let [Action::Send { to, frame }] = output.actions.as_slice() else {
         panic!(
             "une trame d'empreinte attendue au LinkUp, obtenu {:?}",
@@ -69,7 +84,7 @@ pub(crate) fn open_link_at<
             from: link,
             peer,
             frame: frame.clone(),
-            now,
+            now: host(now),
         })
         .expect("empreinte identique du voisin");
 }

@@ -16,8 +16,8 @@ use mx_ports::{EntityUpdate, Inserted, LocalWrite, Signer, Store, StoreError, Sy
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at, ADMIN_SEED,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at,
+    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -68,18 +68,13 @@ fn receive<S: Store>(
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
 
 fn tick<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>) -> Output {
-    engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("tick")
+    engine.handle(Event::Tick { now: host(NOW) }).expect("tick")
 }
 
 fn revoke<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>, horizon: u64) -> Output {
@@ -539,10 +534,7 @@ fn a_store_error_on_the_page_keeps_the_cursor_for_the_next_tick() {
 
     fail_page.set(true);
     let error = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect_err("la page échoue");
     assert!(matches!(error, EngineError::Store(StoreError::Corrupted)));
     assert_eq!(engine.awaiting_recalc(), 3);
@@ -579,10 +571,7 @@ fn a_store_error_while_recalculating_an_entity_keeps_the_cursor_intact() {
 
     *fail_entity.borrow_mut() = Some(name(&track(1)));
     let error = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect_err("le stockage échoue");
     assert!(matches!(error, EngineError::Store(StoreError::Corrupted)));
     assert_eq!(engine.awaiting_recalc(), 5);
@@ -707,7 +696,7 @@ fn a_local_write_on_a_waiting_entity_recalculates_it_first() {
                 priority: Priority::Routine,
                 payload: set(b"mine"),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture");
     let published = publications(&output);
@@ -729,7 +718,7 @@ fn a_revoked_write_is_not_relayed_while_its_entity_waits() {
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame: encode_parents_request_frame(&request, 200).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     assert_eq!(output.actions, Vec::new());

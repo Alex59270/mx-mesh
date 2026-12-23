@@ -8,14 +8,14 @@ use mx_crypto::{
 };
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, Ingestion, LinkId, MissingData,
-    NameHint, Output, ParentsRequest, Refusal, RetryLimit,
+    Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, HostTime, Ingestion, LinkId,
+    MissingData, NameHint, Output, ParentsRequest, Refusal, RetryLimit,
 };
 use mx_ports::{EntityUpdate, Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, obs_at, open_link, registry_enrolling, sealed, set_value, signer, state_at,
+    enrolment_op, host, obs_at, open_link, registry_enrolling, sealed, set_value, signer, state_at,
     stored, FlakyStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -79,7 +79,7 @@ fn deliver(engine: &mut TestEngine, frame: Frame) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: ORIGIN,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -87,8 +87,7 @@ fn deliver(engine: &mut TestEngine, frame: Frame) -> Output {
 fn tick(engine: &mut TestEngine, at: u64) -> Output {
     engine
         .handle(Event::Tick {
-            now: UnixMillis(at),
-            monotonic: Millis(at),
+            now: HostTime::new(UnixMillis(at), Millis(at)),
         })
         .expect("tic")
 }
@@ -475,7 +474,7 @@ fn asked(engine: &mut TestEngine, entity: &str) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(3),
             frame: name_request(entity),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("demande")
 }
@@ -544,7 +543,7 @@ fn the_answer_to_a_name_request_unblocks_the_frame_that_carried_the_short_name()
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(3),
             frame: request.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("demande");
     let [Action::Send { frame, .. }] = reply.actions.as_slice() else {
@@ -597,7 +596,7 @@ fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
         peer: mx_core::NodeId([0; 32]),
         from: ORIGIN,
         frame: form_3(&state(1, vec![OpId([1; 32])])),
-        now: NOW,
+        now: host(NOW),
     });
     assert!(waiting.is_ok());
     scan_fails.set(true);
@@ -612,7 +611,7 @@ fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
             peer: mx_core::NodeId([0; 32]),
             from: ORIGIN,
             frame: form_0(&order, REFERENCE_SEED),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("aucune relecture du journal");
     assert!(matches!(

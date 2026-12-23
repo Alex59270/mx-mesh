@@ -13,8 +13,8 @@ use mx_core::{
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{
-    decode_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBody, Ingestion, LinkId,
-    Output,
+    decode_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBody, HostTime, Ingestion,
+    LinkId, Output,
 };
 use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer};
 use mx_registry::{Registry, RegistryConfig, RegistryError, RegistryFingerprint};
@@ -365,6 +365,10 @@ pub struct Simulation {
     nodes: Vec<Node>,
     wires: Vec<Wire>,
     trace: Vec<TraceEntry>,
+}
+
+fn host_time(now: UnixMillis) -> HostTime {
+    HostTime::new(now, Millis(now.0))
 }
 
 fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
@@ -784,8 +788,20 @@ impl Simulation {
         self.attach(a, link_a, b, link_b, params);
         self.attach(b, link_b, a, link_a, params);
         let now = self.now;
-        self.apply(a, Event::LinkUp { link: link_a, now })?;
-        self.apply(b, Event::LinkUp { link: link_b, now })?;
+        self.apply(
+            a,
+            Event::LinkUp {
+                link: link_a,
+                now: host_time(now),
+            },
+        )?;
+        self.apply(
+            b,
+            Event::LinkUp {
+                link: link_b,
+                now: host_time(now),
+            },
+        )?;
         Ok(())
     }
 
@@ -835,8 +851,20 @@ impl Simulation {
             wire.link = Some(SimLink::new(params));
         }
         let now = self.now;
-        self.apply(a, Event::LinkUp { link: link_a, now })?;
-        self.apply(b, Event::LinkUp { link: link_b, now })?;
+        self.apply(
+            a,
+            Event::LinkUp {
+                link: link_a,
+                now: host_time(now),
+            },
+        )?;
+        self.apply(
+            b,
+            Event::LinkUp {
+                link: link_b,
+                now: host_time(now),
+            },
+        )?;
         Ok(())
     }
 
@@ -913,12 +941,17 @@ impl Simulation {
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
         let now = self.now;
-        self.apply(node, Event::LocalWrite { write, now })?;
+        self.apply(
+            node,
+            Event::LocalWrite {
+                write,
+                now: host_time(now),
+            },
+        )?;
         self.apply(
             node,
             Event::Tick {
-                now,
-                monotonic: Millis(now.0),
+                now: host_time(now),
             },
         )
     }
@@ -1067,7 +1100,7 @@ impl Simulation {
                 from: link,
                 peer,
                 frame,
-                now,
+                now: host_time(now),
             },
         )
     }
@@ -1086,8 +1119,7 @@ impl Simulation {
         self.apply(
             node,
             Event::Tick {
-                now,
-                monotonic: Millis(now.0),
+                now: host_time(now),
             },
         )
     }
@@ -1196,7 +1228,7 @@ impl Simulation {
                     from: link,
                     peer,
                     frame,
-                    now: self.now,
+                    now: host_time(self.now),
                 };
                 self.apply(node, event)?;
             }

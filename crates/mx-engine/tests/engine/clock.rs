@@ -9,7 +9,7 @@ use mx_ports::{LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at, stored,
+    host, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at, stored,
     ADMIN_SEED, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
@@ -48,7 +48,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame: encode_envelope_frame(&sealed(op, seed), 400).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -80,7 +80,7 @@ fn local_write(engine: &mut TestEngine, entity: &str) -> Output {
                 priority: Priority::Routine,
                 payload: set(&[1]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale")
 }

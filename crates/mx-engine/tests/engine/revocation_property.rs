@@ -12,7 +12,7 @@ use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
 use crate::support::{
-    name, registry_enrolling, revocation_op, sealed, signer, ADMIN_SEED, REFERENCE_HLC,
+    host, name, registry_enrolling, revocation_op, sealed, signer, ADMIN_SEED, REFERENCE_HLC,
     REFERENCE_SEED,
 };
 
@@ -203,7 +203,7 @@ fn host_view(
                 peer: mx_core::NodeId([0; 32]),
                 from: FROM,
                 frame,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("réception");
         if let Some(bound) = bound {
@@ -212,24 +212,14 @@ fn host_view(
         apply_to_view(&mut view, output.actions);
         if let Some(budget) = budget {
             for _ in 0..ticks.next().copied().unwrap_or(0) {
-                let output = engine
-                    .handle(Event::Tick {
-                        now: NOW,
-                        monotonic: mx_core::Millis(NOW.0),
-                    })
-                    .expect("tick");
+                let output = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
                 assert!(output.actions.len() <= budget);
                 apply_to_view(&mut view, output.actions);
             }
         }
     }
     for _ in 0..2 {
-        let output = engine
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: mx_core::Millis(NOW.0),
-            })
-            .expect("tick");
+        let output = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
         apply_to_view(&mut view, output.actions);
     }
     assert_eq!(engine.awaiting_recalc(), 0);

@@ -12,7 +12,7 @@ use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    acl_retraction_op, name, open_link, read_sent, registry_enrolling, registry_with_grants,
+    acl_retraction_op, host, name, open_link, read_sent, registry_enrolling, registry_with_grants,
     sealed, signer, state_at, stored, Observer, Sent, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -53,15 +53,10 @@ fn write(engine: &mut TestEngine, entity: &str, payload_len: usize) -> Output {
                 priority: Priority::Routine,
                 payload: vec![7; payload_len],
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture");
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     output
@@ -154,12 +149,7 @@ fn an_operation_beyond_a_link_budget_is_sent_on_the_large_link_and_skipped_on_th
         .any(|action| matches!(action, Action::NoLinkFits(_))));
     assert_eq!(stored(engine.store()), 1);
 
-    let later = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let later = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     assert!(later.actions.is_empty());
     assert_eq!(engine.next_deadline(), None);
 }
@@ -207,7 +197,7 @@ fn a_write_beyond_every_budget_the_node_can_use_is_refused_and_stores_nothing() 
             priority: Priority::Routine,
             payload: vec![7; 1_200],
         },
-        now: NOW,
+        now: host(NOW),
     });
     assert!(matches!(
         result,
@@ -225,7 +215,7 @@ fn the_registry_fingerprint_of_a_link_up_is_checked_against_the_link_budget() {
     engine.set_link_frame_budget(SMALL, FrameBudget(10));
     let result = engine.handle(Event::LinkUp {
         link: SMALL,
-        now: NOW,
+        now: host(NOW),
     });
     assert!(matches!(
         result,
@@ -249,7 +239,7 @@ fn holder_of_a_large_op() -> (TestEngine, Operation) {
             peer: NodeId([0; 32]),
             from: LARGE,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     assert!(matches!(
@@ -268,7 +258,7 @@ fn ask_by_prefix(engine: &mut TestEngine, from: LinkId, op: &Operation) -> Outpu
             peer: NodeId([0; 32]),
             from,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("demande")
 }
@@ -296,7 +286,7 @@ fn ask_name(engine: &mut TestEngine, from: LinkId, entity: &str) -> Output {
             peer: NodeId([0; 32]),
             from,
             frame: name_request(entity),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("demande")
 }
@@ -358,7 +348,7 @@ fn a_name_hint_inherits_the_highest_priority_of_the_entity_and_leaves_first() {
                 peer: NodeId([0; 32]),
                 from: LARGE,
                 frame,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("réception");
     }
@@ -372,7 +362,7 @@ fn a_name_hint_inherits_the_highest_priority_of_the_entity_and_leaves_first() {
             peer: NodeId([0; 32]),
             from: LARGE,
             frame: encode_parents_request_frame(&request, 200).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("demande");
     let [Action::Send { frame, .. }] = output.actions.as_slice() else {
@@ -411,13 +401,13 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
     let up_sender = sender
         .handle(Event::LinkUp {
             link: SMALL,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let up_receiver = receiver
         .handle(Event::LinkUp {
             link: SMALL,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     for (engine, peer, output) in [
@@ -432,7 +422,7 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
                 from: SMALL,
                 peer,
                 frame: frame.clone(),
-                now: NOW,
+                now: host(NOW),
             })
             .expect("empreinte");
     }
@@ -457,19 +447,14 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
                 priority: Priority::Flash,
                 payload,
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture");
     let [Ingestion::Inserted(retraction_id)] = written.ingestions.as_slice() else {
         panic!("insertion attendue, obtenu {written:?}");
     };
     let retraction_id = *retraction_id;
-    let tick = sender
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = sender.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     let mut sent = written.actions;
     sent.extend(tick.actions);
     let [Action::Send { frame, .. }] = sent.as_slice() else {
@@ -482,7 +467,7 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
             from: SMALL,
             peer: sender_node,
             frame: frame.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     assert!(matches!(
@@ -498,7 +483,7 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
             from: SMALL,
             peer: receiver_node,
             frame: request.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("demande");
     let [Action::Send { frame: hint, .. }] = answer.actions.as_slice() else {
@@ -512,7 +497,7 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
             from: SMALL,
             peer: sender_node,
             frame: hint.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("indice");
     assert_eq!(

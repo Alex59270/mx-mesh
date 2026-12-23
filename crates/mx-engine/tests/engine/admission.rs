@@ -5,14 +5,14 @@ use mx_core::{Millis, OpId, Operation, UnixMillis};
 use mx_crypto::{author_fingerprint, op_id, Ed25519Signer, ResolveError};
 use mx_engine::{
     encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame, Action,
-    ClockDriftMs, ClockPullMs, Engine, EngineConfig, Event, FrameBudget, Ingestion, LinkId, Output,
-    ParentsRequest, Refusal, ResolutionTries, RetryLimit, VerifsPerTick,
+    ClockDriftMs, ClockPullMs, Engine, EngineConfig, Event, FrameBudget, HostTime, Ingestion,
+    LinkId, Output, ParentsRequest, Refusal, ResolutionTries, RetryLimit, VerifsPerTick,
 };
 use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored, REFERENCE_HLC,
+    host, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored, REFERENCE_HLC,
     REFERENCE_SEED,
 };
 
@@ -84,7 +84,7 @@ fn deliver_from(engine: &mut TestEngine, from: LinkId, frame: Frame) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -92,8 +92,7 @@ fn deliver_from(engine: &mut TestEngine, from: LinkId, frame: Frame) -> Output {
 fn tick(engine: &mut TestEngine, at: u64) -> Output {
     engine
         .handle(Event::Tick {
-            now: UnixMillis(at),
-            monotonic: Millis(at),
+            now: HostTime::new(UnixMillis(at), Millis(at)),
         })
         .expect("tic")
 }

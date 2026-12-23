@@ -9,8 +9,8 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, revocation_op, sealed, signer, state_at, stored, ADMIN_SEED,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, obs_at, registry_enrolling, revocation_op, sealed, signer, state_at, stored,
+    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -46,7 +46,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -223,7 +223,7 @@ fn a_local_revocation_publishes_the_recomputed_state_in_its_own_event() {
                 priority: Priority::Flash,
                 payload: op.payload().to_vec(),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture");
     assert!(output

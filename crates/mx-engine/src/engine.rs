@@ -27,7 +27,7 @@ use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
-use crate::clock_guard::{ClockFault, ClockGuard, ClockGuardConfig};
+use crate::clock_guard::{ClockFault, ClockGuard, ClockGuardConfig, HostTime};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
 use crate::frame::{
@@ -114,6 +114,9 @@ pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
 /// Durée par défaut sans opération reçue ni écrite au bout de laquelle une entité est marquée
 /// inactive dans le dictionnaire de noms (5 minutes).
 pub const DEFAULT_ENTITY_INACTIVITY: Millis = Millis(300_000);
+
+/// Défauts d'horloge retenus quand les événements qui les ont constatés échouent : 4.
+pub const MAX_PENDING_CLOCK_FAULTS: usize = 4;
 
 /// Avance maximale, en millisecondes, de l'HLC d'une `obs` reçue sur le temps de l'événement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -309,13 +312,14 @@ impl EngineConfig {
     }
 }
 
-/// Ce que l'appelant remet au moteur. `now` est le temps physique de l'appelant.
+/// Ce que l'appelant remet au moteur. `now` est l'instant de l'hôte : le temps Unix et le temps
+/// monotone, lus ensemble.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
     LocalWrite {
         write: LocalWrite,
-        now: UnixMillis,
+        now: HostTime,
     },
     /// `from` est le lien d'où la trame est arrivée ; `peer` est le voisin qui l'a émise,
     /// tel que l'annonce le transport.
@@ -323,20 +327,17 @@ pub enum Event {
         from: LinkId,
         peer: NodeId,
         frame: Frame,
-        now: UnixMillis,
+        now: HostTime,
     },
-    /// `monotonic` est le temps monotone de l'hôte à cet instant : il ne recule jamais, et sa
-    /// différence entre deux `Tick` mesure le temps écoulé sans dépendre de l'horloge murale.
     Tick {
-        now: UnixMillis,
-        monotonic: Millis,
+        now: HostTime,
     },
     /// Lien ouvert à `now`. Si le voisin du lien est inconnu (aucune trame reçue sur ce lien),
     /// `CustodyPolicy::on_link_up` n'est pas appelé et le lien n'est pas une cible de
     /// réémission tant qu'aucune trame ne l'a désigné.
     LinkUp {
         link: LinkId,
-        now: UnixMillis,
+        now: HostTime,
     },
     LinkDown {
         link: LinkId,
@@ -550,6 +551,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     clock_anomalies: BTreeMap<PublicKey, u64>,
     guard: ClockGuard,
     boot_pending: bool,
+    pending_faults: Vec<ClockFault>,
 }
 
 /// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
@@ -704,6 +706,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 config.max_clock_drift.0,
             ),
             boot_pending: true,
+            pending_faults: Vec::new(),
         }
     }
 
@@ -850,13 +853,24 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     /// [`EngineError`] pour une écriture locale impossible, une ouverture de lien dont la trame
     /// d'empreinte dépasse le budget, une panne du stockage ou un encodage de trame impossible.
     /// Une trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
+    ///
+    /// Un défaut d'horloge constaté sur un événement qui échoue n'est pas perdu : il est rendu en
+    /// tête des actions de la prochaine sortie réussie, une seule fois. Le moteur en retient
+    /// [`MAX_PENDING_CLOCK_FAULTS`] au plus ; au-delà, les plus anciens sont oubliés.
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         self.complete_boot()?;
         let (event, fault) = self.guard_clock(event);
-        let mut output = self.dispatch(event)?;
         if let Some(fault) = fault {
-            output.actions.insert(0, Action::ClockFault(fault));
+            if self.pending_faults.len() >= MAX_PENDING_CLOCK_FAULTS {
+                self.pending_faults.remove(0);
+            }
+            self.pending_faults.push(fault);
         }
+        let mut output = self.dispatch(event)?;
+        let due = core::mem::take(&mut self.pending_faults);
+        output
+            .actions
+            .splice(0..0, due.into_iter().map(Action::ClockFault));
         Ok(output)
     }
 
@@ -876,46 +890,58 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn guard_clock(&mut self, event: Event) -> (Event, Option<ClockFault>) {
         match event {
-            Event::LocalWrite { write, now } => (
-                Event::LocalWrite {
-                    write,
-                    now: self.guard.physical(now),
-                },
-                None,
-            ),
+            Event::LocalWrite { write, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LocalWrite {
+                        write,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             Event::FrameReceived {
                 from,
                 peer,
                 frame,
                 now,
-            } => (
-                Event::FrameReceived {
-                    from,
-                    peer,
-                    frame,
-                    now: self.guard.physical(now),
-                },
-                None,
-            ),
-            Event::Tick { now, monotonic } => {
-                let fault = self.guard.tick(now, monotonic, self.clock);
+            } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
                 (
-                    Event::Tick {
-                        now: self.guard.physical(now),
-                        monotonic,
+                    Event::FrameReceived {
+                        from,
+                        peer,
+                        frame,
+                        now: self.dated(now),
                     },
                     fault,
                 )
             }
-            Event::LinkUp { link, now } => (
-                Event::LinkUp {
-                    link,
-                    now: self.guard.physical(now),
-                },
-                None,
-            ),
+            Event::Tick { now } => {
+                let fault = self.guard.tick(now.unix, now.monotonic, self.clock);
+                (
+                    Event::Tick {
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
+            Event::LinkUp { link, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LinkUp {
+                        link,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             down @ Event::LinkDown { .. } => (down, None),
         }
+    }
+
+    fn dated(&self, at: HostTime) -> HostTime {
+        HostTime::new(self.guard.physical(at.unix), at.monotonic)
     }
 
     /// Vrai tant que le moteur dérive le temps physique du temps monotone parce que l'horloge
@@ -925,12 +951,11 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         self.guard.in_holdover()
     }
 
-    /// L'hôte confirme l'heure murale `now` (après NTP ou GPS), lue en même temps que le temps
-    /// monotone `monotonic` : le *holdover* prend fin et les preuves retenues sont oubliées. Vaut
-    /// aussi quand `now` précède l'HLC local : l'HLC reste monotone, seul le temps physique est
-    /// corrigé.
-    pub fn confirm_wall_clock(&mut self, now: UnixMillis, monotonic: Millis) {
-        self.guard.confirm(now, monotonic);
+    /// L'hôte confirme le temps Unix de `now` (après NTP ou GPS), lu en même temps que le temps
+    /// monotone : le *holdover* prend fin et les preuves retenues sont oubliées. Vaut aussi quand
+    /// ce temps précède l'HLC local : l'HLC reste monotone, seul le temps physique est corrigé.
+    pub fn confirm_wall_clock(&mut self, now: HostTime) {
+        self.guard.confirm(now.unix, now.monotonic);
     }
 
     /// Preuves de pairs retenues par le garde-fou d'horloge, tous sens confondus.
@@ -941,7 +966,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
-            Event::LocalWrite { write, now } => self.local_write(write, now),
+            Event::LocalWrite { write, now } => self.local_write(write, now.unix),
             Event::FrameReceived {
                 from,
                 peer,
@@ -949,10 +974,10 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 now,
             } => {
                 self.peers.insert(from, peer);
-                self.receive(from, &frame, now)
+                self.receive(from, &frame, now.unix)
             }
-            Event::Tick { now, .. } => self.tick(now),
-            Event::LinkUp { link, now } => self.bring_up(link, now),
+            Event::Tick { now } => self.tick(now.unix),
+            Event::LinkUp { link, now } => self.bring_up(link, now.unix),
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);
                 self.bootstraps.remove(&link);

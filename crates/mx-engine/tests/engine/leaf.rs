@@ -12,7 +12,7 @@ use mx_registry::RegistryFingerprint;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, open_link, read_sent_all, registry_enrolling, sealed, set, signer,
+    enrolment_op, host, name, open_link, read_sent_all, registry_enrolling, sealed, set, signer,
     state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
@@ -66,7 +66,7 @@ fn deliver(
             peer: NodeId([0; 32]),
             from: link,
             frame,
-            now,
+            now: host(now),
         })
         .expect("réception")
 }
@@ -96,18 +96,13 @@ fn ask(engine: &mut TestEngine, request: &ParentsRequest) -> Vec<Frame> {
             peer: NodeId([0; 32]),
             from: LINK,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: mx_core::Millis(NOW.0),
-            })
-            .expect("Tick");
+        let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");
@@ -154,12 +149,7 @@ fn custody_acks(local_seed: [u8; 32], author_seed: [u8; 32], config: EngineConfi
     let received = deliver(&mut engine, &state, author_seed, LINK, NOW);
     let _ = inserted(&received);
     let mut actions = received.actions;
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     actions.extend(tick.actions);
     actions
         .iter()
@@ -184,7 +174,7 @@ fn released_operations(leaf: bool) -> Vec<Operation> {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let [Action::Send { frame, .. }] = up.actions.as_slice() else {
@@ -204,7 +194,7 @@ fn released_operations(leaf: bool) -> Vec<Operation> {
                 priority: Priority::Routine,
                 payload: set(&[7]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     let _ = inserted(&written);
@@ -219,7 +209,7 @@ fn released_operations(leaf: bool) -> Vec<Operation> {
             peer: NodeId(key(G1_SEED).0),
             from: LINK,
             frame,
-            now: UnixMillis(NOW.0 + 1),
+            now: host(UnixMillis(NOW.0 + 1)),
         })
         .expect("empreinte du voisin");
     let observer = Observer {
@@ -315,16 +305,11 @@ fn a_leaf_still_emits_its_own_write_and_serves_requests_for_it() {
                 priority: Priority::Routine,
                 payload: set(&[7]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     let id = inserted(&written);
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     let frames = sends(&tick);
     assert!(
         !frames.is_empty(),

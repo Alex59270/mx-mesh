@@ -12,8 +12,8 @@ use mx_sync::RangeReconciler;
 
 use crate::hex::block;
 use crate::support::{
-    name, reference_obs, registry_enrolling, registry_enrolling_with_expiry, revocation_op, sealed,
-    verified, ADMIN_SEED, REFERENCE_NAME, REFERENCE_SEED,
+    host, name, reference_obs, registry_enrolling, registry_enrolling_with_expiry, revocation_op,
+    sealed, verified, ADMIN_SEED, REFERENCE_NAME, REFERENCE_SEED,
 };
 
 #[test]
@@ -810,7 +810,7 @@ fn a_reconciliation_frame_received_by_the_engine_has_no_effect_before_the_wiring
                 from: LinkId(1),
                 peer: NodeId([5; 32]),
                 frame,
-                now: UnixMillis(1_000),
+                now: host(UnixMillis(crate::support::REFERENCE_HLC >> 16)),
             })
             .expect("réception");
         assert_eq!(output, Output::default());
