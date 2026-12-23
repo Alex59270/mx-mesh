@@ -43,7 +43,7 @@ pub(crate) const NON_CORE: [&str; 9] = [
 /// Liste blanche des dépendances directes normales, internes et externes : exactement la
 /// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune
 /// dépendance : il ajoute sa ligne quand il déclare la première.
-const WHITELIST: [(&str, &[&str]); 9] = [
+const WHITELIST: [(&str, &[&str]); 10] = [
     ("mx-core", &["minicbor", "thiserror"]),
     ("mx-ports", &["mx-core", "thiserror"]),
     (
@@ -58,6 +58,7 @@ const WHITELIST: [(&str, &[&str]); 9] = [
     ("mx-crdt", &["mx-core", "thiserror"]),
     ("mx-sched", &["mx-core", "mx-ports", "thiserror"]),
     ("mx-custody", &["mx-core", "mx-ports", "thiserror"]),
+    ("mx-sync", &["mx-core", "mx-ports", "sha2"]),
     (
         "mx-engine",
         &[
@@ -86,11 +87,13 @@ fn whitelist(krate: &str) -> &'static [&'static str] {
 }
 
 /// Liste blanche de test : `proptest` partout, `criterion` dans `mx-crypto` seul,
-/// `mx-store-mem` dans `mx-engine` et `mx-dag` seuls.
+/// `mx-store-mem` dans `mx-engine`, `mx-dag` et `mx-sync` seuls, `negentropy` (l'oracle de la
+/// réconciliation) dans `mx-sync` seul.
 fn allowed_in_tests(krate: &str, dependency: &str) -> bool {
     dependency == "proptest"
         || (krate == "mx-crypto" && dependency == "criterion")
-        || (matches!(krate, "mx-engine" | "mx-dag") && dependency == "mx-store-mem")
+        || (matches!(krate, "mx-engine" | "mx-dag" | "mx-sync") && dependency == "mx-store-mem")
+        || (krate == "mx-sync" && dependency == "negentropy")
 }
 
 /// Liste noire, contrôlée sur l'arbre de construction complet : runtimes,
@@ -244,8 +247,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whitelist_is_d035_plus_the_journal_merge_and_engine_rows() {
-        let d035: [(&str, &str); 9] = [
+    fn whitelist_is_d035_plus_the_journal_merge_sync_and_engine_rows() {
+        let d035: [(&str, &str); 10] = [
             ("mx-core", "minicbor thiserror"),
             ("mx-ports", "mx-core thiserror"),
             ("mx-crypto", "mx-core mx-ports sha2 ed25519-dalek thiserror"),
@@ -254,6 +257,7 @@ mod tests {
             ("mx-crdt", "mx-core thiserror"),
             ("mx-sched", "mx-core mx-ports thiserror"),
             ("mx-custody", "mx-core mx-ports thiserror"),
+            ("mx-sync", "mx-core mx-ports sha2"),
             (
                 "mx-engine",
                 "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody thiserror",

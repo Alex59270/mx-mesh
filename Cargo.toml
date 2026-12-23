@@ -38,6 +38,8 @@ sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
+# Oracle de test de `mx-sync` : jamais une dépendance normale (D-066).
+negentropy = "0.5.3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -41,6 +41,7 @@ Vecteurs de référence commités (valeurs que doit retrouver toute implémentat
 | opérations de référence (graine, nom, contenu) | `crates/mx-crypto/examples/surcout/reference.rs` |
 | exemples pas à pas de ce document | annexe A ; test `crates/mx-crypto/tests/format_md.rs` |
 | trame d'enveloppe, demande de parents, accusé de garde, indice de nom, empreinte du registre | §11 ; test `crates/mx-engine/tests/engine/frame.rs` |
+| trame de réconciliation `06` | §11 ; test `crates/mx-sync/src/frame.rs` |
 
 ## 1. Conventions
 
@@ -603,7 +604,8 @@ trame ; l'en-tête de transport n'en fait pas partie.
 | `03` | accusé de garde | un accusé (ci-dessous) |
 | `04` | indice de nom | un indice (`NameHint`, ci-dessous) |
 | `05` | empreinte du registre | une empreinte (ci-dessous) |
-| `06` à `ff` | non définis | une trame de ce type est refusée |
+| `06` | message de réconciliation | un message (ci-dessous) |
+| `07` à `ff` | non définis | une trame de ce type est refusée |
 
 **Trame d'enveloppe.** `00 ‖ enveloppe`. L'étiquette consomme **1 o**, sous la réserve de
 4 o du budget de trame (D-047) : une enveloppe de 196 o tient donc dans une trame de 197 o.
@@ -806,6 +808,140 @@ l'HLC 1000, horizon 500, relu par `crates/mx-engine/tests/engine/frame.rs` et
 05                                         | type de trame : empreinte du registre
 5820                                       | bstr(32)
 a846eb3833423f385a4e35df0492721a198f61ca054e4e60b15e070ed3a7e975 | empreinte du registre avec révocation
+```
+
+**Trame de réconciliation** (`06`, D-056, D-066, D-181). Elle porte un message de
+réconciliation par plages entre deux pairs : `06 ‖ message`, où le message est la valeur CBOR
+canonique (§2.1) `array(3)` : `[session, drapeaux, plages]`. Le type `06` est l'étiquette de la
+trame seule et celle de l'élément dans une trame composite. La trame entière, étiquette
+comprise, ne dépasse jamais le budget de trame.
+
+| # | Champ | Type CBOR | Règle |
+|---|---|---|---|
+| 0 | session | `uint` | de 0 à 2³² − 1 ; choisie par l'initiateur, recopiée par le répondeur |
+| 1 | drapeaux | `uint` | bit 0 : passe (0 `Flash`, 1 `Immediate` et `Routine`) ; bit 1 : émetteur (0 initiateur, 1 répondeur) ; bit 2 : empreintes de 8 o (0 : 16 o) ; les autres bits valent 0 |
+| 2 | plages | `array` de 0 à 255 entrées | ci-dessous |
+
+La réconciliation porte sur les opérations applicatives du journal : celles de la cellule `_mx`
+n'y figurent pas, le registre se synchronise par la trame `05` (D-171). Elle se fait en deux
+passes : la passe 0 réconcilie les opérations de priorité `Flash`, la passe 1 celles de
+priorité `Immediate` et `Routine`, ensemble. Un message ne mêle jamais deux passes.
+
+**Position.** Les opérations sont rangées par HLC (§2.4) puis par `OpId` : la position d'une
+opération est l'entier gros-boutiste de 40 o `HLC (8 o) ‖ OpId (32 o)`.
+
+**Plages.** Une entrée est un `array(2)` `[borne, corps]`. La borne est la borne supérieure,
+exclue, de la plage ; la plage commence à la borne de l'entrée précédente, ou à la position 0
+pour la première. La borne est `null` (jusqu'à la fin de l'espace) ou un `array(2)`
+`[hlc, préfixe]` : `hlc` est un `uint` et `préfixe` un `bstr` de 0 à 32 o qui ne se termine pas
+par `00` ; la position est `hlc ‖ préfixe`, complétée de zéros à 40 o. Les bornes sont
+strictement croissantes, la première est supérieure à la position 0, et `null` ne peut figurer
+qu'en dernière entrée. Au-delà de la dernière borne, les deux ensembles sont réputés égaux : un
+message sans entrée signifie « tout est égal ».
+
+Le corps de l'entrée est l'un des trois :
+
+| Corps | Type CBOR | Sens |
+|---|---|---|
+| égal | `uint` 0 | l'émetteur tient les deux ensembles de la plage pour égaux |
+| empreinte | `bstr` de 16 o (8 o si le bit 2 est posé) | empreinte de la plage de l'émetteur |
+| liste | `array` de `bstr(32)` | tous les `OpId` de la plage de l'émetteur, **strictement croissants** (ordre des octets) |
+
+L'**empreinte** d'une plage de `n` opérations est `SHA-256(somme ‖ n)` tronqué à 16 ou 8 o :
+`somme` est la somme, modulo 2²⁵⁶, des `OpId` lus petit-boutiste (32 o petit-boutiste) et `n`
+un entier de base 128 gros-boutiste, le bit de poids fort de chaque octet sauf le dernier étant
+posé (`0` pour 0, `81 00` pour 128). C'est l'empreinte de `negentropy` : aucun contexte de
+séparation de domaine n'y est ajouté (§4.1).
+
+**Échange.** L'initiateur ouvre la passe 0 par une entrée `null` couvrant tout l'espace : une
+liste si sa plage est assez petite, sinon son empreinte. Le répondeur ne garde aucun état : il
+répond à chaque message, même vide, par un message de même session et de même passe, dont le
+bit 1 est posé. Pour chaque entrée reçue, il applique la première règle qui convient :
+
+1. corps « égal » : il répond « égal » ;
+2. empreinte : si la sienne est identique, « égal » ; sinon il traite la plage comme une
+   plage à éclaircir (règle 4) ;
+3. liste : si sa plage tient dans son plafond de travail, il compare les deux listes, répond
+   « égal », et en déduit les `OpId` qu'il doit envoyer (les siens, absents de la liste) et
+   demander (ceux de la liste qu'il n'a pas) ; sinon il traite la plage comme une plage à
+   éclaircir ;
+4. plage à éclaircir : si elle compte au plus `(budget − 80) / 34` identifiants (au moins un),
+   il répond par sa liste ; sinon il la coupe en 16 parts de largeur voisine, ou en 2 si elle
+   est trop étroite pour 16, et répond pour chaque part par sa liste si elle est assez
+   petite, sinon par son empreinte. Les bornes des parts sont arrondies à la forme la plus
+   courte qui reste après la précédente ; une plage sans borne supérieure se coupe entre sa
+   première clé et son plus grand HLC, que le répondeur trouve par dichotomie sur les
+   empreintes.
+
+Les entrées « égal » consécutives, et les listes vides consécutives, se fusionnent en une seule
+entrée. Les « égal » de fin de message sont omis. Si le budget de trame ne laisse plus la place
+d'une entrée, ou si le plafond de travail est atteint, le message se termine par une entrée
+`null` portant l'empreinte du reste de l'espace, depuis la dernière borne écrite ; l'autre pair
+reprend la réconciliation de ce reste. Une liste qui ne tient pas est coupée à la dernière clé
+qui tient : la borne de la plage écrite est cette clé, et le reste suit dans l'entrée `null`.
+Le message d'un pair ne dépasse jamais le budget de trame de ce pair ; un budget inférieur à
+160 o est servi comme s'il valait 160 o. Le plafond de travail borne, par message reçu, le nombre
+d'appels au journal et d'éléments lus ; le répondeur ne parcourt jamais le journal entier.
+
+L'initiateur applique les mêmes règles aux réponses. Un message du répondeur dont le traitement
+ne produit aucune entrée termine la passe : l'initiateur ouvre alors la passe 1 sous la même
+session, puis, la passe 1 terminée, referme la session. Chaque pair rend les opérations à
+envoyer et à demander qu'il a déduites des listes qu'il a comparées ; la réunion de ce que
+déduisent les deux pairs est la différence exacte des deux ensembles.
+
+**Ligne de base `NaiveHeads`.** Elle emploie la même trame : l'initiateur envoie, passe après
+passe, des entrées « égal » puis liste couvrant ses identifiants par tranches ordonnées qui
+remplissent le budget, et attend l'acquittement du répondeur avant la tranche suivante.
+
+Refusées : une trame `06` sans message ou suivie d'un octet de trop ; une valeur non canonique ;
+une session au-delà de 2³² − 1 ; un drapeau inconnu ; plus de 255 entrées ; une entrée qui n'est
+pas un `array(2)` ; une borne d'une autre forme que `null` ou `[uint, bstr]`, un préfixe de plus
+de 32 o ou terminé par `00`, des bornes qui ne croissent pas strictement ou une borne `null`
+suivie d'une entrée ; une empreinte d'une longueur différente de celle des drapeaux ; un
+identifiant de longueur différente de 32 o ou des identifiants qui ne croissent pas
+strictement.
+
+Vecteur, relu par `crates/mx-sync/src/frame.rs` : l'ouverture de la passe 0 de la session 1 par
+une empreinte de 16 o (24 o).
+
+```hex trame-synchro-ouverture
+06                                         | type de trame : réconciliation
+83                                         | message : array(3)
+01                                         | session 1
+00                                         | drapeaux : passe 0, initiateur, empreintes de 16 o
+81                                         | plages : array(1)
+82 f6                                      | entrée : borne null (fin de l'espace)
+50 1fd4247443c9440cb3c48c2885193719        | corps : empreinte de 16 o
+```
+
+Vecteur, relu par `crates/mx-sync/src/frame.rs` : une réponse du répondeur, session 300, passe 1,
+empreintes de 8 o, avec une plage égale, une liste de deux identifiants et le reste de l'espace.
+
+```hex trame-synchro-reponse
+06                                         | type de trame : réconciliation
+83                                         | message : array(3)
+19 012c                                    | session 300
+07                                         | drapeaux : passe 1, répondeur, empreintes de 8 o
+83                                         | plages : array(3)
+82 82 1b 019b76daa8000000 41 11            | borne : HLC et préfixe `11`
+00                                         | corps : égal
+82 82 1b 019b76daa8001000 40               | borne : HLC, préfixe vide
+82                                         | corps : liste de deux identifiants
+5820 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | identifiant 1
+5820 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb | identifiant 2
+82 f6                                      | dernière entrée : borne null
+48 0102030405060708                        | corps : empreinte de 8 o
+```
+
+Vecteur, relu par `crates/mx-sync/src/frame.rs` : l'acquittement qui termine la passe 0 de la
+session 1.
+
+```hex trame-synchro-fin
+06                                         | type de trame : réconciliation
+83                                         | message : array(3)
+01                                         | session 1
+02                                         | drapeaux : passe 0, répondeur, empreintes de 16 o
+80                                         | plages : aucune entrée
 ```
 
 ## Annexe A. Exemple pas à pas : l'`obs` de référence
