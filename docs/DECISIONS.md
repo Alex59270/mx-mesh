@@ -4357,3 +4357,29 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
      l'autre.
 - **Conséquences** : `docs/ARCHITECTURE.md` §4.1 et la liste blanche de `xtask` ajoutent `mx-sync`
   à `mx-engine` ; le trait `Reconciler` gagne `close_sessions`.
+
+## D-185 : branche d'intégration par chaîne d'issues, relecture allégée, gabarit de PR réduit
+
+- **Statut** : acceptée (2026-12-23, choix de l'utilisateur, allègement de la méthode) ; amende
+  D-109 et D-178 sur le rythme de la relecture ; complète D-122
+- **Contexte** : une issue coûtait 8 à 10 étapes (annonce, PR, deux relectures, verdict détaillé,
+  gabarit de six sections), répétées pour chaque issue d'une chaîne « blocked by ». L'essai D-178
+  garde sa valeur : la relecture croisée interceptait de vrais défauts avant fusion.
+- **Décision** :
+  1. **Branche d'intégration par chaîne** : les issues liées par « blocked by » partagent une
+     branche `chaine/<n° de l'issue de tête>`. `dev-tdd` ouvre une PR par issue vers cette
+     branche, avec CI verte ; ces PR n'ont pas de relecture individuelle.
+  2. **Une relecture par chaîne** : `code-review` relit la branche entière contre `origin/main`,
+     modèle distinct de l'auteur (D-178 inchangée). Un seul relecteur couvre Standards et Spec ;
+     les deux axes séparés restent pour toute chaîne sensible (format, crypto, D-NNN, règles).
+  3. **Une PR vers `main` par chaîne** : l'utilisateur seul la fusionne. Le statut `code-review`
+     (D-122) porte sur cette PR.
+  4. **Verdict** : APPROUVÉ tient en une ligne « code-review : APPROUVÉ @<sha> » suivie de
+     « vérifié : N critères, N tests » ; le détail n'est posté que s'il y a des remarques (D-109, D-122 inchangés pour le format de la ligne).
+  5. **Accord unique** : l'orchestrateur annonce la chaîne une fois ; l'utilisateur la valide, et
+     les issues s'enchaînent sans nouvel accord. La fusion reste à l'utilisateur seul.
+  6. **Gabarit de PR** : trois sections, Closes, Tests, Deviations, Merge Danger.
+- **Alternatives écartées** : `/implement-spec` tel quel (perd les contrôles du dépôt) ; garder
+  une PR et deux relectures par issue.
+- **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
+  500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.

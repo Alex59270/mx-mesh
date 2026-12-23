@@ -21,8 +21,9 @@ Ce que le dépôt ajoute, et qui prime sur les skills :
 - docs/agents/rust.md s'impose (commentaires, pas de panique dans le cœur, types, lints,
   fuzzing) ; proptest pour les invariants.
 - Ne touche qu'aux crates listées dans l'issue ; sinon signale-le.
-- Branche depuis origin/main, commits qui référencent l'issue, PR vers main qui la ferme.
-  Tu ne fusionnes jamais. Ouvre la PR avec le label `risk:<niveau de cargo run -p xtask --
+- Branche depuis la branche d'intégration `chaine/<n°>` que l'orchestrateur te donne (à défaut,
+  origin/main), commits qui référencent l'issue, PR vers cette branche qui ferme l'issue.
+  Tu ne fusionnes jamais vers main. Ouvre la PR avec le label `risk:<niveau de cargo run -p xtask --
   status>`, à titre d'information.
 - Remplis le gabarit `.github/pull_request_template.md` en entier ; un critère sans test
   est signalé, pas masqué.

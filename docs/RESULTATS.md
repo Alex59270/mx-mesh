@@ -2560,3 +2560,32 @@ et 16e valeurs ; p99 = rang 30 (maximum).
   les invariants de convergence, de seuil `k_admin`, d'ACL, de recouvrement et d'équivoque à
   chaque graine ; un échec arrête le banc. Les pertes suivent `loss_for_seed` (10 à 30 %), pas
   une distribution arbitraire.
+
+## Organisation agentique : ligne de base (2026-12-23, avant D-185)
+
+Mesure de l'organisation, pas du code : de quoi comparer la fin de T6 à aujourd'hui. Rejeu :
+`python scripts/bench/tokens.py --branches` et
+`python scripts/bench/prs.py <prs.json> <issues.json>`
+(JSON de `gh pr list --state merged --json ...` et `gh issue list --state all --json ...`).
+
+| Mesure (25 nov. au 23 déc. 2026) | Valeur |
+|---|---|
+| Commits sur `main` / PR fusionnées | 780 / 207 |
+| Code / tests / crates | 83 592 lignes Rust / 1 578 `#[test]` / 18 |
+| Médiane de taille d'une PR | 380 lignes (ajouts + suppressions) |
+| Délai création → fusion d'une PR | médiane 0,5 h, p90 17 h |
+| Issues / label `bug` / commits `fix` | 168 / 9 / 38 sur 780 |
+
+Tokens, par modèle (sessions de cette machine seulement) :
+
+| Modèle | Appels | Sortie | Cache lu |
+|---|---|---|---|
+| Sonnet 5.5, sous-agents | 5 884 | 4,80 M | 485 M |
+| Opus 5.5, session principale | 4 219 | 3,23 M | 936 M |
+| Opus 5.5, sous-agents | 651 | 0,68 M | 37 M |
+| Haiku 5.5, sous-agents | 280 | 0,50 M | 15 M |
+| Sonnet 5.5, session principale | 361 | 0,36 M | 43 M |
+| Opus 5.6, session principale | 76 | 0,10 M | 22 M |
+
+Limites : pas de workers d'autres fournisseurs ni d'autres machines ; 185 PR sur 207 sans jalon,
+donc pas de découpage fiable par tranche ; coût par issue non mesuré (voir `--branches`).
