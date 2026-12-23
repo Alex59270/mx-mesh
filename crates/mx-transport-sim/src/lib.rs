@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 
 use mx_core::Millis;
 use mx_ports::Frame;
@@ -80,18 +81,47 @@ pub enum Sent {
     Lost,
 }
 
+/// Réglages d'un lien dégradé ; le défaut reproduit le lien de [`SimLink::new`].
+#[derive(Debug, Clone, Default)]
+pub struct LinkProfile {
+    rate_bps: Option<NonZeroU64>,
+}
+
+impl LinkProfile {
+    /// Débit en bits par seconde ; sans lui, la sérialisation est instantanée.
+    #[must_use]
+    pub fn rate_bps(mut self, rate: NonZeroU64) -> Self {
+        self.rate_bps = Some(rate);
+        self
+    }
+}
+
 /// Liaison à sens unique ; la latence est fixe, donc l'ordre d'envoi est l'ordre de livraison.
+///
+/// Le temps de service est tenu en `ms × débit` (1 si le débit est libre) : l'occupation de
+/// l'antenne s'additionne sans arrondi et seule la livraison est arrondie, par excès.
 #[derive(Debug, Clone)]
 pub struct SimLink {
     params: LinkParams,
+    scale: u128,
+    service_per_byte: u128,
+    busy_until: u128,
     in_flight: VecDeque<(Millis, Frame)>,
 }
 
 impl SimLink {
     #[must_use]
     pub fn new(params: LinkParams) -> Self {
+        Self::with_profile(params, LinkProfile::default())
+    }
+
+    #[must_use]
+    pub fn with_profile(params: LinkParams, profile: LinkProfile) -> Self {
         Self {
             params,
+            scale: profile.rate_bps.map_or(1, |rate| u128::from(rate.get())),
+            service_per_byte: if profile.rate_bps.is_some() { 8_000 } else { 0 },
+            busy_until: 0,
             in_flight: VecDeque::new(),
         }
     }
@@ -100,10 +130,17 @@ impl SimLink {
     /// trame est perdue si `tirage % 1000` est inférieur à la perte en pour mille.
     pub fn send(&mut self, now: Millis, frame: Frame, rng: &mut impl Random) -> Sent {
         let draw = rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0);
+        let start = self.busy_until.max(u128::from(now.0).saturating_mul(self.scale));
+        let service = u128::try_from(frame.bytes.len())
+            .unwrap_or(u128::MAX)
+            .saturating_mul(self.service_per_byte);
+        let end = start.saturating_add(service);
+        self.busy_until = end;
         if draw < u64::from(self.params.loss.get()) {
             return Sent::Lost;
         }
-        let at = Millis(now.0.saturating_add(self.params.latency.0));
+        let served = u64::try_from(end.div_ceil(self.scale)).unwrap_or(u64::MAX);
+        let at = Millis(served.saturating_add(self.params.latency.0));
         self.in_flight.push_back((at, frame));
         Sent::Queued(at)
     }
