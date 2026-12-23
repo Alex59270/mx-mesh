@@ -155,4 +155,8 @@ impl Reconciler for RangeReconciler {
             Role::Responder => self.continue_session(store, peer, &message, budget),
         }
     }
+
+    fn close_sessions(&mut self, peer: &NodeId) {
+        self.sessions.remove_peer(peer);
+    }
 }

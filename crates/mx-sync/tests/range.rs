@@ -193,6 +193,35 @@ fn open_sessions_are_bounded_and_the_oldest_gives_way() {
 }
 
 #[test]
+fn closing_a_peer_drops_its_sessions_and_leaves_the_others() {
+    let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
+    let mut initiator = RangeReconciler::default();
+    let mut responder = RangeReconciler::default();
+    let to_b = initiator.initiate(&store, &NODE_B, 200).expect("B");
+    initiator.initiate(&store, &NODE_B, 200).expect("B encore");
+    let to_a = initiator.initiate(&store, &NODE_A, 200).expect("A");
+    assert_eq!(initiator.open_sessions(), 3);
+    initiator.close_sessions(&NODE_B);
+    assert_eq!(initiator.open_sessions(), 1);
+    let reply = responder
+        .handle(&store, &NODE_A, &to_b, 200)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    assert_eq!(
+        initiator.handle(&store, &NODE_B, &reply, 200),
+        Ok(mx_ports::ReconcileStep::default())
+    );
+    let reply = responder
+        .handle(&store, &NODE_B, &to_a, 200)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    assert!(initiator.handle(&store, &NODE_A, &reply, 200).is_ok());
+    assert_eq!(initiator.open_sessions(), 1);
+}
+
+#[test]
 fn the_responder_stays_within_its_work_limit_whatever_the_size_of_its_journal() {
     let limit = mx_sync::MIN_WORK_UNITS;
     let opening = RangeReconciler::default()
