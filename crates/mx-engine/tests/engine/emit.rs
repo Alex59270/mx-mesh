@@ -9,8 +9,8 @@ use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, open_link, read_sent, registry_enrolling, sealed, set, signer, state_at, Observer, Sent,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, open_link, read_sent, registry_enrolling, sealed, set, signer, state_at, Observer,
+    Sent, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -44,15 +44,10 @@ fn write(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
                 priority: Priority::Routine,
                 payload,
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture");
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     output
@@ -101,7 +96,7 @@ fn receive_form_0(engine: &mut TestEngine, op: &Operation) {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
 }
@@ -170,7 +165,7 @@ fn a_name_from_a_refused_frame_does_not_make_the_next_write_short() {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame: Frame { bytes },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     let output = write(&mut engine, STATE, vec![2; 32]);

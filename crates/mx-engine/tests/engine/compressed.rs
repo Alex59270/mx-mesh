@@ -12,8 +12,8 @@ use mx_ports::{Frame, Signer, Store, StoreError};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored, FlakyStore,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored,
+    FlakyStore, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -43,7 +43,7 @@ fn deliver(engine: &mut TestEngine, frame: Frame) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -353,7 +353,7 @@ fn a_store_failure_while_resolving_a_parent_is_an_engine_error_not_missing_data(
         peer: mx_core::NodeId([0; 32]),
         from: LinkId(7),
         frame: full_frame(&child),
-        now: NOW,
+        now: host(NOW),
     });
     assert_eq!(result, Err(EngineError::Store(StoreError::Corrupted)));
 }

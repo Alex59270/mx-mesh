@@ -6,7 +6,7 @@ use mx_core::{Hlc, Millis, NodeId, OpId, Operation, Priority, PublicKey, UnixMil
 use mx_crypto::{sign_custody_ack, Ed25519Signer};
 use mx_engine::{
     encode_custody_ack_frame, encode_envelope_frame, Action, ClockDriftMs, ClockFault, Engine,
-    EngineConfig, EngineError, Event, Ingestion, LinkId, Output, Refusal,
+    EngineConfig, EngineError, Event, HostTime, Ingestion, LinkId, Output, Refusal,
 };
 use mx_ports::{AllowAll, LocalWrite, Signer, Store};
 use mx_registry::Registry;
@@ -14,7 +14,7 @@ use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, registry_enrolling_with_expiry, sealed, set, signer,
+    host, name, obs_at, registry_enrolling, registry_enrolling_with_expiry, sealed, set, signer,
     state_at, verified, FlakyStore, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
@@ -65,8 +65,7 @@ fn raw(ms: u64) -> u64 {
 fn tick(engine: &mut TestEngine, now_ms: u64, mono_ms: u64) -> Output {
     engine
         .handle(Event::Tick {
-            now: UnixMillis(now_ms),
-            monotonic: Millis(mono_ms),
+            now: HostTime::new(UnixMillis(now_ms), Millis(mono_ms)),
         })
         .expect("Tick")
 }
@@ -79,7 +78,7 @@ fn write_at(engine: &mut TestEngine, now_ms: u64) -> Output {
                 priority: Priority::Routine,
                 payload: set(&[1]),
             },
-            now: UnixMillis(now_ms),
+            now: host(UnixMillis(now_ms)),
         })
         .expect("écriture locale")
 }
@@ -119,7 +118,7 @@ fn receive_op(engine: &mut TestEngine, op: &Operation, seed: [u8; 32], now_ms: u
             peer: NodeId([0; 32]),
             from: LinkId(7),
             frame: encode_envelope_frame(&sealed(op, seed), 400).expect("tient"),
-            now: UnixMillis(now_ms),
+            now: host(UnixMillis(now_ms)),
         })
         .expect("réception")
 }
@@ -342,7 +341,7 @@ fn the_host_confirming_the_wall_clock_ends_holdover_forwards_and_backwards() {
         tick(&mut engine, NOW_MS, 0);
         tick(&mut engine, NOW_MS + 3 * HOUR, 1_000);
         assert!(engine.in_holdover());
-        engine.confirm_wall_clock(UnixMillis(confirmed), Millis(2_000));
+        engine.confirm_wall_clock(HostTime::new(UnixMillis(confirmed), Millis(2_000)));
         assert!(!engine.in_holdover(), "{confirmed}");
         let written = written_hlc(&write_at(&mut engine, confirmed + 500));
         assert!(written > Hlc::from_raw(raw(NOW_MS)), "{written:?}");
@@ -372,7 +371,7 @@ fn the_host_confirmation_forgets_the_retained_evidence() {
         NOW_MS,
     );
     assert_eq!(engine.clock_evidence_len(), 1);
-    engine.confirm_wall_clock(UnixMillis(NOW_MS + 1_000), Millis(1_000));
+    engine.confirm_wall_clock(HostTime::new(UnixMillis(NOW_MS + 1_000), Millis(1_000)));
     assert_eq!(engine.clock_evidence_len(), 0);
 }
 
@@ -381,7 +380,7 @@ fn the_host_confirmation_also_ends_a_holdover_started_below_the_floor() {
     let mut engine = node_over(store_with_local_op_at(NOW_MS), peers_registry(), |_| {});
     tick(&mut engine, 0, 0);
     assert!(engine.in_holdover());
-    engine.confirm_wall_clock(UnixMillis(NOW_MS - 5 * HOUR), Millis(1_000));
+    engine.confirm_wall_clock(HostTime::new(UnixMillis(NOW_MS - 5 * HOUR), Millis(1_000)));
     assert!(!engine.in_holdover());
 }
 
@@ -756,7 +755,7 @@ fn feed_ack(fixture: &mut AckFixture, guardian: [u8; 32], ack_ms: u64) -> Output
             peer: NodeId(key(guardian).0),
             from: LinkId(3),
             frame: encode_custody_ack_frame(&ack, 400).expect("tient"),
-            now: UnixMillis(NOW_MS),
+            now: host(UnixMillis(NOW_MS)),
         })
         .expect("réception de l'accusé")
 }
@@ -785,7 +784,7 @@ fn acks_at_the_true_time_after_a_confirmed_correction_do_not_blame_the_corrected
     let truth = NOW_MS - 8 * HOUR;
     tick(&mut engine, early, 0);
     let id = written_id(&write_at(&mut engine, early));
-    engine.confirm_wall_clock(UnixMillis(truth), Millis(1_000));
+    engine.confirm_wall_clock(HostTime::new(UnixMillis(truth), Millis(1_000)));
     for seed in [REFERENCE_SEED, OTHER_SEED] {
         let ack = sign_custody_ack(
             Hlc::from_raw(raw(truth + 9_000)),
@@ -798,7 +797,7 @@ fn acks_at_the_true_time_after_a_confirmed_correction_do_not_blame_the_corrected
                 peer: NodeId(key(seed).0),
                 from: LinkId(3),
                 frame: encode_custody_ack_frame(&ack, 400).expect("tient"),
-                now: UnixMillis(truth + 9_000),
+                now: host(UnixMillis(truth + 9_000)),
             })
             .expect("réception");
         assert!(faults(&output).is_empty());
@@ -845,7 +844,7 @@ fn acks_for_operations_of_other_authors_are_no_evidence() {
                 peer: NodeId(key(seed).0),
                 from: LinkId(3),
                 frame: encode_custody_ack_frame(&ack, 400).expect("tient"),
-                now: UnixMillis(NOW_MS),
+                now: host(UnixMillis(NOW_MS)),
             })
             .expect("réception");
         assert!(faults(&output).is_empty());
@@ -875,8 +874,7 @@ fn a_storage_failure_at_construction_is_reported_by_the_first_event_and_retried(
         AllowAll,
     );
     let tick = Event::Tick {
-        now: UnixMillis(NOW_MS),
-        monotonic: Millis(0),
+        now: HostTime::new(UnixMillis(NOW_MS), Millis(0)),
     };
     assert!(matches!(
         engine.handle(tick.clone()),

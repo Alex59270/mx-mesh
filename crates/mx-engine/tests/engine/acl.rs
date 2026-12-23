@@ -19,8 +19,8 @@ use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    acl_grant_op, acl_grant_op_by, acl_prefix, acl_retraction_op, enrolment_op_by, name, obs_at,
-    open_link, open_link_at, read_sent_all, registry_enrolling, registry_with_grants,
+    acl_grant_op, acl_grant_op_by, acl_prefix, acl_retraction_op, enrolment_op_by, host, name,
+    obs_at, open_link, open_link_at, read_sent_all, registry_enrolling, registry_with_grants,
     revocation_op_by, sealed, set, signer, state_at, stored, verified, Observer, ADMIN_SEED,
     REFERENCE_HLC,
 };
@@ -86,7 +86,7 @@ fn receive_as<S: Store, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>
             peer,
             from: link,
             frame,
-            now,
+            now: host(now),
         })
         .expect("réception")
 }
@@ -139,7 +139,7 @@ fn a_local_write_without_a_grant_is_denied_by_default_and_nothing_is_stored() {
             priority: Priority::Routine,
             payload: set(b"value"),
         },
-        now: NOW,
+        now: host(NOW),
     });
     assert_eq!(
         result,
@@ -168,7 +168,7 @@ fn a_local_write_under_a_granted_prefix_is_admitted_and_others_are_denied() {
                 priority: Priority::Routine,
                 payload: set(b"value"),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture sous préfixe accordé");
     assert!(matches!(
@@ -194,7 +194,7 @@ fn a_local_write_under_a_granted_prefix_is_admitted_and_others_are_denied() {
                 priority: Priority::Routine,
                 payload,
             },
-            now: NOW,
+            now: host(NOW),
         });
         assert!(
             matches!(result, Err(EngineError::AccessDenied { .. })),
@@ -299,7 +299,7 @@ fn an_explicit_static_access_policy_is_injected_through_with_access() {
                 priority: Priority::Routine,
                 payload: set(b"value"),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("politique statique accordée");
     assert!(matches!(
@@ -312,7 +312,7 @@ fn an_explicit_static_access_policy_is_injected_through_with_access() {
             priority: Priority::Routine,
             payload: vec![1],
         },
-        now: NOW,
+        now: host(NOW),
     });
     assert!(matches!(denied, Err(EngineError::AccessDenied { .. })));
 }
@@ -339,7 +339,7 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
                 priority: Priority::Routine,
                 payload: set(&[1]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture de l'auteur sous son préfixe accordé");
     let id = inserted_id(&written);
@@ -365,10 +365,7 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
         [Ingestion::Inserted(_)]
     ));
     let tick = guardian_engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("tick du gardien");
     let ack_frame = tick
         .actions
@@ -388,7 +385,7 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
             peer: NodeId(guardian.0),
             from: FROM,
             frame: ack_frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("accusé reçu par l'auteur");
     assert_eq!(
@@ -507,30 +504,17 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
         "/t1/c42/state/track/0009",
     ];
     for entity in entities {
-        let _ = engine
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: Millis(NOW.0),
-            })
-            .expect("tick");
+        let _ = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
         write_chain(&mut engine, entity, BASE + 100, BASE + 500);
     }
-    let _ = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
-        .expect("tick");
+    let _ = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
     let retraction = acl_retraction_op(&author(), "c42/state", BASE + 200, 2_000);
     let retracted = receive(&mut engine, &retraction, ADMIN_SEED);
     assert!(retracted.actions.is_empty(), "recalcul différé attendu");
     assert_eq!(engine.awaiting_recalc(), entities.len());
 
     let first = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("premier tick");
     assert_eq!(first.actions.len(), budget);
     assert!(first.actions.iter().all(|action| {
@@ -549,10 +533,7 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
     let mut turns = 0;
     while engine.awaiting_recalc() > 0 {
         let next = engine
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: Millis(NOW.0),
-            })
+            .handle(Event::Tick { now: host(NOW) })
             .expect("tick suivant");
         for action in &next.actions {
             if let Action::Publish(update) = action {
@@ -579,18 +560,13 @@ fn ask<S: Store, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>(
             peer: NodeId([0; 32]),
             from: FROM,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: Millis(NOW.0),
-            })
-            .expect("tic");
+        let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("tic");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");
@@ -818,16 +794,10 @@ fn an_administration_key_revocation_defers_recalc_of_every_affected_target() {
     assert_eq!(engine.awaiting_recalc(), 2);
 
     let first = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("premier tick");
     let second = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("second tick");
     assert_eq!(first.actions.len(), 1);
     assert_eq!(second.actions.len(), 1);
@@ -871,15 +841,12 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
                 priority: Priority::Routine,
                 payload: set(b"v"),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     let _ = inserted_id(&written);
     let initial = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("tick initial");
     assert!(
         initial
@@ -901,10 +868,7 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
 
     let at = UnixMillis(NOW.0 + 2_000);
     let output = engine
-        .handle(Event::Tick {
-            now: at,
-            monotonic: Millis(at.0),
-        })
+        .handle(Event::Tick { now: host(at) })
         .expect("tick de réémission");
     let sent: Vec<Frame> = output
         .actions
@@ -940,7 +904,7 @@ fn an_acl_retraction_does_not_trigger_recalc_under_an_explicit_access_policy() {
                 priority: Priority::Routine,
                 payload: set(b"v"),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     assert!(matches!(
@@ -979,7 +943,7 @@ fn under_an_explicit_policy_an_administration_key_revocation_still_recomputes_th
                 priority: Priority::Routine,
                 payload: vec![1],
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale sous AllowAll");
     assert_eq!(written.actions, vec![update(OBS_A, BASE, &[1])]);

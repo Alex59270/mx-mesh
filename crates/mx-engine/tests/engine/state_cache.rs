@@ -9,8 +9,8 @@ use mx_ports::{LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at, ADMIN_SEED,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at,
+    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -42,7 +42,7 @@ fn write(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
                 priority: Priority::Routine,
                 payload,
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture")
 }
@@ -118,7 +118,7 @@ fn revoking_an_author_does_not_load_all_their_entities_into_a_bounded_cache() {
                 peer: mx_core::NodeId([0; 32]),
                 from: LinkId(7),
                 frame: frame.clone(),
-                now: NOW,
+                now: host(NOW),
             })
             .expect("réception")
     };
@@ -160,7 +160,7 @@ fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
                 peer: mx_core::NodeId([0; 32]),
                 from: LinkId(7),
                 frame,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("réception")
     };

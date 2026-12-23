@@ -6,8 +6,8 @@ use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op_by, name, registry_enrolling, sealed, signer, state_at, ADMIN_SEED, REFERENCE_HLC,
-    REFERENCE_SEED,
+    enrolment_op_by, host, name, registry_enrolling, sealed, signer, state_at, ADMIN_SEED,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -38,7 +38,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame: encode_envelope_frame(&sealed(op, seed), 200).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }

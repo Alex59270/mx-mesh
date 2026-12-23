@@ -6,14 +6,14 @@ use mx_crypto::{
     author_fingerprint, compress, compress_short, name_short_id, op_id, Ed25519Signer,
 };
 use mx_engine::{
-    encode_compressed_frame, encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId,
-    MissingData, Output, DEFAULT_ENTITY_INACTIVITY,
+    encode_compressed_frame, encode_envelope_frame, Engine, EngineConfig, Event, HostTime,
+    Ingestion, LinkId, MissingData, Output, DEFAULT_ENTITY_INACTIVITY,
 };
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC, REFERENCE_SEED,
+    host, name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -70,7 +70,7 @@ fn deliver(engine: &mut TestEngine, frame: Frame, at: u64) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame,
-            now: UnixMillis(at),
+            now: host(UnixMillis(at)),
         })
         .expect("réception")
 }
@@ -83,7 +83,7 @@ fn write(engine: &mut TestEngine, entity: &str, at: u64) -> Output {
                 priority: Priority::Routine,
                 payload: vec![1, 2, 3],
             },
-            now: UnixMillis(at),
+            now: host(UnixMillis(at)),
         })
         .expect("écriture locale")
 }
@@ -91,8 +91,7 @@ fn write(engine: &mut TestEngine, entity: &str, at: u64) -> Output {
 fn tick(engine: &mut TestEngine, at: u64) -> Output {
     engine
         .handle(Event::Tick {
-            now: UnixMillis(at),
-            monotonic: Millis(at),
+            now: HostTime::new(UnixMillis(at), Millis(at)),
         })
         .expect("tic")
 }

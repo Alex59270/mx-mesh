@@ -12,7 +12,7 @@ use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, open_link, registry_enrolling, sealed, signer, stored, REFERENCE_HLC,
+    host, name, obs_at, open_link, registry_enrolling, sealed, signer, stored, REFERENCE_HLC,
     REFERENCE_SEED,
 };
 
@@ -41,7 +41,7 @@ fn deliver(engine: &mut TestEngine, frame: Frame) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: ORIGIN,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }

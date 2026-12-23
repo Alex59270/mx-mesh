@@ -42,8 +42,9 @@ mod resolver;
 
 pub use admission::{AdmissionConfig, ResolutionTries, VerifsPerTick};
 pub use clock_guard::{
-    ClockFault, ClockGuardConfig, DEFAULT_CLOCK_EARLY_CONCORDANCE, DEFAULT_CLOCK_EARLY_THRESHOLD,
-    DEFAULT_CLOCK_EVIDENCE_TTL, DEFAULT_CLOCK_JUMP_TOLERANCE, DEFAULT_CLOCK_LATE_CONCORDANCE,
+    ClockFault, ClockGuardConfig, HostTime, DEFAULT_CLOCK_EARLY_CONCORDANCE,
+    DEFAULT_CLOCK_EARLY_THRESHOLD, DEFAULT_CLOCK_EVIDENCE_TTL, DEFAULT_CLOCK_JUMP_TOLERANCE,
+    DEFAULT_CLOCK_LATE_CONCORDANCE,
 };
 pub use engine::{
     Action, ClockDriftMs, ClockPullMs, Engine, EngineConfig, EngineError, Event, FailoverAfter,

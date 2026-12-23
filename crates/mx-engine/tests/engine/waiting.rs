@@ -5,15 +5,15 @@ use mx_core::{Millis, OpId, Operation, UnixMillis, VerifiedOp};
 use mx_crypto::{op_id, open, open_compressed_proof, open_proof, seal_batch_proof, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, Event, FrameBody, FrameBudget, Ingestion, LinkId, Output, ParentsRequest,
-    RetryLimit, RetrySeed,
+    EngineConfig, Event, FrameBody, FrameBudget, HostTime, Ingestion, LinkId, Output,
+    ParentsRequest, RetryLimit, RetrySeed,
 };
 use mx_ports::{EntityUpdate, Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, open_link, read_sent, registry_enrolling, sealed, set_value, signer, state_at, stored,
-    Observer, Sent, REFERENCE_HLC, REFERENCE_SEED,
+    host, name, open_link, read_sent, registry_enrolling, sealed, set_value, signer, state_at,
+    stored, Observer, Sent, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -62,7 +62,7 @@ fn deliver(engine: &mut TestEngine, from: LinkId, frame: Frame, now: UnixMillis)
             peer: mx_core::NodeId([0; 32]),
             from,
             frame,
-            now,
+            now: host(now),
         })
         .expect("réception")
 }
@@ -241,8 +241,7 @@ fn retrying(limit: u32) -> TestEngine {
 fn tick(engine: &mut TestEngine, at: u64) -> Output {
     engine
         .handle(Event::Tick {
-            now: UnixMillis(at),
-            monotonic: Millis(at),
+            now: HostTime::new(UnixMillis(at), Millis(at)),
         })
         .expect("tic")
 }

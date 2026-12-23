@@ -31,7 +31,7 @@ use mx_core::{EntityName, Hlc, OpId, Operation, Priority, PublicKey, UnixMillis,
 use mx_crdt::Mutation;
 use mx_crypto::{open, seal_verified, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_envelope_frame, Engine, EngineConfig, Event, FrameBody, LinkId,
+    decode_frame, encode_envelope_frame, Engine, EngineConfig, Event, FrameBody, HostTime, LinkId,
 };
 use mx_ports::{Frame, Signer, Store};
 use mx_registry::Registry;
@@ -39,6 +39,10 @@ use mx_store_mem::MemStore;
 use mx_transport_sim::{Random, SplitMix64};
 
 pub(crate) type Node = Engine<MemStore, Ed25519Signer, AllowAll>;
+
+fn host(now: UnixMillis) -> HostTime {
+    HostTime::new(now, mx_core::Millis(now.0))
+}
 
 const ADMIN_SEED: [u8; 32] = [0xa1; 32];
 const BASE: u64 = 0x019b_76da_a800_0000;
@@ -233,7 +237,7 @@ pub(crate) fn receive(node: &mut Node, frame: Frame) -> usize {
         peer: mx_core::NodeId([0; 32]),
         from: FROM,
         frame,
-        now: now(),
+        now: host(now()),
     })
     .expect("réception")
     .actions
@@ -242,13 +246,10 @@ pub(crate) fn receive(node: &mut Node, frame: Frame) -> usize {
 
 /// Un `Tick` ; rend le nombre d'actions publiées.
 pub(crate) fn tick(node: &mut Node) -> usize {
-    node.handle(Event::Tick {
-        now: now(),
-        monotonic: mx_core::Millis(now().0),
-    })
-    .expect("tick")
-    .actions
-    .len()
+    node.handle(Event::Tick { now: host(now()) })
+        .expect("tick")
+        .actions
+        .len()
 }
 
 /// Trames qui arrivent entre deux séries de `Tick` : un lien qui livre une rafale d'un coup.

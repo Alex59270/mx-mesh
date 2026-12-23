@@ -13,8 +13,8 @@ use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    acl_grant_op_by, enrolment_op_by, name, obs_at, open_link, open_link_at, revocation_op_by,
-    sealed, set, signer, state_at, verified, ADMIN_SEED, REFERENCE_HLC,
+    acl_grant_op_by, enrolment_op_by, host, name, obs_at, open_link, open_link_at,
+    revocation_op_by, sealed, set, signer, state_at, verified, ADMIN_SEED, REFERENCE_HLC,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer>;
@@ -127,7 +127,7 @@ fn receive_as<
             peer,
             from: link,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -162,7 +162,7 @@ fn secured_engine(registry: Registry, config: EngineConfig) -> (TestEngine, OpId
                 priority: Priority::Routine,
                 payload: set(b"v"),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale sous le préfixe accordé");
     let id = inserted_id(&written);
@@ -188,10 +188,7 @@ fn secured_engine(registry: Registry, config: EngineConfig) -> (TestEngine, OpId
         [Ingestion::Inserted(_)]
     ));
     let tick = guardian_engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("tick du gardien");
     let ack_frame = tick
         .actions
@@ -206,7 +203,7 @@ fn secured_engine(registry: Registry, config: EngineConfig) -> (TestEngine, OpId
             peer: NodeId(guardian_key.0),
             from: FROM,
             frame: ack_frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("accusé reçu par l'auteur");
     assert!(secured.actions.contains(&Action::Secured(id)));
@@ -247,12 +244,7 @@ fn the_k_admin_th_revocation_of_an_admin_defers_recalc_and_unsecures_the_guardia
     assert!(!engine.is_secured(&id));
     assert_eq!(engine.awaiting_recalc(), 1);
 
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
-        .expect("tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
     assert_eq!(tick.actions, vec![Action::Retract(name(STATE_A))]);
     assert_eq!(engine.awaiting_recalc(), 0);
 }
@@ -346,18 +338,13 @@ fn ask<
             peer: NodeId([0; 32]),
             from: FROM,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: Millis(NOW.0),
-            })
-            .expect("tick");
+        let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");
@@ -456,15 +443,12 @@ fn a_threshold_revocation_stops_custody_retransmission() {
                 priority: Priority::Routine,
                 payload: set(b"v"),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     let _ = inserted_id(&written);
     let initial = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("tick initial");
     assert!(
         initial
@@ -485,10 +469,7 @@ fn a_threshold_revocation_stops_custody_retransmission() {
 
     let at = UnixMillis(NOW.0.saturating_add(2_000));
     let output = engine
-        .handle(Event::Tick {
-            now: at,
-            monotonic: Millis(at.0),
-        })
+        .handle(Event::Tick { now: host(at) })
         .expect("tick de réémission");
     let sent: Vec<Frame> = output
         .actions

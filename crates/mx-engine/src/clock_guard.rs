@@ -76,6 +76,25 @@ impl Default for ClockGuardConfig {
     }
 }
 
+/// Instant de l'hôte : le temps Unix et le temps local monotone lus ensemble, au même moment.
+///
+/// Le temps monotone ne recule jamais et continue pendant la mise en veille de l'hôte (sous
+/// Linux `CLOCK_BOOTTIME`, pas `CLOCK_MONOTONIC`) : sinon une veille d'une heure ressemble à un
+/// saut d'une heure du temps Unix, et le nœud reste en *holdover* avec une heure de retard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HostTime {
+    pub unix: UnixMillis,
+    pub monotonic: Millis,
+}
+
+impl HostTime {
+    #[must_use]
+    pub const fn new(unix: UnixMillis, monotonic: Millis) -> Self {
+        Self { unix, monotonic }
+    }
+}
+
 /// Diagnostic d'une horloge physique locale qui ne tient pas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

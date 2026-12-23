@@ -12,7 +12,7 @@ use mx_ports::{Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, Observer,
+    host, name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, Observer,
     REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -75,18 +75,13 @@ fn deliver(engine: &mut TestEngine, from: LinkId, frame: Frame, now: UnixMillis)
             from,
             peer: mx_core::NodeId([0; 32]),
             frame,
-            now,
+            now: host(now),
         })
         .expect("réception")
 }
 
 fn tick(engine: &mut TestEngine, now: UnixMillis) -> Output {
-    engine
-        .handle(Event::Tick {
-            now,
-            monotonic: mx_core::Millis(now.0),
-        })
-        .expect("tic")
+    engine.handle(Event::Tick { now: host(now) }).expect("tic")
 }
 
 fn sends_to(output: &Output, link: LinkId) -> Vec<Frame> {

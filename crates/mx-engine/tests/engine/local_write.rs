@@ -8,8 +8,8 @@ use mx_store_mem::MemStore;
 
 use crate::hex::block;
 use crate::support::{
-    name, open_link, read_sent, registry_enrolling, signer, stored, Observer, Sent, REFERENCE_NAME,
-    REFERENCE_SEED,
+    host, name, open_link, read_sent, registry_enrolling, signer, stored, Observer, Sent,
+    REFERENCE_NAME, REFERENCE_SEED,
 };
 
 const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
@@ -39,12 +39,9 @@ fn write(
 ) -> Result<mx_engine::Output, EngineError> {
     let mut output = engine.handle(Event::LocalWrite {
         write: obs_write(vec![0x22; 32]),
-        now,
+        now: host(now),
     })?;
-    let tick = engine.handle(Event::Tick {
-        now,
-        monotonic: mx_core::Millis(now.0),
-    })?;
+    let tick = engine.handle(Event::Tick { now: host(now) })?;
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     Ok(output)
@@ -152,7 +149,7 @@ fn an_order_write_is_refused() {
             priority: Priority::Routine,
             payload: Vec::new(),
         },
-        now: NOW,
+        now: host(NOW),
     });
     assert_eq!(result, Err(EngineError::UnsupportedClass(DataClass::Order)));
 }
@@ -178,12 +175,7 @@ fn a_physical_time_out_of_range_fails_without_consuming_the_clock() {
 fn a_tick_with_an_empty_queue_has_no_effect() {
     let mut engine = engine();
     link_up(&mut engine, 1);
-    let output = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let output = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     assert!(output.actions.is_empty());
     assert!(output.ingestions.is_empty());
 }
@@ -253,7 +245,7 @@ fn local_write_does_not_self_verify_ed25519_signature() {
     let output = engine
         .handle(Event::LocalWrite {
             write: obs_write(vec![0x22; 32]),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LocalWrite ne doit pas revérifier localement sa propre signature Ed25519");
     assert_eq!(output.ingestions.len(), 1);

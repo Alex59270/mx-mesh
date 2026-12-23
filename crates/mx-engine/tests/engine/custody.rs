@@ -23,7 +23,7 @@ use mx_store_mem::MemStore;
 use proptest::strategy::Strategy;
 
 use crate::support::{
-    enrolment_op, name, obs_at, open_link, open_link_at, read_sent_all, registry_enrolling,
+    enrolment_op, host, name, obs_at, open_link, open_link_at, read_sent_all, registry_enrolling,
     registry_enrolling_with_expiry, revocation_op, sealed, set, signer, state_at, Observer,
     ADMIN_SEED, REFERENCE_HLC,
 };
@@ -203,7 +203,7 @@ fn write_state_bytes(
                 priority,
                 payload: set(&payload),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     match output.ingestions.as_slice() {
@@ -252,7 +252,7 @@ fn feed_ack_from(
             peer,
             from: link,
             frame: ack_frame(ack),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception d'accusé")
 }
@@ -268,7 +268,7 @@ fn register_peer_at(engine: &mut TestEngine, link: LinkId, peer_seed: [u8; 32], 
             peer: NodeId(key(peer_seed).0),
             from: link,
             frame: ack_frame(&unknown),
-            now: at,
+            now: host(at),
         })
         .expect("enregistrement du voisin");
 }
@@ -296,27 +296,17 @@ fn receive_op(
             peer: NodeId([0; 32]),
             from: LINK,
             frame,
-            now,
+            now: host(now),
         })
         .expect("réception d'opération")
 }
 
 fn tick(engine: &mut TestEngine) -> Output {
-    engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
-        .expect("Tick")
+    engine.handle(Event::Tick { now: host(NOW) }).expect("Tick")
 }
 
 fn tick_at(engine: &mut TestEngine, at: UnixMillis) -> Output {
-    engine
-        .handle(Event::Tick {
-            now: at,
-            monotonic: Millis(at.0),
-        })
-        .expect("Tick")
+    engine.handle(Event::Tick { now: host(at) }).expect("Tick")
 }
 
 fn sent_acks(output: &Output) -> Vec<CustodyAck> {
@@ -795,7 +785,7 @@ fn take_custody_receives_the_real_neighbor_and_the_local_node_for_a_local_write(
                 priority: Priority::Routine,
                 payload: set(&[1]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     let Some(Ingestion::Inserted(id)) = output.ingestions.first() else {
@@ -818,7 +808,7 @@ fn take_custody_receives_the_real_neighbor_and_the_local_node_for_a_local_write(
             from: LINK,
             peer: NodeId(peer.0),
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     assert_eq!(
@@ -1028,7 +1018,7 @@ fn a_guardian_never_retransmits_operations_it_guards() {
             from: LINK,
             peer: NodeId(key(AUTHOR_SEED).0),
             frame: encode_envelope_frame(&sealed(&state, AUTHOR_SEED), 400).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     assert!(matches!(
@@ -1069,7 +1059,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
             from: LINK,
             peer: NodeId(key(G2_SEED).0),
             frame: encode_envelope_frame(&sealed(&state, AUTHOR_SEED), 400).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     assert!(matches!(
@@ -1077,12 +1067,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         Some(Ingestion::Inserted(_))
     ));
     due.borrow_mut().push(id);
-    let output = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: Millis(NOW.0),
-        })
-        .expect("Tick");
+    let output = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     assert!(
         sends_by_link(&output).is_empty(),
         "seul l'auteur réémet une opération"
@@ -1108,7 +1093,7 @@ fn a_flash_retransmission_during_bootstrap_is_sent_after_mx() {
             from: LinkId(9),
             peer: NodeId([0; 32]),
             frame: encode_envelope_frame(&sealed(&enrolment, ADMIN_SEED), 400).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception de l'enrôlement");
     assert!(matches!(
@@ -1119,7 +1104,7 @@ fn a_flash_retransmission_during_bootstrap_is_sent_after_mx() {
     let _ = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     register_peer(&mut engine, LINK, G1_SEED);
@@ -1138,7 +1123,7 @@ fn a_flash_retransmission_during_bootstrap_is_sent_after_mx() {
             from: LINK,
             peer: NodeId(key(G1_SEED).0),
             frame: fingerprint_frame,
-            now: at,
+            now: host(at),
         })
         .expect("empreinte du voisin");
     let mx_entity = mx_registry::key_entity_name("t1", &key(G4_SEED)).expect("nom");
@@ -1318,7 +1303,7 @@ fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
     engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: UnixMillis(123),
+            now: host(UnixMillis(123)),
         })
         .expect("LinkUp");
     assert!(
@@ -1332,7 +1317,7 @@ fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
             from: LINK,
             peer: NodeId(key(G1_SEED).0),
             frame: ack_frame(&unknown),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     engine
@@ -1342,7 +1327,7 @@ fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
     engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: when,
+            now: host(when),
         })
         .expect("LinkUp");
     assert_eq!(
