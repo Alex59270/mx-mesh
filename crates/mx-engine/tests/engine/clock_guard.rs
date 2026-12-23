@@ -5,8 +5,8 @@ use std::rc::Rc;
 use mx_core::{Hlc, Millis, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crypto::{sign_custody_ack, Ed25519Signer};
 use mx_engine::{
-    encode_custody_ack_frame, encode_envelope_frame, Action, ClockFault, Engine, EngineConfig,
-    EngineError, Event, Ingestion, LinkId, Output, Refusal,
+    encode_custody_ack_frame, encode_envelope_frame, Action, ClockDriftMs, ClockFault, Engine,
+    EngineConfig, EngineError, Event, Ingestion, LinkId, Output, Refusal,
 };
 use mx_ports::{AllowAll, LocalWrite, Signer, Store};
 use mx_registry::Registry;
@@ -25,6 +25,7 @@ const OTHER_SEED: [u8; 32] = [0x0c; 32];
 const THIRD_SEED: [u8; 32] = [0x0d; 32];
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const NOW_MS: u64 = REFERENCE_HLC >> 16;
+const MINUTE: u64 = 60_000;
 const HOUR: u64 = 3_600_000;
 const DAY: u64 = 24 * HOUR;
 
@@ -319,6 +320,20 @@ fn holdover_ends_once_the_wall_clock_has_followed_the_monotonic_time_for_enough_
 }
 
 #[test]
+fn holdover_after_a_forward_jump_ends_once_the_wall_clock_passes_the_local_hlc() {
+    let mut engine = node();
+    write_at(&mut engine, NOW_MS);
+    tick(&mut engine, NOW_MS, 0);
+    let jumped = NOW_MS + 3 * HOUR;
+    tick(&mut engine, jumped, 1_000);
+    assert!(engine.in_holdover());
+    for step in 2..=4 {
+        tick(&mut engine, jumped + (step - 1) * 1_000, step * 1_000);
+    }
+    assert!(!engine.in_holdover());
+}
+
+#[test]
 fn a_wall_clock_that_stays_below_the_local_hlc_never_ends_holdover() {
     let mut engine = node_over(store_with_local_op_at(NOW_MS), peers_registry(), |_| {});
     tick(&mut engine, 0, 0);
@@ -383,16 +398,157 @@ fn a_single_author_however_often_it_writes_is_no_quorum() {
 }
 
 #[test]
-fn authors_at_the_threshold_or_below_it_are_no_evidence() {
+fn a_local_clock_nine_minutes_late_raises_no_fault_and_ten_minutes_is_still_inside_the_window() {
     let mut engine = node();
     for (seed, ahead) in [
-        (REFERENCE_SEED, 6 * HOUR),
-        (OTHER_SEED, 6 * HOUR),
-        (THIRD_SEED, HOUR),
+        (REFERENCE_SEED, 10 * MINUTE),
+        (OTHER_SEED, 10 * MINUTE),
+        (THIRD_SEED, 9 * MINUTE),
     ] {
         let output = receive_op(&mut engine, &state_ahead(seed, ahead), seed, NOW_MS);
         assert!(faults(&output).is_empty());
     }
+    assert_eq!(engine.clock_evidence_len(), 0);
+}
+
+#[test]
+fn a_local_clock_one_hour_late_with_two_authors_raises_the_fault() {
+    let mut engine = node();
+    let first = receive_op(
+        &mut engine,
+        &state_ahead(REFERENCE_SEED, HOUR),
+        REFERENCE_SEED,
+        NOW_MS,
+    );
+    let second = receive_op(
+        &mut engine,
+        &state_ahead(OTHER_SEED, HOUR),
+        OTHER_SEED,
+        NOW_MS,
+    );
+    assert!(faults(&first).is_empty());
+    assert_eq!(
+        faults(&second),
+        vec![ClockFault::LocalLate { offset_ms: HOUR }]
+    );
+}
+
+#[test]
+fn two_late_authors_beyond_the_obs_window_raise_the_fault_even_when_their_obs_are_refused() {
+    let mut engine = node();
+    for (seed, expected) in [(REFERENCE_SEED, 0), (OTHER_SEED, 1)] {
+        let op = obs_at(seed, REFERENCE_NAME, raw(NOW_MS + 11 * MINUTE), vec![1]);
+        let output = receive_op(&mut engine, &op, seed, NOW_MS);
+        assert!(matches!(
+            output.ingestions.as_slice(),
+            [Ingestion::Refused(Refusal::Clock(_))]
+        ));
+        assert_eq!(faults(&output).len(), expected);
+    }
+}
+
+#[test]
+fn the_late_threshold_follows_the_configured_obs_window() {
+    let mut engine = node_over(MemStore::new(), peers_registry(), |config| {
+        config.max_clock_drift = ClockDriftMs(2 * MINUTE);
+    });
+    let mut last = Vec::new();
+    for seed in [REFERENCE_SEED, OTHER_SEED] {
+        let output = receive_op(&mut engine, &state_ahead(seed, 3 * MINUTE), seed, NOW_MS);
+        last = faults(&output);
+    }
+    assert_eq!(
+        last,
+        vec![ClockFault::LocalLate {
+            offset_ms: 3 * MINUTE
+        }]
+    );
+    let mut default_window = node();
+    for seed in [REFERENCE_SEED, OTHER_SEED] {
+        let output = receive_op(
+            &mut default_window,
+            &state_ahead(seed, 3 * MINUTE),
+            seed,
+            NOW_MS,
+        );
+        assert!(faults(&output).is_empty());
+    }
+}
+
+#[test]
+fn late_authors_agree_within_one_hundred_seconds_and_not_beyond() {
+    let mut agreeing = node();
+    receive_op(
+        &mut agreeing,
+        &state_ahead(REFERENCE_SEED, HOUR),
+        REFERENCE_SEED,
+        NOW_MS,
+    );
+    let output = receive_op(
+        &mut agreeing,
+        &state_ahead(OTHER_SEED, HOUR + 100_000),
+        OTHER_SEED,
+        NOW_MS,
+    );
+    assert_eq!(faults(&output).len(), 1);
+    let mut apart = node();
+    receive_op(
+        &mut apart,
+        &state_ahead(REFERENCE_SEED, HOUR),
+        REFERENCE_SEED,
+        NOW_MS,
+    );
+    let output = receive_op(
+        &mut apart,
+        &state_ahead(OTHER_SEED, HOUR + 100_001),
+        OTHER_SEED,
+        NOW_MS,
+    );
+    assert!(faults(&output).is_empty());
+}
+
+#[test]
+fn a_card_with_no_saved_clock_reports_the_boot_fault_then_the_late_clock_then_recovers() {
+    let saved = NOW_MS - 3 * DAY;
+    let mut engine = node_over(store_with_local_op_at(saved), peers_registry(), |_| {});
+    assert_eq!(
+        faults(&tick(&mut engine, 5, 0)),
+        vec![ClockFault::BelowFloor {
+            wall: UnixMillis(5),
+            floor: UnixMillis(saved)
+        }]
+    );
+    tick(&mut engine, 2_005, 2_000);
+    assert!(engine.in_holdover());
+    let mut late = Vec::new();
+    for seed in [REFERENCE_SEED, OTHER_SEED] {
+        let op = obs_at(seed, REFERENCE_NAME, raw(NOW_MS), vec![1]);
+        let output = receive_op(&mut engine, &op, seed, 2_005);
+        assert!(matches!(
+            output.ingestions.as_slice(),
+            [Ingestion::Refused(Refusal::Clock(_))]
+        ));
+        late = faults(&output);
+    }
+    assert_eq!(
+        late,
+        vec![ClockFault::LocalLate {
+            offset_ms: 3 * DAY - 2_000
+        }]
+    );
+    tick(&mut engine, NOW_MS, 3_000);
+    assert!(engine.in_holdover());
+    for step in 1..=3 {
+        tick(&mut engine, NOW_MS + step * 1_000, 3_000 + step * 1_000);
+    }
+    assert!(!engine.in_holdover());
+    assert_eq!(engine.clock_evidence_len(), 0);
+    let op = obs_at(REFERENCE_SEED, REFERENCE_NAME, raw(NOW_MS + 3_000), vec![2]);
+    let output = receive_op(&mut engine, &op, REFERENCE_SEED, NOW_MS + 3_000);
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
 }
 
 #[test]
@@ -411,7 +567,7 @@ fn discordant_authors_raise_no_fault_until_two_of_them_agree() {
         NOW_MS,
     );
     assert!(faults(&one).is_empty() && faults(&two).is_empty());
-    let agree = state_ahead(THIRD_SEED, 20 * HOUR + 600_000);
+    let agree = state_ahead(THIRD_SEED, 20 * HOUR + 60_000);
     let three = receive_op(&mut engine, &agree, THIRD_SEED, NOW_MS);
     assert_eq!(
         faults(&three),

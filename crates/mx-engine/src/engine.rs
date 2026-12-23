@@ -697,7 +697,11 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             reported_equivocations: BTreeSet::new(),
             merged: Merged::new(config.state_cache_capacity),
             clock_anomalies: BTreeMap::new(),
-            guard: ClockGuard::new(config.clock_guard, config.max_clock_pull.0),
+            guard: ClockGuard::new(
+                config.clock_guard,
+                config.max_clock_pull.0,
+                config.max_clock_drift.0,
+            ),
             boot_pending: true,
         }
     }
