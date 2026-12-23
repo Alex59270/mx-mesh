@@ -100,6 +100,7 @@ pub(crate) struct Run {
     pub(crate) bytes: usize,
     pub(crate) largest: usize,
     pub(crate) log: Vec<Vec<u8>>,
+    pub(crate) no_repeat: bool,
 }
 
 impl Run {
@@ -142,7 +143,34 @@ pub(crate) fn run_with_budgets<A: Reconciler, B: Reconciler>(
     budget_a: usize,
     budget_b: usize,
 ) -> Run {
-    let mut run = Run::default();
+    run_inner(a, store_a, b, store_b, budget_a, budget_b, false)
+}
+
+/// Comme [`run_with_budgets`], mais un pair qui renvoie deux fois le même message fait échouer
+/// la réconciliation tout de suite plutôt qu'après des milliers de tours.
+pub(crate) fn run_no_repeat<A: Reconciler, B: Reconciler>(
+    a: &mut A,
+    store_a: &dyn Store,
+    b: &mut B,
+    store_b: &dyn Store,
+    budget: usize,
+) -> Run {
+    run_inner(a, store_a, b, store_b, budget, budget, true)
+}
+
+fn run_inner<A: Reconciler, B: Reconciler>(
+    a: &mut A,
+    store_a: &dyn Store,
+    b: &mut B,
+    store_b: &dyn Store,
+    budget_a: usize,
+    budget_b: usize,
+    no_repeat: bool,
+) -> Run {
+    let mut run = Run {
+        no_repeat,
+        ..Run::default()
+    };
     let mut message = a.initiate(store_a, &NODE_B, budget_a).expect("ouverture");
     for _ in 0..20_000 {
         record(&mut run, &message, budget_a.max(budget_b));
@@ -169,6 +197,11 @@ fn record(run: &mut Run, message: &SyncMessage, budget: usize) {
         message.bytes.len() <= budget,
         "message de {} o pour un budget de {budget} o",
         message.bytes.len()
+    );
+    let turn = run.log.len().checked_sub(2).and_then(|at| run.log.get(at));
+    assert!(
+        !run.no_repeat || turn != Some(&message.bytes),
+        "le même message est renvoyé : la réconciliation tourne en rond"
     );
     run.messages += 1;
     run.log.push(message.bytes.clone());
