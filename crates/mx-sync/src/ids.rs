@@ -120,6 +120,7 @@ fn chunk(
             role: Role::Initiator,
             pass,
             fp: FpLen::Long,
+            to_adopter: false,
             entries,
         },
         next,

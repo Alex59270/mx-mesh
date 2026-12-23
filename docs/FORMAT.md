@@ -819,7 +819,7 @@ comprise, ne dépasse jamais le budget de trame.
 | # | Champ | Type CBOR | Règle |
 |---|---|---|---|
 | 0 | session | `uint` | de 0 à 2³² − 1 ; choisie par l'initiateur, recopiée par le répondeur |
-| 1 | drapeaux | `uint` | bit 0 : passe (0 `Flash`, 1 `Immediate` et `Routine`) ; bit 1 : émetteur (0 initiateur, 1 répondeur) ; bit 2 : empreintes de 8 o (0 : 16 o) ; les autres bits valent 0 |
+| 1 | drapeaux | `uint` | bit 0 : passe (0 `Flash`, 1 `Immediate` et `Routine`) ; bit 1 : émetteur (0 initiateur, 1 répondeur) ; bit 2 : empreintes de 8 o (0 : 16 o) ; bit 3 : destinataire de l'échange de têtes `NaiveHeads` (0 l'initiateur de la session, 1 le pair qui l'a reprise ; 0 pour tout autre message) ; les autres bits valent 0 |
 | 2 | plages | `array` de 0 à 255 entrées | ci-dessous |
 
 La réconciliation porte sur les opérations applicatives du journal : celles de la cellule `_mx`
@@ -889,9 +889,49 @@ session, puis, la passe 1 terminée, referme la session. Chaque pair rend les op
 envoyer et à demander qu'il a déduites des listes qu'il a comparées ; la réunion de ce que
 déduisent les deux pairs est la différence exacte des deux ensembles.
 
-**Ligne de base `NaiveHeads`.** Elle emploie la même trame : l'initiateur envoie, passe après
-passe, des entrées « égal » puis liste couvrant ses identifiants par tranches ordonnées qui
+**Ligne de base `NaiveIds`** (D-056, D-187). Elle emploie la même trame : l'initiateur envoie, passe
+après passe, des entrées « égal » puis liste couvrant ses identifiants par tranches ordonnées qui
 remplissent le budget, et attend l'acquittement du répondeur avant la tranche suivante.
+
+**Ligne de base `NaiveHeads`** (D-056, D-187). Chaque pair interroge l'autre à son tour, sur la
+même trame : le *pilote* interroge, l'autre pair ne garde aucun état et répond à chaque message
+depuis son journal seul. Les **têtes** d'un pair, dans une passe, sont celles de ses opérations de
+cette passe qu'aucune autre ne remplace : une opération `state` qu'aucune autre ne cite comme
+parent, et pour une `obs` l'opération que le journal retient pour son entité (la dernière selon
+`(hlc, auteur, OpId)`). La cellule `_mx` n'y figure pas. Le bit 3 des drapeaux désigne le
+destinataire : 0 pour l'initiateur de la session, 1 pour le pair qui l'a reprise ; le répondeur
+répond avec le bit inverse de celui qu'il a reçu.
+
+Quatre messages, tous de borne `null` sauf la réponse de têtes :
+
+| Message | Émetteur | Forme |
+|---|---|---|
+| demande de têtes | pilote | entrée « égal » de borne le curseur (omise au curseur 0), puis entrée `null` de liste vide |
+| têtes | pair | comme une tranche de `NaiveIds` : « égal » jusqu'au curseur (omis au curseur 0), puis liste des têtes de la passe à partir du curseur, de borne la position de la première tête non écrite, `null` si c'est la dernière ; au plus `(budget − 104) / 34` identifiants, au moins un |
+| demande de parents | pilote | entrée `null` de corps `array(2)` `[1, ids]` : `ids` sont des `bstr(32)` strictement croissants |
+| parents | pair | entrée `null` de corps `array(2)` `[2, réponses]` : une réponse par identifiant demandé, dans l'ordre, autant que le budget en permet |
+
+Une réponse est un `array` : `[id]` si le pair n'a pas l'opération ; `[id, parents]` pour une
+opération `state`, `parents` étant les 0 à 3 `OpId` de ses parents, strictement croissants ;
+`[id, nom, hlc, auteur]` pour une `obs`, avec le nom de son entité (`tstr`), son HLC (`uint`) et
+son auteur (`bstr(32)`). Une réponse au nom d'une entité qui n'est pas de classe `obs` est
+refusée.
+
+Un message de l'initiateur ou du pair qui ne contient aucune entrée *relaie* : il donne le tour de
+pilote pour la passe de son en-tête. Un message de répondeur sans entrée, adressé à l'initiateur,
+clôt la session. L'ordre des tours est : l'initiateur sur la passe 0, le pair sur la passe 0,
+l'initiateur sur la passe 1, le pair sur la passe 1.
+
+Le pilote d'une passe lit les têtes de l'autre par tranches, du curseur 0 à la dernière. Pour
+chaque tête qu'il n'a pas, il demande les parents, par groupes qui tiennent dans le budget, puis
+ceux de chaque parent qu'il n'a pas non plus, jusqu'à ce qu'il n'en reste aucun ; il ne demande
+jamais deux fois un identifiant dans une passe. Il demande ensuite à son pair (`to_request`) toute
+opération `state` dont il a reçu la réponse, et toute `obs` qu'il n'a pas ou que la sienne ne
+remplace pas : il ne demande jamais une `obs` plus ancienne que celle qu'il détient pour la même
+entité. Un identifiant que le pair n'a pas est abandonné. Une réponse qui ne répond à aucun
+identifiant demandé termine la poursuite, et une borne de têtes qui n'avance pas termine la
+lecture. Aucun pair ne rend d'opération à envoyer (`to_send`) : chacun demande ce qui lui manque
+pendant son tour.
 
 Refusées : une trame `06` sans message ou suivie d'un octet de trop ; une valeur non canonique ;
 une session au-delà de 2³² − 1 ; un drapeau inconnu ; plus de 255 entrées ; une entrée qui n'est
@@ -899,7 +939,9 @@ pas un `array(2)` ; une borne d'une autre forme que `null` ou `[uint, bstr]`, un
 de 32 o ou terminé par `00`, des bornes qui ne croissent pas strictement ou une borne `null`
 suivie d'une entrée ; une empreinte d'une longueur différente de celle des drapeaux ; un
 identifiant de longueur différente de 32 o ou des identifiants qui ne croissent pas
-strictement.
+strictement ; un corps `array` dont le premier élément est un `uint` autre que 1 ou 2, ou dont
+le second n'est pas un `array` ; une réponse de parents qui n'est pas de l'une des trois formes, qui
+cite plus de 3 parents, ou dont le nom n'est pas celui d'une entité `obs`.
 
 Vecteur, relu par `crates/mx-sync/src/frame.rs` : l'ouverture de la passe 0 de la session 1 par
 une empreinte de 16 o (24 o).
@@ -941,6 +983,62 @@ session 1.
 83                                         | message : array(3)
 01                                         | session 1
 02                                         | drapeaux : passe 0, répondeur, empreintes de 16 o
+80                                         | plages : aucune entrée
+```
+
+Vecteur, relu par `crates/mx-sync/src/frame.rs` : la demande des parents de deux identifiants,
+session 7, passe 0, du pair qui a repris la session (drapeau 3 posé, destinataire le pair
+donné).
+
+```hex trame-synchro-demande-parents
+06                                         | type de trame : réconciliation
+83                                         | message : array(3)
+07                                         | session 7
+08                                         | drapeaux : passe 0, initiateur, empreintes de 16 o, destinataire repris
+81                                         | plages : array(1)
+82 f6                                      | entrée : borne null
+82                                         | corps : array(2)
+01                                         | étiquette 1 : demande de parents
+82                                         | identifiants : array(2)
+5820 1111111111111111111111111111111111111111111111111111111111111111 | identifiant 1
+5820 2222222222222222222222222222222222222222222222222222222222222222 | identifiant 2
+```
+
+Vecteur, relu par `crates/mx-sync/src/frame.rs` : la réponse, avec un `state` de deux parents, une
+`obs` et un identifiant que le pair n'a pas.
+
+```hex trame-synchro-parents
+06                                         | type de trame : réconciliation
+83                                         | message : array(3)
+07                                         | session 7
+02                                         | drapeaux : passe 0, répondeur, destinataire l'initiateur
+81                                         | plages : array(1)
+82 f6                                      | entrée : borne null
+82                                         | corps : array(2)
+02                                         | étiquette 2 : parents
+83                                         | réponses : array(3)
+82                                         | réponse 1, un `state` : array(2)
+5820 1111111111111111111111111111111111111111111111111111111111111111 | identifiant
+82                                         | parents : array(2)
+5820 0101010101010101010101010101010101010101010101010101010101010101 | parent 1
+5820 0202020202020202020202020202020202020202020202020202020202020202 | parent 2
+84                                         | réponse 2, une `obs` : array(4)
+5820 2222222222222222222222222222222222222222222222222222222222222222 | identifiant
+72 2f74312f63312f6f62732f747261636b2f61    | nom : `/t1/c1/obs/track/a`
+1b 019b76daa8000000                        | HLC
+5820 0909090909090909090909090909090909090909090909090909090909090909 | auteur
+81                                         | réponse 3, absent : array(1)
+5820 3333333333333333333333333333333333333333333333333333333333333333 | identifiant
+```
+
+Vecteur, relu par `crates/mx-sync/src/frame.rs` : le relais qui donne le tour de pilote de la passe 1
+au pair qui a repris la session.
+
+```hex trame-synchro-relais
+06                                         | type de trame : réconciliation
+83                                         | message : array(3)
+07                                         | session 7
+09                                         | drapeaux : passe 1, initiateur, destinataire repris
 80                                         | plages : aucune entrée
 ```
 
