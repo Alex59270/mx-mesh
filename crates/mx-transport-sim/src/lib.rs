@@ -79,12 +79,15 @@ pub enum Sent {
     /// Livrable à partir de cet instant.
     Queued(Millis),
     Lost,
+    /// Refusée : la file de service était pleine.
+    Dropped,
 }
 
 /// Réglages d'un lien dégradé ; le défaut reproduit le lien de [`SimLink::new`].
 #[derive(Debug, Clone, Default)]
 pub struct LinkProfile {
     rate_bps: Option<NonZeroU64>,
+    queue_bytes: Option<usize>,
 }
 
 impl LinkProfile {
@@ -92,6 +95,14 @@ impl LinkProfile {
     #[must_use]
     pub fn rate_bps(mut self, rate: NonZeroU64) -> Self {
         self.rate_bps = Some(rate);
+        self
+    }
+
+    /// Borne de la file de service, en octets : trames acceptées dont la sérialisation n'est pas
+    /// terminée, celle en cours comprise. Une trame plus grande que la borne est toujours refusée.
+    #[must_use]
+    pub fn queue_bytes(mut self, limit: usize) -> Self {
+        self.queue_bytes = Some(limit);
         self
     }
 }
@@ -105,6 +116,8 @@ pub struct SimLink {
     params: LinkParams,
     scale: u128,
     service_per_byte: u128,
+    queue_bytes: Option<usize>,
+    backlog: VecDeque<(u128, usize)>,
     busy_until: u128,
     in_flight: VecDeque<(Millis, Frame)>,
 }
@@ -121,6 +134,8 @@ impl SimLink {
             params,
             scale: profile.rate_bps.map_or(1, |rate| u128::from(rate.get())),
             service_per_byte: if profile.rate_bps.is_some() { 8_000 } else { 0 },
+            queue_bytes: profile.queue_bytes,
+            backlog: VecDeque::new(),
             busy_until: 0,
             in_flight: VecDeque::new(),
         }
@@ -130,12 +145,29 @@ impl SimLink {
     /// trame est perdue si `tirage % 1000` est inférieur à la perte en pour mille.
     pub fn send(&mut self, now: Millis, frame: Frame, rng: &mut impl Random) -> Sent {
         let draw = rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0);
-        let start = self.busy_until.max(u128::from(now.0).saturating_mul(self.scale));
-        let service = u128::try_from(frame.bytes.len())
+        let now_scaled = u128::from(now.0).saturating_mul(self.scale);
+        while self
+            .backlog
+            .front()
+            .is_some_and(|(end, _)| *end <= now_scaled)
+        {
+            self.backlog.pop_front();
+        }
+        let len = frame.bytes.len();
+        let queued: usize = self.backlog.iter().map(|(_, bytes)| bytes).sum();
+        if self
+            .queue_bytes
+            .is_some_and(|limit| queued.saturating_add(len) > limit)
+        {
+            return Sent::Dropped;
+        }
+        let start = self.busy_until.max(now_scaled);
+        let service = u128::try_from(len)
             .unwrap_or(u128::MAX)
             .saturating_mul(self.service_per_byte);
         let end = start.saturating_add(service);
         self.busy_until = end;
+        self.backlog.push_back((end, len));
         if draw < u64::from(self.params.loss.get()) {
             return Sent::Lost;
         }

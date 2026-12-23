@@ -87,3 +87,90 @@ fn a_rate_of_one_bit_per_second_is_not_mistaken_for_a_free_link() {
         Sent::Queued(Millis(8_000))
     );
 }
+
+fn bounded_link(bps: u64, queue_bytes: usize) -> SimLink {
+    SimLink::with_profile(
+        params(0, 0),
+        LinkProfile::default()
+            .rate_bps(rate(bps))
+            .queue_bytes(queue_bytes),
+    )
+}
+
+#[test]
+fn a_full_queue_drops_and_the_bound_counts_bytes_including_the_frame_in_service() {
+    let mut link = bounded_link(8_000, 30);
+    assert!(matches!(
+        link.send(Millis(0), frame(10), &mut Fixed(0)),
+        Sent::Queued(_)
+    ));
+    assert!(matches!(
+        link.send(Millis(0), frame(10), &mut Fixed(0)),
+        Sent::Queued(_)
+    ));
+    assert!(matches!(
+        link.send(Millis(0), frame(10), &mut Fixed(0)),
+        Sent::Queued(_)
+    ));
+    assert_eq!(link.send(Millis(0), frame(1), &mut Fixed(0)), Sent::Dropped);
+}
+
+#[test]
+fn a_frame_leaves_the_queue_once_fully_serialized() {
+    let mut link = bounded_link(8_000, 10);
+    assert!(matches!(
+        link.send(Millis(0), frame(10), &mut Fixed(0)),
+        Sent::Queued(Millis(10))
+    ));
+    assert_eq!(link.send(Millis(9), frame(1), &mut Fixed(0)), Sent::Dropped);
+    assert_eq!(
+        link.send(Millis(10), frame(10), &mut Fixed(0)),
+        Sent::Queued(Millis(20))
+    );
+}
+
+#[test]
+fn a_frame_larger_than_the_bound_is_always_dropped() {
+    let mut link = bounded_link(8_000, 10);
+    assert_eq!(
+        link.send(Millis(0), frame(11), &mut Fixed(0)),
+        Sent::Dropped
+    );
+}
+
+#[test]
+fn dropped_is_distinct_from_lost_and_a_dropped_frame_still_consumes_its_draw() {
+    let mut link = SimLink::with_profile(
+        params(0, 500),
+        LinkProfile::default().rate_bps(rate(8_000)).queue_bytes(10),
+    );
+    let mut rng = Counting(0);
+    assert_eq!(
+        link.send(Millis(0), frame(10), &mut Fixed(999)),
+        Sent::Queued(Millis(10))
+    );
+    assert_eq!(link.send(Millis(0), frame(10), &mut rng), Sent::Dropped);
+    assert_eq!(rng.0, 1);
+    assert_eq!(link.send(Millis(10), frame(10), &mut Fixed(0)), Sent::Lost);
+}
+
+#[test]
+fn a_lost_frame_still_occupies_the_antenna_and_the_queue() {
+    let mut link = SimLink::with_profile(
+        params(0, 500),
+        LinkProfile::default().rate_bps(rate(8_000)).queue_bytes(10),
+    );
+    assert_eq!(link.send(Millis(0), frame(10), &mut Fixed(0)), Sent::Lost);
+    assert_eq!(
+        link.send(Millis(0), frame(1), &mut Fixed(999)),
+        Sent::Dropped
+    );
+    assert_eq!(
+        link.send(Millis(5), frame(10), &mut Fixed(999)),
+        Sent::Dropped
+    );
+    assert_eq!(
+        link.send(Millis(10), frame(10), &mut Fixed(999)),
+        Sent::Queued(Millis(20))
+    );
+}
