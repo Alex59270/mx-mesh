@@ -22,4 +22,5 @@ mx-dag.workspace = true
 mx-crdt.workspace = true
 mx-sched.workspace = true
 mx-custody.workspace = true
+mx-sync.workspace = true
 thiserror.workspace = true

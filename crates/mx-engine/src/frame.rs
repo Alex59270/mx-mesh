@@ -7,11 +7,11 @@ use mx_core::{
     EntityName, Envelope, NameError, ParentPrefix, ShortNameId, Value, WireEnvelope,
 };
 use mx_crypto::name_short_id;
-use mx_ports::Frame;
+use mx_ports::{Frame, SyncMessage};
 use mx_registry::RegistryFingerprint;
 use mx_sched::{
     MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_NAME_HINT,
-    TYPE_PARENTS_REQUEST, TYPE_REGISTRY_FINGERPRINT,
+    TYPE_PARENTS_REQUEST, TYPE_REGISTRY_FINGERPRINT, TYPE_SYNC,
 };
 
 /// Octets d'étiquette de trame d'une trame qui porte une seule enveloppe.
@@ -213,6 +213,8 @@ pub enum FrameBody {
     NameHint(NameHint),
     /// Empreinte du registre de l'émetteur, en vue de l'amorçage du lien.
     RegistryFingerprint(RegistryFingerprint),
+    /// Message de réconciliation de l'émetteur ; ses octets portent l'étiquette `06`.
+    Sync(SyncMessage),
     /// Plusieurs éléments unitaires, dans l'ordre de la trame composite.
     Composite(Vec<FrameBody>),
 }
@@ -253,6 +255,8 @@ pub enum FrameError {
     NestedComposite,
     #[error("empreinte du registre illisible ou non canonique")]
     MalformedFingerprint,
+    #[error("message de réconciliation illisible ou non canonique")]
+    MalformedSync,
 }
 
 /// Trame qui porte `envelope` seule : l'étiquette, puis l'enveloppe canonique.
@@ -356,6 +360,32 @@ pub fn encode_registry_fingerprint_frame(
     Ok(Frame { bytes })
 }
 
+/// Trame qui porte `message` : ses octets portent déjà l'étiquette `06`.
+///
+/// # Errors
+///
+/// [`FrameError::TooLarge`] si la trame dépasse `budget_bytes`.
+pub fn encode_sync_frame(message: &SyncMessage, budget_bytes: usize) -> Result<Frame, FrameError> {
+    let len = message.bytes.len();
+    if len > budget_bytes {
+        return Err(FrameError::TooLarge {
+            len,
+            budget: budget_bytes,
+        });
+    }
+    Ok(Frame {
+        bytes: message.bytes.clone(),
+    })
+}
+
+fn decode_sync_body(body: &[u8]) -> Result<FrameBody, FrameError> {
+    let message = SyncMessage {
+        bytes: [&[TYPE_SYNC][..], body].concat(),
+    };
+    mx_sync::message_priority(&message).map_err(|_| FrameError::MalformedSync)?;
+    Ok(FrameBody::Sync(message))
+}
+
 fn encode_fingerprint_body(fingerprint: &RegistryFingerprint) -> Result<Vec<u8>, FrameError> {
     Value::Bytes(fingerprint.as_bytes().to_vec())
         .encode()
@@ -383,6 +413,10 @@ fn body_parts(body: &FrameBody) -> Result<(u8, Vec<u8>), FrameError> {
         FrameBody::RegistryFingerprint(fingerprint) => Ok((
             TYPE_REGISTRY_FINGERPRINT,
             encode_fingerprint_body(fingerprint)?,
+        )),
+        FrameBody::Sync(message) => Ok((
+            TYPE_SYNC,
+            message.bytes.get(1..).unwrap_or_default().to_vec(),
         )),
         FrameBody::Composite(_) => Err(FrameError::NestedComposite),
     }
@@ -429,9 +463,10 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
 ///   registre) ;
 /// - `03` : un accusé de garde ([`FrameBody::CustodyAck`]) ;
 /// - `04` : un indice de nom ([`FrameBody::NameHint`]) ;
-/// - `05` : une empreinte du registre ([`FrameBody::RegistryFingerprint`]).
+/// - `05` : une empreinte du registre ([`FrameBody::RegistryFingerprint`]) ;
+/// - `06` : un message de réconciliation ([`FrameBody::Sync`]).
 ///
-/// `06` à `ff` ne sont pas définis : une trame de ces types est refusée.
+/// `07` à `ff` ne sont pas définis : une trame de ces types est refusée.
 ///
 /// # Errors
 ///
@@ -445,7 +480,8 @@ pub(crate) fn tagged(body: &[u8], budget_bytes: usize) -> Result<Frame, FrameErr
 /// [`FrameError::EmptyComposite`], [`FrameError::TooManyCompositeItems`],
 /// [`FrameError::TruncatedComposite`] ou [`FrameError::NestedComposite`] pour une trame
 /// composite invalide ; [`FrameError::MalformedFingerprint`] pour une empreinte du registre
-/// illisible, non canonique ou de mauvaise longueur.
+/// illisible, non canonique ou de mauvaise longueur ; [`FrameError::MalformedSync`] pour un message
+/// de réconciliation illisible ou non canonique.
 pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
     match frame.bytes.split_first() {
         None => Err(FrameError::Empty),
@@ -459,6 +495,7 @@ pub fn decode_frame(frame: &Frame) -> Result<FrameBody, FrameError> {
         Some((&TYPE_REGISTRY_FINGERPRINT, body)) => Ok(FrameBody::RegistryFingerprint(
             decode_fingerprint_body(body)?,
         )),
+        Some((&TYPE_SYNC, body)) => decode_sync_body(body),
         Some((&other, _)) => Err(FrameError::UnknownType(other)),
     }
 }
@@ -506,6 +543,7 @@ fn decode_composite(body: &[u8]) -> Result<FrameBody, FrameError> {
             TYPE_REGISTRY_FINGERPRINT => {
                 FrameBody::RegistryFingerprint(decode_fingerprint_body(item)?)
             }
+            TYPE_SYNC => decode_sync_body(item)?,
             other => return Err(FrameError::UnknownType(other)),
         };
         items.push(decoded);
