@@ -83,11 +83,59 @@ pub enum Sent {
     Dropped,
 }
 
+/// Canal à deux états de Gilbert-Elliott, piloté par le temps : à chaque milliseconde écoulée,
+/// l'état change avec la probabilité `1 / durée moyenne` (une durée nulle vaut 1 ms), donc la
+/// durée des rafales ne dépend ni du débit ni du nombre de trames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GilbertElliott {
+    pub mean_good: Millis,
+    pub mean_bad: Millis,
+    pub loss_good: Permille,
+    pub loss_bad: Permille,
+}
+
+#[derive(Debug, Clone)]
+struct Burst {
+    config: GilbertElliott,
+    bad: bool,
+    cursor: u64,
+    transitions: SplitMix64,
+    losses: SplitMix64,
+}
+
+impl Burst {
+    fn lost_at(&mut self, at: u64) -> bool {
+        while self.cursor < at {
+            self.cursor = self.cursor.saturating_add(1);
+            let mean = if self.bad {
+                self.config.mean_bad.0
+            } else {
+                self.config.mean_good.0
+            };
+            if self.transitions.next_u64().checked_rem(mean.max(1)) == Some(0) {
+                self.bad = !self.bad;
+            }
+        }
+        let loss = if self.bad {
+            self.config.loss_bad
+        } else {
+            self.config.loss_good
+        };
+        let draw = self
+            .losses
+            .next_u64()
+            .checked_rem(u64::from(ALL))
+            .unwrap_or(0);
+        draw < u64::from(loss.get())
+    }
+}
+
 /// Réglages d'un lien dégradé ; le défaut reproduit le lien de [`SimLink::new`].
 #[derive(Debug, Clone, Default)]
 pub struct LinkProfile {
     rate_bps: Option<NonZeroU64>,
     queue_bytes: Option<usize>,
+    burst: Option<(GilbertElliott, u64)>,
 }
 
 impl LinkProfile {
@@ -95,6 +143,14 @@ impl LinkProfile {
     #[must_use]
     pub fn rate_bps(mut self, rate: NonZeroU64) -> Self {
         self.rate_bps = Some(rate);
+        self
+    }
+
+    /// Remplace la perte de Bernoulli par `channel`, avec son propre aléa tiré de `seed` : le
+    /// générateur de l'appelant n'est plus consulté.
+    #[must_use]
+    pub fn burst_loss(mut self, channel: GilbertElliott, seed: u64) -> Self {
+        self.burst = Some((channel, seed));
         self
     }
 
@@ -116,6 +172,7 @@ pub struct SimLink {
     params: LinkParams,
     scale: u128,
     service_per_byte: u128,
+    burst: Option<Burst>,
     queue_bytes: Option<usize>,
     backlog: VecDeque<(u128, usize)>,
     busy_until: u128,
@@ -134,6 +191,13 @@ impl SimLink {
             params,
             scale: profile.rate_bps.map_or(1, |rate| u128::from(rate.get())),
             service_per_byte: if profile.rate_bps.is_some() { 8_000 } else { 0 },
+            burst: profile.burst.map(|(config, seed)| Burst {
+                config,
+                bad: false,
+                cursor: 0,
+                transitions: SplitMix64::new(seed),
+                losses: SplitMix64::new(!seed),
+            }),
             queue_bytes: profile.queue_bytes,
             backlog: VecDeque::new(),
             busy_until: 0,
@@ -144,7 +208,10 @@ impl SimLink {
     /// Confie `frame` à la liaison à l'instant `now`. Tire exactement un nombre de `rng` ; la
     /// trame est perdue si `tirage % 1000` est inférieur à la perte en pour mille.
     pub fn send(&mut self, now: Millis, frame: Frame, rng: &mut impl Random) -> Sent {
-        let draw = rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0);
+        let draw = match self.burst {
+            Some(_) => 0,
+            None => rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0),
+        };
         let now_scaled = u128::from(now.0).saturating_mul(self.scale);
         while self
             .backlog
@@ -168,7 +235,13 @@ impl SimLink {
         let end = start.saturating_add(service);
         self.busy_until = end;
         self.backlog.push_back((end, len));
-        if draw < u64::from(self.params.loss.get()) {
+        let lost = match &mut self.burst {
+            Some(burst) => {
+                burst.lost_at(u64::try_from(start.div_euclid(self.scale)).unwrap_or(u64::MAX))
+            }
+            None => draw < u64::from(self.params.loss.get()),
+        };
+        if lost {
             return Sent::Lost;
         }
         let served = u64::try_from(end.div_ceil(self.scale)).unwrap_or(u64::MAX);

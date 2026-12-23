@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 
 use mx_core::Millis;
 use mx_ports::Frame;
-use mx_transport_sim::{LinkParams, LinkProfile, Permille, Random, Sent, SimLink};
+use mx_transport_sim::{GilbertElliott, LinkParams, LinkProfile, Permille, Random, Sent, SimLink};
 
 struct Fixed(u64);
 
@@ -173,4 +173,96 @@ fn a_lost_frame_still_occupies_the_antenna_and_the_queue() {
         link.send(Millis(10), frame(10), &mut Fixed(999)),
         Sent::Queued(Millis(20))
     );
+}
+
+fn permille(value: u16) -> Permille {
+    Permille::try_from(value).expect("au plus 1000")
+}
+
+fn burst_channel() -> GilbertElliott {
+    GilbertElliott {
+        mean_good: Millis(50),
+        mean_bad: Millis(20),
+        loss_good: permille(0),
+        loss_bad: permille(1_000),
+    }
+}
+
+fn burst_link(profile: LinkProfile, seed: u64) -> SimLink {
+    SimLink::with_profile(params(0, 0), profile.burst_loss(burst_channel(), seed))
+}
+
+fn lost_every(
+    link: &mut SimLink,
+    step: u64,
+    count: u64,
+    bytes: usize,
+    per_step: usize,
+) -> Vec<bool> {
+    (0..count)
+        .map(|i| {
+            let outcomes: Vec<Sent> = (0..per_step)
+                .map(|_| link.send(Millis(i * step), frame(bytes), &mut Fixed(0)))
+                .collect();
+            outcomes[0] == Sent::Lost
+        })
+        .collect()
+}
+
+fn burst_lengths(pattern: &[bool]) -> Vec<usize> {
+    let mut lengths = Vec::new();
+    let mut run = 0;
+    for lost in pattern {
+        if *lost {
+            run += 1;
+        } else if run > 0 {
+            lengths.push(run);
+            run = 0;
+        }
+    }
+    lengths
+}
+
+#[test]
+fn bursts_last_the_configured_mean_time_and_follow_the_seed() {
+    let pattern = |seed| {
+        lost_every(
+            &mut burst_link(LinkProfile::default(), seed),
+            1,
+            50_000,
+            1,
+            1,
+        )
+    };
+    let first = pattern(3);
+    assert_eq!(first, pattern(3));
+    assert_ne!(first, pattern(4));
+    let lengths = burst_lengths(&first);
+    let mean = lengths.iter().sum::<usize>() as f64 / lengths.len() as f64;
+    assert!(
+        (16.0..=24.0).contains(&mean),
+        "durée moyenne de rafale {mean}"
+    );
+    assert!(lengths.iter().any(|len| *len > 40) && lengths.iter().any(|len| *len < 10));
+}
+
+#[test]
+fn the_burst_pattern_does_not_depend_on_the_rate_the_frame_size_or_the_number_of_sends() {
+    let reference = lost_every(&mut burst_link(LinkProfile::default(), 9), 10, 5_000, 10, 1);
+    let mut slow = burst_link(LinkProfile::default().rate_bps(rate(80_000)), 9);
+    let mut slower = burst_link(LinkProfile::default().rate_bps(rate(16_000)), 9);
+    assert_eq!(reference, lost_every(&mut slow, 10, 5_000, 10, 1));
+    assert_eq!(reference, lost_every(&mut slower, 10, 5_000, 1, 1));
+    let mut many = burst_link(LinkProfile::default(), 9);
+    assert_eq!(reference, lost_every(&mut many, 10, 5_000, 10, 4));
+}
+
+#[test]
+fn burst_loss_draws_nothing_from_the_callers_generator() {
+    let mut link = burst_link(LinkProfile::default(), 1);
+    let mut rng = Counting(0);
+    for i in 0..100 {
+        link.send(Millis(i), frame(1), &mut rng);
+    }
+    assert_eq!(rng.0, 0);
 }
