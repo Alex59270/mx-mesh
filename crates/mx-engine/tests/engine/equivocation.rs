@@ -1,6 +1,6 @@
 use mx_core::{EquivocationProof, OpId, Operation, PublicKey, UnixMillis};
 use mx_crypto::{op_id, Ed25519Signer, VerifyEquivocation};
-use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId, Output};
+use mx_engine::{encode_envelope_frame, Engine, Event, Ingestion, LinkId, Output};
 use mx_ports::AllowAll;
 use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
@@ -26,7 +26,7 @@ fn node() -> TestEngine {
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )

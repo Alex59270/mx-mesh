@@ -5,8 +5,8 @@ use mx_core::{NodeId, Operation, Priority, UnixMillis};
 use mx_crypto::{name_short_id, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_name_hint_frame, encode_parents_request_frame,
-    Action, Engine, EngineConfig, EngineError, Event, FrameBody, FrameBudget, FrameError,
-    Ingestion, LinkId, NameHint, Output, ParentsRequest,
+    Action, Engine, EngineError, Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId,
+    NameHint, Output, ParentsRequest,
 };
 use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
@@ -30,7 +30,7 @@ fn node() -> TestEngine {
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -394,14 +394,14 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
         MemStore::new(),
         signer(ADMIN_SEED),
         registry_with_grants(&[target], &grants),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
     );
     let mut receiver: Engine<MemStore, Ed25519Signer> = Engine::new(
         MemStore::new(),
         signer(WRITER_SEED),
         registry_with_grants(&[target], &grants),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
     );
     let sender_node = NodeId(signer(ADMIN_SEED).public_key().0);

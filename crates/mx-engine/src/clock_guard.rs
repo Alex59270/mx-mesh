@@ -385,3 +385,352 @@ impl ClockGuard {
             .map(|offset_ms| ClockFault::LocalEarly { offset_ms })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::*;
+
+    const PULL: u64 = 5_000;
+    const SLACK: u64 = PULL + 1_000;
+
+    fn guard() -> ClockGuard {
+        ClockGuard::new(ClockGuardConfig::default(), PULL)
+    }
+
+    fn guard_with(configure: impl FnOnce(&mut ClockGuardConfig)) -> ClockGuard {
+        let mut config = ClockGuardConfig::default();
+        configure(&mut config);
+        ClockGuard::new(config, PULL)
+    }
+
+    fn key(byte: u8) -> PublicKey {
+        PublicKey([byte; 32])
+    }
+
+    fn at(ms: u64) -> Hlc {
+        Hlc::from_raw(ms << MS_SHIFT)
+    }
+
+    fn started(wall: u64) -> ClockGuard {
+        let mut guard = guard();
+        assert_eq!(guard.tick(UnixMillis(wall), Millis(0), 0), None);
+        guard
+    }
+
+    #[test]
+    fn before_the_first_tick_the_physical_time_is_never_below_the_floor() {
+        let mut guard = guard();
+        guard.set_floor(at(1_000));
+        assert_eq!(guard.physical(UnixMillis(10)), UnixMillis(1_000));
+        assert_eq!(guard.physical(UnixMillis(1_000)), UnixMillis(1_000));
+        assert_eq!(guard.physical(UnixMillis(2_000)), UnixMillis(2_000));
+    }
+
+    #[test]
+    fn the_first_tick_is_a_fault_only_beyond_the_pull_cap_and_the_tolerance_below_the_floor() {
+        let floor = 1_000_000;
+        let mut inside = guard();
+        inside.set_floor(at(floor));
+        assert_eq!(
+            inside.tick(UnixMillis(floor - SLACK), Millis(0), floor),
+            None
+        );
+        assert!(!inside.in_holdover());
+        let mut outside = guard();
+        outside.set_floor(at(floor));
+        assert_eq!(
+            outside.tick(UnixMillis(floor - SLACK - 1), Millis(0), floor),
+            Some(ClockFault::BelowFloor {
+                wall: UnixMillis(floor - SLACK - 1),
+                floor: UnixMillis(floor)
+            })
+        );
+        assert!(outside.in_holdover());
+        assert_eq!(outside.physical(UnixMillis(0)), UnixMillis(floor));
+    }
+
+    #[test]
+    fn the_allowed_deviation_is_the_tolerance_plus_a_thousandth_of_the_elapsed_time() {
+        for (elapsed, allowed) in [(0_u64, 1_000_u64), (1_000, 1_001), (2_000_000, 3_000)] {
+            for (extra, faulty) in [(0, false), (1, true)] {
+                let mut early = started(10_000_000);
+                let wall = 10_000_000 + elapsed + allowed + extra;
+                let verdict = early.tick(UnixMillis(wall), Millis(elapsed), 0);
+                assert_eq!(verdict.is_some(), faulty, "{elapsed} {allowed} {extra}");
+                let mut late = started(10_000_000);
+                let wall = 10_000_000 + elapsed;
+                let verdict = late.tick(UnixMillis(wall - allowed - extra), Millis(elapsed), 0);
+                assert_eq!(
+                    verdict.is_some(),
+                    faulty,
+                    "recul {elapsed} {allowed} {extra}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_deviation_is_signed_and_saturates() {
+        let mut forward = started(0);
+        assert_eq!(
+            forward.tick(UnixMillis(5_000), Millis(1_000), 0),
+            Some(ClockFault::Jump {
+                deviation_ms: 4_000
+            })
+        );
+        let mut backward = started(1_000_000);
+        assert_eq!(
+            backward.tick(UnixMillis(0), Millis(1_000), 0),
+            Some(ClockFault::Jump {
+                deviation_ms: -1_001_000
+            })
+        );
+        let mut huge = started(0);
+        assert_eq!(
+            huge.tick(UnixMillis(u64::MAX), Millis(0), 0),
+            Some(ClockFault::Jump {
+                deviation_ms: i64::MAX
+            })
+        );
+        let mut tiny = started(u64::MAX);
+        let output = tiny.tick(UnixMillis(0), Millis(u64::MAX), 0);
+        assert!(matches!(output, Some(ClockFault::Jump { .. })));
+    }
+
+    #[test]
+    fn a_monotonic_time_that_goes_back_is_held_at_its_last_value() {
+        let mut guard = started(1_000_000);
+        assert_eq!(guard.tick(UnixMillis(1_001_000), Millis(1_000), 0), None);
+        assert_eq!(guard.tick(UnixMillis(1_001_000), Millis(10), 0), None);
+        assert!(!guard.in_holdover());
+    }
+
+    #[test]
+    fn during_holdover_the_physical_time_follows_the_monotonic_time_from_the_last_sane_reference() {
+        let mut guard = started(1_000_000);
+        guard.tick(UnixMillis(1_001_000), Millis(1_000), 0);
+        let jump = guard.tick(UnixMillis(9_000_000), Millis(1_500), 0);
+        assert!(jump.is_some());
+        assert_eq!(guard.physical(UnixMillis(0)), UnixMillis(1_001_500));
+        assert_eq!(guard.tick(UnixMillis(9_000_500), Millis(2_000), 0), None);
+        assert_eq!(guard.physical(UnixMillis(0)), UnixMillis(1_002_000));
+    }
+
+    fn after_a_jump(configure: impl FnOnce(&mut ClockGuardConfig)) -> ClockGuard {
+        let mut guard = guard_with(configure);
+        guard.tick(UnixMillis(1_000_000), Millis(0), 0);
+        assert!(guard
+            .tick(UnixMillis(9_000_000), Millis(1_000), 0)
+            .is_some());
+        guard
+    }
+
+    #[test]
+    fn holdover_ends_after_the_configured_number_of_steady_ticks() {
+        let mut guard = after_a_jump(|config| {
+            config.holdover_exit_ticks = NonZeroUsize::new(2).expect("non nul");
+        });
+        assert_eq!(guard.tick(UnixMillis(9_001_000), Millis(2_000), 0), None);
+        assert!(guard.in_holdover());
+        assert_eq!(guard.tick(UnixMillis(9_002_000), Millis(3_000), 0), None);
+        assert!(!guard.in_holdover());
+        assert_eq!(guard.physical(UnixMillis(7)), UnixMillis(7));
+    }
+
+    #[test]
+    fn a_tick_that_is_not_steady_restarts_the_count() {
+        let mut guard = after_a_jump(|config| {
+            config.holdover_exit_ticks = NonZeroUsize::new(2).expect("non nul");
+        });
+        guard.tick(UnixMillis(9_001_000), Millis(2_000), 0);
+        guard.tick(UnixMillis(9_001_000 + 1_000 + 1_002), Millis(3_000), 0);
+        guard.tick(UnixMillis(9_004_002), Millis(4_000), 0);
+        assert!(guard.in_holdover());
+        guard.tick(UnixMillis(9_005_002), Millis(5_000), 0);
+        assert!(!guard.in_holdover());
+    }
+
+    #[test]
+    fn a_tick_exactly_as_far_from_the_previous_one_as_allowed_is_steady() {
+        let mut guard = after_a_jump(|config| {
+            config.holdover_exit_ticks = NonZeroUsize::new(1).expect("non nul");
+        });
+        let steady = 9_000_000 + 1_000 + 1_000 + 1;
+        guard.tick(UnixMillis(steady), Millis(2_000), 0);
+        assert!(!guard.in_holdover());
+    }
+
+    #[test]
+    fn holdover_does_not_end_while_the_wall_clock_is_below_the_floor_or_the_local_hlc() {
+        let mut guard = guard_with(|config| {
+            config.holdover_exit_ticks = NonZeroUsize::new(1).expect("non nul");
+        });
+        guard.set_floor(at(9_000_000));
+        guard.tick(UnixMillis(9_000_000), Millis(0), 0);
+        guard.tick(UnixMillis(20_000_000), Millis(1_000), 0);
+        assert!(guard.in_holdover());
+        assert_eq!(
+            guard.tick(UnixMillis(20_001_000), Millis(2_000), 30_000_000),
+            None
+        );
+        assert!(guard.in_holdover());
+        let needed = 30_000_000 - PULL;
+        guard.tick(UnixMillis(needed - 1_000), Millis(3_000), 30_000_000);
+        guard.tick(UnixMillis(needed), Millis(4_000), 30_000_000);
+        assert!(!guard.in_holdover());
+    }
+
+    #[test]
+    fn holdover_does_not_end_below_the_boot_floor_even_when_the_clock_is_low() {
+        let mut guard = guard_with(|config| {
+            config.holdover_exit_ticks = NonZeroUsize::new(1).expect("non nul");
+        });
+        guard.set_floor(at(5_000_000));
+        guard.tick(UnixMillis(10), Millis(0), 0);
+        assert!(guard.in_holdover());
+        guard.tick(UnixMillis(1_010), Millis(1_000), 0);
+        assert!(guard.in_holdover());
+    }
+
+    #[test]
+    fn exiting_holdover_forgets_the_evidence_and_rearms_the_report() {
+        let mut guard = after_a_jump(|config| {
+            config.holdover_exit_ticks = NonZeroUsize::new(1).expect("non nul");
+        });
+        let here = UnixMillis(guard.physical(UnixMillis(0)).0);
+        let ahead = Hlc::from_raw((here.0 + 30_000_000) << MS_SHIFT);
+        assert_eq!(guard.observe_op(key(1), ahead, here), None);
+        assert!(guard.observe_op(key(2), ahead, here).is_some());
+        assert_eq!(guard.evidence_len(), 2);
+        guard.tick(UnixMillis(9_001_000), Millis(2_000), 0);
+        assert!(!guard.in_holdover());
+        assert_eq!(guard.evidence_len(), 0);
+    }
+
+    #[test]
+    fn an_author_counts_only_strictly_beyond_the_threshold() {
+        let threshold = DEFAULT_CLOCK_PEER_THRESHOLD.0;
+        let mut guard = guard();
+        let now = UnixMillis(1_000);
+        assert_eq!(guard.observe_op(key(1), at(1_000 + threshold), now), None);
+        assert_eq!(guard.observe_op(key(2), at(1_000 + threshold), now), None);
+        assert_eq!(guard.evidence_len(), 0);
+        assert_eq!(guard.observe_op(key(1), at(1_001 + threshold), now), None);
+        assert_eq!(
+            guard.observe_op(key(2), at(1_001 + threshold), now),
+            Some(ClockFault::LocalLate {
+                offset_ms: threshold + 1
+            })
+        );
+    }
+
+    #[test]
+    fn a_guardian_counts_only_strictly_beyond_the_threshold() {
+        let threshold = DEFAULT_CLOCK_PEER_THRESHOLD.0;
+        let mut guard = guard();
+        let op = at(10_000_000_000);
+        assert_eq!(
+            guard.observe_ack(key(1), op, at(10_000_000_000 - threshold)),
+            None
+        );
+        assert_eq!(
+            guard.observe_ack(key(2), op, at(10_000_000_000 - threshold)),
+            None
+        );
+        assert_eq!(guard.evidence_len(), 0);
+        assert_eq!(
+            guard.observe_ack(key(1), op, at(10_000_000_000 - threshold - 1)),
+            None
+        );
+        assert_eq!(
+            guard.observe_ack(key(2), op, at(10_000_000_000 - threshold - 1)),
+            Some(ClockFault::LocalEarly {
+                offset_ms: threshold + 1
+            })
+        );
+        assert_eq!(guard.observe_ack(key(3), op, at(0)), None);
+    }
+
+    #[test]
+    fn two_authors_agree_up_to_the_concordance_and_not_beyond() {
+        let concordance = DEFAULT_CLOCK_PEER_CONCORDANCE.0;
+        let base = DEFAULT_CLOCK_PEER_THRESHOLD.0 + 1;
+        let now = UnixMillis(0);
+        let mut agreeing = guard();
+        assert_eq!(agreeing.observe_op(key(1), at(base), now), None);
+        assert_eq!(
+            agreeing.observe_op(key(2), at(base + concordance), now),
+            Some(ClockFault::LocalLate { offset_ms: base })
+        );
+        let mut apart = guard();
+        apart.observe_op(key(1), at(base), now);
+        assert_eq!(
+            apart.observe_op(key(2), at(base + concordance + 1), now),
+            None
+        );
+    }
+
+    #[test]
+    fn the_report_rearms_once_the_agreement_is_gone_and_returns_with_a_new_one() {
+        let base = DEFAULT_CLOCK_PEER_THRESHOLD.0 + 1;
+        let now = UnixMillis(0);
+        let mut guard = guard_with(|config| {
+            config.evidence_capacity = NonZeroUsize::new(2).expect("non nul");
+        });
+        guard.observe_op(key(1), at(base), now);
+        assert!(guard.observe_op(key(2), at(base), now).is_some());
+        assert_eq!(guard.observe_op(key(3), at(base), now), None);
+        assert_eq!(guard.evidence_len(), 2);
+        assert_eq!(guard.observe_op(key(2), at(base * 4), now), None);
+        assert_eq!(guard.observe_op(key(3), at(base * 8), now), None);
+        assert!(guard.observe_op(key(2), at(base * 8), now).is_some());
+    }
+
+    #[test]
+    fn the_oldest_author_is_evicted_first_and_an_updated_one_becomes_the_newest() {
+        let base = DEFAULT_CLOCK_PEER_THRESHOLD.0 + 1;
+        let apart = base + 2 * DEFAULT_CLOCK_PEER_CONCORDANCE.0;
+        let now = UnixMillis(0);
+        let mut guard = guard_with(|config| {
+            config.evidence_capacity = NonZeroUsize::new(2).expect("non nul");
+        });
+        guard.observe_op(key(1), at(base), now);
+        guard.observe_op(key(2), at(apart), now);
+        guard.observe_op(key(1), at(base), now);
+        assert_eq!(
+            guard.observe_op(key(3), at(base), now),
+            Some(ClockFault::LocalLate { offset_ms: base })
+        );
+        assert_eq!(guard.evidence_len(), 2);
+    }
+
+    #[test]
+    fn evidence_lives_for_the_ttl_of_monotonic_time_and_no_longer() {
+        let base = DEFAULT_CLOCK_PEER_THRESHOLD.0 + 1;
+        let ttl = 1_000;
+        let mut guard = guard_with(|config| config.evidence_ttl = Millis(ttl));
+        guard.tick(UnixMillis(5_000_000), Millis(100), 0);
+        guard.observe_op(key(1), at(5_000_000 + base), UnixMillis(5_000_000));
+        guard.tick(UnixMillis(5_000_000 + ttl), Millis(100 + ttl), 0);
+        assert_eq!(guard.evidence_len(), 1);
+        guard.tick(UnixMillis(5_000_000 + ttl + 1), Millis(100 + ttl + 1), 0);
+        assert_eq!(guard.evidence_len(), 0);
+    }
+
+    #[test]
+    fn both_directions_are_kept_apart() {
+        let base = DEFAULT_CLOCK_PEER_THRESHOLD.0 + 1;
+        let mut guard = guard();
+        guard.observe_op(key(1), at(base), UnixMillis(0));
+        guard.observe_ack(key(2), at(base), at(0));
+        assert_eq!(guard.evidence_len(), 2);
+        let kinds: Vec<_> = alloc::vec![
+            guard.observe_op(key(3), at(base), UnixMillis(0)),
+            guard.observe_ack(key(4), at(base), at(0)),
+        ];
+        assert!(matches!(kinds[0], Some(ClockFault::LocalLate { .. })));
+        assert!(matches!(kinds[1], Some(ClockFault::LocalEarly { .. })));
+    }
+}

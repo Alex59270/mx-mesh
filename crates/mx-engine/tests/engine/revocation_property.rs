@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use mx_core::{EntityName, Hlc, OpId, Operation, Priority, PublicKey, UnixMillis, VerifiedOp};
 use mx_crdt::{Causality, EntityState, Entry, Mutation};
 use mx_crypto::open;
-use mx_engine::{encode_envelope_frame, Action, Engine, EngineConfig, Event, LinkId};
+use mx_engine::{encode_envelope_frame, Action, Engine, Event, LinkId};
 use mx_ports::Signer;
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
@@ -288,7 +288,7 @@ fn engine_with(
     capacity: Option<usize>,
     budget: Option<usize>,
 ) -> Engine<MemStore, mx_crypto::Ed25519Signer, AllowAll> {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
     config.max_recalc_per_tick = budget.and_then(NonZeroUsize::new);
     Engine::with_access(

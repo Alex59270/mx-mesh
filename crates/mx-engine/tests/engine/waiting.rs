@@ -23,7 +23,7 @@ const ORIGIN: LinkId = LinkId(7);
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     configure(&mut config);
     let mut engine = Engine::with_access(
@@ -128,7 +128,7 @@ fn neighbour_holding(ops: Vec<VerifiedOp>, frame_budget: usize) -> TestEngine {
     for op in ops {
         store.insert(op).expect("insertion");
     }
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(frame_budget);
     let mut engine = Engine::with_access(
         store,
@@ -368,7 +368,7 @@ fn two_nodes_waiting_for_the_same_parent_do_not_resend_at_the_same_instant() {
     let parent = op(0, Vec::new(), 1);
     let child = op(1, vec![op_id(&parent)], 2);
     let first_resend = |key: u8, offset: u64| {
-        let mut config = EngineConfig::default();
+        let mut config = crate::support::quiet_config();
         config.parents_retry_seed = RetrySeed(offset);
         let mut engine = Engine::with_access(
             MemStore::new(),

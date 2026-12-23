@@ -59,7 +59,7 @@ fn registry_engine(grants: &[(PublicKey, &str)]) -> RegistryEngine {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_with_grants(&[author(), other()], grants),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     )
 }
@@ -129,7 +129,7 @@ fn a_local_write_without_a_grant_is_denied_by_default_and_nothing_is_stored() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_with_grants(&[author()], &[]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     );
     let entity: EntityName = name(STATE_A);
@@ -158,7 +158,7 @@ fn a_local_write_under_a_granted_prefix_is_admitted_and_others_are_denied() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_with_grants(&[author()], &[(author(), "c42/state")]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     );
     let admitted = engine
@@ -288,7 +288,7 @@ fn an_explicit_static_access_policy_is_injected_through_with_access() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_enrolling(&[author()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
         policy,
     );
@@ -329,7 +329,7 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry.clone(),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         author_policy,
     );
     let written = author_engine
@@ -354,7 +354,7 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
         MemStore::new(),
         signer(GUARDIAN_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         guardian_policy,
     );
     open_link(&mut guardian_engine, FROM);
@@ -697,7 +697,7 @@ fn without_acl_retraction_both_writes_are_served_under_the_allow_all_policy() {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[author()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
         mx_ports::AllowAll,
     );
@@ -760,7 +760,7 @@ fn an_administration_key_revocation_recomputes_the_targets_it_had_authorized() {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry(),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     );
     let written = receive(&mut forward, &obs, AUTHOR_SEED);
@@ -773,7 +773,7 @@ fn an_administration_key_revocation_recomputes_the_targets_it_had_authorized() {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry(),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     );
     let revoked = receive(&mut backward, &revocation, SECOND_ADMIN_SEED);
@@ -793,7 +793,7 @@ fn an_administration_key_revocation_recomputes_the_targets_it_had_authorized() {
 fn an_administration_key_revocation_defers_recalc_of_every_affected_target() {
     let admin1 = signer(ADMIN_SEED).public_key();
     let admin2 = signer(SECOND_ADMIN_SEED).public_key();
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.max_recalc_per_tick = Some(NonZeroUsize::new(1).expect("budget non nul"));
     let mut engine = Engine::new(
         MemStore::new(),
@@ -860,7 +860,7 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_with_grants(&[author(), guardian_key()], &[(author(), "c42/state")]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         policy,
     );
     open_link_at(&mut engine, FROM, NodeId(guardian_key().0), NOW);
@@ -923,7 +923,7 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
 
 #[test]
 fn an_acl_retraction_does_not_trigger_recalc_under_an_explicit_access_policy() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.max_recalc_per_tick = Some(NonZeroUsize::new(1).expect("budget non nul"));
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -968,7 +968,7 @@ fn under_an_explicit_policy_an_administration_key_revocation_still_recomputes_th
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
         mx_ports::AllowAll,
     );

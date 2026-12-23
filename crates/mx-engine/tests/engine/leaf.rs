@@ -29,7 +29,7 @@ const ENTITY: &str = "/t1/c42/state/leaf/a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn config_with_leaf(leaf: bool) -> EngineConfig {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.leaf = leaf;
     config
 }
@@ -239,12 +239,12 @@ fn released_operations(leaf: bool) -> Vec<Operation> {
 
 #[test]
 fn class_0_enables_leaf_and_default_keeps_it_off() {
-    assert!(!EngineConfig::default().leaf);
+    assert!(!crate::support::quiet_config().leaf);
     assert!(EngineConfig::class_0().leaf);
     let mut deactivated = EngineConfig::class_0();
     deactivated.leaf = false;
     assert!(!deactivated.leaf);
-    let mut activated = EngineConfig::default();
+    let mut activated = crate::support::quiet_config();
     activated.leaf = true;
     assert!(activated.leaf);
 }
@@ -252,7 +252,7 @@ fn class_0_enables_leaf_and_default_keeps_it_off() {
 #[test]
 fn a_leaf_emits_no_custody_ack_for_another_authors_state() {
     assert_eq!(
-        custody_acks(G1_SEED, AUTHOR_SEED, EngineConfig::default()),
+        custody_acks(G1_SEED, AUTHOR_SEED, crate::support::quiet_config()),
         1,
         "témoin : un gardien non feuille émet son accusé"
     );

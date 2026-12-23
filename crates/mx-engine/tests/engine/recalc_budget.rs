@@ -41,7 +41,7 @@ fn budgeted(budget: Option<usize>) -> TestEngine {
 }
 
 fn budgeted_with<S: Store>(store: S, budget: Option<usize>) -> Engine<S, Ed25519Signer, AllowAll> {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.max_recalc_per_tick = budget.and_then(NonZeroUsize::new);
     Engine::with_access(
         store,
@@ -416,7 +416,7 @@ fn an_admission_on_a_pending_entity_after_the_cursor_recalculates_it_first() {
 
 #[test]
 fn a_touch_on_an_already_recalculated_waiting_entity_does_not_recalculate_it_again() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.max_recalc_per_tick = NonZeroUsize::new(1);
     config.state_cache_capacity = NonZeroUsize::new(1);
     let mut engine = Engine::with_access(
@@ -752,5 +752,5 @@ fn the_class_0_budget_equals_the_class_0_state_cache() {
         profile.max_recalc_per_tick.map(NonZeroUsize::get),
         profile.state_cache_capacity.map(NonZeroUsize::get)
     );
-    assert_eq!(EngineConfig::default().max_recalc_per_tick, None);
+    assert_eq!(crate::support::quiet_config().max_recalc_per_tick, None);
 }

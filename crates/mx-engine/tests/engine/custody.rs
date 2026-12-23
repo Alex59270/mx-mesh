@@ -158,7 +158,7 @@ fn registry_with_revoked(enrolled: &[[u8; 32]], revoked_seed: [u8; 32], horizon:
 }
 
 fn make_engine(local_seed: [u8; 32], policy: StaticPolicy, registry: Registry) -> TestEngine {
-    make_engine_with_config(local_seed, policy, registry, EngineConfig::default())
+    make_engine_with_config(local_seed, policy, registry, crate::support::quiet_config())
 }
 
 fn make_engine_with_config(
@@ -731,7 +731,7 @@ fn a_custody_ack_frame_round_trips_and_five_prefixes_fit_the_tier_one_frame() {
 
 #[test]
 fn ack_verification_counts_against_the_tick_budget_and_defers_the_rest() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     let mut admission = config.admission;
     admission.max_verifs_per_tick = VerifsPerTick::new(1);
     config.admission = admission;
@@ -783,7 +783,7 @@ fn take_custody_receives_the_real_neighbor_and_the_local_node_for_a_local_write(
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         policy,
         AllowAll,
     );
@@ -829,7 +829,7 @@ fn take_custody_receives_the_real_neighbor_and_the_local_node_for_a_local_write(
 
 #[test]
 fn retransmission_keeps_the_operations_own_priority() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
@@ -875,7 +875,7 @@ fn retransmission_is_suspended_without_an_open_link_and_restarts_at_minimum_on_l
         AUTHOR_SEED,
         policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 1_000, 4_000, 7),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
     );
     open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), UnixMillis(0));
     register_peer(&mut engine, LINK, G1_SEED);
@@ -917,7 +917,7 @@ fn retransmission_only_targets_open_links_toward_pending_guardians() {
         AUTHOR_SEED,
         policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
     );
     open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), UnixMillis(0));
     open_link_at(&mut engine, LINK2, NodeId(key(G3_SEED).0), UnixMillis(0));
@@ -951,7 +951,7 @@ fn retransmissions_beyond_the_tick_window_budget_wait_for_the_next_window() {
         AUTHOR_SEED,
         policy(),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
     );
     let routine = write_state_with_priority(&mut measure, STATE, 1, Priority::Routine);
     let immediate = write_state_with_priority(&mut measure, OTHER_STATE, 2, Priority::Immediate);
@@ -964,7 +964,7 @@ fn retransmissions_beyond_the_tick_window_budget_wait_for_the_next_window() {
     let budget = len_routine;
     assert!(budget > 0);
 
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.custody_retransmit_budget = Some(RetransmitBudget(budget));
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
@@ -999,7 +999,10 @@ fn retransmissions_beyond_the_tick_window_budget_wait_for_the_next_window() {
 
 #[test]
 fn the_class_0_profile_sets_a_low_retransmit_budget() {
-    assert_eq!(EngineConfig::default().custody_retransmit_budget, None);
+    assert_eq!(
+        crate::support::quiet_config().custody_retransmit_budget,
+        None
+    );
     let budget = EngineConfig::class_0()
         .custody_retransmit_budget
         .expect("budget de classe 0");
@@ -1057,7 +1060,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
         MemStore::new(),
         signer(G1_SEED),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         policy,
         AllowAll,
     );
@@ -1091,7 +1094,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
 
 #[test]
 fn a_flash_retransmission_during_bootstrap_is_sent_after_mx() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
@@ -1208,12 +1211,12 @@ fn a_budget_window_can_admit_several_sends_that_fit() {
             AUTHOR_SEED,
             policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
             registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
-            EngineConfig::default(),
+            crate::support::quiet_config(),
         );
         let id = write_state_bytes(&mut measure, STATE, vec![0x5a; 69], Priority::Routine);
         retransmit_body_len(&measure, &id)
     };
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.custody_retransmit_budget = Some(RetransmitBudget(body_len.saturating_mul(2)));
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
@@ -1240,7 +1243,7 @@ fn a_budget_window_can_admit_several_sends_that_fit() {
 
 #[test]
 fn a_tiny_budget_never_starves_both_guardians() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.custody_retransmit_budget = Some(RetransmitBudget(10));
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
@@ -1271,7 +1274,7 @@ fn a_host_waking_only_at_next_deadline_retransmits() {
         AUTHOR_SEED,
         policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 1_000, 4_000, 7),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
     );
     open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
     register_peer(&mut engine, LINK, G1_SEED);
@@ -1308,7 +1311,7 @@ fn link_up_ignores_an_unknown_neighbor_and_uses_the_event_time() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         RecordingPolicy {
             calls: Rc::new(RefCell::new(Vec::new())),
             link_ups: Rc::clone(&link_ups),
@@ -1378,7 +1381,7 @@ fn feed_revocation(
 
 #[test]
 fn revoking_a_guardian_after_horizon_emits_unsecured_and_retransmits_to_remaining_guardians() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,

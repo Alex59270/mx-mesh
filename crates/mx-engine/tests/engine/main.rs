@@ -28,5 +28,6 @@ mod scheduler;
 mod state;
 mod state_cache;
 mod support;
+mod sync;
 mod unverified;
 mod waiting;

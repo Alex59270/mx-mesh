@@ -177,7 +177,7 @@ fn secured_engine(registry: Registry, config: EngineConfig) -> (TestEngine, OpId
         MemStore::new(),
         signer(GUARDIAN_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         guardian_policy,
     );
     open_link(&mut guardian_engine, FROM);
@@ -261,7 +261,7 @@ fn the_k_admin_th_revocation_of_an_admin_defers_recalc_and_unsecures_the_guardia
 fn a_guardian_revoked_at_a_deep_horizon_falls_only_at_the_k_admin_th_vote() {
     let (mut engine, id) = secured_engine(
         registry_with_author_and_guardian(SECOND_ADMIN_SEED),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
     );
     let first = receive(
         &mut engine,
@@ -301,7 +301,7 @@ fn a_guardian_revoked_beyond_the_solo_quota_falls_only_at_the_k_admin_th_vote() 
             ADMIN_SEED,
         );
     }
-    let (mut engine, id) = secured_engine(registry, EngineConfig::default());
+    let (mut engine, id) = secured_engine(registry, crate::support::quiet_config());
     let first = receive(
         &mut engine,
         &revocation_op_by(
@@ -388,7 +388,7 @@ fn the_relay_filter_reflects_the_threshold_revocation_immediately() {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     );
     open_link(&mut engine, FROM);
@@ -445,7 +445,7 @@ fn a_threshold_revocation_stops_custody_retransmission() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         policy,
     );
     open_link_at(&mut engine, FROM, NodeId(guardian().0), NOW);
@@ -522,7 +522,7 @@ fn an_unrelated_observation_op_cannot_be_written_after_the_deep_revocation_thres
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     );
     let obs = obs_at(AUTHOR_SEED, "/t1/c42/obs/track/aaaa", BASE + 100, vec![1]);
@@ -570,7 +570,7 @@ fn an_engine_started_with_a_revoked_admin_treats_its_enrolled_guardian_as_revoke
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         policy,
     );
     assert!(engine.is_k_unreachable());
@@ -597,7 +597,7 @@ fn an_acl_only_target_is_not_marked_revoked_at_startup() {
         MemStore::new(),
         signer(AUTHOR_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         policy,
     );
     assert!(!engine.is_k_unreachable());
@@ -626,7 +626,7 @@ fn a_threshold_admin_revocation_recalculates_writes_past_the_remaining_expiry() 
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry,
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         StaticPolicy::unsecured(),
     );
     let old = state_at(

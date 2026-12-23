@@ -1,7 +1,5 @@
 use mx_core::{DataClass, Hlc, HlcError, Priority, UnixMillis};
-use mx_engine::{
-    Action, Engine, EngineConfig, EngineError, Event, FrameBudget, FrameError, Ingestion, LinkId,
-};
+use mx_engine::{Action, Engine, EngineError, Event, FrameBudget, FrameError, Ingestion, LinkId};
 use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, LocalWrite, Signer};
 use mx_store_mem::MemStore;
@@ -19,7 +17,7 @@ fn engine() -> Engine<MemStore, mx_crypto::Ed25519Signer, AllowAll> {
         MemStore::new(),
         signer(REFERENCE_SEED),
         registry_enrolling(&[]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -203,7 +201,7 @@ fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
     let len = compressed.encode().len() + 1;
     let narrowest = short.encode().len() + 1;
     assert!(narrowest < len);
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(narrowest - 1);
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -226,7 +224,10 @@ fn a_frame_beyond_the_frame_budget_is_refused_before_anything_is_stored() {
 
 #[test]
 fn the_default_frame_budget_is_two_hundred_bytes() {
-    assert_eq!(EngineConfig::default().frame_budget, FrameBudget(200));
+    assert_eq!(
+        crate::support::quiet_config().frame_budget,
+        FrameBudget(200)
+    );
 }
 
 #[test]
@@ -246,7 +247,7 @@ fn local_write_does_not_self_verify_ed25519_signature() {
         MemStore::new(),
         StubSigner(key),
         registry_enrolling(&[]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

@@ -26,7 +26,7 @@ fn author(seed: [u8; 32]) -> PublicKey {
 }
 
 fn node_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     configure(&mut config);
     Engine::with_access(
         MemStore::new(),
@@ -89,7 +89,7 @@ fn local_write(engine: &mut TestEngine, entity: &str) -> Output {
 fn defaults_match_the_integration_guide() {
     assert_eq!(DEFAULT_MAX_CLOCK_DRIFT, ClockDriftMs(600_000));
     assert_eq!(DEFAULT_MAX_CLOCK_PULL, ClockPullMs(5_000));
-    let config = EngineConfig::default();
+    let config = crate::support::quiet_config();
     assert_eq!(config.max_clock_drift, DEFAULT_MAX_CLOCK_DRIFT);
     assert_eq!(config.max_clock_pull, DEFAULT_MAX_CLOCK_PULL);
 }

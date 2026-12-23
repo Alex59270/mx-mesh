@@ -29,7 +29,7 @@ const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const DELAY: u64 = 100;
 
 fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     config.parents_retry_delay = Millis(DELAY);
     configure(&mut config);
@@ -371,7 +371,7 @@ fn a_known_author_revoked_at_the_hlc_stays_refused_in_both_forms() {
             MemStore::new(),
             signer([0x09; 32]),
             registry_enrolling(&[]),
-            EngineConfig::default(),
+            crate::support::quiet_config(),
             mx_custody::StaticPolicy::unsecured(),
             AllowAll,
         );
@@ -445,7 +445,7 @@ fn a_short_name_unknown_is_asked_by_its_short_identifier() {
 }
 
 fn holding(ops: &[Operation], frame_budget: usize) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(frame_budget);
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -589,7 +589,7 @@ fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
         store,
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

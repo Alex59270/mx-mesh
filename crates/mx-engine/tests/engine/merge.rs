@@ -1,8 +1,7 @@
 use mx_core::{Hlc, OpId, Operation, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBudget, Ingestion, LinkId,
-    Output, Refusal,
+    encode_envelope_frame, Action, Engine, Event, FrameBudget, Ingestion, LinkId, Output, Refusal,
 };
 use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
@@ -24,7 +23,7 @@ const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const LINK: LinkId = LinkId(1);
 
 fn node(seed: [u8; 32]) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     let keys = [
         signer(SEED_A).public_key(),
@@ -251,7 +250,7 @@ fn engine_over(store: MemStore) -> TestEngine {
         store,
         signer(SEED_A),
         registry_enrolling(&keys),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )

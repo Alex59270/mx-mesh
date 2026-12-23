@@ -38,6 +38,7 @@ mod merge;
 mod names;
 mod parents;
 mod pending;
+mod reconcile;
 mod resolver;
 
 pub use admission::{AdmissionConfig, ResolutionTries, VerifsPerTick};
@@ -60,3 +61,4 @@ pub use frame::{
     encode_registry_fingerprint_frame, encode_sync_frame, FrameBody, FrameError, NameHint,
     NameHintError, ParentsRequest, MAX_ENVELOPE_TAG_LEN, MAX_REQUEST_REFS,
 };
+pub use reconcile::{SyncConfig, DEFAULT_SYNC_PERIOD};

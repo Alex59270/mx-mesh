@@ -4,8 +4,8 @@ use mx_crypto::{
     seal_batch, seal_batch_proof, Ed25519Signer, ResolveError,
 };
 use mx_engine::{
-    encode_compressed_frame, Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId,
-    MissingData, Output, Refusal,
+    encode_compressed_frame, Action, Engine, EngineError, Event, Ingestion, LinkId, MissingData,
+    Output, Refusal,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, Signer, Store, StoreError};
@@ -29,7 +29,7 @@ fn receiver() -> TestEngine {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );
@@ -344,7 +344,7 @@ fn a_store_failure_while_resolving_a_parent_is_an_engine_error_not_missing_data(
         store,
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

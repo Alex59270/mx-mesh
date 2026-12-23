@@ -1,8 +1,8 @@
 use mx_core::{OpId, Operation, PublicKey, UnixMillis};
 use mx_crypto::{name_short_id, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, Event, FrameBody, Ingestion, LinkId, ParentsRequest,
+    decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine, Event,
+    FrameBody, Ingestion, LinkId, ParentsRequest,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, Signer};
@@ -60,7 +60,7 @@ fn scene(horizons: &[u64]) -> Scene {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

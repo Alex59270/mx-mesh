@@ -8,7 +8,7 @@ use mx_core::{
     ParentPrefix, Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
-use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, LinkId};
+use mx_engine::{decode_frame, Action, Engine, EngineConfig, Event, FrameBody, LinkId};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, Frame, Inserted, Scheduler, Signer, Store, StoreError, SyncKey,
 };
@@ -19,6 +19,15 @@ pub(crate) const REFERENCE_SEED: [u8; 32] = [0x07; 32];
 pub(crate) const REFERENCE_NAME: &str = "/t1/c42/obs/track/7f3a";
 pub(crate) const REFERENCE_HLC: u64 = 0x019b_76da_a800_0000;
 pub(crate) const ADMIN_SEED: [u8; 32] = [0xa1; 32];
+
+/// Réglages par défaut d'un nœud qui n'ouvre aucune réconciliation : les tests écrits avant la
+/// réconciliation du moteur comptent les trames d'un lien et n'attendent que le trafic qu'ils
+/// provoquent.
+pub(crate) fn quiet_config() -> EngineConfig {
+    let mut config = EngineConfig::default();
+    config.sync.initiates = false;
+    config
+}
 
 pub(crate) fn signer(seed: [u8; 32]) -> Ed25519Signer {
     Ed25519Signer::from_seed(seed)

@@ -1,9 +1,9 @@
 use mx_core::{Millis, NodeId, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, EngineError, Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId,
-    Output, ParentsRequest, RetryLimit,
+    decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineError,
+    Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId, Output, ParentsRequest,
+    RetryLimit,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
@@ -23,7 +23,7 @@ const STATE: &str = "/t1/c42/state/track/7f3a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn node(seed: [u8; 32], registry: mx_registry::Registry) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     Engine::with_access(
         MemStore::new(),
@@ -268,7 +268,7 @@ fn tick(engine: &mut TestEngine, at: u64) -> Output {
 
 #[test]
 fn without_peer_fingerprint_the_link_retries_then_releases_the_held_traffic() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     config.parents_retry_limit = RetryLimit(1);
     config.parents_retry_delay = Millis(100);
@@ -313,7 +313,7 @@ fn without_peer_fingerprint_the_link_retries_then_releases_the_held_traffic() {
 
 #[test]
 fn the_last_retry_release_syncs_the_registry_before_the_other_traffic() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     config.parents_retry_limit = RetryLimit(1);
     config.parents_retry_delay = Millis(100);
@@ -549,7 +549,7 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
 
 #[test]
 fn a_budget_too_small_for_the_fingerprint_refuses_the_link_up_without_opening_the_link() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(34);
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -585,7 +585,7 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
     let guardian = signer(PEER_SEED);
     let enrolled = [author.public_key(), guardian.public_key()];
 
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     config.parents_retry_delay = Millis(100);
 
@@ -703,7 +703,7 @@ fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() 
     let peer = signer(PEER_SEED);
 
     for leaf in [false, true] {
-        let mut config_b = EngineConfig::default();
+        let mut config_b = crate::support::quiet_config();
         config_b.frame_budget = FrameBudget(400);
         config_b.leaf = leaf;
 
@@ -977,7 +977,7 @@ fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
     let registry = mx_registry::Registry::new("t1", [admin_a.public_key(), admin_b.public_key()])
         .expect("registre valide");
     let (store, gets) = NoScanStore::new();
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     let mut engine = Engine::with_access(
         store,
@@ -1136,7 +1136,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
     let registry = mx_registry::Registry::new("t1", [admin_a.public_key(), admin_b.public_key()])
         .expect("registre valide");
     let (store, _) = NoScanStore::new();
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     config.parents_answer_capacity = core::num::NonZeroUsize::new(2).expect("non nul");
     let mut engine = Engine::with_access(
@@ -1334,7 +1334,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
 
     let registry = mx_registry::Registry::new("t1", [admin.public_key()]).expect("registre");
     let (store, _) = NoScanStore::new();
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     config.parents_answer_capacity = core::num::NonZeroUsize::new(2).expect("non nul");
     let mut engine = Engine::with_access(

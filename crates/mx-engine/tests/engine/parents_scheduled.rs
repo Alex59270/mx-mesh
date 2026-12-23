@@ -120,7 +120,7 @@ fn request_sequences(frames: &[Frame]) -> Vec<Vec<ParentPrefix>> {
 }
 
 fn engine_with_links(configure: impl FnOnce(&mut EngineConfig), links: &[LinkId]) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     configure(&mut config);
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -183,7 +183,7 @@ fn a_flooding_neighbour_is_capped_at_one_frame_budget_of_answers_per_link_and_ot
             )
         })
         .collect();
-    let mut neighbour = neighbour_holding(&ops, EngineConfig::default());
+    let mut neighbour = neighbour_holding(&ops, crate::support::quiet_config());
 
     let mut frames_to_first = Vec::new();
     for op in &ops[..4] {
@@ -248,7 +248,7 @@ fn a_flooding_link_never_exceeds_the_answers_capacity() {
             )
         })
         .collect();
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.parents_answer_capacity = NonZeroUsize::new(2).expect("capacité non nulle");
     let mut neighbour = neighbour_holding(&ops, config);
     let requests: Vec<Frame> = ops.iter().map(|op| request_frame(&[op_id(op)])).collect();
@@ -488,7 +488,7 @@ fn after_three_more_failures_on_the_other_neighbour_the_request_returns_to_the_f
 #[test]
 fn the_failover_threshold_is_configurable_and_a_closed_current_link_switches_once() {
     assert_eq!(
-        EngineConfig::default().parents_failover_after,
+        crate::support::quiet_config().parents_failover_after,
         FailoverAfter(3)
     );
     assert_eq!(

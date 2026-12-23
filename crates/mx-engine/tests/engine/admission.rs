@@ -23,7 +23,7 @@ const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const DELAY: u64 = 100;
 
 fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     config.parents_retry_delay = Millis(DELAY);
     configure(&mut config);
@@ -250,7 +250,7 @@ fn ambiguous_authors() -> ([u8; 32], [u8; 32]) {
 fn ambiguous_engine(configure: impl FnOnce(&mut EngineConfig)) -> (TestEngine, Frame) {
     let (first, second) = ambiguous_authors();
     let keys = [signer(first).public_key(), signer(second).public_key()];
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     configure(&mut config);
     let engine = Engine::with_access(
@@ -326,7 +326,7 @@ fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimite
 
     assert_eq!(profile.state_cache_capacity.map(NonZeroUsize::get), Some(8));
 
-    let default = EngineConfig::default();
+    let default = crate::support::quiet_config();
     assert_eq!(default.state_cache_capacity, None);
     assert_eq!(default.parents_answer_capacity.get(), 64);
     assert_eq!(default.admission.max_verifs_per_tick, None);

@@ -2,8 +2,8 @@ use mx_core::{Hlc, Operation, Priority, UnixMillis};
 use mx_crypto::{compress, open_compressed, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    Action, Engine, EngineConfig, EngineError, Event, FrameBody, Ingestion, LinkId, Output,
-    ParentsRequest, Refusal,
+    Action, Engine, EngineError, Event, FrameBody, Ingestion, LinkId, Output, ParentsRequest,
+    Refusal,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
@@ -28,7 +28,7 @@ fn receiver() -> TestEngine {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -81,7 +81,7 @@ fn receiver_enrolling_until(expires_at: u64) -> TestEngine {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling_with_expiry(&[newcomer_key()], expires_at),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -233,7 +233,7 @@ fn a_revocation_waiting_for_its_parent_revokes_nothing_until_it_is_inserted() {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[newcomer_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );
@@ -279,7 +279,7 @@ fn administrator() -> TestEngine {
         MemStore::new(),
         signer(ADMIN_SEED),
         registry_enrolling(&[]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -368,7 +368,7 @@ fn a_revocation_by_an_administrator_is_sent_in_form_3_within_200_bytes_and_admit
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[newcomer_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

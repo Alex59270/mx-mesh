@@ -1,8 +1,7 @@
 use mx_core::{CodecError, Envelope, Hlc, HlcError, OpId, Operation, Priority, UnixMillis};
 use mx_crypto::{Ed25519Signer, OpenError};
 use mx_engine::{
-    encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameError, Ingestion, LinkId,
-    Output, Refusal,
+    encode_envelope_frame, Action, Engine, Event, FrameError, Ingestion, LinkId, Output, Refusal,
 };
 use mx_ports::AllowAll;
 use std::cell::Cell;
@@ -29,7 +28,7 @@ fn receiver() -> TestEngine {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -329,7 +328,7 @@ fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
         FlakyStore::new(Rc::clone(&fail)),
         signer(RECEIVER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

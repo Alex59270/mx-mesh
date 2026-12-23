@@ -1,9 +1,7 @@
 use mx_core::{Hlc, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crdt::Mutation;
 use mx_crypto::Ed25519Signer;
-use mx_engine::{
-    encode_envelope_frame, Action, Engine, EngineConfig, Event, Ingestion, LinkId, Output,
-};
+use mx_engine::{encode_envelope_frame, Action, Engine, Event, Ingestion, LinkId, Output};
 use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
@@ -33,7 +31,7 @@ fn receiver() -> TestEngine {
         MemStore::new(),
         signer(RECEIVER_SEED),
         registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -210,7 +208,7 @@ fn a_local_revocation_publishes_the_recomputed_state_in_its_own_event() {
         MemStore::new(),
         signer(ADMIN_SEED),
         registry_enrolling(&[writer()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

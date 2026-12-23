@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use mx_core::{Priority, UnixMillis};
 use mx_crdt::Mutation;
 use mx_crypto::Ed25519Signer;
-use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, LinkId, Output};
+use mx_engine::{encode_envelope_frame, Engine, Event, LinkId, Output};
 use mx_ports::{LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
@@ -22,7 +22,7 @@ const OBS: &str = "/t1/c42/obs/track/7f3a";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn node(capacity: Option<usize>) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
     Engine::with_access(
         MemStore::new(),
@@ -143,7 +143,7 @@ fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
         signer(REFERENCE_SEED).public_key(),
         signer(OTHER_SEED).public_key(),
     ];
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
     let mut engine = Engine::with_access(
         MemStore::new(),

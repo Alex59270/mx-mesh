@@ -19,11 +19,12 @@ use mx_crypto::{
 use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{
-    AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler,
-    Signer, Store, StoreError,
+    AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Reconciler,
+    Scheduler, Signer, Store, StoreError,
 };
 use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
+use mx_sync::{RangeConfig, RangeReconciler};
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
@@ -41,7 +42,10 @@ use crate::parents::{
     frame_priority, AnswerQueue, ParentRequest, ParentRequestEmission, PushOutcome,
 };
 use crate::pending::Pending;
+use crate::reconcile::{SyncBook, SyncConfig};
 use crate::resolver::EngineResolver;
+
+mod wiring;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
 /// identifiant à une instance de `Transport`.
@@ -248,6 +252,8 @@ pub struct EngineConfig {
     /// Garde-fou de l'horloge physique locale : plancher au démarrage, *holdover* et quorum de
     /// pairs.
     pub clock_guard: ClockGuardConfig,
+    /// Réconciliation avec les voisins : période, plafond de travail par pair, file d'envoi.
+    pub sync: SyncConfig,
 }
 
 impl Default for EngineConfig {
@@ -273,6 +279,7 @@ impl Default for EngineConfig {
             leaf: false,
             max_heads_per_author: DEFAULT_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
+            sync: SyncConfig::default(),
         }
     }
 }
@@ -305,6 +312,7 @@ impl EngineConfig {
             leaf: true,
             max_heads_per_author: CLASS_0_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
+            sync: SyncConfig::class_0(),
         }
     }
 }
@@ -520,7 +528,7 @@ impl From<DagError> for EngineError {
 
 /// Nœud mx sans entrées-sorties : une machine à états synchrone.
 #[derive(Debug)]
-pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
+pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = RangeReconciler> {
     store: S,
     signer: G,
     registry: Registry,
@@ -549,6 +557,12 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     clock_anomalies: BTreeMap<PublicKey, u64>,
     guard: ClockGuard,
     boot_pending: bool,
+    reconciler: R,
+    sync: SyncBook,
+}
+
+fn default_reconciler(config: &EngineConfig) -> RangeReconciler {
+    RangeReconciler::new(RangeConfig::new().with_max_sessions(config.sync.max_sessions.get()))
 }
 
 /// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
@@ -608,7 +622,10 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, R
         scheduler: Q,
         custody: C,
     ) -> Self {
-        Self::assemble(store, signer, registry, config, scheduler, custody, None)
+        let reconciler = default_reconciler(&config);
+        Self::assemble(
+            store, signer, registry, config, scheduler, custody, None, reconciler,
+        )
     }
 }
 
@@ -627,6 +644,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         custody: C,
         access: A,
     ) -> Self {
+        let reconciler = default_reconciler(&config);
         Self::assemble(
             store,
             signer,
@@ -635,13 +653,24 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             scheduler,
             custody,
             Some(Box::new(access)),
+            reconciler,
         )
     }
 }
 
-impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>
-    Engine<S, G, A, Q, C>
+impl<
+        S: Store,
+        G: Signer,
+        A: AccessPolicy,
+        Q: Scheduler + Clone,
+        C: CustodyPolicy,
+        R: Reconciler,
+    > Engine<S, G, A, Q, C, R>
 {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "tous les ports du moteur, rassemblés en un seul endroit"
+    )]
     fn assemble(
         store: S,
         signer: G,
@@ -650,6 +679,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         scheduler: Q,
         custody: C,
         access: Option<Box<A>>,
+        reconciler: R,
     ) -> Self {
         let retry_seed = retry_seed_of(&signer.public_key()) ^ config.parents_retry_seed.0;
         let mut custody = CustodyState::new(custody);
@@ -699,7 +729,85 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             clock_anomalies: BTreeMap::new(),
             guard: ClockGuard::new(config.clock_guard, config.max_clock_pull.0),
             boot_pending: true,
+            reconciler,
+            sync: SyncBook::new(config.sync),
         }
+    }
+
+    /// Remplace le réconciliateur par défaut, `RangeReconciler`, par `reconciler`.
+    #[must_use]
+    pub fn with_reconciler<R2: Reconciler>(self, reconciler: R2) -> Engine<S, G, A, Q, C, R2> {
+        let Self {
+            store,
+            signer,
+            registry,
+            access,
+            names,
+            config,
+            scheduler,
+            schedulers,
+            link_budgets,
+            bootstraps,
+            registry_syncs,
+            fingerprint_replies,
+            peers,
+            custody,
+            clock,
+            pending,
+            answer_queues,
+            answer_used,
+            emit_due,
+            answers_dropped,
+            verifs_spent,
+            reopen_blocked,
+            equivocations,
+            reported_equivocations,
+            merged,
+            clock_anomalies,
+            guard,
+            boot_pending,
+            reconciler: _,
+            sync,
+        } = self;
+        Engine {
+            store,
+            signer,
+            registry,
+            access,
+            names,
+            config,
+            scheduler,
+            schedulers,
+            link_budgets,
+            bootstraps,
+            registry_syncs,
+            fingerprint_replies,
+            peers,
+            custody,
+            clock,
+            pending,
+            answer_queues,
+            answer_used,
+            emit_due,
+            answers_dropped,
+            verifs_spent,
+            reopen_blocked,
+            equivocations,
+            reported_equivocations,
+            merged,
+            clock_anomalies,
+            guard,
+            boot_pending,
+            reconciler,
+            sync,
+        }
+    }
+
+    /// Messages de réconciliation écartés depuis la création parce que leur pair avait atteint
+    /// son plafond de travail de la fenêtre.
+    #[must_use]
+    pub fn sync_throttled(&self) -> u64 {
+        self.sync.throttled()
     }
 
     #[must_use]
@@ -711,6 +819,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     /// survit à `LinkDown` ; sans réglage, le lien suit [`EngineConfig::frame_budget`].
     pub fn set_link_frame_budget(&mut self, link: LinkId, budget: FrameBudget) {
         self.link_budgets.insert(link, budget);
+        self.sync.clear_blocked(link);
     }
 
     /// Budget de trame de `link` : celui qui lui est fixé, sinon [`EngineConfig::frame_budget`].
@@ -744,7 +853,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     /// la prochaine échéance de réémission de garde, l'instant courant quand des réponses
     /// d'un lien ou des réémissions de garde différées attendent la fenêtre de `Tick`
     /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
-    /// ses relances. `None` quand rien n'attend.
+    /// ses relances, ou la prochaine ouverture de réconciliation d'un lien ouvert dont le voisin est
+    /// connu. `None` quand rien n'attend.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
         let custody = self
@@ -767,6 +877,9 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                     None => at,
                 });
             }
+        }
+        if let Some(at) = self.sync.next_deadline(|link| self.sync_eligible(link)) {
+            deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
         }
         deadline
     }
@@ -948,8 +1061,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
                 self.custody.drop_deferred_for_link(link);
+                self.drop_link_sync(link);
                 if self.answer_queues.values().all(AnswerQueue::is_empty)
                     && self.registry_syncs.is_empty()
+                    && !self
+                        .sync
+                        .any_outbox(|other| self.schedulers.contains_key(&other))
                 {
                     self.emit_due = None;
                 }
@@ -973,6 +1090,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         self.fingerprint_replies.remove(&link);
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
+        self.sync.disarm(link);
         self.custody.drop_deferred_for_link(link);
         if let Some(neighbor) = self.peers.get(&link).copied() {
             self.custody.on_link_up(&neighbor, Millis(now.0));
@@ -1014,6 +1132,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let Some(bootstrap) = self.bootstraps.remove(&link) else {
             return Ok(());
         };
+        self.sync.arm(link);
         let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
         let held = bootstrap.into_held();
         if sync_registry && !self.config.leaf {
@@ -1388,11 +1507,18 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
                 let mut output = Output::default();
                 self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
+                self.initiate_due(now)?;
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
             }
             Ok(FrameBody::ParentsRequest(request)) => {
                 self.answer(from, &request)?;
+                let mut output = Output::default();
+                self.flush_link(from, now, &mut output);
+                return Ok(output);
+            }
+            Ok(FrameBody::Sync(message)) => {
+                self.on_sync(from, &message, now)?;
                 let mut output = Output::default();
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
@@ -1420,6 +1546,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             body => self.receive_item(body, from, frame, now, &mut output, &mut names_learned)?,
         }
         self.settle(now, names_learned, &mut output)?;
+        self.initiate_due(now)?;
         self.flush_link(from, now, &mut output);
         Ok(output)
     }
@@ -1445,6 +1572,10 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             }
             FrameBody::RegistryFingerprint(fingerprint) => {
                 self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
+                return Ok(());
+            }
+            FrameBody::Sync(message) => {
+                self.on_sync(from, &message, now)?;
                 return Ok(());
             }
             other => other,
@@ -1541,6 +1672,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let mut output = Output::default();
         self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
+        self.sync.purge(now);
+        self.initiate_due(now)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
         let due = self.pending.tick(now, &open);
         for emission in due {
@@ -1569,6 +1702,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             )?);
         }
         self.retransmit(now)?;
+        self.drain_outboxes()?;
         self.flush_all(now, &mut output);
         Ok(output)
     }
@@ -1775,7 +1909,10 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
         });
-        let waiting = answers_waiting || !self.registry_syncs.is_empty();
+        let sends_waiting = self.sync.any_outbox(|link| {
+            self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
+        });
+        let waiting = answers_waiting || sends_waiting || !self.registry_syncs.is_empty();
         self.emit_due = if waiting { Some(now) } else { None };
     }
 
@@ -1788,7 +1925,11 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn answer(&mut self, to: LinkId, request: &ParentsRequest) -> Result<(), EngineError> {
         // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
-        let answers = self.answers_for(to, request)?;
+        let Answers { items, unsendable } = self.answers_for(to, request)?;
+        for id in unsendable {
+            self.sync.block(to, id);
+        }
+        let answers = items;
         let capacity = self.config.parents_answer_capacity;
         let queue = self
             .answer_queues
@@ -1802,36 +1943,54 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         Ok(())
     }
 
-    fn answers_for(
-        &self,
-        to: LinkId,
-        request: &ParentsRequest,
-    ) -> Result<Vec<Outgoing>, EngineError> {
+    fn answers_for(&self, to: LinkId, request: &ParentsRequest) -> Result<Answers, EngineError> {
         let budget = self.budget_of(to);
-        let mut answers = Vec::new();
+        let mut found = Vec::new();
         let mut seen = BTreeSet::new();
         for &prefix in request.prefixes() {
             for id in self.store.ops_by_prefix(prefix)? {
                 if !seen.insert(id) {
                     continue;
                 }
-                let Some(held) = self.relayable(&id)? else {
-                    continue;
-                };
-                if let Some(body) = encode_reply_body(&held.to_envelope(), budget) {
-                    answers.push(Outgoing::Operation {
-                        meta: op_meta(&held, body.len()),
-                        bytes: body,
-                    });
+                if let Some(held) = self.relayable(&id)? {
+                    let body = encode_reply_body(&held.to_envelope(), budget);
+                    found.push((id, held, body));
                 }
             }
+        }
+        let mut unsendable: BTreeSet<OpId> = found
+            .iter()
+            .filter(|(_, _, body)| body.is_none())
+            .map(|(id, _, _)| *id)
+            .collect();
+        let mut answers = Vec::new();
+        for (id, held, body) in found {
+            let Some(body) = body else {
+                continue;
+            };
+            let under_oversize = held
+                .op()
+                .parents()
+                .iter()
+                .any(|parent| unsendable.contains(parent) || self.sync.is_blocked(to, parent));
+            if under_oversize {
+                unsendable.insert(id);
+                continue;
+            }
+            answers.push(Outgoing::Operation {
+                meta: op_meta(&held, body.len()),
+                bytes: body,
+            });
         }
         for &short in request.names() {
             if let Some(item) = self.name_answer(short, budget)? {
                 answers.push(item);
             }
         }
-        Ok(answers)
+        Ok(Answers {
+            items: answers,
+            unsendable: unsendable.into_iter().collect(),
+        })
     }
 
     fn relayable(&self, id: &OpId) -> Result<Option<VerifiedOp>, EngineError> {
@@ -2388,6 +2547,13 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         }
         self.registry.validate(verified).map(Some)
     }
+}
+
+/// Réponses à une demande de parents, et opérations qu'aucun envoi ne peut porter sur le lien :
+/// trop grandes pour lui, ou descendantes d'une telle opération.
+struct Answers {
+    items: Vec<Outgoing>,
+    unsendable: Vec<OpId>,
 }
 
 /// Ce que l'admission d'une opération reçue décide : l'horloge après réception et, pour une

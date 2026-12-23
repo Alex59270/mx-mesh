@@ -1,8 +1,8 @@
 use mx_core::{DataClass, Hlc, OpId, Operation, Priority, UnixMillis, VerifiedOp};
 use mx_crypto::{Ed25519Signer, VerifyEquivocation};
 use mx_engine::{
-    encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBudget,
-    FrameError, Ingestion, LinkId, Output, Refusal,
+    encode_envelope_frame, Action, Engine, EngineError, Event, FrameBudget, FrameError, Ingestion,
+    LinkId, Output, Refusal,
 };
 use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
@@ -22,7 +22,7 @@ const NOW_MS: u64 = REFERENCE_HLC >> 16;
 const NOW: UnixMillis = UnixMillis(NOW_MS);
 
 fn node() -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     Engine::with_access(
         MemStore::new(),
@@ -253,7 +253,7 @@ fn a_long_cascade_of_six_heads_still_ends_in_one_head_with_bounded_parents() {
 
 #[test]
 fn a_cascade_beyond_the_frame_budget_stores_nothing() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(10);
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -284,7 +284,7 @@ fn a_state_write_whose_insertion_fails_reports_the_store_error() {
         FlakyStore::new(std::rc::Rc::clone(&fail)),
         signer(WRITER_SEED),
         registry_enrolling(&[]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );

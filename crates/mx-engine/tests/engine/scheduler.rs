@@ -1,8 +1,8 @@
 use mx_core::{Priority, UnixMillis};
 use mx_crypto::{compress, compress_short, name_short_id, op_id, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, Action, Engine, EngineConfig,
-    Event, FrameBody, FrameBudget, Ingestion, LinkId, Output,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, Action, Engine, Event, FrameBody,
+    FrameBudget, Ingestion, LinkId, Output,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer, Store};
@@ -25,7 +25,7 @@ fn node() -> TestEngine {
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );
@@ -165,7 +165,7 @@ fn composite(items: &[Frame]) -> Frame {
 fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_resolved() {
     let unknown_name = "/t1/c42/obs/track/unkn";
     let other_name = "/t1/c42/obs/track/other";
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     let mut receiver = Engine::with_access(
         MemStore::new(),
@@ -232,7 +232,7 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
 
 #[test]
 fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.frame_budget = FrameBudget(400);
     let mut sender = Engine::with_access(
         MemStore::new(),

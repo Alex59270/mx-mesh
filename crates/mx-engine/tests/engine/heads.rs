@@ -27,7 +27,7 @@ fn author(seed: [u8; 32]) -> PublicKey {
 }
 
 fn node_with_max(max: usize) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.max_heads_per_author = MaxHeadsPerAuthor::try_new(max).expect("plafond non nul");
     Engine::with_access(
         MemStore::new(),
@@ -80,7 +80,10 @@ fn heads(engine: &TestEngine, entity: &str) -> Vec<OpId> {
 
 #[test]
 fn the_ceiling_defaults_to_16_outside_class_0_and_8_in_class_0() {
-    assert_eq!(EngineConfig::default().max_heads_per_author.get(), 16);
+    assert_eq!(
+        crate::support::quiet_config().max_heads_per_author.get(),
+        16
+    );
     assert_eq!(EngineConfig::class_0().max_heads_per_author.get(), 8);
     assert_eq!(MaxHeadsPerAuthor::try_new(0), Err(MaxHeadsError::Zero));
     assert_eq!(MaxHeadsPerAuthor::try_from(0), Err(MaxHeadsError::Zero));

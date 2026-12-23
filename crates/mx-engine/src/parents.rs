@@ -83,6 +83,10 @@ impl AnswerQueue {
         self.queue.is_empty()
     }
 
+    pub(crate) fn is_full(&self) -> bool {
+        self.queue.len() >= self.capacity.get()
+    }
+
     pub(crate) fn push(&mut self, item: Outgoing) -> PushOutcome {
         if let Some(id) = answer_id(&item) {
             if self.queued.contains(id) {

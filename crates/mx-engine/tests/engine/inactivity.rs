@@ -28,7 +28,7 @@ const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const INACTIVITY: u64 = 1_000;
 
 fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
-    let mut config = EngineConfig::default();
+    let mut config = crate::support::quiet_config();
     config.entity_inactivity = Millis(INACTIVITY);
     configure(&mut config);
     Engine::with_access(
@@ -101,7 +101,7 @@ fn tick(engine: &mut TestEngine, at: u64) -> Output {
 fn the_default_entity_inactivity_is_five_minutes() {
     assert_eq!(DEFAULT_ENTITY_INACTIVITY, Millis(300_000));
     assert_eq!(
-        EngineConfig::default().entity_inactivity,
+        crate::support::quiet_config().entity_inactivity,
         DEFAULT_ENTITY_INACTIVITY
     );
 }

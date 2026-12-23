@@ -1,8 +1,7 @@
 use mx_core::{OpId, Operation, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameError, LinkId, Output,
-    DEFAULT_FRAME_BUDGET,
+    encode_envelope_frame, Action, Engine, Event, FrameError, LinkId, Output, DEFAULT_FRAME_BUDGET,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
@@ -25,7 +24,7 @@ fn node() -> TestEngine {
         MemStore::new(),
         signer(WRITER_SEED),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )

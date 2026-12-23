@@ -3,9 +3,8 @@ use mx_core::{
 };
 use mx_crypto::{author_fingerprint, compress_short, name_short_id, op_id, Ed25519Signer};
 use mx_engine::{
-    encode_compressed_frame, encode_name_hint_frame, encode_parents_request_frame, Engine,
-    EngineConfig, Event, FrameError, Ingestion, LinkId, NameHint, NameHintError, Output,
-    ParentsRequest, Refusal,
+    encode_compressed_frame, encode_name_hint_frame, encode_parents_request_frame, Engine, Event,
+    FrameError, Ingestion, LinkId, NameHint, NameHintError, Output, ParentsRequest, Refusal,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, Signer};
@@ -27,7 +26,7 @@ fn node() -> TestEngine {
         MemStore::new(),
         signer([0x09; 32]),
         registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
-        EngineConfig::default(),
+        crate::support::quiet_config(),
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );
