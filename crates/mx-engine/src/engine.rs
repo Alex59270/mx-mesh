@@ -1895,6 +1895,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             FrameBody::CustodyAck(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::NameHint(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::RegistryFingerprint(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
+            FrameBody::Sync(_) => return Ok(Ok(Opened::Ops(Vec::new()))),
             FrameBody::Composite(_) => {
                 return Ok(Err(Refusal::Frame(FrameError::NestedComposite)));
             }

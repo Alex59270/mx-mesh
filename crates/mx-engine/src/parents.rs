@@ -42,6 +42,7 @@ pub(crate) fn frame_priority(body: &FrameBody) -> Priority {
         | FrameBody::CustodyAck(_)
         | FrameBody::NameHint(_)
         | FrameBody::RegistryFingerprint(_)
+        | FrameBody::Sync(_)
         | FrameBody::Composite(_) => Priority::Routine,
     }
 }
