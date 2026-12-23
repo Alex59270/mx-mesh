@@ -344,7 +344,10 @@ Le temps monotone doit **continuer pendant la veille** : sous Linux `CLOCK_BOOTT
 murale, et le nœud reste en *holdover* avec une heure de retard.
 
 Un défaut n'arrête rien et ne rejette rien : le nœud reste disponible. Pendant un *holdover*, il
-date ses opérations de l'heure dérivée du temps monotone, pas de l'horloge murale.
+date ses opérations de l'heure dérivée du temps monotone, pas de l'horloge murale. Si l'événement
+qui constate le défaut échoue (`Err` de `Engine::handle`), le défaut n'est pas perdu : il sort en
+tête des actions de la prochaine réussite, une seule fois ; le moteur en retient 4 au plus
+(`MAX_PENDING_CLOCK_FAULTS`), les plus anciens étant oubliés.
 
 | `Action::ClockFault` | Sens | Quoi faire |
 |---|---|---|

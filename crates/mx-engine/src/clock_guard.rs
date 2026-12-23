@@ -343,9 +343,10 @@ impl ClockGuard {
         exit_clock_ms: Option<u64>,
     ) -> Option<ClockFault> {
         let mono = Millis(mono.0.max(self.last_mono.0));
+        let was_holdover = self.holdover;
         let fault = match self.reference {
-            None => self.first_tick(now, mono),
-            Some(reference) if !self.holdover => self.healthy_tick(now, mono, reference),
+            None => self.first_observation(now, mono),
+            Some(reference) if !self.holdover => self.healthy_observation(now, mono, reference),
             Some(_) => {
                 if let Some(clock_ms) = exit_clock_ms {
                     self.holdover_tick(now, mono, clock_ms);
@@ -353,12 +354,14 @@ impl ClockGuard {
                 None
             }
         };
-        self.previous = Some(Reference { wall: now, mono });
+        if exit_clock_ms.is_some() || !was_holdover {
+            self.previous = Some(Reference { wall: now, mono });
+        }
         self.last_mono = mono;
         fault
     }
 
-    fn first_tick(&mut self, now: UnixMillis, mono: Millis) -> Option<ClockFault> {
+    fn first_observation(&mut self, now: UnixMillis, mono: Millis) -> Option<ClockFault> {
         let slack = self.pull_ms.saturating_add(self.config.jump_tolerance.0);
         if now.0.saturating_add(slack) < self.floor_ms {
             self.reference = Some(Reference {
@@ -376,7 +379,7 @@ impl ClockGuard {
         None
     }
 
-    fn healthy_tick(
+    fn healthy_observation(
         &mut self,
         now: UnixMillis,
         mono: Millis,
@@ -516,7 +519,8 @@ mod tests {
     }
 
     #[test]
-    fn the_first_tick_is_a_fault_only_beyond_the_pull_cap_and_the_tolerance_below_the_floor() {
+    fn the_first_observation_is_a_fault_only_beyond_the_pull_cap_and_the_tolerance_below_the_floor()
+    {
         let floor = 1_000_000;
         let mut inside = guard();
         inside.set_floor(at(floor));

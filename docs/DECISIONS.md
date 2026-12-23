@@ -4437,7 +4437,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     dernier maximum, un défaut par entrée en *holdover*. Le plancher de démarrage se vérifie au
     premier événement daté, quel qu'il soit ;
   - la sortie du *holdover* n'avance qu'au `Tick` (`holdover_exit_ticks`) : plusieurs trames reçues
-    au même instant ne prouvent pas que l'horloge murale a repris sa marche ;
+    au même instant ne prouvent pas que l'horloge murale a repris sa marche ; en *holdover*, un
+    événement autre que `Tick` ne renouvelle pas la référence de stabilité, pour qu'un saut survenu
+    avant lui reste visible au `Tick` suivant ;
+  - un défaut constaté sur un événement dont le traitement échoue (`Err`, panne du stockage)
+    n'est pas perdu : le moteur le retient et le rend en tête des actions de la prochaine sortie
+    réussie, une seule fois, avant le défaut de cet événement. Il en retient 4 au plus
+    (`MAX_PENDING_CLOCK_FAULTS`) ; au-delà, les plus anciens sont oubliés, parce que le dernier
+    décrit l'état courant de l'horloge et qu'un défaut n'est émis qu'une fois par entrée en
+    *holdover* ;
   - l'hôte fournit un temps monotone qui continue pendant la veille (sous Linux
     `CLOCK_BOOTTIME`) ; `docs/INTEGRATION.md` dit quoi faire de chaque `Action::ClockFault` et
     quand appeler `Engine::confirm_wall_clock`.

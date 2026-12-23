@@ -325,9 +325,10 @@ _À éviter_ : dérive (c'est le plafond qui rejette une `obs`)
 **Défaut d'horloge locale** (`ClockFault`) :
 Diagnostic émis par le moteur (`Action::ClockFault`) lorsqu'une panne d'horloge physique locale
 est détectée (recul au boot sous `max(BUILD_EPOCH, max_local_hlc)`, saut brutal en cours de run
-contre le temps monotone à chaque événement daté, ou écart prolongé face à un quorum concordant de pairs sur échanges
-frais) ; le recul au boot et le saut brutal déclenchent le mode *holdover*, le diagnostic des
-pairs non ; jamais d'arrêt du nœud ni de rejet de `state`/`_mx` (D-182, D-185, D-187).
+contre le temps monotone à chaque événement daté, ou écart prolongé face à un quorum concordant de
+pairs sur échanges frais) ; le recul au boot et le saut brutal déclenchent le mode *holdover*, le
+diagnostic des pairs non ; jamais d'arrêt du nœud ni de rejet de `state`/`_mx` (D-182, D-185,
+D-187).
 _À éviter_ : anomalie d'horloge (réservée à un pair en avance, D-137), dérive
 
 ## Format sur le fil

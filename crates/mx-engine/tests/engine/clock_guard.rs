@@ -542,6 +542,90 @@ fn events_other_than_ticks_never_end_holdover() {
     assert!(!engine.in_holdover());
 }
 
+const ORDER: &str = "/t1/c42/order/track/7f3a";
+
+fn failing_write_dated(engine: &mut TestEngine, now_ms: u64, mono_ms: u64) {
+    let result = engine.handle(Event::LocalWrite {
+        write: LocalWrite {
+            entity: name(ORDER),
+            priority: Priority::Routine,
+            payload: Vec::new(),
+        },
+        now: HostTime::new(UnixMillis(now_ms), Millis(mono_ms)),
+    });
+    assert!(matches!(result, Err(EngineError::UnsupportedClass(_))));
+}
+
+#[test]
+fn a_fault_caught_by_an_event_whose_dispatch_fails_is_reported_by_the_next_event_that_succeeds() {
+    let mut engine = node();
+    tick(&mut engine, NOW_MS, 0);
+    failing_write_dated(&mut engine, Y2099, 2_000);
+    assert!(engine.in_holdover());
+    let next = write_dated(&mut engine, Y2099 + 1_000, 3_000);
+    assert_eq!(faults(&next), vec![jump_fault(Y2099, 2_000)]);
+    assert!(matches!(next.actions.first(), Some(Action::ClockFault(_))));
+    assert_eq!(written_hlc(&next).to_raw() >> 16, NOW_MS + 3_000);
+    assert!(faults(&write_dated(&mut engine, Y2099 + 2_000, 4_000)).is_empty());
+}
+
+#[test]
+fn a_fault_kept_by_a_failed_event_is_reported_once_before_the_fault_of_the_event_that_succeeds() {
+    let mut engine = node();
+    tick(&mut engine, NOW_MS, 0);
+    failing_write_dated(&mut engine, Y2099, 2_000);
+    engine.confirm_wall_clock(HostTime::new(UnixMillis(NOW_MS + 3_000), Millis(3_000)));
+    let output = write_dated(&mut engine, NOW_MS + 4 * HOUR, 4_000);
+    assert_eq!(
+        faults(&output),
+        vec![
+            jump_fault(Y2099, 2_000),
+            ClockFault::Jump {
+                deviation_ms: i64::try_from(4 * HOUR - 4_000).expect("tient")
+            }
+        ]
+    );
+}
+
+#[test]
+fn at_most_four_faults_are_kept_while_events_fail_and_the_oldest_are_dropped() {
+    let mut engine = node();
+    tick(&mut engine, NOW_MS, 0);
+    let mut expected = Vec::new();
+    for step in 0..6_u64 {
+        let mono = 1_000 * (step + 1);
+        engine.confirm_wall_clock(HostTime::new(UnixMillis(NOW_MS + mono), Millis(mono)));
+        let jump = 3 * HOUR + step * 1_000;
+        failing_write_dated(&mut engine, NOW_MS + mono + 500 + jump, mono + 500);
+        expected.push(ClockFault::Jump {
+            deviation_ms: i64::try_from(jump).expect("tient"),
+        });
+    }
+    let output = engine
+        .handle(Event::LinkDown { link: LinkId(7) })
+        .expect("LinkDown");
+    assert_eq!(faults(&output), expected[2..].to_vec());
+    let again = engine
+        .handle(Event::LinkDown { link: LinkId(7) })
+        .expect("LinkDown");
+    assert!(faults(&again).is_empty());
+}
+
+#[test]
+fn in_holdover_below_the_floor_an_event_does_not_hide_a_jump_from_the_next_tick() {
+    let mut engine = node_over(store_with_local_op_at(NOW_MS), peers_registry(), |config| {
+        config.clock_guard.holdover_exit_ticks = NonZeroUsize::new(2).expect("non nul");
+    });
+    tick(&mut engine, 5, 0);
+    tick(&mut engine, NOW_MS + 1_000, 1_000);
+    tick(&mut engine, NOW_MS + 2_000, 2_000);
+    write_dated(&mut engine, NOW_MS + 3 * HOUR, 3_000);
+    tick(&mut engine, NOW_MS + 3 * HOUR + 1_000, 4_000);
+    assert!(engine.in_holdover());
+    tick(&mut engine, NOW_MS + 3 * HOUR + 2_000, 5_000);
+    assert!(engine.in_holdover());
+}
+
 #[test]
 fn holdover_after_a_jump_ends_once_the_wall_clock_returns_to_the_derived_time() {
     let mut engine = node();

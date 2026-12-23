@@ -115,6 +115,9 @@ pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
 /// inactive dans le dictionnaire de noms (5 minutes).
 pub const DEFAULT_ENTITY_INACTIVITY: Millis = Millis(300_000);
 
+/// Défauts d'horloge retenus quand les événements qui les ont constatés échouent : 4.
+pub const MAX_PENDING_CLOCK_FAULTS: usize = 4;
+
 /// Avance maximale, en millisecondes, de l'HLC d'une `obs` reçue sur le temps de l'événement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClockDriftMs(pub u64);
@@ -548,6 +551,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     clock_anomalies: BTreeMap<PublicKey, u64>,
     guard: ClockGuard,
     boot_pending: bool,
+    pending_faults: Vec<ClockFault>,
 }
 
 /// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
@@ -702,6 +706,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 config.max_clock_drift.0,
             ),
             boot_pending: true,
+            pending_faults: Vec::new(),
         }
     }
 
@@ -848,13 +853,24 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     /// [`EngineError`] pour une écriture locale impossible, une ouverture de lien dont la trame
     /// d'empreinte dépasse le budget, une panne du stockage ou un encodage de trame impossible.
     /// Une trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
+    ///
+    /// Un défaut d'horloge constaté sur un événement qui échoue n'est pas perdu : il est rendu en
+    /// tête des actions de la prochaine sortie réussie, une seule fois. Le moteur en retient
+    /// [`MAX_PENDING_CLOCK_FAULTS`] au plus ; au-delà, les plus anciens sont oubliés.
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         self.complete_boot()?;
         let (event, fault) = self.guard_clock(event);
-        let mut output = self.dispatch(event)?;
         if let Some(fault) = fault {
-            output.actions.insert(0, Action::ClockFault(fault));
+            if self.pending_faults.len() >= MAX_PENDING_CLOCK_FAULTS {
+                self.pending_faults.remove(0);
+            }
+            self.pending_faults.push(fault);
         }
+        let mut output = self.dispatch(event)?;
+        let due = core::mem::take(&mut self.pending_faults);
+        output
+            .actions
+            .splice(0..0, due.into_iter().map(Action::ClockFault));
         Ok(output)
     }
 
