@@ -15,7 +15,7 @@ fn heads_run(
     budget: usize,
 ) -> (Run, NaiveHeads, NaiveHeads) {
     let (mut a, mut b) = (NaiveHeads::default(), NaiveHeads::default());
-    let outcome = run(&mut a, store_a, &mut b, store_b, budget);
+    let outcome = run_no_repeat(&mut a, store_a, &mut b, store_b, budget);
     (outcome, a, b)
 }
 
