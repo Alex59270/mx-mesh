@@ -2561,7 +2561,7 @@ et 16e valeurs ; p99 = rang 30 (maximum).
   chaque graine ; un échec arrête le banc. Les pertes suivent `loss_for_seed` (10 à 30 %), pas
   une distribution arbitraire.
 
-## Organisation agentique : ligne de base (2026-12-23, avant D-185)
+## Organisation agentique : ligne de base (2026-12-23, avant D-186)
 
 Mesure de l'organisation, pas du code : de quoi comparer la fin de T6 à aujourd'hui. Rejeu :
 `python scripts/bench/tokens.py --branches` et

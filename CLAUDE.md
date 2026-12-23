@@ -18,7 +18,7 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    `/to-tickets` (sous-issues verticales, relations « blocked by », jalon `Tranche N`),
    selon `docs/agents/issue-tracker.md` et `docs/agents/triage-labels.md`.
 3. **dev-tdd** : une instance par issue, un worktree par issue. Les issues liées par
-   « blocked by » forment une **chaîne** sur une branche d'intégration `chaine/<n°>` (D-185) :
+   « blocked by » forment une **chaîne** sur une branche d'intégration `chaine/<n°>` (D-186) :
    une PR par issue vers cette branche, CI verte, sans relecture individuelle. L'orchestrateur
    annonce la chaîne une seule fois ; une fois validée, les issues s'enchaînent. Parallélisme
    seulement entre issues indépendantes, 2 instances au maximum : sur des crates différentes, ou
@@ -38,7 +38,7 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    important), ou les remarques classées bloquant / important / mineur ; les mineurs sont notés
    dans la PR, sans nouveau tour. Le verdict est posté sur la PR vers `main` avec le SHA relu :
    « code-review : APPROUVÉ @<sha> » suivi de « vérifié : N critères, N tests », le détail
-   seulement s'il y a des remarques (D-109, D-185) ; pas de fusion sans lui. Puis contrôle
+   seulement s'il y a des remarques (D-109, D-186) ; pas de fusion sans lui. Puis contrôle
    `git -C <arbre relu> status --porcelain` (voir Contrôles).
 6. **Correction** : retour à 3 avec les remarques bloquantes et importantes, puis nouvelle
    relecture du seul delta (point fixe : le dernier commit relu).
@@ -99,7 +99,7 @@ L'orchestrateur contrôle en outre après chaque passage :
 ### Règles
 
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
-- **Relecture croisée multi-modèles permanente (D-178, amendée par D-185)** : la relecture de
+- **Relecture croisée multi-modèles permanente (D-178, amendée par D-186)** : la relecture de
   chaque chaîne est faite par un fournisseur ou modèle distinct de celui qui a écrit la PR ;
   les deux axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) ne
   sont exigés que pour une chaîne sensible, un seul relecteur suffit sinon (D-109 et D-122

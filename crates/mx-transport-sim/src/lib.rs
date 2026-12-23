@@ -1,10 +1,13 @@
-//! Liaison simulée à sens unique : latence fixe et perte paramétrables.
+//! Liaison simulée à sens unique : latence fixe et perte paramétrables, plus un profil de lien
+//! dégradé (débit, file bornée, rafales, fenêtres, charge concurrente).
 //!
-//! Déterministe : ne tire pas son propre aléa ; le temps (`now`) et le générateur viennent de
-//! l'appelant.
+//! Déterministe : le temps (`now`) vient de l'appelant, ainsi que le générateur de la perte de
+//! Bernoulli ; en mode rafales, la liaison tient ses propres générateurs, fixés par la graine du
+//! profil.
 #![forbid(unsafe_code)]
 
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 
 use mx_core::Millis;
 use mx_ports::Frame;
@@ -78,34 +81,336 @@ pub enum Sent {
     /// Livrable à partir de cet instant.
     Queued(Millis),
     Lost,
+    /// Refusée : la file de service était pleine.
+    Dropped,
+}
+
+/// Canal à deux états de Gilbert-Elliott, piloté par le temps : à chaque milliseconde écoulée,
+/// l'état change avec la probabilité `1 / durée moyenne` (une durée nulle vaut 1 ms), donc la
+/// durée des rafales ne dépend ni du débit ni du nombre de trames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GilbertElliott {
+    pub mean_good: Millis,
+    pub mean_bad: Millis,
+    pub loss_good: Permille,
+    pub loss_bad: Permille,
+}
+
+#[derive(Debug, Clone)]
+struct Burst {
+    config: GilbertElliott,
+    bad: bool,
+    cursor: u64,
+    transitions: SplitMix64,
+    losses: SplitMix64,
+}
+
+impl Burst {
+    fn advance_to(&mut self, at: u64) {
+        while self.cursor < at {
+            self.cursor = self.cursor.saturating_add(1);
+            let mean = if self.bad {
+                self.config.mean_bad.0
+            } else {
+                self.config.mean_good.0
+            };
+            if self.transitions.next_u64().checked_rem(mean.max(1)) == Some(0) {
+                self.bad = !self.bad;
+            }
+        }
+    }
+
+    /// Tire la perte d'une trame émise sur les millisecondes `start..=last` : elle subit
+    /// `loss_bad` si le canal a été mauvais à l'une d'elles. Le canal ne recule jamais : une
+    /// milliseconde déjà parcourue n'est pas relue.
+    fn lost_over(&mut self, start: u64, last: u64) -> bool {
+        self.advance_to(start);
+        let mut bad_any = self.bad;
+        while self.cursor < last {
+            self.advance_to(self.cursor.saturating_add(1));
+            bad_any |= self.bad;
+        }
+        let loss = if bad_any {
+            self.config.loss_bad
+        } else {
+            self.config.loss_good
+        };
+        let draw = self
+            .losses
+            .next_u64()
+            .checked_rem(u64::from(ALL))
+            .unwrap_or(0);
+        draw < u64::from(loss.get())
+    }
+}
+
+/// Intervalle `[start, end)` pendant lequel le lien fonctionne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    start: Millis,
+    end: Millis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProfileError {
+    #[error("fenêtre vide ou inversée : de {start:?} à {end:?}")]
+    EmptyWindow { start: Millis, end: Millis },
+    #[error("la fenêtre ouverte en {start:?} chevauche la précédente ou la précède")]
+    Overlap { start: Millis },
+    #[error("la période de la charge concurrente est nulle")]
+    ZeroPeriod,
+}
+
+impl Window {
+    /// # Errors
+    /// [`ProfileError::EmptyWindow`] si `end` n'est pas strictement après `start`.
+    pub fn new(start: Millis, end: Millis) -> Result<Self, ProfileError> {
+        if end.0 <= start.0 {
+            return Err(ProfileError::EmptyWindow { start, end });
+        }
+        Ok(Self { start, end })
+    }
+
+    fn contains(self, at: u64) -> bool {
+        self.start.0 <= at && at < self.end.0
+    }
+}
+
+/// Charge concurrente : toutes les `period`, à partir de `period`, une trame étrangère de
+/// `bytes` octets prend place dans la file du lien, bornée comme les trames de l'appelant. Sans
+/// débit, elle est sans effet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrossTraffic {
+    pub bytes: usize,
+    pub period: Millis,
+}
+
+struct Slot {
+    start: u128,
+    end: u128,
+    cut: bool,
+}
+
+enum Admission {
+    Full,
+    Closed,
+    Slot(Slot),
+}
+
+/// Réglages d'un lien dégradé ; le défaut reproduit le lien de [`SimLink::new`].
+#[derive(Debug, Clone, Default)]
+pub struct LinkProfile {
+    rate_bps: Option<NonZeroU64>,
+    queue_bytes: Option<usize>,
+    burst: Option<(GilbertElliott, u64)>,
+    windows: Vec<Window>,
+    cross: Option<CrossTraffic>,
+}
+
+impl LinkProfile {
+    /// Débit en bits par seconde ; sans lui, la sérialisation est instantanée.
+    #[must_use]
+    pub fn rate_bps(mut self, rate: NonZeroU64) -> Self {
+        self.rate_bps = Some(rate);
+        self
+    }
+
+    /// Remplace la perte de Bernoulli par `channel`, avec son propre aléa tiré de `seed` : le
+    /// générateur de l'appelant n'est plus consulté.
+    #[must_use]
+    pub fn burst_loss(mut self, channel: GilbertElliott, seed: u64) -> Self {
+        self.burst = Some((channel, seed));
+        self
+    }
+
+    /// Le lien ne fonctionne que dans ces fenêtres, triées et disjointes. Une trame dont la
+    /// sérialisation n'a pas commencé attend l'ouverture suivante ; celle que la fermeture coupe,
+    /// ou dont la livraison tombe hors fenêtre, est perdue.
+    ///
+    /// # Errors
+    /// [`ProfileError::Overlap`] si une fenêtre commence avant la fin de la précédente.
+    pub fn windows(mut self, windows: Vec<Window>) -> Result<Self, ProfileError> {
+        if let Some(pair) = windows
+            .windows(2)
+            .find(|pair| pair[1].start.0 < pair[0].end.0)
+        {
+            return Err(ProfileError::Overlap {
+                start: pair[1].start,
+            });
+        }
+        self.windows = windows;
+        Ok(self)
+    }
+
+    /// Ajoute une charge concurrente qui partage la file du lien.
+    ///
+    /// # Errors
+    /// [`ProfileError::ZeroPeriod`] si la période est nulle.
+    pub fn cross_traffic(mut self, cross: CrossTraffic) -> Result<Self, ProfileError> {
+        if cross.period.0 == 0 {
+            return Err(ProfileError::ZeroPeriod);
+        }
+        self.cross = Some(cross);
+        Ok(self)
+    }
+
+    /// Borne de la file de service, en octets : trames acceptées dont la sérialisation n'est pas
+    /// terminée, celle en cours comprise. Une trame plus grande que la borne est toujours refusée.
+    #[must_use]
+    pub fn queue_bytes(mut self, limit: usize) -> Self {
+        self.queue_bytes = Some(limit);
+        self
+    }
 }
 
 /// Liaison à sens unique ; la latence est fixe, donc l'ordre d'envoi est l'ordre de livraison.
+///
+/// Le temps de service est tenu en `ms × débit` (1 si le débit est libre) : l'occupation de
+/// l'antenne s'additionne sans arrondi et seule la livraison est arrondie, par excès.
 #[derive(Debug, Clone)]
 pub struct SimLink {
     params: LinkParams,
+    scale: u128,
+    service_per_byte: u128,
+    burst: Option<Burst>,
+    windows: Vec<Window>,
+    cross: Option<CrossTraffic>,
+    next_cross: Option<u64>,
+    queue_bytes: Option<usize>,
+    backlog: VecDeque<(u128, usize)>,
+    busy_until: u128,
     in_flight: VecDeque<(Millis, Frame)>,
 }
 
 impl SimLink {
     #[must_use]
     pub fn new(params: LinkParams) -> Self {
+        Self::with_profile(params, LinkProfile::default())
+    }
+
+    #[must_use]
+    pub fn with_profile(params: LinkParams, profile: LinkProfile) -> Self {
         Self {
             params,
+            scale: profile.rate_bps.map_or(1, |rate| u128::from(rate.get())),
+            service_per_byte: if profile.rate_bps.is_some() { 8_000 } else { 0 },
+            burst: profile.burst.map(|(config, seed)| Burst {
+                config,
+                bad: false,
+                cursor: 0,
+                transitions: SplitMix64::new(seed),
+                losses: SplitMix64::new(!seed),
+            }),
+            next_cross: profile.cross.map(|cross| cross.period.0),
+            cross: profile.cross,
+            windows: profile.windows,
+            queue_bytes: profile.queue_bytes,
+            backlog: VecDeque::new(),
+            busy_until: 0,
             in_flight: VecDeque::new(),
         }
     }
 
-    /// Confie `frame` à la liaison à l'instant `now`. Tire exactement un nombre de `rng` ; la
+    /// Confie `frame` à la liaison à l'instant `now`, qui ne décroît pas d'un appel à l'autre.
+    /// Sans perte en rafales, tire exactement un nombre de `rng` par trame, même refusée ; la
     /// trame est perdue si `tirage % 1000` est inférieur à la perte en pour mille.
     pub fn send(&mut self, now: Millis, frame: Frame, rng: &mut impl Random) -> Sent {
-        let draw = rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0);
-        if draw < u64::from(self.params.loss.get()) {
+        let draw = match self.burst {
+            Some(_) => 0,
+            None => rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0),
+        };
+        self.inject_cross(now.0);
+        let slot = match self.admit(now.0, frame.bytes.len()) {
+            Admission::Full => return Sent::Dropped,
+            Admission::Closed => return Sent::Lost,
+            Admission::Slot(slot) => slot,
+        };
+        let served = u64::try_from(slot.end.div_ceil(self.scale)).unwrap_or(u64::MAX);
+        let at = Millis(served.saturating_add(self.params.latency.0));
+        let open_at_delivery =
+            self.windows.is_empty() || self.windows.iter().any(|w| w.contains(at.0));
+        if slot.cut || !open_at_delivery {
             return Sent::Lost;
         }
-        let at = Millis(now.0.saturating_add(self.params.latency.0));
+        let lost = match &mut self.burst {
+            Some(burst) => {
+                let to_ms = |scaled: u128, up: bool| {
+                    let ms = if up {
+                        scaled.div_ceil(self.scale)
+                    } else {
+                        scaled.div_euclid(self.scale)
+                    };
+                    u64::try_from(ms).unwrap_or(u64::MAX)
+                };
+                let start = to_ms(slot.start, false);
+                burst.lost_over(start, to_ms(slot.end, true).saturating_sub(1).max(start))
+            }
+            None => draw < u64::from(self.params.loss.get()),
+        };
+        if lost {
+            return Sent::Lost;
+        }
         self.in_flight.push_back((at, frame));
         Sent::Queued(at)
+    }
+
+    fn admit(&mut self, arrival: u64, len: usize) -> Admission {
+        let arrival_scaled = u128::from(arrival).saturating_mul(self.scale);
+        while self
+            .backlog
+            .front()
+            .is_some_and(|(end, _)| *end <= arrival_scaled)
+        {
+            self.backlog.pop_front();
+        }
+        let queued: usize = self.backlog.iter().map(|(_, bytes)| bytes).sum();
+        if self
+            .queue_bytes
+            .is_some_and(|limit| queued.saturating_add(len) > limit)
+        {
+            return Admission::Full;
+        }
+        let mut start = self.busy_until.max(arrival_scaled);
+        let mut closing = u128::MAX;
+        if !self.windows.is_empty() {
+            let scale = self.scale;
+            let Some(open) = self
+                .windows
+                .iter()
+                .find(|w| u128::from(w.end.0).saturating_mul(scale) > start)
+            else {
+                return Admission::Closed;
+            };
+            start = start.max(u128::from(open.start.0).saturating_mul(scale));
+            closing = u128::from(open.end.0).saturating_mul(scale);
+        }
+        let service = u128::try_from(len)
+            .unwrap_or(u128::MAX)
+            .saturating_mul(self.service_per_byte);
+        let cut = start.saturating_add(service) > closing;
+        let end = start.saturating_add(service).min(closing);
+        self.busy_until = end;
+        self.backlog.push_back((end, len));
+        Admission::Slot(Slot { start, end, cut })
+    }
+
+    fn inject_cross(&mut self, now: u64) {
+        let Some(cross) = self.cross else { return };
+        // une trame étrangère refusée (file pleine) ou coupée n'est signalée à personne
+        if self.service_per_byte == 0 {
+            return;
+        }
+        while let Some(arrival) = self.next_cross.filter(|arrival| *arrival <= now) {
+            self.next_cross = arrival.checked_add(cross.period.0);
+            self.admit(arrival, cross.bytes);
+        }
+    }
+
+    /// Nombre de trames acceptées, pas encore livrées.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.in_flight.len()
     }
 
     /// Instant de la prochaine livraison.
