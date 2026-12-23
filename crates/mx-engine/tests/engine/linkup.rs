@@ -939,6 +939,13 @@ impl mx_ports::Store for NoScanStore {
         self.inner.entity_ops(entity)
     }
 
+    fn max_local_hlc(
+        &self,
+        author: &mx_core::PublicKey,
+    ) -> Result<Option<mx_core::Hlc>, mx_ports::StoreError> {
+        self.inner.max_local_hlc(author)
+    }
+
     fn entities_by_author(
         &self,
         _author: &mx_core::PublicKey,

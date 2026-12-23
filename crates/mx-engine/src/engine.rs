@@ -27,6 +27,7 @@ use mx_sched::{LinkScheduler, RoutineReserve};
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
+use crate::clock_guard::{ClockFault, ClockGuard, ClockGuardConfig};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
 use crate::frame::{
@@ -244,6 +245,9 @@ pub struct EngineConfig {
     /// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur
     /// une entité `state` ; une opération entrante qui le dépasserait est refusée localement.
     pub max_heads_per_author: MaxHeadsPerAuthor,
+    /// Garde-fou de l'horloge physique locale : plancher au démarrage, *holdover* et quorum de
+    /// pairs.
+    pub clock_guard: ClockGuardConfig,
 }
 
 impl Default for EngineConfig {
@@ -268,6 +272,7 @@ impl Default for EngineConfig {
             custody_retransmit_budget: None,
             leaf: false,
             max_heads_per_author: DEFAULT_MAX_HEADS_PER_AUTHOR,
+            clock_guard: ClockGuardConfig::default(),
         }
     }
 }
@@ -299,6 +304,7 @@ impl EngineConfig {
             custody_retransmit_budget: Some(RetransmitBudget(DEFAULT_FRAME_BUDGET.0)),
             leaf: true,
             max_heads_per_author: CLASS_0_MAX_HEADS_PER_AUTHOR,
+            clock_guard: ClockGuardConfig::default(),
         }
     }
 }
@@ -362,6 +368,10 @@ pub enum Action {
     /// Aucun lien ouvert ne peut porter cette opération locale : elle est stockée, mais elle
     /// dépasse le budget de chaque lien ouvert.
     NoLinkFits(OpId),
+    /// L'horloge physique locale ne tient pas : le nœud reste disponible, rien n'est rejeté à
+    /// cause d'elle, et le moteur utilise le temps dérivé du temps monotone tant que dure le
+    /// *holdover*.
+    ClockFault(ClockFault),
 }
 
 /// Sort de l'opération présentée au journal.
@@ -537,6 +547,16 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     reported_equivocations: BTreeSet<(PublicKey, EntityName)>,
     merged: Merged,
     clock_anomalies: BTreeMap<PublicKey, u64>,
+    guard: ClockGuard,
+    boot_pending: bool,
+}
+
+/// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
+fn boot_floor(build_epoch: UnixMillis) -> Hlc {
+    if build_epoch.0 == 0 {
+        return Hlc::default();
+    }
+    Hlc::default().local_write(build_epoch).unwrap_or_default()
 }
 
 /// Graine de l'aléa des relances dérivée de la clé du nœud : deux nœuds de clés différentes
@@ -658,7 +678,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             fingerprint_replies: BTreeMap::new(),
             peers: BTreeMap::new(),
             custody,
-            clock: Hlc::default(),
+            clock: boot_floor(config.clock_guard.build_epoch),
             pending: Pending::new(
                 config.parents_wait_capacity,
                 config.unverified_wait_capacity,
@@ -677,6 +697,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             reported_equivocations: BTreeSet::new(),
             merged: Merged::new(config.state_cache_capacity),
             clock_anomalies: BTreeMap::new(),
+            guard: ClockGuard::new(config.clock_guard, config.max_clock_pull.0),
+            boot_pending: true,
         }
     }
 
@@ -824,6 +846,87 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     /// d'empreinte dépasse le budget, une panne du stockage ou un encodage de trame impossible.
     /// Une trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
+        self.complete_boot()?;
+        let (event, fault) = self.guard_clock(event);
+        let mut output = self.dispatch(event)?;
+        if let Some(fault) = fault {
+            output.actions.insert(0, Action::ClockFault(fault));
+        }
+        Ok(output)
+    }
+
+    /// Amorce l'horloge locale à `max(date de construction, plus grand HLC des opérations de ce
+    /// signataire)`, jamais au maximum du journal entier. Une panne du stockage est rendue à
+    /// chaque événement jusqu'à ce que la lecture réussisse.
+    fn complete_boot(&mut self) -> Result<(), EngineError> {
+        if !self.boot_pending {
+            return Ok(());
+        }
+        let local = self.store.max_local_hlc(&self.signer.public_key())?;
+        self.clock = self.clock.max(local.unwrap_or_default());
+        self.guard.set_floor(self.clock);
+        self.boot_pending = false;
+        Ok(())
+    }
+
+    fn guard_clock(&mut self, event: Event) -> (Event, Option<ClockFault>) {
+        match event {
+            Event::LocalWrite { write, now } => (
+                Event::LocalWrite {
+                    write,
+                    now: self.guard.physical(now),
+                },
+                None,
+            ),
+            Event::FrameReceived {
+                from,
+                peer,
+                frame,
+                now,
+            } => (
+                Event::FrameReceived {
+                    from,
+                    peer,
+                    frame,
+                    now: self.guard.physical(now),
+                },
+                None,
+            ),
+            Event::Tick { now, monotonic } => {
+                let fault = self.guard.tick(now, monotonic, self.clock.to_raw() >> 16);
+                (
+                    Event::Tick {
+                        now: self.guard.physical(now),
+                        monotonic,
+                    },
+                    fault,
+                )
+            }
+            Event::LinkUp { link, now } => (
+                Event::LinkUp {
+                    link,
+                    now: self.guard.physical(now),
+                },
+                None,
+            ),
+            down @ Event::LinkDown { .. } => (down, None),
+        }
+    }
+
+    /// Vrai tant que le moteur dérive le temps physique du temps monotone parce que l'horloge
+    /// murale a sauté ou démarré sous son plancher.
+    #[must_use]
+    pub fn in_holdover(&self) -> bool {
+        self.guard.in_holdover()
+    }
+
+    /// Preuves de pairs retenues par le garde-fou d'horloge, tous sens confondus.
+    #[must_use]
+    pub fn clock_evidence_len(&self) -> usize {
+        self.guard.evidence_len()
+    }
+
+    fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now),
             Event::FrameReceived {
@@ -1385,8 +1488,29 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 if self.custody.on_custody_ack(&id, &guardian, ack.hlc()) {
                     actions.push(Action::Secured(id));
                 }
+                self.observe_ack_clock(&id, &guardian, ack.hlc(), actions)?;
             }
         }
+        Ok(())
+    }
+
+    fn observe_ack_clock(
+        &mut self,
+        id: &OpId,
+        guardian: &NodeId,
+        ack_hlc: Hlc,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), EngineError> {
+        let Some(held) = self.store.get(id)? else {
+            return Ok(());
+        };
+        if held.op().author() != self.signer.public_key() {
+            return Ok(());
+        }
+        let fault = self
+            .guard
+            .observe_ack(PublicKey(guardian.0), held.op().hlc(), ack_hlc);
+        actions.extend(fault.map(Action::ClockFault));
         Ok(())
     }
 
@@ -1943,6 +2067,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         now: UnixMillis,
         actions: &mut Vec<Action>,
     ) -> Result<Ingestion, EngineError> {
+        self.observe_peer_clock(&verified, now, actions);
         let Admitted {
             clock,
             beyond_pull_cap,
@@ -2063,6 +2188,23 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 }
                 Ok(Ingestion::Inserted(id))
             }
+        }
+    }
+
+    fn observe_peer_clock(
+        &mut self,
+        verified: &VerifiedOp,
+        now: UnixMillis,
+        actions: &mut Vec<Action>,
+    ) {
+        let op = verified.op();
+        if op.author() == self.signer.public_key()
+            || !self.registry.is_authorized(&op.author(), op.hlc())
+        {
+            return;
+        }
+        if let Some(fault) = self.guard.observe_op(op.author(), op.hlc(), now) {
+            actions.push(Action::ClockFault(fault));
         }
     }
 
