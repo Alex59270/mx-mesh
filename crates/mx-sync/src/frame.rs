@@ -944,6 +944,18 @@ mod tests {
     }
 
     #[test]
+    fn a_parents_body_must_have_a_null_bound() {
+        for body in [tagged(1, vec![]), tagged(2, vec![])] {
+            let message = message_value(
+                Value::Unsigned(1),
+                Value::Unsigned(0),
+                vec![entry_value(bound(5, &[]), body)],
+            );
+            refused(&with(message));
+        }
+    }
+
+    #[test]
     fn the_adopter_flag_is_the_fourth_bit_and_only_it() {
         let flags = |message: &Message| message.encode().get(3).copied();
         assert_eq!(flags(&hand_over()), Some(0b1001));

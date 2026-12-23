@@ -207,3 +207,16 @@ fn naive_ids_open_the_second_pass_after_the_first_and_close_the_session() {
     assert_eq!(done, ReconcileStep::default());
     assert_eq!(initiator.open_sessions(), 0);
 }
+
+#[test]
+fn a_message_flagged_for_the_adopter_is_refused() {
+    let store = store_of(&[]);
+    let message = mx_ports::SyncMessage {
+        bytes: vec![0x06, 0x83, 0x00, 0x08, 0x80],
+    };
+    let mut reconciler = NaiveIds::default();
+    assert_eq!(
+        Reconciler::handle(&mut reconciler, &store, &NODE_A, &message, 200),
+        Err(mx_ports::ReconcileError::Malformed)
+    );
+}
