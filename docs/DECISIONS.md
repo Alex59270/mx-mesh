@@ -4242,7 +4242,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-181 : extension `mx-ports` (D-051) et protocole `mx-sync` (trame `06`) en tranche 6a
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066
+  l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066 ; précisée par D-183
 - **Contexte** : `mx_ports::SyncKey` ne porte pas la priorité, `Store` n'expose pas de digest de
   plage (un répondeur stateless qui scanne `sync_keys` coûterait O(N) par message, créant un
   vecteur DoS CPU et faussant la grille 1M), `Outgoing` n'a pas de variante de synchronisation, et
@@ -4312,3 +4312,24 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (`EngineError::ClockUntrusted`) ou arrêt automatique à la CockroachDB (indisponibilité terrain).
 - **Conséquences** : `GLOSSARY.md` ajoute *Défaut d'horloge locale* ; `docs/LIMITES.md` ajoute
   `L-22` ; `docs/SECURITE.md` (M-5) est mis à jour.
+
+## D-183 : `mx-sync` dépend de `sha2` ; plafond de travail et clé de session précisés
+
+- **Statut** : acceptée (2026-12-23, relecture de #365, choix de l'utilisateur) ; complète D-035,
+  D-066, D-087 et D-181
+- **Contexte** : l'empreinte de plage de la trame `06` est un SHA-256 tronqué, comme celle de
+  `negentropy`. La liste blanche de `xtask` ne donnait aucune dépendance à `mx-sync`. D-181 parle
+  d'un plafond de travail « par message et par pair » et d'une session `(LinkId, SessionId)`, alors
+  que le trait `Reconciler` ne reçoit que le pair.
+- **Décision** :
+  - `mx-sync` dépend de `sha2` (`default-features = false`, D-087) pour l'empreinte de plage,
+    SHA-256 tronqué à 16 o ou 8 o, avec la construction de `negentropy` ; `negentropy` et
+    `mx-store-mem` ne sont que des dépendances de test de `mx-sync` ;
+  - le répondeur est sans état et son plafond de travail est **par message** ; le plafond par pair
+    et par fenêtre est porté par le moteur (#359) ;
+  - la session de l'initiateur est indexée par `(NodeId, SessionId)` : le trait `Reconciler` ne
+    reçoit que le pair, le moteur résout le `LinkId`.
+- **Alternatives écartées** : injecter le hachage par un port de `mx-ports` (un port de plus pour
+  une fonction pure, déjà admise par D-087).
+- **Conséquences** : la liste blanche de `xtask` et `docs/ARCHITECTURE.md` §4.1 portent `sha2` pour
+  `mx-sync`.
