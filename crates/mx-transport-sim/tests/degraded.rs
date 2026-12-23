@@ -3,7 +3,8 @@ use std::num::NonZeroU64;
 use mx_core::Millis;
 use mx_ports::Frame;
 use mx_transport_sim::{
-    GilbertElliott, LinkParams, LinkProfile, Permille, ProfileError, Random, Sent, SimLink, Window,
+    CrossTraffic, GilbertElliott, LinkParams, LinkProfile, Permille, ProfileError, Random, Sent,
+    SimLink, Window,
 };
 
 struct Fixed(u64);
@@ -336,4 +337,77 @@ fn windows_must_be_non_empty_ordered_and_disjoint() {
         Err(ProfileError::Overlap { .. })
     ));
     assert!(link().windows(vec![window(10, 20), window(0, 5)]).is_err());
+}
+
+fn with_cross(queue_bytes: usize) -> SimLink {
+    SimLink::with_profile(
+        params(0, 0),
+        LinkProfile::default()
+            .rate_bps(rate(8_000))
+            .queue_bytes(queue_bytes)
+            .cross_traffic(CrossTraffic {
+                bytes: 10,
+                period: Millis(20),
+            })
+            .expect("période non nulle"),
+    )
+}
+
+#[test]
+fn concurrent_load_delays_frames_by_occupying_the_shared_queue() {
+    let mut link = with_cross(1_000);
+    assert_eq!(
+        link.send(Millis(19), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(20))
+    );
+    assert_eq!(
+        link.send(Millis(25), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(31))
+    );
+    let mut tie = with_cross(1_000);
+    assert_eq!(
+        tie.send(Millis(20), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(31))
+    );
+}
+
+#[test]
+fn concurrent_load_fills_the_bounded_queue_and_causes_drops() {
+    let mut link = with_cross(10);
+    assert_eq!(
+        link.send(Millis(25), frame(1), &mut Fixed(0)),
+        Sent::Dropped
+    );
+    assert_eq!(
+        link.send(Millis(30), frame(1), &mut Fixed(0)),
+        Sent::Queued(Millis(31))
+    );
+}
+
+#[test]
+fn concurrent_load_is_deterministic_and_draws_nothing() {
+    let run = || {
+        let mut link = with_cross(25);
+        let mut rng = Counting(0);
+        let sent: Vec<Sent> = (0..200)
+            .map(|i| link.send(Millis(i * 3), frame(2), &mut rng))
+            .collect();
+        (sent, rng.0)
+    };
+    let (first, draws) = run();
+    assert_eq!(draws, 200);
+    assert_eq!(first, run().0);
+    assert!(first.contains(&Sent::Dropped));
+}
+
+#[test]
+fn a_concurrent_load_period_of_zero_is_refused() {
+    let cross = CrossTraffic {
+        bytes: 10,
+        period: Millis(0),
+    };
+    assert_eq!(
+        LinkProfile::default().cross_traffic(cross).err(),
+        Some(ProfileError::ZeroPeriod)
+    );
 }
