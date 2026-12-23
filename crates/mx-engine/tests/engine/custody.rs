@@ -305,7 +305,7 @@ fn tick(engine: &mut TestEngine) -> Output {
     engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("Tick")
 }
@@ -314,7 +314,7 @@ fn tick_at(engine: &mut TestEngine, at: UnixMillis) -> Output {
     engine
         .handle(Event::Tick {
             now: at,
-            monotonic: mx_core::Millis(at.0),
+            monotonic: Millis(at.0),
         })
         .expect("Tick")
 }
@@ -620,6 +620,25 @@ fn a_declared_guardian_acks_a_received_state_and_registry_op_but_not_an_obs() {
     };
     assert_eq!(ack.prefixes(), &[mx_crypto::op_id(&registry_op).prefix()]);
     assert_eq!(verify_custody_ack(&key(G1_SEED), ack), Ok(()));
+}
+
+#[test]
+fn an_ack_is_never_dated_before_the_guardian_time_of_reception_even_after_a_restart() {
+    let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
+    for restarts in 0..2_u64 {
+        let received_at = UnixMillis(NOW.0 + 3_600_000 * restarts);
+        let mut guardian =
+            guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2));
+        receive_op(&mut guardian, &state, AUTHOR_SEED, received_at);
+        let acks = sent_acks(&tick_at(&mut guardian, UnixMillis(received_at.0 + 60_000)));
+        assert!(!acks.is_empty(), "redémarrage {restarts}");
+        for ack in acks {
+            assert!(
+                ack.hlc().to_raw() >> 16 >= received_at.0,
+                "redémarrage {restarts}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1061,7 +1080,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
     let output = engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("Tick");
     assert!(

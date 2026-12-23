@@ -2,6 +2,7 @@ mod acl;
 mod admin_threshold;
 mod admission;
 mod clock;
+mod clock_guard;
 mod compressed;
 mod custody;
 mod emit;
