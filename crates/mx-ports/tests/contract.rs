@@ -8,8 +8,9 @@ use mx_core::{
     ParentPrefix, Priority, PublicKey, Signature, UnixMillis, VerifiedOp,
 };
 use mx_ports::{
-    AccessPolicy, AllowAll, CustodyPolicy, Inserted, Outgoing, ReconcileError, Signer,
-    StaticAccessPolicy, Store, StoreError, SyncDigest, SyncKey, SyncRange, TransportError,
+    AccessPolicy, AllowAll, CustodyPolicy, Inserted, Outgoing, ReconcileError, ReconcileStep,
+    Reconciler, Signer, StaticAccessPolicy, Store, StoreError, SyncDigest, SyncKey, SyncMessage,
+    SyncRange, TransportError,
 };
 
 /// Implémentation de test : sa compilation prouve que `Signer` demande ces deux méthodes et
@@ -639,6 +640,41 @@ fn custody_policy_exposes_secured_ack_and_revocation_as_an_object() {
     assert_eq!(policy.next_retransmit_deadline(), None);
     assert!(!policy.is_k_unreachable());
     policy.on_link_up(&NodeId([3; 32]), Millis(0));
+}
+
+/// Double minimal qui n'implémente que les deux méthodes obligatoires du port.
+struct OneShotReconciler {
+    initiated: usize,
+}
+
+impl Reconciler for OneShotReconciler {
+    fn initiate(
+        &mut self,
+        _store: &dyn Store,
+        _peer: &NodeId,
+        _budget_bytes: usize,
+    ) -> Result<SyncMessage, StoreError> {
+        self.initiated += 1;
+        Ok(SyncMessage { bytes: vec![6] })
+    }
+
+    fn handle(
+        &mut self,
+        _store: &dyn Store,
+        _peer: &NodeId,
+        _msg: &SyncMessage,
+        _budget_bytes: usize,
+    ) -> Result<ReconcileStep, ReconcileError> {
+        Ok(ReconcileStep::default())
+    }
+}
+
+#[test]
+fn closing_the_sessions_of_a_peer_has_no_effect_unless_the_reconciler_defines_it() {
+    let mut double = OneShotReconciler { initiated: 0 };
+    let reconciler: &mut dyn Reconciler = &mut double;
+    reconciler.close_sessions(&NodeId([3; 32]));
+    assert_eq!(double.initiated, 0);
 }
 
 struct AlwaysDeny;

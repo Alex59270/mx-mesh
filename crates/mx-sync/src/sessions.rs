@@ -58,6 +58,10 @@ impl<T> Sessions<T> {
     pub(crate) fn remove(&mut self, key: &SessionKey) {
         self.slots.remove(key);
     }
+
+    pub(crate) fn remove_peer(&mut self, peer: &NodeId) {
+        self.slots.retain(|(owner, _), _| owner != peer);
+    }
 }
 
 impl<T> core::fmt::Debug for Sessions<T> {
@@ -86,6 +90,17 @@ mod tests {
         assert_eq!(sessions.len(), 2);
         assert_eq!(sessions.get_mut(&key(1, 0)), None);
         assert_eq!(sessions.get_mut(&key(1, 1)), Some(&mut 'b'));
+        assert_eq!(sessions.get_mut(&key(2, 0)), Some(&mut 'c'));
+    }
+
+    #[test]
+    fn removing_a_peer_keeps_the_sessions_of_the_others() {
+        let mut sessions = Sessions::new(4);
+        sessions.insert(key(1, 0), 'a');
+        sessions.insert(key(1, 1), 'b');
+        sessions.insert(key(2, 0), 'c');
+        sessions.remove_peer(&NodeId([1; 32]));
+        assert_eq!(sessions.len(), 1);
         assert_eq!(sessions.get_mut(&key(2, 0)), Some(&mut 'c'));
     }
 

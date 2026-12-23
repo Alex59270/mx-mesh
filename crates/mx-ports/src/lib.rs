@@ -732,6 +732,11 @@ pub trait Reconciler {
         msg: &SyncMessage,
         budget_bytes: usize,
     ) -> Result<ReconcileStep, ReconcileError>;
+
+    /// Abandonne les sessions ouvertes avec le pair : leurs messages ultérieurs sont ignorés.
+    ///
+    /// Sans effet par défaut, pour une implémentation sans état de session.
+    fn close_sessions(&mut self, _peer: &NodeId) {}
 }
 
 /// Lien vers les voisins. Implémenté par les adaptateurs, piloté par la façade.
