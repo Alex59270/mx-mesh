@@ -28,6 +28,14 @@ fn two_nodes(seed: u64, loss: u16) -> Simulation {
     sim
 }
 
+fn two_nodes_without_reconciliation(seed: u64, loss: u16) -> Simulation {
+    let mut config = EngineConfig::default();
+    config.reconcile = false;
+    let mut sim = Simulation::with_config(seed, 2, config).expect("simulation");
+    sim.connect(0, 1, params(5, loss)).expect("lien");
+    sim
+}
+
 fn update(payload: u8, hlc: Hlc) -> EntityUpdate {
     EntityUpdate {
         entity: ENTITY.parse().expect("nom conforme"),
@@ -373,7 +381,7 @@ const LOST_PARENT_SEED: u64 = 2;
 
 #[test]
 fn a_lost_parent_is_requested_and_published_before_its_child() {
-    let mut sim = two_nodes(LOST_PARENT_SEED, 500);
+    let mut sim = two_nodes_without_reconciliation(LOST_PARENT_SEED, 500);
     sim.run_until_idle().expect("échange des empreintes");
     let mark = sim.trace().len();
     let start = sim.now().0;

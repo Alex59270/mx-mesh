@@ -139,6 +139,8 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `parents_failover_after` | 3 | 3 |
 | `leaf` | `false` | `true` |
 | `max_heads_per_author` | 16 | 8 |
+| `sync_period` | 30 s | 120 s |
+| `sync_messages_per_tick` | 16 | 4 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -146,6 +148,15 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
   `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
   demande de parents ne dépensent rien.
+- **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
+  le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
+  ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
+  `sync_period` sur chaque lien, au `Tick` ou à la trame qui suit l'échéance ; `next_deadline`
+  ne l'annonce pas, donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`.
+  `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
+  deux `Tick` (l'excédent est ignoré). Une opération qui dépasse le budget du lien n'est pas
+  envoyée sur ce lien, ni ses descendants. `reconcile = false` coupe tout cela.
+  `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveHeads`).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
   (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la
   synchronisation `_mx` à l'amorçage) pour les opérations des autres. Il continue d'émettre

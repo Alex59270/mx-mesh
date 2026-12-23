@@ -314,11 +314,18 @@ fn sent_acks(output: &Output) -> Vec<CustodyAck> {
         .actions
         .iter()
         .filter_map(|action| match action {
-            Action::Send { frame, .. } => match decode_frame(frame) {
-                Ok(FrameBody::CustodyAck(ack)) => Some(ack),
-                other => panic!("accusé de garde attendu, obtenu {other:?}"),
-            },
+            Action::Send { frame, .. } => Some(frame),
             _ => None,
+        })
+        .flat_map(|frame| match decode_frame(frame) {
+            Ok(FrameBody::Composite(items)) => items,
+            Ok(body) => vec![body],
+            other => panic!("trame valide attendue, obtenu {other:?}"),
+        })
+        .filter_map(|body| match body {
+            FrameBody::CustodyAck(ack) => Some(ack),
+            FrameBody::Sync(_) => None,
+            other => panic!("accusé de garde attendu, obtenu {other:?}"),
         })
         .collect()
 }
@@ -341,6 +348,7 @@ fn sends_by_link(output: &Output) -> Vec<(LinkId, Frame)> {
             Action::Send { to, frame } => Some((*to, frame.clone())),
             _ => None,
         })
+        .filter(|(_, frame)| !matches!(decode_frame(frame), Ok(FrameBody::Sync(_))))
         .collect()
 }
 

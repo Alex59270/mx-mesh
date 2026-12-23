@@ -787,9 +787,9 @@ fn a_malformed_reconciliation_frame_is_refused() {
 }
 
 #[test]
-fn a_reconciliation_frame_received_by_the_engine_has_no_effect_before_the_wiring() {
+fn a_reconciliation_frame_alone_or_in_a_composite_is_answered_and_stores_nothing() {
     use mx_core::{NodeId, UnixMillis};
-    use mx_engine::{Engine, EngineConfig, Event, LinkId, Output};
+    use mx_engine::{Action, Engine, EngineConfig, Event, LinkId};
     let message = reconciliation_message();
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -813,7 +813,11 @@ fn a_reconciliation_frame_received_by_the_engine_has_no_effect_before_the_wiring
                 now: host(UnixMillis(crate::support::REFERENCE_HLC >> 16)),
             })
             .expect("réception");
-        assert_eq!(output, Output::default());
+        let [Action::Send { frame: reply, .. }] = output.actions.as_slice() else {
+            panic!("une réponse de réconciliation attendue, obtenu {output:?}");
+        };
+        assert!(matches!(decode_frame(reply), Ok(FrameBody::Sync(_))));
+        assert!(output.ingestions.is_empty());
     }
     assert_eq!(crate::support::stored(engine.store()), 0);
 }
