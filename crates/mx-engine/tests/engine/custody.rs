@@ -305,7 +305,7 @@ fn tick(engine: &mut TestEngine) -> Output {
     engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("Tick")
 }
@@ -314,7 +314,7 @@ fn tick_at(engine: &mut TestEngine, at: UnixMillis) -> Output {
     engine
         .handle(Event::Tick {
             now: at,
-            monotonic: mx_core::Millis(at.0),
+            monotonic: Millis(at.0),
         })
         .expect("Tick")
 }
@@ -1061,7 +1061,7 @@ fn retransmission_never_emits_an_operation_authored_by_another_node() {
     let output = engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("Tick");
     assert!(

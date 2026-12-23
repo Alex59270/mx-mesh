@@ -261,7 +261,7 @@ fn tick(engine: &mut TestEngine, at: u64) -> Output {
     engine
         .handle(Event::Tick {
             now: UnixMillis(at),
-            monotonic: mx_core::Millis(at),
+            monotonic: Millis(at),
         })
         .expect("tic")
 }
@@ -1276,7 +1276,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
         let ticked = engine
             .handle(Event::Tick {
                 now: UnixMillis(NOW.0 + step),
-                monotonic: mx_core::Millis(NOW.0 + step),
+                monotonic: Millis(NOW.0 + step),
             })
             .expect("tic");
         let batch: Vec<_> = {
@@ -1434,7 +1434,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
         let ticked = engine
             .handle(Event::Tick {
                 now: UnixMillis(NOW.0 + step),
-                monotonic: mx_core::Millis(NOW.0 + step),
+                monotonic: Millis(NOW.0 + step),
             })
             .expect("tic");
         let observer = Observer {
@@ -1497,7 +1497,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
     let after_down = engine
         .handle(Event::Tick {
             now: UnixMillis(NOW.0 + 10),
-            monotonic: mx_core::Millis(NOW.0 + 10),
+            monotonic: Millis(NOW.0 + 10),
         })
         .expect("tic après coupure");
     assert!(send_frames(&after_down).is_empty());

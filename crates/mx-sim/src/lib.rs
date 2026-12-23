@@ -918,7 +918,7 @@ impl Simulation {
             node,
             Event::Tick {
                 now,
-                monotonic: mx_core::Millis(now.0),
+                monotonic: Millis(now.0),
             },
         )
     }
@@ -1087,7 +1087,7 @@ impl Simulation {
             node,
             Event::Tick {
                 now,
-                monotonic: mx_core::Millis(now.0),
+                monotonic: Millis(now.0),
             },
         )
     }

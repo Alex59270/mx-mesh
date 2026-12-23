@@ -367,7 +367,7 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
     let tick = guardian_engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("tick du gardien");
     let ack_frame = tick
@@ -510,7 +510,7 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
         let _ = engine
             .handle(Event::Tick {
                 now: NOW,
-                monotonic: mx_core::Millis(NOW.0),
+                monotonic: Millis(NOW.0),
             })
             .expect("tick");
         write_chain(&mut engine, entity, BASE + 100, BASE + 500);
@@ -518,7 +518,7 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
     let _ = engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("tick");
     let retraction = acl_retraction_op(&author(), "c42/state", BASE + 200, 2_000);
@@ -529,7 +529,7 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
     let first = engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("premier tick");
     assert_eq!(first.actions.len(), budget);
@@ -551,7 +551,7 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
         let next = engine
             .handle(Event::Tick {
                 now: NOW,
-                monotonic: mx_core::Millis(NOW.0),
+                monotonic: Millis(NOW.0),
             })
             .expect("tick suivant");
         for action in &next.actions {
@@ -588,7 +588,7 @@ fn ask<S: Store, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>(
         let tick = engine
             .handle(Event::Tick {
                 now: NOW,
-                monotonic: mx_core::Millis(NOW.0),
+                monotonic: Millis(NOW.0),
             })
             .expect("tic");
         actions.extend(tick.actions);
@@ -820,13 +820,13 @@ fn an_administration_key_revocation_defers_recalc_of_every_affected_target() {
     let first = engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("premier tick");
     let second = engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("second tick");
     assert_eq!(first.actions.len(), 1);
@@ -878,7 +878,7 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
     let initial = engine
         .handle(Event::Tick {
             now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
+            monotonic: Millis(NOW.0),
         })
         .expect("tick initial");
     assert!(
@@ -903,7 +903,7 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
     let output = engine
         .handle(Event::Tick {
             now: at,
-            monotonic: mx_core::Millis(at.0),
+            monotonic: Millis(at.0),
         })
         .expect("tick de réémission");
     let sent: Vec<Frame> = output
