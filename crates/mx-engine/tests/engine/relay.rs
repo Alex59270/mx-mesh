@@ -98,7 +98,12 @@ fn ask(engine: &mut TestEngine, request: &ParentsRequest) -> Vec<Frame> {
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine.handle(Event::Tick { now: NOW }).expect("tic");
+        let tick = engine
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
+            .expect("tic");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");

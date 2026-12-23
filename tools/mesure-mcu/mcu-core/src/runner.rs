@@ -115,7 +115,7 @@ fn tick<S: Store, G: mx_ports::Signer>(
     now: UnixMillis,
 ) -> Result<usize, RunError> {
     let out = node
-        .handle(Event::Tick { now })
+        .handle(Event::Tick { now, monotonic: mx_core::Millis(now.0) })
         .map_err(|_| RunError::EngineHandle)?;
     Ok(out.actions.len())
 }

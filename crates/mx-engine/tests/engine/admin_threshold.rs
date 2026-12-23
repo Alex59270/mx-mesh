@@ -188,7 +188,10 @@ fn secured_engine(registry: Registry, config: EngineConfig) -> (TestEngine, OpId
         [Ingestion::Inserted(_)]
     ));
     let tick = guardian_engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect("tick du gardien");
     let ack_frame = tick
         .actions
@@ -244,7 +247,12 @@ fn the_k_admin_th_revocation_of_an_admin_defers_recalc_and_unsecures_the_guardia
     assert!(!engine.is_secured(&id));
     assert_eq!(engine.awaiting_recalc(), 1);
 
-    let tick = engine.handle(Event::Tick { now: NOW }).expect("tick");
+    let tick = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("tick");
     assert_eq!(tick.actions, vec![Action::Retract(name(STATE_A))]);
     assert_eq!(engine.awaiting_recalc(), 0);
 }
@@ -344,7 +352,12 @@ fn ask<
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine.handle(Event::Tick { now: NOW }).expect("tick");
+        let tick = engine
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
+            .expect("tick");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");
@@ -448,7 +461,10 @@ fn a_threshold_revocation_stops_custody_retransmission() {
         .expect("écriture locale");
     let _ = inserted_id(&written);
     let initial = engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect("tick initial");
     assert!(
         initial
@@ -469,7 +485,10 @@ fn a_threshold_revocation_stops_custody_retransmission() {
 
     let at = UnixMillis(NOW.0.saturating_add(2_000));
     let output = engine
-        .handle(Event::Tick { now: at })
+        .handle(Event::Tick {
+            now: at,
+            monotonic: mx_core::Millis(at.0),
+        })
         .expect("tick de réémission");
     let sent: Vec<Frame> = output
         .actions

@@ -914,7 +914,13 @@ impl Simulation {
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
         let now = self.now;
         self.apply(node, Event::LocalWrite { write, now })?;
-        self.apply(node, Event::Tick { now })
+        self.apply(
+            node,
+            Event::Tick {
+                now,
+                monotonic: mx_core::Millis(now.0),
+            },
+        )
     }
 
     /// Fait écrire par `node` l'enrôlement de `target`, qui part sur ses liens.
@@ -1077,7 +1083,13 @@ impl Simulation {
         }
         let now = self.now;
         self.trace.push(TraceEntry::Ticked { at: now, node });
-        self.apply(node, Event::Tick { now })
+        self.apply(
+            node,
+            Event::Tick {
+                now,
+                monotonic: mx_core::Millis(now.0),
+            },
+        )
     }
 
     /// Remet un `Tick` à tous les moteurs à l'instant virtuel courant.

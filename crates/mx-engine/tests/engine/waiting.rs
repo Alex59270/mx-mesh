@@ -242,6 +242,7 @@ fn tick(engine: &mut TestEngine, at: u64) -> Output {
     engine
         .handle(Event::Tick {
             now: UnixMillis(at),
+            monotonic: mx_core::Millis(at),
         })
         .expect("tic")
 }
