@@ -411,3 +411,93 @@ fn a_concurrent_load_period_of_zero_is_refused() {
         Some(ProfileError::ZeroPeriod)
     );
 }
+
+fn overlap_channel() -> GilbertElliott {
+    GilbertElliott {
+        mean_good: Millis(2_000),
+        mean_bad: Millis(200),
+        loss_good: permille(0),
+        loss_bad: permille(1_000),
+    }
+}
+
+fn lost_share(bps: u64, bytes: usize, spacing: u64, count: u64) -> f64 {
+    let mut link = SimLink::with_profile(
+        params(0, 0),
+        LinkProfile::default()
+            .rate_bps(rate(bps))
+            .burst_loss(overlap_channel(), 11),
+    );
+    let lost = (0..count)
+        .filter(|i| link.send(Millis(i * spacing), frame(bytes), &mut Fixed(0)) == Sent::Lost)
+        .count();
+    lost as f64 / count as f64
+}
+
+#[test]
+fn a_slow_frame_suffers_the_bad_state_of_any_moment_of_its_emission() {
+    // émission 1,6 s : 1 - 2000/2200 * exp(-1600/2000) = 0,592 ; tolérance 0,03 pour ~20000
+    // trames corrélées (écart-type d'environ 0,01)
+    let theory = 1.0 - (2_000.0 / 2_200.0) * (-1_600.0_f64 / 2_000.0).exp();
+    let share = lost_share(1_000, 200, 1_600, 20_000);
+    assert!((share - theory).abs() < 0.03, "{share} contre {theory}");
+}
+
+#[test]
+fn a_fast_frame_loses_the_fraction_of_time_spent_in_the_bad_state() {
+    let share = lost_share(1_000_000, 1, 100, 20_000);
+    assert!((share - 200.0 / 2_200.0).abs() < 0.02, "{share}");
+}
+
+fn directional_link(seed: u64) -> SimLink {
+    SimLink::with_profile(
+        params(0, 0),
+        LinkProfile::default().burst_loss(burst_channel(), seed),
+    )
+}
+
+fn outcomes(link: &mut SimLink, other: Option<&mut SimLink>) -> Vec<Sent> {
+    let mut other = other;
+    (0..3_000)
+        .map(|i| {
+            if let Some(other) = other.as_deref_mut() {
+                other.send(Millis(i), frame(1), &mut Fixed(0));
+                other.send(Millis(i), frame(1), &mut Fixed(0));
+            }
+            link.send(Millis(i), frame(1), &mut Fixed(0))
+        })
+        .collect()
+}
+
+#[test]
+fn the_two_directions_are_independent_and_follow_their_own_seed() {
+    let alone = outcomes(&mut directional_link(1), None);
+    let mut busy_neighbour = directional_link(2);
+    assert_eq!(
+        alone,
+        outcomes(&mut directional_link(1), Some(&mut busy_neighbour))
+    );
+    assert_ne!(alone, outcomes(&mut directional_link(2), None));
+    assert!(alone.contains(&Sent::Lost));
+}
+
+#[test]
+fn a_queued_burst_frame_takes_the_channel_state_of_its_real_emission() {
+    for seed in 0..200 {
+        let mut waiting = SimLink::with_profile(
+            params(0, 0),
+            LinkProfile::default()
+                .rate_bps(rate(8_000))
+                .burst_loss(burst_channel(), seed),
+        );
+        waiting.send(Millis(0), frame(40), &mut Fixed(0));
+        let second = waiting.send(Millis(0), frame(1), &mut Fixed(0));
+        let mut reference = directional_link(seed);
+        let expected = reference.send(Millis(40), frame(1), &mut Fixed(0));
+        assert_eq!(
+            second == Sent::Lost,
+            expected == Sent::Lost,
+            "graine {seed}"
+        );
+    }
+}

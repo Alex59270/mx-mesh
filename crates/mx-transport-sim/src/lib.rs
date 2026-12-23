@@ -1,8 +1,9 @@
 //! Liaison simulée à sens unique : latence fixe et perte paramétrables, plus un profil de lien
 //! dégradé (débit, file bornée, rafales, fenêtres, charge concurrente).
 //!
-//! Déterministe : ne tire pas son propre aléa ; le temps (`now`) et le générateur viennent de
-//! l'appelant.
+//! Déterministe : le temps (`now`) vient de l'appelant, ainsi que le générateur de la perte de
+//! Bernoulli ; en mode rafales, la liaison tient ses propres générateurs, fixés par la graine du
+//! profil.
 #![forbid(unsafe_code)]
 
 use std::collections::VecDeque;
@@ -105,7 +106,7 @@ struct Burst {
 }
 
 impl Burst {
-    fn lost_at(&mut self, at: u64) -> bool {
+    fn advance_to(&mut self, at: u64) {
         while self.cursor < at {
             self.cursor = self.cursor.saturating_add(1);
             let mean = if self.bad {
@@ -117,7 +118,19 @@ impl Burst {
                 self.bad = !self.bad;
             }
         }
-        let loss = if self.bad {
+    }
+
+    /// Tire la perte d'une trame émise sur les millisecondes `start..=last` : elle subit
+    /// `loss_bad` si le canal a été mauvais à l'une d'elles. Le canal ne recule jamais : une
+    /// milliseconde déjà parcourue n'est pas relue.
+    fn lost_over(&mut self, start: u64, last: u64) -> bool {
+        self.advance_to(start);
+        let mut bad_any = self.bad;
+        while self.cursor < last {
+            self.advance_to(self.cursor.saturating_add(1));
+            bad_any |= self.bad;
+        }
+        let loss = if bad_any {
             self.config.loss_bad
         } else {
             self.config.loss_good
@@ -322,7 +335,16 @@ impl SimLink {
         }
         let lost = match &mut self.burst {
             Some(burst) => {
-                burst.lost_at(u64::try_from(slot.start.div_euclid(self.scale)).unwrap_or(u64::MAX))
+                let to_ms = |scaled: u128, up: bool| {
+                    let ms = if up {
+                        scaled.div_ceil(self.scale)
+                    } else {
+                        scaled.div_euclid(self.scale)
+                    };
+                    u64::try_from(ms).unwrap_or(u64::MAX)
+                };
+                let start = to_ms(slot.start, false);
+                burst.lost_over(start, to_ms(slot.end, true).saturating_sub(1).max(start))
             }
             None => draw < u64::from(self.params.loss.get()),
         };
@@ -375,6 +397,7 @@ impl SimLink {
 
     fn inject_cross(&mut self, now: u64) {
         let Some(cross) = self.cross else { return };
+        // une trame étrangère refusée (file pleine) ou coupée n'est signalée à personne
         if self.service_per_byte == 0 {
             return;
         }
