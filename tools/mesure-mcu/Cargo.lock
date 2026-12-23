@@ -360,6 +360,7 @@ dependencies = [
  "mx-ports",
  "mx-registry",
  "mx-sched",
+ "mx-sync",
  "thiserror",
 ]
 
@@ -396,6 +397,15 @@ version = "0.0.1"
 dependencies = [
  "mx-core",
  "mx-ports",
+]
+
+[[package]]
+name = "mx-sync"
+version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-ports",
+ "sha2",
 ]
 
 [[package]]
