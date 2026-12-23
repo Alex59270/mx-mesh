@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f975e792dc5b94c491635266d87c27cc231905a20b993077b3fe3cd3b7ba7854 # shrinks to setup = Setup { latency: 1, loss: 0, rate: None, queue: None, windows: [], burst: Some(0), cross: None, sends: [(0, 1), (0, 1), (1, 1)], seed: 0 }
+cc d126c9894fd949c889a7d8189d73af424a79f6e53b481cd970767b4522b98ac7 # shrinks to setup = Setup { latency: 0, loss: 0, rate: None, queue: Some(0), windows: [], burst: None, cross: None, sends: [(0, 1)], seed: 0 }
+cc 55d366f701d7272fe688f202af666a7296e4d8774095d7eecbac554ff44f05a6 # shrinks to setup = Setup { latency: 0, loss: 0, rate: None, queue: Some(0), windows: [], burst: None, cross: None, sends: [(0, 1)], seed: 0 }

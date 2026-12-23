@@ -13,3 +13,6 @@ workspace = true
 mx-core.workspace = true
 mx-ports.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
