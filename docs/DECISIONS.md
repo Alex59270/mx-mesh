@@ -4375,7 +4375,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   3. **Une PR vers `main` par chaîne** : l'utilisateur seul la fusionne. Le statut `code-review`
      (D-122) porte sur cette PR.
   4. **Verdict** : APPROUVÉ tient en une ligne « code-review : APPROUVÉ @<sha> » suivie de
-     « vérifié : N critères, N tests » ; le détail n'est posté que s'il y a des remarques (D-109, D-122 inchangés pour le format de la ligne).
+     « vérifié : N critères, N tests » ; le détail n'est posté que s'il y a des remarques
+     (D-109, D-122 inchangés pour le format de la ligne).
   5. **Accord unique** : l'orchestrateur annonce la chaîne une fois ; l'utilisateur la valide, et
      les issues s'enchaînent sans nouvel accord. La fusion reste à l'utilisateur seul.
   6. **Gabarit de PR** : trois sections, Closes, Tests, Deviations, Merge Danger.
