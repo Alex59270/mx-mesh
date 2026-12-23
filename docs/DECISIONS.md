@@ -4275,7 +4275,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184
+  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184 et D-185
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
   rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
   les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
@@ -4338,7 +4338,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-184 : câblage de `mx-sync` dans `mx-engine`, fermeture des sessions d'un pair et preuves du quorum d'horloge
 
 - **Statut** : acceptée (2026-12-23, choix de l'utilisateur avant le lancement de #359) ; complète
-  D-051 ; précise D-182
+  D-051 ; précise D-182 ; précisée par D-185
 - **Contexte** : le ticket #359 câble le `Reconciler` de `mx-sync` dans le moteur et ajoute le
   garde-fou d'horloge physique locale. Il demande trois choix que les décisions précédentes ne
   fixent pas : la dépendance du moteur, la fin des sessions d'un pair qui disparaît, et ce que
@@ -4357,3 +4357,26 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
      l'autre.
 - **Conséquences** : `docs/ARCHITECTURE.md` §4.1 et la liste blanche de `xtask` ajoutent `mx-sync`
   à `mx-engine` ; le trait `Reconciler` gagne `close_sessions`.
+
+## D-185 : seuils distincts du quorum d'horloge selon le sens (`ClockFault`, #368)
+
+- **Statut** : acceptée (2026-12-23, revue des décisions T6, choix de l'utilisateur) ; précise D-182
+  et D-184
+- **Contexte** : D-182 fixe un seuil unique de 6 h pour le quorum de pairs. Or au-delà de la fenêtre
+  des `obs` (`max_clock_drift`, 10 min, D-137), un nœud dont l'horloge retarde refuse déjà les `obs`
+  fraîches de ses pairs : le diagnostic doit accompagner ce refus, pas arriver 5 h 50 plus tard. Une
+  opération datée de notre futur ne peut pas venir d'un retard de livraison (D-184). Le sens inverse
+  (accusés de garde datés avant l'opération qu'ils accusent) n'a pas ce lien avec un refus.
+- **Décision** :
+  - **Horloge locale en retard** : le seuil par défaut est `max_clock_drift` (10 min) et suit cette
+    configuration ; une valeur explicite le remplace. La concordance par défaut entre deux auteurs
+    est resserrée en proportion, 100 s (1 h pour 6 h). Une `obs` refusée pour dérive reste une
+    preuve si son auteur est autorisé à cette date ;
+  - **Horloge locale en avance** : seuil de 6 h et concordance de 1 h inchangés ;
+  - les deux sens ont des réglages distincts et des preuves tenues à part ; le quorum reste de deux
+    auteurs distincts autorisés et concordants, la réaction reste `Action::ClockFault` sans rejet.
+- **Alternatives écartées** : un seuil unique de 10 min pour les deux sens (un décalage d'horodatage
+  de gardien de quelques minutes deviendrait un diagnostic) ; un seuil unique de 6 h (aucun
+  diagnostic entre 10 min et 6 h alors que les `obs` sont déjà refusées).
+- **Conséquences** : `ClockGuardConfig` porte `late_threshold` (`None` : `max_clock_drift`),
+  `late_concordance`, `early_threshold` et `early_concordance`.
