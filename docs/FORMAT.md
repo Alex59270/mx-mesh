@@ -819,7 +819,7 @@ comprise, ne dépasse jamais le budget de trame.
 | # | Champ | Type CBOR | Règle |
 |---|---|---|---|
 | 0 | session | `uint` | de 0 à 2³² − 1 ; choisie par l'initiateur, recopiée par le répondeur |
-| 1 | drapeaux | `uint` | bit 0 : passe (0 `Flash`, 1 `Immediate` et `Routine`) ; bit 1 : émetteur (0 initiateur, 1 répondeur) ; bit 2 : empreintes de 8 o (0 : 16 o) ; bit 3 : destinataire de l'échange de têtes `NaiveHeads` (0 l'initiateur de la session, 1 le pair qui l'a reprise ; 0 pour tout autre message) ; les autres bits valent 0 |
+| 1 | drapeaux | `uint` | bit 0 : passe (0 `Flash`, 1 `Immediate` et `Routine`) ; bit 1 : émetteur (0 initiateur, 1 répondeur) ; bit 2 : empreintes de 8 o (0 : 16 o) ; bit 3 : destinataire de l'échange de têtes `NaiveHeads` (0 l'initiateur de la session, 1 le pair qui l'a reprise ; 0 pour tout autre message, que `Range` et `NaiveIds` refusent s'il est posé) ; les autres bits valent 0 |
 | 2 | plages | `array` de 0 à 255 entrées | ci-dessous |
 
 La réconciliation porte sur les opérations applicatives du journal : celles de la cellule `_mx`
@@ -908,7 +908,7 @@ Quatre messages, tous de borne `null` sauf la réponse de têtes :
 |---|---|---|
 | demande de têtes | pilote | entrée « égal » de borne le curseur (omise au curseur 0), puis entrée `null` de liste vide |
 | têtes | pair | comme une tranche de `NaiveIds` : « égal » jusqu'au curseur (omis au curseur 0), puis liste des têtes de la passe à partir du curseur, de borne la position de la première tête non écrite, `null` si c'est la dernière ; au plus `(budget − 104) / 34` identifiants, au moins un |
-| demande de parents | pilote | entrée `null` de corps `array(2)` `[1, ids]` : `ids` sont des `bstr(32)` strictement croissants |
+| demande de parents | pilote | entrée de borne `null` (refusée sinon) de corps `array(2)` `[1, ids]` : `ids` sont des `bstr(32)` strictement croissants |
 | parents | pair | entrée `null` de corps `array(2)` `[2, réponses]` : une réponse par identifiant demandé, dans l'ordre, autant que le budget en permet |
 
 Une réponse est un `array` : `[id]` si le pair n'a pas l'opération ; `[id, parents]` pour une
@@ -926,7 +926,9 @@ pilote pour la passe de son en-tête. Un message de répondeur sans entrée, adr
 clôt la session. L'ordre des tours est : l'initiateur sur la passe 0, le pair sur la passe 0,
 l'initiateur sur la passe 1, le pair sur la passe 1.
 
-Le pilote d'une passe lit les têtes de l'autre par tranches, du curseur 0 à la dernière. Pour
+Le pilote d'une passe lit les têtes de l'autre par tranches, du curseur 0 à la dernière. Dans la
+passe 0, il commence par demander les parents que son propre journal cite sans les détenir
+(`Store::missing_parents`) : le pair les cite, ils ne sont donc la tête de personne. Pour
 chaque tête qu'il n'a pas, il demande les parents, par groupes qui tiennent dans le budget, puis
 ceux de chaque parent qu'il n'a pas non plus, jusqu'à ce qu'il n'en reste aucun ; il ne demande
 jamais deux fois un identifiant dans une passe. Il demande ensuite à son pair (`to_request`) toute
