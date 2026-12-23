@@ -255,6 +255,60 @@ fn a_peer_with_a_smaller_budget_is_asked_within_what_it_can_answer() {
 }
 
 #[test]
+fn an_obs_older_than_the_one_held_is_never_requested() {
+    let newer = [obs('a', 10, 200, 1)];
+    let older = [obs('a', 11, 100, 1)];
+    let (store_new, store_old) = (store_of_nodes(&newer), store_of_nodes(&older));
+    let (outcome, ..) = heads_run(&store_new, &store_old, 1_200);
+    assert_eq!(outcome.a_only(), set_of(&[10]));
+    assert_eq!(outcome.b_only(), BTreeSet::new());
+    let (outcome, ..) = heads_run(&store_old, &store_new, 1_200);
+    assert_eq!(outcome.a_only(), BTreeSet::new());
+    assert_eq!(outcome.b_only(), set_of(&[10]));
+}
+
+#[test]
+fn obs_with_the_same_hlc_are_ordered_by_author_then_identifier() {
+    let by_author = [obs('a', 10, 100, 2)];
+    let other = [obs('a', 11, 100, 1)];
+    let (high, low) = (store_of_nodes(&by_author), store_of_nodes(&other));
+    let (outcome, ..) = heads_run(&high, &low, 1_200);
+    assert_eq!(outcome.a_only(), set_of(&[10]));
+    assert_eq!(outcome.b_only(), BTreeSet::new());
+    let by_id = [obs('a', 12, 100, 1)];
+    let (small, large) = (store_of_nodes(&other), store_of_nodes(&by_id));
+    let (outcome, ..) = heads_run(&small, &large, 1_200);
+    assert_eq!(outcome.a_only(), BTreeSet::new());
+    assert_eq!(outcome.b_only(), set_of(&[12]));
+}
+
+#[test]
+fn obs_of_other_entities_and_equal_obs_are_handled_per_entity() {
+    let a = [
+        obs('a', 10, 100, 1),
+        obs('b', 11, 100, 1),
+        obs('c', 12, 100, 1),
+    ];
+    let b = [
+        obs('b', 11, 100, 1),
+        obs('c', 13, 200, 1),
+        obs('d', 14, 50, 1),
+    ];
+    let (store_a, store_b) = (store_of_nodes(&a), store_of_nodes(&b));
+    let (outcome, ..) = heads_run(&store_a, &store_b, 1_200);
+    assert_eq!(outcome.a_only(), set_of(&[10]));
+    assert_eq!(outcome.b_only(), set_of(&[13, 14]));
+}
+
+#[test]
+fn an_obs_and_a_state_of_the_same_log_are_both_heads() {
+    let nodes = [state('a', 1, &[]), obs('a', 2, 100, 1)];
+    let (full, empty) = (store_of_nodes(&nodes), store_of_nodes(&[]));
+    let (outcome, ..) = heads_run(&full, &empty, 1_200);
+    assert_eq!(outcome.a_only(), set_of(&[1, 2]));
+}
+
+#[test]
 fn heads_deliver_flash_before_the_others_and_skip_the_reserved_cell() {
     let reserved = Spec {
         reserved: true,
@@ -695,6 +749,17 @@ fn answers_are_matched_to_the_questions_by_identifier_whatever_their_order() {
 }
 
 #[test]
+fn an_empty_reply_to_a_question_asks_nothing_more_and_requests_nothing() {
+    let store = store_of_nodes(&[]);
+    let mut driver = driver_asking_for_5_and_6(&store);
+    let step = driver
+        .handle(&store, &NODE_B, &parents_frame(vec![]), 1_200)
+        .expect("lecture");
+    assert!(step.to_request.is_empty());
+    assert!(entries_of(&step.reply.expect("relais").bytes).is_empty());
+}
+
+#[test]
 fn an_answer_about_an_identifier_nobody_asked_is_ignored() {
     let store = store_of_nodes(&[]);
     let mut driver = driver_asking_for_5_and_6(&store);
@@ -798,6 +863,79 @@ fn an_answer_that_fills_the_budget_exactly_is_sent_whole() {
     assert_eq!(answers(&short.bytes), Some(4));
 }
 
+fn obs_record(id: u8, name: &str, hlc: u64, author: u8) -> Value {
+    Value::Array(vec![
+        id_value(id),
+        Value::Text(name.to_owned()),
+        Value::Unsigned(hlc),
+        id_value(author),
+    ])
+}
+
+#[test]
+fn the_answer_for_an_obs_carries_its_entity_hlc_and_author() {
+    let store = store_of_nodes(&[obs('a', 7, 300, 4), state('a', 8, &[])]);
+    let ask = frame(
+        0,
+        REQUEST_TO_ADOPTER,
+        vec![entry(
+            Value::Null,
+            Value::Array(vec![
+                Value::Unsigned(1),
+                Value::Array(vec![id_value(7), id_value(8)]),
+            ]),
+        )],
+    );
+    let reply = NaiveHeads::default()
+        .handle(&store, &NODE_A, &ask, 1_200)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    let entries = entries_of(&reply.bytes);
+    let Value::Array(body) = body_of(entries.first().expect("entrée")) else {
+        panic!("corps illisible");
+    };
+    let [Value::Unsigned(2), Value::Array(records)] = body.as_slice() else {
+        panic!("réponse de parents attendue");
+    };
+    assert_eq!(
+        records.first(),
+        Some(&obs_record(7, "/t1/c1/obs/track/a", 300, 4))
+    );
+    assert_eq!(records.get(1), Some(&state_record(8, &[])));
+}
+
+#[test]
+fn a_driver_requests_an_obs_only_if_it_beats_the_one_it_holds() {
+    let name = "/t1/c1/obs/track/a";
+    let step_for = |held: &[Node], hlc: u64, author: u8, id: u8| {
+        let store = store_of_nodes(held);
+        let mut driver = NaiveHeads::default();
+        driver.initiate(&store, &NODE_B, 1_200).expect("ouverture");
+        let heads = frame(
+            0,
+            RESPONDER_TO_ORIGINATOR,
+            vec![entry(Value::Null, Value::Array(vec![id_value(id)]))],
+        );
+        driver
+            .handle(&store, &NODE_B, &heads, 1_200)
+            .expect("têtes");
+        let reply = parents_frame(vec![obs_record(id, name, hlc, author)]);
+        driver
+            .handle(&store, &NODE_B, &reply, 1_200)
+            .expect("lecture")
+            .to_request
+    };
+    let held = [obs('a', 1, 200, 2)];
+    assert_eq!(step_for(&held, 100, 2, 5), Vec::<OpId>::new());
+    assert_eq!(step_for(&held, 200, 1, 5), Vec::<OpId>::new());
+    assert_eq!(step_for(&held, 200, 2, 0), Vec::<OpId>::new());
+    assert_eq!(step_for(&held, 300, 2, 5), vec![oid(5)]);
+    assert_eq!(step_for(&held, 200, 3, 5), vec![oid(5)]);
+    assert_eq!(step_for(&held, 200, 2, 5), vec![oid(5)]);
+    assert_eq!(step_for(&[], 100, 2, 5), vec![oid(5)]);
+}
+
 #[derive(Debug, Clone)]
 struct Universe {
     nodes: Vec<Node>,
@@ -806,27 +944,34 @@ struct Universe {
 fn universe() -> impl Strategy<Value = Universe> {
     proptest::collection::vec(
         (
-            0_usize..3,
+            0_usize..5,
             proptest::collection::btree_set(0_usize..24, 0..4),
+            0_u8..3,
+            1_u64..400,
             0_u8..3,
         ),
         1..24,
     )
     .prop_map(|drafts| {
         let mut nodes: Vec<Node> = Vec::new();
-        for (at, (entity, parents, priority)) in drafts.into_iter().enumerate() {
+        for (at, (entity, parents, author, hlc, priority)) in drafts.into_iter().enumerate() {
             let id = u8::try_from(at + 1).expect("peu d'opérations");
             let priority =
                 [Priority::Flash, Priority::Immediate, Priority::Routine][usize::from(priority)];
             let name = char::from(b'a' + u8::try_from(entity).expect("entité"));
-            let parents: Vec<u8> = parents
-                .into_iter()
-                .filter_map(|index| nodes.get(index))
-                .filter(|earlier| earlier.entity.ends_with(name))
-                .map(|earlier| earlier.id)
-                .take(3)
-                .collect();
-            nodes.push(state(name, id, &parents).with_priority(priority));
+            let node = if entity >= 3 {
+                obs(name, id, hlc, author + 1)
+            } else {
+                let parents: Vec<u8> = parents
+                    .into_iter()
+                    .filter_map(|index| nodes.get(index))
+                    .filter(|earlier| earlier.entity.ends_with(name))
+                    .map(|earlier| earlier.id)
+                    .take(3)
+                    .collect();
+                state(name, id, &parents)
+            };
+            nodes.push(node.with_priority(priority));
         }
         Universe { nodes }
     })
@@ -847,21 +992,38 @@ fn held(universe: &Universe, mask: &[bool]) -> Vec<Node> {
     kept
 }
 
-/// Ce que `mine` n'a pas de `theirs`.
+fn newest_obs(nodes: &[Node]) -> std::collections::BTreeMap<String, (u64, u8, u8)> {
+    let mut latest = std::collections::BTreeMap::new();
+    for node in nodes.iter().filter(|node| node.entity.contains("/obs/")) {
+        let rank = (node.hlc, node.author, node.id);
+        let slot = latest.entry(node.entity.clone()).or_insert(rank);
+        *slot = (*slot).max(rank);
+    }
+    latest
+}
+
+/// Ce que `mine` n'a pas de `theirs` : les `state` absents, et les `obs` qui l'emportent.
 fn lacks(mine: &[Node], theirs: &[Node]) -> BTreeSet<OpId> {
     let have: BTreeSet<u8> = mine.iter().map(|node| node.id).collect();
-    theirs
+    let mut missing: BTreeSet<OpId> = theirs
         .iter()
-        .filter(|node| !have.contains(&node.id))
+        .filter(|node| node.entity.contains("/state/") && !have.contains(&node.id))
         .map(|node| oid(node.id))
-        .collect()
+        .collect();
+    let mine_obs = newest_obs(mine);
+    for (entity, rank) in newest_obs(theirs) {
+        if mine_obs.get(&entity).is_none_or(|held| *held < rank) {
+            missing.insert(oid(rank.2));
+        }
+    }
+    missing
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(96))]
 
     #[test]
-    fn two_logs_of_any_shape_of_state_converge_by_their_heads_within_any_budget(
+    fn two_logs_of_any_shape_converge_by_their_heads_within_any_budget(
         universe in universe(),
         mask_a in proptest::collection::vec(any::<bool>(), 1..24),
         mask_b in proptest::collection::vec(any::<bool>(), 1..24),
