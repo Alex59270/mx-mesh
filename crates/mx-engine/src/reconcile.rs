@@ -35,8 +35,6 @@ pub struct SyncConfig {
     pub outbox_capacity: NonZeroUsize,
     /// Opérations retenues par lien comme trop grandes pour lui, avec leurs descendants.
     pub blocked_capacity: NonZeroUsize,
-    /// Sessions d'initiateur ouvertes en même temps par le réconciliateur par défaut.
-    pub max_sessions: NonZeroUsize,
 }
 
 /// Délai par défaut entre deux ouvertures de réconciliation : 30 s.
@@ -47,7 +45,6 @@ impl SyncConfig {
         Self {
             outbox_capacity: non_zero(32),
             blocked_capacity: non_zero(8),
-            max_sessions: non_zero(2),
             ..Self::default()
         }
     }
@@ -62,7 +59,6 @@ impl Default for SyncConfig {
             peer_messages_per_window: non_zero(128),
             outbox_capacity: non_zero(512),
             blocked_capacity: non_zero(64),
-            max_sessions: non_zero(16),
         }
     }
 }
@@ -266,6 +262,31 @@ mod tests {
         assert_eq!(book.due_links(UnixMillis(150)).count(), 1);
         assert_eq!(book.next_deadline(|_| true), Some(UnixMillis(150)));
         assert_eq!(book.next_deadline(|_| false), None);
+    }
+
+    #[test]
+    fn the_class_0_profile_shrinks_the_queues_and_keeps_the_rest() {
+        let class_0 = SyncConfig::class_0();
+        assert_eq!(class_0.outbox_capacity.get(), 32);
+        assert_eq!(class_0.blocked_capacity.get(), 8);
+        assert_eq!(
+            SyncConfig {
+                outbox_capacity: SyncConfig::default().outbox_capacity,
+                blocked_capacity: SyncConfig::default().blocked_capacity,
+                ..class_0
+            },
+            SyncConfig::default()
+        );
+    }
+
+    #[test]
+    fn a_known_peer_is_still_admitted_when_the_table_is_full() {
+        let mut book = book(|_| {});
+        for byte in 0..64_u8 {
+            assert!(book.admit_message(NodeId([byte; 32]), UnixMillis(0)));
+        }
+        assert!(book.admit_message(NodeId([0; 32]), UnixMillis(1)));
+        assert!(!book.admit_message(NodeId([99; 32]), UnixMillis(1)));
     }
 
     #[test]

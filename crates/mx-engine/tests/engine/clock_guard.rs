@@ -319,6 +319,20 @@ fn holdover_ends_once_the_wall_clock_has_followed_the_monotonic_time_for_enough_
 }
 
 #[test]
+fn holdover_after_a_forward_jump_ends_once_the_wall_clock_passes_the_local_hlc() {
+    let mut engine = node();
+    write_at(&mut engine, NOW_MS);
+    tick(&mut engine, NOW_MS, 0);
+    let jumped = NOW_MS + 3 * HOUR;
+    tick(&mut engine, jumped, 1_000);
+    assert!(engine.in_holdover());
+    for step in 2..=4 {
+        tick(&mut engine, jumped + (step - 1) * 1_000, step * 1_000);
+    }
+    assert!(!engine.in_holdover());
+}
+
+#[test]
 fn a_wall_clock_that_stays_below_the_local_hlc_never_ends_holdover() {
     let mut engine = node_over(store_with_local_op_at(NOW_MS), peers_registry(), |_| {});
     tick(&mut engine, 0, 0);

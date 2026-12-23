@@ -198,6 +198,18 @@ mod tests {
     }
 
     #[test]
+    fn answer_queue_is_full_exactly_at_capacity() {
+        let mut queue = AnswerQueue::new(NonZeroUsize::new(2).expect("capacité non nulle"));
+        assert!(!queue.is_full());
+        queue.push(operation(1, 1));
+        assert!(!queue.is_full());
+        queue.push(operation(2, 1));
+        assert!(queue.is_full());
+        queue.admit(1_000);
+        assert!(!queue.is_full());
+    }
+
+    #[test]
     fn answer_queue_deduplicates_and_requeues_after_admission() {
         let mut queue = fresh_queue();
         assert!(queue.is_empty());

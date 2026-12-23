@@ -308,11 +308,10 @@ impl ClockGuard {
             self.holdover = true;
             self.steady = 0;
             return Some(ClockFault::Jump {
-                deviation_ms: i64::try_from(deviation).unwrap_or(if deviation < 0 {
-                    i64::MIN
-                } else {
-                    i64::MAX
-                }),
+                deviation_ms: i64::try_from(
+                    deviation.clamp(i128::from(i64::MIN), i128::from(i64::MAX)),
+                )
+                .unwrap_or_default(),
             });
         }
         self.reference = Some(Reference { wall: now, mono });
@@ -495,8 +494,12 @@ mod tests {
             })
         );
         let mut tiny = started(u64::MAX);
-        let output = tiny.tick(UnixMillis(0), Millis(u64::MAX), 0);
-        assert!(matches!(output, Some(ClockFault::Jump { .. })));
+        assert_eq!(
+            tiny.tick(UnixMillis(0), Millis(u64::MAX), 0),
+            Some(ClockFault::Jump {
+                deviation_ms: i64::MIN
+            })
+        );
     }
 
     #[test]

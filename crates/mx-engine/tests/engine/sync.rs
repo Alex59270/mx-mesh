@@ -453,6 +453,132 @@ fn reconciliation_repeats_every_period_and_the_deadline_follows_it() {
 }
 
 #[test]
+fn a_link_whose_neighbour_is_unknown_has_no_reconciliation_deadline_until_it_speaks() {
+    let mut engine = node(A_SEED, |config| {
+        config.parents_retry_limit = mx_engine::RetryLimit(1);
+    });
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LinkId(1),
+            now: UnixMillis(NOW0),
+        })
+        .expect("LinkUp");
+    let fingerprint = sends(&up).remove(0);
+    let mut frames = Vec::new();
+    for step in 1..12 {
+        let output = engine
+            .handle(Event::Tick {
+                now: UnixMillis(NOW0 + step * 2_000),
+                monotonic: Millis(step * 2_000),
+            })
+            .expect("Tick");
+        frames.extend(sends(&output));
+    }
+    assert_eq!(count(&frames, "sync"), 0);
+    assert_eq!(engine.next_deadline(), None);
+    let answered = engine
+        .handle(Event::FrameReceived {
+            from: LinkId(1),
+            peer: peer_of(B_SEED),
+            frame: fingerprint,
+            now: UnixMillis(NOW0 + 30_000),
+        })
+        .expect("réception");
+    assert_eq!(count(&sends(&answered), "sync"), 1);
+    assert!(engine.next_deadline().is_some());
+}
+
+#[test]
+fn a_big_backlog_leaves_at_the_pace_of_the_ticks_without_drops_and_keeps_the_host_awake() {
+    let mut store = MemStore::new();
+    for index in 0..6_u64 {
+        let op = crate::support::state_at(
+            C_SEED,
+            &state(usize::try_from(index).expect("petit")),
+            (NOW0 + index) << 16,
+            Vec::new(),
+            vec![1],
+        );
+        store.insert(verified(&op, C_SEED)).expect("insertion");
+    }
+    let a = Engine::with_access(
+        store,
+        signer(A_SEED),
+        registry_enrolling(&[key(A_SEED), key(B_SEED), key(C_SEED)]),
+        config(|config| {
+            config.parents_answer_capacity = std::num::NonZeroUsize::new(1).expect("non nul");
+            config.sync.initiates = false;
+        }),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let mut duo = Duo::new(a, node(B_SEED, |_| {}));
+    duo.connect();
+    duo.tick(1_000);
+    assert!(ids(&duo.b).len() < 6);
+    let deadline = duo.a.next_deadline().expect("des envois attendent");
+    assert!(deadline.0 <= duo.now, "{deadline:?}");
+    duo.run(20, 1_000);
+    assert_eq!(ids(&duo.b).len(), 6);
+    assert_eq!(duo.a.answers_dropped(), 0);
+}
+
+#[test]
+fn a_descendant_of_an_operation_already_found_too_big_is_not_answered_either() {
+    let mut a = node(A_SEED, |config| {
+        config.frame_budget = FrameBudget(1_200);
+        config.sync.initiates = false;
+    });
+    a.set_link_frame_budget(LinkId(1), FrameBudget(200));
+    let big = write(
+        &mut a,
+        &state(1),
+        Priority::Routine,
+        set(&[0xab; 300]),
+        NOW0,
+    );
+    let child = write(&mut a, &state(1), Priority::Routine, set(&[1]), NOW0 + 10);
+    crate::support::open_link_at(&mut a, LinkId(1), peer_of(B_SEED), UnixMillis(NOW0));
+    let ask = |a: &mut Node, wanted: &[OpId]| {
+        let request =
+            mx_engine::ParentsRequest::new(wanted.iter().map(OpId::prefix).collect(), Vec::new())
+                .expect("demande");
+        let output = a
+            .handle(Event::FrameReceived {
+                from: LinkId(1),
+                peer: peer_of(B_SEED),
+                frame: mx_engine::encode_parents_request_frame(&request, 200).expect("tient"),
+                now: UnixMillis(NOW0),
+            })
+            .expect("réception");
+        count(&sends(&output), "opération")
+    };
+    assert_eq!(ask(&mut a, &[big]), 0);
+    assert_eq!(ask(&mut a, &[child]), 0);
+    let mut together = node(A_SEED, |config| {
+        config.frame_budget = FrameBudget(1_200);
+        config.sync.initiates = false;
+    });
+    together.set_link_frame_budget(LinkId(1), FrameBudget(200));
+    let big = write(
+        &mut together,
+        &state(1),
+        Priority::Routine,
+        set(&[0xab; 300]),
+        NOW0,
+    );
+    let child = write(
+        &mut together,
+        &state(1),
+        Priority::Routine,
+        set(&[1]),
+        NOW0 + 10,
+    );
+    crate::support::open_link_at(&mut together, LinkId(1), peer_of(B_SEED), UnixMillis(NOW0));
+    assert_eq!(ask(&mut together, &[big, child]), 0);
+}
+
+#[test]
 fn a_node_with_no_link_has_no_reconciliation_deadline() {
     let engine = node(A_SEED, |_| {});
     assert_eq!(engine.next_deadline(), None);

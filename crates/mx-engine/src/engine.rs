@@ -24,7 +24,7 @@ use mx_ports::{
 };
 use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
-use mx_sync::{RangeConfig, RangeReconciler};
+use mx_sync::RangeReconciler;
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
@@ -561,10 +561,6 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     sync: SyncBook,
 }
 
-fn default_reconciler(config: &EngineConfig) -> RangeReconciler {
-    RangeReconciler::new(RangeConfig::new().with_max_sessions(config.sync.max_sessions.get()))
-}
-
 /// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
 fn boot_floor(build_epoch: UnixMillis) -> Hlc {
     if build_epoch.0 == 0 {
@@ -622,7 +618,7 @@ impl<S: Store, G: Signer, Q: Scheduler + Clone, C: CustodyPolicy> Engine<S, G, R
         scheduler: Q,
         custody: C,
     ) -> Self {
-        let reconciler = default_reconciler(&config);
+        let reconciler = RangeReconciler::default();
         Self::assemble(
             store, signer, registry, config, scheduler, custody, None, reconciler,
         )
@@ -644,7 +640,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         custody: C,
         access: A,
     ) -> Self {
-        let reconciler = default_reconciler(&config);
+        let reconciler = RangeReconciler::default();
         Self::assemble(
             store,
             signer,
@@ -1909,9 +1905,7 @@ impl<
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
         });
-        let sends_waiting = self.sync.any_outbox(|link| {
-            self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
-        });
+        let sends_waiting = self.sync.any_outbox(|link| self.sync_eligible(link));
         let waiting = answers_waiting || sends_waiting || !self.registry_syncs.is_empty();
         self.emit_due = if waiting { Some(now) } else { None };
     }

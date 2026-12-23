@@ -161,7 +161,7 @@ impl<
 
     /// Verse la file d'envoi dans celle des réponses du lien, tant qu'elle a de la place.
     pub(super) fn drain_outbox(&mut self, link: LinkId) -> Result<(), EngineError> {
-        if !self.schedulers.contains_key(&link) || self.bootstraps.contains_key(&link) {
+        if !self.sync_eligible(link) {
             return Ok(());
         }
         let budget = self.budget_of(link);
