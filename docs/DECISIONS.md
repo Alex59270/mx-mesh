@@ -1330,7 +1330,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-056 : ligne de base `NaiveHeads` et mesure Naive vs Range (chiffre clé n° 2)
 
-- **Statut** : acceptée (questions/04, Q7) ; précisée par D-181
+- **Statut** : acceptée (questions/04, Q7) ; précisée par D-181 et D-188
 - **Contexte** : le brief demande une synchronisation naïve comme ligne de base et la
   mesure des octets et allers-retours, naïve vs par plages, sur des journaux de 10k, 100k
   et 1M opérations avec 0,1, 1 et 10 % de différence.
@@ -4417,3 +4417,45 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une PR et deux relectures par issue.
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
   500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.
+
+## D-188 : `NaiveHeads` échange les têtes ; l'envoi de tous les identifiants devient `NaiveIds` (#374)
+
+- **Statut** : acceptée (2026-12-23, cadrage de #374 puis découpe en trois PR, choix de
+  l'utilisateur) ; précise D-056 et D-181 ; complète D-051 et D-183
+- **Contexte** : D-056 et `GLOSSARY.md` décrivent `NaiveHeads` comme un « échange des têtes à la
+  reconnexion ». Le code livré par #365 envoie tous les identifiants du journal par tranches : la
+  comparaison avantagerait `Range` plus qu'une vraie ligne de base. Le chiffre clé n° 2 (#373) a
+  besoin des deux.
+- **Décision** :
+  - **Noms** : `NaiveIds` est l'envoi de tous les identifiants (le code de #365, renommé), seconde
+    ligne de base. `NaiveHeads` est l'échange de têtes par entité, ligne de base de la tranche 6.
+    Les deux sont des implémentations de `Reconciler` dans `mx-sync`, sur la trame `06` ;
+  - **têtes** : pour une opération `state`, les têtes de `Store::heads` ; pour une `obs`,
+    l'opération que retient `Store::latest_obs` (ordre `(hlc, auteur, OpId)`). Les entités sont
+    énumérées dans `mx-sync` par un balayage de `Store::sync_keys_by_priority` et `Store::get` :
+    aucun ajout à `mx-ports` (D-051) ;
+  - **ancêtres d'une tête inconnue** : le pair qui l'ignore demande ses parents (corps de trame `06`
+    « demande de parents », réponse « parents »), de proche en proche jusqu'aux opérations qu'il
+    détient. Octets et allers-retours se comptent comme ceux de tout autre message ;
+  - **tour de pilote** : le répondeur d'un échange de têtes ne peut pas demander de parents dans une
+    réponse unique. Chaque pair lit donc à son tour les têtes de l'autre (initiateur puis pair,
+    passe 0 puis passe 1), l'autre ne gardant aucun état ; un message sans entrée relaie le tour, un
+    message de répondeur sans entrée clôt la session. `Reconciler::to_send` reste vide : chaque pair
+    demande ce qui lui manque pendant son tour ;
+  - **`obs` plus ancienne** : la réponse de parents porte, pour une `obs`, le nom de son entité, son
+    HLC et son auteur. Le pilote ne demande jamais une `obs` plus ancienne que celle qu'il détient
+    pour la même entité ;
+  - **drapeau bit 3** de l'en-tête `06` : destinataire (0 l'initiateur de la session, 1 le pair qui
+    l'a reprise). Il évite qu'une session ouverte par un pair et une session reprise portent le même
+    numéro. Il vaut 0 pour `Range` et `NaiveIds` ;
+  - **découpe** : trois PR vers `chaine/374` : renommage et format `06` (cette décision) ;
+    `NaiveHeads` pour les `state` ; obsolescence des `obs`.
+- **Alternatives écartées** : un échange en un seul tour où l'initiateur envoie ses têtes et le
+  répondeur demande les parents (le répondeur n'a pas de message où les demander) ; ajouter une
+  méthode d'énumération des entités à `Store` (gel de D-051) ; des noms d'entité dans chaque liste
+  de têtes (octets de la ligne de base multipliés par le nombre d'`obs`).
+- **Conséquences** : `docs/FORMAT.md` §11 décrit `NaiveIds`, `NaiveHeads`, les deux corps et le bit
+  3 ; `GLOSSARY.md` nomme les deux lignes de base ; `docs/LIMITES.md` L-23 : le pilote n'a pas de
+  plafond sur les identifiants qu'il demande, ce qui est acceptable pour une ligne de base de mesure
+  non câblée dans `mx-engine`. Une opération `Flash` sous un descendant d'une autre priorité voyage
+  dans la passe de ce descendant.

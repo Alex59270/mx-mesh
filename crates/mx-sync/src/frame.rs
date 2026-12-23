@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use mx_core::{OpId, Priority, Value};
+use mx_core::{DataClass, EntityName, OpId, Priority, PublicKey, Value, MAX_PARENTS};
 use mx_ports::{ReconcileError, SyncMessage};
 
 use crate::pos::Pos;
@@ -13,7 +13,11 @@ const ID_LEN: usize = 32;
 const FLAG_REST: u64 = 1;
 const FLAG_RESPONDER: u64 = 2;
 const FLAG_SHORT: u64 = 4;
-const FLAGS_MASK: u64 = 0b111;
+const FLAG_TO_ADOPTER: u64 = 8;
+const FLAGS_MASK: u64 = 0b1111;
+
+const TAG_ASK_PARENTS: u64 = 1;
+const TAG_PARENTS: u64 = 2;
 
 /// Une passe réconcilie un ensemble de priorités : `Flash` d'abord, puis le reste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +70,68 @@ pub(crate) enum Body {
     Skip,
     Fingerprint(Vec<u8>),
     Ids(Vec<OpId>),
+    AskParents(Vec<OpId>),
+    Parents(Vec<Lineage>),
+}
+
+/// Ce qu'un pair répond pour un identifiant dont on lui a demandé les parents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Lineage {
+    Absent(OpId),
+    State {
+        id: OpId,
+        parents: Vec<OpId>,
+    },
+    Obs {
+        id: OpId,
+        name: EntityName,
+        hlc: u64,
+        author: PublicKey,
+    },
+}
+
+impl Lineage {
+    pub(crate) fn encoded_len(&self) -> usize {
+        1_usize.saturating_add(ID_BYTES).saturating_add(match self {
+            Self::Absent(_) => 0,
+            Self::State { parents, .. } => head_len(len_u64(parents.len()))
+                .saturating_add(parents.len().saturating_mul(ID_BYTES)),
+            Self::Obs { name, hlc, .. } => {
+                let name = name.as_str().len();
+                head_len(len_u64(name))
+                    .saturating_add(name)
+                    .saturating_add(head_len(*hlc))
+                    .saturating_add(ID_BYTES)
+            }
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Absent(id) => {
+                put_head(out, 4, 1);
+                put_bytes(out, &id.0);
+            }
+            Self::State { id, parents } => {
+                put_head(out, 4, 2);
+                put_bytes(out, &id.0);
+                put_ids(out, parents);
+            }
+            Self::Obs {
+                id,
+                name,
+                hlc,
+                author,
+            } => {
+                put_head(out, 4, 4);
+                put_bytes(out, &id.0);
+                put_head(out, 3, len_u64(name.as_str().len()));
+                out.extend_from_slice(name.as_str().as_bytes());
+                put_head(out, 0, *hlc);
+                put_bytes(out, &author.0);
+            }
+        }
+    }
 }
 
 /// Une plage, bornée en haut par `upper` (`None` : jusqu'à la fin) ; elle commence où la
@@ -91,6 +157,13 @@ impl Entry {
             Body::Ids(ids) => {
                 head_len(len_u64(ids.len())).saturating_add(ids.len().saturating_mul(ID_BYTES))
             }
+            Body::AskParents(ids) => 2_usize
+                .saturating_add(head_len(len_u64(ids.len())))
+                .saturating_add(ids.len().saturating_mul(ID_BYTES)),
+            Body::Parents(items) => items.iter().fold(
+                2_usize.saturating_add(head_len(len_u64(items.len()))),
+                |len, item| len.saturating_add(item.encoded_len()),
+            ),
         };
         1_usize.saturating_add(bound).saturating_add(body)
     }
@@ -108,10 +181,18 @@ impl Entry {
         match &self.body {
             Body::Skip => out.push(0x00),
             Body::Fingerprint(bytes) => put_bytes(out, bytes),
-            Body::Ids(ids) => {
-                put_head(out, 4, len_u64(ids.len()));
-                for id in ids {
-                    put_bytes(out, &id.0);
+            Body::Ids(ids) => put_ids(out, ids),
+            Body::AskParents(ids) => {
+                put_head(out, 4, 2);
+                put_head(out, 0, TAG_ASK_PARENTS);
+                put_ids(out, ids);
+            }
+            Body::Parents(items) => {
+                put_head(out, 4, 2);
+                put_head(out, 0, TAG_PARENTS);
+                put_head(out, 4, len_u64(items.len()));
+                for item in items {
+                    item.write(out);
                 }
             }
         }
@@ -124,6 +205,7 @@ pub(crate) struct Message {
     pub(crate) role: Role,
     pub(crate) pass: Pass,
     pub(crate) fp: FpLen,
+    pub(crate) to_adopter: bool,
     pub(crate) entries: Vec<Entry>,
 }
 
@@ -148,6 +230,7 @@ impl Message {
             (self.pass == Pass::Rest, FLAG_REST),
             (self.role == Role::Responder, FLAG_RESPONDER),
             (self.fp == FpLen::Short, FLAG_SHORT),
+            (self.to_adopter, FLAG_TO_ADOPTER),
         ]
         .into_iter()
         .filter(|(set, _)| *set)
@@ -224,6 +307,7 @@ impl Message {
                 Pass::Flash
             },
             fp,
+            to_adopter: flags & FLAG_TO_ADOPTER != 0,
             entries: decoded,
         })
     }
@@ -249,21 +333,66 @@ fn read_entry(value: &Value, fp: FpLen) -> Result<Entry, ReconcileError> {
     let body = match body {
         Value::Unsigned(0) => Body::Skip,
         Value::Bytes(bytes) if bytes.len() == fp.bytes() => Body::Fingerprint(bytes.clone()),
-        Value::Array(items) => Body::Ids(read_ids(items)?),
+        Value::Array(items) => match items.as_slice() {
+            [Value::Unsigned(tag), Value::Array(inner)] => read_tagged(*tag, inner)?,
+            _ => Body::Ids(read_ids(items)?),
+        },
         _ => return Err(ReconcileError::Malformed),
     };
     Ok(Entry { upper, body })
 }
 
+fn read_tagged(tag: u64, items: &[Value]) -> Result<Body, ReconcileError> {
+    match tag {
+        TAG_ASK_PARENTS => Ok(Body::AskParents(read_ids(items)?)),
+        TAG_PARENTS => items
+            .iter()
+            .map(read_lineage)
+            .collect::<Result<_, _>>()
+            .map(Body::Parents),
+        _ => Err(ReconcileError::Malformed),
+    }
+}
+
+fn read_lineage(value: &Value) -> Result<Lineage, ReconcileError> {
+    let Value::Array(parts) = value else {
+        return Err(ReconcileError::Malformed);
+    };
+    match parts.as_slice() {
+        [id] => Ok(Lineage::Absent(read_id(id)?)),
+        [id, Value::Array(parents)] if parents.len() <= MAX_PARENTS => Ok(Lineage::State {
+            id: read_id(id)?,
+            parents: read_ids(parents)?,
+        }),
+        [id, Value::Text(name), Value::Unsigned(hlc), author] => {
+            let name: EntityName = name.parse().map_err(|_| ReconcileError::Malformed)?;
+            if name.class() != DataClass::Obs {
+                return Err(ReconcileError::Malformed);
+            }
+            Ok(Lineage::Obs {
+                id: read_id(id)?,
+                name,
+                hlc: *hlc,
+                author: PublicKey(read_id(author)?.0),
+            })
+        }
+        _ => Err(ReconcileError::Malformed),
+    }
+}
+
+fn read_id(value: &Value) -> Result<OpId, ReconcileError> {
+    let Value::Bytes(bytes) = value else {
+        return Err(ReconcileError::Malformed);
+    };
+    <[u8; ID_LEN]>::try_from(bytes.as_slice())
+        .map(OpId)
+        .map_err(|_| ReconcileError::Malformed)
+}
+
 fn read_ids(items: &[Value]) -> Result<Vec<OpId>, ReconcileError> {
     let mut ids: Vec<OpId> = Vec::with_capacity(items.len());
     for item in items {
-        let Value::Bytes(bytes) = item else {
-            return Err(ReconcileError::Malformed);
-        };
-        let id = OpId(
-            <[u8; ID_LEN]>::try_from(bytes.as_slice()).map_err(|_| ReconcileError::Malformed)?,
-        );
+        let id = read_id(item)?;
         if ids.last().is_some_and(|last| *last >= id) {
             return Err(ReconcileError::Malformed);
         }
@@ -304,6 +433,13 @@ fn put_head(out: &mut Vec<u8>, major: u8, n: u64) {
         3 => out.extend([major.wrapping_add(25), b6, b7]),
         5 => out.extend([major.wrapping_add(26), b4, b5, b6, b7]),
         _ => out.extend([major.wrapping_add(27), b0, b1, b2, b3, b4, b5, b6, b7]),
+    }
+}
+
+fn put_ids(out: &mut Vec<u8>, ids: &[OpId]) {
+    put_head(out, 4, len_u64(ids.len()));
+    for id in ids {
+        put_bytes(out, &id.0);
     }
 }
 
@@ -355,6 +491,7 @@ mod tests {
             role: Role::Initiator,
             pass: Pass::Flash,
             fp: FpLen::Long,
+            to_adopter: false,
             entries: vec![Entry {
                 upper: None,
                 body: Body::Fingerprint(fp.to_vec()),
@@ -368,6 +505,7 @@ mod tests {
             role: Role::Responder,
             pass: Pass::Rest,
             fp: FpLen::Short,
+            to_adopter: false,
             entries: vec![
                 Entry {
                     upper: Some(pos(0x019b_76da_a800_0000, &[0x11])),
@@ -407,6 +545,7 @@ mod tests {
             role: Role::Responder,
             pass: Pass::Flash,
             fp: FpLen::Long,
+            to_adopter: false,
             entries: Vec::new(),
         };
         let bytes = block("trame-synchro-fin");
@@ -519,7 +658,7 @@ mod tests {
         )));
         refused(&with(message_value(
             Value::Unsigned(1),
-            Value::Unsigned(8),
+            Value::Unsigned(16),
             vec![],
         )));
         refused(&with(message_value(
@@ -645,6 +784,167 @@ mod tests {
         assert_eq!(FpLen::Long.bytes(), 16);
     }
 
+    fn state_ancestry() -> Lineage {
+        Lineage::State {
+            id: OpId([0x11; 32]),
+            parents: vec![OpId([0x01; 32]), OpId([0x02; 32])],
+        }
+    }
+
+    fn obs_ancestry() -> Lineage {
+        Lineage::Obs {
+            id: OpId([0x22; 32]),
+            name: "/t1/c1/obs/track/a".parse().expect("nom valide"),
+            hlc: 0x019b_76da_a800_0000,
+            author: PublicKey([9; 32]),
+        }
+    }
+
+    fn parents_request() -> Message {
+        Message {
+            session: 7,
+            role: Role::Initiator,
+            pass: Pass::Flash,
+            fp: FpLen::Long,
+            to_adopter: true,
+            entries: vec![Entry {
+                upper: None,
+                body: Body::AskParents(vec![OpId([0x11; 32]), OpId([0x22; 32])]),
+            }],
+        }
+    }
+
+    fn parents_reply() -> Message {
+        Message {
+            session: 7,
+            role: Role::Responder,
+            pass: Pass::Flash,
+            fp: FpLen::Long,
+            to_adopter: false,
+            entries: vec![Entry {
+                upper: None,
+                body: Body::Parents(vec![
+                    state_ancestry(),
+                    obs_ancestry(),
+                    Lineage::Absent(OpId([0x33; 32])),
+                ]),
+            }],
+        }
+    }
+
+    fn hand_over() -> Message {
+        Message {
+            session: 7,
+            role: Role::Initiator,
+            pass: Pass::Rest,
+            fp: FpLen::Long,
+            to_adopter: true,
+            entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_parents_request_of_the_document_is_what_the_codec_writes() {
+        let bytes = block("trame-synchro-demande-parents");
+        assert_eq!(parents_request().encode(), bytes);
+        assert_eq!(Message::decode(&bytes), Ok(parents_request()));
+    }
+
+    #[test]
+    fn the_parents_reply_of_the_document_is_what_the_codec_writes() {
+        let bytes = block("trame-synchro-parents");
+        assert_eq!(parents_reply().encode(), bytes);
+        assert_eq!(Message::decode(&bytes), Ok(parents_reply()));
+    }
+
+    #[test]
+    fn the_hand_over_of_the_document_is_what_the_codec_writes() {
+        let bytes = block("trame-synchro-relais");
+        assert_eq!(hand_over().encode(), bytes);
+        assert_eq!(Message::decode(&bytes), Ok(hand_over()));
+    }
+
+    #[test]
+    fn the_declared_length_covers_the_parents_bodies() {
+        for message in [parents_request(), parents_reply(), hand_over()] {
+            assert_eq!(message.encoded_len(), message.encode().len());
+        }
+        assert_eq!(state_ancestry().encoded_len(), 1 + 34 + 1 + 2 * 34);
+        assert_eq!(Lineage::Absent(OpId([0; 32])).encoded_len(), 1 + 34);
+        assert_eq!(obs_ancestry().encoded_len(), 1 + 34 + (1 + 18) + 9 + 34);
+    }
+
+    fn tagged(tag: u64, items: Vec<Value>) -> Value {
+        Value::Array(vec![Value::Unsigned(tag), Value::Array(items)])
+    }
+
+    fn decoded_body(body: Value) -> Result<Message, ReconcileError> {
+        Message::decode(&with(message_value(
+            Value::Unsigned(1),
+            Value::Unsigned(0),
+            vec![entry_value(Value::Null, body)],
+        )))
+    }
+
+    fn id_value(byte: u8) -> Value {
+        Value::Bytes(vec![byte; 32])
+    }
+
+    #[test]
+    fn a_parents_body_with_a_wrong_shape_is_refused() {
+        let state = |id: Value, parents: Vec<Value>| Value::Array(vec![id, Value::Array(parents)]);
+        let obs = |name: &str, hlc: Value, author: Value| {
+            Value::Array(vec![id_value(1), Value::Text(name.into()), hlc, author])
+        };
+        assert!(decoded_body(tagged(1, vec![id_value(1), id_value(2)])).is_ok());
+        assert!(decoded_body(tagged(1, vec![])).is_ok());
+        assert!(decoded_body(tagged(1, vec![id_value(2), id_value(1)])).is_err());
+        assert!(decoded_body(tagged(1, vec![Value::Bytes(vec![1; 31])])).is_err());
+        assert!(decoded_body(tagged(3, vec![])).is_err());
+        assert!(decoded_body(Value::Array(vec![Value::Unsigned(1), Value::Null])).is_err());
+        assert!(decoded_body(Value::Array(vec![Value::Unsigned(1)])).is_err());
+        assert!(decoded_body(tagged(2, vec![Value::Array(vec![id_value(1)])])).is_ok());
+        assert!(decoded_body(tagged(2, vec![state(id_value(1), vec![id_value(2)])])).is_ok());
+        assert!(decoded_body(tagged(
+            2,
+            vec![state(id_value(1), vec![id_value(2), id_value(1)])]
+        ))
+        .is_err());
+        let three = vec![id_value(2), id_value(3), id_value(4)];
+        assert!(decoded_body(tagged(2, vec![state(id_value(1), three.clone())])).is_ok());
+        let four = [three, vec![id_value(5)]].concat();
+        assert!(decoded_body(tagged(2, vec![state(id_value(1), four)])).is_err());
+        assert!(decoded_body(tagged(2, vec![Value::Array(vec![])])).is_err());
+        assert!(decoded_body(tagged(2, vec![Value::Unsigned(1)])).is_err());
+        assert!(decoded_body(tagged(2, vec![state(Value::Bytes(vec![1; 31]), vec![])])).is_err());
+        let ok = obs("/t1/c1/obs/track/a", Value::Unsigned(5), id_value(9));
+        assert!(decoded_body(tagged(2, vec![ok])).is_ok());
+        for bad in [
+            obs("/t1/c1/state/track/a", Value::Unsigned(5), id_value(9)),
+            obs("not a name", Value::Unsigned(5), id_value(9)),
+            obs("/t1/c1/obs/track/a", Value::Null, id_value(9)),
+            obs(
+                "/t1/c1/obs/track/a",
+                Value::Unsigned(5),
+                Value::Bytes(vec![9; 31]),
+            ),
+        ] {
+            assert!(decoded_body(tagged(2, vec![bad])).is_err());
+        }
+    }
+
+    #[test]
+    fn the_adopter_flag_is_the_fourth_bit_and_only_it() {
+        let flags = |message: &Message| message.encode().get(3).copied();
+        assert_eq!(flags(&hand_over()), Some(0b1001));
+        assert_eq!(flags(&parents_reply()), Some(0b0010));
+        assert_eq!(flags(&parents_request()), Some(0b1000));
+        assert_eq!(
+            Message::decode(&hand_over().encode()).map(|m| m.to_adopter),
+            Ok(true)
+        );
+    }
+
     fn arb_pos() -> impl Strategy<Value = Pos> {
         (1_u64.., proptest::collection::vec(1_u8.., 0..=32)).prop_map(|(hlc, mut prefix)| {
             while prefix.last() == Some(&0) {
@@ -664,7 +964,65 @@ mod tests {
         ]
     }
 
+    fn arb_id() -> impl Strategy<Value = OpId> {
+        any::<[u8; 32]>().prop_map(OpId)
+    }
+
+    fn arb_lineage() -> impl Strategy<Value = Lineage> {
+        prop_oneof![
+            arb_id().prop_map(Lineage::Absent),
+            (arb_id(), proptest::collection::btree_set(arb_id(), 0..=3)).prop_map(
+                |(id, parents)| Lineage::State {
+                    id,
+                    parents: parents.into_iter().collect(),
+                }
+            ),
+            (
+                arb_id(),
+                "/[a-z0-9]{1,6}/[a-z0-9]{1,6}/obs/[a-z0-9]{1,6}/[a-z0-9]{1,6}",
+                any::<u64>(),
+                any::<[u8; 32]>()
+            )
+                .prop_map(|(id, name, hlc, author)| Lineage::Obs {
+                    id,
+                    name: name.parse().expect("nom valide"),
+                    hlc,
+                    author: PublicKey(author),
+                }),
+        ]
+    }
+
+    fn arb_parents_message() -> impl Strategy<Value = Message> {
+        (
+            any::<u32>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            prop_oneof![
+                proptest::collection::btree_set(arb_id(), 0..6)
+                    .prop_map(|ids| Body::AskParents(ids.into_iter().collect())),
+                proptest::collection::vec(arb_lineage(), 0..4).prop_map(Body::Parents),
+            ],
+        )
+            .prop_map(|(session, responder, rest, to_adopter, body)| Message {
+                session,
+                role: if responder {
+                    Role::Responder
+                } else {
+                    Role::Initiator
+                },
+                pass: if rest { Pass::Rest } else { Pass::Flash },
+                fp: FpLen::Long,
+                to_adopter,
+                entries: vec![Entry { upper: None, body }],
+            })
+    }
+
     fn arb_message() -> impl Strategy<Value = Message> {
+        prop_oneof![arb_range_message(), arb_parents_message()]
+    }
+
+    fn arb_range_message() -> impl Strategy<Value = Message> {
         (
             any::<u32>(),
             any::<bool>(),
@@ -672,31 +1030,36 @@ mod tests {
             any::<bool>(),
             proptest::collection::btree_set(arb_pos(), 0..6),
             any::<bool>(),
+            any::<bool>(),
         )
-            .prop_flat_map(|(session, responder, rest, short, uppers, open)| {
-                let fp = if short { FpLen::Short } else { FpLen::Long };
-                let mut uppers: Vec<Option<Pos>> = uppers.into_iter().map(Some).collect();
-                if open {
-                    uppers.push(None);
-                }
-                let bodies = proptest::collection::vec(arb_body(fp), uppers.len()..=uppers.len());
-                bodies.prop_map(move |bodies| Message {
-                    session,
-                    role: if responder {
-                        Role::Responder
-                    } else {
-                        Role::Initiator
-                    },
-                    pass: if rest { Pass::Rest } else { Pass::Flash },
-                    fp,
-                    entries: uppers
-                        .iter()
-                        .copied()
-                        .zip(bodies)
-                        .map(|(upper, body)| Entry { upper, body })
-                        .collect(),
-                })
-            })
+            .prop_flat_map(
+                |(session, responder, rest, short, uppers, open, to_adopter)| {
+                    let fp = if short { FpLen::Short } else { FpLen::Long };
+                    let mut uppers: Vec<Option<Pos>> = uppers.into_iter().map(Some).collect();
+                    if open {
+                        uppers.push(None);
+                    }
+                    let bodies =
+                        proptest::collection::vec(arb_body(fp), uppers.len()..=uppers.len());
+                    bodies.prop_map(move |bodies| Message {
+                        session,
+                        role: if responder {
+                            Role::Responder
+                        } else {
+                            Role::Initiator
+                        },
+                        pass: if rest { Pass::Rest } else { Pass::Flash },
+                        fp,
+                        to_adopter,
+                        entries: uppers
+                            .iter()
+                            .copied()
+                            .zip(bodies)
+                            .map(|(upper, body)| Entry { upper, body })
+                            .collect(),
+                    })
+                },
+            )
     }
 
     proptest! {

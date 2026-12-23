@@ -818,7 +818,7 @@ opération d'HLC 0 (D-028, D-074).
 
 **Ligne de base** :
 Ce à quoi la méthode d'une tranche est comparée. Tranche 1 : la signature unitaire (D-037) ;
-tranche 2 : les mesures de la tranche 1 (D-096) ; tranche 6 : `NaiveHeads` (D-056).
+tranche 2 : les mesures de la tranche 1 (D-096) ; tranche 6 : `NaiveHeads` (D-056, D-188).
 _À éviter_ : référence (ambigu avec vecteur de référence)
 
 **Opération de référence** :
@@ -829,14 +829,19 @@ une seule fois dans `crates/mx-crypto/examples/surcout/reference.rs`.
 _À éviter_ : opération de test, exemple
 
 **`NaiveHeads`** :
-Réconciliation naïve, seconde implémentation de `Reconciler` dans `mx-sync` : diffusion de
-chaque opération, échange des têtes à la reconnexion. Ligne de base de la réconciliation par
-plages (D-056).
+Réconciliation naïve par échange de têtes, seconde implémentation de `Reconciler` dans `mx-sync` :
+chaque pair, à son tour, lit les têtes de l'autre et en remonte les ancêtres par des demandes de
+parents. Ligne de base de la réconciliation par plages (D-056, D-188).
 _À éviter_ : sync naïve, baseline
+
+**`NaiveIds`** :
+Réconciliation naïve par envoi de tous les identifiants du journal, par tranches, troisième
+implémentation de `Reconciler` dans `mx-sync` ; seconde ligne de base (D-188).
+_À éviter_ : `NaiveHeads` (nom qu'elle portait avant D-188)
 
 **Chiffre clé** :
 Une des quatre mesures du brief qui comptent : n° 1 surcoût par opération ; n° 2 octets de
-rattrapage, par plages vs `NaiveHeads` ; n° 3 délai `Flash` sous charge sur liens
+rattrapage, par plages vs `NaiveHeads` (et `NaiveIds`) ; n° 3 délai `Flash` sous charge sur liens
 hétérogènes ; n° 4 pertes et reconvergence, HYDRIS seul vs avec mx (D-060).
 _À éviter_ : KPI, indicateur
 

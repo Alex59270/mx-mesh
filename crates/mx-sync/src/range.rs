@@ -68,6 +68,7 @@ impl RangeReconciler {
                 role: Role::Initiator,
                 pass: message.pass,
                 fp: message.fp,
+                to_adopter: false,
                 entries: outcome.entries,
             })
         };
