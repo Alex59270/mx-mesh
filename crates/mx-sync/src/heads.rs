@@ -86,13 +86,23 @@ fn ask_capacity(budget: usize) -> usize {
 }
 
 impl Drive {
-    fn new() -> Self {
-        Self {
+    /// Un tour du pilote. Dans la passe 0, il demande d'abord les parents que son journal cite
+    /// sans les détenir : ce ne sont les têtes de personne, le pair les cite.
+    fn new(store: &dyn Store, pass: Pass) -> Result<Self, StoreError> {
+        let mut drive = Self {
             cursor: Some(Pos::MIN),
             queue: Vec::new(),
             asked: BTreeSet::new(),
             inflight: Vec::new(),
+        };
+        if pass == Pass::Flash {
+            for id in store.missing_parents()? {
+                if drive.asked.insert(id) {
+                    drive.queue.push(id);
+                }
+            }
         }
+        Ok(drive)
     }
 
     /// Prochaine question du pilote : les parents en attente, sinon la tranche de têtes qui suit ;
@@ -404,6 +414,7 @@ impl NaiveHeads {
     /// Un relais : le pair donne la main pour la passe du message.
     fn take_turn(
         &mut self,
+        store: &dyn Store,
         peer: &NodeId,
         message: &Message,
         budget: usize,
@@ -425,7 +436,7 @@ impl NaiveHeads {
         if session.drive.is_some() {
             return Ok(ReconcileStep::default());
         }
-        let mut drive = Drive::new();
+        let mut drive = Drive::new(store, message.pass).map_err(ReconcileError::Store)?;
         let first = drive.request(Turn::reply_to(message), budget);
         session.pass = message.pass;
         session.drive = Some(drive);
@@ -478,9 +489,9 @@ impl Default for NaiveHeads {
 impl Reconciler for NaiveHeads {
     fn initiate(
         &mut self,
-        _store: &dyn Store,
+        store: &dyn Store,
         peer: &NodeId,
-        _budget_bytes: usize,
+        budget_bytes: usize,
     ) -> Result<SyncMessage, StoreError> {
         let session = self.next_session;
         self.next_session = self.next_session.wrapping_add(1);
@@ -489,15 +500,19 @@ impl Reconciler for NaiveHeads {
             pass: Pass::Flash,
             to_adopter: true,
         };
+        let mut drive = Drive::new(store, Pass::Flash)?;
+        let first = drive
+            .request(turn, effective_budget(budget_bytes))
+            .unwrap_or_else(|| turn.message(Role::Initiator, pull(Pos::MIN)));
         self.own.insert(
             (*peer, session),
             Session {
                 pass: Pass::Flash,
-                drive: Some(Drive::new()),
+                drive: Some(drive),
             },
         );
         Ok(SyncMessage {
-            bytes: turn.message(Role::Initiator, pull(Pos::MIN)).encode(),
+            bytes: first.encode(),
         })
     }
 
@@ -511,7 +526,7 @@ impl Reconciler for NaiveHeads {
         let message = Message::decode(&msg.bytes)?;
         let budget = effective_budget(budget_bytes);
         match (message.role, message.entries.is_empty()) {
-            (Role::Initiator, true) => self.take_turn(peer, &message, budget),
+            (Role::Initiator, true) => self.take_turn(store, peer, &message, budget),
             (Role::Initiator, false) => Ok(step(serve(store, &message, budget)?, Vec::new())),
             (Role::Responder, _) => self.continue_turn(store, peer, &message, budget),
         }

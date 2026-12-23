@@ -507,12 +507,12 @@ fn the_configured_work_limit_is_the_one_that_stops_the_responder() {
 #[test]
 fn a_message_flagged_for_the_adopter_is_refused() {
     let store = store_of(&[]);
-    let message = mx_ports::SyncMessage {
+    let message = SyncMessage {
         bytes: vec![0x06, 0x83, 0x00, 0x08, 0x80],
     };
     let mut reconciler = RangeReconciler::default();
     assert_eq!(
         Reconciler::handle(&mut reconciler, &store, &NODE_A, &message, 200),
-        Err(mx_ports::ReconcileError::Malformed)
+        Err(ReconcileError::Malformed)
     );
 }

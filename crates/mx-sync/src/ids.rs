@@ -176,6 +176,9 @@ impl Reconciler for NaiveIds {
         budget_bytes: usize,
     ) -> Result<ReconcileStep, ReconcileError> {
         let message = Message::decode(&msg.bytes)?;
+        if message.to_adopter {
+            return Err(ReconcileError::Malformed);
+        }
         let budget = effective_budget(budget_bytes);
         match message.role {
             Role::Initiator => answer_initiator(store, &message, budget, WorkLimits::UNBOUNDED),

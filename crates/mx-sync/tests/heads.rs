@@ -224,7 +224,7 @@ fn an_ancestor_reached_by_two_paths_is_asked_once() {
 }
 
 #[test]
-fn a_parent_that_neither_peer_holds_is_asked_once_then_dropped() {
+fn a_parent_that_neither_peer_holds_is_asked_once_per_turn_then_dropped() {
     let torn = [state('a', 1, &[]), state('a', 3, &[2])];
     let (full, empty) = (store_of_nodes(&torn), store_of_nodes(&[]));
     let (outcome, ..) = heads_run(&full, &empty, 1_200);
@@ -236,7 +236,7 @@ fn a_parent_that_neither_peer_holds_is_asked_once_then_dropped() {
         .flatten()
         .filter(|id| *id == oid(2))
         .count();
-    assert_eq!(asks_for_two, 1);
+    assert_eq!(asks_for_two, 2);
 }
 
 #[test]

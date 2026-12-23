@@ -349,6 +349,9 @@ fn read_entry(value: &Value, fp: FpLen) -> Result<Entry, ReconcileError> {
         },
         _ => return Err(ReconcileError::Malformed),
     };
+    if upper.is_some() && matches!(body, Body::AskParents(_) | Body::Parents(_)) {
+        return Err(ReconcileError::Malformed);
+    }
     Ok(Entry { upper, body })
 }
 

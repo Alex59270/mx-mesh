@@ -1,7 +1,7 @@
 mod common;
 
 use mx_core::{OpId, Priority, Value};
-use mx_ports::{ReconcileStep, Reconciler};
+use mx_ports::{ReconcileError, ReconcileStep, Reconciler, SyncMessage};
 use mx_sync::{message_priority, NaiveIds, RangeReconciler};
 
 use common::*;
@@ -143,7 +143,7 @@ fn naive_ids_drop_the_sessions_of_a_closed_peer_only() {
     );
 }
 
-fn listed(message: &mx_ports::SyncMessage) -> usize {
+fn listed(message: &SyncMessage) -> usize {
     let Ok(Value::Array(parts)) = Value::decode(&message.bytes[1..]) else {
         panic!("message illisible");
     };
@@ -188,7 +188,7 @@ fn naive_ids_open_the_second_pass_after_the_first_and_close_the_session() {
     initiator
         .initiate(&store, &NODE_B, 1_200)
         .expect("ouverture");
-    let ack = |flags: u8| mx_ports::SyncMessage {
+    let ack = |flags: u8| SyncMessage {
         bytes: vec![0x06, 0x83, 0x00, flags, 0x80],
     };
     let next = initiator
@@ -211,12 +211,12 @@ fn naive_ids_open_the_second_pass_after_the_first_and_close_the_session() {
 #[test]
 fn a_message_flagged_for_the_adopter_is_refused() {
     let store = store_of(&[]);
-    let message = mx_ports::SyncMessage {
+    let message = SyncMessage {
         bytes: vec![0x06, 0x83, 0x00, 0x08, 0x80],
     };
     let mut reconciler = NaiveIds::default();
     assert_eq!(
         Reconciler::handle(&mut reconciler, &store, &NODE_A, &message, 200),
-        Err(mx_ports::ReconcileError::Malformed)
+        Err(ReconcileError::Malformed)
     );
 }
