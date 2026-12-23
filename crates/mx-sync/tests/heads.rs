@@ -747,6 +747,57 @@ fn an_identifier_without_an_answer_is_asked_again_until_it_is_answered() {
     assert!(entries_of(&step.reply.expect("relais").bytes).is_empty());
 }
 
+#[test]
+fn a_question_names_as_many_identifiers_as_the_budget_allows() {
+    let store = store_of_nodes(&[]);
+    let unknown: Vec<Value> = (1..=40).map(id_value).collect();
+    for (budget, held) in [(160, 4), (200, 5), (1_200, 34)] {
+        let mut driver = NaiveHeads::default();
+        driver.initiate(&store, &NODE_B, budget).expect("ouverture");
+        let heads = frame(
+            0,
+            RESPONDER_TO_ORIGINATOR,
+            vec![entry(Value::Null, Value::Array(unknown.clone()))],
+        );
+        let step = driver
+            .handle(&store, &NODE_B, &heads, budget)
+            .expect("têtes");
+        let question = step.reply.expect("question");
+        assert_eq!(asked(&question.bytes).map(|ids| ids.len()), Some(held));
+        assert!(question.bytes.len() <= budget);
+    }
+}
+
+#[test]
+fn an_answer_that_fills_the_budget_exactly_is_sent_whole() {
+    let roots: Vec<Node> = (1..=6).map(|id| state('a', id, &[])).collect();
+    let store = store_of_nodes(&roots);
+    let ask = frame(
+        0,
+        REQUEST_TO_ADOPTER,
+        vec![entry(
+            Value::Null,
+            Value::Array(vec![
+                Value::Unsigned(1),
+                Value::Array((1..=5).map(id_value).collect()),
+            ]),
+        )],
+    );
+    let exact = NaiveHeads::default()
+        .handle(&store, &NODE_A, &ask, 190)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    assert_eq!(exact.bytes.len(), 190);
+    assert_eq!(answers(&exact.bytes), Some(5));
+    let short = NaiveHeads::default()
+        .handle(&store, &NODE_A, &ask, 189)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    assert_eq!(answers(&short.bytes), Some(4));
+}
+
 #[derive(Debug, Clone)]
 struct Universe {
     nodes: Vec<Node>,
