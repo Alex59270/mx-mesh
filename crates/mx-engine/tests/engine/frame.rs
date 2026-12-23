@@ -785,3 +785,35 @@ fn a_malformed_reconciliation_frame_is_refused() {
         Err(FrameError::MalformedSync)
     );
 }
+
+#[test]
+fn a_reconciliation_frame_received_by_the_engine_has_no_effect_before_the_wiring() {
+    use mx_core::{NodeId, UnixMillis};
+    use mx_engine::{Engine, EngineConfig, Event, LinkId, Output};
+    let message = reconciliation_message();
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        crate::support::signer([0x31; 32]),
+        registry_enrolling(&[]),
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        mx_ports::AllowAll,
+    );
+    crate::support::open_link(&mut engine, LinkId(1));
+    let alone = Frame {
+        bytes: message.bytes.clone(),
+    };
+    let body = message.bytes.get(1..).expect("étiquette");
+    for frame in [alone, composite(&[(0x06, body)])] {
+        let output = engine
+            .handle(Event::FrameReceived {
+                from: LinkId(1),
+                peer: NodeId([5; 32]),
+                frame,
+                now: UnixMillis(1_000),
+            })
+            .expect("réception");
+        assert_eq!(output, Output::default());
+    }
+    assert_eq!(crate::support::stored(engine.store()), 0);
+}
