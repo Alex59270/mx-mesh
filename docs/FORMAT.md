@@ -889,11 +889,11 @@ session, puis, la passe 1 terminée, referme la session. Chaque pair rend les op
 envoyer et à demander qu'il a déduites des listes qu'il a comparées ; la réunion de ce que
 déduisent les deux pairs est la différence exacte des deux ensembles.
 
-**Ligne de base `NaiveIds`** (D-056, D-187). Elle emploie la même trame : l'initiateur envoie, passe
+**Ligne de base `NaiveIds`** (D-056, D-188). Elle emploie la même trame : l'initiateur envoie, passe
 après passe, des entrées « égal » puis liste couvrant ses identifiants par tranches ordonnées qui
 remplissent le budget, et attend l'acquittement du répondeur avant la tranche suivante.
 
-**Ligne de base `NaiveHeads`** (D-056, D-187). Chaque pair interroge l'autre à son tour, sur la
+**Ligne de base `NaiveHeads`** (D-056, D-188). Chaque pair interroge l'autre à son tour, sur la
 même trame : le *pilote* interroge, l'autre pair ne garde aucun état et répond à chaque message
 depuis son journal seul. Les **têtes** d'un pair, dans une passe, sont celles de ses opérations de
 cette passe qu'aucune autre ne remplace : une opération `state` qu'aucune autre ne cite comme
@@ -987,8 +987,7 @@ session 1.
 ```
 
 Vecteur, relu par `crates/mx-sync/src/frame.rs` : la demande des parents de deux identifiants,
-session 7, passe 0, du pair qui a repris la session (drapeau 3 posé, destinataire le pair
-donné).
+session 7, passe 0, envoyée par l'initiateur au pair qui a repris la session (bit 3 posé).
 
 ```hex trame-synchro-demande-parents
 06                                         | type de trame : réconciliation
@@ -1031,8 +1030,8 @@ Vecteur, relu par `crates/mx-sync/src/frame.rs` : la réponse, avec un `state` d
 5820 3333333333333333333333333333333333333333333333333333333333333333 | identifiant
 ```
 
-Vecteur, relu par `crates/mx-sync/src/frame.rs` : le relais qui donne le tour de pilote de la passe 1
-au pair qui a repris la session.
+Vecteur, relu par `crates/mx-sync/src/frame.rs` : le relais qui donne le tour de pilote de la
+passe 1 au pair qui a repris la session.
 
 ```hex trame-synchro-relais
 06                                         | type de trame : réconciliation

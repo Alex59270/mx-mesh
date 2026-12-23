@@ -91,12 +91,6 @@ pub(crate) enum Lineage {
 }
 
 impl Lineage {
-    pub(crate) fn id(&self) -> OpId {
-        match self {
-            Self::Absent(id) | Self::State { id, .. } | Self::Obs { id, .. } => *id,
-        }
-    }
-
     pub(crate) fn encoded_len(&self) -> usize {
         1_usize.saturating_add(ID_BYTES).saturating_add(match self {
             Self::Absent(_) => 0,
@@ -877,10 +871,7 @@ mod tests {
         }
         assert_eq!(state_ancestry().encoded_len(), 1 + 34 + 1 + 2 * 34);
         assert_eq!(Lineage::Absent(OpId([0; 32])).encoded_len(), 1 + 34);
-        assert_eq!(
-            obs_ancestry().encoded_len(),
-            1 + 34 + (1 + 18) + 9 + 34
-        );
+        assert_eq!(obs_ancestry().encoded_len(), 1 + 34 + (1 + 18) + 9 + 34);
     }
 
     fn tagged(tag: u64, items: Vec<Value>) -> Value {
@@ -903,12 +894,7 @@ mod tests {
     fn a_parents_body_with_a_wrong_shape_is_refused() {
         let state = |id: Value, parents: Vec<Value>| Value::Array(vec![id, Value::Array(parents)]);
         let obs = |name: &str, hlc: Value, author: Value| {
-            Value::Array(vec![
-                id_value(1),
-                Value::Text(name.into()),
-                hlc,
-                author,
-            ])
+            Value::Array(vec![id_value(1), Value::Text(name.into()), hlc, author])
         };
         assert!(decoded_body(tagged(1, vec![id_value(1), id_value(2)])).is_ok());
         assert!(decoded_body(tagged(1, vec![])).is_ok());
@@ -919,7 +905,11 @@ mod tests {
         assert!(decoded_body(Value::Array(vec![Value::Unsigned(1)])).is_err());
         assert!(decoded_body(tagged(2, vec![Value::Array(vec![id_value(1)])])).is_ok());
         assert!(decoded_body(tagged(2, vec![state(id_value(1), vec![id_value(2)])])).is_ok());
-        assert!(decoded_body(tagged(2, vec![state(id_value(1), vec![id_value(2), id_value(1)])])).is_err());
+        assert!(decoded_body(tagged(
+            2,
+            vec![state(id_value(1), vec![id_value(2), id_value(1)])]
+        ))
+        .is_err());
         let three = vec![id_value(2), id_value(3), id_value(4)];
         assert!(decoded_body(tagged(2, vec![state(id_value(1), three.clone())])).is_ok());
         let four = [three, vec![id_value(5)]].concat();
@@ -933,7 +923,11 @@ mod tests {
             obs("/t1/c1/state/track/a", Value::Unsigned(5), id_value(9)),
             obs("not a name", Value::Unsigned(5), id_value(9)),
             obs("/t1/c1/obs/track/a", Value::Null, id_value(9)),
-            obs("/t1/c1/obs/track/a", Value::Unsigned(5), Value::Bytes(vec![9; 31])),
+            obs(
+                "/t1/c1/obs/track/a",
+                Value::Unsigned(5),
+                Value::Bytes(vec![9; 31]),
+            ),
         ] {
             assert!(decoded_body(tagged(2, vec![bad])).is_err());
         }
@@ -945,7 +939,10 @@ mod tests {
         assert_eq!(flags(&hand_over()), Some(0b1001));
         assert_eq!(flags(&parents_reply()), Some(0b0010));
         assert_eq!(flags(&parents_request()), Some(0b1000));
-        assert_eq!(Message::decode(&hand_over().encode()).map(|m| m.to_adopter), Ok(true));
+        assert_eq!(
+            Message::decode(&hand_over().encode()).map(|m| m.to_adopter),
+            Ok(true)
+        );
     }
 
     fn arb_pos() -> impl Strategy<Value = Pos> {
@@ -974,14 +971,12 @@ mod tests {
     fn arb_lineage() -> impl Strategy<Value = Lineage> {
         prop_oneof![
             arb_id().prop_map(Lineage::Absent),
-            (
-                arb_id(),
-                proptest::collection::btree_set(arb_id(), 0..=3)
-            )
-                .prop_map(|(id, parents)| Lineage::State {
+            (arb_id(), proptest::collection::btree_set(arb_id(), 0..=3)).prop_map(
+                |(id, parents)| Lineage::State {
                     id,
                     parents: parents.into_iter().collect(),
-                }),
+                }
+            ),
             (
                 arb_id(),
                 "/[a-z0-9]{1,6}/[a-z0-9]{1,6}/obs/[a-z0-9]{1,6}/[a-z0-9]{1,6}",
@@ -1037,31 +1032,34 @@ mod tests {
             any::<bool>(),
             any::<bool>(),
         )
-            .prop_flat_map(|(session, responder, rest, short, uppers, open, to_adopter)| {
-                let fp = if short { FpLen::Short } else { FpLen::Long };
-                let mut uppers: Vec<Option<Pos>> = uppers.into_iter().map(Some).collect();
-                if open {
-                    uppers.push(None);
-                }
-                let bodies = proptest::collection::vec(arb_body(fp), uppers.len()..=uppers.len());
-                bodies.prop_map(move |bodies| Message {
-                    session,
-                    role: if responder {
-                        Role::Responder
-                    } else {
-                        Role::Initiator
-                    },
-                    pass: if rest { Pass::Rest } else { Pass::Flash },
-                    fp,
-                    to_adopter,
-                    entries: uppers
-                        .iter()
-                        .copied()
-                        .zip(bodies)
-                        .map(|(upper, body)| Entry { upper, body })
-                        .collect(),
-                })
-            })
+            .prop_flat_map(
+                |(session, responder, rest, short, uppers, open, to_adopter)| {
+                    let fp = if short { FpLen::Short } else { FpLen::Long };
+                    let mut uppers: Vec<Option<Pos>> = uppers.into_iter().map(Some).collect();
+                    if open {
+                        uppers.push(None);
+                    }
+                    let bodies =
+                        proptest::collection::vec(arb_body(fp), uppers.len()..=uppers.len());
+                    bodies.prop_map(move |bodies| Message {
+                        session,
+                        role: if responder {
+                            Role::Responder
+                        } else {
+                            Role::Initiator
+                        },
+                        pass: if rest { Pass::Rest } else { Pass::Flash },
+                        fp,
+                        to_adopter,
+                        entries: uppers
+                            .iter()
+                            .copied()
+                            .zip(bodies)
+                            .map(|(upper, body)| Entry { upper, body })
+                            .collect(),
+                    })
+                },
+            )
     }
 
     proptest! {
