@@ -319,8 +319,11 @@ pub enum Event {
         frame: Frame,
         now: UnixMillis,
     },
+    /// `monotonic` est le temps monotone de l'hôte à cet instant : il ne recule jamais, et sa
+    /// différence entre deux `Tick` mesure le temps écoulé sans dépendre de l'horloge murale.
     Tick {
         now: UnixMillis,
+        monotonic: Millis,
     },
     /// Lien ouvert à `now`. Si le voisin du lien est inconnu (aucune trame reçue sur ce lien),
     /// `CustodyPolicy::on_link_up` n'est pas appelé et le lien n'est pas une cible de
@@ -832,7 +835,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 self.peers.insert(from, peer);
                 self.receive(from, &frame, now)
             }
-            Event::Tick { now } => self.tick(now),
+            Event::Tick { now, .. } => self.tick(now),
             Event::LinkUp { link, now } => self.bring_up(link, now),
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);

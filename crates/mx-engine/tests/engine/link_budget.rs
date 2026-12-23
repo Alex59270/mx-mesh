@@ -56,7 +56,12 @@ fn write(engine: &mut TestEngine, entity: &str, payload_len: usize) -> Output {
             now: NOW,
         })
         .expect("écriture");
-    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     output
@@ -149,7 +154,12 @@ fn an_operation_beyond_a_link_budget_is_sent_on_the_large_link_and_skipped_on_th
         .any(|action| matches!(action, Action::NoLinkFits(_))));
     assert_eq!(stored(engine.store()), 1);
 
-    let later = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let later = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     assert!(later.actions.is_empty());
     assert_eq!(engine.next_deadline(), None);
 }
@@ -454,7 +464,12 @@ fn a_long_acl_retraction_crosses_a_small_link_in_short_form_and_a_name_hint_unbl
         panic!("insertion attendue, obtenu {written:?}");
     };
     let retraction_id = *retraction_id;
-    let tick = sender.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = sender
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     let mut sent = written.actions;
     sent.extend(tick.actions);
     let [Action::Send { frame, .. }] = sent.as_slice() else {

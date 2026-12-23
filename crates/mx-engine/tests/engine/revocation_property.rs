@@ -212,14 +212,24 @@ fn host_view(
         apply_to_view(&mut view, output.actions);
         if let Some(budget) = budget {
             for _ in 0..ticks.next().copied().unwrap_or(0) {
-                let output = engine.handle(Event::Tick { now: NOW }).expect("tick");
+                let output = engine
+                    .handle(Event::Tick {
+                        now: NOW,
+                        monotonic: mx_core::Millis(NOW.0),
+                    })
+                    .expect("tick");
                 assert!(output.actions.len() <= budget);
                 apply_to_view(&mut view, output.actions);
             }
         }
     }
     for _ in 0..2 {
-        let output = engine.handle(Event::Tick { now: NOW }).expect("tick");
+        let output = engine
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
+            .expect("tick");
         apply_to_view(&mut view, output.actions);
     }
     assert_eq!(engine.awaiting_recalc(), 0);

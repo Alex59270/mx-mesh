@@ -74,7 +74,12 @@ fn receive<S: Store>(
 }
 
 fn tick<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>) -> Output {
-    engine.handle(Event::Tick { now: NOW }).expect("tick")
+    engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("tick")
 }
 
 fn revoke<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>, horizon: u64) -> Output {
@@ -534,7 +539,10 @@ fn a_store_error_on_the_page_keeps_the_cursor_for_the_next_tick() {
 
     fail_page.set(true);
     let error = engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect_err("la page échoue");
     assert!(matches!(error, EngineError::Store(StoreError::Corrupted)));
     assert_eq!(engine.awaiting_recalc(), 3);
@@ -571,7 +579,10 @@ fn a_store_error_while_recalculating_an_entity_keeps_the_cursor_intact() {
 
     *fail_entity.borrow_mut() = Some(name(&track(1)));
     let error = engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect_err("le stockage échoue");
     assert!(matches!(error, EngineError::Store(StoreError::Corrupted)));
     assert_eq!(engine.awaiting_recalc(), 5);

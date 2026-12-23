@@ -365,7 +365,10 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
         [Ingestion::Inserted(_)]
     ));
     let tick = guardian_engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect("tick du gardien");
     let ack_frame = tick
         .actions
@@ -504,17 +507,30 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
         "/t1/c42/state/track/0009",
     ];
     for entity in entities {
-        let _ = engine.handle(Event::Tick { now: NOW }).expect("tick");
+        let _ = engine
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
+            .expect("tick");
         write_chain(&mut engine, entity, BASE + 100, BASE + 500);
     }
-    let _ = engine.handle(Event::Tick { now: NOW }).expect("tick");
+    let _ = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("tick");
     let retraction = acl_retraction_op(&author(), "c42/state", BASE + 200, 2_000);
     let retracted = receive(&mut engine, &retraction, ADMIN_SEED);
     assert!(retracted.actions.is_empty(), "recalcul différé attendu");
     assert_eq!(engine.awaiting_recalc(), entities.len());
 
     let first = engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect("premier tick");
     assert_eq!(first.actions.len(), budget);
     assert!(first.actions.iter().all(|action| {
@@ -533,7 +549,10 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
     let mut turns = 0;
     while engine.awaiting_recalc() > 0 {
         let next = engine
-            .handle(Event::Tick { now: NOW })
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
             .expect("tick suivant");
         for action in &next.actions {
             if let Action::Publish(update) = action {
@@ -566,7 +585,12 @@ fn ask<S: Store, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolicy>(
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine.handle(Event::Tick { now: NOW }).expect("tic");
+        let tick = engine
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
+            .expect("tic");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");
@@ -794,10 +818,16 @@ fn an_administration_key_revocation_defers_recalc_of_every_affected_target() {
     assert_eq!(engine.awaiting_recalc(), 2);
 
     let first = engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect("premier tick");
     let second = engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect("second tick");
     assert_eq!(first.actions.len(), 1);
     assert_eq!(second.actions.len(), 1);
@@ -846,7 +876,10 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
         .expect("écriture locale");
     let _ = inserted_id(&written);
     let initial = engine
-        .handle(Event::Tick { now: NOW })
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
         .expect("tick initial");
     assert!(
         initial
@@ -868,7 +901,10 @@ fn a_custody_retransmission_does_not_resent_an_operation_revoked_by_acl() {
 
     let at = UnixMillis(NOW.0 + 2_000);
     let output = engine
-        .handle(Event::Tick { now: at })
+        .handle(Event::Tick {
+            now: at,
+            monotonic: mx_core::Millis(at.0),
+        })
         .expect("tick de réémission");
     let sent: Vec<Frame> = output
         .actions

@@ -242,10 +242,13 @@ pub(crate) fn receive(node: &mut Node, frame: Frame) -> usize {
 
 /// Un `Tick` ; rend le nombre d'actions publiées.
 pub(crate) fn tick(node: &mut Node) -> usize {
-    node.handle(Event::Tick { now: now() })
-        .expect("tick")
-        .actions
-        .len()
+    node.handle(Event::Tick {
+        now: now(),
+        monotonic: mx_core::Millis(now().0),
+    })
+    .expect("tick")
+    .actions
+    .len()
 }
 
 /// Trames qui arrivent entre deux séries de `Tick` : un lien qui livre une rafale d'un coup.

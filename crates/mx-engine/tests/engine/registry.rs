@@ -265,7 +265,10 @@ fn enrolment_write(target: &mx_core::PublicKey) -> LocalWrite {
 fn local_write(engine: &mut TestEngine, write: LocalWrite) -> Result<Output, EngineError> {
     let now = UnixMillis(REFERENCE_MS);
     let mut output = engine.handle(Event::LocalWrite { write, now })?;
-    let tick = engine.handle(Event::Tick { now })?;
+    let tick = engine.handle(Event::Tick {
+        now,
+        monotonic: mx_core::Millis(now.0),
+    })?;
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     Ok(output)

@@ -41,7 +41,10 @@ fn write(
         write: obs_write(vec![0x22; 32]),
         now,
     })?;
-    let tick = engine.handle(Event::Tick { now })?;
+    let tick = engine.handle(Event::Tick {
+        now,
+        monotonic: mx_core::Millis(now.0),
+    })?;
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     Ok(output)
@@ -175,7 +178,12 @@ fn a_physical_time_out_of_range_fails_without_consuming_the_clock() {
 fn a_tick_with_an_empty_queue_has_no_effect() {
     let mut engine = engine();
     link_up(&mut engine, 1);
-    let output = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let output = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     assert!(output.actions.is_empty());
     assert!(output.ingestions.is_empty());
 }

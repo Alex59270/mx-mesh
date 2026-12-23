@@ -135,7 +135,12 @@ fn tick_guardian(
     author_link: LinkId,
     secured: &mut BTreeSet<OpId>,
 ) -> usize {
-    let output = guardian.handle(Event::Tick { now: NOW }).expect("Tick");
+    let output = guardian
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     collect_guardian_acks(output, author, author_link, guardian_key, secured)
 }
 
@@ -185,7 +190,12 @@ fn measure_seed(seed: u64) -> (usize, usize) {
             expected.insert(write_state(&mut author, seed, written));
             written += 1;
         }
-        let output = author.handle(Event::Tick { now: NOW }).expect("Tick");
+        let output = author
+            .handle(Event::Tick {
+                now: NOW,
+                monotonic: mx_core::Millis(NOW.0),
+            })
+            .expect("Tick");
         for action in output.actions {
             let Action::Send { to, frame } = action else {
                 continue;

@@ -89,7 +89,12 @@ fn two_local_writes_of_different_priority_are_sent_in_priority_order() {
         })
         .expect("écriture Flash");
     actions.extend(flash.actions);
-    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     actions.extend(tick.actions);
     let output = Output {
         actions,
@@ -120,7 +125,12 @@ fn a_flash_state_write_promotes_its_queued_parent_before_itself() {
         })
         .expect("écriture Flash");
     actions.extend(child.actions);
-    let tick = engine.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = engine
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     actions.extend(tick.actions);
     let output = Output {
         actions,
@@ -247,7 +257,12 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
             now: NOW,
         })
         .expect("seconde écriture");
-    let tick = sender.handle(Event::Tick { now: NOW }).expect("Tick");
+    let tick = sender
+        .handle(Event::Tick {
+            now: NOW,
+            monotonic: mx_core::Millis(NOW.0),
+        })
+        .expect("Tick");
     let frames: Vec<_> = tick
         .actions
         .iter()
