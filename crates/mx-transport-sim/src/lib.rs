@@ -1,4 +1,5 @@
-//! Liaison simulée à sens unique : latence fixe et perte paramétrables.
+//! Liaison simulée à sens unique : latence fixe et perte paramétrables, plus un profil de lien
+//! dégradé (débit, file bornée, rafales, fenêtres, charge concurrente).
 //!
 //! Déterministe : ne tire pas son propre aléa ; le temps (`now`) et le générateur viennent de
 //! l'appelant.
@@ -381,6 +382,12 @@ impl SimLink {
             self.next_cross = arrival.checked_add(cross.period.0);
             self.admit(arrival, cross.bytes);
         }
+    }
+
+    /// Nombre de trames acceptées, pas encore livrées.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.in_flight.len()
     }
 
     /// Instant de la prochaine livraison.
