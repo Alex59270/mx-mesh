@@ -19,8 +19,8 @@ use mx_store_mem::MemStore;
 use mx_sync::{message_priority, NaiveHeads, RangeReconciler};
 
 use crate::support::{
-    enrolment_op, host, name, open_link_at, registry_enrolling, sealed, set, signer, stored_ops,
-    Observer, ADMIN_SEED, REFERENCE_HLC,
+    enrolment_op, host, name, obs_at, open_link_at, registry_enrolling, sealed, set, signer,
+    stored_ops, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
 type Node<R> =
@@ -887,4 +887,252 @@ fn without_reconciliation_nothing_is_opened_and_what_arrives_is_ignored() {
     assert_eq!(output, Output::default());
     assert_eq!(initiated(&handles), 0);
     assert_eq!(handles.probe.borrow().handled.len(), 0);
+}
+
+const X_SEED: [u8; 32] = [0x33; 32];
+const OBS: &str = "/t1/c42/obs/track/7f3a";
+
+fn spaced(base: u64, max: u64) -> EngineConfig {
+    let mut config = periodic(Millis(base));
+    config.sync_period_max = Millis(max);
+    config
+}
+
+fn ghost() -> OpId {
+    let mut other = node(B_SEED, RangeReconciler::default());
+    written_id(&write(&mut other, FIRST, Priority::Flash, 99, NOW))
+}
+
+/// Instants (en millisecondes après `NOW`) où une réconciliation s'ouvre, un `Tick` toutes les
+/// 500 ms jusqu'à `until` ; si `answer`, le pair répond après chaque `Tick`.
+fn openings(
+    engine: &mut Node<Spy>,
+    handles: &Handles,
+    from: u64,
+    until: u64,
+    answer: bool,
+) -> Vec<u64> {
+    let mut opened = Vec::new();
+    for t in (from..=until).step_by(500) {
+        let before = initiated(handles);
+        tick(engine, at(t));
+        if initiated(handles) > before {
+            opened.push(t);
+        }
+        if answer {
+            receive(engine, flash_message(), at(t)).expect("réponse du pair");
+        }
+    }
+    opened
+}
+
+fn spaced_engine(step: ReconcileStep) -> (Node<Spy>, Handles) {
+    let (reconciler, handles) = spy();
+    let mut engine = node_with(A_SEED, reconciler, spaced(1_000, 4_000));
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step));
+    receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+    (engine, handles)
+}
+
+#[test]
+fn a_finished_session_that_sends_nothing_useful_doubles_the_period_up_to_the_cap() {
+    let (mut engine, handles) = spaced_engine(step(vec![ghost()], Vec::new()));
+
+    let opened = openings(&mut engine, &handles, 0, 16_000, true);
+
+    assert_eq!(opened, vec![1_000, 3_000, 7_000, 11_000, 15_000]);
+}
+
+#[test]
+fn a_finished_session_that_only_requests_missing_operations_is_vain_too() {
+    let (mut engine, handles) = spaced_engine(step(Vec::new(), vec![ghost()]));
+
+    let opened = openings(&mut engine, &handles, 0, 8_000, true);
+
+    assert_eq!(opened, vec![1_000, 3_000, 7_000]);
+}
+
+#[test]
+fn an_interrupted_session_does_not_lengthen_the_period() {
+    let (reconciler, handles) = spy();
+    let mut engine = node_with(A_SEED, reconciler, spaced(1_000, 4_000));
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+
+    let opened = openings(&mut engine, &handles, 0, 4_000, false);
+
+    assert_eq!(opened, vec![1_000, 2_000, 3_000, 4_000]);
+}
+
+#[test]
+fn a_finished_session_between_equal_sets_does_not_lengthen_the_period() {
+    let (mut engine, handles) = spaced_engine(step(Vec::new(), Vec::new()));
+
+    let opened = openings(&mut engine, &handles, 0, 3_000, true);
+
+    assert_eq!(opened, vec![1_000, 2_000, 3_000]);
+}
+
+#[test]
+fn a_finished_session_that_sends_an_operation_does_not_lengthen_the_period() {
+    let (reconciler, handles) = spy();
+    let mut engine = node_with(A_SEED, reconciler, spaced(1_000, 4_000));
+    let held = written_id(&write(&mut engine, FIRST, Priority::Flash, 1, NOW));
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![held], Vec::new())));
+    let output = receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+    assert_eq!(sent(&engine, &output), vec![Item::Op(1)]);
+
+    let opened = openings(&mut engine, &handles, 0, 3_000, true);
+
+    assert_eq!(opened, vec![1_000, 2_000, 3_000]);
+}
+
+#[test]
+fn a_period_cap_below_the_base_period_leaves_the_period_unchanged() {
+    let (reconciler, handles) = spy();
+    let mut engine = node_with(A_SEED, reconciler, spaced(1_000, 500));
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+    receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+
+    let opened = openings(&mut engine, &handles, 0, 3_000, true);
+
+    assert_eq!(opened, vec![1_000, 2_000, 3_000]);
+}
+
+#[test]
+fn the_period_returns_to_its_base_when_the_link_comes_up_again() {
+    let (mut engine, handles) = spaced_engine(step(vec![ghost()], Vec::new()));
+    assert_eq!(
+        openings(&mut engine, &handles, 0, 3_000, true),
+        vec![1_000, 3_000]
+    );
+
+    link_down(&mut engine, LINK);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), at(3_100));
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+
+    assert_eq!(initiated(&handles), 4, "ouverte au LinkUp");
+    tick(&mut engine, at(4_099));
+    assert_eq!(initiated(&handles), 4);
+    tick(&mut engine, at(4_100));
+    assert_eq!(initiated(&handles), 5, "période de base après le LinkUp");
+}
+
+#[test]
+fn a_local_write_returns_every_link_to_the_base_period_and_ends_the_vain_streak() {
+    let (mut engine, handles) = spaced_engine(step(vec![ghost()], Vec::new()));
+    assert_eq!(
+        openings(&mut engine, &handles, 0, 1_000, true),
+        vec![1_000],
+        "la période double : sans écriture, prochaine ouverture à 3 000"
+    );
+
+    write(&mut engine, FIRST, Priority::Flash, 1, at(1_500));
+
+    assert_eq!(
+        openings(&mut engine, &handles, 1_500, 4_000, true),
+        vec![2_000, 3_000],
+        "période de base, et la session en cours n'est pas vaine"
+    );
+}
+
+#[test]
+fn a_received_new_operation_returns_the_period_to_its_base_but_a_known_one_does_not() {
+    let (mut engine, handles) = spaced_engine(step(vec![ghost()], Vec::new()));
+    assert_eq!(openings(&mut engine, &handles, 0, 1_000, true), vec![1_000]);
+    let op = obs_at(B_SEED, OBS, REFERENCE_HLC + 7, vec![1]);
+    let frame = encode_envelope_frame(&sealed(&op, B_SEED), 400).expect("tient");
+
+    receive(&mut engine, frame.clone(), at(1_100)).expect("opération nouvelle");
+    tick(&mut engine, at(2_000));
+    assert_eq!(initiated(&handles), 3, "base : 1 000 + 1 000");
+
+    receive(&mut engine, frame, at(2_100)).expect("opération déjà connue");
+    receive(&mut engine, flash_message(), at(2_100)).expect("réponse du pair");
+    tick(&mut engine, at(3_000));
+    assert_eq!(initiated(&handles), 4);
+    tick(&mut engine, at(4_999));
+    assert_eq!(
+        initiated(&handles),
+        4,
+        "l'opération connue ne remet rien à la base"
+    );
+}
+
+fn revoked_on_one_side(config: &EngineConfig) -> (Node<RangeReconciler>, Node<RangeReconciler>) {
+    let keys = [key(A_SEED), key(B_SEED), key(X_SEED)];
+    let make = |seed| {
+        node_in(
+            registry_enrolling(&keys),
+            seed,
+            RangeReconciler::default(),
+            *config,
+        )
+    };
+    let (mut a, mut b) = (make(A_SEED), make(B_SEED));
+    let held = obs_at(X_SEED, OBS, REFERENCE_HLC + 100, vec![1]);
+    let revocation = crate::support::revocation_op(&key(X_SEED), REFERENCE_HLC + 50, 2_000, vec![]);
+    let from_x = encode_envelope_frame(&sealed(&held, X_SEED), 400).expect("tient");
+    let revoke = encode_envelope_frame(&sealed(&revocation, ADMIN_SEED), 400).expect("tient");
+    let other = LinkId(9);
+    receive_from(&mut a, other, id_of(X_SEED), from_x, NOW).expect("opération de X");
+    for node in [&mut a, &mut b] {
+        receive_from(node, other, id_of(ADMIN_SEED), revoke.clone(), NOW).expect("révocation");
+    }
+    (a, b)
+}
+
+fn sync_frames(transcript: &Transcript) -> usize {
+    transcript
+        .iter()
+        .filter(|(_, frame)| {
+            items(frame)
+                .iter()
+                .any(|body| matches!(body, FrameBody::Sync(_)))
+        })
+        .count()
+}
+
+fn sync_traffic_over_an_hour(config: &EngineConfig) -> usize {
+    let (mut a, mut b) = revoked_on_one_side(config);
+    let mut frames = sync_frames(&link_up(&mut a, &mut b, NOW));
+    for step in 1..=120 {
+        frames += sync_frames(&tick_both(&mut a, &mut b, at(step * 30_000)));
+    }
+    assert_ne!(ids(&a), ids(&b), "l'écart ne peut pas se résorber");
+    frames
+}
+
+#[test]
+fn the_traffic_of_an_operation_held_on_one_side_only_is_bounded_over_an_hour() {
+    let mut unspaced = EngineConfig::default();
+    unspaced.sync_period_max = unspaced.sync_period;
+    let baseline = sync_traffic_over_an_hour(&unspaced);
+
+    let spaced = sync_traffic_over_an_hour(&EngineConfig::default());
+
+    assert!(spaced <= 80, "{spaced} messages en une heure");
+    assert!(spaced * 8 < baseline, "{spaced} messages contre {baseline}");
+}
+
+#[test]
+fn an_operation_left_out_for_lack_of_room_is_sent_by_a_later_reconciliation() {
+    let mut a = node(A_SEED, RangeReconciler::default());
+    let mut b = node(B_SEED, RangeReconciler::default());
+    a.set_link_frame_budget(LINK, FrameBudget(1_200));
+    write_bytes(&mut a, FIRST, Priority::Flash, &[7; 400], NOW);
+    write(&mut a, SECOND, Priority::Flash, 9, NOW);
+    a.set_link_frame_budget(LINK, FrameBudget(240));
+
+    link_up(&mut a, &mut b, NOW);
+    assert_eq!(ids(&b).len(), 1, "seule l'opération qui tient est arrivée");
+    assert_ne!(ids(&a), ids(&b));
+
+    a.set_link_frame_budget(LINK, FrameBudget(1_200));
+    tick_both(&mut a, &mut b, at(DEFAULT_SYNC_PERIOD.0));
+
+    assert_eq!(ids(&a).len(), 2);
+    assert_eq!(ids(&a), ids(&b));
 }

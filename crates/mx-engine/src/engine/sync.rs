@@ -12,24 +12,79 @@ use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Out
 use crate::emission::encode_reply_body;
 use crate::frame::{encode_parents_request_body, FrameError, ParentsRequest, MAX_REQUEST_REFS};
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Session {
+    finished: bool,
+    differed: bool,
+    useful: bool,
+}
+
+impl Session {
+    fn is_vain(self) -> bool {
+        self.finished && self.differed && !self.useful
+    }
+}
+
+#[derive(Debug)]
+struct LinkSync {
+    opened: UnixMillis,
+    period: Millis,
+    session: Session,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct SyncSchedule {
-    next: BTreeMap<LinkId, UnixMillis>,
+    links: BTreeMap<LinkId, LinkSync>,
     window: BTreeMap<LinkId, usize>,
 }
 
 impl SyncSchedule {
     fn is_due(&self, link: LinkId, now: UnixMillis) -> bool {
-        self.next.get(&link).is_none_or(|at| *at <= now)
+        self.links
+            .get(&link)
+            .is_none_or(|sync| sync.opened.0.saturating_add(sync.period.0) <= now.0)
     }
 
-    fn schedule(&mut self, link: LinkId, now: UnixMillis, period: Millis) {
-        self.next
-            .insert(link, UnixMillis(now.0.saturating_add(period.0)));
+    fn open(&mut self, link: LinkId, now: UnixMillis, base: Millis, max: Millis) {
+        let period = match self.links.get(&link) {
+            Some(previous) if previous.session.is_vain() => {
+                Millis(previous.period.0.saturating_mul(2).min(max.0).max(base.0))
+            }
+            Some(previous) => previous.period,
+            None => base,
+        };
+        self.links.insert(
+            link,
+            LinkSync {
+                opened: now,
+                period,
+                session: Session::default(),
+            },
+        );
+    }
+
+    fn note_step(&mut self, link: LinkId, finished: bool, differed: bool) {
+        if let Some(sync) = self.links.get_mut(&link) {
+            sync.session.finished |= finished;
+            sync.session.differed |= differed;
+        }
+    }
+
+    fn note_useful(&mut self, link: LinkId) {
+        if let Some(sync) = self.links.get_mut(&link) {
+            sync.session.useful = true;
+        }
+    }
+
+    pub(super) fn restart(&mut self, base: Millis) {
+        for sync in self.links.values_mut() {
+            sync.period = base;
+            sync.session.useful = true;
+        }
     }
 
     pub(super) fn forget(&mut self, link: LinkId) {
-        self.next.remove(&link);
+        self.links.remove(&link);
         self.window.remove(&link);
     }
 
@@ -79,7 +134,12 @@ impl<
         let message = self
             .reconciler
             .initiate(&self.store, &peer, self.budget_of(link))?;
-        self.syncs.schedule(link, now, self.config.sync_period);
+        self.syncs.open(
+            link,
+            now,
+            self.config.sync_period,
+            self.config.sync_period_max,
+        );
         self.enqueue_sync(link, &message)
     }
 
@@ -129,6 +189,8 @@ impl<
                 return Ok(());
             }
         };
+        let differed = !step.to_send.is_empty() || !step.to_request.is_empty();
+        self.syncs.note_step(from, step.reply.is_none(), differed);
         if let Some(reply) = &step.reply {
             self.enqueue_sync(from, reply)?;
         }
@@ -146,6 +208,7 @@ impl<
         }
         held.sort_by_key(|op| (op.op().hlc(), op.id()));
         let mut skipped = BTreeSet::new();
+        let mut queued = false;
         for op in held {
             let body = if self.parent_skipped(&op, &skipped, budget)? {
                 None
@@ -158,6 +221,10 @@ impl<
             };
             let item = operation_item(&op_meta(&op, body.len()), body);
             self.queue(link, item, op.op().parents());
+            queued = true;
+        }
+        if queued {
+            self.syncs.note_useful(link);
         }
         Ok(())
     }

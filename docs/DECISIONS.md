@@ -4457,3 +4457,35 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `mx-sim`, des benchmarks, des exemples et de `tools/mesure-mcu` suivent) ; `GLOSSARY.md` ajoute
   *Instant de l'hôte* ; `docs/LIMITES.md` (L-22) retire le saut suivi d'un événement daté et cite
   le saut survenu pendant un *holdover* de démarrage.
+
+## D-189 : espacer les réconciliations vaines (#370)
+
+- **Statut** : acceptée (2026-12-23, revue des décisions T6, choix de l'utilisateur) ; précise
+  D-181 et D-183
+- **Contexte** : mesuré sur `mx-sync` seul (5 000 opérations communes, trames de 200 o), un écart
+  qui ne peut pas se résorber (opération révoquée, refusée ou trop grande pour le lien) coûte
+  3 538 o par session pour 1 opération et 16 924 o pour 10, à chaque période de 30 s ; un lien à
+  1 kbit/s ne passe que 3 750 o en 30 s.
+- **Décision** :
+  - une session est **vaine** quand elle est terminée (un message du pair n'appelle plus de
+    réponse), que les ensembles ont différé (opérations à envoyer ou à demander) et que le lien n'a
+    ni mis une opération en file d'envoi ni vu d'opération nouvelle s'insérer depuis son ouverture ;
+  - à l'ouverture suivante, la période du lien double si la précédente était vaine, jusqu'à
+    `EngineConfig::sync_period_max` (1 h par défaut) ; un plafond inférieur à `sync_period` la
+    laisse inchangée ;
+  - la période revient à `sync_period` sur `LinkUp` et dès qu'une opération nouvelle est insérée
+    (écriture locale ou reçue), sur tous les liens ;
+  - une session interrompue (message perdu) n'est jamais terminée : la période ne s'allonge pas ;
+  - le moteur ne voit ni le rôle ni l'identifiant de session : une session ouverte par le pair sur
+    le même lien est comptée avec la nôtre. Une fin de session du pair peut donc en masquer
+    l'interruption de la nôtre ; l'effet est un doublement tardif, jamais un trafic plus dense.
+  - toute opération mise en file d'envoi rend la session utile, même si le pair la refuse ensuite
+    (signature, droits, horloge) : un écart « refusé » côté émetteur n'espace donc jamais ; seule
+    la vue du côté qui ne reçoit rien (opération à demander, jamais insérée) double sa période.
+    Limite assumée, comportement inchangé.
+- **Alternatives écartées** : jugement à la fin de la session (une demande d'opérations n'a de
+  réponse qu'après elle) ; arrêt définitif des réconciliations d'un lien (une écriture ou une
+  reconnexion doit les rouvrir) ; période fixe plus longue (pénalise les liens sains).
+- **Conséquences** : un écart irrésoluble coûte une session de plus avant que la période double ;
+  sur une heure, deux nœuds dont l'un détient une opération révoquée échangent 56 messages `06`
+  au lieu de 968 (test `reconcile`).
