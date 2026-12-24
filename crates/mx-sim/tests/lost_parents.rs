@@ -25,7 +25,8 @@ fn chain_ids(sim: &Simulation, node: usize) -> Vec<OpId> {
         .collect()
 }
 
-fn run(seed: u64, config: EngineConfig) -> Outcome {
+fn run(seed: u64, mut config: EngineConfig) -> Outcome {
+    config.reconcile = false;
     let mut sim = Simulation::with_config(seed, 2, config).expect("simulation");
     let link = LinkParams {
         latency: Millis(5),

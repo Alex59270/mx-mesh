@@ -4,7 +4,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use mx_core::{NodeId, PublicKey, UnixMillis};
 use mx_crypto::open;
 use mx_custody::StaticPolicy;
-use mx_engine::{decode_frame, Engine, EngineConfig, Event, FrameBody, LinkId};
+use mx_engine::{decode_frame, Engine, EngineConfig, Event, FrameBody, HostTime, LinkId};
 use mx_ports::{AllowAll, Frame, Store};
 use mx_registry::Registry;
 
@@ -92,6 +92,10 @@ impl fmt::Display for RunError {
     }
 }
 
+fn host(now: UnixMillis) -> HostTime {
+    HostTime::new(now, mx_core::Millis(now.0))
+}
+
 fn receive<S: Store, G: mx_ports::Signer>(
     node: &mut Engine<S, G, AllowAll>,
     frame_bytes: &[u8],
@@ -104,7 +108,7 @@ fn receive<S: Store, G: mx_ports::Signer>(
             frame: Frame {
                 bytes: frame_bytes.to_vec(),
             },
-            now,
+            now: host(now),
         })
         .map_err(|_| RunError::EngineHandle)?;
     Ok(out.actions.len())
@@ -115,7 +119,7 @@ fn tick<S: Store, G: mx_ports::Signer>(
     now: UnixMillis,
 ) -> Result<usize, RunError> {
     let out = node
-        .handle(Event::Tick { now, monotonic: mx_core::Millis(now.0) })
+        .handle(Event::Tick { now: host(now) })
         .map_err(|_| RunError::EngineHandle)?;
     Ok(out.actions.len())
 }

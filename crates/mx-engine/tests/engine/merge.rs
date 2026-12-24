@@ -9,7 +9,8 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, open_link, registry_enrolling, sealed, set, signer, stored, REFERENCE_HLC, REFERENCE_SEED,
+    host, name, open_link, registry_enrolling, sealed, set, signer, stored, REFERENCE_HLC,
+    REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -55,15 +56,10 @@ fn write_to(engine: &mut TestEngine, entity: &str, payload: Vec<u8>) -> Output {
                 priority: Priority::Routine,
                 payload,
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture");
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     output
@@ -78,7 +74,7 @@ fn deliver(engine: &mut TestEngine, frames: &[Frame]) -> Vec<Output> {
                     peer: mx_core::NodeId([0; 32]),
                     from: LINK,
                     frame: frame.clone(),
-                    now: NOW,
+                    now: host(NOW),
                 })
                 .expect("réception")
         })
@@ -221,7 +217,7 @@ fn a_local_write_with_a_malformed_mutation_is_refused_and_nothing_is_stored() {
             priority: Priority::Routine,
             payload: vec![0x05],
         },
-        now: NOW,
+        now: host(NOW),
     });
     assert!(matches!(result, Err(mx_engine::EngineError::Mutation(_))));
     assert_eq!(stored(engine.store()), 0);
@@ -394,7 +390,7 @@ fn a_mutation_of_another_type_than_the_name_is_refused_for_a_local_write_and_a_r
             priority: Priority::Routine,
             payload: add,
         },
-        now: NOW,
+        now: host(NOW),
     });
     assert!(matches!(result, Err(mx_engine::EngineError::Mutation(_))));
     let output = receive_op(&mut engine, &reference(SET, 1, Vec::new(), set(b"x")));

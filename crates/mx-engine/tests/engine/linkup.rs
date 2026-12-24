@@ -2,16 +2,16 @@ use mx_core::{Millis, NodeId, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
-    EngineConfig, EngineError, Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId,
-    Output, ParentsRequest, RetryLimit,
+    EngineConfig, EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime, Ingestion,
+    LinkId, Output, ParentsRequest, RetryLimit,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, read_sent, read_sent_all, registry_enrolling, sealed, set, signer,
-    state_at, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, host, name, read_sent, read_sent_all, registry_enrolling, sealed, set, signer,
+    state_at, without_sync, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -41,7 +41,7 @@ fn deliver(engine: &mut TestEngine, from: LinkId, peer: NodeId, frame: Frame) ->
             from,
             peer,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -82,7 +82,7 @@ fn local_state_write(engine: &mut TestEngine, payload: u8) -> Output {
                 priority: Priority::Flash,
                 payload: set(&[payload]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale")
 }
@@ -131,13 +131,13 @@ fn two_nodes_with_different_registries_sync_the_registry_before_their_state_oper
     let a_up = a
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let b_up = b
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let a_fingerprint = fingerprint_frame(&a_up, LINK);
@@ -233,13 +233,13 @@ fn two_nodes_with_identical_registries_exchange_only_the_fingerprint() {
     let a_up = a
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let b_up = b
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let a_fingerprint = fingerprint_frame(&a_up, LINK);
@@ -253,15 +253,14 @@ fn two_nodes_with_identical_registries_exchange_only_the_fingerprint() {
         b_fingerprint,
     );
     let second = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fingerprint);
-    assert_eq!(first, Output::default());
-    assert_eq!(second, Output::default());
+    assert_eq!(without_sync(first), Output::default());
+    assert_eq!(without_sync(second), Output::default());
 }
 
 fn tick(engine: &mut TestEngine, at: u64) -> Output {
     engine
         .handle(Event::Tick {
-            now: UnixMillis(at),
-            monotonic: Millis(at),
+            now: HostTime::new(UnixMillis(at), Millis(at)),
         })
         .expect("tic")
 }
@@ -283,7 +282,7 @@ fn without_peer_fingerprint_the_link_retries_then_releases_the_held_traffic() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
@@ -331,7 +330,7 @@ fn the_last_retry_release_syncs_the_registry_before_the_other_traffic() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let _ = fingerprint_frame(&up, LINK);
@@ -342,7 +341,7 @@ fn the_last_retry_release_syncs_the_registry_before_the_other_traffic() {
                 priority: Priority::Immediate,
                 payload: set(&[7]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     let [Ingestion::Inserted(state_id)] = written.ingestions.as_slice() else {
@@ -374,7 +373,7 @@ fn a_registry_operation_held_while_bootstrapping_is_sent_once_before_the_other_t
     let up = a
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let _ = fingerprint_frame(&up, LINK);
@@ -382,7 +381,7 @@ fn a_registry_operation_held_while_bootstrapping_is_sent_once_before_the_other_t
     let b_up = b
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let b_fingerprint = fingerprint_frame(&b_up, LINK);
@@ -399,7 +398,7 @@ fn a_registry_operation_held_while_bootstrapping_is_sent_once_before_the_other_t
                 priority: Priority::Flash,
                 payload: enrolment.payload().to_vec(),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("enrôlement local");
     assert!(send_frames(&written).is_empty());
@@ -434,7 +433,7 @@ fn a_parents_request_answered_while_bootstrapping_waits_for_the_fingerprint() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
@@ -487,7 +486,7 @@ fn a_composite_frame_carries_the_fingerprint_like_a_simple_one() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
@@ -511,7 +510,7 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
@@ -524,7 +523,7 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     assert_eq!(fingerprint_frame(&up, LINK), fingerprint);
@@ -535,7 +534,7 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
         NodeId(signer(PEER_SEED).public_key().0),
         fingerprint.clone(),
     );
-    assert_eq!(released, Output::default());
+    assert_eq!(without_sync(released), Output::default());
     assert_eq!(engine.next_deadline(), None);
     let again = deliver(
         &mut engine,
@@ -562,7 +561,7 @@ fn a_budget_too_small_for_the_fingerprint_refuses_the_link_up_without_opening_th
     let error = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect_err("budget trop petit");
     assert_eq!(
@@ -630,13 +629,13 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
     let a_up = a
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp A");
     let b_up = b
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp B");
     let a_fp = fingerprint_frame(&a_up, LINK);
@@ -645,7 +644,7 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
 
     // B reçoit l'empreinte de A et sort d'amorçage ; B -> A est perdu.
     let b_released = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone());
-    assert_eq!(b_released, Output::default());
+    assert_eq!(without_sync(b_released), Output::default());
     assert_eq!(b.next_deadline(), None);
 
     // A arme puis émet sa première relance d'empreinte.
@@ -665,7 +664,7 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
         NodeId(guardian.public_key().0),
         b_reply_frames[0].clone(),
     );
-    assert_eq!(a_released, Output::default());
+    assert_eq!(without_sync(a_released), Output::default());
 
     // A peut maintenant réémettre son opération vers B et obtenir l'accusé de garde.
     let retransmit_at = a.next_deadline().expect("échéance de réémission");
@@ -721,13 +720,13 @@ fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() 
         let a_up = a
             .handle(Event::LinkUp {
                 link: LINK,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("LinkUp A");
         let b_up = b
             .handle(Event::LinkUp {
                 link: LINK,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("LinkUp B");
         let a_fp = fingerprint_frame(&a_up, LINK);
@@ -792,29 +791,44 @@ fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count(
     let a_up = a
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp A");
     let b_up = b
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp B");
     let a_fp = fingerprint_frame(&a_up, LINK);
     let b_fp = fingerprint_frame(&b_up, LINK);
     assert_eq!(
-        deliver(&mut b, CLOSED, NodeId(author.public_key().0), a_fp.clone()),
+        without_sync(deliver(
+            &mut b,
+            CLOSED,
+            NodeId(author.public_key().0),
+            a_fp.clone()
+        )),
         Output::default()
     );
 
     // Les deux nœuds sortent normalement d'amorçage.
     assert_eq!(
-        deliver(&mut a, LINK, NodeId(peer.public_key().0), b_fp.clone()),
+        without_sync(deliver(
+            &mut a,
+            LINK,
+            NodeId(peer.public_key().0),
+            b_fp.clone()
+        )),
         Output::default()
     );
     assert_eq!(
-        deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone()),
+        without_sync(deliver(
+            &mut b,
+            LINK,
+            NodeId(author.public_key().0),
+            a_fp.clone()
+        )),
         Output::default()
     );
 
@@ -853,12 +867,17 @@ fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count(
     let b_reup = b
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let _ = fingerprint_frame(&b_reup, LINK);
     assert_eq!(
-        deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone()),
+        without_sync(deliver(
+            &mut b,
+            LINK,
+            NodeId(author.public_key().0),
+            a_fp.clone()
+        )),
         Output::default()
     );
     let after_reset = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp);
@@ -913,6 +932,23 @@ impl mx_ports::Store for NoScanStore {
 
     fn missing_parents(&self) -> Result<Vec<mx_core::OpId>, mx_ports::StoreError> {
         self.inner.missing_parents()
+    }
+
+    fn sync_keys_by_priority(
+        &self,
+        priority: Priority,
+        after: Option<&mx_ports::SyncKey>,
+        limit: usize,
+    ) -> Result<Vec<mx_ports::SyncKey>, mx_ports::StoreError> {
+        self.inner.sync_keys_by_priority(priority, after, limit)
+    }
+
+    fn sync_digest(
+        &self,
+        range: mx_ports::SyncRange,
+        priority: Priority,
+    ) -> Result<mx_ports::SyncDigest, mx_ports::StoreError> {
+        self.inner.sync_digest(range, priority)
     }
 
     fn sync_keys(
@@ -1016,7 +1052,7 @@ fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
                 from: CLOSED,
                 peer: NodeId([0; 32]),
                 frame,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("ingestion _mx");
         assert!(matches!(
@@ -1041,7 +1077,7 @@ fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
                 from: CLOSED,
                 peer: NodeId([0; 32]),
                 frame,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("ingestion applicative");
         assert!(matches!(
@@ -1054,7 +1090,7 @@ fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
     let other_up = other
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let other_fp = fingerprint_frame(&other_up, LINK);
@@ -1062,7 +1098,7 @@ fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let _ = fingerprint_frame(&up, LINK);
@@ -1073,7 +1109,7 @@ fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
             from: LINK,
             peer: NodeId(peer.public_key().0),
             frame: other_fp.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("la synchronisation _mx ne doit pas scanner tout le journal");
     let gets_during_bootstrap = gets.get();
@@ -1104,7 +1140,7 @@ fn divergent_fingerprint_syncs_mx_without_scanning_application_operations() {
             from: LINK,
             peer: NodeId(peer.public_key().0),
             frame: other_fp,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("la réponse après amorçage ne doit pas scanner tout le journal");
     assert!(
@@ -1163,7 +1199,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
                 from: CLOSED,
                 peer: NodeId([0; 32]),
                 frame,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("ingestion");
         assert!(matches!(
@@ -1193,7 +1229,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
             from: CLOSED,
             peer: NodeId([0; 32]),
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("ingestion");
 
@@ -1201,7 +1237,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
     let other_up = other
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let other_fp = fingerprint_frame(&other_up, LINK);
@@ -1209,7 +1245,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let _ = fingerprint_frame(&up, LINK);
@@ -1222,7 +1258,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
                 priority: Priority::Flash,
                 payload: set(&[7]),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("état local");
     let [Ingestion::Inserted(state_id)] = state_written.ingestions.as_slice() else {
@@ -1238,7 +1274,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
                 priority: Priority::Flash,
                 payload: held_mx_draft.payload().to_vec(),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("enrôlement local");
     let [Ingestion::Inserted(held_mx_id)] = held_mx_written.ingestions.as_slice() else {
@@ -1252,7 +1288,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
             from: LINK,
             peer: NodeId(peer.public_key().0),
             frame: other_fp,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("divergence");
     let first_ops: Vec<_> = {
@@ -1282,8 +1318,7 @@ fn registry_sync_enqueues_bounded_batches_across_ticks_before_held_traffic() {
         }
         let ticked = engine
             .handle(Event::Tick {
-                now: UnixMillis(NOW.0 + step),
-                monotonic: Millis(NOW.0 + step),
+                now: HostTime::new(UnixMillis(NOW.0 + step), Millis(NOW.0 + step)),
             })
             .expect("tic");
         let batch: Vec<_> = {
@@ -1369,7 +1404,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
                 from: CLOSED,
                 peer: NodeId([0; 32]),
                 frame,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("ingestion");
         assert!(matches!(
@@ -1382,7 +1417,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
     let other_up = other
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let other_fp = fingerprint_frame(&other_up, LINK);
@@ -1390,7 +1425,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
     let up = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let _ = fingerprint_frame(&up, LINK);
@@ -1400,7 +1435,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
             from: LINK,
             peer: NodeId(peer.public_key().0),
             frame: other_fp.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("premier lot");
     assert_eq!(engine.next_deadline(), Some(NOW));
@@ -1411,7 +1446,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
             from: LINK,
             peer: NodeId(peer.public_key().0),
             frame: other_fp.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("empreinte en cours");
     assert_eq!(send_frames(&mid_retry).len(), 1);
@@ -1440,8 +1475,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
         }
         let ticked = engine
             .handle(Event::Tick {
-                now: UnixMillis(NOW.0 + step),
-                monotonic: Millis(NOW.0 + step),
+                now: HostTime::new(UnixMillis(NOW.0 + step), Millis(NOW.0 + step)),
             })
             .expect("tic");
         let observer = Observer {
@@ -1470,13 +1504,13 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
     let _ = engine
         .handle(Event::LinkUp {
             link: LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp");
     let _ = engine
         .handle(Event::LinkUp {
             link: OTHER_LINK,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("LinkUp OTHER");
     let _ = engine
@@ -1484,7 +1518,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
             from: LINK,
             peer: NodeId(peer.public_key().0),
             frame: other_fp,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("reprise");
     engine
@@ -1503,8 +1537,7 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
     assert_eq!(engine.next_deadline(), None);
     let after_down = engine
         .handle(Event::Tick {
-            now: UnixMillis(NOW.0 + 10),
-            monotonic: Millis(NOW.0 + 10),
+            now: HostTime::new(UnixMillis(NOW.0 + 10), Millis(NOW.0 + 10)),
         })
         .expect("tic après coupure");
     assert!(send_frames(&after_down).is_empty());

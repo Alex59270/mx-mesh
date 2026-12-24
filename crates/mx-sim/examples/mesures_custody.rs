@@ -10,12 +10,17 @@ use mx_core::{EntityName, Hlc, NodeId, OpId, Operation, Priority, PublicKey, Uni
 use mx_crypto::{open, seal, Ed25519Signer};
 use mx_custody::{GuardFactor, StaticPolicy};
 use mx_engine::{
-    decode_frame, Action, Engine, EngineConfig, Event, FrameBody, Ingestion, LinkId, Output,
+    decode_frame, Action, Engine, EngineConfig, Event, FrameBody, HostTime, Ingestion, LinkId,
+    Output,
 };
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_registry::Registry;
 use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
+
+fn host(now: UnixMillis) -> HostTime {
+    HostTime::new(now, mx_core::Millis(now.0))
+}
 
 const BUDGET: usize = 200;
 const BASE_HLC: u64 = 0x019b_76da_a800_0000;
@@ -76,7 +81,7 @@ fn node(seed: [u8; 32], guardians: &[PublicKey], registry: Registry, links: &[Li
         engine
             .handle(Event::LinkUp {
                 link: *link,
-                now: NOW,
+                now: host(NOW),
             })
             .expect("LinkUp");
     }
@@ -97,7 +102,7 @@ fn write_state(engine: &mut Node, seed: u64, index: usize) -> OpId {
                 priority: Priority::Routine,
                 payload: Vec::new(),
             },
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture locale");
     match output.ingestions.as_slice() {
@@ -118,7 +123,7 @@ fn deliver(
             from,
             peer,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     for action in output.actions {
@@ -136,10 +141,7 @@ fn tick_guardian(
     secured: &mut BTreeSet<OpId>,
 ) -> usize {
     let output = guardian
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
+        .handle(Event::Tick { now: host(NOW) })
         .expect("Tick");
     collect_guardian_acks(output, author, author_link, guardian_key, secured)
 }
@@ -190,12 +192,7 @@ fn measure_seed(seed: u64) -> (usize, usize) {
             expected.insert(write_state(&mut author, seed, written));
             written += 1;
         }
-        let output = author
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: mx_core::Millis(NOW.0),
-            })
-            .expect("Tick");
+        let output = author.handle(Event::Tick { now: host(NOW) }).expect("Tick");
         for action in output.actions {
             let Action::Send { to, frame } = action else {
                 continue;
@@ -206,7 +203,7 @@ fn measure_seed(seed: u64) -> (usize, usize) {
                         from: link1,
                         peer: NodeId(author_key.0),
                         frame: frame.clone(),
-                        now: NOW,
+                        now: host(NOW),
                     })
                     .expect("réception G1");
                 ack_bytes = ack_bytes.saturating_add(collect_guardian_acks(
@@ -222,7 +219,7 @@ fn measure_seed(seed: u64) -> (usize, usize) {
                         from: link1,
                         peer: NodeId(author_key.0),
                         frame,
-                        now: NOW,
+                        now: host(NOW),
                     })
                     .expect("réception G2");
                 ack_bytes = ack_bytes.saturating_add(collect_guardian_acks(

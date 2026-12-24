@@ -32,7 +32,7 @@ use mx_crypto::{
 };
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, Engine, EngineConfig, Event,
-    FrameBody, Ingestion, LinkId, DEFAULT_NAME_DICTIONARY_CAPACITY,
+    FrameBody, HostTime, Ingestion, LinkId, DEFAULT_NAME_DICTIONARY_CAPACITY,
 };
 use mx_ports::{Frame, Signer, Store};
 use mx_registry::Registry;
@@ -40,6 +40,10 @@ use mx_store_mem::MemStore;
 
 #[path = "../../mx-crypto/benches/stats.rs"]
 mod stats;
+
+fn host(now: UnixMillis) -> HostTime {
+    HostTime::new(now, mx_core::Millis(now.0))
+}
 
 const FIRST_SEED: u8 = 0x07;
 const ADMIN_SEED: [u8; 32] = [0xa1; 32];
@@ -198,7 +202,7 @@ fn events(fixture: &Fixture) -> Vec<Event> {
             peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: frame.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .collect()
 }
@@ -665,7 +669,7 @@ fn new_prefilled_engine(fixture: &Form3Fixture) -> Engine<MemStore, Ed25519Signe
             peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: fixture.warmup_frame.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("moteur amorce");
     assert!(
@@ -691,7 +695,7 @@ fn check_inserted_form3(fixture: &Form3Fixture) {
                 peer: mx_core::NodeId([0; 32]),
                 from: LINK,
                 frame: frame.clone(),
-                now: NOW,
+                now: host(NOW),
             })
             .expect("moteur forme 3");
         for ingestion in output.ingestions {
@@ -751,7 +755,7 @@ fn run_form3(runs: usize, measures: usize) {
                 peer: mx_core::NodeId([0; 32]),
                 from: LINK,
                 frame: frame.clone(),
-                now: NOW,
+                now: host(NOW),
             })
             .collect();
         let engine_multi_times: Vec<Duration> = events_multi
@@ -777,7 +781,7 @@ fn run_form3(runs: usize, measures: usize) {
                 peer: mx_core::NodeId([0; 32]),
                 from: LINK,
                 frame: frame.clone(),
-                now: NOW,
+                now: host(NOW),
             })
             .collect();
         let engine_single_times: Vec<Duration> = events_single

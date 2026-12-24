@@ -9,8 +9,8 @@ use mx_ports::{Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, open_link, read_sent_all, registry_enrolling, sealed, set, signer, Observer,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, obs_at, open_link, read_sent_all, registry_enrolling, sealed, set, signer,
+    Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -78,23 +78,18 @@ fn two_local_writes_of_different_priority_are_sent_in_priority_order() {
     let routine = engine
         .handle(Event::LocalWrite {
             write: obs_write("/t1/c42/obs/track/aaaa", Priority::Routine, 1),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture Routine");
     actions.extend(routine.actions);
     let flash = engine
         .handle(Event::LocalWrite {
             write: obs_write("/t1/c42/obs/track/bbbb", Priority::Flash, 2),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture Flash");
     actions.extend(flash.actions);
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     actions.extend(tick.actions);
     let output = Output {
         actions,
@@ -114,23 +109,18 @@ fn a_flash_state_write_promotes_its_queued_parent_before_itself() {
     let parent = engine
         .handle(Event::LocalWrite {
             write: state_write(Priority::Routine, 1),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture Routine");
     actions.extend(parent.actions);
     let child = engine
         .handle(Event::LocalWrite {
             write: state_write(Priority::Flash, 2),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture Flash");
     actions.extend(child.actions);
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     actions.extend(tick.actions);
     let output = Output {
         actions,
@@ -191,7 +181,7 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
             peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: composite(&[other_frame, second_frame]),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception composite");
     assert!(matches!(
@@ -214,7 +204,7 @@ fn an_unresolved_element_of_a_composite_frame_is_kept_alone_and_admitted_once_re
             peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: first_frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("résolution");
     assert!(resolved
@@ -248,21 +238,16 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
     sender
         .handle(Event::LocalWrite {
             write: first,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("première écriture");
     sender
         .handle(Event::LocalWrite {
             write: second,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("seconde écriture");
-    let tick = sender
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = sender.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     let frames: Vec<_> = tick
         .actions
         .iter()
@@ -295,7 +280,7 @@ fn a_composite_frame_with_two_operations_is_received_and_published_in_order() {
             peer: mx_core::NodeId([0; 32]),
             from: LINK,
             frame: frame.clone(),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception composite");
     assert_eq!(output.ingestions.len(), 2);

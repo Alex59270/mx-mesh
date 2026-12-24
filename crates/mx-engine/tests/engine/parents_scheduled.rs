@@ -1,7 +1,9 @@
 use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
-use mx_core::{EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, UnixMillis, VerifiedOp};
+use mx_core::{
+    EntityName, Hlc, Millis, OpId, Operation, ParentPrefix, Priority, UnixMillis, VerifiedOp,
+};
 use mx_crypto::{compress, op_id, open, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
@@ -12,8 +14,8 @@ use mx_ports::{Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, Observer,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, open_link, open_link_at, read_sent_all, registry_enrolling, sealed, set, signer,
+    Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -75,18 +77,13 @@ fn deliver(engine: &mut TestEngine, from: LinkId, frame: Frame, now: UnixMillis)
             from,
             peer: mx_core::NodeId([0; 32]),
             frame,
-            now,
+            now: host(now),
         })
         .expect("réception")
 }
 
 fn tick(engine: &mut TestEngine, now: UnixMillis) -> Output {
-    engine
-        .handle(Event::Tick {
-            now,
-            monotonic: mx_core::Millis(now.0),
-        })
-        .expect("tic")
+    engine.handle(Event::Tick { now: host(now) }).expect("tic")
 }
 
 fn sends_to(output: &Output, link: LinkId) -> Vec<Frame> {
@@ -121,6 +118,7 @@ fn request_sequences(frames: &[Frame]) -> Vec<Vec<ParentPrefix>> {
 
 fn engine_with_links(configure: impl FnOnce(&mut EngineConfig), links: &[LinkId]) -> TestEngine {
     let mut config = EngineConfig::default();
+    config.sync_period = Millis(u64::MAX);
     configure(&mut config);
     let mut engine = Engine::with_access(
         MemStore::new(),
@@ -438,7 +436,12 @@ fn without_any_open_link_no_retry_or_failure_is_counted_until_a_link_opens() {
     let output = tick(&mut engine, UnixMillis(due));
     assert!(output.actions.is_empty());
     assert_eq!(engine.abandoned(), 0);
-    open_link(&mut engine, FIRST);
+    open_link_at(
+        &mut engine,
+        FIRST,
+        mx_core::NodeId([0; 32]),
+        UnixMillis(due),
+    );
     let due = engine.next_deadline().expect("échéance").0;
     let output = tick(&mut engine, UnixMillis(due));
     assert_eq!(

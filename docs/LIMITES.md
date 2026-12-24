@@ -594,10 +594,15 @@ horloge en retard perdent les arbitrages LWW sur `obs` et peuvent porter un HLC 
 horizon de révocation choisi sur l'horloge de l'administrateur (d'où la recommandation de calibrer
 l'horizon sur le dernier HLC observé de la clé). (2) Les capteurs LoRaWAN SF9–SF12 et 802.15.4 pur
 sont hors périmètre v1 (voie v2 ou fragmentation sous AEAD côté transport). (3) Deux cas ne sont
-pas couverts par le garde-fou d'horloge (D-185) : un démarrage direct dans le futur, que ni le
-plancher ni le monotone ne détectent, et un saut de l'horloge murale suivi d'un événement daté
-avant le `Tick` suivant, dont l'écriture porte l'heure sautée (les événements datés porteront le
-temps monotone, dans un ticket séparé). **Statut (D-180, D-182, 2026-12-22) : acceptée en v1.**
+pas couverts par le garde-fou d'horloge (D-185, D-187) : un démarrage direct dans le futur, que ni
+le plancher ni le monotone ne détectent, et un saut en avant de l'horloge murale survenu pendant un
+*holdover* de démarrage (`BelowFloor`) : il n'émet aucun nouveau défaut, et l'horloge stable
+au-dessus du plancher suffit pour en sortir, sur l'heure sautée, qu'aucun contrôle ne confronte
+alors au temps monotone ; l'HLC local suit cette heure et reste monotone. (4) L'échéance des
+réconciliations périodiques est datée en temps Unix (D-189) : après une correction de l'heure vers
+le passé, une session notée dans le futur est traitée comme échue, donc la période repart de
+l'heure corrigée ; sans cela le lien resterait muet jusqu'au `LinkUp` suivant. **Statut (D-180,
+D-182, 2026-12-22) : acceptée en v1.**
 
 ## L-23 : le pilote de `NaiveHeads` ne plafonne pas les identifiants demandés (D-188)
 

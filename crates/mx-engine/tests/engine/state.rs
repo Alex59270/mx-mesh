@@ -9,8 +9,8 @@ use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, state_at, stored,
-    stored_ops, FlakyStore, Observer, REFERENCE_HLC, REFERENCE_SEED,
+    host, name, open_link, read_sent_all, registry_enrolling, sealed, set, signer, state_at,
+    stored, stored_ops, FlakyStore, Observer, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -46,15 +46,10 @@ fn write(engine: &mut TestEngine, payload: u8) -> Output {
     let mut output = engine
         .handle(Event::LocalWrite {
             write: state_write(payload),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("écriture");
-    let tick = engine
-        .handle(Event::Tick {
-            now: NOW,
-            monotonic: mx_core::Millis(NOW.0),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     output
@@ -70,7 +65,7 @@ fn receive(engine: &mut TestEngine, op: &Operation) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
             frame: frame_of(op),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -268,7 +263,7 @@ fn a_cascade_beyond_the_frame_budget_stores_nothing() {
     }
     let result = engine.handle(Event::LocalWrite {
         write: state_write(1),
-        now: NOW,
+        now: host(NOW),
     });
     assert!(matches!(
         result,
@@ -290,7 +285,7 @@ fn a_state_write_whose_insertion_fails_reports_the_store_error() {
     );
     let result = engine.handle(Event::LocalWrite {
         write: state_write(1),
-        now: NOW,
+        now: host(NOW),
     });
     assert!(matches!(result, Err(EngineError::Store(_))));
 }
@@ -304,7 +299,7 @@ fn an_order_write_is_still_refused() {
             priority: Priority::Routine,
             payload: Vec::new(),
         },
-        now: NOW,
+        now: host(NOW),
     });
     assert_eq!(result, Err(EngineError::UnsupportedClass(DataClass::Order)));
     assert_eq!(stored(engine.store()), 0);

@@ -139,6 +139,9 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `parents_failover_after` | 3 | 3 |
 | `leaf` | `false` | `true` |
 | `max_heads_per_author` | 16 | 8 |
+| `sync_period` | 30 s | 120 s |
+| `sync_period_max` | 1 h | 1 h |
+| `sync_messages_per_tick` | 16 | 4 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -146,6 +149,19 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
   `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
   demande de parents ne dépensent rien.
+- **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
+  le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
+  ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
+  `sync_period` sur chaque lien, au `Tick` ou à la trame qui suit l'échéance ; `next_deadline`
+  ne l'annonce pas, donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`.
+  `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
+  deux `Tick` (l'excédent est ignoré). Une opération qui dépasse le budget du lien n'est pas
+  envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
+  d'utile alors que les ensembles diffèrent double la période du lien, jusqu'à `sync_period_max` ;
+  elle revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle
+  (D-189) ; une session datée après l'heure courante (heure corrigée vers le passé) est échue.
+  `reconcile = false` coupe tout cela.
+  `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveHeads`).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
   (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la
   synchronisation `_mx` à l'amorçage) pour les opérations des autres. Il continue d'émettre
@@ -332,6 +348,35 @@ rappeler au plus tard. mx ne crée aucun fil d'exécution en mode A.
 ```rust
 node.run().await?; // jusqu'à node.shutdown()
 ```
+
+### Horloge de l'hôte et `Action::ClockFault` (D-182, D-185, D-187)
+
+Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `Tick`) porte un `HostTime` : le
+temps Unix et le temps monotone, lus ensemble au même instant. Le moteur compare l'un à l'autre à
+chaque événement, avant de dater quoi que ce soit.
+
+Le temps monotone doit **continuer pendant la veille** : sous Linux `CLOCK_BOOTTIME`, pas
+`CLOCK_MONOTONIC`. Sinon une veille d'une heure ressemble à un saut d'une heure de l'horloge
+murale, et le nœud reste en *holdover* avec une heure de retard.
+
+Un défaut n'arrête rien et ne rejette rien : le nœud reste disponible. Pendant un *holdover*, il
+date ses opérations de l'heure dérivée du temps monotone, pas de l'horloge murale. Si l'événement
+qui constate le défaut échoue (`Err` de `Engine::handle`), le défaut n'est pas perdu : il sort en
+tête des actions de la prochaine réussite, une seule fois ; le moteur en retient 4 au plus
+(`MAX_PENDING_CLOCK_FAULTS`), les plus anciens étant oubliés.
+
+| `Action::ClockFault` | Sens | Quoi faire |
+|---|---|---|
+| `BelowFloor` | au premier événement daté, l'horloge murale est sous le plancher (date de construction, ou HLC de la dernière opération signée par ce nœud) : RTC remis à zéro | corriger l'heure (NTP, GPS), puis `confirm_wall_clock` |
+| `Jump` | l'horloge murale a sauté, en avant ou en arrière, de plus de `jump_tolerance` (1 s par défaut) plus un millième du temps écoulé | si c'était transitoire, rien : le nœud sort seul du *holdover* quand l'horloge murale revient au temps dérivé pendant `holdover_exit_ticks` `Tick` consécutifs ; si l'hôte l'a corrigée, `confirm_wall_clock` |
+| `LocalLate`, `LocalEarly` | au moins deux pairs autorisés et concordants datent leurs opérations (ou leurs accusés de garde) très loin de l'heure locale : l'horloge locale retarde ou avance d'environ `offset_ms` | corriger l'heure de l'hôte ; pas de *holdover*, le diagnostic se réarme après `confirm_wall_clock` ou à l'expiration des preuves |
+
+**Quand appeler `Engine::confirm_wall_clock(HostTime)`** : après une correction NTP ou GPS de plus
+de `jump_tolerance`, ou pour sortir d'un *holdover* de démarrage, une fois l'heure murale jugée
+fiable. Sans cet appel, un nœud dont l'horloge a été corrigée ne sort plus seul du *holdover*, parce
+qu'elle ne suit plus le temps dérivé. Lisez le temps Unix et le temps monotone en même temps. La
+confirmation vaut dans les deux sens, y compris une heure antérieure à l'HLC local : l'HLC reste
+monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de pairs retenues.
 
 ## 8. Noms et contenus
 

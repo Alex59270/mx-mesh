@@ -9,8 +9,8 @@ use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
 use crate::support::{
-    enrolment_op_by, name, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored,
-    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op_by, host, name, obs_at, open_link, registry_enrolling, sealed, signer, state_at,
+    stored, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -45,7 +45,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
             peer: NodeId([0; 32]),
             from: FROM,
             frame: encode_envelope_frame(&sealed(op, seed), 400).expect("tient"),
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
 }
@@ -164,7 +164,7 @@ fn the_head_beyond_the_ceiling_is_refused_not_stored_and_not_relayed() {
             peer: NodeId([0; 32]),
             from: FROM,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     assert!(

@@ -11,9 +11,9 @@ use mx_registry::RegistryError;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, enrolment_op_by, enrolment_op_with_expiry, obs_at, open_link, registry_enrolling,
-    registry_enrolling_with_expiry, revocation_op, sealed, signer, stored, ADMIN_SEED,
-    REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
+    enrolment_op, enrolment_op_by, enrolment_op_with_expiry, host, obs_at, open_link,
+    registry_enrolling, registry_enrolling_with_expiry, revocation_op, sealed, signer, stored,
+    ADMIN_SEED, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -41,7 +41,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: UnixMillis(REFERENCE_MS),
+            now: host(UnixMillis(REFERENCE_MS)),
         })
         .expect("réception")
 }
@@ -264,11 +264,11 @@ fn enrolment_write(target: &mx_core::PublicKey) -> LocalWrite {
 
 fn local_write(engine: &mut TestEngine, write: LocalWrite) -> Result<Output, EngineError> {
     let now = UnixMillis(REFERENCE_MS);
-    let mut output = engine.handle(Event::LocalWrite { write, now })?;
-    let tick = engine.handle(Event::Tick {
-        now,
-        monotonic: mx_core::Millis(now.0),
+    let mut output = engine.handle(Event::LocalWrite {
+        write,
+        now: host(now),
     })?;
+    let tick = engine.handle(Event::Tick { now: host(now) })?;
     output.actions.extend(tick.actions);
     output.ingestions.extend(tick.ingestions);
     Ok(output)
@@ -377,7 +377,7 @@ fn a_revocation_by_an_administrator_is_sent_in_form_3_within_200_bytes_and_admit
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame: frame.clone(),
-            now: UnixMillis(REFERENCE_MS),
+            now: host(UnixMillis(REFERENCE_MS)),
         })
         .expect("réception de la révocation");
     assert!(delivered.actions.is_empty());
@@ -435,7 +435,7 @@ fn more_than_three_concurrent_writes_on_a_registry_entity_never_fold_heads_and_c
                 peer: mx_core::NodeId([0; 32]),
                 from: FROM,
                 frame: frame.clone(),
-                now: UnixMillis(REFERENCE_MS),
+                now: host(UnixMillis(REFERENCE_MS)),
             })
             .expect("réception chez le voisin");
         assert!(matches!(
@@ -469,7 +469,7 @@ fn an_anchor_op_outside_mx_in_form_3_is_refused_as_unauthorized_not_held() {
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: UnixMillis(REFERENCE_MS),
+            now: host(UnixMillis(REFERENCE_MS)),
         })
         .expect("réception");
     assert_eq!(
@@ -496,7 +496,7 @@ fn a_parents_request_for_a_registry_op_is_answered_in_form_3() {
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: UnixMillis(REFERENCE_MS),
+            now: host(UnixMillis(REFERENCE_MS)),
         })
         .expect("réception");
     let [Action::Send { to, frame }] = output.actions.as_slice() else {

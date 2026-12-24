@@ -13,8 +13,8 @@ use mx_store_mem::MemStore;
 
 use crate::hex::block;
 use crate::support::{
-    name, obs_at, open_link, reference_obs, registry_enrolling, sealed, signer, stored, FlakyStore,
-    REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
+    host, name, obs_at, open_link, reference_obs, registry_enrolling, sealed, signer, stored,
+    FlakyStore, REFERENCE_HLC, REFERENCE_NAME, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -41,7 +41,7 @@ fn receive(engine: &mut TestEngine, frame: Frame, now_ms: u64) -> Output {
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: UnixMillis(now_ms),
+            now: host(UnixMillis(now_ms)),
         })
         .expect("réception")
 }
@@ -283,7 +283,7 @@ fn a_local_write_after_a_reception_gets_an_hlc_above_the_received_one() {
                 priority: Priority::Routine,
                 payload: vec![9],
             },
-            now: UnixMillis(REFERENCE_MS),
+            now: host(UnixMillis(REFERENCE_MS)),
         })
         .expect("écriture");
     assert!(matches!(
@@ -313,7 +313,7 @@ fn a_refused_frame_does_not_move_the_local_clock() {
                 priority: Priority::Routine,
                 payload: vec![9],
             },
-            now: UnixMillis(REFERENCE_MS),
+            now: host(UnixMillis(REFERENCE_MS)),
         })
         .expect("écriture");
     assert!(matches!(
@@ -343,7 +343,7 @@ fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
         peer: mx_core::NodeId([0; 32]),
         from: FROM,
         frame: frame_of(&ahead, REFERENCE_SEED),
-        now: UnixMillis(REFERENCE_MS),
+        now: host(UnixMillis(REFERENCE_MS)),
     });
     assert!(matches!(failed, Err(mx_engine::EngineError::Store(_))));
     fail.set(false);
@@ -354,7 +354,7 @@ fn a_reception_whose_insertion_fails_does_not_move_the_local_clock() {
                 priority: Priority::Routine,
                 payload: vec![9],
             },
-            now: UnixMillis(REFERENCE_MS),
+            now: host(UnixMillis(REFERENCE_MS)),
         })
         .expect("écriture");
     assert!(matches!(

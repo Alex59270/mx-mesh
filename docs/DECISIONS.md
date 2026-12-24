@@ -4275,7 +4275,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184 et D-185
+  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185 et D-187
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
   rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
   les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
@@ -4418,6 +4418,46 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
   500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.
 
+## D-187 : le garde-fou d'horloge contrôle chaque événement daté, `HostTime` les date (#378)
+
+- **Statut** : acceptée (2026-12-23, relecture de #376, choix de l'utilisateur) ; précise D-182 et
+  D-185
+- **Contexte** : D-182 ne compare l'horloge murale au temps monotone qu'au `Tick`. Une écriture
+  faite après un saut et avant le `Tick` suivant était datée de l'heure sautée (reproduit avec un
+  saut vers 2099) ; l'HLC étant monotone, une seule écriture suffit à bloquer durablement
+  l'horloge du nœud.
+- **Décision** :
+  - `Event::LocalWrite`, `Event::FrameReceived`, `Event::LinkUp` et `Event::Tick` portent le même
+    type `HostTime` : le temps Unix et le temps monotone, lus ensemble. Le moteur contrôle le saut
+    à chaque événement daté, avant de dater quoi que ce soit, et émet `Action::ClockFault` en tête
+    de la sortie de cet événement ; `LinkDown` ne porte aucun temps. `Engine::confirm_wall_clock`
+    prend lui aussi un `HostTime` ;
+  - le contrôle est le même pour tous les événements : tolérance de `jump_tolerance` plus un
+    millième du temps écoulé depuis la dernière référence saine, temps monotone ramené à son
+    dernier maximum, un défaut par entrée en *holdover*. Le plancher de démarrage se vérifie au
+    premier événement daté, quel qu'il soit ;
+  - la sortie du *holdover* n'avance qu'au `Tick` (`holdover_exit_ticks`) : plusieurs trames reçues
+    au même instant ne prouvent pas que l'horloge murale a repris sa marche ; en *holdover*, un
+    événement autre que `Tick` ne renouvelle pas la référence de stabilité, pour qu'un saut survenu
+    avant lui reste visible au `Tick` suivant ;
+  - un défaut constaté sur un événement dont le traitement échoue (`Err`, panne du stockage)
+    n'est pas perdu : le moteur le retient et le rend en tête des actions de la prochaine sortie
+    réussie, une seule fois, avant le défaut de cet événement. Il en retient 4 au plus
+    (`MAX_PENDING_CLOCK_FAULTS`) ; au-delà, les plus anciens sont oubliés, parce que le dernier
+    décrit l'état courant de l'horloge et qu'un défaut n'est émis qu'une fois par entrée en
+    *holdover* ;
+  - l'hôte fournit un temps monotone qui continue pendant la veille (sous Linux
+    `CLOCK_BOOTTIME`) ; `docs/INTEGRATION.md` dit quoi faire de chaque `Action::ClockFault` et
+    quand appeler `Engine::confirm_wall_clock`.
+- **Alternatives écartées** : deux champs `now` et `monotonic` sur chaque variante (chaque ajout
+  futur d'une lecture d'horloge retoucherait tous les appels) ; compter tous les événements dans la
+  sortie du *holdover* (un paquet de trames au même instant suffirait à en sortir) ; ne rien changer
+  au `Tick` seul (une écriture entre deux `Tick` date de l'heure sautée).
+- **Conséquences** : `Event` et `confirm_wall_clock` changent de signature (les appelants de
+  `mx-sim`, des benchmarks, des exemples et de `tools/mesure-mcu` suivent) ; `GLOSSARY.md` ajoute
+  *Instant de l'hôte* ; `docs/LIMITES.md` (L-22) retire le saut suivi d'un événement daté et cite
+  le saut survenu pendant un *holdover* de démarrage.
+
 ## D-188 : `NaiveHeads` échange les têtes ; l'envoi de tous les identifiants devient `NaiveIds` (#374)
 
 - **Statut** : acceptée (2026-12-23, cadrage de #374 puis découpe en trois PR, choix de
@@ -4459,3 +4499,38 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   plafond sur les identifiants qu'il demande, ce qui est acceptable pour une ligne de base de mesure
   non câblée dans `mx-engine`. Une opération `Flash` sous un descendant d'une autre priorité voyage
   dans la passe de ce descendant.
+
+## D-189 : espacer les réconciliations vaines (#370)
+
+- **Statut** : acceptée (2026-12-23, revue des décisions T6, choix de l'utilisateur) ; précise
+  D-181 et D-183
+- **Contexte** : mesuré sur `mx-sync` seul (5 000 opérations communes, trames de 200 o), un écart
+  qui ne peut pas se résorber (opération révoquée, refusée ou trop grande pour le lien) coûte
+  3 538 o par session pour 1 opération et 16 924 o pour 10, à chaque période de 30 s ; un lien à
+  1 kbit/s ne passe que 3 750 o en 30 s.
+- **Décision** :
+  - une session est **vaine** quand elle est terminée (un message du pair n'appelle plus de
+    réponse), que les ensembles ont différé (opérations à envoyer ou à demander) et que le lien n'a
+    ni mis une opération en file d'envoi ni vu d'opération nouvelle s'insérer depuis son ouverture ;
+  - à l'ouverture suivante, la période du lien double si la précédente était vaine, jusqu'à
+    `EngineConfig::sync_period_max` (1 h par défaut) ; un plafond inférieur à `sync_period` la
+    laisse inchangée ;
+  - la période revient à `sync_period` sur `LinkUp` et dès qu'une opération nouvelle est insérée
+    (écriture locale ou reçue), sur tous les liens ;
+  - une session interrompue (message perdu) n'est jamais terminée : la période ne s'allonge pas ;
+  - le moteur ne voit ni le rôle ni l'identifiant de session : une session ouverte par le pair sur
+    le même lien est comptée avec la nôtre. Une fin de session du pair peut donc en masquer
+    l'interruption de la nôtre ; l'effet est un doublement tardif, jamais un trafic plus dense.
+  - toute opération mise en file d'envoi rend la session utile, même si le pair la refuse ensuite
+    (signature, droits, horloge) : un écart « refusé » côté émetteur n'espace donc jamais ; seule
+    la vue du côté qui ne reçoit rien (opération à demander, jamais insérée) double sa période.
+    Limite assumée, comportement inchangé.
+  - l'échéance est datée en temps Unix : une ouverture notée après l'instant courant (heure corrigée
+    vers le passé, `confirm_wall_clock`) est traitée comme échue ; pas de bascule vers le temps
+    monotone (hors périmètre).
+- **Alternatives écartées** : jugement à la fin de la session (une demande d'opérations n'a de
+  réponse qu'après elle) ; arrêt définitif des réconciliations d'un lien (une écriture ou une
+  reconnexion doit les rouvrir) ; période fixe plus longue (pénalise les liens sains).
+- **Conséquences** : un écart irrésoluble coûte une session de plus avant que la période double ;
+  sur une heure, deux nœuds dont l'un détient une opération révoquée échangent 56 messages `06`
+  au lieu de 968 (test `reconcile`).

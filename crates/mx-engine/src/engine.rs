@@ -19,15 +19,16 @@ use mx_crypto::{
 use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
 use mx_ports::{
-    AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing, Scheduler,
-    Signer, Store, StoreError,
+    AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing,
+    ReconcileError, Reconciler, Scheduler, Signer, Store, StoreError,
 };
 use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
+use mx_sync::RangeReconciler;
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
-use crate::clock_guard::{ClockFault, ClockGuard, ClockGuardConfig};
+use crate::clock_guard::{ClockFault, ClockGuard, ClockGuardConfig, HostTime};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
 use crate::frame::{
@@ -42,6 +43,9 @@ use crate::parents::{
 };
 use crate::pending::Pending;
 use crate::resolver::EngineResolver;
+use sync::SyncSchedule;
+
+mod sync;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
 /// identifiant à une instance de `Transport`.
@@ -85,6 +89,19 @@ pub const DEFAULT_PARENTS_ANSWER_CAPACITY: NonZeroUsize = match NonZeroUsize::ne
     None => NonZeroUsize::MIN,
 };
 
+/// Messages de réconciliation qu'un lien peut faire traiter par `Tick` avant que l'excédent soit
+/// ignoré.
+pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(16) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
+/// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
+pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
+
+/// Plafond de la période d'un lien dont les réconciliations restent vaines (une heure).
+pub const DEFAULT_SYNC_PERIOD_MAX: Millis = Millis(3_600_000);
+
 /// Nombre de relances d'une demande de parents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryLimit(pub u32);
@@ -114,6 +131,9 @@ pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
 /// Durée par défaut sans opération reçue ni écrite au bout de laquelle une entité est marquée
 /// inactive dans le dictionnaire de noms (5 minutes).
 pub const DEFAULT_ENTITY_INACTIVITY: Millis = Millis(300_000);
+
+/// Défauts d'horloge retenus quand les événements qui les ont constatés échouent : 4.
+pub const MAX_PENDING_CLOCK_FAULTS: usize = 4;
 
 /// Avance maximale, en millisecondes, de l'HLC d'une `obs` reçue sur le temps de l'événement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -248,6 +268,23 @@ pub struct EngineConfig {
     /// Garde-fou de l'horloge physique locale : plancher au démarrage, *holdover* et quorum de
     /// pairs.
     pub clock_guard: ClockGuardConfig,
+    /// Réconciliation avec les voisins par le `Reconciler` : ouverte à l'ouverture des liens et
+    /// périodiquement, et répondue quand le voisin l'ouvre. `false` : aucun message de
+    /// réconciliation n'est émis et ceux qui arrivent sont ignorés.
+    pub reconcile: bool,
+    /// Délai entre deux réconciliations ouvertes par ce nœud sur un même lien, à partir de
+    /// l'ouverture de la précédente. Elles partent au `Tick` ou à la trame suivant l'échéance :
+    /// [`Engine::next_deadline`] ne l'annonce pas, l'hôte envoie un `Tick` au moins une fois par
+    /// période.
+    pub sync_period: Millis,
+    /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
+    /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
+    /// revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle.
+    /// Une valeur inférieure à `sync_period` laisse la période inchangée.
+    pub sync_period_max: Millis,
+    /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
+    /// reçus qui sont traités entre deux `Tick`. L'excédent est ignoré, sans réponse.
+    pub sync_messages_per_tick: NonZeroUsize,
 }
 
 impl Default for EngineConfig {
@@ -273,6 +310,10 @@ impl Default for EngineConfig {
             leaf: false,
             max_heads_per_author: DEFAULT_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
+            reconcile: true,
+            sync_period: DEFAULT_SYNC_PERIOD,
+            sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
+            sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
         }
     }
 }
@@ -305,17 +346,22 @@ impl EngineConfig {
             leaf: true,
             max_heads_per_author: CLASS_0_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
+            reconcile: true,
+            sync_period: Millis(DEFAULT_SYNC_PERIOD.0.saturating_mul(4)),
+            sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
+            sync_messages_per_tick: sized(4),
         }
     }
 }
 
-/// Ce que l'appelant remet au moteur. `now` est le temps physique de l'appelant.
+/// Ce que l'appelant remet au moteur. `now` est l'instant de l'hôte : le temps Unix et le temps
+/// monotone, lus ensemble.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
     LocalWrite {
         write: LocalWrite,
-        now: UnixMillis,
+        now: HostTime,
     },
     /// `from` est le lien d'où la trame est arrivée ; `peer` est le voisin qui l'a émise,
     /// tel que l'annonce le transport.
@@ -323,20 +369,17 @@ pub enum Event {
         from: LinkId,
         peer: NodeId,
         frame: Frame,
-        now: UnixMillis,
+        now: HostTime,
     },
-    /// `monotonic` est le temps monotone de l'hôte à cet instant : il ne recule jamais, et sa
-    /// différence entre deux `Tick` mesure le temps écoulé sans dépendre de l'horloge murale.
     Tick {
-        now: UnixMillis,
-        monotonic: Millis,
+        now: HostTime,
     },
     /// Lien ouvert à `now`. Si le voisin du lien est inconnu (aucune trame reçue sur ce lien),
     /// `CustodyPolicy::on_link_up` n'est pas appelé et le lien n'est pas une cible de
     /// réémission tant qu'aucune trame ne l'a désigné.
     LinkUp {
         link: LinkId,
-        now: UnixMillis,
+        now: HostTime,
     },
     LinkDown {
         link: LinkId,
@@ -508,6 +551,8 @@ pub enum EngineError {
     Mutation(#[from] MutationError),
     #[error("fusion : {0}")]
     Merge(StateError<StoreError>),
+    #[error("réconciliation : {0}")]
+    Reconcile(#[from] ReconcileError),
 }
 
 impl From<DagError> for EngineError {
@@ -521,7 +566,7 @@ impl From<DagError> for EngineError {
 
 /// Nœud mx sans entrées-sorties : une machine à états synchrone.
 #[derive(Debug)]
-pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
+pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = RangeReconciler> {
     store: S,
     signer: G,
     registry: Registry,
@@ -550,6 +595,9 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy> {
     clock_anomalies: BTreeMap<PublicKey, u64>,
     guard: ClockGuard,
     boot_pending: bool,
+    pending_faults: Vec<ClockFault>,
+    reconciler: R,
+    syncs: SyncSchedule,
 }
 
 /// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
@@ -704,6 +752,59 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 config.max_clock_drift.0,
             ),
             boot_pending: true,
+            pending_faults: Vec::new(),
+            reconciler: RangeReconciler::default(),
+            syncs: SyncSchedule::default(),
+        }
+    }
+}
+
+impl<
+        S: Store,
+        G: Signer,
+        A: AccessPolicy,
+        Q: Scheduler + Clone,
+        C: CustodyPolicy,
+        R: Reconciler,
+    > Engine<S, G, A, Q, C, R>
+{
+    /// Remplace la réconciliation par défaut ([`RangeReconciler`]) par `reconciler`, par exemple
+    /// `NaiveIds`, une ligne de base des mesures. À appeler avant le premier événement : les
+    /// sessions ouvertes avec la précédente sont perdues.
+    #[must_use]
+    pub fn with_reconciler<R2: Reconciler>(self, reconciler: R2) -> Engine<S, G, A, Q, C, R2> {
+        Engine {
+            store: self.store,
+            signer: self.signer,
+            registry: self.registry,
+            access: self.access,
+            names: self.names,
+            config: self.config,
+            scheduler: self.scheduler,
+            schedulers: self.schedulers,
+            link_budgets: self.link_budgets,
+            bootstraps: self.bootstraps,
+            registry_syncs: self.registry_syncs,
+            fingerprint_replies: self.fingerprint_replies,
+            peers: self.peers,
+            custody: self.custody,
+            clock: self.clock,
+            pending: self.pending,
+            answer_queues: self.answer_queues,
+            answer_used: self.answer_used,
+            emit_due: self.emit_due,
+            answers_dropped: self.answers_dropped,
+            verifs_spent: self.verifs_spent,
+            reopen_blocked: self.reopen_blocked,
+            equivocations: self.equivocations,
+            reported_equivocations: self.reported_equivocations,
+            merged: self.merged,
+            clock_anomalies: self.clock_anomalies,
+            guard: self.guard,
+            boot_pending: self.boot_pending,
+            pending_faults: self.pending_faults,
+            reconciler,
+            syncs: self.syncs,
         }
     }
 
@@ -850,13 +951,24 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
     /// [`EngineError`] pour une écriture locale impossible, une ouverture de lien dont la trame
     /// d'empreinte dépasse le budget, une panne du stockage ou un encodage de trame impossible.
     /// Une trame reçue refusée n'est pas une erreur : c'est [`Ingestion::Refused`].
+    ///
+    /// Un défaut d'horloge constaté sur un événement qui échoue n'est pas perdu : il est rendu en
+    /// tête des actions de la prochaine sortie réussie, une seule fois. Le moteur en retient
+    /// [`MAX_PENDING_CLOCK_FAULTS`] au plus ; au-delà, les plus anciens sont oubliés.
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         self.complete_boot()?;
         let (event, fault) = self.guard_clock(event);
-        let mut output = self.dispatch(event)?;
         if let Some(fault) = fault {
-            output.actions.insert(0, Action::ClockFault(fault));
+            if self.pending_faults.len() >= MAX_PENDING_CLOCK_FAULTS {
+                self.pending_faults.remove(0);
+            }
+            self.pending_faults.push(fault);
         }
+        let mut output = self.dispatch(event)?;
+        let due = core::mem::take(&mut self.pending_faults);
+        output
+            .actions
+            .splice(0..0, due.into_iter().map(Action::ClockFault));
         Ok(output)
     }
 
@@ -876,46 +988,58 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn guard_clock(&mut self, event: Event) -> (Event, Option<ClockFault>) {
         match event {
-            Event::LocalWrite { write, now } => (
-                Event::LocalWrite {
-                    write,
-                    now: self.guard.physical(now),
-                },
-                None,
-            ),
+            Event::LocalWrite { write, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LocalWrite {
+                        write,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             Event::FrameReceived {
                 from,
                 peer,
                 frame,
                 now,
-            } => (
-                Event::FrameReceived {
-                    from,
-                    peer,
-                    frame,
-                    now: self.guard.physical(now),
-                },
-                None,
-            ),
-            Event::Tick { now, monotonic } => {
-                let fault = self.guard.tick(now, monotonic, self.clock);
+            } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
                 (
-                    Event::Tick {
-                        now: self.guard.physical(now),
-                        monotonic,
+                    Event::FrameReceived {
+                        from,
+                        peer,
+                        frame,
+                        now: self.dated(now),
                     },
                     fault,
                 )
             }
-            Event::LinkUp { link, now } => (
-                Event::LinkUp {
-                    link,
-                    now: self.guard.physical(now),
-                },
-                None,
-            ),
+            Event::Tick { now } => {
+                let fault = self.guard.tick(now.unix, now.monotonic, self.clock);
+                (
+                    Event::Tick {
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
+            Event::LinkUp { link, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LinkUp {
+                        link,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             down @ Event::LinkDown { .. } => (down, None),
         }
+    }
+
+    fn dated(&self, at: HostTime) -> HostTime {
+        HostTime::new(self.guard.physical(at.unix), at.monotonic)
     }
 
     /// Vrai tant que le moteur dérive le temps physique du temps monotone parce que l'horloge
@@ -925,12 +1049,11 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         self.guard.in_holdover()
     }
 
-    /// L'hôte confirme l'heure murale `now` (après NTP ou GPS), lue en même temps que le temps
-    /// monotone `monotonic` : le *holdover* prend fin et les preuves retenues sont oubliées. Vaut
-    /// aussi quand `now` précède l'HLC local : l'HLC reste monotone, seul le temps physique est
-    /// corrigé.
-    pub fn confirm_wall_clock(&mut self, now: UnixMillis, monotonic: Millis) {
-        self.guard.confirm(now, monotonic);
+    /// L'hôte confirme le temps Unix de `now` (après NTP ou GPS), lu en même temps que le temps
+    /// monotone : le *holdover* prend fin et les preuves retenues sont oubliées. Vaut aussi quand
+    /// ce temps précède l'HLC local : l'HLC reste monotone, seul le temps physique est corrigé.
+    pub fn confirm_wall_clock(&mut self, now: HostTime) {
+        self.guard.confirm(now.unix, now.monotonic);
     }
 
     /// Preuves de pairs retenues par le garde-fou d'horloge, tous sens confondus.
@@ -941,7 +1064,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
-            Event::LocalWrite { write, now } => self.local_write(write, now),
+            Event::LocalWrite { write, now } => self.local_write(write, now.unix),
             Event::FrameReceived {
                 from,
                 peer,
@@ -949,12 +1072,14 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 now,
             } => {
                 self.peers.insert(from, peer);
-                self.receive(from, &frame, now)
+                self.receive(from, &frame, now.unix)
             }
-            Event::Tick { now, .. } => self.tick(now),
-            Event::LinkUp { link, now } => self.bring_up(link, now),
+            Event::Tick { now } => self.tick(now.unix),
+            Event::LinkUp { link, now } => self.bring_up(link, now.unix),
             Event::LinkDown { link } => {
                 self.schedulers.remove(&link);
+                self.syncs.forget(link);
+                self.close_sessions_if_gone(link);
                 self.bootstraps.remove(&link);
                 self.registry_syncs.remove(&link);
                 self.fingerprint_replies.remove(&link);
@@ -975,6 +1100,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
         let frame =
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(link))?;
         self.schedulers.insert(link, self.scheduler.clone());
+        self.syncs.forget(link);
         self.bootstraps.insert(
             link,
             LinkBootstrap::new(
@@ -1254,6 +1380,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 inserted.push(item.verified.clone());
             }
             mx_dag::insert(&mut self.store, item.verified)?;
+            self.syncs.restart(self.config.sync_period);
             self.clock = hlc;
             if meta.class == DataClass::State {
                 let from = NodeId(self.signer.public_key().0);
@@ -1401,12 +1528,21 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
                 let mut output = Output::default();
                 self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
+                self.start_sync(from, now)?;
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
             }
             Ok(FrameBody::ParentsRequest(request)) => {
                 self.answer(from, &request)?;
                 let mut output = Output::default();
+                self.start_sync(from, now)?;
+                self.flush_link(from, now, &mut output);
+                return Ok(output);
+            }
+            Ok(FrameBody::Sync(message)) => {
+                let mut output = Output::default();
+                self.on_sync(from, &message, &mut output)?;
+                self.start_sync(from, now)?;
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
             }
@@ -1433,6 +1569,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             body => self.receive_item(body, from, frame, now, &mut output, &mut names_learned)?,
         }
         self.settle(now, names_learned, &mut output)?;
+        self.start_sync(from, now)?;
         self.flush_link(from, now, &mut output);
         Ok(output)
     }
@@ -1458,6 +1595,10 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             }
             FrameBody::RegistryFingerprint(fingerprint) => {
                 self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
+                return Ok(());
+            }
+            FrameBody::Sync(message) => {
+                self.on_sync(from, &message, output)?;
                 return Ok(());
             }
             other => other,
@@ -1552,10 +1693,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
 
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
         self.answer_used.clear();
+        self.syncs.new_window();
         self.verifs_spent = 0;
         let mut output = Output::default();
         self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
+        self.start_sync_all(now)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
         let due = self.pending.tick(now, &open);
         for emission in due {
@@ -2193,6 +2336,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 Ok(Ingestion::AppliedNotStored(id))
             }
             Inserted::New => {
+                self.syncs.restart(self.config.sync_period);
                 if beyond_pull_cap {
                     let count = self.clock_anomalies.entry(author).or_insert(0);
                     *count = count.saturating_add(1);

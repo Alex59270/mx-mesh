@@ -9,7 +9,7 @@ use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, name, open_link, read_sent_all, registry_enrolling, revocation_op, sealed,
+    enrolment_op, host, name, open_link, read_sent_all, registry_enrolling, revocation_op, sealed,
     signer, state_at, stored_ops, Observer, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
@@ -33,7 +33,7 @@ fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Vec<Inges
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception")
         .ingestions
@@ -92,18 +92,13 @@ fn ask(engine: &mut TestEngine, request: &ParentsRequest) -> Vec<Frame> {
             peer: mx_core::NodeId([0; 32]),
             from: FROM,
             frame,
-            now: NOW,
+            now: host(NOW),
         })
         .expect("réception");
     let mut actions = output.actions;
     let mut turns = 0;
     while engine.next_deadline() == Some(NOW) {
-        let tick = engine
-            .handle(Event::Tick {
-                now: NOW,
-                monotonic: mx_core::Millis(NOW.0),
-            })
-            .expect("tic");
+        let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("tic");
         actions.extend(tick.actions);
         turns += 1;
         assert!(turns < 8, "les réponses attendues ne se vident pas");

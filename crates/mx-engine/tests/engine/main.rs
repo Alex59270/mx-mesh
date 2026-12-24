@@ -20,6 +20,7 @@ mod name_hint;
 mod parents_scheduled;
 mod recalc_budget;
 mod receive;
+mod reconcile;
 mod registry;
 mod relay;
 mod revocation;
