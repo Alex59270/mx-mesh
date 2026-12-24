@@ -8,7 +8,8 @@ use mx_core::{
 use mx_ports::{Reconciler, Store, SyncMessage};
 use mx_store_mem::MemStore;
 use mx_sync::{
-    message_priority, NaiveHeads, RangeConfig, RangeReconciler, WorkLimits, MIN_BUDGET_BYTES,
+    message_priority, NaiveHeads, NaiveIds, RangeConfig, RangeReconciler, WorkLimits,
+    MIN_BUDGET_BYTES,
 };
 
 fn journal() -> MemStore {
@@ -51,7 +52,9 @@ fuzz_target!(|data: &[u8]| {
     let readable = message_priority(&message).is_ok();
 
     let mut range = RangeReconciler::new(RangeConfig::new().with_work(WorkLimits::new(0)));
-    let mut naive = NaiveHeads::default();
+    let mut naive = NaiveIds::default();
+    let mut heads = NaiveHeads::default();
+    assert!(heads.initiate(&store, &peer, budget).is_ok());
     let outcomes = [
         range.handle(&store, &peer, &message, budget),
         naive.handle(&store, &peer, &message, budget),
@@ -59,6 +62,12 @@ fuzz_target!(|data: &[u8]| {
     for outcome in outcomes {
         assert_eq!(outcome.is_ok(), readable);
         if let Some(reply) = outcome.ok().and_then(|step| step.reply) {
+            assert!(reply.bytes.len() <= budget.max(MIN_BUDGET_BYTES));
+        }
+    }
+    if let Ok(step) = heads.handle(&store, &peer, &message, budget) {
+        assert!(readable);
+        if let Some(reply) = step.reply {
             assert!(reply.bytes.len() <= budget.max(MIN_BUDGET_BYTES));
         }
     }

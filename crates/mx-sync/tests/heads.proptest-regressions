@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 31d72571c2bd5870d11e70ebaa6a1ea1ad3be09dbaecbc12ec218b60f95cba70 # shrinks to universe = Universe { nodes: [Node { entity: "/t1/c1/state/track/a", id: 1, parents: [], hlc: 1001, author: 9, priority: Flash }, Node { entity: "/t1/c1/state/track/a", id: 2, parents: [], hlc: 1002, author: 9, priority: Flash }, Node { entity: "/t1/c1/state/track/a", id: 3, parents: [], hlc: 1003, author: 9, priority: Flash }, Node { entity: "/t1/c1/state/track/a", id: 4, parents: [], hlc: 1004, author: 9, priority: Flash }] }, mask_a = [false, false], mask_b = [true], budget = 160
+cc 1f3a594a7173aca49bbae2ad325ec5af5f4df982e4533b361d00ad95d3867672 # shrinks to universe = Universe { nodes: [Node { entity: "/t1/c1/state/track/c", id: 1, parents: [], hlc: 1001, author: 9, priority: Flash }, Node { entity: "/t1/c1/state/track/c", id: 2, parents: [1], hlc: 1002, author: 9, priority: Flash }] }, mask_a = [true, true], mask_b = [false, true], budget = 160, open_a = false, open_b = true

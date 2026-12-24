@@ -50,6 +50,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-20 | Un gardien mort sans être révoqué compte encore pour `k` | moyenne | nouvelle (cadrage T5) ; **acceptée** jusqu'à `mx-link` (D-164) | 5, 11 |
 | L-21 | Au-delà du plafond de têtes d'un auteur, le refus local prime sur la convergence des branches excédentaires | faible | nouvelle (cadrage T5b) ; **acceptée** (D-177) | 5b |
 | L-22 | En mode *holdover* / diagnostic (`Action::ClockFault`), un nœud dont l'horloge reste en retard peut émettre des opérations antérieures à un horizon de révocation futur ; LoRaWAN lent (`51/115 o`) et 802.15.4 (`~104 o`) hors périmètre v1 | moyenne | nouvelle (cadrage T6) ; **acceptée v1** (D-180, D-182) | 6a, 6b |
+| L-23 | Le pilote de `NaiveHeads` ne plafonne pas les identifiants qu'il demande : un pair hostile peut le tenir occupé | faible | nouvelle (#374) ; **acceptée** (D-188), ligne de base de mesure non câblée dans `mx-engine` | 6a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -597,6 +598,19 @@ pas couverts par le garde-fou d'horloge (D-185) : un démarrage direct dans le f
 plancher ni le monotone ne détectent, et un saut de l'horloge murale suivi d'un événement daté
 avant le `Tick` suivant, dont l'écriture porte l'heure sautée (les événements datés porteront le
 temps monotone, dans un ticket séparé). **Statut (D-180, D-182, 2026-12-22) : acceptée en v1.**
+
+## L-23 : le pilote de `NaiveHeads` ne plafonne pas les identifiants demandés (D-188)
+
+**Constat.** Le pilote d'un échange de têtes demande les parents de chaque identifiant qu'il ne
+détient pas, jusqu'aux opérations connues. Il ne demande jamais deux fois un identifiant et
+abandonne une poursuite dont la réponse ne répond à rien, mais il n'a pas de plafond sur le nombre
+d'identifiants d'une session. **Conséquence.** Un pair hostile peut répondre par des parents
+toujours nouveaux et occuper le pilote, en mémoire (identifiants déjà demandés) et en messages.
+`NaiveHeads` est une ligne de base de mesure, non câblée dans `mx-engine` : le risque ne touche pas
+un nœud en production. Côté serveur, `heads_after` balaie le journal depuis le curseur sans
+`WorkLimits` : une demande de têtes coûte un parcours du journal, et un pair qui en enchaîne peut
+occuper le CPU du serveur, sans plafond comme en a `Range`.
+**Statut (D-188, 2026-12-23) : acceptée.**
 
 ---
 

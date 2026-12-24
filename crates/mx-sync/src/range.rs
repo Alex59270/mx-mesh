@@ -68,6 +68,7 @@ impl RangeReconciler {
                 role: Role::Initiator,
                 pass: message.pass,
                 fp: message.fp,
+                to_adopter: false,
                 entries: outcome.entries,
             })
         };
@@ -149,6 +150,9 @@ impl Reconciler for RangeReconciler {
         budget_bytes: usize,
     ) -> Result<ReconcileStep, ReconcileError> {
         let message = Message::decode(&msg.bytes)?;
+        if message.to_adopter {
+            return Err(ReconcileError::Malformed);
+        }
         let budget = effective_budget(budget_bytes);
         match message.role {
             Role::Initiator => answer_initiator(store, &message, budget, self.config.work()),

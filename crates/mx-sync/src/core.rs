@@ -275,7 +275,7 @@ impl Responder<'_> {
     fn entry(&mut self, lower: Pos, entry: &Entry) -> Result<Flow, StoreError> {
         let range = range_of(lower, entry.upper);
         match &entry.body {
-            Body::Skip => self.settle(entry.upper),
+            Body::Skip | Body::AskParents(_) | Body::Parents(_) => self.settle(entry.upper),
             Body::Fingerprint(theirs) => {
                 let digest = self.view.digest(range, &mut self.work)?;
                 if fingerprint(&digest).get(..theirs.len()) == Some(theirs.as_slice()) {
@@ -494,6 +494,7 @@ pub(crate) fn opening(
         role: Role::Initiator,
         pass,
         fp,
+        to_adopter: false,
         entries: vec![Entry { upper: None, body }],
     })
 }
@@ -519,6 +520,7 @@ pub(crate) fn answer_initiator(
         role: Role::Responder,
         pass: message.pass,
         fp: message.fp,
+        to_adopter: false,
         entries: outcome.entries,
     };
     Ok(ReconcileStep {
