@@ -1347,6 +1347,8 @@ fn all_settled(sim: &Simulation) -> bool {
     all_settled_nodes(sim, &ALL_NODES)
 }
 
+// « Calme » n'exclut plus une relance armée au-delà de la fenêtre réseau, qu'elle soit un renvoi de
+// session ou une relance de parents : seule une échéance proche compte.
 fn all_settled_nodes(sim: &Simulation, nodes: &[usize]) -> bool {
     let horizon = sim.now().0.saturating_add(NETWORK_WINDOW_MS);
     nodes.iter().all(|&node| {

@@ -1450,12 +1450,12 @@ fn a_different_reply_is_not_taken_for_a_duplicate() {
 
 #[test]
 fn a_session_that_progresses_is_not_replaced_at_the_period_but_a_silent_one_is() {
-    let (mut engine, handles, first) = silent_peer_with(periodic(Millis(1_000)));
+    let (mut engine, handles, _first) = silent_peer_with(periodic(Millis(1_000)));
     endless_session(&handles);
-    tick(&mut engine, at(1_000));
+    let reopened = syncs_of(&tick(&mut engine, at(1_000)));
     assert_eq!(initiated(&handles), 2, "sans réponse : remplacée");
 
-    deliver(&mut engine, &answer_to(&first), at(1_100));
+    deliver(&mut engine, &answer_to(&reopened[0]), at(1_100));
     tick(&mut engine, at(2_100));
     tick(&mut engine, at(3_100));
 
@@ -1763,4 +1763,45 @@ fn a_request_noted_after_the_current_time_is_resent_at_once() {
     let resent = syncs_of(&tick(&mut engine, at(FIRST_REPLY_AT - 1)));
 
     assert_eq!(resent, vec![awaited]);
+}
+
+#[test]
+fn another_link_going_down_does_not_cancel_the_immediate_tick_of_a_waiting_queue() {
+    let (mut engine, handles) = capped_engine(2);
+    let other = LinkId(5);
+    open_link_at(&mut engine, other, id_of(B_SEED), NOW);
+    for _ in 0..4 {
+        receive(&mut engine, flash_message(), NOW).expect("ok");
+    }
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    link_down(&mut engine, other);
+
+    assert_eq!(engine.next_deadline(), Some(NOW), "la file de LINK attend");
+    tick(&mut engine, NOW);
+    assert_eq!(handles.probe.borrow().handled.len(), 4);
+}
+
+#[test]
+fn a_late_reply_of_a_replaced_session_leaves_the_wait_of_the_new_one_alone() {
+    let (mut engine, handles, _awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+    assert_eq!(engine.next_deadline(), Some(at(FIRST_REPLY_AT + 20_000)));
+    script(&handles, Ok(ReconcileStep::default()));
+    let mut other = RangeReconciler::default();
+    let store = MemStore::new();
+    other
+        .initiate(&store, &id_of(A_SEED), 400)
+        .expect("session 0");
+    let request = other
+        .initiate(&store, &id_of(A_SEED), 400)
+        .expect("session 1");
+
+    deliver(&mut engine, &answer_to(&request), at(10_000));
+
+    assert_eq!(
+        engine.next_deadline(),
+        Some(at(FIRST_REPLY_AT + 20_000)),
+        "la requête de la nouvelle session garde son renvoi"
+    );
+    assert_eq!(handled_count(&handles), 2, "la réponse reste traitée");
 }

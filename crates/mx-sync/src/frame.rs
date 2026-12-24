@@ -433,6 +433,15 @@ pub fn is_request(message: &SyncMessage) -> Result<bool, ReconcileError> {
     Ok(Message::decode(&message.bytes)?.role == Role::Initiator)
 }
 
+/// Numéro de la session à laquelle appartient le message.
+///
+/// # Errors
+///
+/// [`ReconcileError::Malformed`] si le message n'est pas une trame `06` canonique.
+pub fn message_session(message: &SyncMessage) -> Result<u32, ReconcileError> {
+    Ok(Message::decode(&message.bytes)?.session)
+}
+
 fn len_u64(len: usize) -> u64 {
     u64::try_from(len).unwrap_or(u64::MAX)
 }
@@ -810,6 +819,22 @@ mod tests {
             bytes: vec![TYPE_SYNC],
         };
         assert_eq!(is_request(&bad), Err(ReconcileError::Malformed));
+    }
+
+    #[test]
+    fn a_message_names_its_session() {
+        let request = SyncMessage {
+            bytes: opening().encode(),
+        };
+        assert_eq!(message_session(&request), Ok(1));
+        let answer = SyncMessage {
+            bytes: reply().encode(),
+        };
+        assert_eq!(message_session(&answer), Ok(300));
+        let bad = SyncMessage {
+            bytes: vec![TYPE_SYNC],
+        };
+        assert_eq!(message_session(&bad), Err(ReconcileError::Malformed));
     }
 
     #[test]

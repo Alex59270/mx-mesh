@@ -26,6 +26,7 @@ const OBS: &str = "/t1/c42/obs/track/7f3a";
 const FIRST: LinkId = LinkId(1);
 const PEER_SEED: [u8; 32] = [0x22; 32];
 const HOUR: i64 = 3_600_000;
+const TOLERANCE: u64 = 1_000;
 const STEP: u64 = 250;
 const HORIZON: u64 = 60_000;
 
@@ -396,6 +397,7 @@ proptest! {
         tick_after_jump in any::<bool>(),
         which in 0..ARMS.len(),
     ) {
+        prop_assume!(!tick_after_jump || delta.unsigned_abs() > TOLERANCE);
         let (_, arm) = ARMS[which];
         prop_assert_eq!(served(arm, delta, tick_after_jump), served(arm, 0, false));
     }
@@ -477,5 +479,35 @@ proptest! {
     #[test]
     fn the_exit_gap_of_a_boot_holdover_never_moves_the_retry(late in 0_u64..86_400_000) {
         prop_assert_eq!(first_retry_after_boot(true, late), first_retry_after_boot(false, 0));
+    }
+}
+
+#[test]
+fn a_jump_within_the_tolerance_seen_by_a_tick_is_taken_for_elapsed_time() {
+    for (label, arm) in ARMS.iter().copied().filter(|(label, _)| {
+        [
+            "amorçage du lien",
+            "relances de parents",
+            "inactivité des noms",
+        ]
+        .contains(label)
+    }) {
+        let reference = served(arm, 0, false);
+        let early = served(arm, 250, true);
+        assert_eq!(
+            early.after_ms.map(|after| after + 250),
+            reference.after_ms,
+            "{label} : le saut toléré est du temps écoulé, l'échéance arrive plus tôt de 250 ms"
+        );
+        assert_eq!(
+            served(arm, 250, false),
+            reference,
+            "{label} : sans Tick, corrigé"
+        );
+        assert_eq!(
+            served(arm, 1_001, true),
+            reference,
+            "{label} : au-delà, corrigé"
+        );
     }
 }

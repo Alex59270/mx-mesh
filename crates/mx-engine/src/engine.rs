@@ -91,8 +91,8 @@ pub const DEFAULT_PARENTS_ANSWER_CAPACITY: NonZeroUsize = match NonZeroUsize::ne
     None => NonZeroUsize::MIN,
 };
 
-/// Messages de réconciliation qu'un lien peut faire traiter par `Tick` avant que l'excédent soit
-/// ignoré.
+/// Messages de réconciliation qu'un lien peut faire traiter par `Tick` ; l'excédent attend dans
+/// une file de même taille, puis est écarté.
 pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(16) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
@@ -1171,6 +1171,7 @@ impl<
                 self.custody.drop_deferred_for_link(link);
                 if self.answer_queues.values().all(AnswerQueue::is_empty)
                     && self.registry_syncs.is_empty()
+                    && !self.syncs.has_deferred()
                 {
                     self.emit_due = None;
                 }

@@ -6,7 +6,7 @@ use mx_ports::{
     AccessPolicy, CustodyPolicy, Outgoing, ReconcileError, Reconciler, Scheduler, Signer, Store,
     SyncMessage,
 };
-use mx_sync::{is_request, message_priority};
+use mx_sync::{is_request, message_priority, message_session};
 
 use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal};
 use crate::clock_guard::shifted;
@@ -34,6 +34,7 @@ const DELAY_PER_ROUND_TRIP: u64 = 4;
 #[derive(Debug)]
 struct Awaiting {
     request: SyncMessage,
+    session: u32,
     sent: UnixMillis,
     resends: u8,
 }
@@ -95,10 +96,11 @@ impl SyncSchedule {
             .min()
     }
 
-    fn await_reply(&mut self, link: LinkId, request: &SyncMessage, now: UnixMillis) {
+    fn await_reply(&mut self, link: LinkId, request: &SyncMessage, session: u32, now: UnixMillis) {
         if let Some(sync) = self.links.get_mut(&link) {
             sync.awaiting = Some(Awaiting {
                 request: request.clone(),
+                session,
                 sent: now,
                 resends: 0,
             });
@@ -118,10 +120,17 @@ impl SyncSchedule {
         true
     }
 
-    fn answered(&mut self, link: LinkId, reply: &SyncMessage, now: UnixMillis) {
+    fn answered(&mut self, link: LinkId, reply: &SyncMessage, session: u32, now: UnixMillis) {
         let Some(sync) = self.links.get_mut(&link) else {
             return;
         };
+        if sync
+            .awaiting
+            .as_ref()
+            .is_none_or(|awaiting| awaiting.session != session)
+        {
+            return;
+        }
         let Some(awaiting) = sync.awaiting.take() else {
             return;
         };
@@ -315,7 +324,8 @@ impl<
     ) -> Result<(), EngineError> {
         self.queue_sync(link, message)?;
         if is_request(message)? {
-            self.syncs.await_reply(link, message, now);
+            self.syncs
+                .await_reply(link, message, message_session(message)?, now);
         }
         Ok(())
     }
@@ -377,8 +387,8 @@ impl<
                 return Ok(());
             }
         };
-        if is_reply {
-            self.syncs.answered(from, message, now);
+        if let (true, Ok(session)) = (is_reply, message_session(message)) {
+            self.syncs.answered(from, message, session, now);
         }
         let differed = !step.to_send.is_empty() || !step.to_request.is_empty();
         self.syncs.note_step(from, step.reply.is_none(), differed);

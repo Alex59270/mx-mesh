@@ -4572,9 +4572,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     est du trafic ;
   - **session qui avance** : une session dont le pair a répondu et qui attend la suite n'est pas
     remplacée à l'échéance de la période, tant que ses renvois courent ;
-  - **échéances** : elles sont datées en temps Unix, décalées par `rebase` comme les autres ; une
-    requête notée après l'instant courant est renvoyée aussitôt. Après une veille, un seul renvoi
-    part par `Tick`.
+  - **réponse d'une session remplacée** : une réponse n'est rapportée à la requête attendue que si
+    elle porte le même numéro de session (`mx_sync::message_session`) ; sinon le réconciliateur la
+    traite (il l'ignore) et l'attente de la session courante reste intacte ;
+  - **échéances** : elles sont datées en temps Unix, décalées par `rebase` comme les autres. Un
+    `Tick` daté avant l'envoi d'une requête la renvoie sans attendre le délai ; `next_deadline`
+    annonce toujours l'envoi plus le délai, car il ne connaît pas l'heure du prochain `Tick`. Après
+    une veille, un seul renvoi part par `Tick`.
 - **Constantes** (mesurées, `mx-sim`, 12 graines, médiane de `t_converge` et octets émis, avant
   puis après) : S1 0/12 puis 12/12, 348 s, 193 ko ; S2 3/12 (médiane 4 986 s sur les trois) puis
   12/12, 410 s, 451 ko. Variantes essayées : délai constant de 5 s, S1 409 s et 233 ko, S2 925 s et
@@ -4584,8 +4588,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   1 048 s et 451 ko), le bruit des graines dépasse l'écart ; plancher de 0,5 s au lieu de 2 s :
   S2 1 435 s et 627 ko (renvois inutiles).
 - **Alternatives écartées** : le minuteur armé quand la trame quitte l'ordonnanceur, comme LTP
-  (RFC 5326 §6.2, non vérifié) : le moteur ne voit pas la file du transport, la mesure du délai
-  absorbe la file ; un délai fixe avec doublement, comme CoAP (RFC 7252 §4.2, non vérifié), mesuré
+  (RFC 5326, non vérifié) : le moteur ne voit pas la file du transport, la mesure du délai
+  absorbe la file ; un délai fixe avec doublement, comme CoAP (RFC 7252, non vérifié), mesuré
   ci-dessus ; la variation du temps d'aller-retour de TCP (RFC 6298, non vérifié), un état de plus
   sans gain visible sur S1 et S2 ; une gigue aléatoire, inutile ici (une seule requête en vol par
   lien) ; un renvoi par session dans `RangeReconciler` (le port n'a pas d'horloge, D-051) ; un
