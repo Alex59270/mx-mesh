@@ -4,7 +4,8 @@
 //! `cargo run --release -p mx-sync --example mesures_grille` (voir `scripts/mesures-grille.sh`).
 //! Variables : `MX_SIZES` (10000,100000,1000000), `MX_PCTS` en pour mille (1,10,100),
 //! `MX_PROFILES` (recents,eparpilles), `MX_SHAPES` (moyenne), `MX_BUDGETS` (200), `MX_SEEDS` (5),
-//! `MX_OP_BYTES` (100), `MX_CAP_SECS` (900 : durée maximale d'une session).
+//! `MX_OP_BYTES` (160), `MX_CAP_SECS` (900 : durée maximale d'une session).
+//! 160 o par opération transférée : l'enveloppe compressée d'une `obs` de 64 o (161 o, tranche 2).
 //!
 //! Chaque cellule rejoue les trois méthodes sur le même journal, le même budget et la même
 //! graine, puis contrôle que la session se termine et que les deux ensembles de différences sont
@@ -495,10 +496,10 @@ fn main() {
     let permilles: Vec<usize> = env_list("MX_PCTS", "1,10,100");
     let budgets: Vec<usize> = env_list("MX_BUDGETS", "200");
     let seeds: u64 = env_list("MX_SEEDS", "5").first().copied().unwrap_or(5);
-    let op_bytes: usize = env_list("MX_OP_BYTES", "100")
+    let op_bytes: usize = env_list("MX_OP_BYTES", "160")
         .first()
         .copied()
-        .unwrap_or(100);
+        .unwrap_or(160);
     let cap_secs: u64 = env_list("MX_CAP_SECS", "900")
         .first()
         .copied()

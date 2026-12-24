@@ -9,8 +9,9 @@
 #   scripts/mesures-seances.sh
 # Variables : MX_RAPIDE=1 (essai à blanc : 10k, 1 % seulement, 2 graines), MX_SEEDS_10K (11),
 # MX_SEEDS_100K (7), MX_SEEDS_1M (3), MX_SEEDS_FORMES (5), MX_BUDGETS_1M (200,1200),
-# MX_OP_BYTES (100 : octets modélisés par opération transférée), MX_CAP_SECS (900 par session).
+# MX_OP_BYTES (160 : octets modélisés par opération transférée), MX_CAP_SECS (900 par session).
 set -euo pipefail
+export MX_OP_BYTES="${MX_OP_BYTES:-160}"
 cd "$(dirname "$0")/.."
 out="${1:-target/mesures/grille}"
 mkdir -p "$out"
