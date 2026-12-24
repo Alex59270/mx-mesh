@@ -4417,10 +4417,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une PR et deux relectures par issue.
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
   1 000 lignes de production estimées (hors tests et docs), la découper en deux chaînes. Le seuil
-  était de 500 ; l'utilisateur l'a relevé le 2026-12-24 pour réduire le nombre d'issues, avec la
-  consigne de corriger dans la PR en cours plutôt que d'ouvrir une issue, sauf défaut qui bloque
-  la convergence ou fausse un chiffre clé et ne tient pas dans une PR ouverte. À réévaluer à la
-  fin de T6.
+  était de 500 ; l'utilisateur a demandé le 2026-12-24 de le relever pour réduire le nombre
+  d'issues, et a validé la valeur de 1 000 proposée par l'orchestrateur. Sa consigne : corriger
+  dans la PR en cours, et n'ouvrir une issue qu'en cas de vraie nécessité. À réévaluer à la fin
+  de T6.
 
 ## D-187 : le garde-fou d'horloge contrôle chaque événement daté, `HostTime` les date (#378)
 
