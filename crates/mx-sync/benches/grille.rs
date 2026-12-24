@@ -1,4 +1,4 @@
-//! Chiffre clé n° 2, grille sur `Reconciler` pur (D-056, D-181, D-188) : `Range` contre
+//! Chiffre clé n° 2, grille sur `Reconciler` pur : `Range` contre
 //! `NaiveHeads` et `NaiveIds`, deux journaux en mémoire, sans réseau simulé.
 //!
 //! `cargo bench -p mx-sync --bench grille` (voir `scripts/mesures-grille.sh`). Un banc et non un
@@ -6,7 +6,7 @@
 //! Variables : `MX_SIZES` (10000,100000,1000000), `MX_PCTS` en pour mille (1,10,100),
 //! `MX_PROFILES` (recents,eparpilles), `MX_SHAPES` (moyenne), `MX_BUDGETS` (200), `MX_SEEDS` (5),
 //! `MX_OP_BYTES` (160), `MX_CAP_SECS` (900 : durée maximale d'une session).
-//! 160 o par opération transférée : l'enveloppe compressée d'une `obs` de 64 o (161 o, tranche 2).
+//! 160 o par opération transférée : l'enveloppe compressée d'une `obs` de 64 o (161 o, `docs/RESULTATS.md`).
 //!
 //! Chaque cellule rejoue les trois méthodes sur le même journal, le même budget et la même
 //! graine, puis contrôle que la session se termine et que les deux ensembles de différences sont
