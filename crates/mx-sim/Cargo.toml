@@ -29,3 +29,6 @@ mx-store-mem.workspace = true
 mx-transport-sim.workspace = true
 mx-crdt.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
