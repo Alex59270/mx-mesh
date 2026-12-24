@@ -4416,7 +4416,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : `/implement-spec` tel quel (perd les contrôles du dépôt) ; garder
   une PR et deux relectures par issue.
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
-  500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.
+  1 000 lignes de production estimées (hors tests et docs), la découper en deux chaînes. Le seuil
+  était de 500 ; l'utilisateur l'a relevé le 2026-12-24 pour réduire le nombre d'issues, avec la
+  consigne de corriger dans la PR en cours plutôt que d'ouvrir une issue, sauf défaut qui bloque
+  la convergence ou fausse un chiffre clé et ne tient pas dans une PR ouverte. À réévaluer à la
+  fin de T6.
 
 ## D-187 : le garde-fou d'horloge contrôle chaque événement daté, `HostTime` les date (#378)
 
