@@ -22,6 +22,7 @@ use mx_sched::TYPE_REGISTRY_FINGERPRINT;
 use mx_store_mem::MemStore;
 use mx_transport_sim::{LinkParams, Random, Sent, SimLink, SplitMix64};
 
+pub mod clock;
 pub mod governance;
 
 /// Instant virtuel de départ : 2026-01-01T00:00:00Z.
