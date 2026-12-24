@@ -157,10 +157,10 @@ impl Builder {
                 self.entries_len.saturating_add(entry.encoded_len()),
             )
         };
-        let reserve = if entry.upper.is_some() {
-            self.remainder_len
+        let (count, reserve) = if entry.upper.is_some() {
+            (count.saturating_add(1), self.remainder_len)
         } else {
-            0
+            (count, 0)
         };
         let total = Message::fixed_len(self.session, count)
             .saturating_add(entries_len)
@@ -641,6 +641,38 @@ mod tests {
         assert!(!Builder::new(0, exact - 1, FpLen::Long).push(last));
     }
 
+    fn reply_of(session: u32, entries: Vec<Entry>) -> Message {
+        Message {
+            session,
+            role: Role::Responder,
+            pass: Pass::Flash,
+            fp: FpLen::Long,
+            to_adopter: false,
+            entries,
+        }
+    }
+
+    #[test]
+    fn a_message_closed_by_the_remainder_never_exceeds_the_budget_around_23_and_24_entries() {
+        for budget in 300..700 {
+            let mut builder = Builder::new(0, budget, FpLen::Long);
+            let refused = (1..100).any(|hlc| {
+                !builder.push(Entry {
+                    upper: Some(Pos::from_parts(hlc, &[]).expect("borne")),
+                    body: Body::Fingerprint(alloc::vec![0; 16]),
+                })
+            });
+            assert!(refused, "budget {budget} jamais atteint");
+            builder.push_remainder(alloc::vec![0; 16]);
+            let message = reply_of(0, builder.finish());
+            assert!(
+                message.encode().len() <= budget,
+                "{} entrées, budget {budget}",
+                message.entries.len()
+            );
+        }
+    }
+
     #[test]
     fn the_builder_merges_equal_runs_and_nothing_else() {
         let mut builder = Builder::new(0, 1_000, FpLen::Long);
@@ -936,5 +968,38 @@ mod tests {
         ];
         let outcome = respond(&store, &incoming, &params(1_200)).expect("réponse");
         assert_eq!(outcome.to_send, alloc::vec![OpId([2; 32])]);
+    }
+
+    /// Les questions alternent « égal » et liste vide : les réponses ne fusionnent pas, et à
+    /// mesure que le budget croît le message passe les seuils CBOR de 23/24 et 255/256 entrées.
+    #[test]
+    fn a_reply_never_exceeds_its_budget_whatever_its_length_and_session() {
+        let store = store_with(&[]);
+        let equal = Body::Fingerprint(fingerprint(&SyncDigest::EMPTY).to_vec());
+        let incoming: Vec<Entry> = (1..=264)
+            .map(|hlc| Entry {
+                upper: Some(Pos::from_parts(hlc, &[]).expect("borne")),
+                body: if hlc % 2 == 0 {
+                    equal.clone()
+                } else {
+                    Body::Fingerprint(alloc::vec![0xff; 16])
+                },
+            })
+            .collect();
+        for session in [0_u32, 23, 24, 255, 256, 65_535, 65_536] {
+            for budget in (160..300).chain(1_400..1_700) {
+                let params = Params {
+                    session,
+                    ..params(budget)
+                };
+                let outcome = respond(&store, &incoming, &params).expect("réponse");
+                let reply = reply_of(session, outcome.entries);
+                assert!(
+                    reply.encode().len() <= budget,
+                    "{} entrées, session {session}, budget {budget}",
+                    reply.entries.len()
+                );
+            }
+        }
     }
 }
