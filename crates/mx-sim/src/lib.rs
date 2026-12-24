@@ -153,6 +153,8 @@ pub enum SimError {
     NoSuchLink { from: usize, to: usize },
     #[error("la réconciliation n'est pas revenue au calme en {rounds} tours")]
     NotQuiescent { rounds: u32 },
+    #[error("le nœud {0} est en veille")]
+    Asleep(usize),
     #[error("lien inconnu : {0:?}")]
     UnknownLink(SimLinkId),
     #[error("nom d'enrôlement refusé : {0}")]
@@ -234,6 +236,13 @@ pub enum TraceEntry {
         at: UnixMillis,
         node: usize,
         fault: ClockFault,
+    },
+    /// Trame arrivée sur un nœud en veille : perdue, jamais remise au moteur.
+    Slept {
+        at: UnixMillis,
+        node: usize,
+        link: LinkId,
+        len: usize,
     },
     Ingested {
         at: UnixMillis,
@@ -1117,6 +1126,7 @@ impl Simulation {
     ///
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
+        self.ensure_awake(node)?;
         let now = self.now;
         self.apply(
             node,
@@ -1288,9 +1298,7 @@ impl Simulation {
     ///
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur échoue.
     pub fn tick(&mut self, node: usize) -> Result<(), SimError> {
-        if node >= self.nodes.len() {
-            return Err(SimError::NoSuchNode(node));
-        }
+        self.ensure_awake(node)?;
         let now = self.now;
         self.trace.push(TraceEntry::Ticked { at: now, node });
         self.apply(
@@ -1301,14 +1309,24 @@ impl Simulation {
         )
     }
 
-    /// Remet un `Tick` à tous les moteurs à l'instant virtuel courant.
+    fn ensure_awake(&self, node: usize) -> Result<(), SimError> {
+        let held = self.nodes.get(node).ok_or(SimError::NoSuchNode(node))?;
+        if held.clock.is_asleep(self.now) {
+            return Err(SimError::Asleep(node));
+        }
+        Ok(())
+    }
+
+    /// Remet un `Tick` à tous les moteurs éveillés à l'instant virtuel courant.
     ///
     /// # Errors
     ///
     /// [`SimError::Engine`] si un moteur échoue.
     pub fn tick_all(&mut self) -> Result<(), SimError> {
         for node in 0..self.nodes.len() {
-            self.tick(node)?;
+            if self.ensure_awake(node).is_ok() {
+                self.tick(node)?;
+            }
         }
         Ok(())
     }
@@ -1418,7 +1436,9 @@ impl Simulation {
                         seen.entry(pair).or_default().0 = true;
                     }
                 }
-                TraceEntry::Lost { node, link, .. } | TraceEntry::Dropped { node, link, .. } => {
+                TraceEntry::Lost { node, link, .. }
+                | TraceEntry::Dropped { node, link, .. }
+                | TraceEntry::Slept { node, link, .. } => {
                     if let Some(pair) = self.pair_of(*node, *link) {
                         seen.entry(pair).or_default().1 = true;
                     }
@@ -1459,7 +1479,8 @@ impl Simulation {
             .iter()
             .filter_map(|node| {
                 let wall = node.engine.next_deadline()?;
-                node.clock.global_for_wall(wall, now)
+                let at = node.clock.global_for_wall(wall, now)?;
+                Some(node.clock.awake_at(at))
             })
             .min();
         delivery.into_iter().chain(deadline).min()
@@ -1472,7 +1493,12 @@ impl Simulation {
         let now = self.now;
         self.nodes
             .iter()
-            .filter_map(|node| node.clock.global_for_wall(UnixMillis(node.sync_due?), now))
+            .filter_map(|node| {
+                let at = node
+                    .clock
+                    .global_for_wall(UnixMillis(node.sync_due?), now)?;
+                Some(node.clock.awake_at(at))
+            })
             .min()
     }
 
@@ -1496,6 +1522,9 @@ impl Simulation {
             let Some(held) = self.nodes.get_mut(node) else {
                 continue;
             };
+            if held.clock.is_asleep(now) {
+                continue;
+            }
             let wall = held.clock.wall(now).0;
             let engine_due = held
                 .engine
@@ -1530,7 +1559,20 @@ impl Simulation {
                 continue;
             };
             let delivered = link_sim.deliver_due(now);
+            let asleep = self
+                .nodes
+                .get(node)
+                .is_some_and(|held| held.clock.is_asleep(self.now));
             for frame in delivered {
+                if asleep {
+                    self.trace.push(TraceEntry::Slept {
+                        at: self.now,
+                        node,
+                        link,
+                        len: frame.bytes.len(),
+                    });
+                    continue;
+                }
                 self.trace.push(TraceEntry::Delivered {
                     at: self.now,
                     node,

@@ -1,6 +1,6 @@
 //! Horloge d'un nœud simulé, fonction pure du temps global du simulateur, en arithmétique
-//! entière. L'horloge murale (temps Unix) subit décalage, dérive, sauts et veilles ; le temps
-//! monotone ne subit que la dérive et continue pendant la veille.
+//! entière. L'horloge murale (temps Unix) subit décalage, dérive et sauts ; le temps monotone ne
+//! subit que la dérive. Une veille n'arrête aucune des deux horloges : elle rend le nœud inactif.
 
 use mx_core::{Millis, UnixMillis};
 use mx_engine::HostTime;
@@ -62,8 +62,8 @@ impl NodeClock {
         self
     }
 
-    /// Veille de `start` à `end` (instants globaux) : l'horloge murale s'arrête, le temps
-    /// monotone continue.
+    /// Veille de `start` (inclus) à `end` (exclu), en instants globaux : le nœud est inactif, les
+    /// deux horloges continuent.
     ///
     /// # Errors
     ///
@@ -76,8 +76,6 @@ impl NodeClock {
             });
         }
         self.sleeps.push((start.0, end.0));
-        self.add_break(start.0);
-        self.add_break(end.0);
         Ok(self)
     }
 
@@ -88,10 +86,7 @@ impl NodeClock {
     }
 
     fn is_identity(&self) -> bool {
-        self.offset_ms == 0
-            && self.drift_ppm == 0
-            && self.jumps.is_empty()
-            && self.sleeps.is_empty()
+        self.offset_ms == 0 && self.drift_ppm == 0 && self.jumps.is_empty()
     }
 
     fn mono_at(&self, global: i128) -> i128 {
@@ -106,15 +101,27 @@ impl NodeClock {
             .filter(|(at, _)| i128::from(*at) <= global)
             .map(|(_, delta)| i128::from(*delta))
             .sum();
-        let frozen: i128 = self
+        self.mono_at(global) + i128::from(self.offset_ms) + jumped
+    }
+
+    /// Premier instant, à partir de `global`, où le nœud n'est pas en veille.
+    #[must_use]
+    pub fn awake_at(&self, global: UnixMillis) -> UnixMillis {
+        let mut at = global.0;
+        while let Some((_, end)) = self
             .sleeps
             .iter()
-            .filter(|(start, _)| i128::from(*start) < global)
-            .map(|(start, end)| {
-                self.mono_at(global.min(i128::from(*end))) - self.mono_at(i128::from(*start))
-            })
-            .sum();
-        self.mono_at(global) + i128::from(self.offset_ms) + jumped - frozen
+            .find(|(start, end)| *start <= at && at < *end)
+        {
+            at = *end;
+        }
+        UnixMillis(at)
+    }
+
+    /// `true` si le nœud est en veille à l'instant global `global`.
+    #[must_use]
+    pub fn is_asleep(&self, global: UnixMillis) -> bool {
+        self.awake_at(global) != global
     }
 
     /// Lecture de l'horloge murale à l'instant global `global`, ramenée à 0 si elle est négative.

@@ -63,14 +63,18 @@ fn a_backward_jump_moves_the_wall_clock_but_not_the_monotonic_one() {
 }
 
 #[test]
-fn sleep_freezes_the_wall_clock_while_the_monotonic_one_runs() {
+fn a_sleep_stops_neither_clock_but_makes_the_node_inactive() {
     let clock = NodeClock::identity()
         .with_sleep(at(1_000), at(3_000))
         .expect("veille");
-    assert_eq!(clock.wall(at(2_000)), at(1_000));
-    assert_eq!(clock.wall(at(5_000)), at(3_000));
+    assert_eq!(clock.wall(at(5_000)), at(5_000));
     assert_eq!(clock.monotonic(at(5_000)), Millis(at(5_000).0));
-    assert_eq!(clock.global_for_wall(at(2_000), at(0)), Some(at(4_000)));
+    assert!(!clock.is_asleep(at(999)));
+    assert!(clock.is_asleep(at(1_000)));
+    assert!(clock.is_asleep(at(2_999)));
+    assert!(!clock.is_asleep(at(3_000)));
+    assert_eq!(clock.awake_at(at(2_000)), at(3_000));
+    assert_eq!(clock.awake_at(at(500)), at(500));
     assert_eq!(
         NodeClock::identity().with_sleep(at(7), at(7)).unwrap_err(),
         ClockError::EmptySleep {
@@ -78,6 +82,16 @@ fn sleep_freezes_the_wall_clock_while_the_monotonic_one_runs() {
             end: at(7).0
         }
     );
+}
+
+#[test]
+fn adjacent_sleeps_chain_to_the_last_wake_up() {
+    let clock = NodeClock::identity()
+        .with_sleep(at(10), at(20))
+        .expect("veille")
+        .with_sleep(at(20), at(30))
+        .expect("veille");
+    assert_eq!(clock.awake_at(at(15)), at(30));
 }
 
 fn clock_strategy() -> impl Strategy<Value = NodeClock> {
