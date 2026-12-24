@@ -324,7 +324,8 @@ mod tests {
     fn a_short_name_is_resolved_by_the_dictionary_else_classified_by_class() {
         let signer = Ed25519Signer::from_seed([3; 32]);
         let mx = operation(&mx_entity(), 0);
-        let proof = mx_crypto::seal_batch_proof(&[mx.clone()], 0, &signer).expect("preuve");
+        let proof =
+            mx_crypto::seal_batch_proof(core::slice::from_ref(&mx), 0, &signer).expect("preuve");
         let body = mx_crypto::compress_proof_short(&proof)
             .expect("compressible")
             .encode();
