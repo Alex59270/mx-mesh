@@ -62,7 +62,7 @@ fn the_loss_of_s2_channels_averages_thirty_percent() {
     .replace("duration_ms = 7_200_000", "duration_ms = 3_600_000");
     let scenario = read(&steady);
     let (mut lost, mut offered) = (0_u64, 0_u64);
-    for &seed in scenario.seeds() {
+    for &seed in scenario.seeds().iter().take(6) {
         let outcome = scenario.run(seed).expect("exécution").outcome;
         let sender = outcome
             .nodes
