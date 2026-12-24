@@ -360,6 +360,13 @@ name = "mx-fec"
 version = "0.0.1"
 
 [[package]]
+name = "mx-metrics"
+version = "0.0.1"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "mx-ports"
 version = "0.0.1"
 dependencies = [

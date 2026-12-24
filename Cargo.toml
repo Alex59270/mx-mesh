@@ -29,6 +29,7 @@ mx-sched = { path = "crates/mx-sched" }
 mx-custody = { path = "crates/mx-custody" }
 mx-sync = { path = "crates/mx-sync" }
 mx-engine = { path = "crates/mx-engine" }
+mx-metrics = { path = "crates/mx-metrics" }
 mx-store-mem = { path = "crates/mx-store-mem" }
 mx-transport-sim = { path = "crates/mx-transport-sim" }
 thiserror = { version = "2", default-features = false }
