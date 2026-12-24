@@ -98,6 +98,19 @@ pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new
     None => NonZeroUsize::MIN,
 };
 
+/// Trames de budget de lien dont les opérations de réconciliation peuvent être mises en file
+/// d'envoi par lien et par fenêtre de `Tick`, par classe de priorité.
+pub const DEFAULT_SYNC_FRAMES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
+/// Identifiants que la réconciliation peut demander à un pair par lien et par fenêtre de `Tick`.
+pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
 pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
 
@@ -293,6 +306,18 @@ pub struct EngineConfig {
     /// Un message reçu file pleine est écarté, sans réponse ni compteur. La file est vidée à la
     /// fermeture et à la réouverture du lien.
     pub sync_messages_per_tick: NonZeroUsize,
+    /// Plafond des opérations que la réconciliation met en file d'envoi sur un lien dans une
+    /// fenêtre de `Tick` : ce nombre de trames du budget du lien, en octets de corps, pour les
+    /// priorités `Flash` et `Immediate` d'une part, `Routine` de l'autre (une opération
+    /// `Routine` qui précède une opération prioritaire compte avec elle). Une opération qui
+    /// ne tient plus est écartée, ainsi que ses descendants ; elle repart à la réconciliation
+    /// suivante, dont la période n'est pas allongée. La fenêtre est remise à zéro à chaque
+    /// `Tick`, à la fermeture et à la réouverture du lien.
+    pub sync_frames_per_tick: NonZeroUsize,
+    /// Plafond des identifiants que la réconciliation demande à un pair, par lien et par fenêtre
+    /// de `Tick`. Les suivants sont écartés et redemandés par la réconciliation suivante, dont la
+    /// période n'est pas allongée.
+    pub sync_requests_per_tick: NonZeroUsize,
 }
 
 impl Default for EngineConfig {
@@ -322,6 +347,8 @@ impl Default for EngineConfig {
             sync_period: DEFAULT_SYNC_PERIOD,
             sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
+            sync_frames_per_tick: DEFAULT_SYNC_FRAMES_PER_TICK,
+            sync_requests_per_tick: DEFAULT_SYNC_REQUESTS_PER_TICK,
         }
     }
 }
@@ -358,6 +385,8 @@ impl EngineConfig {
             sync_period: Millis(DEFAULT_SYNC_PERIOD.0.saturating_mul(4)),
             sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: sized(4),
+            sync_frames_per_tick: sized(16),
+            sync_requests_per_tick: sized(16),
         }
     }
 }

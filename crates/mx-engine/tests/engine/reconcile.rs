@@ -8,7 +8,8 @@ use mx_crypto::{open, open_compressed, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_sync_frame, Action, Engine, EngineConfig,
     EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime, Ingestion, LinkId, Output,
-    Refusal, RetryLimit, DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD,
+    Refusal, RetryLimit, DEFAULT_SYNC_FRAMES_PER_TICK, DEFAULT_SYNC_MESSAGES_PER_TICK,
+    DEFAULT_SYNC_PERIOD, DEFAULT_SYNC_REQUESTS_PER_TICK,
 };
 use mx_ports::{
     AllowAll, Frame, LocalWrite, ReconcileError, ReconcileStep, Reconciler, Signer, Store,
@@ -769,9 +770,18 @@ fn the_defaults_and_the_class_0_profile_set_the_period_and_the_work_cap() {
     assert_eq!(default.sync_messages_per_tick.get(), 16);
     assert_eq!(DEFAULT_SYNC_PERIOD, Millis(30_000));
     assert_eq!(DEFAULT_SYNC_MESSAGES_PER_TICK.get(), 16);
+    assert_eq!(default.sync_frames_per_tick, DEFAULT_SYNC_FRAMES_PER_TICK);
+    assert_eq!(DEFAULT_SYNC_FRAMES_PER_TICK.get(), 64);
+    assert_eq!(
+        default.sync_requests_per_tick,
+        DEFAULT_SYNC_REQUESTS_PER_TICK
+    );
+    assert_eq!(DEFAULT_SYNC_REQUESTS_PER_TICK.get(), 64);
     let class_0 = EngineConfig::class_0();
     assert_eq!(class_0.sync_period, Millis(120_000));
     assert_eq!(class_0.sync_messages_per_tick.get(), 4);
+    assert_eq!(class_0.sync_frames_per_tick.get(), 16);
+    assert_eq!(class_0.sync_requests_per_tick.get(), 16);
 }
 
 #[test]
@@ -1804,4 +1814,376 @@ fn a_late_reply_of_a_replaced_session_leaves_the_wait_of_the_new_one_alone() {
         "la requête de la nouvelle session garde son renvoi"
     );
     assert_eq!(handled_count(&handles), 2, "la réponse reste traitée");
+}
+
+fn entity_of(index: u8) -> String {
+    format!("{ENTITY_PREFIX}s{index:02x}")
+}
+
+fn op_body_len() -> usize {
+    let (reconciler, handles) = spy();
+    let mut engine = node(A_SEED, reconciler);
+    let id = written_id(&write(
+        &mut engine,
+        &entity_of(1),
+        Priority::Routine,
+        1,
+        NOW,
+    ));
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![id], Vec::new())));
+    let output = receive(&mut engine, flash_message(), NOW).expect("ok");
+    let [frame] = sends(&output).try_into().expect("une trame");
+    frame.bytes.len() - 1
+}
+
+/// Nœud dont la fenêtre d'envoi de réconciliation tient exactement `ops` opérations de la taille
+/// de [`op_body_len`] ; `requests` identifiants demandés par fenêtre.
+fn sender(ops: usize, requests: usize) -> (Node<Spy>, Handles) {
+    let (reconciler, handles) = spy();
+    let mut config = EngineConfig::default();
+    config.sync_frames_per_tick = NonZeroUsize::MIN;
+    config.sync_requests_per_tick = NonZeroUsize::new(requests).expect("non nul");
+    let mut engine = node_with(A_SEED, reconciler, config);
+    engine.set_link_frame_budget(LINK, FrameBudget(ops * op_body_len()));
+    (engine, handles)
+}
+
+fn open_sender(engine: &mut Node<Spy>) {
+    open_link_at(engine, LINK, id_of(B_SEED), NOW);
+}
+
+fn routine_ops(engine: &mut Node<Spy>, tags: std::ops::RangeInclusive<u8>) -> Vec<OpId> {
+    tags.map(|tag| written_id(&write(engine, &entity_of(tag), Priority::Routine, tag, NOW)))
+        .collect()
+}
+
+fn deliver_step(engine: &mut Node<Spy>, handles: &Handles, step: ReconcileStep) -> Vec<Item> {
+    script(handles, Ok(step));
+    let output = receive(engine, flash_message(), NOW).expect("ok");
+    sent(engine, &output)
+}
+
+#[test]
+fn the_operations_to_send_stop_at_the_window_cap_and_the_next_window_starts_again() {
+    let (mut engine, handles) = sender(2, 64);
+    let ids = routine_ops(&mut engine, 1..=5);
+
+    open_sender(&mut engine);
+    let first = deliver_step(&mut engine, &handles, step(ids.clone(), Vec::new()));
+    let second = deliver_step(&mut engine, &handles, step(ids[2..].to_vec(), Vec::new()));
+    tick(&mut engine, at(1));
+    let third = deliver_step(&mut engine, &handles, step(ids[2..].to_vec(), Vec::new()));
+
+    assert_eq!(
+        first,
+        vec![Item::Op(1), Item::Op(2)],
+        "deux opérations tiennent"
+    );
+    assert_eq!(second, vec![], "la fenêtre est pleine");
+    assert_eq!(third, vec![Item::Op(3), Item::Op(4)], "fenêtre suivante");
+}
+
+#[test]
+fn a_peer_chaining_messages_cannot_grow_the_send_queue_past_the_cap() {
+    let (mut engine, handles) = sender(3, 64);
+    let ids = routine_ops(&mut engine, 1..=9);
+    open_sender(&mut engine);
+    script(&handles, Ok(step(ids, Vec::new())));
+
+    let mut emitted = 0;
+    for _ in 0..16 {
+        let output = receive(&mut engine, flash_message(), NOW).expect("ok");
+        emitted += sent(&engine, &output).len();
+    }
+
+    assert_eq!(emitted, 3);
+}
+
+#[test]
+fn high_priority_operations_keep_their_own_window_when_routine_fills_the_cap() {
+    let (mut engine, handles) = sender(2, 64);
+    let routine = routine_ops(&mut engine, 1..=3);
+    let flash = written_id(&write(
+        &mut engine,
+        &entity_of(10),
+        Priority::Flash,
+        10,
+        NOW,
+    ));
+    let immediate = written_id(&write(
+        &mut engine,
+        &entity_of(11),
+        Priority::Immediate,
+        11,
+        NOW,
+    ));
+    let parent = written_id(&write(
+        &mut engine,
+        &entity_of(12),
+        Priority::Routine,
+        12,
+        NOW,
+    ));
+    let child = written_id(&write(
+        &mut engine,
+        &entity_of(12),
+        Priority::Flash,
+        13,
+        NOW,
+    ));
+
+    open_sender(&mut engine);
+    let filled = deliver_step(&mut engine, &handles, step(routine, Vec::new()));
+    let high = deliver_step(
+        &mut engine,
+        &handles,
+        step(vec![flash, immediate], Vec::new()),
+    );
+    let more = deliver_step(&mut engine, &handles, step(vec![child, parent], Vec::new()));
+
+    assert_eq!(filled, vec![Item::Op(1), Item::Op(2)]);
+    assert_eq!(
+        high,
+        vec![Item::Op(10), Item::Op(11)],
+        "Routine n'évince pas"
+    );
+    assert_eq!(
+        more,
+        vec![],
+        "la classe prioritaire est pleine à son tour ; le parent Routine y compte avec son enfant"
+    );
+}
+
+#[test]
+fn a_routine_parent_of_a_flash_child_is_counted_and_sent_with_it() {
+    let (mut engine, handles) = sender(3, 64);
+    let routine = routine_ops(&mut engine, 1..=4);
+    let parent = written_id(&write(
+        &mut engine,
+        &entity_of(12),
+        Priority::Routine,
+        12,
+        NOW,
+    ));
+    let child = written_id(&write(
+        &mut engine,
+        &entity_of(12),
+        Priority::Flash,
+        13,
+        NOW,
+    ));
+    open_sender(&mut engine);
+    deliver_step(&mut engine, &handles, step(routine, Vec::new()));
+
+    let family = deliver_step(&mut engine, &handles, step(vec![child, parent], Vec::new()));
+
+    assert_eq!(
+        family,
+        vec![Item::Op(12), Item::Op(13)],
+        "parent puis enfant"
+    );
+}
+
+#[test]
+fn an_operation_cut_by_the_cap_takes_its_descendants_with_it_but_not_the_others() {
+    let (mut engine, handles) = sender(2, 64);
+    let first = routine_ops(&mut engine, 1..=1);
+    let big = written_id(&write_bytes(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        &[7; 100],
+        NOW,
+    ));
+    let child = written_id(&write(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        21,
+        NOW,
+    ));
+    let other = written_id(&write(
+        &mut engine,
+        &entity_of(22),
+        Priority::Routine,
+        22,
+        NOW,
+    ));
+
+    open_sender(&mut engine);
+    let used = deliver_step(&mut engine, &handles, step(first, Vec::new()));
+    let rest = deliver_step(
+        &mut engine,
+        &handles,
+        step(vec![child, big, other], Vec::new()),
+    );
+
+    assert_eq!(used, vec![Item::Op(1)]);
+    assert_eq!(
+        rest,
+        vec![Item::Op(22)],
+        "le gros parent ne tient plus, son enfant reste"
+    );
+}
+
+#[test]
+fn the_window_of_a_link_is_forgotten_when_it_goes_down_and_up() {
+    let (mut engine, handles) = sender(1, 64);
+    let ids = routine_ops(&mut engine, 1..=2);
+    open_sender(&mut engine);
+    script(&handles, Ok(step(ids, Vec::new())));
+    let frames =
+        |engine: &mut Node<Spy>| sends(&receive(engine, flash_message(), NOW).expect("ok")).len();
+    assert_eq!(frames(&mut engine), 1);
+    assert_eq!(frames(&mut engine), 0, "fenêtre pleine");
+
+    link_down(&mut engine, LINK);
+    open_sender(&mut engine);
+
+    assert_eq!(frames(&mut engine), 1);
+}
+
+fn missing(tags: std::ops::Range<u8>) -> Vec<OpId> {
+    tags.map(|tag| OpId([tag; 32])).collect()
+}
+
+fn prefixes(ids: &[OpId]) -> Vec<ParentPrefix> {
+    ids.iter().map(OpId::prefix).collect()
+}
+
+#[test]
+fn the_requested_identifiers_stop_at_the_window_cap_and_the_next_window_starts_again() {
+    let (mut engine, handles) = sender(2, 5);
+    let ids = missing(1..11);
+
+    open_sender(&mut engine);
+    let first = deliver_step(&mut engine, &handles, step(Vec::new(), ids[..4].to_vec()));
+    let second = deliver_step(&mut engine, &handles, step(Vec::new(), ids[4..8].to_vec()));
+    let third = deliver_step(&mut engine, &handles, step(Vec::new(), ids[8..].to_vec()));
+    tick(&mut engine, at(1));
+    let next = deliver_step(&mut engine, &handles, step(Vec::new(), ids[4..].to_vec()));
+
+    assert_eq!(first, vec![Item::Request(prefixes(&ids[..4]))]);
+    assert_eq!(
+        second,
+        vec![Item::Request(prefixes(&ids[4..5]))],
+        "un seul reste"
+    );
+    assert_eq!(third, vec![], "la fenêtre est pleine");
+    assert_eq!(
+        next,
+        vec![Item::Request(prefixes(&ids[4..9]))],
+        "fenêtre suivante"
+    );
+}
+
+#[test]
+fn a_peer_chaining_messages_cannot_make_us_request_past_the_cap() {
+    let (mut engine, handles) = sender(2, 20);
+    open_sender(&mut engine);
+    script(&handles, Ok(step(Vec::new(), missing(1..9))));
+
+    let mut asked = 0;
+    for _ in 0..16 {
+        let output = receive(&mut engine, flash_message(), NOW).expect("ok");
+        for item in sent(&engine, &output) {
+            if let Item::Request(list) = item {
+                asked += list.len();
+            }
+        }
+    }
+
+    assert_eq!(asked, 20);
+}
+
+#[test]
+fn the_requested_identifiers_come_back_after_a_link_down_and_up() {
+    let (mut engine, handles) = sender(2, 3);
+    let ids = missing(1..4);
+    open_sender(&mut engine);
+    let full = deliver_step(&mut engine, &handles, step(Vec::new(), ids.clone()));
+    assert_eq!(full, vec![Item::Request(prefixes(&ids))]);
+
+    link_down(&mut engine, LINK);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    let again = deliver_step(&mut engine, &handles, step(Vec::new(), ids.clone()));
+
+    assert_eq!(again, vec![Item::Request(prefixes(&ids))]);
+}
+
+fn cut_session(to_send: bool) -> Vec<u64> {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 4_000);
+    config.sync_messages_per_tick = NonZeroUsize::new(2).expect("non nul");
+    config.sync_frames_per_tick = NonZeroUsize::MIN;
+    config.sync_requests_per_tick = NonZeroUsize::new(2).expect("non nul");
+    let mut engine = node_with(A_SEED, reconciler, config);
+    engine.set_link_frame_budget(LINK, FrameBudget(2 * op_body_len()));
+    let ids = routine_ops(&mut engine, 1..=4);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(ReconcileStep::default()));
+    for _ in 0..3 {
+        receive(&mut engine, flash_message(), NOW).expect("ok");
+    }
+    let wanted = if to_send {
+        step(ids, Vec::new())
+    } else {
+        step(Vec::new(), missing(1..5))
+    };
+    script(&handles, Ok(wanted));
+    tick(&mut engine, at(1_000));
+    receive(&mut engine, flash_message(), at(1_000)).expect("ok");
+    script(&handles, Ok(ReconcileStep::default()));
+    openings(&mut engine, &handles, 1_500, 4_000, true)
+}
+
+#[test]
+fn a_session_whose_operations_were_all_cut_by_the_cap_is_not_vain() {
+    assert_eq!(cut_session(true), vec![2_000, 3_000, 4_000]);
+}
+
+#[test]
+fn a_session_whose_requests_were_all_cut_by_the_cap_is_not_vain() {
+    assert_eq!(cut_session(false), vec![2_000, 3_000, 4_000]);
+}
+
+#[test]
+fn a_gap_wider_than_the_window_cap_closes_over_several_sessions_at_the_base_period() {
+    let nodes = || {
+        let mut config = EngineConfig::default();
+        config.sync_frames_per_tick = NonZeroUsize::MIN;
+        config.sync_requests_per_tick = NonZeroUsize::MIN;
+        let mut a = node_with(A_SEED, RangeReconciler::default(), config.clone());
+        let mut b = node_with(B_SEED, RangeReconciler::default(), config);
+        for index in 0..6_u8 {
+            let when = at(u64::from(index));
+            write_bytes(&mut a, &entity_of(index), Priority::Routine, &[1], when);
+            write_bytes(
+                &mut b,
+                &entity_of(index + 10),
+                Priority::Routine,
+                &[2],
+                when,
+            );
+        }
+        (a, b)
+    };
+    let (mut a, mut b) = nodes();
+
+    let run = run_lossy(&mut a, &mut b, |_, _| false);
+    assert!(run.quiet);
+    assert_ne!(ids(&a), ids(&b), "une opération par fenêtre et par sens");
+    let mut tours = 0_u64;
+    for tour in 1..=8_u64 {
+        tick_and_settle(&mut a, &mut b, at(30_000 * tour), |_, _| false);
+        tours = tour;
+        if ids(&a) == ids(&b) {
+            break;
+        }
+    }
+
+    assert_eq!(ids(&a), ids(&b));
+    assert_eq!(ids(&a).len(), 12);
+    assert!(tours <= 6, "une période par opération manquante : {tours}");
 }
