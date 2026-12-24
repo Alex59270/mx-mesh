@@ -99,6 +99,8 @@ pub(crate) struct Run {
     pub(crate) messages: usize,
     pub(crate) bytes: usize,
     pub(crate) largest: usize,
+    pub(crate) log: Vec<Vec<u8>>,
+    pub(crate) no_repeat: bool,
 }
 
 impl Run {
@@ -129,18 +131,57 @@ pub(crate) fn run<A: Reconciler, B: Reconciler>(
     store_b: &dyn Store,
     budget: usize,
 ) -> Run {
-    let mut run = Run::default();
-    let mut message = a.initiate(store_a, &NODE_B, budget).expect("ouverture");
+    run_with_budgets(a, store_a, b, store_b, budget, budget)
+}
+
+/// Comme [`run`], chaque pair avec son propre budget de trame.
+pub(crate) fn run_with_budgets<A: Reconciler, B: Reconciler>(
+    a: &mut A,
+    store_a: &dyn Store,
+    b: &mut B,
+    store_b: &dyn Store,
+    budget_a: usize,
+    budget_b: usize,
+) -> Run {
+    run_inner(a, store_a, b, store_b, budget_a, budget_b, false)
+}
+
+/// Comme [`run_with_budgets`], mais un pair qui renvoie deux fois le même message fait échouer
+/// la réconciliation tout de suite plutôt qu'après des milliers de tours.
+pub(crate) fn run_no_repeat<A: Reconciler, B: Reconciler>(
+    a: &mut A,
+    store_a: &dyn Store,
+    b: &mut B,
+    store_b: &dyn Store,
+    budget: usize,
+) -> Run {
+    run_inner(a, store_a, b, store_b, budget, budget, true)
+}
+
+fn run_inner<A: Reconciler, B: Reconciler>(
+    a: &mut A,
+    store_a: &dyn Store,
+    b: &mut B,
+    store_b: &dyn Store,
+    budget_a: usize,
+    budget_b: usize,
+    no_repeat: bool,
+) -> Run {
+    let mut run = Run {
+        no_repeat,
+        ..Run::default()
+    };
+    let mut message = a.initiate(store_a, &NODE_B, budget_a).expect("ouverture");
     for _ in 0..20_000 {
-        record(&mut run, &message, budget);
+        record(&mut run, &message, budget_a.max(budget_b));
         let step = b
-            .handle(store_b, &NODE_A, &message, budget)
+            .handle(store_b, &NODE_A, &message, budget_b)
             .expect("le répondeur lit le message");
         collect(&mut run, 'b', &step.to_send, &step.to_request);
         let reply = step.reply.expect("le répondeur répond toujours");
-        record(&mut run, &reply, budget);
+        record(&mut run, &reply, budget_a.max(budget_b));
         let step = a
-            .handle(store_a, &NODE_B, &reply, budget)
+            .handle(store_a, &NODE_B, &reply, budget_a)
             .expect("l'initiateur lit la réponse");
         collect(&mut run, 'a', &step.to_send, &step.to_request);
         match step.reply {
@@ -157,7 +198,13 @@ fn record(run: &mut Run, message: &SyncMessage, budget: usize) {
         "message de {} o pour un budget de {budget} o",
         message.bytes.len()
     );
+    let turn = run.log.len().checked_sub(2).and_then(|at| run.log.get(at));
+    assert!(
+        !run.no_repeat || turn != Some(&message.bytes),
+        "le même message est renvoyé : la réconciliation tourne en rond"
+    );
     run.messages += 1;
+    run.log.push(message.bytes.clone());
     run.bytes += message.bytes.len();
     run.largest = run.largest.max(message.bytes.len());
 }
@@ -236,4 +283,120 @@ impl Store for Counting<'_> {
         self.calls.set(self.calls.get() + 1);
         self.inner.sync_digest(range, priority)
     }
+}
+
+pub(crate) fn flash(seed: u64) -> Spec {
+    spec(seed, Priority::Flash)
+}
+
+pub(crate) fn routine(seed: u64) -> Spec {
+    spec(seed, Priority::Routine)
+}
+
+pub(crate) fn immediate(seed: u64) -> Spec {
+    spec(seed, Priority::Immediate)
+}
+
+/// Jeux de test communs aux lignes de base et à `RangeReconciler` : paires de journaux.
+pub(crate) fn cases() -> Vec<(Vec<Spec>, Vec<Spec>)> {
+    let big: Vec<Spec> = (0..400).map(routine).collect();
+    let (last, rest) = big.split_last().expect("non vide");
+    vec![
+        (big.clone(), big.clone()),
+        (big.clone(), rest.to_vec()),
+        (vec![*last], big.clone()),
+        (
+            (0..120).map(routine).collect(),
+            (1_000..1_150).map(immediate).collect(),
+        ),
+        ((0..90).map(flash).collect(), vec![]),
+        (vec![], (0..90).map(flash).collect()),
+        (vec![], vec![]),
+        (
+            (0..40)
+                .map(flash)
+                .chain((100..160).map(routine))
+                .chain((200..230).map(immediate))
+                .collect(),
+            (20..30).map(flash).chain((300..320).map(routine)).collect(),
+        ),
+    ]
+}
+
+pub(crate) fn union(a: &[Spec], b: &[Spec]) -> BTreeSet<OpId> {
+    ids_of(a).union(&ids_of(b)).copied().collect()
+}
+
+pub(crate) fn oid(byte: u8) -> OpId {
+    OpId([byte; 32])
+}
+
+/// Une opération d'un DAG de test : `state` à parents, ou `obs` sans parent.
+#[derive(Debug, Clone)]
+pub(crate) struct Node {
+    pub(crate) entity: String,
+    pub(crate) id: u8,
+    pub(crate) parents: Vec<u8>,
+    pub(crate) hlc: u64,
+    pub(crate) author: u8,
+    pub(crate) priority: Priority,
+}
+
+pub(crate) const STATE: &str = "/t1/c1/state/track/";
+pub(crate) const OBS: &str = "/t1/c1/obs/track/";
+
+pub(crate) fn state(entity: char, id: u8, parents: &[u8]) -> Node {
+    Node {
+        entity: format!("{STATE}{entity}"),
+        id,
+        parents: parents.to_vec(),
+        hlc: 1_000 + u64::from(id),
+        author: 9,
+        priority: Priority::Routine,
+    }
+}
+
+pub(crate) fn obs(entity: char, id: u8, hlc: u64, author: u8) -> Node {
+    Node {
+        entity: format!("{OBS}{entity}"),
+        id,
+        parents: vec![],
+        hlc,
+        author,
+        priority: Priority::Routine,
+    }
+}
+
+impl Node {
+    pub(crate) fn with_priority(mut self, priority: Priority) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    pub(crate) fn verified(&self) -> VerifiedOp {
+        let mut parents: Vec<OpId> = self.parents.iter().map(|byte| oid(*byte)).collect();
+        parents.sort();
+        let op = Operation::new(
+            self.entity.parse().expect("nom valide"),
+            parents,
+            Hlc::from_raw(self.hlc),
+            PublicKey([self.author; 32]),
+            self.priority,
+            vec![],
+        )
+        .expect("opération valide");
+        VerifiedOp::assume_verified(oid(self.id), op, Attestation::Unit(Signature([0; 64])))
+    }
+}
+
+pub(crate) fn store_of_nodes<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> MemStore {
+    let mut store = MemStore::new();
+    for node in nodes {
+        store.insert(node.verified()).expect("insertion");
+    }
+    store
+}
+
+pub(crate) fn set_of(bytes: &[u8]) -> BTreeSet<OpId> {
+    bytes.iter().map(|byte| oid(*byte)).collect()
 }

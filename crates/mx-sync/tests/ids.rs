@@ -1,63 +1,20 @@
 mod common;
 
-use std::collections::BTreeSet;
-
 use mx_core::{OpId, Priority, Value};
-use mx_ports::{ReconcileStep, Reconciler};
-use mx_sync::{message_priority, NaiveHeads, RangeReconciler};
+use mx_ports::{ReconcileError, ReconcileStep, Reconciler, SyncMessage};
+use mx_sync::{message_priority, NaiveIds, RangeReconciler};
 
 use common::*;
 
-fn flash(seed: u64) -> Spec {
-    spec(seed, Priority::Flash)
-}
-
-fn routine(seed: u64) -> Spec {
-    spec(seed, Priority::Routine)
-}
-
-fn immediate(seed: u64) -> Spec {
-    spec(seed, Priority::Immediate)
-}
-
-fn cases() -> Vec<(Vec<Spec>, Vec<Spec>)> {
-    let big: Vec<Spec> = (0..400).map(routine).collect();
-    let (last, rest) = big.split_last().expect("non vide");
-    vec![
-        (big.clone(), big.clone()),
-        (big.clone(), rest.to_vec()),
-        (vec![*last], big.clone()),
-        (
-            (0..120).map(routine).collect(),
-            (1_000..1_150).map(immediate).collect(),
-        ),
-        ((0..90).map(flash).collect(), vec![]),
-        (vec![], (0..90).map(flash).collect()),
-        (vec![], vec![]),
-        (
-            (0..40)
-                .map(flash)
-                .chain((100..160).map(routine))
-                .chain((200..230).map(immediate))
-                .collect(),
-            (20..30).map(flash).chain((300..320).map(routine)).collect(),
-        ),
-    ]
-}
-
-fn union(a: &[Spec], b: &[Spec]) -> BTreeSet<OpId> {
-    ids_of(a).union(&ids_of(b)).copied().collect()
-}
-
 #[test]
-fn naive_heads_converge_on_the_cases_of_the_range_reconciler() {
+fn naive_ids_converge_on_the_cases_of_the_range_reconciler() {
     for budget in [160, 200, 1_200] {
         for (specs_a, specs_b) in cases() {
             let (store_a, store_b) = (store_of(&specs_a), store_of(&specs_b));
             let outcome = run(
-                &mut NaiveHeads::default(),
+                &mut NaiveIds::default(),
                 &store_a,
-                &mut NaiveHeads::default(),
+                &mut NaiveIds::default(),
                 &store_b,
                 budget,
             );
@@ -79,7 +36,7 @@ fn naive_heads_converge_on_the_cases_of_the_range_reconciler() {
 }
 
 #[test]
-fn naive_heads_deliver_flash_before_the_others_and_skip_the_reserved_cell() {
+fn naive_ids_deliver_flash_before_the_others_and_skip_the_reserved_cell() {
     let reserved = Spec {
         reserved: true,
         ..flash(9_999)
@@ -91,9 +48,9 @@ fn naive_heads_deliver_flash_before_the_others_and_skip_the_reserved_cell() {
         .collect();
     let (store_a, store_b) = (store_of(&a), store_of(&[]));
     let outcome = run(
-        &mut NaiveHeads::default(),
+        &mut NaiveIds::default(),
         &store_a,
-        &mut NaiveHeads::default(),
+        &mut NaiveIds::default(),
         &store_b,
         200,
     );
@@ -121,17 +78,17 @@ fn naive_heads_deliver_flash_before_the_others_and_skip_the_reserved_cell() {
 }
 
 #[test]
-fn naive_heads_speak_the_same_frame_within_the_same_budget_and_pay_for_it() {
+fn naive_ids_speak_the_same_frame_within_the_same_budget_and_pay_for_it() {
     let a: Vec<Spec> = (0..300).map(routine).collect();
     let (store_a, store_b) = (store_of(&a), store_of(&a));
-    let mut naive = NaiveHeads::default();
+    let mut naive = NaiveIds::default();
     let first = naive.initiate(&store_a, &NODE_B, 200).expect("ouverture");
     assert_eq!(message_priority(&first), Ok(Priority::Flash));
     assert!(first.bytes.len() <= 200);
     let naive_run = run(
-        &mut NaiveHeads::default(),
+        &mut NaiveIds::default(),
         &store_a,
-        &mut NaiveHeads::default(),
+        &mut NaiveIds::default(),
         &store_b,
         200,
     );
@@ -147,10 +104,10 @@ fn naive_heads_speak_the_same_frame_within_the_same_budget_and_pay_for_it() {
 }
 
 #[test]
-fn naive_heads_open_sessions_are_bounded_and_unknown_replies_ignored() {
+fn naive_ids_open_sessions_are_bounded_and_unknown_replies_ignored() {
     let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
-    let mut initiator = NaiveHeads::new(2);
-    let mut responder = NaiveHeads::default();
+    let mut initiator = NaiveIds::new(2);
+    let mut responder = NaiveIds::default();
     let first = initiator.initiate(&store, &NODE_B, 200).expect("1");
     initiator.initiate(&store, &NODE_B, 200).expect("2");
     initiator.initiate(&store, &NODE_B, 200).expect("3");
@@ -167,10 +124,10 @@ fn naive_heads_open_sessions_are_bounded_and_unknown_replies_ignored() {
 }
 
 #[test]
-fn naive_heads_drop_the_sessions_of_a_closed_peer_only() {
+fn naive_ids_drop_the_sessions_of_a_closed_peer_only() {
     let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
-    let mut initiator = NaiveHeads::default();
-    let mut responder = NaiveHeads::default();
+    let mut initiator = NaiveIds::default();
+    let mut responder = NaiveIds::default();
     let to_b = initiator.initiate(&store, &NODE_B, 200).expect("B");
     initiator.initiate(&store, &NODE_A, 200).expect("A");
     initiator.close_sessions(&NODE_B);
@@ -186,7 +143,7 @@ fn naive_heads_drop_the_sessions_of_a_closed_peer_only() {
     );
 }
 
-fn listed(message: &mx_ports::SyncMessage) -> usize {
+fn listed(message: &SyncMessage) -> usize {
     let Ok(Value::Array(parts)) = Value::decode(&message.bytes[1..]) else {
         panic!("message illisible");
     };
@@ -207,14 +164,14 @@ fn a_chunk_holds_as_many_identifiers_as_the_budget_allows() {
     let specs: Vec<Spec> = (0..300).map(flash).collect();
     let store = store_of(&specs);
     for (budget, held) in [(160, 1), (200, 2), (1_200, 32)] {
-        let first = NaiveHeads::default()
+        let first = NaiveIds::default()
             .initiate(&store, &NODE_B, budget)
             .expect("ouverture");
         assert_eq!(listed(&first), held, "budget {budget}");
         assert!(first.bytes.len() <= budget);
     }
     let [first, second] = [160, 200].map(|budget| {
-        NaiveHeads::default()
+        NaiveIds::default()
             .initiate(&store, &NODE_B, budget)
             .expect("ouverture")
             .bytes
@@ -224,14 +181,14 @@ fn a_chunk_holds_as_many_identifiers_as_the_budget_allows() {
 }
 
 #[test]
-fn naive_heads_open_the_second_pass_after_the_first_and_close_the_session() {
+fn naive_ids_open_the_second_pass_after_the_first_and_close_the_session() {
     let specs: Vec<Spec> = (0..3).map(flash).chain((10..13).map(routine)).collect();
     let store = store_of(&specs);
-    let mut initiator = NaiveHeads::default();
+    let mut initiator = NaiveIds::default();
     initiator
         .initiate(&store, &NODE_B, 1_200)
         .expect("ouverture");
-    let ack = |flags: u8| mx_ports::SyncMessage {
+    let ack = |flags: u8| SyncMessage {
         bytes: vec![0x06, 0x83, 0x00, flags, 0x80],
     };
     let next = initiator
@@ -249,4 +206,17 @@ fn naive_heads_open_the_second_pass_after_the_first_and_close_the_session() {
         .expect("lecture");
     assert_eq!(done, ReconcileStep::default());
     assert_eq!(initiator.open_sessions(), 0);
+}
+
+#[test]
+fn a_message_flagged_for_the_adopter_is_refused() {
+    let store = store_of(&[]);
+    let message = SyncMessage {
+        bytes: vec![0x06, 0x83, 0x00, 0x08, 0x80],
+    };
+    let mut reconciler = NaiveIds::default();
+    assert_eq!(
+        Reconciler::handle(&mut reconciler, &store, &NODE_A, &message, 200),
+        Err(ReconcileError::Malformed)
+    );
 }
