@@ -180,6 +180,27 @@ fn a_deep_missing_chain_is_completed_by_parent_requests_that_are_all_answered() 
 }
 
 #[test]
+fn a_parent_missing_from_the_journal_of_the_driver_is_asked_once() {
+    let torn = [state('a', 2, &[1])];
+    let whole = [state('a', 1, &[]), state('a', 2, &[1])];
+    for budget in [160, 1_200] {
+        let (incomplete, complete) = (store_of_nodes(&torn), store_of_nodes(&whole));
+        let (outcome, ..) = heads_run(&incomplete, &complete, budget);
+        assert_eq!(outcome.b_only(), set_of(&[1]), "budget {budget}");
+        assert_eq!(outcome.a_only(), BTreeSet::new(), "budget {budget}");
+        let (outcome, ..) = heads_run(&complete, &incomplete, budget);
+        assert_eq!(outcome.a_only(), set_of(&[1]), "budget {budget}");
+        assert_eq!(outcome.b_only(), BTreeSet::new(), "budget {budget}");
+        let requests = outcome
+            .events
+            .iter()
+            .filter(|(_, kind, _)| *kind == "request")
+            .count();
+        assert_eq!(requests, 1, "budget {budget}");
+    }
+}
+
+#[test]
 fn an_ancestor_reached_by_two_paths_is_asked_once() {
     let nodes = [
         state('a', 1, &[]),
@@ -203,7 +224,7 @@ fn an_ancestor_reached_by_two_paths_is_asked_once() {
 }
 
 #[test]
-fn a_parent_that_neither_peer_holds_is_asked_once_then_dropped() {
+fn a_parent_that_neither_peer_holds_is_asked_once_per_turn_then_dropped() {
     let torn = [state('a', 1, &[]), state('a', 3, &[2])];
     let (full, empty) = (store_of_nodes(&torn), store_of_nodes(&[]));
     let (outcome, ..) = heads_run(&full, &empty, 1_200);
@@ -215,7 +236,7 @@ fn a_parent_that_neither_peer_holds_is_asked_once_then_dropped() {
         .flatten()
         .filter(|id| *id == oid(2))
         .count();
-    assert_eq!(asks_for_two, 1);
+    assert_eq!(asks_for_two, 2);
 }
 
 #[test]
@@ -977,6 +998,18 @@ fn universe() -> impl Strategy<Value = Universe> {
     })
 }
 
+/// Le sous-ensemble d'un univers que détient un pair, sans exiger ses ancêtres : un journal qui
+/// cite des parents qu'il n'a pas.
+fn held_open(universe: &Universe, mask: &[bool]) -> Vec<Node> {
+    universe
+        .nodes
+        .iter()
+        .zip(mask.iter().cycle())
+        .filter(|(_, keep)| **keep)
+        .map(|(node, _)| node.clone())
+        .collect()
+}
+
 /// Le sous-ensemble d'un univers que détient un pair : fermé par ancêtres.
 fn held(universe: &Universe, mask: &[bool]) -> Vec<Node> {
     let mut kept: Vec<Node> = Vec::new();
@@ -1028,8 +1061,13 @@ proptest! {
         mask_a in proptest::collection::vec(any::<bool>(), 1..24),
         mask_b in proptest::collection::vec(any::<bool>(), 1..24),
         budget in 160_usize..1_400,
+        open_a in any::<bool>(),
+        open_b in any::<bool>(),
     ) {
-        let (nodes_a, nodes_b) = (held(&universe, &mask_a), held(&universe, &mask_b));
+        let pick = |open: bool, mask: &[bool]| {
+            if open { held_open(&universe, mask) } else { held(&universe, mask) }
+        };
+        let (nodes_a, nodes_b) = (pick(open_a, &mask_a), pick(open_b, &mask_b));
         let (store_a, store_b) = (store_of_nodes(&nodes_a), store_of_nodes(&nodes_b));
         let (outcome, a, b) = heads_run(&store_a, &store_b, budget);
         prop_assert_eq!(outcome.b_only(), lacks(&nodes_a, &nodes_b));

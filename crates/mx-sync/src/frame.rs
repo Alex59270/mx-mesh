@@ -349,6 +349,9 @@ fn read_entry(value: &Value, fp: FpLen) -> Result<Entry, ReconcileError> {
         },
         _ => return Err(ReconcileError::Malformed),
     };
+    if upper.is_some() && matches!(body, Body::AskParents(_) | Body::Parents(_)) {
+        return Err(ReconcileError::Malformed);
+    }
     Ok(Entry { upper, body })
 }
 
@@ -940,6 +943,18 @@ mod tests {
             ),
         ] {
             assert!(decoded_body(tagged(2, vec![bad])).is_err());
+        }
+    }
+
+    #[test]
+    fn a_parents_body_must_have_a_null_bound() {
+        for body in [tagged(1, vec![]), tagged(2, vec![])] {
+            let message = message_value(
+                Value::Unsigned(1),
+                Value::Unsigned(0),
+                vec![entry_value(bound(5, &[]), body)],
+            );
+            refused(&with(message));
         }
     }
 
