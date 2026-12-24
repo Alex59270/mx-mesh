@@ -1,6 +1,7 @@
 //! Horloge d'un nœud simulé, fonction pure du temps global du simulateur, en arithmétique
-//! entière. L'horloge murale (temps Unix) subit décalage, dérive et sauts ; le temps monotone ne
-//! subit que la dérive. Une veille n'arrête aucune des deux horloges : elle rend le nœud inactif.
+//! entière. L'horloge murale (temps Unix) subit décalage, dérive, et sauts ; le temps
+//! monotone ne subit que la dérive. Une veille n'arrête aucune des deux horloges : elle rend le
+//! nœud inactif.
 
 use mx_core::{Millis, UnixMillis};
 use mx_engine::HostTime;
@@ -16,8 +17,10 @@ const HORIZON_MS: i128 = 1 << 52;
 pub enum ClockError {
     #[error("dérive de {0} ppm : l'horloge ne doit jamais reculer")]
     Drift(i32),
-    #[error("veille de {start} à {end} : elle doit durer")]
-    EmptySleep { start: u64, end: u64 },
+    #[error("veille de {start:?} à {end:?} : elle doit durer")]
+    EmptySleep { start: UnixMillis, end: UnixMillis },
+    #[error("veille de {start:?} à {end:?} : elle en chevauche une autre")]
+    OverlappingSleep { start: UnixMillis, end: UnixMillis },
 }
 
 /// Horloge d'un nœud : identité par défaut. Les instants sont ceux du temps global ; la dérive
@@ -26,9 +29,9 @@ pub enum ClockError {
 pub struct NodeClock {
     offset_ms: i64,
     drift_ppm: i32,
-    jumps: Vec<(u64, i64)>,
-    sleeps: Vec<(u64, u64)>,
-    breaks: Vec<u64>,
+    jumps: Vec<(UnixMillis, i64)>,
+    sleeps: Vec<(UnixMillis, UnixMillis)>,
+    breaks: Vec<UnixMillis>,
 }
 
 impl NodeClock {
@@ -57,8 +60,8 @@ impl NodeClock {
     /// Saut de l'horloge murale seule, de `delta_ms` à partir de l'instant global `at`.
     #[must_use]
     pub fn with_jump(mut self, at: UnixMillis, delta_ms: i64) -> Self {
-        self.jumps.push((at.0, delta_ms));
-        self.add_break(at.0);
+        self.jumps.push((at, delta_ms));
+        self.add_break(at);
         self
     }
 
@@ -67,19 +70,44 @@ impl NodeClock {
     ///
     /// # Errors
     ///
-    /// [`ClockError::EmptySleep`] si `end` n'est pas après `start`.
+    /// [`ClockError::EmptySleep`] si `end` n'est pas après `start` ;
+    /// [`ClockError::OverlappingSleep`] si la veille en chevauche une déjà déclarée.
     pub fn with_sleep(mut self, start: UnixMillis, end: UnixMillis) -> Result<Self, ClockError> {
         if end.0 <= start.0 {
-            return Err(ClockError::EmptySleep {
-                start: start.0,
-                end: end.0,
-            });
+            return Err(ClockError::EmptySleep { start, end });
         }
-        self.sleeps.push((start.0, end.0));
+        if self
+            .sleeps
+            .iter()
+            .any(|(other_start, other_end)| start.0 < other_end.0 && other_start.0 < end.0)
+        {
+            return Err(ClockError::OverlappingSleep { start, end });
+        }
+        self.sleeps.push((start, end));
         Ok(self)
     }
 
-    fn add_break(&mut self, at: u64) {
+    /// Premier instant, à partir de `global`, où le nœud n'est pas en veille.
+    #[must_use]
+    pub fn awake_at(&self, global: UnixMillis) -> UnixMillis {
+        let mut at = global;
+        while let Some((_, end)) = self
+            .sleeps
+            .iter()
+            .find(|(start, end)| start.0 <= at.0 && at.0 < end.0)
+        {
+            at = *end;
+        }
+        at
+    }
+
+    /// `true` si le nœud est en veille à l'instant global `global`.
+    #[must_use]
+    pub fn is_asleep(&self, global: UnixMillis) -> bool {
+        self.awake_at(global) != global
+    }
+
+    fn add_break(&mut self, at: UnixMillis) {
         if let Err(index) = self.breaks.binary_search(&at) {
             self.breaks.insert(index, at);
         }
@@ -98,30 +126,10 @@ impl NodeClock {
         let jumped: i128 = self
             .jumps
             .iter()
-            .filter(|(at, _)| i128::from(*at) <= global)
+            .filter(|(at, _)| i128::from(at.0) <= global)
             .map(|(_, delta)| i128::from(*delta))
             .sum();
         self.mono_at(global) + i128::from(self.offset_ms) + jumped
-    }
-
-    /// Premier instant, à partir de `global`, où le nœud n'est pas en veille.
-    #[must_use]
-    pub fn awake_at(&self, global: UnixMillis) -> UnixMillis {
-        let mut at = global.0;
-        while let Some((_, end)) = self
-            .sleeps
-            .iter()
-            .find(|(start, end)| *start <= at && at < *end)
-        {
-            at = *end;
-        }
-        UnixMillis(at)
-    }
-
-    /// `true` si le nœud est en veille à l'instant global `global`.
-    #[must_use]
-    pub fn is_asleep(&self, global: UnixMillis) -> bool {
-        self.awake_at(global) != global
     }
 
     /// Lecture de l'horloge murale à l'instant global `global`, ramenée à 0 si elle est négative.
@@ -154,7 +162,7 @@ impl NodeClock {
         let later = self
             .breaks
             .iter()
-            .map(|&at| i128::from(at))
+            .map(|at| i128::from(at.0))
             .filter(|&at| at > origin);
         for end in later.map(Some).chain([None]) {
             let last = end.map_or(start + HORIZON_MS, |end| end - 1);

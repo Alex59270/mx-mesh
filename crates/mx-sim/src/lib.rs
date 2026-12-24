@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::clock::NodeClock;
-
 use mx_core::{
     CodecError, EntityName, EntityPrefix, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId,
     Operation, OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
@@ -808,11 +807,11 @@ impl Simulation {
         self.now
     }
 
-    fn host_time(&self, node: usize, now: UnixMillis) -> HostTime {
-        self.nodes.get(node).map_or_else(
-            || NodeClock::identity().host_time(now),
-            |held| held.clock.host_time(now),
-        )
+    fn host_time(&self, node: usize, now: UnixMillis) -> Result<HostTime, SimError> {
+        self.nodes
+            .get(node)
+            .map(|held| held.clock.host_time(now))
+            .ok_or(SimError::NoSuchNode(node))
     }
 
     /// Clé publique du nœud, `None` s'il n'existe pas.
@@ -921,7 +920,7 @@ impl Simulation {
 
     fn link_up(&mut self, node: usize, link: LinkId) -> Result<(), SimError> {
         let now = self.now;
-        let at = self.host_time(node, now);
+        let at = self.host_time(node, now)?;
         self.apply(node, Event::LinkUp { link, now: at })?;
         self.note_link(node, true);
         Ok(())
@@ -1127,20 +1126,9 @@ impl Simulation {
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
         self.ensure_awake(node)?;
-        let now = self.now;
-        self.apply(
-            node,
-            Event::LocalWrite {
-                write,
-                now: self.host_time(node, now),
-            },
-        )?;
-        self.apply(
-            node,
-            Event::Tick {
-                now: self.host_time(node, now),
-            },
-        )
+        let at = self.host_time(node, self.now)?;
+        self.apply(node, Event::LocalWrite { write, now: at })?;
+        self.apply(node, Event::Tick { now: at })
     }
 
     /// Fait écrire par `node` l'enrôlement de `target`, qui part sur ses liens.
@@ -1275,6 +1263,7 @@ impl Simulation {
             return Err(SimError::NoSuchNode(node));
         }
         let now = self.now;
+        let at = self.host_time(node, now)?;
         self.trace.push(TraceEntry::Delivered {
             at: now,
             node,
@@ -1287,7 +1276,7 @@ impl Simulation {
                 from: link,
                 peer,
                 frame,
-                now: self.host_time(node, now),
+                now: at,
             },
         )
     }
@@ -1300,13 +1289,9 @@ impl Simulation {
     pub fn tick(&mut self, node: usize) -> Result<(), SimError> {
         self.ensure_awake(node)?;
         let now = self.now;
+        let at = self.host_time(node, now)?;
         self.trace.push(TraceEntry::Ticked { at: now, node });
-        self.apply(
-            node,
-            Event::Tick {
-                now: self.host_time(node, now),
-            },
-        )
+        self.apply(node, Event::Tick { now: at })
     }
 
     fn ensure_awake(&self, node: usize) -> Result<(), SimError> {
@@ -1563,6 +1548,7 @@ impl Simulation {
                 .nodes
                 .get(node)
                 .is_some_and(|held| held.clock.is_asleep(self.now));
+            let at = self.host_time(node, self.now)?;
             for frame in delivered {
                 if asleep {
                     self.trace.push(TraceEntry::Slept {
@@ -1583,7 +1569,7 @@ impl Simulation {
                     from: link,
                     peer,
                     frame,
-                    now: self.host_time(node, self.now),
+                    now: at,
                 };
                 self.apply(node, event)?;
             }

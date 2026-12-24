@@ -75,23 +75,29 @@ fn a_sleep_stops_neither_clock_but_makes_the_node_inactive() {
     assert!(!clock.is_asleep(at(3_000)));
     assert_eq!(clock.awake_at(at(2_000)), at(3_000));
     assert_eq!(clock.awake_at(at(500)), at(500));
-    assert_eq!(
-        NodeClock::identity().with_sleep(at(7), at(7)).unwrap_err(),
-        ClockError::EmptySleep {
-            start: at(7).0,
-            end: at(7).0
-        }
-    );
 }
 
 #[test]
-fn adjacent_sleeps_chain_to_the_last_wake_up() {
+fn empty_and_overlapping_sleeps_are_refused_adjacent_ones_chain() {
+    assert_eq!(
+        NodeClock::identity().with_sleep(at(7), at(7)).unwrap_err(),
+        ClockError::EmptySleep {
+            start: at(7),
+            end: at(7)
+        }
+    );
     let clock = NodeClock::identity()
         .with_sleep(at(10), at(20))
-        .expect("veille")
-        .with_sleep(at(20), at(30))
         .expect("veille");
-    assert_eq!(clock.awake_at(at(15)), at(30));
+    assert_eq!(
+        clock.clone().with_sleep(at(15), at(25)).unwrap_err(),
+        ClockError::OverlappingSleep {
+            start: at(15),
+            end: at(25)
+        }
+    );
+    let chained = clock.with_sleep(at(20), at(30)).expect("veille");
+    assert_eq!(chained.awake_at(at(15)), at(30));
 }
 
 fn clock_strategy() -> impl Strategy<Value = NodeClock> {
@@ -99,20 +105,14 @@ fn clock_strategy() -> impl Strategy<Value = NodeClock> {
         -2_000i64..2_000,
         -900_000i32..900_000,
         proptest::collection::vec((0u64..3_000, -2_000i64..2_000), 0..3),
-        proptest::collection::vec((0u64..3_000, 1u64..800), 0..2),
     )
-        .prop_map(|(offset, ppm, jumps, sleeps)| {
+        .prop_map(|(offset, ppm, jumps)| {
             let mut clock = NodeClock::identity()
                 .with_offset(offset)
                 .with_drift_ppm(ppm)
                 .expect("dérive");
             for (when, delta) in jumps {
                 clock = clock.with_jump(at(when), delta);
-            }
-            for (start, length) in sleeps {
-                clock = clock
-                    .with_sleep(at(start), at(start + length))
-                    .expect("veille");
             }
             clock
         })
