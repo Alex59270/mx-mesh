@@ -597,7 +597,10 @@ pas couverts par le garde-fou d'horloge (D-185, D-187) : un démarrage direct da
 le plancher ni le monotone ne détectent, et un saut en avant de l'horloge murale survenu pendant un
 *holdover* de démarrage (`BelowFloor`) : il n'émet aucun nouveau défaut, et l'horloge stable
 au-dessus du plancher suffit pour en sortir, sur l'heure sautée, qu'aucun contrôle ne confronte
-alors au temps monotone ; l'HLC local suit cette heure et reste monotone. **Statut (D-180,
+alors au temps monotone ; l'HLC local suit cette heure et reste monotone. (4) L'échéance des
+réconciliations périodiques est datée en temps Unix (D-189) : après une correction de l'heure vers
+le passé, une session notée dans le futur est traitée comme échue, donc la période repart de
+l'heure corrigée ; sans cela le lien resterait muet jusqu'au `LinkUp` suivant. **Statut (D-180,
 D-182, 2026-12-22) : acceptée en v1.**
 
 ---

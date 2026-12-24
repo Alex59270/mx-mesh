@@ -7,8 +7,8 @@ use mx_core::{Millis, NodeId, OpId, ParentPrefix, Priority, PublicKey, UnixMilli
 use mx_crypto::{open, open_compressed, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_sync_frame, Action, Engine, EngineConfig,
-    EngineError, Event, FrameBody, FrameBudget, FrameError, Ingestion, LinkId, Output, Refusal,
-    RetryLimit, DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD,
+    EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime, Ingestion, LinkId, Output,
+    Refusal, RetryLimit, DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD,
 };
 use mx_ports::{
     AllowAll, Frame, LocalWrite, ReconcileError, ReconcileStep, Reconciler, Signer, Store,
@@ -1135,4 +1135,36 @@ fn an_operation_left_out_for_lack_of_room_is_sent_by_a_later_reconciliation() {
 
     assert_eq!(ids(&a).len(), 2);
     assert_eq!(ids(&a), ids(&b));
+}
+
+#[test]
+fn a_clock_corrected_to_the_past_does_not_stall_the_sessions_already_scheduled() {
+    let (reconciler, handles) = spy();
+    let mut engine = node_with(A_SEED, reconciler, periodic(Millis(1_000)));
+    open_link_at(&mut engine, LINK, id_of(B_SEED), at(100_000));
+    assert_eq!(initiated(&handles), 1);
+    let hosted = |unix: u64, after: u64| HostTime::new(at(unix), Millis(at(100_000).0 + after));
+
+    engine.confirm_wall_clock(hosted(0, 500));
+    engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(FIRST),
+                priority: Priority::Flash,
+                payload: set(&[1]),
+            },
+            now: hosted(100, 600),
+        })
+        .expect("écriture");
+    engine
+        .handle(Event::Tick {
+            now: hosted(1_000, 1_500),
+        })
+        .expect("Tick");
+
+    assert_eq!(
+        initiated(&handles),
+        2,
+        "la session notée dans le futur est échue"
+    );
 }

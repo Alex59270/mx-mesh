@@ -159,7 +159,8 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
   d'utile alors que les ensembles diffèrent double la période du lien, jusqu'à `sync_period_max` ;
   elle revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle
-  (D-189). `reconcile = false` coupe tout cela.
+  (D-189) ; une session datée après l'heure courante (heure corrigée vers le passé) est échue.
+  `reconcile = false` coupe tout cela.
   `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveHeads`).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
   (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la

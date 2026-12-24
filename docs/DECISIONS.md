@@ -4483,6 +4483,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     (signature, droits, horloge) : un écart « refusé » côté émetteur n'espace donc jamais ; seule
     la vue du côté qui ne reçoit rien (opération à demander, jamais insérée) double sa période.
     Limite assumée, comportement inchangé.
+  - l'échéance est datée en temps Unix : une ouverture notée après l'instant courant (heure corrigée
+    vers le passé, `confirm_wall_clock`) est traitée comme échue ; pas de bascule vers le temps
+    monotone (hors périmètre).
 - **Alternatives écartées** : jugement à la fin de la session (une demande d'opérations n'a de
   réponse qu'après elle) ; arrêt définitif des réconciliations d'un lien (une écriture ou une
   reconnexion doit les rouvrir) ; période fixe plus longue (pénalise les liens sains).

@@ -40,9 +40,9 @@ pub(super) struct SyncSchedule {
 
 impl SyncSchedule {
     fn is_due(&self, link: LinkId, now: UnixMillis) -> bool {
-        self.links
-            .get(&link)
-            .is_none_or(|sync| sync.opened.0.saturating_add(sync.period.0) <= now.0)
+        self.links.get(&link).is_none_or(|sync| {
+            sync.opened > now || sync.opened.0.saturating_add(sync.period.0) <= now.0
+        })
     }
 
     fn open(&mut self, link: LinkId, now: UnixMillis, base: Millis, max: Millis) {
