@@ -526,6 +526,19 @@ et un nœud capturé expose son journal ainsi que son état local (`docs/SECURIT
   bibliothèque, il branche une variante dédiée de `Store` via `NodeBuilder::store(...)` (par
   exemple un futur `mx-store-redb-encrypted`), sans modifier le store par défaut.
 
+### Intégrité du support local (D-157, D-179)
+
+`mx` suppose le `Store` local non hostile. Au démarrage, il ne re-vérifie pas les signatures Ed25519
+du journal ; les CRC32/CRC64 protègent contre la corruption matérielle, pas contre un attaquant
+qui écrit sur le support (`docs/SECURITE.md` M-2).
+
+- **Prérequis d'intégration** : l'hôte garantit que le support n'est modifiable que par le
+  processus du nœud (zone protégée, droits du système de fichiers, trousseau ou mémoire sécurisée
+  du système).
+- **Effet d'un support modifié** : des opérations falsifiées ou un état local faux ne touchent que ce
+  nœud. Un pair distant re-vérifie toujours à la réception, donc la falsification ne se propage pas
+  et la révocation à horizon des autres nœuds n'en dépend pas.
+
 ### Point d'extension HYDRIS (adaptateur optionnel `T9b`/`T14`, D-061, D-132)
 
 L'audit de `projectqai/hydris@cf304aa` (D-132) confirme que `engine/world.go:728-731` et
