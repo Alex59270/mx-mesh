@@ -25,7 +25,10 @@ use mx_transport_sim::{LinkParams, LinkProfile, Random, Sent, SimLink, SplitMix6
 
 pub mod clock;
 pub mod governance;
+mod metrics;
 pub mod scenario;
+
+pub use metrics::{Direction, Flow, WireCounts};
 
 /// Instant virtuel de départ : 2026-01-01T00:00:00Z.
 pub const START: UnixMillis = UnixMillis(1_767_225_600_000);
@@ -262,6 +265,7 @@ struct Wire {
     from_node: usize,
     pair: usize,
     link: Option<SimLink>,
+    counts: WireCounts,
 }
 
 const DEFAULT_MAX_ROUNDS: u32 = 256;
@@ -1007,9 +1011,15 @@ impl Simulation {
                 to: pair.b,
             });
         }
-        for wire in [pair.wire_a, pair.wire_b] {
-            if let Some(wire) = self.wires.get_mut(wire) {
-                wire.link = None;
+        for index in [pair.wire_a, pair.wire_b] {
+            let discarded = self
+                .wires
+                .get_mut(index)
+                .and_then(|wire| wire.link.take())
+                .map(|mut link| link.deliver_due(Millis(u64::MAX)))
+                .unwrap_or_default();
+            for frame in discarded {
+                self.count(index, |counts| &mut counts.discarded, frame.bytes.len());
             }
         }
         self.apply(pair.a, Event::LinkDown { link: pair.link_a })?;
@@ -1124,6 +1134,7 @@ impl Simulation {
             from_node: from,
             pair: self.pairs.len(),
             link: Some(link),
+            counts: WireCounts::default(),
         });
         if let Some(node) = self.nodes.get_mut(from) {
             node.outbound.insert(from_link, wire);
@@ -1577,7 +1588,9 @@ impl Simulation {
                 .is_some_and(|held| held.clock.is_asleep(self.now));
             let at = self.host_time(node, self.now)?;
             for frame in delivered {
+                let len = frame.bytes.len();
                 if asleep {
+                    self.count(index, |counts| &mut counts.lost_asleep, len);
                     self.trace.push(TraceEntry::LostAsleep {
                         at: self.now,
                         node,
@@ -1586,6 +1599,7 @@ impl Simulation {
                     });
                     continue;
                 }
+                self.count(index, |counts| &mut counts.delivered, len);
                 self.trace.push(TraceEntry::Delivered {
                     at: self.now,
                     node,
@@ -1678,35 +1692,55 @@ impl Simulation {
                 }
             }
         }
-        let wire = self
+        let index = self
             .nodes
             .get(node)
             .and_then(|node| node.outbound.get(&link))
-            .and_then(|&index| self.wires.get_mut(index));
-        let Some(link_sim) = wire.and_then(|wire| wire.link.as_mut()) else {
+            .copied();
+        let Some(index) = index else {
             return Ok(());
         };
-        let entry = match link_sim.send(link_time(at), frame, &mut self.rng) {
-            Sent::Queued(_) => TraceEntry::Sent {
-                at,
-                node,
-                link,
-                len,
-            },
-            Sent::Lost => TraceEntry::Lost {
-                at,
-                node,
-                link,
-                len,
-            },
-            Sent::Dropped => TraceEntry::Dropped {
-                at,
-                node,
-                link,
-                len,
-            },
-            other => return Err(SimError::UnknownSendOutcome(other)),
+        self.count(index, |counts| &mut counts.emitted, len);
+        let Some(link_sim) = self
+            .wires
+            .get_mut(index)
+            .and_then(|wire| wire.link.as_mut())
+        else {
+            self.count(index, |counts| &mut counts.refused_cut, len);
+            return Ok(());
         };
+        let (entry, pick): (TraceEntry, fn(&mut WireCounts) -> &mut Flow) =
+            match link_sim.send(link_time(at), frame, &mut self.rng) {
+                Sent::Queued(_) => (
+                    TraceEntry::Sent {
+                        at,
+                        node,
+                        link,
+                        len,
+                    },
+                    |counts| &mut counts.queued,
+                ),
+                Sent::Lost => (
+                    TraceEntry::Lost {
+                        at,
+                        node,
+                        link,
+                        len,
+                    },
+                    |counts| &mut counts.lost,
+                ),
+                Sent::Dropped => (
+                    TraceEntry::Dropped {
+                        at,
+                        node,
+                        link,
+                        len,
+                    },
+                    |counts| &mut counts.dropped,
+                ),
+                other => return Err(SimError::UnknownSendOutcome(other)),
+            };
+        self.count(index, pick, len);
         self.trace.push(entry);
         Ok(())
     }

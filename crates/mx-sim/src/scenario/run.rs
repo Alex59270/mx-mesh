@@ -7,7 +7,7 @@ use mx_ports::{LocalWrite, Store};
 use mx_transport_sim::{Random, SplitMix64};
 
 use super::{global, Event, Label, LinkSpec, RunError, Scenario};
-use crate::{SimError, SimLinkId, Simulation, SimulationSetup, TraceEntry};
+use crate::{SimError, SimLinkId, Simulation, SimulationSetup, WireCounts};
 
 /// Mesures d'un nœud, tirées du journal et de la trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,14 +16,8 @@ pub struct NodeOutcome {
     pub name: Label,
     /// Opérations du journal du nœud en fin d'exécution.
     pub operations: usize,
-    /// Octets des trames que ses liens ont acceptées en émission.
-    pub sent_bytes: u64,
-    /// Octets des trames qui lui ont été remises.
-    pub delivered_bytes: u64,
-    /// Trames qu'il a émises et que le canal a perdues.
-    pub lost: u64,
-    /// Trames qu'il a émises et que la file de service du lien a refusées.
-    pub dropped: u64,
+    /// Sort des trames qu'il a émises, tel que le simulateur le compte.
+    pub counts: WireCounts,
 }
 
 /// Résultat d'une exécution : des mesures, pas un verdict.
@@ -242,43 +236,11 @@ impl Scenario {
             nodes.push(NodeOutcome {
                 name: node.name.clone(),
                 operations: journal(sim, index)?.len(),
-                sent_bytes: 0,
-                delivered_bytes: 0,
-                lost: 0,
-                dropped: 0,
+                counts: sim.node_counts(index).unwrap_or_default(),
             });
-        }
-        for entry in sim.trace() {
-            match entry {
-                TraceEntry::Sent { node, len, .. } => {
-                    if let Some(held) = nodes.get_mut(*node) {
-                        held.sent_bytes = held.sent_bytes.saturating_add(bytes(*len));
-                    }
-                }
-                TraceEntry::Delivered { node, len, .. } => {
-                    if let Some(held) = nodes.get_mut(*node) {
-                        held.delivered_bytes = held.delivered_bytes.saturating_add(bytes(*len));
-                    }
-                }
-                TraceEntry::Lost { node, .. } => {
-                    if let Some(held) = nodes.get_mut(*node) {
-                        held.lost = held.lost.saturating_add(1);
-                    }
-                }
-                TraceEntry::Dropped { node, .. } => {
-                    if let Some(held) = nodes.get_mut(*node) {
-                        held.dropped = held.dropped.saturating_add(1);
-                    }
-                }
-                _ => {}
-            }
         }
         Ok(nodes)
     }
-}
-
-fn bytes(len: usize) -> u64 {
-    u64::try_from(len).unwrap_or(u64::MAX)
 }
 
 fn journal(sim: &Simulation, node: usize) -> Result<Vec<OpId>, SimError> {

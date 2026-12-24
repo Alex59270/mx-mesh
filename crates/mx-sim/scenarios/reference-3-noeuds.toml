@@ -2,7 +2,8 @@
 # puis réunion. Hôte réaliste : le moteur ne réconcilie qu'au `Tick`, que l'hôte lui envoie toutes
 # les `sync_period_ms` (30 s ici, comme le défaut du moteur) tant qu'il a un lien actif ; la
 # réunion rouvre les sessions de réconciliation, l'hôte n'injecte rien d'autre. Le relais porte
-# l'ancre du registre : il reçoit et relaie, il n'écrit pas.
+# l'ancre du registre : il reçoit et relaie, il n'écrit pas. Faute de perte, toutes les graines
+# donnent le même résultat ; l'aléa multi-graines est couvert par les scénarios S1 et S2.
 format_version = 1
 name = "reference-3-noeuds"
 seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]

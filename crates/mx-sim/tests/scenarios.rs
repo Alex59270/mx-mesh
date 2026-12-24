@@ -222,12 +222,27 @@ fn bernoulli_loss_shows_in_the_counters_of_the_sender() {
         .run(5)
         .expect("exécution")
         .outcome;
-    let lost: u64 = outcome.nodes.iter().map(|node| node.lost).sum();
-    let sent: u64 = outcome.nodes.iter().map(|node| node.sent_bytes).sum();
-    let delivered: u64 = outcome.nodes.iter().map(|node| node.delivered_bytes).sum();
+    let lost: u64 = outcome
+        .nodes
+        .iter()
+        .map(|node| node.counts.lost.frames)
+        .sum();
+    let sent: u64 = outcome
+        .nodes
+        .iter()
+        .map(|node| node.counts.queued.bytes)
+        .sum();
+    let delivered: u64 = outcome
+        .nodes
+        .iter()
+        .map(|node| node.counts.delivered.bytes)
+        .sum();
     assert!(lost >= 2, "{lost}");
     assert!(sent > delivered, "des octets émis n'arrivent pas");
-    assert!(outcome.nodes.iter().all(|node| node.dropped == 0));
+    assert!(outcome
+        .nodes
+        .iter()
+        .all(|node| node.counts.dropped.frames == 0));
 }
 
 fn profiled(profile: &str) -> mx_sim::scenario::Outcome {
@@ -250,8 +265,8 @@ fn a_zero_queue_refuses_every_frame_of_that_direction() {
         .iter()
         .find(|node| node.name.as_str() == "a")
         .expect("a");
-    assert!(a.dropped >= 2, "{}", a.dropped);
-    assert_eq!(a.sent_bytes, 0);
+    assert!(a.counts.dropped.frames >= 2, "{:?}", a.counts);
+    assert_eq!(a.counts.queued.bytes, 0);
     assert!(!outcome.converged());
 }
 
@@ -265,7 +280,7 @@ fn a_burst_channel_stuck_in_its_bad_state_loses_that_direction() {
         .iter()
         .find(|node| node.name.as_str() == "a")
         .expect("a");
-    assert!(a.lost >= 2, "{}", a.lost);
+    assert!(a.counts.lost.frames >= 2, "{:?}", a.counts);
     assert!(!outcome.converged());
 }
 
@@ -277,7 +292,7 @@ fn a_window_that_closes_loses_the_frames_sent_after_it() {
         .iter()
         .find(|node| node.name.as_str() == "a")
         .expect("a");
-    assert!(a.lost >= 1, "{}", a.lost);
+    assert!(a.counts.lost.frames >= 1, "{:?}", a.counts);
     assert!(!outcome.converged());
 }
 
