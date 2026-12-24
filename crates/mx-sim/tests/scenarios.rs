@@ -99,7 +99,7 @@ fn an_invalid_scenario_is_refused_with_the_faulty_field() {
         (MINIMAL.replace("format_version = 1", "format_version = 2"), "UnsupportedVersion", "format_version"),
         (MINIMAL.replace("seeds = [1]", "seeds = []"), "Empty", "seeds"),
         (MINIMAL.replace("duration_ms = 60000", "duration_ms = 0"), "Zero", "duration_ms"),
-        (format!("{MINIMAL}probe_ms = 0\n").replace("\n[[nodes]]", "\n[[nodes]]"), "Syntax", "probe_ms"),
+        (MINIMAL.replace("duration_ms = 60000", "duration_ms = 60000\nprobe_ms = 0"), "Zero", "probe_ms"),
         (MINIMAL.replace("name = \"b\"\n\n[[nodes]]\nname = \"c\"", "name = \"a\"\n\n[[nodes]]\nname = \"c\""), "Duplicate", "nodes[1].name"),
         (MINIMAL.replace("seeds = [1]", "seeds = [1]\nadministrators = 4"), "TooManyAdministrators", "administrators"),
         (MINIMAL.replace("seeds = [1]", "seeds = [1]\nadministrators = 0"), "Zero", "administrators"),
