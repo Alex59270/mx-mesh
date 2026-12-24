@@ -3,6 +3,7 @@
 //! trames composites.
 
 use mx_core::{DataClass, Envelope, NameRef, WireEnvelope};
+use mx_crypto::{BatchResolveError, OpenError, ResolveError, WireOpenError, WireOpened};
 use mx_metrics::{Category, Split};
 use mx_ports::Frame;
 use mx_registry::RESERVED_CELL;
@@ -12,6 +13,30 @@ use mx_sched::{
 };
 
 use crate::names::NameTable;
+
+/// Appels à `verify_strict` que l'ouverture d'une enveloppe a faits. Une forme en lot ou en
+/// preuve en fait un (sur la racine) ; une forme non résolue, un plafond de résolution dépassé,
+/// une clé refusée ou une forme refusée avant la signature n'en font aucun.
+///
+/// Une forme compressée dont plusieurs candidats (auteur, nom, parents) sont à essayer peut en
+/// faire davantage : `mx-crypto` n'expose pas ce nombre, le moteur compte un appel.
+pub(crate) fn verify_calls(opened: &WireOpened) -> u64 {
+    let signature_checked = match opened {
+        WireOpened::Verified(_) => true,
+        WireOpened::Unresolved(_) => false,
+        WireOpened::Refused(WireOpenError::Canonical(error)) => {
+            matches!(error, OpenError::InvalidSignature)
+        }
+        WireOpened::Refused(WireOpenError::Compressed(error)) => {
+            matches!(error, ResolveError::InvalidSignature)
+        }
+        WireOpened::Refused(WireOpenError::CompressedBatch(error)) => {
+            matches!(error, BatchResolveError::InvalidSignature)
+        }
+        WireOpened::Refused(_) => false,
+    };
+    u64::from(signature_checked)
+}
 
 /// Octets de `frame` par catégorie : le corps de chaque élément à sa catégorie, le reste
 /// (étiquettes et longueurs) en encadrement. Une trame illisible n'est pas perdue : son reste

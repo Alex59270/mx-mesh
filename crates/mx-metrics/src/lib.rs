@@ -102,10 +102,9 @@ pub enum RejectReason {
     /// Plafond de têtes concurrentes par auteur.
     Heads,
     Mutation,
-    Other,
 }
 
-const REASONS: usize = 11;
+const REASONS: usize = 10;
 
 impl RejectReason {
     pub const ALL: [Self; REASONS] = [
@@ -119,7 +118,6 @@ impl RejectReason {
         Self::Parents,
         Self::Heads,
         Self::Mutation,
-        Self::Other,
     ];
 
     const fn slot(self) -> usize {
@@ -134,7 +132,6 @@ impl RejectReason {
             Self::Parents => 7,
             Self::Heads => 8,
             Self::Mutation => 9,
-            Self::Other => 10,
         }
     }
 }

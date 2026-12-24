@@ -16,6 +16,7 @@ mod link_budget;
 mod linkup;
 mod local_write;
 mod merge;
+mod metrics;
 mod name_hint;
 mod parents_scheduled;
 mod recalc_budget;
