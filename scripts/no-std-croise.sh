@@ -17,7 +17,7 @@ if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
 fi
 
 cibles="${MX_CIBLES:-thumbv7em-none-eabihf thumbv6m-none-eabi}"
-crates="${MX_CRATES:-mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync mx-engine}"
+crates="${MX_CRATES:-mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync mx-metrics mx-engine}"
 
 # shellcheck disable=SC2086
 rustup target add $cibles

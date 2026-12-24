@@ -346,6 +346,7 @@ dependencies = [
  "mx-crypto",
  "mx-custody",
  "mx-dag",
+ "mx-metrics",
  "mx-ports",
  "mx-registry",
  "mx-sched",
@@ -358,6 +359,13 @@ dependencies = [
 [[package]]
 name = "mx-fec"
 version = "0.0.1"
+
+[[package]]
+name = "mx-metrics"
+version = "0.0.1"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "mx-ports"

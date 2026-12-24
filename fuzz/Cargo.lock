@@ -230,6 +230,7 @@ dependencies = [
  "mx-crypto",
  "mx-custody",
  "mx-dag",
+ "mx-metrics",
  "mx-ports",
  "mx-registry",
  "mx-sched",
@@ -251,6 +252,10 @@ dependencies = [
  "mx-store-mem",
  "mx-sync",
 ]
+
+[[package]]
+name = "mx-metrics"
+version = "0.0.1"
 
 [[package]]
 name = "mx-ports"

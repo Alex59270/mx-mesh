@@ -235,6 +235,16 @@ impl Pending {
     }
 
     #[must_use]
+    pub(crate) fn awaiting_len(&self) -> usize {
+        self.awaiting.len()
+    }
+
+    #[must_use]
+    pub(crate) fn deferred_len(&self) -> usize {
+        self.deferred.len()
+    }
+
+    #[must_use]
     pub(crate) fn unverified_digests(&self) -> Vec<EnvelopeDigest> {
         self.unverified.iter().map(|(digest, _)| *digest).collect()
     }

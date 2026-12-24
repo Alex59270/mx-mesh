@@ -35,6 +35,7 @@ mod emission;
 mod engine;
 mod frame;
 mod merge;
+mod metrics;
 mod names;
 mod parents;
 mod pending;
