@@ -675,7 +675,7 @@ tableau) quand les écarts sont grands.
 - Commit mesuré : `825303384482ec6f6f8e08b6d4dcd9117451ab76` (arbre propre ; le script de rejeu
   est dans ce commit, ce fichier est ajouté après).
 - Machine : windows x86_64, 28 threads logiques. Compilateur : `rustc 1.100.0 (0ef1bc386
-  2026-11-09)`, profil `release`.
+  2026-11-09)`, profil `bench` (hérite de `release`).
 - Rejeu : `bash scripts/mesures-etude-hlc.sh` (écrit `target/mesures/etude-hlc/etude.txt`, 20 s ;
   équivalent : `cargo run --release -p mx-core --example etude_hlc`). Aucun argument ni variable :
   tout est fixé dans `crates/mx-core/examples/etude_hlc/main.rs`. Deux rejeux donnent des fichiers
@@ -2237,8 +2237,9 @@ des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
 
 ### Conditions
 
-- Commit mesuré : `71e3e88fb920cb22698e1faf5f222e2633af5f02` (arbre propre ; les commits
-  suivants ne touchent que ce fichier). Machine : windows x86_64, Intel i7-14700HX, 28 threads
+- Commit mesuré : `35a7af06ba80d2555479085c1dd7fea187eafde5` (arbre propre ; le commit suivant
+  ne touche que ce fichier). Le même code, alors sous forme d'exemple (`71e3e88`, avant le passage en
+  banc), a été mesuré avant : mêmes octets et mêmes RTT, voir « Séances ». Machine : windows x86_64, Intel i7-14700HX, 28 threads
   logiques, 14 Go de RAM. `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
 - Mesure en octets et en RTT : **déterministe par graine** (sorties `resultats.txt` des deux
   séances identiques hors lignes `temps_ms`, vérifié par `diff`). Seuls les temps varient.
@@ -2286,13 +2287,21 @@ des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
   l'initiateur et la réponse du répondeur), plus 1 aller-retour de transfert dès qu'au moins une
   opération est transférée (demandes et opérations, les envois du détenteur partent en même
   temps), même définition pour les trois.
-- Séances : 2, l'une après l'autre sur la même machine, archivées sous
-  `target/mesures/seances-20261224-grille/seance-{1,2}/` (`resultats.txt`, `journal.txt`,
-  `tableaux.md`) avec `comparatif.md`. **Octets et RTT : écart entre séances nul** (les chiffres
-  sont déterministes), donc tout écart d'octets ou de RTT entre méthodes dépasse l'écart entre
-  séances. **Temps : séance 1 perturbée à 100k** (cause non établie ; temps de 3 à 4 fois ceux de
-  la séance 2, par exemple `NaiveHeads` 100k, 1 %, récents : 2 032 ms contre 507 ms) ; elle est
-  gardée. Aucune conclusion de temps n'est tirée de cette grille.
+- Séances : 2 sur le commit mesuré, l'une après l'autre sur la même machine, 18 min chacune,
+  archivées sous `target/mesures/seances-20261224-grille/seance-{1,2}/` (`resultats.txt`,
+  `journal.txt`, `tableaux.md`) avec `comparatif.md`. **Octets et RTT : écart entre séances nul**
+  (`diff` des `resultats.txt` hors lignes `temps_ms` : identiques), donc tout écart d'octets ou
+  de RTT entre méthodes dépasse l'écart entre séances. Deux autres séances, sur le code d'avant
+  le passage en banc (`71e3e88`), sont gardées sous `target/mesures/ancien/` : mêmes octets et mêmes
+  RTT que les deux séances finales (`diff` vide), mais **leur séance 1 est perturbée en temps à
+  100k** (3 à 4 fois la séance 2, par exemple `NaiveHeads` 100k, 1 %, récents : 2 032 ms contre
+  507 ms ; cause non établie) ; elles ne servent pas aux temps.
+- Temps (indicatif : CPU de la réconciliation en mémoire, sans réseau). Médianes des deux
+  séances finales : 100k, 1 %, récents, 200 o : `Range` 24 et 24 ms, `NaiveHeads` 509 et 512 ms,
+  `NaiveIds` 232 et 232 ms ; 1M, 10 %, éparpillés, 200 o : `Range` 33 424 et 33 644 ms,
+  `NaiveHeads` 6 613 et 6 621 ms, `NaiveIds` 2 662 et 2 705 ms (écart entre séances de 0 à 220 ms
+  contre des écarts entre méthodes de plusieurs secondes). Toutes les lignes `temps_ms`
+  sont dans `comparatif.md`.
 
 ### Tableaux : octets totaux, médiane (p99) en ko ; RTT total médian
 
@@ -2415,7 +2424,7 @@ non convergée (les autres graines de la cellule convergent). Deux cas, reproduc
 - 1M, 10 %, éparpillés, forme moyenne, 1 200 o, **graine 2** (réponse du répondeur) :
   `MX_SIZES=1000000 MX_PCTS=100 MX_PROFILES=eparpilles MX_BUDGETS=1200 MX_SEEDS=2`
 
-(avec `cargo run --release -p mx-sync --example mesures_grille`). Absent en 40 graines à 10k
+(avec `cargo bench -p mx-sync --bench grille`). Absent en 40 graines à 10k
 (écarts 1 et 10 %, budgets 200 et 1 200 o, formes moyenne et longue). Cause non cherchée ici (code de production hors périmètre).
 
 ### Les quatre chiffres clés
@@ -2440,7 +2449,7 @@ non convergée (les autres graines de la cellule convergent). Deux cas, reproduc
   `longue`, 1 200 o) : un moteur la transférerait deux fois. Le total
   la compte une fois, ce qui favorise légèrement `Range`.
 - 3 graines à 1M, 5 pour les formes : p99 = maximum, pas un centile.
-- Temps non conclus (séance 1 perturbée à 100k).
+- Les temps sont indicatifs : le CPU d'une réconciliation en mémoire n'est pas le temps d'un lien.
 
 ### Commandes
 
@@ -2450,7 +2459,7 @@ MX_COMMANDE=scripts/mesures-grille.sh MX_FICHIER=resultats.txt sh scripts/mesure
 MX_RAPIDE=1 sh scripts/mesures-grille.sh  # essai à blanc (10k, 1 %, 2 graines)
 ```
 
-Durée sur la machine ci-dessus : 28 min pour la séance 1 (perturbée), 18 min pour la séance 2.
+Durée sur la machine ci-dessus : 18 min par séance.
 Mémoire : pic de 2,2 Go à 1M.
 
 ## Tranche 5b : accès par préfixe, seuil d'administration et équivoque (D-174, D-175, D-176, D-177)
