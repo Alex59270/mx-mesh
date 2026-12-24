@@ -7,7 +7,7 @@ use mx_crypto::{compress, op_id};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
     encode_sync_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, LinkId, Output,
-    ParentsRequest, VerifsPerTick,
+    ParentsRequest, VerifsPerTick, DEFAULT_CLOCK_JUMP_TOLERANCE,
 };
 use mx_ports::{AllowAll, Frame, Reconciler, Signer};
 use mx_store_mem::MemStore;
@@ -26,7 +26,6 @@ const OBS: &str = "/t1/c42/obs/track/7f3a";
 const FIRST: LinkId = LinkId(1);
 const PEER_SEED: [u8; 32] = [0x22; 32];
 const HOUR: i64 = 3_600_000;
-const TOLERANCE: u64 = 1_000;
 const STEP: u64 = 250;
 const HORIZON: u64 = 60_000;
 
@@ -397,7 +396,7 @@ proptest! {
         tick_after_jump in any::<bool>(),
         which in 0..ARMS.len(),
     ) {
-        prop_assume!(!tick_after_jump || delta.unsigned_abs() > TOLERANCE);
+        prop_assume!(!tick_after_jump || delta.unsigned_abs() > DEFAULT_CLOCK_JUMP_TOLERANCE.0);
         let (_, arm) = ARMS[which];
         prop_assert_eq!(served(arm, delta, tick_after_jump), served(arm, 0, false));
     }
@@ -484,6 +483,7 @@ proptest! {
 
 #[test]
 fn a_jump_within_the_tolerance_seen_by_a_tick_is_taken_for_elapsed_time() {
+    let beyond = i64::try_from(DEFAULT_CLOCK_JUMP_TOLERANCE.0).expect("petit") + 1;
     for (label, arm) in ARMS.iter().copied().filter(|(label, _)| {
         [
             "amorçage du lien",
@@ -505,7 +505,7 @@ fn a_jump_within_the_tolerance_seen_by_a_tick_is_taken_for_elapsed_time() {
             "{label} : sans Tick, corrigé"
         );
         assert_eq!(
-            served(arm, 1_001, true),
+            served(arm, beyond, true),
             reference,
             "{label} : au-delà, corrigé"
         );
