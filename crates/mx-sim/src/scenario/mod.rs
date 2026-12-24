@@ -72,6 +72,18 @@ pub use run::{NodeOutcome, Outcome, Run};
 
 const FORMAT_VERSION: u32 = 1;
 
+/// Charge utile la plus grande qu'une écriture accepte : au-delà, la trame dépasse tout budget
+/// que le moteur sait émettre. Elle doit en outre tenir dans `frame_budget_o` (104 octets de
+/// moins avec le budget par défaut) : seul `run` le juge.
+const MAX_PAYLOAD_O: usize = 236;
+/// Écritures d'un scénario, répétitions comprises.
+const MAX_WRITES: u64 = 100_000;
+/// Sondes de convergence : laisse passer 24 h à 1 s.
+const MAX_PROBES: u64 = 100_000;
+const MAX_CROSS_BYTES_O: usize = 1_000_000;
+/// Trames de charge concurrente injectées sur la durée, par sens de lien.
+const MAX_CROSS_FRAMES: u64 = 100_000;
+
 /// Scénario lu et validé.
 #[derive(Debug, Clone)]
 pub struct Scenario {
@@ -216,7 +228,45 @@ fn engine_settings(raw: &RawEngine, section: FieldPath) -> Result<EngineSettings
         sync_period: period(raw.sync_period_ms, "sync_period_ms")?,
         sync_period_max: period(raw.sync_period_max_ms, "sync_period_max_ms")?,
         sync_messages_per_tick,
-        frame_budget: raw.frame_budget_o.map(FrameBudget),
+        frame_budget: raw
+            .frame_budget_o
+            .map(|budget| {
+                if budget == 0 {
+                    return Err(ScenarioError::Zero {
+                        field: section.named("frame_budget_o"),
+                    });
+                }
+                Ok(FrameBudget(budget))
+            })
+            .transpose()?,
+    })
+}
+
+/// Contrôle la configuration effective : `base` surchargée par `own`. Le champ nommé est celui
+/// que `own` règle, sinon celui du global.
+fn check_periods(
+    base: &EngineSettings,
+    section: FieldPath,
+    own: Option<EngineSettings>,
+) -> Result<(), ScenarioError> {
+    let mut config = EngineConfig::default();
+    base.apply(&mut config);
+    if let Some(own) = own {
+        own.apply(&mut config);
+    }
+    if config.sync_period_max.0 >= config.sync_period.0 {
+        return Ok(());
+    }
+    let settings = own.unwrap_or(*base);
+    let name = if settings.sync_period_max.is_some() {
+        "sync_period_max_ms"
+    } else {
+        "sync_period_ms"
+    };
+    Err(ScenarioError::PeriodMaxBelowPeriod {
+        field: section.named(name),
+        max: config.sync_period_max,
+        period: config.sync_period,
     })
 }
 
@@ -256,10 +306,19 @@ fn within(at_ms: u64, duration: Millis, field: FieldPath) -> Result<Millis, Scen
     Ok(Millis(at_ms))
 }
 
+fn too_large(value: usize, max: usize, field: FieldPath) -> ScenarioError {
+    ScenarioError::TooLarge {
+        field,
+        value: u64::try_from(value).unwrap_or(u64::MAX),
+        max: u64::try_from(max).unwrap_or(u64::MAX),
+    }
+}
+
 fn direction(
     raw: &RawDirection,
     index: usize,
     part: &'static str,
+    duration: Millis,
 ) -> Result<DirectionSpec, ScenarioError> {
     let field = |name| FieldPath::item("links", index, name).within(part);
     let mut base = LinkProfile::default();
@@ -286,6 +345,19 @@ fn direction(
             })?;
     }
     if let Some(cross) = &raw.cross_traffic {
+        let cross_field = field("cross_traffic");
+        if cross.bytes_o > MAX_CROSS_BYTES_O {
+            return Err(too_large(cross.bytes_o, MAX_CROSS_BYTES_O, cross_field));
+        }
+        let period = nonzero(cross.period_ms, cross_field)?;
+        let frames = duration.0 / period.0;
+        if frames > MAX_CROSS_FRAMES {
+            return Err(ScenarioError::TooLarge {
+                field: cross_field,
+                value: frames,
+                max: MAX_CROSS_FRAMES,
+            });
+        }
         let cross = CrossTraffic {
             bytes: cross.bytes_o,
             period: Millis(cross.period_ms),
@@ -325,7 +397,12 @@ fn node_index(nodes: &[NodeSpec], name: &str, field: FieldPath) -> Result<usize,
         })
 }
 
-fn link(raw: &RawLink, index: usize, nodes: &[NodeSpec]) -> Result<LinkSpec, ScenarioError> {
+fn link(
+    raw: &RawLink,
+    index: usize,
+    nodes: &[NodeSpec],
+    duration: Millis,
+) -> Result<LinkSpec, ScenarioError> {
     let field = |name| FieldPath::item("links", index, name);
     let a = node_index(nodes, &raw.a, field("a"))?;
     let b = node_index(nodes, &raw.b, field("b"))?;
@@ -337,11 +414,11 @@ fn link(raw: &RawLink, index: usize, nodes: &[NodeSpec]) -> Result<LinkSpec, Sce
         a,
         b,
         params: LinkParams {
-            latency: Millis(raw.latency_ms),
+            latency: within(raw.latency_ms, duration, field("latency_ms"))?,
             loss: permille(raw.loss_permille, field("loss_permille"))?,
         },
-        forward: direction(&raw.forward, index, "forward")?,
-        backward: direction(&raw.backward, index, "backward")?,
+        forward: direction(&raw.forward, index, "forward", duration)?,
+        backward: direction(&raw.backward, index, "backward", duration)?,
     })
 }
 
@@ -370,6 +447,7 @@ fn event(
     nodes: &[NodeSpec],
     links: &[LinkSpec],
     administrators: usize,
+    writes: &mut u64,
 ) -> Result<Event, ScenarioError> {
     let field = |name| FieldPath::item("events", index, name);
     match raw {
@@ -407,6 +485,9 @@ fn event(
                     name: Label::new(node),
                 });
             }
+            if *payload_o > MAX_PAYLOAD_O {
+                return Err(too_large(*payload_o, MAX_PAYLOAD_O, field("payload_o")));
+            }
             let count = count.unwrap_or(1);
             let every = Millis(every_ms.unwrap_or(0));
             if count == 0 {
@@ -419,6 +500,14 @@ fn event(
             }
             let last = every.0.saturating_mul(u64::from(count - 1));
             within(at.0.saturating_add(last), duration, field("count"))?;
+            *writes = writes.saturating_add(u64::from(count));
+            if *writes > MAX_WRITES {
+                return Err(ScenarioError::TooLarge {
+                    field: field("count"),
+                    value: *writes,
+                    max: MAX_WRITES,
+                });
+            }
             Ok(Event::Write {
                 at,
                 node: writer,
@@ -463,8 +552,9 @@ impl Scenario {
     /// # Errors
     ///
     /// [`ScenarioError`], qui nomme le champ fautif : TOML illisible ou champ inconnu
-    /// ([`ScenarioError::Syntax`]), version autre que 1, liste vide, valeur nulle ou trop grande,
-    /// nom déjà pris, nœud ou lien inconnu, lien d'un nœud à lui-même, coupure d'un lien déjà
+    /// ([`ScenarioError::Syntax`]), version autre que 1, liste vide, valeur nulle, valeur au-delà
+    /// de sa limite (charge utile, écritures, sondes, charge concurrente), graine ou nom en
+    /// double, plafond de période inférieur à la période, nœud ou lien inconnu, lien d'un nœud à lui-même, coupure d'un lien déjà
     /// coupé ou rétablissement d'un lien actif, événement hors de la durée, nom d'entité invalide
     /// ou de classe `order`, fenêtre ou charge concurrente invalide, horloge refusée.
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
@@ -484,8 +574,24 @@ impl Scenario {
                 field: FieldPath::top("nodes"),
             });
         }
+        for (index, seed) in raw.seeds.iter().enumerate() {
+            if raw.seeds.iter().take(index).any(|held| held == seed) {
+                return Err(ScenarioError::Duplicate {
+                    field: FieldPath::element("seeds", index),
+                    name: Label::new(&seed.to_string()),
+                });
+            }
+        }
         let duration = nonzero(raw.duration_ms, FieldPath::top("duration_ms"))?;
         let probe = nonzero(raw.probe_ms, FieldPath::top("probe_ms"))?;
+        let probes = duration.0 / probe.0;
+        if probes > MAX_PROBES {
+            return Err(ScenarioError::TooLarge {
+                field: FieldPath::top("probe_ms"),
+                value: probes,
+                max: MAX_PROBES,
+            });
+        }
         if raw.administrators == 0 {
             return Err(ScenarioError::Zero {
                 field: FieldPath::top("administrators"),
@@ -497,7 +603,7 @@ impl Scenario {
                 nodes: raw.nodes.len(),
             });
         }
-        let engine = engine_settings(&raw.engine, FieldPath::top("engine"))?;
+        let engine = engine_settings(&raw.engine, FieldPath::section("engine", ""))?;
         let mut nodes: Vec<NodeSpec> = Vec::with_capacity(raw.nodes.len());
         for (index, node) in raw.nodes.iter().enumerate() {
             let field = FieldPath::item("nodes", index, "name");
@@ -512,14 +618,23 @@ impl Scenario {
                 engine: node
                     .engine
                     .as_ref()
-                    .map(|raw| engine_settings(raw, FieldPath::item("nodes", index, "engine")))
+                    .map(|raw| {
+                        engine_settings(raw, FieldPath::item("nodes", index, "").within("engine"))
+                    })
                     .transpose()?,
                 clock: clock(&node.clock, index, duration)?,
             });
         }
+        check_periods(&engine, FieldPath::section("engine", ""), None)?;
+        for (index, node) in nodes.iter().enumerate() {
+            if let Some(settings) = node.engine {
+                let section = FieldPath::item("nodes", index, "").within("engine");
+                check_periods(&engine, section, Some(settings))?;
+            }
+        }
         let mut links: Vec<LinkSpec> = Vec::with_capacity(raw.links.len());
         for (index, raw_link) in raw.links.iter().enumerate() {
-            let spec = link(raw_link, index, &nodes)?;
+            let spec = link(raw_link, index, &nodes, duration)?;
             if links.iter().any(|held| held.name == spec.name) {
                 return Err(ScenarioError::Duplicate {
                     field: FieldPath::item("links", index, "name"),
@@ -528,6 +643,7 @@ impl Scenario {
             }
             links.push(spec);
         }
+        let mut writes = 0;
         let mut indexed = raw
             .events
             .iter()
@@ -542,6 +658,7 @@ impl Scenario {
                         &nodes,
                         &links,
                         raw.administrators,
+                        &mut writes,
                     )?,
                 ))
             })

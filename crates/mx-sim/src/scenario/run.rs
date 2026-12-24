@@ -29,8 +29,8 @@ pub struct Outcome {
     /// événement ; 0 sans événement.
     pub reunion: Millis,
     /// Premier instant de mesure, après le dernier événement, où les journaux et les états
-    /// publiés de tous les nœuds sont égaux, compté depuis la réunion. `None` : jamais avant
-    /// la fin de la durée.
+    /// publiés de tous les nœuds sont égaux, compté depuis la réunion. `None` : pas d'accord à
+    /// une sonde avant la fin de la durée.
     pub t_converge: Option<Millis>,
     /// En fin de durée, tous les journaux contiennent les mêmes opérations.
     pub identical_journals: bool,
@@ -76,7 +76,7 @@ fn burst_seed(seed: u64, link: usize, backward: bool) -> u64 {
 }
 
 fn payload(entity: &EntityName, len: usize, round: u32) -> Result<Vec<u8>, MutationError> {
-    let byte = u8::try_from(round % 256).unwrap_or(0);
+    let [byte, ..] = round.to_le_bytes();
     let bytes = vec![byte; len];
     if entity.class() == DataClass::State {
         return Mutation::Set(bytes).encode();
@@ -91,20 +91,18 @@ impl Scenario {
         config
     }
 
-    fn steps(&self, ids: &[SimLinkId]) -> Result<Vec<(Millis, Step<'_>)>, MutationError> {
-        // `parse` garantit que chaque lien d'un événement est déclaré : `get` ne rend jamais `None`.
+    fn steps(&self, ids: &[SimLinkId]) -> Result<Vec<(Millis, Step<'_>)>, RunError> {
         let mut steps = Vec::new();
         for event in &self.events {
             match event {
                 Event::Cut { at, link } => {
-                    if let Some(&id) = ids.get(*link) {
-                        steps.push((*at, Step::Cut(id)));
-                    }
+                    let id = ids.get(*link).copied().ok_or(RunError::NoSuchLink(*link))?;
+                    steps.push((*at, Step::Cut(id)));
                 }
                 Event::Restore { at, link } => {
-                    if let (Some(&id), Some(spec)) = (ids.get(*link), self.links.get(*link)) {
-                        steps.push((*at, Step::Restore(id, *link, spec)));
-                    }
+                    let id = ids.get(*link).copied().ok_or(RunError::NoSuchLink(*link))?;
+                    let spec = self.links.get(*link).ok_or(RunError::NoSuchLink(*link))?;
+                    steps.push((*at, Step::Restore(id, *link, spec)));
                 }
                 Event::Write {
                     at,
@@ -236,7 +234,7 @@ impl Scenario {
             nodes.push(NodeOutcome {
                 name: node.name.clone(),
                 operations: journal(sim, index)?.len(),
-                counts: sim.node_counts(index).unwrap_or_default(),
+                counts: sim.node_counts(index).ok_or(SimError::NoSuchNode(index))?,
             });
         }
         Ok(nodes)

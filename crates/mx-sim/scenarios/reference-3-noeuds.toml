@@ -1,7 +1,8 @@
 # Référence à 3 nœuds : a - relais - c, partition de 10 minutes du lien relais - c, écritures des deux côtés,
 # puis réunion. Hôte réaliste : le moteur ne réconcilie qu'au `Tick`, que l'hôte lui envoie toutes
 # les `sync_period_ms` (30 s ici, comme le défaut du moteur) tant qu'il a un lien actif ; la
-# réunion rouvre les sessions de réconciliation, l'hôte n'injecte rien d'autre. Le relais porte
+# réunion rouvre les sessions de réconciliation. L'hôte n'envoie rien d'autre que ces ticks et
+# les écritures, dont chacune donne aussi un `Tick` au nœud qui écrit. Le relais porte
 # l'ancre du registre : il reçoit et relaie, il n'écrit pas. Faute de perte, toutes les graines
 # donnent le même résultat ; l'aléa multi-graines est couvert par les scénarios S1 et S2.
 format_version = 1

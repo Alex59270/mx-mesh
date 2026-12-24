@@ -39,6 +39,26 @@ priority = "flash"
 payload_o = 8
 "#;
 
+fn with_engine(fields: &str) -> String {
+    MINIMAL.replace(
+        "
+[[nodes]]
+name = \"a\"",
+        &format!(
+            "
+[engine]
+{fields}
+
+[[nodes]]
+name = \"a\""
+        ),
+    )
+}
+
+fn long_minimal() -> String {
+    MINIMAL.replace("duration_ms = 60000", "duration_ms = 200000")
+}
+
 fn parse_err(text: &str) -> ScenarioError {
     Scenario::parse(text).expect_err("refusé")
 }
@@ -95,14 +115,35 @@ fn an_invalid_scenario_is_refused_with_the_faulty_field() {
         (MINIMAL.replace("name = \"a\"", "name = \"a\"\nclock = { drift_ppm = -1000000 }"), "Clock", "nodes[0].clock.drift_ppm"),
         (MINIMAL.replace("name = \"a\"", "name = \"a\"\nclock = { sleeps = [{ start_ms = 9, end_ms = 9 }] }"), "Clock", "nodes[0].clock.sleeps"),
         (MINIMAL.replace("name = \"a\"", "name = \"a\"\nclock = { jumps = [{ at_ms = 60001, delta_ms = 1 }] }"), "AfterEnd", "nodes[0].clock.jumps"),
-        (MINIMAL.replace("
-[[nodes]]
-name = \"a\"", "
-[engine]
-sync_period_ms = 0
-
-[[nodes]]
-name = \"a\""), "Zero", "sync_period_ms"),
+        (with_engine("sync_period_ms = 0"), "Zero", "engine.sync_period_ms"),
+        (with_engine("frame_budget_o = 0"), "Zero", "engine.frame_budget_o"),
+        (with_engine("sync_period_ms = 10000
+sync_period_max_ms = 5000"), "PeriodMaxBelowPeriod", "engine.sync_period_max_ms"),
+        (with_engine("sync_period_ms = 10000").replace("name = \"a\"", "name = \"a\"
+engine = { sync_period_max_ms = 5000 }"), "PeriodMaxBelowPeriod", "nodes[0].engine.sync_period_max_ms"),
+        (with_engine("sync_period_ms = 3000
+sync_period_max_ms = 5000").replace("name = \"a\"", "name = \"a\"
+engine = { sync_period_ms = 10000 }"), "PeriodMaxBelowPeriod", "nodes[0].engine.sync_period_ms"),
+        (MINIMAL.replace("name = \"a\"", "name = \"a\"
+engine = { sync_messages_per_tick = 0 }"), "Zero", "nodes[0].engine.sync_messages_per_tick"),
+        (MINIMAL.replace("seeds = [1]", "seeds = [1, 2, 1]"), "Duplicate", "seeds[2]"),
+        (MINIMAL.replace("latency_ms = 10", "latency_ms = 60001"), "AfterEnd", "links[0].latency_ms"),
+        (MINIMAL.replace("duration_ms = 60000", "duration_ms = 100001000"), "TooLarge", "probe_ms"),
+        (MINIMAL.replace("latency_ms = 10", "latency_ms = 10
+forward = { cross_traffic = { bytes_o = 1000001, period_ms = 1000 } }"), "TooLarge", "links[0].forward.cross_traffic"),
+        (MINIMAL.replace("duration_ms = 60000", "duration_ms = 200000").replace("latency_ms = 10", "latency_ms = 10
+forward = { cross_traffic = { bytes_o = 10, period_ms = 1 } }"), "TooLarge", "links[0].forward.cross_traffic"),
+        (format!("{MINIMAL}{}", write("payload_o = 237
+").replace("payload_o = 8
+", "")), "TooLarge", "events[0].payload_o"),
+        (format!("{}{WRITE}count = 100001
+every_ms = 1
+", long_minimal()), "TooLarge", "events[0].count"),
+        (format!("{}{WRITE}count = 50001
+every_ms = 1
+{WRITE}count = 50000
+every_ms = 1
+", long_minimal()), "TooLarge", "events[1].count"),
         (format!("{MINIMAL}{}", cut("5", "zz")), "UnknownLink", "events[0].link"),
         (format!("{MINIMAL}{}{}", cut("5", "bc"), cut("6", "bc")), "AlreadyCut", "events[1].at_ms"),
         (format!("{MINIMAL}{restore}"), "NotCut", "events[0].at_ms"),
@@ -310,4 +351,37 @@ fn a_write_by_a_sleeping_node_is_refused_by_the_simulator() {
         matches!(error, RunError::Sim(SimError::Asleep(1))),
         "{error:?}"
     );
+}
+
+#[test]
+fn the_limits_themselves_are_accepted() {
+    let longest = MINIMAL.replace("duration_ms = 60000", "duration_ms = 86400000");
+    Scenario::parse(&longest).expect("24 h à 1 s de sonde");
+    let payload = format!(
+        "{MINIMAL}{}",
+        WRITE.replace("payload_o = 8", "payload_o = 236")
+    );
+    Scenario::parse(&payload).expect("charge utile maximale");
+    let writes = format!(
+        "{}{WRITE}count = 50000
+every_ms = 1
+{WRITE}count = 50000
+every_ms = 1
+",
+        long_minimal()
+    );
+    Scenario::parse(&writes).expect("100 000 écritures");
+    let cross = long_minimal().replace(
+        "latency_ms = 10",
+        "latency_ms = 10
+forward = { cross_traffic = { bytes_o = 1000000, period_ms = 2 } }",
+    );
+    Scenario::parse(&cross).expect("100 000 trames concurrentes");
+    let equal = with_engine(
+        "sync_period_ms = 5000
+sync_period_max_ms = 5000",
+    );
+    Scenario::parse(&equal).expect("plafond égal à la période");
+    Scenario::parse(&MINIMAL.replace("latency_ms = 10", "latency_ms = 60000"))
+        .expect("latence égale à la durée");
 }

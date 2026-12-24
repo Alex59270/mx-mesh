@@ -25,6 +25,19 @@ impl FieldPath {
         }
     }
 
+    pub(super) const fn section(section: &'static str, field: &'static str) -> Self {
+        Self {
+            section,
+            index: None,
+            part: None,
+            field,
+        }
+    }
+
+    pub(super) const fn element(section: &'static str, index: usize) -> Self {
+        Self::item(section, index, "")
+    }
+
     pub(super) const fn item(section: &'static str, index: usize, field: &'static str) -> Self {
         Self {
             section,
@@ -48,18 +61,27 @@ impl FieldPath {
 
 impl fmt::Display for FieldPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.section)?;
         if let Some(index) = self.index {
-            write!(f, "{}[{index}].", self.section)?;
+            write!(f, "[{index}]")?;
         }
-        if let Some(part) = self.part {
-            write!(f, "{part}.")?;
+        let mut separate = !self.section.is_empty();
+        for piece in [self.part, Some(self.field)].into_iter().flatten() {
+            if piece.is_empty() {
+                continue;
+            }
+            if separate {
+                f.write_str(".")?;
+            }
+            f.write_str(piece)?;
+            separate = true;
         }
-        f.write_str(self.field)
+        Ok(())
     }
 }
 
 /// Nom écrit dans le fichier (nœud, lien), conservé pour le diagnostic.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label(String);
 
 impl Label {
@@ -79,6 +101,22 @@ impl fmt::Display for Label {
     }
 }
 
+/// Message de l'analyseur TOML : il nomme le champ fautif et sa ligne.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxError(String);
+
+impl fmt::Display for SyntaxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<toml::de::Error> for ScenarioError {
+    fn from(error: toml::de::Error) -> Self {
+        Self::Syntax(SyntaxError(error.to_string()))
+    }
+}
+
 /// Scénario refusé : le champ fautif est nommé par sa position dans le fichier.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
@@ -86,7 +124,7 @@ pub enum ScenarioError {
     /// TOML mal formé, champ inconnu, champ manquant ou de mauvais type : le message de `toml`
     /// nomme le champ et sa ligne.
     #[error("scénario illisible : {0}")]
-    Syntax(#[from] toml::de::Error),
+    Syntax(SyntaxError),
     #[error("format_version {found} : seule la version 1 est lue")]
     UnsupportedVersion { found: u32 },
     #[error("{field} : au moins un élément est attendu")]
@@ -98,6 +136,18 @@ pub enum ScenarioError {
         field: FieldPath,
         at: Millis,
         duration: Millis,
+    },
+    #[error("{field} : {value} dépasse la limite de {max}")]
+    TooLarge {
+        field: FieldPath,
+        value: u64,
+        max: u64,
+    },
+    #[error("{field} : le plafond {max:?} est inférieur à la période {period:?}")]
+    PeriodMaxBelowPeriod {
+        field: FieldPath,
+        max: Millis,
+        period: Millis,
     },
     #[error("administrators : {requested} dépasse les {nodes} nœuds déclarés")]
     TooManyAdministrators { requested: usize, nodes: usize },
@@ -143,6 +193,8 @@ pub enum ScenarioError {
 pub enum RunError {
     #[error("simulation : {0}")]
     Sim(#[from] crate::SimError),
+    #[error("l'événement désigne le lien {0}, que la simulation n'a pas créé")]
+    NoSuchLink(usize),
     #[error("contenu d'écriture : {0}")]
     Mutation(#[from] MutationError),
 }
