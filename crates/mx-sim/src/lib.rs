@@ -237,7 +237,7 @@ pub enum TraceEntry {
         fault: ClockFault,
     },
     /// Trame arrivée sur un nœud en veille : perdue, jamais remise au moteur.
-    Slept {
+    LostAsleep {
         at: UnixMillis,
         node: usize,
         link: LinkId,
@@ -291,7 +291,7 @@ struct Node {
     key: PublicKey,
     clock: NodeClock,
     sync_period: Option<Millis>,
-    sync_due: Option<u64>,
+    sync_due: Option<UnixMillis>,
     up_links: usize,
     published: Vec<EntityUpdate>,
     states: BTreeMap<EntityName, Vec<u8>>,
@@ -886,9 +886,7 @@ impl Simulation {
         backward: LinkProfile,
     ) -> Result<SimLinkId, SimError> {
         for node in [a, b] {
-            if node >= self.nodes.len() {
-                return Err(SimError::NoSuchNode(node));
-            }
+            self.ensure_awake(node)?;
         }
         let link_a = self.new_link(a)?;
         let link_b = self.new_link(b)?;
@@ -919,6 +917,7 @@ impl Simulation {
     }
 
     fn link_up(&mut self, node: usize, link: LinkId) -> Result<(), SimError> {
+        self.ensure_awake(node)?;
         let now = self.now;
         let at = self.host_time(node, now)?;
         self.apply(node, Event::LinkUp { link, now: at })?;
@@ -935,7 +934,9 @@ impl Simulation {
             held.up_links = held.up_links.saturating_add(1);
             if held.sync_due.is_none() {
                 let wall = held.clock.wall(now).0;
-                held.sync_due = held.sync_period.map(|period| wall.saturating_add(period.0));
+                held.sync_due = held
+                    .sync_period
+                    .map(|period| UnixMillis(wall.saturating_add(period.0)));
             }
         } else {
             held.up_links = held.up_links.saturating_sub(1);
@@ -1057,6 +1058,8 @@ impl Simulation {
                 to: pair.b,
             });
         }
+        self.ensure_awake(pair.a)?;
+        self.ensure_awake(pair.b)?;
         for (wire, profile) in [(pair.wire_a, forward), (pair.wire_b, backward)] {
             if let Some(wire) = self.wires.get_mut(wire) {
                 wire.link = Some(SimLink::with_profile(params, profile));
@@ -1123,7 +1126,8 @@ impl Simulation {
     ///
     /// # Errors
     ///
-    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
+    /// [`SimError::NoSuchNode`] ; [`SimError::Asleep`] si le nœud est en veille ;
+    /// [`SimError::Engine`] si le moteur refuse l'écriture.
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
         self.ensure_awake(node)?;
         let at = self.host_time(node, self.now)?;
@@ -1264,6 +1268,15 @@ impl Simulation {
         }
         let now = self.now;
         let at = self.host_time(node, now)?;
+        if self.ensure_awake(node).is_err() {
+            self.trace.push(TraceEntry::LostAsleep {
+                at: now,
+                node,
+                link,
+                len: frame.bytes.len(),
+            });
+            return Ok(());
+        }
         self.trace.push(TraceEntry::Delivered {
             at: now,
             node,
@@ -1285,7 +1298,8 @@ impl Simulation {
     ///
     /// # Errors
     ///
-    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur échoue.
+    /// [`SimError::NoSuchNode`] ; [`SimError::Asleep`] si le nœud est en veille ;
+    /// [`SimError::Engine`] si le moteur échoue.
     pub fn tick(&mut self, node: usize) -> Result<(), SimError> {
         self.ensure_awake(node)?;
         let now = self.now;
@@ -1352,11 +1366,15 @@ impl Simulation {
     /// Fait avancer le temps virtuel jusqu'à ce qu'aucune trame ne soit plus en vol et
     /// qu'aucun moteur n'ait d'échéance.
     ///
-    /// Avec la réconciliation périodique, il se termine après un tour calme : chaque nœud a reçu
-    /// son `Tick` périodique et les échanges qui en découlent sont finis, sans qu'aucune
-    /// opération nouvelle ait été insérée ni qu'aucune trame ait été perdue ou refusée par une
-    /// file. Un écart qui ne peut pas se résorber donne un tour calme ; un échange qui perd des
-    /// trames n'en donne pas.
+    /// Avec la réconciliation périodique, `Ok` signifie « plus rien de nouveau n'arrive », jamais
+    /// « les nœuds ont convergé » : l'appelant compare les journaux. Un tour donne chaque nœud son
+    /// `Tick` périodique, puis laisse finir les échanges. Un lien est confirmé par un tour où des
+    /// trames lui ont été livrées sans qu'aucune soit perdue, refusée par une file ni arrivée sur un
+    /// nœud en veille, et sans insertion d'opération. Les liens confirmés s'accumulent d'un tour à
+    /// l'autre ; seule une insertion les efface tous. Le tour s'arrête quand tous les liens actifs
+    /// sont confirmés. Une réconciliation que le moteur interrompt de lui-même (budget de messages
+    /// par `Tick`) peut ainsi donner `Ok` avant la fin ; un écart qui ne peut pas se résorber donne
+    /// `Ok`.
     ///
     /// # Errors
     ///
@@ -1423,7 +1441,7 @@ impl Simulation {
                 }
                 TraceEntry::Lost { node, link, .. }
                 | TraceEntry::Dropped { node, link, .. }
-                | TraceEntry::Slept { node, link, .. } => {
+                | TraceEntry::LostAsleep { node, link, .. } => {
                     if let Some(pair) = self.pair_of(*node, *link) {
                         seen.entry(pair).or_default().1 = true;
                     }
@@ -1479,9 +1497,7 @@ impl Simulation {
         self.nodes
             .iter()
             .filter_map(|node| {
-                let at = node
-                    .clock
-                    .global_for_wall(UnixMillis(node.sync_due?), now)?;
+                let at = node.clock.global_for_wall(node.sync_due?, now)?;
                 Some(node.clock.awake_at(at))
             })
             .min()
@@ -1515,11 +1531,11 @@ impl Simulation {
                 .engine
                 .next_deadline()
                 .is_some_and(|deadline| deadline.0 <= wall);
-            let periodic_due = with_periodic && held.sync_due.is_some_and(|due| due <= wall);
+            let periodic_due = with_periodic && held.sync_due.is_some_and(|due| due.0 <= wall);
             if periodic_due {
                 held.sync_due = held
                     .sync_period
-                    .map(|period| wall.saturating_add(period.0.max(1)));
+                    .map(|period| UnixMillis(wall.saturating_add(period.0.max(1))));
                 periodic.push(node);
             }
             if engine_due || periodic_due {
@@ -1551,7 +1567,7 @@ impl Simulation {
             let at = self.host_time(node, self.now)?;
             for frame in delivered {
                 if asleep {
-                    self.trace.push(TraceEntry::Slept {
+                    self.trace.push(TraceEntry::LostAsleep {
                         at: self.now,
                         node,
                         link,

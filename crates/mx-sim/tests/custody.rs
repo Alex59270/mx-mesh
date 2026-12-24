@@ -172,9 +172,7 @@ fn run(seed: u64, loss: u16) -> Result<Outcome, String> {
     let params = link(loss);
 
     // Phase 1 : réseau initial avec G1 et G2 reliés à AUTHOR (G3 isolé).
-    // Le lien d'administration est fiable : la révocation n'a que ce chemin et, si elle y est perdue,
-    // la réconciliation ne la rejoue qu'à la période suivante (30 s), dans la fenêtre de 45 s de la
-    // phase 2. Les autres liens portent la perte configurée (10 à 30 %).
+    // Le lien ADMIN-AUTHOR est sans perte ; tous les autres portent la perte configurée.
     sim.connect(ADMIN, AUTHOR, link(0))
         .map_err(|e| e.to_string())?;
     sim.connect(ADMIN, G1, params).map_err(|e| e.to_string())?;

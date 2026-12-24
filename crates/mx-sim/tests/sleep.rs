@@ -94,7 +94,7 @@ fn frames_reaching_a_sleeping_node_are_lost_and_traced() {
     assert!(sim
         .trace()
         .iter()
-        .any(|entry| matches!(entry, TraceEntry::Slept { node: 1, .. })));
+        .any(|entry| matches!(entry, TraceEntry::LostAsleep { node: 1, .. })));
     assert!(!sim.trace().iter().any(
         |entry| matches!(entry, TraceEntry::Delivered { node: 1, at, .. } if at.0 < START.0 + 100)
     ));
@@ -120,7 +120,7 @@ fn a_sleeping_node_refuses_host_writes_and_ticks() {
 #[test]
 fn run_until_idle_ends_when_the_only_deadline_falls_inside_a_sleep() {
     let clock = NodeClock::identity()
-        .with_sleep(at(0), at(10 * 60_000))
+        .with_sleep(at(1_000), at(10 * 60_000))
         .expect("veille");
     let setup = SimulationSetup::new(3, 2, 1)
         .with_fail_closed(false)
@@ -133,6 +133,21 @@ fn run_until_idle_ends_when_the_only_deadline_falls_inside_a_sleep() {
     assert!(sim.now().0 >= at(10 * 60_000).0);
     assert!(!sim.trace().iter().any(|entry| matches!(
         entry,
-        TraceEntry::Ticked { node: 1, at } if at.0 < START.0 + 10 * 60_000
+        TraceEntry::Ticked { node: 1, at }
+            if (START.0 + 1_000..START.0 + 10 * 60_000).contains(&at.0)
     )));
+}
+
+#[test]
+fn a_link_cannot_be_raised_on_a_sleeping_node() {
+    let clock = NodeClock::identity()
+        .with_sleep(at(10), at(100))
+        .expect("veille");
+    let setup = SimulationSetup::new(1, 2, 1).with_node_clock(1, clock);
+    let mut sim = Simulation::from_setup(setup).expect("simulation");
+    sim.run_until(at(20)).expect("exécution");
+    assert!(matches!(
+        sim.connect(0, 1, link(0)),
+        Err(SimError::Asleep(1))
+    ));
 }
