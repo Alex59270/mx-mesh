@@ -526,6 +526,24 @@ et un nœud capturé expose son journal ainsi que son état local (`docs/SECURIT
   bibliothèque, il branche une variante dédiée de `Store` via `NodeBuilder::store(...)` (par
   exemple un futur `mx-store-redb-encrypted`), sans modifier le store par défaut.
 
+### Intégrité du support local (D-157, D-179)
+
+`mx` suppose le `Store` local non hostile. Au démarrage, il ne re-vérifie pas les signatures Ed25519
+du journal. Les CRC32/CRC64 décidés par D-179 ne sont pas encore livrés ; ils ne protégeront que
+contre la corruption matérielle, pas contre un attaquant qui écrit sur le support
+(`docs/SECURITE.md` M-2).
+
+- **Prérequis d'intégration** : l'hôte garantit que le support n'est modifiable que par le
+  processus du nœud (zone protégée, droits du système de fichiers, trousseau ou mémoire sécurisée
+  du système).
+- **Journal modifié sans la clé du nœud** : un pair distant re-vérifie les signatures à la
+  réception, y compris sur ce que le nœud relaie. Une opération falsifiée ne se propage donc pas.
+- **Clé lue, ou journal ramené en arrière ou supprimé** : le nœud peut alors signer des opérations
+  que ses pairs acceptent, à partir d'un état faux (révocation oubliée, horodatages HLC
+  réutilisés). Révoquer ce nœud en limite l'effet sans l'annuler : ses opérations datées d'avant
+  l'horizon restent valides (`docs/SECURITE.md` M-10, `docs/LIMITES.md` L-3). La clé (`identity`)
+  demande donc au moins la même protection que le journal.
+
 ### Point d'extension HYDRIS (adaptateur optionnel `T9b`/`T14`, D-061, D-132)
 
 L'audit de `projectqai/hydris@cf304aa` (D-132) confirme que `engine/world.go:728-731` et
