@@ -17,14 +17,12 @@ out="${1:-target/mesures/grille}"
 mkdir -p "$out"
 : > "$out/resultats.txt"
 : > "$out/journal.txt"
-cargo build --release -q -p mx-sync --example mesures_grille
-bin=target/release/examples/mesures_grille
-[ -x "$bin" ] || bin="$bin.exe"
+cargo bench -q -p mx-sync --bench grille --no-run
 
 part() { # taille graines budgets écarts formes profils
     echo "== $*" | tee -a "$out/journal.txt" >&2
     MX_SIZES="$1" MX_SEEDS="$2" MX_BUDGETS="$3" MX_PCTS="$4" MX_SHAPES="$5" \
-        MX_PROFILES="${6:-recents,eparpilles}" "$bin" \
+        MX_PROFILES="${6:-recents,eparpilles}" cargo bench -q -p mx-sync --bench grille \
         2>> "$out/journal.txt" | tee -a "$out/resultats.txt" > /dev/null
 }
 

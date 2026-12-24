@@ -1,7 +1,8 @@
 //! Chiffre clé n° 2, grille sur `Reconciler` pur (D-056, D-181, D-188) : `Range` contre
 //! `NaiveHeads` et `NaiveIds`, deux journaux en mémoire, sans réseau simulé.
 //!
-//! `cargo run --release -p mx-sync --example mesures_grille` (voir `scripts/mesures-grille.sh`).
+//! `cargo bench -p mx-sync --bench grille` (voir `scripts/mesures-grille.sh`). Un banc et non un
+//! exemple : `VerifiedOp::assume_verified` n'est permis que dans le code de test (`check-deps`).
 //! Variables : `MX_SIZES` (10000,100000,1000000), `MX_PCTS` en pour mille (1,10,100),
 //! `MX_PROFILES` (recents,eparpilles), `MX_SHAPES` (moyenne), `MX_BUDGETS` (200), `MX_SEEDS` (5),
 //! `MX_OP_BYTES` (160), `MX_CAP_SECS` (900 : durée maximale d'une session).

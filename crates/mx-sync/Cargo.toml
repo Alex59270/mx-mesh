@@ -18,3 +18,7 @@ sha2.workspace = true
 mx-store-mem.workspace = true
 negentropy.workspace = true
 proptest.workspace = true
+
+[[bench]]
+name = "grille"
+harness = false
