@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::clock::NodeClock;
+
 use mx_core::{
     CodecError, EntityName, EntityPrefix, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId,
     Operation, OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
@@ -246,6 +248,7 @@ struct CustodySetup<'a> {
 struct Node {
     engine: SimEngine,
     key: PublicKey,
+    clock: NodeClock,
     published: Vec<EntityUpdate>,
     states: BTreeMap<EntityName, Vec<u8>>,
     outbound: BTreeMap<LinkId, usize>,
@@ -264,6 +267,7 @@ pub struct SimulationSetup {
     registry_config: RegistryConfig,
     engine_config: EngineConfig,
     node_configs: BTreeMap<usize, EngineConfig>,
+    node_clocks: BTreeMap<usize, NodeClock>,
     custody: Option<SetupCustody>,
     fail_closed: bool,
     initial_enrolments: bool,
@@ -288,6 +292,7 @@ impl SimulationSetup {
             registry_config: RegistryConfig::for_anchor(administrators),
             engine_config: EngineConfig::default(),
             node_configs: BTreeMap::new(),
+            node_clocks: BTreeMap::new(),
             custody: None,
             fail_closed: true,
             initial_enrolments: true,
@@ -356,6 +361,13 @@ impl SimulationSetup {
         self.stale = stale.to_vec();
         self
     }
+
+    /// Horloge propre au nœud `node` ; sans appel, c'est l'identité.
+    #[must_use]
+    pub fn with_node_clock(mut self, node: usize, clock: NodeClock) -> Self {
+        self.node_clocks.insert(node, clock);
+        self
+    }
 }
 
 /// N moteurs, leurs liaisons et l'horloge virtuelle.
@@ -366,10 +378,6 @@ pub struct Simulation {
     nodes: Vec<Node>,
     wires: Vec<Wire>,
     trace: Vec<TraceEntry>,
-}
-
-fn host_time(now: UnixMillis) -> HostTime {
-    HostTime::new(now, Millis(now.0))
 }
 
 fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
@@ -577,6 +585,7 @@ impl Simulation {
                     AllowAll,
                 )),
                 key,
+                clock: NodeClock::identity(),
                 published: Vec::new(),
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
@@ -608,6 +617,7 @@ impl Simulation {
             registry_config,
             engine_config,
             node_configs,
+            mut node_clocks,
             custody,
             fail_closed,
             initial_enrolments,
@@ -623,6 +633,9 @@ impl Simulation {
             return Err(SimError::NoSuchNode(missing));
         }
         if let Some(&missing) = node_configs.keys().find(|&&node| node >= nodes) {
+            return Err(SimError::NoSuchNode(missing));
+        }
+        if let Some(&missing) = node_clocks.keys().find(|&&node| node >= nodes) {
             return Err(SimError::NoSuchNode(missing));
         }
         if let Some(setup) = &custody {
@@ -711,6 +724,7 @@ impl Simulation {
             built.push(Node {
                 engine,
                 key,
+                clock: node_clocks.remove(&index).unwrap_or_default(),
                 published: Vec::new(),
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
@@ -729,6 +743,13 @@ impl Simulation {
     #[must_use]
     pub fn now(&self) -> UnixMillis {
         self.now
+    }
+
+    fn host_time(&self, node: usize, now: UnixMillis) -> HostTime {
+        self.nodes.get(node).map_or_else(
+            || NodeClock::identity().host_time(now),
+            |held| held.clock.host_time(now),
+        )
     }
 
     /// Clé publique du nœud, `None` s'il n'existe pas.
@@ -793,14 +814,14 @@ impl Simulation {
             a,
             Event::LinkUp {
                 link: link_a,
-                now: host_time(now),
+                now: self.host_time(a, now),
             },
         )?;
         self.apply(
             b,
             Event::LinkUp {
                 link: link_b,
-                now: host_time(now),
+                now: self.host_time(b, now),
             },
         )?;
         Ok(())
@@ -856,14 +877,14 @@ impl Simulation {
             a,
             Event::LinkUp {
                 link: link_a,
-                now: host_time(now),
+                now: self.host_time(a, now),
             },
         )?;
         self.apply(
             b,
             Event::LinkUp {
                 link: link_b,
-                now: host_time(now),
+                now: self.host_time(b, now),
             },
         )?;
         Ok(())
@@ -946,13 +967,13 @@ impl Simulation {
             node,
             Event::LocalWrite {
                 write,
-                now: host_time(now),
+                now: self.host_time(node, now),
             },
         )?;
         self.apply(
             node,
             Event::Tick {
-                now: host_time(now),
+                now: self.host_time(node, now),
             },
         )
     }
@@ -1101,7 +1122,7 @@ impl Simulation {
                 from: link,
                 peer,
                 frame,
-                now: host_time(now),
+                now: self.host_time(node, now),
             },
         )
     }
@@ -1120,7 +1141,7 @@ impl Simulation {
         self.apply(
             node,
             Event::Tick {
-                now: host_time(now),
+                now: self.host_time(node, now),
             },
         )
     }
@@ -1174,10 +1195,14 @@ impl Simulation {
 
     fn next_wake(&self) -> Option<UnixMillis> {
         let delivery = self.next_delivery().map(|at| UnixMillis(at.0));
+        let now = self.now;
         let deadline = self
             .nodes
             .iter()
-            .filter_map(|node| node.engine.next_deadline())
+            .filter_map(|node| {
+                let wall = node.engine.next_deadline()?;
+                node.clock.global_for_wall(wall, now)
+            })
             .min();
         delivery.into_iter().chain(deadline).min()
     }
@@ -1191,11 +1216,11 @@ impl Simulation {
     fn tick_due(&mut self) -> Result<(), SimError> {
         let now = self.now;
         for node in 0..self.nodes.len() {
-            let due = self
-                .nodes
-                .get(node)
-                .and_then(|held| held.engine.next_deadline())
-                .is_some_and(|deadline| deadline.0 <= now.0);
+            let due = self.nodes.get(node).is_some_and(|held| {
+                held.engine
+                    .next_deadline()
+                    .is_some_and(|deadline| deadline.0 <= held.clock.wall(now).0)
+            });
             if due {
                 self.tick(node)?;
             }
@@ -1229,7 +1254,7 @@ impl Simulation {
                     from: link,
                     peer,
                     frame,
-                    now: host_time(self.now),
+                    now: self.host_time(node, self.now),
                 };
                 self.apply(node, event)?;
             }
