@@ -856,8 +856,20 @@ impl<
     /// d'un lien ou des réémissions de garde différées attendent la fenêtre de `Tick`
     /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
     /// ses relances. `None` quand rien n'attend.
+    ///
+    /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
+    /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
+    /// dérivé du monotone, et l'échéance est rendue décalée de l'écart entre les deux. Hors
+    /// *holdover* la valeur est celle du temps physique, inchangée. Un instant immédiat reste
+    /// échu et jamais négatif. Si l'horloge murale saute ou dérive ensuite, la valeur n'en sait
+    /// rien : le prochain événement daté la recalcule.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
+        self.physical_deadline()
+            .map(|deadline| self.guard.to_wall(deadline))
+    }
+
+    fn physical_deadline(&self) -> Option<UnixMillis> {
         let custody = self
             .custody
             .next_retransmit_deadline()

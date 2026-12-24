@@ -537,3 +537,121 @@ fn the_failover_threshold_is_configurable_and_a_closed_current_link_switches_onc
         "seuil à un échec : la première relance bascule"
     );
 }
+
+mod holdover_deadline {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::skewed_host::SkewedHost;
+
+    const HOUR: i64 = 3_600_000;
+
+    fn orphan_child() -> (OpId, Operation) {
+        let parent = OpId([0x11; 32]);
+        let child = state_op(
+            STATE,
+            REFERENCE_HLC + 1,
+            vec![parent],
+            Priority::Routine,
+            vec![1],
+        );
+        (parent, child)
+    }
+
+    /// Temps monotone et nombre de `Tick` auxquels la première relance de parents part, quand
+    /// l'horloge murale saute de `delta` juste après la réception puis qu'un `Tick` le constate.
+    fn first_retry(delta: i64) -> Option<(u64, usize)> {
+        let (_, child) = orphan_child();
+        let mut engine = engine_with_links(|_| {}, &[FIRST]);
+        let mut host = SkewedHost::starting_at(NOW.0);
+        deliver(&mut engine, FIRST, form_0(&child), host.wall());
+        host.jump(delta);
+        host.tick(&mut engine);
+        let mono = host.serve(&mut engine, 5, |_, output| {
+            !sends_to(output, FIRST).is_empty()
+        })?;
+        Some((mono, host.ticks))
+    }
+
+    #[test]
+    fn a_host_sleeping_until_the_deadline_after_a_forward_jump_retries_at_the_same_monotonic_time()
+    {
+        let reference = first_retry(0).expect("relance sans saut");
+        assert_eq!(first_retry(HOUR), Some(reference));
+    }
+
+    #[test]
+    fn a_host_sleeping_until_the_deadline_after_a_backward_jump_is_not_late_by_the_jump() {
+        let reference = first_retry(0).expect("relance sans saut");
+        assert_eq!(first_retry(-HOUR), Some(reference));
+    }
+
+    #[test]
+    fn the_deadline_is_untouched_outside_holdover() {
+        let (_, child) = orphan_child();
+        let mut engine = engine_with_links(|_| {}, &[FIRST]);
+        let host = SkewedHost::starting_at(NOW.0);
+        deliver(&mut engine, FIRST, form_0(&child), host.wall());
+        assert!(!engine.in_holdover());
+        let mut reference = engine_with_links(|_| {}, &[FIRST]);
+        deliver(&mut reference, FIRST, form_0(&child), NOW);
+        assert_eq!(engine.next_deadline(), reference.next_deadline());
+    }
+
+    #[test]
+    fn after_confirm_wall_clock_the_deadline_is_read_in_the_confirmed_clock() {
+        let reference = first_retry(0).expect("relance sans saut");
+        let (_, child) = orphan_child();
+        let mut engine = engine_with_links(|_| {}, &[FIRST]);
+        let mut host = SkewedHost::starting_at(NOW.0);
+        deliver(&mut engine, FIRST, form_0(&child), host.wall());
+        host.jump(HOUR);
+        host.tick(&mut engine);
+        assert!(engine.in_holdover());
+        host.jump(-HOUR);
+        engine.confirm_wall_clock(host.now());
+        assert!(!engine.in_holdover());
+        let mono = host
+            .serve(&mut engine, 5, |_, output| {
+                !sends_to(output, FIRST).is_empty()
+            })
+            .expect("relance");
+        assert_eq!((mono, host.ticks), reference);
+    }
+
+    #[test]
+    fn after_leaving_holdover_by_itself_the_deadline_is_read_in_the_wall_clock() {
+        let reference = first_retry(0).expect("relance sans saut");
+        let (_, child) = orphan_child();
+        let mut engine = engine_with_links(|_| {}, &[FIRST]);
+        let mut host = SkewedHost::starting_at(NOW.0);
+        deliver(&mut engine, FIRST, form_0(&child), host.wall());
+        host.jump(HOUR);
+        host.tick(&mut engine);
+        host.jump(-HOUR);
+        let mut ticks_to_leave = 0;
+        while engine.in_holdover() {
+            host.sleep_until(UnixMillis(host.wall().0 + 1_000));
+            host.tick(&mut engine);
+            ticks_to_leave += 1;
+            assert!(ticks_to_leave < 10, "le nœud doit sortir du holdover");
+        }
+        let mono = host
+            .serve(&mut engine, 5, |_, output| {
+                !sends_to(output, FIRST).is_empty()
+            })
+            .expect("relance");
+        assert!(mono >= reference.0);
+        assert!(mono <= reference.0 + 1_000 * ticks_to_leave + 1_000);
+    }
+
+    proptest! {
+        #[test]
+        fn the_retry_is_served_at_the_monotonic_time_of_a_node_without_jump(
+            delta in prop_oneof![-86_400_000_i64..-2_000, 2_000_i64..86_400_000],
+        ) {
+            let reference = first_retry(0).expect("relance sans saut");
+            prop_assert_eq!(first_retry(delta), Some(reference));
+        }
+    }
+}
