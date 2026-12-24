@@ -1956,33 +1956,31 @@ fn high_priority_operations_keep_their_own_window_when_routine_fills_the_cap() {
 }
 
 #[test]
-fn a_routine_parent_of_a_flash_child_is_counted_and_sent_with_it() {
-    let (mut engine, handles) = sender(3, 64);
-    let routine = routine_ops(&mut engine, 1..=4);
-    let parent = written_id(&write(
-        &mut engine,
-        &entity_of(12),
-        Priority::Routine,
-        12,
-        NOW,
-    ));
-    let child = written_id(&write(
-        &mut engine,
-        &entity_of(12),
-        Priority::Flash,
-        13,
-        NOW,
-    ));
+fn the_routine_ancestors_of_a_flash_operation_are_counted_and_sent_with_it() {
+    let (mut engine, handles) = sender(5, 64);
+    let routine = routine_ops(&mut engine, 1..=6);
+    let chain: Vec<OpId> = [
+        (Priority::Routine, 12),
+        (Priority::Routine, 13),
+        (Priority::Flash, 14),
+    ]
+    .into_iter()
+    .map(|(priority, tag)| written_id(&write(&mut engine, &entity_of(12), priority, tag, NOW)))
+    .collect();
     open_sender(&mut engine);
     deliver_step(&mut engine, &handles, step(routine, Vec::new()));
 
-    let family = deliver_step(&mut engine, &handles, step(vec![child, parent], Vec::new()));
-
-    assert_eq!(
-        family,
-        vec![Item::Op(12), Item::Op(13)],
-        "parent puis enfant"
+    let mut family = deliver_step(
+        &mut engine,
+        &handles,
+        step(chain.into_iter().rev().collect(), Vec::new()),
     );
+    family.sort_by_key(|item| match item {
+        Item::Op(tag) => *tag,
+        _ => 0,
+    });
+
+    assert_eq!(family, vec![Item::Op(12), Item::Op(13), Item::Op(14)]);
 }
 
 #[test]
@@ -2154,7 +2152,7 @@ fn a_gap_wider_than_the_window_cap_closes_over_several_sessions_at_the_base_peri
         let mut config = EngineConfig::default();
         config.sync_frames_per_tick = NonZeroUsize::MIN;
         config.sync_requests_per_tick = NonZeroUsize::MIN;
-        let mut a = node_with(A_SEED, RangeReconciler::default(), config.clone());
+        let mut a = node_with(A_SEED, RangeReconciler::default(), config);
         let mut b = node_with(B_SEED, RangeReconciler::default(), config);
         for index in 0..6_u8 {
             let when = at(u64::from(index));

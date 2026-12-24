@@ -309,7 +309,7 @@ pub struct EngineConfig {
     /// Plafond des opérations que la réconciliation met en file d'envoi sur un lien dans une
     /// fenêtre de `Tick` : ce nombre de trames du budget du lien, en octets de corps, pour les
     /// priorités `Flash` et `Immediate` d'une part, `Routine` de l'autre (une opération
-    /// `Routine` qui précède une opération prioritaire compte avec elle). Une opération qui
+    /// `Routine` ancêtre d'une opération prioritaire du même message compte avec elle). Une opération qui
     /// ne tient plus est écartée, ainsi que ses descendants ; elle repart à la réconciliation
     /// suivante, dont la période n'est pas allongée. La fenêtre est remise à zéro à chaque
     /// `Tick`, à la fermeture et à la réouverture du lien.

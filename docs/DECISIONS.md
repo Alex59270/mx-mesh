@@ -4599,3 +4599,48 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   numéro d'étape dans la trame (changement de format).
 - **Conséquences** : `docs/INTEGRATION.md` décrit la file et le renvoi ; L-24 : le renvoi ne couvre
   ni la première requête, ni la trame d'opérations qui suit la fin d'une session.
+
+## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
+
+- **Statut** : acceptée (utilisateur, #387) pour le principe ; constantes mesurées ; précise D-181,
+  D-189 et D-190
+- **Contexte** : le travail d'un lien était borné en messages reçus par fenêtre de `Tick`
+  (`sync_messages_per_tick`), pas en ce que ces messages font émettre : un pair qui enchaîne des
+  messages obtient, par message, autant d'opérations à envoyer et d'identifiants à demander que le
+  réconciliateur en renvoie.
+- **Décision** :
+  - **où borner** : un compteur par lien dans la fenêtre de `Tick` de `sync_messages_per_tick`
+    (remis à zéro au `Tick`, à `LinkDown` et à `LinkUp`), pas l'occupation de l'ordonnanceur. Le
+    port `Scheduler` ne l'expose pas (gel de D-051) et le moteur vide l'ordonnanceur à chaque
+    événement : ce qu'il y verrait est toujours vide ; la file du transport lui est invisible
+    (D-190). Le compteur borne ce que le moteur remet au transport ;
+  - **opérations à envoyer** : octets de corps mis en file d'envoi, au plus `sync_frames_per_tick`
+    fois le budget du lien, séparément pour `Flash` et `Immediate` d'une part, `Routine` de l'autre :
+    `Routine` n'évince donc jamais une priorité haute. Une opération `Routine` qui est ancêtre d'une
+    opération prioritaire du même message compte dans la classe prioritaire. Dans un message, les opérations sont prises par HLC
+    puis identifiant : les parents avant les enfants ; une opération qui ne tient plus est écartée
+    avec ses descendants, comme `parent_skipped` ; les opérations qui tiennent encore sont envoyées ;
+  - **identifiants demandés** : au plus `sync_requests_per_tick` par lien et par fenêtre, dans
+    l'ordre du réconciliateur ; les suivants ne sont pas demandés ;
+  - **reprise** : ce qui est écarté n'est pas gardé, la réconciliation suivante le recalcule. Une
+    opération ou un identifiant écarté rend la session utile (D-189) : la période ne double pas,
+    sinon un écart qui se referme attendrait jusqu'à une heure entre deux sessions ;
+  - **doublons** : non traités. Une opération déjà en file pour ce lien ne peut pas être détectée
+    sans état par lien au-delà de la fenêtre (le moteur vide l'ordonnanceur) ; dans la fenêtre,
+    mesuré : 240 envois en double sur 4 462 (S1, 24 séries) et 144 sur 10 204 (S2), soit au plus
+    0,6 % des octets émis ; non retenu.
+- **Constantes** (mesurées, `mx-sim`, 12 graines, médiane de `t_converge` et octets émis ; référence
+  S1 348 s et 193 387 o, S2 410 s et 451 388 o) : crête par fenêtre et par lien, sans plafond : S1
+  10 opérations et 1 460 o (7 trames de 200 o), S2 51 opérations et 7 484 o (37 trames), deux nœuds
+  à 2 000 opérations d'écart par côté 61 opérations, 7 198 o (36 trames) et 34 identifiants. Plafond
+  d'envoi à 32 trames : S1 et S2 inchangés ; à 16 : S2 527 ko (+17 %) ; à 8 : S2 521 s (+27 %) et
+  575 ko (+27 %). Plafond de demandes à 16 ou 32 : inchangés ; à 8 : S2 567 s (+38 %). Retenu : 64
+  trames (1,7 fois la crête de 37) et 64 identifiants (1,9 fois la crête de 34) ; 16 et 16 en classe 0
+  (non mesuré hors S1 et S2).
+- **Alternatives écartées** : lire l'occupation par un nouvel accesseur de `Scheduler` (changement de
+  `mx-ports`, D-051) ; un compteur de messages seul (déjà là, il ne borne pas ce que chaque message
+  fait émettre) ; garder les écartés dans une file de reprise (mémoire de plus, la réconciliation les
+  recalcule) ; évincer des opérations déjà admises pour une plus prioritaire (inutile : deux classes
+  indépendantes).
+- **Conséquences** : `docs/INTEGRATION.md` décrit les deux plafonds ; une fenêtre pleine renvoie le
+  reste à la période suivante (30 s), sans effet sur S1, S2 et le test à 2 000 opérations d'écart.
