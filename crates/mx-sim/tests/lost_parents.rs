@@ -25,9 +25,11 @@ fn chain_ids(sim: &Simulation, node: usize) -> Vec<OpId> {
         .collect()
 }
 
-fn run(seed: u64, mut config: EngineConfig) -> Outcome {
-    config.reconcile = false;
+fn run(seed: u64, config: EngineConfig) -> Outcome {
     let mut sim = Simulation::with_config(seed, 2, config).expect("simulation");
+    if config.reconcile {
+        sim = sim.with_periodic_reconciliation();
+    }
     let link = LinkParams {
         latency: Millis(5),
         loss: Permille::try_from(LOSS).expect("au plus 1000"),
@@ -102,6 +104,7 @@ fn every_op_with_a_received_descendant_ends_up_received_at_30_percent_loss_by_de
 fn without_retries_some_op_with_a_received_descendant_stays_missing() {
     let mut config = EngineConfig::default();
     config.parents_retry_limit = RetryLimit(0);
+    config.reconcile = false;
     let violated = (1..=SEEDS).any(|seed| !run(seed, config).missing.is_empty());
     assert!(violated, "le scénario ne détecte pas l'absence de relance");
 }
