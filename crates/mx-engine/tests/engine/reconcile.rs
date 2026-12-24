@@ -16,7 +16,7 @@ use mx_ports::{
 };
 use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
-use mx_sync::{message_priority, NaiveHeads, RangeReconciler};
+use mx_sync::{message_priority, NaiveIds, RangeReconciler};
 
 use crate::support::{
     enrolment_op, host, name, obs_at, open_link_at, registry_enrolling, sealed, set, signer,
@@ -227,8 +227,8 @@ fn two_nodes_written_apart_converge_through_range_reconciliation_after_link_up()
 
 #[test]
 fn the_injected_naive_reconciler_converges_the_same_nodes() {
-    let mut a = node(A_SEED, NaiveHeads::new(4));
-    let mut b = node(B_SEED, NaiveHeads::new(4));
+    let mut a = node(A_SEED, NaiveIds::new(4));
+    let mut b = node(B_SEED, NaiveIds::new(4));
     disjoint_writes(&mut a, &mut b);
 
     link_up(&mut a, &mut b, NOW);

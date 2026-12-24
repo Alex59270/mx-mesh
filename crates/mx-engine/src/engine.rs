@@ -769,7 +769,7 @@ impl<
     > Engine<S, G, A, Q, C, R>
 {
     /// Remplace la réconciliation par défaut ([`RangeReconciler`]) par `reconciler`, par exemple
-    /// `NaiveHeads`, la ligne de base des mesures. À appeler avant le premier événement : les
+    /// `NaiveIds`, une ligne de base des mesures. À appeler avant le premier événement : les
     /// sessions ouvertes avec la précédente sont perdues.
     #[must_use]
     pub fn with_reconciler<R2: Reconciler>(self, reconciler: R2) -> Engine<S, G, A, Q, C, R2> {
