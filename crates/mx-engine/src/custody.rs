@@ -6,6 +6,7 @@ use mx_core::{
 };
 use mx_ports::CustodyPolicy;
 
+use crate::clock_guard::shifted;
 use crate::engine::LinkId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub(crate) struct CustodyState<C> {
     pending: BTreeMap<LinkId, AckBatch>,
     deferred: VecDeque<DeferredSend>,
     deferred_at: Option<UnixMillis>,
+    skew: i128,
 }
 
 #[derive(Debug)]
@@ -37,7 +39,21 @@ impl<C: CustodyPolicy> CustodyState<C> {
             pending: BTreeMap::new(),
             deferred: VecDeque::new(),
             deferred_at: None,
+            skew: 0,
         }
+    }
+
+    /// La politique date ses échéances dans un temps que les corrections d'horloge ne déplacent
+    /// pas : le temps physique moins l'écart cumulé des corrections.
+    fn steady(&self, now: Millis) -> Millis {
+        Millis(shifted(UnixMillis(now.0), self.skew.saturating_neg()).0)
+    }
+
+    /// Une correction de `shift` du temps physique : les échéances de la politique, que le moteur
+    /// ne voit pas, suivent par l'écart cumulé, et la réémission différée est déplacée.
+    pub(crate) fn shift(&mut self, shift: i128) {
+        self.skew = self.skew.saturating_add(shift);
+        self.deferred_at = self.deferred_at.map(|at| shifted(at, shift));
     }
 
     pub(crate) fn is_secured(&self, op: &OpId) -> bool {
@@ -45,7 +61,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
     }
 
     pub(crate) fn take_custody(&mut self, op: &OpMeta, from: &NodeId, now: Millis) -> bool {
-        self.policy.take_custody(op, from, now)
+        self.policy.take_custody(op, from, self.steady(now))
     }
 
     pub(crate) fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc) -> bool {
@@ -70,15 +86,16 @@ impl<C: CustodyPolicy> CustodyState<C> {
     }
 
     pub(crate) fn on_link_up(&mut self, neighbor: &NodeId, now: Millis) {
-        self.policy.on_link_up(neighbor, now);
+        self.policy.on_link_up(neighbor, self.steady(now));
     }
 
     pub(crate) fn next_retransmit_deadline(&self) -> Option<Millis> {
-        self.policy.next_retransmit_deadline()
+        let deadline = self.policy.next_retransmit_deadline()?;
+        Some(Millis(shifted(UnixMillis(deadline.0), self.skew).0))
     }
 
     pub(crate) fn due_ops(&mut self, now: Millis) -> Vec<OpId> {
-        self.policy.due_for_retransmit(now)
+        self.policy.due_for_retransmit(self.steady(now))
     }
 
     pub(crate) fn take_deferred_sends(&mut self) -> Vec<DeferredSend> {

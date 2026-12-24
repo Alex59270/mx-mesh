@@ -29,7 +29,7 @@ use mx_sync::RangeReconciler;
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
-use crate::clock_guard::{ClockFault, ClockGuard, ClockGuardConfig, HostTime};
+use crate::clock_guard::{shifted, ClockFault, ClockGuard, ClockGuardConfig, HostTime};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
 use crate::frame::{
@@ -994,6 +994,7 @@ impl<
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         self.complete_boot()?;
         let (event, fault) = self.guard_clock(event);
+        self.rebase();
         if let Some(fault) = fault {
             if self.pending_faults.len() >= MAX_PENDING_CLOCK_FAULTS {
                 self.pending_faults.remove(0);
@@ -1075,6 +1076,24 @@ impl<
         }
     }
 
+    /// Déplace chaque échéance armée de l'écart que la dernière correction de l'horloge a
+    /// introduit dans le temps physique : elle reste au même temps monotone. Les
+    /// HLC ne sont jamais déplacés, ni les délais ; un instant immédiat (`0`) reste immédiat.
+    fn rebase(&mut self) {
+        let shift = self.guard.take_shift();
+        if shift == 0 {
+            return;
+        }
+        self.pending.shift(shift);
+        self.emit_due = self.emit_due.map(|due| shifted(due, shift));
+        for bootstrap in self.bootstraps.values_mut() {
+            bootstrap.shift(shift);
+        }
+        self.custody.shift(shift);
+        self.syncs.shift(shift);
+        self.names.shift(shift);
+    }
+
     fn dated(&self, at: HostTime) -> HostTime {
         HostTime::new(self.guard.physical(at.unix), at.monotonic)
     }
@@ -1091,6 +1110,7 @@ impl<
     /// ce temps précède l'HLC local : l'HLC reste monotone, seul le temps physique est corrigé.
     pub fn confirm_wall_clock(&mut self, now: HostTime) {
         self.guard.confirm(now.unix, now.monotonic);
+        self.rebase();
     }
 
     /// Preuves de pairs retenues par le garde-fou d'horloge, tous sens confondus.

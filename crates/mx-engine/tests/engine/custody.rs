@@ -1332,6 +1332,72 @@ fn a_custody_retransmit_is_served_at_the_same_monotonic_time_after_a_jump_either
     }
 }
 
+/// Comme `first_custody_retransmit`, mais l'hôte confirme l'heure corrigée (`confirm_wall_clock`),
+/// avec ou sans `Tick` qui constate le saut avant.
+fn first_custody_retransmit_after_confirm(
+    delta: i64,
+    tick_after_jump: bool,
+) -> Option<(u64, usize)> {
+    let mut engine = guarded_author();
+    let id = write_state(&mut engine, STATE, 1);
+    let mut host = SkewedHost::starting_at(NOW.0);
+    host.tick(&mut engine);
+    host.jump(delta);
+    if tick_after_jump {
+        host.tick(&mut engine);
+    }
+    engine.confirm_wall_clock(host.now());
+    let mono = host.serve(&mut engine, 6, |engine, output| {
+        sent_operations(engine, output, &[STATE])
+            .iter()
+            .any(|(_, op, _)| *op == id)
+    })?;
+    Some((mono, host.ticks - usize::from(tick_after_jump)))
+}
+
+#[test]
+fn a_custody_retransmit_armed_before_a_confirmed_correction_is_served_at_the_same_monotonic_time() {
+    let reference = first_custody_retransmit_after_confirm(0, false).expect("sans correction");
+    for delta in [3_600_000, -3_600_000, 86_400_000, -86_400_000] {
+        for tick_after_jump in [false, true] {
+            assert_eq!(
+                first_custody_retransmit_after_confirm(delta, tick_after_jump),
+                Some(reference),
+                "{delta} {tick_after_jump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_deferred_retransmit_is_not_pushed_into_the_future_by_a_confirmed_correction() {
+    for delta in [3_600_000, -3_600_000] {
+        for tick_after_jump in [false, true] {
+            let mut engine = make_engine_with_config(
+                AUTHOR_SEED,
+                policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
+                registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+                EngineConfig::class_0(),
+            );
+            open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
+            open_link_at(&mut engine, LINK2, NodeId(key(G2_SEED).0), NOW);
+            register_peer(&mut engine, LINK, G1_SEED);
+            register_peer(&mut engine, LINK2, G2_SEED);
+            write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
+            let mut host = SkewedHost::starting_at(NOW.0);
+            host.tick(&mut engine);
+            host.sleep_until(UnixMillis(NOW.0 + 2_000));
+            host.jump(delta);
+            if tick_after_jump {
+                host.tick(&mut engine);
+            }
+            engine.confirm_wall_clock(host.now());
+            let due = engine.next_deadline().expect("une réémission attend");
+            assert!(due <= host.wall(), "{delta} {tick_after_jump} : {due:?}");
+        }
+    }
+}
+
 #[test]
 fn a_deferred_retransmit_stays_due_now_in_the_host_clock_after_a_jump_either_way() {
     for delta in [3_600_000, -3_600_000, i64::MAX / 2, i64::MIN / 2] {
