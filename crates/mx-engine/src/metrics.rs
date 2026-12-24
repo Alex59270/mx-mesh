@@ -1,3 +1,98 @@
+//! Répartition des octets d'une trame émise entre les catégories de `mx-metrics`, lue sur la
+//! trame elle-même : le moteur ne voit pas comment l'ordonnanceur (un port) compose ses
+//! trames composites.
+
+use mx_core::{DataClass, Envelope, NameRef, WireEnvelope};
+use mx_metrics::{Category, Split};
+use mx_ports::Frame;
+use mx_registry::RESERVED_CELL;
+use mx_sched::{
+    TYPE_COMPOSITE, TYPE_CUSTODY_ACK, TYPE_ENVELOPE, TYPE_NAME_HINT, TYPE_PARENTS_REQUEST,
+    TYPE_REGISTRY_FINGERPRINT, TYPE_SYNC,
+};
+
+use crate::names::NameTable;
+
+/// Octets de `frame` par catégorie : le corps de chaque élément à sa catégorie, le reste
+/// (étiquettes et longueurs) en encadrement. Une trame illisible n'est pas perdue : son reste
+/// va à [`Category::Unclassified`], de sorte que la somme vaut toujours la taille de la trame.
+pub(crate) fn split_frame(frame: &Frame, names: &NameTable) -> Split {
+    let mut split = Split::new(frame.bytes.len());
+    match frame.bytes.split_first() {
+        Some((&TYPE_COMPOSITE, mut rest)) => {
+            while let Some((&tag, after_tag)) = rest.split_first() {
+                let Some((len_bytes, after_len)) = after_tag.split_at_checked(2) else {
+                    break;
+                };
+                let len = len_bytes.iter().fold(0usize, |len, byte| {
+                    len.saturating_mul(256).saturating_add(usize::from(*byte))
+                });
+                let Some((item, remaining)) = after_len.split_at_checked(len) else {
+                    break;
+                };
+                split.assign(category_of(tag, item, names), item.len());
+                rest = remaining;
+            }
+            let accounted = frame.bytes.len().saturating_sub(rest.len());
+            if accounted < frame.bytes.len() {
+                split.assign(Category::Unclassified, rest.len());
+            }
+        }
+        Some((&tag, body)) => split.assign(category_of(tag, body, names), body.len()),
+        None => {}
+    }
+    split
+}
+
+fn category_of(tag: u8, body: &[u8], names: &NameTable) -> Category {
+    match tag {
+        TYPE_ENVELOPE => envelope_category(body, names),
+        TYPE_PARENTS_REQUEST => Category::ParentsRequest,
+        TYPE_CUSTODY_ACK => Category::CustodyAck,
+        TYPE_NAME_HINT => Category::NameHint,
+        TYPE_REGISTRY_FINGERPRINT => Category::RegistryFingerprint,
+        TYPE_SYNC => Category::Sync,
+        _ => Category::Unclassified,
+    }
+}
+
+/// Catégorie d'une enveloppe : `_mx` d'après le nom, sinon sa classe. Un identifiant court que
+/// la table locale ne résout pas ne dit pas si le nom est sous `_mx` : la classe seule décide.
+fn envelope_category(body: &[u8], names: &NameTable) -> Category {
+    let by_class = |class| match class {
+        DataClass::Obs => Category::Obs,
+        DataClass::State => Category::State,
+        _ => Category::Unclassified,
+    };
+    let by_name = |name: &mx_core::EntityName| {
+        if name.cell() == RESERVED_CELL {
+            Category::Mx
+        } else {
+            by_class(name.class())
+        }
+    };
+    let compressed = |name: &NameRef, class| match name {
+        NameRef::Full(name) => by_name(name),
+        NameRef::Short(short) => names
+            .name_candidates(*short)
+            .first()
+            .map_or_else(|| by_class(class), by_name),
+    };
+    match WireEnvelope::decode(body) {
+        Ok(WireEnvelope::Canonical(
+            Envelope::Unit { op, .. } | Envelope::BatchProof { op, .. },
+        )) => by_name(op.id()),
+        Ok(WireEnvelope::Canonical(Envelope::Batch { ops, .. })) => ops
+            .first()
+            .map_or(Category::Unclassified, |op| by_name(op.id())),
+        Ok(WireEnvelope::CompressedUnit(unit)) => compressed(unit.name(), unit.class()),
+        Ok(WireEnvelope::CompressedProof(proof)) => {
+            compressed(proof.entry().name(), proof.entry().class())
+        }
+        _ => Category::Unclassified,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::vec;
@@ -43,7 +138,7 @@ mod tests {
     }
 
     fn mx_entity() -> alloc::string::String {
-        let prefix = "/t1/c42/obs".parse().expect("préfixe");
+        let prefix = "c42/obs".parse().expect("préfixe");
         let (entity, _) =
             mx_registry::acl_grant("t1", &PublicKey([5; 32]), &prefix).expect("octroi");
         entity.as_str().into()
@@ -56,8 +151,14 @@ mod tests {
             ParentsRequest::new(vec![ParentPrefix([2; 16])], Vec::new()).expect("une référence");
         let hint = NameHint::new(name_short_id(&name), name).expect("cohérent");
         let all = vec![
-            (Category::Obs, op_item("/t1/c42/obs/track/7f3a", payload_len)),
-            (Category::State, op_item("/t1/c42/state/track/7f3a", payload_len)),
+            (
+                Category::Obs,
+                op_item("/t1/c42/obs/track/7f3a", payload_len),
+            ),
+            (
+                Category::State,
+                op_item("/t1/c42/state/track/7f3a", payload_len),
+            ),
             (Category::Mx, op_item(&mx_entity(), payload_len)),
             (
                 Category::CustodyAck,
