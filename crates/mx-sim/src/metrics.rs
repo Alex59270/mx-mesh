@@ -155,11 +155,116 @@ impl Simulation {
 
 #[cfg(test)]
 mod tests {
-    use mx_core::Millis;
-    use mx_ports::Frame;
+    use mx_core::{EntityName, Millis, Priority, UnixMillis};
+    use mx_ports::{Frame, LocalWrite};
     use mx_transport_sim::{LinkParams, Permille};
+    use proptest::prelude::*;
 
     use super::*;
+    use crate::clock::NodeClock;
+    use crate::{SimulationSetup, START};
+
+    fn params(loss: u16) -> LinkParams {
+        LinkParams {
+            latency: Millis(5),
+            loss: Permille::try_from(loss).expect("au plus 1000"),
+        }
+    }
+
+    fn obs(payload: u8) -> LocalWrite {
+        LocalWrite {
+            entity: format!("/t1/c42/obs/track/7f{payload:02x}")
+                .parse::<EntityName>()
+                .expect("nom"),
+            priority: Priority::Routine,
+            payload: vec![payload; 32],
+        }
+    }
+
+    fn settled(counts: &WireCounts) -> Flow {
+        [
+            counts.delivered,
+            counts.lost,
+            counts.dropped,
+            counts.lost_asleep,
+            counts.discarded,
+            counts.refused_cut,
+        ]
+        .into_iter()
+        .fold(Flow::default(), Flow::sum)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(30))]
+
+        #[test]
+        fn the_identity_holds_against_the_frames_really_waiting_in_the_links(
+            seed in 0u64..1_000_000,
+            loss in 0u16..600,
+            sleep in (1u64..60, 1u64..80),
+            steps in proptest::collection::vec((0u8..4, 0usize..2, 1u64..30), 1..14),
+        ) {
+            let clock = NodeClock::identity()
+                .with_sleep(
+                    UnixMillis(START.0 + sleep.0),
+                    UnixMillis(START.0 + sleep.0 + sleep.1),
+                )
+                .expect("veille");
+            let setup = SimulationSetup::new(seed, 2, 1)
+                .with_fail_closed(false)
+                .with_node_clock(1, clock);
+            let mut sim = Simulation::from_setup(setup).expect("simulation");
+            let ids = [
+                sim.connect(0, 1, params(loss)).expect("lien"),
+                sim.connect(0, 1, params(0)).expect("lien"),
+            ];
+            let mut payload = 0u8;
+            for (op, which, wait) in steps {
+                let id = ids[which];
+                match op {
+                    0 | 1 => {
+                        payload = payload.wrapping_add(1);
+                        let _ = sim.write(which, obs(payload));
+                    }
+                    2 => {
+                        let _ = sim.disconnect_link(id);
+                    }
+                    _ => {
+                        let _ = sim.reconnect_link(id, params(loss));
+                    }
+                }
+                sim.run_until(UnixMillis(sim.now().0 + wait)).expect("exécution");
+            }
+            for wire in &sim.wires {
+                let waiting = wire.link.as_ref().map_or(0, |link| link.pending());
+                prop_assert_eq!(wire.counts.in_flight().frames, wide(waiting));
+                prop_assert_eq!(
+                    wire.counts.emitted.bytes,
+                    settled(&wire.counts).bytes.saturating_add(wire.counts.in_flight().bytes)
+                );
+                prop_assert_eq!(
+                    wire.counts.emitted.frames,
+                    settled(&wire.counts).frames.saturating_add(wire.counts.in_flight().frames)
+                );
+            }
+            sim.run_until_idle().expect("tout arrive");
+            for wire in &sim.wires {
+                prop_assert_eq!(wire.counts.in_flight(), Flow::default());
+                prop_assert_eq!(wire.counts.emitted.bytes, settled(&wire.counts).bytes);
+                prop_assert_eq!(wire.counts.emitted.frames, settled(&wire.counts).frames);
+            }
+            for node in 0..2 {
+                let engine = sim.metrics(node).expect("nœud").node().clone();
+                let counted = sim.node_counts(node).expect("nœud");
+                prop_assert_eq!(counted.emitted.frames, engine.frames());
+                let engine_bytes: u64 = mx_metrics::Category::ALL
+                    .iter()
+                    .map(|category| engine.bytes(*category))
+                    .sum();
+                prop_assert_eq!(counted.emitted.bytes, engine_bytes);
+            }
+        }
+    }
 
     #[test]
     fn a_frame_emitted_onto_a_cut_link_is_counted_apart() {

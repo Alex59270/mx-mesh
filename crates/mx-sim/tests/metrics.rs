@@ -7,7 +7,6 @@ use mx_ports::LocalWrite;
 use mx_sim::clock::NodeClock;
 use mx_sim::{Direction, SimLinkId, Simulation, SimulationSetup, TraceEntry, WireCounts, START};
 use mx_transport_sim::{LinkParams, LinkProfile, Permille};
-use proptest::prelude::*;
 
 fn link(loss: u16) -> LinkParams {
     LinkParams {
@@ -205,57 +204,4 @@ fn frames_in_flight_are_counted_then_kept_as_discarded_by_a_cut() {
     assert!(back.emitted.frames > cut.emitted.frames);
     assert_eq!(back.discarded.frames, cut.discarded.frames);
     assert!(identity_holds(&back));
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(30))]
-
-    #[test]
-    fn the_identity_holds_per_link_and_direction_and_matches_the_engine(
-        seed in 0u64..1_000_000,
-        loss in 0u16..600,
-        steps in proptest::collection::vec((0u8..4, 0usize..2, 1u64..30), 1..14),
-    ) {
-        let mut config = EngineConfig::default();
-        config.reconcile = false;
-        let mut sim = Simulation::with_config(seed, 2, config).expect("simulation");
-        let ids = [
-            sim.connect(0, 1, link(loss)).expect("lien"),
-            sim.connect(0, 1, link(0)).expect("lien"),
-        ];
-        let mut payload = 0u8;
-        for (op, which, wait) in steps {
-            let id = ids[which];
-            match op {
-                0 | 1 => {
-                    payload = payload.wrapping_add(1);
-                    sim.write(which, obs(payload)).expect("écriture");
-                }
-                2 => {
-                    let _ = sim.disconnect_link(id);
-                }
-                _ => {
-                    let _ = sim.reconnect_link(id, link(loss));
-                }
-            }
-            sim.run_until(UnixMillis(sim.now().0 + wait)).expect("exécution");
-        }
-        for node in 0..2 {
-            let engine = sim.metrics(node).expect("nœud").node().clone();
-            let counted = sim.node_counts(node).expect("nœud");
-            prop_assert_eq!(counted.emitted.frames, engine.frames());
-            let engine_bytes: u64 = mx_metrics::Category::ALL
-                .iter()
-                .map(|category| engine.bytes(*category))
-                .sum();
-            prop_assert_eq!(counted.emitted.bytes, engine_bytes);
-            prop_assert!(identity_holds(&counted));
-        }
-        for id in ids {
-            for direction in [Direction::Forward, Direction::Backward] {
-                let counts = sim.link_counts(id, direction).expect("lien");
-                prop_assert!(identity_holds(&counts));
-            }
-        }
-    }
 }
