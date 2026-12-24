@@ -22,6 +22,7 @@ use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
 use proptest::strategy::Strategy;
 
+use crate::skewed_host::SkewedHost;
 use crate::support::{
     enrolment_op, host, name, obs_at, open_link, open_link_at, read_sent_all, registry_enrolling,
     registry_enrolling_with_expiry, revocation_op, sealed, set, signer, state_at, Observer,
@@ -1292,6 +1293,67 @@ fn a_host_waking_only_at_next_deadline_retransmits() {
         retransmitted,
         "un hôte réveillé seulement par next_deadline doit réémettre"
     );
+}
+
+fn guarded_author() -> TestEngine {
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 1_000, 4_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
+        EngineConfig::default(),
+    );
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
+    register_peer(&mut engine, LINK, G1_SEED);
+    engine
+}
+
+/// Temps monotone et nombre de `Tick` auxquels la première réémission de garde part, quand
+/// l'horloge murale saute de `delta` après l'écriture puis qu'un `Tick` le constate.
+fn first_custody_retransmit(delta: i64) -> Option<(u64, usize)> {
+    let mut engine = guarded_author();
+    let id = write_state(&mut engine, STATE, 1);
+    let mut host = SkewedHost::starting_at(NOW.0);
+    host.tick(&mut engine);
+    host.jump(delta);
+    host.tick(&mut engine);
+    let mono = host.serve(&mut engine, 6, |engine, output| {
+        sent_operations(engine, output, &[STATE])
+            .iter()
+            .any(|(_, op, _)| *op == id)
+    })?;
+    Some((mono, host.ticks))
+}
+
+#[test]
+fn a_custody_retransmit_is_served_at_the_same_monotonic_time_after_a_jump_either_way() {
+    let reference = first_custody_retransmit(0).expect("réémission sans saut");
+    for delta in [3_600_000, -3_600_000] {
+        assert_eq!(first_custody_retransmit(delta), Some(reference), "{delta}");
+    }
+}
+
+#[test]
+fn a_deferred_retransmit_stays_due_now_in_the_host_clock_after_a_jump_either_way() {
+    for delta in [3_600_000, -3_600_000, i64::MAX / 2, i64::MIN / 2] {
+        let mut engine = make_engine_with_config(
+            AUTHOR_SEED,
+            policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
+            registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED]),
+            EngineConfig::class_0(),
+        );
+        open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
+        open_link_at(&mut engine, LINK2, NodeId(key(G2_SEED).0), NOW);
+        register_peer(&mut engine, LINK, G1_SEED);
+        register_peer(&mut engine, LINK2, G2_SEED);
+        write_state_bytes(&mut engine, STATE, vec![0x5a; 69], Priority::Routine);
+        let mut host = SkewedHost::starting_at(NOW.0);
+        host.tick(&mut engine);
+        host.sleep_until(UnixMillis(NOW.0 + 2_000));
+        host.jump(delta);
+        host.tick(&mut engine);
+        assert!(engine.in_holdover(), "{delta}");
+        assert_eq!(engine.next_deadline(), Some(host.wall()), "{delta}");
+    }
 }
 
 #[test]

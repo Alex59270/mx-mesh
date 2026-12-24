@@ -365,6 +365,17 @@ qui constate le défaut échoue (`Err` de `Engine::handle`), le défaut n'est pa
 tête des actions de la prochaine réussite, une seule fois ; le moteur en retient 4 au plus
 (`MAX_PENDING_CLOCK_FAULTS`), les plus anciens étant oubliés.
 
+**`next_deadline` et l'horloge murale.** `Engine::next_deadline` rend un instant dans l'horloge
+murale brute de l'hôte, telle qu'il l'a lue au dernier événement daté (`LinkDown` ne l'est pas),
+même pendant un *holdover* : `wait_until(node.next_deadline())` reste juste, sans boucle de `Tick`
+après un saut en avant ni retard égal au saut après un saut en arrière. Un instant immédiat reste
+échu. La valeur ne vaut que jusqu'au prochain événement : si l'horloge murale saute ou dérive
+pendant l'attente, l'hôte se réveille à une heure fausse, et le `Tick` qu'il envoie alors constate
+le saut et refait le calcul. Un hôte qui peut être prévenu d'un changement d'heure (sous Linux
+`timerfd` avec `TFD_TIMER_CANCEL_ON_SET`) doit envoyer un `Tick` à ce moment. Les échéances déjà
+armées ne sont pas rebasées par `confirm_wall_clock` ni à la sortie du *holdover* : le temps
+physique change d'un coup, et une échéance armée avant l'est dans l'ancien domaine.
+
 | `Action::ClockFault` | Sens | Quoi faire |
 |---|---|---|
 | `BelowFloor` | au premier événement daté, l'horloge murale est sous le plancher (date de construction, ou HLC de la dernière opération signée par ce nœud) : RTC remis à zéro | corriger l'heure (NTP, GPS), puis `confirm_wall_clock` |

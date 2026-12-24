@@ -237,6 +237,7 @@ pub(crate) struct ClockGuard {
     reference: Option<Reference>,
     previous: Option<Reference>,
     last_mono: Millis,
+    last_wall: UnixMillis,
     holdover: bool,
     after_jump: bool,
     steady: usize,
@@ -256,6 +257,7 @@ impl ClockGuard {
             reference: None,
             previous: None,
             last_mono: Millis(0),
+            last_wall: UnixMillis(0),
             holdover: false,
             after_jump: false,
             steady: 0,
@@ -284,6 +286,7 @@ impl ClockGuard {
         self.reference = Some(reference);
         self.previous = Some(reference);
         self.last_mono = mono;
+        self.last_wall = now;
         self.leave_holdover();
     }
 
@@ -306,6 +309,19 @@ impl ClockGuard {
             ),
             _ => now,
         }
+    }
+
+    /// Lit `physical`, un instant du temps physique du moteur, dans l'horloge murale brute que
+    /// l'hôte a lue au dernier événement daté : on lui ajoute l'écart entre cette lecture et le
+    /// temps physique du même instant, nul hors *holdover*. Un instant échu (`physical` au plus
+    /// égal au temps physique courant) reste au plus égal à la lecture, donc échu pour l'hôte ; le
+    /// résultat est borné à `0` et `u64::MAX`.
+    pub(crate) fn to_wall(&self, physical: UnixMillis) -> UnixMillis {
+        let here = self.physical(self.last_wall);
+        let shifted = i128::from(physical.0)
+            .saturating_add(i128::from(self.last_wall.0))
+            .saturating_sub(i128::from(here.0));
+        UnixMillis(u64::try_from(shifted.max(0)).unwrap_or(u64::MAX))
     }
 
     fn allowed(&self, elapsed_ms: u64) -> u64 {
@@ -358,6 +374,7 @@ impl ClockGuard {
             self.previous = Some(Reference { wall: now, mono });
         }
         self.last_mono = mono;
+        self.last_wall = now;
         fault
     }
 
@@ -913,6 +930,57 @@ mod tests {
         assert!(guard.in_holdover());
         guard.tick(UnixMillis(1_041_000), Millis(41_000), Hlc::default());
         assert!(!guard.in_holdover());
+    }
+
+    #[test]
+    fn the_physical_time_is_read_in_the_host_wall_clock_shifted_by_the_holdover_gap() {
+        let healthy = started(1_000_000);
+        assert_eq!(healthy.to_wall(UnixMillis(1_234)), UnixMillis(1_234));
+        let mut forward = started(1_000_000);
+        forward.tick(UnixMillis(9_001_500), Millis(1_500), Hlc::default());
+        assert_eq!(forward.physical(UnixMillis(0)), UnixMillis(1_001_500));
+        assert_eq!(
+            forward.to_wall(UnixMillis(1_006_500)),
+            UnixMillis(9_006_500)
+        );
+        assert_eq!(
+            forward.to_wall(UnixMillis(1_001_500)),
+            UnixMillis(9_001_500)
+        );
+        let mut backward = started(9_000_000);
+        backward.tick(UnixMillis(1_001_500), Millis(1_500), Hlc::default());
+        assert_eq!(
+            backward.to_wall(UnixMillis(9_006_500)),
+            UnixMillis(1_006_500)
+        );
+        assert_eq!(
+            backward.to_wall(UnixMillis(9_001_500)),
+            UnixMillis(1_001_500)
+        );
+    }
+
+    #[test]
+    fn an_immediate_instant_stays_due_and_the_shift_saturates() {
+        let mut forward = started(1_000_000);
+        forward.tick(UnixMillis(9_001_500), Millis(1_500), Hlc::default());
+        let immediate = forward.to_wall(UnixMillis(0));
+        assert_eq!(immediate, UnixMillis(8_000_000));
+        assert!(immediate <= UnixMillis(9_001_500));
+        let mut backward = started(9_000_000);
+        backward.tick(UnixMillis(1_001_500), Millis(1_500), Hlc::default());
+        assert_eq!(backward.to_wall(UnixMillis(0)), UnixMillis(0));
+        assert_eq!(backward.to_wall(UnixMillis(1_000)), UnixMillis(0));
+        assert_eq!(forward.to_wall(UnixMillis(u64::MAX)), UnixMillis(u64::MAX));
+    }
+
+    #[test]
+    fn a_dated_event_other_than_a_tick_moves_the_wall_reading_during_holdover() {
+        let mut guard = started(1_000_000);
+        guard.tick(UnixMillis(9_001_500), Millis(1_500), Hlc::default());
+        guard.event(UnixMillis(9_002_000), Millis(2_000));
+        assert_eq!(guard.to_wall(UnixMillis(1_002_000)), UnixMillis(9_002_000));
+        guard.confirm(UnixMillis(5_000), Millis(3_000));
+        assert_eq!(guard.to_wall(UnixMillis(1_002_000)), UnixMillis(1_002_000));
     }
 
     #[test]
