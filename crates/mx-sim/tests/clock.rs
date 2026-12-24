@@ -62,43 +62,19 @@ fn a_backward_jump_moves_the_wall_clock_but_not_the_monotonic_one() {
     );
 }
 
-#[test]
-fn sleep_freezes_the_wall_clock_while_the_monotonic_one_runs() {
-    let clock = NodeClock::identity()
-        .with_sleep(at(1_000), at(3_000))
-        .expect("veille");
-    assert_eq!(clock.wall(at(2_000)), at(1_000));
-    assert_eq!(clock.wall(at(5_000)), at(3_000));
-    assert_eq!(clock.monotonic(at(5_000)), Millis(at(5_000).0));
-    assert_eq!(clock.global_for_wall(at(2_000), at(0)), Some(at(4_000)));
-    assert_eq!(
-        NodeClock::identity().with_sleep(at(7), at(7)).unwrap_err(),
-        ClockError::EmptySleep {
-            start: at(7).0,
-            end: at(7).0
-        }
-    );
-}
-
 fn clock_strategy() -> impl Strategy<Value = NodeClock> {
     (
         -2_000i64..2_000,
         -900_000i32..900_000,
         proptest::collection::vec((0u64..3_000, -2_000i64..2_000), 0..3),
-        proptest::collection::vec((0u64..3_000, 1u64..800), 0..2),
     )
-        .prop_map(|(offset, ppm, jumps, sleeps)| {
+        .prop_map(|(offset, ppm, jumps)| {
             let mut clock = NodeClock::identity()
                 .with_offset(offset)
                 .with_drift_ppm(ppm)
                 .expect("dérive");
             for (when, delta) in jumps {
                 clock = clock.with_jump(at(when), delta);
-            }
-            for (start, length) in sleeps {
-                clock = clock
-                    .with_sleep(at(start), at(start + length))
-                    .expect("veille");
             }
             clock
         })

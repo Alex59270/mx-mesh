@@ -1,6 +1,6 @@
 //! Horloge d'un nœud simulé, fonction pure du temps global du simulateur, en arithmétique
-//! entière. L'horloge murale (temps Unix) subit décalage, dérive, sauts et veilles ; le temps
-//! monotone ne subit que la dérive et continue pendant la veille.
+//! entière. L'horloge murale (temps Unix) subit décalage, dérive, et sauts ; le temps
+//! monotone ne subit que la dérive.
 
 use mx_core::{Millis, UnixMillis};
 use mx_engine::HostTime;
@@ -16,8 +16,6 @@ const HORIZON_MS: i128 = 1 << 52;
 pub enum ClockError {
     #[error("dérive de {0} ppm : l'horloge ne doit jamais reculer")]
     Drift(i32),
-    #[error("veille de {start} à {end} : elle doit durer")]
-    EmptySleep { start: u64, end: u64 },
 }
 
 /// Horloge d'un nœud : identité par défaut. Les instants sont ceux du temps global ; la dérive
@@ -26,9 +24,8 @@ pub enum ClockError {
 pub struct NodeClock {
     offset_ms: i64,
     drift_ppm: i32,
-    jumps: Vec<(u64, i64)>,
-    sleeps: Vec<(u64, u64)>,
-    breaks: Vec<u64>,
+    jumps: Vec<(UnixMillis, i64)>,
+    breaks: Vec<UnixMillis>,
 }
 
 impl NodeClock {
@@ -57,41 +54,19 @@ impl NodeClock {
     /// Saut de l'horloge murale seule, de `delta_ms` à partir de l'instant global `at`.
     #[must_use]
     pub fn with_jump(mut self, at: UnixMillis, delta_ms: i64) -> Self {
-        self.jumps.push((at.0, delta_ms));
-        self.add_break(at.0);
+        self.jumps.push((at, delta_ms));
+        self.add_break(at);
         self
     }
 
-    /// Veille de `start` à `end` (instants globaux) : l'horloge murale s'arrête, le temps
-    /// monotone continue.
-    ///
-    /// # Errors
-    ///
-    /// [`ClockError::EmptySleep`] si `end` n'est pas après `start`.
-    pub fn with_sleep(mut self, start: UnixMillis, end: UnixMillis) -> Result<Self, ClockError> {
-        if end.0 <= start.0 {
-            return Err(ClockError::EmptySleep {
-                start: start.0,
-                end: end.0,
-            });
-        }
-        self.sleeps.push((start.0, end.0));
-        self.add_break(start.0);
-        self.add_break(end.0);
-        Ok(self)
-    }
-
-    fn add_break(&mut self, at: u64) {
+    fn add_break(&mut self, at: UnixMillis) {
         if let Err(index) = self.breaks.binary_search(&at) {
             self.breaks.insert(index, at);
         }
     }
 
     fn is_identity(&self) -> bool {
-        self.offset_ms == 0
-            && self.drift_ppm == 0
-            && self.jumps.is_empty()
-            && self.sleeps.is_empty()
+        self.offset_ms == 0 && self.drift_ppm == 0 && self.jumps.is_empty()
     }
 
     fn mono_at(&self, global: i128) -> i128 {
@@ -103,18 +78,10 @@ impl NodeClock {
         let jumped: i128 = self
             .jumps
             .iter()
-            .filter(|(at, _)| i128::from(*at) <= global)
+            .filter(|(at, _)| i128::from(at.0) <= global)
             .map(|(_, delta)| i128::from(*delta))
             .sum();
-        let frozen: i128 = self
-            .sleeps
-            .iter()
-            .filter(|(start, _)| i128::from(*start) < global)
-            .map(|(start, end)| {
-                self.mono_at(global.min(i128::from(*end))) - self.mono_at(i128::from(*start))
-            })
-            .sum();
-        self.mono_at(global) + i128::from(self.offset_ms) + jumped - frozen
+        self.mono_at(global) + i128::from(self.offset_ms) + jumped
     }
 
     /// Lecture de l'horloge murale à l'instant global `global`, ramenée à 0 si elle est négative.
@@ -147,7 +114,7 @@ impl NodeClock {
         let later = self
             .breaks
             .iter()
-            .map(|&at| i128::from(at))
+            .map(|at| i128::from(at.0))
             .filter(|&at| at > origin);
         for end in later.map(Some).chain([None]) {
             let last = end.map_or(start + HORIZON_MS, |end| end - 1);

@@ -7,7 +7,6 @@
 use std::collections::BTreeMap;
 
 use crate::clock::NodeClock;
-
 use mx_core::{
     CodecError, EntityName, EntityPrefix, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId,
     Operation, OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
@@ -779,11 +778,11 @@ impl Simulation {
         self.now
     }
 
-    fn host_time(&self, node: usize, now: UnixMillis) -> HostTime {
-        self.nodes.get(node).map_or_else(
-            || NodeClock::identity().host_time(now),
-            |held| held.clock.host_time(now),
-        )
+    fn host_time(&self, node: usize, now: UnixMillis) -> Result<HostTime, SimError> {
+        self.nodes
+            .get(node)
+            .map(|held| held.clock.host_time(now))
+            .ok_or(SimError::NoSuchNode(node))
     }
 
     /// Clé publique du nœud, `None` s'il n'existe pas.
@@ -892,7 +891,7 @@ impl Simulation {
 
     fn link_up(&mut self, node: usize, link: LinkId) -> Result<(), SimError> {
         let now = self.now;
-        let at = self.host_time(node, now);
+        let at = self.host_time(node, now)?;
         self.apply(node, Event::LinkUp { link, now: at })
     }
 
@@ -1072,20 +1071,9 @@ impl Simulation {
     ///
     /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
-        let now = self.now;
-        self.apply(
-            node,
-            Event::LocalWrite {
-                write,
-                now: self.host_time(node, now),
-            },
-        )?;
-        self.apply(
-            node,
-            Event::Tick {
-                now: self.host_time(node, now),
-            },
-        )
+        let at = self.host_time(node, self.now)?;
+        self.apply(node, Event::LocalWrite { write, now: at })?;
+        self.apply(node, Event::Tick { now: at })
     }
 
     /// Fait écrire par `node` l'enrôlement de `target`, qui part sur ses liens.
@@ -1220,6 +1208,7 @@ impl Simulation {
             return Err(SimError::NoSuchNode(node));
         }
         let now = self.now;
+        let at = self.host_time(node, now)?;
         self.trace.push(TraceEntry::Delivered {
             at: now,
             node,
@@ -1232,7 +1221,7 @@ impl Simulation {
                 from: link,
                 peer,
                 frame,
-                now: self.host_time(node, now),
+                now: at,
             },
         )
     }
@@ -1247,13 +1236,9 @@ impl Simulation {
             return Err(SimError::NoSuchNode(node));
         }
         let now = self.now;
+        let at = self.host_time(node, now)?;
         self.trace.push(TraceEntry::Ticked { at: now, node });
-        self.apply(
-            node,
-            Event::Tick {
-                now: self.host_time(node, now),
-            },
-        )
+        self.apply(node, Event::Tick { now: at })
     }
 
     /// Remet un `Tick` à tous les moteurs à l'instant virtuel courant.
@@ -1353,6 +1338,7 @@ impl Simulation {
                 continue;
             };
             let delivered = link_sim.deliver_due(now);
+            let at = self.host_time(node, self.now)?;
             for frame in delivered {
                 self.trace.push(TraceEntry::Delivered {
                     at: self.now,
@@ -1364,7 +1350,7 @@ impl Simulation {
                     from: link,
                     peer,
                     frame,
-                    now: self.host_time(node, self.now),
+                    now: at,
                 };
                 self.apply(node, event)?;
             }
