@@ -63,9 +63,13 @@ jobs:
       - run: cargo run -p xtask -- check-hygiene
   mutants:
     needs: scope
-    timeout-minutes: 20
+    timeout-minutes: 30
     if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/4", "1/4", "2/4", "3/4"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,7 +78,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants@27.1.0
-      - run: sh scripts/mutants-diff.sh origin/${{ github.base_ref }}
+      - run: sh scripts/mutants-diff.sh origin/${{ github.base_ref }} ${{ matrix.shard }}
   fuzz-build:
     needs: scope
     timeout-minutes: 15
