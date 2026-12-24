@@ -876,7 +876,8 @@ impl Simulation {
     ///
     /// # Errors
     ///
-    /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::Engine`].
+    /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::Asleep`] si l'un des
+    /// deux est en veille ; [`SimError::Engine`].
     pub fn connect_with_profiles(
         &mut self,
         a: usize,
@@ -1043,7 +1044,8 @@ impl Simulation {
     ///
     /// # Errors
     ///
-    /// Comme [`Simulation::reconnect_link`].
+    /// Comme [`Simulation::reconnect_link`], plus [`SimError::Asleep`] si une extrémité est en
+    /// veille.
     pub fn reconnect_link_with_profiles(
         &mut self,
         id: SimLinkId,
