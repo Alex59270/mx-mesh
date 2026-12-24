@@ -4587,6 +4587,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   972 s et 506 ko, sans gain. Quatre renvois : 3 ou 10 donnent 12/12 aussi (S2 761 s et 553 ko,
   1 048 s et 451 ko), le bruit des graines dépasse l'écart ; plancher de 0,5 s au lieu de 2 s :
   S2 1 435 s et 627 ko (renvois inutiles).
+- **Validation** : sur les graines 13 à 60 (48 de plus, hors des 12 de la mesure), S1 et S2
+  convergent 48 fois sur 48 : S1 médiane 308 s, maximum 431 s, 187 204 o ; S2 médiane 453 s,
+  maximum 1 122 s, 511 686 o.
 - **Alternatives écartées** : le minuteur armé quand la trame quitte l'ordonnanceur, comme LTP
   (RFC 5326, non vérifié) : le moteur ne voit pas la file du transport, la mesure du délai
   absorbe la file ; un délai fixe avec doublement, comme CoAP (RFC 7252, non vérifié), mesuré
