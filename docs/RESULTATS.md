@@ -2211,8 +2211,9 @@ d'écarts, et il est défavorable à `Range` sur écarts éparpillés à 10 % et
 - **Écarts récents (après une coupure) : `Range` gagne dans les 34 cellules** (18 de la grille
   principale : 3 tailles, 3 écarts, 2 budgets ; 16 des quatre autres formes de DAG à 100k). Rapport
   d'octets `NaiveHeads / Range` de 1,86 (1M, 10 %, 1 200 o) à 115 (1M, 0,1 %, 200 o) sur la grille
-  principale, 1,58 au plus bas toutes formes confondues ; `NaiveIds / Range` de 1,63 à 178. Plus l'écart est petit, plus `Range` gagne : son coût suit
-  l'écart, celui des deux autres suit la taille du journal.
+  principale, 1,58 au plus bas toutes formes confondues ; `NaiveIds / Range` de 1,63 à 178.
+  Plus l'écart est petit, plus `Range` gagne : son coût suit l'écart, celui des deux autres suit
+  la taille du journal.
 - **Écarts éparpillés : le sens s'inverse avec l'écart et le budget.** À 200 o, `Range` gagne
   à 0,1 % et 1 % (rapport `NaiveHeads / Range` de 1,12 à 12,9) et **perd à 10 %** (rapport 0,43
   à 0,63 : il coûte 1,6 à 2,3 fois `NaiveHeads`). À 1 200 o, il ne gagne plus qu'à 0,1 % sur
@@ -2238,9 +2239,10 @@ des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
 ### Conditions
 
 - Commit mesuré : `35a7af06ba80d2555479085c1dd7fea187eafde5` (arbre propre ; le commit suivant
-  ne touche que ce fichier). Le même code, alors sous forme d'exemple (`71e3e88`, avant le passage en
-  banc), a été mesuré avant : mêmes octets et mêmes RTT, voir « Séances ». Machine : windows x86_64, Intel i7-14700HX, 28 threads
-  logiques, 14 Go de RAM. `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
+  ne touche que ce fichier). Le même code, alors sous forme d'exemple (`71e3e88`, avant le
+  passage en banc), a été mesuré avant : mêmes octets et mêmes RTT, voir « Séances ». Machine :
+  windows x86_64, Intel i7-14700HX, 28 threads logiques, 14 Go de RAM. `rustc 1.100.0
+  (0ef1bc386 2026-11-09)`, profil `bench` (hérite de `release`).
 - Mesure en octets et en RTT : **déterministe par graine** (sorties `resultats.txt` des deux
   séances identiques hors lignes `temps_ms`, vérifié par `diff`). Seuls les temps varient.
 - Journaux. Chaque pair détient `N` opérations ; chacun en a `d × N` que l'autre n'a pas
@@ -2261,7 +2263,8 @@ des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
 - Budgets de trame : 200 o et 1 200 o sur toute la grille, y compris 1M. Graines : 11 (10k), 7
   (100k), 3 (1M), 5 (formes). **Avec moins de 100 graines, p99 est le maximum** (rang le plus
   proche) ; à 1M, 3 graines : ordre de grandeur de la dispersion, pas un vrai p99. Aucune cellule
-  n'a approché 10 min (la plus longue : 1M, 10 %, éparpillés, `Range`, 200 o, 34 à 35 s par session) ;
+  n'a approché 10 min (la plus longue : 1M, 10 %, éparpillés, `Range`, 200 o, 34 à 35 s par
+  session) ;
   3 graines à 1M ont été choisies sur l'estimation faite à 10k et 100k (2,2 Go de pic mémoire à
   1M avec 3,3 Go libres), pas à cause d'un dépassement.
 - `Range` : `RangeConfig::default()` (empreinte de 16 o, plafond de travail 1 024). `NaiveHeads` et
@@ -2425,7 +2428,8 @@ non convergée (les autres graines de la cellule convergent). Deux cas, reproduc
   `MX_SIZES=1000000 MX_PCTS=100 MX_PROFILES=eparpilles MX_BUDGETS=1200 MX_SEEDS=2`
 
 (avec `cargo bench -p mx-sync --bench grille`). Absent en 40 graines à 10k
-(écarts 1 et 10 %, budgets 200 et 1 200 o, formes moyenne et longue). Cause non cherchée ici (code de production hors périmètre).
+(écarts 1 et 10 %, budgets 200 et 1 200 o, formes moyenne et longue). Cause non cherchée ici
+(code de production hors périmètre).
 
 ### Les quatre chiffres clés
 
