@@ -675,7 +675,7 @@ tableau) quand les écarts sont grands.
 - Commit mesuré : `825303384482ec6f6f8e08b6d4dcd9117451ab76` (arbre propre ; le script de rejeu
   est dans ce commit, ce fichier est ajouté après).
 - Machine : windows x86_64, 28 threads logiques. Compilateur : `rustc 1.100.0 (0ef1bc386
-  2026-11-09)`, profil `bench` (hérite de `release`).
+  2026-11-09)`, profil `release`.
 - Rejeu : `bash scripts/mesures-etude-hlc.sh` (écrit `target/mesures/etude-hlc/etude.txt`, 20 s ;
   équivalent : `cargo run --release -p mx-core --example etude_hlc`). Aucun argument ni variable :
   tout est fixé dans `crates/mx-core/examples/etude_hlc/main.rs`. Deux rejeux donnent des fichiers
@@ -2223,7 +2223,11 @@ d'écarts, et il est défavorable à `Range` sur écarts éparpillés à 10 % et
 - **`Range` coûte plus cher avec une trame de 1 200 o qu'avec 200 o sur écarts éparpillés**
   (100k, 1 % : 8 264 ko contre 4 679 ko ; 1M, 1 % : 106 643 ko contre 54 054 ko). Les deux
   autres méthodes baissent d'environ 2,2 à 2,4 fois avec la trame à 1 %. C'est un résultat de
-  mesure : sa cause n'est pas cherchée ici.
+  mesure. Cause (relecture) : une plage part en liste dès qu'elle tient dans la trame (`id_cap`,
+  `crates/mx-sync/src/core.rs`), soit 3 identifiants à 200 o et 35 à 1 200 o. Essai jetable,
+  indicatif, une graine (100k, forme moyenne, éparpillés, 1 200 o), octets totaux de `Range` à
+  0,1 / 1 / 10 % : actuel 1,98 / 8,30 / 12,58 Mo ; liste d'au plus 8 : 0,71 / 5,04 / 16,13 Mo ;
+  au plus 4 : 0,56 / 4,30 / 16,92 Mo. Réglage décidé pour T6b (#404).
 - **Défaut remonté (graine à l'appui) : `Range` émet un message de 1 201 o pour un budget de
   1 200 o.** Deux cellules, cf. « Défaut trouvé ». Le code de production n'est pas modifié ici.
 - RTT total : sur écarts récents, `Range` en a de 6,6 à 687 fois moins que `NaiveHeads` et de 6,7
@@ -2291,7 +2295,7 @@ des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
   l'initiateur et la réponse du répondeur), plus 1 aller-retour de transfert dès qu'au moins une
   opération est transférée (demandes et opérations, les envois du détenteur partent en même
   temps), même définition pour les trois.
-- Séances : 2 sur le commit mesuré, l'une après l'autre sur la même machine, 18 min chacune,
+- Séances : 2 sur le commit mesuré, l'une après l'autre sur la même machine, environ 18 min chacune,
   archivées sous `target/mesures/seances-20261224-grille/seance-{1,2}/` (`resultats.txt`,
   `journal.txt`, `tableaux.md`) avec `comparatif.md`. **Octets et RTT : écart entre séances nul**
   (`diff` des `resultats.txt` hors lignes `temps_ms` : identiques), donc tout écart d'octets ou
@@ -2349,7 +2353,7 @@ trouvé ») ; la médiane est celle des graines convergées. Extrait de `seance-
 | n=100000 d=0.1% recents b=1200 | 44.7 (49.7) | 1 999.8 (2 000.4) | 3 757.2 (3 757.4) | 44.78 | 84.14 | 7 / 1598 / 3127 | Range |
 | n=100000 d=1.0% recents b=1200 | 436.8 (444.5) | 2 578.7 (2 580.1) | 4 075.8 (4 075.9) | 5.90 | 9.33 | 39 / 1771 / 3127 | Range |
 | n=100000 d=10.0% recents b=1200 | 4 210.9 (4 226.5) | 8 227.0 (8 228.4) | 7 261.8 (7 262.0) | 1.95 | 1.72 | 348 / 4277 / 3127 | Range |
-| n=100000 d=0.1% eparpilles b=1200 | 1 980.8 (2 079.3) | 2 001.7 (2 002.0) | 3 757.2 (3 757.3) | 1.01 | 1.90 | 1016 / 1758 / 3127 | Range |
+| n=100000 d=0.1% eparpilles b=1200 | 1 980.8 (2 079.3) | 2 001.7 (2 002.0) | 3 757.2 (3 757.3) | 1.01 | 1.90 | 1016 / 1758 / 3127 | non tranché |
 | n=100000 d=1.0% eparpilles b=1200 | 8 263.7 (8 446.1) | 2 569.8 (2 570.4) | 4 075.8 (4 075.8) | 0.31 | 0.49 | 4133 / 2891 / 3127 | NaiveHeads |
 | n=100000 d=10.0% eparpilles b=1200 | 12 566.7 (12 592.7) | 8 129.1 (8 131.6) | 7 261.8 (7 261.9) | 0.65 | 0.58 | 4712 / 4697 / 3127 | NaiveIds |
 | n=1000000 d=0.1% recents b=1200 | 432.7 (433.0) | 20 025.2 (20 025.4) | 37 572.6 (37 572.6) | 46.28 | 86.83 | 37 / 15812 / 31252 | Range |
@@ -2418,10 +2422,13 @@ gagne dans toutes les formes.
 | éparpillés | `NaiveHeads` | 5 673 831 | 68 000 | 320 000 | 6 061 831 |
 | éparpillés | `NaiveIds` | 8 499 432 | 34 000 | 320 000 | 8 853 416 |
 
+Chaque colonne est une médiane séparée : leur somme peut différer du total.
+
 ### Défaut trouvé : `Range` dépasse le budget de 1 octet
 
 `Range` rend un message de **1 201 o pour un budget de 1 200 o**, que la cellule publie comme
-non convergée (les autres graines de la cellule convergent). Deux cas, reproductibles :
+non convergée (les autres graines de la cellule convergent).
+Suivi par #402. Deux cas, reproductibles :
 
 - 100k, 1 %, éparpillés, forme `longue`, 1 200 o, **graine 3** (message de l'initiateur) :
   `MX_SIZES=100000 MX_PCTS=10 MX_PROFILES=eparpilles MX_SHAPES=longue MX_BUDGETS=1200 MX_SEEDS=3`
@@ -2464,7 +2471,8 @@ MX_COMMANDE=scripts/mesures-grille.sh MX_FICHIER=resultats.txt sh scripts/mesure
 MX_RAPIDE=1 sh scripts/mesures-grille.sh  # essai à blanc (10k, 1 %, 2 graines)
 ```
 
-Durée sur la machine ci-dessus : 18 min par séance.
+Les séances archivées ne sont pas versionnées (`target/` est ignoré) : les refaire avec la
+commande `mesures-seances.sh` ci-dessus.
 Mémoire : pic de 2,2 Go à 1M.
 
 ## Tranche 5b : accès par préfixe, seuil d'administration et équivoque (D-174, D-175, D-176, D-177)
