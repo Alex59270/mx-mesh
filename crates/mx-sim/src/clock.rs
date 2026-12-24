@@ -1,6 +1,7 @@
 //! Horloge d'un nœud simulé, fonction pure du temps global du simulateur, en arithmétique
 //! entière. L'horloge murale (temps Unix) subit décalage, dérive, et sauts ; le temps
-//! monotone ne subit que la dérive.
+//! monotone ne subit que la dérive. Une veille n'arrête aucune des deux horloges : elle rend le
+//! nœud inactif.
 
 use mx_core::{Millis, UnixMillis};
 use mx_engine::HostTime;
@@ -16,6 +17,10 @@ const HORIZON_MS: i128 = 1 << 52;
 pub enum ClockError {
     #[error("dérive de {0} ppm : l'horloge ne doit jamais reculer")]
     Drift(i32),
+    #[error("veille de {start:?} à {end:?} : elle doit durer")]
+    EmptySleep { start: UnixMillis, end: UnixMillis },
+    #[error("veille de {start:?} à {end:?} : elle en chevauche une autre")]
+    OverlappingSleep { start: UnixMillis, end: UnixMillis },
 }
 
 /// Horloge d'un nœud : identité par défaut. Les instants sont ceux du temps global ; la dérive
@@ -25,6 +30,7 @@ pub struct NodeClock {
     offset_ms: i64,
     drift_ppm: i32,
     jumps: Vec<(UnixMillis, i64)>,
+    sleeps: Vec<(UnixMillis, UnixMillis)>,
     breaks: Vec<UnixMillis>,
 }
 
@@ -57,6 +63,48 @@ impl NodeClock {
         self.jumps.push((at, delta_ms));
         self.add_break(at);
         self
+    }
+
+    /// Veille de `start` (inclus) à `end` (exclu), en instants globaux : le nœud est inactif, les
+    /// deux horloges continuent.
+    ///
+    /// # Errors
+    ///
+    /// [`ClockError::EmptySleep`] si `end` n'est pas après `start` ;
+    /// [`ClockError::OverlappingSleep`] si la veille en chevauche une déjà déclarée.
+    pub fn with_sleep(mut self, start: UnixMillis, end: UnixMillis) -> Result<Self, ClockError> {
+        if end.0 <= start.0 {
+            return Err(ClockError::EmptySleep { start, end });
+        }
+        if self
+            .sleeps
+            .iter()
+            .any(|(other_start, other_end)| start.0 < other_end.0 && other_start.0 < end.0)
+        {
+            return Err(ClockError::OverlappingSleep { start, end });
+        }
+        self.sleeps.push((start, end));
+        Ok(self)
+    }
+
+    /// Premier instant, à partir de `global`, où le nœud n'est pas en veille.
+    #[must_use]
+    pub fn awake_at(&self, global: UnixMillis) -> UnixMillis {
+        let mut at = global;
+        while let Some((_, end)) = self
+            .sleeps
+            .iter()
+            .find(|(start, end)| start.0 <= at.0 && at.0 < end.0)
+        {
+            at = *end;
+        }
+        at
+    }
+
+    /// `true` si le nœud est en veille à l'instant global `global`.
+    #[must_use]
+    pub fn is_asleep(&self, global: UnixMillis) -> bool {
+        self.awake_at(global) != global
     }
 
     fn add_break(&mut self, at: UnixMillis) {

@@ -79,3 +79,64 @@ fn a_node_running_at_half_speed_retransmits_twice_as_late_in_global_time() {
         assert!(slow.abs_diff(fast * 2) <= 2, "{fast} -> {slow}");
     }
 }
+
+fn guarded_node_with_jump(delta_ms: i64, tick_after_jump: bool) -> Vec<TraceEntry> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let retransmit = RetransmitConfig::new(Millis(500), Millis(4_000), RetransmitSeed(7));
+        let mut config = EngineConfig::default();
+        config.reconcile = false;
+        let clock = NodeClock::identity().with_jump(UnixMillis(START.0 + 2_000), delta_ms);
+        let setup = SimulationSetup::new(7, 4, 1)
+            .with_fail_closed(false)
+            .with_engine_config(config)
+            .with_custody(&[1, 2, 3], GuardFactor::DEFAULT, retransmit)
+            .with_node_clock(0, clock);
+        let mut sim = Simulation::from_setup(setup).expect("simulation");
+        for guardian in 1..4 {
+            sim.connect(0, guardian, link(1_000)).expect("lien");
+        }
+        sim.write(0, state_write()).expect("écriture");
+        if tick_after_jump {
+            sim.run_until(UnixMillis(START.0 + 2_100))
+                .expect("exécution");
+            sim.tick(0).expect("tick");
+        }
+        sim.run_until(UnixMillis(START.0 + 20_000))
+            .expect("exécution");
+        let _ = sender.send(sim.trace().to_vec());
+    });
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("run_until ne se termine pas après le saut")
+}
+
+fn ticks_and_losses_after_jump(trace: &[TraceEntry]) -> (usize, usize) {
+    let ticks = trace
+        .iter()
+        .filter(|entry| matches!(entry, TraceEntry::Ticked { node: 0, .. }))
+        .count();
+    let losses = trace
+        .iter()
+        .filter(
+            |entry| matches!(entry, TraceEntry::Lost { node: 0, at, .. } if at.0 > START.0 + 2_100),
+        )
+        .count();
+    (ticks, losses)
+}
+
+#[test]
+fn a_forward_wall_clock_jump_leaves_run_until_finite() {
+    let trace = guarded_node_with_jump(3_600_000, false);
+    let (ticks, _) = ticks_and_losses_after_jump(&trace);
+    assert!(ticks < 200, "{ticks} ticks");
+}
+
+#[test]
+fn a_backward_wall_clock_jump_seen_by_a_dated_event_does_not_delay_the_custody_retransmission_by_an_hour(
+) {
+    let trace = guarded_node_with_jump(-3_600_000, true);
+    let (ticks, losses) = ticks_and_losses_after_jump(&trace);
+    assert!(ticks < 200, "{ticks} ticks");
+    assert!(losses > 0, "aucune réémission après le saut");
+}
