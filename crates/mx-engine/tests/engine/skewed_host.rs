@@ -31,6 +31,14 @@ impl SkewedHost {
         HostTime::new(self.wall(), Millis(self.mono))
     }
 
+    pub(crate) fn mono(&self) -> u64 {
+        self.mono
+    }
+
+    pub(crate) fn advance(&mut self, ms: u64) {
+        self.mono = self.mono.saturating_add(ms);
+    }
+
     pub(crate) fn jump(&mut self, delta: i64) {
         self.skew = self.skew.saturating_add(delta);
     }

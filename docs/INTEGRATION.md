@@ -372,9 +372,16 @@ après un saut en avant ni retard égal au saut après un saut en arrière. Un i
 échu. La valeur ne vaut que jusqu'au prochain événement : si l'horloge murale saute ou dérive
 pendant l'attente, l'hôte se réveille à une heure fausse, et le `Tick` qu'il envoie alors constate
 le saut et refait le calcul. Un hôte qui peut être prévenu d'un changement d'heure (sous Linux
-`timerfd` avec `TFD_TIMER_CANCEL_ON_SET`) doit envoyer un `Tick` à ce moment. Les échéances déjà
-armées ne sont pas rebasées par `confirm_wall_clock` ni à la sortie du *holdover* : le temps
-physique change d'un coup, et une échéance armée avant l'est dans l'ancien domaine.
+`timerfd` avec `TFD_TIMER_CANCEL_ON_SET`) doit envoyer un `Tick` à ce moment.
+
+**Échéances déjà armées.** `Engine::confirm_wall_clock` et la sortie du *holdover* par lui-même
+déplacent le temps physique d'un coup. Le moteur recale alors, de l'écart (nouveau temps physique
+moins ancien, lus au même temps monotone), toute échéance armée avant : relances de parents et de
+références, réémissions de garde, réponses et trames différées, amorçage des liens, prochaine
+réconciliation, inactivité des noms. Après une correction de 3 h dans un sens ou l'autre, elles
+sont servies au même temps monotone que sans correction ; `next_deadline` en rend l'instant dans
+l'horloge corrigée. L'entrée en *holdover* ne recale rien : le temps physique y est continu. Les
+HLC ne sont jamais déplacés ni reculés, ni les délais. Un instant immédiat reste immédiat.
 
 | `Action::ClockFault` | Sens | Quoi faire |
 |---|---|---|

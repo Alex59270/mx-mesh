@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use mx_core::{EntityName, Millis, OpId, PublicKey, UnixMillis};
 use mx_ports::Outgoing;
 
+use crate::clock_guard::shifted;
 use crate::engine::RetryLimit;
 
 /// Élément retenu sur un lien tant que l'empreinte du voisin n'est pas connue.
@@ -62,6 +63,10 @@ impl LinkBootstrap {
     /// l'instant de la relance.
     pub(crate) fn next_deadline(&self) -> Option<UnixMillis> {
         Some(self.retry_due.unwrap_or(UnixMillis(0)))
+    }
+
+    pub(crate) fn shift(&mut self, shift: i128) {
+        self.retry_due = self.retry_due.map(|due| shifted(due, shift));
     }
 
     pub(crate) fn retry_step(&mut self, now: UnixMillis) -> RetryStep {

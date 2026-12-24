@@ -6,6 +6,7 @@ use core::num::NonZeroUsize;
 use mx_core::{EntityName, Millis, ShortNameId, UnixMillis};
 use mx_crypto::name_short_id;
 
+use crate::clock_guard::shifted;
 use crate::emission::ShortNameUse;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +84,13 @@ impl NameTable {
                 stamp,
             },
         );
+    }
+
+    /// Déplace de `shift` l'échéance d'inactivité de chaque entrée active.
+    pub(crate) fn shift(&mut self, shift: i128) {
+        for entry in self.entries.values_mut() {
+            entry.active_until = entry.active_until.map(|due| shifted(due, shift));
+        }
     }
 
     /// Marque inactives les entrées actives dont l'échéance d'inactivité est atteinte à `now`.

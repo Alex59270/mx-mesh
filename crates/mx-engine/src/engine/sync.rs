@@ -9,6 +9,7 @@ use mx_ports::{
 use mx_sync::message_priority;
 
 use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal};
+use crate::clock_guard::shifted;
 use crate::emission::encode_reply_body;
 use crate::frame::{encode_parents_request_body, FrameError, ParentsRequest, MAX_REQUEST_REFS};
 
@@ -43,6 +44,12 @@ impl SyncSchedule {
         self.links.get(&link).is_none_or(|sync| {
             sync.opened > now || sync.opened.0.saturating_add(sync.period.0) <= now.0
         })
+    }
+
+    pub(super) fn shift(&mut self, shift: i128) {
+        for sync in self.links.values_mut() {
+            sync.opened = shifted(sync.opened, shift);
+        }
     }
 
     fn open(&mut self, link: LinkId, now: UnixMillis, base: Millis, max: Millis) {
