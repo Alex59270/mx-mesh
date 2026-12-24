@@ -1,0 +1,83 @@
+# Référence à 3 nœuds : a - relais - c, partition de 10 minutes du lien relais - c, écritures des deux côtés,
+# puis réunion. Hôte réaliste : le moteur ne réconcilie qu'au `Tick`, que l'hôte lui envoie toutes
+# les `sync_period_ms` (30 s ici, comme le défaut du moteur) tant qu'il a un lien actif ; la
+# réunion rouvre les sessions de réconciliation. L'hôte n'envoie rien d'autre que ces ticks et
+# les écritures, dont chacune donne aussi un `Tick` au nœud qui écrit. Le relais porte
+# l'ancre du registre : il reçoit et relaie, il n'écrit pas. Faute de perte, toutes les graines
+# donnent le même résultat ; l'aléa multi-graines est couvert par les scénarios S1 et S2.
+format_version = 1
+name = "reference-3-noeuds"
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+duration_ms = 1_800_000
+probe_ms = 1_000
+
+[engine]
+reconcile = true
+sync_period_ms = 30_000
+
+[[nodes]]
+name = "relais"
+
+[[nodes]]
+name = "a"
+
+[[nodes]]
+name = "c"
+
+[[links]]
+name = "a-relais"
+a = "a"
+b = "relais"
+latency_ms = 20
+
+[[links]]
+name = "relais-c"
+a = "relais"
+b = "c"
+latency_ms = 20
+
+[[events]]
+kind = "cut"
+at_ms = 10_000
+link = "relais-c"
+
+[[events]]
+kind = "write"
+at_ms = 20_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "flash"
+payload_o = 16
+
+[[events]]
+kind = "write"
+at_ms = 30_000
+node = "c"
+entity = "/t1/c42/state/track/r1"
+priority = "immediate"
+payload_o = 16
+
+[[events]]
+kind = "write"
+at_ms = 40_000
+node = "a"
+entity = "/t1/c42/obs/track/o1"
+priority = "routine"
+payload_o = 24
+count = 20
+every_ms = 10_000
+
+[[events]]
+kind = "write"
+at_ms = 45_000
+node = "c"
+entity = "/t1/c42/obs/track/o2"
+priority = "routine"
+payload_o = 24
+count = 20
+every_ms = 10_000
+
+[[events]]
+kind = "restore"
+at_ms = 610_000
+link = "relais-c"

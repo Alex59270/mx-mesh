@@ -5,7 +5,7 @@ use mx_engine::{ClockFault, EngineConfig};
 use mx_ports::LocalWrite;
 use mx_sim::clock::NodeClock;
 use mx_sim::{SimError, Simulation, SimulationSetup, TraceEntry, START};
-use mx_transport_sim::{LinkParams, LinkProfile, Permille};
+use mx_transport_sim::{GilbertElliott, LinkParams, LinkProfile, Permille, Window};
 
 fn link() -> LinkParams {
     LinkParams {
@@ -177,4 +177,38 @@ fn a_wall_clock_jump_surfaces_as_a_traced_clock_fault() {
         matches!(faults.as_slice(), [(0, ClockFault::Jump { deviation_ms })] if *deviation_ms > 3_000_000),
         "{faults:?}"
     );
+}
+
+#[test]
+fn link_windows_and_bursts_count_from_start() {
+    let mut sim = Simulation::with_config(1, 2, no_reconcile()).expect("simulation");
+    let window = Window::new(Millis(0), Millis(5_000)).expect("fenêtre");
+    let forward = LinkProfile::default()
+        .windows(vec![window])
+        .expect("fenêtres");
+    sim.connect_with_profiles(0, 1, link(), forward, LinkProfile::default())
+        .expect("lien");
+    sim.run_until(UnixMillis(START.0 + 1_000)).expect("avance");
+    sim.write(0, obs(1)).expect("écriture");
+    sim.run_until(UnixMillis(START.0 + 2_000)).expect("avance");
+    assert_eq!(sim.published(1).len(), 1, "ouverte à 1 s après START");
+    sim.run_until(UnixMillis(START.0 + 9_000)).expect("avance");
+    sim.write(0, obs(2)).expect("écriture");
+    sim.run_until(UnixMillis(START.0 + 10_000)).expect("avance");
+    assert_eq!(sim.published(1).len(), 1, "fermée à 9 s après START");
+
+    let mut sim = Simulation::with_config(1, 2, no_reconcile()).expect("simulation");
+    let bad = GilbertElliott {
+        mean_good: Millis(1),
+        mean_bad: Millis(1_000_000_000),
+        loss_good: Permille::try_from(0).expect("permille"),
+        loss_bad: Permille::try_from(1_000).expect("permille"),
+    };
+    let forward = LinkProfile::default().burst_loss(bad, 7);
+    sim.connect_with_profiles(0, 1, link(), forward, LinkProfile::default())
+        .expect("lien");
+    sim.run_until(UnixMillis(START.0 + 1_000)).expect("avance");
+    sim.write(0, obs(3)).expect("écriture");
+    sim.run_until(UnixMillis(START.0 + 2_000)).expect("avance");
+    assert!(sim.published(1).is_empty());
 }
