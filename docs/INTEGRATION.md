@@ -535,9 +535,9 @@ qui écrit sur le support (`docs/SECURITE.md` M-2).
 - **Prérequis d'intégration** : l'hôte garantit que le support n'est modifiable que par le
   processus du nœud (zone protégée, droits du système de fichiers, trousseau ou mémoire sécurisée
   du système).
-- **Effet d'un support modifié** : des opérations falsifiées ou un état local faux ne touchent que ce
-  nœud. Un pair distant re-vérifie toujours à la réception, donc la falsification ne se propage pas
-  et la révocation à horizon des autres nœuds n'en dépend pas.
+- **Effet d'un support modifié** : des opérations falsifiées ou un état local faux ne touchent
+  que ce nœud. Un pair distant re-vérifie toujours à la réception, donc la falsification ne se
+  propage pas et la révocation à horizon des autres nœuds n'en dépend pas.
 
 ### Point d'extension HYDRIS (adaptateur optionnel `T9b`/`T14`, D-061, D-132)
 
