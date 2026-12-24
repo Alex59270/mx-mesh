@@ -2197,6 +2197,262 @@ hôte en #241 et #275 (D-160).
   **ne remplace pas #283 et ne permet pas de revendiquer « mesuré sur carte » (D-158, D-160)**.
   Le périmètre d'usage reste inchangé (D-124).
 
+## Tranche 6a : chiffre clé n° 2, grille sur `Reconciler` pur (D-056, D-181, D-188, #394)
+
+Partie « grille » du chiffre clé n° 2 : `Range` contre `NaiveHeads` et `NaiveIds` sur deux
+journaux en mémoire, sans réseau ni perte. Les mesures sous perte (`mx-sim`, 10k) et les
+compteurs d'énergie restent à #373.
+
+### Verdict
+
+**Une hypothèse tombe : `Range` n'est pas le moins cher partout.** Le verdict dépend du profil
+d'écarts, et il est défavorable à `Range` sur écarts éparpillés à 10 % et, à 1 200 o, dès 1 %.
+
+- **Écarts récents (après une coupure) : `Range` gagne dans les 34 cellules** (18 de la grille
+  principale : 3 tailles, 3 écarts, 2 budgets ; 16 des quatre autres formes de DAG à 100k). Rapport
+  d'octets `NaiveHeads / Range` de 1,86 (1M, 10 %, 1 200 o) à 115 (1M, 0,1 %, 200 o) sur la grille
+  principale, 1,58 au plus bas toutes formes confondues ; `NaiveIds / Range` de 1,63 à 178. Plus l'écart est petit, plus `Range` gagne : son coût suit
+  l'écart, celui des deux autres suit la taille du journal.
+- **Écarts éparpillés : le sens s'inverse avec l'écart et le budget.** À 200 o, `Range` gagne
+  à 0,1 % et 1 % (rapport `NaiveHeads / Range` de 1,12 à 12,9) et **perd à 10 %** (rapport 0,43
+  à 0,63 : il coûte 1,6 à 2,3 fois `NaiveHeads`). À 1 200 o, il ne gagne plus qu'à 0,1 % sur
+  10k (1,75) ; à 100k et 0,1 % c'est **non tranché** (1 981 ko contre 2 002 ko, 1 % d'écart,
+  moins que l'écart médiane - p99 de `Range`, 98 ko) ; il **perd** partout ailleurs (rapport
+  0,24 à 0,93) et `NaiveIds` devient le moins cher à 10 %.
+- **`Range` coûte plus cher avec une trame de 1 200 o qu'avec 200 o sur écarts éparpillés**
+  (100k, 1 % : 8 264 ko contre 4 679 ko ; 1M, 1 % : 106 643 ko contre 54 054 ko). Les deux
+  autres méthodes baissent d'environ 2,2 à 2,4 fois avec la trame à 1 %. C'est un résultat de
+  mesure : sa cause n'est pas cherchée ici.
+- **Défaut remonté (graine à l'appui) : `Range` émet un message de 1 201 o pour un budget de
+  1 200 o.** Deux cellules, cf. « Défaut trouvé ». Le code de production n'est pas modifié ici.
+- RTT total : sur écarts récents, `Range` en a de 6,6 à 687 fois moins que `NaiveHeads` et de 6,7
+  à 1 366 fois moins que `NaiveIds` (grille principale). Sur écarts éparpillés à 1 200 o, il en a
+  plus que les deux à 100k et 1M dès 1 % (100k, 1 % : 4 133 contre 2 891 et 3 127).
+
+### Lignes de base
+
+`NaiveHeads` (échange des têtes par entité, D-188) est la ligne de base de la tranche 6 (D-056) ;
+`NaiveIds` (envoi de tous les identifiants, code de #365 renommé) est la seconde. Les trois sont
+des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
+
+### Conditions
+
+- Commit mesuré : `71e3e88fb920cb22698e1faf5f222e2633af5f02` (arbre propre ; les commits
+  suivants ne touchent que ce fichier). Machine : windows x86_64, Intel i7-14700HX, 28 threads
+  logiques, 14 Go de RAM. `rustc 1.100.0 (0ef1bc386 2026-11-09)`, profil `release`.
+- Mesure en octets et en RTT : **déterministe par graine** (sorties `resultats.txt` des deux
+  séances identiques hors lignes `temps_ms`, vérifié par `diff`). Seuls les temps varient.
+- Journaux. Chaque pair détient `N` opérations ; chacun en a `d × N` que l'autre n'a pas
+  (`d` = 0,1, 1, 10 %), donc `2 d N` opérations à échanger, `N (1 + d)` au total. Les opérations
+  propres à un pair sont **closes par descendance** (aucune bifurcation). Le Store est
+  `MemStore` (index AVL natif de `sync_digest`, D-181) : le repli O(N) n'est jamais utilisé.
+- Jeu synthétique : entités `state` en chaînes de `c` opérations (chaque opération cite la
+  précédente) et entités `obs` d'une seule opération. Forme **moyenne** : `c = 16`, 20 % des
+  opérations en `obs`. Priorité par entité : 2 % `Flash`, 18 % `Immediate`, 80 % `Routine`. Chaque
+  entité a une fenêtre d'activité d'un cinquantième de la durée. Auteur unique. Générateur et
+  identifiants : `SplitMix64` selon la graine.
+- Profil **récents** : les `2 d N` opérations les plus récentes en HLC, chaque entité allant
+  entièrement à un seul pair (queues de chaînes après une coupure).
+- Profil **éparpillés** : queues de 1 à 3 opérations d'entités tirées au hasard, réparties sur
+  toute la durée (retards isolés).
+- Formes testées en plus à 100k (écarts 1 et 10 %, budgets 200 et 1 200 o) : `courte`
+  (`c = 2`), `longue` (`c = 256`), `obs` (80 % d'`obs`, `c = 16`), `etat` (0 % d'`obs`, `c = 16`).
+- Budgets de trame : 200 o et 1 200 o sur toute la grille, y compris 1M. Graines : 11 (10k), 7
+  (100k), 3 (1M), 5 (formes). **Avec moins de 100 graines, p99 est le maximum** (rang le plus
+  proche) ; à 1M, 3 graines : ordre de grandeur de la dispersion, pas un vrai p99. Aucune cellule
+  n'a approché 10 min (la plus longue : 1M, 10 %, éparpillés, `Range`, 200 o, 34 à 35 s par session) ;
+  3 graines à 1M ont été choisies sur l'estimation faite à 10k et 100k (2,2 Go de pic mémoire à
+  1M avec 3,3 Go libres), pas à cause d'un dépassement.
+- `Range` : `RangeConfig::default()` (empreinte de 16 o, plafond de travail 1 024). `NaiveHeads` et
+  `NaiveIds` : `default()`.
+- Parité : les trois méthodes rejouent le même journal, le même budget, la même graine, dans la
+  même exécution. Chaque session est contrôlée : elle doit se terminer, aucun message ne doit
+  dépasser le budget, et les deux ensembles de différences (`to_send` du détenteur, `to_request`
+  de celui qui manque) doivent être **exactement** ceux posés par le générateur ; sinon la
+  cellule est « non convergé » avec la graine, jamais omise. Reprise sur perte : non exercée (aucune
+  perte, relève de #373). Opération trop grande : non exercée (160 o par opération, budget
+  minimal 200 o). Priorités : mêmes trois niveaux pour les trois méthodes.
+- Coût d'une demande et d'une opération, identique pour les trois : une demande d'opérations
+  est un message de 16 o + 32 o par référence, **8 références au plus** ; une opération
+  transférée coûte **160 o** (enveloppe compressée d'une `obs` de 64 o, 161 o, tranche 2 : valeur
+  modélisée, non mesurée sur ce jeu). Une opération connue du détenteur (`to_send`) part sans
+  demande ; une opération que seul celui qui manque connaît (`to_request`) coûte une demande.
+  `NaiveHeads` ne rend que `to_request` : toutes ses opérations passent par une demande, c'est la
+  conséquence du protocole, pas un choix de la mesure. Les octets d'opérations sont les mêmes
+  pour les trois méthodes (mêmes opérations transférées, une fois chacune).
+- **Octets** (total) = octets de réconciliation (messages `06` des deux sens, demandes de
+  parents de `NaiveHeads` comprises) + octets de demandes + octets d'opérations.
+- **RTT total** = nombre d'allers-retours de la session de réconciliation (un message de
+  l'initiateur et la réponse du répondeur), plus 1 aller-retour de transfert dès qu'au moins une
+  opération est transférée (demandes et opérations, les envois du détenteur partent en même
+  temps), même définition pour les trois.
+- Séances : 2, l'une après l'autre sur la même machine, archivées sous
+  `target/mesures/seances-20261224-grille/seance-{1,2}/` (`resultats.txt`, `journal.txt`,
+  `tableaux.md`) avec `comparatif.md`. **Octets et RTT : écart entre séances nul** (les chiffres
+  sont déterministes), donc tout écart d'octets ou de RTT entre méthodes dépasse l'écart entre
+  séances. **Temps : séance 1 perturbée à 100k** (cause non établie ; temps de 3 à 4 fois ceux de
+  la séance 2, par exemple `NaiveHeads` 100k, 1 %, récents : 2 032 ms contre 507 ms) ; elle est
+  gardée. Aucune conclusion de temps n'est tirée de cette grille.
+
+### Tableaux : octets totaux, médiane (p99) en ko ; RTT total médian
+
+Lecture : « (4/5) » = seules 4 graines sur 5 ont convergé pour cette méthode (voir « Défaut
+trouvé ») ; la médiane est celle des graines convergées. Extrait de `seance-1/resultats.txt` ;
+`tableaux.md` en donne la version brute en octets.
+
+#### Budget 200 o, forme moyenne
+
+| cellule | Range ko | NaiveHeads ko | NaiveIds ko | Heads/Range | Ids/Range | RTT R / H / I | meilleur |
+|---|---|---|---|---|---|---|---|
+| n=10000 d=0.1% recents b=200 | 6.8 (9.2) | 554.0 (554.1) | 853.3 (853.7) | 81.05 | 124.82 | 12 / 2523 / 5001 | Range |
+| n=10000 d=1.0% recents b=200 | 51.1 (53.3) | 612.4 (612.9) | 885.3 (885.4) | 11.98 | 17.32 | 46 / 2656 / 5002 | Range |
+| n=10000 d=10.0% recents b=200 | 461.3 (473.4) | 1 193.4 (1 197.2) | 1 203.8 (1 204.1) | 2.59 | 2.61 | 313 / 4211 / 5001 | Range |
+| n=10000 d=0.1% eparpilles b=200 | 43.0 (48.2) | 553.0 (553.3) | 853.3 (853.5) | 12.86 | 19.84 | 111 / 2520 / 5001 | Range |
+| n=10000 d=1.0% eparpilles b=200 | 380.5 (415.2) | 605.9 (606.5) | 885.3 (885.3) | 1.59 | 2.33 | 945 / 2662 / 5002 | Range |
+| n=10000 d=10.0% eparpilles b=200 | 1 805.6 (1 820.6) | 1 136.9 (1 138.8) | 1 203.9 (1 204.0) | 0.63 | 0.67 | 3973 / 3962 / 5002 | NaiveHeads |
+| n=100000 d=0.1% recents b=200 | 50.4 (53.9) | 5 541.7 (5 541.8) | 8 535.0 (8 535.2) | 109.88 | 169.24 | 44 / 25143 / 50002 | Range |
+| n=100000 d=1.0% recents b=200 | 480.8 (490.5) | 6 127.2 (6 127.9) | 8 853.6 (8 853.8) | 12.74 | 18.41 | 368 / 26329 / 50002 | Range |
+| n=100000 d=10.0% recents b=200 | 4 961.8 (4 986.5) | 11 937.9 (11 943.1) | 12 039.5 (12 039.8) | 2.41 | 2.43 | 4079 / 41966 / 50002 | Range |
+| n=100000 d=0.1% eparpilles b=200 | 601.8 (622.6) | 5 533.1 (5 534.6) | 8 534.9 (8 535.0) | 9.19 | 14.18 | 1548 / 25163 / 50002 | Range |
+| n=100000 d=1.0% eparpilles b=200 | 4 679.4 (4 708.3) | 6 061.8 (6 063.4) | 8 853.4 (8 853.5) | 1.30 | 1.89 | 11793 / 26581 / 50001 | Range |
+| n=100000 d=10.0% eparpilles b=200 | 23 488.8 (23 534.9) | 11 390.8 (11 398.7) | 12 039.5 (12 039.6) | 0.48 | 0.51 | 54370 / 39576 / 50002 | NaiveHeads |
+| n=1000000 d=0.1% recents b=200 | 480.4 (480.5) | 55 418.8 (55 419.1) | 85 350.3 (85 350.3) | 115.36 | 177.67 | 366 / 251325 / 500002 | Range |
+| n=1000000 d=1.0% recents b=200 | 4 940.6 (4 961.5) | 61 255.9 (61 260.3) | 88 535.9 (88 536.0) | 12.40 | 17.92 | 4035 / 263007 / 500001 | Range |
+| n=1000000 d=10.0% recents b=200 | 58 404.8 (58 461.8) | 119 440.0 (119 446.3) | 120 396.1 (120 396.3) | 2.05 | 2.06 | 63514 / 420245 / 500002 | Range |
+| n=1000000 d=0.1% eparpilles b=200 | 6 896.2 (6 904.2) | 55 335.8 (55 335.9) | 85 349.8 (85 350.0) | 8.02 | 12.38 | 17891 / 251590 / 500001 | Range |
+| n=1000000 d=1.0% eparpilles b=200 | 54 053.9 (54 079.5) | 60 636.7 (60 644.4) | 88 536.0 (88 536.1) | 1.12 | 1.64 | 137982 / 265717 / 500002 | Range |
+| n=1000000 d=10.0% eparpilles b=200 | 267 587.9 (267 866.5) | 114 093.5 (114 097.9) | 120 396.0 (120 396.1) | 0.43 | 0.45 | 635103 / 395594 / 500001 | NaiveHeads |
+
+#### Budget 1 200 o, forme moyenne
+
+| cellule | Range ko | NaiveHeads ko | NaiveIds ko | Heads/Range | Ids/Range | RTT R / H / I | meilleur |
+|---|---|---|---|---|---|---|---|
+| n=10000 d=0.1% recents b=1200 | 15.5 (25.3) | 199.9 (200.0) | 375.6 (375.8) | 12.86 | 24.17 | 8 / 173 / 315 | Range |
+| n=10000 d=1.0% recents b=1200 | 49.2 (56.3) | 255.9 (256.1) | 407.6 (407.7) | 5.20 | 8.28 | 9 / 201 / 315 | Range |
+| n=10000 d=10.0% recents b=1200 | 423.8 (430.1) | 819.1 (820.9) | 726.1 (726.3) | 1.93 | 1.71 | 34 / 459 / 314 | Range |
+| n=10000 d=0.1% eparpilles b=1200 | 114.6 (129.5) | 200.0 (200.0) | 375.7 (375.8) | 1.75 | 3.28 | 66 / 180 / 315 | Range |
+| n=10000 d=1.0% eparpilles b=1200 | 498.9 (531.2) | 256.8 (257.0) | 407.6 (407.6) | 0.51 | 0.82 | 259 / 297 / 315 | NaiveHeads |
+| n=10000 d=10.0% eparpilles b=1200 | 984.9 (1 023.4) | 811.1 (811.9) | 726.2 (726.2) | 0.82 | 0.74 | 345 / 475 / 315 | NaiveIds |
+| n=100000 d=0.1% recents b=1200 | 44.7 (49.7) | 1 999.8 (2 000.4) | 3 757.2 (3 757.4) | 44.78 | 84.14 | 7 / 1598 / 3127 | Range |
+| n=100000 d=1.0% recents b=1200 | 436.8 (444.5) | 2 578.7 (2 580.1) | 4 075.8 (4 075.9) | 5.90 | 9.33 | 39 / 1771 / 3127 | Range |
+| n=100000 d=10.0% recents b=1200 | 4 210.9 (4 226.5) | 8 227.0 (8 228.4) | 7 261.8 (7 262.0) | 1.95 | 1.72 | 348 / 4277 / 3127 | Range |
+| n=100000 d=0.1% eparpilles b=1200 | 1 980.8 (2 079.3) | 2 001.7 (2 002.0) | 3 757.2 (3 757.3) | 1.01 | 1.90 | 1016 / 1758 / 3127 | Range |
+| n=100000 d=1.0% eparpilles b=1200 | 8 263.7 (8 446.1) | 2 569.8 (2 570.4) | 4 075.8 (4 075.8) | 0.31 | 0.49 | 4133 / 2891 / 3127 | NaiveHeads |
+| n=100000 d=10.0% eparpilles b=1200 | 12 566.7 (12 592.7) | 8 129.1 (8 131.6) | 7 261.8 (7 261.9) | 0.65 | 0.58 | 4712 / 4697 / 3127 | NaiveIds |
+| n=1000000 d=0.1% recents b=1200 | 432.7 (433.0) | 20 025.2 (20 025.4) | 37 572.6 (37 572.6) | 46.28 | 86.83 | 37 / 15812 / 31252 | Range |
+| n=1000000 d=1.0% recents b=1200 | 4 458.5 (4 489.9) | 25 869.6 (25 872.5) | 40 758.4 (40 758.4) | 5.80 | 9.14 | 428 / 17469 / 31252 | Range |
+| n=1000000 d=10.0% recents b=1200 | 44 440.5 (44 461.7) | 82 449.6 (82 461.8) | 72 618.6 (72 618.7) | 1.86 | 1.63 | 4687 / 42492 / 31252 | Range |
+| n=1000000 d=0.1% eparpilles b=1200 | 21 443.7 (21 583.0) | 20 020.4 (20 020.7) | 37 572.4 (37 572.4) | 0.93 | 1.75 | 10532 / 17512 / 31252 | NaiveHeads |
+| n=1000000 d=1.0% eparpilles b=1200 | 106 643.2 (106 996.3) | 25 718.7 (25 720.6) | 40 758.4 (40 758.5) | 0.24 | 0.38 | 51348 / 28777 / 31252 | NaiveHeads |
+| n=1000000 d=10.0% eparpilles b=1200 | 161 877.0 (161 966.9) (2/3) | 81 573.4 (81 578.2) | 72 618.4 (72 618.4) | 0.50 | 0.45 | 62876 / 46930 / 31252 | NaiveIds |
+
+#### Forme du DAG (100k)
+
+`NaiveHeads` dépend de la forme : ses octets suivent le nombre d'entités (une tête par entité) et
+son RTT suit la profondeur des chaînes à remonter. Chaînes courtes (`courte`) : ses octets
+doublent à 200 o (13,8 Mo contre 6,1 Mo en forme moyenne, 1 %, récents) et il devient **plus cher
+que `NaiveIds`**. Chaînes longues ou sans `obs` (`longue`, `etat`) : il tombe à 5,1 et 2,0 Mo
+(récents, 1 %). Avec 80 % d'`obs`, il coûte plus que `NaiveIds` (18,5 contre 8,9 Mo). Le verdict
+**sur écarts éparpillés change donc avec la forme** : à 10 %, `NaiveHeads` coûte moins que `Range`
+sur `moyenne`, `courte`, `longue` et `etat`, et à peu près autant sur `obs` (`Range` moins cher
+de 4 % à 200 o et de 2 % à 1 200 o, où `NaiveIds` est de toute façon le moins cher) ; sans `obs`
+(`etat`), `NaiveHeads` bat `Range` dès 1 % (rapports 0,43 et 0,14). Sur écarts récents, `Range`
+gagne dans toutes les formes.
+
+| cellule | Range ko | NaiveHeads ko | NaiveIds ko | Heads/Range | Ids/Range | RTT R / H / I | meilleur |
+|---|---|---|---|---|---|---|---|
+| n=100000 d=1.0% recents forme=courte b=200 | 501.7 (503.4) | 13 773.1 (13 775.3) | 8 853.5 (8 853.6) | 27.46 | 17.65 | 416 / 61239 / 50001 | Range |
+| n=100000 d=1.0% recents forme=courte b=1200 | 432.8 (437.7) | 5 273.9 (5 274.7) | 4 075.8 (4 075.8) | 12.19 | 9.42 | 37 / 3917 / 3127 | Range |
+| n=100000 d=10.0% recents forme=courte b=200 | 5 156.3 (5 174.9) | 19 244.0 (19 247.3) | 12 039.5 (12 039.6) | 3.73 | 2.33 | 4532 / 72029 / 50002 | Range |
+| n=100000 d=10.0% recents forme=courte b=1200 | 4 225.7 (4 238.1) | 10 838.4 (10 839.7) | 7 261.8 (7 261.9) | 2.56 | 1.72 | 347 / 5269 / 3127 | Range |
+| n=100000 d=1.0% eparpilles forme=courte b=200 | 4 699.8 (4 832.5) | 13 782.2 (13 784.8) | 8 853.5 (8 853.6) | 2.93 | 1.88 | 11844 / 62060 / 50002 | Range |
+| n=100000 d=1.0% eparpilles forme=courte b=1200 | 8 336.0 (8 366.8) | 5 278.1 (5 279.6) | 4 075.8 (4 075.8) | 0.63 | 0.49 | 4165 / 5492 / 3127 | NaiveIds |
+| n=100000 d=10.0% eparpilles forme=courte b=200 | 23 461.9 (23 517.7) | 19 555.2 (19 559.6) | 12 039.5 (12 039.5) | 0.83 | 0.51 | 54313 / 79741 / 50001 | NaiveIds |
+| n=100000 d=10.0% eparpilles forme=courte b=1200 | 12 540.5 (12 559.0) | 10 727.4 (10 730.6) | 7 261.8 (7 261.8) | 0.86 | 0.58 | 4701 / 10563 / 3127 | NaiveIds |
+| n=100000 d=1.0% recents forme=longue b=200 | 475.3 (491.1) | 5 107.6 (5 111.5) | 8 855.3 (8 863.6) | 10.75 | 18.63 | 352 / 21892 / 50009 | Range |
+| n=100000 d=1.0% recents forme=longue b=1200 | 431.7 (440.5) | 2 203.0 (2 224.0) | 4 076.9 (4 081.9) | 5.10 | 9.44 | 37 / 1966 / 3128 | Range |
+| n=100000 d=10.0% recents forme=longue b=200 | 4 993.9 (5 048.9) | 11 003.6 (11 018.0) | 12 039.5 (12 052.4) | 2.20 | 2.41 | 4160 / 39565 / 50001 | Range |
+| n=100000 d=10.0% recents forme=longue b=1200 | 4 176.9 (4 199.7) | 8 047.0 (8 066.7) | 7 261.8 (7 269.6) | 1.93 | 1.74 | 349 / 14296 / 3127 | Range |
+| n=100000 d=1.0% eparpilles forme=longue b=200 | 4 688.5 (4 778.3) | 4 978.7 (4 979.3) | 8 853.5 (8 853.5) | 1.06 | 1.89 | 11820 / 21550 / 50001 | Range |
+| n=100000 d=1.0% eparpilles forme=longue b=1200 | 7 991.1 (8 106.6) (4/5) | 2 192.2 (2 192.6) | 4 075.8 (4 075.8) | 0.27 | 0.51 | 4006 / 2258 / 3127 | NaiveHeads |
+| n=100000 d=10.0% eparpilles forme=longue b=200 | 23 152.3 (23 429.8) | 9 988.7 (9 989.9) | 12 039.5 (12 039.5) | 0.43 | 0.52 | 53464 / 32424 / 50001 | NaiveHeads |
+| n=100000 d=10.0% eparpilles forme=longue b=1200 | 12 632.4 (12 859.4) | 8 042.4 (8 043.8) | 7 261.8 (7 261.8) | 0.64 | 0.57 | 4742 / 3132 / 3127 | NaiveIds |
+| n=100000 d=1.0% recents forme=obs b=200 | 532.0 (533.7) | 18 507.3 (18 510.4) | 8 853.5 (8 853.5) | 34.79 | 16.64 | 499 / 83130 / 50002 | Range |
+| n=100000 d=1.0% recents forme=obs b=1200 | 443.6 (452.7) | 6 998.4 (7 000.0) | 4 075.8 (4 075.8) | 15.78 | 9.19 | 42 / 5380 / 3127 | Range |
+| n=100000 d=10.0% recents forme=obs b=200 | 5 288.3 (5 301.0) | 24 914.4 (24 928.0) | 12 039.5 (12 039.6) | 4.71 | 2.28 | 4850 / 100835 / 50002 | Range |
+| n=100000 d=10.0% recents forme=obs b=1200 | 4 317.4 (4 350.9) | 13 373.2 (13 377.2) | 7 261.8 (7 261.9) | 3.10 | 1.68 | 362 / 9106 / 3127 | Range |
+| n=100000 d=1.0% eparpilles forme=obs b=200 | 4 746.7 (4 779.4) | 18 455.7 (18 457.4) | 8 853.5 (8 853.6) | 3.89 | 1.87 | 11983 / 83093 / 50002 | Range |
+| n=100000 d=1.0% eparpilles forme=obs b=1200 | 8 389.7 (8 405.0) | 6 976.0 (6 976.2) | 4 075.8 (4 075.8) | 0.83 | 0.49 | 4156 / 6764 / 3127 | NaiveIds |
+| n=100000 d=10.0% eparpilles forme=obs b=200 | 23 496.4 (23 629.4) | 24 466.1 (24 469.5) | 12 039.5 (12 039.5) | 1.04 | 0.51 | 54410 / 99639 / 50001 | NaiveIds |
+| n=100000 d=10.0% eparpilles forme=obs b=1200 | 12 631.4 (12 711.2) | 12 857.3 (12 858.4) | 7 261.8 (7 261.8) | 1.02 | 0.57 | 4707 / 10199 / 3127 | NaiveIds |
+| n=100000 d=1.0% recents forme=etat b=200 | 464.2 (470.6) | 1 989.9 (1 990.8) | 8 853.4 (8 853.9) | 4.29 | 19.07 | 327 / 7327 / 50001 | Range |
+| n=100000 d=1.0% recents forme=etat b=1200 | 431.5 (444.0) | 1 110.6 (1 116.6) | 4 075.8 (4 076.0) | 2.57 | 9.45 | 38 / 571 / 3127 | Range |
+| n=100000 d=10.0% recents forme=etat b=200 | 4 748.1 (4 811.2) | 7 495.1 (7 496.6) | 12 015.5 (12 061.3) | 1.58 | 2.53 | 3603 / 16317 / 49901 | Range |
+| n=100000 d=10.0% recents forme=etat b=1200 | 4 016.4 (4 058.9) | 6 803.2 (6 808.3) | 7 247.4 (7 274.7) | 1.69 | 1.80 | 273 / 1876 / 3121 | Range |
+| n=100000 d=1.0% eparpilles forme=etat b=200 | 4 643.1 (4 750.1) | 2 016.8 (2 017.1) | 8 853.6 (8 853.6) | 0.43 | 1.91 | 11690 / 8253 / 50002 | NaiveHeads |
+| n=100000 d=1.0% eparpilles forme=etat b=1200 | 8 070.2 (8 121.0) | 1 103.4 (1 103.5) | 4 075.9 (4 075.9) | 0.14 | 0.51 | 4029 / 1321 / 3127 | NaiveHeads |
+| n=100000 d=10.0% eparpilles forme=etat b=200 | 19 732.1 (19 770.1) | 5 811.1 (5 839.6) | 11 193.6 (11 205.0) | 0.29 | 0.57 | 47202 / 17934 / 51574 | NaiveHeads |
+| n=100000 d=10.0% eparpilles forme=etat b=1200 | 11 673.5 (11 699.4) | 4 655.6 (4 681.1) | 6 265.7 (6 279.1) | 0.40 | 0.54 | 4816 / 1795 / 3225 | NaiveHeads |
+
+#### Décomposition (100k, 1 %, forme moyenne, 200 o), en octets
+
+| profil | méthode | réconciliation | demandes | opérations | total |
+|---|---|---|---|---|---|
+| récents | `Range` | 133 862 | 26 368 | 320 000 | 480 801 |
+| récents | `NaiveHeads` | 5 739 211 | 68 016 | 320 000 | 6 127 227 |
+| récents | `NaiveIds` | 8 499 526 | 34 048 | 320 000 | 8 853 574 |
+| éparpillés | `Range` | 4 328 874 | 29 456 | 320 000 | 4 679 386 |
+| éparpillés | `NaiveHeads` | 5 673 831 | 68 000 | 320 000 | 6 061 831 |
+| éparpillés | `NaiveIds` | 8 499 432 | 34 000 | 320 000 | 8 853 416 |
+
+### Défaut trouvé : `Range` dépasse le budget de 1 octet
+
+`Range` rend un message de **1 201 o pour un budget de 1 200 o**, que la cellule publie comme
+non convergée (les autres graines de la cellule convergent). Deux cas, reproductibles :
+
+- 100k, 1 %, éparpillés, forme `longue`, 1 200 o, **graine 3** (message de l'initiateur) :
+  `MX_SIZES=100000 MX_PCTS=10 MX_PROFILES=eparpilles MX_SHAPES=longue MX_BUDGETS=1200 MX_SEEDS=3`
+- 1M, 10 %, éparpillés, forme moyenne, 1 200 o, **graine 2** (réponse du répondeur) :
+  `MX_SIZES=1000000 MX_PCTS=100 MX_PROFILES=eparpilles MX_BUDGETS=1200 MX_SEEDS=2`
+
+(avec `cargo run --release -p mx-sync --example mesures_grille`). Absent en 40 graines à 10k
+(écarts 1 et 10 %, budgets 200 et 1 200 o, formes moyenne et longue). Cause non cherchée ici (code de production hors périmètre).
+
+### Les quatre chiffres clés
+
+| n° | chiffre | état |
+|---|---|---|
+| 2 | octets de rattrapage, `Range` contre `NaiveHeads` | grille faite sur `Reconciler` pur, verdict ci-dessus ; mesure sous perte (10k, `mx-sim`) : #373 |
+
+### Limites
+
+- Aucune perte, aucune latence, aucun débit : les octets et les RTT sont ceux de la
+  réconciliation seule. Le temps réel d'un RTT dépend du lien (non modélisé ici).
+- Le profil « éparpillés » est un modèle (queues de 1 à 3 opérations sur entités tirées au
+  hasard) et le profil « récents » en est un autre ; `NaiveHeads` dépend de la forme du DAG (voir
+  tableau des formes). Aucune bifurcation, un seul auteur, une seule `obs` par entité : une `obs`
+  mise à jour de part et d'autre n'est pas mesurée.
+- 160 o par opération est un modèle. Il s'ajoute à l'identique aux trois méthodes ; changer cette
+  valeur déplace les totaux, pas l'ordre des réconciliations. Les octets de demandes supposent des
+  messages de 8 références, même au-dessus d'un budget de 200 o.
+- `Range` rend parfois la même opération en `to_send` et en `to_request` (mesure `chevauchement_n`,
+  médiane de 51 opérations sur 200 000 à 1M, 10 %, éparpillés, 200 o ; p99 jusqu'à 71 à 100k, 10 %,
+  `longue`, 1 200 o) : un moteur la transférerait deux fois. Le total
+  la compte une fois, ce qui favorise légèrement `Range`.
+- 3 graines à 1M, 5 pour les formes : p99 = maximum, pas un centile.
+- Temps non conclus (séance 1 perturbée à 100k).
+
+### Commandes
+
+```sh
+sh scripts/mesures-grille.sh [dossier]    # une séance : resultats.txt, journal.txt, tableaux.md
+MX_COMMANDE=scripts/mesures-grille.sh MX_FICHIER=resultats.txt sh scripts/mesures-seances.sh
+MX_RAPIDE=1 sh scripts/mesures-grille.sh  # essai à blanc (10k, 1 %, 2 graines)
+```
+
+Durée sur la machine ci-dessus : 28 min pour la séance 1 (perturbée), 18 min pour la séance 2.
+Mémoire : pic de 2,2 Go à 1M.
+
 ## Tranche 5b : accès par préfixe, seuil d'administration et équivoque (D-174, D-175, D-176, D-177)
 
 ### Verdict
