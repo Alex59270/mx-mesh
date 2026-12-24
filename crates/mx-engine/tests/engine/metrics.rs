@@ -320,16 +320,6 @@ fn custody_reemissions_and_parent_retries_are_counted_apart() {
     assert_eq!(snapshot(&engine).parent_retries(), requests);
 }
 
-fn ack_registering_peer() -> Frame {
-    let ack = sign_custody_ack(
-        mx_core::Hlc::from_raw(REFERENCE_HLC),
-        vec![ParentPrefix([0xee; 16])],
-        &signer(GUARDIAN),
-    )
-    .expect("accusé");
-    encode_custody_ack_frame(&ack, 400).expect("tient")
-}
-
 #[test]
 fn closing_a_link_drops_its_counters_and_keeps_the_node_totals() {
     let mut engine = engine();

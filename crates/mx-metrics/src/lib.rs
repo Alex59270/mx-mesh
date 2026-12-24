@@ -1,8 +1,8 @@
-//! Compteurs d'un nœud et instantané lu par l'hôte (D-057, D-152), sans horloge ni export.
+//! Compteurs d'un nœud et instantané lu par l'hôte, sans horloge ni export.
 //!
 //! Le moteur nourrit un [`Metrics`] aux points de passage réels : octets et trames à l'émission,
 //! vérifications et signatures effectives, rejets, réémissions. L'hôte lit un [`Snapshot`] ;
-//! l'export JSON et Prometheus relève de la tranche 9.
+//! l'export JSON et Prometheus n'est pas ici.
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -231,7 +231,7 @@ impl Traffic {
     }
 }
 
-/// Proxy énergétique à 4 compteurs bruts (D-152).
+/// Proxy énergétique à 4 compteurs bruts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Energy {
     pub bytes_tx: u64,

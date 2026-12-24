@@ -949,7 +949,7 @@ impl<
         self.custody.is_k_unreachable()
     }
 
-    /// Instantané des compteurs du nœud (D-057, D-152) : octets et trames comptés à l'émission
+    /// Instantané des compteurs du nœud : octets et trames comptés à l'émission
     /// effective de chaque `Action::Send`, appels `verify_strict` et signatures réellement faits,
     /// rejets par motif, réémissions de garde et de demandes de parents, et les niveaux et
     /// compteurs déjà exposés par le moteur. Ni horloge ni export.
@@ -1519,15 +1519,9 @@ impl<
         let mut merges = Vec::new();
         let parents = fold_heads(parents, |group| {
             clock = clock.local_write(now)?;
-            let merge = self.build(
-                &write.entity,
-                group,
-                clock,
-                write.priority,
-                Vec::new(),
-                short,
-                signed,
-            )?;
+            let merge = self.build(&write.entity, group, clock, write.priority, Vec::new())?;
+            *signed = signed.saturating_add(1);
+            encode_link_body(&merge.envelope, short, self.widest_budget())?;
             let id = merge.verified.id();
             merges.push(merge);
             Ok::<_, EngineError>(id)
@@ -1539,9 +1533,9 @@ impl<
             clock,
             write.priority,
             write.payload.clone(),
-            short,
-            signed,
         )?;
+        *signed = signed.saturating_add(1);
+        encode_link_body(&last.envelope, short, self.widest_budget())?;
         Ok((merges, last, short))
     }
 
@@ -1552,8 +1546,6 @@ impl<
         hlc: Hlc,
         priority: Priority,
         payload: Vec<u8>,
-        short: ShortNameUse,
-        signed: &mut u64,
     ) -> Result<Built, EngineError> {
         let op = Operation::new(
             entity.clone(),
@@ -1564,8 +1556,6 @@ impl<
             payload,
         )?;
         let (envelope, verified) = seal_verified(op, &self.signer)?;
-        *signed = signed.saturating_add(1);
-        encode_link_body(&envelope, short, self.widest_budget())?;
         Ok(Built { verified, envelope })
     }
 
