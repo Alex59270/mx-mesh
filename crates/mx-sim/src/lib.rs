@@ -15,14 +15,14 @@ use mx_core::{
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{
-    decode_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBody, HostTime, Ingestion,
-    LinkId, Output,
+    decode_frame, Action, ClockFault, Engine, EngineConfig, EngineError, Event, FrameBody,
+    HostTime, Ingestion, LinkId, Output,
 };
 use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer};
 use mx_registry::{Registry, RegistryConfig, RegistryError, RegistryFingerprint};
 use mx_sched::TYPE_REGISTRY_FINGERPRINT;
 use mx_store_mem::MemStore;
-use mx_transport_sim::{LinkParams, Random, Sent, SimLink, SplitMix64};
+use mx_transport_sim::{LinkParams, LinkProfile, Random, Sent, SimLink, SplitMix64};
 
 pub mod clock;
 pub mod governance;
@@ -151,6 +151,8 @@ pub enum SimError {
     Custody(#[from] CustodyError),
     #[error("aucun lien entre les nœuds {from} et {to}")]
     NoSuchLink { from: usize, to: usize },
+    #[error("lien inconnu : {0:?}")]
+    UnknownLink(SimLinkId),
     #[error("nom d'enrôlement refusé : {0}")]
     Name(#[from] NameError),
     #[error("contenu d'enrôlement non encodable : {0}")]
@@ -213,11 +215,23 @@ pub enum TraceEntry {
         link: LinkId,
         len: usize,
     },
+    /// Trame refusée par la file de service du lien, distincte d'une perte du canal.
+    Dropped {
+        at: UnixMillis,
+        node: usize,
+        link: LinkId,
+        len: usize,
+    },
     Delivered {
         at: UnixMillis,
         node: usize,
         link: LinkId,
         len: usize,
+    },
+    ClockFault {
+        at: UnixMillis,
+        node: usize,
+        fault: ClockFault,
     },
     Ingested {
         at: UnixMillis,
@@ -236,6 +250,20 @@ struct Wire {
     to_link: LinkId,
     from_node: usize,
     link: Option<SimLink>,
+}
+
+/// Identifiant d'un lien entre deux nœuds, rendu par [`Simulation::connect`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SimLinkId(usize);
+
+#[derive(Debug, Clone, Copy)]
+struct Pair {
+    a: usize,
+    b: usize,
+    link_a: LinkId,
+    link_b: LinkId,
+    wire_a: usize,
+    wire_b: usize,
 }
 
 struct CustodySetup<'a> {
@@ -377,6 +405,8 @@ pub struct Simulation {
     rng: SplitMix64,
     nodes: Vec<Node>,
     wires: Vec<Wire>,
+    pairs: Vec<Pair>,
+    by_nodes: BTreeMap<(usize, usize), Vec<usize>>,
     trace: Vec<TraceEntry>,
 }
 
@@ -597,6 +627,8 @@ impl Simulation {
             rng,
             nodes: built,
             wires: Vec::new(),
+            pairs: Vec::new(),
+            by_nodes: BTreeMap::new(),
             trace: Vec::new(),
         })
     }
@@ -736,6 +768,8 @@ impl Simulation {
             rng,
             nodes: built,
             wires: Vec::new(),
+            pairs: Vec::new(),
+            by_nodes: BTreeMap::new(),
             trace: Vec::new(),
         })
     }
@@ -794,12 +828,35 @@ impl Simulation {
     }
 
     /// Relie `a` et `b` par une liaison par sens, de mêmes paramètres, et lève le lien des
-    /// deux côtés.
+    /// deux côtés. Plusieurs liens peuvent relier la même paire ; l'identifiant rendu désigne
+    /// celui-ci.
     ///
     /// # Errors
     ///
     /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::Engine`].
-    pub fn connect(&mut self, a: usize, b: usize, params: LinkParams) -> Result<(), SimError> {
+    pub fn connect(
+        &mut self,
+        a: usize,
+        b: usize,
+        params: LinkParams,
+    ) -> Result<SimLinkId, SimError> {
+        self.connect_with_profiles(a, b, params, LinkProfile::default(), LinkProfile::default())
+    }
+
+    /// Comme [`Simulation::connect`], avec un profil par sens : `forward` pour les trames de `a`
+    /// vers `b`, `backward` pour l'autre sens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::Engine`].
+    pub fn connect_with_profiles(
+        &mut self,
+        a: usize,
+        b: usize,
+        params: LinkParams,
+        forward: LinkProfile,
+        backward: LinkProfile,
+    ) -> Result<SimLinkId, SimError> {
         for node in [a, b] {
             if node >= self.nodes.len() {
                 return Err(SimError::NoSuchNode(node));
@@ -807,121 +864,173 @@ impl Simulation {
         }
         let link_a = self.new_link(a)?;
         let link_b = self.new_link(b)?;
-        self.attach(a, link_a, b, link_b, params);
-        self.attach(b, link_b, a, link_a, params);
-        let now = self.now;
-        self.apply(
-            a,
-            Event::LinkUp {
-                link: link_a,
-                now: self.host_time(a, now),
-            },
-        )?;
-        self.apply(
+        let wire_a = self.attach(a, link_a, b, link_b, SimLink::with_profile(params, forward));
+        let wire_b = self.attach(
             b,
-            Event::LinkUp {
-                link: link_b,
-                now: self.host_time(b, now),
-            },
-        )?;
-        Ok(())
+            link_b,
+            a,
+            link_a,
+            SimLink::with_profile(params, backward),
+        );
+        let id = SimLinkId(self.pairs.len());
+        self.pairs.push(Pair {
+            a,
+            b,
+            link_a,
+            link_b,
+            wire_a,
+            wire_b,
+        });
+        self.by_nodes
+            .entry((a.min(b), a.max(b)))
+            .or_default()
+            .push(id.0);
+        self.link_up(a, link_a)?;
+        self.link_up(b, link_b)?;
+        Ok(id)
+    }
+
+    fn link_up(&mut self, node: usize, link: LinkId) -> Result<(), SimError> {
+        let now = self.now;
+        let at = self.host_time(node, now);
+        self.apply(node, Event::LinkUp { link, now: at })
+    }
+
+    fn pair(&self, id: SimLinkId) -> Result<Pair, SimError> {
+        self.pairs
+            .get(id.0)
+            .copied()
+            .ok_or(SimError::UnknownLink(id))
+    }
+
+    fn is_up(&self, pair: &Pair) -> bool {
+        self.wires
+            .get(pair.wire_a)
+            .is_some_and(|wire| wire.link.is_some())
+    }
+
+    /// Identifiant de lien du moteur de `node` pour ce lien, `None` si `node` n'en est pas une
+    /// extrémité.
+    #[must_use]
+    pub fn link_of(&self, id: SimLinkId, node: usize) -> Option<LinkId> {
+        let pair = self.pairs.get(id.0)?;
+        if pair.a == node {
+            Some(pair.link_a)
+        } else if pair.b == node {
+            Some(pair.link_b)
+        } else {
+            None
+        }
     }
 
     /// Coupe la liaison active entre `a` et `b`, écarte les trames en vol et remet `LinkDown`
-    /// aux deux moteurs.
+    /// aux deux moteurs. Quand plusieurs liens relient la paire, c'est le premier actif.
     ///
     /// # Errors
     ///
     /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::NoSuchLink`] si aucun
     /// lien actif ne relie `a` et `b` ; [`SimError::Engine`].
     pub fn disconnect(&mut self, a: usize, b: usize) -> Result<(), SimError> {
-        for node in [a, b] {
-            if node >= self.nodes.len() {
-                return Err(SimError::NoSuchNode(node));
+        let id = self.find_pair(a, b, true)?;
+        self.disconnect_link(id)
+    }
+
+    /// Coupe ce lien seul, les autres liens de la paire restent actifs.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`] ; [`SimError::NoSuchLink`] si le lien est déjà coupé ;
+    /// [`SimError::Engine`].
+    pub fn disconnect_link(&mut self, id: SimLinkId) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        if !self.is_up(&pair) {
+            return Err(SimError::NoSuchLink {
+                from: pair.a,
+                to: pair.b,
+            });
+        }
+        for wire in [pair.wire_a, pair.wire_b] {
+            if let Some(wire) = self.wires.get_mut(wire) {
+                wire.link = None;
             }
         }
-        let (wire_a, link_a, wire_b, link_b) = self.find_pair(a, b, true)?;
-        if let Some(wire) = self.wires.get_mut(wire_a) {
-            wire.link = None;
-        }
-        if let Some(wire) = self.wires.get_mut(wire_b) {
-            wire.link = None;
-        }
-        self.apply(a, Event::LinkDown { link: link_a })?;
-        self.apply(b, Event::LinkDown { link: link_b })?;
-        Ok(())
+        self.apply(pair.a, Event::LinkDown { link: pair.link_a })?;
+        self.apply(pair.b, Event::LinkDown { link: pair.link_b })
     }
 
     /// Rétablit une liaison coupée entre `a` et `b` avec les mêmes identifiants de lien et de
-    /// nouveaux paramètres, puis remet `LinkUp` aux deux moteurs.
+    /// nouveaux paramètres, puis remet `LinkUp` aux deux moteurs. Quand plusieurs liens sont
+    /// coupés, c'est le premier.
     ///
     /// # Errors
     ///
     /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::NoSuchLink`] si aucun
     /// lien coupé ne relie `a` et `b` ; [`SimError::Engine`].
     pub fn reconnect(&mut self, a: usize, b: usize, params: LinkParams) -> Result<(), SimError> {
+        let id = self.find_pair(a, b, false)?;
+        self.reconnect_link(id, params)
+    }
+
+    /// Rétablit ce lien seul.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`] ; [`SimError::NoSuchLink`] si le lien est actif ;
+    /// [`SimError::Engine`].
+    pub fn reconnect_link(&mut self, id: SimLinkId, params: LinkParams) -> Result<(), SimError> {
+        self.reconnect_link_with_profiles(
+            id,
+            params,
+            LinkProfile::default(),
+            LinkProfile::default(),
+        )
+    }
+
+    /// Rétablit ce lien avec un profil par sens, dans l'ordre de [`Simulation::connect_with_profiles`].
+    ///
+    /// # Errors
+    ///
+    /// Comme [`Simulation::reconnect_link`].
+    pub fn reconnect_link_with_profiles(
+        &mut self,
+        id: SimLinkId,
+        params: LinkParams,
+        forward: LinkProfile,
+        backward: LinkProfile,
+    ) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        if self.is_up(&pair) {
+            return Err(SimError::NoSuchLink {
+                from: pair.a,
+                to: pair.b,
+            });
+        }
+        for (wire, profile) in [(pair.wire_a, forward), (pair.wire_b, backward)] {
+            if let Some(wire) = self.wires.get_mut(wire) {
+                wire.link = Some(SimLink::with_profile(params, profile));
+            }
+        }
+        self.link_up(pair.a, pair.link_a)?;
+        self.link_up(pair.b, pair.link_b)
+    }
+
+    fn find_pair(&self, a: usize, b: usize, want_up: bool) -> Result<SimLinkId, SimError> {
         for node in [a, b] {
             if node >= self.nodes.len() {
                 return Err(SimError::NoSuchNode(node));
             }
         }
-        let (wire_a, link_a, wire_b, link_b) = self.find_pair(a, b, false)?;
-        if let Some(wire) = self.wires.get_mut(wire_a) {
-            wire.link = Some(SimLink::new(params));
-        }
-        if let Some(wire) = self.wires.get_mut(wire_b) {
-            wire.link = Some(SimLink::new(params));
-        }
-        let now = self.now;
-        self.apply(
-            a,
-            Event::LinkUp {
-                link: link_a,
-                now: self.host_time(a, now),
-            },
-        )?;
-        self.apply(
-            b,
-            Event::LinkUp {
-                link: link_b,
-                now: self.host_time(b, now),
-            },
-        )?;
-        Ok(())
-    }
-
-    fn find_pair(
-        &self,
-        a: usize,
-        b: usize,
-        want_up: bool,
-    ) -> Result<(usize, LinkId, usize, LinkId), SimError> {
-        let Some(node_a) = self.nodes.get(a) else {
-            return Err(SimError::NoSuchNode(a));
-        };
-        let Some((&link_a, &wire_a)) = node_a.outbound.iter().find(|(_, &index)| {
-            self.wires
-                .get(index)
-                .is_some_and(|wire| wire.to_node == b && wire.link.is_some() == want_up)
-        }) else {
-            return Err(SimError::NoSuchLink { from: a, to: b });
-        };
-        let link_b = self
-            .wires
-            .get(wire_a)
-            .map(|wire| wire.to_link)
-            .ok_or(SimError::NoSuchLink { from: a, to: b })?;
-        let wire_b = self
-            .nodes
-            .get(b)
-            .and_then(|node| node.outbound.get(&link_b).copied())
-            .filter(|&index| {
-                self.wires
-                    .get(index)
-                    .is_some_and(|wire| wire.to_node == a && wire.link.is_some() == want_up)
+        self.by_nodes
+            .get(&(a.min(b), a.max(b)))
+            .and_then(|ids| {
+                ids.iter().copied().find(|&index| {
+                    self.pairs
+                        .get(index)
+                        .is_some_and(|pair| self.is_up(pair) == want_up)
+                })
             })
-            .ok_or(SimError::NoSuchLink { from: b, to: a })?;
-        Ok((wire_a, link_a, wire_b, link_b))
+            .map(SimLinkId)
+            .ok_or(SimError::NoSuchLink { from: a, to: b })
     }
 
     fn new_link(&self, node: usize) -> Result<LinkId, SimError> {
@@ -942,18 +1051,19 @@ impl Simulation {
         from_link: LinkId,
         to: usize,
         to_link: LinkId,
-        params: LinkParams,
-    ) {
+        link: SimLink,
+    ) -> usize {
         let wire = self.wires.len();
         self.wires.push(Wire {
             to_node: to,
             to_link,
             from_node: from,
-            link: Some(SimLink::new(params)),
+            link: Some(link),
         });
         if let Some(node) = self.nodes.get_mut(from) {
             node.outbound.insert(from_link, wire);
         }
+        wire
     }
 
     /// Remet une écriture de l'hôte au moteur du nœud, à l'instant virtuel courant.
@@ -1316,6 +1426,9 @@ impl Simulation {
                     self.trace
                         .push(TraceEntry::Equivocation { at, node, proof });
                 }
+                Action::ClockFault(fault) => {
+                    self.trace.push(TraceEntry::ClockFault { at, node, fault });
+                }
                 Action::Send { to, frame } => self.send(node, to, frame)?,
                 other => return Err(SimError::UnknownAction(other)),
             }
@@ -1349,6 +1462,12 @@ impl Simulation {
                 len,
             },
             Sent::Lost => TraceEntry::Lost {
+                at,
+                node,
+                link,
+                len,
+            },
+            Sent::Dropped => TraceEntry::Dropped {
                 at,
                 node,
                 link,

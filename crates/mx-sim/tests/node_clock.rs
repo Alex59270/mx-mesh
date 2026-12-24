@@ -58,7 +58,8 @@ fn retransmissions(slow: bool, horizon: u64) -> Vec<u64> {
     sim.connect(0, 2, link(1_000)).expect("lien");
     sim.connect(0, 3, link(1_000)).expect("lien");
     sim.write(0, state_write()).expect("écriture");
-    sim.run_until(UnixMillis(START.0 + horizon)).expect("exécution");
+    sim.run_until(UnixMillis(START.0 + horizon))
+        .expect("exécution");
     sim.trace()
         .iter()
         .filter_map(|entry| match entry {

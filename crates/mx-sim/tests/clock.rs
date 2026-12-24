@@ -42,7 +42,9 @@ fn drift_is_floored_and_a_negative_drift_rounds_down() {
 #[test]
 fn drift_of_minus_one_million_ppm_is_refused() {
     assert_eq!(
-        NodeClock::identity().with_drift_ppm(-1_000_000).unwrap_err(),
+        NodeClock::identity()
+            .with_drift_ppm(-1_000_000)
+            .unwrap_err(),
         ClockError::Drift(-1_000_000)
     );
 }
@@ -54,7 +56,10 @@ fn a_backward_jump_moves_the_wall_clock_but_not_the_monotonic_one() {
     assert_eq!(clock.wall(at(10_000)), at(6_000));
     assert_eq!(clock.monotonic(at(10_000)), Millis(at(10_000).0));
     assert_eq!(clock.global_for_wall(at(8_000), at(9_000)), Some(at(9_000)));
-    assert_eq!(clock.global_for_wall(at(8_000), at(10_500)), Some(at(12_000)));
+    assert_eq!(
+        clock.global_for_wall(at(8_000), at(10_500)),
+        Some(at(12_000))
+    );
 }
 
 #[test]
