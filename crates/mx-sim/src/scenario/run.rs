@@ -3,11 +3,12 @@ use std::collections::BTreeSet;
 use mx_core::{DataClass, EntityName, Millis, OpId};
 use mx_crdt::{Mutation, MutationError};
 use mx_engine::{EngineConfig, EngineError};
+use mx_metrics::Energy;
 use mx_ports::{LocalWrite, Store};
 use mx_transport_sim::{Random, SplitMix64};
 
 use super::{global, Event, Label, LinkSpec, RunError, Scenario};
-use crate::{SimError, SimLinkId, Simulation, SimulationSetup, WireCounts};
+use crate::{preload, SimError, SimLinkId, Simulation, SimulationSetup, WireCounts};
 
 /// Mesures d'un nœud, tirées du journal et de la trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +38,17 @@ pub struct Outcome {
     /// En fin de durée, tous les nœuds publient le même état pour chaque entité écrite.
     pub identical_states: bool,
     pub nodes: Vec<NodeOutcome>,
+    /// Compteurs au premier accord (à la sonde près), `None` sans accord : ce que la
+    /// convergence a coûté, sans la réconciliation périodique qui continue ensuite.
+    pub at_convergence: Option<AtConvergence>,
+}
+
+/// Compteurs de tous les nœuds, dans l'ordre des nœuds du scénario, à un instant de sonde.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AtConvergence {
+    pub counts: Vec<WireCounts>,
+    pub energy: Vec<Energy>,
 }
 
 impl Outcome {
@@ -159,7 +171,16 @@ impl Scenario {
     pub fn run(&self, seed: u64) -> Result<Run, RunError> {
         let mut setup = SimulationSetup::new(seed, self.nodes.len(), self.administrators)
             .with_engine_config(self.base_config())
-            .with_fail_closed(self.fail_closed);
+            .with_fail_closed(self.fail_closed)
+            .with_reconciler(self.reconciler);
+        let mut origin = Millis(0);
+        if let Some(plan) = &self.preload {
+            let forged = preload::forge(seed, self.nodes.len(), self.administrators, plan)?;
+            origin = Millis(forged.span_ms.saturating_add(1));
+            for (node, ops) in forged.ops.into_iter().enumerate() {
+                setup = setup.with_preloaded(node, ops);
+            }
+        }
         for (index, node) in self.nodes.iter().enumerate() {
             if let Some(settings) = node.engine {
                 let mut config = self.base_config();
@@ -169,6 +190,7 @@ impl Scenario {
             setup = setup.with_node_clock(index, node.clock.clone());
         }
         let mut sim = Simulation::from_setup(setup)?.with_periodic_reconciliation();
+        sim.run_until(global(origin))?;
         let mut ids: Vec<SimLinkId> = Vec::with_capacity(self.links.len());
         for (index, link) in self.links.iter().enumerate() {
             ids.push(sim.connect_with_profiles(
@@ -180,7 +202,7 @@ impl Scenario {
             )?);
         }
         let steps = self.steps(&ids)?;
-        let mut last = Millis(0);
+        let mut last = origin;
         let mut reunion = None;
         for (at, step) in steps {
             sim.run_until(global(at))?;
@@ -202,6 +224,8 @@ impl Scenario {
         let reunion = reunion.unwrap_or(last);
         let entities = self.written_entities();
         let mut t_converge = None;
+        let mut at_convergence = None;
+        let mut settled = self.duration;
         let remaining = self.duration.0.saturating_sub(last.0);
         for round in 0..=remaining / self.probe.0 {
             let at = Millis(last.0.saturating_add(round.saturating_mul(self.probe.0)));
@@ -209,10 +233,14 @@ impl Scenario {
             let (journals, states) = agreement(&sim, self.nodes.len(), &entities)?;
             if journals && states {
                 t_converge = Some(Millis(at.0.saturating_sub(reunion.0)));
+                at_convergence = Some(self.snapshot(&sim)?);
+                if let Some(tail) = self.tail {
+                    settled = Millis(self.duration.0.min(at.0.saturating_add(tail.0)));
+                }
                 break;
             }
         }
-        sim.run_until(global(self.duration))?;
+        sim.run_until(global(settled))?;
         let (identical_journals, identical_states) = agreement(&sim, self.nodes.len(), &entities)?;
         let nodes = self.node_outcomes(&sim)?;
         Ok(Run {
@@ -223,9 +251,20 @@ impl Scenario {
                 identical_journals,
                 identical_states,
                 nodes,
+                at_convergence,
             },
             simulation: sim,
         })
+    }
+
+    fn snapshot(&self, sim: &Simulation) -> Result<AtConvergence, SimError> {
+        let mut counts = Vec::with_capacity(self.nodes.len());
+        let mut energy = Vec::with_capacity(self.nodes.len());
+        for index in 0..self.nodes.len() {
+            counts.push(sim.node_counts(index).ok_or(SimError::NoSuchNode(index))?);
+            energy.push(sim.energy(index).ok_or(SimError::NoSuchNode(index))?);
+        }
+        Ok(AtConvergence { counts, energy })
     }
 
     fn node_outcomes(&self, sim: &Simulation) -> Result<Vec<NodeOutcome>, SimError> {

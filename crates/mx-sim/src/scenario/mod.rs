@@ -63,12 +63,13 @@ use mx_transport_sim::{
 };
 
 use crate::clock::NodeClock;
-use crate::START;
+use crate::preload::Plan;
+use crate::{ReconcilerKind, START};
 pub use error::{FieldPath, Label, RunError, ScenarioError};
 use raw::{
     RawClock, RawDirection, RawEngine, RawEvent, RawLink, RawPriority, RawScenario, RawSpan,
 };
-pub use run::{NodeOutcome, Outcome, Run};
+pub use run::{AtConvergence, NodeOutcome, Outcome, Run};
 
 const FORMAT_VERSION: u32 = 1;
 
@@ -97,6 +98,9 @@ pub struct Scenario {
     nodes: Vec<NodeSpec>,
     links: Vec<LinkSpec>,
     events: Vec<Event>,
+    reconciler: ReconcilerKind,
+    preload: Option<Plan>,
+    tail: Option<Millis>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -677,6 +681,9 @@ impl Scenario {
             nodes,
             links,
             events,
+            reconciler: ReconcilerKind::default(),
+            preload: None,
+            tail: None,
         })
     }
 
@@ -690,6 +697,32 @@ impl Scenario {
                 settings.sync_messages_per_tick = None;
             }
         }
+        self
+    }
+
+    /// Réconciliation de tous les nœuds ; sans appel, `Range`, celle du moteur.
+    #[must_use]
+    pub fn with_reconciler(mut self, reconciler: ReconcilerKind) -> Self {
+        self.reconciler = reconciler;
+        self
+    }
+
+    /// Journaux préchargés avant l'exécution (voir [`crate::preload`]) : les liens ne sont
+    /// connectés qu'après l'écriture de la dernière opération préchargée, et les durées du
+    /// scénario (événements, `duration_ms`) restent comptées depuis le départ de la simulation.
+    /// `t_converge` et les compteurs partent de ce moment.
+    #[must_use]
+    pub fn with_preload(mut self, plan: Plan) -> Self {
+        self.preload = Some(plan);
+        self
+    }
+
+    /// Arrête l'exécution `tail` après le premier accord au lieu d'aller jusqu'à `duration_ms` :
+    /// les compteurs de fin couvrent alors la fin de la convergence et `tail` de
+    /// réconciliation périodique. Sans accord, l'exécution va jusqu'à la durée.
+    #[must_use]
+    pub fn with_tail(mut self, tail: Millis) -> Self {
+        self.tail = Some(tail);
         self
     }
 
