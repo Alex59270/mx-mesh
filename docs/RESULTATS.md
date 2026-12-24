@@ -2239,8 +2239,9 @@ des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
 ### Conditions
 
 - Commit mesuré : `35a7af06ba80d2555479085c1dd7fea187eafde5` (arbre propre ; les commits
-  suivants ne changent que deux commentaires du banc et ce fichier). Le même code, alors sous forme d'exemple (`71e3e88`, avant le
-  passage en banc), a été mesuré avant : mêmes octets et mêmes RTT, voir « Séances ». Machine :
+  suivants ne changent que deux commentaires du banc et ce fichier). Le même code, alors sous
+  forme d'exemple (`71e3e88`, avant le passage en banc), a été mesuré avant : mêmes octets et
+  mêmes RTT, voir « Séances ». Machine :
   windows x86_64, Intel i7-14700HX, 28 threads logiques, 14 Go de RAM. `rustc 1.100.0
   (0ef1bc386 2026-11-09)`, profil `bench` (hérite de `release`).
 - Mesure en octets et en RTT : **déterministe par graine** (sorties `resultats.txt` des deux
