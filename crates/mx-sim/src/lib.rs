@@ -25,6 +25,7 @@ use mx_transport_sim::{LinkParams, LinkProfile, Random, Sent, SimLink, SplitMix6
 
 pub mod clock;
 pub mod governance;
+pub mod scenario;
 
 /// Instant virtuel de départ : 2026-01-01T00:00:00Z.
 pub const START: UnixMillis = UnixMillis(1_767_225_600_000);
@@ -426,6 +427,12 @@ pub struct Simulation {
     periodic: bool,
     max_rounds: u32,
     trace: Vec<TraceEntry>,
+}
+
+/// Temps des liaisons : les millisecondes écoulées depuis [`START`], que `mx-transport-sim` lit
+/// pour ses fenêtres, ses rafales et sa charge concurrente.
+fn link_time(at: UnixMillis) -> Millis {
+    Millis(at.0.saturating_sub(START.0))
 }
 
 fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
@@ -1477,7 +1484,9 @@ impl Simulation {
     }
 
     fn next_event_wake(&self) -> Option<UnixMillis> {
-        let delivery = self.next_delivery().map(|at| UnixMillis(at.0));
+        let delivery = self
+            .next_delivery()
+            .map(|at| UnixMillis(START.0.saturating_add(at.0)));
         let now = self.now;
         let deadline = self
             .nodes
@@ -1548,7 +1557,7 @@ impl Simulation {
     }
 
     fn deliver_due(&mut self) -> Result<(), SimError> {
-        let now = Millis(self.now.0);
+        let now = link_time(self.now);
         for index in 0..self.wires.len() {
             let from_node = self.wires.get(index).map(|wire| wire.from_node);
             let Some(wire) = self.wires.get_mut(index) else {
@@ -1677,7 +1686,7 @@ impl Simulation {
         let Some(link_sim) = wire.and_then(|wire| wire.link.as_mut()) else {
             return Ok(());
         };
-        let entry = match link_sim.send(Millis(at.0), frame, &mut self.rng) {
+        let entry = match link_sim.send(link_time(at), frame, &mut self.rng) {
             Sent::Queued(_) => TraceEntry::Sent {
                 at,
                 node,
