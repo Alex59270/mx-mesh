@@ -279,6 +279,7 @@ pub struct SimLink {
     next_cross: Option<u64>,
     queue_bytes: Option<usize>,
     backlog: VecDeque<(u128, usize)>,
+    queued: u128,
     busy_until: u128,
     in_flight: VecDeque<(Millis, Frame)>,
 }
@@ -307,6 +308,7 @@ impl SimLink {
             windows: profile.windows,
             queue_bytes: profile.queue_bytes,
             backlog: VecDeque::new(),
+            queued: 0,
             busy_until: 0,
             in_flight: VecDeque::new(),
         }
@@ -362,12 +364,18 @@ impl SimLink {
             .front()
             .is_some_and(|(end, _)| *end <= arrival_scaled)
         {
-            self.backlog.pop_front();
+            if let Some((_, bytes)) = self.backlog.pop_front() {
+                self.queued = self
+                    .queued
+                    .saturating_sub(u128::try_from(bytes).unwrap_or(u128::MAX));
+            }
         }
-        let queued: usize = self.backlog.iter().map(|(_, bytes)| bytes).sum();
+        let wanted = self
+            .queued
+            .saturating_add(u128::try_from(len).unwrap_or(u128::MAX));
         if self
             .queue_bytes
-            .is_some_and(|limit| queued.saturating_add(len) > limit)
+            .is_some_and(|limit| wanted > u128::try_from(limit).unwrap_or(u128::MAX))
         {
             return Admission::Full;
         }
@@ -392,6 +400,7 @@ impl SimLink {
         let end = start.saturating_add(service).min(closing);
         self.busy_until = end;
         self.backlog.push_back((end, len));
+        self.queued = wanted;
         Admission::Slot(Slot { start, end, cut })
     }
 
