@@ -277,7 +277,10 @@ pub struct EngineConfig {
     /// Délai entre deux réconciliations ouvertes par ce nœud sur un même lien, à partir de
     /// l'ouverture de la précédente. Elles partent au `Tick` ou à la trame suivant l'échéance :
     /// [`Engine::next_deadline`] ne l'annonce pas, l'hôte envoie un `Tick` au moins une fois par
-    /// période.
+    /// période. Une session dont le pair a déjà répondu et qui attend encore une réponse n'est
+    /// pas remplacée à l'échéance : sa dernière requête est renvoyée à l'instant que
+    /// [`Engine::next_deadline`] annonce, quatre fois au plus ; une session sans aucune réponse
+    /// est remplacée.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
@@ -285,7 +288,10 @@ pub struct EngineConfig {
     /// Une valeur inférieure à `sync_period` laisse la période inchangée.
     pub sync_period_max: Millis,
     /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
-    /// reçus qui sont traités entre deux `Tick`. L'excédent est ignoré, sans réponse.
+    /// reçus qui sont traités entre deux `Tick`. L'excédent attend, dans une file de ce même
+    /// nombre de messages par lien ; [`Engine::next_deadline`] demande alors un `Tick` immédiat.
+    /// Un message reçu file pleine est écarté, sans réponse ni compteur. La file est vidée à la
+    /// fermeture et à la réouverture du lien.
     pub sync_messages_per_tick: NonZeroUsize,
 }
 
@@ -852,9 +858,10 @@ impl<
     }
 
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
-    /// la prochaine échéance de réémission de garde, l'instant courant quand des réponses
-    /// d'un lien ou des réémissions de garde différées attendent la fenêtre de `Tick`
-    /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
+    /// la prochaine échéance de réémission de garde, le prochain renvoi d'une requête de
+    /// réconciliation restée sans réponse, l'instant courant quand des réponses d'un lien, des
+    /// messages de réconciliation en file ou des réémissions de garde différées attendent la
+    /// fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
     /// ses relances. `None` quand rien n'attend.
     ///
     /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
@@ -879,6 +886,7 @@ impl<
             self.emit_due,
             custody,
             self.custody.deferred_deadline(),
+            self.syncs.next_resend(),
         ]
         .into_iter()
         .flatten()
@@ -1615,7 +1623,7 @@ impl<
             }
             Ok(FrameBody::Sync(message)) => {
                 let mut output = Output::default();
-                self.on_sync(from, &message, &mut output)?;
+                self.on_sync(from, &message, now, &mut output)?;
                 self.start_sync(from, now)?;
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
@@ -1672,7 +1680,7 @@ impl<
                 return Ok(());
             }
             FrameBody::Sync(message) => {
-                self.on_sync(from, &message, output)?;
+                self.on_sync(from, &message, now, output)?;
                 return Ok(());
             }
             other => other,
@@ -1779,7 +1787,9 @@ impl<
         let mut output = Output::default();
         self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
+        self.handle_deferred_sync(now, &mut output)?;
         self.start_sync_all(now)?;
+        self.resend_due(now)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
         let due = self.pending.tick(now, &open);
         self.metrics.record_parent_retries(wide(due.len()));
@@ -2017,7 +2027,8 @@ impl<
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
         });
-        let waiting = answers_waiting || !self.registry_syncs.is_empty();
+        let waiting =
+            answers_waiting || !self.registry_syncs.is_empty() || self.syncs.has_deferred();
         self.emit_due = if waiting { Some(now) } else { None };
     }
 

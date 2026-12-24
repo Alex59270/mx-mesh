@@ -1,4 +1,4 @@
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use mx_core::{Millis, OpId, Priority, UnixMillis, VerifiedOp};
@@ -6,7 +6,7 @@ use mx_ports::{
     AccessPolicy, CustodyPolicy, Outgoing, ReconcileError, Reconciler, Scheduler, Signer, Store,
     SyncMessage,
 };
-use mx_sync::message_priority;
+use mx_sync::{is_request, message_priority};
 
 use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal};
 use crate::clock_guard::shifted;
@@ -26,33 +26,154 @@ impl Session {
     }
 }
 
+const MIN_RESEND_DELAY: u64 = 2_000;
+const MAX_RESEND_DELAY: u64 = 120_000;
+const MAX_RESENDS: u8 = 4;
+const DELAY_PER_ROUND_TRIP: u64 = 4;
+
+#[derive(Debug)]
+struct Awaiting {
+    request: SyncMessage,
+    sent: UnixMillis,
+    resends: u8,
+}
+
+#[derive(Debug)]
+// Un renvoi inutile (réponse lente) provoque une réponse en double : `RangeReconciler` ne
+// contrôle que la passe et l'empreinte, et mènerait la session deux fois.
+struct Echo {
+    reply: Vec<u8>,
+    left: u8,
+}
+
 #[derive(Debug)]
 struct LinkSync {
     opened: UnixMillis,
     period: Millis,
     session: Session,
+    awaiting: Option<Awaiting>,
+    // Sans réponse du pair, aucun renvoi : la période rouvre la session, ce qui évite d'armer une
+    // échéance à chaque ouverture de lien.
+    heard: bool,
+    delay: Millis,
+    round_trip: Option<u64>,
+    echo: Option<Echo>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct SyncSchedule {
     links: BTreeMap<LinkId, LinkSync>,
     window: BTreeMap<LinkId, usize>,
+    deferred: BTreeMap<LinkId, VecDeque<SyncMessage>>,
 }
 
 impl SyncSchedule {
     fn is_due(&self, link: LinkId, now: UnixMillis) -> bool {
         self.links.get(&link).is_none_or(|sync| {
-            sync.opened > now || sync.opened.0.saturating_add(sync.period.0) <= now.0
+            let progressing = sync.heard && sync.awaiting.is_some();
+            !progressing
+                && (sync.opened > now || sync.opened.0.saturating_add(sync.period.0) <= now.0)
         })
     }
 
     pub(super) fn shift(&mut self, shift: i128) {
         for sync in self.links.values_mut() {
             sync.opened = shifted(sync.opened, shift);
+            if let Some(awaiting) = sync.awaiting.as_mut() {
+                awaiting.sent = shifted(awaiting.sent, shift);
+            }
         }
     }
 
+    pub(super) fn next_resend(&self) -> Option<UnixMillis> {
+        self.links
+            .values()
+            .filter_map(|sync| {
+                let awaiting = sync.awaiting.as_ref().filter(|_| sync.heard)?;
+                Some(UnixMillis(awaiting.sent.0.saturating_add(sync.delay.0)))
+            })
+            .min()
+    }
+
+    fn await_reply(&mut self, link: LinkId, request: &SyncMessage, now: UnixMillis) {
+        if let Some(sync) = self.links.get_mut(&link) {
+            sync.awaiting = Some(Awaiting {
+                request: request.clone(),
+                sent: now,
+                resends: 0,
+            });
+        }
+    }
+
+    fn is_echo(&mut self, link: LinkId, reply: &SyncMessage) -> bool {
+        let Some(echo) = self
+            .links
+            .get_mut(&link)
+            .and_then(|sync| sync.echo.as_mut())
+            .filter(|echo| echo.reply == reply.bytes && echo.left > 0)
+        else {
+            return false;
+        };
+        echo.left = echo.left.saturating_sub(1);
+        true
+    }
+
+    fn answered(&mut self, link: LinkId, reply: &SyncMessage, now: UnixMillis) {
+        let Some(sync) = self.links.get_mut(&link) else {
+            return;
+        };
+        let Some(awaiting) = sync.awaiting.take() else {
+            return;
+        };
+        sync.heard = true;
+        sync.echo = Some(Echo {
+            reply: reply.bytes.clone(),
+            left: awaiting.resends,
+        });
+        if awaiting.resends == 0 {
+            let sample = now.0.saturating_sub(awaiting.sent.0);
+            let smoothed = match sync.round_trip {
+                Some(previous) => previous.saturating_mul(3).saturating_add(sample) / 4,
+                None => sample,
+            };
+            sync.round_trip = Some(smoothed);
+            sync.delay = Millis(
+                smoothed
+                    .saturating_mul(DELAY_PER_ROUND_TRIP)
+                    .clamp(MIN_RESEND_DELAY, MAX_RESEND_DELAY),
+            );
+        }
+    }
+
+    fn due_resends(&mut self, now: UnixMillis) -> Vec<(LinkId, SyncMessage)> {
+        let mut due = Vec::new();
+        for (link, sync) in &mut self.links {
+            let Some(awaiting) = sync.awaiting.as_mut().filter(|_| sync.heard) else {
+                continue;
+            };
+            let due_at = awaiting.sent.0.saturating_add(sync.delay.0);
+            if awaiting.sent <= now && now.0 < due_at {
+                continue;
+            }
+            if awaiting.resends >= MAX_RESENDS {
+                sync.awaiting = None;
+                continue;
+            }
+            awaiting.resends = awaiting.resends.saturating_add(1);
+            awaiting.sent = now;
+            sync.delay = Millis(sync.delay.0.saturating_mul(2).min(MAX_RESEND_DELAY));
+            due.push((*link, awaiting.request.clone()));
+        }
+        due
+    }
+
     fn open(&mut self, link: LinkId, now: UnixMillis, base: Millis, max: Millis) {
+        let (delay, round_trip) = self
+            .links
+            .get(&link)
+            .map_or((Millis(MIN_RESEND_DELAY), None), |previous| {
+                (previous.delay, previous.round_trip)
+            });
         let period = match self.links.get(&link) {
             Some(previous) if previous.session.is_vain() => {
                 Millis(previous.period.0.saturating_mul(2).min(max.0).max(base.0))
@@ -66,6 +187,11 @@ impl SyncSchedule {
                 opened: now,
                 period,
                 session: Session::default(),
+                awaiting: None,
+                heard: false,
+                delay,
+                round_trip,
+                echo: None,
             },
         );
     }
@@ -93,6 +219,7 @@ impl SyncSchedule {
     pub(super) fn forget(&mut self, link: LinkId) {
         self.links.remove(&link);
         self.window.remove(&link);
+        self.deferred.remove(&link);
     }
 
     pub(super) fn admit(&mut self, link: LinkId, cap: usize) -> bool {
@@ -102,6 +229,25 @@ impl SyncSchedule {
         }
         *handled = handled.saturating_add(1);
         true
+    }
+
+    fn defer(&mut self, link: LinkId, message: &SyncMessage, cap: usize) {
+        let queue = self.deferred.entry(link).or_default();
+        if queue.len() < cap {
+            queue.push_back(message.clone());
+        }
+    }
+
+    pub(super) fn has_deferred(&self) -> bool {
+        self.deferred.values().any(|queue| !queue.is_empty())
+    }
+
+    fn take_deferred(&mut self) -> Vec<(LinkId, SyncMessage)> {
+        let mut taken = Vec::new();
+        for (link, queue) in &mut self.deferred {
+            taken.extend(queue.drain(..).map(|message| (*link, message)));
+        }
+        taken
     }
 
     pub(super) fn new_window(&mut self) {
@@ -147,13 +293,44 @@ impl<
             self.config.sync_period,
             self.config.sync_period_max,
         );
-        self.enqueue_sync(link, &message)
+        self.enqueue_sync(link, &message, now)
     }
 
-    fn enqueue_sync(&mut self, link: LinkId, message: &SyncMessage) -> Result<(), EngineError> {
+    pub(super) fn handle_deferred_sync(
+        &mut self,
+        now: UnixMillis,
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
+        for (link, message) in self.syncs.take_deferred() {
+            self.on_sync(link, &message, now, output)?;
+        }
+        Ok(())
+    }
+
+    fn enqueue_sync(
+        &mut self,
+        link: LinkId,
+        message: &SyncMessage,
+        now: UnixMillis,
+    ) -> Result<(), EngineError> {
+        self.queue_sync(link, message)?;
+        if is_request(message)? {
+            self.syncs.await_reply(link, message, now);
+        }
+        Ok(())
+    }
+
+    fn queue_sync(&mut self, link: LinkId, message: &SyncMessage) -> Result<(), EngineError> {
         let priority = message_priority(message)?;
         let bytes = message.bytes.get(1..).unwrap_or_default().to_vec();
         self.queue(link, Outgoing::Sync { priority, bytes }, &[]);
+        Ok(())
+    }
+
+    pub(super) fn resend_due(&mut self, now: UnixMillis) -> Result<(), EngineError> {
+        for (link, request) in self.syncs.due_resends(now) {
+            self.queue_sync(link, &request)?;
+        }
         Ok(())
     }
 
@@ -161,6 +338,7 @@ impl<
         &mut self,
         from: LinkId,
         message: &SyncMessage,
+        now: UnixMillis,
         output: &mut Output,
     ) -> Result<(), EngineError> {
         let Some(peer) = self
@@ -171,10 +349,13 @@ impl<
         else {
             return Ok(());
         };
-        if !self
-            .syncs
-            .admit(from, self.config.sync_messages_per_tick.get())
-        {
+        let is_reply = matches!(is_request(message), Ok(false));
+        if is_reply && self.syncs.is_echo(from, message) {
+            return Ok(());
+        }
+        let cap = self.config.sync_messages_per_tick.get();
+        if !self.syncs.admit(from, cap) {
+            self.syncs.defer(from, message, cap);
             return Ok(());
         }
         let Ok(priority) = message_priority(message) else {
@@ -196,10 +377,13 @@ impl<
                 return Ok(());
             }
         };
+        if is_reply {
+            self.syncs.answered(from, message, now);
+        }
         let differed = !step.to_send.is_empty() || !step.to_request.is_empty();
         self.syncs.note_step(from, step.reply.is_none(), differed);
         if let Some(reply) = &step.reply {
-            self.enqueue_sync(from, reply)?;
+            self.enqueue_sync(from, reply, now)?;
         }
         self.enqueue_sync_operations(from, &step.to_send)?;
         self.request_missing(from, &step.to_request, priority)

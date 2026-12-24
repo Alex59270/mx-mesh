@@ -6,11 +6,12 @@ use mx_core::{Millis, NodeId, OpId, Operation, UnixMillis};
 use mx_crypto::{compress, op_id};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, LinkId, Output, ParentsRequest,
-    VerifsPerTick,
+    encode_sync_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, LinkId, Output,
+    ParentsRequest, VerifsPerTick,
 };
-use mx_ports::{AllowAll, Frame, Signer};
+use mx_ports::{AllowAll, Frame, Reconciler, Signer};
 use mx_store_mem::MemStore;
+use mx_sync::RangeReconciler;
 use proptest::prelude::*;
 
 use crate::skewed_host::{SimEngine, SkewedHost};
@@ -253,15 +254,66 @@ fn next_reconciliation() -> Armed {
     Armed {
         engine,
         host,
-        fired: |_, output| {
-            output.actions.iter().any(|action| match action {
-                Action::Send { frame, .. } => matches!(
-                    decode_frame(frame),
-                    Ok(FrameBody::Sync(_) | FrameBody::Composite(_))
-                ),
-                _ => false,
-            })
-        },
+        fired: |_, output| sync_sent(output),
+    }
+}
+
+fn sync_sent(output: &Output) -> bool {
+    output.actions.iter().any(|action| match action {
+        Action::Send { frame, .. } => matches!(
+            decode_frame(frame),
+            Ok(FrameBody::Sync(_) | FrameBody::Composite(_))
+        ),
+        _ => false,
+    })
+}
+
+fn resent_request() -> Armed {
+    let mut config = EngineConfig::default();
+    config.sync_period = Millis(u64::MAX);
+    let mut engine: SimEngine = Engine::with_access(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&[
+            signer(REFERENCE_SEED).public_key(),
+            signer(PEER_SEED).public_key(),
+        ]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let me = NodeId(signer(REFERENCE_SEED).public_key().0);
+    let peer = NodeId(signer(PEER_SEED).public_key().0);
+    let opened = open_link_at(&mut engine, FIRST, peer, NOW);
+    let first = opened
+        .actions
+        .iter()
+        .find_map(|action| match action {
+            Action::Send { frame, .. } => match decode_frame(frame) {
+                Ok(FrameBody::Sync(message)) => Some(message),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("une ouverture de réconciliation");
+    let reply = RangeReconciler::default()
+        .handle(&MemStore::new(), &me, &first, 400)
+        .expect("réponse")
+        .reply
+        .expect("un répondeur répond toujours");
+    let host = SkewedHost::starting_at(NOW.0);
+    engine
+        .handle(Event::FrameReceived {
+            from: FIRST,
+            peer,
+            frame: encode_sync_frame(&reply, 400).expect("tient"),
+            now: host.now(),
+        })
+        .expect("réponse du pair");
+    Armed {
+        engine,
+        host,
+        fired: |_, output| sync_sent(output),
     }
 }
 
@@ -306,7 +358,7 @@ fn served(arm: Arm, delta: i64, tick_after_jump: bool) -> Served {
     }
 }
 
-const ARMS: [(&str, Arm); 7] = [
+const ARMS: [(&str, Arm); 8] = [
     ("relances de parents", awaiting_parents),
     ("relances de références", awaiting_references),
     ("trames différées", deferred_frames),
@@ -314,6 +366,7 @@ const ARMS: [(&str, Arm); 7] = [
     ("amorçage du lien", bootstrap_retry),
     ("inactivité des noms", name_inactivity),
     ("prochaine réconciliation", next_reconciliation),
+    ("renvoi d'une requête de réconciliation", resent_request),
 ];
 
 #[test]
