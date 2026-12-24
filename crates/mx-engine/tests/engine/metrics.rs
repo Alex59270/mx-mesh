@@ -7,7 +7,7 @@ use mx_engine::{
     decode_frame, encode_custody_ack_frame, encode_envelope_frame, Action, Engine, EngineConfig,
     Event, FrameBody, FrameBudget, Ingestion, LinkId, Output, Refusal,
 };
-use mx_metrics::{Category, Energy, Levels, RejectReason, Snapshot};
+use mx_metrics::{Category, Energy, LinkKey, RejectReason, Snapshot};
 use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
@@ -121,7 +121,7 @@ fn the_link_up_fingerprint_is_counted_where_it_leaves() {
     let snapshot = snapshot(&engine);
     assert_eq!(snapshot.energy().bytes_tx, sent_len(&output));
     assert_eq!(snapshot.energy().frames_tx, 1);
-    let link = snapshot.link(1).expect("lien ouvert");
+    let link = snapshot.link(LinkKey(1)).expect("lien ouvert");
     assert_eq!(
         link.bytes(Category::RegistryFingerprint),
         sent_len(&output) - 1
@@ -326,11 +326,11 @@ fn closing_a_link_drops_its_counters_and_keeps_the_node_totals() {
     open_link(&mut engine, LINK);
     let bytes = energy(&engine).bytes_tx;
     assert!(bytes > 0);
-    assert!(snapshot(&engine).link(1).is_some());
+    assert!(snapshot(&engine).link(LinkKey(1)).is_some());
     engine
         .handle(Event::LinkDown { link: LINK })
         .expect("LinkDown");
-    assert!(snapshot(&engine).link(1).is_none());
+    assert!(snapshot(&engine).link(LinkKey(1)).is_none());
     assert_eq!(energy(&engine).bytes_tx, bytes);
 }
 
@@ -351,5 +351,41 @@ fn hostile_neighbours_on_unopened_links_do_not_grow_the_per_link_state() {
     }
     assert_eq!(snapshot(&engine).links().len(), 1);
     assert_eq!(snapshot(&engine).rejected(RejectReason::Frame), 300);
-    let _ = Levels::default();
+}
+
+#[test]
+fn a_write_that_merges_heads_signs_the_merge_operations_too() {
+    let mut engine = engine();
+    open_link(&mut engine, LINK);
+    for offset in 1..=4 {
+        let root = state_at(
+            REFERENCE_SEED,
+            STATE,
+            REFERENCE_HLC + offset,
+            Vec::new(),
+            vec![offset.to_le_bytes()[0]],
+        );
+        let frame = encode_envelope_frame(&sealed(&root, REFERENCE_SEED), 400).expect("tient");
+        let output = receive(&mut engine, LINK, frame);
+        assert!(matches!(
+            output.ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+    }
+    assert_eq!(energy(&engine).ed25519_signs, 0);
+    engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(STATE),
+                priority: Priority::Routine,
+                payload: set(&[9]),
+            },
+            now: host(NOW),
+        })
+        .expect("écriture");
+    assert_eq!(
+        energy(&engine).ed25519_signs,
+        2,
+        "une fusion puis l'écriture"
+    );
 }

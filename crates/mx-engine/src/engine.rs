@@ -18,7 +18,7 @@ use mx_crypto::{
 };
 use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
-use mx_metrics::{Levels, Metrics, RejectReason, Snapshot};
+use mx_metrics::{wide, Levels, LinkKey, Metrics, RejectReason, Snapshot};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing,
     ReconcileError, Reconciler, Scheduler, Signer, Store, StoreError,
@@ -955,17 +955,17 @@ impl<
     /// compteurs déjà exposés par le moteur. Ni horloge ni export.
     #[must_use]
     pub fn metrics(&self) -> Snapshot {
-        self.metrics.snapshot(Levels {
-            awaiting_parents: wide(self.pending.awaiting_len()),
-            awaiting_references: wide(self.pending.unverified_len()),
-            deferred_frames: wide(self.pending.deferred_len()),
-            cached_states: wide(self.merged.len()),
-            awaiting_recalc: wide(self.merged.awaiting_len()),
-            abandoned: self.pending.abandoned(),
-            evicted: self.pending.evicted(),
-            answers_dropped: self.answers_dropped,
-            deactivated: self.names.deactivated(),
-        })
+        let mut levels = Levels::default();
+        levels.awaiting_parents = wide(self.pending.awaiting_len());
+        levels.awaiting_references = wide(self.pending.unverified_len());
+        levels.deferred_frames = wide(self.pending.deferred_len());
+        levels.cached_states = wide(self.merged.len());
+        levels.awaiting_recalc = wide(self.merged.awaiting_len());
+        levels.abandoned = self.pending.abandoned();
+        levels.evicted = self.pending.evicted();
+        levels.answers_dropped = self.answers_dropped;
+        levels.deactivated = self.names.deactivated();
+        self.metrics.snapshot(levels)
     }
 
     /// Traite un événement.
@@ -1093,7 +1093,8 @@ impl<
         for action in &output.actions {
             if let Action::Send { to, frame } = action {
                 let split = split_frame(frame, &self.names);
-                self.metrics.record_sent(to.0, frame.bytes.len(), &split);
+                self.metrics
+                    .record_sent(LinkKey(to.0), frame.bytes.len(), &split);
             }
         }
         for ingestion in &output.ingestions {
@@ -1118,7 +1119,7 @@ impl<
             Event::Tick { now } => self.tick(now.unix),
             Event::LinkUp { link, now } => self.bring_up(link, now.unix),
             Event::LinkDown { link } => {
-                self.metrics.close_link(link.0);
+                self.metrics.close_link(LinkKey(link.0));
                 self.schedulers.remove(&link);
                 self.syncs.forget(link);
                 self.close_sessions_if_gone(link);
@@ -1141,7 +1142,7 @@ impl<
     fn bring_up(&mut self, link: LinkId, now: UnixMillis) -> Result<Output, EngineError> {
         let frame =
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(link))?;
-        self.metrics.open_link(link.0);
+        self.metrics.open_link(LinkKey(link.0));
         self.schedulers.insert(link, self.scheduler.clone());
         self.syncs.forget(link);
         self.bootstraps.insert(
@@ -2667,10 +2668,6 @@ fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {
         author: op.author(),
         encoded_len,
     }
-}
-
-fn wide(value: usize) -> u64 {
-    u64::try_from(value).unwrap_or(u64::MAX)
 }
 
 /// Motif fermé d'un refus : jamais le contenu d'une trame.

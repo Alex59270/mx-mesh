@@ -244,7 +244,7 @@ mod tests {
                 frames += 1;
                 let split = split_frame(&frame, &names);
                 let mut traffic = mx_metrics::Metrics::default();
-                traffic.record_sent(0, frame.bytes.len(), &split);
+                traffic.record_sent(mx_metrics::LinkKey(0), frame.bytes.len(), &split);
                 let snapshot = traffic.snapshot(mx_metrics::Levels::default());
                 let sum: u64 = Category::ALL.iter().map(|c| snapshot.node().bytes(*c)).sum();
                 prop_assert_eq!(sum, frame.bytes.len() as u64);

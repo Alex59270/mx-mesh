@@ -43,7 +43,8 @@ pub enum Category {
     CustodyAck,
     /// Empreinte du registre (type `05`).
     RegistryFingerprint,
-    /// Étiquettes de type et longueurs des éléments composites.
+    /// Étiquette de type (y compris celle d'une trame simple) et longueurs des éléments
+    /// composites.
     Framing,
     /// Octets d'une trame que le moteur n'a pas su classer.
     Unclassified,
@@ -142,7 +143,9 @@ fn bump<const N: usize>(counters: &mut [u64; N], slot: usize, by: u64) {
     }
 }
 
-fn wide(value: usize) -> u64 {
+/// `value` en `u64`, saturé au maximum.
+#[must_use]
+pub fn wide(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
@@ -189,6 +192,10 @@ impl Split {
     }
 }
 
+/// Identifiant d'un lien, tel que l'hôte le désigne au moteur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LinkKey(pub u32);
+
 /// Octets, trames et éléments émis, par catégorie.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Traffic {
@@ -233,6 +240,7 @@ impl Traffic {
 
 /// Proxy énergétique à 4 compteurs bruts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Energy {
     pub bytes_tx: u64,
     pub frames_tx: u64,
@@ -243,6 +251,7 @@ pub struct Energy {
 
 /// Niveaux et compteurs que le moteur expose déjà, relus tels quels à l'instantané.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Levels {
     pub awaiting_parents: u64,
     pub awaiting_references: u64,
@@ -260,7 +269,7 @@ pub struct Levels {
 #[derive(Debug, Clone, Default)]
 pub struct Metrics {
     node: Traffic,
-    links: BTreeMap<u32, Traffic>,
+    links: BTreeMap<LinkKey, Traffic>,
     bytes_tx: u64,
     verify_strict: u64,
     ed25519_signs: u64,
@@ -270,17 +279,17 @@ pub struct Metrics {
 }
 
 impl Metrics {
-    pub fn open_link(&mut self, link: u32) {
+    pub fn open_link(&mut self, link: LinkKey) {
         self.links.entry(link).or_default();
     }
 
-    pub fn close_link(&mut self, link: u32) {
+    pub fn close_link(&mut self, link: LinkKey) {
         self.links.remove(&link);
     }
 
     /// Une trame de `frame_len` octets quitte le nœud sur `link`. Un lien non ouvert n'a pas
     /// d'état propre : seuls les totaux du nœud comptent.
-    pub fn record_sent(&mut self, link: u32, frame_len: usize, split: &Split) {
+    pub fn record_sent(&mut self, link: LinkKey, frame_len: usize, split: &Split) {
         self.bytes_tx = self.bytes_tx.saturating_add(wide(frame_len));
         self.node.add(split);
         if let Some(traffic) = self.links.get_mut(&link) {
@@ -334,7 +343,7 @@ impl Metrics {
 pub struct Snapshot {
     energy: Energy,
     node: Traffic,
-    links: Vec<(u32, Traffic)>,
+    links: Vec<(LinkKey, Traffic)>,
     rejected: [u64; REASONS],
     custody_retransmits: u64,
     parent_retries: u64,
@@ -354,12 +363,12 @@ impl Snapshot {
 
     /// Liens ouverts, par identifiant croissant.
     #[must_use]
-    pub fn links(&self) -> &[(u32, Traffic)] {
+    pub fn links(&self) -> &[(LinkKey, Traffic)] {
         &self.links
     }
 
     #[must_use]
-    pub fn link(&self, link: u32) -> Option<&Traffic> {
+    pub fn link(&self, link: LinkKey) -> Option<&Traffic> {
         self.links
             .iter()
             .find(|(id, _)| *id == link)
@@ -396,37 +405,37 @@ mod tests {
     #[test]
     fn a_sent_frame_is_counted_on_its_link_and_on_the_node() {
         let mut metrics = Metrics::default();
-        metrics.open_link(7);
+        metrics.open_link(LinkKey(7));
         let mut split = Split::new(10);
         split.assign(Category::Obs, 6);
-        metrics.record_sent(7, 10, &split);
+        metrics.record_sent(LinkKey(7), 10, &split);
         let snapshot = metrics.snapshot(Levels::default());
         assert_eq!(snapshot.energy().bytes_tx, 10);
         assert_eq!(snapshot.energy().frames_tx, 1);
         assert_eq!(snapshot.node().bytes(Category::Obs), 6);
         assert_eq!(snapshot.node().bytes(Category::Framing), 4);
         assert_eq!(snapshot.node().items(Category::Obs), 1);
-        let link = snapshot.link(7).expect("lien ouvert");
+        let link = snapshot.link(LinkKey(7)).expect("lien ouvert");
         assert_eq!((link.frames(), link.bytes(Category::Obs)), (1, 6));
     }
 
     #[test]
     fn closing_a_link_forgets_it_but_keeps_the_node_totals() {
         let mut metrics = Metrics::default();
-        metrics.open_link(1);
-        metrics.record_sent(1, 5, &Split::new(5));
-        metrics.close_link(1);
+        metrics.open_link(LinkKey(1));
+        metrics.record_sent(LinkKey(1), 5, &Split::new(5));
+        metrics.close_link(LinkKey(1));
         let snapshot = metrics.snapshot(Levels::default());
-        assert!(snapshot.link(1).is_none());
+        assert!(snapshot.link(LinkKey(1)).is_none());
         assert_eq!(snapshot.energy().bytes_tx, 5);
     }
 
     #[test]
     fn a_frame_on_an_unopened_link_counts_for_the_node_only() {
         let mut metrics = Metrics::default();
-        metrics.record_sent(99, 5, &Split::new(5));
+        metrics.record_sent(LinkKey(99), 5, &Split::new(5));
         let snapshot = metrics.snapshot(Levels::default());
-        assert!(snapshot.link(99).is_none());
+        assert!(snapshot.link(LinkKey(99)).is_none());
         assert_eq!(snapshot.links().len(), 0);
         assert_eq!(snapshot.energy().frames_tx, 1);
     }
@@ -434,8 +443,8 @@ mod tests {
     #[test]
     fn counters_saturate_instead_of_wrapping() {
         let mut metrics = Metrics::default();
-        metrics.record_sent(1, usize::MAX, &Split::new(usize::MAX));
-        metrics.record_sent(1, usize::MAX, &Split::new(usize::MAX));
+        metrics.record_sent(LinkKey(1), usize::MAX, &Split::new(usize::MAX));
+        metrics.record_sent(LinkKey(1), usize::MAX, &Split::new(usize::MAX));
         metrics.record_verifies(u64::MAX);
         metrics.record_verifies(1);
         metrics.record_signs(u64::MAX);
@@ -481,12 +490,12 @@ mod tests {
                 split.assign(Category::ALL[category], bytes);
             }
             let mut metrics = Metrics::default();
-            metrics.open_link(1);
-            metrics.record_sent(1, len, &split);
+            metrics.open_link(LinkKey(1));
+            metrics.record_sent(LinkKey(1), len, &split);
             let snapshot = metrics.snapshot(Levels::default());
             let sum: u64 = Category::ALL.iter().map(|c| snapshot.node().bytes(*c)).sum();
             prop_assert_eq!(sum, snapshot.energy().bytes_tx);
-            let link = snapshot.link(1).expect("ouvert");
+            let link = snapshot.link(LinkKey(1)).expect("ouvert");
             let link_sum: u64 = Category::ALL.iter().map(|c| link.bytes(*c)).sum();
             prop_assert_eq!(link_sum, snapshot.energy().bytes_tx);
         }
