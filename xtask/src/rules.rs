@@ -5,7 +5,7 @@ use crate::calls::{self, Finding};
 use crate::metadata::{Dependency, Kind, Member, Workspace};
 
 /// Crates du cœur (docs/ARCHITECTURE.md §4.1).
-pub(crate) const CORE: [&str; 10] = [
+pub(crate) const CORE: [&str; 11] = [
     "mx-core",
     "mx-ports",
     "mx-crypto",
@@ -15,6 +15,7 @@ pub(crate) const CORE: [&str; 10] = [
     "mx-sched",
     "mx-custody",
     "mx-sync",
+    "mx-metrics",
     "mx-engine",
 ];
 
@@ -43,7 +44,7 @@ pub(crate) const NON_CORE: [&str; 9] = [
 /// Liste blanche des dépendances directes normales, internes et externes : exactement la
 /// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune
 /// dépendance : il ajoute sa ligne quand il déclare la première.
-const WHITELIST: [(&str, &[&str]); 10] = [
+const WHITELIST: [(&str, &[&str]); 11] = [
     ("mx-core", &["minicbor", "thiserror"]),
     ("mx-ports", &["mx-core", "thiserror"]),
     (
@@ -59,6 +60,7 @@ const WHITELIST: [(&str, &[&str]); 10] = [
     ("mx-sched", &["mx-core", "mx-ports", "thiserror"]),
     ("mx-custody", &["mx-core", "mx-ports", "thiserror"]),
     ("mx-sync", &["mx-core", "mx-ports", "sha2"]),
+    ("mx-metrics", &[]),
     (
         "mx-engine",
         &[
@@ -71,6 +73,7 @@ const WHITELIST: [(&str, &[&str]); 10] = [
             "mx-sched",
             "mx-custody",
             "mx-sync",
+            "mx-metrics",
             "thiserror",
         ],
     ),
@@ -249,7 +252,7 @@ mod tests {
 
     #[test]
     fn whitelist_is_d035_plus_the_journal_merge_sync_and_engine_rows() {
-        let d035: [(&str, &str); 10] = [
+        let d035: [(&str, &str); 11] = [
             ("mx-core", "minicbor thiserror"),
             ("mx-ports", "mx-core thiserror"),
             ("mx-crypto", "mx-core mx-ports sha2 ed25519-dalek thiserror"),
@@ -259,9 +262,10 @@ mod tests {
             ("mx-sched", "mx-core mx-ports thiserror"),
             ("mx-custody", "mx-core mx-ports thiserror"),
             ("mx-sync", "mx-core mx-ports sha2"),
+            ("mx-metrics", ""),
             (
                 "mx-engine",
-                "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync thiserror",
+                "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync mx-metrics thiserror",
             ),
         ];
         let actual: Vec<(&str, String)> = WHITELIST

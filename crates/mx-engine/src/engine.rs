@@ -13,11 +13,12 @@ use mx_core::{
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
     author_fingerprint, envelope_digest, open_wire_limited, seal_verified, sign_custody_ack,
-    verify_custody_ack, BatchResolveError, EnvelopeDigest, MissingRefs, OpenError, ResolveError,
-    SealError, WireOpenError, WireOpened,
+    verify_custody_ack, BatchResolveError, CustodyVerifyError, EnvelopeDigest, MissingRefs,
+    OpenError, ResolveError, SealError, WireOpenError, WireOpened,
 };
 use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
+use mx_metrics::{wide, Levels, LinkKey, Metrics, RejectReason, Snapshot};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing,
     ReconcileError, Reconciler, Scheduler, Signer, Store, StoreError,
@@ -37,6 +38,7 @@ use crate::frame::{
     MAX_REQUEST_REFS,
 };
 use crate::merge::{is_merged, Merged};
+use crate::metrics::{split_frame, verify_calls};
 use crate::names::NameTable;
 use crate::parents::{
     frame_priority, AnswerQueue, ParentRequest, ParentRequestEmission, PushOutcome,
@@ -598,6 +600,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     pending_faults: Vec<ClockFault>,
     reconciler: R,
     syncs: SyncSchedule,
+    metrics: Metrics,
 }
 
 /// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
@@ -755,6 +758,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             pending_faults: Vec::new(),
             reconciler: RangeReconciler::default(),
             syncs: SyncSchedule::default(),
+            metrics: Metrics::default(),
         }
     }
 }
@@ -805,6 +809,7 @@ impl<
             pending_faults: self.pending_faults,
             reconciler,
             syncs: self.syncs,
+            metrics: self.metrics,
         }
     }
 
@@ -851,8 +856,20 @@ impl<
     /// d'un lien ou des réémissions de garde différées attendent la fenêtre de `Tick`
     /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
     /// ses relances. `None` quand rien n'attend.
+    ///
+    /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
+    /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
+    /// dérivé du monotone, et l'échéance est rendue décalée de l'écart entre les deux. Hors
+    /// *holdover* la valeur est celle du temps physique, inchangée. Un instant immédiat reste
+    /// échu et jamais négatif. Si l'horloge murale saute ou dérive ensuite, la valeur n'en sait
+    /// rien : le prochain événement daté la recalcule.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
+        self.physical_deadline()
+            .map(|deadline| self.guard.to_wall(deadline))
+    }
+
+    fn physical_deadline(&self) -> Option<UnixMillis> {
         let custody = self
             .custody
             .next_retransmit_deadline()
@@ -944,6 +961,25 @@ impl<
         self.custody.is_k_unreachable()
     }
 
+    /// Instantané des compteurs du nœud : octets et trames comptés à l'émission
+    /// effective de chaque `Action::Send`, appels `verify_strict` et signatures réellement faits,
+    /// rejets par motif, réémissions de garde et de demandes de parents, et les niveaux et
+    /// compteurs déjà exposés par le moteur. Ni horloge ni export.
+    #[must_use]
+    pub fn metrics(&self) -> Snapshot {
+        let mut levels = Levels::default();
+        levels.awaiting_parents = wide(self.pending.awaiting_len());
+        levels.awaiting_references = wide(self.pending.unverified_len());
+        levels.deferred_frames = wide(self.pending.deferred_len());
+        levels.cached_states = wide(self.merged.len());
+        levels.awaiting_recalc = wide(self.merged.awaiting_len());
+        levels.abandoned = self.pending.abandoned();
+        levels.evicted = self.pending.evicted();
+        levels.answers_dropped = self.answers_dropped;
+        levels.deactivated = self.names.deactivated();
+        self.metrics.snapshot(levels)
+    }
+
     /// Traite un événement.
     ///
     /// # Errors
@@ -965,6 +1001,7 @@ impl<
             self.pending_faults.push(fault);
         }
         let mut output = self.dispatch(event)?;
+        self.record_output(&output);
         let due = core::mem::take(&mut self.pending_faults);
         output
             .actions
@@ -1062,6 +1099,23 @@ impl<
         self.guard.evidence_len()
     }
 
+    /// Point de passage unique de tout ce que le moteur émet : toute `Action::Send` sort par
+    /// `handle`, c'est donc ici, et non à la mise en file, que les octets sont comptés.
+    fn record_output(&mut self, output: &Output) {
+        for action in &output.actions {
+            if let Action::Send { to, frame } = action {
+                let split = split_frame(frame, &self.names);
+                self.metrics
+                    .record_sent(LinkKey(to.0), frame.bytes.len(), &split);
+            }
+        }
+        for ingestion in &output.ingestions {
+            if let Ingestion::Refused(refusal) = ingestion {
+                self.metrics.record_rejection(reject_reason(refusal));
+            }
+        }
+    }
+
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => self.local_write(write, now.unix),
@@ -1077,6 +1131,7 @@ impl<
             Event::Tick { now } => self.tick(now.unix),
             Event::LinkUp { link, now } => self.bring_up(link, now.unix),
             Event::LinkDown { link } => {
+                self.metrics.close_link(LinkKey(link.0));
                 self.schedulers.remove(&link);
                 self.syncs.forget(link);
                 self.close_sessions_if_gone(link);
@@ -1099,6 +1154,7 @@ impl<
     fn bring_up(&mut self, link: LinkId, now: UnixMillis) -> Result<Output, EngineError> {
         let frame =
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(link))?;
+        self.metrics.open_link(LinkKey(link.0));
         self.schedulers.insert(link, self.scheduler.clone());
         self.syncs.forget(link);
         self.bootstraps.insert(
@@ -1341,7 +1397,10 @@ impl<
     }
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
-        let (mut built, last, short) = self.plan_write(&write, now)?;
+        let mut signed = 0;
+        let planned = self.plan_write(&write, now, &mut signed);
+        self.metrics.record_signs(signed);
+        let (mut built, last, short) = planned?;
         if write.entity.cell() != RESERVED_CELL {
             let author = self.signer.public_key();
             let hlc = last.verified.op().hlc();
@@ -1459,6 +1518,7 @@ impl<
         &self,
         write: &LocalWrite,
         now: UnixMillis,
+        signed: &mut u64,
     ) -> Result<(Vec<Built>, Built, ShortNameUse), EngineError> {
         let class = write.entity.class();
         let parents = match class {
@@ -1472,14 +1532,9 @@ impl<
         let mut merges = Vec::new();
         let parents = fold_heads(parents, |group| {
             clock = clock.local_write(now)?;
-            let merge = self.build(
-                &write.entity,
-                group,
-                clock,
-                write.priority,
-                Vec::new(),
-                short,
-            )?;
+            let merge = self.build(&write.entity, group, clock, write.priority, Vec::new())?;
+            *signed = signed.saturating_add(1);
+            encode_link_body(&merge.envelope, short, self.widest_budget())?;
             let id = merge.verified.id();
             merges.push(merge);
             Ok::<_, EngineError>(id)
@@ -1491,8 +1546,9 @@ impl<
             clock,
             write.priority,
             write.payload.clone(),
-            short,
         )?;
+        *signed = signed.saturating_add(1);
+        encode_link_body(&last.envelope, short, self.widest_budget())?;
         Ok((merges, last, short))
     }
 
@@ -1503,7 +1559,6 @@ impl<
         hlc: Hlc,
         priority: Priority,
         payload: Vec<u8>,
-        short: ShortNameUse,
     ) -> Result<Built, EngineError> {
         let op = Operation::new(
             entity.clone(),
@@ -1514,7 +1569,6 @@ impl<
             payload,
         )?;
         let (envelope, verified) = seal_verified(op, &self.signer)?;
-        encode_link_body(&envelope, short, self.widest_budget())?;
         Ok(Built { verified, envelope })
     }
 
@@ -1676,7 +1730,12 @@ impl<
                 continue;
             }
             self.verifs_spent = self.verifs_spent.saturating_add(1);
-            if verify_custody_ack(&candidate, ack).is_ok() {
+            let verdict = verify_custody_ack(&candidate, ack);
+            self.metrics.record_verifies(u64::from(matches!(
+                verdict,
+                Ok(()) | Err(CustodyVerifyError::InvalidSignature)
+            )));
+            if verdict.is_ok() {
                 return Ok(Some(NodeId(candidate.0)));
             }
         }
@@ -1684,7 +1743,9 @@ impl<
     }
 
     fn enqueue_ack(&mut self, link: LinkId, prefixes: Vec<ParentPrefix>, priority: Priority) {
-        let Ok(ack) = sign_custody_ack(self.clock, prefixes, &self.signer) else {
+        let signed = sign_custody_ack(self.clock, prefixes, &self.signer);
+        self.metrics.record_signs(1);
+        let Ok(ack) = signed else {
             return;
         };
         let bytes = ack.encode();
@@ -1701,6 +1762,7 @@ impl<
         self.start_sync_all(now)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
         let due = self.pending.tick(now, &open);
+        self.metrics.record_parent_retries(wide(due.len()));
         for emission in due {
             self.enqueue_request(emission);
         }
@@ -1826,6 +1888,8 @@ impl<
                 postponed.push(send);
             }
         }
+        self.metrics
+            .record_custody_retransmits(wide(admitted.len()));
         for (send, bytes) in admitted {
             let Some(entry) = data.get(&send.op) else {
                 continue;
@@ -2191,6 +2255,7 @@ impl<
             &resolver,
             self.config.admission.max_resolution_tries.get(),
         )?;
+        self.metrics.record_verifies(verify_calls(&opened));
         if !matches!(opened, WireOpened::Unresolved(_)) {
             self.verifs_spent = self.verifs_spent.saturating_add(1);
         }
@@ -2614,6 +2679,22 @@ fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {
         hlc: op.hlc(),
         author: op.author(),
         encoded_len,
+    }
+}
+
+/// Motif fermé d'un refus : jamais le contenu d'une trame.
+fn reject_reason(refusal: &Refusal) -> RejectReason {
+    match refusal {
+        Refusal::Frame(_) | Refusal::Wire(_) => RejectReason::Frame,
+        Refusal::Unverified(_) => RejectReason::Signature,
+        Refusal::Resolve(_) | Refusal::ResolveBatch(_) => RejectReason::Resolution,
+        Refusal::UnsupportedClass(_) => RejectReason::Class,
+        Refusal::Unauthorized { .. } | Refusal::AccessDenied { .. } => RejectReason::Authorization,
+        Refusal::Clock(_) => RejectReason::Clock,
+        Refusal::Registry(_) => RejectReason::Registry,
+        Refusal::ForeignParent { .. } => RejectReason::Parents,
+        Refusal::TooManyHeads { .. } => RejectReason::Heads,
+        Refusal::Mutation(_) => RejectReason::Mutation,
     }
 }
 
