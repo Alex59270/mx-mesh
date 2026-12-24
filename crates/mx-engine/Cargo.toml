@@ -23,4 +23,5 @@ mx-crdt.workspace = true
 mx-sched.workspace = true
 mx-custody.workspace = true
 mx-sync.workspace = true
+mx-metrics.workspace = true
 thiserror.workspace = true

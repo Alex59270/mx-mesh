@@ -346,6 +346,7 @@ dependencies = [
  "mx-crypto",
  "mx-custody",
  "mx-dag",
+ "mx-metrics",
  "mx-ports",
  "mx-registry",
  "mx-sched",
