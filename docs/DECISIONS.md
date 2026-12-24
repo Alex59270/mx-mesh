@@ -4534,3 +4534,68 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : un écart irrésoluble coûte une session de plus avant que la période double ;
   sur une heure, deux nœuds dont l'un détient une opération révoquée échangent 56 messages `06`
   au lieu de 968 (test `reconcile`).
+
+## D-190 : file des messages au-delà du plafond, renvoi de la requête de session sans réponse (#400)
+
+- **Statut** : acceptée (utilisateur, 2026-12-24, issue #400) ; précise D-189 et D-183
+- **Contexte** : deux causes, prouvées sur S1 et S2 (12 graines, configuration par défaut). (A)
+  `sync_messages_per_tick` (16) faisait ignorer l'excédent d'une fenêtre de `Tick` : la session
+  s'arrêtait, S1 convergeait 0 fois sur 12 (12 sur 12 sans plafond). (B) une trame de session
+  perdue tuait la session, que la période (30 s) rouvrait de zéro ; une session avec écarts demande
+  une vingtaine de trames : S2 convergeait 3 fois sur 12 (7 sur 12 sans plafond, 12 sur 12 sans
+  perte).
+- **Décision** :
+  - **file** : le message de réconciliation reçu au-delà du plafond attend dans une file par lien
+    de `sync_messages_per_tick` messages au plus (mémoire et travail par `Tick` bornés par le même
+    plafond) ; le `Tick` suivant la vide dans sa nouvelle fenêtre, et `Engine::next_deadline` donne
+    l'instant courant tant qu'elle n'est pas vide. File pleine : le message est écarté, sans
+    réponse ni compteur. Elle est vidée à `LinkDown` et à `LinkUp` ;
+  - **renvoi** : le moteur retient, par lien, la dernière requête de session qu'il a émise (message
+    dont l'émetteur attend une réponse : rôle initiateur de la trame `06`, lu par
+    `mx_sync::is_request`, sans changement de format ni de `mx-ports`, donc valable pour `Range`,
+    `NaiveIds` et `NaiveHeads`). Une réponse du pair la libère. Sans réponse après le délai, elle
+    est renvoyée à l'identique, quatre fois au plus, le délai doublant à chaque renvoi (plafond
+    120 s), puis abandonnée. `next_deadline` annonce l'échéance. Le renvoi est limité aux sessions
+    dont le pair a déjà répondu : la première requête sans réponse reste rouverte par la période,
+    comme avant, ce qui évite d'armer une échéance à chaque ouverture de lien ;
+  - **délai** : 4 fois le temps d'aller-retour lissé (moyenne mobile `(3 x ancien + mesure) / 4`),
+    entre 2 s et 120 s, mesuré sur les seuls échanges non renvoyés (règle de Karn) ; le délai doublé
+    par un renvoi reste en vigueur jusqu'à la mesure suivante. La file du transport étant invisible
+    du moteur, le délai suit la mesure plutôt qu'une constante : à 1 kbit/s, une trame de 200 o
+    prend 1,6 s et une file de 2 048 o environ 16 s ;
+  - **doublons** : une réponse identique à celle qui vient d'être traitée est ignorée, autant de
+    fois que la requête a été renvoyée (au plus une réponse en double par renvoi) ; une autre
+    réponse est traitée. Sans cela, un renvoi inutile (réponse lente) ferait mener la session en
+    double, car `RangeReconciler::continue_session` ne contrôle que la passe et l'empreinte. Le
+    répondeur, sans état, rejoue sa réponse sans danger : l'initiateur ignore la réponse d'une
+    session remplacée (clé absente) ou d'une autre passe ; le seul coût d'un double non reconnu
+    est du trafic ;
+  - **session qui avance** : une session dont le pair a répondu et qui attend la suite n'est pas
+    remplacée à l'échéance de la période, tant que ses renvois courent ;
+  - **réponse d'une session remplacée** : une réponse n'est rapportée à la requête attendue que si
+    elle porte le même numéro de session (`mx_sync::message_session`) ; sinon le réconciliateur la
+    traite (il l'ignore) et l'attente de la session courante reste intacte ;
+  - **échéances** : elles sont datées en temps Unix, décalées par `rebase` comme les autres. Un
+    `Tick` daté avant l'envoi d'une requête la renvoie sans attendre le délai ; `next_deadline`
+    annonce toujours l'envoi plus le délai, car il ne connaît pas l'heure du prochain `Tick`. Après
+    une veille, un seul renvoi part par `Tick`.
+- **Constantes** (mesurées, `mx-sim`, 12 graines, médiane de `t_converge` et octets émis, avant
+  puis après) : S1 0/12 puis 12/12, 348 s, 193 ko ; S2 3/12 (médiane 4 986 s sur les trois) puis
+  12/12, 410 s, 451 ko. Variantes essayées : délai constant de 5 s, S1 409 s et 233 ko, S2 925 s et
+  598 ko ; constant de 20 s, S1 293 s et 190 ko, S2 2 804 s et 577 ko ; le délai mesuré est le seul
+  bon sur les deux. Renvoi aussi de la première requête (prototype) : S1 308 s et 218 ko, S2
+  972 s et 506 ko, sans gain. Quatre renvois : 3 ou 10 donnent 12/12 aussi (S2 761 s et 553 ko,
+  1 048 s et 451 ko), le bruit des graines dépasse l'écart ; plancher de 0,5 s au lieu de 2 s :
+  S2 1 435 s et 627 ko (renvois inutiles).
+- **Validation** : sur les graines 13 à 60 (48 de plus, hors des 12 de la mesure), S1 et S2
+  convergent 48 fois sur 48 : S1 médiane 308 s, maximum 431 s, 187 204 o ; S2 médiane 453 s,
+  maximum 1 122 s, 511 686 o.
+- **Alternatives écartées** : le minuteur armé quand la trame quitte l'ordonnanceur, comme LTP
+  (RFC 5326, non vérifié) : le moteur ne voit pas la file du transport, la mesure du délai
+  absorbe la file ; un délai fixe avec doublement, comme CoAP (RFC 7252, non vérifié), mesuré
+  ci-dessus ; la variation du temps d'aller-retour de TCP (RFC 6298, non vérifié), un état de plus
+  sans gain visible sur S1 et S2 ; une gigue aléatoire, inutile ici (une seule requête en vol par
+  lien) ; un renvoi par session dans `RangeReconciler` (le port n'a pas d'horloge, D-051) ; un
+  numéro d'étape dans la trame (changement de format).
+- **Conséquences** : `docs/INTEGRATION.md` décrit la file et le renvoi ; L-24 : le renvoi ne couvre
+  ni la première requête, ni la trame d'opérations qui suit la fin d'une session.

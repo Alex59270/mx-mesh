@@ -30,7 +30,7 @@ mod range;
 mod sessions;
 
 pub use config::{RangeConfig, WorkLimits, MIN_BUDGET_BYTES, MIN_WORK_UNITS};
-pub use frame::message_priority;
+pub use frame::{is_request, message_priority, message_session};
 pub use heads::NaiveHeads;
 pub use ids::NaiveIds;
 pub use range::RangeReconciler;

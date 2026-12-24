@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 61790e4a2c8b8b2b994e01f4eaacadebbc910fcfe614e3f96b0e17fe0ac7f876 # shrinks to delta = -2, tick_after_jump = false, which = 0
+cc 958791edb5d8a91dc3d02d88bfa8b9949846d8215e266612884e3868d048fc1a # shrinks to delta = 250, tick_after_jump = true, which = 4

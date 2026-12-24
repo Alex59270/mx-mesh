@@ -51,6 +51,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-21 | Au-delà du plafond de têtes d'un auteur, le refus local prime sur la convergence des branches excédentaires | faible | nouvelle (cadrage T5b) ; **acceptée** (D-177) | 5b |
 | L-22 | En mode *holdover* / diagnostic (`Action::ClockFault`), un nœud dont l'horloge reste en retard peut émettre des opérations antérieures à un horizon de révocation futur ; LoRaWAN lent (`51/115 o`) et 802.15.4 (`~104 o`) hors périmètre v1 | moyenne | nouvelle (cadrage T6) ; **acceptée v1** (D-180, D-182) | 6a, 6b |
 | L-23 | Le pilote de `NaiveHeads` ne plafonne pas les identifiants qu'il demande : un pair hostile peut le tenir occupé | faible | nouvelle (#374) ; **acceptée** (D-188), ligne de base de mesure non câblée dans `mx-engine` | 6a |
+| L-24 | Le renvoi d'une session ne couvre ni la première requête ni les opérations envoyées après la fin d'une session | faible | nouvelle (#400) ; **acceptée** (D-190) | 6a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -616,6 +617,19 @@ un nœud en production. Côté serveur, `heads_after` balaie le journal depuis l
 `WorkLimits` : une demande de têtes coûte un parcours du journal, et un pair qui en enchaîne peut
 occuper le CPU du serveur, sans plafond comme en a `Range`.
 **Statut (D-188, 2026-12-23) : acceptée.**
+
+## L-24 : le renvoi d'une session ne couvre ni la première requête ni les opérations qui la suivent (D-190)
+
+**Constat.** Le moteur renvoie la dernière requête de session sans réponse, mais seulement quand le
+pair a déjà répondu à la session : la perte de la première requête est reprise par la période
+(`sync_period`, 30 s par défaut). Les opérations que la fin d'une session fait envoyer (`to_send`)
+voyagent dans des trames d'opération sans accusé : si la dernière est perdue, la session suivante,
+une période plus tard, les renvoie. **Conséquence.** Une perte à ces deux endroits coûte une
+période, pas la session entière. Une chaîne de `state` dépendants passe à une opération par `Tick`
+(réponses aux demandes de parents plafonnées par le budget de trame, comportement antérieur) : sans
+gravité si l'hôte suit `next_deadline` ; environ 16,7 h pour 2 000 opérations si l'hôte ne
+réveille le moteur que toutes les 30 s (chiffre déduit, non mesuré). **Statut (D-190, 2026-12-24) :
+acceptée.**
 
 ---
 

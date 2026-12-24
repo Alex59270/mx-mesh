@@ -6,11 +6,12 @@ use mx_core::{Millis, NodeId, OpId, Operation, UnixMillis};
 use mx_crypto::{compress, op_id};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, LinkId, Output, ParentsRequest,
-    VerifsPerTick,
+    encode_sync_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, LinkId, Output,
+    ParentsRequest, VerifsPerTick, DEFAULT_CLOCK_JUMP_TOLERANCE,
 };
-use mx_ports::{AllowAll, Frame, Signer};
+use mx_ports::{AllowAll, Frame, Reconciler, Signer};
 use mx_store_mem::MemStore;
+use mx_sync::RangeReconciler;
 use proptest::prelude::*;
 
 use crate::skewed_host::{SimEngine, SkewedHost};
@@ -253,15 +254,66 @@ fn next_reconciliation() -> Armed {
     Armed {
         engine,
         host,
-        fired: |_, output| {
-            output.actions.iter().any(|action| match action {
-                Action::Send { frame, .. } => matches!(
-                    decode_frame(frame),
-                    Ok(FrameBody::Sync(_) | FrameBody::Composite(_))
-                ),
-                _ => false,
-            })
-        },
+        fired: |_, output| sync_sent(output),
+    }
+}
+
+fn sync_sent(output: &Output) -> bool {
+    output.actions.iter().any(|action| match action {
+        Action::Send { frame, .. } => matches!(
+            decode_frame(frame),
+            Ok(FrameBody::Sync(_) | FrameBody::Composite(_))
+        ),
+        _ => false,
+    })
+}
+
+fn resent_request() -> Armed {
+    let mut config = EngineConfig::default();
+    config.sync_period = Millis(u64::MAX);
+    let mut engine: SimEngine = Engine::with_access(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&[
+            signer(REFERENCE_SEED).public_key(),
+            signer(PEER_SEED).public_key(),
+        ]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let me = NodeId(signer(REFERENCE_SEED).public_key().0);
+    let peer = NodeId(signer(PEER_SEED).public_key().0);
+    let opened = open_link_at(&mut engine, FIRST, peer, NOW);
+    let first = opened
+        .actions
+        .iter()
+        .find_map(|action| match action {
+            Action::Send { frame, .. } => match decode_frame(frame) {
+                Ok(FrameBody::Sync(message)) => Some(message),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("une ouverture de réconciliation");
+    let reply = RangeReconciler::default()
+        .handle(&MemStore::new(), &me, &first, 400)
+        .expect("réponse")
+        .reply
+        .expect("un répondeur répond toujours");
+    let host = SkewedHost::starting_at(NOW.0);
+    engine
+        .handle(Event::FrameReceived {
+            from: FIRST,
+            peer,
+            frame: encode_sync_frame(&reply, 400).expect("tient"),
+            now: host.now(),
+        })
+        .expect("réponse du pair");
+    Armed {
+        engine,
+        host,
+        fired: |_, output| sync_sent(output),
     }
 }
 
@@ -306,7 +358,7 @@ fn served(arm: Arm, delta: i64, tick_after_jump: bool) -> Served {
     }
 }
 
-const ARMS: [(&str, Arm); 7] = [
+const ARMS: [(&str, Arm); 8] = [
     ("relances de parents", awaiting_parents),
     ("relances de références", awaiting_references),
     ("trames différées", deferred_frames),
@@ -314,6 +366,7 @@ const ARMS: [(&str, Arm); 7] = [
     ("amorçage du lien", bootstrap_retry),
     ("inactivité des noms", name_inactivity),
     ("prochaine réconciliation", next_reconciliation),
+    ("renvoi d'une requête de réconciliation", resent_request),
 ];
 
 #[test]
@@ -343,6 +396,7 @@ proptest! {
         tick_after_jump in any::<bool>(),
         which in 0..ARMS.len(),
     ) {
+        prop_assume!(!tick_after_jump || delta.unsigned_abs() > DEFAULT_CLOCK_JUMP_TOLERANCE.0);
         let (_, arm) = ARMS[which];
         prop_assert_eq!(served(arm, delta, tick_after_jump), served(arm, 0, false));
     }
@@ -424,5 +478,36 @@ proptest! {
     #[test]
     fn the_exit_gap_of_a_boot_holdover_never_moves_the_retry(late in 0_u64..86_400_000) {
         prop_assert_eq!(first_retry_after_boot(true, late), first_retry_after_boot(false, 0));
+    }
+}
+
+#[test]
+fn a_jump_within_the_tolerance_seen_by_a_tick_is_taken_for_elapsed_time() {
+    let beyond = i64::try_from(DEFAULT_CLOCK_JUMP_TOLERANCE.0).expect("petit") + 1;
+    for (label, arm) in ARMS.iter().copied().filter(|(label, _)| {
+        [
+            "amorçage du lien",
+            "relances de parents",
+            "inactivité des noms",
+        ]
+        .contains(label)
+    }) {
+        let reference = served(arm, 0, false);
+        let early = served(arm, 250, true);
+        assert_eq!(
+            early.after_ms.map(|after| after + 250),
+            reference.after_ms,
+            "{label} : le saut toléré est du temps écoulé, l'échéance arrive plus tôt de 250 ms"
+        );
+        assert_eq!(
+            served(arm, 250, false),
+            reference,
+            "{label} : sans Tick, corrigé"
+        );
+        assert_eq!(
+            served(arm, beyond, true),
+            reference,
+            "{label} : au-delà, corrigé"
+        );
     }
 }

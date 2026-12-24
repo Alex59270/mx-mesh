@@ -155,8 +155,12 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   `sync_period` sur chaque lien, au `Tick` ou à la trame qui suit l'échéance ; `next_deadline`
   ne l'annonce pas, donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`.
   `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
-  deux `Tick` (l'excédent est ignoré). Une opération qui dépasse le budget du lien n'est pas
-  envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
+  deux `Tick` : l'excédent attend dans une file du même nombre de messages par lien, que
+  `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de
+  session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
+  `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
+  Une opération qui dépasse le budget du lien n'est
+  pas envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
   d'utile alors que les ensembles diffèrent double la période du lien, jusqu'à `sync_period_max` ;
   elle revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle
   (D-189) ; une session datée après l'heure courante (heure corrigée vers le passé) est échue.

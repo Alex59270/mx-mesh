@@ -1,6 +1,6 @@
 //! Scénarios S1 (partition de 10 minutes à 1 kbit/s) et S2 (perte moyenne de 30 % en rafales) :
 //! lecture, reproductibilité par graine, perte observée, et effet du plafond de messages de
-//! réconciliation par `Tick`.
+//! réconciliation par `Tick`, convergence sur les douze graines.
 
 use std::num::NonZeroUsize;
 
@@ -83,15 +83,42 @@ fn read_until_events(text: &str) -> (&str, &str) {
 #[test]
 fn the_message_cap_override_reaches_every_node_of_the_run() {
     let default = read(S1).run(1).expect("exécution").outcome;
-    let wide = read(S1)
-        .with_sync_messages_per_tick(NonZeroUsize::new(100_000).expect("non nul"))
+    let narrow = read(S1)
+        .with_sync_messages_per_tick(NonZeroUsize::new(1).expect("non nul"))
         .run(1)
         .expect("exécution")
         .outcome;
-    assert_ne!(emitted_bytes(&default), emitted_bytes(&wide));
-    let explicit = read(&S1.replace("[engine]\n", "[engine]\nsync_messages_per_tick = 100000\n"))
-        .run(1)
-        .expect("exécution")
-        .outcome;
-    assert_eq!(emitted_bytes(&wide), emitted_bytes(&explicit));
+    assert_ne!(emitted_bytes(&default), emitted_bytes(&narrow));
+    let explicit = read(&S1.replace(
+        "[engine]
+",
+        "[engine]
+sync_messages_per_tick = 1
+",
+    ))
+    .run(1)
+    .expect("exécution")
+    .outcome;
+    assert_eq!(emitted_bytes(&narrow), emitted_bytes(&explicit));
+}
+
+fn converges_on_every_seed(text: &str) {
+    let scenario = read(text);
+    let seeds = scenario.seeds().to_vec();
+    assert_eq!(seeds.len(), 12);
+    for seed in seeds {
+        let outcome = scenario.run(seed).expect("exécution").outcome;
+        assert!(outcome.converged(), "graine {seed} : {outcome:?}");
+        assert!(outcome.t_converge.is_some(), "graine {seed}");
+    }
+}
+
+#[test]
+fn s1_converges_on_all_twelve_seeds_with_the_default_configuration() {
+    converges_on_every_seed(S1);
+}
+
+#[test]
+fn s2_converges_on_all_twelve_seeds_with_the_default_configuration() {
+    converges_on_every_seed(S2);
 }

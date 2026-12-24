@@ -63,7 +63,8 @@ pub(crate) fn open_link<
     );
 }
 
-/// Comme [`open_link`], à l'instant `now` et depuis le voisin `peer`.
+/// Comme [`open_link`], à l'instant `now` et depuis le voisin `peer` ; rend la sortie de la
+/// réception de l'empreinte, qui porte les premiers messages de réconciliation.
 pub(crate) fn open_link_at<
     S: Store,
     G: Signer,
@@ -76,7 +77,7 @@ pub(crate) fn open_link_at<
     link: LinkId,
     peer: NodeId,
     now: UnixMillis,
-) {
+) -> Output {
     let output = engine
         .handle(Event::LinkUp {
             link,
@@ -101,7 +102,7 @@ pub(crate) fn open_link_at<
             frame: frame.clone(),
             now: host(now),
         })
-        .expect("empreinte identique du voisin");
+        .expect("empreinte identique du voisin")
 }
 
 pub(crate) fn name(text: &str) -> EntityName {
