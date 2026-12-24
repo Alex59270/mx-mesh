@@ -1,0 +1,138 @@
+# S1 : partition de 10 minutes sur un lien à 1 kbit/s. Nœuds : relais (ancre du registre, n'écrit
+# pas) au milieu, a et c de part et d'autre. La partition coupe relais - c de 10 s à 610 s.
+#
+# Hôte : le moteur ne réconcilie qu'au `Tick` périodique, que l'hôte envoie toutes les
+# `sync_period_ms` (30 s, défaut du moteur) à chaque nœud qui a un lien actif ; une écriture donne
+# en plus un `Tick` au nœud qui écrit. Rien d'autre.
+#
+# Sources : docs/ARCHITECTURE.md §2 (débit de 1 kbit/s à quelques Mbit/s, trame de 200 o) ;
+# docs/recherche/reflexion-post-t3.md §3.2 (1 kbit/s : un paquet de 230 o dure 1,84 s) et §3.3
+# (coupure de 10 minutes, `obs` rafraîchies toutes les 5 s, 10 changements `state` par minute) ;
+# entretien P19 n° 1 (coupures de quelques minutes, 2 à 10 nœuds, positions à haute fréquence,
+# `Flash` pour les détections). Choix propres à ce fichier, sans source : latence de 50 ms, file
+# de service de 2 048 o (environ 16 s de débit), nombre d'entités et de nœuds (3, dont un relais),
+# charges utiles de 16 o (`state`) et 24 o (`obs`), durée de 1 h pour laisser le rattrapage
+# finir, graines 1 à 12.
+#
+# Aucune perte aléatoire dans ce fichier : les graines n'y changent que les clés ; les traces sont
+# les mêmes en structure, l'aléa multi-graines est dans S2.
+format_version = 1
+name = "S1-partition-10m-1kbps"
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+duration_ms = 3_600_000
+probe_ms = 1_000
+
+[engine]
+reconcile = true
+sync_period_ms = 30_000
+
+[[nodes]]
+name = "relais"
+
+[[nodes]]
+name = "a"
+
+[[nodes]]
+name = "c"
+
+[[links]]
+name = "a-relais"
+a = "a"
+b = "relais"
+latency_ms = 50
+forward = { rate_bps = 1_000, queue_o = 2_048 }
+backward = { rate_bps = 1_000, queue_o = 2_048 }
+
+[[links]]
+name = "relais-c"
+a = "relais"
+b = "c"
+latency_ms = 50
+forward = { rate_bps = 1_000, queue_o = 2_048 }
+backward = { rate_bps = 1_000, queue_o = 2_048 }
+
+[[events]]
+kind = "cut"
+at_ms = 10_000
+link = "relais-c"
+
+[[events]]
+kind = "write"
+at_ms = 20_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "flash"
+payload_o = 16
+
+[[events]]
+kind = "write"
+at_ms = 30_000
+node = "c"
+entity = "/t1/c42/state/track/r1"
+priority = "immediate"
+payload_o = 16
+
+[[events]]
+kind = "write"
+at_ms = 32_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 40
+every_ms = 12_000
+
+[[events]]
+kind = "write"
+at_ms = 36_000
+node = "c"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 40
+every_ms = 12_000
+
+[[events]]
+kind = "write"
+at_ms = 40_000
+node = "a"
+entity = "/t1/c42/obs/track/o1"
+priority = "routine"
+payload_o = 24
+count = 100
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 41_000
+node = "a"
+entity = "/t1/c42/obs/track/o2"
+priority = "routine"
+payload_o = 24
+count = 100
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 42_000
+node = "c"
+entity = "/t1/c42/obs/track/o3"
+priority = "routine"
+payload_o = 24
+count = 100
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 43_000
+node = "c"
+entity = "/t1/c42/obs/track/o4"
+priority = "routine"
+payload_o = 24
+count = 100
+every_ms = 5_000
+
+[[events]]
+kind = "restore"
+at_ms = 610_000
+link = "relais-c"

@@ -680,6 +680,19 @@ impl Scenario {
         })
     }
 
+    /// Fixe pour tous les nœuds le plafond de messages de réconciliation traités entre deux `Tick`,
+    /// quel que soit le réglage du fichier, y compris celui d'un nœud.
+    #[must_use]
+    pub fn with_sync_messages_per_tick(mut self, cap: NonZeroUsize) -> Self {
+        self.engine.sync_messages_per_tick = Some(cap);
+        for node in &mut self.nodes {
+            if let Some(settings) = &mut node.engine {
+                settings.sync_messages_per_tick = None;
+            }
+        }
+        self
+    }
+
     #[must_use]
     pub fn name(&self) -> &str {
         self.name.as_str()
