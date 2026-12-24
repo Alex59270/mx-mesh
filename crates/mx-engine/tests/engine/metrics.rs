@@ -27,10 +27,15 @@ const DELAY: u64 = 100;
 const LINK: LinkId = LinkId(1);
 
 fn engine() -> TestEngine {
+    engine_with(|_| {})
+}
+
+fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     let keys = [LOCAL, GUARDIAN, REFERENCE_SEED].map(|seed| signer(seed).public_key());
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
     config.parents_retry_delay = Millis(DELAY);
+    configure(&mut config);
     let policy = StaticPolicy::with_retransmit(
         signer(LOCAL).public_key(),
         [signer(GUARDIAN).public_key()],
@@ -388,4 +393,26 @@ fn a_write_that_merges_heads_signs_the_merge_operations_too() {
         2,
         "une fusion puis l'écriture"
     );
+}
+
+#[test]
+fn waiting_levels_count_every_parked_operation_and_deferred_frame() {
+    let mut engine = engine();
+    open_link(&mut engine, LINK);
+    let parent = state(1, Vec::new());
+    for offset in [2, 3] {
+        let child = state(offset, vec![op_id(&parent)]);
+        let frame = encode_envelope_frame(&sealed(&child, REFERENCE_SEED), 400).expect("tient");
+        receive(&mut engine, LINK, frame);
+    }
+    assert_eq!(snapshot(&engine).levels().awaiting_parents, 2);
+
+    let mut limited = engine_with(|config| {
+        config.admission.max_verifs_per_tick = mx_engine::VerifsPerTick::new(1);
+    });
+    open_link(&mut limited, LINK);
+    for offset in 1..=3 {
+        receive(&mut limited, LINK, obs_frame(offset));
+    }
+    assert_eq!(snapshot(&limited).levels().deferred_frames, 2);
 }

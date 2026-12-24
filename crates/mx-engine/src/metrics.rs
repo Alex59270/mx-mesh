@@ -58,8 +58,7 @@ pub(crate) fn split_frame(frame: &Frame, names: &NameTable) -> Split {
                 split.assign(category_of(tag, item, names), item.len());
                 rest = remaining;
             }
-            let accounted = frame.bytes.len().saturating_sub(rest.len());
-            if accounted < frame.bytes.len() {
+            if !rest.is_empty() {
                 split.assign(Category::Unclassified, rest.len());
             }
         }
@@ -81,7 +80,9 @@ fn category_of(tag: u8, body: &[u8], names: &NameTable) -> Category {
     }
 }
 
-/// Catégorie d'une enveloppe : `_mx` d'après le nom, sinon sa classe. Un identifiant court que
+/// Catégorie d'une enveloppe : le moteur n'émet que des unités et des preuves de lot, canoniques
+/// ou compressées (ses opérations viennent de `VerifiedOp::to_envelope`) ; un lot entier reste
+/// non classé. `_mx` d'après le nom, sinon sa classe. Un identifiant court que
 /// la table locale ne résout pas ne dit pas si le nom est sous `_mx` : la classe seule décide.
 fn envelope_category(body: &[u8], names: &NameTable) -> Category {
     let by_class = |class| match class {
@@ -107,9 +108,6 @@ fn envelope_category(body: &[u8], names: &NameTable) -> Category {
         Ok(WireEnvelope::Canonical(
             Envelope::Unit { op, .. } | Envelope::BatchProof { op, .. },
         )) => by_name(op.id()),
-        Ok(WireEnvelope::Canonical(Envelope::Batch { ops, .. })) => ops
-            .first()
-            .map_or(Category::Unclassified, |op| by_name(op.id())),
         Ok(WireEnvelope::CompressedUnit(unit)) => compressed(unit.name(), unit.class()),
         Ok(WireEnvelope::CompressedProof(proof)) => {
             compressed(proof.entry().name(), proof.entry().class())
@@ -125,9 +123,11 @@ mod tests {
     use core::num::NonZeroUsize;
 
     use mx_core::{Hlc, Millis, Operation, ParentPrefix, Priority, PublicKey};
-    use mx_crypto::{compress, name_short_id, seal, sign_custody_ack, Ed25519Signer};
+    use mx_crypto::{
+        compress, compress_short, name_short_id, seal, sign_custody_ack, Ed25519Signer,
+    };
     use mx_metrics::Category;
-    use mx_ports::{Outgoing, Scheduler, Signer};
+    use mx_ports::{Frame, Outgoing, Scheduler, Signer};
     use mx_sched::{LinkScheduler, RoutineReserve};
     use proptest::prelude::*;
 
@@ -253,8 +253,119 @@ mod tests {
                     prop_assert_eq!(snapshot.node().items(*category), 1);
                 }
                 prop_assert_eq!(snapshot.node().bytes(Category::Unclassified), 0);
+                prop_assert_eq!(snapshot.node().items(Category::Unclassified), 0);
             }
             prop_assert_eq!(frames, 1);
         }
+    }
+
+    fn counted(frame: &Frame, names: &NameTable) -> mx_metrics::Snapshot {
+        let mut metrics = mx_metrics::Metrics::default();
+        metrics.record_sent(
+            mx_metrics::LinkKey(0),
+            frame.bytes.len(),
+            &split_frame(frame, names),
+        );
+        metrics.snapshot(mx_metrics::Levels::default())
+    }
+
+    fn operation(entity: &str, seq: u64) -> Operation {
+        Operation::new(
+            entity.parse().expect("nom"),
+            Vec::new(),
+            Hlc::from_raw((1 << 16) + seq),
+            Ed25519Signer::from_seed([3; 32]).public_key(),
+            Priority::Routine,
+            vec![1],
+        )
+        .expect("sans parent")
+    }
+
+    fn envelope_frame(body: Vec<u8>) -> Frame {
+        Frame {
+            bytes: [&[mx_sched::TYPE_ENVELOPE][..], &body].concat(),
+        }
+    }
+
+    fn empty_names() -> NameTable {
+        NameTable::new(NonZeroUsize::MIN, Millis(1))
+    }
+
+    #[test]
+    fn each_form_the_engine_emits_is_classified_by_its_entity() {
+        let signer = Ed25519Signer::from_seed([3; 32]);
+        let names = empty_names();
+        let state = operation("/t1/c42/state/track/7f3a", 0);
+        let other = operation("/t1/c42/state/track/7f3b", 1);
+        let pair = [state.clone(), other];
+        let unit = seal(&state, &signer).expect("scellée");
+        let proof = mx_crypto::seal_batch_proof(&pair, 0, &signer).expect("preuve");
+        let forms = [
+            ("unité canonique", unit.encode()),
+            ("preuve canonique", proof.encode()),
+            (
+                "preuve compressée",
+                mx_crypto::compress_proof(&proof)
+                    .expect("compressible")
+                    .encode(),
+            ),
+        ];
+        for (form, body) in forms {
+            let snapshot = counted(&envelope_frame(body.clone()), &names);
+            assert_eq!(
+                snapshot.node().bytes(Category::State),
+                body.len() as u64,
+                "{form}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_short_name_is_resolved_by_the_dictionary_else_classified_by_class() {
+        let signer = Ed25519Signer::from_seed([3; 32]);
+        let mx = operation(&mx_entity(), 0);
+        let proof = mx_crypto::seal_batch_proof(&[mx.clone()], 0, &signer).expect("preuve");
+        let body = mx_crypto::compress_proof_short(&proof)
+            .expect("compressible")
+            .encode();
+        let unit = compress_short(&seal(&mx, &signer).expect("scellée"))
+            .expect("compressible")
+            .encode();
+        let mut names = empty_names();
+        for body in [&body, &unit] {
+            let snapshot = counted(&envelope_frame(body.clone()), &names);
+            assert_eq!(snapshot.node().bytes(Category::State), body.len() as u64);
+        }
+        names.learn(mx.id(), mx_core::UnixMillis(0));
+        for body in [&body, &unit] {
+            let snapshot = counted(&envelope_frame(body.clone()), &names);
+            assert_eq!(snapshot.node().bytes(Category::Mx), body.len() as u64);
+        }
+    }
+
+    #[test]
+    fn a_whole_batch_is_never_emitted_and_stays_unclassified() {
+        let signer = Ed25519Signer::from_seed([3; 32]);
+        let ops = [operation("/t1/c42/state/track/7f3a", 0)];
+        let batch = mx_crypto::seal_batch(&ops, &signer).expect("lot");
+        let compressed = mx_crypto::compress_batch(&batch).expect("compressible");
+        for body in [batch.encode(), compressed.encode()] {
+            let snapshot = counted(&envelope_frame(body.clone()), &empty_names());
+            assert_eq!(
+                snapshot.node().bytes(Category::Unclassified),
+                body.len() as u64
+            );
+        }
+    }
+
+    #[test]
+    fn a_truncated_composite_keeps_its_unreadable_rest_unclassified_and_the_sum_exact() {
+        let frame = Frame {
+            bytes: vec![mx_sched::TYPE_COMPOSITE, 1, 0, 9, 1, 2],
+        };
+        let snapshot = counted(&frame, &empty_names());
+        assert_eq!(snapshot.node().bytes(Category::Unclassified), 5);
+        assert_eq!(snapshot.node().bytes(Category::Framing), 1);
+        assert_eq!(snapshot.energy().bytes_tx, 6);
     }
 }

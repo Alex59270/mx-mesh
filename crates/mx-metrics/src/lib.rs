@@ -477,6 +477,33 @@ mod tests {
         assert_eq!(snapshot.parent_retries(), 2);
     }
 
+    #[test]
+    fn frames_items_links_and_levels_accumulate_and_are_read_back() {
+        let mut metrics = Metrics::default();
+        metrics.open_link(LinkKey(1));
+        metrics.open_link(LinkKey(2));
+        for _ in 0..2 {
+            let mut split = Split::new(20);
+            split.assign(Category::State, 5);
+            split.assign(Category::State, 5);
+            metrics.record_sent(LinkKey(2), 20, &split);
+        }
+        let levels = Levels {
+            awaiting_parents: 3,
+            cached_states: 4,
+            ..Levels::default()
+        };
+        let snapshot = metrics.snapshot(levels);
+        assert_eq!(snapshot.node().frames(), 2);
+        assert_eq!(snapshot.node().items(Category::State), 4);
+        assert_eq!(snapshot.link(LinkKey(2)).expect("ouvert").frames(), 2);
+        assert_eq!(snapshot.link(LinkKey(1)).expect("ouvert").frames(), 0);
+        assert_eq!(snapshot.link(LinkKey(3)), None);
+        assert_eq!(snapshot.links().len(), 2);
+        assert_eq!(snapshot.levels(), levels);
+        assert_eq!(snapshot.energy().frames_tx, 2);
+    }
+
     use proptest::prelude::*;
 
     proptest! {
