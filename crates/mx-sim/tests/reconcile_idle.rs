@@ -24,8 +24,10 @@ fn obs(index: u8) -> LocalWrite {
 
 #[test]
 fn periodic_reconciliation_heals_a_gap_left_by_a_lossy_link() {
-    let mut sim = Simulation::new(11, 2).expect("simulation").with_periodic_reconciliation();
-    sim.connect(0, 1, link(500)).expect("lien");
+    let mut sim = Simulation::new(11, 2)
+        .expect("simulation")
+        .with_periodic_reconciliation();
+    sim.connect(0, 1, link(200)).expect("lien");
     sim.run_until_idle().expect("empreintes");
     for index in 0..8 {
         sim.write(0, obs(index)).expect("écriture");
@@ -36,7 +38,7 @@ fn periodic_reconciliation_heals_a_gap_left_by_a_lossy_link() {
 
 #[test]
 fn an_unresolvable_gap_does_not_keep_run_until_idle_going() {
-    let setup = SimulationSetup::new(3, 2, 1);
+    let setup = SimulationSetup::new(3, 2, 1).with_fail_closed(false);
     let mut sim = Simulation::from_setup(setup)
         .expect("simulation")
         .with_periodic_reconciliation();

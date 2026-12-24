@@ -4,7 +4,7 @@
 //! Hors cœur ; non réexporté par la façade `matrix`.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::clock::NodeClock;
 
@@ -151,6 +151,8 @@ pub enum SimError {
     Custody(#[from] CustodyError),
     #[error("aucun lien entre les nœuds {from} et {to}")]
     NoSuchLink { from: usize, to: usize },
+    #[error("la réconciliation n'est pas revenue au calme en {rounds} tours")]
+    NotQuiescent { rounds: u32 },
     #[error("lien inconnu : {0:?}")]
     UnknownLink(SimLinkId),
     #[error("nom d'enrôlement refusé : {0}")]
@@ -249,8 +251,11 @@ struct Wire {
     to_node: usize,
     to_link: LinkId,
     from_node: usize,
+    pair: usize,
     link: Option<SimLink>,
 }
+
+const DEFAULT_MAX_ROUNDS: u32 = 256;
 
 /// Identifiant d'un lien entre deux nœuds, rendu par [`Simulation::connect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -277,6 +282,9 @@ struct Node {
     engine: SimEngine,
     key: PublicKey,
     clock: NodeClock,
+    sync_period: Option<Millis>,
+    sync_due: Option<u64>,
+    up_links: usize,
     published: Vec<EntityUpdate>,
     states: BTreeMap<EntityName, Vec<u8>>,
     outbound: BTreeMap<LinkId, usize>,
@@ -407,6 +415,8 @@ pub struct Simulation {
     wires: Vec<Wire>,
     pairs: Vec<Pair>,
     by_nodes: BTreeMap<(usize, usize), Vec<usize>>,
+    periodic: bool,
+    max_rounds: u32,
     trace: Vec<TraceEntry>,
 }
 
@@ -616,6 +626,9 @@ impl Simulation {
                 )),
                 key,
                 clock: NodeClock::identity(),
+                sync_period: config.reconcile.then_some(config.sync_period),
+                sync_due: None,
+                up_links: 0,
                 published: Vec::new(),
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
@@ -629,6 +642,8 @@ impl Simulation {
             wires: Vec::new(),
             pairs: Vec::new(),
             by_nodes: BTreeMap::new(),
+            periodic: false,
+            max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
         })
     }
@@ -757,6 +772,9 @@ impl Simulation {
                 engine,
                 key,
                 clock: node_clocks.remove(&index).unwrap_or_default(),
+                sync_period: config.reconcile.then_some(config.sync_period),
+                sync_due: None,
+                up_links: 0,
                 published: Vec::new(),
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
@@ -770,6 +788,8 @@ impl Simulation {
             wires: Vec::new(),
             pairs: Vec::new(),
             by_nodes: BTreeMap::new(),
+            periodic: false,
+            max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
         })
     }
@@ -893,7 +913,28 @@ impl Simulation {
     fn link_up(&mut self, node: usize, link: LinkId) -> Result<(), SimError> {
         let now = self.now;
         let at = self.host_time(node, now);
-        self.apply(node, Event::LinkUp { link, now: at })
+        self.apply(node, Event::LinkUp { link, now: at })?;
+        self.note_link(node, true);
+        Ok(())
+    }
+
+    fn note_link(&mut self, node: usize, up: bool) {
+        let now = self.now;
+        let Some(held) = self.nodes.get_mut(node) else {
+            return;
+        };
+        if up {
+            held.up_links = held.up_links.saturating_add(1);
+            if held.sync_due.is_none() {
+                let wall = held.clock.wall(now).0;
+                held.sync_due = held.sync_period.map(|period| wall.saturating_add(period.0));
+            }
+        } else {
+            held.up_links = held.up_links.saturating_sub(1);
+            if held.up_links == 0 {
+                held.sync_due = None;
+            }
+        }
     }
 
     fn pair(&self, id: SimLinkId) -> Result<Pair, SimError> {
@@ -955,7 +996,10 @@ impl Simulation {
             }
         }
         self.apply(pair.a, Event::LinkDown { link: pair.link_a })?;
-        self.apply(pair.b, Event::LinkDown { link: pair.link_b })
+        self.apply(pair.b, Event::LinkDown { link: pair.link_b })?;
+        self.note_link(pair.a, false);
+        self.note_link(pair.b, false);
+        Ok(())
     }
 
     /// Rétablit une liaison coupée entre `a` et `b` avec les mêmes identifiants de lien et de
@@ -1058,6 +1102,7 @@ impl Simulation {
             to_node: to,
             to_link,
             from_node: from,
+            pair: self.pairs.len(),
             link: Some(link),
         });
         if let Some(node) = self.nodes.get_mut(from) {
@@ -1270,30 +1315,133 @@ impl Simulation {
 
     /// Fait avancer le temps virtuel jusqu'à `until` en livrant, dans l'ordre, les trames
     /// qui arrivent au plus tard à cet instant, et en remettant un `Tick` à chaque moteur dont
-    /// l'échéance est atteinte (après les livraisons du même instant).
+    /// l'échéance est atteinte (après les livraisons du même instant), y compris, si
+    /// [`Simulation::with_periodic_reconciliation`] est actif, à l'échéance périodique de
+    /// chaque nœud qui a un lien actif.
     ///
     /// # Errors
     ///
     /// [`SimError::Engine`] si un moteur échoue.
     pub fn run_until(&mut self, until: UnixMillis) -> Result<(), SimError> {
         while let Some(at) = self.next_wake().filter(|at| at.0 <= until.0) {
-            self.step_to(at)?;
+            self.step_to(at, self.periodic)?;
         }
         self.now = UnixMillis(self.now.0.max(until.0));
         Ok(())
     }
 
+    /// Active l'échéance périodique de réconciliation : chaque nœud qui a un lien actif reçoit
+    /// un `Tick` toutes les `sync_period` de sa propre horloge murale.
+    #[must_use]
+    pub fn with_periodic_reconciliation(mut self) -> Self {
+        self.periodic = true;
+        self
+    }
+
+    /// Nombre de tours de réconciliation après lequel [`Simulation::run_until_idle`] renonce
+    /// (256 par défaut).
+    #[must_use]
+    pub fn with_max_reconcile_rounds(mut self, rounds: u32) -> Self {
+        self.max_rounds = rounds;
+        self
+    }
+
     /// Fait avancer le temps virtuel jusqu'à ce qu'aucune trame ne soit plus en vol et
     /// qu'aucun moteur n'ait d'échéance.
     ///
+    /// Avec la réconciliation périodique, il se termine après un tour calme : chaque nœud a reçu
+    /// son `Tick` périodique et les échanges qui en découlent sont finis, sans qu'aucune
+    /// opération nouvelle ait été insérée ni qu'aucune trame ait été perdue ou refusée par une
+    /// file. Un écart qui ne peut pas se résorber donne un tour calme ; un échange qui perd des
+    /// trames n'en donne pas.
+    ///
     /// # Errors
     ///
-    /// [`SimError::Engine`] si un moteur échoue.
+    /// [`SimError::Engine`] si un moteur échoue ; [`SimError::NotQuiescent`] si aucun tour n'est
+    /// calme après le nombre de tours permis.
     pub fn run_until_idle(&mut self) -> Result<(), SimError> {
-        while let Some(at) = self.next_wake() {
-            self.step_to(at)?;
+        let mut rounds = 0;
+        let mut confirmed = BTreeSet::new();
+        loop {
+            while let Some(at) = self.next_event_wake() {
+                self.step_to(at, false)?;
+            }
+            if !self.periodic || self.next_periodic().is_none() {
+                return Ok(());
+            }
+            if rounds >= self.max_rounds {
+                return Err(SimError::NotQuiescent { rounds });
+            }
+            rounds += 1;
+            let mark = self.trace.len();
+            let mut pending: BTreeSet<usize> = (0..self.nodes.len())
+                .filter(|&node| {
+                    self.nodes
+                        .get(node)
+                        .is_some_and(|held| held.sync_due.is_some())
+                })
+                .collect();
+            while !pending.is_empty() {
+                let Some(at) = self.next_wake() else { break };
+                for node in self.step_to(at, true)? {
+                    pending.remove(&node);
+                }
+            }
+            while let Some(at) = self.next_event_wake() {
+                self.step_to(at, false)?;
+            }
+            self.confirm(mark, &mut confirmed);
+            if self.all_confirmed(&confirmed) {
+                return Ok(());
+            }
         }
-        Ok(())
+    }
+
+    fn pair_of(&self, node: usize, link: LinkId) -> Option<usize> {
+        let wire = *self.nodes.get(node)?.outbound.get(&link)?;
+        self.wires.get(wire).map(|wire| wire.pair)
+    }
+
+    fn confirm(&self, mark: usize, confirmed: &mut BTreeSet<usize>) {
+        let mut seen: BTreeMap<usize, (bool, bool)> = BTreeMap::new();
+        for entry in self.trace.iter().skip(mark) {
+            match entry {
+                TraceEntry::Ingested {
+                    ingestion: Ingestion::Inserted(_),
+                    ..
+                } => {
+                    confirmed.clear();
+                    return;
+                }
+                TraceEntry::Delivered { node, link, .. } => {
+                    if let Some(pair) = self.pair_of(*node, *link) {
+                        seen.entry(pair).or_default().0 = true;
+                    }
+                }
+                TraceEntry::Lost { node, link, .. } | TraceEntry::Dropped { node, link, .. } => {
+                    if let Some(pair) = self.pair_of(*node, *link) {
+                        seen.entry(pair).or_default().1 = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        confirmed.extend(
+            seen.into_iter()
+                .filter(|(_, (delivered, bad))| *delivered && !*bad)
+                .map(|(pair, _)| pair),
+        );
+    }
+
+    fn all_confirmed(&self, confirmed: &BTreeSet<usize>) -> bool {
+        self.pairs.iter().enumerate().all(|(index, pair)| {
+            let periodic = [pair.a, pair.b].iter().any(|&node| {
+                self.nodes
+                    .get(node)
+                    .is_some_and(|held| held.sync_due.is_some())
+            });
+            !self.is_up(pair) || !periodic || confirmed.contains(&index)
+        })
     }
 
     fn next_delivery(&self) -> Option<Millis> {
@@ -1303,7 +1451,7 @@ impl Simulation {
             .min()
     }
 
-    fn next_wake(&self) -> Option<UnixMillis> {
+    fn next_event_wake(&self) -> Option<UnixMillis> {
         let delivery = self.next_delivery().map(|at| UnixMillis(at.0));
         let now = self.now;
         let deadline = self
@@ -1317,25 +1465,54 @@ impl Simulation {
         delivery.into_iter().chain(deadline).min()
     }
 
-    fn step_to(&mut self, at: UnixMillis) -> Result<(), SimError> {
-        self.now = UnixMillis(self.now.0.max(at.0));
-        self.deliver_due()?;
-        self.tick_due()
+    fn next_periodic(&self) -> Option<UnixMillis> {
+        if !self.periodic {
+            return None;
+        }
+        let now = self.now;
+        self.nodes
+            .iter()
+            .filter_map(|node| node.clock.global_for_wall(UnixMillis(node.sync_due?), now))
+            .min()
     }
 
-    fn tick_due(&mut self) -> Result<(), SimError> {
+    fn next_wake(&self) -> Option<UnixMillis> {
+        self.next_event_wake()
+            .into_iter()
+            .chain(self.next_periodic())
+            .min()
+    }
+
+    fn step_to(&mut self, at: UnixMillis, with_periodic: bool) -> Result<Vec<usize>, SimError> {
+        self.now = UnixMillis(self.now.0.max(at.0));
+        self.deliver_due()?;
+        self.tick_due(with_periodic)
+    }
+
+    fn tick_due(&mut self, with_periodic: bool) -> Result<Vec<usize>, SimError> {
         let now = self.now;
+        let mut periodic = Vec::new();
         for node in 0..self.nodes.len() {
-            let due = self.nodes.get(node).is_some_and(|held| {
-                held.engine
-                    .next_deadline()
-                    .is_some_and(|deadline| deadline.0 <= held.clock.wall(now).0)
-            });
-            if due {
+            let Some(held) = self.nodes.get_mut(node) else {
+                continue;
+            };
+            let wall = held.clock.wall(now).0;
+            let engine_due = held
+                .engine
+                .next_deadline()
+                .is_some_and(|deadline| deadline.0 <= wall);
+            let periodic_due = with_periodic && held.sync_due.is_some_and(|due| due <= wall);
+            if periodic_due {
+                held.sync_due = held
+                    .sync_period
+                    .map(|period| wall.saturating_add(period.0.max(1)));
+                periodic.push(node);
+            }
+            if engine_due || periodic_due {
                 self.tick(node)?;
             }
         }
-        Ok(())
+        Ok(periodic)
     }
 
     fn deliver_due(&mut self) -> Result<(), SimError> {
