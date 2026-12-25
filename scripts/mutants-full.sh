@@ -59,12 +59,14 @@ if [ "$dry_run" = 1 ]; then
     exit 0
 fi
 
-if [ -n "$(git status --porcelain)" ]; then
+commit=$(git rev-parse HEAD)
+# Chaque crate recopie l'arbre : il doit rester propre et sur le même commit du début à la fin.
+same_tree() { [ "$(git rev-parse HEAD)" = "$commit" ] && [ -z "$(git status --porcelain)" ]; }
+if ! same_tree; then
     echo "mutants-full : arbre modifié, le résultat ne vaudrait pour aucun commit" >&2
     exit 1
 fi
 mkdir -p "$out"
-commit=$(git rev-parse HEAD)
 if [ -f "$out/commit.txt" ] && [ "$(cat "$out/commit.txt")" != "$commit" ]; then
     echo "mutants-full : $out porte sur $(cat "$out/commit.txt"), pas sur $commit" >&2
     exit 1
@@ -79,6 +81,11 @@ for name in $packages; do
     code=0
     cargo mutants --jobs "$jobs" "$@" --output "$out/$name" --package "$name" || code=$?
     echo "$name : code $code $(date '+%F %T')" >>"$out/suivi.txt"
+    if ! same_tree; then
+        rm -rf "${out:?}/$name"
+        echo "mutants-full : arbre changé pendant $name, résultat de ce crate écarté" >&2
+        exit 1
+    fi
     # 0 : tout détecté ; 2 : survivant ; 3 : dépassement de temps. Tout autre code est une panne.
     case $code in
     0 | 2 | 3) echo "$code" >"$out/$name.fini" ;;

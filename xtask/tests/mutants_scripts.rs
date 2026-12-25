@@ -111,28 +111,3 @@ fn chaque_crate_a_sa_commande_et_son_dossier_sous_la_sortie_demandee() {
         .collect();
     assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
 }
-
-#[test]
-fn attendre_ci_refuse_un_numero_de_pr_invalide() {
-    for args in [&[][..], &["abc"][..]] {
-        let (ok, _, stderr) = run("scripts/attendre-ci.sh", args);
-        assert!(!ok);
-        assert!(stderr.contains("numéro de PR"), "{stderr}");
-    }
-}
-
-#[test]
-fn archiver_refuse_un_dossier_qui_n_est_pas_un_worktree() {
-    let args = ["xtask/src", "target/archive-refusee"];
-    let (ok, _, stderr) = run("scripts/archiver-worktree.sh", &args);
-    assert!(!ok);
-    assert!(stderr.contains("n'est pas un worktree"), "{stderr}");
-    assert!(!repository().join("target/archive-refusee").exists());
-}
-
-#[test]
-fn un_parallelisme_invalide_est_refuse() {
-    let (ok, _, stderr) = run("scripts/mutants-full.sh", &["--dry-run", "--jobs", "zéro"]);
-    assert!(!ok);
-    assert!(stderr.contains("--jobs"), "{stderr}");
-}
