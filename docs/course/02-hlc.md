@@ -25,15 +25,15 @@ Comparing two HLCs means comparing two integers: the time first, then the counte
 
 **Receive** (`receive`): we take the larger of our HLC and the received HLC, plus 1, without going below the physical time. Thus, everything we write after reading an operation is dated **after** it: the cause-and-effect order is respected.
 
-**Drift guard**: a received HLC whose time exceeds "now + 5 s" (`DEFAULT_MAX_DRIFT_MS`) is rejected. Without it, a node with a clock far ahead (or a hostile one) would win every "last write wins" merge.
+**Drift guard**: a received `obs` whose HLC exceeds "now + 10 minutes" (`DEFAULT_MAX_CLOCK_DRIFT`) is rejected. Without it, a node with a clock far ahead (or a hostile one) would win every "last write wins" merge. `state` and `_mx` operations have no such ceiling (D-137): rejecting them would keep two honest nodes from converging. For every class, a **pull ceiling** (`DEFAULT_MAX_CLOCK_PULL`, 5 s) keeps a far-ahead HLC from dragging the local clock along.
 
-Example: my HLC is `(1000 ms, 3)`, the physical time is 1000 ms, and I receive `(1002 ms, 0)`; new HLC: `(1002 ms, 1)`. If I receive `(9000 ms, 0)` at 1000 ms, the drift exceeds 5 s: rejected.
+Example: my HLC is `(1000 ms, 3)`, the physical time is 1000 ms, and I receive `(1002 ms, 0)`; new HLC: `(1002 ms, 1)`. If I receive an `obs` dated `(700000 ms, 0)` at 1000 ms, the drift exceeds 10 minutes: rejected.
 
 ## What the HLC is not
 
-**It is not proof of date.** A captured node can sign any HLC under the ceiling, including one in the past (backdating). That is why revocation uses a horizon chosen by the administrator (D-028), and why `docs/LIMITES.md` (L-4) studies long partitions, where two honest nodes can drift by more than 5 s.
+**It is not proof of date.** A captured node can sign almost any HLC, including one in the past (backdating); only `obs` have a ceiling on future dates. That is why revocation uses a horizon chosen by the administrator (D-028), and why `docs/LIMITES.md` (L-4) studies long partitions, where two honest nodes can drift by more than 5 s.
 
-The slice 2 HLC study (`docs/RESULTATS.md`, D-090) measured false rejections on 16 isolated nodes across 1 000 seeds: because **both** clocks drift, at ±20 ppm the 5 s ceiling is crossed as early as **1.45 days** (twice as fast as a single-clock estimate), with a median of **3.33%** of honest pairs rejected at 2 days and **37.08%** at 10 days. The drift rule itself stays unchanged for now and will be decided in slice 4 using these figures.
+The slice 2 HLC study (`docs/RESULTATS.md`, D-090) measured false rejections on 16 isolated nodes across 1 000 seeds: because **both** clocks drift, at ±20 ppm the 5 s ceiling is crossed as early as **1.45 days** (twice as fast as a single-clock estimate), with a median of **3.33%** of honest pairs rejected at 2 days and **37.08%** at 10 days. Slice 4 used these figures to drop the ceiling on `state` and `_mx` and to raise it to 10 minutes for `obs` (D-137).
 
 ## When the host clock itself is wrong (slice 6a)
 

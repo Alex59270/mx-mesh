@@ -4418,9 +4418,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
   500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.
 - **Précisions de pratique (fin de T6a)** : GitHub ne ferme pas une issue dont la PR est fusionnée
-  ailleurs que dans `main` (ici, vers la branche d'intégration) : l'orchestrateur ferme les issues
-  de la chaîne après la fusion de la PR vers `main` par l'utilisateur. Dans la pratique de T6a,
-  chaque PR de chaîne a en outre eu sa relecture, en plus de celle de la chaîne entière.
+  ailleurs que dans `main` : l'orchestrateur ferme chaque issue dès que l'utilisateur a fusionné sa
+  PR (la dernière, s'il y en a plusieurs) dans la branche d'intégration, sinon `xtask claim` refuse
+  l'issue suivante. Dans la pratique de T6a, chaque PR de chaîne a en outre eu sa relecture, en plus
+  de celle de la chaîne entière.
 
 ## D-187 : le garde-fou d'horloge contrôle chaque événement daté, `HostTime` les date (#378)
 
