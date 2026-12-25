@@ -35,7 +35,7 @@ pub struct NaiveIds {
 }
 
 impl NaiveIds {
-    /// `max_sessions` : nombre maximal de sessions d'initiateur ouvertes, au moins 1.
+    /// `max_sessions` : nombre maximal de sessions d'initiateur ouvertes par pair, au moins 1.
     #[must_use]
     pub fn new(max_sessions: usize) -> Self {
         Self {

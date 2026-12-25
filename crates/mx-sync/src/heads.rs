@@ -386,8 +386,8 @@ pub struct NaiveHeads {
 }
 
 impl NaiveHeads {
-    /// `max_sessions` : nombre maximal de sessions ouvertes par table (celles ouvertes par ce
-    /// pair, celles reprises à un pair), au moins 1.
+    /// `max_sessions` : nombre maximal de sessions ouvertes par pair et par table (celles
+    /// ouvertes par ce pair, celles reprises à un pair), au moins 1.
     #[must_use]
     pub fn new(max_sessions: usize) -> Self {
         Self {

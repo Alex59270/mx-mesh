@@ -193,6 +193,34 @@ fn open_sessions_are_bounded_and_the_oldest_gives_way() {
 }
 
 #[test]
+fn a_peer_never_evicts_the_session_of_another() {
+    let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
+    let mut initiator = RangeReconciler::new(RangeConfig::new().with_max_sessions(1));
+    let peers: Vec<mx_core::NodeId> = (1..=8).map(|byte| mx_core::NodeId([byte; 32])).collect();
+    let openings: Vec<SyncMessage> = peers
+        .iter()
+        .map(|peer| initiator.initiate(&store, peer, 200).expect("ouverture"))
+        .collect();
+    assert_eq!(initiator.open_sessions(), 8);
+    for (peer, opening) in peers.iter().zip(&openings) {
+        let reply = RangeReconciler::default()
+            .handle(&store, &NODE_A, opening, 200)
+            .expect("réponse")
+            .reply
+            .expect("réponse");
+        let step = initiator
+            .handle(&store, peer, &reply, 200)
+            .expect("lecture");
+        assert!(
+            step.reply.is_some(),
+            "la session du pair {peer:?} est vivante"
+        );
+    }
+    initiator.initiate(&store, &peers[0], 200).expect("seconde");
+    assert_eq!(initiator.open_sessions(), 8);
+}
+
+#[test]
 fn closing_a_peer_drops_its_sessions_and_leaves_the_others() {
     let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
     let mut initiator = RangeReconciler::default();

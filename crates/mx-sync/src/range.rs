@@ -13,7 +13,7 @@ struct Session {
 }
 
 /// Réconciliation par plages : le répondeur ne garde aucun état, l'initiateur retient une
-/// session par pair et par numéro, en nombre borné.
+/// session par pair et par numéro, en nombre borné par pair.
 #[derive(Debug)]
 pub struct RangeReconciler {
     config: RangeConfig,
