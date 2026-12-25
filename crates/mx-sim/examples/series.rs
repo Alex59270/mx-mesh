@@ -1,16 +1,37 @@
-//! Rejoue un scénario TOML sur toutes ses graines, avec le plafond `sync_messages_per_tick` du
-//! fichier puis avec un plafond non limitant, et affiche par graine puis en résumé : graines
-//! convergées, `t_converge` (médiane et maximum parmi les convergées), octets émis, trames
-//! perdues et refusées, compteurs d'énergie sommés sur les nœuds.
+//! Rejoue un scénario TOML sur toutes ses graines, pour chaque réconciliation de `MX_METHODS`
+//! (`Range,NaiveHeads` par défaut), avec le plafond `sync_messages_per_tick` du fichier puis avec
+//! un plafond non limitant. Une ligne par graine, puis une ligne par grandeur et par série
+//! (`<série> <grandeur> : médiane x p99 y`) : graines convergées, `t_converge` (non convergée =
+//! `inf`), octets émis, trames perdues et refusées, les 4 compteurs d'énergie sommés sur les
+//! nœuds, en fin d'exécution (bruts) et au premier accord (`conv_`).
+//!
+//! Avec moins de 100 graines, p99 est le maximum. La médiane est le rang `n / 2` des valeurs
+//! triées (exacte pour `n` impair, le rang supérieur pour `n` pair).
 //!
 //! `cargo run --release -p mx-sim --example series -- crates/mx-sim/scenarios/S1-partition-10m-1kbps.toml`
 
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 
-use mx_sim::scenario::Scenario;
+use mx_sim::scenario::{RunError, Scenario};
+use mx_sim::ReconcilerKind;
+
+#[path = "util/quantiles.rs"]
+mod quantiles;
+
+use quantiles::{quantiles, tail as tail_text};
 
 const UNLIMITED: usize = 100_000;
+
+struct Row {
+    converged: bool,
+    t_ms: Option<u64>,
+    emitted: u64,
+    lost: u64,
+    dropped: u64,
+    energy: [u64; 4],
+    at_convergence: Option<[u64; 4]>,
+}
 
 fn main() -> ExitCode {
     let Some(path) = std::env::args().nth(1) else {
@@ -27,60 +48,124 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let methods = std::env::var("MX_METHODS").unwrap_or_else(|_| "Range,NaiveHeads".to_owned());
     let unlimited =
         NonZeroUsize::new(UNLIMITED).map(|cap| scenario.clone().with_sync_messages_per_tick(cap));
-    for (label, series) in [
-        ("plafond du fichier", Some(scenario.clone())),
-        ("plafond 100000", unlimited),
-    ] {
-        let Some(series) = series else { continue };
-        println!("== {} : {label}", series.name());
-        if let Err(error) = report(&series) {
-            eprintln!("{error}");
-            return ExitCode::FAILURE;
+    for name in methods.split(',') {
+        let kind = match name {
+            "Range" => ReconcilerKind::Range,
+            "NaiveHeads" => ReconcilerKind::NaiveHeads,
+            "NaiveIds" => ReconcilerKind::NaiveIds,
+            _ => {
+                eprintln!("MX_METHODS : {name}");
+                return ExitCode::FAILURE;
+            }
+        };
+        for (label, series) in [
+            ("plafond du fichier", Some(scenario.clone())),
+            ("plafond 100000", unlimited.clone()),
+        ] {
+            let Some(series) = series else { continue };
+            let series = series.with_reconciler(kind);
+            let head = format!("{} {name} {label}", series.name());
+            if let Err(error) = report(&series, &head) {
+                eprintln!("{head} : {error}");
+                return ExitCode::FAILURE;
+            }
         }
     }
     ExitCode::SUCCESS
 }
 
-fn report(scenario: &Scenario) -> Result<(), mx_sim::scenario::RunError> {
-    let mut times = Vec::new();
-    let mut converged = 0_usize;
-    let mut emitted = Vec::new();
-    for &seed in scenario.seeds() {
-        let run = scenario.run(seed)?;
-        let outcome = &run.outcome;
-        let bytes: u64 = outcome.nodes.iter().map(|n| n.counts.emitted.bytes).sum();
-        let lost: u64 = outcome.nodes.iter().map(|n| n.counts.lost.frames).sum();
-        let dropped: u64 = outcome.nodes.iter().map(|n| n.counts.dropped.frames).sum();
-        let (mut tx, mut frames, mut verify, mut signs) = (0, 0, 0, 0);
-        for node in 0..outcome.nodes.len() {
-            if let Some(energy) = run.simulation.energy(node) {
-                tx += energy.bytes_tx;
-                frames += energy.frames_tx;
-                verify += energy.verify_strict;
-                signs += energy.ed25519_signs;
-            }
+fn run_one(scenario: &Scenario, seed: u64) -> Result<Row, RunError> {
+    let run = scenario.run(seed)?;
+    let outcome = &run.outcome;
+    let mut energy = [0_u64; 4];
+    for node in 0..outcome.nodes.len() {
+        if let Some(e) = run.simulation.energy(node) {
+            energy[0] += e.bytes_tx;
+            energy[1] += e.frames_tx;
+            energy[2] += e.verify_strict;
+            energy[3] += e.ed25519_signs;
         }
-        let t = outcome.t_converge.map(|t| t.0);
-        println!(
-            "seed {seed} convergée {} t_converge_ms {t:?} octets_émis {bytes} perdues {lost} refusées {dropped} \
-             énergie bytes_tx {tx} frames_tx {frames} verify_strict {verify} signs {signs}",
-            outcome.converged()
-        );
-        converged += usize::from(outcome.converged());
-        times.extend(t);
-        emitted.push(bytes);
     }
-    times.sort_unstable();
-    emitted.sort_unstable();
-    let median = |values: &[u64]| values.get(values.len() / 2).copied();
-    println!(
-        "résumé : convergées {converged}/{} t_converge_ms médiane {:?} max {:?} octets_émis médiane {:?}",
-        scenario.seeds().len(),
-        median(&times),
-        times.last(),
-        median(&emitted)
+    let at_convergence = outcome.at_convergence.as_ref().map(|at| {
+        let mut sum = [0_u64; 4];
+        for e in &at.energy {
+            sum[0] += e.bytes_tx;
+            sum[1] += e.frames_tx;
+            sum[2] += e.verify_strict;
+            sum[3] += e.ed25519_signs;
+        }
+        sum
+    });
+    Ok(Row {
+        converged: outcome.converged(),
+        t_ms: outcome.t_converge.map(|t| t.0),
+        emitted: outcome.nodes.iter().map(|n| n.counts.emitted.bytes).sum(),
+        lost: outcome.nodes.iter().map(|n| n.counts.lost.frames).sum(),
+        dropped: outcome.nodes.iter().map(|n| n.counts.dropped.frames).sum(),
+        energy,
+        at_convergence,
+    })
+}
+
+fn report(scenario: &Scenario, head: &str) -> Result<(), RunError> {
+    let mut rows = Vec::new();
+    for &seed in scenario.seeds() {
+        let row = run_one(scenario, seed)?;
+        println!(
+            "{head} graine {seed} convergee {} t_converge_ms {:?} octets_emis {} perdues {} refusees {} energie bytes_tx {} frames_tx {} verify_strict {} signs {}",
+            row.converged, row.t_ms, row.emitted, row.lost, row.dropped,
+            row.energy[0], row.energy[1], row.energy[2], row.energy[3]
+        );
+        rows.push(row);
+    }
+    let converged = rows.iter().filter(|r| r.converged).count();
+    let tail = tail_text(rows.len(), converged);
+    let (m, p) = quantiles(
+        rows.iter()
+            .map(|r| if r.converged { r.t_ms } else { None })
+            .collect(),
     );
+    println!("{head} t_converge_ms : médiane {m} p99 {p} {tail}");
+    let simple: [(&str, Vec<Option<u64>>); 7] = [
+        (
+            "octets_emis",
+            rows.iter().map(|r| Some(r.emitted)).collect(),
+        ),
+        ("perdues", rows.iter().map(|r| Some(r.lost)).collect()),
+        ("refusees", rows.iter().map(|r| Some(r.dropped)).collect()),
+        ("bytes_tx", rows.iter().map(|r| Some(r.energy[0])).collect()),
+        (
+            "frames_tx",
+            rows.iter().map(|r| Some(r.energy[1])).collect(),
+        ),
+        (
+            "verify_strict",
+            rows.iter().map(|r| Some(r.energy[2])).collect(),
+        ),
+        ("signs", rows.iter().map(|r| Some(r.energy[3])).collect()),
+    ];
+    for (label, values) in simple {
+        let (m, p) = quantiles(values);
+        println!("{head} {label} : médiane {m} p99 {p} {tail}");
+    }
+    for (index, label) in [
+        "conv_bytes_tx",
+        "conv_frames_tx",
+        "conv_verify_strict",
+        "conv_signs",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let values: Vec<Option<u64>> = rows
+            .iter()
+            .filter_map(|r| r.at_convergence.map(|e| e.get(index).copied()))
+            .collect();
+        let (m, p) = quantiles(values);
+        println!("{head} {label} : médiane {m} p99 {p} {tail}");
+    }
     Ok(())
 }

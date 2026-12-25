@@ -11,21 +11,37 @@ use mx_core::{
     CodecError, EntityName, EntityPrefix, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId,
     Operation, OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
 };
+use mx_crdt::MutationError;
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{
     decode_frame, Action, ClockFault, Engine, EngineConfig, EngineError, Event, FrameBody,
     HostTime, Ingestion, LinkId, Output,
 };
-use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer};
+use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_registry::{Registry, RegistryConfig, RegistryError, RegistryFingerprint};
-use mx_sched::TYPE_REGISTRY_FINGERPRINT;
+use mx_sched::{LinkScheduler, TYPE_REGISTRY_FINGERPRINT};
 use mx_store_mem::MemStore;
+use mx_sync::{NaiveHeads, NaiveIds};
 use mx_transport_sim::{LinkParams, LinkProfile, Random, Sent, SimLink, SplitMix64};
+
+macro_rules! on_engine {
+    ($inner:expr, $engine:ident => $body:expr) => {
+        match $inner {
+            $crate::EngineKind::AllowAll($engine) => $body,
+            $crate::EngineKind::Registry($engine) => $body,
+            $crate::EngineKind::AllowAllHeads($engine) => $body,
+            $crate::EngineKind::RegistryHeads($engine) => $body,
+            $crate::EngineKind::AllowAllIds($engine) => $body,
+            $crate::EngineKind::RegistryIds($engine) => $body,
+        }
+    };
+}
 
 pub mod clock;
 pub mod governance;
 mod metrics;
+pub mod preload;
 pub mod scenario;
 
 pub use metrics::{Direction, Flow, WireCounts};
@@ -47,97 +63,119 @@ pub struct SimEngine {
 enum EngineKind {
     AllowAll(Engine<MemStore, Ed25519Signer, AllowAll>),
     Registry(Engine<MemStore, Ed25519Signer, Registry>),
+    AllowAllHeads(
+        Engine<MemStore, Ed25519Signer, AllowAll, LinkScheduler, StaticPolicy, NaiveHeads>,
+    ),
+    RegistryHeads(
+        Engine<MemStore, Ed25519Signer, Registry, LinkScheduler, StaticPolicy, NaiveHeads>,
+    ),
+    AllowAllIds(Engine<MemStore, Ed25519Signer, AllowAll, LinkScheduler, StaticPolicy, NaiveIds>),
+    RegistryIds(Engine<MemStore, Ed25519Signer, Registry, LinkScheduler, StaticPolicy, NaiveIds>),
+}
+
+/// Réconciliation d'un moteur simulé : `Range` est celle du moteur ; les deux autres sont les
+/// lignes de base des mesures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ReconcilerKind {
+    /// `RangeReconciler`, réconciliation par plages.
+    #[default]
+    Range,
+    /// `NaiveHeads`, échange des têtes par entité.
+    NaiveHeads,
+    /// `NaiveIds`, envoi de tous les identifiants.
+    NaiveIds,
 }
 
 impl SimEngine {
-    fn allow_all(engine: Engine<MemStore, Ed25519Signer, AllowAll>) -> Self {
-        Self {
-            inner: EngineKind::AllowAll(engine),
-        }
+    fn allow_all(
+        kind: ReconcilerKind,
+        store: MemStore,
+        signer: Ed25519Signer,
+        registry: Registry,
+        config: EngineConfig,
+        policy: StaticPolicy,
+    ) -> Self {
+        let engine = Engine::with_access(store, signer, registry, config, policy, AllowAll);
+        let inner = match kind {
+            ReconcilerKind::NaiveHeads => {
+                EngineKind::AllowAllHeads(engine.with_reconciler(NaiveHeads::default()))
+            }
+            ReconcilerKind::NaiveIds => {
+                EngineKind::AllowAllIds(engine.with_reconciler(NaiveIds::default()))
+            }
+            ReconcilerKind::Range => EngineKind::AllowAll(engine),
+        };
+        Self { inner }
     }
 
-    fn registry(engine: Engine<MemStore, Ed25519Signer, Registry>) -> Self {
-        Self {
-            inner: EngineKind::Registry(engine),
-        }
+    fn registry(
+        kind: ReconcilerKind,
+        store: MemStore,
+        signer: Ed25519Signer,
+        registry: Registry,
+        config: EngineConfig,
+        policy: StaticPolicy,
+    ) -> Self {
+        let engine = Engine::new(store, signer, registry, config, policy);
+        let inner = match kind {
+            ReconcilerKind::NaiveHeads => {
+                EngineKind::RegistryHeads(engine.with_reconciler(NaiveHeads::default()))
+            }
+            ReconcilerKind::NaiveIds => {
+                EngineKind::RegistryIds(engine.with_reconciler(NaiveIds::default()))
+            }
+            ReconcilerKind::Range => EngineKind::Registry(engine),
+        };
+        Self { inner }
     }
 
     fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
-        match &mut self.inner {
-            EngineKind::AllowAll(engine) => engine.handle(event),
-            EngineKind::Registry(engine) => engine.handle(event),
-        }
+        on_engine!(&mut self.inner, engine => engine.handle(event))
     }
 
     fn next_deadline(&self) -> Option<UnixMillis> {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.next_deadline(),
-            EngineKind::Registry(engine) => engine.next_deadline(),
-        }
+        on_engine!(&self.inner, engine => engine.next_deadline())
     }
 
     #[must_use]
     pub fn store(&self) -> &MemStore {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.store(),
-            EngineKind::Registry(engine) => engine.store(),
-        }
+        on_engine!(&self.inner, engine => engine.store())
     }
 
     #[must_use]
     pub fn is_secured(&self, op: &OpId) -> bool {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.is_secured(op),
-            EngineKind::Registry(engine) => engine.is_secured(op),
-        }
+        on_engine!(&self.inner, engine => engine.is_secured(op))
     }
 
     #[must_use]
     pub fn equivocations(&self, author: &PublicKey) -> u64 {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.equivocations(author),
-            EngineKind::Registry(engine) => engine.equivocations(author),
-        }
+        on_engine!(&self.inner, engine => engine.equivocations(author))
     }
 
     #[must_use]
     pub fn clock_anomalies(&self, author: &PublicKey) -> u64 {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.clock_anomalies(author),
-            EngineKind::Registry(engine) => engine.clock_anomalies(author),
-        }
+        on_engine!(&self.inner, engine => engine.clock_anomalies(author))
     }
 
     #[must_use]
     pub fn deactivated(&self) -> u64 {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.deactivated(),
-            EngineKind::Registry(engine) => engine.deactivated(),
-        }
+        on_engine!(&self.inner, engine => engine.deactivated())
     }
 
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.awaiting_recalc(),
-            EngineKind::Registry(engine) => engine.awaiting_recalc(),
-        }
+        on_engine!(&self.inner, engine => engine.awaiting_recalc())
     }
 
     #[must_use]
     pub fn cached_states(&self) -> usize {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.cached_states(),
-            EngineKind::Registry(engine) => engine.cached_states(),
-        }
+        on_engine!(&self.inner, engine => engine.cached_states())
     }
 
     #[must_use]
     pub fn is_k_unreachable(&self) -> bool {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.is_k_unreachable(),
-            EngineKind::Registry(engine) => engine.is_k_unreachable(),
-        }
+        on_engine!(&self.inner, engine => engine.is_k_unreachable())
     }
 }
 
@@ -146,6 +184,22 @@ impl SimEngine {
 pub enum SimError {
     #[error("le nœud {0} n'existe pas")]
     NoSuchNode(usize),
+    #[error("le plan de journal préchargé cite deux fois le nœud {0}")]
+    PreloadSameNode(usize),
+    #[error("nom d'entité refusé pour l'opération préchargée {index} : {source}")]
+    PreloadEntity {
+        /// Position de l'opération dans le journal préchargé.
+        index: usize,
+        #[source]
+        source: NameError,
+    },
+    #[error("contenu refusé pour l'opération préchargée {index} : {source}")]
+    PreloadPayload {
+        /// Position de l'opération dans le journal préchargé.
+        index: usize,
+        #[source]
+        source: MutationError,
+    },
     #[error("moteur : {0}")]
     Engine(#[from] EngineError),
     #[error("registre : {0}")]
@@ -321,6 +375,8 @@ pub struct SimulationSetup {
     fail_closed: bool,
     initial_enrolments: bool,
     stale: Vec<usize>,
+    reconciler: ReconcilerKind,
+    preloaded: BTreeMap<usize, Vec<VerifiedOp>>,
 }
 
 #[derive(Debug, Clone)]
@@ -346,6 +402,8 @@ impl SimulationSetup {
             fail_closed: true,
             initial_enrolments: true,
             stale: Vec::new(),
+            reconciler: ReconcilerKind::Range,
+            preloaded: BTreeMap::new(),
         }
     }
 
@@ -408,6 +466,22 @@ impl SimulationSetup {
     #[must_use]
     pub fn with_stale(mut self, stale: &[usize]) -> Self {
         self.stale = stale.to_vec();
+        self
+    }
+
+    /// Réconciliation de tous les moteurs ; sans appel, `Range`.
+    #[must_use]
+    pub fn with_reconciler(mut self, reconciler: ReconcilerKind) -> Self {
+        self.reconciler = reconciler;
+        self
+    }
+
+    /// Opérations déjà présentes dans le journal de `node` à la construction, sans transfert ni
+    /// trame. Elles ne passent ni par la vérification ni par le moteur : à fournir vérifiées
+    /// (voir [`preload::forge`]).
+    #[must_use]
+    pub fn with_preloaded(mut self, node: usize, ops: Vec<VerifiedOp>) -> Self {
+        self.preloaded.insert(node, ops);
         self
     }
 
@@ -635,14 +709,14 @@ impl Simulation {
                 None => StaticPolicy::unsecured(),
             };
             built.push(Node {
-                engine: SimEngine::allow_all(Engine::with_access(
+                engine: SimEngine::allow_all(
+                    ReconcilerKind::Range,
                     MemStore::new(),
                     signer,
                     registry,
                     config,
                     policy,
-                    AllowAll,
-                )),
+                ),
                 key,
                 clock: NodeClock::identity(),
                 sync_period: config.reconcile.then_some(config.sync_period),
@@ -688,6 +762,8 @@ impl Simulation {
             fail_closed,
             initial_enrolments,
             stale,
+            reconciler,
+            mut preloaded,
         } = setup;
         if administrators == 0 || administrators > nodes {
             return Err(SimError::InvalidAdministrators {
@@ -769,23 +845,16 @@ impl Simulation {
                 None => StaticPolicy::unsecured(),
             };
             let config = node_configs.get(&index).copied().unwrap_or(engine_config);
+            let mut store = MemStore::new();
+            for op in preloaded.remove(&index).unwrap_or_default() {
+                store
+                    .insert(op)
+                    .map_err(|error| SimError::Engine(EngineError::Store(error)))?;
+            }
             let engine = if fail_closed {
-                SimEngine::registry(Engine::new(
-                    MemStore::new(),
-                    signer,
-                    registry,
-                    config,
-                    policy,
-                ))
+                SimEngine::registry(reconciler, store, signer, registry, config, policy)
             } else {
-                SimEngine::allow_all(Engine::with_access(
-                    MemStore::new(),
-                    signer,
-                    registry,
-                    config,
-                    policy,
-                    AllowAll,
-                ))
+                SimEngine::allow_all(reconciler, store, signer, registry, config, policy)
             };
             built.push(Node {
                 engine,

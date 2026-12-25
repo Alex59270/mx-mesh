@@ -27,6 +27,7 @@ mx-metrics.workspace = true
 mx-sched.workspace = true
 mx-custody.workspace = true
 mx-store-mem.workspace = true
+mx-sync.workspace = true
 mx-transport-sim.workspace = true
 mx-crdt.workspace = true
 serde.workspace = true

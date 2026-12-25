@@ -4,7 +4,7 @@
 //! `cargo bench -p mx-sync --bench grille` (voir `scripts/mesures-grille.sh`). Un banc et non un
 //! exemple : `VerifiedOp::assume_verified` n'est permis que dans le code de test (`check-deps`).
 //! Variables : `MX_SIZES` (10000,100000,1000000), `MX_PCTS` en pour mille (1,10,100),
-//! `MX_PROFILES` (recents,eparpilles), `MX_SHAPES` (moyenne), `MX_BUDGETS` (200), `MX_SEEDS` (5),
+//! `MX_PROFILES` (recents,eparpilles ; `uncote` : un seul pair a écrit), `MX_SHAPES` (moyenne), `MX_BUDGETS` (200), `MX_SEEDS` (5),
 //! `MX_OP_BYTES` (160), `MX_CAP_SECS` (900 : durée maximale d'une session).
 //! 160 o par opération transférée : l'enveloppe compressée d'une `obs` de 64 o (161 o, `docs/RESULTATS.md`).
 //!
@@ -57,6 +57,9 @@ impl SplitMix {
 enum Profile {
     Recent,
     Scattered,
+    /// Un seul pair a écrit pendant la coupure : les `d x N` opérations les plus récentes, contiguës,
+    /// sont toutes à A ; B n'a rien de propre.
+    OneSide,
 }
 
 impl Profile {
@@ -64,6 +67,7 @@ impl Profile {
         match self {
             Self::Recent => "recents",
             Self::Scattered => "eparpilles",
+            Self::OneSide => "uncote",
         }
     }
 }
@@ -227,6 +231,11 @@ fn gaps(universe: &Universe, profile: Profile, per_side: usize, seed: u64) -> Ga
                     push(&mut gaps, &mut side_of, rec.entity, index);
                 }
             }
+        }
+        Profile::OneSide => {
+            let mut order: Vec<usize> = (0..universe.recs.len()).collect();
+            order.sort_by_key(|&index| std::cmp::Reverse(universe.recs.get(index).map(|r| r.hlc)));
+            gaps.a = order.into_iter().take(per_side).collect();
         }
         Profile::Scattered => {
             let mut rng = SplitMix(seed ^ 0x5ca7_7e12);
@@ -521,6 +530,7 @@ fn main() {
                 let profile = match profile_name.as_str() {
                     "recents" => Profile::Recent,
                     "eparpilles" => Profile::Scattered,
+                    "uncote" => Profile::OneSide,
                     other => {
                         println!("# profil inconnu : {other}");
                         continue;
