@@ -410,6 +410,7 @@ dependencies = [
  "mx-registry",
  "mx-sched",
  "mx-store-mem",
+ "mx-sync",
  "mx-transport-sim",
  "proptest",
  "serde",

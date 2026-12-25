@@ -1,0 +1,60 @@
+# L24 : chaîne de 200 `state` dépendants sur une seule entité, écrits par `a` pendant que le lien
+# relais - c est coupé, puis rétablis. Mesure ce que L-24 déduit (une opération par `Tick` pour une
+# chaîne de `state` dépendants) : `t_converge` rapporté au nombre d'opérations de la chaîne.
+# Pas de perte, 9,6 kbit/s, mêmes réglages moteur que S2 (`Tick` de l'hôte toutes les 30 s).
+# Choix propres à ce fichier, sans source : 200 opérations, une toutes les 100 ms, charge utile de
+# 16 o, durée de 4 h, graines 1 à 5.
+format_version = 1
+name = "L24-chaine-state-200"
+seeds = [1, 2, 3, 4, 5]
+duration_ms = 14_400_000
+probe_ms = 10_000
+
+[engine]
+reconcile = true
+sync_period_ms = 30_000
+
+[[nodes]]
+name = "relais"
+
+[[nodes]]
+name = "a"
+
+[[nodes]]
+name = "c"
+
+[[links]]
+name = "a-relais"
+a = "a"
+b = "relais"
+latency_ms = 50
+forward = { rate_bps = 9_600, queue_o = 4_096 }
+backward = { rate_bps = 9_600, queue_o = 4_096 }
+
+[[links]]
+name = "relais-c"
+a = "relais"
+b = "c"
+latency_ms = 50
+forward = { rate_bps = 9_600, queue_o = 4_096 }
+backward = { rate_bps = 9_600, queue_o = 4_096 }
+
+[[events]]
+kind = "cut"
+at_ms = 500
+link = "relais-c"
+
+[[events]]
+kind = "write"
+at_ms = 1_000
+node = "a"
+entity = "/t1/c42/state/track/chaine"
+priority = "routine"
+payload_o = 16
+count = 200
+every_ms = 100
+
+[[events]]
+kind = "restore"
+at_ms = 100_000
+link = "relais-c"

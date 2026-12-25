@@ -7,7 +7,7 @@
 
 use mx_metrics::{wide, Energy, Snapshot};
 
-use crate::{EngineKind, SimEngine, SimLinkId, Simulation};
+use crate::{SimEngine, SimLinkId, Simulation};
 
 /// Trames et octets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,10 +96,7 @@ impl SimEngine {
     /// Instantané des compteurs du moteur.
     #[must_use]
     pub fn metrics(&self) -> Snapshot {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.metrics(),
-            EngineKind::Registry(engine) => engine.metrics(),
-        }
+        on_engine!(&self.inner, engine => engine.metrics())
     }
 }
 
