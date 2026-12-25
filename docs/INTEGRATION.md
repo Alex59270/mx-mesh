@@ -142,6 +142,8 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `sync_period` | 30 s | 120 s |
 | `sync_period_max` | 1 h | 1 h |
 | `sync_messages_per_tick` | 16 | 4 |
+| `sync_frames_per_tick` | 64 | 16 |
+| `sync_requests_per_tick` | 64 | 16 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -159,6 +161,10 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de
   session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
   `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
+  `sync_frames_per_tick` (trames du budget du lien, en octets de corps, par classe de priorité) et
+  `sync_requests_per_tick` (identifiants) bornent, par lien et par fenêtre de `Tick`, les opérations
+  que la réconciliation met en file d'envoi et les identifiants qu'elle demande ; le reste attend la
+  réconciliation suivante, dont la période n'est pas allongée (D-191).
   Une opération qui dépasse le budget du lien n'est
   pas envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
   d'utile alors que les ensembles diffèrent double la période du lien, jusqu'à `sync_period_max` ;
