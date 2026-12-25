@@ -6,7 +6,7 @@ use mx_ports::{
     AccessPolicy, CustodyPolicy, Outgoing, ReconcileError, Reconciler, Scheduler, Signer, Store,
     SyncMessage,
 };
-use mx_sync::{is_request, message_priority, message_session};
+use mx_sync::{is_request, message_priority, message_session, send_window};
 
 use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal};
 use crate::clock_guard::shifted;
@@ -30,6 +30,8 @@ const MIN_RESEND_DELAY: u64 = 2_000;
 const MAX_RESEND_DELAY: u64 = 120_000;
 const MAX_RESENDS: u8 = 4;
 const DELAY_PER_ROUND_TRIP: u64 = 4;
+// Identifiants écartés retenus par lien et par fenêtre ; au-delà, un descendant peut partir seul.
+const MAX_CUT_PER_WINDOW: usize = 4_096;
 
 #[derive(Debug)]
 struct Awaiting {
@@ -73,6 +75,7 @@ pub(super) struct SyncSchedule {
     window: BTreeMap<LinkId, usize>,
     sent: BTreeMap<LinkId, SentBytes>,
     requested: BTreeMap<LinkId, usize>,
+    cut: BTreeMap<LinkId, BTreeSet<OpId>>,
     deferred: BTreeMap<LinkId, VecDeque<SyncMessage>>,
 }
 
@@ -238,6 +241,7 @@ impl SyncSchedule {
         self.window.remove(&link);
         self.sent.remove(&link);
         self.requested.remove(&link);
+        self.cut.remove(&link);
         self.deferred.remove(&link);
     }
 
@@ -254,6 +258,31 @@ impl SyncSchedule {
         }
         *class = total;
         true
+    }
+
+    /// Les opérations de ce lien que la fenêtre a écartées : leurs descendants ne partent pas seuls
+    /// dans un message suivant de la même fenêtre.
+    fn cut_in_window(&self, link: LinkId) -> BTreeSet<OpId> {
+        self.cut.get(&link).cloned().unwrap_or_default()
+    }
+
+    fn remember_cut(&mut self, link: LinkId, skipped: &BTreeSet<OpId>) {
+        let known = self.cut.entry(link).or_default();
+        for id in skipped {
+            if known.len() >= MAX_CUT_PER_WINDOW {
+                break;
+            }
+            known.insert(*id);
+        }
+    }
+
+    /// Une opération a été écartée : la session reste utile, et la reprise attend la période de
+    /// base, pas celle qu'une suite de sessions vaines a pu allonger.
+    fn note_cut(&mut self, link: LinkId, base: Millis) {
+        if let Some(sync) = self.links.get_mut(&link) {
+            sync.session.useful = true;
+            sync.period = base;
+        }
     }
 
     fn admit_requests(&mut self, link: LinkId, wanted: usize, cap: usize) -> usize {
@@ -295,6 +324,7 @@ impl SyncSchedule {
         self.window.clear();
         self.sent.clear();
         self.requested.clear();
+        self.cut.clear();
     }
 }
 
@@ -336,7 +366,7 @@ impl<
             self.config.sync_period,
             self.config.sync_period_max,
         );
-        self.enqueue_sync(link, &message, now)
+        self.enqueue_sync(link, &message, now, None)
     }
 
     pub(super) fn handle_deferred_sync(
@@ -355,8 +385,9 @@ impl<
         link: LinkId,
         message: &SyncMessage,
         now: UnixMillis,
+        floor: Option<Priority>,
     ) -> Result<(), EngineError> {
-        self.queue_sync(link, message)?;
+        self.queue_sync(link, message, floor)?;
         if is_request(message)? {
             self.syncs
                 .await_reply(link, message, message_session(message)?, now);
@@ -364,8 +395,18 @@ impl<
         Ok(())
     }
 
-    fn queue_sync(&mut self, link: LinkId, message: &SyncMessage) -> Result<(), EngineError> {
-        let priority = message_priority(message)?;
+    /// Met un message de réconciliation en file. `floor` est la plus basse priorité des
+    /// opérations que le même message vient de mettre en file : le message ne passe jamais avant
+    /// elles, ce qui fait attendre la suite de la session derrière ce qu'elle a fait envoyer.
+    fn queue_sync(
+        &mut self,
+        link: LinkId,
+        message: &SyncMessage,
+        floor: Option<Priority>,
+    ) -> Result<(), EngineError> {
+        let priority = floor.map_or(message_priority(message)?, |floor| {
+            floor.min(message_priority(message).unwrap_or(floor))
+        });
         let bytes = message.bytes.get(1..).unwrap_or_default().to_vec();
         self.queue(link, Outgoing::Sync { priority, bytes }, &[]);
         Ok(())
@@ -373,7 +414,7 @@ impl<
 
     pub(super) fn resend_due(&mut self, now: UnixMillis) -> Result<(), EngineError> {
         for (link, request) in self.syncs.due_resends(now) {
-            self.queue_sync(link, &request)?;
+            self.queue_sync(link, &request, None)?;
         }
         Ok(())
     }
@@ -426,14 +467,21 @@ impl<
         }
         let differed = !step.to_send.is_empty() || !step.to_request.is_empty();
         self.syncs.note_step(from, step.reply.is_none(), differed);
+        let paced = step.to_send.len() >= send_window(self.budget_of(from));
+        let floor = self
+            .enqueue_sync_operations(from, &step.to_send)?
+            .filter(|_| paced);
         if let Some(reply) = &step.reply {
-            self.enqueue_sync(from, reply, now)?;
+            self.enqueue_sync(from, reply, now, floor)?;
         }
-        self.enqueue_sync_operations(from, &step.to_send)?;
         self.request_missing(from, &step.to_request, priority)
     }
 
-    fn enqueue_sync_operations(&mut self, link: LinkId, ids: &[OpId]) -> Result<(), EngineError> {
+    fn enqueue_sync_operations(
+        &mut self,
+        link: LinkId,
+        ids: &[OpId],
+    ) -> Result<Option<Priority>, EngineError> {
         let budget = self.budget_of(link);
         let mut held = Vec::new();
         for id in ids {
@@ -454,8 +502,8 @@ impl<
             .sync_frames_per_tick
             .get()
             .saturating_mul(budget);
-        let mut skipped = BTreeSet::new();
-        let mut queued = false;
+        let mut skipped = self.syncs.cut_in_window(link);
+        let mut lowest: Option<Priority> = None;
         let mut cut = false;
         for op in held {
             let body = if self.parent_skipped(&op, &skipped, budget)? {
@@ -477,12 +525,15 @@ impl<
             }
             let item = operation_item(&op_meta(&op, body.len()), body);
             self.queue(link, item, op.op().parents());
-            queued = true;
+            lowest = Some(lowest.map_or(op.op().priority(), |low| low.min(op.op().priority())));
         }
-        if queued || cut {
+        self.syncs.remember_cut(link, &skipped);
+        if cut {
+            self.syncs.note_cut(link, self.config.sync_period);
+        } else if lowest.is_some() {
             self.syncs.note_useful(link);
         }
-        Ok(())
+        Ok(lowest)
     }
 
     pub(super) fn close_sessions_if_gone(&mut self, link: LinkId) {

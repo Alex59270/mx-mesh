@@ -10,7 +10,7 @@ use proptest::prelude::*;
 use common::*;
 
 /// Plus de messages que cela, et la réconciliation est tenue pour sans fin.
-const MESSAGE_LIMIT: usize = 400;
+const MESSAGE_LIMIT: usize = 6_000;
 
 struct Outcome {
     messages: usize,
@@ -166,10 +166,11 @@ proptest! {
         let (set_a, set_b) = (op_set(&a), op_set(&b));
         prop_assert_eq!(outcome.a_only(), set_a.difference(&set_b).copied().collect::<BTreeSet<_>>());
         prop_assert_eq!(outcome.b_only(), set_b.difference(&set_a).copied().collect::<BTreeSet<_>>());
-        prop_assert!(outcome.largest_send <= work);
         let differing = usize::try_from(only_a + only_b).expect("petit");
+        let window = 2 * ((budget - 80) / 34).max(1);
+        prop_assert!(outcome.largest_send <= work);
         prop_assert!(
-            outcome.messages <= 80 + 8 * differing / work,
+            outcome.messages <= 100 + 3 * differing / window.min(work),
             "{} messages pour {differing} opérations, travail {work}",
             outcome.messages
         );

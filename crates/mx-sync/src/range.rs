@@ -51,20 +51,23 @@ impl RangeReconciler {
         if session.pass != message.pass || session.fp != message.fp {
             return Ok(ReconcileStep::default());
         }
+        let next = self.take_session();
         let params = Params {
-            session: message.session,
+            session: next,
             pass: message.pass,
             fp: message.fp,
             budget,
             work: self.config.work(),
+            paced: true,
         };
         let outcome = respond(store, &message.entries, &params).map_err(ReconcileError::Store)?;
         let reply = if outcome.entries.is_empty() {
-            self.next_pass(store, key, session, budget)
+            self.next_pass(store, key, session, next, budget)
                 .map_err(ReconcileError::Store)?
         } else {
+            self.advance(key, next, session);
             Some(Message {
-                session: message.session,
+                session: next,
                 role: Role::Initiator,
                 pass: message.pass,
                 fp: message.fp,
@@ -81,29 +84,49 @@ impl RangeReconciler {
         })
     }
 
+    /// Fait passer la session à l'étape suivante : un numéro neuf pour chaque message de
+    /// l'initiateur. Une réponse à une étape déjà franchie, renvoyée en double par le pair, porte
+    /// l'ancien numéro et ne correspond plus à aucune session.
+    fn advance(&mut self, key: (NodeId, u32), next: u32, session: Session) {
+        self.sessions.remove(&key);
+        self.sessions.insert((key.0, next), session);
+    }
+
+    fn take_session(&mut self) -> u32 {
+        let session = self.next_session;
+        self.next_session = self.next_session.wrapping_add(1);
+        session
+    }
+
     /// Fin d'une passe : ouvre la suivante, ou referme la session après la dernière.
     fn next_pass(
         &mut self,
         store: &dyn Store,
         key: (NodeId, u32),
         session: Session,
+        next: u32,
         budget: usize,
     ) -> Result<Option<Message>, StoreError> {
         if session.pass == Pass::Rest {
             self.sessions.remove(&key);
             return Ok(None);
         }
+        self.advance(
+            key,
+            next,
+            Session {
+                pass: Pass::Rest,
+                fp: session.fp,
+            },
+        );
         let message = opening(
             store,
             Pass::Rest,
-            key.1,
+            next,
             session.fp,
             budget,
             self.config.work(),
         )?;
-        if let Some(open) = self.sessions.get_mut(&key) {
-            open.pass = Pass::Rest;
-        }
         Ok(Some(message))
     }
 }
@@ -122,8 +145,7 @@ impl Reconciler for RangeReconciler {
         budget_bytes: usize,
     ) -> Result<SyncMessage, StoreError> {
         let budget = effective_budget(budget_bytes);
-        let session = self.next_session;
-        self.next_session = self.next_session.wrapping_add(1);
+        let session = self.take_session();
         let fp = if budget <= self.config.short_fingerprint_up_to() {
             FpLen::Short
         } else {
@@ -155,7 +177,7 @@ impl Reconciler for RangeReconciler {
         }
         let budget = effective_budget(budget_bytes);
         match message.role {
-            Role::Initiator => answer_initiator(store, &message, budget, self.config.work()),
+            Role::Initiator => answer_initiator(store, &message, budget, self.config.work(), true),
             Role::Responder => self.continue_session(store, peer, &message, budget),
         }
     }

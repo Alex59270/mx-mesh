@@ -181,7 +181,9 @@ impl Reconciler for NaiveIds {
         }
         let budget = effective_budget(budget_bytes);
         match message.role {
-            Role::Initiator => answer_initiator(store, &message, budget, WorkLimits::UNBOUNDED),
+            Role::Initiator => {
+                answer_initiator(store, &message, budget, WorkLimits::UNBOUNDED, false)
+            }
             Role::Responder => self.advance(store, peer, &message, budget),
         }
     }
