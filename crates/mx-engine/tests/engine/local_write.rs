@@ -373,7 +373,10 @@ fn a_routine_local_write_arms_next_deadline_and_coalesces_two_obs_at_tick() {
         .actions
         .iter()
         .filter_map(|action| match action {
-            Action::Send { to: LinkId(1), frame } => Some(frame),
+            Action::Send {
+                to: LinkId(1),
+                frame,
+            } => Some(frame),
             _ => None,
         })
         .collect();

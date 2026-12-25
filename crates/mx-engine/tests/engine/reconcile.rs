@@ -1028,7 +1028,10 @@ fn openings(
         }
         if answer {
             let reply_out = receive(engine, flash_message(), at(t)).expect("réponse du pair");
-            let reply_len: usize = sends(&reply_out).iter().map(|frame| frame.bytes.len()).sum();
+            let reply_len: usize = sends(&reply_out)
+                .iter()
+                .map(|frame| frame.bytes.len())
+                .sum();
             if reply_len > 0 {
                 let _ = engine
                     .handle(Event::LinkReady {

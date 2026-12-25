@@ -156,7 +156,10 @@ fn link_credit_caps_in_flight_bytes_lets_flash_jump_ahead_and_coalesces_obs() {
         })
         .expect("LinkReady");
     let frames = sent_frames(&ready);
-    assert!(!frames.is_empty(), "au moins une trame libérée par LinkReady");
+    assert!(
+        !frames.is_empty(),
+        "au moins une trame libérée par LinkReady"
+    );
     {
         let observer = Observer {
             keys: vec![signer(WRITER_SEED).public_key()],

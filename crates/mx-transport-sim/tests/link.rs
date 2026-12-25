@@ -100,8 +100,8 @@ fn the_loss_rate_follows_the_parameter_and_the_seed_fixes_the_sequence() {
 
 #[test]
 fn serialization_end_is_reported_by_next_ready_and_drain_ready() {
-    use std::num::NonZeroU64;
     use mx_transport_sim::LinkProfile;
+    use std::num::NonZeroU64;
 
     let mut rng = SplitMix64::new(1);
     let profile = LinkProfile::default()
@@ -118,7 +118,13 @@ fn serialization_end_is_reported_by_next_ready_and_drain_ready() {
     assert_eq!(link.drain_ready(Millis(1_000)), 0);
 
     // 100 o à 8 000 bit/s = 100 ms de sérialisation (livraison à 150 ms).
-    let sent = link.send(Millis(10), Frame { bytes: vec![1; 100] }, &mut rng);
+    let sent = link.send(
+        Millis(10),
+        Frame {
+            bytes: vec![1; 100],
+        },
+        &mut rng,
+    );
     assert_eq!(sent, Sent::Queued(Millis(160)));
     assert_eq!(link.next_ready(), Some(Millis(110)));
     assert_eq!(link.drain_ready(Millis(109)), 0);
@@ -126,7 +132,13 @@ fn serialization_end_is_reported_by_next_ready_and_drain_ready() {
     assert_eq!(link.next_ready(), None);
 
     // Une trame trop grande pour la file est refusée et immédiatement prête à t = now.
-    let dropped = link.send(Millis(120), Frame { bytes: vec![2; 250] }, &mut rng);
+    let dropped = link.send(
+        Millis(120),
+        Frame {
+            bytes: vec![2; 250],
+        },
+        &mut rng,
+    );
     assert_eq!(dropped, Sent::Dropped);
     assert_eq!(link.next_ready(), Some(Millis(120)));
     assert_eq!(link.drain_ready(Millis(120)), 250);
