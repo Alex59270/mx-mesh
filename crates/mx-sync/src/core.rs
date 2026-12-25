@@ -54,6 +54,10 @@ impl Work {
     fn affords(&self, units: usize) -> bool {
         units <= self.remaining
     }
+
+    fn remaining(&self) -> usize {
+        self.remaining
+    }
 }
 
 /// Le journal vu à travers une passe : les priorités de la passe, rien d'autre.
@@ -289,6 +293,8 @@ impl Responder<'_> {
                 if self.work.affords(count_of(&digest)) {
                     self.compare(lower, &digest, theirs)?;
                     self.settle(entry.upper)
+                } else if theirs.is_empty() {
+                    self.drain(lower, entry.upper, &digest)
                 } else {
                     self.answer(lower, entry.upper, &digest)
                 }
@@ -329,6 +335,35 @@ impl Responder<'_> {
         self.to_request
             .extend(theirs.iter().copied().filter(|id| !mine.contains(id)));
         Ok(())
+    }
+
+    /// Plage dont le pair a envoyé une liste vide, et que le travail restant ne permet pas de
+    /// lire en entier : rend à envoyer les premières clés que le travail permet, déclare la plage
+    /// égale jusqu'à la clé suivante, puis répond pour le reste. Chaque message avance ainsi la
+    /// borne d'au moins une clé, même quand le pair a fusionné ses listes vides sur toute la plage.
+    fn drain(
+        &mut self,
+        lower: Pos,
+        upper: Option<Pos>,
+        digest: &SyncDigest,
+    ) -> Result<Flow, StoreError> {
+        let Some(window) = self.work.remaining().checked_sub(1).filter(|w| *w > 0) else {
+            self.close()?;
+            return Ok(Flow::Closed);
+        };
+        let mut keys = self
+            .view
+            .keys_in(lower, window.saturating_add(1), &mut self.work)?;
+        let Some(next) = keys.pop() else {
+            return self.answer(lower, upper, digest);
+        };
+        let bound = Pos::from_key(&next);
+        if matches!(self.settle(Some(bound))?, Flow::Closed) {
+            return Ok(Flow::Closed);
+        }
+        self.to_send.extend(keys.iter().map(|key| key.id));
+        let rest = self.view.digest(range_of(bound, upper), &mut self.work)?;
+        self.answer(bound, upper, &rest)
     }
 
     /// Répond à une plage où les deux côtés diffèrent, ou que l'on ne peut pas comparer.
