@@ -3203,3 +3203,35 @@ Tokens, par modèle (sessions de cette machine seulement) :
 
 Limites : pas de workers d'autres fournisseurs ni d'autres machines ; 185 PR sur 207 sans jalon,
 donc pas de découpage fiable par tranche ; coût par issue non mesuré (voir `--branches`).
+
+### Fin de T6a (2026-12-25), comparée à la ligne de base
+
+Mêmes scripts. Les totaux sont cumulés depuis le début du projet.
+
+| Mesure | 23 déc. | 25 déc. |
+|---|---|---|
+| Commits sur `main` / PR fusionnées | 780 / 207 | 928 / 237 |
+| Lignes Rust / `#[test]` | 83 592 / 1 578 | 101 509 / 1 946 |
+| Issues / label `bug` / commits `fix` | 168 / 9 / 38 | 179 / 14 / 60 |
+| Médiane de taille d'une PR | 380 lignes | 407 lignes ; 914 pour les 15 PR de la chaîne #360 |
+| Délai création → fusion, médiane (p90) | 0,5 h (17 h) | 0,6 h (12,1 h) ; 0,9 h (2,3 h) pour la chaîne #360 |
+
+Tokens de sortie, cumulés (le 25 déc. vers 21 h) :
+
+| Modèle | 23 déc. | 25 déc. |
+|---|---|---|
+| Sonnet 5.5, sous-agents | 4,80 M | 7,10 M |
+| Opus 5.5, session principale | 3,23 M | 3,27 M |
+| Opus 5.5, sous-agents | 0,68 M | 0,75 M |
+| Sonnet 5.5, session principale | 0,36 M | 0,66 M |
+| Opus 5.6, session principale | 0,10 M | 0,63 M |
+| Haiku 5.5, sous-agents | 0,50 M | 0,50 M |
+| Sonnet 5.6 et Opus 5.6, sous-agents | 0 | 0,13 M |
+| Total | 9,67 M | 13,04 M |
+
+Mutation complète de fin de T6a (`main` à `10129c6`, 12 crates, deux machines, Windows et Linux) :
+2 400 mutants, 0 survivant, 1 819 détectés, 565 non compilables, 16 dépassements de temps justifiés
+(2 boucles sans fin créées par le mutant ; 14 où un test avait déjà échoué).
+
+Limites : celles de la ligne de base ; le compte ne sépare pas la T6a des autres travaux faits les
+mêmes jours. Les tailles de PR incluent tests et documentation.

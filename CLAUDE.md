@@ -46,7 +46,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    (ligne de base vs méthode, plusieurs graines, médiane et p99).
 8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR de la chaîne « prête à
    fusionner » (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
-   Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
+   Ensuite l'orchestrateur vérifie tests et clippy sur `main`, archive les résultats du worktree
+   (`sh scripts/archiver-worktree.sh`) et le supprime. Pour attendre une CI :
+   `sh scripts/attendre-ci.sh <PR> [sha]`.
 9. **Fin de tranche** : `cargo mutants` complet sur les crates du cœur (`sh scripts/mutants-full.sh`,
    `docs/agents/rust.md` §5 ; chaque PR a déjà passé `cargo mutants --in-diff` en CI), chaque mutant survivant
    devient une issue ou est justifié ; `/retro` ; mise à jour de la vulgarisation par
