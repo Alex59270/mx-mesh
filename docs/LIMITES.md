@@ -695,8 +695,8 @@ nœuds ; le coût exact n'a pas été évalué. **Statut (2026-12-25) : à tranc
 
 **Constat.** `sync_messages_per_tick`, `sync_frames_per_tick` et `sync_requests_per_tick` sont
 remis à zéro à chaque `Tick`. Dès qu'un message attend, `next_deadline` demande un `Tick`
-immédiat : un hôte qui le suit rouvre aussitôt la fenêtre. Les plafonds bornent donc la mémoire et le
-travail d'un `Tick`, pas les octets par seconde. **Risque.** Une requête de quelques octets d'un
+immédiat : un hôte qui le suit rouvre aussitôt la fenêtre. Les plafonds bornent donc la mémoire et
+le travail d'un `Tick`, pas les octets par seconde. **Risque.** Une requête de quelques octets d'un
 pair capturé fait lire le journal et renvoyer jusqu'à 6 opérations à 200 o (64 à 1 200 o) ;
 répétée, elle occupe le processeur et le lien de ce pair (une revue externe compte environ 150
 lectures d'empreinte par requête à 10 000 opérations ; chiffre non rejoué). Les autres liens
