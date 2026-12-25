@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use mx_core::{Hlc, OpId};
+use mx_ports::{Store, SyncKey};
 use mx_sim::preload::{forge, Forged, Gaps, Plan};
 use mx_sim::scenario::Scenario;
 use mx_sim::{ReconcilerKind, SimError, START};
@@ -73,7 +74,7 @@ fn the_forged_journals_hold_the_common_operations_and_each_nodes_own() {
     assert_eq!(common, relay);
     assert_eq!(a.difference(&c).count(), 3);
     assert_eq!(c.difference(&a).count(), 3);
-    assert_eq!(forged.span_ms, 26);
+    assert_eq!(forged.span, mx_core::Millis(26));
 }
 
 #[test]
@@ -112,7 +113,7 @@ fn the_same_seed_forges_the_same_journals_and_another_seed_does_not() {
 fn a_plan_with_the_same_node_twice_or_a_missing_node_is_refused() {
     assert_eq!(
         forge(1, 3, 1, &Plan::new(5, 1, Gaps::Recent, 1, 1)).err(),
-        Some(SimError::InvalidPreload)
+        Some(SimError::PreloadSameNode(1))
     );
     assert_eq!(
         forge(1, 3, 1, &Plan::new(5, 1, Gaps::Recent, 1, 3)).err(),
@@ -198,7 +199,7 @@ fn a_one_sided_gap_is_the_latest_contiguous_operations_held_by_the_first_node_on
     assert_eq!(relay.len(), 100);
     assert_eq!(a.len(), 115);
     assert_eq!(c, relay);
-    assert_eq!(forged.span_ms, 115);
+    assert_eq!(forged.span, mx_core::Millis(115));
     let own: BTreeSet<OpId> = a.difference(&c).copied().collect();
     let latest_common = hlcs(&forged, 0, &relay).into_iter().max().expect("commun");
     let own_hlcs = hlcs(&forged, 1, &own);
@@ -243,4 +244,40 @@ fn each_reconciler_kind_drives_its_own_traffic() {
     assert!(range < heads, "{range} {heads}");
     assert!(range < ids, "{range} {ids}");
     assert_ne!(heads, ids);
+}
+
+#[test]
+fn every_reconciler_starts_from_the_same_preloaded_journals() {
+    let mut starts = Vec::new();
+    for kind in [
+        ReconcilerKind::Range,
+        ReconcilerKind::NaiveHeads,
+        ReconcilerKind::NaiveIds,
+    ] {
+        let scenario =
+            Scenario::parse(&SCENARIO.replace("duration_ms = 3_600_000", "duration_ms = 51"))
+                .expect("scénario")
+                .with_reconciler(kind)
+                .with_preload(Plan::new(40, 5, Gaps::Scattered, 1, 2));
+        let run = scenario.run(4).expect("exécution");
+        assert!(
+            !run.outcome.converged(),
+            "{kind:?} : rien n'a encore circulé"
+        );
+        let journals: Vec<Vec<SyncKey>> = (0..3)
+            .map(|node| {
+                run.simulation
+                    .engine(node)
+                    .expect("nœud")
+                    .store()
+                    .sync_keys(None, usize::MAX)
+                    .expect("journal")
+            })
+            .collect();
+        starts.push(journals);
+    }
+    let lengths: Vec<usize> = starts[0].iter().map(Vec::len).collect();
+    assert_eq!(lengths, [40, 45, 45]);
+    assert_eq!(starts[0], starts[1]);
+    assert_eq!(starts[0], starts[2]);
 }

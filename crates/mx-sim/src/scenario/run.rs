@@ -176,7 +176,7 @@ impl Scenario {
         let mut origin = Millis(0);
         if let Some(plan) = &self.preload {
             let forged = preload::forge(seed, self.nodes.len(), self.administrators, plan)?;
-            origin = Millis(forged.span_ms.saturating_add(1));
+            origin = Millis(forged.span.0.saturating_add(1));
             for (node, ops) in forged.ops.into_iter().enumerate() {
                 setup = setup.with_preloaded(node, ops);
             }

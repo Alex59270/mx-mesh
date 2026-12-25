@@ -19,10 +19,10 @@ fn main() -> Result<(), String> {
     let n: usize = n.parse().map_err(|_| "N".to_owned())?;
     let loss: u16 = loss.parse().map_err(|_| "perte".to_owned())?;
     let duration: u64 = duration.parse().map_err(|_| "durée".to_owned())?;
-    let kind = if method == "H" {
-        ReconcilerKind::NaiveHeads
-    } else {
-        ReconcilerKind::Range
+    let kind = match method.as_str() {
+        "H" => ReconcilerKind::NaiveHeads,
+        "R" => ReconcilerKind::Range,
+        other => return Err(format!("méthode inconnue : {other} (H ou R)")),
     };
     let dir = "{ rate_bps = 9_600, queue_o = 4_096 }";
     let link = |name: &str, a: &str, b: &str| {

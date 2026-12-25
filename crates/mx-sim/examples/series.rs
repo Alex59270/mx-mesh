@@ -16,6 +16,11 @@ use std::process::ExitCode;
 use mx_sim::scenario::{RunError, Scenario};
 use mx_sim::ReconcilerKind;
 
+#[path = "util/quantiles.rs"]
+mod quantiles;
+
+use quantiles::{quantiles, tail as tail_text};
+
 const UNLIMITED: usize = 100_000;
 
 struct Row {
@@ -105,18 +110,6 @@ fn run_one(scenario: &Scenario, seed: u64) -> Result<Row, RunError> {
     })
 }
 
-fn quantiles(mut values: Vec<Option<u64>>) -> (String, String) {
-    values.sort_by_key(|v| v.unwrap_or(u64::MAX));
-    let n = values.len();
-    let show = |v: Option<u64>| v.map_or_else(|| "inf".to_owned(), |v| v.to_string());
-    let med = values.get(n / 2).copied().flatten();
-    let rank = (n * 99)
-        .div_ceil(100)
-        .saturating_sub(1)
-        .min(n.saturating_sub(1));
-    (show(med), show(values.get(rank).copied().flatten()))
-}
-
 fn report(scenario: &Scenario, head: &str) -> Result<(), RunError> {
     let mut rows = Vec::new();
     for &seed in scenario.seeds() {
@@ -129,10 +122,7 @@ fn report(scenario: &Scenario, head: &str) -> Result<(), RunError> {
         rows.push(row);
     }
     let converged = rows.iter().filter(|r| r.converged).count();
-    let tail = format!(
-        "(graines {}, convergees {converged}, p99 = maximum)",
-        rows.len()
-    );
+    let tail = tail_text(rows.len(), converged);
     let (m, p) = quantiles(
         rows.iter()
             .map(|r| if r.converged { r.t_ms } else { None })

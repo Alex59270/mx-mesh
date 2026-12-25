@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use mx_core::{EntityName, OpId, Priority, UnixMillis, VerifiedOp};
+use mx_core::{EntityName, Millis, OpId, Priority, UnixMillis, VerifiedOp};
 use mx_crdt::Mutation;
 use mx_ports::{LocalWrite, Store};
 use mx_transport_sim::{Random, SplitMix64};
@@ -56,13 +56,13 @@ impl Plan {
     }
 }
 
-/// Journaux forgés : `ops[nœud]` est le contenu à précharger, `span_ms` l'instant (en ms depuis
+/// Journaux forgés : `ops[nœud]` est le contenu à précharger, `span` l'instant (en ms depuis
 /// [`START`]) de la dernière écriture ; la simulation mesurée doit commencer après lui.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Forged {
     pub ops: Vec<Vec<VerifiedOp>>,
-    pub span_ms: u64,
+    pub span: Millis,
 }
 
 fn entity(index: usize) -> Result<(EntityName, bool), SimError> {
@@ -72,7 +72,9 @@ fn entity(index: usize) -> Result<(EntityName, bool), SimError> {
     } else {
         format!("/t1/c42/state/track/s{index}")
     };
-    let parsed = name.parse().map_err(|_| SimError::InvalidPreload)?;
+    let parsed: EntityName = name
+        .parse()
+        .map_err(|_| SimError::PreloadEntity(name.clone()))?;
     Ok((parsed, obs))
 }
 
@@ -128,9 +130,11 @@ fn owners(plan: &Plan, seed: u64) -> Vec<u8> {
 ///
 /// # Errors
 ///
-/// [`SimError::NoSuchNode`] si `first` ou `second` n'existe pas, [`SimError::InvalidPreload`] si
-/// `first == second` ou si un nom d'entité est refusé ; [`SimError::Engine`] si un moteur refuse
-/// une écriture.
+/// [`SimError::NoSuchNode`] si `first` ou `second` n'existe pas ; [`SimError::PreloadSameNode`] si
+/// `first == second` ; [`SimError::PreloadEntity`] si un nom d'entité est refusé ;
+/// [`SimError::PreloadPayload`] si un contenu `state` ne s'encode pas ; [`SimError::Engine`] si un
+/// moteur refuse une écriture ou si un journal ne se lit pas ; les erreurs de construction de la
+/// simulation (registre, administrateurs) remontent telles quelles.
 pub fn forge(
     seed: u64,
     nodes: usize,
@@ -143,7 +147,7 @@ pub fn forge(
         }
     }
     if plan.first == plan.second {
-        return Err(SimError::InvalidPreload);
+        return Err(SimError::PreloadSameNode(plan.first));
     }
     let mut sim = Simulation::from_setup(
         SimulationSetup::new(seed, nodes, administrators).with_fail_closed(false),
@@ -164,7 +168,7 @@ pub fn forge(
         } else {
             Mutation::Set(bytes)
                 .encode()
-                .map_err(|_| SimError::InvalidPreload)?
+                .map_err(|error| SimError::PreloadPayload(error.to_string()))?
         };
         let at = u64::try_from(index).unwrap_or(u64::MAX);
         sim.run_until(UnixMillis(START.0.saturating_add(at)))?;
@@ -220,6 +224,6 @@ pub fn forge(
     }
     Ok(Forged {
         ops: held,
-        span_ms: u64::try_from(owner.len()).unwrap_or(u64::MAX),
+        span: Millis(u64::try_from(owner.len()).unwrap_or(u64::MAX)),
     })
 }

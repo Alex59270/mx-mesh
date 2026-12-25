@@ -17,8 +17,13 @@ use std::process::ExitCode;
 
 use mx_core::Millis;
 use mx_sim::preload::{Gaps, Plan};
-use mx_sim::scenario::{RunError, Scenario};
+use mx_sim::scenario::Scenario;
 use mx_sim::ReconcilerKind;
+
+#[path = "util/quantiles.rs"]
+mod quantiles;
+
+use quantiles::{quantiles, tail};
 
 const UNLIMITED: usize = 100_000;
 
@@ -81,8 +86,8 @@ struct Row {
     after: u64,
 }
 
-fn measure(scenario: &Scenario, seed: u64) -> Result<Row, RunError> {
-    let run = scenario.run(seed)?;
+fn measure(scenario: &Scenario, seed: u64) -> Result<Row, String> {
+    let run = scenario.run(seed).map_err(|error| error.to_string())?;
     let outcome = &run.outcome;
     let mut row = Row {
         converged: outcome.t_converge.is_some(),
@@ -133,20 +138,6 @@ fn measure(scenario: &Scenario, seed: u64) -> Result<Row, RunError> {
         }
     }
     Ok(row)
-}
-
-/// Médiane (rang `n / 2`, exacte pour `n` impair) et p99 (rang le plus proche ; maximum sous 100
-/// valeurs). `None` compte comme infini : une exécution non convergée n'est jamais écartée.
-fn quantiles(mut values: Vec<Option<u64>>) -> (String, String) {
-    values.sort_by_key(|v| v.unwrap_or(u64::MAX));
-    let n = values.len();
-    let show = |v: Option<u64>| v.map_or_else(|| "inf".to_owned(), |v| v.to_string());
-    let med = values.get(n / 2).copied().flatten();
-    let rank = ((n * 99).div_ceil(100))
-        .saturating_sub(1)
-        .min(n.saturating_sub(1));
-    let p99 = values.get(rank).copied().flatten();
-    (show(med), show(p99))
 }
 
 fn main() -> ExitCode {
@@ -213,7 +204,7 @@ fn main() -> ExitCode {
                         .with_tail(Millis(tail_s * 1000));
                     let mut rows = Vec::new();
                     for chunk in ids.chunks(threads) {
-                        let results: Vec<Result<Row, RunError>> = std::thread::scope(|scope| {
+                        let results: Vec<Result<Row, String>> = std::thread::scope(|scope| {
                             let handles: Vec<_> = chunk
                                 .iter()
                                 .map(|&seed| {
@@ -224,9 +215,9 @@ fn main() -> ExitCode {
                             handles
                                 .into_iter()
                                 .map(|handle| {
-                                    handle.join().unwrap_or(Err(RunError::Sim(
-                                        mx_sim::SimError::InvalidPreload,
-                                    )))
+                                    handle.join().unwrap_or_else(|_| {
+                                        Err("panique du fil de la graine".to_owned())
+                                    })
                                 })
                                 .collect()
                         });
@@ -248,10 +239,7 @@ fn main() -> ExitCode {
                         }
                     }
                     let ok = rows.iter().filter(|r| r.converged).count();
-                    let tail = format!(
-                        "(graines {}, convergees {ok}, p99 = maximum si graines < 100)",
-                        rows.len()
-                    );
+                    let tail = tail(rows.len(), ok);
                     let (m, p) = quantiles(
                         rows.iter()
                             .map(|r| if r.converged { r.t_ms } else { None })

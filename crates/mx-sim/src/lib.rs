@@ -103,7 +103,7 @@ impl SimEngine {
             ReconcilerKind::NaiveIds => {
                 EngineKind::AllowAllIds(engine.with_reconciler(NaiveIds::default()))
             }
-            _ => EngineKind::AllowAll(engine),
+            ReconcilerKind::Range => EngineKind::AllowAll(engine),
         };
         Self { inner }
     }
@@ -124,7 +124,7 @@ impl SimEngine {
             ReconcilerKind::NaiveIds => {
                 EngineKind::RegistryIds(engine.with_reconciler(NaiveIds::default()))
             }
-            _ => EngineKind::Registry(engine),
+            ReconcilerKind::Range => EngineKind::Registry(engine),
         };
         Self { inner }
     }
@@ -183,10 +183,12 @@ impl SimEngine {
 pub enum SimError {
     #[error("le nœud {0} n'existe pas")]
     NoSuchNode(usize),
-    #[error(
-        "plan de journal préchargé invalide : deux nœuds distincts et des noms d'entité valides"
-    )]
-    InvalidPreload,
+    #[error("le plan de journal préchargé cite deux fois le nœud {0}")]
+    PreloadSameNode(usize),
+    #[error("nom d'entité refusé pour le journal préchargé : {0}")]
+    PreloadEntity(String),
+    #[error("contenu refusé pour le journal préchargé : {0}")]
+    PreloadPayload(String),
     #[error("moteur : {0}")]
     Engine(#[from] EngineError),
     #[error("registre : {0}")]
@@ -832,14 +834,12 @@ impl Simulation {
                 None => StaticPolicy::unsecured(),
             };
             let config = node_configs.get(&index).copied().unwrap_or(engine_config);
-            let store = preloaded.remove(&index).map_or_else(MemStore::new, |ops| {
-                let mut store = MemStore::new();
-                for op in ops {
-                    // Une opération déjà présente ou remplacée n'est pas une erreur du préchargement.
-                    let _ = store.insert(op);
-                }
+            let mut store = MemStore::new();
+            for op in preloaded.remove(&index).unwrap_or_default() {
                 store
-            });
+                    .insert(op)
+                    .map_err(|error| SimError::Engine(EngineError::Store(error)))?;
+            }
             let engine = if fail_closed {
                 SimEngine::registry(reconciler, store, signer, registry, config, policy)
             } else {
