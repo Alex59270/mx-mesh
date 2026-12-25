@@ -63,16 +63,52 @@ The scenarios of slice 3:
 - **captured key**: an author writes concurrent branches, the equivocation counter rises for that author, and for that author only;
 - **name load**: more entities than the dictionary holds; the inactive ones are deactivated on `Tick`, and the dictionary evicts them first.
 
-The simulated link is driven by `mx-sim`; it does not yet implement the `Transport` port. That comes in slice 6, with TOML scenarios and multi-link pairs.
+The simulated link is driven by `mx-sim`; it does not yet implement the `Transport` port.
+
+## A more realistic simulator (slice 6a)
+
+A link with a fixed delay and independent losses hides what radio links really do. Slice 6a adds to `mx-transport-sim` (D-182):
+
+- **Throughput**: a frame takes `bytes x 8 / rate` to leave. At 1 kbit/s, 200 bytes take 1.6 s.
+- **A bounded queue**: frames wait their turn. When the queue is full, the frame is refused (`Dropped`); a frame lost by the channel is `Lost`. The two are counted apart, because they do not have the same cure.
+- **Bursty losses**: a two-state channel, good and bad (Gilbert-Elliott). The state changes with a probability tied to **time**, not to the number of frames, so the length of a burst does not depend on throughput.
+- **Windows**: the link works only inside given intervals.
+- **Cross traffic**: a foreign frame takes a place in the queue at a fixed period.
+
+And to `mx-sim`:
+
+- **One clock per node**: an offset, a drift in ppm, jumps and sleeps. The wall clock suffers all of them; the monotonic time only drifts. The engine therefore sees what a real host would give it (`crates/mx-sim/src/clock.rs`, chapter 2).
+- **Scenarios in TOML**: one file describes nodes, links (one profile per direction), engine settings and dated events (cut, restore, writes). `Scenario::parse` reads it, `Scenario::run(seed)` runs it. Same file and same seed give the same trace.
+
+Two scenarios ship in `crates/mx-sim/scenarios/`, each over 12 seeds, with three nodes (a relay in the middle, `a` and `c` on each side):
+
+| File | What it plays |
+|---|---|
+| `S1-partition-10m-1kbps.toml` | a 10-minute partition of one link, links at 1 kbit/s, writes on both sides; no random loss |
+| `S2-perte-30pct-burst.toml` | links at 9.6 kbit/s with 30 % average loss in bursts (good state 6 s at 10 %, bad state 2 s at 90 %), a 400 s partition |
+
+A third file, `reference-3-noeuds.toml`, is the reference for three nodes. These scenarios found real defects: before the fix of D-190, S1 converged on 0 seeds out of 12 and S2 on 3 out of 12 with the default settings (chapter 11).
+
+## Counting what a node does: `mx-metrics`
+
+`mx-metrics` holds the counters of a node and gives the host a **snapshot**. It reads no clock and exports nothing (no JSON, no Prometheus): the host does that. The engine feeds it where things really happen (D-057):
+
+- **bytes, frames and items sent**, per link and per category (`obs`, `state`, `_mx`, reconciliation, parents request, `NameHint`, custody ack, registry fingerprint, framing). A frame is split among categories and the sum is its size;
+- **rejections** by closed reason, never a value given by a peer;
+- **resends** of custody and of parents requests, and the levels of the waiting buffers.
+
+Four raw counters form the **energy proxy** (D-152): `bytes_tx`, `frames_tx`, calls to `verify_strict` and Ed25519 signatures. They are not joules; they let two methods be compared on what costs energy on a radio node.
+
+`mx-sim` reads these counters per node and adds what only the simulated transport knows (frames `Lost` or `Dropped`, per link and direction), in `crates/mx-sim/src/metrics.rs`.
 
 ## In the code
 
 - `crates/mx-engine/src/engine.rs`: `Engine`, `Event`, `Action`, `Ingestion`, `Refusal`, `EngineConfig` (every limit is a typed value with a documented default), `local_write`, `receive`, `tick`, `admit`. `emission.rs`: choice of the form to emit. `resolver.rs`: the production `Resolver` (dictionary + registry + log). `frame.rs`: frame layer.
 - `crates/mx-sim/src/lib.rs`: `Simulation`, `write`, `enrol`, `inject`, `run_until`, `trace`. `crates/mx-transport-sim/src/lib.rs`: `SimLink`, `LinkParams`, `SplitMix64`.
-- Proofs: `crates/mx-engine/tests/engine/` (one file per behaviour: `local_write`, `receive`, `emit`, `compressed`, `registry`, `equivocation`, `inactivity`, `waiting`, `unverified`, `frame`), `crates/mx-sim/tests/{two_nodes,lost_parents,captured_key,name_eviction}.rs`.
+- Proofs: `crates/mx-engine/tests/engine/` (one file per behaviour: `local_write`, `receive`, `emit`, `compressed`, `registry`, `equivocation`, `inactivity`, `waiting`, `unverified`, `frame`), `crates/mx-sim/tests/{two_nodes,lost_parents,captured_key,name_eviction}.rs`; slice 6a: `crates/mx-sim/tests/{s1_s2,node_clock,links,metrics}.rs`, `crates/mx-metrics/src/lib.rs`.
 
 ## Going further
 
 - `docs/ARCHITECTURE.md` §4.1 (crate list and dependency rules) and §5 (the flows). `docs/PLAN.md` §1 for what the next slices add to the engine.
-- D-051 (link identifier), D-114 (scope of the engine), D-117 and D-128 (inactivity), D-118 (equivocation), D-120 (minimal simulator), D-124 (scope of use); `docs/LIMITES.md` (L-3, L-13).
+- D-051 (link identifier), D-114 (scope of the engine), D-117 and D-128 (inactivity), D-118 (equivocation), D-120 (minimal simulator), D-124 (scope of use), D-182 (realistic simulator), D-057 and D-152 (metrics and energy proxy); `docs/LIMITES.md` (L-3, L-13).
 - Slice 3 measurement (insertion speed, verification included, D-119): `docs/RESULTATS.md`, section « Tranche 3 ».

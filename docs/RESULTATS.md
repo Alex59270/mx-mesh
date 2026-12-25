@@ -2627,8 +2627,8 @@ signature : les journaux sont préchargés.
 ### Matrice : 10 000 opérations, plafond par défaut
 
 `R` = `Range`, `H` = `NaiveHeads`. « conv. » = graines convergées sur graines lancées. `t` en
-secondes, médiane / p99 (**p99 = maximum** sauf à 101 graines) ; `inf` : moins de la moitié des
-graines ont convergé. `aucune` : aucune graine n'a convergé. « ko » = octets émis, médiane (p99 pour
+secondes, médiane / p99 (**p99 = maximum** sauf à 101 graines) ; `aucune` : aucune graine n'a
+convergé. « ko » = octets émis, médiane (p99 pour
 `Range`) : la mention « (accord) » ou « (6 h) » de la cellule dit s'ils sont relevés à l'accord ou
 en fin de durée sans accord ; les valeurs « (6 h) » ne sont **pas comparables** aux valeurs «
 (accord) ». Les lignes « aucune » (sans perte) ont 3 graines, les autres 13 (101 pour le cas

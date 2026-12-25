@@ -27,5 +27,17 @@ Ce que le dépôt ajoute, et qui prime sur les skills :
   status>`, à titre d'information.
 - Remplis le gabarit `.github/pull_request_template.md` en entier ; un critère sans test
   est signalé, pas masqué.
+Avant d'ouvrir la PR, relis ton `git diff` entier avec cette liste (rejets réels) ; écris « fiche
+passée » dans le rapport. Types publics : aucun entier nu pour un identifiant, un instant ou une
+durée (erreurs comprises), `#[non_exhaustive]` si l'enum ou la struct peut grandir. Chaque
+commentaire et `# Errors` est vrai au vu du code final ; la doc dit ce que `Ok` ne garantit pas et
+un échec silencieux est dit et testé. Mutants : un test par accesseur, compteur, borne (valeur >= 2,
+deux côtés) et bras de `match` (un bras jamais atteint se retire) ; aucune boucle non bornée dans un
+test (TIMEOUT = échec en CI). Cas limites : 0, 1, plein, saturation, seuils CBOR 23/24 et 255/256 ;
+temps mural, monotone et corrigé jamais mélangés. Diff sans hors-sujet ; petit défaut voisin dans
+ton périmètre : corrige et signale. Tableau Tests : une ligne par critère, rouge vu ou raison,
+commande qui lance vraiment ces tests ; relis `git show HEAD` avant d'annoncer une correction.
+Vitesse : tests ciblés, `sh scripts/ci.sh` une fois, pas de `cargo mutants` complet ni d'attente de
+la CI, jamais de `taskkill`/`pkill` par nom.
 Fini quand : critères d'acceptation tenus, `sh scripts/ci.sh` vert, PR ouverte, résumé de
 5 lignes.

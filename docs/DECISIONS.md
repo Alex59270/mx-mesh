@@ -4417,6 +4417,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une PR et deux relectures par issue.
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
   500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.
+- **Précisions de pratique (fin de T6a)** : GitHub ne ferme pas une issue dont la PR est fusionnée
+  ailleurs que dans `main` : l'orchestrateur ferme chaque issue dès que l'utilisateur a fusionné sa
+  PR (la dernière, s'il y en a plusieurs) dans la branche d'intégration, sinon `xtask claim` refuse
+  l'issue suivante. Dans la pratique de T6a, chaque PR de chaîne a en outre eu sa relecture, en plus
+  de celle de la chaîne entière.
 
 ## D-187 : le garde-fou d'horloge contrôle chaque événement daté, `HostTime` les date (#378)
 
@@ -4602,6 +4607,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   numéro d'étape dans la trame (changement de format).
 - **Conséquences** : `docs/INTEGRATION.md` décrit la file et le renvoi ; L-24 : le renvoi ne couvre
   ni la première requête, ni la trame d'opérations qui suit la fin d'une session.
+- **Précision (2026-12-25, L-27)** : ces plafonds bornent un `Tick`, pas un débit ; un `Tick`
+  immédiat rouvre la fenêtre.
 
 ## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
 
@@ -4661,10 +4668,12 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (inutile : deux classes indépendantes).
 - **Conséquences** : `docs/INTEGRATION.md` décrit les deux plafonds ; une fenêtre pleine renvoie le
   reste à la période suivante (30 s), sans effet sur S1, S2 et le test à 2 000 opérations d'écart.
+- **Précision (2026-12-25, L-27)** : ces plafonds bornent un `Tick`, pas un débit ; un `Tick`
+  immédiat rouvre la fenêtre.
 
 ## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
 
-- **Statut** : proposée (2026-12-25, issue #414, à valider par l'utilisateur) ; corrige D-190 et
+- **Statut** : acceptée (utilisateur, 2026-12-25, issue #414) ; corrige D-190 et
   D-191, précise D-181, D-183 et D-189
 - **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
   1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond

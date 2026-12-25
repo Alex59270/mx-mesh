@@ -1,0 +1,76 @@
+format_version = 1
+name = "break-4-clock-jump-and-sleep"
+seeds = [1, 2, 3]
+duration_ms = 1_800_000
+probe_ms = 1_000
+
+[engine]
+reconcile = true
+sync_period_ms = 30_000
+
+[[nodes]]
+name = "relais"
+
+[[nodes]]
+name = "a"
+clock = { offset_ms = 0, drift_ppm = 500, jumps = [{ at_ms = 300_000, delta_ms = -300_000 }] }
+
+[[nodes]]
+name = "c"
+clock = { offset_ms = 120_000, drift_ppm = -500, jumps = [{ at_ms = 620_000, delta_ms = 600_000 }], sleeps = [{ start_ms = 660_000, end_ms = 780_000 }] }
+
+[[links]]
+name = "a-relais"
+a = "a"
+b = "relais"
+latency_ms = 50
+forward = { rate_bps = 1_000, queue_o = 2_048 }
+backward = { rate_bps = 1_000, queue_o = 2_048 }
+
+[[links]]
+name = "relais-c"
+a = "relais"
+b = "c"
+latency_ms = 50
+forward = { rate_bps = 1_000, queue_o = 2_048 }
+backward = { rate_bps = 1_000, queue_o = 2_048 }
+
+[[events]]
+kind = "cut"
+at_ms = 10_000
+link = "relais-c"
+
+[[events]]
+kind = "write"
+at_ms = 20_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 20
+every_ms = 20_000
+
+[[events]]
+kind = "write"
+at_ms = 25_000
+node = "c"
+entity = "/t1/c42/state/track/r2"
+priority = "routine"
+payload_o = 16
+count = 20
+every_ms = 20_000
+
+[[events]]
+kind = "write"
+at_ms = 35_000
+node = "c"
+entity = "/t1/c42/obs/track/o1"
+priority = "routine"
+payload_o = 24
+count = 20
+every_ms = 20_000
+
+[[events]]
+kind = "restore"
+at_ms = 610_000
+link = "relais-c"

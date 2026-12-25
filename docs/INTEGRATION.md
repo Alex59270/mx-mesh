@@ -156,6 +156,10 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
   `sync_period` sur chaque lien, au `Tick` ou à la trame qui suit l'échéance ; `next_deadline`
   ne l'annonce pas, donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`.
+  **Ne la règle pas plus courte que le temps de vidage de la file du lien** (taille de la file en
+  octets × 8 / débit) : à 1 kbit/s et 1 024 o, soit 8 s, le rattrapage échoue avec 1 ou 2 s
+  (`docs/LIMITES.md` L-25). Règle prudente, tirée d'essais jetables de `mx-sim`
+  à 3 graines, non publiés.
   `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
   deux `Tick` : l'excédent attend dans une file du même nombre de messages par lien, que
   `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de
@@ -174,7 +178,8 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   elle revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle
   (D-189) ; une session datée après l'heure courante (heure corrigée vers le passé) est échue.
   `reconcile = false` coupe tout cela.
-  `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveHeads`).
+  `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveIds`, une ligne de
+  base des mesures).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
   (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la
   synchronisation `_mx` à l'amorçage) pour les opérations des autres. Il continue d'émettre
@@ -449,6 +454,17 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
   future `OR-map`, ticket `#237`), deux écritures concurrentes fusionnées clé par clé peuvent
   produire une combinaison de champs qu'aucun auteur n'a écrite ; l'atomicité d'une opération ne
   garantit pas un invariant métier inter-clés sous partition.
+
+### Choisir entre `obs` et `state` (L-25)
+
+- **Ce qui change souvent et dont seule la dernière valeur compte s'écrit en `obs`** : position,
+  vitesse, batterie. Le journal ne garde que la dernière `obs` d'une entité ; après une coupure, un
+  nœud ne reçoit qu'elle.
+- **Ce qui se modifie pas à pas s'écrit en `state`** : statut, consigne, repère. Chaque écriture
+  cite la précédente et tout l'historique est transféré.
+- **Un objet, une entité `state`.** Ne range pas une carte entière dans une seule entité : après une
+  coupure, 2 000 écritures sur une entité mettent environ une heure à arriver à 9,6 kbit/s sans
+  perte, contre dix minutes réparties sur 10 entités (`docs/LIMITES.md` L-25).
 
 ## 9. Identité et sécurité
 
