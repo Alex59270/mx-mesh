@@ -841,10 +841,22 @@ fn retransmission_keeps_the_operations_own_priority() {
     register_peer(&mut engine, LINK, G1_SEED);
     register_peer(&mut engine, LINK2, G2_SEED);
     let routine = write_state_with_priority(&mut engine, STATE, 1, Priority::Routine);
-    let flash = write_state_with_priority(&mut engine, OTHER_STATE, 2, Priority::Flash);
-    let initial = tick_at(&mut engine, NOW);
+    let flash_out = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(OTHER_STATE),
+                priority: Priority::Flash,
+                payload: set(&[2]),
+            },
+            now: host(NOW),
+        })
+        .expect("écriture Flash");
+    let flash = match flash_out.ingestions.as_slice() {
+        [Ingestion::Inserted(id)] => *id,
+        other => panic!("Inserted attendu, obtenu {other:?}"),
+    };
     assert!(
-        !sends_by_link(&initial).is_empty(),
+        !sends_by_link(&flash_out).is_empty(),
         "émission initiale attendue"
     );
 

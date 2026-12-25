@@ -247,8 +247,17 @@ fn a_last_write_lost_without_descendant_is_recovered_by_the_periodic_reconciliat
     link_up(&mut a, &mut b, NOW);
     assert_eq!(ids(&a), ids(&b));
 
-    write(&mut a, FIRST, Priority::Flash, 2, at(1));
-    let lost = sends(&tick(&mut a, at(1)));
+    let written = a
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(FIRST),
+                priority: Priority::Flash,
+                payload: set(&[2]),
+            },
+            now: host(at(1)),
+        })
+        .expect("écriture Flash");
+    let lost = sends(&written);
     assert!(!lost.is_empty(), "la trame de l'écriture part et se perd");
     assert_ne!(ids(&a), ids(&b));
     let early = tick_both(&mut a, &mut b, at(DEFAULT_SYNC_PERIOD.0 - 1));

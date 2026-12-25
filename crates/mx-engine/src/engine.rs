@@ -114,6 +114,10 @@ pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
 pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
 
+/// Délai par défaut avant l'envoi d'une écriture locale `Routine`, pour laisser le temps de
+/// regrouper plusieurs opérations ou coalescer les `obs` (100 ms).
+pub const DEFAULT_ROUTINE_FLUSH_DELAY: Millis = Millis(100);
+
 /// Plafond de la période d'un lien dont les réconciliations restent vaines (une heure).
 pub const DEFAULT_SYNC_PERIOD_MAX: Millis = Millis(3_600_000);
 
@@ -318,6 +322,11 @@ pub struct EngineConfig {
     /// de `Tick`. Les suivants sont écartés et redemandés par la réconciliation suivante, dont la
     /// période n'est pas allongée.
     pub sync_requests_per_tick: NonZeroUsize,
+    /// Délai de regroupement avant l'envoi d'une écriture locale `Routine` :
+    /// [`Engine::next_deadline`] annonce `now + routine_flush_delay` dès qu'une écriture `Routine`
+    /// est mise en file sur au moins un lien prêt (hors amorçage) ; `Flash` et `Immediate`
+    /// partent immédiatement dans la sortie de `Event::LocalWrite`.
+    pub routine_flush_delay: Millis,
 }
 
 impl Default for EngineConfig {
@@ -349,6 +358,7 @@ impl Default for EngineConfig {
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
             sync_frames_per_tick: DEFAULT_SYNC_FRAMES_PER_TICK,
             sync_requests_per_tick: DEFAULT_SYNC_REQUESTS_PER_TICK,
+            routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
         }
     }
 }
@@ -387,6 +397,7 @@ impl EngineConfig {
             sync_messages_per_tick: sized(4),
             sync_frames_per_tick: sized(16),
             sync_requests_per_tick: sized(16),
+            routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
         }
     }
 }
@@ -623,6 +634,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     answer_queues: BTreeMap<LinkId, AnswerQueue>,
     answer_used: BTreeMap<LinkId, usize>,
     emit_due: Option<UnixMillis>,
+    routine_flush_due: Option<UnixMillis>,
     answers_dropped: u64,
     verifs_spent: usize,
     reopen_blocked: bool,
@@ -777,6 +789,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             answer_queues: BTreeMap::new(),
             answer_used: BTreeMap::new(),
             emit_due: None,
+            routine_flush_due: None,
             answers_dropped: 0,
             verifs_spent: 0,
             reopen_blocked: false,
@@ -832,6 +845,7 @@ impl<
             answer_queues: self.answer_queues,
             answer_used: self.answer_used,
             emit_due: self.emit_due,
+            routine_flush_due: self.routine_flush_due,
             answers_dropped: self.answers_dropped,
             verifs_spent: self.verifs_spent,
             reopen_blocked: self.reopen_blocked,
@@ -887,11 +901,12 @@ impl<
     }
 
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
-    /// la prochaine échéance de réémission de garde, le prochain renvoi d'une requête de
-    /// réconciliation restée sans réponse, l'instant courant quand des réponses d'un lien, des
-    /// messages de réconciliation en file ou des réémissions de garde différées attendent la
-    /// fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
-    /// ses relances. `None` quand rien n'attend.
+    /// l'échéance de regroupement des écritures locales `Routine`, la prochaine échéance de
+    /// réémission de garde, le prochain renvoi d'une requête de réconciliation restée sans
+    /// réponse, l'instant courant quand des réponses d'un lien, des messages de réconciliation en
+    /// file ou des réémissions de garde différées attendent la fenêtre de `Tick` suivante, ou `0`
+    /// quand un lien ouvert attend encore l'empreinte du voisin pour armer ses relances. `None`
+    /// quand rien n'attend.
     ///
     /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
     /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
@@ -913,6 +928,7 @@ impl<
         let mut deadline = [
             self.pending.next_deadline(),
             self.emit_due,
+            self.routine_flush_due,
             custody,
             self.custody.deferred_deadline(),
             self.syncs.next_resend(),
@@ -1123,6 +1139,7 @@ impl<
         }
         self.pending.shift(shift);
         self.emit_due = self.emit_due.map(|due| shifted(due, shift));
+        self.routine_flush_due = self.routine_flush_due.map(|due| shifted(due, shift));
         for bootstrap in self.bootstraps.values_mut() {
             bootstrap.shift(shift);
         }
@@ -1204,6 +1221,13 @@ impl<
                 {
                     self.emit_due = None;
                 }
+                if self
+                    .schedulers
+                    .keys()
+                    .all(|open| self.bootstraps.contains_key(open))
+                {
+                    self.routine_flush_due = None;
+                }
                 Ok(Output::default())
             }
         }
@@ -1227,6 +1251,13 @@ impl<
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
         self.custody.drop_deferred_for_link(link);
+        if self
+            .schedulers
+            .keys()
+            .all(|open| self.bootstraps.contains_key(open))
+        {
+            self.routine_flush_due = None;
+        }
         if let Some(neighbor) = self.peers.get(&link).copied() {
             self.custody.on_link_up(&neighbor, Millis(now.0));
         }
@@ -1516,11 +1547,26 @@ impl<
             actions.splice(0..0, update.map(Action::Publish));
         }
         actions.splice(0..0, recalculated);
-        self.enqueue_all(&outgoing, short, &mut actions);
-        Ok(Output {
+        let enqueued_ready = self.enqueue_all(&outgoing, short, &mut actions);
+        let mut output = Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
-        })
+        };
+        match write.priority {
+            Priority::Flash | Priority::Immediate => {
+                self.flush_all(now, &mut output);
+            }
+            Priority::Routine => {
+                if enqueued_ready {
+                    let due = UnixMillis(now.0.saturating_add(self.config.routine_flush_delay.0));
+                    self.routine_flush_due = Some(match self.routine_flush_due {
+                        Some(current) => UnixMillis(current.0.min(due.0)),
+                        None => due,
+                    });
+                }
+            }
+        }
+        Ok(output)
     }
 
     fn enqueue_all(
@@ -1528,8 +1574,9 @@ impl<
         outgoing: &[Emission],
         short: ShortNameUse,
         actions: &mut Vec<Action>,
-    ) {
+    ) -> bool {
         let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
+        let mut enqueued_ready = false;
         for emission in outgoing {
             let mut bodies: BTreeMap<usize, Option<Vec<u8>>> = BTreeMap::new();
             let mut carried = false;
@@ -1543,21 +1590,26 @@ impl<
                 };
                 carried = true;
                 let item = operation_item(&emission.meta, bytes);
-                self.queue(link, item, &emission.parents);
+                if self.queue(link, item, &emission.parents) {
+                    enqueued_ready = true;
+                }
             }
             if !carried && !links.is_empty() {
                 actions.push(Action::NoLinkFits(emission.meta.id));
             }
         }
+        enqueued_ready
     }
 
-    fn queue(&mut self, link: LinkId, item: Outgoing, parents: &[OpId]) {
+    fn queue(&mut self, link: LinkId, item: Outgoing, parents: &[OpId]) -> bool {
         if self.bootstraps.contains_key(&link) {
             if let Some(bootstrap) = self.bootstraps.get_mut(&link) {
                 bootstrap.hold(item, parents.to_vec());
             }
+            false
         } else {
             self.enqueue_direct(link, item, parents);
+            true
         }
     }
 
@@ -2027,6 +2079,7 @@ impl<
                 output.actions.push(Action::Send { to: link, frame });
             }
         }
+        self.routine_flush_due = None;
         self.refresh_emit_due(now);
     }
 
@@ -2048,6 +2101,7 @@ impl<
                 }
             }
         }
+        self.routine_flush_due = None;
         self.refresh_emit_due(now);
     }
 

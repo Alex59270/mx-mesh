@@ -511,3 +511,37 @@ fn a_jump_within_the_tolerance_seen_by_a_tick_is_taken_for_elapsed_time() {
         );
     }
 }
+
+#[test]
+fn a_routine_flush_deadline_is_shifted_by_confirm_wall_clock() {
+    let run = |delta: i64| {
+        let mut engine = engine_with(|_| {});
+        let mut host = SkewedHost::starting_at(NOW.0);
+        open_link_by(&mut engine, FIRST, &host);
+        engine
+            .handle(Event::LocalWrite {
+                write: mx_ports::LocalWrite {
+                    entity: OBS.parse().expect("nom"),
+                    priority: mx_core::Priority::Routine,
+                    payload: vec![0x55; 16],
+                },
+                now: host.now(),
+            })
+            .expect("écriture Routine");
+        host.jump(delta);
+        engine.confirm_wall_clock(host.now());
+        engine
+            .next_deadline()
+            .map(|at| at.0.saturating_sub(host.wall().0))
+    };
+
+    let reference = run(0);
+    assert_eq!(reference, Some(100));
+    for delta in [-3 * HOUR, 3 * HOUR] {
+        assert_eq!(
+            run(delta),
+            reference,
+            "confirm_wall_clock avec décalage {delta} ms doit conserver le délai restant"
+        );
+    }
+}

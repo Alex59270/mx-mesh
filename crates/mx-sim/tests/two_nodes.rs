@@ -70,6 +70,23 @@ fn an_obs_written_on_a_is_published_on_b() {
 }
 
 #[test]
+fn simulation_write_does_not_force_an_immediate_tick_for_routine() {
+    let mut sim = two_nodes(1, 0);
+    sim.run_until_idle().expect("échange des empreintes");
+    let mark = sim.trace().len();
+    sim.write(0, obs(0x22)).expect("écriture Routine");
+    assert!(
+        !sim.trace()[mark..]
+            .iter()
+            .any(|entry| matches!(entry, TraceEntry::Sent { .. })),
+        "Simulation::write ne doit pas forcer de Tick ni d'envoi immédiat pour Routine : {:?}",
+        &sim.trace()[mark..]
+    );
+    sim.run_until_idle().expect("exécution");
+    assert_eq!(sim.published(1).len(), 1);
+}
+
+#[test]
 fn the_trace_of_the_balle_tracante_is_write_send_delivery_ingestion_publication() {
     let mut sim = two_nodes(1, 0);
     sim.run_until_idle().expect("échange des empreintes");
@@ -82,10 +99,11 @@ fn the_trace_of_the_balle_tracante_is_write_send_delivery_ingestion_publication(
         vec![
             ("ingested", start, 0),
             ("published", start, 0),
-            ("sent", start, 0),
-            ("delivered", start + 5, 1),
-            ("ingested", start + 5, 1),
-            ("published", start + 5, 1),
+            ("ticked", start + 100, 0),
+            ("sent", start + 100, 0),
+            ("delivered", start + 105, 1),
+            ("ingested", start + 105, 1),
+            ("published", start + 105, 1),
         ]
     );
 }
@@ -136,6 +154,7 @@ fn a_dead_link_delivers_nothing_and_the_trace_says_lost() {
             ("lost", START.0, 1),
             ("ingested", START.0, 0),
             ("published", START.0, 0),
+            ("ticked", START.0, 0),
             ("ticked", START.0, 1),
             ("ticked", START.0 + 10, 0),
             ("lost", START.0 + 10, 0),
@@ -150,9 +169,9 @@ fn run_until_stops_before_a_frame_still_in_flight() {
     sim.run_until_idle().expect("échange des empreintes");
     let start = sim.now().0;
     sim.write(0, obs(0x22)).expect("écriture");
-    sim.run_until(UnixMillis(start + 4)).expect("exécution");
+    sim.run_until(UnixMillis(start + 104)).expect("exécution");
     assert!(sim.published(1).is_empty());
-    sim.run_until(UnixMillis(start + 5)).expect("exécution");
+    sim.run_until(UnixMillis(start + 105)).expect("exécution");
     assert_eq!(sim.published(1).len(), 1);
 }
 
@@ -236,8 +255,8 @@ fn successive_writes_travel_in_form_3_with_the_full_name_and_are_published_on_bo
     let mark = sim.trace().len();
     for payload in [0x22, 0x33, 0x44] {
         sim.write(0, obs(payload)).expect("écriture");
+        sim.run_until_idle().expect("exécution");
     }
-    sim.run_until_idle().expect("exécution");
     let lens = sent_lens(&sim, 0, mark);
     let [first, second, third] = lens.as_slice() else {
         panic!("trois trames émises, obtenu {lens:?}");
@@ -393,20 +412,21 @@ fn a_lost_parent_is_requested_and_published_before_its_child() {
         vec![
             ("ingested", start, 0),
             ("published", start, 0),
-            ("lost", start, 0),
             ("ingested", start, 0),
             ("published", start, 0),
-            ("sent", start, 0),
-            ("delivered", start + 5, 1),
-            ("ingested", start + 5, 1),
-            ("sent", start + 5, 1),
-            ("delivered", start + 10, 0),
-            ("sent", start + 10, 0),
-            ("delivered", start + 15, 1),
-            ("ingested", start + 15, 1),
-            ("ingested", start + 15, 1),
-            ("published", start + 15, 1),
-            ("published", start + 15, 1),
+            ("ticked", start + 100, 0),
+            ("lost", start + 100, 0),
+            ("sent", start + 100, 0),
+            ("delivered", start + 105, 1),
+            ("ingested", start + 105, 1),
+            ("sent", start + 105, 1),
+            ("delivered", start + 110, 0),
+            ("sent", start + 110, 0),
+            ("delivered", start + 115, 1),
+            ("ingested", start + 115, 1),
+            ("ingested", start + 115, 1),
+            ("published", start + 115, 1),
+            ("published", start + 115, 1),
         ]
     );
     let waiting = ingestions(&sim, 1);

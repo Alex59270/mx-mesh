@@ -185,6 +185,7 @@ fn frames_in_flight_are_counted_then_kept_as_discarded_by_a_cut() {
     for payload in 1..=3 {
         sim.write(0, obs(payload)).expect("écriture");
     }
+    sim.tick(0).expect("vidange");
     let lens = sent_lens(&sim, mark);
     let total: u64 = lens.iter().map(|len| *len as u64).sum();
     let flying = forward(&sim, id).in_flight();

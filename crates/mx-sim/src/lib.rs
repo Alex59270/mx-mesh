@@ -1220,8 +1220,7 @@ impl Simulation {
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
         self.ensure_awake(node)?;
         let at = self.host_time(node, self.now)?;
-        self.apply(node, Event::LocalWrite { write, now: at })?;
-        self.apply(node, Event::Tick { now: at })
+        self.apply(node, Event::LocalWrite { write, now: at })
     }
 
     /// Fait écrire par `node` l'enrôlement de `target`, qui part sur ses liens.
