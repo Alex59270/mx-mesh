@@ -317,6 +317,7 @@ struct Wire {
     to_node: usize,
     to_link: LinkId,
     from_node: usize,
+    from_link: LinkId,
     pair: usize,
     link: Option<SimLink>,
     counts: WireCounts,
@@ -1201,6 +1202,7 @@ impl Simulation {
             to_node: to,
             to_link,
             from_node: from,
+            from_link,
             pair: self.pairs.len(),
             link: Some(link),
             counts: WireCounts::default(),
@@ -1562,10 +1564,23 @@ impl Simulation {
             .min()
     }
 
+    fn next_ready(&self) -> Option<UnixMillis> {
+        self.wires
+            .iter()
+            .filter_map(|wire| {
+                let ready = wire.link.as_ref()?.next_ready()?;
+                let at = UnixMillis(START.0.saturating_add(ready.0));
+                let node = self.nodes.get(wire.from_node)?;
+                Some(node.clock.awake_at(at))
+            })
+            .min()
+    }
+
     fn next_event_wake(&self) -> Option<UnixMillis> {
         let delivery = self
             .next_delivery()
             .map(|at| UnixMillis(START.0.saturating_add(at.0)));
+        let ready = self.next_ready();
         let now = self.now;
         let deadline = self
             .nodes
@@ -1576,7 +1591,7 @@ impl Simulation {
                 Some(node.clock.awake_at(at))
             })
             .min();
-        delivery.into_iter().chain(deadline).min()
+        delivery.into_iter().chain(ready).chain(deadline).min()
     }
 
     fn next_periodic(&self) -> Option<UnixMillis> {
@@ -1603,7 +1618,46 @@ impl Simulation {
     fn step_to(&mut self, at: UnixMillis, with_periodic: bool) -> Result<Vec<usize>, SimError> {
         self.now = UnixMillis(self.now.0.max(at.0));
         self.deliver_due()?;
+        self.deliver_ready()?;
         self.tick_due(with_periodic)
+    }
+
+    fn deliver_ready(&mut self) -> Result<(), SimError> {
+        let now = link_time(self.now);
+        for index in 0..self.wires.len() {
+            let Some((from_node, from_link)) = self
+                .wires
+                .get(index)
+                .map(|wire| (wire.from_node, wire.from_link))
+            else {
+                continue;
+            };
+            if self
+                .nodes
+                .get(from_node)
+                .is_some_and(|held| held.clock.is_asleep(self.now))
+            {
+                continue;
+            }
+            let bytes = self
+                .wires
+                .get_mut(index)
+                .and_then(|wire| wire.link.as_mut())
+                .map_or(0, |link| link.drain_ready(now));
+            if bytes == 0 {
+                continue;
+            }
+            let at = self.host_time(from_node, self.now)?;
+            self.apply(
+                from_node,
+                Event::LinkReady {
+                    link: from_link,
+                    bytes,
+                    now: at,
+                },
+            )?;
+        }
+        Ok(())
     }
 
     fn tick_due(&mut self, with_periodic: bool) -> Result<Vec<usize>, SimError> {

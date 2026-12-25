@@ -6,7 +6,7 @@
 //! profil.
 #![forbid(unsafe_code)]
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU64;
 
 use mx_core::Millis;
@@ -282,6 +282,7 @@ pub struct SimLink {
     queued: u128,
     busy_until: u128,
     in_flight: VecDeque<(Millis, Frame)>,
+    ready: BTreeMap<Millis, usize>,
 }
 
 impl SimLink {
@@ -311,6 +312,7 @@ impl SimLink {
             queued: 0,
             busy_until: 0,
             in_flight: VecDeque::new(),
+            ready: BTreeMap::new(),
         }
     }
 
@@ -323,12 +325,20 @@ impl SimLink {
             None => rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0),
         };
         self.inject_cross(now.0);
-        let slot = match self.admit(now.0, frame.bytes.len()) {
-            Admission::Full => return Sent::Dropped,
-            Admission::Closed => return Sent::Lost,
+        let len = frame.bytes.len();
+        let slot = match self.admit(now.0, len) {
+            Admission::Full => {
+                self.note_ready(now, len);
+                return Sent::Dropped;
+            }
+            Admission::Closed => {
+                self.note_ready(now, len);
+                return Sent::Lost;
+            }
             Admission::Slot(slot) => slot,
         };
         let served = u64::try_from(slot.end.div_ceil(self.scale)).unwrap_or(u64::MAX);
+        self.note_ready(Millis(served), len);
         let at = Millis(served.saturating_add(self.params.latency.0));
         let open_at_delivery =
             self.windows.is_empty() || self.windows.iter().any(|w| w.contains(at.0));
@@ -414,6 +424,34 @@ impl SimLink {
             self.next_cross = arrival.checked_add(cross.period.0);
             self.admit(arrival, cross.bytes);
         }
+    }
+
+    fn note_ready(&mut self, at: Millis, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+        let entry = self.ready.entry(at).or_insert(0);
+        *entry = entry.saturating_add(bytes);
+    }
+
+    /// Instant de fin de sérialisation de la prochaine trame confiée à la liaison.
+    #[must_use]
+    pub fn next_ready(&self) -> Option<Millis> {
+        self.ready.keys().next().copied()
+    }
+
+    /// Retire et rend le nombre d'octets dont la sérialisation est achevée à `now`.
+    pub fn drain_ready(&mut self, now: Millis) -> usize {
+        let mut total = 0_usize;
+        while let Some((&at, _)) = self.ready.first_key_value() {
+            if at > now {
+                break;
+            }
+            if let Some(bytes) = self.ready.remove(&at) {
+                total = total.saturating_add(bytes);
+            }
+        }
+        total
     }
 
     /// Nombre de trames acceptées, pas encore livrées.

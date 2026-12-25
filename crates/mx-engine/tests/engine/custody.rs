@@ -977,6 +977,7 @@ fn retransmissions_beyond_the_tick_window_budget_wait_for_the_next_window() {
 
     let mut config = EngineConfig::default();
     config.custody_retransmit_budget = Some(RetransmitBudget(budget));
+    config.link_credit_frames = None;
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
         policy(),

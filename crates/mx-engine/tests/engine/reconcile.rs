@@ -153,7 +153,16 @@ fn exchange<RA: Reconciler, RB: Reconciler>(
         }
         let (mut next_a, mut next_b) = (Vec::new(), Vec::new());
         for frame in from_a {
+            let len = frame.bytes.len();
             log.push((Side::A, frame.clone()));
+            let ready = a
+                .handle(Event::LinkReady {
+                    link: LINK,
+                    bytes: len,
+                    now: host(now),
+                })
+                .expect("LinkReady de A");
+            next_a.extend(sends(&ready));
             let output = b
                 .handle(Event::FrameReceived {
                     from: LINK,
@@ -165,7 +174,16 @@ fn exchange<RA: Reconciler, RB: Reconciler>(
             next_b.extend(sends(&output));
         }
         for frame in from_b {
+            let len = frame.bytes.len();
             log.push((Side::B, frame.clone()));
+            let ready = b
+                .handle(Event::LinkReady {
+                    link: LINK,
+                    bytes: len,
+                    now: host(now),
+                })
+                .expect("LinkReady de B");
+            next_b.extend(sends(&ready));
             let output = a
                 .handle(Event::FrameReceived {
                     from: LINK,
@@ -994,12 +1012,32 @@ fn openings(
     let mut opened = Vec::new();
     for t in (from..=until).step_by(500) {
         let before = initiated(handles);
-        tick(engine, at(t));
+        let out = tick(engine, at(t));
+        let sent_len: usize = sends(&out).iter().map(|frame| frame.bytes.len()).sum();
+        if sent_len > 0 {
+            let _ = engine
+                .handle(Event::LinkReady {
+                    link: LINK,
+                    bytes: sent_len,
+                    now: host(at(t)),
+                })
+                .expect("LinkReady");
+        }
         if initiated(handles) > before {
             opened.push(t);
         }
         if answer {
-            receive(engine, flash_message(), at(t)).expect("réponse du pair");
+            let reply_out = receive(engine, flash_message(), at(t)).expect("réponse du pair");
+            let reply_len: usize = sends(&reply_out).iter().map(|frame| frame.bytes.len()).sum();
+            if reply_len > 0 {
+                let _ = engine
+                    .handle(Event::LinkReady {
+                        link: LINK,
+                        bytes: reply_len,
+                        now: host(at(t)),
+                    })
+                    .expect("LinkReady");
+            }
         }
     }
     opened
@@ -1584,6 +1622,21 @@ fn settle<RA: Reconciler, RB: Reconciler>(
     let mut now = start;
     for _ in 0..2_000 {
         while let Some((from, frame)) = flying.pop_front() {
+            let len = frame.bytes.len();
+            let ready = match from {
+                Side::A => a.handle(Event::LinkReady {
+                    link: LINK,
+                    bytes: len,
+                    now: host(now),
+                }),
+                Side::B => b.handle(Event::LinkReady {
+                    link: LINK,
+                    bytes: len,
+                    now: host(now),
+                }),
+            }
+            .expect("LinkReady");
+            flying.extend(sends(&ready).into_iter().map(|f| (from, f)));
             if items(&frame)
                 .iter()
                 .any(|body| matches!(body, FrameBody::Sync(_)))
