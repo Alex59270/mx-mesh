@@ -35,14 +35,31 @@ Example: my HLC is `(1000 ms, 3)`, the physical time is 1000 ms, and I receive `
 
 The slice 2 HLC study (`docs/RESULTATS.md`, D-090) measured false rejections on 16 isolated nodes across 1 000 seeds: because **both** clocks drift, at ±20 ppm the 5 s ceiling is crossed as early as **1.45 days** (twice as fast as a single-clock estimate), with a median of **3.33%** of honest pairs rejected at 2 days and **37.08%** at 10 days. The drift rule itself stays unchanged for now and will be decided in slice 4 using these figures.
 
+## When the host clock itself is wrong (slice 6a)
+
+The HLC follows the physical clock of the host. If that clock is reset to 1970 after a reboot, or jumps forward, the node would date its writes wrongly, and because the HLC never goes backwards, a single write dated far ahead can block the clock of the node for good. So the engine **watches the host clock** (D-182, D-187).
+
+Every dated event (`LocalWrite`, `FrameReceived`, `LinkUp`, `Tick`) carries a `HostTime`: the Unix time and the monotonic time, **read together**. The monotonic time only moves forward and does not jump. The engine compares the two at each event, before dating anything.
+
+- **At start**: the clock must not be below a **floor**, the later of the build date of the program and the HLC of the last operation signed by this node itself. The maximum HLC of the whole store is not used: a compromised peer could poison it. A node switched off for a long time raises no false alarm.
+- **While running**: a gap between the wall clock and the monotonic time larger than a tolerance (1 s, plus a thousandth of the elapsed time) is a **jump**.
+- **Peers**: at least two distinct authorised authors, agreeing with each other, who date their operations far from our time, tell that **our** clock is late or early. Only causal proofs count, never a delivery delay (D-184, D-185). A late clock is diagnosed from the window of `obs` (10 minutes by default); an early clock, from custody acks dated 6 h before the operation they acknowledge.
+
+The reaction is `Action::ClockFault`. The node enters **holdover**: it keeps working and dates its operations from the monotonic time, so it never stops and never rejects `state` or `_mx`. It leaves holdover when the wall clock follows the monotonic time again for a few consecutive `Tick`s, or when the host confirms the time (`Engine::confirm_wall_clock`), for example after an NTP or GPS correction.
+
+Two cases stay uncovered, and the project says so: a start already in the future, and a late clock that issues operations before a future revocation horizon (`docs/LIMITES.md`, L-22). What the host must do for each fault is in `docs/INTEGRATION.md` (section "Horloge de l'hôte").
+
+In the simulator, each node has its own clock (offset, drift, jumps, sleeps), which lets scenarios play these faults (`crates/mx-sim/tests/{clock,node_clock,sleep}.rs`, chapter 7).
+
 ## In the code
 
 - `crates/mx-core/src/hlc.rs`: `Hlc`, `UnixMillis`, `local_write`, `receive`, typed errors (time outside 48 bits, drift exceeded, 64-bit HLC exhausted — `HlcError::Exhausted` only at `u64::MAX`, while a saturated 16-bit counter advances the millisecond by `+1` and resets to `0`, D-042); no panic possible.
 - `crates/mx-core/tests/hlc.rs`: unit and property tests, including `saturated_counter_advances_the_millisecond` and "the HLC is strictly increasing".
+- `crates/mx-engine/src/clock_guard.rs`: `ClockGuardConfig` and the guard; `crates/mx-engine/src/engine.rs`: `HostTime`, `Action::ClockFault`, `confirm_wall_clock`.
 - `crates/mx-core/examples/etude_hlc/main.rs`: deterministic 1 000-seed study backing the slice 2 measurements (`docs/RESULTATS.md`, D-090).
 
 ## Going further
 
 - `docs/FORMAT.md` §2.4: the normative layout of the HLC on the wire (the 48-bit and 16-bit split). The drift ceiling is a parameter of `receive`, not part of the format.
-- D-008 (in-house 64-bit HLC rather than `uhlc`), D-022 (drift ceiling), D-042 (counter saturation and bounds), D-090 (slice 2 HLC drift study).
+- D-008 (in-house 64-bit HLC rather than `uhlc`), D-022 (drift ceiling), D-042 (counter saturation and bounds), D-090 (slice 2 HLC drift study), D-137 (drift window of `obs`), D-182, D-184, D-185 and D-187 (host clock guard).
 - Kulkarni, Demirbas et al., *Logical Physical Clocks* (2014).
