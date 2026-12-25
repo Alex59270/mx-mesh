@@ -451,6 +451,17 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
   produire une combinaison de champs qu'aucun auteur n'a écrite ; l'atomicité d'une opération ne
   garantit pas un invariant métier inter-clés sous partition.
 
+### Choisir entre `obs` et `state` (L-25)
+
+- **Ce qui change souvent et dont seule la dernière valeur compte s'écrit en `obs`** : position,
+  vitesse, batterie. Le journal ne garde que la dernière `obs` d'une entité ; après une coupure, un
+  nœud ne reçoit qu'elle.
+- **Ce qui se modifie pas à pas s'écrit en `state`** : statut, consigne, repère. Chaque écriture
+  cite la précédente et tout l'historique est transféré.
+- **Un objet, une entité `state`.** Ne range pas une carte entière dans une seule entité : après une
+  coupure, 2 000 écritures sur une entité mettent environ une heure à arriver à 9,6 kbit/s sans
+  perte, contre dix minutes réparties sur 10 entités (`docs/LIMITES.md` L-25).
+
 ## 9. Identité et sécurité
 
 - Chaque nœud a sa propre clé Ed25519, générée une fois avec

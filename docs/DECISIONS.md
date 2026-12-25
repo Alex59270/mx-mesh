@@ -4669,7 +4669,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
 
-- **Statut** : proposée (2026-12-25, issue #414, à valider par l'utilisateur) ; corrige D-190 et
+- **Statut** : acceptée (utilisateur, 2026-12-25, issue #414) ; corrige D-190 et
   D-191, précise D-181, D-183 et D-189
 - **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
   1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond
