@@ -11,6 +11,7 @@ use mx_core::{
     CodecError, EntityName, EntityPrefix, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId,
     Operation, OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
 };
+use mx_crdt::MutationError;
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{
@@ -185,10 +186,20 @@ pub enum SimError {
     NoSuchNode(usize),
     #[error("le plan de journal préchargé cite deux fois le nœud {0}")]
     PreloadSameNode(usize),
-    #[error("nom d'entité refusé pour le journal préchargé : {0}")]
-    PreloadEntity(String),
-    #[error("contenu refusé pour le journal préchargé : {0}")]
-    PreloadPayload(String),
+    #[error("nom d'entité refusé pour l'opération préchargée {index} : {source}")]
+    PreloadEntity {
+        /// Position de l'opération dans le journal préchargé.
+        index: usize,
+        #[source]
+        source: NameError,
+    },
+    #[error("contenu refusé pour l'opération préchargée {index} : {source}")]
+    PreloadPayload {
+        /// Position de l'opération dans le journal préchargé.
+        index: usize,
+        #[source]
+        source: MutationError,
+    },
     #[error("moteur : {0}")]
     Engine(#[from] EngineError),
     #[error("registre : {0}")]

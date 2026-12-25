@@ -2287,10 +2287,6 @@ des `Reconciler` de `mx-sync` sur la trame `06`, avec la même couche de trames.
   toutes à A ; B n'a rien de propre (donc `d × N` opérations à échanger, au lieu de `2 d N`).
   Écarts 0,1, 1, 10 % sur toutes les tailles, plus 20 % à 10k et 100k. Les identifiants sont tirés
   par `SplitMix64` : ils sont hachés, jamais linéaires (l'empreinte de `Range` est une somme).
-- Profil **un seul pair** : les `d × N` opérations les plus récentes en HLC, contiguës, sont
-  toutes à A ; B n'a rien de propre (donc `d × N` opérations à échanger, au lieu de `2 d N`).
-  Écarts 0,1, 1, 10 % sur toutes les tailles, plus 20 % à 10k et 100k. Les identifiants sont tirés
-  par `SplitMix64` : ils sont hachés, jamais linéaires (l'empreinte de `Range` est une somme).
 - Formes testées en plus à 100k (écarts 1 et 10 %, budgets 200 et 1 200 o) : `courte`
   (`c = 2`), `longue` (`c = 256`), `obs` (80 % d'`obs`, `c = 16`), `etat` (0 % d'`obs`, `c = 16`).
 - Budgets de trame : 200 o et 1 200 o sur toute la grille, y compris 1M. Graines : 11 (10k), 7
@@ -2519,16 +2515,18 @@ précédente.
   convergent. Ce n'est pas un résultat favorable pour autant : 11 520 s font environ **35 fois les
   333 s** de transport d'un saut (2 000 opérations à 9,6 kbit/s), et `NaiveHeads` ne converge pas du
   tout en 24 h (0 sur 3). Le « 11 fois » de D-192 (3 640 s) vient d'un autre montage : deux nœuds,
-  une écriture toutes les 6 s. Ici : trois nœuds, une écriture toutes les 100 ms (1,7 ko/s écrits
-  pour 1,2 ko/s de lien : la file de 4 096 o de `a - relais` sature avant la coupure) et `relais -
-  c` coupé jusqu'à 300 s. Les 333 s sont donc un dénominateur **approché** (deux sauts, premier saut
-  saturé) : le temps absolu, 11 520 s, est la mesure.
+  une écriture toutes les 6 s. Ici : trois nœuds, une écriture toutes les 100 ms (environ 1,7 ko/s
+  écrits, **estimation** à environ 170 o par opération, pour 1,2 ko/s de lien : la file de 4 096 o
+  de `a - relais` sature pendant les écritures, de 1 s à 201 s) et `relais - c` déjà coupé (à 0,5 s,
+  avant la première écriture) jusqu'à 300 s. Les 333 s sont donc un dénominateur **approché** (deux
+  sauts, premier saut saturé) : le temps absolu, 11 520 s, est la mesure.
 - **Un rapport d'octets ne suffit pas à comparer les deux méthodes sous perte.** À 10 000
   opérations, `NaiveHeads` **ne converge dans aucune graine sous perte** (0 sur 101 au cas
   principal, 0 sur 13 dans chacune des 20 cellules de la matrice et des 4 cellules à plafond libre)
-  alors que, sans perte, il converge toujours (47 à 82 min, 8,7 à 16,5 Mo). Comparer des octets «
-  jusqu'à la convergence » n'a pas de sens quand l'une des deux n'y arrive pas : on publie le nombre
-  de graines qui convergent d'abord, les octets ensuite.
+  alors que, sans perte, il converge toujours (médianes de 47 à 75 min, soit 2 810 à 4 510 s ;
+  maximum 82 min, soit 4 940 s ; 8,7 à 16,5 Mo en médiane). Comparer des octets « jusqu'à la
+  convergence » n'a pas de sens quand l'une des deux n'y arrive pas : on publie le nombre de graines
+  qui convergent d'abord, les octets ensuite.
 
 En cinq lignes :
 
@@ -2630,39 +2628,41 @@ signature : les journaux sont préchargés.
 
 `R` = `Range`, `H` = `NaiveHeads`. « conv. » = graines convergées sur graines lancées. `t` en
 secondes, médiane / p99 (**p99 = maximum** sauf à 101 graines) ; `inf` : moins de la moitié des
-graines ont convergé. « ko » = octets émis jusqu'à l'accord (médiane, p99) ; pour une méthode qui ne
-converge pas, octets émis en 6 h, **non comparables** aux précédents. Les lignes « aucune » (sans
-perte) ont 3 graines, les autres 13 (101 pour le cas principal).
+graines ont convergé. `aucune` : aucune graine n'a convergé. « ko » = octets émis, médiane (p99 pour
+`Range`) : la mention « (accord) » ou « (6 h) » de la cellule dit s'ils sont relevés à l'accord ou
+en fin de durée sans accord ; les valeurs « (6 h) » ne sont **pas comparables** aux valeurs «
+(accord) ». Les lignes « aucune » (sans perte) ont 3 graines, les autres 13 (101 pour le cas
+principal).
 
-| écart | profil | perte | graines | R conv. | R t méd. / p99 (s) | R ko méd. (p99) | R trames | H conv. | H ko émis (6 h) |
-|---|---|---|---|---|---|---|---|---|---|
-| 0,1% | récents (2 côtés) | aucune | 3 | 3/3 | 75 / 75 | 56,8 (57,8) | 351 | 3/3 | 8 807,2 |
-| 1% | récents (2 côtés) | aucune | 3 | 3/3 | 70 / 75 | 179,1 (186,7) | 1196 | 3/3 | 9 191,5 |
-| 10% | récents (2 côtés) | aucune | 3 | 3/3 | 410 / 500 | 1 354,6 (1 408,3) | 9258 | 3/3 | 16 466,2 |
-| 0,1% | éparpillés (2 côtés) | aucune | 3 | 3/3 | 65 / 75 | 214,8 (229,0) | 1218 | 3/3 | 8 695,9 |
-| 1% | éparpillés (2 côtés) | aucune | 3 | 3/3 | 460 / 465 | 1 531,7 (1 588,6) | 8555 | 3/3 | 9 195,5 |
-| 10% | éparpillés (2 côtés) | aucune | 3 | 3/3 | 2780 / 3025 | 9 045,2 (9 574,6) | 51760 | 3/3 | 14 141,8 |
-| 0,1% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 590 / 1085 | 98,4 (124,6) | 673 | 0/13 | 2 986,2 |
-| 1% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 1540 / 2325 | 304,2 (349,1) | 2012 | 0/13 | 2 932,5 |
-| 1% | récents (2 côtés) | rafales 30 % | 101 | 101/101 | 1365 / 2335 | 283,4 (349,1) | 1881 | 0/101 | 2 994,2 |
-| 10% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 11495 / 12580 | 2 702,5 (3 108,1) | 17163 | 0/13 | 2 995,3 |
-| 0,1% | éparpillés (2 côtés) | rafales 30 % | 13 | 13/13 | 1435 / 2395 | 227,3 (312,5) | 1520 | 0/13 | 2 931,1 |
-| 1% | éparpillés (2 côtés) | rafales 30 % | 13 | 13/13 | 10560 / 13035 | 2 182,4 (2 212,8) | 12605 | 0/13 | 3 003,5 |
-| 10% | éparpillés (2 côtés) | rafales 30 % | 13 | 0/13 | aucune | 4 717,7 (5 042,2) | 26809 | 0/13 | 3 069,8 |
-| 0,1% | un seul côté | rafales 30 % | 13 | 13/13 | 440 / 1020 | 62,7 (111,8) | 416 | 0/13 | 3 125,8 |
-| 1% | un seul côté | rafales 30 % | 13 | 13/13 | 825 / 1665 | 144,0 (201,0) | 1006 | 0/13 | 3 095,2 |
-| 10% | un seul côté | rafales 30 % | 13 | 13/13 | 5050 / 6280 | 1 126,8 (1 330,0) | 7741 | 0/13 | 3 036,4 |
-| 20% | un seul côté | rafales 30 % | 13 | 13/13 | 10300 / 11905 | 2 406,9 (2 571,6) | 16366 | 0/13 | 3 059,9 |
-| 0,1% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 110 / 180 | 60,6 (72,4) | 381 | 0/13 | 13 672,5 |
-| 1% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 155 / 230 | 183,7 (234,3) | 1190 | 0/13 | 13 671,7 |
-| 10% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 1155 / 1320 | 1 712,6 (1 844,8) | 10963 | 0/13 | 14 180,0 |
-| 0,1% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 170 / 245 | 176,5 (204,6) | 1034 | 0/13 | 13 703,8 |
-| 1% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 1140 / 1330 | 1 539,4 (1 620,2) | 8610 | 0/13 | 13 677,1 |
-| 10% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 7080 / 8020 | 8 994,0 (9 420,5) | 51123 | 0/13 | 14 147,4 |
-| 0,1% | un seul côté | uniforme 10 % | 13 | 13/13 | 100 / 200 | 43,0 (56,1) | 262 | 0/13 | 13 680,9 |
-| 1% | un seul côté | uniforme 10 % | 13 | 13/13 | 140 / 195 | 91,1 (106,2) | 625 | 0/13 | 13 606,4 |
-| 10% | un seul côté | uniforme 10 % | 13 | 13/13 | 680 / 830 | 790,1 (958,9) | 5225 | 0/13 | 13 936,7 |
-| 20% | un seul côté | uniforme 10 % | 13 | 13/13 | 1210 / 1515 | 1 573,0 (1 686,5) | 10619 | 0/13 | 14 115,5 |
+| écart | profil | perte | graines | R conv. | R t méd. / p99 (s) | R ko méd. (p99) | R trames | H conv. | H t méd. / p99 (s) | H ko méd. |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0,1% | récents (2 côtés) | aucune | 3 | 3/3 | 75 / 75 | 56,8 (57,8) | 351 | 3/3 | 2845 / 2845 | 8 807,2 (accord) |
+| 1% | récents (2 côtés) | aucune | 3 | 3/3 | 70 / 75 | 179,1 (186,7) | 1196 | 3/3 | 2960 / 2965 | 9 191,5 (accord) |
+| 10% | récents (2 côtés) | aucune | 3 | 3/3 | 410 / 500 | 1 354,6 (1 408,3) | 9258 | 3/3 | 4510 / 4940 | 16 466,2 (accord) |
+| 0,1% | éparpillés (2 côtés) | aucune | 3 | 3/3 | 65 / 75 | 214,8 (229,0) | 1218 | 3/3 | 2810 / 2845 | 8 695,9 (accord) |
+| 1% | éparpillés (2 côtés) | aucune | 3 | 3/3 | 460 / 465 | 1 531,7 (1 588,6) | 8555 | 3/3 | 2955 / 2970 | 9 195,5 (accord) |
+| 10% | éparpillés (2 côtés) | aucune | 3 | 3/3 | 2780 / 3025 | 9 045,2 (9 574,6) | 51760 | 3/3 | 3920 / 3935 | 14 141,8 (accord) |
+| 0,1% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 590 / 1085 | 98,4 (124,6) | 673 | 0/13 | aucune | 2 986,2 (6 h) |
+| 1% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 1540 / 2325 | 304,2 (349,1) | 2012 | 0/13 | aucune | 2 932,5 (6 h) |
+| 1% | récents (2 côtés) | rafales 30 % | 101 | 101/101 | 1365 / 2335 | 283,4 (349,1) | 1881 | 0/101 | aucune | 2 994,2 (6 h) |
+| 10% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 11495 / 12580 | 2 702,5 (3 108,1) | 17163 | 0/13 | aucune | 2 995,3 (6 h) |
+| 0,1% | éparpillés (2 côtés) | rafales 30 % | 13 | 13/13 | 1435 / 2395 | 227,3 (312,5) | 1520 | 0/13 | aucune | 2 931,1 (6 h) |
+| 1% | éparpillés (2 côtés) | rafales 30 % | 13 | 13/13 | 10560 / 13035 | 2 182,4 (2 212,8) | 12605 | 0/13 | aucune | 3 003,5 (6 h) |
+| 10% | éparpillés (2 côtés) | rafales 30 % | 13 | **0/13 non convergé** | aucune | 4 717,7 (5 042,2) (6 h) | 26809 | 0/13 | aucune | 3 069,8 (6 h) |
+| 0,1% | un seul côté | rafales 30 % | 13 | 13/13 | 440 / 1020 | 62,7 (111,8) | 416 | 0/13 | aucune | 3 125,8 (6 h) |
+| 1% | un seul côté | rafales 30 % | 13 | 13/13 | 825 / 1665 | 144,0 (201,0) | 1006 | 0/13 | aucune | 3 095,2 (6 h) |
+| 10% | un seul côté | rafales 30 % | 13 | 13/13 | 5050 / 6280 | 1 126,8 (1 330,0) | 7741 | 0/13 | aucune | 3 036,4 (6 h) |
+| 20% | un seul côté | rafales 30 % | 13 | 13/13 | 10300 / 11905 | 2 406,9 (2 571,6) | 16366 | 0/13 | aucune | 3 059,9 (6 h) |
+| 0,1% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 110 / 180 | 60,6 (72,4) | 381 | 0/13 | aucune | 13 672,5 (6 h) |
+| 1% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 155 / 230 | 183,7 (234,3) | 1190 | 0/13 | aucune | 13 671,7 (6 h) |
+| 10% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 1155 / 1320 | 1 712,6 (1 844,8) | 10963 | 0/13 | aucune | 14 180,0 (6 h) |
+| 0,1% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 170 / 245 | 176,5 (204,6) | 1034 | 0/13 | aucune | 13 703,8 (6 h) |
+| 1% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 1140 / 1330 | 1 539,4 (1 620,2) | 8610 | 0/13 | aucune | 13 677,1 (6 h) |
+| 10% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 7080 / 8020 | 8 994,0 (9 420,5) | 51123 | 0/13 | aucune | 14 147,4 (6 h) |
+| 0,1% | un seul côté | uniforme 10 % | 13 | 13/13 | 100 / 200 | 43,0 (56,1) | 262 | 0/13 | aucune | 13 680,9 (6 h) |
+| 1% | un seul côté | uniforme 10 % | 13 | 13/13 | 140 / 195 | 91,1 (106,2) | 625 | 0/13 | aucune | 13 606,4 (6 h) |
+| 10% | un seul côté | uniforme 10 % | 13 | 13/13 | 680 / 830 | 790,1 (958,9) | 5225 | 0/13 | aucune | 13 936,7 (6 h) |
+| 20% | un seul côté | uniforme 10 % | 13 | 13/13 | 1210 / 1515 | 1 573,0 (1 686,5) | 10619 | 0/13 | aucune | 14 115,5 (6 h) |
 
 Une cellule non convergée est publiée telle quelle : `Range` à 10 % éparpillés sous rafales
 (0 sur 13 en 6 h, plafond par défaut et plafond libre), et `NaiveHeads` partout sous perte.
@@ -2676,12 +2676,12 @@ graines, rafales et perte uniforme : **les convergences sont les mêmes** (`Rang
 p99 12 580 s dans les deux) sont **non tranchés** : plus petits que l'écart médiane - p99 de la
 même ligne (1 085 s).
 
-| écart | profil | perte | graines | R conv. | R t méd. / p99 (s) | R ko méd. (p99) | R trames | H conv. | H ko émis (6 h) |
-|---|---|---|---|---|---|---|---|---|---|
-| 10% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 10845 / 12580 | 2 702,5 (2 990,5) | 17163 | 0/13 | 2 999,5 |
-| 10% | éparpillés (2 côtés) | rafales 30 % | 13 | 0/13 | aucune | 4 630,9 (4 929,5) | 26324 | 0/13 | 2 987,5 |
-| 10% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 1120 / 1315 | 1 707,5 (1 844,9) | 10954 | 0/13 | 14 255,7 |
-| 10% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 7090 / 8020 | 8 993,9 (9 447,2) | 51128 | 0/13 | 14 057,1 |
+| écart | profil | perte | graines | R conv. | R t méd. / p99 (s) | R ko méd. (p99) | R trames | H conv. | H t méd. / p99 (s) | H ko méd. |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10% | récents (2 côtés) | rafales 30 % | 13 | 13/13 | 10845 / 12580 | 2 702,5 (2 990,5) | 17163 | 0/13 | aucune | 2 999,5 (6 h) |
+| 10% | éparpillés (2 côtés) | rafales 30 % | 13 | **0/13 non convergé** | aucune | 4 630,9 (4 929,5) (6 h) | 26324 | 0/13 | aucune | 2 987,5 (6 h) |
+| 10% | récents (2 côtés) | uniforme 10 % | 13 | 13/13 | 1120 / 1315 | 1 707,5 (1 844,9) | 10954 | 0/13 | aucune | 14 255,7 (6 h) |
+| 10% | éparpillés (2 côtés) | uniforme 10 % | 13 | 13/13 | 7090 / 8020 | 8 993,9 (9 447,2) | 51128 | 0/13 | aucune | 14 057,1 (6 h) |
 
 ### S1 et S2 : les 4 compteurs d'énergie bruts (12 graines, médiane / p99 = maximum)
 

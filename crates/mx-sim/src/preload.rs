@@ -74,7 +74,7 @@ fn entity(index: usize) -> Result<(EntityName, bool), SimError> {
     };
     let parsed: EntityName = name
         .parse()
-        .map_err(|_| SimError::PreloadEntity(name.clone()))?;
+        .map_err(|source| SimError::PreloadEntity { index, source })?;
     Ok((parsed, obs))
 }
 
@@ -168,7 +168,7 @@ pub fn forge(
         } else {
             Mutation::Set(bytes)
                 .encode()
-                .map_err(|error| SimError::PreloadPayload(error.to_string()))?
+                .map_err(|source| SimError::PreloadPayload { index, source })?
         };
         let at = u64::try_from(index).unwrap_or(u64::MAX);
         sim.run_until(UnixMillis(START.0.saturating_add(at)))?;
