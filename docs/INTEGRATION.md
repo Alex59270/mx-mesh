@@ -142,6 +142,8 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `sync_period` | 30 s | 120 s |
 | `sync_period_max` | 1 h | 1 h |
 | `sync_messages_per_tick` | 16 | 4 |
+| `sync_frames_per_tick` | 64 | 16 |
+| `sync_requests_per_tick` | 64 | 16 |
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -154,14 +156,30 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
   `sync_period` sur chaque lien, au `Tick` ou à la trame qui suit l'échéance ; `next_deadline`
   ne l'annonce pas, donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`.
+  **Ne la règle pas plus courte que le temps de vidage de la file du lien** (taille de la file en
+  octets × 8 / débit) : à 1 kbit/s et 1 024 o, soit 8 s, le rattrapage échoue avec 1 ou 2 s
+  (`docs/LIMITES.md` L-25). Règle prudente, tirée d'essais jetables de `mx-sim`
+  à 3 graines, non publiés.
   `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
-  deux `Tick` (l'excédent est ignoré). Une opération qui dépasse le budget du lien n'est pas
-  envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
+  deux `Tick` : l'excédent attend dans une file du même nombre de messages par lien, que
+  `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de
+  session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
+  `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
+  `sync_frames_per_tick` (trames du budget du lien, en octets de corps, par classe de priorité) et
+  `sync_requests_per_tick` (identifiants) bornent, par lien et par fenêtre de `Tick`, les opérations
+  que la réconciliation met en file d'envoi et les identifiants qu'elle demande ; le reste attend la
+  réconciliation suivante, dont la période revient à `sync_period` (D-191, D-192). Un message qui
+  rend à envoyer au moins une fenêtre d'opérations (`mx_sync::send_window`) fait mettre sa requête
+  suivante derrière elles. `RangeReconciler` borne ses sessions par pair, et numérote chaque
+  étape : la réponse d'une étape franchie est ignorée (D-192).
+  Une opération qui dépasse le budget du lien n'est
+  pas envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
   d'utile alors que les ensembles diffèrent double la période du lien, jusqu'à `sync_period_max` ;
   elle revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle
   (D-189) ; une session datée après l'heure courante (heure corrigée vers le passé) est échue.
   `reconcile = false` coupe tout cela.
-  `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveHeads`).
+  `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveIds`, une ligne de
+  base des mesures).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
   (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la
   synchronisation `_mx` à l'amorçage) pour les opérations des autres. Il continue d'émettre
@@ -365,6 +383,24 @@ qui constate le défaut échoue (`Err` de `Engine::handle`), le défaut n'est pa
 tête des actions de la prochaine réussite, une seule fois ; le moteur en retient 4 au plus
 (`MAX_PENDING_CLOCK_FAULTS`), les plus anciens étant oubliés.
 
+**`next_deadline` et l'horloge murale.** `Engine::next_deadline` rend un instant dans l'horloge
+murale brute de l'hôte, telle qu'il l'a lue au dernier événement daté (`LinkDown` ne l'est pas),
+même pendant un *holdover* : `wait_until(node.next_deadline())` reste juste, sans boucle de `Tick`
+après un saut en avant ni retard égal au saut après un saut en arrière. Un instant immédiat reste
+échu. La valeur ne vaut que jusqu'au prochain événement : si l'horloge murale saute ou dérive
+pendant l'attente, l'hôte se réveille à une heure fausse, et le `Tick` qu'il envoie alors constate
+le saut et refait le calcul. Un hôte qui peut être prévenu d'un changement d'heure (sous Linux
+`timerfd` avec `TFD_TIMER_CANCEL_ON_SET`) doit envoyer un `Tick` à ce moment.
+
+**Échéances déjà armées.** `Engine::confirm_wall_clock` et la sortie du *holdover* par lui-même
+déplacent le temps physique d'un coup. Le moteur recale alors, de l'écart (nouveau temps physique
+moins ancien, lus au même temps monotone), toute échéance armée avant : relances de parents et de
+références, réémissions de garde, réponses et trames différées, amorçage des liens, prochaine
+réconciliation, inactivité des noms. Après une correction de 3 h dans un sens ou l'autre, elles
+sont servies au même temps monotone que sans correction ; `next_deadline` en rend l'instant dans
+l'horloge corrigée. L'entrée en *holdover* ne recale rien : le temps physique y est continu. Les
+HLC ne sont jamais déplacés ni reculés, ni les délais. Un instant immédiat reste immédiat.
+
 | `Action::ClockFault` | Sens | Quoi faire |
 |---|---|---|
 | `BelowFloor` | au premier événement daté, l'horloge murale est sous le plancher (date de construction, ou HLC de la dernière opération signée par ce nœud) : RTC remis à zéro | corriger l'heure (NTP, GPS), puis `confirm_wall_clock` |
@@ -418,6 +454,17 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
   future `OR-map`, ticket `#237`), deux écritures concurrentes fusionnées clé par clé peuvent
   produire une combinaison de champs qu'aucun auteur n'a écrite ; l'atomicité d'une opération ne
   garantit pas un invariant métier inter-clés sous partition.
+
+### Choisir entre `obs` et `state` (L-25)
+
+- **Ce qui change souvent et dont seule la dernière valeur compte s'écrit en `obs`** : position,
+  vitesse, batterie. Le journal ne garde que la dernière `obs` d'une entité ; après une coupure, un
+  nœud ne reçoit qu'elle.
+- **Ce qui se modifie pas à pas s'écrit en `state`** : statut, consigne, repère. Chaque écriture
+  cite la précédente et tout l'historique est transféré.
+- **Un objet, une entité `state`.** Ne range pas une carte entière dans une seule entité : après une
+  coupure, 2 000 écritures sur une entité mettent environ une heure à arriver à 9,6 kbit/s sans
+  perte, contre dix minutes réparties sur 10 entités (`docs/LIMITES.md` L-25).
 
 ## 9. Identité et sécurité
 

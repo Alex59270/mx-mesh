@@ -4,25 +4,47 @@
 //! Hors cœur ; non réexporté par la façade `matrix`.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::clock::NodeClock;
 use mx_core::{
     CodecError, EntityName, EntityPrefix, EquivocationProof, Hlc, Millis, NameError, NodeId, OpId,
     Operation, OperationError, Priority, PublicKey, UnixMillis, VerifiedOp,
 };
+use mx_crdt::MutationError;
 use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{
-    decode_frame, Action, Engine, EngineConfig, EngineError, Event, FrameBody, HostTime, Ingestion,
-    LinkId, Output,
+    decode_frame, Action, ClockFault, Engine, EngineConfig, EngineError, Event, FrameBody,
+    HostTime, Ingestion, LinkId, Output,
 };
-use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer};
+use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_registry::{Registry, RegistryConfig, RegistryError, RegistryFingerprint};
-use mx_sched::TYPE_REGISTRY_FINGERPRINT;
+use mx_sched::{LinkScheduler, TYPE_REGISTRY_FINGERPRINT};
 use mx_store_mem::MemStore;
-use mx_transport_sim::{LinkParams, Random, Sent, SimLink, SplitMix64};
+use mx_sync::{NaiveHeads, NaiveIds};
+use mx_transport_sim::{LinkParams, LinkProfile, Random, Sent, SimLink, SplitMix64};
 
+macro_rules! on_engine {
+    ($inner:expr, $engine:ident => $body:expr) => {
+        match $inner {
+            $crate::EngineKind::AllowAll($engine) => $body,
+            $crate::EngineKind::Registry($engine) => $body,
+            $crate::EngineKind::AllowAllHeads($engine) => $body,
+            $crate::EngineKind::RegistryHeads($engine) => $body,
+            $crate::EngineKind::AllowAllIds($engine) => $body,
+            $crate::EngineKind::RegistryIds($engine) => $body,
+        }
+    };
+}
+
+pub mod clock;
 pub mod governance;
+mod metrics;
+pub mod preload;
+pub mod scenario;
+
+pub use metrics::{Direction, Flow, WireCounts};
 
 /// Instant virtuel de départ : 2026-01-01T00:00:00Z.
 pub const START: UnixMillis = UnixMillis(1_767_225_600_000);
@@ -41,97 +63,119 @@ pub struct SimEngine {
 enum EngineKind {
     AllowAll(Engine<MemStore, Ed25519Signer, AllowAll>),
     Registry(Engine<MemStore, Ed25519Signer, Registry>),
+    AllowAllHeads(
+        Engine<MemStore, Ed25519Signer, AllowAll, LinkScheduler, StaticPolicy, NaiveHeads>,
+    ),
+    RegistryHeads(
+        Engine<MemStore, Ed25519Signer, Registry, LinkScheduler, StaticPolicy, NaiveHeads>,
+    ),
+    AllowAllIds(Engine<MemStore, Ed25519Signer, AllowAll, LinkScheduler, StaticPolicy, NaiveIds>),
+    RegistryIds(Engine<MemStore, Ed25519Signer, Registry, LinkScheduler, StaticPolicy, NaiveIds>),
+}
+
+/// Réconciliation d'un moteur simulé : `Range` est celle du moteur ; les deux autres sont les
+/// lignes de base des mesures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ReconcilerKind {
+    /// `RangeReconciler`, réconciliation par plages.
+    #[default]
+    Range,
+    /// `NaiveHeads`, échange des têtes par entité.
+    NaiveHeads,
+    /// `NaiveIds`, envoi de tous les identifiants.
+    NaiveIds,
 }
 
 impl SimEngine {
-    fn allow_all(engine: Engine<MemStore, Ed25519Signer, AllowAll>) -> Self {
-        Self {
-            inner: EngineKind::AllowAll(engine),
-        }
+    fn allow_all(
+        kind: ReconcilerKind,
+        store: MemStore,
+        signer: Ed25519Signer,
+        registry: Registry,
+        config: EngineConfig,
+        policy: StaticPolicy,
+    ) -> Self {
+        let engine = Engine::with_access(store, signer, registry, config, policy, AllowAll);
+        let inner = match kind {
+            ReconcilerKind::NaiveHeads => {
+                EngineKind::AllowAllHeads(engine.with_reconciler(NaiveHeads::default()))
+            }
+            ReconcilerKind::NaiveIds => {
+                EngineKind::AllowAllIds(engine.with_reconciler(NaiveIds::default()))
+            }
+            ReconcilerKind::Range => EngineKind::AllowAll(engine),
+        };
+        Self { inner }
     }
 
-    fn registry(engine: Engine<MemStore, Ed25519Signer, Registry>) -> Self {
-        Self {
-            inner: EngineKind::Registry(engine),
-        }
+    fn registry(
+        kind: ReconcilerKind,
+        store: MemStore,
+        signer: Ed25519Signer,
+        registry: Registry,
+        config: EngineConfig,
+        policy: StaticPolicy,
+    ) -> Self {
+        let engine = Engine::new(store, signer, registry, config, policy);
+        let inner = match kind {
+            ReconcilerKind::NaiveHeads => {
+                EngineKind::RegistryHeads(engine.with_reconciler(NaiveHeads::default()))
+            }
+            ReconcilerKind::NaiveIds => {
+                EngineKind::RegistryIds(engine.with_reconciler(NaiveIds::default()))
+            }
+            ReconcilerKind::Range => EngineKind::Registry(engine),
+        };
+        Self { inner }
     }
 
     fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
-        match &mut self.inner {
-            EngineKind::AllowAll(engine) => engine.handle(event),
-            EngineKind::Registry(engine) => engine.handle(event),
-        }
+        on_engine!(&mut self.inner, engine => engine.handle(event))
     }
 
     fn next_deadline(&self) -> Option<UnixMillis> {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.next_deadline(),
-            EngineKind::Registry(engine) => engine.next_deadline(),
-        }
+        on_engine!(&self.inner, engine => engine.next_deadline())
     }
 
     #[must_use]
     pub fn store(&self) -> &MemStore {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.store(),
-            EngineKind::Registry(engine) => engine.store(),
-        }
+        on_engine!(&self.inner, engine => engine.store())
     }
 
     #[must_use]
     pub fn is_secured(&self, op: &OpId) -> bool {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.is_secured(op),
-            EngineKind::Registry(engine) => engine.is_secured(op),
-        }
+        on_engine!(&self.inner, engine => engine.is_secured(op))
     }
 
     #[must_use]
     pub fn equivocations(&self, author: &PublicKey) -> u64 {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.equivocations(author),
-            EngineKind::Registry(engine) => engine.equivocations(author),
-        }
+        on_engine!(&self.inner, engine => engine.equivocations(author))
     }
 
     #[must_use]
     pub fn clock_anomalies(&self, author: &PublicKey) -> u64 {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.clock_anomalies(author),
-            EngineKind::Registry(engine) => engine.clock_anomalies(author),
-        }
+        on_engine!(&self.inner, engine => engine.clock_anomalies(author))
     }
 
     #[must_use]
     pub fn deactivated(&self) -> u64 {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.deactivated(),
-            EngineKind::Registry(engine) => engine.deactivated(),
-        }
+        on_engine!(&self.inner, engine => engine.deactivated())
     }
 
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.awaiting_recalc(),
-            EngineKind::Registry(engine) => engine.awaiting_recalc(),
-        }
+        on_engine!(&self.inner, engine => engine.awaiting_recalc())
     }
 
     #[must_use]
     pub fn cached_states(&self) -> usize {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.cached_states(),
-            EngineKind::Registry(engine) => engine.cached_states(),
-        }
+        on_engine!(&self.inner, engine => engine.cached_states())
     }
 
     #[must_use]
     pub fn is_k_unreachable(&self) -> bool {
-        match &self.inner {
-            EngineKind::AllowAll(engine) => engine.is_k_unreachable(),
-            EngineKind::Registry(engine) => engine.is_k_unreachable(),
-        }
+        on_engine!(&self.inner, engine => engine.is_k_unreachable())
     }
 }
 
@@ -140,6 +184,22 @@ impl SimEngine {
 pub enum SimError {
     #[error("le nœud {0} n'existe pas")]
     NoSuchNode(usize),
+    #[error("le plan de journal préchargé cite deux fois le nœud {0}")]
+    PreloadSameNode(usize),
+    #[error("nom d'entité refusé pour l'opération préchargée {index} : {source}")]
+    PreloadEntity {
+        /// Position de l'opération dans le journal préchargé.
+        index: usize,
+        #[source]
+        source: NameError,
+    },
+    #[error("contenu refusé pour l'opération préchargée {index} : {source}")]
+    PreloadPayload {
+        /// Position de l'opération dans le journal préchargé.
+        index: usize,
+        #[source]
+        source: MutationError,
+    },
     #[error("moteur : {0}")]
     Engine(#[from] EngineError),
     #[error("registre : {0}")]
@@ -148,6 +208,12 @@ pub enum SimError {
     Custody(#[from] CustodyError),
     #[error("aucun lien entre les nœuds {from} et {to}")]
     NoSuchLink { from: usize, to: usize },
+    #[error("la réconciliation n'est pas revenue au calme en {rounds} tours")]
+    NotQuiescent { rounds: u32 },
+    #[error("le nœud {0} est en veille")]
+    Asleep(usize),
+    #[error("lien inconnu : {0:?}")]
+    UnknownLink(SimLinkId),
     #[error("nom d'enrôlement refusé : {0}")]
     Name(#[from] NameError),
     #[error("contenu d'enrôlement non encodable : {0}")]
@@ -210,7 +276,26 @@ pub enum TraceEntry {
         link: LinkId,
         len: usize,
     },
+    /// Trame refusée par la file de service du lien, distincte d'une perte du canal.
+    Dropped {
+        at: UnixMillis,
+        node: usize,
+        link: LinkId,
+        len: usize,
+    },
     Delivered {
+        at: UnixMillis,
+        node: usize,
+        link: LinkId,
+        len: usize,
+    },
+    ClockFault {
+        at: UnixMillis,
+        node: usize,
+        fault: ClockFault,
+    },
+    /// Trame arrivée sur un nœud en veille : perdue, jamais remise au moteur.
+    LostAsleep {
         at: UnixMillis,
         node: usize,
         link: LinkId,
@@ -232,7 +317,25 @@ struct Wire {
     to_node: usize,
     to_link: LinkId,
     from_node: usize,
+    pair: usize,
     link: Option<SimLink>,
+    counts: WireCounts,
+}
+
+const DEFAULT_MAX_ROUNDS: u32 = 256;
+
+/// Identifiant d'un lien entre deux nœuds, rendu par [`Simulation::connect`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SimLinkId(usize);
+
+#[derive(Debug, Clone, Copy)]
+struct Pair {
+    a: usize,
+    b: usize,
+    link_a: LinkId,
+    link_b: LinkId,
+    wire_a: usize,
+    wire_b: usize,
 }
 
 struct CustodySetup<'a> {
@@ -245,6 +348,10 @@ struct CustodySetup<'a> {
 struct Node {
     engine: SimEngine,
     key: PublicKey,
+    clock: NodeClock,
+    sync_period: Option<Millis>,
+    sync_due: Option<UnixMillis>,
+    up_links: usize,
     published: Vec<EntityUpdate>,
     states: BTreeMap<EntityName, Vec<u8>>,
     outbound: BTreeMap<LinkId, usize>,
@@ -263,10 +370,13 @@ pub struct SimulationSetup {
     registry_config: RegistryConfig,
     engine_config: EngineConfig,
     node_configs: BTreeMap<usize, EngineConfig>,
+    node_clocks: BTreeMap<usize, NodeClock>,
     custody: Option<SetupCustody>,
     fail_closed: bool,
     initial_enrolments: bool,
     stale: Vec<usize>,
+    reconciler: ReconcilerKind,
+    preloaded: BTreeMap<usize, Vec<VerifiedOp>>,
 }
 
 #[derive(Debug, Clone)]
@@ -287,10 +397,13 @@ impl SimulationSetup {
             registry_config: RegistryConfig::for_anchor(administrators),
             engine_config: EngineConfig::default(),
             node_configs: BTreeMap::new(),
+            node_clocks: BTreeMap::new(),
             custody: None,
             fail_closed: true,
             initial_enrolments: true,
             stale: Vec::new(),
+            reconciler: ReconcilerKind::Range,
+            preloaded: BTreeMap::new(),
         }
     }
 
@@ -355,6 +468,29 @@ impl SimulationSetup {
         self.stale = stale.to_vec();
         self
     }
+
+    /// Réconciliation de tous les moteurs ; sans appel, `Range`.
+    #[must_use]
+    pub fn with_reconciler(mut self, reconciler: ReconcilerKind) -> Self {
+        self.reconciler = reconciler;
+        self
+    }
+
+    /// Opérations déjà présentes dans le journal de `node` à la construction, sans transfert ni
+    /// trame. Elles ne passent ni par la vérification ni par le moteur : à fournir vérifiées
+    /// (voir [`preload::forge`]).
+    #[must_use]
+    pub fn with_preloaded(mut self, node: usize, ops: Vec<VerifiedOp>) -> Self {
+        self.preloaded.insert(node, ops);
+        self
+    }
+
+    /// Horloge propre au nœud `node` ; sans appel, c'est l'identité.
+    #[must_use]
+    pub fn with_node_clock(mut self, node: usize, clock: NodeClock) -> Self {
+        self.node_clocks.insert(node, clock);
+        self
+    }
 }
 
 /// N moteurs, leurs liaisons et l'horloge virtuelle.
@@ -364,11 +500,17 @@ pub struct Simulation {
     rng: SplitMix64,
     nodes: Vec<Node>,
     wires: Vec<Wire>,
+    pairs: Vec<Pair>,
+    by_nodes: BTreeMap<(usize, usize), Vec<usize>>,
+    periodic: bool,
+    max_rounds: u32,
     trace: Vec<TraceEntry>,
 }
 
-fn host_time(now: UnixMillis) -> HostTime {
-    HostTime::new(now, Millis(now.0))
+/// Temps des liaisons : les millisecondes écoulées depuis [`START`], que `mx-transport-sim` lit
+/// pour ses fenêtres, ses rafales et sa charge concurrente.
+fn link_time(at: UnixMillis) -> Millis {
+    Millis(at.0.saturating_sub(START.0))
 }
 
 fn seed_from(rng: &mut SplitMix64) -> [u8; 32] {
@@ -567,15 +709,19 @@ impl Simulation {
                 None => StaticPolicy::unsecured(),
             };
             built.push(Node {
-                engine: SimEngine::allow_all(Engine::with_access(
+                engine: SimEngine::allow_all(
+                    ReconcilerKind::Range,
                     MemStore::new(),
                     signer,
                     registry,
                     config,
                     policy,
-                    AllowAll,
-                )),
+                ),
                 key,
+                clock: NodeClock::identity(),
+                sync_period: config.reconcile.then_some(config.sync_period),
+                sync_due: None,
+                up_links: 0,
                 published: Vec::new(),
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
@@ -587,6 +733,10 @@ impl Simulation {
             rng,
             nodes: built,
             wires: Vec::new(),
+            pairs: Vec::new(),
+            by_nodes: BTreeMap::new(),
+            periodic: false,
+            max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
         })
     }
@@ -607,10 +757,13 @@ impl Simulation {
             registry_config,
             engine_config,
             node_configs,
+            mut node_clocks,
             custody,
             fail_closed,
             initial_enrolments,
             stale,
+            reconciler,
+            mut preloaded,
         } = setup;
         if administrators == 0 || administrators > nodes {
             return Err(SimError::InvalidAdministrators {
@@ -622,6 +775,9 @@ impl Simulation {
             return Err(SimError::NoSuchNode(missing));
         }
         if let Some(&missing) = node_configs.keys().find(|&&node| node >= nodes) {
+            return Err(SimError::NoSuchNode(missing));
+        }
+        if let Some(&missing) = node_clocks.keys().find(|&&node| node >= nodes) {
             return Err(SimError::NoSuchNode(missing));
         }
         if let Some(setup) = &custody {
@@ -689,27 +845,24 @@ impl Simulation {
                 None => StaticPolicy::unsecured(),
             };
             let config = node_configs.get(&index).copied().unwrap_or(engine_config);
+            let mut store = MemStore::new();
+            for op in preloaded.remove(&index).unwrap_or_default() {
+                store
+                    .insert(op)
+                    .map_err(|error| SimError::Engine(EngineError::Store(error)))?;
+            }
             let engine = if fail_closed {
-                SimEngine::registry(Engine::new(
-                    MemStore::new(),
-                    signer,
-                    registry,
-                    config,
-                    policy,
-                ))
+                SimEngine::registry(reconciler, store, signer, registry, config, policy)
             } else {
-                SimEngine::allow_all(Engine::with_access(
-                    MemStore::new(),
-                    signer,
-                    registry,
-                    config,
-                    policy,
-                    AllowAll,
-                ))
+                SimEngine::allow_all(reconciler, store, signer, registry, config, policy)
             };
             built.push(Node {
                 engine,
                 key,
+                clock: node_clocks.remove(&index).unwrap_or_default(),
+                sync_period: config.reconcile.then_some(config.sync_period),
+                sync_due: None,
+                up_links: 0,
                 published: Vec::new(),
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
@@ -721,6 +874,10 @@ impl Simulation {
             rng,
             nodes: built,
             wires: Vec::new(),
+            pairs: Vec::new(),
+            by_nodes: BTreeMap::new(),
+            periodic: false,
+            max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
         })
     }
@@ -728,6 +885,13 @@ impl Simulation {
     #[must_use]
     pub fn now(&self) -> UnixMillis {
         self.now
+    }
+
+    fn host_time(&self, node: usize, now: UnixMillis) -> Result<HostTime, SimError> {
+        self.nodes
+            .get(node)
+            .map(|held| held.clock.host_time(now))
+            .ok_or(SimError::NoSuchNode(node))
     }
 
     /// Clé publique du nœud, `None` s'il n'existe pas.
@@ -772,134 +936,244 @@ impl Simulation {
     }
 
     /// Relie `a` et `b` par une liaison par sens, de mêmes paramètres, et lève le lien des
-    /// deux côtés.
+    /// deux côtés. Plusieurs liens peuvent relier la même paire ; l'identifiant rendu désigne
+    /// celui-ci.
     ///
     /// # Errors
     ///
     /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::Engine`].
-    pub fn connect(&mut self, a: usize, b: usize, params: LinkParams) -> Result<(), SimError> {
+    pub fn connect(
+        &mut self,
+        a: usize,
+        b: usize,
+        params: LinkParams,
+    ) -> Result<SimLinkId, SimError> {
+        self.connect_with_profiles(a, b, params, LinkProfile::default(), LinkProfile::default())
+    }
+
+    /// Comme [`Simulation::connect`], avec un profil par sens : `forward` pour les trames de `a`
+    /// vers `b`, `backward` pour l'autre sens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::Asleep`] si l'un des
+    /// deux est en veille ; [`SimError::Engine`].
+    pub fn connect_with_profiles(
+        &mut self,
+        a: usize,
+        b: usize,
+        params: LinkParams,
+        forward: LinkProfile,
+        backward: LinkProfile,
+    ) -> Result<SimLinkId, SimError> {
         for node in [a, b] {
-            if node >= self.nodes.len() {
-                return Err(SimError::NoSuchNode(node));
-            }
+            self.ensure_awake(node)?;
         }
         let link_a = self.new_link(a)?;
         let link_b = self.new_link(b)?;
-        self.attach(a, link_a, b, link_b, params);
-        self.attach(b, link_b, a, link_a, params);
-        let now = self.now;
-        self.apply(
-            a,
-            Event::LinkUp {
-                link: link_a,
-                now: host_time(now),
-            },
-        )?;
-        self.apply(
+        let wire_a = self.attach(a, link_a, b, link_b, SimLink::with_profile(params, forward));
+        let wire_b = self.attach(
             b,
-            Event::LinkUp {
-                link: link_b,
-                now: host_time(now),
-            },
-        )?;
+            link_b,
+            a,
+            link_a,
+            SimLink::with_profile(params, backward),
+        );
+        let id = SimLinkId(self.pairs.len());
+        self.pairs.push(Pair {
+            a,
+            b,
+            link_a,
+            link_b,
+            wire_a,
+            wire_b,
+        });
+        self.by_nodes
+            .entry((a.min(b), a.max(b)))
+            .or_default()
+            .push(id.0);
+        self.link_up(a, link_a)?;
+        self.link_up(b, link_b)?;
+        Ok(id)
+    }
+
+    fn link_up(&mut self, node: usize, link: LinkId) -> Result<(), SimError> {
+        self.ensure_awake(node)?;
+        let now = self.now;
+        let at = self.host_time(node, now)?;
+        self.apply(node, Event::LinkUp { link, now: at })?;
+        self.note_link(node, true);
         Ok(())
     }
 
+    fn note_link(&mut self, node: usize, up: bool) {
+        let now = self.now;
+        let Some(held) = self.nodes.get_mut(node) else {
+            return;
+        };
+        if up {
+            held.up_links = held.up_links.saturating_add(1);
+            if held.sync_due.is_none() {
+                let wall = held.clock.wall(now).0;
+                held.sync_due = held
+                    .sync_period
+                    .map(|period| UnixMillis(wall.saturating_add(period.0)));
+            }
+        } else {
+            held.up_links = held.up_links.saturating_sub(1);
+            if held.up_links == 0 {
+                held.sync_due = None;
+            }
+        }
+    }
+
+    fn pair(&self, id: SimLinkId) -> Result<Pair, SimError> {
+        self.pairs
+            .get(id.0)
+            .copied()
+            .ok_or(SimError::UnknownLink(id))
+    }
+
+    fn is_up(&self, pair: &Pair) -> bool {
+        self.wires
+            .get(pair.wire_a)
+            .is_some_and(|wire| wire.link.is_some())
+    }
+
+    /// Identifiant de lien du moteur de `node` pour ce lien, `None` si `node` n'en est pas une
+    /// extrémité.
+    #[must_use]
+    pub fn link_of(&self, id: SimLinkId, node: usize) -> Option<LinkId> {
+        let pair = self.pairs.get(id.0)?;
+        if pair.a == node {
+            Some(pair.link_a)
+        } else if pair.b == node {
+            Some(pair.link_b)
+        } else {
+            None
+        }
+    }
+
     /// Coupe la liaison active entre `a` et `b`, écarte les trames en vol et remet `LinkDown`
-    /// aux deux moteurs.
+    /// aux deux moteurs. Quand plusieurs liens relient la paire, c'est le premier actif.
     ///
     /// # Errors
     ///
     /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::NoSuchLink`] si aucun
     /// lien actif ne relie `a` et `b` ; [`SimError::Engine`].
     pub fn disconnect(&mut self, a: usize, b: usize) -> Result<(), SimError> {
-        for node in [a, b] {
-            if node >= self.nodes.len() {
-                return Err(SimError::NoSuchNode(node));
+        let id = self.find_pair(a, b, true)?;
+        self.disconnect_link(id)
+    }
+
+    /// Coupe ce lien seul, les autres liens de la paire restent actifs.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`] ; [`SimError::NoSuchLink`] si le lien est déjà coupé ;
+    /// [`SimError::Engine`].
+    pub fn disconnect_link(&mut self, id: SimLinkId) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        if !self.is_up(&pair) {
+            return Err(SimError::NoSuchLink {
+                from: pair.a,
+                to: pair.b,
+            });
+        }
+        for index in [pair.wire_a, pair.wire_b] {
+            let discarded = self
+                .wires
+                .get_mut(index)
+                .and_then(|wire| wire.link.take())
+                .map(|mut link| link.deliver_due(Millis(u64::MAX)))
+                .unwrap_or_default();
+            for frame in discarded {
+                self.count(index, |counts| &mut counts.discarded, frame.bytes.len());
             }
         }
-        let (wire_a, link_a, wire_b, link_b) = self.find_pair(a, b, true)?;
-        if let Some(wire) = self.wires.get_mut(wire_a) {
-            wire.link = None;
-        }
-        if let Some(wire) = self.wires.get_mut(wire_b) {
-            wire.link = None;
-        }
-        self.apply(a, Event::LinkDown { link: link_a })?;
-        self.apply(b, Event::LinkDown { link: link_b })?;
+        self.apply(pair.a, Event::LinkDown { link: pair.link_a })?;
+        self.apply(pair.b, Event::LinkDown { link: pair.link_b })?;
+        self.note_link(pair.a, false);
+        self.note_link(pair.b, false);
         Ok(())
     }
 
     /// Rétablit une liaison coupée entre `a` et `b` avec les mêmes identifiants de lien et de
-    /// nouveaux paramètres, puis remet `LinkUp` aux deux moteurs.
+    /// nouveaux paramètres, puis remet `LinkUp` aux deux moteurs. Quand plusieurs liens sont
+    /// coupés, c'est le premier.
     ///
     /// # Errors
     ///
     /// [`SimError::NoSuchNode`] si `a` ou `b` n'existe pas ; [`SimError::NoSuchLink`] si aucun
     /// lien coupé ne relie `a` et `b` ; [`SimError::Engine`].
     pub fn reconnect(&mut self, a: usize, b: usize, params: LinkParams) -> Result<(), SimError> {
+        let id = self.find_pair(a, b, false)?;
+        self.reconnect_link(id, params)
+    }
+
+    /// Rétablit ce lien seul.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`] ; [`SimError::NoSuchLink`] si le lien est actif ;
+    /// [`SimError::Engine`].
+    pub fn reconnect_link(&mut self, id: SimLinkId, params: LinkParams) -> Result<(), SimError> {
+        self.reconnect_link_with_profiles(
+            id,
+            params,
+            LinkProfile::default(),
+            LinkProfile::default(),
+        )
+    }
+
+    /// Rétablit ce lien avec un profil par sens, dans l'ordre de [`Simulation::connect_with_profiles`].
+    ///
+    /// # Errors
+    ///
+    /// Comme [`Simulation::reconnect_link`], plus [`SimError::Asleep`] si une extrémité est en
+    /// veille.
+    pub fn reconnect_link_with_profiles(
+        &mut self,
+        id: SimLinkId,
+        params: LinkParams,
+        forward: LinkProfile,
+        backward: LinkProfile,
+    ) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        if self.is_up(&pair) {
+            return Err(SimError::NoSuchLink {
+                from: pair.a,
+                to: pair.b,
+            });
+        }
+        self.ensure_awake(pair.a)?;
+        self.ensure_awake(pair.b)?;
+        for (wire, profile) in [(pair.wire_a, forward), (pair.wire_b, backward)] {
+            if let Some(wire) = self.wires.get_mut(wire) {
+                wire.link = Some(SimLink::with_profile(params, profile));
+            }
+        }
+        self.link_up(pair.a, pair.link_a)?;
+        self.link_up(pair.b, pair.link_b)
+    }
+
+    fn find_pair(&self, a: usize, b: usize, want_up: bool) -> Result<SimLinkId, SimError> {
         for node in [a, b] {
             if node >= self.nodes.len() {
                 return Err(SimError::NoSuchNode(node));
             }
         }
-        let (wire_a, link_a, wire_b, link_b) = self.find_pair(a, b, false)?;
-        if let Some(wire) = self.wires.get_mut(wire_a) {
-            wire.link = Some(SimLink::new(params));
-        }
-        if let Some(wire) = self.wires.get_mut(wire_b) {
-            wire.link = Some(SimLink::new(params));
-        }
-        let now = self.now;
-        self.apply(
-            a,
-            Event::LinkUp {
-                link: link_a,
-                now: host_time(now),
-            },
-        )?;
-        self.apply(
-            b,
-            Event::LinkUp {
-                link: link_b,
-                now: host_time(now),
-            },
-        )?;
-        Ok(())
-    }
-
-    fn find_pair(
-        &self,
-        a: usize,
-        b: usize,
-        want_up: bool,
-    ) -> Result<(usize, LinkId, usize, LinkId), SimError> {
-        let Some(node_a) = self.nodes.get(a) else {
-            return Err(SimError::NoSuchNode(a));
-        };
-        let Some((&link_a, &wire_a)) = node_a.outbound.iter().find(|(_, &index)| {
-            self.wires
-                .get(index)
-                .is_some_and(|wire| wire.to_node == b && wire.link.is_some() == want_up)
-        }) else {
-            return Err(SimError::NoSuchLink { from: a, to: b });
-        };
-        let link_b = self
-            .wires
-            .get(wire_a)
-            .map(|wire| wire.to_link)
-            .ok_or(SimError::NoSuchLink { from: a, to: b })?;
-        let wire_b = self
-            .nodes
-            .get(b)
-            .and_then(|node| node.outbound.get(&link_b).copied())
-            .filter(|&index| {
-                self.wires
-                    .get(index)
-                    .is_some_and(|wire| wire.to_node == a && wire.link.is_some() == want_up)
+        self.by_nodes
+            .get(&(a.min(b), a.max(b)))
+            .and_then(|ids| {
+                ids.iter().copied().find(|&index| {
+                    self.pairs
+                        .get(index)
+                        .is_some_and(|pair| self.is_up(pair) == want_up)
+                })
             })
-            .ok_or(SimError::NoSuchLink { from: b, to: a })?;
-        Ok((wire_a, link_a, wire_b, link_b))
+            .map(SimLinkId)
+            .ok_or(SimError::NoSuchLink { from: a, to: b })
     }
 
     fn new_link(&self, node: usize) -> Result<LinkId, SimError> {
@@ -920,40 +1194,34 @@ impl Simulation {
         from_link: LinkId,
         to: usize,
         to_link: LinkId,
-        params: LinkParams,
-    ) {
+        link: SimLink,
+    ) -> usize {
         let wire = self.wires.len();
         self.wires.push(Wire {
             to_node: to,
             to_link,
             from_node: from,
-            link: Some(SimLink::new(params)),
+            pair: self.pairs.len(),
+            link: Some(link),
+            counts: WireCounts::default(),
         });
         if let Some(node) = self.nodes.get_mut(from) {
             node.outbound.insert(from_link, wire);
         }
+        wire
     }
 
     /// Remet une écriture de l'hôte au moteur du nœud, à l'instant virtuel courant.
     ///
     /// # Errors
     ///
-    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur refuse l'écriture.
+    /// [`SimError::NoSuchNode`] ; [`SimError::Asleep`] si le nœud est en veille ;
+    /// [`SimError::Engine`] si le moteur refuse l'écriture.
     pub fn write(&mut self, node: usize, write: LocalWrite) -> Result<(), SimError> {
-        let now = self.now;
-        self.apply(
-            node,
-            Event::LocalWrite {
-                write,
-                now: host_time(now),
-            },
-        )?;
-        self.apply(
-            node,
-            Event::Tick {
-                now: host_time(now),
-            },
-        )
+        self.ensure_awake(node)?;
+        let at = self.host_time(node, self.now)?;
+        self.apply(node, Event::LocalWrite { write, now: at })?;
+        self.apply(node, Event::Tick { now: at })
     }
 
     /// Fait écrire par `node` l'enrôlement de `target`, qui part sur ses liens.
@@ -1088,6 +1356,16 @@ impl Simulation {
             return Err(SimError::NoSuchNode(node));
         }
         let now = self.now;
+        let at = self.host_time(node, now)?;
+        if self.ensure_awake(node).is_err() {
+            self.trace.push(TraceEntry::LostAsleep {
+                at: now,
+                node,
+                link,
+                len: frame.bytes.len(),
+            });
+            return Ok(());
+        }
         self.trace.push(TraceEntry::Delivered {
             at: now,
             node,
@@ -1100,7 +1378,7 @@ impl Simulation {
                 from: link,
                 peer,
                 frame,
-                now: host_time(now),
+                now: at,
             },
         )
     }
@@ -1109,59 +1387,173 @@ impl Simulation {
     ///
     /// # Errors
     ///
-    /// [`SimError::NoSuchNode`] ; [`SimError::Engine`] si le moteur échoue.
+    /// [`SimError::NoSuchNode`] ; [`SimError::Asleep`] si le nœud est en veille ;
+    /// [`SimError::Engine`] si le moteur échoue.
     pub fn tick(&mut self, node: usize) -> Result<(), SimError> {
-        if node >= self.nodes.len() {
-            return Err(SimError::NoSuchNode(node));
-        }
+        self.ensure_awake(node)?;
         let now = self.now;
+        let at = self.host_time(node, now)?;
         self.trace.push(TraceEntry::Ticked { at: now, node });
-        self.apply(
-            node,
-            Event::Tick {
-                now: host_time(now),
-            },
-        )
+        self.apply(node, Event::Tick { now: at })
     }
 
-    /// Remet un `Tick` à tous les moteurs à l'instant virtuel courant.
+    fn ensure_awake(&self, node: usize) -> Result<(), SimError> {
+        let held = self.nodes.get(node).ok_or(SimError::NoSuchNode(node))?;
+        if held.clock.is_asleep(self.now) {
+            return Err(SimError::Asleep(node));
+        }
+        Ok(())
+    }
+
+    /// Remet un `Tick` à tous les moteurs éveillés à l'instant virtuel courant.
     ///
     /// # Errors
     ///
     /// [`SimError::Engine`] si un moteur échoue.
     pub fn tick_all(&mut self) -> Result<(), SimError> {
         for node in 0..self.nodes.len() {
-            self.tick(node)?;
+            if self.ensure_awake(node).is_ok() {
+                self.tick(node)?;
+            }
         }
         Ok(())
     }
 
     /// Fait avancer le temps virtuel jusqu'à `until` en livrant, dans l'ordre, les trames
     /// qui arrivent au plus tard à cet instant, et en remettant un `Tick` à chaque moteur dont
-    /// l'échéance est atteinte (après les livraisons du même instant).
+    /// l'échéance est atteinte (après les livraisons du même instant), y compris, si
+    /// [`Simulation::with_periodic_reconciliation`] est actif, à l'échéance périodique de
+    /// chaque nœud qui a un lien actif.
     ///
     /// # Errors
     ///
     /// [`SimError::Engine`] si un moteur échoue.
     pub fn run_until(&mut self, until: UnixMillis) -> Result<(), SimError> {
         while let Some(at) = self.next_wake().filter(|at| at.0 <= until.0) {
-            self.step_to(at)?;
+            self.step_to(at, self.periodic)?;
         }
         self.now = UnixMillis(self.now.0.max(until.0));
         Ok(())
     }
 
+    /// Active l'échéance périodique de réconciliation : chaque nœud qui a un lien actif reçoit
+    /// un `Tick` toutes les `sync_period` de sa propre horloge murale.
+    #[must_use]
+    pub fn with_periodic_reconciliation(mut self) -> Self {
+        self.periodic = true;
+        self
+    }
+
+    /// Nombre de tours de réconciliation après lequel [`Simulation::run_until_idle`] renonce
+    /// (256 par défaut).
+    #[must_use]
+    pub fn with_max_reconcile_rounds(mut self, rounds: u32) -> Self {
+        self.max_rounds = rounds;
+        self
+    }
+
     /// Fait avancer le temps virtuel jusqu'à ce qu'aucune trame ne soit plus en vol et
     /// qu'aucun moteur n'ait d'échéance.
     ///
+    /// Avec la réconciliation périodique, `Ok` signifie « plus rien de nouveau n'arrive », jamais
+    /// « les nœuds ont convergé » : l'appelant compare les journaux. Un tour donne chaque nœud son
+    /// `Tick` périodique, puis laisse finir les échanges. Un lien est confirmé par un tour où des
+    /// trames lui ont été livrées sans qu'aucune soit perdue, refusée par une file ni arrivée sur un
+    /// nœud en veille, et sans insertion d'opération. Les liens confirmés s'accumulent d'un tour à
+    /// l'autre ; seule une insertion les efface tous. Le tour s'arrête quand tous les liens actifs
+    /// sont confirmés. Une réconciliation que le moteur interrompt de lui-même (budget de messages
+    /// par `Tick`) peut ainsi donner `Ok` avant la fin ; un écart qui ne peut pas se résorber donne
+    /// `Ok`.
+    ///
     /// # Errors
     ///
-    /// [`SimError::Engine`] si un moteur échoue.
+    /// [`SimError::Engine`] si un moteur échoue ; [`SimError::NotQuiescent`] si aucun tour n'est
+    /// calme après le nombre de tours permis.
     pub fn run_until_idle(&mut self) -> Result<(), SimError> {
-        while let Some(at) = self.next_wake() {
-            self.step_to(at)?;
+        let mut rounds = 0;
+        let mut confirmed = BTreeSet::new();
+        loop {
+            while let Some(at) = self.next_event_wake() {
+                self.step_to(at, false)?;
+            }
+            if !self.periodic || self.next_periodic().is_none() {
+                return Ok(());
+            }
+            if rounds >= self.max_rounds {
+                return Err(SimError::NotQuiescent { rounds });
+            }
+            rounds += 1;
+            let mark = self.trace.len();
+            let mut pending: BTreeSet<usize> = (0..self.nodes.len())
+                .filter(|&node| {
+                    self.nodes
+                        .get(node)
+                        .is_some_and(|held| held.sync_due.is_some())
+                })
+                .collect();
+            while !pending.is_empty() {
+                let Some(at) = self.next_wake() else { break };
+                for node in self.step_to(at, true)? {
+                    pending.remove(&node);
+                }
+            }
+            while let Some(at) = self.next_event_wake() {
+                self.step_to(at, false)?;
+            }
+            self.confirm(mark, &mut confirmed);
+            if self.all_confirmed(&confirmed) {
+                return Ok(());
+            }
         }
-        Ok(())
+    }
+
+    fn pair_of(&self, node: usize, link: LinkId) -> Option<usize> {
+        let wire = *self.nodes.get(node)?.outbound.get(&link)?;
+        self.wires.get(wire).map(|wire| wire.pair)
+    }
+
+    fn confirm(&self, mark: usize, confirmed: &mut BTreeSet<usize>) {
+        let mut seen: BTreeMap<usize, (bool, bool)> = BTreeMap::new();
+        for entry in self.trace.iter().skip(mark) {
+            match entry {
+                TraceEntry::Ingested {
+                    ingestion: Ingestion::Inserted(_),
+                    ..
+                } => {
+                    confirmed.clear();
+                    return;
+                }
+                TraceEntry::Delivered { node, link, .. } => {
+                    if let Some(pair) = self.pair_of(*node, *link) {
+                        seen.entry(pair).or_default().0 = true;
+                    }
+                }
+                TraceEntry::Lost { node, link, .. }
+                | TraceEntry::Dropped { node, link, .. }
+                | TraceEntry::LostAsleep { node, link, .. } => {
+                    if let Some(pair) = self.pair_of(*node, *link) {
+                        seen.entry(pair).or_default().1 = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        confirmed.extend(
+            seen.into_iter()
+                .filter(|(_, (delivered, bad))| *delivered && !*bad)
+                .map(|(pair, _)| pair),
+        );
+    }
+
+    fn all_confirmed(&self, confirmed: &BTreeSet<usize>) -> bool {
+        self.pairs.iter().enumerate().all(|(index, pair)| {
+            let periodic = [pair.a, pair.b].iter().any(|&node| {
+                self.nodes
+                    .get(node)
+                    .is_some_and(|held| held.sync_due.is_some())
+            });
+            !self.is_up(pair) || !periodic || confirmed.contains(&index)
+        })
     }
 
     fn next_delivery(&self) -> Option<Millis> {
@@ -1171,39 +1563,81 @@ impl Simulation {
             .min()
     }
 
-    fn next_wake(&self) -> Option<UnixMillis> {
-        let delivery = self.next_delivery().map(|at| UnixMillis(at.0));
+    fn next_event_wake(&self) -> Option<UnixMillis> {
+        let delivery = self
+            .next_delivery()
+            .map(|at| UnixMillis(START.0.saturating_add(at.0)));
+        let now = self.now;
         let deadline = self
             .nodes
             .iter()
-            .filter_map(|node| node.engine.next_deadline())
+            .filter_map(|node| {
+                let wall = node.engine.next_deadline()?;
+                let at = node.clock.global_for_wall(wall, now)?;
+                Some(node.clock.awake_at(at))
+            })
             .min();
         delivery.into_iter().chain(deadline).min()
     }
 
-    fn step_to(&mut self, at: UnixMillis) -> Result<(), SimError> {
-        self.now = UnixMillis(self.now.0.max(at.0));
-        self.deliver_due()?;
-        self.tick_due()
+    fn next_periodic(&self) -> Option<UnixMillis> {
+        if !self.periodic {
+            return None;
+        }
+        let now = self.now;
+        self.nodes
+            .iter()
+            .filter_map(|node| {
+                let at = node.clock.global_for_wall(node.sync_due?, now)?;
+                Some(node.clock.awake_at(at))
+            })
+            .min()
     }
 
-    fn tick_due(&mut self) -> Result<(), SimError> {
+    fn next_wake(&self) -> Option<UnixMillis> {
+        self.next_event_wake()
+            .into_iter()
+            .chain(self.next_periodic())
+            .min()
+    }
+
+    fn step_to(&mut self, at: UnixMillis, with_periodic: bool) -> Result<Vec<usize>, SimError> {
+        self.now = UnixMillis(self.now.0.max(at.0));
+        self.deliver_due()?;
+        self.tick_due(with_periodic)
+    }
+
+    fn tick_due(&mut self, with_periodic: bool) -> Result<Vec<usize>, SimError> {
         let now = self.now;
+        let mut periodic = Vec::new();
         for node in 0..self.nodes.len() {
-            let due = self
-                .nodes
-                .get(node)
-                .and_then(|held| held.engine.next_deadline())
-                .is_some_and(|deadline| deadline.0 <= now.0);
-            if due {
+            let Some(held) = self.nodes.get_mut(node) else {
+                continue;
+            };
+            if held.clock.is_asleep(now) {
+                continue;
+            }
+            let wall = held.clock.wall(now).0;
+            let engine_due = held
+                .engine
+                .next_deadline()
+                .is_some_and(|deadline| deadline.0 <= wall);
+            let periodic_due = with_periodic && held.sync_due.is_some_and(|due| due.0 <= wall);
+            if periodic_due {
+                held.sync_due = held
+                    .sync_period
+                    .map(|period| UnixMillis(wall.saturating_add(period.0.max(1))));
+                periodic.push(node);
+            }
+            if engine_due || periodic_due {
                 self.tick(node)?;
             }
         }
-        Ok(())
+        Ok(periodic)
     }
 
     fn deliver_due(&mut self) -> Result<(), SimError> {
-        let now = Millis(self.now.0);
+        let now = link_time(self.now);
         for index in 0..self.wires.len() {
             let from_node = self.wires.get(index).map(|wire| wire.from_node);
             let Some(wire) = self.wires.get_mut(index) else {
@@ -1217,7 +1651,24 @@ impl Simulation {
                 continue;
             };
             let delivered = link_sim.deliver_due(now);
+            let asleep = self
+                .nodes
+                .get(node)
+                .is_some_and(|held| held.clock.is_asleep(self.now));
+            let at = self.host_time(node, self.now)?;
             for frame in delivered {
+                let len = frame.bytes.len();
+                if asleep {
+                    self.count(index, |counts| &mut counts.lost_asleep, len);
+                    self.trace.push(TraceEntry::LostAsleep {
+                        at: self.now,
+                        node,
+                        link,
+                        len: frame.bytes.len(),
+                    });
+                    continue;
+                }
+                self.count(index, |counts| &mut counts.delivered, len);
                 self.trace.push(TraceEntry::Delivered {
                     at: self.now,
                     node,
@@ -1228,7 +1679,7 @@ impl Simulation {
                     from: link,
                     peer,
                     frame,
-                    now: host_time(self.now),
+                    now: at,
                 };
                 self.apply(node, event)?;
             }
@@ -1290,6 +1741,9 @@ impl Simulation {
                     self.trace
                         .push(TraceEntry::Equivocation { at, node, proof });
                 }
+                Action::ClockFault(fault) => {
+                    self.trace.push(TraceEntry::ClockFault { at, node, fault });
+                }
                 Action::Send { to, frame } => self.send(node, to, frame)?,
                 other => return Err(SimError::UnknownAction(other)),
             }
@@ -1307,29 +1761,55 @@ impl Simulation {
                 }
             }
         }
-        let wire = self
+        let index = self
             .nodes
             .get(node)
             .and_then(|node| node.outbound.get(&link))
-            .and_then(|&index| self.wires.get_mut(index));
-        let Some(link_sim) = wire.and_then(|wire| wire.link.as_mut()) else {
+            .copied();
+        let Some(index) = index else {
             return Ok(());
         };
-        let entry = match link_sim.send(Millis(at.0), frame, &mut self.rng) {
-            Sent::Queued(_) => TraceEntry::Sent {
-                at,
-                node,
-                link,
-                len,
-            },
-            Sent::Lost => TraceEntry::Lost {
-                at,
-                node,
-                link,
-                len,
-            },
-            other => return Err(SimError::UnknownSendOutcome(other)),
+        self.count(index, |counts| &mut counts.emitted, len);
+        let Some(link_sim) = self
+            .wires
+            .get_mut(index)
+            .and_then(|wire| wire.link.as_mut())
+        else {
+            self.count(index, |counts| &mut counts.refused_cut, len);
+            return Ok(());
         };
+        let (entry, pick): (TraceEntry, fn(&mut WireCounts) -> &mut Flow) =
+            match link_sim.send(link_time(at), frame, &mut self.rng) {
+                Sent::Queued(_) => (
+                    TraceEntry::Sent {
+                        at,
+                        node,
+                        link,
+                        len,
+                    },
+                    |counts| &mut counts.queued,
+                ),
+                Sent::Lost => (
+                    TraceEntry::Lost {
+                        at,
+                        node,
+                        link,
+                        len,
+                    },
+                    |counts| &mut counts.lost,
+                ),
+                Sent::Dropped => (
+                    TraceEntry::Dropped {
+                        at,
+                        node,
+                        link,
+                        len,
+                    },
+                    |counts| &mut counts.dropped,
+                ),
+                other => return Err(SimError::UnknownSendOutcome(other)),
+            };
+        self.count(index, pick, len);
         self.trace.push(entry);
         Ok(())
     }

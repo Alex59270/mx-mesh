@@ -157,12 +157,6 @@ struct Outcome {
     trace_len: usize,
 }
 
-fn without_reconciliation() -> EngineConfig {
-    let mut config = EngineConfig::default();
-    config.reconcile = false;
-    config
-}
-
 fn run(seed: u64, loss: u16) -> Result<Outcome, String> {
     let retransmit = RetransmitConfig::new(Millis(500), Millis(4_000), RetransmitSeed(seed));
     let mut sim = Simulation::with_custody(
@@ -172,15 +166,13 @@ fn run(seed: u64, loss: u16) -> Result<Outcome, String> {
         &GUARDIANS,
         GUARD_FACTOR,
         retransmit,
-        without_reconciliation(),
+        EngineConfig::default(),
     )
     .map_err(|e| e.to_string())?;
     let params = link(loss);
 
     // Phase 1 : réseau initial avec G1 et G2 reliés à AUTHOR (G3 isolé).
-    // Le lien d'administration ADMIN <-> AUTHOR est fiable : sans réconciliation continue (tranche
-    // 6), ADMIN ne réémet `_mx` que vers ses gardiens, pas vers AUTHOR. Tous les liens de garde
-    // portent la perte configurée (10 à 30 %).
+    // Le lien ADMIN-AUTHOR est sans perte ; tous les autres portent la perte configurée.
     sim.connect(ADMIN, AUTHOR, link(0))
         .map_err(|e| e.to_string())?;
     sim.connect(ADMIN, G1, params).map_err(|e| e.to_string())?;
@@ -238,14 +230,15 @@ fn run(seed: u64, loss: u16) -> Result<Outcome, String> {
         );
     }
 
-    // Phase 2 : G3 rejoint le réseau, puis l'administrateur révoque G1 (coupure totale).
-    sim.connect(ADMIN, G3, params).map_err(|e| e.to_string())?;
-    sim.connect(AUTHOR, G3, params).map_err(|e| e.to_string())?;
-    pump(&mut sim, 500)?;
-
+    // Phase 2 : l'administrateur révoque G1 (coupure totale), puis G3 rejoint le réseau. G3 doit
+    // arriver après la révocation : la réconciliation lui livrerait sinon toutes les opérations
+    // avant, il les accuserait avec G1 et G2, et aucune ne passerait par `Unsecured`.
     let g1_key = sim.key(G1).expect("clé de G1");
     sim.revoke(ADMIN, &g1_key, Hlc::from_raw(0))
         .map_err(|e| e.to_string())?;
+    pump(&mut sim, 2_000)?;
+    sim.connect(ADMIN, G3, params).map_err(|e| e.to_string())?;
+    sim.connect(AUTHOR, G3, params).map_err(|e| e.to_string())?;
 
     // Attendre que la révocation atteigne AUTHOR (qui réémet alors vers G3) et que toutes les
     // opérations redeviennent sécurisées grâce à G2 et G3.

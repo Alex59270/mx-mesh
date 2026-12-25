@@ -29,6 +29,7 @@ mx-sched = { path = "crates/mx-sched" }
 mx-custody = { path = "crates/mx-custody" }
 mx-sync = { path = "crates/mx-sync" }
 mx-engine = { path = "crates/mx-engine" }
+mx-metrics = { path = "crates/mx-metrics" }
 mx-store-mem = { path = "crates/mx-store-mem" }
 mx-transport-sim = { path = "crates/mx-transport-sim" }
 thiserror = { version = "2", default-features = false }
@@ -37,6 +38,9 @@ minicbor = { version = "2.3", default-features = false, features = ["alloc"] }
 # Hachage (SHA-256, D-087) et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
 sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# Lecture des scénarios de `mx-sim` seulement (D-016), jamais le format sur le fil.
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
 # Oracle de test de `mx-sync` : jamais une dépendance normale (D-066).

@@ -13,11 +13,12 @@ use mx_core::{
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
     author_fingerprint, envelope_digest, open_wire_limited, seal_verified, sign_custody_ack,
-    verify_custody_ack, BatchResolveError, EnvelopeDigest, MissingRefs, OpenError, ResolveError,
-    SealError, WireOpenError, WireOpened,
+    verify_custody_ack, BatchResolveError, CustodyVerifyError, EnvelopeDigest, MissingRefs,
+    OpenError, ResolveError, SealError, WireOpenError, WireOpened,
 };
 use mx_custody::StaticPolicy;
 use mx_dag::{fold_heads, DagError};
+use mx_metrics::{wide, Levels, LinkKey, Metrics, RejectReason, Snapshot};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing,
     ReconcileError, Reconciler, Scheduler, Signer, Store, StoreError,
@@ -28,7 +29,7 @@ use mx_sync::RangeReconciler;
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
-use crate::clock_guard::{ClockFault, ClockGuard, ClockGuardConfig, HostTime};
+use crate::clock_guard::{shifted, ClockFault, ClockGuard, ClockGuardConfig, HostTime};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
 use crate::frame::{
@@ -37,6 +38,7 @@ use crate::frame::{
     MAX_REQUEST_REFS,
 };
 use crate::merge::{is_merged, Merged};
+use crate::metrics::{split_frame, verify_calls};
 use crate::names::NameTable;
 use crate::parents::{
     frame_priority, AnswerQueue, ParentRequest, ParentRequestEmission, PushOutcome,
@@ -89,9 +91,22 @@ pub const DEFAULT_PARENTS_ANSWER_CAPACITY: NonZeroUsize = match NonZeroUsize::ne
     None => NonZeroUsize::MIN,
 };
 
-/// Messages de réconciliation qu'un lien peut faire traiter par `Tick` avant que l'excédent soit
-/// ignoré.
+/// Messages de réconciliation qu'un lien peut faire traiter par `Tick` ; l'excédent attend dans
+/// une file de même taille, puis est écarté.
 pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(16) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
+/// Trames de budget de lien dont les opérations de réconciliation peuvent être mises en file
+/// d'envoi par lien et par fenêtre de `Tick`, par classe de priorité.
+pub const DEFAULT_SYNC_FRAMES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
+    Some(capacity) => capacity,
+    None => NonZeroUsize::MIN,
+};
+
+/// Identifiants que la réconciliation peut demander à un pair par lien et par fenêtre de `Tick`.
+pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
 };
@@ -275,7 +290,10 @@ pub struct EngineConfig {
     /// Délai entre deux réconciliations ouvertes par ce nœud sur un même lien, à partir de
     /// l'ouverture de la précédente. Elles partent au `Tick` ou à la trame suivant l'échéance :
     /// [`Engine::next_deadline`] ne l'annonce pas, l'hôte envoie un `Tick` au moins une fois par
-    /// période.
+    /// période. Une session dont le pair a déjà répondu et qui attend encore une réponse n'est
+    /// pas remplacée à l'échéance : sa dernière requête est renvoyée à l'instant que
+    /// [`Engine::next_deadline`] annonce, quatre fois au plus ; une session sans aucune réponse
+    /// est remplacée.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
@@ -283,8 +301,23 @@ pub struct EngineConfig {
     /// Une valeur inférieure à `sync_period` laisse la période inchangée.
     pub sync_period_max: Millis,
     /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
-    /// reçus qui sont traités entre deux `Tick`. L'excédent est ignoré, sans réponse.
+    /// reçus qui sont traités entre deux `Tick`. L'excédent attend, dans une file de ce même
+    /// nombre de messages par lien ; [`Engine::next_deadline`] demande alors un `Tick` immédiat.
+    /// Un message reçu file pleine est écarté, sans réponse ni compteur. La file est vidée à la
+    /// fermeture et à la réouverture du lien.
     pub sync_messages_per_tick: NonZeroUsize,
+    /// Plafond des opérations que la réconciliation met en file d'envoi sur un lien dans une
+    /// fenêtre de `Tick` : ce nombre de trames du budget du lien, en octets de corps, pour les
+    /// priorités `Flash` et `Immediate` d'une part, `Routine` de l'autre (une opération
+    /// `Routine` ancêtre d'une opération prioritaire du même message compte avec elle). Une opération qui
+    /// ne tient plus est écartée, ainsi que ses descendants ; elle repart à la réconciliation
+    /// suivante, dont la période n'est pas allongée. La fenêtre est remise à zéro à chaque
+    /// `Tick`, à la fermeture et à la réouverture du lien.
+    pub sync_frames_per_tick: NonZeroUsize,
+    /// Plafond des identifiants que la réconciliation demande à un pair, par lien et par fenêtre
+    /// de `Tick`. Les suivants sont écartés et redemandés par la réconciliation suivante, dont la
+    /// période n'est pas allongée.
+    pub sync_requests_per_tick: NonZeroUsize,
 }
 
 impl Default for EngineConfig {
@@ -314,6 +347,8 @@ impl Default for EngineConfig {
             sync_period: DEFAULT_SYNC_PERIOD,
             sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
+            sync_frames_per_tick: DEFAULT_SYNC_FRAMES_PER_TICK,
+            sync_requests_per_tick: DEFAULT_SYNC_REQUESTS_PER_TICK,
         }
     }
 }
@@ -350,6 +385,8 @@ impl EngineConfig {
             sync_period: Millis(DEFAULT_SYNC_PERIOD.0.saturating_mul(4)),
             sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: sized(4),
+            sync_frames_per_tick: sized(16),
+            sync_requests_per_tick: sized(16),
         }
     }
 }
@@ -598,6 +635,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     pending_faults: Vec<ClockFault>,
     reconciler: R,
     syncs: SyncSchedule,
+    metrics: Metrics,
 }
 
 /// Plancher de l'horloge locale : le premier HLC de la date de construction, `0` sans plancher.
@@ -755,6 +793,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             pending_faults: Vec::new(),
             reconciler: RangeReconciler::default(),
             syncs: SyncSchedule::default(),
+            metrics: Metrics::default(),
         }
     }
 }
@@ -805,6 +844,7 @@ impl<
             pending_faults: self.pending_faults,
             reconciler,
             syncs: self.syncs,
+            metrics: self.metrics,
         }
     }
 
@@ -847,12 +887,25 @@ impl<
     }
 
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
-    /// la prochaine échéance de réémission de garde, l'instant courant quand des réponses
-    /// d'un lien ou des réémissions de garde différées attendent la fenêtre de `Tick`
-    /// suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
+    /// la prochaine échéance de réémission de garde, le prochain renvoi d'une requête de
+    /// réconciliation restée sans réponse, l'instant courant quand des réponses d'un lien, des
+    /// messages de réconciliation en file ou des réémissions de garde différées attendent la
+    /// fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
     /// ses relances. `None` quand rien n'attend.
+    ///
+    /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
+    /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
+    /// dérivé du monotone, et l'échéance est rendue décalée de l'écart entre les deux. Hors
+    /// *holdover* la valeur est celle du temps physique, inchangée. Un instant immédiat reste
+    /// échu et jamais négatif. Si l'horloge murale saute ou dérive ensuite, la valeur n'en sait
+    /// rien : le prochain événement daté la recalcule.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
+        self.physical_deadline()
+            .map(|deadline| self.guard.to_wall(deadline))
+    }
+
+    fn physical_deadline(&self) -> Option<UnixMillis> {
         let custody = self
             .custody
             .next_retransmit_deadline()
@@ -862,6 +915,7 @@ impl<
             self.emit_due,
             custody,
             self.custody.deferred_deadline(),
+            self.syncs.next_resend(),
         ]
         .into_iter()
         .flatten()
@@ -944,6 +998,25 @@ impl<
         self.custody.is_k_unreachable()
     }
 
+    /// Instantané des compteurs du nœud : octets et trames comptés à l'émission
+    /// effective de chaque `Action::Send`, appels `verify_strict` et signatures réellement faits,
+    /// rejets par motif, réémissions de garde et de demandes de parents, et les niveaux et
+    /// compteurs déjà exposés par le moteur. Ni horloge ni export.
+    #[must_use]
+    pub fn metrics(&self) -> Snapshot {
+        let mut levels = Levels::default();
+        levels.awaiting_parents = wide(self.pending.awaiting_len());
+        levels.awaiting_references = wide(self.pending.unverified_len());
+        levels.deferred_frames = wide(self.pending.deferred_len());
+        levels.cached_states = wide(self.merged.len());
+        levels.awaiting_recalc = wide(self.merged.awaiting_len());
+        levels.abandoned = self.pending.abandoned();
+        levels.evicted = self.pending.evicted();
+        levels.answers_dropped = self.answers_dropped;
+        levels.deactivated = self.names.deactivated();
+        self.metrics.snapshot(levels)
+    }
+
     /// Traite un événement.
     ///
     /// # Errors
@@ -958,6 +1031,7 @@ impl<
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
         self.complete_boot()?;
         let (event, fault) = self.guard_clock(event);
+        self.rebase();
         if let Some(fault) = fault {
             if self.pending_faults.len() >= MAX_PENDING_CLOCK_FAULTS {
                 self.pending_faults.remove(0);
@@ -965,6 +1039,7 @@ impl<
             self.pending_faults.push(fault);
         }
         let mut output = self.dispatch(event)?;
+        self.record_output(&output);
         let due = core::mem::take(&mut self.pending_faults);
         output
             .actions
@@ -1038,6 +1113,24 @@ impl<
         }
     }
 
+    /// Déplace chaque échéance armée de l'écart que la dernière correction de l'horloge a
+    /// introduit dans le temps physique : elle reste au même temps monotone. Les
+    /// HLC ne sont jamais déplacés, ni les délais ; un instant immédiat (`0`) reste immédiat.
+    fn rebase(&mut self) {
+        let shift = self.guard.take_shift();
+        if shift == 0 {
+            return;
+        }
+        self.pending.shift(shift);
+        self.emit_due = self.emit_due.map(|due| shifted(due, shift));
+        for bootstrap in self.bootstraps.values_mut() {
+            bootstrap.shift(shift);
+        }
+        self.custody.shift(shift);
+        self.syncs.shift(shift);
+        self.names.shift(shift);
+    }
+
     fn dated(&self, at: HostTime) -> HostTime {
         HostTime::new(self.guard.physical(at.unix), at.monotonic)
     }
@@ -1054,12 +1147,30 @@ impl<
     /// ce temps précède l'HLC local : l'HLC reste monotone, seul le temps physique est corrigé.
     pub fn confirm_wall_clock(&mut self, now: HostTime) {
         self.guard.confirm(now.unix, now.monotonic);
+        self.rebase();
     }
 
     /// Preuves de pairs retenues par le garde-fou d'horloge, tous sens confondus.
     #[must_use]
     pub fn clock_evidence_len(&self) -> usize {
         self.guard.evidence_len()
+    }
+
+    /// Point de passage unique de tout ce que le moteur émet : toute `Action::Send` sort par
+    /// `handle`, c'est donc ici, et non à la mise en file, que les octets sont comptés.
+    fn record_output(&mut self, output: &Output) {
+        for action in &output.actions {
+            if let Action::Send { to, frame } = action {
+                let split = split_frame(frame, &self.names);
+                self.metrics
+                    .record_sent(LinkKey(to.0), frame.bytes.len(), &split);
+            }
+        }
+        for ingestion in &output.ingestions {
+            if let Ingestion::Refused(refusal) = ingestion {
+                self.metrics.record_rejection(reject_reason(refusal));
+            }
+        }
     }
 
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
@@ -1077,6 +1188,7 @@ impl<
             Event::Tick { now } => self.tick(now.unix),
             Event::LinkUp { link, now } => self.bring_up(link, now.unix),
             Event::LinkDown { link } => {
+                self.metrics.close_link(LinkKey(link.0));
                 self.schedulers.remove(&link);
                 self.syncs.forget(link);
                 self.close_sessions_if_gone(link);
@@ -1088,6 +1200,7 @@ impl<
                 self.custody.drop_deferred_for_link(link);
                 if self.answer_queues.values().all(AnswerQueue::is_empty)
                     && self.registry_syncs.is_empty()
+                    && !self.syncs.has_deferred()
                 {
                     self.emit_due = None;
                 }
@@ -1099,6 +1212,7 @@ impl<
     fn bring_up(&mut self, link: LinkId, now: UnixMillis) -> Result<Output, EngineError> {
         let frame =
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(link))?;
+        self.metrics.open_link(LinkKey(link.0));
         self.schedulers.insert(link, self.scheduler.clone());
         self.syncs.forget(link);
         self.bootstraps.insert(
@@ -1341,7 +1455,10 @@ impl<
     }
 
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
-        let (mut built, last, short) = self.plan_write(&write, now)?;
+        let mut signed = 0;
+        let planned = self.plan_write(&write, now, &mut signed);
+        self.metrics.record_signs(signed);
+        let (mut built, last, short) = planned?;
         if write.entity.cell() != RESERVED_CELL {
             let author = self.signer.public_key();
             let hlc = last.verified.op().hlc();
@@ -1459,6 +1576,7 @@ impl<
         &self,
         write: &LocalWrite,
         now: UnixMillis,
+        signed: &mut u64,
     ) -> Result<(Vec<Built>, Built, ShortNameUse), EngineError> {
         let class = write.entity.class();
         let parents = match class {
@@ -1472,14 +1590,9 @@ impl<
         let mut merges = Vec::new();
         let parents = fold_heads(parents, |group| {
             clock = clock.local_write(now)?;
-            let merge = self.build(
-                &write.entity,
-                group,
-                clock,
-                write.priority,
-                Vec::new(),
-                short,
-            )?;
+            let merge = self.build(&write.entity, group, clock, write.priority, Vec::new())?;
+            *signed = signed.saturating_add(1);
+            encode_link_body(&merge.envelope, short, self.widest_budget())?;
             let id = merge.verified.id();
             merges.push(merge);
             Ok::<_, EngineError>(id)
@@ -1491,8 +1604,9 @@ impl<
             clock,
             write.priority,
             write.payload.clone(),
-            short,
         )?;
+        *signed = signed.saturating_add(1);
+        encode_link_body(&last.envelope, short, self.widest_budget())?;
         Ok((merges, last, short))
     }
 
@@ -1503,7 +1617,6 @@ impl<
         hlc: Hlc,
         priority: Priority,
         payload: Vec<u8>,
-        short: ShortNameUse,
     ) -> Result<Built, EngineError> {
         let op = Operation::new(
             entity.clone(),
@@ -1514,7 +1627,6 @@ impl<
             payload,
         )?;
         let (envelope, verified) = seal_verified(op, &self.signer)?;
-        encode_link_body(&envelope, short, self.widest_budget())?;
         Ok(Built { verified, envelope })
     }
 
@@ -1541,7 +1653,7 @@ impl<
             }
             Ok(FrameBody::Sync(message)) => {
                 let mut output = Output::default();
-                self.on_sync(from, &message, &mut output)?;
+                self.on_sync(from, &message, now, &mut output)?;
                 self.start_sync(from, now)?;
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
@@ -1598,7 +1710,7 @@ impl<
                 return Ok(());
             }
             FrameBody::Sync(message) => {
-                self.on_sync(from, &message, output)?;
+                self.on_sync(from, &message, now, output)?;
                 return Ok(());
             }
             other => other,
@@ -1676,7 +1788,12 @@ impl<
                 continue;
             }
             self.verifs_spent = self.verifs_spent.saturating_add(1);
-            if verify_custody_ack(&candidate, ack).is_ok() {
+            let verdict = verify_custody_ack(&candidate, ack);
+            self.metrics.record_verifies(u64::from(matches!(
+                verdict,
+                Ok(()) | Err(CustodyVerifyError::InvalidSignature)
+            )));
+            if verdict.is_ok() {
                 return Ok(Some(NodeId(candidate.0)));
             }
         }
@@ -1684,7 +1801,9 @@ impl<
     }
 
     fn enqueue_ack(&mut self, link: LinkId, prefixes: Vec<ParentPrefix>, priority: Priority) {
-        let Ok(ack) = sign_custody_ack(self.clock, prefixes, &self.signer) else {
+        let signed = sign_custody_ack(self.clock, prefixes, &self.signer);
+        self.metrics.record_signs(1);
+        let Ok(ack) = signed else {
             return;
         };
         let bytes = ack.encode();
@@ -1698,9 +1817,12 @@ impl<
         let mut output = Output::default();
         self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
+        self.handle_deferred_sync(now, &mut output)?;
         self.start_sync_all(now)?;
+        self.resend_due(now)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
         let due = self.pending.tick(now, &open);
+        self.metrics.record_parent_retries(wide(due.len()));
         for emission in due {
             self.enqueue_request(emission);
         }
@@ -1826,6 +1948,8 @@ impl<
                 postponed.push(send);
             }
         }
+        self.metrics
+            .record_custody_retransmits(wide(admitted.len()));
         for (send, bytes) in admitted {
             let Some(entry) = data.get(&send.op) else {
                 continue;
@@ -1933,7 +2057,8 @@ impl<
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
         });
-        let waiting = answers_waiting || !self.registry_syncs.is_empty();
+        let waiting =
+            answers_waiting || !self.registry_syncs.is_empty() || self.syncs.has_deferred();
         self.emit_due = if waiting { Some(now) } else { None };
     }
 
@@ -2191,6 +2316,7 @@ impl<
             &resolver,
             self.config.admission.max_resolution_tries.get(),
         )?;
+        self.metrics.record_verifies(verify_calls(&opened));
         if !matches!(opened, WireOpened::Unresolved(_)) {
             self.verifs_spent = self.verifs_spent.saturating_add(1);
         }
@@ -2614,6 +2740,22 @@ fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {
         hlc: op.hlc(),
         author: op.author(),
         encoded_len,
+    }
+}
+
+/// Motif fermé d'un refus : jamais le contenu d'une trame.
+fn reject_reason(refusal: &Refusal) -> RejectReason {
+    match refusal {
+        Refusal::Frame(_) | Refusal::Wire(_) => RejectReason::Frame,
+        Refusal::Unverified(_) => RejectReason::Signature,
+        Refusal::Resolve(_) | Refusal::ResolveBatch(_) => RejectReason::Resolution,
+        Refusal::UnsupportedClass(_) => RejectReason::Class,
+        Refusal::Unauthorized { .. } | Refusal::AccessDenied { .. } => RejectReason::Authorization,
+        Refusal::Clock(_) => RejectReason::Clock,
+        Refusal::Registry(_) => RejectReason::Registry,
+        Refusal::ForeignParent { .. } => RejectReason::Parents,
+        Refusal::TooManyHeads { .. } => RejectReason::Heads,
+        Refusal::Mutation(_) => RejectReason::Mutation,
     }
 }
 

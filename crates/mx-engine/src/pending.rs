@@ -6,6 +6,7 @@ use mx_core::{splitmix64, Millis, OpId, UnixMillis, VerifiedOp};
 use mx_crypto::EnvelopeDigest;
 use mx_ports::Frame;
 
+use crate::clock_guard::shifted;
 use crate::engine::{FailoverAfter, LinkId, RetryLimit};
 use crate::parents::{other_open_link, ParentRequest, ParentRequestEmission};
 
@@ -64,6 +65,20 @@ impl Pending {
         let unverified = self.unverified.iter().map(|(_, entry)| entry.retry.due);
         let deferred = self.deferred.iter().map(|(_, entry)| entry.queued_at);
         verified.chain(unverified).chain(deferred).min()
+    }
+
+    /// Déplace de `shift` chaque échéance armée : relances, et date de mise en attente des trames
+    /// différées. Les délais, mesurés entre deux dates, ne changent pas.
+    pub(crate) fn shift(&mut self, shift: i128) {
+        for (_, entry) in self.awaiting.iter_mut() {
+            entry.retry.due = shifted(entry.retry.due, shift);
+        }
+        for (_, entry) in self.unverified.iter_mut() {
+            entry.retry.due = shifted(entry.retry.due, shift);
+        }
+        for (_, entry) in self.deferred.iter_mut() {
+            entry.queued_at = shifted(entry.queued_at, shift);
+        }
     }
 
     /// Met une trame reçue en attente du `Tick` suivant, faute de budget de vérifications.
@@ -232,6 +247,16 @@ impl Pending {
     #[must_use]
     pub(crate) fn unverified_len(&self) -> usize {
         self.unverified.len()
+    }
+
+    #[must_use]
+    pub(crate) fn awaiting_len(&self) -> usize {
+        self.awaiting.len()
+    }
+
+    #[must_use]
+    pub(crate) fn deferred_len(&self) -> usize {
+        self.deferred.len()
     }
 
     #[must_use]

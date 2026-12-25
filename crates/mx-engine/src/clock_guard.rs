@@ -222,6 +222,16 @@ impl Evidence {
     }
 }
 
+/// `at` déplacé de `shift`, borné à `0` et `u64::MAX`. Un instant `0`, immédiat, reste `0` : une
+/// échéance échue ne repart jamais dans le futur.
+pub(crate) fn shifted(at: UnixMillis, shift: i128) -> UnixMillis {
+    if at.0 == 0 {
+        return at;
+    }
+    let moved = i128::from(at.0).saturating_add(shift);
+    UnixMillis(u64::try_from(moved.max(0)).unwrap_or(u64::MAX))
+}
+
 fn hlc_ms(hlc: Hlc) -> u64 {
     hlc.to_raw() >> MS_SHIFT
 }
@@ -237,9 +247,11 @@ pub(crate) struct ClockGuard {
     reference: Option<Reference>,
     previous: Option<Reference>,
     last_mono: Millis,
+    last_wall: UnixMillis,
     holdover: bool,
     after_jump: bool,
     steady: usize,
+    shift: i128,
     late: Evidence,
     early: Evidence,
 }
@@ -256,9 +268,11 @@ impl ClockGuard {
             reference: None,
             previous: None,
             last_mono: Millis(0),
+            last_wall: UnixMillis(0),
             holdover: false,
             after_jump: false,
             steady: 0,
+            shift: 0,
             late: Evidence::new(config.late_concordance),
             early: Evidence::new(config.early_concordance),
         }
@@ -280,11 +294,40 @@ impl ClockGuard {
     /// correction, et les preuves retenues sont oubliées.
     pub(crate) fn confirm(&mut self, now: UnixMillis, mono: Millis) {
         let mono = Millis(mono.0.max(self.last_mono.0));
+        self.shift = self.shift.saturating_add(self.gap_to(now, mono));
         let reference = Reference { wall: now, mono };
         self.reference = Some(reference);
         self.previous = Some(reference);
         self.last_mono = mono;
+        self.last_wall = now;
         self.leave_holdover();
+    }
+
+    /// Écart du temps physique que la correction vient d'introduire, depuis le dernier appel : le
+    /// nouveau temps physique moins l'ancien, lus au même temps monotone. Le moteur déplace de cet
+    /// écart toute échéance armée avant. Nul tant que rien n'a été daté.
+    pub(crate) fn take_shift(&mut self) -> i128 {
+        core::mem::take(&mut self.shift)
+    }
+
+    /// `now` moins le temps physique que le moteur aurait lu au temps monotone `mono` sans
+    /// correction : dérivé du monotone pendant un *holdover*, sinon la dernière heure murale
+    /// avancée du temps monotone écoulé depuis.
+    fn gap_to(&self, now: UnixMillis, mono: Millis) -> i128 {
+        let Some(reference) = self.reference else {
+            return 0;
+        };
+        let before = if self.holdover {
+            reference
+                .wall
+                .0
+                .saturating_add(mono.0.saturating_sub(reference.mono.0))
+        } else {
+            self.last_wall
+                .0
+                .saturating_add(mono.0.saturating_sub(self.last_mono.0))
+        };
+        i128::from(now.0).saturating_sub(i128::from(before))
     }
 
     fn leave_holdover(&mut self) {
@@ -306,6 +349,19 @@ impl ClockGuard {
             ),
             _ => now,
         }
+    }
+
+    /// Lit `physical`, un instant du temps physique du moteur, dans l'horloge murale brute que
+    /// l'hôte a lue au dernier événement daté : on lui ajoute l'écart entre cette lecture et le
+    /// temps physique du même instant, nul hors *holdover*. Un instant échu (`physical` au plus
+    /// égal au temps physique courant) reste au plus égal à la lecture, donc échu pour l'hôte ; le
+    /// résultat est borné à `0` et `u64::MAX`.
+    pub(crate) fn to_wall(&self, physical: UnixMillis) -> UnixMillis {
+        let here = self.physical(self.last_wall);
+        let shifted = i128::from(physical.0)
+            .saturating_add(i128::from(self.last_wall.0))
+            .saturating_sub(i128::from(here.0));
+        UnixMillis(u64::try_from(shifted.max(0)).unwrap_or(u64::MAX))
     }
 
     fn allowed(&self, elapsed_ms: u64) -> u64 {
@@ -358,6 +414,7 @@ impl ClockGuard {
             self.previous = Some(Reference { wall: now, mono });
         }
         self.last_mono = mono;
+        self.last_wall = now;
         fault
     }
 
@@ -422,6 +479,7 @@ impl ClockGuard {
             0
         };
         if self.steady >= self.config.holdover_exit_ticks.get() {
+            self.shift = self.shift.saturating_add(self.gap_to(now, mono));
             self.leave_holdover();
             self.reference = Some(Reference { wall: now, mono });
         }
@@ -916,6 +974,57 @@ mod tests {
     }
 
     #[test]
+    fn the_physical_time_is_read_in_the_host_wall_clock_shifted_by_the_holdover_gap() {
+        let healthy = started(1_000_000);
+        assert_eq!(healthy.to_wall(UnixMillis(1_234)), UnixMillis(1_234));
+        let mut forward = started(1_000_000);
+        forward.tick(UnixMillis(9_001_500), Millis(1_500), Hlc::default());
+        assert_eq!(forward.physical(UnixMillis(0)), UnixMillis(1_001_500));
+        assert_eq!(
+            forward.to_wall(UnixMillis(1_006_500)),
+            UnixMillis(9_006_500)
+        );
+        assert_eq!(
+            forward.to_wall(UnixMillis(1_001_500)),
+            UnixMillis(9_001_500)
+        );
+        let mut backward = started(9_000_000);
+        backward.tick(UnixMillis(1_001_500), Millis(1_500), Hlc::default());
+        assert_eq!(
+            backward.to_wall(UnixMillis(9_006_500)),
+            UnixMillis(1_006_500)
+        );
+        assert_eq!(
+            backward.to_wall(UnixMillis(9_001_500)),
+            UnixMillis(1_001_500)
+        );
+    }
+
+    #[test]
+    fn an_immediate_instant_stays_due_and_the_shift_saturates() {
+        let mut forward = started(1_000_000);
+        forward.tick(UnixMillis(9_001_500), Millis(1_500), Hlc::default());
+        let immediate = forward.to_wall(UnixMillis(0));
+        assert_eq!(immediate, UnixMillis(8_000_000));
+        assert!(immediate <= UnixMillis(9_001_500));
+        let mut backward = started(9_000_000);
+        backward.tick(UnixMillis(1_001_500), Millis(1_500), Hlc::default());
+        assert_eq!(backward.to_wall(UnixMillis(0)), UnixMillis(0));
+        assert_eq!(backward.to_wall(UnixMillis(1_000)), UnixMillis(0));
+        assert_eq!(forward.to_wall(UnixMillis(u64::MAX)), UnixMillis(u64::MAX));
+    }
+
+    #[test]
+    fn a_dated_event_other_than_a_tick_moves_the_wall_reading_during_holdover() {
+        let mut guard = started(1_000_000);
+        guard.tick(UnixMillis(9_001_500), Millis(1_500), Hlc::default());
+        guard.event(UnixMillis(9_002_000), Millis(2_000));
+        assert_eq!(guard.to_wall(UnixMillis(1_002_000)), UnixMillis(9_002_000));
+        guard.confirm(UnixMillis(5_000), Millis(3_000));
+        assert_eq!(guard.to_wall(UnixMillis(1_002_000)), UnixMillis(1_002_000));
+    }
+
+    #[test]
     fn a_confirmation_ends_holdover_and_clears_the_evidence() {
         let mut guard = after_a_jump(|_| {});
         let here = guard.physical(UnixMillis(0));
@@ -959,5 +1068,61 @@ mod tests {
         let mut default = guard();
         assert_eq!(default.observe_op(key(1), at(1_001), now), None);
         assert_eq!(default.observe_op(key(2), at(1_001), now), None);
+    }
+
+    #[test]
+    fn a_confirmation_reports_the_gap_between_the_new_and_the_old_physical_time_at_the_same_monotonic_time(
+    ) {
+        let mut holdover = after_a_jump(|_| {});
+        assert_eq!(holdover.physical(UnixMillis(0)), UnixMillis(1_001_000));
+        holdover.confirm(UnixMillis(5_000_000), Millis(2_000));
+        assert_eq!(holdover.take_shift(), 3_998_000);
+        assert_eq!(holdover.take_shift(), 0);
+        let mut back = after_a_jump(|_| {});
+        back.confirm(UnixMillis(500), Millis(2_000));
+        assert_eq!(back.take_shift(), -1_001_500);
+
+        let mut healthy = started(1_000_000);
+        healthy.confirm(UnixMillis(7_000_000), Millis(1_000));
+        assert_eq!(healthy.take_shift(), 5_999_000);
+        let mut slow = started(1_000_000);
+        slow.confirm(UnixMillis(1_000_900), Millis(1_000));
+        assert_eq!(slow.take_shift(), -100);
+
+        let mut unstarted = guard();
+        unstarted.confirm(UnixMillis(7_000_000), Millis(1_000));
+        assert_eq!(unstarted.take_shift(), 0);
+    }
+
+    #[test]
+    fn leaving_holdover_by_itself_reports_the_gap_to_the_derived_time_only_at_the_exit() {
+        for gap in [300_i64, -300] {
+            let mut guard = after_a_jump(|config| {
+                config.holdover_exit_ticks = NonZeroUsize::new(2).expect("non nul");
+            });
+            let tick = |guard: &mut ClockGuard, step: u64| {
+                let wall = (1_000_000 + step * 1_000).saturating_add_signed(gap);
+                guard.tick(UnixMillis(wall), Millis(step * 1_000), Hlc::default());
+            };
+            tick(&mut guard, 2);
+            assert!(guard.in_holdover());
+            assert_eq!(guard.take_shift(), 0);
+            tick(&mut guard, 3);
+            assert!(!guard.in_holdover());
+            assert_eq!(guard.take_shift(), i128::from(gap));
+        }
+    }
+
+    #[test]
+    fn shifting_an_instant_is_signed_bounded_and_leaves_the_immediate_instant_alone() {
+        assert_eq!(shifted(UnixMillis(10), 5), UnixMillis(15));
+        assert_eq!(shifted(UnixMillis(10), -3), UnixMillis(7));
+        assert_eq!(shifted(UnixMillis(10), -10), UnixMillis(0));
+        assert_eq!(shifted(UnixMillis(10), -11), UnixMillis(0));
+        assert_eq!(shifted(UnixMillis(0), 5), UnixMillis(0));
+        assert_eq!(shifted(UnixMillis(u64::MAX - 1), 1), UnixMillis(u64::MAX));
+        assert_eq!(shifted(UnixMillis(u64::MAX - 1), 2), UnixMillis(u64::MAX));
+        assert_eq!(shifted(UnixMillis(100), i128::MIN), UnixMillis(0));
+        assert_eq!(shifted(UnixMillis(100), i128::MAX), UnixMillis(u64::MAX));
     }
 }

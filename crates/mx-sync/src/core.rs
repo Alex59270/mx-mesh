@@ -7,7 +7,7 @@ use mx_ports::{
     ReconcileError, ReconcileStep, Store, StoreError, SyncDigest, SyncKey, SyncMessage, SyncRange,
 };
 
-use crate::config::WorkLimits;
+use crate::config::{effective_budget, WorkLimits};
 use crate::fingerprint::fingerprint;
 use crate::frame::{Body, Entry, FpLen, Message, Pass, Role, ID_BYTES};
 use crate::pos::{range_of, split_points, Pos};
@@ -32,6 +32,15 @@ fn sorted_ids(keys: &[SyncKey]) -> Vec<OpId> {
     ids
 }
 
+/// Nombre d'opérations qu'un message de réponse à une liste vide rend à envoyer, au plus : deux
+/// listes pleines, quelques trames d'opérations que le lien porte avant la réponse suivante, au
+/// lieu de tout ce que le plafond de travail permet de lire. Jamais moins qu'une liste pleine,
+/// sans quoi deux pairs se renverraient indéfiniment leurs listes.
+#[must_use]
+pub fn send_window(budget: usize) -> usize {
+    id_cap(effective_budget(budget)).saturating_mul(2)
+}
+
 pub(crate) struct Work {
     remaining: usize,
 }
@@ -53,6 +62,10 @@ impl Work {
 
     fn affords(&self, units: usize) -> bool {
         units <= self.remaining
+    }
+
+    fn remaining(&self) -> usize {
+        self.remaining
     }
 }
 
@@ -157,10 +170,10 @@ impl Builder {
                 self.entries_len.saturating_add(entry.encoded_len()),
             )
         };
-        let reserve = if entry.upper.is_some() {
-            self.remainder_len
+        let (count, reserve) = if entry.upper.is_some() {
+            (count.saturating_add(1), self.remainder_len)
         } else {
-            0
+            (count, 0)
         };
         let total = Message::fixed_len(self.session, count)
             .saturating_add(entries_len)
@@ -209,6 +222,8 @@ pub(crate) struct Params {
     pub(crate) fp: FpLen,
     pub(crate) budget: usize,
     pub(crate) work: WorkLimits,
+    /// Borne le nombre d'opérations qu'un message rend à envoyer à [`send_window`].
+    pub(crate) paced: bool,
 }
 
 pub(crate) struct Outcome {
@@ -223,6 +238,7 @@ struct Responder<'a> {
     out: Builder,
     fp: FpLen,
     id_cap: usize,
+    send_left: usize,
     to_send: Vec<OpId>,
     to_request: Vec<OpId>,
 }
@@ -243,6 +259,11 @@ pub(crate) fn respond(
         out: Builder::new(params.session, params.budget, params.fp),
         fp: params.fp,
         id_cap: id_cap(params.budget),
+        send_left: if params.paced {
+            send_window(params.budget)
+        } else {
+            usize::MAX
+        },
         to_send: Vec::new(),
         to_request: Vec::new(),
     };
@@ -286,9 +307,16 @@ impl Responder<'_> {
             }
             Body::Ids(theirs) => {
                 let digest = self.view.digest(range, &mut self.work)?;
-                if self.work.affords(count_of(&digest)) {
+                let room = if theirs.is_empty() {
+                    self.work.remaining().min(self.send_left)
+                } else {
+                    self.work.remaining()
+                };
+                if count_of(&digest) <= room {
                     self.compare(lower, &digest, theirs)?;
                     self.settle(entry.upper)
+                } else if theirs.is_empty() {
+                    self.drain(lower, entry.upper, &digest)
                 } else {
                     self.answer(lower, entry.upper, &digest)
                 }
@@ -321,14 +349,49 @@ impl Responder<'_> {
         let keys = self.view.keys_in(lower, count_of(digest), &mut self.work)?;
         let theirs_set: BTreeSet<OpId> = theirs.iter().copied().collect();
         let mine: BTreeSet<OpId> = keys.iter().map(|key| key.id).collect();
+        let before = self.to_send.len();
         self.to_send.extend(
             keys.iter()
                 .map(|key| key.id)
                 .filter(|id| !theirs_set.contains(id)),
         );
+        self.send_left = self
+            .send_left
+            .saturating_sub(self.to_send.len().saturating_sub(before));
         self.to_request
             .extend(theirs.iter().copied().filter(|id| !mine.contains(id)));
         Ok(())
+    }
+
+    /// Plage dont le pair a envoyé une liste vide, et que le travail restant ne permet pas de
+    /// lire en entier : rend à envoyer les premières clés que le travail permet, déclare la plage
+    /// égale jusqu'à la clé suivante, puis répond pour le reste. Chaque message avance ainsi la
+    /// borne d'au moins une clé, même quand le pair a fusionné ses listes vides sur toute la plage.
+    fn drain(
+        &mut self,
+        lower: Pos,
+        upper: Option<Pos>,
+        digest: &SyncDigest,
+    ) -> Result<Flow, StoreError> {
+        let window = self.work.remaining().saturating_sub(1).min(self.send_left);
+        if window == 0 {
+            self.close()?;
+            return Ok(Flow::Closed);
+        }
+        let mut keys = self
+            .view
+            .keys_in(lower, window.saturating_add(1), &mut self.work)?;
+        let Some(next) = keys.pop() else {
+            return self.answer(lower, upper, digest);
+        };
+        let bound = Pos::from_key(&next);
+        if matches!(self.settle(Some(bound))?, Flow::Closed) {
+            return Ok(Flow::Closed);
+        }
+        self.to_send.extend(keys.iter().map(|key| key.id));
+        self.send_left = self.send_left.saturating_sub(keys.len());
+        let rest = self.view.digest(range_of(bound, upper), &mut self.work)?;
+        self.answer(bound, upper, &rest)
     }
 
     /// Répond à une plage où les deux côtés diffèrent, ou que l'on ne peut pas comparer.
@@ -506,6 +569,7 @@ pub(crate) fn answer_initiator(
     message: &Message,
     budget: usize,
     limits: WorkLimits,
+    paced: bool,
 ) -> Result<ReconcileStep, ReconcileError> {
     let params = Params {
         session: message.session,
@@ -513,6 +577,7 @@ pub(crate) fn answer_initiator(
         fp: message.fp,
         budget,
         work: limits,
+        paced,
     };
     let outcome = respond(store, &message.entries, &params).map_err(ReconcileError::Store)?;
     let reply = Message {
@@ -576,6 +641,7 @@ mod tests {
             fp: FpLen::Long,
             budget,
             work: WorkLimits::DEFAULT,
+            paced: true,
         }
     }
 
@@ -639,6 +705,38 @@ mod tests {
         let exact = Message::fixed_len(0, 1) + last.encoded_len();
         assert!(Builder::new(0, exact, FpLen::Long).push(last.clone()));
         assert!(!Builder::new(0, exact - 1, FpLen::Long).push(last));
+    }
+
+    fn reply_of(session: u32, entries: Vec<Entry>) -> Message {
+        Message {
+            session,
+            role: Role::Responder,
+            pass: Pass::Flash,
+            fp: FpLen::Long,
+            to_adopter: false,
+            entries,
+        }
+    }
+
+    #[test]
+    fn a_message_closed_by_the_remainder_never_exceeds_the_budget_around_23_and_24_entries() {
+        for budget in 300..700 {
+            let mut builder = Builder::new(0, budget, FpLen::Long);
+            let refused = (1..100).any(|hlc| {
+                !builder.push(Entry {
+                    upper: Some(Pos::from_parts(hlc, &[]).expect("borne")),
+                    body: Body::Fingerprint(alloc::vec![0; 16]),
+                })
+            });
+            assert!(refused, "budget {budget} jamais atteint");
+            builder.push_remainder(alloc::vec![0; 16]);
+            let message = reply_of(0, builder.finish());
+            assert!(
+                message.encode().len() <= budget,
+                "{} entrées, budget {budget}",
+                message.entries.len()
+            );
+        }
     }
 
     #[test]
@@ -793,6 +891,7 @@ mod tests {
             out: Builder::new(0, 1_000, FpLen::Long),
             fp: FpLen::Long,
             id_cap: 1,
+            send_left: 8,
             to_send: alloc::vec![],
             to_request: alloc::vec![],
         };
@@ -830,6 +929,7 @@ mod tests {
             out: Builder::new(0, 1_000, FpLen::Long),
             fp: FpLen::Long,
             id_cap: 1,
+            send_left: 8,
             to_send: alloc::vec![],
             to_request: alloc::vec![],
         };
@@ -890,6 +990,7 @@ mod tests {
             out: Builder::new(0, 1_200, FpLen::Long),
             fp: FpLen::Long,
             id_cap: 32,
+            send_left: 32,
             to_send: alloc::vec![],
             to_request: alloc::vec![],
         };
@@ -901,6 +1002,114 @@ mod tests {
         assert!(matches!(flow, Flow::Closed));
         assert!(responder.to_send.is_empty());
         assert!(responder.to_request.is_empty());
+    }
+
+    fn flash_keys(count: u8) -> MemStore {
+        store_with(
+            &(0..count)
+                .map(|i| (10 + u64::from(i), i + 1, Priority::Flash))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn id_run(from: u8, to: u8) -> Vec<OpId> {
+        (from..=to).map(|byte| OpId([byte; 32])).collect()
+    }
+
+    #[test]
+    fn a_message_hands_back_at_most_two_full_lists_to_send() {
+        assert_eq!(send_window(0), 4);
+        assert_eq!(send_window(160), 4);
+        assert_eq!(send_window(200), 6);
+        assert_eq!(send_window(1_200), 64);
+    }
+
+    #[test]
+    fn an_empty_list_over_a_range_too_large_to_send_hands_back_the_first_keys_and_settles_them() {
+        let store = flash_keys(100);
+        let incoming = [Entry {
+            upper: None,
+            body: Body::Ids(alloc::vec![]),
+        }];
+        let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
+        assert_eq!(outcome.to_send, id_run(1, 6));
+        assert!(outcome.to_request.is_empty());
+        let bound = Pos::from_parts(16, &[7; 32]).expect("borne");
+        assert_eq!(outcome.entries.first(), Some(&skip(bound)));
+        assert!(outcome.entries.len() > 1, "puis la réponse pour le reste");
+    }
+
+    #[test]
+    fn an_empty_list_over_a_small_range_is_compared_whole() {
+        let store = flash_keys(6);
+        let incoming = [Entry {
+            upper: None,
+            body: Body::Ids(alloc::vec![]),
+        }];
+        let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
+        assert_eq!(outcome.to_send, id_run(1, 6));
+        assert!(outcome.entries.is_empty());
+    }
+
+    #[test]
+    fn a_non_empty_list_is_compared_whole_whatever_the_window() {
+        let store = flash_keys(100);
+        let incoming = [Entry {
+            upper: None,
+            body: Body::Ids(alloc::vec![OpId([250; 32])]),
+        }];
+        let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
+        assert_eq!(outcome.to_send, id_run(1, 100));
+        assert_eq!(outcome.to_request, alloc::vec![OpId([250; 32])]);
+    }
+
+    #[test]
+    fn what_a_comparison_hands_back_is_taken_from_the_window_of_the_message() {
+        let store = flash_keys(20);
+        let incoming = [
+            Entry {
+                upper: Some(Pos::from_parts(13, &[]).expect("borne")),
+                body: Body::Ids(alloc::vec![OpId([250; 32])]),
+            },
+            Entry {
+                upper: None,
+                body: Body::Ids(alloc::vec![]),
+            },
+        ];
+        let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
+        assert_eq!(
+            outcome.to_send.len(),
+            6,
+            "trois par la comparaison, trois par le reste"
+        );
+        assert_eq!(outcome.to_send, id_run(1, 6));
+    }
+
+    #[test]
+    fn an_entry_that_finds_no_work_left_for_its_window_closes_the_message() {
+        let store = flash_keys(100);
+        let mut work = Work::new(WorkLimits::new(256));
+        work.spend(255);
+        let mut responder = Responder {
+            view: View {
+                store: &store,
+                pass: Pass::Flash,
+            },
+            work,
+            out: Builder::new(0, 1_200, FpLen::Long),
+            fp: FpLen::Long,
+            id_cap: 32,
+            send_left: 64,
+            to_send: alloc::vec![],
+            to_request: alloc::vec![],
+        };
+        let entry = Entry {
+            upper: None,
+            body: Body::Ids(alloc::vec![]),
+        };
+        let flow = responder.entry(Pos::MIN, &entry).expect("réponse");
+        assert!(matches!(flow, Flow::Closed));
+        assert!(responder.to_send.is_empty());
     }
 
     #[test]
@@ -936,5 +1145,38 @@ mod tests {
         ];
         let outcome = respond(&store, &incoming, &params(1_200)).expect("réponse");
         assert_eq!(outcome.to_send, alloc::vec![OpId([2; 32])]);
+    }
+
+    /// Les questions alternent « égal » et liste vide : les réponses ne fusionnent pas, et à
+    /// mesure que le budget croît le message passe les seuils CBOR de 23/24 et 255/256 entrées.
+    #[test]
+    fn a_reply_never_exceeds_its_budget_whatever_its_length_and_session() {
+        let store = store_with(&[]);
+        let equal = Body::Fingerprint(fingerprint(&SyncDigest::EMPTY).to_vec());
+        let incoming: Vec<Entry> = (1..=264)
+            .map(|hlc| Entry {
+                upper: Some(Pos::from_parts(hlc, &[]).expect("borne")),
+                body: if hlc % 2 == 0 {
+                    equal.clone()
+                } else {
+                    Body::Fingerprint(alloc::vec![0xff; 16])
+                },
+            })
+            .collect();
+        for session in [0_u32, 23, 24, 255, 256, 65_535, 65_536] {
+            for budget in (160..300).chain(1_400..1_700) {
+                let params = Params {
+                    session,
+                    ..params(budget)
+                };
+                let outcome = respond(&store, &incoming, &params).expect("réponse");
+                let reply = reply_of(session, outcome.entries);
+                assert!(
+                    reply.encode().len() <= budget,
+                    "{} entrées, session {session}, budget {budget}",
+                    reply.entries.len()
+                );
+            }
+        }
     }
 }

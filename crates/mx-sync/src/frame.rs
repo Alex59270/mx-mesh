@@ -423,6 +423,25 @@ pub fn message_priority(message: &SyncMessage) -> Result<Priority, ReconcileErro
     Ok(Message::decode(&message.bytes)?.pass.priority())
 }
 
+/// Vrai quand l'émetteur du message attend une réponse du pair : c'est celui qui ouvre ou
+/// poursuit la session, pas son répondeur.
+///
+/// # Errors
+///
+/// [`ReconcileError::Malformed`] si le message n'est pas une trame `06` canonique.
+pub fn is_request(message: &SyncMessage) -> Result<bool, ReconcileError> {
+    Ok(Message::decode(&message.bytes)?.role == Role::Initiator)
+}
+
+/// Numéro de la session à laquelle appartient le message.
+///
+/// # Errors
+///
+/// [`ReconcileError::Malformed`] si le message n'est pas une trame `06` canonique.
+pub fn message_session(message: &SyncMessage) -> Result<u32, ReconcileError> {
+    Ok(Message::decode(&message.bytes)?.session)
+}
+
 fn len_u64(len: usize) -> u64 {
     u64::try_from(len).unwrap_or(u64::MAX)
 }
@@ -784,6 +803,38 @@ mod tests {
             bytes: vec![TYPE_SYNC],
         };
         assert_eq!(message_priority(&bad), Err(ReconcileError::Malformed));
+    }
+
+    #[test]
+    fn only_the_message_of_the_session_initiator_is_a_request() {
+        let request = SyncMessage {
+            bytes: opening().encode(),
+        };
+        assert_eq!(is_request(&request), Ok(true));
+        let answer = SyncMessage {
+            bytes: reply().encode(),
+        };
+        assert_eq!(is_request(&answer), Ok(false));
+        let bad = SyncMessage {
+            bytes: vec![TYPE_SYNC],
+        };
+        assert_eq!(is_request(&bad), Err(ReconcileError::Malformed));
+    }
+
+    #[test]
+    fn a_message_names_its_session() {
+        let request = SyncMessage {
+            bytes: opening().encode(),
+        };
+        assert_eq!(message_session(&request), Ok(1));
+        let answer = SyncMessage {
+            bytes: reply().encode(),
+        };
+        assert_eq!(message_session(&answer), Ok(300));
+        let bad = SyncMessage {
+            bytes: vec![TYPE_SYNC],
+        };
+        assert_eq!(message_session(&bad), Err(ReconcileError::Malformed));
     }
 
     #[test]

@@ -1,0 +1,125 @@
+format_version = 1
+name = "break-3-loop-star-5nodes"
+seeds = [1, 2, 3]
+duration_ms = 2_400_000
+probe_ms = 1_000
+
+[engine]
+reconcile = true
+sync_period_ms = 30_000
+
+[[nodes]]
+name = "r1"
+
+[[nodes]]
+name = "r2"
+
+[[nodes]]
+name = "a"
+
+[[nodes]]
+name = "b"
+
+[[nodes]]
+name = "c"
+
+[[links]]
+name = "r1-r2"
+a = "r1"
+b = "r2"
+latency_ms = 50
+forward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+backward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+
+[[links]]
+name = "r2-a"
+a = "r2"
+b = "a"
+latency_ms = 50
+forward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+backward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+
+[[links]]
+name = "a-r1"
+a = "a"
+b = "r1"
+latency_ms = 50
+forward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+backward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+
+[[links]]
+name = "r1-b"
+a = "r1"
+b = "b"
+latency_ms = 50
+forward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+backward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+
+[[links]]
+name = "r1-c"
+a = "r1"
+b = "c"
+latency_ms = 50
+forward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+backward = { rate_bps = 2_400, queue_o = 2_048, burst = { mean_good_ms = 8_000, mean_bad_ms = 1_500, loss_good_permille = 50, loss_bad_permille = 700 } }
+
+[[events]]
+kind = "cut"
+at_ms = 10_000
+link = "r1-b"
+
+[[events]]
+kind = "cut"
+at_ms = 10_000
+link = "r1-c"
+
+[[events]]
+kind = "write"
+at_ms = 20_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 25
+every_ms = 10_000
+
+[[events]]
+kind = "write"
+at_ms = 22_000
+node = "b"
+entity = "/t1/c42/state/track/r2"
+priority = "routine"
+payload_o = 16
+count = 25
+every_ms = 10_000
+
+[[events]]
+kind = "write"
+at_ms = 24_000
+node = "c"
+entity = "/t1/c42/state/track/r3"
+priority = "flash"
+payload_o = 16
+count = 10
+every_ms = 20_000
+
+[[events]]
+kind = "restore"
+at_ms = 310_000
+link = "r1-b"
+
+[[events]]
+kind = "restore"
+at_ms = 310_000
+link = "r1-c"
+
+# Le lien r1-r2 tombe au milieu de la réconciliation
+[[events]]
+kind = "cut"
+at_ms = 350_000
+link = "r1-r2"
+
+[[events]]
+kind = "restore"
+at_ms = 500_000
+link = "r1-r2"

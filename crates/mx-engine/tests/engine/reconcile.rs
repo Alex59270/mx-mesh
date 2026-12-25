@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
@@ -8,7 +8,8 @@ use mx_crypto::{open, open_compressed, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_sync_frame, Action, Engine, EngineConfig,
     EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime, Ingestion, LinkId, Output,
-    Refusal, RetryLimit, DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD,
+    Refusal, RetryLimit, DEFAULT_SYNC_FRAMES_PER_TICK, DEFAULT_SYNC_MESSAGES_PER_TICK,
+    DEFAULT_SYNC_PERIOD, DEFAULT_SYNC_REQUESTS_PER_TICK,
 };
 use mx_ports::{
     AllowAll, Frame, LocalWrite, ReconcileError, ReconcileStep, Reconciler, Signer, Store,
@@ -16,7 +17,7 @@ use mx_ports::{
 };
 use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
-use mx_sync::{message_priority, NaiveIds, RangeReconciler};
+use mx_sync::{message_priority, NaiveHeads, NaiveIds, RangeReconciler};
 
 use crate::support::{
     enrolment_op, host, name, obs_at, open_link_at, registry_enrolling, sealed, set, signer,
@@ -31,6 +32,7 @@ const A_SEED: [u8; 32] = [0x11; 32];
 const B_SEED: [u8; 32] = [0x22; 32];
 const FIRST: &str = "/t1/c42/state/track/7f3a";
 const SECOND: &str = "/t1/c42/state/track/7f3b";
+const ENTITY_PREFIX: &str = "/t1/c42/state/track/";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 
 fn key(seed: [u8; 32]) -> PublicKey {
@@ -613,21 +615,80 @@ fn a_link_handles_at_most_the_work_cap_of_reconciliation_messages_per_tick() {
     script(&handles, Ok(ReconcileStep::default()));
     let handled = || handles.probe.borrow().handled.len();
 
-    for _ in 0..10 {
+    for _ in 0..3 {
         receive(&mut engine, flash_message(), NOW).expect("ok");
     }
     assert_eq!(handled(), 3, "plafond d'une fenêtre");
 
-    for _ in 0..10 {
+    for _ in 0..3 {
         receive_from(&mut engine, other, id_of(B_SEED), flash_message(), NOW).expect("ok");
     }
     assert_eq!(handled(), 6, "chaque lien a sa fenêtre");
 
     tick(&mut engine, at(1));
-    for _ in 0..10 {
+    for _ in 0..3 {
         receive(&mut engine, flash_message(), at(1)).expect("ok");
     }
     assert_eq!(handled(), 9, "la fenêtre suivante repart de zéro");
+}
+
+fn capped_engine(cap: usize) -> (Node<Spy>, Handles) {
+    let (reconciler, handles) = spy();
+    let mut config = EngineConfig::default();
+    config.sync_messages_per_tick = NonZeroUsize::new(cap).expect("non nul");
+    let mut engine = node_with(A_SEED, reconciler, config);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(ReconcileStep::default()));
+    (engine, handles)
+}
+
+#[test]
+fn the_messages_over_the_work_cap_wait_for_an_immediate_tick() {
+    let (mut engine, handles) = capped_engine(3);
+    let handled = || handles.probe.borrow().handled.len();
+
+    for _ in 0..6 {
+        receive(&mut engine, flash_message(), NOW).expect("ok");
+    }
+    assert_eq!(handled(), 3, "plafond de la fenêtre");
+    assert_eq!(engine.next_deadline(), Some(NOW), "un Tick sans attendre");
+
+    tick(&mut engine, NOW);
+    assert_eq!(handled(), 6, "la file est traitée par le Tick");
+    assert_ne!(engine.next_deadline(), Some(NOW), "la file est vide");
+    tick(&mut engine, at(1));
+    assert_eq!(handled(), 6);
+}
+
+#[test]
+fn a_peer_flooding_the_link_does_not_grow_the_queue_past_the_work_cap() {
+    let (mut engine, handles) = capped_engine(3);
+    let handled = || handles.probe.borrow().handled.len();
+
+    for _ in 0..7 {
+        receive(&mut engine, flash_message(), NOW).expect("ok");
+    }
+    tick(&mut engine, NOW);
+    assert_eq!(handled(), 6, "le septième message est écarté, sans réponse");
+    tick(&mut engine, NOW);
+    tick(&mut engine, at(1));
+    assert_eq!(handled(), 6);
+    assert_ne!(engine.next_deadline(), Some(NOW));
+}
+
+#[test]
+fn the_waiting_messages_are_dropped_when_the_link_goes_down() {
+    let (mut engine, handles) = capped_engine(2);
+    for _ in 0..4 {
+        receive(&mut engine, flash_message(), NOW).expect("ok");
+    }
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    link_down(&mut engine, LINK);
+
+    assert_eq!(engine.next_deadline(), None);
+    tick(&mut engine, NOW);
+    assert_eq!(handles.probe.borrow().handled.len(), 2);
 }
 
 fn link_down<R: Reconciler>(engine: &mut Node<R>, link: LinkId) {
@@ -709,9 +770,18 @@ fn the_defaults_and_the_class_0_profile_set_the_period_and_the_work_cap() {
     assert_eq!(default.sync_messages_per_tick.get(), 16);
     assert_eq!(DEFAULT_SYNC_PERIOD, Millis(30_000));
     assert_eq!(DEFAULT_SYNC_MESSAGES_PER_TICK.get(), 16);
+    assert_eq!(default.sync_frames_per_tick, DEFAULT_SYNC_FRAMES_PER_TICK);
+    assert_eq!(DEFAULT_SYNC_FRAMES_PER_TICK.get(), 64);
+    assert_eq!(
+        default.sync_requests_per_tick,
+        DEFAULT_SYNC_REQUESTS_PER_TICK
+    );
+    assert_eq!(DEFAULT_SYNC_REQUESTS_PER_TICK.get(), 64);
     let class_0 = EngineConfig::class_0();
     assert_eq!(class_0.sync_period, Millis(120_000));
     assert_eq!(class_0.sync_messages_per_tick.get(), 4);
+    assert_eq!(class_0.sync_frames_per_tick.get(), 16);
+    assert_eq!(class_0.sync_requests_per_tick.get(), 16);
 }
 
 #[test]
@@ -1167,4 +1237,1080 @@ fn a_clock_corrected_to_the_past_does_not_stall_the_sessions_already_scheduled()
         2,
         "la session notée dans le futur est échue"
     );
+}
+
+fn syncs_of(output: &Output) -> Vec<SyncMessage> {
+    sends(output)
+        .iter()
+        .flat_map(items)
+        .filter_map(|body| match body {
+            FrameBody::Sync(message) => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
+fn never_periodic() -> EngineConfig {
+    periodic(Millis(u64::MAX))
+}
+
+fn silent_peer_with(config: EngineConfig) -> (Node<Spy>, Handles, SyncMessage) {
+    let (reconciler, handles) = spy();
+    let mut engine = node_with(A_SEED, reconciler, config);
+    let opened = open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    let mut opening = syncs_of(&opened);
+    assert_eq!(opening.len(), 1, "une ouverture attendue : {opened:?}");
+    let first = opening.remove(0);
+    (engine, handles, first)
+}
+
+fn silent_peer() -> (Node<Spy>, Handles, SyncMessage) {
+    silent_peer_with(never_periodic())
+}
+
+/// La réponse d'un répondeur sans état à `request`.
+fn answer_to(request: &SyncMessage) -> SyncMessage {
+    RangeReconciler::default()
+        .handle(&MemStore::new(), &id_of(A_SEED), request, 400)
+        .expect("réponse")
+        .reply
+        .expect("un répondeur répond toujours")
+}
+
+fn deliver(engine: &mut Node<Spy>, message: &SyncMessage, now: UnixMillis) -> Output {
+    receive(engine, sync_frame(message), now).expect("réception")
+}
+
+/// Chaque réponse reçue appelle la même nouvelle requête : la session ne se termine jamais.
+fn endless_session(handles: &Handles) -> SyncMessage {
+    let next = peer_message(Priority::Flash);
+    script(
+        handles,
+        Ok(ReconcileStep {
+            reply: Some(next.clone()),
+            to_send: Vec::new(),
+            to_request: Vec::new(),
+        }),
+    );
+    next
+}
+
+fn handled_count(handles: &Handles) -> usize {
+    handles.probe.borrow().handled.len()
+}
+
+const FIRST_REPLY_AT: u64 = 5_000;
+
+/// Un pair qui répond une fois, au bout de 5 s, puis se tait : le délai mesuré est de 20 s, et
+/// la requête qui suit reste sans réponse. Rend la requête attendue et la réponse reçue.
+fn peer_gone_after_a_reply(config: EngineConfig) -> (Node<Spy>, Handles, SyncMessage, SyncMessage) {
+    let (mut engine, handles, first) = silent_peer_with(config);
+    let awaited = endless_session(&handles);
+    let reply = answer_to(&first);
+    let output = deliver(&mut engine, &reply, at(FIRST_REPLY_AT));
+    assert_eq!(syncs_of(&output), vec![awaited.clone()]);
+    (engine, handles, awaited, reply)
+}
+
+#[test]
+fn a_request_left_unanswered_after_a_reply_is_resent_unchanged_after_the_measured_delay() {
+    let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+    assert_eq!(engine.next_deadline(), Some(at(FIRST_REPLY_AT + 20_000)));
+
+    assert!(syncs_of(&tick(&mut engine, at(FIRST_REPLY_AT + 19_999))).is_empty());
+
+    assert_eq!(
+        syncs_of(&tick(&mut engine, at(FIRST_REPLY_AT + 20_000))),
+        vec![awaited]
+    );
+}
+
+#[test]
+fn a_first_request_left_unanswered_is_not_resent_the_period_reopens_it() {
+    let (mut engine, handles, _first) = silent_peer_with(periodic(Millis(30_000)));
+    assert_eq!(engine.next_deadline(), None);
+
+    assert!(syncs_of(&tick(&mut engine, at(29_999))).is_empty());
+    let reopened = syncs_of(&tick(&mut engine, at(30_000)));
+
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(initiated(&handles), 2);
+}
+
+#[test]
+fn the_resends_to_a_mute_peer_double_their_delay_up_to_two_minutes_and_stop_after_four() {
+    let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+    let mut resent = Vec::new();
+    for _ in 0..8 {
+        let Some(due) = engine.next_deadline() else {
+            break;
+        };
+        let frames = syncs_of(&tick(&mut engine, due));
+        assert!(frames.len() <= 1);
+        if frames == vec![awaited.clone()] {
+            resent.push(due.0 - NOW.0);
+        }
+    }
+    assert_eq!(resent, vec![25_000, 65_000, 145_000, 265_000]);
+    assert_eq!(engine.next_deadline(), None, "le renvoi est abandonné");
+    assert!(syncs_of(&tick(&mut engine, at(3_600_000))).is_empty());
+}
+
+#[test]
+fn a_reply_ends_the_wait_and_a_finished_session_leaves_nothing_to_resend() {
+    let (mut engine, _handles, first) = silent_peer();
+    let second = syncs_of(&deliver(&mut engine, &answer_to(&first), at(1_000)));
+    let [second] = second.as_slice() else {
+        panic!("la passe suivante est ouverte : {second:?}");
+    };
+    assert!(engine.next_deadline().is_some(), "la suite est attendue");
+
+    let third = syncs_of(&deliver(&mut engine, &answer_to(second), at(2_000)));
+
+    assert!(third.is_empty(), "la session est terminée");
+    assert_eq!(engine.next_deadline(), None);
+    assert!(syncs_of(&tick(&mut engine, at(3_600_000))).is_empty());
+}
+
+#[test]
+fn the_delay_follows_the_measured_round_trip_between_two_seconds_and_the_backoff() {
+    let (mut engine, handles, first) = silent_peer();
+    endless_session(&handles);
+    let reply = answer_to(&first);
+
+    deliver(&mut engine, &reply, at(3_000));
+    assert_eq!(engine.next_deadline(), Some(at(3_000 + 12_000)), "4 x 3 s");
+
+    deliver(&mut engine, &reply, at(3_000 + 5_000));
+    assert_eq!(
+        engine.next_deadline(),
+        Some(at(8_000 + 4 * 3_500)),
+        "moyenne lissée : (3 x 3 000 + 5 000) / 4 = 3 500"
+    );
+}
+
+#[test]
+fn a_very_short_round_trip_does_not_shorten_the_delay_below_two_seconds() {
+    let (mut engine, handles, first) = silent_peer();
+    endless_session(&handles);
+
+    deliver(&mut engine, &answer_to(&first), at(100));
+
+    assert_eq!(engine.next_deadline(), Some(at(100 + 2_000)));
+}
+
+#[test]
+fn a_long_round_trip_does_not_stretch_the_delay_past_two_minutes() {
+    let (mut engine, handles, first) = silent_peer();
+    endless_session(&handles);
+
+    deliver(&mut engine, &answer_to(&first), at(100_000));
+
+    assert_eq!(engine.next_deadline(), Some(at(100_000 + 120_000)));
+}
+
+#[test]
+fn a_reply_to_a_resent_request_does_not_change_the_measured_delay() {
+    let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+    tick(&mut engine, at(FIRST_REPLY_AT + 20_000));
+
+    deliver(&mut engine, &answer_to(&awaited), at(40_000));
+
+    assert_eq!(
+        engine.next_deadline(),
+        Some(at(40_000 + 40_000)),
+        "le délai doublé par le renvoi reste"
+    );
+}
+
+#[test]
+fn a_reply_repeated_after_a_resend_is_ignored_once_per_resend() {
+    for resends in [1_usize, 2] {
+        let (mut engine, handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+        tick(&mut engine, at(25_000));
+        if resends == 2 {
+            tick(&mut engine, at(65_000));
+        }
+        let reply = answer_to(&awaited);
+
+        deliver(&mut engine, &reply, at(66_000));
+        assert_eq!(handled_count(&handles), 2);
+        for ignored in 1..=resends {
+            let output = deliver(&mut engine, &reply, at(66_000));
+            assert_eq!(handled_count(&handles), 2, "double {ignored} sans effet");
+            assert!(sends(&output).is_empty());
+        }
+        deliver(&mut engine, &reply, at(66_000));
+        assert_eq!(handled_count(&handles), 3, "au-delà, la réponse compte");
+    }
+}
+
+#[test]
+fn a_different_reply_is_not_taken_for_a_duplicate() {
+    let (mut engine, handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+    tick(&mut engine, at(25_000));
+    deliver(&mut engine, &answer_to(&awaited), at(26_000));
+    let other = answer_to(&peer_message(Priority::Immediate));
+    assert_ne!(other, answer_to(&awaited));
+
+    deliver(&mut engine, &other, at(27_000));
+
+    assert_eq!(handled_count(&handles), 3);
+}
+
+#[test]
+fn a_session_that_progresses_is_not_replaced_at_the_period_but_a_silent_one_is() {
+    let (mut engine, handles, _first) = silent_peer_with(periodic(Millis(1_000)));
+    endless_session(&handles);
+    let reopened = syncs_of(&tick(&mut engine, at(1_000)));
+    assert_eq!(initiated(&handles), 2, "sans réponse : remplacée");
+
+    deliver(&mut engine, &answer_to(&reopened[0]), at(1_100));
+    tick(&mut engine, at(2_100));
+    tick(&mut engine, at(3_100));
+
+    assert_eq!(initiated(&handles), 2, "une session qui avance reste");
+}
+
+#[test]
+fn a_link_that_goes_down_forgets_the_request_it_was_resending() {
+    let (mut engine, _handles, _awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+    assert!(engine.next_deadline().is_some());
+
+    link_down(&mut engine, LINK);
+
+    assert_eq!(engine.next_deadline(), None);
+    assert!(syncs_of(&tick(&mut engine, at(FIRST_REPLY_AT + 20_000))).is_empty());
+}
+
+#[test]
+fn a_node_waking_after_a_long_sleep_resends_once_and_not_once_per_missed_delay() {
+    let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+
+    let woken = syncs_of(&tick(&mut engine, at(3_600_000)));
+
+    assert_eq!(woken, vec![awaited]);
+    assert_eq!(engine.next_deadline(), Some(at(3_600_000 + 40_000)));
+}
+
+struct Lossy {
+    sync_frames: usize,
+    from_a: usize,
+    delivered: usize,
+    quiet: bool,
+}
+
+/// Fait vivre deux nœuds reliés : les trames partent dans l'ordre, celle qui porte un message de
+/// réconciliation et dont le rang (compté sur les seules trames de ce type) vérifie `lose` se
+/// perd, et quand plus rien ne circule le temps saute à l'échéance la plus proche.
+fn run_lossy<RA: Reconciler, RB: Reconciler>(
+    a: &mut Node<RA>,
+    b: &mut Node<RB>,
+    lose: impl Fn(Side, usize) -> bool,
+) -> Lossy {
+    let mut flying: VecDeque<(Side, Frame)> = VecDeque::new();
+    let up = |engine: &mut dyn FnMut(Event) -> Output| {
+        sends(&engine(Event::LinkUp {
+            link: LINK,
+            now: host(NOW),
+        }))
+    };
+    flying.extend(
+        up(&mut |event| a.handle(event).expect("LinkUp de A"))
+            .into_iter()
+            .map(|frame| (Side::A, frame)),
+    );
+    flying.extend(
+        up(&mut |event| b.handle(event).expect("LinkUp de B"))
+            .into_iter()
+            .map(|frame| (Side::B, frame)),
+    );
+    let mut run = Lossy {
+        sync_frames: 0,
+        from_a: 0,
+        delivered: 0,
+        quiet: false,
+    };
+    settle(a, b, flying, NOW, &lose, &mut run);
+    run
+}
+
+/// Les deux nœuds reçoivent un `Tick` à `now` et leurs échanges se déroulent comme dans
+/// [`run_lossy`].
+fn tick_and_settle<RA: Reconciler, RB: Reconciler>(
+    a: &mut Node<RA>,
+    b: &mut Node<RB>,
+    now: UnixMillis,
+    lose: impl Fn(Side, usize) -> bool,
+) -> Lossy {
+    let mut flying: VecDeque<(Side, Frame)> = VecDeque::new();
+    flying.extend(
+        sends(&tick(a, now))
+            .into_iter()
+            .map(|frame| (Side::A, frame)),
+    );
+    flying.extend(
+        sends(&tick(b, now))
+            .into_iter()
+            .map(|frame| (Side::B, frame)),
+    );
+    let mut run = Lossy {
+        sync_frames: 0,
+        from_a: 0,
+        delivered: 0,
+        quiet: false,
+    };
+    settle(a, b, flying, now, &lose, &mut run);
+    run
+}
+
+fn settle<RA: Reconciler, RB: Reconciler>(
+    a: &mut Node<RA>,
+    b: &mut Node<RB>,
+    mut flying: VecDeque<(Side, Frame)>,
+    start: UnixMillis,
+    lose: &impl Fn(Side, usize) -> bool,
+    run: &mut Lossy,
+) {
+    let mut now = start;
+    for _ in 0..2_000 {
+        while let Some((from, frame)) = flying.pop_front() {
+            if items(&frame)
+                .iter()
+                .any(|body| matches!(body, FrameBody::Sync(_)))
+            {
+                let rank = match from {
+                    Side::A => run.from_a,
+                    Side::B => run.sync_frames - run.from_a,
+                };
+                run.sync_frames += 1;
+                run.from_a += usize::from(from == Side::A);
+                if lose(from, rank) {
+                    continue;
+                }
+            }
+            run.delivered += 1;
+            assert!(
+                run.delivered < 200_000,
+                "la réconciliation ne se termine pas"
+            );
+            let output = match from {
+                Side::A => b.handle(Event::FrameReceived {
+                    from: LINK,
+                    peer: id_of(A_SEED),
+                    frame,
+                    now: host(now),
+                }),
+                Side::B => a.handle(Event::FrameReceived {
+                    from: LINK,
+                    peer: id_of(B_SEED),
+                    frame,
+                    now: host(now),
+                }),
+            }
+            .expect("réception");
+            let replying = if from == Side::A { Side::B } else { Side::A };
+            flying.extend(sends(&output).into_iter().map(|f| (replying, f)));
+        }
+        let due = [a.next_deadline(), b.next_deadline()]
+            .into_iter()
+            .flatten()
+            .min();
+        let Some(due) = due else {
+            run.quiet = true;
+            return;
+        };
+        now = UnixMillis(now.0.max(due.0));
+        flying.extend(sends(&tick(a, now)).into_iter().map(|f| (Side::A, f)));
+        flying.extend(sends(&tick(b, now)).into_iter().map(|f| (Side::B, f)));
+    }
+}
+
+fn gapped_nodes<RA: Reconciler, RB: Reconciler>(
+    ra: RA,
+    rb: RB,
+    count_a: u16,
+    count_b: u16,
+) -> (Node<RA>, Node<RB>) {
+    let mut a = node_with(A_SEED, ra, EngineConfig::default());
+    let mut b = node_with(B_SEED, rb, EngineConfig::default());
+    for index in 0..count_a {
+        let entity = format!("{ENTITY_PREFIX}a{index:04x}");
+        write_bytes(
+            &mut a,
+            &entity,
+            Priority::Routine,
+            &[1],
+            at(u64::from(index)),
+        );
+    }
+    for index in 0..count_b {
+        let entity = format!("{ENTITY_PREFIX}b{index:04x}");
+        write_bytes(
+            &mut b,
+            &entity,
+            Priority::Routine,
+            &[2],
+            at(u64::from(index)),
+        );
+    }
+    (a, b)
+}
+
+/// Seul A ouvre une session : la première trame de B est perdue. Le message n° `lost` de A l'est
+/// aussi.
+fn one_session_losing(lost: Option<usize>) -> impl Fn(Side, usize) -> bool {
+    move |side, rank| match side {
+        Side::B => rank == 0,
+        Side::A => Some(rank) == lost,
+    }
+}
+
+fn carried_through_every_loss<RA: Reconciler, RB: Reconciler>(
+    nodes: impl Fn() -> (Node<RA>, Node<RB>),
+) {
+    let (mut a, mut b) = nodes();
+    let lossless = run_lossy(&mut a, &mut b, one_session_losing(None));
+    assert!(lossless.quiet);
+    assert_eq!(ids(&a).len(), 105);
+    assert_eq!(ids(&a), ids(&b));
+    let messages = lossless.from_a;
+    assert!(messages >= 8, "assez de messages : {messages}");
+
+    for lost in 0..messages {
+        let (mut a, mut b) = nodes();
+        let run = run_lossy(&mut a, &mut b, one_session_losing(Some(lost)));
+        assert!(run.quiet, "message perdu n° {lost} : la fin est atteinte");
+        if lost == 0 {
+            assert_ne!(ids(&a), ids(&b), "l'ouverture perdue attend la période");
+            tick_and_settle(&mut a, &mut b, at(30_000), one_session_losing(None));
+        }
+        assert_eq!(ids(&a), ids(&b), "message perdu n° {lost}");
+        assert_eq!(ids(&a).len(), 105, "message perdu n° {lost}");
+    }
+}
+
+#[test]
+fn a_session_is_carried_through_whichever_single_message_is_lost() {
+    carried_through_every_loss(|| {
+        gapped_nodes(
+            RangeReconciler::default(),
+            RangeReconciler::default(),
+            60,
+            45,
+        )
+    });
+}
+
+#[test]
+fn the_naive_baseline_is_carried_through_a_lost_message_too() {
+    carried_through_every_loss(|| gapped_nodes(NaiveIds::new(4), NaiveIds::new(4), 60, 45));
+}
+
+#[test]
+fn the_heads_baseline_still_converges_through_the_engine() {
+    let (mut a, mut b) = gapped_nodes(NaiveHeads::default(), NaiveHeads::default(), 12, 9);
+
+    let run = run_lossy(&mut a, &mut b, |_, _| false);
+
+    assert!(run.quiet);
+    assert_eq!(ids(&a).len(), 21);
+    assert_eq!(ids(&a), ids(&b));
+}
+
+#[test]
+fn two_thousand_operations_apart_on_each_side_converge_with_the_default_cap() {
+    let mut a = node(A_SEED, RangeReconciler::default());
+    let mut b = node(B_SEED, RangeReconciler::default());
+    for index in 0..2_000_u16 {
+        let (own, other) = (
+            format!("{ENTITY_PREFIX}a{index:04x}"),
+            format!("{ENTITY_PREFIX}b{index:04x}"),
+        );
+        let when = at(u64::from(index) * 10);
+        write_bytes(&mut a, &own, Priority::Routine, &[1], when);
+        write_bytes(&mut b, &other, Priority::Routine, &[2], when);
+    }
+
+    let run = run_lossy(&mut a, &mut b, |_, _| false);
+
+    assert!(run.quiet);
+    for tour in 1..=4_u64 {
+        tick_and_settle(&mut a, &mut b, at(30_000 * tour), |_, _| false);
+    }
+    assert_eq!(ids(&a).len(), 4_000);
+    assert_eq!(ids(&a), ids(&b));
+}
+
+#[test]
+fn without_gap_or_loss_the_exchange_costs_no_frame_more_than_before() {
+    let mut a = node(A_SEED, RangeReconciler::default());
+    let mut b = node(B_SEED, RangeReconciler::default());
+    for index in 0..12_u16 {
+        write_bytes(&mut a, FIRST, Priority::Routine, &index.to_be_bytes(), NOW);
+    }
+    for index in 0..9_u16 {
+        write_bytes(&mut b, SECOND, Priority::Routine, &index.to_be_bytes(), NOW);
+    }
+
+    let gap = run_lossy(&mut a, &mut b, |_, _| false);
+    let equal: Vec<(usize, usize)> = (1..=3_u64)
+        .map(|tour| {
+            let run = tick_and_settle(&mut a, &mut b, at(30_000 * tour), |_, _| false);
+            (run.sync_frames, run.delivered)
+        })
+        .collect();
+
+    assert_eq!(ids(&a), ids(&b));
+    assert_eq!((gap.sync_frames, gap.delivered), (14, 56), "avec écart");
+    assert_eq!(equal, vec![(8, 8); 3], "sans écart, par période");
+}
+
+#[test]
+fn a_request_noted_after_the_current_time_is_resent_at_once() {
+    let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+
+    let resent = syncs_of(&tick(&mut engine, at(FIRST_REPLY_AT - 1)));
+
+    assert_eq!(resent, vec![awaited]);
+}
+
+#[test]
+fn another_link_going_down_does_not_cancel_the_immediate_tick_of_a_waiting_queue() {
+    let (mut engine, handles) = capped_engine(2);
+    let other = LinkId(5);
+    open_link_at(&mut engine, other, id_of(B_SEED), NOW);
+    for _ in 0..4 {
+        receive(&mut engine, flash_message(), NOW).expect("ok");
+    }
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    link_down(&mut engine, other);
+
+    assert_eq!(engine.next_deadline(), Some(NOW), "la file de LINK attend");
+    tick(&mut engine, NOW);
+    assert_eq!(handles.probe.borrow().handled.len(), 4);
+}
+
+#[test]
+fn a_late_reply_of_a_replaced_session_leaves_the_wait_of_the_new_one_alone() {
+    let (mut engine, handles, _awaited, _reply) = peer_gone_after_a_reply(never_periodic());
+    assert_eq!(engine.next_deadline(), Some(at(FIRST_REPLY_AT + 20_000)));
+    script(&handles, Ok(ReconcileStep::default()));
+    let mut other = RangeReconciler::default();
+    let store = MemStore::new();
+    other
+        .initiate(&store, &id_of(A_SEED), 400)
+        .expect("session 0");
+    let request = other
+        .initiate(&store, &id_of(A_SEED), 400)
+        .expect("session 1");
+
+    deliver(&mut engine, &answer_to(&request), at(10_000));
+
+    assert_eq!(
+        engine.next_deadline(),
+        Some(at(FIRST_REPLY_AT + 20_000)),
+        "la requête de la nouvelle session garde son renvoi"
+    );
+    assert_eq!(handled_count(&handles), 2, "la réponse reste traitée");
+}
+
+fn entity_of(index: u8) -> String {
+    format!("{ENTITY_PREFIX}s{index:02x}")
+}
+
+fn op_body_len() -> usize {
+    let (reconciler, handles) = spy();
+    let mut engine = node(A_SEED, reconciler);
+    let id = written_id(&write(
+        &mut engine,
+        &entity_of(1),
+        Priority::Routine,
+        1,
+        NOW,
+    ));
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![id], Vec::new())));
+    let output = receive(&mut engine, flash_message(), NOW).expect("ok");
+    let [frame] = sends(&output).try_into().expect("une trame");
+    frame.bytes.len() - 1
+}
+
+/// Nœud dont la fenêtre d'envoi de réconciliation tient exactement `ops` opérations de la taille
+/// de [`op_body_len`] ; `requests` identifiants demandés par fenêtre.
+fn sender(ops: usize, requests: usize) -> (Node<Spy>, Handles) {
+    let (reconciler, handles) = spy();
+    let mut config = EngineConfig::default();
+    config.sync_frames_per_tick = NonZeroUsize::MIN;
+    config.sync_requests_per_tick = NonZeroUsize::new(requests).expect("non nul");
+    let mut engine = node_with(A_SEED, reconciler, config);
+    engine.set_link_frame_budget(LINK, FrameBudget(ops * op_body_len()));
+    (engine, handles)
+}
+
+fn open_sender(engine: &mut Node<Spy>) {
+    open_link_at(engine, LINK, id_of(B_SEED), NOW);
+}
+
+fn routine_ops(engine: &mut Node<Spy>, tags: std::ops::RangeInclusive<u8>) -> Vec<OpId> {
+    tags.map(|tag| written_id(&write(engine, &entity_of(tag), Priority::Routine, tag, NOW)))
+        .collect()
+}
+
+fn deliver_step(engine: &mut Node<Spy>, handles: &Handles, step: ReconcileStep) -> Vec<Item> {
+    script(handles, Ok(step));
+    let output = receive(engine, flash_message(), NOW).expect("ok");
+    sent(engine, &output)
+}
+
+#[test]
+fn the_operations_to_send_stop_at_the_window_cap_and_the_next_window_starts_again() {
+    let (mut engine, handles) = sender(2, 64);
+    let ids = routine_ops(&mut engine, 1..=5);
+
+    open_sender(&mut engine);
+    let first = deliver_step(&mut engine, &handles, step(ids.clone(), Vec::new()));
+    let second = deliver_step(&mut engine, &handles, step(ids[2..].to_vec(), Vec::new()));
+    tick(&mut engine, at(1));
+    let third = deliver_step(&mut engine, &handles, step(ids[2..].to_vec(), Vec::new()));
+
+    assert_eq!(
+        first,
+        vec![Item::Op(1), Item::Op(2)],
+        "deux opérations tiennent"
+    );
+    assert_eq!(second, vec![], "la fenêtre est pleine");
+    assert_eq!(third, vec![Item::Op(3), Item::Op(4)], "fenêtre suivante");
+}
+
+#[test]
+fn a_peer_chaining_messages_cannot_grow_the_send_queue_past_the_cap() {
+    let (mut engine, handles) = sender(3, 64);
+    let ids = routine_ops(&mut engine, 1..=9);
+    open_sender(&mut engine);
+    script(&handles, Ok(step(ids, Vec::new())));
+
+    let mut emitted = 0;
+    for _ in 0..16 {
+        let output = receive(&mut engine, flash_message(), NOW).expect("ok");
+        emitted += sent(&engine, &output).len();
+    }
+
+    assert_eq!(emitted, 3);
+}
+
+#[test]
+fn high_priority_operations_keep_their_own_window_when_routine_fills_the_cap() {
+    let (mut engine, handles) = sender(2, 64);
+    let routine = routine_ops(&mut engine, 1..=3);
+    let flash = written_id(&write(
+        &mut engine,
+        &entity_of(10),
+        Priority::Flash,
+        10,
+        NOW,
+    ));
+    let immediate = written_id(&write(
+        &mut engine,
+        &entity_of(11),
+        Priority::Immediate,
+        11,
+        NOW,
+    ));
+    let parent = written_id(&write(
+        &mut engine,
+        &entity_of(12),
+        Priority::Routine,
+        12,
+        NOW,
+    ));
+    let child = written_id(&write(
+        &mut engine,
+        &entity_of(12),
+        Priority::Flash,
+        13,
+        NOW,
+    ));
+
+    open_sender(&mut engine);
+    let filled = deliver_step(&mut engine, &handles, step(routine, Vec::new()));
+    let high = deliver_step(
+        &mut engine,
+        &handles,
+        step(vec![flash, immediate], Vec::new()),
+    );
+    let more = deliver_step(&mut engine, &handles, step(vec![child, parent], Vec::new()));
+
+    assert_eq!(filled, vec![Item::Op(1), Item::Op(2)]);
+    assert_eq!(
+        high,
+        vec![Item::Op(10), Item::Op(11)],
+        "Routine n'évince pas"
+    );
+    assert_eq!(
+        more,
+        vec![],
+        "la classe prioritaire est pleine à son tour ; le parent Routine y compte avec son enfant"
+    );
+}
+
+#[test]
+fn the_routine_ancestors_of_a_flash_operation_are_counted_and_sent_with_it() {
+    let (mut engine, handles) = sender(5, 64);
+    let routine = routine_ops(&mut engine, 1..=6);
+    let chain: Vec<OpId> = [
+        (Priority::Routine, 12),
+        (Priority::Routine, 13),
+        (Priority::Flash, 14),
+    ]
+    .into_iter()
+    .map(|(priority, tag)| written_id(&write(&mut engine, &entity_of(12), priority, tag, NOW)))
+    .collect();
+    open_sender(&mut engine);
+    deliver_step(&mut engine, &handles, step(routine, Vec::new()));
+
+    let mut family = deliver_step(
+        &mut engine,
+        &handles,
+        step(chain.into_iter().rev().collect(), Vec::new()),
+    );
+    family.sort_by_key(|item| match item {
+        Item::Op(tag) => *tag,
+        _ => 0,
+    });
+
+    assert_eq!(family, vec![Item::Op(12), Item::Op(13), Item::Op(14)]);
+}
+
+#[test]
+fn an_operation_cut_by_the_cap_takes_its_descendants_with_it_but_not_the_others() {
+    let (mut engine, handles) = sender(2, 64);
+    let first = routine_ops(&mut engine, 1..=1);
+    let big = written_id(&write_bytes(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        &[7; 100],
+        NOW,
+    ));
+    let child = written_id(&write(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        21,
+        NOW,
+    ));
+    let other = written_id(&write(
+        &mut engine,
+        &entity_of(22),
+        Priority::Routine,
+        22,
+        NOW,
+    ));
+
+    open_sender(&mut engine);
+    let used = deliver_step(&mut engine, &handles, step(first, Vec::new()));
+    let rest = deliver_step(
+        &mut engine,
+        &handles,
+        step(vec![child, big, other], Vec::new()),
+    );
+
+    assert_eq!(used, vec![Item::Op(1)]);
+    assert_eq!(
+        rest,
+        vec![Item::Op(22)],
+        "le gros parent ne tient plus, son enfant reste"
+    );
+}
+
+#[test]
+fn the_child_of_an_operation_cut_by_an_earlier_message_of_the_window_is_not_sent_alone() {
+    let (mut engine, handles) = sender(5, 64);
+    let first = routine_ops(&mut engine, 1..=3);
+    let big = written_id(&write_bytes(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        &vec![7; 2 * op_body_len()],
+        NOW,
+    ));
+    let child = written_id(&write(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        21,
+        NOW,
+    ));
+
+    open_sender(&mut engine);
+    let used = deliver_step(&mut engine, &handles, step(first, Vec::new()));
+    let cut = deliver_step(&mut engine, &handles, step(vec![big], Vec::new()));
+    let orphan = deliver_step(&mut engine, &handles, step(vec![child], Vec::new()));
+    tick(&mut engine, at(1));
+    let again = deliver_step(&mut engine, &handles, step(vec![big, child], Vec::new()));
+
+    assert_eq!(used.len(), 3);
+    assert_eq!(cut, vec![], "le parent ne tient plus dans la fenêtre");
+    assert_eq!(
+        orphan,
+        vec![],
+        "son enfant ne part pas sans lui dans la même fenêtre"
+    );
+    assert_eq!(
+        again,
+        vec![Item::Op(7), Item::Op(21)],
+        "fenêtre suivante : le parent puis l'enfant"
+    );
+}
+
+#[test]
+fn an_operation_cut_by_the_cap_brings_the_period_back_to_its_base() {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 8_000);
+    config.sync_frames_per_tick = NonZeroUsize::MIN;
+    let mut engine = node_with(A_SEED, reconciler, config);
+    engine.set_link_frame_budget(LINK, FrameBudget(2 * op_body_len()));
+    let ids = routine_ops(&mut engine, 1..=3);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+    receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+    let vain = openings(&mut engine, &handles, 0, 7_000, true);
+    assert_eq!(vain, vec![1_000, 3_000, 7_000], "la période double");
+
+    let cut = deliver_step(&mut engine, &handles, step(ids, Vec::new()));
+    let opened = openings(&mut engine, &handles, 7_500, 16_000, false);
+
+    assert_eq!(cut, vec![Item::Op(1), Item::Op(2)]);
+    assert_eq!(
+        opened.first(),
+        Some(&8_000),
+        "la période de base, pas 8 s de plus"
+    );
+}
+
+#[test]
+fn identifiers_left_unrequested_by_the_cap_bring_the_period_back_to_its_base() {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 8_000);
+    config.sync_requests_per_tick = NonZeroUsize::MIN;
+    let mut engine = node_with(A_SEED, reconciler, config);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+    receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+    let vain = openings(&mut engine, &handles, 0, 7_000, true);
+    assert_eq!(vain, vec![1_000, 3_000, 7_000], "la période double");
+
+    let wanted = vec![OpId([1; 32]), OpId([2; 32]), OpId([3; 32])];
+    deliver_step(&mut engine, &handles, step(Vec::new(), wanted));
+    let opened = openings(&mut engine, &handles, 7_500, 16_000, false);
+
+    assert_eq!(
+        opened.first(),
+        Some(&8_000),
+        "la période de base, pas 8 s de plus"
+    );
+}
+
+#[test]
+fn a_full_window_of_operations_is_followed_by_the_request_of_the_session() {
+    let (mut engine, handles) = sender(4, 64);
+    let window = mx_sync::send_window(4 * op_body_len());
+    let tags = u8::try_from(window).expect("fenêtre petite");
+    let ids = routine_ops(&mut engine, 1..=tags);
+    open_sender(&mut engine);
+    let reply = peer_message(Priority::Immediate);
+    let run = |engine: &mut Node<Spy>, send: Vec<OpId>| {
+        script(
+            &handles,
+            Ok(ReconcileStep {
+                reply: Some(reply.clone()),
+                to_send: send,
+                to_request: Vec::new(),
+            }),
+        );
+        let output = receive(engine, flash_message(), NOW).expect("ok");
+        sent(engine, &output)
+    };
+
+    let full = run(&mut engine, ids.clone());
+    tick(&mut engine, at(1));
+    let short = run(
+        &mut engine,
+        ids.get(..window - 1).unwrap_or_default().to_vec(),
+    );
+
+    assert_eq!(
+        full.last(),
+        Some(&Item::Sync(reply.clone())),
+        "derrière ses opérations"
+    );
+    assert_eq!(full.len(), 5, "quatre opérations tiennent, puis la requête");
+    assert_eq!(
+        short.first(),
+        Some(&Item::Sync(reply)),
+        "sous la fenêtre : sa priorité"
+    );
+}
+
+#[test]
+fn the_window_of_a_link_is_forgotten_when_it_goes_down_and_up() {
+    let (mut engine, handles) = sender(1, 64);
+    let ids = routine_ops(&mut engine, 1..=2);
+    open_sender(&mut engine);
+    script(&handles, Ok(step(ids, Vec::new())));
+    let frames =
+        |engine: &mut Node<Spy>| sends(&receive(engine, flash_message(), NOW).expect("ok")).len();
+    assert_eq!(frames(&mut engine), 1);
+    assert_eq!(frames(&mut engine), 0, "fenêtre pleine");
+
+    link_down(&mut engine, LINK);
+    open_sender(&mut engine);
+
+    assert_eq!(frames(&mut engine), 1);
+}
+
+fn missing(tags: std::ops::Range<u8>) -> Vec<OpId> {
+    tags.map(|tag| OpId([tag; 32])).collect()
+}
+
+fn prefixes(ids: &[OpId]) -> Vec<ParentPrefix> {
+    ids.iter().map(OpId::prefix).collect()
+}
+
+#[test]
+fn the_requested_identifiers_stop_at_the_window_cap_and_the_next_window_starts_again() {
+    let (mut engine, handles) = sender(2, 5);
+    let ids = missing(1..11);
+
+    open_sender(&mut engine);
+    let first = deliver_step(&mut engine, &handles, step(Vec::new(), ids[..4].to_vec()));
+    let second = deliver_step(&mut engine, &handles, step(Vec::new(), ids[4..8].to_vec()));
+    let third = deliver_step(&mut engine, &handles, step(Vec::new(), ids[8..].to_vec()));
+    tick(&mut engine, at(1));
+    let next = deliver_step(&mut engine, &handles, step(Vec::new(), ids[4..].to_vec()));
+
+    assert_eq!(first, vec![Item::Request(prefixes(&ids[..4]))]);
+    assert_eq!(
+        second,
+        vec![Item::Request(prefixes(&ids[4..5]))],
+        "un seul reste"
+    );
+    assert_eq!(third, vec![], "la fenêtre est pleine");
+    assert_eq!(
+        next,
+        vec![Item::Request(prefixes(&ids[4..9]))],
+        "fenêtre suivante"
+    );
+}
+
+#[test]
+fn a_peer_chaining_messages_cannot_make_us_request_past_the_cap() {
+    let (mut engine, handles) = sender(2, 20);
+    open_sender(&mut engine);
+    script(&handles, Ok(step(Vec::new(), missing(1..9))));
+
+    let mut asked = 0;
+    for _ in 0..16 {
+        let output = receive(&mut engine, flash_message(), NOW).expect("ok");
+        for item in sent(&engine, &output) {
+            if let Item::Request(list) = item {
+                asked += list.len();
+            }
+        }
+    }
+
+    assert_eq!(asked, 20);
+}
+
+#[test]
+fn the_requested_identifiers_come_back_after_a_link_down_and_up() {
+    let (mut engine, handles) = sender(2, 3);
+    let ids = missing(1..4);
+    open_sender(&mut engine);
+    let full = deliver_step(&mut engine, &handles, step(Vec::new(), ids.clone()));
+    assert_eq!(full, vec![Item::Request(prefixes(&ids))]);
+
+    link_down(&mut engine, LINK);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    let again = deliver_step(&mut engine, &handles, step(Vec::new(), ids.clone()));
+
+    assert_eq!(again, vec![Item::Request(prefixes(&ids))]);
+}
+
+fn cut_session(to_send: bool) -> Vec<u64> {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 4_000);
+    config.sync_messages_per_tick = NonZeroUsize::new(2).expect("non nul");
+    config.sync_frames_per_tick = NonZeroUsize::MIN;
+    config.sync_requests_per_tick = NonZeroUsize::new(2).expect("non nul");
+    let mut engine = node_with(A_SEED, reconciler, config);
+    engine.set_link_frame_budget(LINK, FrameBudget(2 * op_body_len()));
+    let ids = routine_ops(&mut engine, 1..=4);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(ReconcileStep::default()));
+    for _ in 0..3 {
+        receive(&mut engine, flash_message(), NOW).expect("ok");
+    }
+    let wanted = if to_send {
+        step(ids, Vec::new())
+    } else {
+        step(Vec::new(), missing(1..5))
+    };
+    script(&handles, Ok(wanted));
+    tick(&mut engine, at(1_000));
+    receive(&mut engine, flash_message(), at(1_000)).expect("ok");
+    script(&handles, Ok(ReconcileStep::default()));
+    openings(&mut engine, &handles, 1_500, 4_000, true)
+}
+
+#[test]
+fn a_session_whose_operations_were_all_cut_by_the_cap_is_not_vain() {
+    assert_eq!(cut_session(true), vec![2_000, 3_000, 4_000]);
+}
+
+#[test]
+fn a_session_whose_requests_were_all_cut_by_the_cap_is_not_vain() {
+    assert_eq!(cut_session(false), vec![2_000, 3_000, 4_000]);
+}
+
+#[test]
+fn a_gap_wider_than_the_window_cap_closes_over_several_sessions_at_the_base_period() {
+    let nodes = || {
+        let mut config = EngineConfig::default();
+        config.sync_frames_per_tick = NonZeroUsize::MIN;
+        config.sync_requests_per_tick = NonZeroUsize::MIN;
+        let mut a = node_with(A_SEED, RangeReconciler::default(), config);
+        let mut b = node_with(B_SEED, RangeReconciler::default(), config);
+        for index in 0..6_u8 {
+            let when = at(u64::from(index));
+            write_bytes(&mut a, &entity_of(index), Priority::Routine, &[1], when);
+            write_bytes(
+                &mut b,
+                &entity_of(index + 10),
+                Priority::Routine,
+                &[2],
+                when,
+            );
+        }
+        (a, b)
+    };
+    let (mut a, mut b) = nodes();
+
+    let run = run_lossy(&mut a, &mut b, |_, _| false);
+    assert!(run.quiet);
+    assert_ne!(ids(&a), ids(&b), "une opération par fenêtre et par sens");
+    let mut tours = 0_u64;
+    for tour in 1..=8_u64 {
+        tick_and_settle(&mut a, &mut b, at(30_000 * tour), |_, _| false);
+        tours = tour;
+        if ids(&a) == ids(&b) {
+            break;
+        }
+    }
+
+    assert_eq!(ids(&a), ids(&b));
+    assert_eq!(ids(&a).len(), 12);
+    assert!(tours <= 6, "une période par opération manquante : {tours}");
 }
