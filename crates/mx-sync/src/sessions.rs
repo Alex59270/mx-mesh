@@ -9,8 +9,9 @@ struct Slot<T> {
     value: T,
 }
 
-/// Sessions d'initiateur d'un pair et d'une session, en nombre borné : la plus ancienne cède
-/// la place à la plus récente.
+/// Sessions d'initiateur d'un pair et d'une session, en nombre borné par pair : la plus ancienne
+/// d'un pair cède la place à sa plus récente, et jamais à la session d'un autre pair. La mémoire
+/// totale est bornée par le nombre de pairs, que `remove_peer` libère à la fermeture du lien.
 pub(crate) struct Sessions<T> {
     slots: BTreeMap<SessionKey, Slot<T>>,
     capacity: usize,
@@ -31,12 +32,10 @@ impl<T> Sessions<T> {
     }
 
     pub(crate) fn insert(&mut self, key: SessionKey, value: T) {
-        if !self.slots.contains_key(&key) && self.slots.len() >= self.capacity {
-            let oldest = self
-                .slots
-                .iter()
-                .min_by_key(|(_, slot)| slot.born)
-                .map(|(key, _)| *key);
+        let peer = key.0;
+        let own = || self.slots.range((peer, u32::MIN)..=(peer, u32::MAX));
+        if !self.slots.contains_key(&key) && own().count() >= self.capacity {
+            let oldest = own().min_by_key(|(_, slot)| slot.born).map(|(key, _)| *key);
             if let Some(oldest) = oldest {
                 self.slots.remove(&oldest);
             }
@@ -82,15 +81,36 @@ mod tests {
     }
 
     #[test]
-    fn the_oldest_session_gives_way_when_the_table_is_full() {
+    fn the_oldest_session_of_a_peer_gives_way_when_its_slots_are_full() {
         let mut sessions = Sessions::new(2);
         sessions.insert(key(1, 0), 'a');
         sessions.insert(key(1, 1), 'b');
         sessions.insert(key(2, 0), 'c');
-        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions.len(), 3);
+        sessions.insert(key(1, 2), 'd');
+        assert_eq!(sessions.len(), 3);
         assert_eq!(sessions.get_mut(&key(1, 0)), None);
         assert_eq!(sessions.get_mut(&key(1, 1)), Some(&mut 'b'));
+        assert_eq!(sessions.get_mut(&key(1, 2)), Some(&mut 'd'));
         assert_eq!(sessions.get_mut(&key(2, 0)), Some(&mut 'c'));
+    }
+
+    #[test]
+    fn peers_at_the_ends_of_the_key_space_keep_their_own_slots() {
+        let mut sessions = Sessions::new(1);
+        sessions.insert((NodeId([0; 32]), u32::MAX), 'a');
+        sessions.insert((NodeId([0; 32]), u32::MIN), 'b');
+        sessions.insert((NodeId([255; 32]), u32::MAX), 'c');
+        sessions.insert((NodeId([255; 32]), u32::MIN), 'd');
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(
+            sessions.get_mut(&(NodeId([0; 32]), u32::MIN)),
+            Some(&mut 'b')
+        );
+        assert_eq!(
+            sessions.get_mut(&(NodeId([255; 32]), u32::MIN)),
+            Some(&mut 'd')
+        );
     }
 
     #[test]

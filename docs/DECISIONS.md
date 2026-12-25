@@ -4537,7 +4537,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-190 : file des messages au-delà du plafond, renvoi de la requête de session sans réponse (#400)
 
-- **Statut** : acceptée (utilisateur, 2026-12-24, issue #400) ; précise D-189 et D-183
+- **Statut** : acceptée (utilisateur, 2026-12-24, issue #400) ; précise D-189 et D-183 ; corrigée
+  et complétée par D-192
 - **Contexte** : deux causes, prouvées sur S1 et S2 (12 graines, configuration par défaut). (A)
   `sync_messages_per_tick` (16) faisait ignorer l'excédent d'une fenêtre de `Tick` : la session
   s'arrêtait, S1 convergeait 0 fois sur 12 (12 sur 12 sans plafond). (B) une trame de session
@@ -4568,8 +4569,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     réponse est traitée. Sans cela, un renvoi inutile (réponse lente) ferait mener la session en
     double, car `RangeReconciler::continue_session` ne contrôle que la passe et l'empreinte. Le
     répondeur, sans état, rejoue sa réponse sans danger : l'initiateur ignore la réponse d'une
-    session remplacée (clé absente) ou d'une autre passe ; le seul coût d'un double non reconnu
-    est du trafic ;
+    session remplacée (clé absente) ou d'une autre passe ; un double d'une étape déjà franchie,
+    s'il différait de la première réponse, n'était pas reconnu : il menait la session en double,
+    annulait le renvoi de la requête suivante ou faussait le délai mesuré (corrigé par D-192) ;
   - **session qui avance** : une session dont le pair a répondu et qui attend la suite n'est pas
     remplacée à l'échéance de la période, tant que ses renvois courent ;
   - **réponse d'une session remplacée** : une réponse n'est rapportée à la requête attendue que si
@@ -4581,7 +4583,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     une veille, un seul renvoi part par `Tick`.
 - **Constantes** (mesurées, `mx-sim`, 12 graines, médiane de `t_converge` et octets émis, avant
   puis après) : S1 0/12 puis 12/12, 348 s, 193 ko ; S2 3/12 (médiane 4 986 s sur les trois) puis
-  12/12, 410 s, 451 ko. Variantes essayées : délai constant de 5 s, S1 409 s et 233 ko, S2 925 s et
+  12/12, 410 s, 451 ko (les octets émis couvrent toute la durée du scénario, non le temps
+  jusqu'à `t_converge`). Variantes essayées : délai constant de 5 s, S1 409 s et 233 ko, S2 925 s et
   598 ko ; constant de 20 s, S1 293 s et 190 ko, S2 2 804 s et 577 ko ; le délai mesuré est le seul
   bon sur les deux. Renvoi aussi de la première requête (prototype) : S1 308 s et 218 ko, S2
   972 s et 506 ko, sans gain. Quatre renvois : 3 ou 10 donnent 12/12 aussi (S2 761 s et 553 ko,
@@ -4599,3 +4602,133 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   numéro d'étape dans la trame (changement de format).
 - **Conséquences** : `docs/INTEGRATION.md` décrit la file et le renvoi ; L-24 : le renvoi ne couvre
   ni la première requête, ni la trame d'opérations qui suit la fin d'une session.
+
+## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
+
+- **Statut** : acceptée (utilisateur, #387) pour le principe ; constantes mesurées ; précise D-181,
+  D-189 et D-190 ; corrigée et complétée par D-192
+- **Contexte** : le travail d'un lien était borné en messages reçus par fenêtre de `Tick`
+  (`sync_messages_per_tick`), pas en ce que ces messages font émettre : un pair qui enchaîne des
+  messages obtient, par message, autant d'opérations à envoyer et d'identifiants à demander que le
+  réconciliateur en renvoie.
+- **Décision** :
+  - **où borner** : un compteur par lien dans la fenêtre de `Tick` de `sync_messages_per_tick`
+    (remis à zéro au `Tick`, à `LinkDown` et à `LinkUp`), pas l'occupation de l'ordonnanceur. Le
+    port `Scheduler` ne l'expose pas (gel de D-051) et le moteur vide l'ordonnanceur à chaque
+    événement, sauf pendant l'amorçage `_mx` d'un lien, où il garde les éléments dans l'amorçage :
+    ce qu'il y verrait est vide ou sans rapport avec le transport ; la file du transport lui est
+    invisible (D-190). Le compteur borne ce que le moteur remet au transport ;
+  - **opérations à envoyer** : octets de corps mis en file d'envoi, au plus `sync_frames_per_tick`
+    fois le budget du lien, séparément pour `Flash` et `Immediate` d'une part,
+    `Routine` de l'autre :
+    `Routine` n'évince donc jamais une priorité haute. Une opération `Routine` qui est ancêtre
+    d'une opération prioritaire du même message compte dans la classe prioritaire. Dans un message,
+    les opérations sont prises par HLC puis identifiant : les parents avant les enfants ; une
+    opération qui ne tient plus est écartée avec ses descendants, comme `parent_skipped` ; les
+    opérations qui tiennent encore sont envoyées ;
+  - **identifiants demandés** : au plus `sync_requests_per_tick` par lien et par fenêtre, dans
+    l'ordre du réconciliateur ; les suivants ne sont pas demandés ;
+  - **reprise** : ce qui est écarté n'est pas gardé, la réconciliation suivante le recalcule. Une
+    opération ou un identifiant écarté rend la session utile (D-189) : la période ne double pas,
+    sinon un écart qui se referme attendrait jusqu'à une heure entre deux sessions ;
+  - **doublons** : non traités. Une opération déjà en file pour ce lien ne peut pas être détectée
+    sans état par lien au-delà de la fenêtre (hors amorçage, le moteur vide l'ordonnanceur) ;
+    dans la fenêtre,
+    mesuré : 240 envois en double sur 4 462 (S1, 24 séries) et 144 sur 10 204 (S2), soit au plus
+    0,6 % des octets émis ; non retenu.
+- **Constantes** (mesurées, `mx-sim`, 12 graines, médiane de `t_converge` et octets émis ; référence
+  S1 348 s et 193 387 o, S2 410 s et 451 388 o) : crête par fenêtre et par lien, sans plafond : S1
+  10 opérations et 1 460 o (7 trames de 200 o), S2 51 opérations et 7 484 o (37 trames), deux nœuds
+  à 2 000 opérations d'écart par côté 61 opérations, 7 198 o (36 trames) et 34 identifiants. Plafond
+  d'envoi à 32 trames : S1 et S2 inchangés ; à 16 : S2 527 ko (+17 %) ; à 8 : S2 521 s (+27 %) et
+  575 ko (+27 %). Plafond de demandes à 16 ou 32 : inchangés ; à 8 : S2 567 s (+38 %). Retenu : 64
+  trames (1,7 fois la crête de 37) et 64 identifiants (1,9 fois la crête de 34) ; 16 et 16 en classe
+  0 (non mesuré hors S1 et S2). Deux nœuds à 2 000 opérations d'écart par côté, lien à 9,6 kbit/s et
+  file de 4 096 o (3 graines, hors dépôt) : sans plafond et à 64 trames, 633 s et 3 087 510 o ; à
+  32, 633 s et 3 095 116 o ; à 16, 661 s (+4 %) et 3 196 351 o (+3,5 %) ; à 8, 768 s (+21 %) et
+  3 553 235 o (+15 %) ; aucune trame refusée par la file du transport à aucune valeur :
+  l'émission est déjà étalée par les sessions. Le plafond à 64 trames (12 800 o) dépasse la file de
+  4 096 o sans en provoquer le refus dans cette mesure ; 32 est équivalent ici, 64 garde la marge
+  de S2.
+- **Attente du reste** : une opération ou un identifiant écarté n'est pas gardé ; il attend la
+  prochaine session de réconciliation du lien, pas le prochain `Tick`. Cette attente est la période
+  courante du lien, que des sessions vaines ont pu doubler jusqu'à `sync_period_max` ; D-192 la
+  ramène à `sync_period` quand une opération est écartée.
+- **Alternatives écartées** : lire l'occupation par un nouvel accesseur de `Scheduler` (changement
+  de `mx-ports`, D-051) ; un compteur de messages seul (déjà là, il ne borne pas ce que chaque
+  message fait émettre) ; garder les écartés dans une file de reprise (mémoire de plus, la
+  réconciliation les recalcule) ; évincer des opérations déjà admises pour une plus prioritaire
+  (inutile : deux classes indépendantes).
+- **Conséquences** : `docs/INTEGRATION.md` décrit les deux plafonds ; une fenêtre pleine renvoie le
+  reste à la période suivante (30 s), sans effet sur S1, S2 et le test à 2 000 opérations d'écart.
+
+## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
+
+- **Statut** : proposée (2026-12-25, issue #414, à valider par l'utilisateur) ; corrige D-190 et
+  D-191, précise D-181, D-183 et D-189
+- **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
+  1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond
+  des listes vides, que FORMAT §11 fusionne en une seule sur toute la plage ; l'autre pair, avec
+  plus de clés que son plafond de travail, redécoupait et renvoyait le même message. À 9,6 kbit/s,
+  `c7d5e73` n'a reçu aucune des 1 100 ou 2 000 opérations en 6 h (26 Mo émis). (2) `max_sessions`
+  valait 4 pour tous les pairs : au-delà de 4 liens, la cinquième session évinçait la première. (3)
+  Un double d'une réponse, recalculé après une insertion du pair, n'était pas reconnu comme double.
+  Les correctifs de (1) laissent ensuite 1 000 opérations dans un seul `to_send` : sur un lien
+  lent, la rafale dépasse la file du transport (4 096 o), les trames refusées créent des trous, et
+  une chaîne d'une seule entité ne se rattrape plus que par les demandes de parents.
+- **Décision** :
+  - **liste vide sur une plage trop grande** : la fusion des listes vides (FORMAT §11) reste ; le
+    répondeur lit les premières clés que le travail restant et la fenêtre d'envoi permettent, les
+    rend à envoyer, déclare la plage égale jusqu'à la clé suivante, puis répond pour le reste.
+    Chaque message avance ainsi la borne d'au moins une clé ; aucun octet du fil ne change ;
+  - **fenêtre d'envoi** : pour une liste vide, un message rend à envoyer au plus deux listes
+    pleines (`2 × (budget − 80) / 34` opérations, `mx_sync::send_window`) ; une liste non vide est
+    comparée en entier, comme avant, car ses identifiants n'ont pas de position et la comparaison
+    partielle perdrait des demandes ; `NaiveIds` n'est pas cadencé ;
+  - **étapes** : `RangeReconciler` prend un numéro de session neuf à chaque message de
+    l'initiateur et ne garde que le dernier ; le répondeur le recopie déjà. La réponse à une étape
+    déjà franchie, renvoyée en double par le pair, ne correspond plus à aucune session : le
+    réconciliateur l'ignore, le moteur ne libère pas l'attente de la requête suivante et ne mesure
+    pas l'aller-retour (`mx_sync::message_session`, aucun changement de `mx-ports`). Le format ne
+    change pas d'octet : le champ session existait, FORMAT §11 précise qu'il peut changer à chaque
+    message ;
+  - **sessions** : la borne `max_sessions` est par pair (4 par défaut), la plus ancienne d'un pair
+    cède à sa plus récente, jamais à celle d'un autre ; la mémoire totale est bornée par le nombre
+    de pairs, que `close_sessions` libère ;
+  - **cadence** : quand un message rend à envoyer au moins une fenêtre d'opérations, le moteur met
+    la requête qui suit derrière ces opérations, à la plus basse de leurs priorités ; la réponse
+    du pair prouve alors qu'elles ont quitté la file, et la session ne dépasse plus le lien. Sous
+    la fenêtre, la priorité propre du message reste (test existant) ;
+  - **écartés** : le moteur retient, par lien et par fenêtre, les identifiants écartés (4 096 au
+    plus) : le descendant d'une opération écartée par un message précédent de la fenêtre ne part
+    plus seul (il occupait la salle d'attente du pair). Une opération écartée ramène la période du
+    lien à `sync_period` : la reprise n'attend plus une période doublée par des sessions
+    vaines.
+- **Mesures** (`mx-sim`, deux nœuds, écritures toutes les 6 s pendant la coupure, file de 4 096 o,
+  200 o de budget) : 2 000 opérations d'un seul côté, 9,6 kbit/s (transport 333 s) : `c7d5e73` 0
+  reçue en 6 h ; ici `obs` 530 s, `state` de 10 entités 580 s, `state` d'une entité 3 640 s. À
+  1 Mbit/s : `obs` 40 s, 10 entités 40 s, une entité 220 s ; 5 000 opérations : 100 s, 100 s et
+  430 s. S1 (12 graines) 12/12, 253 s, 176 206 o (avant : 348 s, 193 387 o) ; S2 12/12, 519 s,
+  494 549 o (avant : 410 s, 451 388 o), sur 60 graines 450 s et 506 302 o contre 423 s et
+  504 733 o ; sur les graines 13 à 60, 443 s et 519 807 o. Avec les canaux de S2 (trois nœuds, 2 000
+  opérations d'un seul côté, test
+  `gros_ecart.rs`, graines 1 et 2) : `obs` 8 200 s et 10 000 s, `state` d'une entité 33 100 s et
+  22 300 s ; le relecteur, sur 8 graines : `obs` 10 010 s, 10 entités 6 660 s, une entité
+  22 120 s.
+- **Limites** : un pair qui provoque toujours des écarts (opérations écartées ou identifiants non
+  demandés à chaque session) garde la période de base : la période ne double plus pour lui, au
+  prix d'une session par `sync_period` ; la cadence coûte à S2 (pertes en rafales) : sans elle,
+  S2 revient à 418 s sur 60 graines, mais la chaîne d'une entité à 2 000 opérations ne converge plus
+  en 6 h ; la fenêtre
+  d'une liste vide est un choix par défaut, non adapté au débit. Une chaîne d'une seule entité à
+  9,6 kbit/s reste à 11 fois le transport (trames encore refusées par la file de 4 096 o, un trou
+  se rattrape par les demandes de parents) ; à 1 Mbit/s, la durée est celle des allers-retours
+  (12 opérations par aller-retour), pas du débit.
+- **Alternatives écartées** : retirer la fusion des listes vides (normative, FORMAT §11) ; une
+  file de reprise des écartés dans le moteur (D-191, mémoire de plus) ; la fenêtre sur toute
+  comparaison (S2 plus lent, deux pairs qui se renvoient leurs listes pleines) ; un numéro d'étape
+  dans la trame (D-190, changement de format) ; ignorer les réponses de même octets seulement
+  (D-190, ne reconnaît pas un double recalculé).
+- **Conséquences** : FORMAT §11 et INTEGRATION décrivent la liste vide sur une plage trop grande et
+  les sessions par pair ; L-24 est corrigée.
+
