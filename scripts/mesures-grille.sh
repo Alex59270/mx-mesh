@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rejoue la grille du chiffre clé n° 2 sur Reconciler pur (D-056, D-181, D-188, #394) :
 # Range contre NaiveHeads et NaiveIds, 10k / 100k / 1M x 0,1 / 1 / 10 %, profils d'écarts
-# récents et éparpillés, budgets de trame 200 o et 1 200 o, puis l'effet de la forme du DAG.
+# récents, éparpillés et un seul pair (uncote), budgets de trame 200 o et 1 200 o, puis l'effet de la forme du DAG.
 # Sortie : $1 (défaut : target/mesures/grille) ; écrit resultats.txt (une ligne par mesure,
 # lisible par `xtask compare-sessions`), journal.txt (progression, stderr) et tableaux.md.
 # Déterministe en octets et en RTT pour une graine ; seuls les temps varient d'une séance à l'autre.
@@ -22,7 +22,7 @@ cargo bench -q -p mx-sync --bench grille --no-run
 part() { # taille graines budgets écarts formes profils
     echo "== $*" | tee -a "$out/journal.txt" >&2
     MX_SIZES="$1" MX_SEEDS="$2" MX_BUDGETS="$3" MX_PCTS="$4" MX_SHAPES="$5" \
-        MX_PROFILES="${6:-recents,eparpilles}" cargo bench -q -p mx-sync --bench grille \
+        MX_PROFILES="${6:-recents,eparpilles,uncote}" cargo bench -q -p mx-sync --bench grille \
         2>> "$out/journal.txt" | tee -a "$out/resultats.txt" > /dev/null
 }
 
@@ -32,10 +32,12 @@ else
     part 10000 "${MX_SEEDS_10K:-11}" 200,1200 1,10,100 moyenne
     part 100000 "${MX_SEEDS_100K:-7}" 200,1200 1,10,100 moyenne
     part 1000000 "${MX_SEEDS_1M:-3}" "${MX_BUDGETS_1M:-200,1200}" 1,10,100 moyenne
-    part 100000 "${MX_SEEDS_FORMES:-5}" 200,1200 10,100 courte,longue,obs,etat
+    part 100000 "${MX_SEEDS_FORMES:-5}" 200,1200 10,100 courte,longue,obs,etat recents,eparpilles
+    part 10000 "${MX_SEEDS_10K:-11}" 200,1200 200 moyenne uncote
+    part 100000 "${MX_SEEDS_100K:-7}" 200,1200 200 moyenne uncote
 fi
 parts=$(grep -c '^fin : ' "$out/resultats.txt" || true)
-expected=$([ "${MX_RAPIDE:-0}" = 1 ] && echo 1 || echo 4)
+expected=$([ "${MX_RAPIDE:-0}" = 1 ] && echo 1 || echo 6)
 [ "$parts" = "$expected" ] || { echo "mesures-grille : $parts parties sur $expected terminées" >&2; exit 1; }
 
 # Tableaux : médiane (p99) par cellule, une ligne par (taille, écart, profil, forme, budget).
