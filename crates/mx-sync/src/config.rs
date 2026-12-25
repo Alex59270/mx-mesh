@@ -62,8 +62,9 @@ impl RangeConfig {
         self
     }
 
-    /// Nombre maximal de sessions ouvertes par l'initiateur, au moins 1. À la saturation, la
-    /// plus ancienne est abandonnée.
+    /// Nombre maximal de sessions ouvertes par l'initiateur avec un même pair, au moins 1. À la
+    /// saturation, la plus ancienne de ce pair est abandonnée ; la session d'un autre pair ne
+    /// l'est jamais.
     #[must_use]
     pub fn with_max_sessions(mut self, max_sessions: usize) -> Self {
         self.max_sessions = max_sessions.max(1);
