@@ -75,7 +75,19 @@ Three `Reconciler` implementations share the same frame, the same passes and the
 - **Scattered differences: the picture reverses.** At 10 % of differing operations, `Range` costs 1.6 to 2.3 times `NaiveHeads` with a 200-byte budget.
 - With a 1 200-byte frame, `Range` costs *more* than with 200 bytes on scattered differences. Cause (reviewed): a range becomes a list as soon as it fits in the frame, and only 3 identifiers fit at 200 bytes against 35 at 1 200 (`docs/RESULTATS.md`). A setting decision is planned for slice 6b (#404).
 
-So the hypothesis "ranges are the cheapest everywhere" is false: the verdict depends on the profile of the differences. The measurement at 10 000 operations under loss, on the full engine, is: à compléter après #373.
+So the hypothesis "ranges are the cheapest everywhere" is false: the verdict depends on the profile of the differences.
+
+The full engine was then measured in `mx-sim`: 10 000 shared operations, three nodes, 9.6 kbit/s links (`docs/RESULTATS.md`, section "Tranche 6a : chiffre clé n° 2 sous perte"). Times are medians.
+
+| Difference to catch up | Loss | `Range` | `NaiveHeads` |
+|---|---|---|---|
+| 1 %, recent, both sides | none | 70 s | 2 960 s |
+| 1 %, recent, both sides | bursts, 30 % on average | 1 365 s, 101 seeds out of 101 | 0 out of 101 in 6 h |
+| 20 %, recent, one side only | bursts, 30 % on average | 10 300 s, 13 out of 13 | 0 out of 13 in 6 h |
+| 10 %, scattered, both sides | bursts, 30 % on average | **0 out of 13 in 6 h** | 0 out of 13 in 6 h |
+
+- **Under loss, the first question is "does it finish?", not "how many bytes?"** A full `NaiveHeads` session takes about 21 000 messages per node, so a lossy link almost always interrupts it, and it starts again.
+- **`Range` finishes, but slowly.** Catching up after a long cut is the weak point to watch (`docs/LIMITES.md` L-25).
 
 ## In the code
 
@@ -86,4 +98,4 @@ So the hypothesis "ranges are the cheapest everywhere" is false: the verdict dep
 ## Going further
 
 - `docs/FORMAT.md` §11 (frame `06`, byte for byte); `docs/INTEGRATION.md` (what the host does with `next_deadline`).
-- D-056, D-066, D-181, D-183 (protocol and dependencies), D-188 (baselines), D-189 (spacing), D-190 (queue and resend); `docs/LIMITES.md` L-23 and L-24.
+- D-056, D-066, D-181, D-183 (protocol and dependencies), D-188 (baselines), D-189 (spacing), D-190 to D-192 (queue, resend, caps, small batches); `docs/LIMITES.md` L-23 to L-27.

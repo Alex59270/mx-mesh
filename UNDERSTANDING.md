@@ -159,13 +159,13 @@ Why: this lets us run dozens of nodes in a **deterministic simulator** (`mx-sim`
 - **Self-contained equivocation proofs + local heads ceiling bound a captured key without banning**: `entity_ops` makes detection independent of arrival order, `EquivocationProof` exports off-wire (355 o at 0 parent, 423 o at 1 parent) for operator inspection, and `max_heads_per_author` (`8` class 0 / `16` default) contains branch bombs locally (`Refusal::TooManyHeads`, trade-off tracked in `L-21`, D-177).
 - **39 of 40 form-3 `_mx` wire combinations fit inside 196 bytes**: the sole overshoot (200 o) is an ACL retraction on a 20-byte prefix with an 8-byte theatre in full name, which drops to 167 o with `ShortNameId` (`docs/RESULTATS.md`).
 
-**What slice 6a teaches** (course chapters 11, 7 and 2; the choices are in D-179 to D-190):
+**What slice 6a teaches** (course chapters 11, 7 and 2; the choices are in D-179 to D-192):
 
 - **Compare, do not resend**: nodes compare fingerprints of ranges of operations and only descend into ranges that differ, so the cost follows the difference, not the size of the log. The responder keeps no state and works under a cap (D-181, D-183).
-- **The hypothesis "ranges win everywhere" fell**: on recent differences (after a cut) `Range` wins in the 34 cells of the grid; on scattered differences at 10 % it costs 1.6 to 2.3 times the heads exchange with 200-byte frames. Source: `docs/RESULTATS.md`, section "Tranche 6a" (pure `Reconciler`, no loss). Measurement at 10 000 operations under loss: à compléter après #373.
+- **The hypothesis "ranges win everywhere" fell**: on recent differences (after a cut) `Range` wins in the 34 cells of the grid; on scattered differences at 10 % it costs 1.6 to 2.3 times the heads exchange with 200-byte frames. Source: `docs/RESULTATS.md`, section "Tranche 6a" (pure `Reconciler`, no loss). **Under loss, in the full engine** (10 000 operations, 9.6 kbit/s, bursts of 30 %, 1 % of recent differences): `Range` converges on 101 seeds out of 101, median 1 365 s; `NaiveHeads` on none in 6 h. `Range` also fails at 10 % of scattered differences (0 out of 13 in 6 h): slow catch-up is the known weak point (L-25).
 - **A lost message must not kill a session**: queue per link, resend of the last unanswered request (at most 4, delay from the measured round trip), and spacing of vain sessions. Before this, `S1` converged on 0 seeds out of 12 and `S2` on 3 out of 12; after, 12 out of 12 on both, and 48 out of 48 on 48 further seeds (D-189, D-190).
 - **Do not trust the host clock blindly**: a floor at start, a wall-clock versus monotonic comparison at each dated event, and a quorum of peers; the node goes into holdover instead of stopping (D-182, D-187).
-- **Measure on a simulator that looks like a radio link**: throughput, bounded queue, bursty loss, per-node clocks and TOML scenarios, replayable from a seed (D-182). Known limits: L-22 to L-24.
+- **Measure on a simulator that looks like a radio link**: throughput, bounded queue, bursty loss, per-node clocks and TOML scenarios, replayable from a seed (D-182). Known limits: L-22 to L-27.
 
 Slice 9a puts the direct CoT adapter (`mx-adapter-cot`, D-125, D-132) and a generic demo first in Stage 1 MVP, while `mx-adapter-hydris` and slice 14 move to optional Stage 2 adapters (`T9b`/`T14`, D-132).
 

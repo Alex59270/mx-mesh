@@ -633,8 +633,10 @@ période, pas la session entière. Une chaîne de `state` dépendants dont une o
 trame de réponse par demande : ce n'est pas « une opération par `Tick` ». Mesuré (`mx-sim`, deux
 nœuds, 9,6 kbit/s, file de 4 096 o, 2 000 opérations d'une seule entité écrites d'un côté pendant
 une coupure, D-192) : 3 640 s, soit 11 fois le transport (333 s) ; avec 10 entités, 580 s. La
-cause est le trou créé par une trame refusée, pas la période. **Statut (D-190, 2026-12-24, corrigé
-par D-192, 2026-12-25) : acceptée.**
+cause est le trou créé par une trame refusée, pas la période. Dans un montage plus dur (#373 : trois
+nœuds, une écriture toutes les 100 ms au lieu de 6 s), la même chaîne prend 11 520 s (médiane de
+3 graines), soit environ 35 fois le transport d'un saut (`docs/RESULTATS.md`). **Statut (D-190,
+2026-12-24, corrigé par D-192, 2026-12-25) : acceptée.**
 
 ## L-25 : goulot possible, le rattrapage après une longue coupure (D-192)
 
@@ -648,6 +650,10 @@ perte, trois nœuds avec les rafales de S2).
 | 2 000 `obs` (2 000 entités) | 530 s | 8 200 et 10 000 s (graines 1 et 2) |
 | 2 000 `state` sur 10 entités | 580 s | 6 660 s (médiane, 8 graines, relecture de #416) |
 | 2 000 `state` sur une entité | 3 640 s | 33 100 et 22 300 s (graines 1 et 2) |
+
+Mesures publiées depuis (#373, `docs/RESULTATS.md`, 10 000 opérations communes, rafales de 30 %,
+`Range`) : 2 000 opérations indépendantes d'un seul côté, 10 300 s (médiane, 13 graines sur 13) ;
+10 % d'écart éparpillé des deux côtés, 0 graine sur 13 en 6 h.
 
 **Ce qui coûte.** (1) Sous perte, une seule requête est en vol par lien et chaque perte attend un
 délai de renvoi ou la session suivante : c'est l'écart le plus grand avec le transport. (2) Une
