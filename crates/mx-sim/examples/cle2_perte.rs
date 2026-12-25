@@ -7,7 +7,7 @@
 //! Variables : `MX_N` (10000), `MX_SEEDS` (nombre de graines, 1..=n ; 25), `MX_METHODS`
 //! (`Range,NaiveHeads`), `MX_GAPS` (`recents,eparpilles`), `MX_PERMILLES` (écarts en pour mille :
 //! `1,10,100`), `MX_LOSSES` (`burst30,bernoulli10`), `MX_DURATION_S` (21600), `MX_PROBE_MS`
-//! (10000), `MX_CAP` (`defaut` ou `libre` : plafond `sync_messages_per_tick` du moteur, 100000
+//! (5000), `MX_THREADS` (6 graines en parallèle), `MX_CAP` (`defaut` ou `libre` : plafond `sync_messages_per_tick` du moteur, 100000
 //! pour `libre`).
 //!
 //! `cargo run --release -p mx-sim --example cle2_perte`
@@ -153,13 +153,14 @@ fn main() -> ExitCode {
     let n = number("MX_N", 10_000);
     let seeds = number("MX_SEEDS", 25);
     let duration = number("MX_DURATION_S", 21_600);
-    let probe = number("MX_PROBE_MS", 10_000);
+    let probe = number("MX_PROBE_MS", 5_000);
     let methods = var("MX_METHODS", "Range,NaiveHeads");
     let gaps = var("MX_GAPS", "recents,eparpilles");
     let permilles = var("MX_PERMILLES", "1,10,100");
     let losses = var("MX_LOSSES", "burst30,bernoulli10");
     let cap = var("MX_CAP", "defaut");
     let tail_s = number("MX_TAIL_S", 600);
+    let threads = usize::try_from(number("MX_THREADS", 6)).unwrap_or(1).max(1);
     let ids: Vec<u64> = (1..=seeds).collect();
     for loss in losses.split(',') {
         for gap in gaps.split(',') {
@@ -198,7 +199,7 @@ fn main() -> ExitCode {
                     base
                 };
                 let cell = format!(
-                    "cle2 n={n} d={}% {gap} perte={loss} plafond={cap}",
+                    "cle2 n={n} d={}% {gap} perte={loss} plafond={cap} graines={seeds}",
                     permille as f64 / 10.0
                 );
                 for name in methods.split(',') {
@@ -211,19 +212,38 @@ fn main() -> ExitCode {
                         .with_reconciler(reconciler)
                         .with_tail(Millis(tail_s * 1000));
                     let mut rows = Vec::new();
-                    for &seed in &ids {
-                        match measure(&scenario, seed) {
-                            Ok(row) => {
-                                println!(
-                                    "{cell} {name} graine {seed} convergee {} t_converge_ms {:?} octets {} trames {} perdues {} refusees {} energie bytes_tx {} frames_tx {} verify_strict {} signs {} journaux {} {} {} octets_apres {}",
-                                    row.converged, row.t_ms, row.bytes, row.frames, row.lost, row.dropped,
-                                    row.energy[0], row.energy[1], row.energy[2], row.energy[3], row.journals[0], row.journals[1], row.journals[2], row.after
-                                );
-                                rows.push(row);
-                            }
-                            Err(error) => {
-                                eprintln!("{cell} {name} graine {seed} : {error}");
-                                return ExitCode::FAILURE;
+                    for chunk in ids.chunks(threads) {
+                        let results: Vec<Result<Row, RunError>> = std::thread::scope(|scope| {
+                            let handles: Vec<_> = chunk
+                                .iter()
+                                .map(|&seed| {
+                                    let scenario = &scenario;
+                                    scope.spawn(move || measure(scenario, seed))
+                                })
+                                .collect();
+                            handles
+                                .into_iter()
+                                .map(|handle| {
+                                    handle.join().unwrap_or(Err(RunError::Sim(
+                                        mx_sim::SimError::InvalidPreload,
+                                    )))
+                                })
+                                .collect()
+                        });
+                        for (&seed, result) in chunk.iter().zip(results) {
+                            match result {
+                                Ok(row) => {
+                                    println!(
+                                        "{cell} {name} graine {seed} convergee {} t_converge_ms {:?} octets {} trames {} perdues {} refusees {} energie bytes_tx {} frames_tx {} verify_strict {} signs {} journaux {} {} {} octets_apres {}",
+                                        row.converged, row.t_ms, row.bytes, row.frames, row.lost, row.dropped,
+                                        row.energy[0], row.energy[1], row.energy[2], row.energy[3], row.journals[0], row.journals[1], row.journals[2], row.after
+                                    );
+                                    rows.push(row);
+                                }
+                                Err(error) => {
+                                    eprintln!("{cell} {name} graine {seed} : {error}");
+                                    return ExitCode::FAILURE;
+                                }
                             }
                         }
                     }

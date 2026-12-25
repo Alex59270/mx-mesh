@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
-use mx_core::{DataClass, EntityName, Millis, OpId};
+use mx_core::{DataClass, EntityName, Millis};
 use mx_crdt::{Mutation, MutationError};
 use mx_engine::{EngineConfig, EngineError};
 use mx_metrics::Energy;
-use mx_ports::{LocalWrite, Store};
+use mx_ports::{LocalWrite, Store, SyncKey};
 use mx_transport_sim::{Random, SplitMix64};
 
 use super::{global, Event, Label, LinkSpec, RunError, Scenario};
@@ -280,17 +280,14 @@ impl Scenario {
     }
 }
 
-fn journal(sim: &Simulation, node: usize) -> Result<Vec<OpId>, SimError> {
+/// Clés du journal, dans l'ordre `(hlc, id)` du `Store` : égales d'un nœud à l'autre si et
+/// seulement si les journaux ont les mêmes opérations.
+fn journal(sim: &Simulation, node: usize) -> Result<Vec<SyncKey>, SimError> {
     let engine = sim.engine(node).ok_or(SimError::NoSuchNode(node))?;
-    let mut ids: Vec<OpId> = engine
+    engine
         .store()
         .sync_keys(None, usize::MAX)
-        .map_err(store_error)?
-        .iter()
-        .map(|key| key.id)
-        .collect();
-    ids.sort();
-    Ok(ids)
+        .map_err(store_error)
 }
 
 fn agreement(
@@ -301,7 +298,10 @@ fn agreement(
     let first = journal(sim, 0)?;
     let mut journals = true;
     for node in 1..count {
-        journals &= journal(sim, node)? == first;
+        if journal(sim, node)? != first {
+            journals = false;
+            break;
+        }
     }
     let states = entities.iter().all(|entity| {
         let reference = sim.published_state(0, entity);
