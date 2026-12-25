@@ -186,3 +186,28 @@ impl Reconciler for RangeReconciler {
         self.sessions.remove_peer(peer);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use mx_core::NodeId;
+    use mx_store_mem::MemStore;
+
+    use super::*;
+
+    #[test]
+    fn the_session_counter_wraps_from_the_largest_number_to_zero() {
+        let store = MemStore::new();
+        let peer = NodeId([5; 32]);
+        let mut reconciler = RangeReconciler {
+            next_session: u32::MAX,
+            ..RangeReconciler::default()
+        };
+
+        let last = reconciler.initiate(&store, &peer, 200).expect("ouverture");
+        let first = reconciler.initiate(&store, &peer, 200).expect("ouverture");
+
+        assert_eq!(crate::frame::message_session(&last), Ok(u32::MAX));
+        assert_eq!(crate::frame::message_session(&first), Ok(0));
+        assert_eq!(reconciler.open_sessions(), 2);
+    }
+}

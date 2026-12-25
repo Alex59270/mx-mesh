@@ -2091,6 +2091,29 @@ fn an_operation_cut_by_the_cap_brings_the_period_back_to_its_base() {
 }
 
 #[test]
+fn identifiers_left_unrequested_by_the_cap_bring_the_period_back_to_its_base() {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 8_000);
+    config.sync_requests_per_tick = NonZeroUsize::MIN;
+    let mut engine = node_with(A_SEED, reconciler, config);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+    receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+    let vain = openings(&mut engine, &handles, 0, 7_000, true);
+    assert_eq!(vain, vec![1_000, 3_000, 7_000], "la période double");
+
+    let wanted = vec![OpId([1; 32]), OpId([2; 32]), OpId([3; 32])];
+    deliver_step(&mut engine, &handles, step(Vec::new(), wanted));
+    let opened = openings(&mut engine, &handles, 7_500, 16_000, false);
+
+    assert_eq!(
+        opened.first(),
+        Some(&8_000),
+        "la période de base, pas 8 s de plus"
+    );
+}
+
+#[test]
 fn a_full_window_of_operations_is_followed_by_the_request_of_the_session() {
     let (mut engine, handles) = sender(4, 64);
     let window = mx_sync::send_window(4 * op_body_len());

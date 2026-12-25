@@ -9,7 +9,9 @@ use proptest::prelude::*;
 
 use common::*;
 
-/// Plus de messages que cela, et la réconciliation est tenue pour sans fin.
+/// Plus de messages que cela, et la réconciliation est tenue pour sans fin. Les bornes de ce
+/// fichier (messages, `to_send`) valent pour le domaine testé : écarts de moins de 1 500 opérations
+/// par côté, budgets de 160 à 1 200 o, plafonds de travail de 256 à 1 100, blocs contigus.
 const MESSAGE_LIMIT: usize = 6_000;
 
 struct Outcome {

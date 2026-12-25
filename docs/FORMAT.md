@@ -865,7 +865,8 @@ bit 1 est posé. Pour chaque entrée reçue, il applique la première règle qui
    « égal », et en déduit les `OpId` qu'il doit envoyer (les siens, absents de la liste) et
    demander (ceux de la liste qu'il n'a pas) ; sinon il traite la plage comme une plage à
    éclaircir. Pour une liste vide (que la fusion ci-dessous étend à toute une plage), le plafond
-   est ce qu'il reste de travail, et au plus deux listes pleines à envoyer par message : au-delà,
+   est ce qu'il reste de travail et, pour `Range`, au plus deux listes pleines à envoyer par
+   message (`NaiveIds` ne borne pas ce nombre) : au-delà,
    il lit les premières clés que ce plafond permet, les rend à envoyer, répond « égal » jusqu'à
    la clé suivante, puis traite le reste de la plage comme une plage à éclaircir ;
 4. plage à éclaircir : si elle compte au plus `(budget − 80) / 34` identifiants (au moins un),
@@ -887,9 +888,10 @@ Le message d'un pair ne dépasse jamais le budget de trame de ce pair ; un budge
 d'appels au journal et d'éléments lus ; le répondeur ne parcourt jamais le journal entier.
 
 L'initiateur applique les mêmes règles aux réponses. Un message du répondeur dont le traitement
-ne produit aucune entrée termine la passe : l'initiateur ouvre alors la passe 1 sous la même
-session, puis, la passe 1 terminée, referme la session. Chaque pair rend les opérations à
-envoyer et à demander qu'il a déduites des listes qu'il a comparées ; la réunion de ce que
+ne produit aucune entrée termine la passe : l'initiateur ouvre alors la passe 1 sous un numéro de
+session neuf (`Range` en change à chaque message, champ session), puis, la passe 1 terminée,
+referme la session. Chaque pair rend les opérations à envoyer et à demander qu'il a déduites des
+listes qu'il a comparées ; la réunion de ce que
 déduisent les deux pairs est la différence exacte des deux ensembles.
 
 **Ligne de base `NaiveIds`** (D-056, D-188). Elle emploie la même trame : l'initiateur envoie, passe

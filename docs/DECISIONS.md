@@ -4708,10 +4708,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   200 o de budget) : 2 000 opérations d'un seul côté, 9,6 kbit/s (transport 333 s) : `c7d5e73` 0
   reçue en 6 h ; ici `obs` 530 s, `state` de 10 entités 580 s, `state` d'une entité 3 640 s. À
   1 Mbit/s : `obs` 40 s, 10 entités 40 s, une entité 220 s ; 5 000 opérations : 100 s, 100 s et
-  430 s. S1 (12 graines) 12/12, 253 s, 178 975 o (avant : 348 s, 193 387 o) ; S2 12/12, 519 s,
-  494 549 o (avant : 410 s, 451 388 o), sur 60 graines 450 s et 506 302 o contre 423 s et 504 733 o.
-- **Limites** : la cadence coûte à S2 (pertes en rafales) : sans elle, S2 revient à 418 s sur 60
-  graines, mais la chaîne d'une entité à 2 000 opérations ne converge plus en 6 h ; la fenêtre
+  430 s. S1 (12 graines) 12/12, 253 s, 176 206 o (avant : 348 s, 193 387 o) ; S2 12/12, 519 s,
+  494 549 o (avant : 410 s, 451 388 o), sur 60 graines 450 s et 506 302 o contre 423 s et
+  504 733 o ; sur les graines 13 à 60, 443 s et 519 807 o. Avec les canaux de S2 (trois nœuds, 2 000
+  opérations d'un seul côté, test
+  `gros_ecart.rs`, graines 1 et 2) : `obs` 8 200 s et 10 000 s, `state` d'une entité 33 100 s et
+  22 300 s ; le relecteur, sur 8 graines : `obs` 10 010 s, 10 entités 6 660 s, une entité
+  22 120 s.
+- **Limites** : un pair qui provoque toujours des écarts (opérations écartées ou identifiants non
+  demandés à chaque session) garde la période de base : la période ne double plus pour lui, au
+  prix d'une session par `sync_period` ; la cadence coûte à S2 (pertes en rafales) : sans elle,
+  S2 revient à 418 s sur 60 graines, mais la chaîne d'une entité à 2 000 opérations ne converge plus
+  en 6 h ; la fenêtre
   d'une liste vide est un choix par défaut, non adapté au débit. Une chaîne d'une seule entité à
   9,6 kbit/s reste à 11 fois le transport (trames encore refusées par la file de 4 096 o, un trou
   se rattrape par les demandes de parents) ; à 1 Mbit/s, la durée est celle des allers-retours

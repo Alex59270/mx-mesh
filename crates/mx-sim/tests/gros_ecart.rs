@@ -8,7 +8,7 @@ use mx_crdt::Mutation;
 use mx_ports::{LocalWrite, Store};
 use mx_sim::clock::NodeClock;
 use mx_sim::{Simulation, SimulationSetup, START};
-use mx_transport_sim::{LinkParams, LinkProfile, Permille};
+use mx_transport_sim::{GilbertElliott, LinkParams, LinkProfile, Permille};
 
 const RATE_BPS: u64 = 9_600;
 const QUEUE_BYTES: usize = 4_096;
@@ -142,4 +142,77 @@ fn a_node_with_eight_links_catches_up_an_operation_lost_on_any_of_them() {
         "le nœud central rattrape l'opération perdue"
     );
     assert_eq!(held(&sim, 1), 1);
+}
+
+/// Canal de S2 : perte moyenne de 30 % en rafales (6 s de bon état à 10 %, 2 s de mauvais à 90 %).
+fn bursty(seed: u64) -> LinkProfile {
+    let permille = |value| Permille::try_from(value).expect("permille");
+    slow().burst_loss(
+        GilbertElliott {
+            mean_good: Millis(6_000),
+            mean_bad: Millis(2_000),
+            loss_good: permille(100),
+            loss_bad: permille(900),
+        },
+        seed,
+    )
+}
+
+/// Trois nœuds comme S2 (a = nœud 1, relais = nœud 0, c = nœud 2), mêmes canaux ; `a` écrit `COUNT` opérations pendant la
+/// coupure de son lien. Rend le temps, en secondes simulées, que le relais et `c` mettent à toutes
+/// les détenir, `None` au-delà de `limit_s`.
+fn catch_up_through_bursts(
+    seed: u64,
+    write: impl Fn(usize) -> LocalWrite,
+    limit_s: u64,
+) -> Option<u64> {
+    let setup = SimulationSetup::new(seed, 3, 1).with_fail_closed(false);
+    let mut sim = Simulation::from_setup(setup)
+        .expect("simulation")
+        .with_periodic_reconciliation();
+    let channels = |base: u64| (bursty(seed * 10 + base), bursty(seed * 10 + base + 1));
+    let (forward, backward) = channels(0);
+    let first = sim
+        .connect_with_profiles(1, 0, params(), forward, backward)
+        .expect("lien a-relais");
+    let (forward, backward) = channels(2);
+    sim.connect_with_profiles(0, 2, params(), forward, backward)
+        .expect("lien relais-c");
+    sim.run_until(UnixMillis(START.0 + 5_000))
+        .expect("amorçage");
+    sim.disconnect_link(first).expect("coupure");
+    for i in 0..COUNT {
+        let at = START.0 + 5_000 + u64::try_from(i).expect("petit") * 100;
+        sim.run_until(UnixMillis(at)).expect("écritures");
+        sim.write(1, write(i)).expect("écriture");
+    }
+    let start = sim.now().0;
+    let (forward, backward) = channels(4);
+    sim.reconnect_link_with_profiles(first, params(), forward, backward)
+        .expect("rétablissement");
+    for second in (100..=limit_s).step_by(100) {
+        sim.run_until(UnixMillis(start + second * 1_000))
+            .expect("rattrapage");
+        if held(&sim, 0) == COUNT && held(&sim, 2) == COUNT {
+            return Some(second);
+        }
+    }
+    None
+}
+
+#[test]
+fn two_thousand_operations_on_one_side_arrive_through_the_bursts_of_s2() {
+    for seed in [1, 2] {
+        let obs_s = catch_up_through_bursts(seed, obs, 40_000);
+        let chain_s = catch_up_through_bursts(seed, |i| state(i, 1), 80_000);
+        println!("S2 graine {seed} : obs {obs_s:?} s, state d'une entité {chain_s:?} s");
+        assert!(
+            obs_s.is_some(),
+            "obs, graine {seed} : pas toutes reçues en 40 000 s"
+        );
+        assert!(
+            chain_s.is_some(),
+            "state, graine {seed} : pas toutes reçues en 80 000 s"
+        );
+    }
 }
