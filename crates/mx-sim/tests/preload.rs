@@ -189,3 +189,33 @@ fn a_run_without_agreement_goes_to_the_end_of_its_duration_and_has_no_snapshot()
     assert!(run.outcome.at_convergence.is_none());
     assert!(!run.outcome.converged());
 }
+
+#[test]
+fn a_one_sided_gap_is_the_latest_contiguous_operations_held_by_the_first_node_only() {
+    let plan = Plan::new(100, 15, Gaps::RecentOneSide, 1, 2);
+    let forged = forge(4, 3, 1, &plan).expect("forge");
+    let (relay, a, c) = (ids(&forged, 0), ids(&forged, 1), ids(&forged, 2));
+    assert_eq!(relay.len(), 100);
+    assert_eq!(a.len(), 115);
+    assert_eq!(c, relay);
+    assert_eq!(forged.span_ms, 115);
+    let own: BTreeSet<OpId> = a.difference(&c).copied().collect();
+    let latest_common = hlcs(&forged, 0, &relay).into_iter().max().expect("commun");
+    let own_hlcs = hlcs(&forged, 1, &own);
+    assert_eq!(own_hlcs.len(), 15);
+    assert!(own_hlcs.iter().all(|hlc| *hlc > latest_common));
+}
+
+#[test]
+fn every_reconciler_converges_a_one_sided_gap() {
+    for kind in [ReconcilerKind::Range, ReconcilerKind::NaiveHeads] {
+        let scenario = Scenario::parse(SCENARIO)
+            .expect("scénario")
+            .with_reconciler(kind)
+            .with_preload(Plan::new(40, 12, Gaps::RecentOneSide, 1, 2));
+        let run = scenario.run(3).expect("exécution");
+        let operations: Vec<usize> = run.outcome.nodes.iter().map(|n| n.operations).collect();
+        assert_eq!(operations, [52, 52, 52], "{kind:?}");
+        assert!(run.outcome.converged(), "{kind:?}");
+    }
+}

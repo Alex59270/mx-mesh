@@ -10,10 +10,10 @@
 # varie d'une séance à l'autre, et il n'est pas publié. Plusieurs séances :
 #   MX_COMMANDE=scripts/mesures-cle2-perte.sh MX_FICHIER=resultats.txt scripts/mesures-seances.sh
 # Variables : MX_SEEDS (13 graines par cellule du 10k), MX_N (10000), MX_DURATION_S (21600),
-# MX_PROBE_MS (5000 : résolution de t_converge), MX_THREADS (6 graines en parallèle), MX_MAIN_SEEDS (101 : cas principal, récents 1 % sous rafales ; 0 pour le sauter), MX_WITNESS_SEEDS (3 : témoin sans perte ; 0 pour le sauter), MX_TAIL_S (600 : simulé après l'accord),
+# MX_PROBE_MS (5000 : résolution de t_converge), MX_THREADS (8 graines en parallèle), MX_MAIN_SEEDS (101 : cas principal, récents 1 % sous rafales ; 0 pour le sauter), MX_WITNESS_SEEDS (3 : témoin sans perte ; 0 pour le sauter), MX_TAIL_S (600 : simulé après l'accord),
 # MX_LOSSES (burst30,bernoulli10), MX_GAPS (recents,eparpilles), MX_PERMILLES (1,10,100),
 # MX_METHODS (Range,NaiveHeads), MX_CAPS (defaut,libre : plafond sync_messages_per_tick),
-# MX_LIBRE_PERMILLES (= MX_PERMILLES : écarts rejoués avec le plafond libre), MX_CLE2 (1 : le 10k sous perte), MX_SERIES (1 : S1 et S2), MX_CHAINES (0), MX_RAPIDE=1 (essai à blanc : N=500, 1 graine, 1 %).
+# MX_LIBRE_PERMILLES (= MX_PERMILLES : écarts rejoués avec le plafond libre), MX_UNCOTE (1 : profil un seul côté, MX_UNCOTE_PERMILLES 1,10,100,200), MX_CLE2 (1 : le 10k sous perte), MX_SERIES (1 : S1 et S2), MX_CHAINES (0), MX_RAPIDE=1 (essai à blanc : N=500, 1 graine, 1 %).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out="${1:-target/mesures/cle2-perte}"
@@ -21,7 +21,7 @@ mkdir -p "$out"
 : > "$out/resultats.txt"
 : > "$out/journal.txt"
 export MX_SEEDS="${MX_SEEDS:-13}" MX_N="${MX_N:-10000}" MX_DURATION_S="${MX_DURATION_S:-21600}"
-export MX_PROBE_MS="${MX_PROBE_MS:-5000}" MX_TAIL_S="${MX_TAIL_S:-600}"
+export MX_THREADS="${MX_THREADS:-8}" MX_PROBE_MS="${MX_PROBE_MS:-5000}" MX_TAIL_S="${MX_TAIL_S:-600}"
 export MX_LOSSES="${MX_LOSSES:-burst30,bernoulli10}" MX_GAPS="${MX_GAPS:-recents,eparpilles}"
 export MX_PERMILLES="${MX_PERMILLES:-1,10,100}" MX_METHODS="${MX_METHODS:-Range,NaiveHeads}"
 if [ "${MX_RAPIDE:-0}" = 1 ]; then
@@ -37,6 +37,11 @@ for cap in $([ "${MX_CLE2:-1}" = 1 ] && echo "${MX_CAPS:-defaut,libre}" | tr ','
     MX_CAP="$cap" MX_PERMILLES="$permilles" "$bin/cle2_perte" 2>> "$out/journal.txt" | tee "$out/brut-cle2-$cap.txt" \
         | grep ' : médiane ' >> "$out/resultats.txt"
 done
+
+if [ "${MX_CLE2:-1}" = 1 ] && [ "${MX_UNCOTE:-1}" = 1 ] && [ "${MX_RAPIDE:-0}" != 1 ]; then
+    echo "== cle2_perte un seul côté a écrit (0,1 / 1 / 10 / 20 %)" | tee -a "$out/journal.txt" >&2
+    MX_GAPS=uncote MX_PERMILLES="${MX_UNCOTE_PERMILLES:-1,10,100,200}" MX_CAP=defaut         "$bin/cle2_perte" 2>> "$out/journal.txt" | tee "$out/brut-cle2-uncote.txt"         | grep ' : médiane ' >> "$out/resultats.txt"
+fi
 
 if [ "${MX_CLE2:-1}" = 1 ] && [ "${MX_MAIN_SEEDS:-101}" -gt 0 ] && [ "${MX_RAPIDE:-0}" != 1 ]; then
     echo "== cle2_perte cas principal (${MX_MAIN_SEEDS:-101} graines)" | tee -a "$out/journal.txt" >&2

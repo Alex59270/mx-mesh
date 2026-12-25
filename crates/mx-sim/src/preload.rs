@@ -23,9 +23,13 @@ pub enum Gaps {
     Recent,
     /// Tirées au hasard sur toute la durée : des retards isolés.
     Scattered,
+    /// Les plus récentes, contiguës, toutes propres à `first` : un seul côté a écrit pendant la
+    /// coupure. `Plan::own` est alors le nombre d'opérations que `first` est seul à détenir.
+    RecentOneSide,
 }
 
-/// Plan d'un journal préchargé sur deux nœuds `first` et `second`.
+/// Plan d'un journal préchargé sur deux nœuds `first` et `second`. `own` opérations propres à
+/// chacun des deux, sauf pour [`Gaps::RecentOneSide`] (à `first` seul).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Plan {
@@ -82,20 +86,26 @@ fn priority(index: usize) -> Priority {
 
 /// Qui détient chaque position : 0 commune, 1 `first` seul, 2 `second` seul.
 fn owners(plan: &Plan, seed: u64) -> Vec<u8> {
-    let total = plan.common + 2 * plan.own;
+    let sides = if plan.gaps == Gaps::RecentOneSide {
+        1
+    } else {
+        2
+    };
+    let own = sides * plan.own;
+    let total = plan.common + own;
     let mut owner = vec![0_u8; total];
     let mut rng = SplitMix64::new(seed ^ 0x005e_ed0f_ab1e);
     let mut positions: Vec<usize> = match plan.gaps {
-        Gaps::Recent => (total - 2 * plan.own..total).collect(),
+        Gaps::Recent | Gaps::RecentOneSide => (total - own..total).collect(),
         Gaps::Scattered => {
             let mut all: Vec<usize> = (0..total).collect();
-            for i in 0..2 * plan.own {
+            for i in 0..own {
                 let span = total - i;
                 let pick =
                     usize::try_from(rng.next_u64() % u64::try_from(span).unwrap_or(1)).unwrap_or(0);
                 all.swap(i, i + pick);
             }
-            all.truncate(2 * plan.own);
+            all.truncate(own);
             all
         }
     };
@@ -105,7 +115,7 @@ fn owners(plan: &Plan, seed: u64) -> Vec<u8> {
     }
     for (rank, position) in positions.into_iter().enumerate() {
         if let Some(slot) = owner.get_mut(position) {
-            *slot = if rank % 2 == 0 { 1 } else { 2 };
+            *slot = if sides == 1 || rank % 2 == 0 { 1 } else { 2 };
         }
     }
     owner

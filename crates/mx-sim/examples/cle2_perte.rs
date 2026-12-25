@@ -5,7 +5,7 @@
 //! ligne par cellule et par grandeur (`<cellule> <méthode> <grandeur> : médiane x p99 y`).
 //!
 //! Variables : `MX_N` (10000), `MX_SEEDS` (nombre de graines, 1..=n ; 25), `MX_METHODS`
-//! (`Range,NaiveHeads`), `MX_GAPS` (`recents,eparpilles`), `MX_PERMILLES` (écarts en pour mille :
+//! (`Range,NaiveHeads`), `MX_GAPS` (`recents,eparpilles` ; `uncote` : un seul nœud a écrit, écart récent contigu), `MX_PERMILLES` (écarts en pour mille :
 //! `1,10,100`), `MX_LOSSES` (`burst30,bernoulli10`), `MX_DURATION_S` (21600), `MX_PROBE_MS`
 //! (5000), `MX_THREADS` (6 graines en parallèle), `MX_CAP` (`defaut` ou `libre` : plafond `sync_messages_per_tick` du moteur, 100000
 //! pour `libre`).
@@ -173,10 +173,10 @@ fn main() -> ExitCode {
                 let plan = Plan::new(
                     usize::try_from(n).unwrap_or(0),
                     own,
-                    if gap == "recents" {
-                        Gaps::Recent
-                    } else {
-                        Gaps::Scattered
+                    match gap {
+                        "recents" => Gaps::Recent,
+                        "uncote" => Gaps::RecentOneSide,
+                        _ => Gaps::Scattered,
                     },
                     1,
                     2,
