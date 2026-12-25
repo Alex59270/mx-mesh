@@ -55,7 +55,7 @@ In the simulator, each node has its own clock (offset, drift, jumps, sleeps), wh
 
 - `crates/mx-core/src/hlc.rs`: `Hlc`, `UnixMillis`, `local_write`, `receive`, typed errors (time outside 48 bits, drift exceeded, 64-bit HLC exhausted — `HlcError::Exhausted` only at `u64::MAX`, while a saturated 16-bit counter advances the millisecond by `+1` and resets to `0`, D-042); no panic possible.
 - `crates/mx-core/tests/hlc.rs`: unit and property tests, including `saturated_counter_advances_the_millisecond` and "the HLC is strictly increasing".
-- `crates/mx-engine/src/clock_guard.rs`: `ClockGuardConfig` and the guard; `crates/mx-engine/src/engine.rs`: `HostTime`, `Action::ClockFault`, `confirm_wall_clock`.
+- `crates/mx-engine/src/clock_guard.rs`: `HostTime`, `ClockGuardConfig` and the guard; `crates/mx-engine/src/engine.rs`: `Action::ClockFault`, `confirm_wall_clock`.
 - `crates/mx-core/examples/etude_hlc/main.rs`: deterministic 1 000-seed study backing the slice 2 measurements (`docs/RESULTATS.md`, D-090).
 
 ## Going further

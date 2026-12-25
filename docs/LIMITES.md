@@ -669,10 +669,10 @@ demandes successives. (3) Sur un lien rapide, l'aller-retour limite, pas le déb
 une entité `state`. Le cas de 2 000 `state` sur une entité est un cas extrême retenu comme test de
 robustesse, pas un usage attendu ; aucune fréquence de terrain n'est connue.
 
-**Réglage dangereux.** Une période courte sur un lien très lent sature la file : à 1 kbit/s avec une
-file de 1 024 o, 0 graine sur 3 converge avec `sync_period` à 1 s, 1 sur 3 à 2 s, 3 sur 3 à 5, 10 et
-30 s (le défaut). Tant que le pair n'a pas répondu, chaque période ouvre une nouvelle session. Règle
-dans `docs/INTEGRATION.md` §4.
+**Réglage dangereux.** Une période courte sur un lien très lent sature la file. Essai jetable de
+`mx-sim`, non publié : à 1 kbit/s avec une file de 1 024 o, 0 graine sur 3 converge avec
+`sync_period` à 1 s, 1 sur 3 à 2 s, 3 sur 3 à 5, 10 et 30 s (le défaut). Tant que le pair n'a pas
+répondu, chaque période ouvre une nouvelle session. Règle dans `docs/INTEGRATION.md` §4.
 
 **Double session.** Les deux bouts d'un lien ouvrent chacun leur session. Essai jetable où seul le
 plus petit `NodeId` initie : S1 passe de 176 à 133 ko, la référence de 35 à 19 ko ; mais S2 passe de
@@ -691,24 +691,25 @@ renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et 
 
 **Constat.** L'empreinte d'une plage est tirée de la somme modulo 2²⁵⁶ des `OpId` et de leur nombre
 (`docs/FORMAT.md` §11). Deux ensembles différents de même somme et de même taille passent pour
-égaux. Avec des `OpId` hachés, 0 cas sur 800 essais ; avec des identifiants linéaires, le défaut
-apparaît (72 sur 800) : un banc de test doit donc utiliser des identifiants hachés. **Risque.** Un
-auteur enrôlé, qui choisit le contenu de nombreuses opérations et dispose de très grands moyens de
-calcul, pourrait chercher de tels ensembles et cacher des opérations à la réconciliation entre deux
-nœuds ; le coût exact n'a pas été évalué. **Statut (2026-12-25) : à trancher en T6b.**
+égaux. Avec des `OpId` hachés, 0 cas sur 800 essais (essai jetable, non publié) ; avec des
+identifiants linéaires, le défaut apparaît (72 sur 800) : un banc de test doit donc utiliser des
+identifiants hachés. **Risque.** Un auteur enrôlé, qui choisit le contenu de nombreuses opérations
+et dispose de très grands moyens de calcul, pourrait chercher de tels ensembles et cacher des
+opérations à la réconciliation entre deux nœuds ; le coût exact n'a pas été évalué. **Statut
+(2026-12-25) : à trancher en T6b.**
 
 ## L-27 : les plafonds bornent un `Tick`, pas un débit (D-190, D-191)
 
-**Constat.** `sync_messages_per_tick`, `sync_frames_per_tick` et `sync_requests_per_tick` sont
-remis à zéro à chaque `Tick`. Dès qu'un message attend, `next_deadline` demande un `Tick`
-immédiat : un hôte qui le suit rouvre aussitôt la fenêtre. Les plafonds bornent donc la mémoire et
-le travail d'un `Tick`, pas les octets par seconde. **Risque.** Une requête de quelques octets d'un
-pair capturé fait lire le journal et renvoyer jusqu'à 6 opérations à 200 o (64 à 1 200 o) ;
-répétée, elle occupe le processeur et le lien de ce pair (une revue externe compte environ 150
-lectures d'empreinte par requête à 10 000 opérations ; chiffre non rejoué). Les autres liens
-gardent leurs propres fenêtres, mais partagent le processeur et, en radio, le canal. **Statut
-(2026-12-25) : acceptée en T6a par l'utilisateur ; un plafond par unité de temps est le premier
-sujet de la T6b (L-25).**
+**Constat.** `sync_messages_per_tick`, `sync_frames_per_tick` et `sync_requests_per_tick` sont remis
+à zéro à chaque `Tick`. Dès qu'un message attend, `next_deadline` demande un `Tick` immédiat : un
+hôte qui le suit rouvre aussitôt la fenêtre. Les plafonds bornent donc la mémoire et le travail d'un
+`Tick`, pas les octets par seconde. **Risque.** Une requête de quelques octets d'un pair capturé
+fait lire le journal et renvoyer des opérations, dans la limite de 64 trames par fenêtre et par lien
+(D-191) ; répétée, elle occupe le processeur et le lien de ce pair (une revue externe compte, à 10
+000 opérations, environ 150 lectures d'empreinte et 6 opérations renvoyées à 200 o, 64 à 1 200 o,
+par requête ; chiffres non rejoués). Les autres liens gardent leurs propres fenêtres, mais partagent
+le processeur et, en radio, le canal. **Statut (2026-12-25) : acceptée en T6a par l'utilisateur ; un
+plafond par unité de temps est le premier sujet de la T6b (L-25).**
 
 ---
 

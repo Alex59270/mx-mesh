@@ -71,8 +71,8 @@ Three `Reconciler` implementations share the same frame, the same passes and the
 
 `Engine::with_reconciler` swaps the default one. The grid of slice 6a was measured on the pure `Reconciler`, with no network and no loss (`docs/RESULTATS.md`, section "Tranche 6a"):
 
-- **Recent differences, as after a cut: `Range` wins in the 34 cells.** The byte ratio `NaiveHeads / Range` goes from 1.86 to 115 on the main grid.
-- **Scattered differences: the picture reverses.** At 10 % of differing operations, `Range` costs 1.6 to 2.3 times `NaiveHeads` with a 200-byte budget.
+- **Recent differences, as after a cut: `Range` wins in the 34 cells.** The byte ratio `NaiveHeads / Range` goes from 1.85 to 113.8 on the main grid.
+- **Scattered differences: the picture reverses.** At 10 % of differing operations, `Range` costs 1.6 to 2.4 times `NaiveHeads` with a 200-byte budget.
 - With a 1 200-byte frame, `Range` costs *more* than with 200 bytes on scattered differences. Cause (reviewed): a range becomes a list as soon as it fits in the frame, and only 3 identifiers fit at 200 bytes against 35 at 1 200 (`docs/RESULTATS.md`). A setting decision is planned for slice 6b (#404).
 
 So the hypothesis "ranges are the cheapest everywhere" is false: the verdict depends on the profile of the differences.
