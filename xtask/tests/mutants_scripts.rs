@@ -111,3 +111,10 @@ fn chaque_crate_a_sa_commande_et_son_dossier_sous_la_sortie_demandee() {
         .collect();
     assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
 }
+
+#[test]
+fn un_parallelisme_invalide_est_refuse() {
+    let (ok, _, stderr) = run("scripts/mutants-full.sh", &["--dry-run", "--jobs", "zéro"]);
+    assert!(!ok);
+    assert!(stderr.contains("--jobs"), "{stderr}");
+}

@@ -7,16 +7,21 @@ set -eu
 [ $# -eq 2 ] || { echo "archiver-worktree : <worktree> <dossier d'archive> attendus" >&2; exit 2; }
 tree="$1"
 [ -e "$tree/.git" ] || { echo "archiver-worktree : $tree n'est pas un worktree" >&2; exit 2; }
-mkdir -p "$2"
 top=$(cd "$tree" && pwd -P)
-archive=$(cd "$2" && pwd -P)
-case "$archive/" in
-"$top"/*)
-    echo "archiver-worktree : $2 est dans $tree et disparaîtrait avec lui" >&2
-    exit 1
-    ;;
-esac
-dest="$archive/$(basename "$top")"
+# Remonte depuis l'archive : `-ef` compare les dossiers eux-mêmes, donc ni la casse ni un lien ne
+# trompent le contrôle. Rien n'est créé avant les refus.
+parent="$2"
+while [ ! -d "$parent" ]; do parent=$(dirname "$parent"); done
+parent=$(cd "$parent" && pwd -P)
+while :; do
+    if [ "$parent" -ef "$top" ]; then
+        echo "archiver-worktree : $2 est dans $tree et disparaîtrait avec lui" >&2
+        exit 1
+    fi
+    [ "$parent" != "$(dirname "$parent")" ] || break
+    parent=$(dirname "$parent")
+done
+dest="$2/$(basename "$top")"
 [ ! -e "$dest" ] || { echo "archiver-worktree : $dest existe déjà" >&2; exit 1; }
 
 dirty=$(git -C "$tree" status --porcelain)

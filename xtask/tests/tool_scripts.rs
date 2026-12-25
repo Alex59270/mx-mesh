@@ -166,7 +166,21 @@ fn un_arbre_change_pendant_un_crate_ecarte_son_resultat() {
     assert!(outcome.stderr.contains("mx-b"), "{}", outcome.stderr);
     assert!(tree.join("target/m/mx-a.fini").exists());
     assert!(!tree.join("target/m/mx-b.fini").exists());
-    assert!(!tree.join("target/m/mx-b").exists());
+    assert!(!tree.join("target/m/mx-b/mutants.out").exists());
+}
+
+#[test]
+fn une_sortie_non_ignoree_dans_l_arbre_est_refusee_sans_rien_effacer() {
+    let tree = repo("sortie");
+    write(&tree, "crates/mx-a/lib.rs", "source\n");
+    git(&tree, &["add", "-A"]);
+    git(&tree, &["commit", "-q", "-m", "crate"]);
+    let outcome = run(&tree, MUTANTS, &["--output", "crates"]);
+    assert_eq!(outcome.code, Some(1));
+    assert!(outcome.stderr.contains("--output"), "{}", outcome.stderr);
+    assert_eq!(read(&tree, "etat/appels"), "");
+    assert_eq!(read(&tree, "crates/mx-a/lib.rs"), "source\n");
+    assert!(!tree.join("crates/commit.txt").exists());
 }
 
 #[test]
@@ -249,6 +263,7 @@ fn l_archivage_refuse_ce_qui_perdrait_des_donnees() {
     let inside = run(&tree, ARCHIVE, &[".", "target/archive"]);
     assert_eq!(inside.code, Some(1));
     assert!(inside.stderr.contains("disparaîtrait"), "{}", inside.stderr);
+    assert!(!tree.join("target/archive").exists());
     let not_a_tree = run(&tree, ARCHIVE, &["scripts", "../ailleurs"]);
     assert_eq!(not_a_tree.code, Some(2));
     write(&tree, "nouveau.txt", "non enregistré");

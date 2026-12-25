@@ -33,8 +33,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    GLOSSARY) et Spec (les issues de la chaîne) ; les deux sous-agents `relecteur-standards` et
    `relecteur-spec`, de contexte neuf et rapportés séparément, restent pour une chaîne sensible
    (format, crypto, D-NNN, règles). Tout relecteur lance lui-même `check-hygiene` et `check-docs`
-   sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. L'axe Spec vérifie le tableau Tests de chaque PR de la
-   chaîne (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
+   sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. L'axe Spec
+   vérifie le tableau Tests de chaque PR de la chaîne
+   (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
    le rouge n'est ni prouvé ni justifié est bloquant. Verdict : APPROUVÉ (aucun bloquant ni
    important), ou les remarques classées bloquant / important / mineur ; les mineurs sont notés
    dans la PR, sans nouveau tour. Le verdict est posté sur la PR vers `main` avec le SHA relu :

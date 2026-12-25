@@ -72,6 +72,11 @@ if [ -f "$out/commit.txt" ] && [ "$(cat "$out/commit.txt")" != "$commit" ]; then
     exit 1
 fi
 echo "$commit" >"$out/commit.txt"
+if ! same_tree; then
+    rm -f "$out/commit.txt"
+    echo "mutants-full : --output $out est dans l'arbre et non ignoré, choisir un autre dossier" >&2
+    exit 1
+fi
 
 for name in $packages; do
     [ -f "$out/$name.fini" ] && continue
@@ -82,7 +87,7 @@ for name in $packages; do
     cargo mutants --jobs "$jobs" "$@" --output "$out/$name" --package "$name" || code=$?
     echo "$name : code $code $(date '+%F %T')" >>"$out/suivi.txt"
     if ! same_tree; then
-        rm -rf "${out:?}/$name"
+        rm -rf "${out:?}/$name/mutants.out"
         echo "mutants-full : arbre changé pendant $name, résultat de ce crate écarté" >&2
         exit 1
     fi
