@@ -219,3 +219,28 @@ fn every_reconciler_converges_a_one_sided_gap() {
         assert!(run.outcome.converged(), "{kind:?}");
     }
 }
+
+#[test]
+fn each_reconciler_kind_drives_its_own_traffic() {
+    let mut emitted = Vec::new();
+    for kind in [
+        ReconcilerKind::Range,
+        ReconcilerKind::NaiveHeads,
+        ReconcilerKind::NaiveIds,
+    ] {
+        let scenario = Scenario::parse(SCENARIO)
+            .expect("scénario")
+            .with_reconciler(kind)
+            .with_preload(Plan::new(60, 3, Gaps::Scattered, 1, 2));
+        let run = scenario.run(5).expect("exécution");
+        let at = run.outcome.at_convergence.expect("accord");
+        let bytes: u64 = at.counts.iter().map(|counts| counts.emitted.bytes).sum();
+        emitted.push(bytes);
+    }
+    let [range, heads, ids] = emitted.as_slice() else {
+        panic!("trois mesures");
+    };
+    assert!(range < heads, "{range} {heads}");
+    assert!(range < ids, "{range} {ids}");
+    assert_ne!(heads, ids);
+}
