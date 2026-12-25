@@ -404,9 +404,8 @@ impl<
         message: &SyncMessage,
         floor: Option<Priority>,
     ) -> Result<(), EngineError> {
-        let priority = floor.map_or(message_priority(message)?, |floor| {
-            floor.min(message_priority(message).unwrap_or(floor))
-        });
+        let own = message_priority(message)?;
+        let priority = floor.map_or(own, |floor| floor.min(own));
         let bytes = message.bytes.get(1..).unwrap_or_default().to_vec();
         self.queue(link, Outgoing::Sync { priority, bytes }, &[]);
         Ok(())

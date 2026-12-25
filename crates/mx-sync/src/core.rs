@@ -32,10 +32,10 @@ fn sorted_ids(keys: &[SyncKey]) -> Vec<OpId> {
     ids
 }
 
-/// Nombre d'opérations qu'un message de réponse rend à envoyer, au plus : quatre listes pleines,
-/// quelques trames d'opérations que le lien porte avant la réponse suivante, au lieu de tout ce
-/// que le plafond de travail permet de lire. Jamais moins qu'une liste pleine, sans quoi deux
-/// pairs se renverraient indéfiniment leurs listes.
+/// Nombre d'opérations qu'un message de réponse à une liste vide rend à envoyer, au plus : deux
+/// listes pleines, quelques trames d'opérations que le lien porte avant la réponse suivante, au
+/// lieu de tout ce que le plafond de travail permet de lire. Jamais moins qu'une liste pleine,
+/// sans quoi deux pairs se renverraient indéfiniment leurs listes.
 #[must_use]
 pub fn send_window(budget: usize) -> usize {
     id_cap(effective_budget(budget)).saturating_mul(2)
@@ -1017,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_rends_to_send_at_most_two_full_lists() {
+    fn a_message_hands_back_at_most_two_full_lists_to_send() {
         assert_eq!(send_window(0), 4);
         assert_eq!(send_window(160), 4);
         assert_eq!(send_window(200), 6);
