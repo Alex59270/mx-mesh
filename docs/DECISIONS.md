@@ -4416,7 +4416,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : `/implement-spec` tel quel (perd les contrôles du dépôt) ; garder
   une PR et deux relectures par issue.
 - **Conséquences** : une chaîne trop grosse produit un diff difficile à relire ; au-delà de
-  500 lignes de production estimées, la découper en deux chaînes. À réévaluer à la fin de T6.
+  1 000 lignes de production estimées (hors tests et docs), la découper en deux chaînes. Le seuil
+  était de 500 ; l'utilisateur a demandé le 2026-12-24 de le relever pour réduire le nombre
+  d'issues, et a validé la valeur de 1 000 proposée par l'orchestrateur. Sa consigne : corriger
+  dans la PR en cours, et n'ouvrir une issue qu'en cas de vraie nécessité. À réévaluer à la fin
+  de T6.
 - **Précisions de pratique (fin de T6a)** : GitHub ne ferme pas une issue dont la PR est fusionnée
   ailleurs que dans `main` : l'orchestrateur ferme chaque issue dès que l'utilisateur a fusionné sa
   PR (la dernière, s'il y en a plusieurs) dans la branche d'intégration, sinon `xtask claim` refuse

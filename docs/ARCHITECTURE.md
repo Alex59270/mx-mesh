@@ -56,7 +56,7 @@ code n'est écrit pour eux.
 | Partitions | de quelques secondes à plusieurs jours |
 | Topologie | maillée, changeante, sans nœud central garanti |
 | Horloges | dérive de plusieurs secondes possible, pas de NTP garanti |
-| Nœuds | un nœud peut être perdu ou capturé : sa clé doit pouvoir être exclue |
+| Nœuds | un nœud peut être perdu ou capturé : sa clé doit pouvoir être exclue ; le `Store` local d'un nœud est supposé non hostile (intégrité du support à la charge de l'hôte, D-157, D-179) |
 
 Conséquence : le cœur doit fonctionner **sans aller-retour obligatoire**, tolérer la perte,
 et ne jamais bloquer une donnée urgente derrière une donnée de routine.
