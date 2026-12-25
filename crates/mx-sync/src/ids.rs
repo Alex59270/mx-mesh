@@ -35,7 +35,7 @@ pub struct NaiveIds {
 }
 
 impl NaiveIds {
-    /// `max_sessions` : nombre maximal de sessions d'initiateur ouvertes, au moins 1.
+    /// `max_sessions` : nombre maximal de sessions d'initiateur ouvertes par pair, au moins 1.
     #[must_use]
     pub fn new(max_sessions: usize) -> Self {
         Self {
@@ -181,7 +181,9 @@ impl Reconciler for NaiveIds {
         }
         let budget = effective_budget(budget_bytes);
         match message.role {
-            Role::Initiator => answer_initiator(store, &message, budget, WorkLimits::UNBOUNDED),
+            Role::Initiator => {
+                answer_initiator(store, &message, budget, WorkLimits::UNBOUNDED, false)
+            }
             Role::Responder => self.advance(store, peer, &message, budget),
         }
     }

@@ -193,6 +193,34 @@ fn open_sessions_are_bounded_and_the_oldest_gives_way() {
 }
 
 #[test]
+fn a_peer_never_evicts_the_session_of_another() {
+    let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
+    let mut initiator = RangeReconciler::new(RangeConfig::new().with_max_sessions(1));
+    let peers: Vec<mx_core::NodeId> = (1..=8).map(|byte| mx_core::NodeId([byte; 32])).collect();
+    let openings: Vec<SyncMessage> = peers
+        .iter()
+        .map(|peer| initiator.initiate(&store, peer, 200).expect("ouverture"))
+        .collect();
+    assert_eq!(initiator.open_sessions(), 8);
+    for (peer, opening) in peers.iter().zip(&openings) {
+        let reply = RangeReconciler::default()
+            .handle(&store, &NODE_A, opening, 200)
+            .expect("réponse")
+            .reply
+            .expect("réponse");
+        let step = initiator
+            .handle(&store, peer, &reply, 200)
+            .expect("lecture");
+        assert!(
+            step.reply.is_some(),
+            "la session du pair {peer:?} est vivante"
+        );
+    }
+    initiator.initiate(&store, &peers[0], 200).expect("seconde");
+    assert_eq!(initiator.open_sessions(), 8);
+}
+
+#[test]
 fn closing_a_peer_drops_its_sessions_and_leaves_the_others() {
     let store = store_of(&(0..10).map(routine).collect::<Vec<_>>());
     let mut initiator = RangeReconciler::default();
@@ -407,14 +435,93 @@ fn an_acknowledgement_opens_the_next_pass_then_closes_the_session() {
         .expect("lecture");
     let opening = next.reply.expect("ouverture de la passe suivante");
     assert_eq!(message_priority(&opening), Ok(Priority::Immediate));
-    assert_eq!(opening.bytes.get(2), Some(&0));
+    assert_eq!(
+        opening.bytes.get(2),
+        Some(&1),
+        "numéro neuf pour la nouvelle étape"
+    );
     assert_eq!(opening.bytes.get(3), Some(&0x01));
     assert_eq!(initiator.open_sessions(), 1);
-    let done = initiator
+    let stale = initiator
         .handle(&store, &NODE_B, &ack(0, 0x03), 200)
+        .expect("lecture");
+    assert_eq!(stale, mx_ports::ReconcileStep::default());
+    assert_eq!(initiator.open_sessions(), 1);
+    let done = initiator
+        .handle(&store, &NODE_B, &ack(1, 0x03), 200)
         .expect("lecture");
     assert_eq!(done, mx_ports::ReconcileStep::default());
     assert_eq!(initiator.open_sessions(), 0);
+}
+
+#[test]
+fn a_reply_to_a_step_already_taken_is_ignored_even_when_it_differs_from_the_first() {
+    let a: Vec<Spec> = (0..300).map(flash).collect();
+    let b: Vec<Spec> = (0..300).map(flash).chain([flash(9_000)]).collect();
+    let b_later: Vec<Spec> = b.iter().copied().chain([flash(9_001)]).collect();
+    let (store_a, store_b, store_later) = (store_of(&a), store_of(&b), store_of(&b_later));
+    let mut initiator = RangeReconciler::default();
+    let mut responder = RangeReconciler::default();
+    let request = initiator
+        .initiate(&store_a, &NODE_B, 200)
+        .expect("ouverture");
+    let first = responder
+        .handle(&store_b, &NODE_A, &request, 200)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    let second = responder
+        .handle(&store_later, &NODE_A, &request, 200)
+        .expect("réponse")
+        .reply
+        .expect("réponse");
+    assert_ne!(first, second);
+    let step = initiator
+        .handle(&store_a, &NODE_B, &first, 200)
+        .expect("lecture");
+    assert!(step.reply.is_some());
+    let duplicate = initiator
+        .handle(&store_a, &NODE_B, &second, 200)
+        .expect("lecture");
+    assert_eq!(duplicate, mx_ports::ReconcileStep::default());
+}
+
+#[test]
+fn every_step_of_a_session_has_a_number_of_its_own() {
+    let a: Vec<Spec> = (0..300).map(flash).collect();
+    let b: Vec<Spec> = (0..300).map(flash).chain([flash(9_000)]).collect();
+    let (store_a, store_b) = (store_of(&a), store_of(&b));
+    let mut initiator = RangeReconciler::default();
+    let mut responder = RangeReconciler::default();
+    let mut message = initiator
+        .initiate(&store_a, &NODE_B, 200)
+        .expect("ouverture");
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        assert!(seen.insert(mx_sync::message_session(&message).expect("session")));
+        let reply = responder
+            .handle(&store_b, &NODE_A, &message, 200)
+            .expect("réponse")
+            .reply
+            .expect("réponse");
+        match initiator
+            .handle(&store_a, &NODE_B, &reply, 200)
+            .expect("lecture")
+            .reply
+        {
+            Some(next) => message = next,
+            None => {
+                assert!(
+                    seen.len() >= 4,
+                    "une étape au moins par message : {}",
+                    seen.len()
+                );
+                assert_eq!(initiator.open_sessions(), 0);
+                return;
+            }
+        }
+    }
+    panic!("la session ne se termine pas");
 }
 
 #[test]

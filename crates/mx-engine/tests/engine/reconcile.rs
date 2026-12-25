@@ -2026,6 +2026,135 @@ fn an_operation_cut_by_the_cap_takes_its_descendants_with_it_but_not_the_others(
 }
 
 #[test]
+fn the_child_of_an_operation_cut_by_an_earlier_message_of_the_window_is_not_sent_alone() {
+    let (mut engine, handles) = sender(5, 64);
+    let first = routine_ops(&mut engine, 1..=3);
+    let big = written_id(&write_bytes(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        &vec![7; 2 * op_body_len()],
+        NOW,
+    ));
+    let child = written_id(&write(
+        &mut engine,
+        &entity_of(20),
+        Priority::Routine,
+        21,
+        NOW,
+    ));
+
+    open_sender(&mut engine);
+    let used = deliver_step(&mut engine, &handles, step(first, Vec::new()));
+    let cut = deliver_step(&mut engine, &handles, step(vec![big], Vec::new()));
+    let orphan = deliver_step(&mut engine, &handles, step(vec![child], Vec::new()));
+    tick(&mut engine, at(1));
+    let again = deliver_step(&mut engine, &handles, step(vec![big, child], Vec::new()));
+
+    assert_eq!(used.len(), 3);
+    assert_eq!(cut, vec![], "le parent ne tient plus dans la fenêtre");
+    assert_eq!(
+        orphan,
+        vec![],
+        "son enfant ne part pas sans lui dans la même fenêtre"
+    );
+    assert_eq!(
+        again,
+        vec![Item::Op(7), Item::Op(21)],
+        "fenêtre suivante : le parent puis l'enfant"
+    );
+}
+
+#[test]
+fn an_operation_cut_by_the_cap_brings_the_period_back_to_its_base() {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 8_000);
+    config.sync_frames_per_tick = NonZeroUsize::MIN;
+    let mut engine = node_with(A_SEED, reconciler, config);
+    engine.set_link_frame_budget(LINK, FrameBudget(2 * op_body_len()));
+    let ids = routine_ops(&mut engine, 1..=3);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+    receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+    let vain = openings(&mut engine, &handles, 0, 7_000, true);
+    assert_eq!(vain, vec![1_000, 3_000, 7_000], "la période double");
+
+    let cut = deliver_step(&mut engine, &handles, step(ids, Vec::new()));
+    let opened = openings(&mut engine, &handles, 7_500, 16_000, false);
+
+    assert_eq!(cut, vec![Item::Op(1), Item::Op(2)]);
+    assert_eq!(
+        opened.first(),
+        Some(&8_000),
+        "la période de base, pas 8 s de plus"
+    );
+}
+
+#[test]
+fn identifiers_left_unrequested_by_the_cap_bring_the_period_back_to_its_base() {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 8_000);
+    config.sync_requests_per_tick = NonZeroUsize::MIN;
+    let mut engine = node_with(A_SEED, reconciler, config);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+    receive(&mut engine, flash_message(), NOW).expect("réponse du pair");
+    let vain = openings(&mut engine, &handles, 0, 7_000, true);
+    assert_eq!(vain, vec![1_000, 3_000, 7_000], "la période double");
+
+    let wanted = vec![OpId([1; 32]), OpId([2; 32]), OpId([3; 32])];
+    deliver_step(&mut engine, &handles, step(Vec::new(), wanted));
+    let opened = openings(&mut engine, &handles, 7_500, 16_000, false);
+
+    assert_eq!(
+        opened.first(),
+        Some(&8_000),
+        "la période de base, pas 8 s de plus"
+    );
+}
+
+#[test]
+fn a_full_window_of_operations_is_followed_by_the_request_of_the_session() {
+    let (mut engine, handles) = sender(4, 64);
+    let window = mx_sync::send_window(4 * op_body_len());
+    let tags = u8::try_from(window).expect("fenêtre petite");
+    let ids = routine_ops(&mut engine, 1..=tags);
+    open_sender(&mut engine);
+    let reply = peer_message(Priority::Immediate);
+    let run = |engine: &mut Node<Spy>, send: Vec<OpId>| {
+        script(
+            &handles,
+            Ok(ReconcileStep {
+                reply: Some(reply.clone()),
+                to_send: send,
+                to_request: Vec::new(),
+            }),
+        );
+        let output = receive(engine, flash_message(), NOW).expect("ok");
+        sent(engine, &output)
+    };
+
+    let full = run(&mut engine, ids.clone());
+    tick(&mut engine, at(1));
+    let short = run(
+        &mut engine,
+        ids.get(..window - 1).unwrap_or_default().to_vec(),
+    );
+
+    assert_eq!(
+        full.last(),
+        Some(&Item::Sync(reply.clone())),
+        "derrière ses opérations"
+    );
+    assert_eq!(full.len(), 5, "quatre opérations tiennent, puis la requête");
+    assert_eq!(
+        short.first(),
+        Some(&Item::Sync(reply)),
+        "sous la fenêtre : sa priorité"
+    );
+}
+
+#[test]
 fn the_window_of_a_link_is_forgotten_when_it_goes_down_and_up() {
     let (mut engine, handles) = sender(1, 64);
     let ids = routine_ops(&mut engine, 1..=2);

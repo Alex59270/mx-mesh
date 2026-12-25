@@ -164,7 +164,10 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   `sync_frames_per_tick` (trames du budget du lien, en octets de corps, par classe de priorité) et
   `sync_requests_per_tick` (identifiants) bornent, par lien et par fenêtre de `Tick`, les opérations
   que la réconciliation met en file d'envoi et les identifiants qu'elle demande ; le reste attend la
-  réconciliation suivante, dont la période n'est pas allongée (D-191).
+  réconciliation suivante, dont la période revient à `sync_period` (D-191, D-192). Un message qui
+  rend à envoyer au moins une fenêtre d'opérations (`mx_sync::send_window`) fait mettre sa requête
+  suivante derrière elles. `RangeReconciler` borne ses sessions par pair, et numérote chaque
+  étape : la réponse d'une étape franchie est ignorée (D-192).
   Une opération qui dépasse le budget du lien n'est
   pas envoyée sur ce lien, ni ses descendants. Une réconciliation terminée qui ne transfère rien
   d'utile alors que les ensembles diffèrent double la période du lien, jusqu'à `sync_period_max` ;
