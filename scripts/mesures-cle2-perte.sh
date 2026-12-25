@@ -71,7 +71,7 @@ fi
 if [ "${MX_DIAG:-0}" = 1 ]; then
     cargo build -q --release -p mx-sim --example diag_session
     : > "$out/brut-diag.txt"
-    for cfg in "10000 0 43200 H" "10000 0 43200 R" "300 100 21600 H" "1000 100 259200 H" "3000 100 21600 H" "10000 20 86400 H" "10000 100 21600 H"; do
+    for cfg in "10000 0 43200 H" "10000 0 43200 R" "1000 0 43200 H" "300 100 21600 H" "1000 100 259200 H" "3000 100 21600 H" "10000 20 86400 H" "10000 100 21600 H"; do
         # shellcheck disable=SC2086
         "$bin/diag_session" $cfg | tee -a "$out/brut-diag.txt" >&2
     done
