@@ -4615,7 +4615,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     événement : ce qu'il y verrait est toujours vide ; la file du transport lui est invisible
     (D-190). Le compteur borne ce que le moteur remet au transport ;
   - **opérations à envoyer** : octets de corps mis en file d'envoi, au plus `sync_frames_per_tick`
-    fois le budget du lien, séparément pour `Flash` et `Immediate` d'une part, `Routine` de l'autre :
+    fois le budget du lien, séparément pour `Flash` et `Immediate` d'une part,
+    `Routine` de l'autre :
     `Routine` n'évince donc jamais une priorité haute. Une opération `Routine` qui est ancêtre
     d'une opération prioritaire du même message compte dans la classe prioritaire. Dans un message,
     les opérations sont prises par HLC puis identifiant : les parents avant les enfants ; une
@@ -4640,8 +4641,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   0 (non mesuré hors S1 et S2). Deux nœuds à 2 000 opérations d'écart par côté, lien à 9,6 kbit/s et
   file de 4 096 o (3 graines, hors dépôt) : sans plafond et à 64 trames, 633 s et 3 087 510 o ; à
   32, 633 s et 3 095 116 o ; à 16, 661 s (+4 %) et 3 196 351 o (+3,5 %) ; à 8, 768 s (+21 %) et
-  3 553 235 o (+15 %) ; aucune trame refusée par la file du transport à aucune valeur : l'émission est
-  déjà étalée par les sessions. Le plafond à 64 trames (12 800 o) dépasse la file de 4 096 o sans en
+  3 553 235 o (+15 %) ; aucune trame refusée par la file du transport à aucune valeur :
+  l'émission est déjà étalée par les sessions. Le plafond à 64 trames (12 800 o) dépasse la file de 4 096 o sans en
   provoquer le refus dans cette mesure ; 32 est équivalent ici, 64 garde la marge de S2.
 - **Attente du reste** : une opération ou un identifiant écarté n'est pas gardé ; il attend la
   prochaine session de réconciliation du lien (30 s par défaut, `sync_period`), pas le prochain
