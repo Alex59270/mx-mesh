@@ -61,10 +61,18 @@ struct LinkSync {
     echo: Option<Echo>,
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+struct SentBytes {
+    high: usize,
+    routine: usize,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct SyncSchedule {
     links: BTreeMap<LinkId, LinkSync>,
     window: BTreeMap<LinkId, usize>,
+    sent: BTreeMap<LinkId, SentBytes>,
+    requested: BTreeMap<LinkId, usize>,
     deferred: BTreeMap<LinkId, VecDeque<SyncMessage>>,
 }
 
@@ -228,7 +236,31 @@ impl SyncSchedule {
     pub(super) fn forget(&mut self, link: LinkId) {
         self.links.remove(&link);
         self.window.remove(&link);
+        self.sent.remove(&link);
+        self.requested.remove(&link);
         self.deferred.remove(&link);
+    }
+
+    fn admit_operation(&mut self, link: LinkId, high: bool, bytes: usize, cap: usize) -> bool {
+        let sent = self.sent.entry(link).or_default();
+        let class = if high {
+            &mut sent.high
+        } else {
+            &mut sent.routine
+        };
+        let total = class.saturating_add(bytes);
+        if total > cap {
+            return false;
+        }
+        *class = total;
+        true
+    }
+
+    fn admit_requests(&mut self, link: LinkId, wanted: usize, cap: usize) -> usize {
+        let asked = self.requested.entry(link).or_insert(0);
+        let granted = wanted.min(cap.saturating_sub(*asked));
+        *asked = asked.saturating_add(granted);
+        granted
     }
 
     pub(super) fn admit(&mut self, link: LinkId, cap: usize) -> bool {
@@ -261,6 +293,8 @@ impl SyncSchedule {
 
     pub(super) fn new_window(&mut self) {
         self.window.clear();
+        self.sent.clear();
+        self.requested.clear();
     }
 }
 
@@ -408,8 +442,21 @@ impl<
             }
         }
         held.sort_by_key(|op| (op.op().hlc(), op.id()));
+        let mut urgent = BTreeSet::new();
+        for op in held.iter().rev() {
+            if op.op().priority() != Priority::Routine || urgent.contains(&op.id()) {
+                urgent.insert(op.id());
+                urgent.extend(op.op().parents().iter().copied());
+            }
+        }
+        let cap = self
+            .config
+            .sync_frames_per_tick
+            .get()
+            .saturating_mul(budget);
         let mut skipped = BTreeSet::new();
         let mut queued = false;
+        let mut cut = false;
         for op in held {
             let body = if self.parent_skipped(&op, &skipped, budget)? {
                 None
@@ -420,11 +467,19 @@ impl<
                 skipped.insert(op.id());
                 continue;
             };
+            if !self
+                .syncs
+                .admit_operation(link, urgent.contains(&op.id()), body.len(), cap)
+            {
+                skipped.insert(op.id());
+                cut = true;
+                continue;
+            }
             let item = operation_item(&op_meta(&op, body.len()), body);
             self.queue(link, item, op.op().parents());
             queued = true;
         }
-        if queued {
+        if queued || cut {
             self.syncs.note_useful(link);
         }
         Ok(())
@@ -469,6 +524,12 @@ impl<
         ids: &[OpId],
         priority: Priority,
     ) -> Result<(), EngineError> {
+        let cap = self.config.sync_requests_per_tick.get();
+        let granted = self.syncs.admit_requests(link, ids.len(), cap);
+        if granted < ids.len() {
+            self.syncs.note_useful(link);
+        }
+        let ids = ids.get(..granted).unwrap_or_default();
         for chunk in ids.chunks(MAX_REQUEST_REFS) {
             let request =
                 ParentsRequest::new(chunk.iter().map(OpId::prefix).collect(), Vec::new())?;
