@@ -4607,6 +4607,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   numéro d'étape dans la trame (changement de format).
 - **Conséquences** : `docs/INTEGRATION.md` décrit la file et le renvoi ; L-24 : le renvoi ne couvre
   ni la première requête, ni la trame d'opérations qui suit la fin d'une session.
+- **Précision (2026-12-25, L-27)** : ces plafonds bornent un `Tick`, pas un débit ; un `Tick`
+  immédiat rouvre la fenêtre.
 
 ## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
 
@@ -4666,6 +4668,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (inutile : deux classes indépendantes).
 - **Conséquences** : `docs/INTEGRATION.md` décrit les deux plafonds ; une fenêtre pleine renvoie le
   reste à la période suivante (30 s), sans effet sur S1, S2 et le test à 2 000 opérations d'écart.
+- **Précision (2026-12-25, L-27)** : ces plafonds bornent un `Tick`, pas un débit ; un `Tick`
+  immédiat rouvre la fenêtre.
 
 ## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
 

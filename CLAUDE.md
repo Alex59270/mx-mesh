@@ -61,7 +61,7 @@ Toutes les 3 tranches **réalisées** (pas en numéros, D-052 ; ordre d'exécuti
 `docs/PLAN.md` §1) : `/improve-codebase-architecture` (nouvelles décisions + issues de
 refactor) et liste des menaces à jour, reportée dans `docs/SECURITE.md` (D-064).
 
-`docs/LIMITES.md` recense les limites connues (L-1 à L-26), la veille et l'audit : à lire au
+`docs/LIMITES.md` recense les limites connues (L-1 à L-27), la veille et l'audit : à lire au
 cadrage de chaque tranche, et à tenir à jour quand une limite est décidée ou écartée.
 
 `docs/recherche/reflexion-post-t3.md` rassemble la réflexion stratégique et technique de fin de

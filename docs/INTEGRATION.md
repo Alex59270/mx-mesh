@@ -156,6 +156,9 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
   `sync_period` sur chaque lien, au `Tick` ou à la trame qui suit l'échéance ; `next_deadline`
   ne l'annonce pas, donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`.
+  **Ne la règle pas plus courte que le temps de vidage de la file du lien** (taille de la file en
+  octets × 8 / débit) : à 1 kbit/s et 1 024 o, soit 8 s, le rattrapage échoue avec 1 ou 2 s
+  (`docs/LIMITES.md` L-25). Règle prudente, tirée de quelques essais de `mx-sim`.
   `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
   deux `Tick` : l'excédent attend dans une file du même nombre de messages par lien, que
   `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de

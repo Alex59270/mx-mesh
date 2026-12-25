@@ -54,6 +54,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-24 | Le renvoi d'une session ne couvre ni la première requête ni les opérations envoyées après la fin d'une session | faible | nouvelle (#400) ; **acceptée** (D-190) | 6a |
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; à trancher | 6b |
+| L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; **acceptée en T6a**, à traiter en T6b | 6b |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -662,12 +663,23 @@ demandes successives. (3) Sur un lien rapide, l'aller-retour limite, pas le déb
 une entité `state`. Le cas de 2 000 `state` sur une entité est un cas extrême retenu comme test de
 robustesse, pas un usage attendu ; aucune fréquence de terrain n'est connue.
 
-**Pistes, à cadrer en T6b, aucune décidée** : plusieurs requêtes en vol ; réponse aux demandes de
-parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être fixe ; listes d'identifiants
-(#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les longues chaînes (T7a, L-5).
-**Ne pas sacrifier** : le travail par message, la mémoire par lien, le nombre de renvois et le
-plafond d'envoi par fenêtre protègent contre un pair hostile et le petit matériel (D-190 à D-192).
-**Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur, à surveiller.**
+**Réglage dangereux.** Une période courte sur un lien très lent sature la file : à 1 kbit/s avec une
+file de 1 024 o, 0 graine sur 3 converge avec `sync_period` à 1 s, 1 sur 3 à 2 s, 3 sur 3 à 5, 10 et
+30 s (le défaut). Tant que le pair n'a pas répondu, chaque période ouvre une nouvelle session. Règle
+dans `docs/INTEGRATION.md` §4.
+
+**Double session.** Les deux bouts d'un lien ouvrent chacun leur session. Essai jetable où seul le
+plus petit `NodeId` initie : S1 passe de 176 à 133 ko, la référence de 35 à 19 ko ; mais S2 passe de
+443 s à 1 245 s (médiane, graines 13 à 60, 48/48 dans les deux cas). La seconde session sert de
+redondance sous perte : ne pas la retirer sans autre protection.
+
+**Pistes, à cadrer en T6b, aucune décidée** : un seul réglage de débit en sortie (seau à jetons, en
+octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ; réponse aux
+demandes de parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être fixe ; listes
+d'identifiants (#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les longues chaînes
+(T7a, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par lien, le nombre de
+renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et le petit matériel
+(D-190 à D-192). **Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur, à surveiller.**
 
 ## L-26 : l'empreinte de plage est une somme (D-181)
 
@@ -678,6 +690,19 @@ apparaît (72 sur 800) : un banc de test doit donc utiliser des identifiants hac
 auteur enrôlé, qui choisit le contenu de nombreuses opérations et dispose de très grands moyens de
 calcul, pourrait chercher de tels ensembles et cacher des opérations à la réconciliation entre deux
 nœuds ; le coût exact n'a pas été évalué. **Statut (2026-12-25) : à trancher en T6b.**
+
+## L-27 : les plafonds bornent un `Tick`, pas un débit (D-190, D-191)
+
+**Constat.** `sync_messages_per_tick`, `sync_frames_per_tick` et `sync_requests_per_tick` sont
+remis à zéro à chaque `Tick`. Dès qu'un message attend, `next_deadline` demande un `Tick`
+immédiat : un hôte qui le suit rouvre aussitôt la fenêtre. Les plafonds bornent donc la mémoire et le
+travail d'un `Tick`, pas les octets par seconde. **Risque.** Une requête de quelques octets d'un
+pair capturé fait lire le journal et renvoyer jusqu'à 6 opérations à 200 o (64 à 1 200 o) ;
+répétée, elle occupe le processeur et le lien de ce pair (une revue externe compte environ 150
+lectures d'empreinte par requête à 10 000 opérations ; chiffre non rejoué). Les autres liens
+gardent leurs propres fenêtres, mais partagent le processeur et, en radio, le canal. **Statut
+(2026-12-25) : acceptée en T6a par l'utilisateur ; un plafond par unité de temps est le premier
+sujet de la T6b (L-25).**
 
 ---
 
