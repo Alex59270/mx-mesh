@@ -625,11 +625,13 @@ pair a déjà répondu à la session : la perte de la première requête est rep
 (`sync_period`, 30 s par défaut). Les opérations que la fin d'une session fait envoyer (`to_send`)
 voyagent dans des trames d'opération sans accusé : si la dernière est perdue, la session suivante,
 une période plus tard, les renvoie. **Conséquence.** Une perte à ces deux endroits coûte une
-période, pas la session entière. Une chaîne de `state` dépendants passe à une opération par `Tick`
-(réponses aux demandes de parents plafonnées par le budget de trame, comportement antérieur) : sans
-gravité si l'hôte suit `next_deadline` ; environ 16,7 h pour 2 000 opérations si l'hôte ne
-réveille le moteur que toutes les 30 s (chiffre déduit, non mesuré). **Statut (D-190, 2026-12-24) :
-acceptée.**
+période, pas la session entière. Une chaîne de `state` dépendants dont une opération n'arrive pas
+(trame refusée par la file du transport, perdue) se rattrape par les demandes de parents, une
+trame de réponse par demande : ce n'est pas « une opération par `Tick` ». Mesuré (`mx-sim`, deux
+nœuds, 9,6 kbit/s, file de 4 096 o, 2 000 opérations d'une seule entité écrites d'un côté pendant
+une coupure, D-192) : 3 640 s, soit 11 fois le transport (333 s) ; avec 10 entités, 580 s. La
+cause est le trou créé par une trame refusée, pas la période. **Statut (D-190, 2026-12-24, corrigé
+par D-192, 2026-12-25) : acceptée.**
 
 ---
 
