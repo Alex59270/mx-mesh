@@ -34,7 +34,10 @@ const fn parse_budget(raw: &str) -> NonZeroUsize {
     let mut value = 0usize;
     let mut idx = 0;
     while idx < digits.len() {
-        assert!(digits[idx].is_ascii_digit(), "MX_RECALC_BUDGET : entier attendu");
+        assert!(
+            digits[idx].is_ascii_digit(),
+            "MX_RECALC_BUDGET : entier attendu"
+        );
         value = value * 10 + (digits[idx] - b'0') as usize;
         idx += 1;
     }
