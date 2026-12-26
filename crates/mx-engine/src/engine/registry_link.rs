@@ -26,7 +26,7 @@ pub(super) struct RegistryLink {
     // Attente avant le prochain envoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
     wait: Option<Millis>,
     // Corps des opérations d'envois complets de `_mx` que la file du lien n'a pas encore rendus.
-    // Un `Vec` : un ensemble ordonné coûterait plusieurs Ko de Flash en classe 0 (D-194).
+    // Un `Vec` : un ensemble ordonné coûterait plusieurs Ko de Flash en classe 0.
     queued: Vec<Vec<u8>>,
     // Vrai si un vidage de la file s'est arrêté avant le dernier de ces corps.
     waited: bool,
