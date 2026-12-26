@@ -41,6 +41,8 @@ ed25519-dalek = { version = "3", default-features = false, features = ["fast", "
 # Lecture des scénarios de `mx-sim` seulement (D-016), jamais le format sur le fil.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# Écriture de la trace d'observation de `mx-sim`, jamais le format sur le fil.
+serde_json = "1"
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
 # Oracle de test de `mx-sync` : jamais une dépendance normale (D-066).
