@@ -21,6 +21,7 @@ Invoke-Step @('fmt', '--manifest-path', 'fuzz/Cargo.toml', '--all', '--check')
 Invoke-Step @('clippy', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings')
 Invoke-Step @('check', '-p', 'mx-core', '-p', 'mx-ports', '-p', 'mx-crypto', '-p', 'mx-registry', '-p', 'mx-dag', '-p', 'mx-crdt', '-p', 'mx-metrics', '-p', 'mx-engine', '--no-default-features')
 Invoke-Step @('check', '--manifest-path', 'tools/mesure-alloc/Cargo.toml', '--locked')
+Invoke-Step @('test', '--manifest-path', 'tools/mesure-alloc/Cargo.toml', '--locked')
 Invoke-Step @('check', '--manifest-path', 'fuzz/Cargo.toml', '--bins', '--locked')
 # nextest lance les binaires de test en parallèle, mais pas les tests de documentation.
 if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) {

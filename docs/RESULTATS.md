@@ -3452,3 +3452,56 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
 - Les `Secured` sont relevés à `t_converge + 10 s` (les dernières écritures de partition peuvent
   encore recevoir leur second accusé quelques secondes après la convergence des journaux).
 - Simulation déterministe en temps virtuel (`mx-sim`), sans transport radio réel.
+
+## Tranche 6 : reconstruction d'une entité sans bloc contigu à la taille de l'historique (#436)
+
+`rebuild_state` gardait les opérations autorisées d'une entité dans un tableau qui double en
+grandissant. Il les garde dans une liste chaînée : un bloc par opération, aucun index contigu.
+
+### Plus grand bloc demandé (hôte 64 bits, allocateur de comptage)
+
+Plus grand bloc demandé par les `Tick` qui recalculent une entité de N opérations, toutes gardées
+par l'horizon de la révocation. `VerifiedOp` : 256 o sur l'hôte.
+
+| N | avant (`db86322`) | après |
+|---|---|---|
+| 1 | 1 072 | 1 072 |
+| 20 | 8 192 | 1 168 |
+| 200 | 65 536 | 8 192 |
+
+Il reste des blocs qui suivent N, faits d'identifiants de 32 o et non d'opérations : la liste
+rendue par `Store::entity_ops` (32 o par opération, fixée par le port) et la pile des ancêtres de
+la fusion dans `mx-crdt` (au plus 64 o par opération d'une chaîne, capacité doublée comprise ;
+8 192 o à N = 200 ; jusqu'à trois fois plus si chaque opération cite trois parents).
+
+Rejeu : `cargo test --manifest-path tools/mesure-alloc/Cargo.toml -- --nocapture rebuilding`.
+
+### Rejeu Renode `12×20`, `db86322` contre `9548794`
+
+**Ce rejeu vérifie l'absence de régression, pas le gain sur un long historique** : l'horizon de
+révocation du corpus ne garde qu'une opération par entité, la reconstruction n'en tient donc qu'une.
+
+`thumbv7em-none-eabihf`, tas 229 376 o, sans vrai signataire Ed25519, chiffres d'émulateur (pas
+de mesure sur carte). Renode lancé sur l'hôte, hors Docker, une séance de trois graines par
+commit. Les deux commits sont compilés par `MX_SHA`, donc à des chemins de même longueur.
+Médiane [min – max] des graines 1, 2 et 3.
+
+| métrique | avant `db86322` | après `9548794` | écart (médianes) |
+|---|---|---|---|
+| Pic de tas `m_pic` (o) | 209 287 [206 999 – 210 367] | 207 815 [204 447 – 207 868] | −1 472 (−0,7 %) |
+| `M_recalc` (o) | 10 756 [10 756 – 16 100] | 10 140 [10 140 – 15 484] | −616 (−5,7 %) |
+| `M_transitoire` (o) | 16 543 [16 543 – 16 903] | 13 991 [13 991 – 15 484] | −2 552 (−15,4 %) |
+| Pire `Tick` de recalcul (insns) | 2 774 234 [2 710 730 – 2 861 774] | 2 702 805 [2 617 410 – 2 758 053] | −2,6 % |
+| Révocation totale (insns) | 6 888 926 [6 768 239 – 7 023 587] | 6 769 889 [6 643 439 – 6 846 306] | −1,7 % |
+| Flash totale (o) | 514 728 | 515 312 | +584 (+0,1 %) |
+| Watermark de pile (o) | 20 316 | 20 316 | 0 |
+
+À la graine 2, le pire `Tick` monte de 1,7 % et la révocation totale de 1,2 % ; les autres valeurs
+de ce tableau baissent ou restent égales à graine égale, sauf la Flash.
+
+```sh
+for sha in db86322 9548794; do for graine in 1 2 3; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu/$sha-g$graine
+done; done
+```
