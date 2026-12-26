@@ -3407,3 +3407,45 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
 - Les `Secured` sont relevés à `t_converge + 10 s` (les dernières écritures de partition peuvent
   encore recevoir leur second accusé quelques secondes après la convergence des journaux).
 - Simulation déterministe en temps virtuel (`mx-sim`), sans transport radio réel.
+
+## Pré-T6b : liste non vide bornée à deux fenêtres et tri par le DAG (#428, 2026-12-26)
+
+### Verdict
+
+**Aucun gain de vitesse.** La livraison est une correction d'ordre (parents avant enfants) et une
+protection contre un pair hostile (un message rend à envoyer au plus deux fenêtres). La médiane de
+`t_converge` augmente de 2,1 % sur S2 à 9,6 kbit/s et de 4,1 % à 1 Mbit/s en rafales ; elle est
+identique sur les trois autres cas. **Les intervalles à 95 % n'excluent pas une régression de plus
+de 10 %** : jusqu'à +11,6 % sur S2 et +13,9 % à 1 Mbit/s. Le maximum à 1 Mbit/s passe de 790 à
+1 402 s.
+
+### Protocole
+
+- Référence : `main` `db86322`. Méthode : `023e14d`. `Range`, plafond par défaut, `--release`,
+  temps virtuel, graines appariées.
+- Un dossier de compilation par version ; le script compare les binaires par `md5sum` et s'arrête
+  s'ils sont identiques.
+- Médiane = rang `n / 2` des valeurs triées ; p90 = rang le plus proche.
+- Intervalle : rééchantillonnage apparié des graines (10 000 tirages, percentiles 2,5 et 97,5 de
+  l'écart relatif des médianes).
+- Rejeu (moins de 10 minutes sur 8 cœurs) : `bash scripts/mesures-428.sh db86322 023e14d`.
+- Sorties non versionnées : `target/mesures/428/`.
+
+### `t_converge` (s)
+
+Toutes les graines convergent et aucune trame n'est refusée, sur les deux versions.
+
+| cas | graines | `db86322`, méd. / p90 / max | `023e14d` | écart de médiane [IC 95 %] | graines au `t_converge` différent |
+|---|---:|---:|---:|---:|---:|
+| S2 9,6 kbit/s | 300 | 527 / 972 / 1 975 | 538 / 1 053 / 1 537 | +2,1 % [−8,1 ; +11,6] | 209 |
+| S2 à 1 Mbit/s, rafales | 200 | 170 / 404 / 790 | 177 / 396 / 1 402 | +4,1 % [−11,2 ; +13,9] | 79 |
+| S1 | 120 | 211 / 224 / 228 | 211 / 224 / 228 | 0 % | 0 |
+| `4-clock-jump-and-sleep` | 60 | 212 / 213 / 213 | 212 / 213 / 213 | 0 % | 0 |
+| éparpillé 10 %, rafales, 1 000 opérations | 12 | 3 965 / 4 900 / 5 025 | 3 965 / 4 900 / 5 025 | 0 % | 0 |
+
+### Limites
+
+- Simulation `mx-sim` seule, sans transport radio réel.
+- La protection contre un pair hostile est prouvée par les tests de `mx-sync`, pas mesurée ici.
+- Un essai séparé des deux moitiés (non versionné, décrit dans l'issue #428) attribue tout l'écart
+  au repli : le tri topologique seul donnait les mêmes durées que `main`.
