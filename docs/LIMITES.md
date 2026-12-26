@@ -14,6 +14,11 @@
 > **Complément de veille (2026-12-17)** : l'audit des 16 axes d'innovation est archivé dans
 > [`docs/recherche/veille-axes-innovation-2026-12-17/README.md`](recherche/veille-axes-innovation-2026-12-17/README.md)
 > (suites tranchées dans D-151 à D-154).
+>
+> **Complément post-T6a (2026-12-26)** : l'audit complet des bottlenecks restants et le débat
+> multi-modèles sont répartis par tranche dans
+> [`docs/recherche/audit-bottlenecks-2026-12-26/README.md`](recherche/audit-bottlenecks-2026-12-26/README.md)
+> (fiches T6b, T7a, T8, T9a / pré-gel `format-v1.0` et T11 ; suites déjà actées : D-194, D-195).
 
 Chaque limite donne : le **constat** dans le dépôt, l'**état de l'art** (sources en fin de
 document), la **conséquence**, des **pistes**, et son **statut** :

@@ -81,6 +81,12 @@ chaque point retenu devient une décision `D-NNN` dans `docs/DECISIONS.md`).
 d'une synthèse externe et liste les constats de code et les arbitrages pour T4, T5, T6 et T8 :
 **à lire avec le précédent** aux mêmes cadrages ; il ne décide rien non plus.
 
+`docs/recherche/audit-bottlenecks-2026-12-26/README.md` (2026-12-26) regroupe l'audit complet des
+bottlenecks restants (post-T6a, débat multi-modèles) en quatre fiches ciblées par tranche
+(`t6b-sync-garde-sim.md`, `t7a-store-redb-purge.md`, `t8-transports-crypto-link.md`,
+`t9a-gel-format-v1-et-t11.md`) : **lire la fiche de la tranche** avant chaque cadrage
+`/grill-with-docs` (T6b, T7a, T8, T9a / pré-gel `format-v1.0` et T11) ; il ne décide rien seul.
+
 `docs/questions/` est l'archive des cadrages faits avant l'adoption de `/grill-with-docs` ;
 il n'est plus alimenté.
 
