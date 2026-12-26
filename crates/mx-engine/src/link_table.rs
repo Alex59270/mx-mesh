@@ -1,5 +1,3 @@
-//! Données par lien dans un seul tableau trié.
-
 use crate::engine::LinkId;
 use alloc::vec::Vec;
 
@@ -74,8 +72,8 @@ impl<V> LinkTable<V> {
         self.0.iter_mut().map(|(_, value)| value)
     }
 
-    /// Applique `change` à la valeur de `link`, créée par `initial` si elle manque. Prend la place
-    /// d'`entry`, dont la référence rendue demanderait ici un accès indexé.
+    /// Applique `change` à la valeur de `link` et rend son résultat. Une valeur absente est
+    /// d'abord créée par `initial`, et reste dans la table quel que soit le résultat.
     pub(crate) fn update_or_insert_with<R>(
         &mut self,
         link: LinkId,
