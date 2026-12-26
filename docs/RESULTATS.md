@@ -3942,9 +3942,9 @@ trame hostile de 32 o ; réponse de parents valide ; opérations `state` et regi
 | pic de pile (o) | avant | après |
 |---|---:|---:|
 | trame vide | 9 680 | 9 680 |
-| trame hostile de 32 o (pire type, enveloppe) | 26 036 | 14 096 |
+| trame hostile de 32 o (pire type) | 26 036 | 14 096 |
 | 32 niveaux, sans signature (pire type) | 26 784 | 14 632 |
-| réponse de parents valide, 7 niveaux | 14 232 | 14 224 |
+| réponse de parents valide, 7 niveaux | 14 224 | 14 224 |
 | opération signée, contenu à 1 niveau | 19 740 | 19 740 |
 | opération signée, contenu à 32 niveaux (admin, registre) | 29 664 | 19 740 |
 | maximum des 160 cas | 29 664 | 19 740 |
