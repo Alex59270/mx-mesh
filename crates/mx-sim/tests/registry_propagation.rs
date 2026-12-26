@@ -207,10 +207,9 @@ fn on_a_full_mesh_the_relay_stops_after_a_bounded_number_of_copies() {
     assert!(mesh.iter().all(|&node| knows(&sim, node)));
 }
 
-/// Octets reçus par chacun des deux nœuds à chaque période, registres égaux et sans
-/// réconciliation : il ne reste que les empreintes `05`.
-#[test]
-fn equal_registries_cost_at_most_70_bytes_per_direction_and_per_period() {
+/// Deux nœuds, registres égaux et sans réconciliation : il ne reste que les empreintes `05`.
+/// `B` reçoit son `Tick` `offset_b` après `A`.
+fn check_idle_bytes(offset_b: u64) {
     let mut config = EngineConfig::default();
     config.reconcile = false;
     let mut sim = Simulation::with_config(7, 2, config).expect("simulation");
@@ -220,8 +219,11 @@ fn equal_registries_cost_at_most_70_bytes_per_direction_and_per_period() {
     for period in 1..=12 {
         let before = sim.trace().len();
         sim.run_until(at(period * PERIOD)).expect("période");
-        sim.tick_all().expect("Tick");
-        sim.run_until(at(period * PERIOD + 1_000))
+        sim.tick(A).expect("Tick");
+        sim.run_until(at(period * PERIOD + offset_b))
+            .expect("phase de B");
+        sim.tick(B).expect("Tick");
+        sim.run_until(at(period * PERIOD + offset_b + 1_000))
             .expect("réponses");
         let mut received = [0; 2];
         for entry in &sim.trace()[before..] {
@@ -229,6 +231,16 @@ fn equal_registries_cost_at_most_70_bytes_per_direction_and_per_period() {
                 received[*node] += len;
             }
         }
-        assert_eq!(received, [70, 70], "période {period}");
+        assert_eq!(received, [35, 35], "période {period}");
     }
+}
+
+#[test]
+fn equal_registries_cost_35_bytes_per_direction_and_per_period() {
+    check_idle_bytes(0);
+}
+
+#[test]
+fn nodes_out_of_phase_cost_the_same_and_both_keep_hearing_the_other() {
+    check_idle_bytes(PERIOD / 3);
 }

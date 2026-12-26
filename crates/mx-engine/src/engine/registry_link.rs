@@ -10,60 +10,72 @@ use crate::clock_guard::shifted;
 use crate::emission::encode_reply_body;
 use crate::frame::encode_registry_fingerprint_frame;
 
+/// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
+const CLOSE_SENDS: u8 = 3;
+
 /// Suivi des empreintes `05` d'un lien ouvert.
 #[derive(Debug)]
 pub(super) struct RegistryLink {
-    announced: UnixMillis,
-    replied: Option<UnixMillis>,
+    // Dernière empreinte émise, annonce ou réponse ; à défaut, l'ouverture du lien.
+    since: UnixMillis,
+    // Faux tant que seules celle de l'ouverture du lien et ses relances sont parties.
+    spoken: bool,
     resent: Option<UnixMillis>,
-    // Attente avant le prochain renvoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
+    // Envois de `_mx` depuis le début de l'écart, comptés jusqu'à `CLOSE_SENDS`.
+    sends: u8,
+    // Attente avant le prochain envoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
     wait: Option<Millis>,
 }
 
 impl RegistryLink {
     pub(super) fn new(now: UnixMillis) -> Self {
         Self {
-            announced: now,
-            replied: None,
+            since: now,
+            spoken: false,
             resent: None,
+            sends: 0,
             wait: None,
         }
     }
 
     pub(super) fn shift(&mut self, shift: i128) {
-        self.announced = shifted(self.announced, shift);
-        self.replied = self.replied.map(|at| shifted(at, shift));
+        self.since = shifted(self.since, shift);
         self.resent = self.resent.map(|at| shifted(at, shift));
     }
 
-    /// Autorise la réponse d'une période à une empreinte reçue, et la compte.
-    fn take_reply(&mut self, now: UnixMillis, period: Millis) -> bool {
-        let due = self.replied.is_none_or(|since| elapsed(since, now, period));
-        if due {
-            self.replied = Some(now);
-        }
-        due
+    fn may_reply(&self, now: UnixMillis, period: Millis) -> bool {
+        !self.spoken || elapsed(self.since, now, period)
     }
 
-    /// Autorise un renvoi de `_mx` et le compte : le suivant attend le double, de `period` à
-    /// `max` au plus.
+    fn note_spoken(&mut self, now: UnixMillis) {
+        self.since = now;
+        self.spoken = true;
+    }
+
+    /// Autorise un envoi de `_mx` et le compte. Les `CLOSE_SENDS` premiers d'un écart sont
+    /// séparés de `period` ; l'attente double ensuite, jusqu'à `max` au plus.
     fn take_resend(&mut self, now: UnixMillis, period: Millis, max: Millis) -> bool {
         let due = self
             .resent
             .is_none_or(|since| elapsed(since, now, self.wait.unwrap_or(period)));
         if due {
-            let next = self.wait.map_or(period, |wait| {
-                Millis(wait.0.saturating_mul(2).min(max.0).max(period.0))
-            });
+            self.sends = self.sends.saturating_add(1).min(CLOSE_SENDS);
+            let next = match self.wait {
+                Some(wait) if self.sends == CLOSE_SENDS => {
+                    Millis(wait.0.saturating_mul(2).min(max.0).max(period.0))
+                }
+                _ => period,
+            };
             self.wait = Some(next);
             self.resent = Some(now);
         }
         due
     }
 
-    /// L'écart a disparu ou le registre a changé : le prochain renvoi n'attend qu'une période
-    /// depuis le précédent.
+    /// L'écart a disparu ou le registre a changé : le compte repart de zéro, et le prochain
+    /// envoi n'attend qu'une période depuis le précédent.
     fn end_spacing(&mut self) {
+        self.sends = 0;
         self.wait = None;
     }
 }
@@ -83,10 +95,10 @@ impl<
     > Engine<S, G, A, Q, C, R>
 {
     /// Traite l'empreinte `05` du voisin de `from`. En amorçage, elle libère le lien, et l'envoi
-    /// de `_mx` qui s'ensuit n'entre pas dans l'espacement. Ensuite, le nœud répond au plus une
-    /// fois par période, et renvoie `_mx` si l'empreinte diffère, en espaçant les renvois tant
-    /// que l'écart dure. Une réponse que le budget du lien ne porte pas est abandonnée sans
-    /// erreur.
+    /// de `_mx` qui s'ensuit n'entre pas dans l'espacement. Ensuite, le nœud répond s'il n'a
+    /// émis aucune empreinte sur ce lien depuis une période, celle de l'ouverture et ses relances
+    /// non comprises, et renvoie `_mx` si l'empreinte diffère, en espaçant les envois tant que
+    /// l'écart dure. Une réponse que le budget du lien ne porte pas est abandonnée sans erreur.
     pub(super) fn on_registry_fingerprint(
         &mut self,
         from: LinkId,
@@ -103,7 +115,7 @@ impl<
         let Some(state) = self.registry_links.get_mut(&from) else {
             return Ok(());
         };
-        let reply = state.take_reply(now, period);
+        let reply = state.may_reply(now, period);
         if !differs {
             state.end_spacing();
         }
@@ -114,6 +126,9 @@ impl<
                 self.budget_of(from),
             );
             if let Ok(frame) = frame {
+                if let Some(state) = self.registry_links.get_mut(&from) {
+                    state.note_spoken(now);
+                }
                 self.emit_control_frame(from, frame, actions);
             }
         }
@@ -123,7 +138,8 @@ impl<
         Ok(())
     }
 
-    /// Émet l'empreinte `05` sur chaque lien ouvert, hors amorçage, dont la période est écoulée.
+    /// Émet l'empreinte `05` sur chaque lien ouvert, hors amorçage, qui n'en a émis aucune,
+    /// annonce ou réponse, depuis une période.
     /// Un lien dont le budget ne porte pas la trame est passé sans erreur.
     pub(super) fn announce_registry(&mut self, now: UnixMillis, actions: &mut Vec<Action>) {
         let period = self.config.sync_period;
@@ -131,7 +147,7 @@ impl<
             .registry_links
             .iter()
             .filter(|(link, state)| {
-                !self.bootstraps.contains_key(link) && elapsed(state.announced, now, period)
+                !self.bootstraps.contains_key(link) && elapsed(state.since, now, period)
             })
             .map(|(link, _)| *link)
             .collect();
@@ -143,7 +159,7 @@ impl<
                 continue;
             };
             if let Some(state) = self.registry_links.get_mut(&link) {
-                state.announced = now;
+                state.note_spoken(now);
             }
             self.emit_control_frame(link, frame, actions);
         }

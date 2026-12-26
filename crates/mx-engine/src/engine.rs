@@ -322,8 +322,9 @@ pub struct EngineConfig {
     ///
     /// C'est aussi la période de l'empreinte de registre `05`, émise au `Tick` sur chaque lien
     /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors
-    /// amorçage, le nœud répond à au plus une empreinte reçue par lien et par période. Un lien
-    /// dont le budget ne porte pas la trame est passé sans erreur.
+    /// amorçage, un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du
+    /// voisin ; celle de l'ouverture du lien et ses relances ne comptent pas. Un lien dont le
+    /// budget ne porte pas la trame est passé sans erreur.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
@@ -331,9 +332,10 @@ pub struct EngineConfig {
     /// Une valeur inférieure à `sync_period` laisse la période inchangée.
     ///
     /// Il borne de même l'espacement des envois de `_mx` à un voisin dont l'empreinte de registre
-    /// reste différente : l'attente double à chaque envoi et revient à `sync_period` à
-    /// l'ouverture du lien, à la réception d'une empreinte égale ou à l'insertion d'une
-    /// opération `_mx` nouvelle. Un envoi perdu peut donc n'être repris qu'après cette borne.
+    /// reste différente : les trois premiers envois sont séparés de `sync_period`, puis l'attente
+    /// double. Le compte repart de zéro à l'ouverture du lien, à la réception d'une empreinte
+    /// égale ou à l'insertion d'une opération `_mx` nouvelle. Un envoi perdu peut donc, après
+    /// trois pertes, n'être repris qu'après cette borne.
     pub sync_period_max: Millis,
     /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
     /// reçus qui sont traités entre deux `Tick`. L'excédent attend, dans une file de ce même

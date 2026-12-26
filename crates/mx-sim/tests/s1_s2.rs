@@ -144,7 +144,7 @@ fn converges_on_every_seed(
 fn s1_converges_on_all_twelve_seeds_with_the_default_configuration() {
     let scenario = read(S1);
     assert_eq!(scenario.seeds().len(), 12);
-    converges_on_every_seed(&scenario, scenario.seeds(), 253_000, 211_000);
+    converges_on_every_seed(&scenario, scenario.seeds(), 253_000, 199_000);
 }
 
 /// Soixante graines : la médiane de S2 sur douze graines est trop dispersée pour porter une borne.

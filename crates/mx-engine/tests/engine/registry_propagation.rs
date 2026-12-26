@@ -288,7 +288,12 @@ fn a_link_narrowed_below_the_fingerprint_is_skipped_without_error() {
 
 /// L'empreinte que le nœud annonce, qu'un voisin de même registre enverrait.
 fn own_fingerprint(engine: &mut TestEngine) -> Frame {
-    link_up(engine, THIRD, NOW)
+    let frame = link_up(engine, THIRD, NOW);
+    // Resté en amorçage, ce lien enverrait `_mx` après ses relances.
+    engine
+        .handle(Event::LinkDown { link: THIRD })
+        .expect("LinkDown");
+    frame
 }
 
 /// Un nœud sur `FROM` et `OTHER`, qui tient une opération `_mx`, et son empreinte.
@@ -346,6 +351,44 @@ fn an_equal_fingerprint_is_answered_once_per_link_and_per_period() {
 }
 
 #[test]
+fn a_fingerprint_is_not_answered_in_the_period_of_an_announce() {
+    let (mut engine, own) = holding_an_operation(|_| {});
+    assert_eq!(fingerprints_to(&tick(&mut engine, PERIOD)), [FROM, OTHER]);
+
+    let soon = hear(&mut engine, FROM, &own, at(2 * PERIOD - 1));
+    assert!(fingerprints_to(&soon).is_empty());
+    let later = hear(&mut engine, FROM, &own, at(2 * PERIOD));
+    assert_eq!(fingerprints_to(&later), [FROM]);
+}
+
+#[test]
+fn an_answer_stands_for_the_announce_of_its_period() {
+    let (mut engine, own) = holding_an_operation(|_| {});
+    let answer = hear(&mut engine, FROM, &own, at(PERIOD / 2));
+    assert_eq!(fingerprints_to(&answer), [FROM]);
+
+    let announced = tick(&mut engine, PERIOD);
+    assert!(!fingerprints_to(&announced).contains(&FROM));
+    let early = tick(&mut engine, 3 * PERIOD / 2 - 1);
+    assert!(!fingerprints_to(&early).contains(&FROM));
+    let due = tick(&mut engine, 3 * PERIOD / 2);
+    assert!(fingerprints_to(&due).contains(&FROM));
+}
+
+#[test]
+fn an_answer_that_the_link_could_not_carry_does_not_count() {
+    let (mut engine, own) = holding_an_operation(|_| {});
+    engine.set_link_frame_budget(FROM, FrameBudget(34));
+    hear(&mut engine, FROM, &own, at(0));
+    engine.set_link_frame_budget(FROM, FrameBudget(35));
+
+    assert_eq!(
+        fingerprints_to(&hear(&mut engine, FROM, &own, at(1))),
+        [FROM]
+    );
+}
+
+#[test]
 fn an_answer_is_allowed_again_when_the_clock_goes_back() {
     let (mut engine, own) = holding_an_operation(|_| {});
     hear(&mut engine, FROM, &own, at(PERIOD));
@@ -387,10 +430,10 @@ fn a_burst_of_different_fingerprints_is_answered_once_and_sends_the_registry_onc
 }
 
 #[test]
-fn a_lasting_gap_spaces_the_registry_resends_up_to_the_maximum_period() {
+fn a_lasting_gap_sends_the_registry_three_times_a_period_apart_then_spaces_up_to_the_maximum() {
     let (mut engine, _) = holding_an_operation(|_| {});
 
-    assert_eq!(resends_at(&mut engine, 1, 0..=46), [0, 1, 3, 7, 15, 23]);
+    assert_eq!(resends_at(&mut engine, 1, 0..=48), [0, 1, 2, 4, 8, 16, 24]);
 }
 
 #[test]
@@ -404,38 +447,38 @@ fn a_maximum_below_the_period_leaves_the_resends_one_period_apart() {
 #[test]
 fn an_equal_fingerprint_ends_the_spacing_but_never_allows_two_resends_in_a_period() {
     let (mut engine, own) = holding_an_operation(|_| {});
-    assert_eq!(resends_at(&mut engine, 1, 0..=6), [0, 1, 3]);
+    assert_eq!(resends_at(&mut engine, 1, 0..=8), [0, 1, 2, 4]);
 
-    hear(&mut engine, FROM, &own, at(3 * PERIOD));
+    hear(&mut engine, FROM, &own, at(4 * PERIOD));
     let too_soon = hear(
         &mut engine,
         FROM,
         &foreign_fingerprint(2),
-        at(4 * PERIOD - 1),
+        at(5 * PERIOD - 1),
     );
     assert!(carried_to(&engine, &too_soon, &enrolment()).is_empty());
-    assert_eq!(resends_at(&mut engine, 2, 8..=14), [4, 5, 7]);
+    assert_eq!(resends_at(&mut engine, 2, 10..=18), [5, 6, 7, 9]);
 }
 
 #[test]
 fn a_new_registry_operation_ends_the_spacing() {
     let (mut engine, _) = holding_an_operation(|_| {});
-    assert_eq!(resends_at(&mut engine, 1, 0..=6), [0, 1, 3]);
+    assert_eq!(resends_at(&mut engine, 1, 0..=8), [0, 1, 2, 4]);
 
     let fresh = revocation_op(&signer(TARGET_SEED).public_key(), 5_000, 2_000, Vec::new());
     receive(&mut engine, OTHER, &fresh);
 
-    assert_eq!(resends_at(&mut engine, 1, 8..=8), [4]);
+    assert_eq!(resends_at(&mut engine, 1, 10..=16), [5, 6, 7]);
 }
 
 #[test]
 fn a_replayed_registry_operation_does_not_end_the_spacing() {
     let (mut engine, _) = holding_an_operation(|_| {});
-    assert_eq!(resends_at(&mut engine, 1, 0..=6), [0, 1, 3]);
+    assert_eq!(resends_at(&mut engine, 1, 0..=8), [0, 1, 2, 4]);
 
     receive(&mut engine, OTHER, &enrolment());
 
-    assert!(resends_at(&mut engine, 1, 8..=13).is_empty());
+    assert!(resends_at(&mut engine, 1, 10..=15).is_empty());
 }
 
 #[test]
@@ -453,7 +496,7 @@ fn a_local_registry_write_ends_the_spacing() {
     let mut engine = engine_signed_by(ADMIN_SEED, |_| {});
     open_link(&mut engine, FROM);
     receive(&mut engine, FROM, &enrolment());
-    assert_eq!(resends_at(&mut engine, 1, 0..=6), [0, 1, 3]);
+    assert_eq!(resends_at(&mut engine, 1, 0..=8), [0, 1, 2, 4]);
 
     let (entity, payload) = mx_registry::revocation(
         "t1",
@@ -468,11 +511,11 @@ fn a_local_registry_write_ends_the_spacing() {
                 priority: Priority::Flash,
                 payload,
             },
-            now: host(at(3 * PERIOD)),
+            now: host(at(4 * PERIOD)),
         })
         .expect("écriture _mx");
 
-    assert_eq!(resends_at(&mut engine, 1, 8..=8), [4]);
+    assert_eq!(resends_at(&mut engine, 1, 10..=16), [5, 6, 7]);
 }
 
 #[test]
@@ -492,10 +535,6 @@ fn a_clock_correction_keeps_the_periods_in_monotonic_time() {
     const HOUR: u64 = 3_600_000;
     for wall in [NOW.0 - HOUR, NOW.0 + HOUR] {
         let (mut engine, _) = holding_an_operation(|_| {});
-        // `THIRD` reste en amorçage et ses relances brouilleraient le compte.
-        engine
-            .handle(Event::LinkDown { link: THIRD })
-            .expect("LinkDown");
         hear(&mut engine, FROM, &foreign_fingerprint(1), at(0));
         // Le temps monotone continue, le temps Unix saute d'une heure.
         let corrected =
@@ -527,8 +566,9 @@ fn a_clock_correction_keeps_the_periods_in_monotonic_time() {
                 .expect("Tick");
             fingerprints_to(&output)
         };
-        assert_eq!(tick_at(PERIOD), [FROM, OTHER], "mur à {wall}");
+        assert_eq!(tick_at(PERIOD), [OTHER], "mur à {wall}");
         assert!(tick_at(2 * PERIOD - 1).is_empty(), "mur à {wall}");
+        assert_eq!(tick_at(2 * PERIOD), [FROM, OTHER], "mur à {wall}");
     }
 }
 
@@ -578,27 +618,77 @@ fn a_periodic_fingerprint_releases_a_neighbour_that_never_heard_the_link_up_one(
 
 proptest! {
     #[test]
-    fn a_link_gets_at_most_one_answer_and_one_registry_send_per_period(
-        heard in proptest::collection::vec((0..2 * PERIOD, any::<bool>()), 1..60),
+    fn a_link_gets_at_most_one_fingerprint_and_one_registry_send_per_period(
+        events in proptest::collection::vec((0..2 * PERIOD, 0..3_u8), 1..60),
     ) {
         let (mut engine, own) = holding_an_operation(|_| {});
         let mut now = 0;
-        let mut answered = Vec::new();
+        let mut spoken = Vec::new();
         let mut sent = Vec::new();
-        for (step, differs) in heard {
+        for (step, kind) in events {
             now += step;
-            let frame = if differs { foreign_fingerprint(1) } else { own.clone() };
-            let output = hear(&mut engine, FROM, &frame, at(now));
-            if !fingerprints_to(&output).is_empty() {
-                answered.push(now);
+            let output = match kind {
+                0 => tick(&mut engine, now),
+                1 => hear(&mut engine, FROM, &own, at(now)),
+                _ => hear(&mut engine, FROM, &foreign_fingerprint(1), at(now)),
+            };
+            if fingerprints_to(&output).contains(&FROM) {
+                spoken.push(now);
             }
             if !carried_to(&engine, &output, &enrolment()).is_empty() {
-                prop_assert!(differs);
                 sent.push(now);
             }
         }
-        for times in [answered, sent] {
+        for times in [spoken, sent] {
             prop_assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= PERIOD));
+        }
+    }
+
+    /// Deux nœuds dont les `Tick` ont leur phase et leur cadence : chacun continue de recevoir
+    /// l'empreinte de l'autre, au plus tard une période et un intervalle de `Tick` après la
+    /// précédente.
+    #[test]
+    fn neither_of_two_neighbours_stops_hearing_the_other(
+        phases in [0..PERIOD, 0..PERIOD],
+        every in [PERIOD / 4..=PERIOD + PERIOD / 10, PERIOD / 4..=PERIOD + PERIOD / 10],
+        latency in 1..PERIOD / 10,
+    ) {
+        let mut nodes = [engine_with(|_| {}), engine_with(|_| {})];
+        for node in &mut nodes {
+            open_link(node, FROM);
+        }
+        let mut next_tick = phases;
+        let mut in_flight: Vec<(u64, usize, Frame)> = Vec::new();
+        let mut heard = [0, 0];
+        let end = 40 * PERIOD;
+        loop {
+            let tick_of = usize::from(next_tick[1] < next_tick[0]);
+            let delivery = (0..in_flight.len()).min_by_key(|&index| in_flight[index].0);
+            let (now, node, output) = match delivery {
+                Some(index) if in_flight[index].0 <= next_tick[tick_of] => {
+                    let (now, node, frame) = in_flight.remove(index);
+                    let silence = now - heard[node];
+                    prop_assert!(silence <= PERIOD + every[1 - node] + latency, "{silence}");
+                    heard[node] = now;
+                    (now, node, hear(&mut nodes[node], FROM, &frame, at(now)))
+                }
+                _ => {
+                    let now = next_tick[tick_of];
+                    next_tick[tick_of] += every[tick_of];
+                    (now, tick_of, tick(&mut nodes[tick_of], now))
+                }
+            };
+            if now > end {
+                break;
+            }
+            for action in output.actions {
+                if let Action::Send { frame, .. } = action {
+                    in_flight.push((now + latency, 1 - node, frame));
+                }
+            }
+        }
+        for last in heard {
+            prop_assert!(end - last.min(end) <= 3 * PERIOD);
         }
     }
 }

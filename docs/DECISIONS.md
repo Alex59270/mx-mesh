@@ -4874,7 +4874,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144
+  précise D-144 ; amendée par D-196
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -4903,3 +4903,39 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   par période (un `05` périodique et une réponse). Le format sur le fil ne change pas.
   `docs/INTEGRATION.md` (réglage par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de
   relais ») suivront avec le code.
+
+## D-196 : une seule `05` par lien et par période, et trois envois de `_mx` avant d'espacer
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-195
+- **Contexte** : la première version de D-195 (#453, `9a218ca`) doublait l'attente dès le premier
+  envoi de `_mx` et laissait passer, par sens et par période, une annonce `05` et une réponse.
+  Mesuré : p99 d'une révocation sur 3 sauts à 30 % de perte de 462,6 s, contre 216 s sans
+  espacement ; 70 o au repos par sens et par période.
+- **Décision** :
+  - **espacement** : sur un écart qui dure, les trois premiers envois complets de `_mx` sont
+    séparés d'une `sync_period` ; l'attente double ensuite, jusqu'à `sync_period_max`. Une
+    empreinte égale ou une opération `_mx` nouvelle remet le compte à zéro. Au plus un envoi par
+    lien et par période ;
+  - **une `05` par période** : hors amorçage, un nœud ne répond pas à une `05` s'il en a émis une
+    sur ce lien dans la période, annonce ou réponse ; une réponse tient lieu d'annonce. La `05` du
+    `LinkUp` et ses relances ne comptent pas, pour qu'un voisin encore en amorçage soit libéré par
+    la réponse.
+- **Mesures** (`cargo run --release -p mx-sim --example mesures_propagation_mx`) :
+
+  | métrique | `9a218ca` (avant) | D-196 |
+  |---|---:|---:|
+  | repos (o par sens et par période) | 70 | 35 |
+  | 3 sauts, 30 % de perte : p50 / p99 / max (s) | 20,7 / 462,6 / 660,6 | 19,4 / 223,3 / 333,3 |
+  | S1 : `t_converge` p50 (s) ; octets émis p50 | 221 ; 188 954 | 214 ; 176 801 |
+  | S2 : `t_converge` p50 (s) ; octets émis p50 | 407 ; 568 656 | 475 ; 544 262 |
+
+- **Alternatives écartées** : espacer dès le premier envoi (la queue sous pertes double) ; un
+  plafond d'attente propre à `_mx` (un réglage de plus) ; garder 70 o au repos (la réponse répète
+  l'annonce) ; espacer la `05` au repos (retarde d'autant la détection d'un écart).
+- **Conséquences** : chaque nœud émet toujours sa `05`, par réponse ou par annonce : les deux côtés
+  d'un lien continuent de s'entendre. L'écart entre deux `05` d'un côté est d'au plus une période
+  et un intervalle de `Tick`, soit deux périodes pour un hôte qui n'envoie qu'un `Tick` par période.
+  Une `05` reçue un peu moins d'une période après le dernier envoi de `_mx` (gigue de latence,
+  horloges qui dérivent) ne le relance pas : il attend la suivante (déduit du code, non mesuré).
+  Un voisin qui rouvre le lien seul, sans que l'autre côté voie de `LinkUp`, peut rester sans
+  réponse jusqu'à la fin de ses relances, puis envoie tout `_mx`. Format sur le fil inchangé.

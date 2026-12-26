@@ -3732,27 +3732,30 @@ exécutions de 9 passes.
   écarts d'horloge), et `topo_sort_ops` ne voit sous une même clé `(hlc, id)` que des copies de la
   même entrée du magasin.
 
-## Propagation de `_mx` sur liens stables : relais et empreinte `05` périodique (#453, D-195, 2026-12-26)
+## Propagation de `_mx` sur liens stables : relais et empreinte `05` périodique (#453, D-195, D-196, 2026-12-26)
 
-Avant : `d3eb567`. Après : #453. Temps simulé (`mx-sim`), donc reproductible par graine. Délai
-d'une révocation écrite au bout d'une chaîne de 4 nœuds (3 sauts), liens à 50 ms, `sync_period`
-30 s, 200 graines ; octets au repos sur un lien, 40 périodes, registres égaux.
+Avant : `d3eb567`. D-195 : première version (`9a218ca`). D-196 : version livrée. Temps simulé
+(`mx-sim`), donc reproductible par graine. Délai d'une révocation écrite au bout d'une chaîne de
+4 nœuds (3 sauts), liens à 50 ms, `sync_period` 30 s, 200 graines ; octets au repos sur un lien,
+40 périodes, registres égaux.
 
-| métrique | avant | après |
-|---|---:|---:|
-| repos sans réconciliation (o par sens et par période) | 0 | 70 |
-| repos avec réconciliation (o par sens et par période) | 29 | 99 |
-| 3 sauts sans perte : graines atteintes en 1 h | 0/200 | 200/200 |
-| 3 sauts sans perte : délai p50 / p99 (ms) | jamais | 150 / 150 |
-| 3 sauts à 30 % de perte : graines atteintes en 1 h | 0/200 | 200/200 |
-| 3 sauts à 30 % de perte : délai p50 / p99 / max (ms) | jamais | 20 720 / 462 564 / 660 550 |
-| S1 (12 graines) : convergés, `t_converge` p50 / p99 (s) | 12/12, 212 / 222 | 12/12, 221 / 225 |
-| S1 : octets émis p50 | 157 245 | 188 954 |
-| S2 (60 graines) : convergés, `t_converge` p50 / p99 (s) | 60/60, 475 / 1 187 | 60/60, 407 / 852 |
-| S2 : octets émis p50 | 464 749 | 568 656 |
+| métrique | avant | D-195 | D-196 |
+|---|---:|---:|---:|
+| repos sans réconciliation (o par sens et par période) | 0 | 70 | 35 |
+| repos avec réconciliation (o par sens et par période) | 29 | 99 | 64 |
+| 3 sauts sans perte : graines atteintes en 1 h | 0/200 | 200/200 | 200/200 |
+| 3 sauts sans perte : délai p50 / p99 (ms) | jamais | 150 / 150 | 150 / 150 |
+| 3 sauts à 30 % de perte : graines atteintes en 1 h | 0/200 | 200/200 | 200/200 |
+| 3 sauts à 30 % de perte : délai p50 (ms) | jamais | 20 720 | 19 403 |
+| 3 sauts à 30 % de perte : délai p99 (ms) | jamais | 462 564 | 223 331 |
+| 3 sauts à 30 % de perte : délai max (ms) | jamais | 660 550 | 333 321 |
+| S1 (12 graines) : convergés, `t_converge` p50 / p99 (s) | 12/12, 212 / 222 | 12/12, 221 / 225 | 12/12, 214 / 228 |
+| S1 : octets émis p50 | 157 245 | 188 954 | 176 801 |
+| S2 (60 graines) : convergés, `t_converge` p50 / p99 (s) | 60/60, 475 / 1 187 | 60/60, 407 / 852 | 60/60, 475 / 1 157 |
+| S2 : octets émis p50 | 464 749 | 568 656 | 544 262 |
 
 Les octets de S1 et S2 couvrent toute la durée du scénario : l'empreinte au repos s'y ajoute à
-chaque période (70 o par sens et par lien). La queue à 30 % de perte vient de l'espacement des
+chaque période (35 o par sens et par lien). La queue à 30 % de perte vient de l'espacement des
 envois (`docs/LIMITES.md` L-31).
 
 ```sh
