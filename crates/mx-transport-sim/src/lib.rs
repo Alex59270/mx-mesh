@@ -1,6 +1,6 @@
 //! Liaison simulée à sens unique : latence fixe et perte paramétrables, plus un profil de lien
 //! dégradé (débit, file bornée, rafales, fenêtres, charge concurrente). Des liaisons peuvent
-//! partager un canal radio à l'alternat ([`Channel`]).
+//! partager un canal radio à l'alternat, à débit fixe ([`Channel`]) ou LoRa ([`LoraChannel`]).
 //!
 //! Déterministe : le temps (`now`) vient de l'appelant, ainsi que le générateur de la perte de
 //! Bernoulli ; en mode rafales, la liaison tient ses propres générateurs, fixés par la graine du
@@ -14,8 +14,14 @@ use mx_core::Millis;
 use mx_ports::Frame;
 
 mod channel;
+mod lora;
+mod repetition;
 
 pub use channel::{Channel, ChannelError, Emission, Station};
+pub use lora::{
+    HopLimit, HopLimitError, Lora, LoraChannel, LoraPreset, Micros, Path, PathId, RadioUsage,
+    SealingError, Transmission, TransmissionKind, MAX_PAYLOAD, QUOTA_PER_HOUR,
+};
 
 /// Proportion en pour mille, de 0 à 1000.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -194,6 +200,7 @@ pub struct CrossTraffic {
     pub period: Millis,
 }
 
+#[derive(Clone, Copy)]
 struct Slot {
     start: u128,
     end: u128,
@@ -224,6 +231,7 @@ pub struct LinkProfile {
     burst: Option<(GilbertElliott, u64)>,
     windows: Vec<Window>,
     cross: Option<CrossTraffic>,
+    lora: Option<Lora>,
 }
 
 impl LinkProfile {
@@ -273,6 +281,15 @@ impl LinkProfile {
         Ok(self)
     }
 
+    /// Lien radio : le temps de service d'une trame est le temps d'antenne de son paquet LoRa.
+    /// Le quota et la rediffusion sont ceux d'un [`LoraChannel`] ; [`SimLink::send`] n'en
+    /// applique aucun.
+    #[must_use]
+    pub fn lora(mut self, radio: Lora) -> Self {
+        self.lora = Some(radio);
+        self
+    }
+
     /// Borne de la file de service, en octets : trames acceptées dont la sérialisation n'est pas
     /// terminée, celle en cours comprise. Une trame plus grande que la borne est toujours refusée.
     #[must_use]
@@ -282,15 +299,17 @@ impl LinkProfile {
     }
 }
 
-/// Liaison à sens unique ; la latence est fixe, donc l'ordre d'envoi est l'ordre de livraison.
+/// Liaison à sens unique ; la latence est fixe, donc l'ordre d'envoi est l'ordre de livraison,
+/// sauf sur un [`LoraChannel`], où une répétition arrive à son propre instant.
 ///
-/// Le temps de service est tenu en `ms × débit` (1 si le débit est libre) : l'occupation de
+/// Le temps de service est tenu en `ms × débit` (1 si le débit est libre, 1 000 en radio) : l'occupation de
 /// l'antenne s'additionne sans arrondi et seule la livraison est arrondie, par excès.
 #[derive(Debug, Clone)]
 pub struct SimLink {
     params: LinkParams,
     scale: u128,
     service_per_byte: u128,
+    lora: Option<Lora>,
     burst: Option<Burst>,
     windows: Vec<Window>,
     cross: Option<CrossTraffic>,
@@ -314,7 +333,11 @@ impl SimLink {
     pub fn with_profile(params: LinkParams, profile: LinkProfile) -> Self {
         Self {
             params,
-            scale: profile.rate_bps.map_or(1, |rate| u128::from(rate.get())),
+            scale: match (profile.lora, profile.rate_bps) {
+                (Some(_), _) => 1_000,
+                (None, rate) => rate.map_or(1, |rate| u128::from(rate.get())),
+            },
+            lora: profile.lora,
             service_per_byte: if profile.rate_bps.is_some() { 8_000 } else { 0 },
             burst: profile.burst.map(|(config, seed)| Burst {
                 config,
@@ -369,11 +392,22 @@ impl SimLink {
         let len = frame.bytes.len();
         let served = u64::try_from(slot.end.div_ceil(self.scale)).unwrap_or(u64::MAX);
         self.note_ready(Millis(served), len);
+        let Some(at) = self.reception(&slot, draw) else {
+            return Sent::Lost;
+        };
+        self.in_flight.push_back((at, frame));
+        Sent::Queued(at)
+    }
+
+    /// Instant où le bout du lien reçoit ce qui occupe l'antenne pendant `slot`, `None` si la
+    /// fenêtre ou le canal le lui fait perdre.
+    fn reception(&mut self, slot: &Slot, draw: u64) -> Option<Millis> {
+        let served = u64::try_from(slot.end.div_ceil(self.scale)).unwrap_or(u64::MAX);
         let at = Millis(served.saturating_add(self.params.latency.0));
         let open_at_delivery =
             self.windows.is_empty() || self.windows.iter().any(|w| w.contains(at.0));
         if slot.cut || !open_at_delivery {
-            return Sent::Lost;
+            return None;
         }
         let lost = match &mut self.burst {
             Some(burst) => {
@@ -390,11 +424,7 @@ impl SimLink {
             }
             None => draw < u64::from(self.params.loss.get()),
         };
-        if lost {
-            return Sent::Lost;
-        }
-        self.in_flight.push_back((at, frame));
-        Sent::Queued(at)
+        (!lost).then_some(at)
     }
 
     fn admit(&mut self, arrival: u64, len: usize) -> Admission {
@@ -436,6 +466,32 @@ impl SimLink {
         (!full).then_some(wanted)
     }
 
+    /// L'antenne occupée pendant `slot` tient dans une fenêtre.
+    fn covers(&self, slot: &Slot) -> bool {
+        self.windows.is_empty()
+            || self.windows.iter().any(|w| {
+                u128::from(w.start.0).saturating_mul(self.scale) <= slot.start
+                    && slot.end <= u128::from(w.end.0).saturating_mul(self.scale)
+            })
+    }
+
+    /// Range parmi les livraisons à venir, à son instant, une trame arrivée par un voisin.
+    fn arrive(&mut self, at: Millis, frame: Frame) {
+        let place = self.in_flight.partition_point(|(due, _)| *due <= at);
+        self.in_flight.insert(place, (at, frame));
+    }
+
+    /// Premier instant à partir de `start` où une fenêtre est ouverte ; `start` sans fenêtre à
+    /// venir, l'instant où perdre la trame.
+    fn opening(&self, start: u128) -> u128 {
+        self.windows
+            .iter()
+            .find(|w| u128::from(w.end.0).saturating_mul(self.scale) > start)
+            .map_or(start, |w| {
+                start.max(u128::from(w.start.0).saturating_mul(self.scale))
+            })
+    }
+
     /// Temps d'antenne de `len` octets à partir de `start` au plus tôt, `None` si plus aucune
     /// fenêtre ne s'ouvre.
     fn place(&self, mut start: u128, len: usize) -> Option<Slot> {
@@ -449,9 +505,12 @@ impl SimLink {
             start = start.max(u128::from(open.start.0).saturating_mul(scale));
             closing = u128::from(open.end.0).saturating_mul(scale);
         }
-        let service = u128::try_from(len)
-            .unwrap_or(u128::MAX)
-            .saturating_mul(self.service_per_byte);
+        let service = match self.lora {
+            Some(radio) => u128::from(radio.airtime(len).0),
+            None => u128::try_from(len)
+                .unwrap_or(u128::MAX)
+                .saturating_mul(self.service_per_byte),
+        };
         let cut = start.saturating_add(service) > closing;
         let end = start.saturating_add(service).min(closing);
         Some(Slot { start, end, cut })
