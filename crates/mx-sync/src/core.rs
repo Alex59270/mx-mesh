@@ -10,16 +10,30 @@ use mx_ports::{
 use crate::config::{effective_budget, WorkLimits};
 use crate::fingerprint::fingerprint;
 use crate::frame::{Body, Entry, FpLen, Message, Pass, Role, ID_BYTES};
-use crate::pos::{range_of, split_points, Pos};
+use crate::pos::{range_of, split_points, Pos, MAX_PARTS};
 
 /// Octets du budget que les identifiants d'une liste ne peuvent pas occuper : l'en-tête, une
 /// borne, l'en-tête de la liste et l'entrée de reste.
 const ID_RESERVE: usize = 80;
 
-/// Nombre maximal d'identifiants qu'une liste porte, selon le budget de trame : ce qui tient
-/// dans le budget hors réserve, et au moins un.
+/// Bissections qui resserrent la fin d'une étendue une fois son ordre de grandeur trouvé : elles
+/// la placent à moins d'un seizième de l'écart entre la première clé et le plus grand HLC.
+const EXTENT_REFINEMENTS: u32 = 4;
+
+/// Place qu'un découpage laisse libre dans la trame, quand il le peut, pour qu'une part assez
+/// petite parte en liste au lieu de son empreinte : celle de deux identifiants.
+const SPLIT_LIST_ROOM: usize = 2 * ID_BYTES;
+
+/// Nombre d'identifiants qu'une liste d'une trame peut porter : ce qui tient dans le budget hors
+/// réserve, et au moins un.
 pub(crate) fn id_cap(budget: usize) -> usize {
     (budget.saturating_sub(ID_RESERVE) / ID_BYTES).max(1)
+}
+
+/// Nombre d'identifiants qu'une liste écrite porte au plus : [`id_cap`], borné par
+/// `max_listed`.
+fn list_cap(budget: usize, max_listed: usize) -> usize {
+    id_cap(budget).min(max_listed)
 }
 
 fn count_of(digest: &SyncDigest) -> usize {
@@ -32,9 +46,9 @@ fn sorted_ids(keys: &[SyncKey]) -> Vec<OpId> {
     ids
 }
 
-/// Fenêtre d'envoi : deux listes pleines, quelques trames d'opérations que le lien porte avant la
-/// réponse suivante, au lieu de tout ce que le plafond de travail permet de lire. Les listes vides
-/// d'un message rendent à envoyer au plus une fenêtre. Une liste non vide est comparée entière si
+/// Fenêtre d'envoi : deux listes de la capacité de la trame, que le plafond de liste ne réduit
+/// pas : quelques trames d'opérations que le lien porte avant la réponse suivante, au lieu de tout
+/// ce que le plafond de travail permet de lire. Les listes vides d'un message rendent à envoyer au plus une fenêtre. Une liste non vide est comparée entière si
 /// le nombre d'opérations de sa plage, ajouté à celles que le message rend déjà à envoyer, tient
 /// dans deux fenêtres, et si le travail restant permet de les lire. Deux fenêtres bornent ce que
 /// rend tout message cadencé. Une fenêtre ne compte jamais moins qu'une liste pleine, sans quoi
@@ -193,6 +207,31 @@ impl Builder {
         true
     }
 
+    fn holds_only_equal_entries(&self) -> bool {
+        self.entries.iter().all(|entry| entry.body == Body::Skip)
+    }
+
+    /// Vrai si toutes les `entries`, sans fusion, tiennent à la suite, avec elles l'entrée qui
+    /// clôt le message quand la dernière a une borne, et `spare` octets de plus.
+    fn fits_all<'a>(&self, entries: impl Iterator<Item = &'a Entry>, spare: usize) -> bool {
+        let mut count = self.entries.len();
+        let mut len = self.entries_len;
+        let mut open = false;
+        for entry in entries {
+            count = count.saturating_add(1);
+            len = len.saturating_add(entry.encoded_len());
+            open = entry.upper.is_some();
+        }
+        if open {
+            count = count.saturating_add(1);
+            len = len.saturating_add(self.remainder_len);
+        }
+        Message::fixed_len(self.session, count)
+            .saturating_add(len)
+            .saturating_add(spare)
+            <= self.budget
+    }
+
     fn push_remainder(&mut self, fingerprint: Vec<u8>) {
         let entry = Entry {
             upper: None,
@@ -225,6 +264,8 @@ pub(crate) struct Params {
     pub(crate) fp: FpLen,
     pub(crate) budget: usize,
     pub(crate) work: WorkLimits,
+    /// Borne le nombre d'identifiants d'une liste, en plus du budget.
+    pub(crate) max_listed: usize,
     /// Borne le nombre d'opérations qu'un message rend à envoyer : voir [`send_window`].
     pub(crate) paced: bool,
 }
@@ -262,7 +303,7 @@ pub(crate) fn respond(
         work: Work::new(params.work),
         out: Builder::new(params.session, params.budget, params.fp),
         fp: params.fp,
-        id_cap: id_cap(params.budget),
+        id_cap: list_cap(params.budget, params.max_listed),
         send_limit: if params.paced {
             send_window(params.budget)
         } else {
@@ -424,26 +465,44 @@ impl Responder<'_> {
             Some(upper) => (lower, upper),
             None => self.extent(lower)?.unwrap_or((lower, Pos::MAX)),
         };
-        let ends = split_points(from, to)
-            .into_iter()
-            .map(Some)
-            .chain(core::iter::once(upper));
+        let Some(pieces) = self.pieces(from, to, upper) else {
+            self.close()?;
+            return Ok(Flow::Closed);
+        };
         let mut start = lower;
-        for end in ends {
+        for (index, piece) in pieces.iter().enumerate() {
+            let end = piece.upper;
             if self.work.exhausted() {
                 self.close()?;
                 return Ok(Flow::Closed);
             }
             let piece = self.view.digest(range_of(start, end), &mut self.work)?;
             let count = count_of(&piece);
-            let flow = if self.listable(count) {
-                let keys = self.view.keys_in(start, count, &mut self.work)?;
-                self.push_list(start, end, &keys)?
-            } else {
-                let body = Body::Fingerprint(self.truncated(&piece));
-                self.push_or_close(Entry { upper: end, body })?
+            let fingerprint = Entry {
+                upper: end,
+                body: Body::Fingerprint(self.truncated(&piece)),
             };
-            if matches!(flow, Flow::Closed) {
+            let list = match self.listable(count) {
+                true => {
+                    let keys = self.view.keys_in(start, count, &mut self.work)?;
+                    let entry = Entry {
+                        upper: end,
+                        body: Body::Ids(sorted_ids(&keys)),
+                    };
+                    self.out
+                        .fits_all(
+                            core::iter::once(&entry)
+                                .chain(pieces.iter().skip(index.saturating_add(1))),
+                            0,
+                        )
+                        .then_some(entry)
+                }
+                false => None,
+            };
+            if matches!(
+                self.push_or_close(list.unwrap_or(fingerprint))?,
+                Flow::Closed
+            ) {
                 return Ok(Flow::Closed);
             }
             if let Some(end) = end {
@@ -453,37 +512,109 @@ impl Responder<'_> {
         Ok(Flow::Open)
     }
 
-    /// Étendue des clés de `[lower, fin)` : la première, et la position qui suit le plus grand
-    /// HLC, trouvé par dichotomie sur les empreintes ; `None` si la plage est vide ou si le
-    /// plafond de travail est atteint en route.
+    /// Les parts d'un découpage de `[from, to)`, la dernière jusqu'à `upper`, chacune avec la
+    /// place de son empreinte : le plus grand nombre de parts, [`MAX_PARTS`] au plus, qui tient
+    /// dans le budget restant en laissant [`SPLIT_LIST_ROOM`].
+    ///
+    /// Si aucun nombre ne convient : `None` quand le message porte déjà autre chose que des
+    /// « égal », la plage attend alors un message entier. Sinon il faut avancer : le plus grand
+    /// nombre qui tient sans cette place, ou à défaut deux parts, dont le message n'écrit que ce
+    /// qui tient avant de se clore.
+    fn pieces(&self, from: Pos, to: Pos, upper: Option<Pos>) -> Option<Vec<Entry>> {
+        let cut = |parts| -> Vec<Entry> {
+            split_points(from, to, parts)
+                .into_iter()
+                .map(Some)
+                .chain(core::iter::once(upper))
+                .map(|upper| Entry {
+                    upper,
+                    body: Body::Fingerprint(vec![0; self.fp.bytes()]),
+                })
+                .collect()
+        };
+        let largest = |spare| {
+            (2..=MAX_PARTS)
+                .rev()
+                .map(cut)
+                .find(|pieces| self.out.fits_all(pieces.iter(), spare))
+        };
+        largest(SPLIT_LIST_ROOM).or_else(|| {
+            self.out
+                .holds_only_equal_entries()
+                .then(|| largest(0).unwrap_or_else(|| cut(2)))
+        })
+    }
+
+    /// Étendue des clés de `[lower, fin)` : la première, et une position qui suit le plus grand
+    /// HLC, sans le serrer : elle le dépasse d'au plus un seizième de son écart au HLC de la
+    /// première clé. `None` si la plage est vide ou si le plafond de travail est atteint en route.
+    ///
+    /// Au plus 11 empreintes par priorité de la passe, quels que soient les HLC : 7 pour trouver
+    /// la puissance de deux qui dépasse l'écart, puis [`EXTENT_REFINEMENTS`] bissections.
     fn extent(&mut self, lower: Pos) -> Result<Option<(Pos, Pos)>, StoreError> {
         let after = lower.pred().map(Pos::to_key);
         let Some(first) = self.view.keys_after(after.as_ref(), 1)?.first().copied() else {
             return Ok(None);
         };
         self.work.spend(self.view.pass.priorities().len());
-        let mut known = first.hlc.to_raw();
-        let mut limit = u64::MAX;
-        while known < limit {
-            if self.work.exhausted() {
-                return Ok(None);
-            }
-            let middle = limit.saturating_sub(limit.saturating_sub(known) / 2);
-            let Some(start) = Pos::from_parts(middle, &[]) else {
-                return Ok(None);
+        let base = first.hlc.to_raw();
+        // Plus petit exposant tel qu'aucune clé n'a un HLC d'au moins `base + 2^exposant`.
+        let (mut low, mut high) = (0_u32, u64::BITS);
+        while low < high {
+            let middle = low.midpoint(high);
+            let reached = match 1_u64
+                .checked_shl(middle)
+                .and_then(|by| base.checked_add(by))
+            {
+                Some(from) => match self.holds_from(from)? {
+                    Some(held) => held,
+                    None => return Ok(None),
+                },
+                None => false,
             };
-            let tail = self.view.digest(range_of(start, None), &mut self.work)?;
-            if tail.count > 0 {
-                known = middle;
+            if reached {
+                low = middle.saturating_add(1);
             } else {
-                limit = middle.saturating_sub(1);
+                high = middle;
             }
         }
-        let end = known
+        let span = |exponent: u32| 1_u64.checked_shl(exponent).unwrap_or(u64::MAX);
+        let (mut known, mut limit) = match low.checked_sub(1) {
+            Some(below) => (
+                base.saturating_add(span(below)),
+                base.saturating_add(span(low).saturating_sub(1)),
+            ),
+            None => (base, base),
+        };
+        for _ in 0..EXTENT_REFINEMENTS {
+            if known == limit {
+                break;
+            }
+            let middle = limit.saturating_sub(limit.saturating_sub(known) / 2);
+            match self.holds_from(middle)? {
+                Some(true) => known = middle,
+                Some(false) => limit = middle.saturating_sub(1),
+                None => return Ok(None),
+            }
+        }
+        let end = limit
             .checked_add(1)
             .and_then(|hlc| Pos::from_parts(hlc, &[]))
             .unwrap_or(Pos::MAX);
         Ok(Some((Pos::from_key(&first), end)))
+    }
+
+    /// Vrai si la passe porte une clé de HLC au moins `hlc` ; `None` si le plafond de travail est
+    /// atteint.
+    fn holds_from(&mut self, hlc: u64) -> Result<Option<bool>, StoreError> {
+        if self.work.exhausted() {
+            return Ok(None);
+        }
+        let Some(start) = Pos::from_parts(hlc, &[]) else {
+            return Ok(None);
+        };
+        let tail = self.view.digest(range_of(start, None), &mut self.work)?;
+        Ok(Some(tail.count > 0))
     }
 
     fn listable(&self, count: usize) -> bool {
@@ -551,12 +682,13 @@ pub(crate) fn opening(
     fp: FpLen,
     budget: usize,
     limits: WorkLimits,
+    max_listed: usize,
 ) -> Result<Message, StoreError> {
     let view = View { store, pass };
     let mut work = Work::new(limits);
     let digest = view.digest(SyncRange::ALL, &mut work)?;
     let count = count_of(&digest);
-    let body = if count <= id_cap(budget) {
+    let body = if count <= list_cap(budget, max_listed) {
         Body::Ids(sorted_ids(&view.keys_in(Pos::MIN, count, &mut work)?))
     } else {
         Body::Fingerprint(
@@ -583,6 +715,7 @@ pub(crate) fn answer_initiator(
     message: &Message,
     budget: usize,
     limits: WorkLimits,
+    max_listed: usize,
     paced: bool,
 ) -> Result<ReconcileStep, ReconcileError> {
     let params = Params {
@@ -591,6 +724,7 @@ pub(crate) fn answer_initiator(
         fp: message.fp,
         budget,
         work: limits,
+        max_listed,
         paced,
     };
     let outcome = respond(store, &message.entries, &params).map_err(ReconcileError::Store)?;
@@ -655,6 +789,7 @@ mod tests {
             fp: FpLen::Long,
             budget,
             work: WorkLimits::DEFAULT,
+            max_listed: usize::MAX,
             paced: true,
         }
     }
@@ -889,7 +1024,7 @@ mod tests {
     }
 
     #[test]
-    fn the_extent_of_a_range_runs_from_its_first_key_to_just_after_its_last_hlc() {
+    fn the_extent_of_a_range_runs_from_its_first_key_to_a_sixteenth_past_its_last_hlc() {
         let store = store_with(&[
             (100, 1, Priority::Flash),
             (4_000_000_000_000, 2, Priority::Flash),
@@ -914,16 +1049,31 @@ mod tests {
             hlc: Hlc::from_raw(100),
             id: OpId([1; 32]),
         });
-        let end = Pos::from_parts(4_000_000_000_001, &[]).expect("borne");
-        assert_eq!(responder.extent(Pos::MIN), Ok(Some((first, end))));
+        let last = 4_000_000_000_000_u64;
+        let ends_after_last = |found: (Pos, Pos), from: Pos, from_hlc: u64| {
+            let (start, end) = found;
+            assert_eq!(start, from);
+            assert!(end.hlc() > last, "{end:?}");
+            assert!(end.hlc() - 1 <= last + (last - from_hlc) / 16, "{end:?}");
+        };
+        ends_after_last(
+            responder
+                .extent(Pos::MIN)
+                .expect("lecture")
+                .expect("étendue"),
+            first,
+            100,
+        );
         let after_first = Pos::from_key(&SyncKey {
             hlc: Hlc::from_raw(101),
             id: OpId([0; 32]),
         });
         let second = Pos::from_key(&SyncKey {
-            hlc: Hlc::from_raw(4_000_000_000_000),
+            hlc: Hlc::from_raw(last),
             id: OpId([2; 32]),
         });
+        // Une seule valeur d'HLC après la première clé : la fin est exacte.
+        let end = Pos::from_parts(last + 1, &[]).expect("borne");
         assert_eq!(responder.extent(after_first), Ok(Some((second, end))));
         let beyond = Pos::from_parts(4_000_000_000_001, &[]).expect("borne");
         assert_eq!(responder.extent(beyond), Ok(None));
@@ -955,6 +1105,94 @@ mod tests {
         assert_eq!(end, Pos::MAX);
     }
 
+    /// Un HLC courant, que CBOR écrit sur 9 octets.
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn many_flash_keys() -> MemStore {
+        store_with(
+            &(1..=200)
+                .map(|index| (NOW + u64::from(index) * 10, index, Priority::Flash))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn a_split_without_the_spare_room_still_takes_all_the_parts_that_fit() {
+        let incoming = [skip(long_bound(NOW)), wrong_fingerprint(None)];
+        let outcome = respond(&many_flash_keys(), &incoming, &params(160)).expect("réponse");
+        // l'entrée égale, puis quatre parts : avec la place en plus, pas même deux n'y tiendraient
+        assert_eq!(outcome.entries.len(), 5);
+        assert_eq!(outcome.entries.last().map(|entry| entry.upper), Some(None));
+    }
+
+    #[test]
+    fn a_split_that_does_not_fit_at_all_still_advances_by_what_fits() {
+        let incoming = [
+            skip(long_bound(NOW)),
+            wrong_fingerprint(Some(long_bound(NOW + 5_000))),
+        ];
+        let outcome = respond(&many_flash_keys(), &incoming, &params(160)).expect("réponse");
+        assert_eq!(outcome.entries.len(), 3, "{:?}", outcome.entries);
+        assert!(
+            outcome
+                .entries
+                .get(1)
+                .is_some_and(|part| part.upper > Some(long_bound(NOW))
+                    && part.upper < Some(long_bound(NOW + 5_000))),
+            "{:?}",
+            outcome.entries
+        );
+    }
+
+    #[test]
+    fn a_split_short_of_room_waits_when_the_message_already_asks_something() {
+        let incoming = [
+            wrong_fingerprint(Some(long_bound(NOW))),
+            wrong_fingerprint(None),
+        ];
+        let outcome = respond(&many_flash_keys(), &incoming, &params(160)).expect("réponse");
+        // la première plage, vide ici, reçoit sa liste ; la seconde attend le message suivant
+        assert_eq!(outcome.entries.len(), 2, "{:?}", outcome.entries);
+        assert_eq!(
+            outcome.entries.first().map(|entry| &entry.body),
+            Some(&Body::Ids(alloc::vec![]))
+        );
+        assert_eq!(outcome.entries.last().map(|entry| entry.upper), Some(None));
+    }
+
+    #[test]
+    fn finding_the_extent_costs_at_most_the_stated_work_however_far_the_last_clock_is() {
+        for far in [1_001, 1_000_000, 1_700_000_000_000, u64::MAX - 1, u64::MAX] {
+            let store = store_with(&[(1_000, 1, Priority::Immediate), (far, 2, Priority::Routine)]);
+            let mut responder = Responder {
+                view: View {
+                    store: &store,
+                    pass: Pass::Rest,
+                },
+                work: Work::new(WorkLimits::DEFAULT),
+                out: Builder::new(0, 1_000, FpLen::Long),
+                fp: FpLen::Long,
+                id_cap: 1,
+                send_limit: 8,
+                send_left: 8,
+                to_send: alloc::vec![],
+                to_request: alloc::vec![],
+            };
+            let (_, end) = responder
+                .extent(Pos::MIN)
+                .expect("lecture")
+                .expect("une étendue");
+            let spent = WorkLimits::DEFAULT.max_units() - responder.work.remaining();
+            // une recherche de la première clé et au plus 11 empreintes, sur deux priorités
+            assert!(spent <= 24, "{far} : {spent} unités");
+            assert!(end == Pos::MAX || end.hlc() > far, "{far} : {end:?}");
+            assert!(
+                end.hlc() - 1 <= far.saturating_add((far - 1_000) / 16),
+                "{far} : {end:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_wide_unbounded_range_is_cut_where_the_keys_are() {
         let keys: Vec<(u64, u8, Priority)> = (1..=40)
@@ -968,13 +1206,13 @@ mod tests {
             .iter()
             .filter_map(|entry| entry.upper.map(|upper| upper.hlc()))
             .collect();
-        assert_eq!(uppers.get(..3), Some(&[1_034, 1_058, 1_083][..]));
+        assert_eq!(uppers.get(..3), Some(&[1_035, 1_060, 1_085][..]));
         assert!(
             uppers.windows(2).all(|pair| pair[0] < pair[1]),
             "{uppers:?}"
         );
         assert!(
-            uppers.iter().all(|hlc| (1_010..=1_400).contains(hlc)),
+            uppers.iter().all(|hlc| (1_010..=1_425).contains(hlc)),
             "{uppers:?}"
         );
         assert!(outcome.to_send.is_empty() && outcome.to_request.is_empty());

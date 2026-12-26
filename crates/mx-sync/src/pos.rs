@@ -6,7 +6,8 @@ use mx_ports::{SyncKey, SyncRange};
 
 const POS_LEN: usize = 40;
 const HLC_LEN: usize = 8;
-const FANOUT: usize = 16;
+/// Nombre maximal de parts d'un découpage.
+pub(crate) const MAX_PARTS: u8 = 16;
 
 /// Position dans l'espace ordonné des clés : le HLC puis l'`OpId`, soit 40 octets
 /// gros-boutistes. L'ordre des positions est celui de [`SyncKey`].
@@ -116,14 +117,16 @@ impl Pos {
         Self(out)
     }
 
-    /// Décalage à droite de `bits` bits, `bits` entre 1 et 7.
-    fn shr(self, bits: u32) -> Self {
+    /// Quotient entier par `divisor` ; la position minimale si `divisor` est nul.
+    fn div(self, divisor: u8) -> Self {
         let mut out = [0; POS_LEN];
-        let carried = core::iter::once(&0).chain(self.0.iter());
-        for ((slot, byte), above) in out.iter_mut().zip(self.0.iter()).zip(carried) {
-            *slot = byte
-                .wrapping_shr(bits)
-                .wrapping_add(above.wrapping_shl(8_u32.wrapping_sub(bits)));
+        let mut rest: u16 = 0;
+        for (slot, byte) in out.iter_mut().zip(self.0) {
+            let [low, _] = rest.to_le_bytes();
+            let current = u16::from_be_bytes([low, byte]);
+            let quotient = current.checked_div(u16::from(divisor)).unwrap_or(0);
+            rest = current.checked_rem(u16::from(divisor)).unwrap_or(0);
+            *slot = quotient.to_le_bytes()[0];
         }
         Self(out)
     }
@@ -157,17 +160,19 @@ fn shortened(point: Pos, previous: Pos) -> Pos {
         .unwrap_or(point)
 }
 
-/// Bornes intermédiaires qui découpent `[lower, upper)` en parts de largeur voisine : jusqu'à
-/// 15 bornes strictement croissantes, toutes dans l'intervalle ouvert `(lower, upper)`, chacune
-/// écrite avec le moins d'octets possible. Vide si l'intervalle a moins de deux positions.
-pub(crate) fn split_points(lower: Pos, upper: Pos) -> Vec<Pos> {
-    if upper <= lower {
+/// Bornes intermédiaires qui découpent `[lower, upper)` en `parts` parts de largeur voisine :
+/// jusqu'à `parts - 1` bornes strictement croissantes, toutes dans l'intervalle ouvert
+/// `(lower, upper)`, chacune écrite avec le moins d'octets possible. Un intervalle de moins de
+/// `parts` positions se coupe en deux ; vide s'il a moins de deux positions ou si `parts` vaut
+/// moins de 2.
+pub(crate) fn split_points(lower: Pos, upper: Pos, parts: u8) -> Vec<Pos> {
+    if upper <= lower || parts < 2 {
         return Vec::new();
     }
     let width = upper.wrapping_sub(lower);
-    let step = width.shr(4);
+    let step = width.div(parts);
     if step.is_zero() {
-        let half = width.shr(1);
+        let half = width.div(2);
         return match lower.checked_add(half) {
             Some(middle) if !half.is_zero() => vec![shortened(middle, lower)],
             _ => Vec::new(),
@@ -175,7 +180,7 @@ pub(crate) fn split_points(lower: Pos, upper: Pos) -> Vec<Pos> {
     }
     let mut points: Vec<Pos> = Vec::new();
     let mut at = lower;
-    for _ in 1..FANOUT {
+    for _ in 1..parts {
         match at.checked_add(step) {
             Some(next) => {
                 at = next;
@@ -271,12 +276,28 @@ mod tests {
     }
 
     #[test]
-    fn shifting_right_moves_bits_across_bytes() {
-        assert_eq!(pos_of(0x1_00).shr(4), pos_of(0x10));
-        assert_eq!(pos_of(0xff).shr(1), pos_of(0x7f));
-        assert_eq!(pos_of(0xfff0).shr(4), pos_of(0xfff));
-        assert_eq!(pos_of(1_u128 << 100).shr(4), pos_of(1_u128 << 96));
-        assert_eq!(pos_of(0x0101).shr(1), pos_of(0x80));
+    fn dividing_carries_the_remainder_across_bytes() {
+        assert_eq!(pos_of(0x1_00).div(16), pos_of(0x10));
+        assert_eq!(pos_of(0xff).div(2), pos_of(0x7f));
+        assert_eq!(pos_of(1_000_000).div(7), pos_of(142_857));
+        assert_eq!(pos_of(1_u128 << 100).div(5), pos_of((1_u128 << 100) / 5));
+        assert_eq!(pos_of(9).div(0), Pos::MIN);
+    }
+
+    #[test]
+    fn five_parts_give_four_equal_bounds_and_one_part_none() {
+        let values: Vec<u128> = split_points(pos_of(0), pos_of(5 * 0x0100_0000), 5)
+            .into_iter()
+            .map(value_of)
+            .collect();
+        assert_eq!(
+            values,
+            vec![0x0100_0000, 0x0200_0000, 0x0300_0000, 0x0400_0000]
+        );
+        assert_eq!(split_points(pos_of(0), pos_of(100), 1), Vec::<Pos>::new());
+        assert_eq!(split_points(pos_of(0), pos_of(100), 0), Vec::<Pos>::new());
+        assert_eq!(split_points(pos_of(10), pos_of(14), 5), vec![pos_of(12)]);
+        assert_eq!(split_points(pos_of(10), pos_of(15), 5).len(), 4);
     }
 
     #[test]
@@ -332,7 +353,7 @@ mod tests {
 
     #[test]
     fn a_wide_interval_splits_in_sixteen_equal_parts() {
-        let points = split_points(pos_of(0), pos_of(16 * 0x0100_0000));
+        let points = split_points(pos_of(0), pos_of(16 * 0x0100_0000), 16);
         let values: Vec<u128> = points.into_iter().map(value_of).collect();
         let expected: Vec<u128> = (1..16).map(|k| k * 0x0100_0000).collect();
         assert_eq!(values, expected);
@@ -340,7 +361,7 @@ mod tests {
 
     #[test]
     fn each_bound_drops_the_low_bytes_that_the_order_does_not_need() {
-        let points = split_points(pos_of(0), pos_of(16 * 300));
+        let points = split_points(pos_of(0), pos_of(16 * 300), 16);
         let values: Vec<u128> = points.into_iter().map(value_of).collect();
         assert_eq!(
             values,
@@ -353,7 +374,7 @@ mod tests {
 
     #[test]
     fn a_bound_keeps_the_bytes_it_needs_to_stay_after_the_previous_one() {
-        let points = split_points(pos_of(1_000), pos_of(1_000 + 16 * 3));
+        let points = split_points(pos_of(1_000), pos_of(1_000 + 16 * 3), 16);
         let values: Vec<u128> = points.into_iter().map(value_of).collect();
         let expected: Vec<u128> = (1..16).map(|k| 1_000 + 3 * k).collect();
         assert_eq!(values, expected);
@@ -361,16 +382,16 @@ mod tests {
 
     #[test]
     fn a_narrow_interval_splits_in_two_and_a_tiny_one_does_not_split() {
-        assert_eq!(split_points(pos_of(10), pos_of(25)), vec![pos_of(17)]);
-        assert_eq!(split_points(pos_of(10), pos_of(12)), vec![pos_of(11)]);
-        assert_eq!(split_points(pos_of(10), pos_of(11)), Vec::<Pos>::new());
-        assert_eq!(split_points(pos_of(10), pos_of(10)), Vec::<Pos>::new());
-        assert_eq!(split_points(pos_of(11), pos_of(10)), Vec::<Pos>::new());
+        assert_eq!(split_points(pos_of(10), pos_of(25), 16), vec![pos_of(17)]);
+        assert_eq!(split_points(pos_of(10), pos_of(12), 16), vec![pos_of(11)]);
+        assert_eq!(split_points(pos_of(10), pos_of(11), 16), Vec::<Pos>::new());
+        assert_eq!(split_points(pos_of(10), pos_of(10), 16), Vec::<Pos>::new());
+        assert_eq!(split_points(pos_of(11), pos_of(10), 16), Vec::<Pos>::new());
     }
 
     #[test]
     fn the_whole_space_splits_on_the_top_byte() {
-        let points = split_points(Pos::MIN, Pos::MAX);
+        let points = split_points(Pos::MIN, Pos::MAX, 16);
         assert_eq!(points.len(), 15);
         let first = points.first().expect("une borne");
         assert_eq!(first.0.first(), Some(&0x0f));
@@ -379,13 +400,17 @@ mod tests {
 
     proptest! {
         #[test]
-        fn splitting_matches_integer_arithmetic(lower in any::<u128>(), width in 0_u128..u128::MAX) {
+        fn splitting_matches_integer_arithmetic(
+            lower in any::<u128>(),
+            width in 0_u128..u128::MAX,
+            parts in 2_u8..=16,
+        ) {
             let upper = lower.saturating_add(width);
-            let points: Vec<u128> = split_points(pos_of(lower), pos_of(upper))
+            let points: Vec<u128> = split_points(pos_of(lower), pos_of(upper), parts)
                 .into_iter()
                 .map(value_of)
                 .collect();
-            let step = (upper - lower) >> 4;
+            let step = (upper - lower) / u128::from(parts);
             if upper - lower < 2 {
                 prop_assert!(points.is_empty());
             } else if step == 0 {
@@ -394,7 +419,7 @@ mod tests {
             } else {
                 let mut expected: Vec<u128> = Vec::new();
                 let mut previous = lower;
-                for k in 1..16 {
+                for k in 1..u128::from(parts) {
                     let point = model_shortened(lower + k * step, previous);
                     expected.push(point);
                     previous = point;
@@ -407,9 +432,10 @@ mod tests {
         fn split_points_are_strictly_inside_and_increasing(
             lower in any::<[u8; POS_LEN]>(),
             upper in any::<[u8; POS_LEN]>(),
+            parts in 0_u8..=16,
         ) {
             let (lower, upper) = (Pos(lower), Pos(upper));
-            let points = split_points(lower, upper);
+            let points = split_points(lower, upper, parts);
             let mut previous = lower;
             for point in points {
                 prop_assert!(point > previous);
