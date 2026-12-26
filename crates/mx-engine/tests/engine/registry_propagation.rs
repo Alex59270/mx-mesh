@@ -133,7 +133,7 @@ fn carried_to(engine: &TestEngine, output: &Output, op: &Operation) -> Vec<LinkI
     // Les clés et les noms des observations que `observe` écrit, et de l'opération attendue.
     let mut names =
         vec![mx_registry::key_entity_name("t1", &signer(TARGET_SEED).public_key()).expect("nom")];
-    names.extend((0..8).map(|index| observed_entity(index)));
+    names.extend((0..8).map(observed_entity));
     let observer = Observer {
         keys: vec![
             signer(ADMIN_SEED).public_key(),

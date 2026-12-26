@@ -3822,14 +3822,14 @@ alternance ; chaque tour rend la médiane de 15 passes sur 64 clés. Médiane de
 Rejeu, sur chacun des deux commits :
 `taskset -c 2 cargo bench -p mx-crypto --bench cle`.
 
-## Propagation de `_mx` sur liens stables : relais et empreinte `05` périodique (#453, D-195, D-196, 2026-12-26)
+## Propagation de `_mx` sur liens stables : relais et empreinte `05` périodique (#453, D-195, D-200, 2026-12-26)
 
-Avant : `d3eb567`. D-195 : première version (`9a218ca`). D-196 : version livrée. Temps simulé
+Avant : `d3eb567`. D-195 : première version (`9a218ca`). D-200 : version livrée. Temps simulé
 (`mx-sim`), donc reproductible par graine. Délai d'une révocation écrite au bout d'une chaîne de
 4 nœuds (3 sauts), liens à 50 ms, `sync_period` 30 s, 200 graines ; octets au repos sur un lien,
 40 périodes, registres égaux.
 
-| métrique | avant | D-195 | D-196 |
+| métrique | avant | D-195 | D-200 |
 |---|---:|---:|---:|
 | repos sans réconciliation (o par sens et par période) | 0 | 70 | 35 |
 | repos avec réconciliation (o par sens et par période) | 29 | 99 | 64 |

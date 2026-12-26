@@ -14,6 +14,11 @@
 > **Complément de veille (2026-12-17)** : l'audit des 16 axes d'innovation est archivé dans
 > [`docs/recherche/veille-axes-innovation-2026-12-17/README.md`](recherche/veille-axes-innovation-2026-12-17/README.md)
 > (suites tranchées dans D-151 à D-154).
+>
+> **Complément post-T6a (2026-12-26)** : l'audit complet des bottlenecks restants et le débat
+> multi-modèles sont répartis par tranche dans
+> [`docs/recherche/audit-bottlenecks-2026-12-26/README.md`](recherche/audit-bottlenecks-2026-12-26/README.md)
+> (fiches T6b, T7a, T8, T9a / pré-gel `format-v1.0` et T11 ; suites déjà actées : D-194 à D-199).
 
 Chaque limite donne : le **constat** dans le dépôt, l'**état de l'art** (sources en fin de
 document), la **conséquence**, des **pistes**, et son **statut** :
@@ -58,7 +63,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, 7a |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
-| L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-196) | 6b |
+| L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -785,7 +790,7 @@ classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérat
 
 ---
 
-## L-31 : sous pertes, la réparation de `_mx` s'espace (D-195, D-196, #453)
+## L-31 : sous pertes, la réparation de `_mx` s'espace (D-195, D-200, #453)
 
 **Constat.** Le moteur ne distingue pas un envoi de `_mx` perdu d'un écart qui ne peut pas se
 résorber : tant que l'empreinte du voisin diffère, les trois premiers envois sont séparés d'une
@@ -796,7 +801,7 @@ graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa 
 `_mx` perdue : il ne renvoie pas `_mx` sur écart d'empreinte, et seule la retransmission de garde
 (`k > 0`) peut la rattraper. Sur un lien lent, le côté qui reçoit encore voit aussi un écart et
 renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut approcher un second registre.
-**Statut (2026-12-26) : acceptée (D-196).**
+**Statut (2026-12-26) : acceptée (D-200).**
 
 ---
 
