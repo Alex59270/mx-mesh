@@ -55,7 +55,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; à trancher | 6b |
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond CPU/requêtes par unité de temps à traiter en T6b | 6b |
-| L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, cible ≤ 350 Ko Flash / < 16 Ko pile avant `#283` / `#342` | 6b, 7a |
+| L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible ≤ 350 Ko Flash / < 16 Ko pile avant `#283` / `#342` | 6b, 7a |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
 
@@ -734,6 +734,12 @@ firmware vers 497 Ko (estimation), avant toute pile BLE / SoftDevice, et la pile
 (carte physique) et `#342` (journal NOR Flash) : feature-gating `leaf` / forme 4, audit `sha512`,
 `Box<Engine>` ou réduction des frames par valeur. **Statut (2026-12-26) : ouverte, suivie pour T6b /
 pré-`#283` et `#342`.**
+
+**Réglages de construction (#435, 2026-12-26).** `sha2` compact et `--icf=all` sont posés sur le
+firmware de mesure : 467 160 → **426 280 o** de Flash hors corpus sur émulateur (−40 880 o), pile
+inchangée (20 316 o), admission +0,25 % d'instructions (`docs/RESULTATS.md`, « Réglages de taille du
+firmware de classe 0 »). La cible reste non atteinte. Un intégrateur doit les poser lui-même
+(`docs/INTEGRATION.md`).
 
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 

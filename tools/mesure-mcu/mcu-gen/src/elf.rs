@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 const ELF_MAGIC: [u8; 4] = *b"\x7fELF";
@@ -5,6 +6,11 @@ const ELFCLASS32: u8 = 1;
 const ELFDATA2LSB: u8 = 1;
 const PT_LOAD: u32 = 1;
 const SHF_ALLOC: u32 = 0x2;
+const SHT_SYMTAB: u32 = 2;
+const STT_FUNC: u8 = 2;
+const HOOK_RENODE: &str = "mx_renode_snapshot_insns";
+/// Entre la boucle compacte (868 o) et la compression déroulée (26 632 o).
+const SHA512_COMPACT_MAX: u64 = 4096;
 
 /// Tailles statiques extraites d'un binaire ELF32 ARM (Cortex-M).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +63,35 @@ fn cstr_at(table: &[u8], offset: usize) -> &str {
     std::str::from_utf8(&tail[..end]).unwrap_or("")
 }
 
+fn verifier_entete(bytes: &[u8]) -> Result<(), ElfError> {
+    if bytes.len() < 52 {
+        return Err(ElfError::TooShort);
+    }
+    if bytes[0..4] != ELF_MAGIC {
+        return Err(ElfError::BadMagic);
+    }
+    if bytes[4] != ELFCLASS32 || bytes[5] != ELFDATA2LSB {
+        return Err(ElfError::NotElf32LittleEndian);
+    }
+    Ok(())
+}
+
+fn entete_de_section(shoff: usize, shentsize: usize, idx: usize) -> Result<usize, ElfError> {
+    idx.checked_mul(shentsize)
+        .and_then(|decalage| shoff.checked_add(decalage))
+        .ok_or(ElfError::OutOfBounds)
+}
+
+fn contenu(bytes: &[u8], entete: usize) -> Result<&[u8], ElfError> {
+    let debut =
+        usize::try_from(read_u32(bytes, entete + 16)?).map_err(|_| ElfError::OutOfBounds)?;
+    let taille =
+        usize::try_from(read_u32(bytes, entete + 20)?).map_err(|_| ElfError::OutOfBounds)?;
+    bytes
+        .get(debut..debut.saturating_add(taille))
+        .ok_or(ElfError::OutOfBounds)
+}
+
 /// Analyse les segments `PT_LOAD` et les sections `SHF_ALLOC` d'un binaire ELF32 Cortex-M
 /// pour calculer l'occupation Flash, RAM statique (`.data`, `.bss`, `.uninit`) et la pile
 /// réservée au sommet de la RAM (`[ram_origin, ram_origin + ram_len)`).
@@ -69,15 +104,7 @@ pub fn parse_elf32_sizes(
     ram_origin: u64,
     ram_len: u64,
 ) -> Result<ElfSizes, ElfError> {
-    if bytes.len() < 52 {
-        return Err(ElfError::TooShort);
-    }
-    if bytes[0..4] != ELF_MAGIC {
-        return Err(ElfError::BadMagic);
-    }
-    if bytes[4] != ELFCLASS32 || bytes[5] != ELFDATA2LSB {
-        return Err(ElfError::NotElf32LittleEndian);
-    }
+    verifier_entete(bytes)?;
 
     let phoff = usize::try_from(read_u32(bytes, 28)?).map_err(|_| ElfError::OutOfBounds)?;
     let shoff = usize::try_from(read_u32(bytes, 32)?).map_err(|_| ElfError::OutOfBounds)?;
@@ -175,9 +202,106 @@ pub fn parse_elf32_sizes(
     })
 }
 
+/// Ce que l'ELF dit des deux réglages de taille du firmware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reglages {
+    /// `None` : le symbole de compression SHA-512 est absent de la table.
+    pub sha512_compress_bytes: Option<u64>,
+    /// Symboles de fonction qui partagent l'adresse d'un autre.
+    pub fonctions_fusionnees: u64,
+    /// Le symbole accroché par Renode partage son adresse : les comptes d'instructions seraient
+    /// faux.
+    pub hook_partage: bool,
+}
+
+/// Lit la table des symboles d'un ELF32, sans les symboles de taille nulle. Un ELF sans cette
+/// table rend `None` et zéro fusion, que [`Reglages::verifier`] refuse toujours.
+///
+/// # Errors
+///
+/// Rend [`ElfError`] si le tampon n'est pas un ELF32 petit-boutiste valide.
+pub fn parse_elf32_reglages(bytes: &[u8]) -> Result<Reglages, ElfError> {
+    verifier_entete(bytes)?;
+    let shoff = usize::try_from(read_u32(bytes, 32)?).map_err(|_| ElfError::OutOfBounds)?;
+    let shentsize = usize::from(read_u16(bytes, 46)?);
+    let shnum = usize::from(read_u16(bytes, 48)?);
+
+    // Par adresse : noms distincts des fonctions.
+    let mut fonctions: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
+    let mut sha512_compress_bytes = None;
+    for idx in 0..shnum {
+        let base = entete_de_section(shoff, shentsize, idx)?;
+        if read_u32(bytes, base + 4)? != SHT_SYMTAB {
+            continue;
+        }
+        let lien =
+            usize::try_from(read_u32(bytes, base + 24)?).map_err(|_| ElfError::OutOfBounds)?;
+        let noms = contenu(bytes, entete_de_section(shoff, shentsize, lien)?)?;
+        for symbole in contenu(bytes, base)?.as_chunks::<16>().0 {
+            let taille = read_u32(symbole, 8)?;
+            if symbole[12] & 0xf != STT_FUNC || read_u16(symbole, 14)? == 0 || taille == 0 {
+                continue;
+            }
+            let debut =
+                usize::try_from(read_u32(symbole, 0)?).map_err(|_| ElfError::OutOfBounds)?;
+            let nom = cstr_at(noms, debut);
+            if nom.contains("sha2") && nom.contains("11compress512") {
+                sha512_compress_bytes = Some(u64::from(taille));
+            }
+            fonctions
+                .entry(read_u32(symbole, 4)?)
+                .or_default()
+                .insert(nom);
+        }
+    }
+
+    let mut fonctions_fusionnees = 0u64;
+    let mut hook_partage = false;
+    for noms in fonctions.values() {
+        let partages = u64::try_from(noms.len().saturating_sub(1)).unwrap_or(u64::MAX);
+        fonctions_fusionnees = fonctions_fusionnees.saturating_add(partages);
+        hook_partage |= noms.len() > 1 && noms.contains(HOOK_RENODE);
+    }
+    Ok(Reglages {
+        sha512_compress_bytes,
+        fonctions_fusionnees,
+        hook_partage,
+    })
+}
+
+impl Reglages {
+    /// Compare l'ELF aux réglages attendus : `sha2` compact et fusion des fonctions identiques.
+    /// `Ok` ne prouve ni le niveau de fusion (`all` ou `safe`) ni le mode de SHA-256.
+    ///
+    /// # Errors
+    ///
+    /// Rend le premier écart : symbole de compression absent, `sha2` ou fusion différents de
+    /// l'attendu, ou hook Renode fusionné.
+    pub fn verifier(&self, sha2_compact: bool, icf: bool) -> Result<(), String> {
+        let octets = self
+            .sha512_compress_bytes
+            .ok_or("symbole de compression SHA-512 introuvable")?;
+        if (octets <= SHA512_COMPACT_MAX) != sha2_compact {
+            return Err(format!(
+                "sha2 compact attendu={sha2_compact}, compress512 pèse {octets} o"
+            ));
+        }
+        if (self.fonctions_fusionnees > 0) != icf {
+            return Err(format!(
+                "fusion des fonctions attendue={icf}, fonctions fusionnées : {}",
+                self.fonctions_fusionnees
+            ));
+        }
+        if self.hook_partage {
+            return Err(format!("{HOOK_RENODE} partage son adresse"));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_elf32_sizes, ElfError};
+    use super::{parse_elf32_reglages, parse_elf32_sizes, ElfError, Reglages};
 
     fn make_synthetic_elf() -> Vec<u8> {
         let mut buf = vec![0u8; 512];
@@ -250,5 +374,137 @@ mod tests {
             parse_elf32_sizes(b"nope", 0x2000_0000, 0x40000).unwrap_err(),
             ElfError::TooShort
         );
+    }
+
+    /// ELF réduit à une table de symboles : `(nom, adresse, taille)`, tous de type fonction.
+    fn elf_de_symboles(symboles: &[(&str, u32, u32)]) -> Vec<u8> {
+        let mut noms = vec![0u8];
+        let mut table = vec![0u8; 16];
+        for (nom, adresse, taille) in symboles {
+            let debut = u32::try_from(noms.len()).expect("court");
+            noms.extend_from_slice(nom.as_bytes());
+            noms.push(0);
+            table.extend_from_slice(&debut.to_le_bytes());
+            table.extend_from_slice(&adresse.to_le_bytes());
+            table.extend_from_slice(&taille.to_le_bytes());
+            table.extend_from_slice(&[0x12, 0, 1, 0]);
+        }
+        let mut buf = vec![0u8; 52];
+        buf[0..6].copy_from_slice(b"\x7fELF\x01\x01");
+        let table_off = u32::try_from(buf.len()).expect("court");
+        buf.extend_from_slice(&table);
+        let noms_off = u32::try_from(buf.len()).expect("court");
+        buf.extend_from_slice(&noms);
+        let shoff = u32::try_from(buf.len()).expect("court");
+        let table_len = u32::try_from(table.len()).expect("court");
+        let noms_len = u32::try_from(noms.len()).expect("court");
+        buf[32..36].copy_from_slice(&shoff.to_le_bytes());
+        buf[46..48].copy_from_slice(&40u16.to_le_bytes());
+        buf[48..50].copy_from_slice(&3u16.to_le_bytes());
+        for (kind, off, size, link) in [
+            (0u32, 0u32, 0u32, 0u32),
+            (2, table_off, table_len, 2),
+            (3, noms_off, noms_len, 0),
+        ] {
+            let mut entete = [0u8; 40];
+            entete[4..8].copy_from_slice(&kind.to_le_bytes());
+            entete[16..20].copy_from_slice(&off.to_le_bytes());
+            entete[20..24].copy_from_slice(&size.to_le_bytes());
+            entete[24..28].copy_from_slice(&link.to_le_bytes());
+            buf.extend_from_slice(&entete);
+        }
+        buf
+    }
+
+    const COMPRESS: &str = "_RNvNtCs4hz6qGOohOi_4sha26sha51211compress512";
+    const HOOK: &str = "mx_renode_snapshot_insns";
+
+    #[test]
+    fn reads_sha512_compress_size_and_folded_functions() {
+        let elf = elf_de_symboles(&[
+            (COMPRESS, 0x101, 868),
+            ("a", 0x201, 4),
+            ("b", 0x201, 4),
+            ("c", 0x201, 4),
+            (HOOK, 0x301, 4),
+        ]);
+        let reglages = parse_elf32_reglages(&elf).expect("elf valide");
+        assert_eq!(reglages.sha512_compress_bytes, Some(868));
+        assert_eq!(reglages.fonctions_fusionnees, 2);
+        assert!(!reglages.hook_partage);
+    }
+
+    /// Les gestionnaires d'exception par défaut de `cortex-m-rt` sont des alias de taille nulle.
+    #[test]
+    fn ignores_zero_size_aliases() {
+        let elf = elf_de_symboles(&[("DefaultHandler", 0x201, 0), ("SysTick", 0x201, 0)]);
+        let reglages = parse_elf32_reglages(&elf).expect("elf valide");
+        assert_eq!(reglages.fonctions_fusionnees, 0);
+    }
+
+    #[test]
+    fn reports_a_hook_folded_with_another_function() {
+        let elf = elf_de_symboles(&[(HOOK, 0x301, 4), ("a", 0x301, 4)]);
+        let reglages = parse_elf32_reglages(&elf).expect("elf valide");
+        assert!(reglages.hook_partage);
+        assert_eq!(reglages.sha512_compress_bytes, None);
+    }
+
+    #[test]
+    fn check_fails_when_either_setting_is_lost() {
+        let bon = Reglages {
+            sha512_compress_bytes: Some(868),
+            fonctions_fusionnees: 177,
+            hook_partage: false,
+        };
+        let sha_rapide = Reglages {
+            sha512_compress_bytes: Some(26_632),
+            ..bon
+        };
+        let sans_fusion = Reglages {
+            fonctions_fusionnees: 0,
+            ..bon
+        };
+        assert_eq!(bon.verifier(true, true), Ok(()));
+        assert!(sha_rapide.verifier(true, true).is_err());
+        assert!(sans_fusion.verifier(true, true).is_err());
+        assert_eq!(sha_rapide.verifier(false, true), Ok(()));
+        assert_eq!(sans_fusion.verifier(true, false), Ok(()));
+        assert!(bon.verifier(false, true).is_err());
+        assert!(bon.verifier(true, false).is_err());
+    }
+
+    #[test]
+    fn compact_limit_is_inclusive() {
+        let limite = Reglages {
+            sha512_compress_bytes: Some(4096),
+            fonctions_fusionnees: 1,
+            hook_partage: false,
+        };
+        let au_dela = Reglages {
+            sha512_compress_bytes: Some(4097),
+            ..limite
+        };
+        assert_eq!(limite.verifier(true, true), Ok(()));
+        assert!(au_dela.verifier(true, true).is_err());
+    }
+
+    #[test]
+    fn check_fails_without_the_symbol_or_with_a_folded_hook() {
+        let bon = Reglages {
+            sha512_compress_bytes: Some(868),
+            fonctions_fusionnees: 177,
+            hook_partage: false,
+        };
+        let sans_symbole = Reglages {
+            sha512_compress_bytes: None,
+            ..bon
+        };
+        let hook = Reglages {
+            hook_partage: true,
+            ..bon
+        };
+        assert!(sans_symbole.verifier(true, true).is_err());
+        assert!(hook.verifier(true, true).is_err());
     }
 }

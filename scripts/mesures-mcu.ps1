@@ -2,7 +2,9 @@
 # Hors scripts/ci.sh : requiert la cible Rust `thumbv7em-none-eabihf` et Docker (`antmicro/renode`).
 # Usage : powershell -File scripts/mesures-mcu.ps1 [dossier_sortie]
 # Variables : MX_CASES (ex. "8x20 12x20 64x1 64x20 256x20"), MX_SEED (1), MX_HEAP_BYTES (229376),
-#   MX_RENODE_IMAGE (antmicro/renode:latest).
+#   MX_RENODE_IMAGE (antmicro/renode:latest),
+#   MX_SANS (vide ; ligne de base seulement : "sha2", "icf" ou "sha2,icf" retire ces réglages),
+#   CARGO_TARGET_DIR (dossier de construction de mcu-gen et du firmware).
 param(
     [string]$OutDir = "target/mesures/mcu"
 )
@@ -18,6 +20,7 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 $seed = if ($env:MX_SEED) { $env:MX_SEED } else { "1" }
 $heapBytes = if ($env:MX_HEAP_BYTES) { $env:MX_HEAP_BYTES } else { "229376" }
 $renodeImage = if ($env:MX_RENODE_IMAGE) { $env:MX_RENODE_IMAGE } else { "antmicro/renode:latest" }
+$sans = if ($env:MX_SANS) { $env:MX_SANS } else { "" }
 $casesRaw = if ($env:MX_CASES) { $env:MX_CASES } else { "8x20 11x20 12x20 13x20 64x1 64x20 256x1 256x20" }
 $cases = $casesRaw -split '\s+' | Where-Object { $_ -ne '' }
 
@@ -26,14 +29,23 @@ $outAbs = (Resolve-Path $OutDir).Path
 $rescDir = (Resolve-Path (Join-Path $root "tools\mesure-mcu\renode")).Path
 $summaryPath = Join-Path $outAbs "resultats.txt"
 
+$hostTarget = Join-Path $root "tools\mesure-mcu\target"
+$fwTarget = Join-Path $root "tools\mesure-mcu\firmware\target"
+if ($env:CARGO_TARGET_DIR) {
+    New-Item -ItemType Directory -Force $env:CARGO_TARGET_DIR | Out-Null
+    $env:CARGO_TARGET_DIR = (Resolve-Path $env:CARGO_TARGET_DIR).Path
+    $hostTarget = $env:CARGO_TARGET_DIR
+    $fwTarget = $env:CARGO_TARGET_DIR
+}
+
 Write-Host "==> Construction de mcu-gen (hôte)"
 & cargo build --release -q --manifest-path tools/mesure-mcu/Cargo.toml -p mcu-gen
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$mcuGen = Join-Path $root "tools\mesure-mcu\target\release\mcu-gen.exe"
+$mcuGen = Join-Path $hostTarget "release\mcu-gen.exe"
 
 $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add("## Mesure classe 0 sur émulateur Renode nRF52840 (Cortex-M4F, 1 Mo Flash, 256 Ko RAM)")
-$lines.Add("seed=$seed heap_bytes=$heapBytes image=$renodeImage")
+$lines.Add("seed=$seed heap_bytes=$heapBytes image=$renodeImage sans=$sans")
 $lines.Add("")
 
 foreach ($caseSpec in $cases) {
@@ -57,8 +69,15 @@ foreach ($caseSpec in $cases) {
     $buildLog = Join-Path $caseDir "build.log"
     $prevPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    & cargo build --release --manifest-path tools/mesure-mcu/firmware/Cargo.toml --target thumbv7em-none-eabihf *> $buildLog
+    # Construit depuis le dossier du firmware : Cargo ne lit sa configuration que là.
+    $prevFlags = $env:RUSTFLAGS
+    # Un espace : PowerShell supprime une variable mise à vide.
+    if (($sans -split ',') -contains 'sha2') { $env:RUSTFLAGS = " " }
+    Push-Location (Join-Path $root "tools\mesure-mcu\firmware")
+    & cargo build --release --target thumbv7em-none-eabihf *> $buildLog
     $buildCode = $LASTEXITCODE
+    Pop-Location
+    $env:RUSTFLAGS = $prevFlags
     $ErrorActionPreference = $prevPref
 
     $lines.Add("### $caseSpec")
@@ -79,9 +98,16 @@ foreach ($caseSpec in $cases) {
         exit $buildCode
     }
 
-    $elfSrc = Join-Path $root "tools\mesure-mcu\firmware\target\thumbv7em-none-eabihf\release\mesure-mcu-firmware"
+    $elfSrc = Join-Path $fwTarget "thumbv7em-none-eabihf\release\mesure-mcu-firmware"
     $elfDst = Join-Path $caseDir "firmware.elf"
     Copy-Item -Force $elfSrc $elfDst
+
+    # Windows PowerShell supprime un argument vide : --sans seulement s'il a une valeur.
+    $sansArgs = if ($sans) { @("--sans", $sans) } else { @() }
+    $reglages = & $mcuGen elf-reglages --elf $elfDst @sansArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "    $reglages"
+    $lines.Add($reglages)
 
     $elfOut = & $mcuGen elf-size --elf $elfDst
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

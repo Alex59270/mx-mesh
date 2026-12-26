@@ -125,6 +125,28 @@ les confirmera ou les corrigera.
 global (`alloc` / *heap*)**. Le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans `malloc`)
 est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste envisageable en v2).
 
+**Taille du binaire sur un hôte embarqué (#435, L-28)** : deux réglages de construction, à poser
+chez l'intégrateur (la brique ne peut pas les imposer à votre binaire).
+
+```toml
+# .cargo/config.toml de votre firmware, lu seulement si Cargo est lancé depuis ce dossier
+[target.thumbv7em-none-eabihf]
+rustflags = [
+    "--cfg", 'sha2_backend_soft="compact"',  # compression SHA-2 en boucle au lieu de déroulée
+    "-C", "link-arg=--icf=all",              # rust-lld : une seule copie des fonctions identiques
+]
+```
+
+- Une variable `RUSTFLAGS` remplace ces `rustflags` : ajoutez-y alors les deux réglages.
+- Ne les posez pas pour un hôte PC : il perdrait la version rapide de `sha2`.
+- Coût : `sha2` compact exécute plus d'instructions à chaque hachage. `--icf=all` donne la même
+  adresse à des fonctions identiques : n'y recourez pas si votre code (ou un SDK lié avec lui)
+  compare des pointeurs de fonction ou accroche un symbole qui pourrait être fusionné.
+- Gain et coût mesurés sur émulateur, pas sur carte : `docs/RESULTATS.md`, « Réglages de taille du
+  firmware de classe 0 ».
+- Le firmware de mesure (`tools/mesure-mcu/firmware`) pose les deux et refuse une construction sans
+  `sha2` compact.
+
 | Réglage | Défaut hors classe 0 | Classe 0 |
 |---|---|---|
 | `admission.max_verifs_per_tick` | aucun plafond | 3 |

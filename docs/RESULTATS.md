@@ -2278,6 +2278,51 @@ refait sur `8bab4d0`) :**
   **ne remplace pas #283 et ne permet pas de revendiquer « mesuré sur carte » (D-158, D-160)**.
   Le périmètre d'usage reste inchangé (D-124).
 
+### Réglages de taille du firmware de classe 0 : `sha2` compact et fusion des fonctions (#435)
+
+**Les deux réglages retirent 40 880 o de Flash (467 160 → 426 280 o hors corpus, −8,8 %). La cible
+de 350 Ko n'est pas atteinte et la pile ne bouge pas (20 316 o).** Tous les chiffres sont pris sur
+émulateur (instructions comptées par Renode, pas de cycles), pas sur carte (D-158).
+
+`12×20`, `thumbv7em-none-eabihf`, tas 229 376 o, corpus 48 060 o, graines 1, 2 et 3. Les quatre
+configurations sont construites des sources `e7e1248` au même chemin ; les quatre ELF d'une graine
+diffèrent (`md5sum`). Médiane [min – max] ; avec trois graines, le max tient lieu de p99. Une valeur
+seule est identique aux trois graines.
+
+| métrique | sans réglage | `sha2` compact seul | `--icf=all` seul | les deux |
+|---|---|---|---|---|
+| Flash hors corpus (o, déduite) | 467 160 | 434 520 (−32 640) | 458 920 (−8 240) | 426 280 (−40 880) |
+| `.text` + vecteurs (o) | 450 456 | 417 816 | 442 216 | 409 576 |
+| Watermark de pile `stack_used` (o) | 20 316 | 20 316 | 20 316 | 20 316 |
+| Admission (insns, émulé) | 673 443 559 [669 560 377 – 676 538 204] | 675 148 735 [671 265 553 – 678 243 380] | comme sans réglage | comme `sha2` seul |
+| Pire `Tick` de recalcul (insns, émulé) | 2 773 933 [2 710 429 – 2 861 473] | comme sans réglage | comme sans réglage | comme sans réglage |
+| Révocation totale (insns, émulé) | 6 888 366 [6 767 679 – 7 023 027] | 6 896 607 [6 775 920 – 7 031 268] | comme sans réglage | comme `sha2` seul |
+
+- **Coût.** `sha2` compact ajoute exactement 1 705 176 instructions à l'admission (+0,25 %) et
+  8 241 à la trame de révocation (+0,12 % de la révocation totale), aux trois graines. La fusion des
+  fonctions identiques (177 symboles) ne change aucun compte. Le débit de `sha2` seul (1 Kio haché)
+  n'est pas mesuré ici.
+- **Comportement.** Pour une graine donnée, les quatre configurations finissent en `status=ok` avec
+  les mêmes `admitted=240`, `published=12`, `recalc_ticks=2`, `sign_calls=0` et les mêmes mesures de
+  tas.
+- **Fusion des adresses.** Aucun code du firmware (`firmware`, `mcu-core`) ni des crates du cœur
+  embarquées ne compare des pointeurs de fonction (recherche textuelle ; les dépendances externes ne
+  sont pas relues). Le symbole que Renode accroche n'est pas fusionné, et le script le contrôle.
+- **Conditions.** `rustc 1.101.0 (4fe83d837 2026-12-22)`, Renode v1.17.1 sur l'hôte, hors Docker,
+  deux rejeux à la fois. Rejouées seules, la graine 1 sans réglage et avec les deux donne le même
+  ELF, les mêmes tailles et le même `RESULT`. La référence sans réglage diffère de 952 o de la tête
+  `8bab4d0` publiée ci-dessus : autres sources et autre chemin (le chemin fait varier la taille
+  d'environ 1 Ko).
+
+**Rejeu** (depuis la racine ; `MX_SANS` retire un réglage pour la ligne de base) :
+
+```sh
+for conf in aucun=sha2,icf sha2=icf icf=sha2 deux=; do for graine in 1 2 3; do
+  MX_SANS=${conf#*=} MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu435/${conf%%=*}-g$graine
+done; done
+```
+
 ## Tranche 6a : chiffre clé n° 2, grille sur `Reconciler` pur (D-056, D-181, D-188, #394, #373)
 
 Partie « grille » du chiffre clé n° 2 : `Range` contre `NaiveHeads` et `NaiveIds` sur deux journaux
