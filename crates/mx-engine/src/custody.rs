@@ -285,4 +285,62 @@ mod tests {
         assert!(state.take_deferred_sends().is_empty());
         assert_eq!(state.deferred_deadline(), None);
     }
+
+    #[derive(Default)]
+    struct RecordingPolicy {
+        expired: BTreeMap<NodeId, bool>,
+    }
+
+    impl CustodyPolicy for RecordingPolicy {
+        fn take_custody(&mut self, _op: &OpMeta, _from: &NodeId, _now: Millis) -> bool {
+            false
+        }
+        fn on_ack(&mut self, _op: &OpId, _guardian: &NodeId) {}
+        fn on_custody_ack(&mut self, _op: &OpId, _guardian: &NodeId, _hlc: Hlc) {}
+        fn is_secured(&self, _op: &OpId) -> bool {
+            false
+        }
+        fn due_for_retransmit(&mut self, _now: Millis) -> Vec<OpId> {
+            Vec::new()
+        }
+        fn on_guardian_revoked(&mut self, _guardian: &NodeId, _horizon: Hlc) -> Vec<OpId> {
+            Vec::new()
+        }
+        fn pending_guardians(&self, _op: &OpId) -> Vec<NodeId> {
+            Vec::new()
+        }
+        fn on_link_up(&mut self, _neighbor: &NodeId, _now: Millis) {}
+        fn set_guardian_expired(&mut self, guardian: &NodeId, expired: bool) {
+            self.expired.insert(*guardian, expired);
+        }
+    }
+
+    #[test]
+    fn guardian_expiry_zero_horizon_and_exact_cutoff_boundaries() {
+        let guardian = PublicKey([7; 32]);
+        let node = NodeId(guardian.0);
+        let mut state = CustodyState::new(RecordingPolicy::default());
+
+        // Horizon 0 : non enregistré comme expiration horaire.
+        state.set_guardian_expiry(guardian, Some(Hlc::from_raw(0)));
+        state.sync_guardian_expiries(UnixMillis(1));
+        assert_eq!(state.policy.expired.get(&node), None);
+
+        // Cutoff strict : pas encore expiré à l'instant exact, expiré 1 ms après.
+        state.set_guardian_expiry(guardian, Some(Hlc::from_raw(10_000 << 16)));
+        state.sync_guardian_expiries(UnixMillis(10_000));
+        assert_eq!(state.policy.expired.get(&node), Some(&false));
+        state.sync_guardian_expiries(UnixMillis(10_001));
+        assert_eq!(state.policy.expired.get(&node), Some(&true));
+
+        // Saturation `u64::MAX` : doit rester au-dessus d'un cutoff proche du plafond HLC.
+        let high_cutoff = Hlc::from_raw(0xFFFF_FFFF_8000_0000);
+        state.set_guardian_expiry(guardian, Some(high_cutoff));
+        state.sync_guardian_expiries(UnixMillis(u64::MAX));
+        assert_eq!(state.policy.expired.get(&node), Some(&true));
+
+        // Effacement du cutoff : remet le gardien valide.
+        state.set_guardian_expiry(guardian, None);
+        assert_eq!(state.policy.expired.get(&node), Some(&false));
+    }
 }

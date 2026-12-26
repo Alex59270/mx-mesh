@@ -2214,8 +2214,11 @@ reconstruction et `opt-level = "z"` dans `tools/mesure-mcu/firmware/Cargo.toml`)
 - **Code mort en classe 0** : la forme 4 (`~525` LOC) est liée dans le firmware bien que non émise
   en classe 0.
 - **Recalcul `O(M²)` corrigé (#427)** : `Register::prune`, `OrSet::prune` et `OrMap::prune`
-  utilisent désormais un DFS partagé `O(M)` (`ancestors_of`), supprimant le pic quadratique dès
-  l'éviction du cache LRU de 8 entités (`14,29 M → 2,46 M` insns sur prototype).
+  utilisent désormais un DFS partagé (`ancestors_of`), en sautant le parcours des `adds` lorsqu'un
+  slot ou une cellule n'a qu'un seul ajout (`O(M)` sur un élément/clé unique ou sur M éléments/clés
+  distincts sans retraits multiples ; reste `O(R × M)` pour `R` éléments/clés distincts portant
+  chacun un retrait), supprimant le pic quadratique dès l'éviction du cache LRU de 8 entités
+  (`14,29 M → 2,46 M` insns sur prototype).
 
 **Cible Flash / pile avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash) :**
 
@@ -3329,34 +3332,36 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
   120 s à 300 s avec 22 écritures `state` et 20 écritures `obs` des deux côtés, puis rétablissement
   à 300 s ; arrêt `tail = 10 s` après le premier accord (`with_tail(Millis(10_000))`).
 - Ligne de base : même scénario sans la section `[custody]` (`k = 0`).
-- Graines mesurées : **1 à 5** (5 graines, temps virtuel et compteurs déterministes).
-- Rejeu : `cargo test -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture`.
+- Graines mesurées : **1 à 5** (5 graines, temps virtuel et compteurs déterministes ; mesure
+  rejouée sur la tête de `chaine/426` incluant `#425` et `#428`).
+- Rejeu :
+  `cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture`.
 
 ### Résultats (graines 1 à 5)
 
 | mode | graine | `t_converge` (ms) | doublons (`AlreadyPresent`) | octets émis (`bytes_tx`) | octets `CustodyAck` | part `CustodyAck` (%) | réémissions garde | `Secured` |
 |---|---|---|---|---|---|---|---|---|
-| `k = 0` | 1 | 35 000 | 26 | 83 043 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 2 | 39 000 | 103 | 119 981 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 3 | 185 000 | 67 | 113 681 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 4 | 42 000 | 44 | 85 705 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 5 | 79 000 | 79 | 119 207 | 0 | 0,00 | 0 | 0 |
-| `k = 2` | 1 | 65 000 | 127 | 119 189 | 10 483 | 8,80 | 130 | 62 |
-| `k = 2` | 2 | 71 000 | 138 | 162 468 | 11 840 | 7,29 | 129 | 62 |
-| `k = 2` | 3 | 190 000 | 104 | 122 709 | 10 898 | 8,88 | 129 | 61 |
-| `k = 2` | 4 | 65 000 | 140 | 109 325 | 10 924 | 9,99 | 122 | 53 |
-| `k = 2` | 5 | 47 000 | 129 | 130 400 | 11 549 | 8,86 | 186 | 59 |
+| `k = 0` | 1 | 48 000 | 42 | 83 955 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 2 | 453 000 | 40 | 122 797 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 3 | 191 000 | 39 | 105 428 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 4 | 185 000 | 32 | 100 400 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 5 | 183 000 | 45 | 112 242 | 0 | 0,00 | 0 | 0 |
+| `k = 2` | 1 | 48 000 | 138 | 107 891 | 16 254 | 15,07 | 97 | 61 |
+| `k = 2` | 2 | 219 000 | 96 | 161 449 | 16 834 | 10,43 | 106 | 62 |
+| `k = 2` | 3 | 105 000 | 93 | 139 870 | 15 875 | 11,35 | 110 | 61 |
+| `k = 2` | 4 | 61 000 | 104 | 114 277 | 16 684 | 14,60 | 100 | 59 |
+| `k = 2` | 5 | 69 000 | 112 | 136 769 | 16 718 | 12,22 | 136 | 58 |
 
 ### Synthèse (médiane / max sur 5 graines)
 
 | grandeur | `k = 0` (base) | `k = 2` (garde active) |
 |---|---|---|
-| `t_converge` (ms) | 42 000 / 185 000 | 65 000 / 190 000 |
-| doublons (`AlreadyPresent`) | 67 / 103 | 129 / 140 |
-| octets émis totaux (`bytes_tx`) | 113 681 / 119 981 | 122 709 / 162 468 |
-| octets `CustodyAck` | 0 / 0 | 10 924 / 11 840 |
-| part `CustodyAck` sur `bytes_tx` | 0,00 % / 0,00 % | 8,86 % / 9,99 % |
-| réémissions de garde | 0 / 0 | 129 / 186 |
+| `t_converge` (ms) | 185 000 / 453 000 | 69 000 / 219 000 |
+| doublons (`AlreadyPresent`) | 40 / 45 | 104 / 138 |
+| octets émis totaux (`bytes_tx`) | 105 428 / 122 797 | 136 769 / 161 449 |
+| octets `CustodyAck` | 0 / 0 | 16 684 / 16 834 |
+| part `CustodyAck` sur `bytes_tx` | 0,00 % / 0,00 % | 12,22 % / 15,07 % |
+| réémissions de garde | 0 / 0 | 106 / 136 |
 
 ### Limites
 
