@@ -494,3 +494,245 @@ fn unstored_obs_is_retracted_when_its_author_is_revoked_and_preserved_on_other_a
         );
     }
 }
+
+const THIRD_SEED: [u8; 32] = [0x0d; 32];
+
+#[test]
+fn stored_received_obs_clears_previous_unstored_obs() {
+    let keys = [
+        signer(REFERENCE_SEED).public_key(),
+        signer(OTHER_SEED).public_key(),
+        signer(THIRD_SEED).public_key(),
+    ];
+    let mut config = EngineConfig::default();
+    config.state_cache_capacity = NonZeroUsize::new(1);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer([0x09; 32]),
+        registry_enrolling(&keys),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+        let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+        engine
+            .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
+                from: LinkId(7),
+                frame,
+                now: host(NOW),
+            })
+            .expect("réception")
+    };
+
+    let c_key = signer(REFERENCE_SEED).public_key();
+    let b_key = signer(THIRD_SEED).public_key();
+
+    // C écrit +300 puis est révoqué : son obs reste en tête du store.
+    receive(
+        &obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xc0]),
+        REFERENCE_SEED,
+    );
+    receive(&revocation_op(&c_key, 0, 2_000, Vec::new()), ADMIN_SEED);
+
+    // A écrit +200 : retenue dans unstored car +300 domine dans le store.
+    let kept = receive(
+        &obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 200, vec![0xa0]),
+        OTHER_SEED,
+    );
+    assert!(matches!(
+        kept.ingestions.as_slice(),
+        [mx_engine::Ingestion::AppliedNotStored(_)]
+    ));
+
+    // B écrit +400 par le réseau : stockée dans le store, doit purger l'obs unstored de A.
+    let stored = receive(
+        &obs_at(THIRD_SEED, OBS, REFERENCE_HLC + 400, vec![0xb0]),
+        THIRD_SEED,
+    );
+    assert!(matches!(
+        stored.ingestions.as_slice(),
+        [mx_engine::Ingestion::Inserted(_)]
+    ));
+
+    // Éviction du cache LRU puis révocation de B : A ne doit pas réapparaître.
+    receive(
+        &state_at(
+            OTHER_SEED,
+            REGISTER,
+            REFERENCE_HLC + 50,
+            Vec::new(),
+            b"evict".to_vec(),
+        ),
+        OTHER_SEED,
+    );
+    let revoked_b = receive(&revocation_op(&b_key, 0, 2_001, Vec::new()), ADMIN_SEED);
+    assert_eq!(revoked_b.actions, vec![Action::Retract(name(OBS))]);
+}
+
+#[test]
+fn stored_local_obs_clears_previous_unstored_obs() {
+    let keys = [
+        signer(REFERENCE_SEED).public_key(),
+        signer(OTHER_SEED).public_key(),
+        signer(THIRD_SEED).public_key(),
+    ];
+    let mut config = EngineConfig::default();
+    config.state_cache_capacity = NonZeroUsize::new(1);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(THIRD_SEED),
+        registry_enrolling(&keys),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let receive = |engine: &mut TestEngine, op: &mx_core::Operation, seed: [u8; 32]| {
+        let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+        engine
+            .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
+                from: LinkId(7),
+                frame,
+                now: host(NOW),
+            })
+            .expect("réception")
+    };
+
+    let c_key = signer(REFERENCE_SEED).public_key();
+    let b_key = signer(THIRD_SEED).public_key();
+
+    // C écrit +300 puis est révoqué.
+    receive(
+        &mut engine,
+        &obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xc0]),
+        REFERENCE_SEED,
+    );
+    receive(
+        &mut engine,
+        &revocation_op(&c_key, 0, 2_000, Vec::new()),
+        ADMIN_SEED,
+    );
+
+    // A écrit +200 : retenue dans unstored.
+    let kept = receive(
+        &mut engine,
+        &obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 200, vec![0xa0]),
+        OTHER_SEED,
+    );
+    assert!(matches!(
+        kept.ingestions.as_slice(),
+        [mx_engine::Ingestion::AppliedNotStored(_)]
+    ));
+
+    // B (local) écrit une obs plus récente via LocalWrite : stockée, doit purger unstored de A.
+    let local_out = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(OBS),
+                priority: Priority::Routine,
+                payload: vec![0xb0],
+            },
+            now: host(UnixMillis(NOW.0 + 10)),
+        })
+        .expect("écriture locale");
+    assert!(matches!(
+        local_out.ingestions.as_slice(),
+        [mx_engine::Ingestion::Inserted(_)]
+    ));
+
+    // Éviction du cache LRU puis révocation de B : A ne doit pas réapparaître.
+    receive(
+        &mut engine,
+        &state_at(
+            OTHER_SEED,
+            REGISTER,
+            REFERENCE_HLC + 50,
+            Vec::new(),
+            b"evict".to_vec(),
+        ),
+        OTHER_SEED,
+    );
+    let revoked_b = receive(
+        &mut engine,
+        &revocation_op(&b_key, 0, 2_001, Vec::new()),
+        ADMIN_SEED,
+    );
+    assert_eq!(revoked_b.actions, vec![Action::Retract(name(OBS))]);
+}
+
+#[test]
+fn evicted_entity_noop_revocation_and_second_total_revocation_emit_no_spurious_actions() {
+    let run = |capacity: Option<usize>| {
+        let keys = [
+            signer(REFERENCE_SEED).public_key(),
+            signer(OTHER_SEED).public_key(),
+        ];
+        let mut config = EngineConfig::default();
+        config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
+        let mut engine = Engine::with_access(
+            MemStore::new(),
+            signer([0x09; 32]),
+            registry_enrolling(&keys),
+            config,
+            mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
+        );
+        let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+            let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+            engine
+                .handle(Event::FrameReceived {
+                    peer: mx_core::NodeId([0; 32]),
+                    from: LinkId(7),
+                    frame,
+                    now: host(NOW),
+                })
+                .expect("réception")
+        };
+
+        let target = signer(REFERENCE_SEED).public_key();
+        receive(
+            &state_at(
+                REFERENCE_SEED,
+                REGISTER,
+                REFERENCE_HLC + 100,
+                Vec::new(),
+                b"v1".to_vec(),
+            ),
+            REFERENCE_SEED,
+        );
+        // Éviction de REGISTER du cache LRU.
+        receive(
+            &state_at(
+                OTHER_SEED,
+                "/t1/c42/state/track/9999",
+                REFERENCE_HLC + 110,
+                Vec::new(),
+                b"evict".to_vec(),
+            ),
+            OTHER_SEED,
+        );
+
+        // Révocation d'horizon postérieur à toutes les écritures : sans effet, pas de Publish.
+        let noop = receive(
+            &revocation_op(&target, REFERENCE_HLC + 500, 2_000, Vec::new()),
+            ADMIN_SEED,
+        );
+        // 1re révocation totale : émet Retract.
+        let first_total = receive(&revocation_op(&target, 0, 2_001, Vec::new()), ADMIN_SEED);
+        // 2e révocation totale (autre HLC) : déjà rétractée, pas de Retract parasite.
+        let second_total = receive(&revocation_op(&target, 0, 2_002, Vec::new()), ADMIN_SEED);
+        (noop, first_total, second_total)
+    };
+
+    let (noop_bounded, first_bounded, second_bounded) = run(Some(1));
+    let (noop_unbounded, first_unbounded, second_unbounded) = run(None);
+
+    assert_eq!(noop_bounded.actions, Vec::new());
+    assert_eq!(noop_bounded, noop_unbounded);
+    assert_eq!(first_bounded.actions, vec![Action::Retract(name(REGISTER))]);
+    assert_eq!(first_bounded, first_unbounded);
+    assert_eq!(second_bounded.actions, Vec::new());
+    assert_eq!(second_bounded, second_unbounded);
+}

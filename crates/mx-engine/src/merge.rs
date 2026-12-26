@@ -2,8 +2,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
-use mx_core::{DataClass, EntityName, OpId, PublicKey, VerifiedOp};
-use mx_crdt::{Causality, EntityState, Entry, StateError};
+use mx_core::{DataClass, EntityName, Hlc, OpId, PublicKey, VerifiedOp};
+use mx_crdt::{Causality, EntityState, Entry, Snapshot, StateError};
 use mx_ports::{AccessPolicy, EntityUpdate, Store, StoreError};
 
 use crate::engine::{Action, EngineError};
@@ -35,10 +35,49 @@ impl From<StateError<StoreError>> for EngineError {
 #[derive(Debug)]
 pub(crate) struct Merged {
     states: BTreeMap<EntityName, Cached>,
+    evicted_digests: BTreeMap<EntityName, Option<SnapshotDigest>>,
     capacity: Option<NonZeroUsize>,
     tick: Tick,
     unstored: BTreeMap<EntityName, VerifiedOp>,
     awaiting: BTreeMap<PublicKey, RecalcCursor>,
+}
+
+/// Empreinte compacte du dernier snapshot connu d'une entité évincée du cache LRU, pour éviter
+/// les `Publish`/`Retract` parasites lors d'un recalcul hors cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SnapshotDigest {
+    hlc: Hlc,
+    value_hash: u64,
+}
+
+fn snapshot_digest(snapshot: Option<&Snapshot>) -> Option<SnapshotDigest> {
+    snapshot.map(|snap| {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in &snap.value {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        SnapshotDigest {
+            hlc: snap.hlc,
+            value_hash: hash,
+        }
+    })
+}
+
+fn snapshot_to_action(entity: &EntityName, after: Option<Snapshot>) -> Action {
+    match after {
+        Some(snapshot) => Action::Publish(EntityUpdate {
+            entity: entity.clone(),
+            hlc: snapshot.hlc,
+            value: snapshot.value,
+        }),
+        None => Action::Retract(entity.clone()),
+    }
+}
+
+enum RecalcUpdate {
+    Cached(EntityState),
+    Evicted(Option<SnapshotDigest>),
 }
 
 /// Taille d'une page lue dans le journal pendant un parcours de recalcul.
@@ -60,7 +99,7 @@ struct RecalcCursor {
 /// les curseurs tels qu'avant l'appel.
 struct PendingRecalc {
     entity: EntityName,
-    state: Option<EntityState>,
+    update: RecalcUpdate,
     drop_unstored: bool,
 }
 
@@ -91,6 +130,7 @@ impl Merged {
     pub(crate) fn new(capacity: Option<NonZeroUsize>) -> Self {
         Self {
             states: BTreeMap::new(),
+            evicted_digests: BTreeMap::new(),
             capacity,
             tick: Tick(0),
             unstored: BTreeMap::new(),
@@ -105,7 +145,10 @@ impl Merged {
             .min_by_key(|(_, cached)| cached.last_used)
             .map(|(name, _)| name.clone());
         if let Some(oldest) = oldest {
-            self.states.remove(&oldest);
+            if let Some(cached) = self.states.remove(&oldest) {
+                let digest = snapshot_digest(cached.state.snapshot().as_ref());
+                self.evicted_digests.insert(oldest, digest);
+            }
         }
     }
 
@@ -229,6 +272,7 @@ impl Merged {
         {
             self.evict_oldest();
         }
+        self.evicted_digests.remove(entity);
         self.states.insert(
             entity.clone(),
             Cached {
@@ -359,12 +403,12 @@ impl Merged {
                     continue;
                 }
                 if is_merged(&entity) {
-                    let (action, state, drop_unstored) =
+                    let (action, update, drop_unstored) =
                         self.preview_recompute(store, registry, access, &entity)?;
                     actions.extend(action);
                     pending.push(PendingRecalc {
                         entity: entity.clone(),
-                        state,
+                        update,
                         drop_unstored,
                     });
                     cursor.remaining = cursor.remaining.saturating_sub(1);
@@ -376,12 +420,12 @@ impl Merged {
                 let Some(entity) = cursor.unstored.pop_first() else {
                     break;
                 };
-                let (action, state, drop_unstored) =
+                let (action, update, drop_unstored) =
                     self.preview_recompute(store, registry, access, &entity)?;
                 actions.extend(action);
                 pending.push(PendingRecalc {
                     entity,
-                    state,
+                    update,
                     drop_unstored,
                 });
                 cursor.remaining = cursor.remaining.saturating_sub(1);
@@ -398,7 +442,7 @@ impl Merged {
             cursors.push((author, more.then_some(cursor)));
         }
         for recalc in pending {
-            self.commit_recompute(&recalc.entity, recalc.state, recalc.drop_unstored);
+            self.commit_recompute(&recalc.entity, recalc.update, recalc.drop_unstored);
         }
         for (author, cursor) in cursors {
             match cursor {
@@ -419,7 +463,7 @@ impl Merged {
         registry: &Registry,
         access: Option<&A>,
         entity: &EntityName,
-    ) -> Result<(Option<Action>, Option<EntityState>, bool), EngineError> {
+    ) -> Result<(Option<Action>, RecalcUpdate, bool), EngineError> {
         let cached = self.states.get(entity);
         let mut state = rebuild_state(store, registry, access, entity)?;
         let mut drop_unstored = false;
@@ -433,31 +477,41 @@ impl Merged {
             }
         }
         let after = state.snapshot();
-        let action = match cached {
-            Some(cached) if after == cached.state.snapshot() => None,
-            _ => Some(match after {
-                Some(snapshot) => Action::Publish(EntityUpdate {
-                    entity: entity.clone(),
-                    hlc: snapshot.hlc,
-                    value: snapshot.value,
-                }),
-                None => Action::Retract(entity.clone()),
-            }),
+        let (action, update) = match cached {
+            Some(cached) => {
+                let action = if after == cached.state.snapshot() {
+                    None
+                } else {
+                    Some(snapshot_to_action(entity, after))
+                };
+                (action, RecalcUpdate::Cached(state))
+            }
+            None => {
+                let after_digest = snapshot_digest(after.as_ref());
+                let action = if self.evicted_digests.get(entity) == Some(&after_digest) {
+                    None
+                } else {
+                    Some(snapshot_to_action(entity, after))
+                };
+                (action, RecalcUpdate::Evicted(after_digest))
+            }
         };
-        Ok((action, cached.is_some().then_some(state), drop_unstored))
+        Ok((action, update, drop_unstored))
     }
 
-    fn commit_recompute(
-        &mut self,
-        entity: &EntityName,
-        state: Option<EntityState>,
-        drop_unstored: bool,
-    ) {
+    fn commit_recompute(&mut self, entity: &EntityName, update: RecalcUpdate, drop_unstored: bool) {
         if drop_unstored {
             self.unstored.remove(entity);
         }
-        if let (Some(cached), Some(state)) = (self.states.get_mut(entity), state) {
-            cached.state = state;
+        match update {
+            RecalcUpdate::Cached(state) => {
+                if let Some(cached) = self.states.get_mut(entity) {
+                    cached.state = state;
+                }
+            }
+            RecalcUpdate::Evicted(digest) => {
+                self.evicted_digests.insert(entity.clone(), digest);
+            }
         }
     }
 
@@ -468,9 +522,9 @@ impl Merged {
         access: Option<&A>,
         entity: EntityName,
     ) -> Result<Option<Action>, EngineError> {
-        let (action, state, drop_unstored) =
+        let (action, update, drop_unstored) =
             self.preview_recompute(store, registry, access, &entity)?;
-        self.commit_recompute(&entity, state, drop_unstored);
+        self.commit_recompute(&entity, update, drop_unstored);
         Ok(action)
     }
 
@@ -536,4 +590,52 @@ fn rebuild_state<S: Store, A: AccessPolicy>(
         held.iter().map(Entry::of),
         &JournalCausality(store),
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mx_ports::AllowAll;
+    use mx_store_mem::MemStore;
+
+    #[test]
+    fn snapshot_digest_uses_fnv1a_64() {
+        assert_eq!(snapshot_digest(None), None);
+        let snap = Snapshot {
+            hlc: Hlc::from_raw(42),
+            value: b"foobar".to_vec(),
+        };
+        assert_eq!(
+            snapshot_digest(Some(&snap)),
+            Some(SnapshotDigest {
+                hlc: Hlc::from_raw(42),
+                value_hash: 0x8594_4171_f739_67e8,
+            })
+        );
+    }
+
+    #[test]
+    fn reloading_an_evicted_entity_removes_its_evicted_digest() {
+        let store = MemStore::new();
+        let registry = Registry::new("t1", [PublicKey([1; 32])]).expect("théâtre");
+        let e1: EntityName = "/t1/c42/state/track/0001".parse().expect("nom");
+        let e2: EntityName = "/t1/c42/state/track/0002".parse().expect("nom");
+        let mut merged = Merged::new(NonZeroUsize::new(1));
+
+        merged
+            .load_state::<_, AllowAll>(&store, &registry, None, &e1)
+            .expect("load e1");
+        assert!(!merged.evicted_digests.contains_key(&e1));
+
+        merged
+            .load_state::<_, AllowAll>(&store, &registry, None, &e2)
+            .expect("load e2");
+        assert!(merged.evicted_digests.contains_key(&e1));
+
+        merged
+            .load_state::<_, AllowAll>(&store, &registry, None, &e1)
+            .expect("reload e1");
+        assert!(!merged.evicted_digests.contains_key(&e1));
+        assert!(merged.evicted_digests.contains_key(&e2));
+    }
 }

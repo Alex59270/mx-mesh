@@ -818,3 +818,44 @@ fn deferred_recalc_retracts_unstored_obs_of_revoked_author() {
     assert_eq!(engine.awaiting_recalc(), 0);
     assert_eq!(engine.next_deadline(), None);
 }
+
+#[test]
+fn deferred_recalc_respects_budget_across_multiple_unstored_obs() {
+    const OBS2: &str = "/t1/c42/obs/track/0002";
+    let mut engine = budgeted(Some(1));
+    for entity in [OBS, OBS2] {
+        receive(
+            &mut engine,
+            &obs_at(REFERENCE_SEED, entity, BASE + 300, vec![0xa0]),
+            REFERENCE_SEED,
+        );
+    }
+    revoke(&mut engine, BASE + 250);
+    tick(&mut engine);
+    tick(&mut engine);
+    assert_eq!(engine.awaiting_recalc(), 0);
+
+    for entity in [OBS, OBS2] {
+        let kept = obs_at(OTHER_SEED, entity, BASE + 200, vec![0xb0]);
+        let kept_out = receive(&mut engine, &kept, OTHER_SEED);
+        assert!(matches!(
+            kept_out.ingestions.as_slice(),
+            [Ingestion::AppliedNotStored(_)]
+        ));
+    }
+
+    let revoke_other = revocation_op(&signer(OTHER_SEED).public_key(), 0, 3_000, Vec::new());
+    receive(&mut engine, &revoke_other, ADMIN_SEED);
+    assert_eq!(engine.awaiting_recalc(), 2);
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    let first = tick(&mut engine);
+    assert_eq!(first.actions, vec![Action::Retract(name(OBS))]);
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    let second = tick(&mut engine);
+    assert_eq!(second.actions, vec![Action::Retract(name(OBS2))]);
+    assert_eq!(engine.awaiting_recalc(), 0);
+    assert_eq!(engine.next_deadline(), None);
+}
