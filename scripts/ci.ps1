@@ -22,7 +22,13 @@ Invoke-Step @('clippy', '--workspace', '--all-targets', '--all-features', '--', 
 Invoke-Step @('check', '-p', 'mx-core', '-p', 'mx-ports', '-p', 'mx-crypto', '-p', 'mx-registry', '-p', 'mx-dag', '-p', 'mx-crdt', '-p', 'mx-metrics', '-p', 'mx-engine', '--no-default-features')
 Invoke-Step @('check', '--manifest-path', 'tools/mesure-alloc/Cargo.toml', '--locked')
 Invoke-Step @('check', '--manifest-path', 'fuzz/Cargo.toml', '--bins', '--locked')
-Invoke-Step @('test', '--workspace', '--all-features')
+# nextest lance les binaires de test en parallèle, mais pas les tests de documentation.
+if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) {
+    Invoke-Step @('nextest', 'run', '--workspace', '--all-features', '--no-fail-fast')
+    Invoke-Step @('test', '--workspace', '--all-features', '--doc')
+} else {
+    Invoke-Step @('test', '--workspace', '--all-features')
+}
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-deps')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-core-lints')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-hygiene')

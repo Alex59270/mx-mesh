@@ -78,6 +78,8 @@ if ! same_tree; then
     exit 1
 fi
 
+# Recompiler est l'essentiel du coût d'un mutant, et les informations de débogage n'y servent pas.
+export CARGO_PROFILE_DEV_DEBUG=none
 for name in $packages; do
     [ -f "$out/$name.fini" ] && continue
     set --

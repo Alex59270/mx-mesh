@@ -432,3 +432,41 @@ fn local_ci_scripts_check_the_same_crates_and_locked_out_of_workspace_manifests(
         }
     }
 }
+
+#[test]
+fn mutants_shards_cover_every_part_once_and_are_dealt_round_robin() {
+    let text = read(".github/workflows/ci.yml");
+    let body = job(&text, "mutants");
+    let shards: Vec<&str> = body
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("shard: ["))
+        .and_then(|list| list.strip_suffix(']'))
+        .expect("liste des parts")
+        .split(',')
+        .map(|shard| shard.trim().trim_matches('"'))
+        .collect();
+    let expected: Vec<String> = (0..shards.len())
+        .map(|part| format!("{part}/{}", shards.len()))
+        .collect();
+    assert_eq!(shards, expected);
+    assert!(read("scripts/mutants-diff.sh").contains("--shard \"$shard\" --sharding round-robin"));
+}
+
+#[test]
+fn local_ci_scripts_run_every_test_with_or_without_nextest() {
+    for script in ["scripts/ci.sh", "scripts/ci.ps1"] {
+        let commands = ci_commands(script);
+        for command in [
+            "cargo nextest run --workspace --all-features --no-fail-fast",
+            "cargo test --workspace --all-features --doc",
+            "cargo test --workspace --all-features",
+        ] {
+            assert!(
+                commands.iter().any(|candidate| candidate == command),
+                "{script} ne lance pas `{command}`"
+            );
+        }
+    }
+    let text = read(".github/workflows/ci.yml");
+    assert!(job(&text, "check").contains("tool: cargo-nextest@"));
+}

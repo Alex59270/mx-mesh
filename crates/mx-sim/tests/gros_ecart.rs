@@ -200,19 +200,40 @@ fn catch_up_through_bursts(
     None
 }
 
+fn independent_operations_arrive_through_the_bursts(seed: u64) {
+    let obs_s = catch_up_through_bursts(seed, obs, 40_000);
+    println!("S2 graine {seed} : obs {obs_s:?} s");
+    assert!(
+        obs_s.is_some(),
+        "obs, graine {seed} : pas toutes reçues en 40 000 s"
+    );
+}
+
+fn chained_operations_arrive_through_the_bursts(seed: u64) {
+    let chain_s = catch_up_through_bursts(seed, |i| state(i, 1), 80_000);
+    println!("S2 graine {seed} : state d'une entité {chain_s:?} s");
+    assert!(
+        chain_s.is_some(),
+        "state, graine {seed} : pas toutes reçues en 80 000 s"
+    );
+}
+
 #[test]
-fn two_thousand_operations_on_one_side_arrive_through_the_bursts_of_s2() {
-    for seed in [1, 2] {
-        let obs_s = catch_up_through_bursts(seed, obs, 40_000);
-        let chain_s = catch_up_through_bursts(seed, |i| state(i, 1), 80_000);
-        println!("S2 graine {seed} : obs {obs_s:?} s, state d'une entité {chain_s:?} s");
-        assert!(
-            obs_s.is_some(),
-            "obs, graine {seed} : pas toutes reçues en 40 000 s"
-        );
-        assert!(
-            chain_s.is_some(),
-            "state, graine {seed} : pas toutes reçues en 80 000 s"
-        );
-    }
+fn two_thousand_independent_operations_arrive_through_the_bursts_of_s2_seed_1() {
+    independent_operations_arrive_through_the_bursts(1);
+}
+
+#[test]
+fn two_thousand_independent_operations_arrive_through_the_bursts_of_s2_seed_2() {
+    independent_operations_arrive_through_the_bursts(2);
+}
+
+#[test]
+fn two_thousand_chained_operations_arrive_through_the_bursts_of_s2_seed_1() {
+    chained_operations_arrive_through_the_bursts(1);
+}
+
+#[test]
+fn two_thousand_chained_operations_arrive_through_the_bursts_of_s2_seed_2() {
+    chained_operations_arrive_through_the_bursts(2);
 }

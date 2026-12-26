@@ -2,8 +2,11 @@
 //! lecture, reproductibilité par graine, perte observée, et effet du plafond de messages de
 //! réconciliation par `Tick`, convergence sur les douze graines.
 
+mod common;
+
 use std::num::NonZeroUsize;
 
+use common::each_seed;
 use mx_sim::scenario::{Outcome, Scenario};
 
 const S1: &str = include_str!("../scenarios/S1-partition-10m-1kbps.toml");
@@ -62,8 +65,8 @@ fn the_loss_of_s2_channels_averages_thirty_percent() {
     .replace("duration_ms = 7_200_000", "duration_ms = 3_600_000");
     let scenario = read(&steady);
     let (mut lost, mut offered) = (0_u64, 0_u64);
-    for &seed in scenario.seeds().iter().take(6) {
-        let outcome = scenario.run(seed).expect("exécution").outcome;
+    let seeds = scenario.seeds().get(..6).expect("six graines");
+    for outcome in each_seed(seeds, |seed| scenario.run(seed).expect("exécution").outcome) {
         let sender = outcome
             .nodes
             .iter()
@@ -108,8 +111,10 @@ fn converges_on_every_seed(text: &str, max_median_ms: u64, max_median_bytes: u64
     assert_eq!(seeds.len(), 12);
     let mut times = Vec::with_capacity(seeds.len());
     let mut bytes = Vec::with_capacity(seeds.len());
-    for seed in seeds {
-        let outcome = scenario.run(seed).expect("exécution").outcome;
+    let outcomes = each_seed(&seeds, |seed| {
+        scenario.run(seed).expect("exécution").outcome
+    });
+    for (seed, outcome) in seeds.into_iter().zip(outcomes) {
         assert!(outcome.converged(), "graine {seed} : {outcome:?}");
         let converged = outcome.t_converge.expect("convergé");
         let drops: u64 = outcome

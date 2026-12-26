@@ -26,7 +26,9 @@ for name in $packages; do
     set -- "$@" --package "$name"
 done
 if [ -n "$shard" ]; then
-    set -- "$@" --shard "$shard"
+    set -- "$@" --shard "$shard" --sharding round-robin
 fi
 
+# Recompiler est l'essentiel du coût d'un mutant, et les informations de débogage n'y servent pas.
+export CARGO_PROFILE_DEV_DEBUG=none
 cargo mutants --in-diff "$diff_file" "$@"
