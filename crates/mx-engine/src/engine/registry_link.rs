@@ -2,7 +2,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mx_core::{Millis, UnixMillis};
-use mx_crypto::{envelope_digest, EnvelopeDigest};
+use mx_crypto::envelope_digest;
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store};
 use mx_registry::RegistryFingerprint;
 
@@ -45,8 +45,7 @@ struct QueuedBody {
 
 impl QueuedBody {
     fn of(body: &[u8]) -> Self {
-        let digest: &EnvelopeDigest = &envelope_digest(body);
-        let [a, b, c, d, e, f, g, h, ..] = *digest.as_bytes();
+        let [a, b, c, d, e, f, g, h, ..] = *envelope_digest(body).as_bytes();
         Self {
             len: body.len(),
             digest: u64::from_le_bytes([a, b, c, d, e, f, g, h]),
