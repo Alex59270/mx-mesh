@@ -1,7 +1,7 @@
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
-use mx_core::{Millis, OpId, Priority, UnixMillis, VerifiedOp};
+use mx_core::{Hlc, Millis, OpId, Priority, UnixMillis, VerifiedOp};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, Outgoing, ReconcileError, Reconciler, Scheduler, Signer, Store,
     SyncMessage,
@@ -494,7 +494,7 @@ impl<
                 held.push(op);
             }
         }
-        held.sort_by_key(|op| (op.op().hlc(), op.id()));
+        let held = topo_sort_ops(held);
         let mut urgent = BTreeSet::new();
         for op in held.iter().rev() {
             if op.op().priority() != Priority::Routine || urgent.contains(&op.id()) {
@@ -596,6 +596,53 @@ impl<
     }
 }
 
+fn topo_sort_ops(held: Vec<VerifiedOp>) -> Vec<VerifiedOp> {
+    let mut ops: BTreeMap<OpId, VerifiedOp> = BTreeMap::new();
+    for op in held {
+        ops.entry(op.id()).or_insert(op);
+    }
+    let mut in_degree: BTreeMap<OpId, usize> = BTreeMap::new();
+    let mut children: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
+    for (&id, op) in &ops {
+        let mut degree = 0_usize;
+        for parent in op.op().parents() {
+            if *parent != id && ops.contains_key(parent) {
+                children.entry(*parent).or_default().push(id);
+                degree = degree.saturating_add(1);
+            }
+        }
+        in_degree.insert(id, degree);
+    }
+    let mut ready: BTreeSet<(Hlc, OpId)> = BTreeSet::new();
+    for (&id, &degree) in &in_degree {
+        if degree == 0 {
+            if let Some(op) = ops.get(&id) {
+                ready.insert((op.op().hlc(), id));
+            }
+        }
+    }
+    let mut ordered = Vec::with_capacity(ops.len());
+    while let Some((_, id)) = ready.pop_first() {
+        if let Some(op) = ops.remove(&id) {
+            ordered.push(op);
+        }
+        if let Some(kids) = children.remove(&id) {
+            for kid in kids {
+                if let Some(degree) = in_degree.get_mut(&kid) {
+                    *degree = degree.saturating_sub(1);
+                    if *degree == 0 {
+                        if let Some(op) = ops.get(&kid) {
+                            ready.insert((op.op().hlc(), kid));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ordered.extend(ops.into_values());
+    ordered
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,5 +685,60 @@ mod tests {
         syncs.keep_cut(LINK, kept);
         syncs.new_window();
         assert!(syncs.take_cut(LINK).is_empty());
+    }
+
+    fn fake_op(id_byte: u8, hlc: u64, parents: &[u8]) -> VerifiedOp {
+        let entity: mx_core::EntityName = "/t1/c42/state/track/a".parse().expect("nom valide");
+        let mut parent_ids: Vec<OpId> = parents.iter().map(|b| OpId([*b; 32])).collect();
+        parent_ids.sort();
+        let op = mx_core::Operation::new(
+            entity,
+            parent_ids,
+            Hlc::from_raw(hlc),
+            mx_core::PublicKey([9; 32]),
+            Priority::Routine,
+            alloc::vec![],
+        )
+        .expect("opération valide");
+        VerifiedOp::assume_verified(
+            OpId([id_byte; 32]),
+            op,
+            mx_core::Attestation::Unit(mx_core::Signature([0; 64])),
+        )
+    }
+
+    fn ids_of(ops: &[VerifiedOp]) -> Vec<u8> {
+        ops.iter().map(|op| op.id().0[0]).collect()
+    }
+
+    #[test]
+    fn topo_sort_handles_empty_and_single_operation() {
+        assert!(topo_sort_ops(Vec::new()).is_empty());
+        let one = alloc::vec![fake_op(1, 50, &[])];
+        assert_eq!(ids_of(&topo_sort_ops(one)), alloc::vec![1]);
+    }
+
+    #[test]
+    fn topo_sort_places_parents_before_children_even_with_inverted_hlcs() {
+        let grandparent = fake_op(1, 300, &[]);
+        let parent = fake_op(2, 200, &[1]);
+        let child = fake_op(3, 100, &[2]);
+        let sorted = topo_sort_ops(alloc::vec![child, parent, grandparent]);
+        assert_eq!(ids_of(&sorted), alloc::vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn topo_sort_orders_diamond_and_breaks_ties_deterministically_by_hlc_then_id() {
+        let root = fake_op(1, 500, &[]);
+        let left = fake_op(3, 200, &[1]);
+        let right = fake_op(2, 200, &[1]);
+        let leaf = fake_op(4, 100, &[2, 3]);
+        let external = fake_op(5, 50, &[99]);
+        let sorted = topo_sort_ops(alloc::vec![leaf, left, right, root, external]);
+        assert_eq!(
+            ids_of(&sorted),
+            alloc::vec![5, 1, 2, 3, 4],
+            "parent absent ignoré (5 d'abord), puis racine 1, tie-break id 2 < 3 à HLC égal, enfin feuille 4"
+        );
     }
 }
