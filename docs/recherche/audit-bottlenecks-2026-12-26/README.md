@@ -30,9 +30,10 @@ Suite à cet audit et au débat, les points suivants ont déjà été tranchés,
 au 2026-12-26 :
 
 - **Décisions actées** : **D-194** (contrat classe 0 : 1 copie interne, moteur ≤ 450 Ko avec vraie
-  signature, `ed25519/fast` gardé jusqu'à `#283`, 32 Ko pile réservés / pic ≤ 24 Ko) et **D-195**
+  signature, `ed25519/fast` gardé jusqu'à `#283`, 32 Ko pile réservés / pic ≤ 24 Ko), **D-195**
   (propagation `_mx` sur liens stables par relais + `05` périodique corrigé ; relais `Flash`
-  réglable par lien, éteint par défaut).
+  réglable par lien, éteint par défaut), et **D-196 à D-199** (cadrage T8 : `mx-transport-udp`,
+  `mx-crypto-link`, `budget_mx_utile` / 1 232 o IP, `mx-transport-zenoh` + job CI séparé).
 - **Déjà livrés sur `main`** : `#443` (PR `#450`, accusés de garde compacts), `#446` (PR `#451`,
   tri par tas unique), `#459` (PR `#464`, purge `mx-crdt` par `reached`, streaming `key_covered`,
   suppression cellules vides), `#460` (PR `#465`, clé canonique `y < p` sans recompression).

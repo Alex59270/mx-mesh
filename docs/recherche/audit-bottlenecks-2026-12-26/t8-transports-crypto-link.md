@@ -1,8 +1,9 @@
 # Fiche T8 : transports réels (`udp`, `zenoh`) et chiffrement de lien (`mx-crypto-link`)
 
-> **Date** : 2026-12-26. **À lire** : au cadrage `/grill-with-docs` de la **Tranche 8**.
-> **Portée** : constats vérifiés et arbitrages à trancher ; **ne décide rien** (`docs/DECISIONS.md`
-> fait foi).
+> **Date** : 2026-12-26. **À lire** : à l'implémentation et la relecture de la **Tranche 8**
+> (le cadrage T8 a été acté dans **D-196 à D-199** ; cette fiche conserve le tableau des falaises
+> MTU et la liste des points de vigilance à contrôler en code et en mesure).
+> **Portée** : constats vérifiés ; **ne décide rien** (`docs/DECISIONS.md` fait foi).
 
 ## 1. Falaises MTU et propagation de `budget_mx_utile`
 
