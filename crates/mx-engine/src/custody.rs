@@ -133,6 +133,14 @@ impl<C: CustodyPolicy> CustodyState<C> {
         }
     }
 
+    pub(crate) fn pending_ack_links(&self) -> impl Iterator<Item = LinkId> + '_ {
+        self.pending.keys().copied()
+    }
+
+    pub(crate) fn drop_pending_acks_for_link(&mut self, link: LinkId) {
+        self.pending.remove(&link);
+    }
+
     pub(crate) fn queue_ack(
         &mut self,
         link: LinkId,
@@ -171,6 +179,16 @@ mod tests {
     fn ack_batch_keeps_the_highest_priority_and_flushes_at_five_prefixes() {
         let link = LinkId(1);
         let mut state = CustodyState::new(StaticPolicy::unsecured());
+        assert_eq!(state.pending_ack_links().next(), None);
+        assert_eq!(
+            state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine),
+            None
+        );
+        assert_eq!(state.pending_ack_links().collect::<Vec<_>>(), vec![link]);
+        state.drop_pending_acks_for_link(LinkId(2));
+        assert_eq!(state.pending_ack_links().collect::<Vec<_>>(), vec![link]);
+        state.drop_pending_acks_for_link(link);
+        assert_eq!(state.pending_ack_links().next(), None);
         assert_eq!(
             state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine),
             None
