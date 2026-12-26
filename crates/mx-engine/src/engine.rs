@@ -2086,7 +2086,7 @@ impl<
             }
         }
         let mut fresh: Vec<OpId> = due.into_iter().filter(|id| data.contains_key(id)).collect();
-        fresh.sort_by(|left, right| {
+        mx_core::sort::sort_by(&mut fresh, |left, right| {
             let left_priority = data
                 .get(left)
                 .map_or(Priority::Routine, |entry| entry.priority);

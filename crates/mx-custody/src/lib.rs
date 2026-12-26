@@ -157,13 +157,64 @@ pub enum CustodyError {
 enum OpState {
     Active {
         author: PublicKey,
-        acked: BTreeMap<PublicKey, Hlc>,
+        acked: Acks,
         retransmit: Option<Retransmit>,
     },
     Secured {
         author: PublicKey,
-        acked: Box<[(PublicKey, Hlc)]>,
+        acked: Acks,
     },
+}
+
+/// Accusés comptés d'une opération, triés par gardien, sans place réservée : ajouter ou retirer
+/// un accusé réalloue la tranche.
+#[derive(Debug, Clone, Default)]
+struct Acks(Box<[(PublicKey, Hlc)]>);
+
+impl Acks {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn position(&self, guardian: &PublicKey) -> Result<usize, usize> {
+        self.0.binary_search_by_key(guardian, |&(key, _)| key)
+    }
+
+    fn contains(&self, guardian: &PublicKey) -> bool {
+        self.position(guardian).is_ok()
+    }
+
+    /// Un accusé répété du même gardien garde le plus petit HLC.
+    fn record(&mut self, guardian: PublicKey, hlc: Hlc) {
+        match self.position(&guardian) {
+            Ok(index) => {
+                if let Some((_, kept)) = self.0.get_mut(index) {
+                    *kept = (*kept).min(hlc);
+                }
+            }
+            Err(index) => {
+                let mut entries = core::mem::take(&mut self.0).into_vec();
+                entries.reserve_exact(1);
+                entries.insert(index, (guardian, hlc));
+                self.0 = entries.into_boxed_slice();
+            }
+        }
+    }
+
+    /// Retire l'accusé de `guardian` s'il est invalidé par `horizon` ; dit s'il l'a été.
+    fn revoke(&mut self, guardian: &PublicKey, horizon: Hlc) -> bool {
+        let revoked = self
+            .position(guardian)
+            .ok()
+            .and_then(|index| self.0.get(index))
+            .is_some_and(|&(_, hlc)| is_revoked_at(horizon, hlc));
+        if revoked {
+            let mut entries = core::mem::take(&mut self.0).into_vec();
+            entries.retain(|(key, _)| key != guardian);
+            self.0 = entries.into_boxed_slice();
+        }
+        revoked
+    }
 }
 
 fn is_revoked_at(horizon: Hlc, hlc: Hlc) -> bool {
@@ -351,7 +402,7 @@ impl CustodyPolicy for StaticPolicy {
                 op.id,
                 OpState::Active {
                     author: op.author,
-                    acked: BTreeMap::new(),
+                    acked: Acks::default(),
                     retransmit,
                 },
             );
@@ -390,38 +441,20 @@ impl CustodyPolicy for StaticPolicy {
                 if *author == guardian {
                     return;
                 }
-                acked
-                    .entry(guardian)
-                    .and_modify(|existing| *existing = (*existing).min(hlc))
-                    .or_insert(hlc);
+                acked.record(guardian, hlc);
                 if acked.len() >= required {
                     if let Some(retransmit) = retransmit.take() {
                         self.deadlines.remove(&(retransmit.due, *op));
                     }
-                    let compacted: Box<[(PublicKey, Hlc)]> =
-                        core::mem::take(acked).into_iter().collect();
                     *state = OpState::Secured {
                         author: *author,
-                        acked: compacted,
+                        acked: core::mem::take(acked),
                     };
                 }
             }
             OpState::Secured { author, acked } => {
-                if *author == guardian {
-                    return;
-                }
-                match acked.binary_search_by_key(&guardian, |&(key, _)| key) {
-                    Ok(index) => {
-                        if let Some((_, existing)) = acked.get_mut(index) {
-                            *existing = (*existing).min(hlc);
-                        }
-                    }
-                    Err(index) => {
-                        let mut updated = Vec::with_capacity(acked.len().saturating_add(1));
-                        updated.extend_from_slice(acked);
-                        updated.insert(index, (guardian, hlc));
-                        *acked = updated.into_boxed_slice();
-                    }
+                if *author != guardian {
+                    acked.record(guardian, hlc);
                 }
             }
         }
@@ -447,43 +480,23 @@ impl CustodyPolicy for StaticPolicy {
         for (&id, state) in &mut self.ops {
             match state {
                 OpState::Active { acked, .. } => {
-                    if acked
-                        .get(&key)
-                        .is_some_and(|&hlc| is_revoked_at(effective, hlc))
-                    {
-                        acked.remove(&key);
-                    }
+                    acked.revoke(&key, effective);
                 }
                 OpState::Secured { author, acked } => {
-                    let Ok(index) = acked.binary_search_by_key(&key, |&(k, _)| k) else {
-                        continue;
-                    };
-                    let Some(&(_, hlc)) = acked.get(index) else {
-                        continue;
-                    };
-                    if !is_revoked_at(effective, hlc) {
+                    if !acked.revoke(&key, effective) || acked.len() >= required {
                         continue;
                     }
-                    let remaining_len = acked.len().saturating_sub(1);
-                    if remaining_len < required {
-                        let remaining: BTreeMap<PublicKey, Hlc> =
-                            acked.iter().copied().filter(|&(k, _)| k != key).collect();
-                        let retransmit = (*author == local).then(|| {
-                            let retransmit = Retransmit::due_now(&id, config);
-                            self.deadlines.insert((retransmit.due, id));
-                            retransmit
-                        });
-                        *state = OpState::Active {
-                            author: *author,
-                            acked: remaining,
-                            retransmit,
-                        };
-                        unsecured.push(id);
-                    } else {
-                        let remaining: Box<[(PublicKey, Hlc)]> =
-                            acked.iter().copied().filter(|&(k, _)| k != key).collect();
-                        *acked = remaining;
-                    }
+                    let retransmit = (*author == local).then(|| {
+                        let retransmit = Retransmit::due_now(&id, config);
+                        self.deadlines.insert((retransmit.due, id));
+                        retransmit
+                    });
+                    *state = OpState::Active {
+                        author: *author,
+                        acked: core::mem::take(acked),
+                        retransmit,
+                    };
+                    unsecured.push(id);
                 }
             }
         }
@@ -529,7 +542,7 @@ impl CustodyPolicy for StaticPolicy {
             .copied()
             .filter(|guardian| {
                 *guardian != *author
-                    && !acked.contains_key(guardian)
+                    && !acked.contains(guardian)
                     && !self.revoked.contains_key(guardian)
                     && !self.expired.contains(guardian)
             })
@@ -557,7 +570,7 @@ impl CustodyPolicy for StaticPolicy {
             else {
                 continue;
             };
-            if *author != local || acked.contains_key(&key) {
+            if *author != local || acked.contains(&key) {
                 continue;
             }
             self.deadlines.remove(&(old_due, id));
