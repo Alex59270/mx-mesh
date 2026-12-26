@@ -269,9 +269,17 @@ pub struct EngineConfig {
     pub parents_failover_after: FailoverAfter,
     /// Nombre maximal d'entités dont l'état fusionné reste en mémoire ; `None` pour aucune borne.
     /// Une entité évincée est reconstruite depuis le journal quand on en a de nouveau besoin :
-    /// la borne ne change aucun résultat. Hors borne, le moteur retient aussi, par entité `obs`,
-    /// la dernière `obs` appliquée sans être stockée : ces entrées n'existent qu'après une
-    /// révocation.
+    /// la borne ne change pas les valeurs fusionnées. Le recalcul d'une entité hors cache
+    /// (révocation, retrait ACL) peut en revanche émettre un `Publish` ou un `Retract` à valeur
+    /// inchangée, faute d'empreinte de ce qui a été publié :
+    /// - après un redémarrage, tant que l'entité n'a pas été rechargée ;
+    /// - sans borne, aucune empreinte n'est retenue : ces émissions se répètent à chaque recalcul
+    ///   jusqu'au rechargement ;
+    /// - avec une borne, au plus `4 × capacity` empreintes sont retenues et les plus anciennes
+    ///   sont oubliées.
+    ///
+    /// Hors borne, le moteur retient aussi, par entité `obs`, la dernière `obs` appliquée sans
+    /// être stockée : ces entrées n'existent qu'après une révocation.
     pub state_cache_capacity: Option<NonZeroUsize>,
     /// Entités recalculées au plus par `Tick` après une révocation ou un retrait ACL ; `None` :
     /// le recalcul a lieu en entier dans l'événement qui abaisse l'horizon. Une entité en

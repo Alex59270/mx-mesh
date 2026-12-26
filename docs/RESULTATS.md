@@ -3367,6 +3367,10 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
 
 - 5 graines seulement (graines 1 à 5) et 62 écritures `state` (+ 20 `obs`) pour un temps d'exécution
   rapide en CI ; pas de mesure p99 sur 30 graines.
+- La part de garde ne compte que les octets `CustodyAck`, pas ceux des réémissions : elle
+  sous-estime le coût en octets de la garde.
+- Les 62 écritures `state` visent une seule entité (`/t1/c42/state/track/r1`) : rien n'est mesuré
+  avec plusieurs entités.
 - Les `Secured` sont relevés à `t_converge + 10 s` (les dernières écritures de partition peuvent
   encore recevoir leur second accusé quelques secondes après la convergence des journaux).
 - Simulation déterministe en temps virtuel (`mx-sim`), sans transport radio réel.

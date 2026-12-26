@@ -57,6 +57,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond CPU/requêtes par unité de temps à traiter en T6b | 6b |
 | L-28 | Dérive Flash (+116 Ko) et pile (+3,4 Ko) du monolithe classe 0 (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, cible ≤ 350 Ko Flash / < 16 Ko pile avant `#283` / `#342` | 6b, 7a |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
+| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -746,6 +747,19 @@ d'émission en réconciliation, héritage de priorité) doit s'appuyer sur le DA
 topologique) et jamais sur l'ordre HLC ; l'HLC reste réservé au départage LWW et à l'indexation
 par plage de réconciliation. **Statut (2026-12-26) : acceptée et documentée avant le gel
 `format-v1.0` (`#428`) ; tri topologique DAG en place dans `enqueue_sync_operations`.**
+
+## L-30 : le suivi de garde grandit sans borne (#429)
+
+**Constat.** Avec `k > 0`, `StaticPolicy::take_custody` (`crates/mx-custody/src/lib.rs`) ajoute à
+`ops` une entrée par opération `state` qu'on lui présente, et rien ne la retire : une opération
+`Secured` y reste, avec ses accusés. `CustodyState::reported`
+(`crates/mx-engine/src/custody.rs`) garde l'identifiant de chaque opération signalée `Secured`, et
+ne le retire que si la révocation d'un gardien la fait repasser sous `k`. La file `deferred` des
+réémissions reportées n'a pas de croissance propre (elle est vidée puis reconstruite sans doublon à
+chaque réémission), mais elle peut atteindre une entrée par couple (opération locale encore
+`Active`, lien). **Conséquence.** La mémoire croît avec la durée de vie du processus, et la
+révocation d'un gardien parcourt tout `ops`. L'ampleur n'est pas mesurée. **Statut (2026-12-26) :
+ouverte.**
 
 ---
 

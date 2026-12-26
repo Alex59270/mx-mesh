@@ -51,8 +51,9 @@ struct SnapshotDigest {
 }
 
 /// Empreinte d'une entité évincée et instant de sa dernière mise à jour, pour borner
-/// `evicted_digests` en LRU à `4 × capacity` (au-delà, une empreinte oubliée peut entraîner
-/// un `Publish`/`Retract` redondant, jamais d'omission).
+/// `evicted_digests` en LRU à `4 × capacity`. Sans empreinte, le recalcul d'une entité hors cache
+/// émet un `Publish`/`Retract`, redondant si la valeur n'a pas changé : entité pas chargée depuis
+/// le démarrage, capacité non bornée (aucune empreinte n'est retenue) ou empreinte oubliée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct EvictedDigest {
     digest: Option<SnapshotDigest>,

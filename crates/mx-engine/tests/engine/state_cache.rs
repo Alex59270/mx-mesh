@@ -5,7 +5,7 @@ use mx_core::{Hlc, Priority, UnixMillis};
 use mx_crdt::Mutation;
 use mx_crypto::Ed25519Signer;
 use mx_engine::{encode_envelope_frame, Action, Engine, EngineConfig, Event, LinkId, Output};
-use mx_ports::{EntityUpdate, LocalWrite, Signer};
+use mx_ports::{EntityUpdate, LocalWrite, Signer, Store};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
@@ -735,4 +735,67 @@ fn evicted_entity_noop_revocation_and_second_total_revocation_emit_no_spurious_a
     assert_eq!(first_bounded, first_unbounded);
     assert_eq!(second_bounded.actions, Vec::new());
     assert_eq!(second_bounded, second_unbounded);
+}
+
+#[test]
+fn after_a_restart_an_ineffective_revocation_republishes_unchanged_entities() {
+    // (capacité, entités au journal, `Publish` à la 2e révocation sans effet)
+    for (capacity, count, second_count) in [
+        (None, 3, 3),
+        (Some(8), 3, 0),
+        (Some(1), 4, 0),
+        (Some(1), 5, 5),
+    ] {
+        let mut store = MemStore::new();
+        let mut expected = Vec::new();
+        for index in 0..count {
+            let entity = format!("/t1/c42/state/track/{index:04}");
+            let hlc = REFERENCE_HLC + 100 + index;
+            let value = vec![u8::try_from(index).expect("petit")];
+            let op = state_at(REFERENCE_SEED, &entity, hlc, Vec::new(), value.clone());
+            store
+                .insert(verified(&op, REFERENCE_SEED))
+                .expect("insertion");
+            expected.push(Action::Publish(EntityUpdate {
+                entity: name(&entity),
+                hlc: Hlc::from_raw(hlc),
+                value,
+            }));
+        }
+        let target = signer(REFERENCE_SEED).public_key();
+        let mut config = EngineConfig::default();
+        config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
+        let mut engine = Engine::with_access(
+            store,
+            signer([0x09; 32]),
+            registry_enrolling(&[target]),
+            config,
+            mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
+        );
+        let mut revoke = |horizon: u64, hlc: u64| {
+            let op = revocation_op(&target, horizon, hlc, Vec::new());
+            let frame = encode_envelope_frame(&sealed(&op, ADMIN_SEED), 400).expect("tient");
+            engine
+                .handle(Event::FrameReceived {
+                    peer: mx_core::NodeId([0; 32]),
+                    from: LinkId(7),
+                    frame,
+                    now: host(NOW),
+                })
+                .expect("réception")
+                .actions
+        };
+
+        // Les deux horizons sont postérieurs à toutes les écritures : aucune valeur ne change.
+        let first = revoke(REFERENCE_HLC + 500, 2_000);
+        let second = revoke(REFERENCE_HLC + 400, 2_001);
+
+        assert_eq!(first, expected, "cap={capacity:?}, n={count}");
+        assert_eq!(
+            second,
+            expected[..second_count],
+            "cap={capacity:?}, n={count}"
+        );
+    }
 }
