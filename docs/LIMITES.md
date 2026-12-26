@@ -767,8 +767,11 @@ ne le retire que si la révocation d'un gardien la fait repasser sous `k`. La fi
 réémissions reportées n'a pas de croissance propre (elle est vidée puis reconstruite sans doublon à
 chaque réémission), mais elle peut atteindre une entrée par couple (opération locale encore
 `Active`, lien). **Conséquence.** La mémoire croît avec la durée de vie du processus, et la
-révocation d'un gardien parcourt tout `ops`. L'ampleur n'est pas mesurée. **Statut (2026-12-26) :
-ouverte.**
+révocation d'un gardien parcourt tout `ops`. Depuis #443 les accusés ne coûtent plus un nœud
+d'arbre par opération `Active`, mais rien n'est retiré : sur émulateur, garde active et profil de
+classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérations
+(`docs/RESULTATS.md`, #443 ; #437). La croissance dans la durée n'est pas mesurée. **Statut
+(2026-12-26) : ouverte.**
 
 ---
 

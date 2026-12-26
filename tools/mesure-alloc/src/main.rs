@@ -34,6 +34,7 @@ std::thread_local! {
     static THREAD_ALLOC_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static THREAD_ALLOC_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static THREAD_ALLOC_LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static THREAD_LIVE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 /// Compte les octets vivants et leur maximum ; délègue tout à `System`.
@@ -52,6 +53,19 @@ fn record_thread_alloc(bytes: usize) {
     let _ = THREAD_ALLOC_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
     let _ = THREAD_ALLOC_BYTES.try_with(|total| total.set(total.get().saturating_add(bytes)));
     let _ = THREAD_ALLOC_LARGEST.try_with(|largest| largest.set(largest.get().max(bytes)));
+    record_thread_live(isize::try_from(bytes).unwrap_or(isize::MAX));
+}
+
+/// Octets vivants du seul fil courant : `LIVE` mêle les tests lancés en parallèle.
+#[cfg(test)]
+fn record_thread_live(delta: isize) {
+    let _ = THREAD_LIVE.try_with(|live| live.set(live.get().saturating_add(delta)));
+}
+
+fn shrink(by: usize) {
+    LIVE.fetch_sub(by, Relaxed);
+    #[cfg(test)]
+    record_thread_live(isize::try_from(by).map_or(isize::MIN, |by| -by));
 }
 
 #[expect(
@@ -73,7 +87,7 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: `ptr` vient de `alloc` avec ce `layout`, contrat de `GlobalAlloc::dealloc`.
         unsafe { System.dealloc(ptr, layout) };
-        LIVE.fetch_sub(layout.size(), Relaxed);
+        shrink(layout.size());
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
@@ -89,7 +103,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: `ptr` et `layout` viennent d'une allocation de cet allocateur.
         let moved = unsafe { System.realloc(ptr, layout, new_size) };
         if !moved.is_null() {
-            LIVE.fetch_sub(layout.size(), Relaxed);
+            shrink(layout.size());
             grow(new_size);
         }
         moved
@@ -342,15 +356,17 @@ mod tests {
     use std::hint::black_box;
 
     use mx_core::{
-        EntityName, EntityPrefix, Hlc, OpId, Operation, Priority, PublicKey, VerifiedOp,
+        DataClass, EntityName, EntityPrefix, Hlc, Millis, NodeId, OpId, OpMeta, Operation,
+        Priority, PublicKey, VerifiedOp,
     };
     use mx_crypto::{seal_verified, Ed25519Signer};
+    use mx_custody::StaticPolicy;
     use mx_engine::{encode_envelope_frame, EngineConfig};
-    use mx_ports::{AccessPolicy, Signer};
+    use mx_ports::{AccessPolicy, CustodyPolicy, Signer};
     use mx_registry::Registry;
 
     use super::scenario::{self, Generator, Order, Workload};
-    use super::{THREAD_ALLOC_BYTES, THREAD_ALLOC_COUNT, THREAD_ALLOC_LARGEST};
+    use super::{THREAD_ALLOC_BYTES, THREAD_ALLOC_COUNT, THREAD_ALLOC_LARGEST, THREAD_LIVE};
 
     const THEATRE: &str = "t1";
     const HLC_BASE: u64 = 0x019b_76da_a800_0000;
@@ -650,6 +666,117 @@ mod tests {
                 "N={ops} : plus grand bloc {largest} o au-delà de {bound} o \
                  (VerifiedOp : {} o)",
                 size_of::<VerifiedOp>()
+            );
+        }
+    }
+
+    const LOCAL: PublicKey = PublicKey([0x01; 32]);
+    const REMOTE: PublicKey = PublicKey([0x02; 32]);
+    const GUARDIANS: [PublicKey; 3] = [
+        PublicKey([0x21; 32]),
+        PublicKey([0x22; 32]),
+        PublicKey([0x23; 32]),
+    ];
+    /// Un accusé retenu : la clé du gardien et le HLC de son accusé.
+    const ACK: usize = size_of::<(PublicKey, Hlc)>();
+
+    fn live_delta(call: impl FnOnce()) -> isize {
+        let before = THREAD_LIVE.with(std::cell::Cell::get);
+        call();
+        THREAD_LIVE.with(std::cell::Cell::get) - before
+    }
+
+    /// Politique `k = 2` avec `ops` opérations `state` de `author` sans accusé.
+    fn custody_of(ops: usize, author: PublicKey) -> (StaticPolicy, Vec<OpId>) {
+        let mut policy = StaticPolicy::new(LOCAL, GUARDIANS).expect("politique valide");
+        let entity: EntityName = "/t1/c42/state/track/a".parse().expect("nom");
+        let ids: Vec<OpId> = (0..ops).map(|i| OpId(key_seed(i))).collect();
+        for &id in &ids {
+            let meta = OpMeta {
+                id,
+                entity: entity.clone(),
+                class: DataClass::State,
+                priority: Priority::Routine,
+                hlc: Hlc::from_raw(1),
+                author,
+                encoded_len: 100,
+            };
+            policy.take_custody(&meta, &NodeId(author.0), Millis(0));
+        }
+        (policy, ids)
+    }
+
+    fn ack_all(policy: &mut StaticPolicy, ids: &[OpId], guardian: PublicKey) {
+        for id in ids {
+            policy.on_custody_ack(id, &NodeId(guardian.0), Hlc::from_raw(10));
+        }
+    }
+
+    #[test]
+    fn a_first_guard_ack_adds_only_that_ack_to_each_operation() {
+        for ops in [1_usize, 20, 200] {
+            let (mut policy, ids) = custody_of(ops, REMOTE);
+            let added = live_delta(|| ack_all(&mut policy, &ids, GUARDIANS[0]));
+            println!("N={ops} : premier accusé, {added} o ajoutés");
+            assert!(
+                ids.iter()
+                    .all(|id| policy.pending_guardians(id).len() == GUARDIANS.len() - 1),
+                "N={ops} : chaque accusé doit être retenu"
+            );
+            let bound = isize::try_from(ops * ACK).expect("petit");
+            assert!(
+                added <= bound,
+                "N={ops} : {added} o ajoutés, borne {bound} o ({ACK} o par accusé)"
+            );
+        }
+    }
+
+    /// Octets vivants ajoutés par la révocation d'un gardien qui fait repasser `ops` opérations
+    /// de `author` de « sécurisée » à un seul accusé.
+    fn added_by_revocation(ops: usize, author: PublicKey) -> isize {
+        let (mut policy, ids) = custody_of(ops, author);
+        ack_all(&mut policy, &ids, GUARDIANS[0]);
+        ack_all(&mut policy, &ids, GUARDIANS[1]);
+        assert!(ids.iter().all(|id| policy.is_secured(id)));
+        // Un premier horizon alloue la table des révocations, une fois par politique : il est
+        // posé hors mesure, sur le gardien qui n'a rien accusé.
+        let none = policy.on_guardian_revoked(&NodeId(GUARDIANS[2].0), Hlc::from_raw(0));
+        assert!(none.is_empty());
+        drop(none);
+
+        let added = live_delta(|| {
+            let unsecured = policy.on_guardian_revoked(&NodeId(GUARDIANS[0].0), Hlc::from_raw(0));
+            assert_eq!(unsecured.len(), ops);
+        });
+        // Les deux autres gardiens sont révoqués : si le second était encore attendu, son accusé
+        // aurait été oublié.
+        assert!(ids.iter().all(|id| policy.pending_guardians(id).is_empty()));
+        added
+    }
+
+    #[test]
+    fn revoking_a_guardian_adds_no_byte_to_an_operation_guarded_for_another_node() {
+        for ops in [1_usize, 20, 200] {
+            let added = added_by_revocation(ops, REMOTE);
+            println!("N={ops} : révocation, auteur distant, {added} o ajoutés");
+            // Chaque opération passe de deux accusés à un : la révocation ne fait que rendre.
+            assert!(added <= 0, "N={ops} : {added} o ajoutés, borne 0 o");
+        }
+    }
+
+    #[test]
+    fn revoking_a_guardian_adds_only_the_deadline_index_to_a_local_operation() {
+        // La réémission d'une opération locale est réarmée : une entrée (échéance, identifiant)
+        // par opération dans un arbre B, dont un nœud peut n'être rempli qu'à 5 places sur 11.
+        // Accusé rendu déduit, deux entrées par opération et seize de marge la couvrent.
+        let entry = size_of::<(Millis, OpId)>();
+        for ops in [1_usize, 20, 200] {
+            let added = added_by_revocation(ops, LOCAL);
+            println!("N={ops} : révocation, auteur local, {added} o ajoutés");
+            let bound = isize::try_from(ops * 2 * entry + 16 * entry).expect("petit");
+            assert!(
+                added <= bound,
+                "N={ops} : {added} o ajoutés, borne {bound} o"
             );
         }
     }

@@ -12,7 +12,9 @@ use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use cortex_m_rt::entry;
-use mcu_core::{run_class_0, CorpusReader, Phase, Probe};
+#[cfg(not(feature = "garde"))]
+use mcu_core::run_class_0;
+use mcu_core::{CorpusReader, Phase, Probe};
 
 use crate::uart::Uart0;
 
@@ -126,6 +128,9 @@ fn main() -> ! {
     };
 
     let mut probe = McuProbe;
+    #[cfg(feature = "garde")]
+    run_garde(&reader, &mut probe, &mut uart);
+    #[cfg(not(feature = "garde"))]
     match run_class_0(&reader, &mut probe) {
         Ok(report) => {
             let wm = stack::measure_watermark();
@@ -167,6 +172,23 @@ fn main() -> ! {
     }
     let _ = writeln!(uart, "END_BENCH");
     halt_forever();
+}
+
+/// Scénario de garde active aux dimensions du corpus ; ses trames ne servent pas.
+#[cfg(feature = "garde")]
+fn run_garde(reader: &CorpusReader<'_>, probe: &mut McuProbe, uart: &mut Uart0) {
+    let header = reader.header();
+    let entities = usize::try_from(header.entities).unwrap_or(usize::MAX);
+    let writes = usize::try_from(header.op_count).unwrap_or(usize::MAX);
+    let outcome = mcu_core::garde::run_custody(entities, writes, probe);
+    let wm = stack::measure_watermark();
+    let _ = writeln!(
+        uart,
+        "RESULT status={} stack_used={} stack_overflow={} {outcome:?}",
+        if outcome.is_ok() { "ok" } else { "run_error" },
+        wm.used_bytes,
+        wm.overflowed
+    );
 }
 
 #[panic_handler]

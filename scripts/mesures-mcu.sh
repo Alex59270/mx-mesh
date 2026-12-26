@@ -9,6 +9,7 @@
 #   MX_HEAP_BYTES (229376), MX_RENODE_IMAGE (antmicro/renode:latest),
 #   MX_RENODE_BIN (vide : Docker ; sinon Renode de l'hôte, hors Docker, POSIX seulement),
 #   MX_SANS (vide ; ligne de base seulement : "sha2", "icf" ou "sha2,icf" retire ces réglages),
+#   MX_FEATURES (vide ; "garde" : scénario de garde active à la place de la passe classe 0),
 #   CARGO_TARGET_DIR (dossier de construction de mcu-gen et du firmware).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -41,6 +42,7 @@ heap_bytes="${MX_HEAP_BYTES:-229376}"
 renode_image="${MX_RENODE_IMAGE:-antmicro/renode:latest}"
 renode_bin="${MX_RENODE_BIN:-}"
 sans="${MX_SANS:-}"
+features="${MX_FEATURES:-}"
 cases="${MX_CASES:-8x20 11x20 12x20 13x20 64x1 64x20 256x1 256x20}"
 
 host_target="$root/tools/mesure-mcu/target"
@@ -84,7 +86,7 @@ fi
 
 {
     echo "## Mesure classe 0 sur émulateur Renode nRF52840 (Cortex-M4F, 1 Mo Flash, 256 Ko RAM)"
-    echo "seed=$seed heap_bytes=$heap_bytes image=${renode_bin:-$renode_image} commit=${MX_COMMIT:-arbre courant} sans=$sans"
+    echo "seed=$seed heap_bytes=$heap_bytes image=${renode_bin:-$renode_image} commit=${MX_COMMIT:-arbre courant} sans=$sans features=$features"
     echo ""
 } > "$summary"
 
@@ -111,7 +113,7 @@ for case_spec in $cases; do
         cd tools/mesure-mcu/firmware
         case ",$sans," in *,sha2,*) export RUSTFLAGS="" ;; esac
         MX_CORPUS_PATH="$corpus_path" MX_HEAP_BYTES="$heap_bytes" \
-            cargo build --release --target thumbv7em-none-eabihf
+            cargo build --release --target thumbv7em-none-eabihf --features "$features"
     ) >"$build_log" 2>&1; then
         if grep -qE "region .FLASH.:? overflowed" "$build_log"; then
             overflow="$(sed -n "s/.*region .FLASH.:\{0,1\} overflowed by \([0-9]*\) bytes.*/\1/p" "$build_log" | head -n 1)"
