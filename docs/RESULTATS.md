@@ -3936,9 +3936,9 @@ d'émulateur, pas de carte.** Avant : `523e21a` (le harnais sur les crates de `0
 `580889b`.
 
 Pic de pile trame par trame (`MX_FEATURES=profondeur`, signature Ed25519 réelle) : la pile est
-repeinte avant chaque trame, remise à un moteur de classe 0 presque vide, puis quatre `Tick`.
-160 cas par tête : chaque type de trame, seul et en composite, tableaux et maps à 2, 4, 7 et 32 niveaux ;
-trame hostile de 32 o ; réponse de parents valide ; opérations `state` et registre signées.
+repeinte avant chaque trame, remise à un moteur de classe 0 presque vide, puis quatre `Tick`. 160
+cas par tête : chaque type de trame, seul et en composite, tableaux et maps à 2, 4, 7 et 32 niveaux
+; trame hostile de 32 o ; réponse de parents valide ; opérations `state` et registre signées.
 
 | pic de pile (o) | avant | après |
 |---|---:|---:|
@@ -3951,8 +3951,8 @@ trame hostile de 32 o ; réponse de parents valide ; opérations `state` et regi
 | maximum des 160 cas | 29 664 | 19 740 |
 
 La passe de classe 0 (`12×20`, `CountingSigner`, sans trame hostile) reste à 20 060 o avant et
-après. Le pic est sous les 24 Ko de D-194, trame hostile comprise ; avant correction, il les dépassait de
-plus de 5 Ko.
+après. Le pic est sous les 24 Ko de D-194, trame hostile comprise ; avant correction, il les
+dépassait de plus de 5 Ko.
 
 | Flash en classe 0 (`12×20`, o) | `0aec3ec` | `580889b` | écart |
 |---|---:|---:|---:|
