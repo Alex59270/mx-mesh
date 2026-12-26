@@ -27,6 +27,8 @@ pub(super) struct RawScenario {
     #[serde(default)]
     pub(super) engine: RawEngine,
     pub(super) custody: Option<RawCustody>,
+    #[serde(default)]
+    pub(super) channels: Vec<RawChannel>,
     pub(super) nodes: Vec<RawNode>,
     #[serde(default)]
     pub(super) links: Vec<RawLink>,
@@ -51,6 +53,23 @@ pub(super) struct RawCustody {
     pub(super) k: u32,
     pub(super) retransmit_after_ms: Option<u64>,
     pub(super) retransmit_max_ms: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RawChannel {
+    pub(super) name: String,
+    pub(super) preset: RawPreset,
+    pub(super) hop_limit: Option<u8>,
+    #[serde(default)]
+    pub(super) encryption_o: usize,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RawPreset {
+    ShortFast,
+    LongFast,
 }
 
 #[derive(Debug, Deserialize)]

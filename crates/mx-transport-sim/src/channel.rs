@@ -16,6 +16,10 @@ pub enum ChannelError {
     NoRate,
     #[error("la charge concurrente n'est pas simulée sur un canal partagé")]
     CrossTraffic,
+    #[error("le débit d'un lien radio est celui de son préréglage")]
+    RateOnRadio,
+    #[error("le lien n'a pas le réglage radio du canal")]
+    OtherRadio,
 }
 
 /// Début d'une émission sur le canal.
@@ -102,11 +106,37 @@ impl LinkProfile {
     pub fn check_shared(&self) -> Result<(), ChannelError> {
         shareable(self.rate_bps.is_some(), self.cross.is_some())
     }
+
+    /// Vérifie qu'un lien de ce profil peut rejoindre un canal radio LoRa, qui lui donnera son
+    /// réglage.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::RateOnRadio`] avec un débit, [`ChannelError::CrossTraffic`] avec une
+    /// charge concurrente.
+    pub fn check_radio(&self) -> Result<(), ChannelError> {
+        radio_ready(self.rate_bps.is_some(), self.cross.is_some())
+    }
+}
+
+/// Rang d'un nœud au tourniquet après que `last` a émis : le plus petit est servi d'abord.
+pub(crate) fn turn(last: Option<Station>, station: Station) -> (bool, Station) {
+    (last.is_some_and(|last| station <= last), station)
 }
 
 fn shareable(rated: bool, cross: bool) -> Result<(), ChannelError> {
     if !rated {
         return Err(ChannelError::NoRate);
+    }
+    if cross {
+        return Err(ChannelError::CrossTraffic);
+    }
+    Ok(())
+}
+
+pub(crate) fn radio_ready(rated: bool, cross: bool) -> Result<(), ChannelError> {
+    if rated {
+        return Err(ChannelError::RateOnRadio);
     }
     if cross {
         return Err(ChannelError::CrossTraffic);
@@ -172,8 +202,7 @@ impl Channel {
             })
             .min_by_key(|(_, (station, link))| {
                 (
-                    last.is_some_and(|last| *station <= last),
-                    *station,
+                    turn(last, *station),
                     link.waiting.front().map(|held| held.order),
                 )
             })?;
@@ -198,7 +227,13 @@ impl Channel {
 }
 
 impl SimLink {
-    fn wait(&mut self, now: Millis, order: u64, frame: Frame, rng: &mut impl Random) -> Sent {
+    pub(crate) fn wait(
+        &mut self,
+        now: Millis,
+        order: u64,
+        frame: Frame,
+        rng: &mut impl Random,
+    ) -> Sent {
         let draw = self.loss_draw(rng);
         let len = frame.bytes.len();
         let arrival = u128::from(now.0).saturating_mul(self.scale);

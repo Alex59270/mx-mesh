@@ -2,10 +2,10 @@
 //!
 //! `cargo run --release -p mx-sim --example mesures_canal`. Variables : `MX_SEEDS` (30).
 
+#[path = "util/graines.rs"]
+mod graines;
 #[path = "util/quantiles.rs"]
 mod quantiles;
-
-use std::thread;
 
 use mx_sim::scenario::{Outcome, Scenario};
 use mx_sim::TraceEntry;
@@ -55,16 +55,7 @@ fn main() {
         .unwrap_or(30);
     for text in [SEPARATE, SHARED] {
         let scenario = Scenario::parse(text).expect("valide");
-        let rows: Vec<Row> = thread::scope(|scope| {
-            let scenario = &scenario;
-            let handles: Vec<_> = (1..=seeds)
-                .map(|seed| scope.spawn(move || run(scenario, seed)))
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().expect("graine exécutée"))
-                .collect()
-        });
+        let rows = graines::map(seeds, |seed| run(&scenario, seed));
         println!("## {}", scenario.name());
         line("t_converge_ms", &rows, |row| {
             row.outcome.t_converge.map(|at| at.0)

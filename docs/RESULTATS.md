@@ -3898,7 +3898,87 @@ Limites :
   envoyée sur 3 liens occupe 3 fois le canal.
 - Ni collisions, ni préambule, ni en-têtes de la couche radio.
 - Le partage change l'instant des émissions, donc les trames que les rafales de perte touchent :
-  les deux colonnes ne se comparent pas graine à graine. La baisse du p99 de `t_converge` n'a pas
-  été expliquée.
+  les deux colonnes ne se comparent pas graine à graine.
+- **30 graines ne suffisent pas à comparer les `t_converge`** : la baisse du p99 ci-dessus est un
+  effet d'échantillon, et le doublement de la médiane est surestimé (tableau suivant).
 - Occupation moyenne du canal : environ 9 % sur la durée (calculé : médiane des octets × 8 /
   9 600 / 1 800 s).
+
+Mêmes scénarios sur les graines 1 à 1 000 (#485), toutes convergées :
+
+| `t_converge` (s) | liens séparés | canal partagé |
+|---|---:|---:|
+| médiane / p99 | 97 / 527 | 126 / 531 |
+
+La médiane monte de 29 s (×1,3) sur le canal partagé, intervalle à 95 % de +24 à +35 s. Au p99,
+aucune différence n'est détectable : écart de +4 s, intervalle à 95 % de −72 à +75 s (intervalles
+par rééchantillonnage, 10 000 tirages avec remise dans chaque série).
+
+```sh
+MX_SEEDS=1000 cargo run --release -p mx-sim --example mesures_canal
+```
+
+## Profils Meshtastic ShortFast et LongFast (#485, 2026-12-26)
+
+Graines 1 à 30 (`mx-sim`, temps simulé), p99 = maximum. Radio LoRa partagée : temps d'antenne de la
+formule de Semtech (250 kHz, préambule de 16 symboles, codage 4/5, 22 o ajoutés par paquet), quota
+de 10 % par heure glissante, une rediffusion par saut et 3 sauts au plus, budget de 233 o, sans
+chiffrement. Paramètres lus le 2026-12-26 sur `meshtastic.org/docs` : « Radio Settings »
+(préréglages), « LoRa Config » (quota, sauts), « Mesh Broadcast Algorithm » (en-tête de 16 o,
+préambule, rediffusion). Mesure d'acceptation, pas une campagne (D-201).
+
+**Les deux colonnes ne portent pas la même charge** : `meshtastic-longfast` est allégé (10 écritures
+au lieu de 82, réconciliation toutes les 5 min au lieu de 30 s).
+
+| métrique, médiane / p99 | ShortFast | LongFast allégé |
+|---|---:|---:|
+| durée simulée | 30 min | 3 h |
+| graines convergées | 30/30 | 30/30 |
+| `t_converge` depuis la réunion (s) | 257 / 891 | 1 248 / 4 471 |
+| occupation du canal sur la durée (%) | 25,4 / 33,7 | 15,2 / 16,4 |
+| heure de pointe, % du quota : `admin` | 19 / 25 | 32 / 38 |
+| `relais` | 41 / 60 | 68 / 76 |
+| `a` | 38 / 52 | 63 / 71 |
+| `c` | 29 / 36 | 49 / 58 |
+| paquets émis, tous nœuds | 5 374 / 6 429 | 2 326 / 2 497 |
+| dont répétitions | 2 394 / 2 683 | 1 007 / 1 088 |
+| trames refusées par une file | 0 / 0 | 0 / 0 |
+
+```sh
+cargo run --release -p mx-sim --example mesures_meshtastic
+```
+
+**Référence à 1 200 o, sur un autre lien.** Un paquet Meshtastic ne porte que 233 o : aucune trame
+de 1 200 o n'est simulée sur un profil radio. La référence rejoue la même charge, les mêmes pertes
+et les mêmes réglages que chaque scénario sur des **liens ordinaires à 9 600 bit/s par sens**,
+indépendants (ni canal partagé, ni quota, ni rediffusion), avec un budget de trame de 1 200 o ;
+c'est la cible des drones et des passerelles sous Linux. Elle diffère donc par le lien autant que
+par le budget : l'écart ne mesure pas le seul effet de la taille des trames. Même commande, qui
+l'affiche après chaque profil.
+
+| médiane / p99 | ShortFast, 233 o | référence, 1 200 o | LongFast allégé, 233 o | référence, 1 200 o |
+|---|---:|---:|---:|---:|
+| graines convergées | 30/30 | 30/30 | 30/30 | 30/30 |
+| `t_converge` (s) | 257 / 891 | 77 / 215 | 1 248 / 4 471 | 601 / 1 507 |
+| trames émises | 2 991 / 3 810 | 2 379 / 2 630 | 1 343 / 1 423 | 1 175 / 1 242 |
+| octets émis | 214 675 / 307 279 | 200 642 / 244 256 | 53 644 / 58 874 | 98 601 / 110 733 |
+| plus longue trame (o) | 233 / 233 | 1 200 / 1 200 | 226 / 231 | 608 / 1 042 |
+| trames refusées par une file | 0 / 0 | 2 / 16 | 0 / 0 | 0 / 0 |
+
+Les trames et les octets sont ceux que les moteurs remettent aux liens, sans les répétitions des
+voisins. En LongFast allégé la référence émet plus d'octets que la radio : la cause n'a pas été
+cherchée.
+
+- En ShortFast, la simulation de 30 min est plus courte que l'heure glissante : l'« heure de
+  pointe » est le temps d'antenne de toute l'exécution.
+- La charge de `meshtastic-shortfast` sur le préréglage LongFast n'atteint aucun accord sur les
+  graines 1 à 10, et trois nœuds sont au quota (essai non versionné : ce scénario avec
+  `preset = "long_fast"`).
+- En LongFast allégé, la réconciliation périodique continue à elle seule d'occuper de l'ordre de
+  15 % du canal après l'accord.
+
+Limites : pertes en rafales reprises de S2, non calibrées sur LoRa ; ni collisions, ni CSMA, ni
+capture ; pas de diffusion (D-206) ; ni accusé ni réémission de Meshtastic, ni routage par prochain
+saut des messages directs, qui réduirait les répétitions ; aucun trafic propre à Meshtastic ; le
+micrologiciel recalcule son quota chaque minute, le simulateur à chaque paquet ; topologie à quatre
+nœuds où presque tous s'entendent.
