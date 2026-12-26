@@ -4885,10 +4885,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **relais de `_mx`** : une opération `_mx` nouvelle, admise et insérée est mise en file sur tous
     les autres liens ouverts ; jamais une opération déjà présente, jamais vers le lien d'origine ;
   - **réparation** : l'empreinte `05` est aussi émise périodiquement sur chaque lien ouvert, à la
-    période de réconciliation ; un écart provoque l'envoi de tout `_mx` (D-171). Hors amorçage, un
-    échange à empreintes égales s'éteint de lui-même au lieu de rebondir jusqu'au plafond. Un voisin
-    encore en amorçage reçoit toujours une réponse, même à empreinte égale : elle le libère quand
-    un `05` s'est perdu ;
+    période de réconciliation ; un écart provoque l'envoi de tout `_mx` (D-171). La trame ne dit
+    pas si son émetteur est en amorçage : un nœud répond donc à une empreinte égale, mais au plus
+    une fois par lien et par période. L'échange s'éteint, et un voisin dont un `05` s'est perdu au
+    `LinkUp` est libéré par cette réponse, par le `05` périodique ou, au pire, après ses relances ;
   - le plafond de réponses `05` par lien se renouvelle au lieu de durer jusqu'au prochain `LinkUp`.
     Un écart qui ne se résorbe pas espace les renvois jusqu'à `sync_period_max` ;
   - **relais `Flash`** : les opérations `Flash` ordinaires nouvelles suivent le même chemin sur les
@@ -4899,7 +4899,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   D-181) ; relais `Flash` actif par défaut (doublons sur un maillage cyclique ou un transport déjà
   routé).
 - **Conséquences** : mx ne route toujours pas (D-053, D-144) : ni table, ni choix de chemin ;
-  l'idempotence par `OpId` (D-005) absorbe les doublons. Coût au repos : 35 o par sens et par
-  période. Le format sur le fil ne change pas. `docs/INTEGRATION.md` (réglage
-  par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de relais ») suivront avec le
-  code.
+  l'idempotence par `OpId` (D-005) absorbe les doublons. Coût au repos : 70 o au plus par sens et
+  par période (un `05` périodique et une réponse). Le format sur le fil ne change pas.
+  `docs/INTEGRATION.md` (réglage par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de
+  relais ») suivront avec le code.
