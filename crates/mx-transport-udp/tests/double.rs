@@ -132,3 +132,14 @@ fn another_send_error_makes_the_neighbor_unreachable() {
     assert_eq!(send(&mut a, 1), Err(TransportError::Unreachable));
     assert_eq!(a.stats().lost_sends, 0);
 }
+
+#[test]
+fn a_link_local_source_of_another_interface_is_not_the_neighbor() {
+    let mut a = UdpTransport::with_datagrams(MemSocket::default(), address("[fe80::2%3]:47000"), B);
+    a.datagrams_mut()
+        .deliver(address("[fe80::2%4]:47000"), &[8]);
+    a.datagrams_mut()
+        .deliver(address("[fe80::2%3]:47000"), &[7]);
+    assert_eq!(drain(&mut a), [frame(7)]);
+    assert_eq!(a.stats().foreign_datagrams, 1);
+}

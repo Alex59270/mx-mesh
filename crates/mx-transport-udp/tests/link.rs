@@ -1,6 +1,7 @@
 //! Le lien sur de vraies sockets, en boucle locale.
 
-use std::net::{SocketAddr, UdpSocket};
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,6 +13,15 @@ use mx_transport_udp::{UdpTransport, MAX_PAYLOAD};
 const A: NodeId = NodeId([0xaa; 32]);
 const B: NodeId = NodeId([0xbb; 32]);
 const DEADLINE: Duration = Duration::from_secs(5);
+
+/// Port fermé, sur une adresse de boucle propre à ce processus : le système ne peut le redonner
+/// ni à un test voisin, qui lie `127.0.0.1`, ni à une autre exécution de ce binaire.
+fn closed_port() -> SocketAddr {
+    let [_, high, middle, low] = std::process::id().to_be_bytes();
+    let loopback = Ipv4Addr::new(127, high | 0x80, middle, low);
+    let socket = UdpSocket::bind((loopback, 0)).expect("port libre");
+    socket.local_addr().expect("adresse")
+}
 
 fn socket() -> (UdpSocket, SocketAddr) {
     let socket = UdpSocket::bind("127.0.0.1:0").expect("port libre");
@@ -126,8 +136,7 @@ fn only_the_neighbor_of_the_link_is_reachable() {
 #[test]
 fn an_absent_neighbor_does_not_close_the_link() {
     let (first, first_address) = socket();
-    let (absent, absent_address) = socket();
-    drop(absent);
+    let absent_address = closed_port();
     let mut a = UdpTransport::from_socket(first, absent_address, B).expect("lien");
     for _ in 0..20 {
         assert_eq!(a.send(&Destination::Peer(B), frame(b"perdue")), Ok(()));
@@ -139,4 +148,17 @@ fn an_absent_neighbor_does_not_close_the_link() {
     a.send(&Destination::Peer(B), frame(b"arrivee"))
         .expect("envoi");
     assert_eq!(receive(&mut b), (A, frame(b"arrivee")));
+}
+
+#[test]
+fn an_unspecified_remote_address_is_refused_at_construction() {
+    for remote in ["0.0.0.0:47000", "[::]:47000", "[::ffff:0.0.0.0]:47000"] {
+        let (local, _) = socket();
+        let refused = UdpTransport::from_socket(local, remote.parse().expect("adresse"), B);
+        assert_eq!(
+            refused.map(|_| ()).map_err(|error| error.kind()),
+            Err(ErrorKind::InvalidInput),
+            "{remote}"
+        );
+    }
 }

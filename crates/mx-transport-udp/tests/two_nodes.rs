@@ -4,13 +4,22 @@
 mod node;
 
 use std::collections::BTreeSet;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use node::{AppResult, Node, Role};
 
 const DEADLINE: Duration = Duration::from_secs(20);
+
+/// Port fermé, sur une adresse de boucle propre à ce processus : le système ne peut le redonner
+/// ni à un test voisin, qui lie `127.0.0.1`, ni à une autre exécution de ce binaire.
+fn closed_port() -> SocketAddr {
+    let [_, high, middle, low] = std::process::id().to_be_bytes();
+    let loopback = Ipv4Addr::new(127, high | 0x80, middle, low);
+    let socket = UdpSocket::bind((loopback, 0)).expect("port libre");
+    socket.local_addr().expect("adresse")
+}
 
 fn socket() -> (UdpSocket, SocketAddr) {
     let socket = UdpSocket::bind("127.0.0.1:0").expect("port libre");
@@ -55,8 +64,7 @@ fn a_write_on_one_node_is_published_by_the_other_both_ways() -> AppResult<()> {
 #[test]
 fn a_node_started_before_its_neighbor_keeps_running_then_reaches_it() -> AppResult<()> {
     let (first, first_address) = socket();
-    let (absent, second_address) = socket();
-    drop(absent);
+    let second_address = closed_port();
     let mut a = Node::open(Role::A, first, second_address)?;
     for turn in 0..50 {
         a.write("/t1/c42/obs/track/a", &[turn])?;

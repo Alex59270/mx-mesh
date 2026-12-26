@@ -76,7 +76,8 @@ impl<S: std::fmt::Debug> std::fmt::Debug for UdpTransport<S> {
 
 impl UdpTransport {
     /// # Errors
-    /// L'erreur du système si `local` ne peut pas être lié ou si le mode non bloquant est refusé.
+    /// L'erreur du système si `local` ne peut pas être lié ; sinon celles de
+    /// [`UdpTransport::from_socket`].
     pub fn bind(local: SocketAddr, remote: SocketAddr, neighbor: NodeId) -> io::Result<Self> {
         Self::from_socket(UdpSocket::bind(local)?, remote, neighbor)
     }
@@ -84,12 +85,16 @@ impl UdpTransport {
     /// Prend une socket déjà liée et la passe en mode non bloquant.
     ///
     /// # Errors
-    /// L'erreur du système si le mode non bloquant est refusé.
+    /// [`ErrorKind::InvalidInput`] si l'adresse de `remote` est non spécifiée ; l'erreur du
+    /// système si le mode non bloquant est refusé.
     pub fn from_socket(
         socket: UdpSocket,
         remote: SocketAddr,
         neighbor: NodeId,
     ) -> io::Result<Self> {
+        if remote.ip().to_canonical().is_unspecified() {
+            return Err(ErrorKind::InvalidInput.into());
+        }
         socket.set_nonblocking(true)?;
         Ok(Self::with_datagrams(socket, remote, neighbor))
     }
@@ -103,7 +108,7 @@ impl UdpTransport {
 
 impl<S: Datagrams> UdpTransport<S> {
     /// Lien au-dessus d'une source de datagrammes qui ne bloque jamais ; une [`UdpSocket`] passe
-    /// par [`UdpTransport::from_socket`].
+    /// par [`UdpTransport::from_socket`]. `remote` n'est pas vérifiée.
     #[must_use]
     pub fn with_datagrams(datagrams: S, remote: SocketAddr, neighbor: NodeId) -> Self {
         Self {
@@ -130,7 +135,17 @@ impl<S: Datagrams> UdpTransport<S> {
     }
 
     fn is_from_neighbor(&self, source: SocketAddr) -> bool {
-        source.port() == self.remote.port()
+        // Une même adresse de lien local désigne une machine différente sur chaque interface.
+        let same_interface = match (source, self.remote) {
+            (SocketAddr::V6(source), SocketAddr::V6(remote))
+                if remote.ip().is_unicast_link_local() && remote.scope_id() != 0 =>
+            {
+                source.scope_id() == remote.scope_id()
+            }
+            _ => true,
+        };
+        same_interface
+            && source.port() == self.remote.port()
             && source.ip().to_canonical() == self.remote.ip().to_canonical()
     }
 }
