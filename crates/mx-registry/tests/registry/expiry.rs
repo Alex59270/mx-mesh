@@ -252,3 +252,12 @@ fn an_expiring_enrolment_of_an_administration_key_is_still_refused() {
         Err(RegistryError::AdministrationKey(ADMIN_B.public()))
     );
 }
+
+/// Le contenu est une map à un niveau : une échéance emboîtée en ouvre un second.
+#[test]
+fn a_content_nested_deeper_than_its_map_is_refused() {
+    assert_eq!(
+        refused_content(&expiring_content(&[0x03, 0x81, 0x00])),
+        RegistryError::InvalidContent(mx_core::CodecError::TooDeep)
+    );
+}

@@ -12,6 +12,9 @@ const ADD_TO: u64 = 4;
 const DROP_FROM: u64 = 5;
 const REMOVE_KEY: u64 = 6;
 
+/// Le tableau de la mutation : ses éléments sont l'étiquette et des chaînes d'octets opaques.
+const MUTATION_DEPTH: usize = 1;
+
 /// Contenu d'une opération `state`.
 ///
 /// Sur le fil : `NoOp` est un contenu vide (celui d'une fusion de têtes) ; les autres sont un
@@ -73,10 +76,14 @@ impl Mutation {
     /// [`MutationError::UnknownTag`] pour une étiquette inconnue ;
     /// [`MutationError::Shape`] pour toute autre forme.
     pub fn decode(bytes: &[u8]) -> Result<Self, MutationError> {
+        Self::decode_within(bytes, MUTATION_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, MutationError> {
         if bytes.is_empty() {
             return Ok(Self::NoOp);
         }
-        let Value::Array(items) = Value::decode(bytes)? else {
+        let Value::Array(items) = Value::decode_within(bytes, depth)? else {
             return Err(MutationError::Shape);
         };
         match <[Value; 2]>::try_from(items) {
