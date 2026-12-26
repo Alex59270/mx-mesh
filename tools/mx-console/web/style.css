@@ -1,0 +1,55 @@
+:root {
+  --page: #f9f9f9; --fond: #ffffff; --texte: #191919; --texte2: #666666;
+  --grille: #e7e7e7; --axe: #c2c2c2; --refuse: #fbb315; --perdu: #dc3c3d;
+  --c0: #257de0; --c1: #f47230; --c2: #00b894; --c3: #f2a600;
+  --c4: #ee7fac; --c5: #008a17; --c6: #6a4ce2; --c7: #ec4647;
+  color-scheme: light;
+}
+:root[data-theme="sombre"] {
+  --page: #0b0b0b; --fond: #191919; --texte: #efefef; --texte2: #9c9c9c;
+  --grille: #303030; --axe: #474747;
+  --c0: #338ced; --c1: #e76624; --c2: #00a888; --c3: #d28e05;
+  --c4: #e24d8b; --c5: #0aac23; --c6: #9887ef; --c7: #eb6263;
+  color-scheme: dark;
+}
+body { margin: 0; background: var(--page); color: var(--texte); font: 13px system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 2; background: var(--page); padding: 6px 16px;
+  border-bottom: 1px solid var(--axe); }
+header form, #lecture { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  margin: 4px 0; }
+h1 { font-size: 15px; margin: 0 8px 0 0; }
+h2 { font-size: 14px; margin: 16px 0 4px; }
+[hidden] { display: none !important; }
+#curseur { flex: 1; min-width: 160px; }
+#instant { min-width: 22ch; font-variant-numeric: tabular-nums; }
+main { padding: 0 16px 24px; }
+.note, .legende { margin: 2px 0 6px; color: var(--texte2); max-width: 100ch; }
+.legende span { margin: 0 4px 0 12px; }
+.pastille { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.marque.perdu { color: var(--perdu); }
+.marque.refuse { color: var(--refuse); }
+svg { display: block; width: 100%; background: var(--fond); }
+#trafic svg { margin-bottom: 4px; }
+svg text { fill: var(--texte); font-size: 11px; }
+svg text.secondaire { fill: var(--texte2); }
+svg text.halo { paint-order: stroke; stroke: var(--fond); stroke-width: 4px; }
+/* Un nom court (« r1 ») laisse passer un lien entre ses lettres avec un halo mince. */
+svg text.halo.nom { stroke-width: 14px; stroke-linejoin: round; }
+.grille { stroke: var(--grille); }
+.axe { stroke: var(--axe); }
+.bande { fill: var(--texte2); opacity: 0.16; }
+.courbe { fill: none; stroke-width: 2px; }
+.curseur { stroke: var(--texte); stroke-width: 1px; }
+.survol { stroke: var(--texte2); stroke-width: 1px; stroke-dasharray: 2 3; }
+text.perdu { fill: var(--perdu); }
+text.refuse { fill: var(--refuse); }
+.lien { stroke: var(--axe); stroke-width: 3px; }
+.lien.coupe { stroke: var(--texte2); stroke-dasharray: 8 7; }
+caption { text-align: left; color: var(--texte2); padding-bottom: 2px; }
+.tables { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+table { border-collapse: collapse; background: var(--fond); font-variant-numeric: tabular-nums; }
+th, td { border: 1px solid var(--grille); padding: 2px 8px; text-align: right; }
+th:first-child, td:first-child { text-align: left; }
+#bulle { position: fixed; z-index: 3; pointer-events: none; background: var(--fond);
+  border: 1px solid var(--axe); border-radius: 4px; padding: 4px 8px; white-space: pre;
+  font-variant-numeric: tabular-nums; }

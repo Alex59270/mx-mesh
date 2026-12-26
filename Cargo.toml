@@ -5,7 +5,7 @@ members = ["crates/*", "xtask"]
 # `fuzz/` exige la nightly : hors du workspace et de la CI. `tools/mesure-alloc` et
 # `tools/mesure-mcu` portent un `unsafe impl GlobalAlloc` (et du bare-metal Cortex-M), interdits
 # par `unsafe_code = "forbid"` ci-dessous (#241, #324).
-exclude = ["fuzz", "tools/mesure-alloc", "tools/mesure-mcu"]
+exclude = ["fuzz", "tools/mesure-alloc", "tools/mesure-mcu", "tools/mx-console"]
 
 [workspace.package]
 version = "0.0.1"

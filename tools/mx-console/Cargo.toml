@@ -1,0 +1,34 @@
+[package]
+name = "mx-console"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Console d'observation : relit dans le navigateur un scénario de `mx-sim`"
+
+# Hors du workspace du dépôt (comme `fuzz/`) : outil de développement, absent de la solution
+# livrée et du `Cargo.lock` racine. `scripts/ci.sh` le vérifie et lance ses tests.
+[workspace]
+
+[dependencies]
+mx-sim = { path = "../../crates/mx-sim" }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+missing_errors_doc = "warn"
+
+# Le simulateur signe et vérifie beaucoup : sans ceci, les tests en profil dev sont lents.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

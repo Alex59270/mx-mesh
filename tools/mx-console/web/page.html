@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Console d'observation mx</title>
+<link rel="icon" href="data:,">
+<style>
+/*STYLE*/
+</style>
+</head>
+<body data-etat="vide">
+<header>
+  <form id="commandes">
+    <h1>Console d'observation</h1>
+    <label>Scénario <select id="scenario"></select></label>
+    <label>Graine <input id="graine" inputmode="numeric" size="8" value="1"></label>
+    <button id="lancer">Lancer</button>
+    <span id="message" role="status"></span>
+  </form>
+  <div id="lecture" hidden>
+    <button type="button" id="jouer">Lecture</button>
+    <label>Vitesse <select id="vitesse"></select></label>
+    <input type="range" id="curseur" min="0" step="100" value="0" aria-label="Instant">
+    <output id="instant"></output>
+    <label>Période <select id="periode">
+      <option value="tout">toute la durée</option>
+      <option value="accord">jusqu'à l'accord</option>
+    </select></label>
+    <span id="periode-note" class="note"></span>
+  </div>
+</header>
+<main id="contenu" hidden>
+  <p id="resume"></p>
+  <h2>Réseau</h2>
+  <p class="note" id="intervalle-carte"></p>
+  <svg id="carte" role="img" aria-label="Carte du réseau"></svg>
+  <h2>Opérations manquantes par nœud</h2>
+  <p class="note">Une observation remplacée par une plus récente compte comme manquante tant qu'un
+  autre nœud garde l'ancienne : la courbe peut donc monter un court instant sans vrai retard.</p>
+  <p class="legende" id="legende"></p>
+  <div id="retard"></div>
+  <h2>Trafic par lien et par sens</h2>
+  <p class="note" id="note-trafic"></p>
+  <p class="legende"><span class="marque perdu">✕</span> trames perdues (canal, ou nœud en veille)
+  <span class="marque refuse">▲</span> trames refusées (file pleine)</p>
+  <div id="trafic"></div>
+  <h2>Valeurs à l'instant du curseur</h2>
+  <div class="tables">
+    <table>
+      <thead><tr><th>Nœud</th><th>Manquantes</th><th>Détenues</th></tr></thead>
+      <tbody id="table-noeuds"></tbody>
+    </table>
+    <table>
+      <caption id="intervalle"></caption>
+      <thead><tr><th>Lien</th><th>Sens</th><th>État</th><th>Octets envoyés</th><th>Perdues</th>
+      <th>Refusées</th></tr></thead>
+      <tbody id="table-liens"></tbody>
+    </table>
+  </div>
+</main>
+<div id="bulle" hidden></div>
+<script>
+/*LOGIQUE*/
+</script>
+<script>
+/*PAGE*/
+</script>
+</body>
+</html>
