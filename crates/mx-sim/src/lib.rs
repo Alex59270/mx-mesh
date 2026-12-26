@@ -1055,6 +1055,24 @@ impl Simulation {
         }
     }
 
+    /// Règle le relais `Flash` des deux extrémités de ce lien
+    /// ([`mx_engine::Engine::set_link_flash_relay`]).
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`].
+    pub fn set_flash_relay(&mut self, id: SimLinkId, relay: bool) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        for (node, link) in [(pair.a, pair.link_a), (pair.b, pair.link_b)] {
+            if let Some(held) = self.nodes.get_mut(node) {
+                on_engine!(&mut held.engine.inner, engine => {
+                    engine.set_link_flash_relay(link, relay);
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Coupe la liaison active entre `a` et `b`, écarte les trames en vol et remet `LinkDown`
     /// aux deux moteurs. Quand plusieurs liens relient la paire, c'est le premier actif.
     ///
