@@ -3731,3 +3731,63 @@ exécutions de 9 passes.
   égaux : leurs égaux sont des valeurs identiques (identifiants, préfixes, noms courts, clés,
   écarts d'horloge), et `topo_sort_ops` ne voit sous une même clé `(hlc, id)` que des copies de la
   même entrée du magasin.
+
+## Pré-T6b : forme canonique d'une clé sans recompression (#460, 2026-12-26)
+
+### Verdict
+
+**Le contrôle d'une clé publique coûte 45 % de moins** (275 686 → 152 321 instructions émulées).
+Une ouverture complète (identifiant, clé, signature) gagne **5,7 % sur émulateur**, sous les 7 à
+8 % estimés, et l'admission de classe 0 **4,4 %**. Sur PC, le contrôle passe de 8,0 à 4,3 µs ; le
+gain par ouverture, de l'ordre de 8 %, est dans la dispersion de la machine. La pile monte de 32 o.
+
+### Émulateur
+
+Chiffres d'émulateur (Renode v1.17.1, instructions comptées), pas de carte (D-158).
+`rustc 1.101.0`, `thumbv7em-none-eabihf`, hors Docker. Avant : `13ed0c8` ; après : `63d5d1d`. Un
+dossier de construction par version, ELF distincts par `md5sum`.
+
+Banc isolé (`MX_FEATURES=cle`, 16 clés, instructions par clé ; comptes exacts, une exécution) :
+
+| métrique | avant | après | écart |
+|---|---:|---:|---:|
+| contrôle de la clé | 275 686 | 152 321 | −123 365 (−44,7 %) |
+| ouverture complète | 2 163 620 | 2 040 255 | −123 365 (−5,7 %) |
+
+Moteur en classe 0, `12×20`, graines 1 à 3, `CountingSigner` (sans signature). Médiane
+[min – max] ; avec trois graines, le max tient lieu de p99.
+
+| métrique | avant | après | écart |
+|---|---:|---:|---:|
+| Admission (insns) | 674 298 664 [671 819 020 – 678 714 941] | 644 693 219 [642 213 085 – 649 109 311] | −4,4 % |
+| Trame de révocation (insns) | 2 734 804 [2 732 883 – 2 737 653] | 2 488 054 [2 486 173 – 2 490 927] | −9,0 % |
+| Révocation totale (insns) | 6 772 803 [6 646 348 – 6 849 222] | 6 526 077 [6 399 598 – 6 602 512] | −3,6 % |
+| Watermark de pile (o) | 20 292 | 20 324 | +32 |
+| Flash totale (o) | 450 312 | 450 292 | −20 |
+| Pic de tas `m_pic` (o) | 207 815 [204 447 – 207 868] | idem | 0 |
+
+```sh
+for sha in 13ed0c8 63d5d1d; do
+  export CARGO_TARGET_DIR=$PWD/target/mcu-build
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=cle MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu460/cle-$sha
+  for graine in 1 2 3; do
+    MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+      sh scripts/mesures-mcu.sh target/mesures/mcu460/$sha-g$graine
+  done
+done
+```
+
+### PC
+
+x86_64, 8 cœurs partagés (charge 2 à 4), un cœur fixé par `taskset`, 8 tours de chaque binaire en
+alternance ; chaque tour rend la médiane de 15 passes sur 64 clés. Médiane des 8 tours
+[min – max].
+
+| métrique | avant (µs) | après (µs) | écart de médiane | écarts par tour, médiane [min – max] |
+|---|---:|---:|---:|---:|
+| contrôle de la clé | 8,03 [7,50 – 9,32] | 4,35 [4,20 – 4,82] | −46 % | −44 % [−53 ; −40] |
+| ouverture complète | 47,8 [44,5 – 52,5] | 44,0 [41,1 – 51,6] | −8 % | −10 % [−15 ; +10] |
+
+Rejeu, sur chacun des deux commits :
+`taskset -c 2 cargo bench -p mx-crypto --bench cle`.
