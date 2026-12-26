@@ -144,6 +144,20 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `sync_messages_per_tick` | 16 | 4 |
 | `sync_frames_per_tick` | 64 | 16 |
 | `sync_requests_per_tick` | 64 | 16 |
+| `routine_flush_delay` | 100 ms | 100 ms |
+| `link_credit_frames` | `Some(4)` | `Some(4)` |
+
+- **Sortie d'écriture locale et contre-pression par crédit (`Event::LinkReady`, D-193)** :
+  `Event::LocalWrite` en `Flash` ou `Immediate` déclenche un vidage immédiat des liens prêts dans
+  la même sortie `Output`, dans la limite du crédit disponible. En `Routine`, il n'émet pas
+  immédiatement mais arme une échéance `routine_flush_delay` (100 ms par défaut) annoncée par
+  `Engine::next_deadline` et recalée par `confirm_wall_clock`, afin de préserver les trames
+  composites et la coalescence `obs`. Sur chaque lien, `link_credit_frames` (`Some(4)` par défaut,
+  surchargeable par `Engine::set_link_credit_frames`) plafonne les octets en vol à `n × budget` ;
+  le transport signale la fin de sérialisation ou de transmission par `Event::LinkReady { link,
+  bytes: ReleasedBytes, now }`, qui recharge le crédit et libère les trames suivantes depuis
+  `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
+  place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
@@ -369,9 +383,9 @@ node.run().await?; // jusqu'à node.shutdown()
 
 ### Horloge de l'hôte et `Action::ClockFault` (D-182, D-185, D-187)
 
-Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `Tick`) porte un `HostTime` : le
-temps Unix et le temps monotone, lus ensemble au même instant. Le moteur compare l'un à l'autre à
-chaque événement, avant de dater quoi que ce soit.
+Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkReady`, `Tick`) porte un
+`HostTime` : le temps Unix et le temps monotone, lus ensemble au même instant. Le moteur compare
+l'un à l'autre à chaque événement, avant de dater quoi que ce soit.
 
 Le temps monotone doit **continuer pendant la veille** : sous Linux `CLOCK_BOOTTIME`, pas
 `CLOCK_MONOTONIC`. Sinon une veille d'une heure ressemble à un saut d'une heure de l'horloge

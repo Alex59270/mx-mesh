@@ -58,6 +58,11 @@ pub struct LinkId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameBudget(pub usize);
 
+/// Octets libérés sur un lien lorsqu'une trame achève sa sérialisation ou sa transmission,
+/// portés par [`Event::LinkReady`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReleasedBytes(pub usize);
+
 /// Budget de trame par défaut : 200 o.
 pub const DEFAULT_FRAME_BUDGET: FrameBudget = FrameBudget(200);
 
@@ -113,6 +118,17 @@ pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new
 
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
 pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
+
+/// Délai par défaut avant l'envoi d'une écriture locale `Routine`, pour laisser le temps de
+/// regrouper plusieurs opérations ou coalescer les `obs` (100 ms).
+pub const DEFAULT_ROUTINE_FLUSH_DELAY: Millis = Millis(100);
+
+/// Crédit d'octets en vol par défaut sur un lien, exprimé en nombre de trames du budget du
+/// lien : 4 trames (`4 × budget` octets).
+pub const DEFAULT_LINK_CREDIT_FRAMES: NonZeroUsize = match NonZeroUsize::new(4) {
+    Some(frames) => frames,
+    None => NonZeroUsize::MIN,
+};
 
 /// Plafond de la période d'un lien dont les réconciliations restent vaines (une heure).
 pub const DEFAULT_SYNC_PERIOD_MAX: Millis = Millis(3_600_000);
@@ -318,6 +334,16 @@ pub struct EngineConfig {
     /// de `Tick`. Les suivants sont écartés et redemandés par la réconciliation suivante, dont la
     /// période n'est pas allongée.
     pub sync_requests_per_tick: NonZeroUsize,
+    /// Délai de regroupement avant l'envoi d'une écriture locale `Routine` :
+    /// [`Engine::next_deadline`] annonce `now + routine_flush_delay` dès qu'une écriture `Routine`
+    /// est mise en file sur au moins un lien prêt (hors amorçage) ; `Flash` et `Immediate`
+    /// déclenchent un vidage immédiat dans la sortie de `Event::LocalWrite`, dans la limite du
+    /// crédit disponible sur chaque lien.
+    pub routine_flush_delay: Millis,
+    /// Crédit d'octets en vol autorisé par lien, en nombre de trames du budget du lien (`Some(n)`
+    /// = `n × budget` octets ; `None` = sans limite, pour un transport qui n'émet pas
+    /// [`Event::LinkReady`]). Surchargeable par lien via [`Engine::set_link_credit_frames`].
+    pub link_credit_frames: Option<NonZeroUsize>,
 }
 
 impl Default for EngineConfig {
@@ -349,6 +375,8 @@ impl Default for EngineConfig {
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
             sync_frames_per_tick: DEFAULT_SYNC_FRAMES_PER_TICK,
             sync_requests_per_tick: DEFAULT_SYNC_REQUESTS_PER_TICK,
+            routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
+            link_credit_frames: Some(DEFAULT_LINK_CREDIT_FRAMES),
         }
     }
 }
@@ -387,6 +415,8 @@ impl EngineConfig {
             sync_messages_per_tick: sized(4),
             sync_frames_per_tick: sized(16),
             sync_requests_per_tick: sized(16),
+            routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
+            link_credit_frames: Some(DEFAULT_LINK_CREDIT_FRAMES),
         }
     }
 }
@@ -420,6 +450,13 @@ pub enum Event {
     },
     LinkDown {
         link: LinkId,
+    },
+    /// Le lien a fini de sérialiser ou transmettre `bytes` octets : recharge le crédit d'octets
+    /// en vol et vide la file d'envoi du lien jusqu'au crédit disponible.
+    LinkReady {
+        link: LinkId,
+        bytes: ReleasedBytes,
+        now: HostTime,
     },
 }
 
@@ -613,6 +650,8 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     scheduler: Q,
     schedulers: BTreeMap<LinkId, Q>,
     link_budgets: BTreeMap<LinkId, FrameBudget>,
+    link_credit_overrides: BTreeMap<LinkId, Option<NonZeroUsize>>,
+    link_credits: BTreeMap<LinkId, usize>,
     bootstraps: BTreeMap<LinkId, LinkBootstrap>,
     registry_syncs: BTreeMap<LinkId, RegistrySync>,
     fingerprint_replies: BTreeMap<LinkId, u32>,
@@ -623,6 +662,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     answer_queues: BTreeMap<LinkId, AnswerQueue>,
     answer_used: BTreeMap<LinkId, usize>,
     emit_due: Option<UnixMillis>,
+    routine_flush_due: Option<UnixMillis>,
     answers_dropped: u64,
     verifs_spent: usize,
     reopen_blocked: bool,
@@ -760,6 +800,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             scheduler,
             schedulers: BTreeMap::new(),
             link_budgets: BTreeMap::new(),
+            link_credit_overrides: BTreeMap::new(),
+            link_credits: BTreeMap::new(),
             bootstraps: BTreeMap::new(),
             registry_syncs: BTreeMap::new(),
             fingerprint_replies: BTreeMap::new(),
@@ -777,6 +819,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             answer_queues: BTreeMap::new(),
             answer_used: BTreeMap::new(),
             emit_due: None,
+            routine_flush_due: None,
             answers_dropped: 0,
             verifs_spent: 0,
             reopen_blocked: false,
@@ -822,6 +865,8 @@ impl<
             scheduler: self.scheduler,
             schedulers: self.schedulers,
             link_budgets: self.link_budgets,
+            link_credit_overrides: self.link_credit_overrides,
+            link_credits: self.link_credits,
             bootstraps: self.bootstraps,
             registry_syncs: self.registry_syncs,
             fingerprint_replies: self.fingerprint_replies,
@@ -832,6 +877,7 @@ impl<
             answer_queues: self.answer_queues,
             answer_used: self.answer_used,
             emit_due: self.emit_due,
+            routine_flush_due: self.routine_flush_due,
             answers_dropped: self.answers_dropped,
             verifs_spent: self.verifs_spent,
             reopen_blocked: self.reopen_blocked,
@@ -856,7 +902,15 @@ impl<
     /// Fixe le budget de trame de `link`, en octets, en-tête de transport non compris. Il
     /// survit à `LinkDown` ; sans réglage, le lien suit [`EngineConfig::frame_budget`].
     pub fn set_link_frame_budget(&mut self, link: LinkId, budget: FrameBudget) {
+        let old_max = self.max_link_credit(link);
         self.link_budgets.insert(link, budget);
+        self.syncs.drop_oversized_awaiting(link, budget.0);
+        if let (Some(old_max), Some(new_max)) = (old_max, self.max_link_credit(link)) {
+            if let Some(credit) = self.link_credits.get_mut(&link) {
+                let in_flight = old_max.saturating_sub(*credit);
+                *credit = new_max.saturating_sub(in_flight);
+            }
+        }
     }
 
     /// Budget de trame de `link` : celui qui lui est fixé, sinon [`EngineConfig::frame_budget`].
@@ -866,6 +920,44 @@ impl<
             .get(&link)
             .copied()
             .unwrap_or(self.config.frame_budget)
+    }
+
+    /// Fixe le crédit d'octets en vol de `link`, en nombre de trames du budget du lien (`None` :
+    /// sans limite de crédit). Il survit à `LinkDown` ; sans réglage, le lien suit
+    /// [`EngineConfig::link_credit_frames`].
+    pub fn set_link_credit_frames(&mut self, link: LinkId, frames: Option<NonZeroUsize>) {
+        let old_max = self.max_link_credit(link);
+        self.link_credit_overrides.insert(link, frames);
+        if !self.schedulers.contains_key(&link) {
+            return;
+        }
+        match self.max_link_credit(link) {
+            Some(new_max) => {
+                let in_flight = old_max
+                    .zip(self.link_credits.get(&link).copied())
+                    .map_or(0, |(old_max, credit)| old_max.saturating_sub(credit));
+                self.link_credits
+                    .insert(link, new_max.saturating_sub(in_flight));
+            }
+            None => {
+                self.link_credits.remove(&link);
+            }
+        }
+    }
+
+    /// Crédit d'octets en vol de `link`, en nombre de trames du budget du lien : celui qui lui
+    /// est fixé, sinon [`EngineConfig::link_credit_frames`].
+    #[must_use]
+    pub fn link_credit_frames(&self, link: LinkId) -> Option<NonZeroUsize> {
+        self.link_credit_overrides
+            .get(&link)
+            .copied()
+            .unwrap_or(self.config.link_credit_frames)
+    }
+
+    fn max_link_credit(&self, link: LinkId) -> Option<usize> {
+        self.link_credit_frames(link)
+            .map(|frames| frames.get().saturating_mul(self.budget_of(link)))
     }
 
     fn budget_of(&self, link: LinkId) -> usize {
@@ -887,11 +979,12 @@ impl<
     }
 
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
-    /// la prochaine échéance de réémission de garde, le prochain renvoi d'une requête de
-    /// réconciliation restée sans réponse, l'instant courant quand des réponses d'un lien, des
-    /// messages de réconciliation en file ou des réémissions de garde différées attendent la
-    /// fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
-    /// ses relances. `None` quand rien n'attend.
+    /// l'échéance de regroupement des écritures locales `Routine`, la prochaine échéance de
+    /// réémission de garde, le prochain renvoi d'une requête de réconciliation restée sans
+    /// réponse, l'instant courant quand des réponses d'un lien, des messages de réconciliation en
+    /// file ou des réémissions de garde différées attendent la fenêtre de `Tick` suivante, ou `0`
+    /// quand un lien ouvert attend encore l'empreinte du voisin pour armer ses relances. `None`
+    /// quand rien n'attend.
     ///
     /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
     /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
@@ -913,6 +1006,7 @@ impl<
         let mut deadline = [
             self.pending.next_deadline(),
             self.emit_due,
+            self.routine_flush_due,
             custody,
             self.custody.deferred_deadline(),
             self.syncs.next_resend(),
@@ -1109,6 +1203,17 @@ impl<
                     fault,
                 )
             }
+            Event::LinkReady { link, bytes, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LinkReady {
+                        link,
+                        bytes,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             down @ Event::LinkDown { .. } => (down, None),
         }
     }
@@ -1123,6 +1228,7 @@ impl<
         }
         self.pending.shift(shift);
         self.emit_due = self.emit_due.map(|due| shifted(due, shift));
+        self.routine_flush_due = self.routine_flush_due.map(|due| shifted(due, shift));
         for bootstrap in self.bootstraps.values_mut() {
             bootstrap.shift(shift);
         }
@@ -1187,9 +1293,13 @@ impl<
             }
             Event::Tick { now } => self.tick(now.unix),
             Event::LinkUp { link, now } => self.bring_up(link, now.unix),
+            Event::LinkReady { link, bytes, now } => {
+                Ok(self.on_link_ready(link, bytes.0, now.unix))
+            }
             Event::LinkDown { link } => {
                 self.metrics.close_link(LinkKey(link.0));
                 self.schedulers.remove(&link);
+                self.link_credits.remove(&link);
                 self.syncs.forget(link);
                 self.close_sessions_if_gone(link);
                 self.bootstraps.remove(&link);
@@ -1204,6 +1314,13 @@ impl<
                 {
                     self.emit_due = None;
                 }
+                if self
+                    .schedulers
+                    .keys()
+                    .all(|open| self.bootstraps.contains_key(open))
+                {
+                    self.routine_flush_due = None;
+                }
                 Ok(Output::default())
             }
         }
@@ -1214,6 +1331,14 @@ impl<
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(link))?;
         self.metrics.open_link(LinkKey(link.0));
         self.schedulers.insert(link, self.scheduler.clone());
+        match self.max_link_credit(link) {
+            Some(max) => {
+                self.link_credits.insert(link, max);
+            }
+            None => {
+                self.link_credits.remove(&link);
+            }
+        }
         self.syncs.forget(link);
         self.bootstraps.insert(
             link,
@@ -1227,13 +1352,31 @@ impl<
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
         self.custody.drop_deferred_for_link(link);
+        if self
+            .schedulers
+            .keys()
+            .all(|open| self.bootstraps.contains_key(open))
+        {
+            self.routine_flush_due = None;
+        }
         if let Some(neighbor) = self.peers.get(&link).copied() {
             self.custody.on_link_up(&neighbor, Millis(now.0));
         }
+        let mut actions = Vec::new();
+        self.emit_control_frame(link, frame, &mut actions);
         Ok(Output {
-            actions: vec![Action::Send { to: link, frame }],
+            actions,
             ingestions: Vec::new(),
         })
+    }
+
+    fn emit_control_frame(&mut self, link: LinkId, frame: Frame, actions: &mut Vec<Action>) {
+        if self.max_link_credit(link).is_some() {
+            if let Some(credit) = self.link_credits.get_mut(&link) {
+                *credit = credit.saturating_sub(frame.bytes.len());
+            }
+        }
+        actions.push(Action::Send { to: link, frame });
     }
 
     fn on_registry_fingerprint(
@@ -1256,7 +1399,7 @@ impl<
         *replies = replies.saturating_add(1);
         let frame =
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(from))?;
-        actions.push(Action::Send { to: from, frame });
+        self.emit_control_frame(from, frame, actions);
         if differs && !self.config.leaf && !self.registry_syncs.contains_key(&from) {
             self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
         }
@@ -1446,7 +1589,7 @@ impl<
                         &self.registry.fingerprint(),
                         self.budget_of(link),
                     )?;
-                    actions.push(Action::Send { to: link, frame });
+                    self.emit_control_frame(link, frame, actions);
                 }
                 RetryStep::Release => self.release_bootstrap(link, true)?,
             }
@@ -1516,11 +1659,26 @@ impl<
             actions.splice(0..0, update.map(Action::Publish));
         }
         actions.splice(0..0, recalculated);
-        self.enqueue_all(&outgoing, short, &mut actions);
-        Ok(Output {
+        let enqueued_ready = self.enqueue_all(&outgoing, short, &mut actions);
+        let mut output = Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
-        })
+        };
+        match write.priority {
+            Priority::Flash | Priority::Immediate => {
+                self.flush_all(now, &mut output);
+            }
+            Priority::Routine => {
+                if enqueued_ready {
+                    let due = UnixMillis(now.0.saturating_add(self.config.routine_flush_delay.0));
+                    self.routine_flush_due = Some(match self.routine_flush_due {
+                        Some(current) => UnixMillis(current.0.min(due.0)),
+                        None => due,
+                    });
+                }
+            }
+        }
+        Ok(output)
     }
 
     fn enqueue_all(
@@ -1528,8 +1686,9 @@ impl<
         outgoing: &[Emission],
         short: ShortNameUse,
         actions: &mut Vec<Action>,
-    ) {
+    ) -> bool {
         let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
+        let mut enqueued_ready = false;
         for emission in outgoing {
             let mut bodies: BTreeMap<usize, Option<Vec<u8>>> = BTreeMap::new();
             let mut carried = false;
@@ -1543,21 +1702,26 @@ impl<
                 };
                 carried = true;
                 let item = operation_item(&emission.meta, bytes);
-                self.queue(link, item, &emission.parents);
+                if self.queue(link, item, &emission.parents) {
+                    enqueued_ready = true;
+                }
             }
             if !carried && !links.is_empty() {
                 actions.push(Action::NoLinkFits(emission.meta.id));
             }
         }
+        enqueued_ready
     }
 
-    fn queue(&mut self, link: LinkId, item: Outgoing, parents: &[OpId]) {
+    fn queue(&mut self, link: LinkId, item: Outgoing, parents: &[OpId]) -> bool {
         if self.bootstraps.contains_key(&link) {
             if let Some(bootstrap) = self.bootstraps.get_mut(&link) {
                 bootstrap.hold(item, parents.to_vec());
             }
+            false
         } else {
             self.enqueue_direct(link, item, parents);
+            true
         }
     }
 
@@ -2015,39 +2179,74 @@ impl<
         self.answer_used.insert(link, used.saturating_add(wire));
     }
 
-    fn flush_link(&mut self, link: LinkId, now: UnixMillis, output: &mut Output) {
+    fn on_link_ready(&mut self, link: LinkId, bytes: usize, now: UnixMillis) -> Output {
+        if !self.schedulers.contains_key(&link) {
+            return Output::default();
+        }
+        if let Some(max) = self.max_link_credit(link) {
+            let credit = self.link_credits.entry(link).or_insert(max);
+            *credit = credit.saturating_add(bytes).min(max);
+        }
+        let mut output = Output::default();
+        self.flush_link(link, now, &mut output);
+        output
+    }
+
+    fn drain_link(&mut self, link: LinkId, now: UnixMillis, output: &mut Output) {
         if self.bootstraps.contains_key(&link) {
-            self.refresh_emit_due(now);
             return;
         }
         self.admit_answers(link);
         let budget = self.budget_of(link);
-        if let Some(scheduler) = self.schedulers.get_mut(&link) {
-            while let Some(frame) = scheduler.next_frame(budget) {
-                output.actions.push(Action::Send { to: link, frame });
+        self.syncs.drop_oversized_awaiting(link, budget);
+        let limited = self.max_link_credit(link).is_some();
+        loop {
+            if limited && self.link_credits.get(&link).copied().unwrap_or(0) < budget {
+                break;
             }
+            let next = self
+                .schedulers
+                .get_mut(&link)
+                .and_then(|scheduler| scheduler.next_frame(budget));
+            let Some(frame) = next else {
+                break;
+            };
+            let len = frame.bytes.len();
+            if limited {
+                if let Some(credit) = self.link_credits.get_mut(&link) {
+                    *credit = credit.saturating_sub(len);
+                }
+            }
+            self.on_frame_sent(link, &frame, now);
+            output.actions.push(Action::Send { to: link, frame });
         }
+    }
+
+    fn on_frame_sent(&mut self, link: LinkId, frame: &Frame, now: UnixMillis) {
+        match decode_frame(frame) {
+            Ok(FrameBody::Sync(message)) => self.syncs.on_sync_sent(link, &message, now),
+            Ok(FrameBody::Composite(items)) => {
+                for item in items {
+                    if let FrameBody::Sync(message) = item {
+                        self.syncs.on_sync_sent(link, &message, now);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn flush_link(&mut self, link: LinkId, now: UnixMillis, output: &mut Output) {
+        self.drain_link(link, now, output);
         self.refresh_emit_due(now);
     }
 
     fn flush_all(&mut self, now: UnixMillis, output: &mut Output) {
         let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
         for &link in &links {
-            if !self.bootstraps.contains_key(&link) {
-                self.admit_answers(link);
-            }
+            self.drain_link(link, now, output);
         }
-        for &link in &links {
-            if self.bootstraps.contains_key(&link) {
-                continue;
-            }
-            let budget = self.budget_of(link);
-            if let Some(scheduler) = self.schedulers.get_mut(&link) {
-                while let Some(frame) = scheduler.next_frame(budget) {
-                    output.actions.push(Action::Send { to: link, frame });
-                }
-            }
-        }
+        self.routine_flush_due = None;
         self.refresh_emit_due(now);
     }
 

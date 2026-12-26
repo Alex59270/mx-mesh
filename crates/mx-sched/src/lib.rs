@@ -199,11 +199,27 @@ impl LinkScheduler {
         !self.flash.is_empty() || !self.immediate.is_empty()
     }
 
-    fn remove_obs(&mut self, entity: &EntityName) {
-        let redundant = |item: &Outgoing| obs_entity(item) == Some(entity);
-        self.flash.retain(|item| !redundant(item));
-        self.immediate.retain(|item| !redundant(item));
-        self.routine.retain(|item| !redundant(item));
+    fn replace_obs_in_place(
+        &mut self,
+        priority: Priority,
+        entity: &EntityName,
+        item: Outgoing,
+    ) -> Option<Outgoing> {
+        for other in [Priority::Flash, Priority::Immediate, Priority::Routine] {
+            if other != priority {
+                self.queue_mut(other)
+                    .retain(|existing| obs_entity(existing) != Some(entity));
+            }
+        }
+        if let Some(slot) = self
+            .queue_mut(priority)
+            .iter_mut()
+            .find(|existing| obs_entity(existing) == Some(entity))
+        {
+            *slot = item;
+            return None;
+        }
+        Some(item)
     }
 
     fn find_priority(&self, id: &OpId) -> Option<Priority> {
@@ -390,10 +406,15 @@ impl Scheduler for LinkScheduler {
         if item_tag(&item).is_none() {
             return;
         }
-        if let Some(entity) = obs_entity(&item).cloned() {
-            self.remove_obs(&entity);
-        }
         let priority = item.priority();
+        let item = if let Some(entity) = obs_entity(&item).cloned() {
+            let Some(item) = self.replace_obs_in_place(priority, &entity, item) else {
+                return;
+            };
+            item
+        } else {
+            item
+        };
         self.queue_mut(priority).push_back(item);
     }
 

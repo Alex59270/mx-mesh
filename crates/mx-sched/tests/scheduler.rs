@@ -294,7 +294,7 @@ fn coalescence_replaces_a_queued_obs_of_the_same_entity_by_the_newest() {
     sched.enqueue(obs(Priority::Routine, "/t1/c42/obs/track/a", 4, 10));
 
     let first = sched.next_frame(1_000).expect("une trame");
-    assert_eq!(bodies(&first), vec![3, 2, 4]);
+    assert_eq!(bodies(&first), vec![3, 4, 2]);
 
     sched.enqueue(obs(Priority::Flash, "/t1/c42/obs/track/a", 5, 10));
     sched.enqueue(obs(Priority::Routine, "/t1/c42/obs/track/a", 6, 10));
@@ -302,6 +302,28 @@ fn coalescence_replaces_a_queued_obs_of_the_same_entity_by_the_newest() {
     let second = sched.next_frame(1_000).expect("une trame");
     assert_eq!(bodies(&second), vec![7]);
     assert!(sched.next_frame(1_000).is_none());
+}
+
+#[test]
+fn coalesced_obs_keeps_its_queue_position_and_is_not_starved_by_routine_state() {
+    let mut sched = scheduler(5);
+    sched.enqueue(obs(Priority::Routine, "/t1/c42/obs/track/pos", 1, 90));
+    for id in 10..20_u8 {
+        sched.enqueue(operation(
+            Priority::Routine,
+            &format!("/t1/c42/state/track/s{id}"),
+            id,
+            90,
+        ));
+    }
+    sched.enqueue(obs(Priority::Routine, "/t1/c42/obs/track/pos", 2, 90));
+
+    let first = sched.next_frame(150).expect("première trame");
+    assert_eq!(
+        bodies(&first),
+        vec![2],
+        "l'obs coalescée doit conserver sa position en tête et ne pas subir de famine"
+    );
 }
 
 #[test]

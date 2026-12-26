@@ -96,8 +96,7 @@ fn under_name_load_eviction_chooses_inactive_entities_first_on_10_seeds() {
         for i in CAPACITY..(CAPACITY + 3) {
             sim.write(FLOODER, obs(i, 3)).expect("charge de noms");
         }
-        sim.run_until(UnixMillis(START.0 + INACTIVITY + 200))
-            .expect("charge");
+        sim.run_until_idle().expect("charge");
 
         // L'écrivain (qui n'a jamais dépassé sa capacité) émet en identifiant court pour les
         // actives : le récepteur les résout sans aucune demande de nom.

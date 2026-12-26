@@ -471,7 +471,8 @@ _À éviter_ : transport, canal
 
 **Identifiant de lien** :
 Ce qui distingue les liens d'un nœud dans les événements du moteur (`LinkUp`, `LinkDown`,
-`FrameReceived`) et dans l'action `Send`, dès la tranche 3, même avec un seul lien (D-051).
+`LinkReady`, `FrameReceived`) et dans l'action `Send`, dès la tranche 3, même avec un seul lien
+(D-051, D-193).
 _À éviter_ : interface, port (sauf au sens réseau)
 
 **Fenêtre de disponibilité** :
@@ -613,9 +614,17 @@ l'idempotence par `OpId` absorbe le doublon (D-053).
 _À éviter_ : routage (mx ne route pas), sélection d'interface
 
 **Contre-pression** :
-Règle du moteur : il ne demande une trame à l'ordonnanceur d'un lien (`next_frame`) que si
-le débit estimé du lien le permet (D-053).
+Règle du moteur : il ne demande une trame à l'ordonnanceur d'un lien (`next_frame`) que si le
+crédit d'octets en vol du lien (contre-pression minimale par `Event::LinkReady`, D-193) et, à
+partir de la tranche 11, le débit estimé du lien le permettent (D-053).
 _À éviter_ : backpressure, contrôle de congestion (réservé au réglage de Zenoh, D-058)
+
+**Crédit d'octets en vol** (`link_credit_frames`) :
+Plafond d'octets qu'un moteur peut maintenir simultanément dans la file d'émission d'un lien
+(`n × budget`, 4 trames par défaut), décrémenté à chaque `Action::Send` et rechargé par
+`Event::LinkReady` quand le transport achève la sérialisation ; `None` désactive la limite pour un
+transport sans `LinkReady` (D-193).
+_À éviter_ : fenêtre TCP, quota de lien
 
 ## Garde
 
