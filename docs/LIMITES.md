@@ -62,7 +62,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond de travail par unité de temps **décidé** (D-202), à livrer | 6b |
 | L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, 7a |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
-| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
+| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | avant 7a (D-204, `#437`) |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -688,9 +688,9 @@ plus petit `NodeId` initie : S1 passe de 176 à 133 ko, la référence de 35 à 
 redondance sous perte : ne pas la retirer sans autre protection.
 
 **Cadrage T6b (2026-12-26)** : D-202 à D-204 retiennent le travail borné par unité de temps, les
-réglages de `mx-sync` et une attente plus robuste ; Rateless IBLT est reporté (D-201). **Pistes
-d'origine, les autres restant ouvertes** : un seul réglage de débit en sortie (seau à jetons, en
-octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ; réponse aux
+réglages de `mx-sync` et une attente plus robuste ; Rateless IBLT est reporté (D-201) et le seau
+d'octets écarté (D-202). **Pistes d'origine** : un seul réglage de débit en sortie (seau à
+jetons, en octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ; réponse aux
 demandes de parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être fixe ; listes
 d'identifiants (#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les longues chaînes
 (T7a, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par lien, le nombre de

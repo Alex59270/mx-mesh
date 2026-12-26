@@ -2617,7 +2617,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-123 : demande de parents par préfixe ; deux tampons d'attente ; relances bornées
 
 - **Statut** : acceptée (2026-12-08, questions de l'utilisateur avant #156 et #157) ; complétée
-  par D-127
+  par D-127 ; amendée par D-204
 - **Contexte** : en forme compressée, un parent n'est connu que par un préfixe de 16 o (D-084),
   un nom par un identifiant court (D-086, D-092) et un auteur par une empreinte de 4 o (D-085).
   Tant qu'une référence n'est pas résolue, le récepteur ne peut ni reconstruire la forme
@@ -2863,7 +2863,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; complétée par D-202 ; précisée par D-142, D-165 et D-194
+  D-158 ; amendée par D-202 ; précisée par D-142, D-165 et D-194
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3250,7 +3250,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-147 : calendrier des suites techniques de l'étude : lots en T6, contrôles du lien en T8, crates après T6, vecteurs en T9a
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-018, D-130,
-  D-134 et D-052 ; complétée par D-153, D-163, D-179, D-197 et D-198
+  D-134 et D-052 ; complétée par D-153, D-163, D-179, D-197 et D-198 ;
+  amendée par D-201
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P03, P06, P09, note N3) laisse
   quatre choix de calendrier sans réponse.
   - Les formes de lot du format v1 ne sont jamais émises. Mesure : 36 o par opération pour un lot
@@ -3731,8 +3732,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170, D-172
-  et D-204
+  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170 et D-172 ;
+  amendée par D-204
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -5063,7 +5064,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-201 : tranche 6b resserrée ; grille de mesure à partir de 200 o
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-062, D-179 et D-180 ; complète D-067
+  l'utilisateur) ; amende D-062, D-147, D-179 et D-180 ; complète D-067
 - **Contexte** : la ligne 6b du plan cumule correctifs, campagnes, évaluations et console, au
   risque de retarder le palier 1 (`6b → 7a ∥ 8 → 9a`). D-198 refuse désormais d'ouvrir un lien
   sous 200 o : rendre `mx-sync` et les accusés de garde compatibles avec 128 et 160 o ne servirait
@@ -5073,10 +5074,12 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     à l'alternat, grille de pertes 5 à 50 % (verdict de D-067), garde `k = 1, 2, 3`, coût de
     révocation (D-151) et vague 1 du benchmark taille/cargaison, jusqu'aux paliers définitifs ;
   - **reporté hors du chemin critique** : lots forme `4`, Rateless IBLT, vague 2 du benchmark ;
+    RLNC y reste (D-133) ;
   - **console** (`#144`) : sa chaîne se poursuit à part et ne bloque pas la tranche ;
   - **grille** : `200, 233, 300 o`, puis par pas de 100 o jusqu'à 1 500 o, avec les points
     externes de D-180 au-dessus de 200 o. Les points `128, 160` et `184 o` sont retirés ;
-  - **ordre** : aucune campagne avant la livraison des correctifs, pour ne pas mesurer deux fois ;
+  - **ordre** : aucune campagne avant la livraison des correctifs, pour ne pas mesurer deux fois.
+    Les mesures d'acceptation d'un ticket du simulateur ne sont pas des campagnes ;
   - **L-26** : une note chiffre le coût de l'attaque sur l'empreinte de plage. La décision est
     prise avant le gel `format-v1.0`, sans bloquer la tranche.
 - **Alternatives écartées** : garder les lots forme `4` (code moteur en plus, marge Flash
@@ -5089,15 +5092,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-202 : le travail du moteur est borné par unité de temps (L-27)
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; complète D-131 et D-193 ; amende D-190 et D-191
+  l'utilisateur) ; amende D-131, D-190 et D-191 ; complète D-193
 - **Contexte** : les plafonds sont remis à zéro à chaque `Tick`, et un travail en attente demande
   un `Tick` immédiat : ils ne bornent aucun débit. Sur un lien sans crédit, une réponse en file
   fait tourner le moteur à vide. Hors classe 0, le nombre de vérifications n'a aucun plafond,
   malgré D-131. Les octets en vol sont déjà bornés par le crédit de D-193.
 - **Décision** :
   - **seau de vérifications** Ed25519 pour le nœud, en temps monotone. Chaque lien actif garde une
-    part égale. La rafale reprend les valeurs de D-131 pour les classes 0, 1 et 2 ; le remplissage
-    vise au plus la moitié du processeur, valeurs calibrées par mesure ;
+    part égale. La rafale reprend la valeur de D-131 pour chaque classe ; le remplissage vise au
+    plus la moitié du processeur, valeurs calibrées par mesure ;
   - **seau de travail de réconciliation** par lien ;
   - **seau vide** : l'élément attend dans une file bornée ; l'échéance annoncée est celle du
     prochain jeton, jamais l'instant courant ;
@@ -5138,17 +5141,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-204 : accusés de garde regroupés, attente et garde plus robustes, `mx-sched` sur preuve
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-170 ; complète D-141, D-164 et D-180
-- **Contexte** : un accusé de garde part dès sa première opération, donc rarement groupé : 13,2 à
-  15,7 % des octets émis sur S2 avec garde (`#429`). À 9,6 kbit/s, une trame de 200 o prend
-  environ 167 ms : une fenêtre de 50 à 150 ms ne regrouperait presque rien. L'audit du 2026-12-26
-  relève aussi quatre défauts de robustesse, et des défauts de `mx-sched` lus dans le code, non
-  mesurés.
+  l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180
+- **Contexte** : un accusé de garde part dès sa première opération, donc rarement groupé : 13,2 %
+  des octets émis en médiane, 15,7 % au plus, sur S2 avec garde (`#429`). À 9,6 kbit/s, une trame
+  de 200 o prend environ 167 ms : une fenêtre de 50 à 150 ms ne regrouperait presque rien.
+  L'audit du 2026-12-26 relève aussi quatre défauts de robustesse, et des défauts de `mx-sched`
+  lus dans le code, non mesurés.
 - **Décision** :
   - **regroupement** : un accusé attend 1 s au plus, réglable ; un lot plein ou un accusé `Flash`
     part aussitôt. La valeur est confirmée par une mesure à 0, 100, 500 et 1 000 ms ;
-  - **attente pleine** : évincer l'opération au HLC le plus élevé chez le pair qui occupe le plus
-    de place. Le HLC n'est qu'un indice, jamais une preuve de causalité (L-29) ;
+  - **tampon des trames non vérifiées** (D-123) : plein, il évince l'entrée au HLC le plus élevé
+    chez le pair qui occupe le plus de place, au lieu de la plus ancienne. Les autres tampons ne
+    changent pas. Le HLC n'est qu'un indice, jamais une preuve de causalité (L-29) ;
   - **demandes de parents** : ne pas redemander un parent déjà demandé et encore attendu ;
   - **`NameHint`** : accepté seulement s'il répond à un identifiant court attendu ;
   - **échéances de garde** : un `LinkUp` ne repousse plus une échéance déjà fixée ; aucune
