@@ -289,6 +289,7 @@ dependencies = [
  "mx-ports",
  "mx-registry",
  "mx-transport-sim",
+ "thiserror",
 ]
 
 [[package]]
