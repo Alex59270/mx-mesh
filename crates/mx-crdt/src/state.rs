@@ -131,7 +131,8 @@ impl EntityState {
     }
 
     /// Fusionne l'état d'un autre réplica de la même entité. `dag` détient toutes les
-    /// opérations des deux états.
+    /// opérations des deux états ; comme pour [`Self::rebuild`], `Ok` ne dit pas qu'il est
+    /// lisible.
     ///
     /// # Errors
     ///
@@ -157,7 +158,8 @@ impl EntityState {
     }
 
     /// État de `entity` construit depuis toutes ses opérations, dans n'importe quel ordre.
-    /// `dag` détient toutes ces opérations.
+    /// `dag` détient toutes ces opérations. Un retrait seul sur un ensemble ou une map peut ne
+    /// pas le faire lire : `Ok` ne dit pas que la relation causale est lisible.
     ///
     /// # Errors
     ///
