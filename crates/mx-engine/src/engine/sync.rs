@@ -1,7 +1,7 @@
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
-use mx_core::{Millis, OpId, Priority, UnixMillis, VerifiedOp};
+use mx_core::{Hlc, Millis, OpId, Priority, UnixMillis, VerifiedOp};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, Outgoing, ReconcileError, Reconciler, Scheduler, Signer, Store,
     SyncMessage,
@@ -539,7 +539,7 @@ impl<
                 held.push(op);
             }
         }
-        held.sort_by_key(|op| (op.op().hlc(), op.id()));
+        let held = topo_sort_ops(held);
         let mut urgent = BTreeSet::new();
         for op in held.iter().rev() {
             if op.op().priority() != Priority::Routine || urgent.contains(&op.id()) {
@@ -639,6 +639,46 @@ impl<
         }
         Ok(())
     }
+}
+
+/// Ordonne `held` parents avant enfants, selon les seuls parents présents dans `held` ; entre
+/// opérations prêtes, par `(hlc, id)`. L'`HLC` n'ordonne pas la causalité : un enfant peut porter
+/// un `HLC` plus petit que son parent. Une opération répétée n'est rendue qu'une fois. Celles que
+/// bloque un cycle sortent à la fin par `id`, sans ordre causal entre elles.
+fn topo_sort_ops(held: Vec<VerifiedOp>) -> Vec<VerifiedOp> {
+    let mut ops: BTreeMap<OpId, VerifiedOp> = held.into_iter().map(|op| (op.id(), op)).collect();
+    let mut blocked: BTreeMap<OpId, usize> = BTreeMap::new();
+    let mut children: BTreeMap<OpId, Vec<(Hlc, OpId)>> = BTreeMap::new();
+    let mut ready: BTreeSet<(Hlc, OpId)> = BTreeSet::new();
+    for (&id, op) in &ops {
+        let key = (op.op().hlc(), id);
+        let mut held_parents = 0_usize;
+        for parent in op.op().parents() {
+            if ops.contains_key(parent) {
+                children.entry(*parent).or_default().push(key);
+                held_parents = held_parents.saturating_add(1);
+            }
+        }
+        if held_parents == 0 {
+            ready.insert(key);
+        } else {
+            blocked.insert(id, held_parents);
+        }
+    }
+    let mut ordered = Vec::with_capacity(ops.len());
+    while let Some((_, id)) = ready.pop_first() {
+        ordered.extend(ops.remove(&id));
+        for child in children.remove(&id).unwrap_or_default() {
+            if let Some(count) = blocked.get_mut(&child.1) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    ready.insert(child);
+                }
+            }
+        }
+    }
+    ordered.extend(ops.into_values());
+    ordered
 }
 
 #[cfg(test)]
@@ -753,5 +793,121 @@ mod tests {
             .get(&LINK)
             .and_then(|s| s.awaiting.as_ref())
             .is_none());
+    }
+
+    fn fake_op(id_byte: u8, hlc: u64, parents: &[u8]) -> VerifiedOp {
+        let entity: mx_core::EntityName = "/t1/c42/state/track/a".parse().expect("nom valide");
+        let mut parent_ids: Vec<OpId> = parents.iter().map(|b| OpId([*b; 32])).collect();
+        parent_ids.sort();
+        let op = mx_core::Operation::new(
+            entity,
+            parent_ids,
+            Hlc::from_raw(hlc),
+            mx_core::PublicKey([9; 32]),
+            Priority::Routine,
+            alloc::vec![],
+        )
+        .expect("opération valide");
+        VerifiedOp::assume_verified(
+            OpId([id_byte; 32]),
+            op,
+            mx_core::Attestation::Unit(mx_core::Signature([0; 64])),
+        )
+    }
+
+    fn ids_of(ops: &[VerifiedOp]) -> Vec<u8> {
+        ops.iter().map(|op| op.id().0[0]).collect()
+    }
+
+    #[test]
+    fn topo_sort_handles_empty_and_single_operation() {
+        assert!(topo_sort_ops(Vec::new()).is_empty());
+        let one = alloc::vec![fake_op(1, 50, &[])];
+        assert_eq!(ids_of(&topo_sort_ops(one)), alloc::vec![1]);
+    }
+
+    #[test]
+    fn topo_sort_places_parents_before_children_even_with_inverted_hlcs() {
+        let grandparent = fake_op(1, 300, &[]);
+        let parent = fake_op(2, 200, &[1]);
+        let child = fake_op(3, 100, &[2]);
+        let sorted = topo_sort_ops(alloc::vec![child, parent, grandparent]);
+        assert_eq!(ids_of(&sorted), alloc::vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn topo_sort_orders_diamond_and_breaks_ties_deterministically_by_hlc_then_id() {
+        let root = fake_op(1, 500, &[]);
+        let left = fake_op(3, 200, &[1]);
+        let right = fake_op(2, 200, &[1]);
+        let leaf = fake_op(4, 100, &[2, 3]);
+        let external = fake_op(5, 50, &[99]);
+        let sorted = topo_sort_ops(alloc::vec![leaf, left, right, root, external]);
+        assert_eq!(
+            ids_of(&sorted),
+            alloc::vec![5, 1, 2, 3, 4],
+            "parent absent ignoré (5 d'abord), puis racine 1, tie-break id 2 < 3 à HLC égal, enfin feuille 4"
+        );
+    }
+
+    #[test]
+    fn topo_sort_loses_no_operation_on_a_cycle_and_returns_a_repeated_one_once() {
+        let ops = alloc::vec![
+            fake_op(4, 10, &[3]),
+            fake_op(3, 20, &[2]),
+            fake_op(2, 30, &[3]),
+            fake_op(5, 40, &[5]),
+            fake_op(1, 50, &[]),
+            fake_op(1, 50, &[]),
+        ];
+        assert_eq!(ids_of(&topo_sort_ops(ops)), alloc::vec![1, 2, 3, 4, 5]);
+    }
+
+    /// Un `HLC` par opération et un masque de ses parents parmi les précédentes.
+    fn dag() -> impl proptest::strategy::Strategy<Value = Vec<(u64, u16)>> {
+        proptest::collection::vec((0_u64..4, proptest::num::u16::ANY), 0..12)
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn topo_sort_is_a_parents_first_permutation_that_ignores_the_input_order(
+            nodes in dag(),
+            turn in 0_usize..12,
+        ) {
+            let id_at = |at: u8| 100 - at;
+            let parents: Vec<Vec<u8>> = (0_u8..)
+                .zip(&nodes)
+                .map(|(at, (_, mask))| {
+                    (0..at)
+                        .filter(|parent| mask & (1 << parent) != 0)
+                        .take(mx_core::MAX_PARENTS)
+                        .map(id_at)
+                        .collect()
+                })
+                .collect();
+            let mut held: Vec<VerifiedOp> = (0_u8..)
+                .zip(nodes.iter().zip(&parents))
+                .map(|(at, ((hlc, _), parents))| fake_op(id_at(at), *hlc, parents))
+                .collect();
+
+            let sorted = ids_of(&topo_sort_ops(held.clone()));
+            if !held.is_empty() {
+                let turn = turn % held.len();
+                held.rotate_left(turn);
+                held.reverse();
+            }
+            proptest::prop_assert_eq!(&ids_of(&topo_sort_ops(held)), &sorted);
+            let mut found = sorted.clone();
+            found.sort_unstable();
+            let mut expected: Vec<u8> = (0_u8..).take(nodes.len()).map(id_at).collect();
+            expected.sort_unstable();
+            proptest::prop_assert_eq!(found, expected);
+            let place = |id: u8| sorted.iter().position(|sent| *sent == id);
+            for (at, parents) in (0_u8..).zip(&parents) {
+                for parent in parents {
+                    proptest::prop_assert!(place(*parent) < place(id_at(at)));
+                }
+            }
+        }
     }
 }

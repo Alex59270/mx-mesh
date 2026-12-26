@@ -4678,7 +4678,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
 
 - **Statut** : acceptée (utilisateur, 2026-12-25, issue #414) ; corrige D-190 et
-  D-191, précise D-181, D-183 et D-189
+  D-191, précise D-181, D-183 et D-189 ; **amendée le 2026-12-26 (#428)** (repli `answer` sur
+  liste `Body::Ids` non vide et tri topologique DAG)
 - **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
   1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond
   des listes vides, que FORMAT §11 fusionne en une seule sur toute la plage ; l'autre pair, avec
@@ -4744,6 +4745,30 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (D-190, ne reconnaît pas un double recalculé).
 - **Conséquences** : FORMAT §11 et INTEGRATION décrivent la liste vide sur une plage trop grande et
   les sessions par pair ; L-24 est corrigée.
+- **Amendement (2026-12-26, #428)** : l'exception accordée aux listes `Body::Ids` non vides
+  (comparaison en entier sans fenêtre `send_window`) permettait à un message de quelques dizaines
+  d'octets (1 à 3 `OpId`) de déverser jusqu'à ~1 022 opérations dans `to_send`, saturant la file
+  FIFO (4 096 o) même entre pairs honnêtes et amplifiant jusqu'à 305–3 660× sur pair hostile.
+  - Désormais, pour `Range` (`paced = true`), une liste vide reste bornée à une fenêtre
+    (`send_window(budget)`) et une liste `Body::Ids` non vide est comparée entière si sa plage
+    tient dans ce qui reste de deux fenêtres (utilisateur, 2026-12-26). Le total des opérations
+    qu'un message rend à envoyer, toutes listes confondues, ne dépasse jamais deux fenêtres
+    (`NaiveIds` reste non cadencé, `send_limit = usize::MAX`).
+  - Sinon, pour une liste non vide : si la plage tient dans un message neuf (au plus deux
+    fenêtres) et que le message rend déjà des opérations à envoyer, le répondeur le clôt
+    (`close()`, `Flow::Closed`) ; sinon (plage de plus de deux fenêtres ou travail insuffisant),
+    il se replie sur `answer` (découpage / liste bornée).
+  - **Raison** : avec une tolérance d'une seule fenêtre, `answer` ne rend rien à envoyer même
+    quand la plage dépasse la fenêtre de peu (8 à 10 opérations pour 6 au scénario
+    `4-clock-jump-and-sleep`), et la convergence passait de 211 s à 272 s en médiane (3 graines,
+    tête intermédiaire `d19fc03`).
+  - **Coût** : par rapport à une tolérance d'une fenêtre, l'amplification maximale d'un message
+    est doublée ; elle reste bornée par le budget de trame et non par le plafond de travail.
+  - **Portée** : correction d'ordre et protection contre un pair hostile ; aucun gain de vitesse
+    n'est mesuré (`docs/RESULTATS.md`, #428).
+  - En complément dans `mx-engine` (`enqueue_sync_operations`), le tri par `(hlc, id)` est remplacé
+    par un tri topologique du DAG `parents` (tie-break déterministe par `(hlc, id)`), car l'HLC
+    n'est pas un ordre causal (D-137, L-29, FORMAT §2.4).
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 
