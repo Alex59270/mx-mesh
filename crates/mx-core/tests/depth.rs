@@ -149,7 +149,10 @@ fn a_custody_ack_is_two_levels_deep() {
         ]))
     };
     assert!(CustodyAck::decode(&ack(false)).is_ok());
-    assert_eq!(CustodyAck::decode(&ack(true)), Err(CustodyAckError::Malformed));
+    assert_eq!(
+        CustodyAck::decode(&ack(true)),
+        Err(CustodyAckError::Malformed)
+    );
 }
 
 /// Une preuve valide a 4 niveaux ; la borne en laisse un de plus, pour une entrée de forme 1.

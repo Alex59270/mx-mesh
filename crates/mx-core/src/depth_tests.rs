@@ -5,13 +5,12 @@ use alloc::vec::Vec;
 
 use proptest::prelude::*;
 
+use crate::{Attestation, Envelope, Signature};
 use crate::{
     AuthorFingerprint, CodecError, CompressedBatch, CompressedBatchProof, CompressedOp,
     CompressedUnit, CustodyAck, CustodyAckError, EquivocationError, EquivocationProof, Hlc,
-    NameRef, OpId, Operation, Priority, PublicKey, ShortNameId, WireEnvelope,
-    MAX_DEPTH,
+    NameRef, OpId, Operation, Priority, PublicKey, ShortNameId, WireEnvelope, MAX_DEPTH,
 };
-use crate::{Attestation, Envelope, Signature};
 
 #[path = "../tests/support/depth.rs"]
 mod support;

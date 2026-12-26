@@ -168,10 +168,7 @@ fn entry_value(op: &Operation, attestation: &Attestation) -> Value {
     }
 }
 
-fn decode_entry(
-    value: Value,
-    depth: usize,
-) -> Result<(Operation, Attestation), EquivocationError> {
+fn decode_entry(value: Value, depth: usize) -> Result<(Operation, Attestation), EquivocationError> {
     let bytes = value.encode()?;
     match Envelope::decode_within(&bytes, depth)? {
         Envelope::Unit { op, signature } => Ok((op, Attestation::Unit(signature))),

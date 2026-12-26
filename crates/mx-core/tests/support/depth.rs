@@ -73,8 +73,8 @@ fn apply(bytes: &[u8], at: prop::sample::Index, change: &Change) -> Vec<u8> {
     let item = &bytes[start..end];
     let replaced = match change {
         Change::Graft(shape, around, leaf) => {
-            let leaf: &[u8] = [&[0x00][..], &[0x80], &[0xa0], &[0x41, 0x07], &[0xf6]]
-                [usize::from(*leaf)];
+            let leaf: &[u8] =
+                [&[0x00][..], &[0x80], &[0xa0], &[0x41, 0x07], &[0xf6]][usize::from(*leaf)];
             wrapped(leaf, *shape, *around)
         }
         Change::Wrap(shape, around) => wrapped(item, *shape, *around),
@@ -111,7 +111,12 @@ pub(crate) fn same_verdict<T: PartialEq + Debug, E: PartialEq + Debug>(
     match (format_bound, own_bound) {
         (Ok(before), Ok(after)) => prop_assert_eq!(before, after),
         (Err(before), Err(after)) => {
-            prop_assert!(before == after || too_deep.contains(after), "{:?} {:?}", before, after);
+            prop_assert!(
+                before == after || too_deep.contains(after),
+                "{:?} {:?}",
+                before,
+                after
+            );
         }
         _ => prop_assert!(false, "{:?} {:?}", format_bound, own_bound),
     }

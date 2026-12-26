@@ -4,7 +4,7 @@ use alloc::vec::{IntoIter, Vec};
 use core::convert::Infallible;
 
 use crate::envelope::{
-    decode_array_and_head, ENVELOPE_DEPTH, decode_proof_fields, signature_from, ENVELOPE_VERSION,
+    decode_array_and_head, decode_proof_fields, signature_from, ENVELOPE_DEPTH, ENVELOPE_VERSION,
     FORM_COMPRESSED_BATCH, FORM_COMPRESSED_PROOF, FORM_COMPRESSED_UNIT,
 };
 use crate::{
