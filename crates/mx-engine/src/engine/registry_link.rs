@@ -1,14 +1,13 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mx_core::{Millis, UnixMillis, VerifiedOp};
+use mx_core::{Millis, UnixMillis};
 use mx_crypto::{envelope_digest, EnvelopeDigest};
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store};
 use mx_registry::RegistryFingerprint;
 
-use super::{op_meta, operation_item, Action, Engine, EngineError, LinkId};
+use super::{Action, Engine, EngineError, LinkId};
 use crate::clock_guard::shifted;
-use crate::emission::encode_reply_body;
 use crate::frame::encode_registry_fingerprint_frame;
 
 /// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
@@ -249,25 +248,6 @@ impl<
     pub(super) fn end_registry_spacing(&mut self) {
         for state in self.registry_links.values_mut() {
             state.end_spacing();
-        }
-    }
-
-    /// Met `op`, une opération `_mx` nouvelle reçue de `origin`, en file sur les autres liens
-    /// ouverts. Un lien dont le budget ne la porte pas est passé sans erreur ; un nœud feuille ne
-    /// relaie rien.
-    pub(super) fn relay_registry(&mut self, op: &VerifiedOp, origin: LinkId) {
-        if self.config.leaf {
-            return;
-        }
-        let envelope = op.to_envelope();
-        let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
-        for link in links.into_iter().filter(|link| *link != origin) {
-            let Some(body) = encode_reply_body(&envelope, self.budget_of(link)) else {
-                continue;
-            };
-            let item = operation_item(&op_meta(op, body.len()), body);
-            self.queue(link, item, op.op().parents());
-            self.relayed.insert(link);
         }
     }
 }

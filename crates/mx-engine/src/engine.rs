@@ -49,6 +49,7 @@ use registry_link::RegistryLink;
 use sync::SyncSchedule;
 
 mod registry_link;
+mod relay;
 mod sync;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -681,6 +682,8 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     registry_syncs: BTreeMap<LinkId, RegistrySync>,
     /// Liens à vider dans la sortie de la réception en cours : ils portent une opération relayée.
     relayed: BTreeSet<LinkId>,
+    /// Liens sur lesquels l'intégrateur a activé le relais des opérations `Flash`.
+    flash_relays: BTreeSet<LinkId>,
     registry_links: BTreeMap<LinkId, RegistryLink>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
@@ -837,6 +840,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             bootstraps: BTreeMap::new(),
             registry_syncs: BTreeMap::new(),
             relayed: BTreeSet::new(),
+            flash_relays: BTreeSet::new(),
             registry_links: BTreeMap::new(),
             peers: BTreeMap::new(),
             custody,
@@ -906,6 +910,7 @@ impl<
             bootstraps: self.bootstraps,
             registry_syncs: self.registry_syncs,
             relayed: self.relayed,
+            flash_relays: self.flash_relays,
             registry_links: self.registry_links,
             peers: self.peers,
             custody: self.custody,
@@ -2643,6 +2648,7 @@ impl<
         let entity = verified.op().id().clone();
         let author = verified.op().author();
         let class = verified.op().class();
+        let priority = verified.op().priority();
         if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
@@ -2755,8 +2761,11 @@ impl<
                 }
                 if is_registry {
                     self.end_registry_spacing();
+                }
+                let urgent = priority == Priority::Flash && !self.flash_relays.is_empty();
+                if is_registry || urgent {
                     if let Some(op) = self.store.get(&id)? {
-                        self.relay_registry(&op, origin);
+                        self.relay(&op, origin);
                     }
                 }
                 Ok(Ingestion::Inserted(id))
