@@ -3453,6 +3453,75 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
   encore recevoir leur second accusé quelques secondes après la convergence des journaux).
 - Simulation déterministe en temps virtuel (`mx-sim`), sans transport radio réel.
 
+## Tranche 6 : accusés de garde en tranche triée à capacité exacte (#443)
+
+Une opération `Active` gardait ses accusés dans un `BTreeMap<PublicKey, Hlc>`, dont le premier
+élément alloue un nœud entier. Elle les garde dans une tranche triée sans place réservée, comme
+une opération `Secured`.
+
+### Octets vivants ajoutés (hôte 64 bits, allocateur de comptage)
+
+`k = 2`, un accusé de 40 o. Les tailles de la puce 32 bits diffèrent. La révocation est mesurée
+sur des opérations sécurisées, liste rendue non comptée, table des révocations déjà allouée.
+
+| événement | N | avant | après |
+|---|---|---|---|
+| premier accusé | 1 / 20 / 200 | 456 / 9 120 / 91 200 | 40 / 800 / 8 000 |
+| révocation, auteur distant | 1 / 20 / 200 | 376 / 7 520 / 75 200 | −40 / −800 / −8 000 |
+| révocation, auteur local (index d'échéances réarmé) | 1 / 20 / 200 | 376 / 8 984 / 90 272 | −40 / 664 / 7 072 |
+
+Rejeu : `cargo test --manifest-path tools/mesure-alloc/Cargo.toml -- --nocapture --test-threads=1
+guard` (premier accusé) et `revoking` (révocation).
+
+### Émulateur, garde active (`386d6b0` contre `8a5f4c4`, une graine)
+
+Renode nRF52840 (Cortex-M4F), tas 229 376 o ; chiffres d'émulateur, pas de mesure sur carte.
+Scénario `MX_FEATURES=garde` : le nœud écrit N `state` avec `k = 2`, deux gardiens accusent par
+lots de cinq (un dernier lot incomplet ne l'est pas), puis un gardien est révoqué à horizon 0.
+Tas après révocation / pic, en octets :
+
+| N (entités) | avant | après |
+|---|---|---|
+| 108 (12) | 187 320 / 202 315 | 143 336 / 158 331 |
+| 120 (12) | manque de mémoire à la révocation | 157 772 / 169 994 |
+| 126 (1) | manque de mémoire à la révocation | 148 214 / 165 365 |
+| 180 (12) | manque de mémoire à la révocation | manque de mémoire à la révocation |
+
+| métrique à N = 108 | avant | après |
+|---|---|---|
+| Tas avant révocation (o) | 135 704 | 134 560 |
+| Trame de révocation (instructions) | 3 666 102 | 3 468 649 (−5,4 %) |
+| `Tick` suivant (instructions) | 1 708 847 | 1 776 182 (+3,9 %) |
+| Traitement des accusés, total / pire (instructions) | 103 176 453 / 2 659 571 | 102 858 643 / 2 634 803 |
+| Flash totale, corpus compris (o) | 488 316 | 482 376 |
+| Watermark de pile (o) | 19 428 | 19 404 |
+
+**Limite qui reste.** Vers 180 opérations, la révocation manque encore de mémoire : le suivi de
+garde grandit sans borne (L-30, #437).
+
+### Rejeu `12x20` sans garde (`e0c34b0` contre `8a5f4c4`, graines 1 à 3)
+
+`m_pic`, `m_stable`, `m_moteur`, `m_recalc` et `m_transitoire` sont identiques à graine égale
+(médiane de `m_pic` : 207 815 o). Instructions, médianes : admission +0,02 %, révocation totale
++0,06 %. Pile : 20 316 → 20 292 o. Flash : 474 424 → 469 032 o.
+
+La Flash dépend du chemin de compilation. Les trois commits compilés l'un après l'autre au même
+chemin donnent 474 536 o pour `e0c34b0` et pour `386d6b0` (le banc seul : `.text` et `.rodata`
+identiques) et 469 700 o pour `8a5f4c4`, soit −4 836 o.
+
+Rejeu (`rustc 1.101.0`, Renode v1.17.1 sur l'hôte, hors Docker) :
+
+```sh
+for sha in 386d6b0 8a5f4c4; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=garde MX_CASES="12x9 12x10 1x126 12x15" \
+    sh scripts/mesures-mcu.sh target/mesures/mcu/garde-$sha
+done
+for sha in e0c34b0 8a5f4c4; do for graine in 1 2 3; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu/$sha-g$graine
+done; done
+```
+
 ## Tranche 6 : reconstruction d'une entité sans bloc contigu à la taille de l'historique (#436)
 
 `rebuild_state` gardait les opérations autorisées d'une entité dans un tableau qui double en
