@@ -930,7 +930,7 @@ mod tests {
 
             // Ancienne construction : toutes les opérations gardées dans un seul tableau. Le
             // journal ne garde qu'une `obs` par entité.
-            let kept: BTreeSet<OpId> = store.entity_ops(&entity).expect("noms").into_iter().collect();
+            let kept: BTreeSet<OpId> = store.entity_ops(&entity).expect("identifiants").into_iter().collect();
             let held: Vec<&VerifiedOp> = ops
                 .iter()
                 .filter(|op| kept.contains(&op.id()) && !refused.0.contains(&op.op().hlc()))

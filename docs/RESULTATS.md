@@ -3427,7 +3427,7 @@ par l'horizon de la révocation. `VerifiedOp` : 256 o sur l'hôte.
 Il reste des blocs qui suivent N, faits d'identifiants de 32 o et non d'opérations : la liste
 rendue par `Store::entity_ops` (32 o par opération, fixée par le port) et la pile des ancêtres de
 la fusion dans `mx-crdt` (au plus 64 o par opération d'une chaîne, capacité doublée comprise ;
-8 192 o à N = 200).
+8 192 o à N = 200 ; jusqu'à trois fois plus si chaque opération cite trois parents).
 
 Rejeu : `cargo test --manifest-path tools/mesure-alloc/Cargo.toml -- --nocapture rebuilding`.
 
