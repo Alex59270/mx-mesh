@@ -1750,9 +1750,12 @@ fn operations_of(frame: &Frame, own: &MemStore, other: &MemStore) -> Vec<OpId> {
     let mut found = Vec::new();
     for body in items(frame) {
         match body {
-            FrameBody::Envelope(envelope) => found.push(open(envelope).expect("signature").id()),
+            FrameBody::Envelope(envelope) => {
+                found.push(open(envelope).expect("signature").id());
+            }
             FrameBody::CompressedUnit(unit) => {
-                found.push(open_compressed(&unit, &observer).expect("résolvable").id())
+                let opened = open_compressed(&unit, &observer).expect("résolvable");
+                found.push(opened.id());
             }
             FrameBody::ParentsRequest(request) => found.extend(
                 stored_ops(other)
