@@ -45,6 +45,18 @@ When your output names a domain concept (in an issue title, a refactor proposal,
 
 If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
 
+## Nommage
+
+- Un nom dit ce que le code fait vraiment ; un écart avec son comportement ou avec `GLOSSARY.md`
+  est une remarque de relecture. Préfixes de fonctions : `docs/agents/rust.md` §3.
+- Un nouveau concept du domaine entre au glossaire avant de nommer un type, module ou ticket.
+- Test : une phrase qui dit le comportement attendu, pas le moyen (`rejects_expired_frame`).
+- Branche : `type/N-sujet` (`feat/368-clockfault`) ; chaîne : `chaine/<n°>` (D-186).
+- Commit et titre de PR : `type(portée): résumé (#N)` (`fix(mx-sim): borne la file (#12)`).
+  La portée est un crate, ou un domaine si aucun crate n'est touché (`ci`, `decisions`).
+- Types : `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `chore`.
+- Sans issue, le numéro est omis. Le commit de fusion garde sa forme.
+
 ## Flag decision conflicts
 
 If your output contradicts an existing decision, surface it explicitly rather than silently overriding:
