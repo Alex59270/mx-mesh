@@ -794,7 +794,9 @@ empreinte égale remet le compte à zéro. **Conséquence.** Sous pertes, la que
 révocation sur plusieurs sauts s'allonge (mesures : `docs/RESULTATS.md`, `#453`) ; au-delà des
 graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa propre opération
 `_mx` perdue : il ne renvoie pas `_mx` sur écart d'empreinte, et seule la retransmission de garde
-(`k > 0`) peut la rattraper. **Statut (2026-12-26) : acceptée (D-196).**
+(`k > 0`) peut la rattraper. Sur un lien lent, le côté qui reçoit encore voit aussi un écart et
+renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut approcher un second registre.
+**Statut (2026-12-26) : acceptée (D-196).**
 
 ---
 
