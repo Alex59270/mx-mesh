@@ -1,21 +1,29 @@
 #!/usr/bin/env sh
 # Étendue d'une pull request pour .github/workflows/ci.yml : lit sur l'entrée standard les
-# chemins modifiés (un par ligne) et écrit `rust=<bool>` et `docs_only=<bool>`.
+# chemins modifiés (un par ligne) et écrit `rust=<bool>`, `docs_only=<bool>` et `zenoh=<bool>`.
 #   rust      : un fichier Rust, un manifeste, une configuration de build ou la page de
 #               `tools/mx-console` est touché.
 #   docs_only : tout est documentation (docs/, *.md, .claude/ hors scripts), sauf les documents
 #               que des tests lisent (docs/FORMAT.md, .claude/settings.json).
-# Une entrée vide donne rust=true et docs_only=false : dans le doute, tout tourne.
+#   zenoh     : `mx-transport-zenoh`, `mx-ports`, `mx-core`, `Cargo.lock` ou la CI est touché.
+# Une entrée vide donne rust=true, docs_only=false et zenoh=true : dans le doute, tout tourne.
 # Usage : git diff --name-only <base>...HEAD | sh scripts/ci-scope.sh
 set -eu
 
 rust=false
 docs_only=true
 seen=false
+zenoh=false
 while IFS= read -r path || [ -n "$path" ]; do
     path=${path%"$(printf '\r')"}
     [ -n "$path" ] || continue
     seen=true
+    case "$path" in
+        crates/mx-transport-zenoh/* | crates/mx-ports/* | crates/mx-core/* | Cargo.lock | \
+            .github/workflows/ci.yml | scripts/ci.sh | scripts/ci-scope.sh | scripts/ci-zenoh.sh)
+            zenoh=true
+            ;;
+    esac
     case "$path" in
         *.rs | Cargo.toml | */Cargo.toml | Cargo.lock | */Cargo.lock | rust-toolchain* | \
             .cargo/* | clippy.toml | rustfmt.toml | .rustfmt.toml | deny.toml | tools/mx-console/web/*)
@@ -35,5 +43,6 @@ done
 if [ "$seen" = false ]; then
     rust=true
     docs_only=false
+    zenoh=true
 fi
-printf 'rust=%s\ndocs_only=%s\n' "$rust" "$docs_only"
+printf 'rust=%s\ndocs_only=%s\nzenoh=%s\n' "$rust" "$docs_only" "$zenoh"
