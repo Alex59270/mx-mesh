@@ -2860,7 +2860,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; précisée par D-142 et D-165
+  D-158 ; précisée par D-142, D-165 et D-194
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3191,7 +3191,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-144 : positionnement : mx est une couche de confiance et de convergence au-dessus des transports, et ne route pas
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-053, D-097 et
-  D-136 ; complétée par D-148 et D-154
+  D-136 ; complétée par D-148 et D-154 ;
+  précisée par D-195
 - **Contexte** : une synthèse externe proposait une pile `mx-mesh` de routage multi-sauts propre
   à mx. L'étude `docs/recherche/etude-faisabilite-t4/` montre que MeshCore et Reticulum couvrent
   déjà le maillage. Pour le pilote 1 (secours ATAK/CoT), Meshtastic et son TAKPacket-SDK
@@ -3551,7 +3552,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-158 : classe 0 : prérequis `alloc` explicite, *bare metal* sans *heap* hors périmètre v1
 
 - **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#274`) ; complète D-131 ;
-  complétée par D-161 et D-179
+  complétée par D-161 et D-179 ; précisée par D-194
 - **Contexte** : D-131 calibre déjà la classe 0 sur des microcontrôleurs de 128 à 512 Ko de RAM
   (ESP32, STM32) et justifie `#![no_std]` + `alloc` (D-129), livré sur les 6 crates du cœur et
   `mx-crdt` (D-149). Toutefois, aucun document d'intégration n'indiquait explicitement qu'un
@@ -3900,7 +3901,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-171 : trame d'empreinte du registre (`05`) et synchronisation complète de `_mx` en tranche 5
 
 - **Statut** : acceptée (2026-12-20, relecture de la PR #313, choix de l'utilisateur) ; précise
-  D-163 ; complète D-130 et D-169 ; complétée par D-175 et D-181
+  D-163 ; complète D-130 et D-169 ; complétée par D-175 et D-181 ;
+  amendée par D-195
 - **Contexte** : D-163 prévoit au `LinkUp` l'échange de l'empreinte du registre puis la
   synchronisation de `_mx` en `Flash`, sans en fixer les octets. D-130 exige une décision pour
   tout ajout au format avant le gel `format-v1.0`. Par ailleurs, #291 et D-163 parlent des
@@ -4242,7 +4244,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-181 : extension `mx-ports` (D-051) et protocole `mx-sync` (trame `06`) en tranche 6a
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066 ; précisée par D-183
+  l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066 ; précisée par D-183 ;
+  complétée par D-195
 - **Contexte** : `mx_ports::SyncKey` ne porte pas la priorité, `Store` n'expose pas de digest de
   plage (un répondeur stateless qui scanne `sync_keys` coûterait O(N) par message, créant un
   vecteur DoS CPU et faussant la grille 1M), `Outgoing` n'a pas de variante de synchronisation, et
@@ -4843,3 +4846,60 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `EngineConfig::link_credit_frames` entrent dans `mx-engine` ; `docs/INTEGRATION.md`,
   `docs/RESULTATS.md`, `docs/LIMITES.md`, `GLOSSARY.md` et `docs/PLAN.md` sont mis à jour.
 
+## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158
+- **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
+  variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
+  l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
+  signature, soit environ 443 Ko avec la vraie signature (calculé : +36 000 o, écart mesuré entre
+  les deux firmwares ; les 30 720 o de `docs/RESULTATS.md` ne comptent que la table Ed25519). Les
+  chiffres sans autre source viennent de l'étude `exp/flash-classe0` (base `db86322`, émulateur),
+  branche locale non poussée.
+- **Décision** :
+  - **une seule copie** du firmware en Flash interne ; moteur **≤ 450 Ko** (450 000 o), hors corpus
+    et avec la vraie signature Ed25519 ;
+  - `ed25519/fast` est gardé jusqu'à la mesure sur carte (`#283`) : le retirer rend environ 38 Ko,
+    mais signer coûte 2,6 fois plus et la pile monte ;
+  - **32 Ko de pile réservés**, pic mesuré **≤ 24 Ko**, trame CBOR hostile comprise. La RAM de la
+    pile BLE se chiffre à part sur `#283`.
+- **Alternatives écartées** : tables plates hybrides, ≤ 360 Ko (environ 600 lignes, seconde passe
+  de CI, blocs contigus ; deux copies et un journal `64×20` restent trop serrés), gardées en réserve
+  si T8 consomme trop ; Flash QSPI externe (matériel imposé, pilote, énergie, usure), à rouvrir si
+  la mise à jour à double copie ou un journal au-delà de `64×20` devient nécessaire.
+- **Conséquences** : la cible de L-28 est remplacée. La marge est d'environ 7 Ko avant le code de
+  T6b : un dépassement se compense ou rouvre cette décision. Pas de mise à jour à double copie en
+  Flash interne ; le journal `64×20` (230 à 270 Ko, calculé) tient à côté du moteur (`#342`).
+
+## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
+  précise D-144
+- **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
+  l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
+  confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
+  `sync_period` ; sur `A–B` avec `k = 0`, une trame `_mx` perdue n'est pas rattrapée dans le même
+  délai. Un `state` ordinaire passe dans les deux cas. Le scénario de gouvernance le masquait
+  (topologie complète, anti-entropie injectée).
+- **Décision** :
+  - **relais de `_mx`** : une opération `_mx` nouvelle, admise et insérée est mise en file sur tous
+    les autres liens ouverts ; jamais une opération déjà présente, jamais vers le lien d'origine ;
+  - **réparation** : l'empreinte `05` est aussi émise périodiquement sur chaque lien ouvert, à la
+    période de réconciliation ; un écart provoque l'envoi de tout `_mx` (D-171). La trame ne dit
+    pas si son émetteur est en amorçage : un nœud répond donc à une empreinte égale, mais au plus
+    une fois par lien et par période. L'échange s'éteint, et un voisin dont un `05` s'est perdu au
+    `LinkUp` est libéré par cette réponse, par le `05` périodique ou, au pire, après ses relances ;
+  - le plafond de réponses `05` par lien se renouvelle au lieu de durer jusqu'au prochain `LinkUp`.
+    Un écart qui ne se résorbe pas espace les renvois jusqu'à `sync_period_max` ;
+  - **relais `Flash`** : les opérations `Flash` ordinaires nouvelles suivent le même chemin sur les
+    liens où l'intégrateur l'active ; **désactivé par défaut** ;
+  - un nœud feuille ne relaie jamais (D-165) ; une écriture révoquée n'est jamais relayée (D-138).
+- **Alternatives écartées** : empreinte `05` seule (jusqu'à une période d'attente par saut) ;
+  relais seul (une perte reste sans réparation) ; `_mx` dans `mx-sync` (rouvre le périmètre de
+  D-181) ; relais `Flash` actif par défaut (doublons sur un maillage cyclique ou un transport déjà
+  routé).
+- **Conséquences** : mx ne route toujours pas (D-053, D-144) : ni table, ni choix de chemin ;
+  l'idempotence par `OpId` (D-005) absorbe les doublons. Coût au repos : 70 o au plus par sens et
+  par période (un `05` périodique et une réponse). Le format sur le fil ne change pas.
+  `docs/INTEGRATION.md` (réglage par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de
+  relais ») suivront avec le code.

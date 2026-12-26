@@ -2254,7 +2254,8 @@ refait sur `8bab4d0`) :**
   ajout unique sans retrait ; reste `O(R × M)` pour `R` éléments/clés distincts portant au moins un
   retrait ou au moins deux `adds`). Le pire `Tick` médian passe de 14,4 M à 2,8 M instructions.
 
-**Cible avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash), non atteinte :**
+**Cible d'alors, remplacée par D-194, avant `#283` (carte physique nRF52840) et `#342` (journal NOR
+Flash), non atteinte :**
 
 - **Flash firmware seul (hors corpus, avec vrai signataire Ed25519) : ≤ 350 Ko**, pour laisser de la
   place à une pile BLE / SoftDevice et au stockage dans 1 Mo. Mesuré : 466 208 o sans signataire,
