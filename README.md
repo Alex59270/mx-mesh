@@ -26,7 +26,7 @@ technologies et un parcours de lecture.
 | [GLOSSARY.md](GLOSSARY.md) | Vocabulaire exact du projet |
 | [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, Zenoh, étude HLC) |
 | [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
-| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-30`), veille et audit |
+| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-31`), veille et audit |
 
 ## Crates implémentés
 
