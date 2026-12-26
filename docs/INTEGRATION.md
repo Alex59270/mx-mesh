@@ -181,12 +181,19 @@ rustflags = [
   `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
   place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
-- `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
-  signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
-  (`Ingestion::Deferred`) et traitée par les `Tick` suivants dans l'ordre d'arrivée, dans la
-  limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
-  `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
-  demande de parents ne dépensent rien.
+- `max_verifs_per_tick` borne les vérifications de signature entre deux `Tick`, élément par
+  élément. Une trame reçue au-delà est mise en attente (`Ingestion::Deferred`) et traitée par les
+  `Tick` suivants dans l'ordre d'arrivée ; une trame composite coupée ne garde que ses éléments
+  non traités, et un accusé de garde à plusieurs clés candidates reprend à la suivante. La file
+  contient au plus `unverified_wait_capacity` trames (au-delà, les plus anciennes du voisin qui
+  en détient le plus sont évincées) ; `next_deadline` demande alors un `Tick` immédiat. Une
+  opération canonique d'un auteur inconnu (hors cellule réservée), une trame compressée non
+  résolue et une demande de parents ne dépensent rien. L'ouverture d'une forme compressée compte
+  pour une vérification, même si plusieurs candidats en font essayer davantage (au plus
+  `max_resolution_tries`).
+- **Auteur inconnu** : sa trame attend dans le tampon des non vérifiées, sans aucune
+  vérification de signature ; une signature fausse n'est refusée qu'après l'enrôlement. Elle
+  expire ou est évincée comme les autres entrées du tampon.
 - **Propagation du registre (`_mx`)** : une opération `_mx` reçue et nouvelle est relayée sur les
   autres liens ouverts, dans la même sortie ; jamais vers son lien d'origine, jamais par un nœud
   feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` par

@@ -1,3 +1,4 @@
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -43,7 +44,7 @@ use crate::names::NameTable;
 use crate::parents::{
     frame_priority, AnswerQueue, ParentRequest, ParentRequestEmission, PushOutcome,
 };
-use crate::pending::Pending;
+use crate::pending::{Pending, Progress};
 use crate::resolver::EngineResolver;
 use registry_link::RegistryLink;
 use sync::SyncSchedule;
@@ -540,8 +541,9 @@ pub enum Ingestion {
         digest: EnvelopeDigest,
         missing: MissingData,
     },
-    /// Le plafond de vérifications du `Tick` courant est atteint : la trame attend le `Tick`
-    /// suivant, qui la traite.
+    /// Le plafond de vérifications du `Tick` courant est atteint : la trame, ou ce qui reste
+    /// d'une composite ou d'un accusé de garde à plusieurs clés candidates, attend un `Tick`
+    /// suivant. Ne garantit pas son traitement : la file est bornée et évince.
     Deferred,
     Refused(Refusal),
 }
@@ -1342,7 +1344,7 @@ impl<
             } => {
                 self.peers.insert(from, peer);
                 self.custody.sync_guardian_expiries(now.unix);
-                let output = self.receive(from, &frame, now.unix)?;
+                let output = self.receive(from, &frame, now.unix, Progress::default())?;
                 self.custody.sync_guardian_expiries(now.unix);
                 Ok(output)
             }
@@ -1842,6 +1844,7 @@ impl<
         from: LinkId,
         frame: &Frame,
         now: UnixMillis,
+        progress: Progress,
     ) -> Result<Output, EngineError> {
         let body = match decode_frame(frame) {
             Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
@@ -1868,24 +1871,54 @@ impl<
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
-        if self.verifs_exhausted() {
-            self.pending.defer(frame.clone(), from, now);
-            return Ok(Output {
-                actions: Vec::new(),
-                ingestions: vec![Ingestion::Deferred],
-            });
-        }
+        let had_budget = !self.verifs_exhausted();
+        let composite = matches!(body, FrameBody::Composite(_));
+        let items = match body {
+            FrameBody::Composite(items) => items,
+            body => vec![body],
+        };
         let mut output = Output::default();
         let mut names_learned = false;
-        match body {
-            FrameBody::Composite(items) => {
-                for item in items {
-                    let single =
-                        encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?;
-                    self.receive_item(item, from, &single, now, &mut output, &mut names_learned)?;
-                }
+        let mut ack_after = progress.ack_after;
+        for (at, item) in items.into_iter().enumerate().skip(progress.done) {
+            let cut = if self.verifs_exhausted() && self.costs_verification(&item) {
+                Some(None)
+            } else {
+                let single = if composite {
+                    Cow::Owned(encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?)
+                } else {
+                    Cow::Borrowed(frame)
+                };
+                self.receive_item(
+                    item,
+                    from,
+                    &single,
+                    now,
+                    ack_after.take(),
+                    &mut output,
+                    &mut names_learned,
+                )?
+                .map(Some)
+            };
+            let Some(ack_after) = cut else {
+                continue;
+            };
+            let rest = Progress {
+                done: at,
+                ack_after,
+            };
+            // Budget disponible à l'arrivée : la file est vide, ou la trame en vient ; le reste
+            // garde sa place en tête.
+            if had_budget {
+                self.pending.defer_first(frame.clone(), from, now, rest);
+            } else {
+                self.pending.defer(frame.clone(), from, now, rest);
             }
-            body => self.receive_item(body, from, frame, now, &mut output, &mut names_learned)?,
+            output.ingestions.push(Ingestion::Deferred);
+            if at == progress.done && ack_after.is_none() {
+                return Ok(output);
+            }
+            break;
         }
         self.settle(now, names_learned, &mut output)?;
         self.start_sync(from, now)?;
@@ -1902,38 +1935,38 @@ impl<
         from: LinkId,
         frame: &Frame,
         now: UnixMillis,
+        ack_after: Option<PublicKey>,
         output: &mut Output,
         names_learned: &mut bool,
-    ) -> Result<(), EngineError> {
+    ) -> Result<Option<PublicKey>, EngineError> {
         let body = match body {
             FrameBody::CustodyAck(ack) => {
-                self.receive_custody_ack(&ack, now, &mut output.actions)?;
-                return Ok(());
+                return self.receive_custody_ack(&ack, ack_after, now, &mut output.actions);
             }
             FrameBody::NameHint(hint) => {
                 self.names.learn(hint.name(), now);
                 *names_learned = true;
-                return Ok(());
+                return Ok(None);
             }
             FrameBody::RegistryFingerprint(fingerprint) => {
                 self.on_registry_fingerprint(from, &fingerprint, now, &mut output.actions)?;
-                return Ok(());
+                return Ok(None);
             }
             FrameBody::Sync(message) => {
                 self.on_sync(from, &message, now, output)?;
-                return Ok(());
+                return Ok(None);
             }
             other => other,
         };
         if let FrameBody::ParentsRequest(request) = body {
             self.answer(from, &request)?;
-            return Ok(());
+            return Ok(None);
         }
         let opened = match self.open_body(body)? {
             Ok(opened) => opened,
             Err(refusal) => {
                 output.ingestions.push(Ingestion::Refused(refusal));
-                return Ok(());
+                return Ok(None);
             }
         };
         match opened {
@@ -1948,17 +1981,20 @@ impl<
                 output.ingestions.push(ingestion);
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     fn receive_custody_ack(
         &mut self,
         ack: &CustodyAck,
+        after: Option<PublicKey>,
         now: UnixMillis,
         actions: &mut Vec<Action>,
-    ) -> Result<(), EngineError> {
-        let Some(guardian) = self.verify_ack_guardian(ack)? else {
-            return Ok(());
+    ) -> Result<Option<PublicKey>, EngineError> {
+        let guardian = match self.verify_ack_guardian(ack, after) {
+            AckCheck::Guardian(guardian) => guardian,
+            AckCheck::Unknown => return Ok(None),
+            AckCheck::Suspended(tried) => return Ok(Some(tried)),
         };
         for prefix in ack.prefixes() {
             for id in self.store.ops_by_prefix(*prefix)? {
@@ -1968,7 +2004,7 @@ impl<
                 self.observe_ack_clock(&id, &guardian, ack.hlc(), now, actions)?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     fn observe_ack_clock(
@@ -1992,11 +2028,20 @@ impl<
         Ok(())
     }
 
-    fn verify_ack_guardian(&mut self, ack: &CustodyAck) -> Result<Option<NodeId>, EngineError> {
+    /// Essaie, en ordre croissant, les clés candidates après `after` ; budget épuisé avant la
+    /// fin, rend la dernière essayée pour reprendre au `Tick` suivant.
+    fn verify_ack_guardian(&mut self, ack: &CustodyAck, after: Option<PublicKey>) -> AckCheck {
+        let mut tried = after;
         for candidate in self.registry.author_candidates(ack.guardian()) {
-            if !self.registry.is_authorized(&candidate, ack.hlc()) {
+            if after.is_some_and(|after| candidate <= after)
+                || !self.registry.is_authorized(&candidate, ack.hlc())
+            {
                 continue;
             }
+            if let (true, Some(last)) = (self.verifs_exhausted(), tried) {
+                return AckCheck::Suspended(last);
+            }
+            tried = Some(candidate);
             self.verifs_spent = self.verifs_spent.saturating_add(1);
             let verdict = verify_custody_ack(&candidate, ack);
             self.metrics.record_verifies(u64::from(matches!(
@@ -2004,10 +2049,10 @@ impl<
                 Ok(()) | Err(CustodyVerifyError::InvalidSignature)
             )));
             if verdict.is_ok() {
-                return Ok(Some(NodeId(candidate.0)));
+                return AckCheck::Guardian(NodeId(candidate.0));
             }
         }
-        Ok(None)
+        AckCheck::Unknown
     }
 
     fn enqueue_ack(&mut self, link: LinkId, prefixes: Vec<ParentPrefix>, priority: Priority) {
@@ -2041,7 +2086,8 @@ impl<
             let Some(deferred) = self.pending.take_deferred() else {
                 break;
             };
-            let received = self.receive(deferred.origin, &deferred.frame, now)?;
+            let received =
+                self.receive(deferred.origin, &deferred.frame, now, deferred.progress)?;
             output.actions.extend(received.actions);
             output.ingestions.extend(received.ingestions);
         }
@@ -2334,6 +2380,7 @@ impl<
         answers_waiting
             || !self.registry_syncs.is_empty()
             || self.syncs.has_deferred()
+            || self.reopen_blocked
             || self.merged.awaiting_len() > 0
             || acks_waiting
     }
@@ -2483,14 +2530,19 @@ impl<
         output: &mut Output,
     ) -> Result<(), EngineError> {
         for digest in self.pending.unverified_digests() {
-            if self.verifs_exhausted() {
-                self.reopen_blocked = true;
-                break;
-            }
             let Some((frame, origin)) = self.pending.unverified_entry(&digest) else {
                 continue;
             };
-            let opened = match decode_frame(&frame) {
+            let decoded = decode_frame(&frame);
+            if self.verifs_exhausted()
+                && decoded
+                    .as_ref()
+                    .is_ok_and(|body| self.costs_verification(body))
+            {
+                self.reopen_blocked = true;
+                continue;
+            }
+            let opened = match decoded {
                 Ok(body) => self.open_body(body)?,
                 Err(error) => Err(Refusal::Frame(error)),
             };
@@ -2580,6 +2632,13 @@ impl<
 
     fn open_body(&mut self, body: FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
         let priority = frame_priority(&body);
+        if let Some(author) = self.awaited_author(&body) {
+            let missing = MissingData {
+                authors: vec![author_fingerprint(&author)],
+                ..MissingData::default()
+            };
+            return Ok(Ok(Opened::Unresolved(missing, priority)));
+        }
         let wire = match body {
             FrameBody::Envelope(envelope) => WireEnvelope::Canonical(envelope),
             FrameBody::CompressedUnit(unit) => WireEnvelope::CompressedUnit(unit),
@@ -2605,26 +2664,47 @@ impl<
             self.verifs_spent = self.verifs_spent.saturating_add(1);
         }
         match opened {
-            WireOpened::Verified(ops) => Ok(Ok(self.hold_for_unknown_author(ops, priority))),
+            WireOpened::Verified(ops) => Ok(Ok(Opened::Ops(ops))),
             WireOpened::Unresolved(missing) => Ok(Ok(Opened::Unresolved(missing, priority))),
             WireOpened::Refused(error) => Ok(Err(error.into())),
         }
     }
 
-    fn hold_for_unknown_author(&self, ops: Vec<VerifiedOp>, priority: Priority) -> Opened {
-        let unknown = ops.iter().find(|verified| {
-            verified.op().id().cell() != RESERVED_CELL
-                && !self.registry.knows_author(&verified.op().author())
-        });
-        match unknown {
-            Some(verified) => Opened::Unresolved(
-                MissingData {
-                    authors: vec![author_fingerprint(&verified.op().author())],
-                    ..MissingData::default()
-                },
-                priority,
-            ),
-            None => Opened::Ops(ops),
+    /// Auteur d'une enveloppe canonique qui attend son enrôlement avant toute vérification : un
+    /// seul auteur, inconnu du registre, et au moins une opération hors de la cellule réservée.
+    /// Un lot à plusieurs auteurs n'en a pas : son ouverture le refuse sans vérifier. Une forme
+    /// compressée non plus : sa résolution ne propose que des clés du registre.
+    fn awaited_author(&self, body: &FrameBody) -> Option<PublicKey> {
+        let FrameBody::Envelope(envelope) = body else {
+            return None;
+        };
+        let ops = match envelope {
+            Envelope::Unit { op, .. } | Envelope::BatchProof { op, .. } => {
+                core::slice::from_ref(op)
+            }
+            Envelope::Batch { ops, .. } => ops,
+        };
+        let author = ops.first()?.author();
+        let held = !self.registry.knows_author(&author)
+            && ops.iter().all(|op| op.author() == author)
+            && ops.iter().any(|op| op.id().cell() != RESERVED_CELL);
+        held.then_some(author)
+    }
+
+    /// Vrai pour un élément dont le traitement vérifie une signature : il attend le `Tick`
+    /// suivant quand le budget est épuisé.
+    fn costs_verification(&self, item: &FrameBody) -> bool {
+        match item {
+            FrameBody::Envelope(_) => self.awaited_author(item).is_none(),
+            FrameBody::CompressedUnit(_)
+            | FrameBody::CompressedBatch(_)
+            | FrameBody::CompressedProof(_)
+            | FrameBody::CustodyAck(_) => true,
+            FrameBody::ParentsRequest(_)
+            | FrameBody::NameHint(_)
+            | FrameBody::RegistryFingerprint(_)
+            | FrameBody::Sync(_)
+            | FrameBody::Composite(_) => false,
         }
     }
 
@@ -3029,6 +3109,13 @@ fn operation_item(meta: &OpMeta, bytes: Vec<u8>) -> Outgoing {
     let mut meta = meta.clone();
     meta.encoded_len = bytes.len();
     Outgoing::Operation { meta, bytes }
+}
+
+/// Issue de l'essai des clés candidates d'un accusé de garde.
+enum AckCheck {
+    Guardian(NodeId),
+    Unknown,
+    Suspended(PublicKey),
 }
 
 fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {
