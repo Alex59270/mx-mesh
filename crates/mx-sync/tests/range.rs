@@ -674,7 +674,7 @@ fn a_split_of_fingerprints_keeps_the_room_of_two_more_identifiers() {
             .expect("réponse")
             .reply
             .expect("réponse");
-        // deux identifiants de 34 o, et une part de plus n'y aurait pas laissé leur place
+        // la place de deux identifiants de 34 o reste libre
         assert!(
             reply.bytes.len() + 68 <= budget,
             "{budget} o : {} o",
