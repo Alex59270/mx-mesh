@@ -743,3 +743,78 @@ fn the_class_0_budget_equals_the_class_0_state_cache() {
     );
     assert_eq!(EngineConfig::default().max_recalc_per_tick, None);
 }
+
+#[test]
+fn next_deadline_is_some_while_recalculations_are_pending_and_clears_when_done() {
+    let mut engine = budgeted(Some(1));
+    two_registers_with_a_revoked_write(&mut engine);
+    revoke(&mut engine, BASE + 200);
+    assert_eq!(engine.awaiting_recalc(), 2);
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    tick(&mut engine);
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    tick(&mut engine);
+    assert_eq!(engine.awaiting_recalc(), 0);
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn local_revocation_with_recalc_budget_arms_next_deadline() {
+    let mut config = EngineConfig::default();
+    config.max_recalc_per_tick = NonZeroUsize::new(1);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(ADMIN_SEED),
+        registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    two_registers_with_a_revoked_write(&mut engine);
+    let op = revocation_op(&writer(), BASE + 200, 2_000, Vec::new());
+    engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: op.id().clone(),
+                priority: Priority::Flash,
+                payload: op.payload().to_vec(),
+            },
+            now: host(NOW),
+        })
+        .expect("écriture locale");
+    assert_eq!(engine.awaiting_recalc(), 2);
+    assert_eq!(engine.next_deadline(), Some(NOW));
+}
+
+#[test]
+fn deferred_recalc_retracts_unstored_obs_of_revoked_author() {
+    let mut engine = budgeted(Some(1));
+    receive(
+        &mut engine,
+        &obs_at(REFERENCE_SEED, OBS, BASE + 300, vec![0xa0]),
+        REFERENCE_SEED,
+    );
+    revoke(&mut engine, BASE + 250);
+    tick(&mut engine);
+    assert_eq!(engine.awaiting_recalc(), 0);
+
+    let kept = obs_at(OTHER_SEED, OBS, BASE + 200, vec![0xb0]);
+    let kept_out = receive(&mut engine, &kept, OTHER_SEED);
+    assert!(matches!(
+        kept_out.ingestions.as_slice(),
+        [Ingestion::AppliedNotStored(_)]
+    ));
+
+    let revoke_other = revocation_op(&signer(OTHER_SEED).public_key(), 0, 3_000, Vec::new());
+    receive(&mut engine, &revoke_other, ADMIN_SEED);
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    let ticked = tick(&mut engine);
+    assert_eq!(ticked.actions, vec![Action::Retract(name(OBS))]);
+    assert_eq!(engine.awaiting_recalc(), 0);
+    assert_eq!(engine.next_deadline(), None);
+}

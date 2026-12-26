@@ -321,3 +321,97 @@ fn one_equivocation_per_author_and_entity_without_automatic_revocation() {
     ));
     assert_eq!(engine.equivocations(&author(REFERENCE_SEED)), 2);
 }
+
+#[test]
+fn duplicate_state_op_does_not_scan_entity_ops_for_equivocation() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use mx_core::{EntityName, ParentPrefix, VerifiedOp};
+    use mx_ports::{Inserted, StoreError, SyncKey};
+
+    #[derive(Debug, Default)]
+    struct CountingStore {
+        inner: MemStore,
+        entity_ops_calls: Rc<Cell<usize>>,
+    }
+
+    impl Store for CountingStore {
+        fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+            self.inner.insert(op)
+        }
+        fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+            self.inner.get(id)
+        }
+        fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+            self.inner.heads(entity)
+        }
+        fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+            self.inner.latest_obs(entity)
+        }
+        fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+            self.inner.missing_parents()
+        }
+        fn sync_keys(
+            &self,
+            after: Option<&SyncKey>,
+            limit: usize,
+        ) -> Result<Vec<SyncKey>, StoreError> {
+            self.inner.sync_keys(after, limit)
+        }
+        fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+            self.inner.ops_by_prefix(prefix)
+        }
+        fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+            self.entity_ops_calls
+                .set(self.entity_ops_calls.get().saturating_add(1));
+            self.inner.entity_ops(entity)
+        }
+    }
+
+    let calls = Rc::new(Cell::new(0));
+    let mut engine = Engine::with_access(
+        CountingStore {
+            inner: MemStore::new(),
+            entity_ops_calls: Rc::clone(&calls),
+        },
+        signer([0x09; 32]),
+        registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let op = root(REFERENCE_SEED, STATE, 1, 1);
+    let frame = encode_envelope_frame(&sealed(&op, REFERENCE_SEED), 200).expect("tient");
+    let first = engine
+        .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
+            from: LinkId(7),
+            frame: frame.clone(),
+            now: host(NOW),
+        })
+        .expect("réception 1");
+    assert!(matches!(
+        first.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    calls.set(0);
+    let dup = engine
+        .handle(Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
+            from: LinkId(7),
+            frame,
+            now: host(NOW),
+        })
+        .expect("réception doublon");
+    assert!(matches!(
+        dup.ingestions.as_slice(),
+        [Ingestion::AlreadyPresent(_)]
+    ));
+    assert_eq!(
+        calls.get(),
+        0,
+        "un doublon AlreadyPresent ne doit pas scanner entity_ops pour note_equivocation"
+    );
+}

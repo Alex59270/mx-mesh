@@ -889,9 +889,10 @@ impl<
     /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
     /// la prochaine échéance de réémission de garde, le prochain renvoi d'une requête de
     /// réconciliation restée sans réponse, l'instant courant quand des réponses d'un lien, des
-    /// messages de réconciliation en file ou des réémissions de garde différées attendent la
-    /// fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer
-    /// ses relances. `None` quand rien n'attend.
+    /// messages de réconciliation en file, des réémissions de garde différées, des accusés de
+    /// garde en attente ou des recalculs différés attendent la fenêtre de `Tick` suivante, ou
+    /// `0` quand un lien ouvert attend encore l'empreinte du voisin pour armer ses relances.
+    /// `None` quand rien n'attend.
     ///
     /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
     /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
@@ -1198,10 +1199,8 @@ impl<
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
                 self.custody.drop_deferred_for_link(link);
-                if self.answer_queues.values().all(AnswerQueue::is_empty)
-                    && self.registry_syncs.is_empty()
-                    && !self.syncs.has_deferred()
-                {
+                self.custody.drop_pending_acks_for_link(link);
+                if !self.has_immediate_work() {
                     self.emit_due = None;
                 }
                 Ok(Output::default())
@@ -1227,6 +1226,7 @@ impl<
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
         self.custody.drop_deferred_for_link(link);
+        self.custody.drop_pending_acks_for_link(link);
         if let Some(neighbor) = self.peers.get(&link).copied() {
             self.custody.on_link_up(&neighbor, Millis(now.0));
         }
@@ -1511,12 +1511,16 @@ impl<
         }
         self.names.learn(&write.entity, now);
         self.apply_registry(registry, &mut actions)?;
+        if write.entity.class() == DataClass::Obs {
+            self.merged.clear_unstored(&write.entity);
+        }
         if merging {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
             actions.splice(0..0, update.map(Action::Publish));
         }
         actions.splice(0..0, recalculated);
         self.enqueue_all(&outgoing, short, &mut actions);
+        self.refresh_emit_due(now);
         Ok(Output {
             actions,
             ingestions: vec![Ingestion::Inserted(id)],
@@ -2051,15 +2055,28 @@ impl<
         self.refresh_emit_due(now);
     }
 
-    fn refresh_emit_due(&mut self, now: UnixMillis) {
+    fn has_immediate_work(&self) -> bool {
         let answers_waiting = self.answer_queues.iter().any(|(link, queue)| {
             self.schedulers.contains_key(link)
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
         });
-        let waiting =
-            answers_waiting || !self.registry_syncs.is_empty() || self.syncs.has_deferred();
-        self.emit_due = if waiting { Some(now) } else { None };
+        let acks_waiting = self.custody.pending_ack_links().any(|link| {
+            self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
+        });
+        answers_waiting
+            || !self.registry_syncs.is_empty()
+            || self.syncs.has_deferred()
+            || self.merged.awaiting_len() > 0
+            || acks_waiting
+    }
+
+    fn refresh_emit_due(&mut self, now: UnixMillis) {
+        self.emit_due = if self.has_immediate_work() {
+            Some(now)
+        } else {
+            None
+        };
     }
 
     fn verifs_exhausted(&self) -> bool {
@@ -2435,13 +2452,13 @@ impl<
                 }
             }
         }
+        let inserted = insertion.inserted;
         let is_registry = registry.is_some();
-        if class == DataClass::State && !is_registry {
+        if inserted == Inserted::New && class == DataClass::State && !is_registry {
             if let Some(held) = self.store.get(&id)? {
                 self.note_equivocation(&held, &entity, author, actions)?;
             }
         }
-        let inserted = insertion.inserted;
         self.names.learn(&entity, now);
         self.apply_registry(registry, actions)?;
         match inserted {
@@ -2466,6 +2483,9 @@ impl<
                 if beyond_pull_cap {
                     let count = self.clock_anomalies.entry(author).or_insert(0);
                     *count = count.saturating_add(1);
+                }
+                if class == DataClass::Obs {
+                    self.merged.clear_unstored(&entity);
                 }
                 if let Some(op) = merged_op {
                     let update = self.merged.fold(&self.store, &entity, &[op])?;

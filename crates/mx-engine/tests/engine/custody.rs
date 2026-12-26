@@ -1689,3 +1689,27 @@ proptest::proptest! {
         proptest::prop_assert_eq!(permuted, baseline);
     }
 }
+
+#[test]
+fn next_deadline_is_some_while_pending_custody_acks_wait_for_tick() {
+    let mut engine = guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2));
+    // Draine l'éventuelle réconciliation initiale pour isoler custody.pending.
+    for _ in 0..8 {
+        if engine.next_deadline() != Some(NOW) {
+            break;
+        }
+        tick(&mut engine);
+    }
+    assert_ne!(engine.next_deadline(), Some(NOW));
+    let op = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC + 1, Vec::new(), vec![1]);
+    let output = receive_op(&mut engine, &op, AUTHOR_SEED, NOW);
+    assert!(
+        sent_acks(&output).is_empty(),
+        "un seul préfixe attend le Tick ou 5 préfixes"
+    );
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    let flushed = tick(&mut engine);
+    assert_eq!(sent_acks(&flushed).len(), 1);
+    assert_ne!(engine.next_deadline(), Some(NOW));
+}

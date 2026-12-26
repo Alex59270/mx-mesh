@@ -1,16 +1,17 @@
 use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
-use mx_core::{Priority, UnixMillis};
+use mx_core::{Hlc, Priority, UnixMillis};
 use mx_crdt::Mutation;
 use mx_crypto::Ed25519Signer;
-use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, LinkId, Output};
-use mx_ports::{LocalWrite, Signer};
+use mx_engine::{encode_envelope_frame, Action, Engine, EngineConfig, Event, LinkId, Output};
+use mx_ports::{EntityUpdate, LocalWrite, Signer};
+use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at,
-    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op_by, host, name, obs_at, registry_enrolling, revocation_op, revocation_op_by,
+    sealed, set, signer, state_at, verified, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -203,7 +204,7 @@ fn published(output: &Output) -> bool {
     output
         .actions
         .iter()
-        .any(|action| matches!(action, mx_engine::Action::Publish(_)))
+        .any(|action| matches!(action, Action::Publish(_)))
 }
 
 #[test]
@@ -250,7 +251,7 @@ fn only_the_obs_that_changed_the_state_is_kept_for_the_reload() {
 }
 
 #[test]
-fn a_recomputed_obs_entity_forgets_the_kept_obs() {
+fn a_recomputed_obs_entity_preserves_the_kept_obs_of_another_author() {
     let steps = [
         Step::Revoke(250),
         Step::Obs(200),
@@ -260,5 +261,236 @@ fn a_recomputed_obs_entity_forgets_the_kept_obs() {
     ];
     let bounded = replay_obs(Some(1), &steps);
     assert_eq!(bounded, replay_obs(None, &steps));
-    assert!(published(&bounded[4]));
+    assert!(!published(&bounded[4]));
+}
+
+const ADMIN2_SEED: [u8; 32] = [0xa2; 32];
+
+#[test]
+fn evicted_entity_re_enrolled_by_second_admin_emits_publish() {
+    let admin1 = signer(ADMIN_SEED).public_key();
+    let admin2 = signer(ADMIN2_SEED).public_key();
+    let writer_key = signer(REFERENCE_SEED).public_key();
+    let other_key = signer(OTHER_SEED).public_key();
+
+    let mut registry = Registry::new("t1", [admin1, admin2]).expect("théâtre valide");
+    registry
+        .admit(&verified(
+            &enrolment_op_by(ADMIN_SEED, &writer_key, 1_000),
+            ADMIN_SEED,
+        ))
+        .expect("enrôlement writer");
+    registry
+        .admit(&verified(
+            &enrolment_op_by(ADMIN2_SEED, &other_key, 1_001),
+            ADMIN2_SEED,
+        ))
+        .expect("enrôlement other");
+
+    let mut config = EngineConfig::default();
+    config.state_cache_capacity = NonZeroUsize::new(1);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer([0x09; 32]),
+        registry,
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+        let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+        engine
+            .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
+                from: LinkId(7),
+                frame,
+                now: host(NOW),
+            })
+            .expect("réception")
+    };
+
+    let v1 = state_at(
+        REFERENCE_SEED,
+        REGISTER,
+        REFERENCE_HLC + 100,
+        Vec::new(),
+        b"v1".to_vec(),
+    );
+    let v1_out = receive(&v1, REFERENCE_SEED);
+    let v1_id = match v1_out.ingestions.as_slice() {
+        [mx_engine::Ingestion::Inserted(id)] => *id,
+        other => panic!("insertion attendue, obtenu {other:?}"),
+    };
+    let other_register = "/t1/c42/state/track/9999";
+    let evict = state_at(
+        OTHER_SEED,
+        other_register,
+        REFERENCE_HLC + 110,
+        Vec::new(),
+        b"evict".to_vec(),
+    );
+    let evict_out = receive(&evict, OTHER_SEED);
+    assert!(matches!(
+        evict_out.ingestions.as_slice(),
+        [mx_engine::Ingestion::Inserted(_)]
+    ));
+    let evict_id = match evict_out.ingestions.as_slice() {
+        [mx_engine::Ingestion::Inserted(id)] => *id,
+        other => panic!("insertion attendue, obtenu {other:?}"),
+    };
+
+    let revoke_admin1 = revocation_op_by(ADMIN2_SEED, &admin1, 0, 2_000, Vec::new());
+    let retracted = receive(&revoke_admin1, ADMIN2_SEED);
+    assert_eq!(retracted.actions, vec![Action::Retract(name(REGISTER))]);
+
+    let reenrol = enrolment_op_by(ADMIN2_SEED, &writer_key, 2_001);
+    let republished = receive(&reenrol, ADMIN2_SEED);
+    assert_eq!(
+        republished.actions,
+        vec![Action::Publish(EntityUpdate {
+            entity: name(REGISTER),
+            hlc: Hlc::from_raw(REFERENCE_HLC + 100),
+            value: b"v1".to_vec(),
+        })]
+    );
+
+    // 2e révocation hors cache : descente d'horizon puis retrait total.
+    let v2 = state_at(
+        REFERENCE_SEED,
+        REGISTER,
+        REFERENCE_HLC + 500,
+        vec![v1_id],
+        b"v2".to_vec(),
+    );
+    receive(&v2, REFERENCE_SEED);
+    let evict2 = state_at(
+        OTHER_SEED,
+        other_register,
+        REFERENCE_HLC + 510,
+        vec![evict_id],
+        b"evict2".to_vec(),
+    );
+    let evict2_out = receive(&evict2, OTHER_SEED);
+    assert!(matches!(
+        evict2_out.ingestions.as_slice(),
+        [mx_engine::Ingestion::Inserted(_)]
+    ));
+
+    let revoke_writer_mid = revocation_op_by(
+        ADMIN2_SEED,
+        &writer_key,
+        REFERENCE_HLC + 200,
+        2_002,
+        Vec::new(),
+    );
+    let mid = receive(&revoke_writer_mid, ADMIN2_SEED);
+    assert_eq!(
+        mid.actions,
+        vec![Action::Publish(EntityUpdate {
+            entity: name(REGISTER),
+            hlc: Hlc::from_raw(REFERENCE_HLC + 100),
+            value: b"v1".to_vec(),
+        })]
+    );
+
+    let revoke_writer_all = revocation_op_by(ADMIN2_SEED, &writer_key, 0, 2_003, Vec::new());
+    let all = receive(&revoke_writer_all, ADMIN2_SEED);
+    assert_eq!(all.actions, vec![Action::Retract(name(REGISTER))]);
+}
+
+#[test]
+fn evicted_obs_reloaded_by_older_obs_then_revoked_emits_retract() {
+    let steps = [Step::Elsewhere, Step::Obs(100), Step::Revoke(0)];
+    let bounded = replay_obs(Some(1), &steps);
+    let unbounded = replay_obs(None, &steps);
+    assert_eq!(bounded[2].actions, vec![Action::Retract(name(OBS))]);
+    assert_eq!(bounded, unbounded);
+}
+
+#[test]
+fn unstored_obs_is_retracted_when_its_author_is_revoked_and_preserved_on_other_author_recalc() {
+    for capacity in [None, Some(1)] {
+        let keys = [
+            signer(REFERENCE_SEED).public_key(),
+            signer(OTHER_SEED).public_key(),
+        ];
+        let mut config = EngineConfig::default();
+        config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
+        let mut engine = Engine::with_access(
+            MemStore::new(),
+            signer([0x09; 32]),
+            registry_enrolling(&keys),
+            config,
+            mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
+        );
+        let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+            let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+            engine
+                .handle(Event::FrameReceived {
+                    peer: mx_core::NodeId([0; 32]),
+                    from: LinkId(7),
+                    frame,
+                    now: host(NOW),
+                })
+                .expect("réception")
+        };
+
+        let target = signer(REFERENCE_SEED).public_key();
+        let other = signer(OTHER_SEED).public_key();
+        receive(
+            &obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xa0]),
+            REFERENCE_SEED,
+        );
+        let first_revoke = revocation_op(&target, REFERENCE_HLC + 250, 2_000, Vec::new());
+        assert_eq!(
+            receive(&first_revoke, ADMIN_SEED).actions,
+            vec![Action::Retract(name(OBS))]
+        );
+
+        let kept = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 200, vec![0xb0]);
+        let kept_out = receive(&kept, OTHER_SEED);
+        assert!(matches!(
+            kept_out.ingestions.as_slice(),
+            [mx_engine::Ingestion::AppliedNotStored(_)]
+        ));
+        assert!(published(&kept_out));
+
+        // Recalcul d'un autre auteur (target) : l'obs unstored de OTHER_SEED doit être préservée.
+        let lower_revoke = revocation_op(&target, 0, 2_001, Vec::new());
+        let other_recalc = receive(&lower_revoke, ADMIN_SEED);
+        assert!(
+            !other_recalc
+                .actions
+                .iter()
+                .any(|action| matches!(action, Action::Retract(_))),
+            "le recalcul d'un autre auteur ne doit pas rétracter l'obs unstored (cap={capacity:?})"
+        );
+
+        // Éviction éventuelle puis obs plus ancienne : ne doit pas écraser l'obs unstored préservée.
+        receive(
+            &state_at(
+                OTHER_SEED,
+                REGISTER,
+                REFERENCE_HLC + 50,
+                Vec::new(),
+                b"x".to_vec(),
+            ),
+            OTHER_SEED,
+        );
+        let older = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 150, vec![0xb1]);
+        assert!(
+            !published(&receive(&older, OTHER_SEED)),
+            "l'obs unstored +200 doit survivre au recalcul d'un autre auteur (cap={capacity:?})"
+        );
+
+        // Révocation de l'auteur de l'obs unstored : doit émettre Retract.
+        let revoke_other = revocation_op(&other, 0, 2_002, Vec::new());
+        let retracted = receive(&revoke_other, ADMIN_SEED);
+        assert!(
+            retracted.actions.contains(&Action::Retract(name(OBS))),
+            "la révocation de l'auteur de l'obs unstored doit émettre Retract (cap={capacity:?}), obtenu {:?}",
+            retracted.actions
+        );
+    }
 }

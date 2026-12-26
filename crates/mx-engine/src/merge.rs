@@ -46,11 +46,12 @@ const RECALC_PAGE: usize = 16;
 
 /// Parcours en cours des entités d'un auteur révoqué : dernière entité traitée dans l'ordre
 /// trié, entités déjà recalculées hors parcours (au plus `bound`) à sauter sans y consommer le
-/// budget, et nombre d'entités encore en attente de recalcul.
+/// budget, entités `obs` non stockées de cet auteur, et nombre d'entités encore en attente.
 #[derive(Debug, Clone)]
 struct RecalcCursor {
     after: Option<EntityName>,
     done: BTreeSet<EntityName>,
+    unstored: BTreeSet<EntityName>,
     remaining: usize,
     bound: usize,
 }
@@ -60,6 +61,7 @@ struct RecalcCursor {
 struct PendingRecalc {
     entity: EntityName,
     state: Option<EntityState>,
+    drop_unstored: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,6 +114,11 @@ impl Merged {
         self.unstored.insert(op.op().id().clone(), op);
     }
 
+    /// Oublie l'`obs` non stockée retenue pour `entity` quand une `obs` plus récente est stockée.
+    pub(crate) fn clear_unstored(&mut self, entity: &EntityName) {
+        self.unstored.remove(entity);
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.states.len()
     }
@@ -152,6 +159,11 @@ impl Merged {
         if self.awaiting.is_empty() {
             return Ok(None);
         }
+        for (&author, cursor) in &self.awaiting {
+            if cursor.unstored.contains(entity) {
+                return Ok(Some(author));
+            }
+        }
         for id in store.entity_ops(entity)? {
             let Some(held) = store.get(&id)? else {
                 continue;
@@ -171,6 +183,10 @@ impl Merged {
 
     fn mark_recalculated(&mut self, author: &PublicKey, entity: &EntityName) {
         if let Some(cursor) = self.awaiting.get_mut(author) {
+            if cursor.unstored.remove(entity) {
+                cursor.remaining = cursor.remaining.saturating_sub(1);
+                return;
+            }
             if cursor.done.len() < cursor.bound {
                 cursor.done.insert(entity.clone());
                 cursor.remaining = cursor.remaining.saturating_sub(1);
@@ -191,13 +207,19 @@ impl Merged {
             return Ok(());
         }
         let state = if entity.class() == DataClass::State {
-            rebuild_state(store, Some(registry), access, entity)?
+            rebuild_state(store, registry, access, entity)?
         } else {
-            // Le port `Store` rend `AlreadyPresent` pour une `obs` plus ancienne que la dernière
-            // connue : l'état part de la dernière `obs` appliquée sans être stockée, s'il y en a.
             let mut state = EntityState::new(entity).map_err(StateError::from)?;
+            let dag = JournalCausality(store);
+            if let Some(op) = store.latest_obs(entity)? {
+                if is_op_allowed(registry, access, &op) {
+                    state.apply(&Entry::of(&op), &dag)?;
+                }
+            }
             if let Some(op) = self.unstored.get(entity) {
-                state.apply(&Entry::of(op), &JournalCausality(store))?;
+                if is_op_allowed(registry, access, op) {
+                    state.apply(&Entry::of(op), &dag)?;
+                }
             }
             state
         };
@@ -215,6 +237,26 @@ impl Merged {
             },
         );
         Ok(())
+    }
+
+    fn unstored_only_for_author<S: Store>(
+        &self,
+        store: &S,
+        author: &PublicKey,
+    ) -> Result<BTreeSet<EntityName>, EngineError> {
+        let mut entities = BTreeSet::new();
+        for (entity, op) in &self.unstored {
+            if op.op().author() != *author {
+                continue;
+            }
+            let in_store_for_author = store
+                .latest_obs(entity)?
+                .is_some_and(|held| held.op().author() == *author);
+            if !in_store_for_author {
+                entities.insert(entity.clone());
+            }
+        }
+        Ok(entities)
     }
 
     /// Recalcule les entités de `author` sans ses écritures exclues par un horizon de révocation
@@ -240,6 +282,9 @@ impl Merged {
             }
             after = Some(last);
         }
+        for entity in self.unstored_only_for_author(store, author)? {
+            actions.extend(self.recompute_entity(store, registry, access, entity)?);
+        }
         Ok(actions)
     }
 
@@ -251,16 +296,19 @@ impl Merged {
         author: &PublicKey,
         budget: usize,
     ) -> Result<(), EngineError> {
+        let unstored = self.unstored_only_for_author(store, author)?;
+        let unstored_count = unstored.len();
         self.awaiting.insert(
             *author,
             RecalcCursor {
                 after: None,
                 done: BTreeSet::new(),
+                unstored,
                 remaining: 0,
                 bound: budget,
             },
         );
-        let mut remaining = 0usize;
+        let mut remaining = unstored_count;
         let mut after: Option<EntityName> = None;
         let limit = budget.clamp(1, RECALC_PAGE);
         loop {
@@ -311,29 +359,46 @@ impl Merged {
                     continue;
                 }
                 if is_merged(&entity) {
-                    let (action, state) =
+                    let (action, state, drop_unstored) =
                         self.preview_recompute(store, registry, access, &entity)?;
                     actions.extend(action);
                     pending.push(PendingRecalc {
                         entity: entity.clone(),
                         state,
+                        drop_unstored,
                     });
                     cursor.remaining = cursor.remaining.saturating_sub(1);
                     remaining_budget = remaining_budget.saturating_sub(1);
                 }
                 cursor.after = Some(entity);
             }
-            let more = if full {
+            while remaining_budget > 0 {
+                let Some(entity) = cursor.unstored.pop_first() else {
+                    break;
+                };
+                let (action, state, drop_unstored) =
+                    self.preview_recompute(store, registry, access, &entity)?;
+                actions.extend(action);
+                pending.push(PendingRecalc {
+                    entity,
+                    state,
+                    drop_unstored,
+                });
+                cursor.remaining = cursor.remaining.saturating_sub(1);
+                remaining_budget = remaining_budget.saturating_sub(1);
+            }
+            let more_store = if full {
                 !store
                     .entities_by_author_page(&author, cursor.after.as_ref(), 1)?
                     .is_empty()
             } else {
                 false
             };
+            let more = more_store || !cursor.unstored.is_empty();
             cursors.push((author, more.then_some(cursor)));
         }
         for recalc in pending {
-            self.commit_recompute(&recalc.entity, recalc.state);
+            self.commit_recompute(&recalc.entity, recalc.state, recalc.drop_unstored);
         }
         for (author, cursor) in cursors {
             match cursor {
@@ -354,31 +419,43 @@ impl Merged {
         registry: &Registry,
         access: Option<&A>,
         entity: &EntityName,
-    ) -> Result<(Option<Action>, Option<EntityState>), EngineError> {
+    ) -> Result<(Option<Action>, Option<EntityState>, bool), EngineError> {
         let cached = self.states.get(entity);
-        let before = match cached {
-            Some(cached) => cached.state.snapshot(),
-            None => rebuild_state::<S, A>(store, None, None, entity)?.snapshot(),
-        };
-        let state = rebuild_state(store, Some(registry), access, entity)?;
+        let mut state = rebuild_state(store, registry, access, entity)?;
+        let mut drop_unstored = false;
+        if entity.class() == DataClass::Obs {
+            if let Some(op) = self.unstored.get(entity) {
+                if is_op_allowed(registry, access, op) {
+                    state.apply(&Entry::of(op), &JournalCausality(store))?;
+                } else {
+                    drop_unstored = true;
+                }
+            }
+        }
         let after = state.snapshot();
-        let action = if after == before {
-            None
-        } else {
-            Some(match after {
+        let action = match cached {
+            Some(cached) if after == cached.state.snapshot() => None,
+            _ => Some(match after {
                 Some(snapshot) => Action::Publish(EntityUpdate {
                     entity: entity.clone(),
                     hlc: snapshot.hlc,
                     value: snapshot.value,
                 }),
                 None => Action::Retract(entity.clone()),
-            })
+            }),
         };
-        Ok((action, cached.is_some().then_some(state)))
+        Ok((action, cached.is_some().then_some(state), drop_unstored))
     }
 
-    fn commit_recompute(&mut self, entity: &EntityName, state: Option<EntityState>) {
-        self.unstored.remove(entity);
+    fn commit_recompute(
+        &mut self,
+        entity: &EntityName,
+        state: Option<EntityState>,
+        drop_unstored: bool,
+    ) {
+        if drop_unstored {
+            self.unstored.remove(entity);
+        }
         if let (Some(cached), Some(state)) = (self.states.get_mut(entity), state) {
             cached.state = state;
         }
@@ -391,8 +468,9 @@ impl Merged {
         access: Option<&A>,
         entity: EntityName,
     ) -> Result<Option<Action>, EngineError> {
-        let (action, state) = self.preview_recompute(store, registry, access, &entity)?;
-        self.commit_recompute(&entity, state);
+        let (action, state, drop_unstored) =
+            self.preview_recompute(store, registry, access, &entity)?;
+        self.commit_recompute(&entity, state, drop_unstored);
         Ok(action)
     }
 
@@ -424,27 +502,32 @@ impl Merged {
     }
 }
 
-/// État de `entity` reconstruit depuis le journal ; avec un registre et une politique d'accès,
-/// sans les écritures qu'un horizon de révocation ou un préfixe retiré exclut.
+fn is_op_allowed<A: AccessPolicy>(
+    registry: &Registry,
+    access: Option<&A>,
+    op: &VerifiedOp,
+) -> bool {
+    let author = op.op().author();
+    let hlc = op.op().hlc();
+    registry.is_authorized(&author, hlc)
+        && match access {
+            Some(policy) => policy.can_write(&author, op.op().id(), hlc),
+            None => registry.can_write(&author, op.op().id(), hlc),
+        }
+}
+
+/// État de `entity` reconstruit depuis le journal sans les écritures qu'un horizon de révocation
+/// ou un préfixe retiré exclut.
 fn rebuild_state<S: Store, A: AccessPolicy>(
     store: &S,
-    registry: Option<&Registry>,
+    registry: &Registry,
     access: Option<&A>,
     entity: &EntityName,
 ) -> Result<EntityState, EngineError> {
     let mut held = Vec::new();
     for id in store.entity_ops(entity)? {
         let Some(op) = store.get(&id)? else { continue };
-        let allowed = registry.is_none_or(|registry| {
-            let author = op.op().author();
-            let hlc = op.op().hlc();
-            registry.is_authorized(&author, hlc)
-                && match access {
-                    Some(policy) => policy.can_write(&author, op.op().id(), hlc),
-                    None => registry.can_write(&author, op.op().id(), hlc),
-                }
-        });
-        if allowed {
+        if is_op_allowed(registry, access, &op) {
             held.push(op);
         }
     }
