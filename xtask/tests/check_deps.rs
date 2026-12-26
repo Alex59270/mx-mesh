@@ -261,6 +261,40 @@ fn rule_3_ignores_dev_dependencies_of_the_tree() {
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
+#[test]
+fn an_async_runtime_in_the_udp_transport_tree_fails() {
+    for banned in [
+        "tokio",
+        "async-std",
+        "async-io",
+        "smol",
+        "mio",
+        "embassy-executor",
+    ] {
+        let banned_dir = format!("ext/{banned}/Cargo.toml");
+        let banned_lib = format!("ext/{banned}/src/lib.rs");
+        let through = format!("[dependencies]\n{banned} = {{ path = \"../{banned}\" }}\n");
+        let manifest = fixture(
+            &format!("udp-{banned}"),
+            &[
+                (
+                    "crates/mx-transport-udp/Cargo.toml",
+                    &package(
+                        "mx-transport-udp",
+                        "[dependencies]\nsocket = { path = \"../../ext/socket\" }\n",
+                    ),
+                ),
+                ("crates/mx-transport-udp/src/lib.rs", ""),
+                ("ext/socket/Cargo.toml", &package("socket", &through)),
+                ("ext/socket/src/lib.rs", ""),
+                (&banned_dir, &package(banned, "")),
+                (&banned_lib, ""),
+            ],
+        );
+        assert_violation(&manifest, &["mx-transport-udp", "sans runtime", banned]);
+    }
+}
+
 /// La définition dans `mx-core` n'est pas un appel.
 const DEFINITION: &str = "
 pub struct VerifiedOp;

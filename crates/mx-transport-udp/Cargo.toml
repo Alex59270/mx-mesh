@@ -1,0 +1,21 @@
+[package]
+name = "mx-transport-udp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mx-core.workspace = true
+mx-ports.workspace = true
+
+[dev-dependencies]
+mx-crypto.workspace = true
+mx-custody.workspace = true
+mx-engine.workspace = true
+mx-registry.workspace = true
+mx-store-mem.workspace = true
