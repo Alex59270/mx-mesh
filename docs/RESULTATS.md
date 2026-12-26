@@ -3910,8 +3910,8 @@ Chaque case : octets totaux / allers-retours de `Range`, réglage retenu contre 
 | 100k | éparpillés | 1 % | -44 % / -28 % | -48 % / -37 % | -60 % / -64 % |
 | 100k | éparpillés | 10 % | -22 % / +3 % | -27 % / -11 % | -11 % / -18 % |
 
-À 1 200 o, la pire dégradation est de 1 % en octets (10k, éparpillés, 10 % ; 100k, récents, 10 %) et
-aucune cellule n'a plus d'allers-retours.
+Dans ce tableau, à 1 200 o, la pire dégradation est de 1 % en octets (10k, éparpillés, 10 % ; 100k,
+récents, 10 %) et aucune cellule n'a plus d'allers-retours.
 
 Plafond de liste à 1 200 o, 32 contre 16 : octets en ko et allers-retours.
 
