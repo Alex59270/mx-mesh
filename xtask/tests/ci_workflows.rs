@@ -113,6 +113,26 @@ fn documents_read_by_tests_are_code() {
 }
 
 #[test]
+fn a_change_to_the_console_page_alone_runs_its_check() {
+    for path in [
+        "tools/mx-console/web/page.js",
+        "tools/mx-console/web/style.css",
+    ] {
+        assert_eq!(scope(&[path]), (true, false), "{path}");
+    }
+    assert_eq!(scope(&["tools/mx-console/README.md"]), (false, true));
+    let body = job(&read(".github/workflows/ci.yml"), "mx-console-check");
+    for line in [
+        "needs: scope",
+        "if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'",
+        "- run: cargo clippy --manifest-path tools/mx-console/Cargo.toml --all-targets --locked -- -D warnings",
+        "- run: cargo test --manifest-path tools/mx-console/Cargo.toml --locked",
+    ] {
+        assert!(has_line(&body, line), "{line}");
+    }
+}
+
+#[test]
 fn no_changed_file_is_the_safe_default() {
     for input in ["", "\n"] {
         let text = scope_output(input);
@@ -423,6 +443,9 @@ fn local_ci_scripts_check_the_same_crates_and_locked_out_of_workspace_manifests(
     for command in [
         "cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked",
         "cargo test --manifest-path tools/mesure-alloc/Cargo.toml --locked",
+        "cargo fmt --manifest-path tools/mx-console/Cargo.toml --check",
+        "cargo clippy --manifest-path tools/mx-console/Cargo.toml --all-targets --locked -- -D warnings",
+        "cargo test --manifest-path tools/mx-console/Cargo.toml --locked",
         "cargo check --manifest-path fuzz/Cargo.toml --bins --locked",
     ] {
         for (script, commands) in [("scripts/ci.sh", &sh), ("scripts/ci.ps1", &ps1)] {
