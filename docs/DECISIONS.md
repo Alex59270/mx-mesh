@@ -2860,7 +2860,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; précisée par D-142 et D-165
+  D-158 ; précisée par D-142, D-165 et D-194
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3552,7 +3552,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-158 : classe 0 : prérequis `alloc` explicite, *bare metal* sans *heap* hors périmètre v1
 
 - **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#274`) ; complète D-131 ;
-  complétée par D-161 et D-179
+  complétée par D-161 et D-179 ; précisée par D-194
 - **Contexte** : D-131 calibre déjà la classe 0 sur des microcontrôleurs de 128 à 512 Ko de RAM
   (ESP32, STM32) et justifie `#![no_std]` + `alloc` (D-129), livré sur les 6 crates du cœur et
   `mx-crdt` (D-149). Toutefois, aucun document d'intégration n'indiquait explicitement qu'un
@@ -4851,9 +4851,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
-  l'abandon de `ed25519/fast` (étude locale `exp/flash-classe0`, base `db86322`). Avec un seul tri
-  compact, `#446` mesure 407 228 o hors corpus sans signature, soit environ 443 Ko avec la vraie
-  signature (calculé : +36 000 o).
+  l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
+  signature, soit environ 443 Ko avec la vraie signature (calculé : +36 000 o, écart mesuré entre
+  les deux firmwares ; les 30 720 o de `docs/RESULTATS.md` ne comptent que la table Ed25519). Les
+  chiffres sans autre source viennent de l'étude `exp/flash-classe0` (base `db86322`, émulateur),
+  branche locale non poussée.
 - **Décision** :
   - **une seule copie** du firmware en Flash interne ; moteur **≤ 450 Ko** (450 000 o), hors corpus
     et avec la vraie signature Ed25519 ;
@@ -4883,8 +4885,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **relais de `_mx`** : une opération `_mx` nouvelle, admise et insérée est mise en file sur tous
     les autres liens ouverts ; jamais une opération déjà présente, jamais vers le lien d'origine ;
   - **réparation** : l'empreinte `05` est aussi émise périodiquement sur chaque lien ouvert, à la
-    période de réconciliation. Une empreinte égale ne provoque aucune réponse ; un écart provoque
-    l'envoi de tout `_mx` (D-171) ;
+    période de réconciliation ; un écart provoque l'envoi de tout `_mx` (D-171). Hors amorçage, un
+    échange à empreintes égales s'éteint de lui-même au lieu de rebondir jusqu'au plafond. Un voisin
+    encore en amorçage reçoit toujours une réponse, même à empreinte égale : elle le libère quand
+    un `05` s'est perdu ;
   - le plafond de réponses `05` par lien se renouvelle au lieu de durer jusqu'au prochain `LinkUp`.
     Un écart qui ne se résorbe pas espace les renvois jusqu'à `sync_period_max` ;
   - **relais `Flash`** : les opérations `Flash` ordinaires nouvelles suivent le même chemin sur les
@@ -4896,4 +4900,5 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   routé).
 - **Conséquences** : mx ne route toujours pas (D-053, D-144) : ni table, ni choix de chemin ;
   l'idempotence par `OpId` (D-005) absorbe les doublons. Coût au repos : 35 o par sens et par
-  période. Le format sur le fil ne change pas. `docs/INTEGRATION.md` décrira le réglage par lien.
+  période. Le format sur le fil ne change pas. `docs/INTEGRATION.md` (réglage
+  par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de relais ») suivront avec le code.
