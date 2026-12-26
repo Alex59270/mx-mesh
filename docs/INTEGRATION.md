@@ -57,7 +57,8 @@ fonctionnalité `redb`) est une erreur au démarrage, jamais une valeur ignorée
 
 **Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine
 Ed25519) et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la
-cible et est refusée.
+cible et est refusée. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
+l'intégrateur de les poser.
 
 ```toml
 # mx.toml

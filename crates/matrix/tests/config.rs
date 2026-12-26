@@ -8,7 +8,8 @@ use matrix::{ConfigError, NodeConfig};
 fn parse(text: &str) -> Result<NodeConfig, ConfigError> {
     static FILES: AtomicUsize = AtomicUsize::new(0);
     let file = FILES.fetch_add(1, Ordering::Relaxed);
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("config-{file}.toml"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("config-{}-{file}.toml", std::process::id()));
     std::fs::write(&path, text).expect("écriture");
     NodeConfig::from_file(&path)
 }

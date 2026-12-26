@@ -77,7 +77,8 @@ pub(crate) fn registry(seeds: &[u8]) -> Registry {
 fn temporary(name: &str, content: &[u8]) -> PathBuf {
     static FILES: AtomicUsize = AtomicUsize::new(0);
     let file = FILES.fetch_add(1, Ordering::Relaxed);
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{file}-{name}"));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("{}-{file}-{name}", std::process::id()));
     std::fs::write(&path, content).expect("écriture");
     path
 }

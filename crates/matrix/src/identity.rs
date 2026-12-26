@@ -16,7 +16,10 @@ pub(crate) fn read(path: &Path) -> Result<Ed25519Signer, BuildError> {
     let file = std::fs::File::open(path).map_err(unreadable)?;
     let mut bytes = Vec::new();
     // Un octet de plus suffit à refuser un fichier trop long sans le lire en entier.
-    file.take(33).read_to_end(&mut bytes).map_err(unreadable)?;
+    let limit = SEED_BYTES as u64 + 1;
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
     let seed = <[u8; SEED_BYTES]>::try_from(bytes).map_err(|_| BuildError::IdentityLength {
         path: path.to_owned(),
     })?;
