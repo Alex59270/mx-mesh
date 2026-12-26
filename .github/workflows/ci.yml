@@ -14,6 +14,7 @@ jobs:
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       docs_only: ${{ steps.scope.outputs.docs_only }}
+      zenoh: ${{ steps.scope.outputs.zenoh }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,6 +50,21 @@ jobs:
           tool: cargo-nextest@0.9.154
       - run: sh scripts/ci.sh
         shell: bash
+  zenoh-check:
+    needs: scope
+    timeout-minutes: 30
+    if: github.event_name == 'push' || needs.scope.outputs.zenoh == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: zenoh
+          save-if: ${{ github.event_name == 'push' }}
+      - run: sh scripts/ci-zenoh.sh
   docs-check:
     name: docs-check
     needs: scope
