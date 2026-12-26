@@ -1732,7 +1732,7 @@ fn one_session_losing(lost: Option<usize>) -> impl Fn(Side, usize) -> bool {
 }
 
 fn carried_through_every_loss<RA: Reconciler, RB: Reconciler>(
-    nodes: impl Fn() -> (Node<RA>, Node<RB>),
+    nodes: impl Fn() -> (Node<RA>, Node<RB>) + Sync,
 ) {
     let (mut a, mut b) = nodes();
     let lossless = run_lossy(&mut a, &mut b, one_session_losing(None));
@@ -1742,7 +1742,7 @@ fn carried_through_every_loss<RA: Reconciler, RB: Reconciler>(
     let messages = lossless.from_a;
     assert!(messages >= 8, "assez de messages : {messages}");
 
-    for lost in 0..messages {
+    let carried = |lost: usize| {
         let (mut a, mut b) = nodes();
         let run = run_lossy(&mut a, &mut b, one_session_losing(Some(lost)));
         assert!(run.quiet, "message perdu n° {lost} : la fin est atteinte");
@@ -1752,7 +1752,14 @@ fn carried_through_every_loss<RA: Reconciler, RB: Reconciler>(
         }
         assert_eq!(ids(&a), ids(&b), "message perdu n° {lost}");
         assert_eq!(ids(&a).len(), 105, "message perdu n° {lost}");
-    }
+    };
+    let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    std::thread::scope(|scope| {
+        for worker in 0..workers {
+            let carried = &carried;
+            scope.spawn(move || (worker..messages).step_by(workers).for_each(carried));
+        }
+    });
 }
 
 #[test]

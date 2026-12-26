@@ -125,30 +125,23 @@ fn a_plan_with_the_same_node_twice_or_a_missing_node_is_refused() {
     );
 }
 
-#[test]
-fn every_reconciler_converges_preloaded_journals_without_signing() {
-    for kind in [
-        ReconcilerKind::Range,
-        ReconcilerKind::NaiveHeads,
-        ReconcilerKind::NaiveIds,
-    ] {
-        let scenario = Scenario::parse(SCENARIO)
-            .expect("scénario")
-            .with_reconciler(kind)
-            .with_preload(Plan::new(40, 5, Gaps::Scattered, 1, 2));
-        let run = scenario.run(2).expect("exécution");
-        let outcome = &run.outcome;
-        assert!(outcome.converged(), "{kind:?}");
-        assert!(outcome.t_converge.is_some(), "{kind:?}");
-        let operations: Vec<usize> = outcome.nodes.iter().map(|node| node.operations).collect();
-        assert_eq!(operations, [50, 50, 50], "{kind:?}");
-        let at = outcome.at_convergence.as_ref().expect("accord");
-        assert_eq!(at.counts.len(), 3);
-        let signs: u64 = at.energy.iter().map(|energy| energy.ed25519_signs).sum();
-        assert_eq!(signs, 0, "{kind:?}");
-        let verified: u64 = at.energy.iter().map(|energy| energy.verify_strict).sum();
-        assert!(verified >= 10, "{kind:?} : {verified}");
-    }
+fn converges_preloaded_journals_without_signing(kind: ReconcilerKind) {
+    let scenario = Scenario::parse(SCENARIO)
+        .expect("scénario")
+        .with_reconciler(kind)
+        .with_preload(Plan::new(40, 5, Gaps::Scattered, 1, 2));
+    let run = scenario.run(2).expect("exécution");
+    let outcome = &run.outcome;
+    assert!(outcome.converged(), "{kind:?}");
+    assert!(outcome.t_converge.is_some(), "{kind:?}");
+    let operations: Vec<usize> = outcome.nodes.iter().map(|node| node.operations).collect();
+    assert_eq!(operations, [50, 50, 50], "{kind:?}");
+    let at = outcome.at_convergence.as_ref().expect("accord");
+    assert_eq!(at.counts.len(), 3);
+    let signs: u64 = at.energy.iter().map(|energy| energy.ed25519_signs).sum();
+    assert_eq!(signs, 0, "{kind:?}");
+    let verified: u64 = at.energy.iter().map(|energy| energy.verify_strict).sum();
+    assert!(verified >= 10, "{kind:?} : {verified}");
 }
 
 #[test]
@@ -208,17 +201,39 @@ fn a_one_sided_gap_is_the_latest_contiguous_operations_held_by_the_first_node_on
 }
 
 #[test]
-fn every_reconciler_converges_a_one_sided_gap() {
-    for kind in [ReconcilerKind::Range, ReconcilerKind::NaiveHeads] {
-        let scenario = Scenario::parse(SCENARIO)
-            .expect("scénario")
-            .with_reconciler(kind)
-            .with_preload(Plan::new(40, 12, Gaps::RecentOneSide, 1, 2));
-        let run = scenario.run(3).expect("exécution");
-        let operations: Vec<usize> = run.outcome.nodes.iter().map(|n| n.operations).collect();
-        assert_eq!(operations, [52, 52, 52], "{kind:?}");
-        assert!(run.outcome.converged(), "{kind:?}");
-    }
+fn the_range_reconciler_converges_preloaded_journals_without_signing() {
+    converges_preloaded_journals_without_signing(ReconcilerKind::Range);
+}
+
+#[test]
+fn the_heads_reconciler_converges_preloaded_journals_without_signing() {
+    converges_preloaded_journals_without_signing(ReconcilerKind::NaiveHeads);
+}
+
+#[test]
+fn the_ids_reconciler_converges_preloaded_journals_without_signing() {
+    converges_preloaded_journals_without_signing(ReconcilerKind::NaiveIds);
+}
+
+#[test]
+fn the_range_reconciler_converges_a_one_sided_gap() {
+    converges_a_one_sided_gap(ReconcilerKind::Range);
+}
+
+#[test]
+fn the_heads_reconciler_converges_a_one_sided_gap() {
+    converges_a_one_sided_gap(ReconcilerKind::NaiveHeads);
+}
+
+fn converges_a_one_sided_gap(kind: ReconcilerKind) {
+    let scenario = Scenario::parse(SCENARIO)
+        .expect("scénario")
+        .with_reconciler(kind)
+        .with_preload(Plan::new(40, 12, Gaps::RecentOneSide, 1, 2));
+    let run = scenario.run(3).expect("exécution");
+    let operations: Vec<usize> = run.outcome.nodes.iter().map(|n| n.operations).collect();
+    assert_eq!(operations, [52, 52, 52], "{kind:?}");
+    assert!(run.outcome.converged(), "{kind:?}");
 }
 
 #[test]

@@ -70,6 +70,39 @@ unimplemented = "warn"
 [workspace.lints.cargo]
 unused_dependencies = "deny"
 
-# Les tests ouvrent des milliers d'enveloppes : la courbe optimisée garde la suite courte.
+# Les tests ouvrent des milliers d'enveloppes : la cryptographie optimisée garde la suite courte.
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
+# Crates qui calculent dans les tests. `mx-engine` reste à 0 : ses tests mettent des minutes à
+# compiler en optimisé, à payer pour chaque mutant. Les assertions de débogage restent actives.
+[profile.dev.package.minicbor]
+opt-level = 1
+[profile.dev.package.mx-core]
+opt-level = 1
+[profile.dev.package.mx-crypto]
+opt-level = 1
+[profile.dev.package.mx-registry]
+opt-level = 1
+[profile.dev.package.mx-dag]
+opt-level = 1
+[profile.dev.package.mx-crdt]
+opt-level = 1
+[profile.dev.package.mx-sched]
+opt-level = 1
+[profile.dev.package.mx-custody]
+opt-level = 1
+[profile.dev.package.mx-sync]
+opt-level = 1
+[profile.dev.package.mx-metrics]
+opt-level = 1
+[profile.dev.package.mx-store-mem]
+opt-level = 1
+[profile.dev.package.mx-transport-sim]
+opt-level = 1
+[profile.dev.package.mx-sim]
+opt-level = 1

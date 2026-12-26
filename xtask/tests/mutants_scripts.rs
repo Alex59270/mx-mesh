@@ -118,3 +118,17 @@ fn un_parallelisme_invalide_est_refuse() {
     assert!(!ok);
     assert!(stderr.contains("--jobs"), "{stderr}");
 }
+
+#[test]
+fn les_mutants_se_compilent_sans_informations_de_debogage() {
+    for script in ["scripts/mutants-diff.sh", "scripts/mutants-full.sh"] {
+        let text = read(script);
+        let export = text
+            .find("export CARGO_PROFILE_DEV_DEBUG=none")
+            .expect(script);
+        let launch = text
+            .rfind("\ncargo mutants")
+            .or(text.rfind("    cargo mutants"));
+        assert!(launch.is_some_and(|at| export < at), "{script}");
+    }
+}

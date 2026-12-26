@@ -29,7 +29,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    graine.
 5. **Relecture** : l'orchestrateur, qui n'a pas codé la chaîne, lance la skill `code-review`
    sur la branche d'intégration, point fixe `origin/main`, avec un modèle distinct de l'auteur
-   (D-178). Un seul relecteur couvre Standards (`docs/agents/rust.md`, CLAUDE.md, D-NNN,
+   (D-178). Aucun relecteur n'est lancé, delta compris, avant que
+   `sh scripts/attendre-ci.sh <PR> <sha>` sorte à 0, `mutants` compris : une tête rouge retourne à
+   dev-tdd sans relecture. Un seul relecteur couvre Standards (`docs/agents/rust.md`, CLAUDE.md, D-NNN,
    GLOSSARY) et Spec (les issues de la chaîne) ; les deux sous-agents `relecteur-standards` et
    `relecteur-spec`, de contexte neuf et rapportés séparément, restent pour une chaîne sensible
    (format, crypto, D-NNN, règles). Tout relecteur lance lui-même `check-hygiene` et `check-docs`

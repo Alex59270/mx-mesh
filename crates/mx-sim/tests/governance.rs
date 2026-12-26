@@ -6,6 +6,9 @@
 //! Variantes : 30 graines sans perte et 30 graines avec 10 à 30 % de perte, partition puis
 //! reconnexion. Rejouer une graine : `SEED=<n> cargo test -p mx-sim --test governance`.
 
+mod common;
+
+use common::each_seed;
 use mx_engine::EngineConfig;
 use mx_sim::governance::{loss_for_seed, run_seed, run_seed_trace, SEEDS};
 
@@ -28,7 +31,7 @@ fn seeds() -> Vec<u64> {
 
 #[test]
 fn governance_scenario_converges_without_loss_on_30_seeds() {
-    for seed in seeds() {
+    each_seed(&seeds(), |seed| {
         let summary = run_seed(seed, 0)
             .unwrap_or_else(|error| panic!("graine {seed} (sans perte) : {error}"));
         assert_eq!(summary.loss_permille, 0, "graine {seed}");
@@ -61,13 +64,12 @@ fn governance_scenario_converges_without_loss_on_30_seeds() {
             summary.too_many_heads_refusals >= 1,
             "graine {seed} : aucun refus TooManyHeads"
         );
-    }
+    });
 }
 
 #[test]
 fn governance_scenario_converges_with_10_to_30_percent_loss_on_30_seeds() {
-    let mut total_lost = 0_u64;
-    for seed in seeds() {
+    let lost = each_seed(&seeds(), |seed| {
         let loss = loss_for_seed(seed);
         assert!(
             (100..=300).contains(&loss),
@@ -76,7 +78,6 @@ fn governance_scenario_converges_with_10_to_30_percent_loss_on_30_seeds() {
         let summary = run_seed(seed, loss)
             .unwrap_or_else(|error| panic!("graine {seed} (perte {loss} pour mille) : {error}"));
         assert_eq!(summary.loss_permille, loss, "graine {seed}");
-        total_lost = total_lost.saturating_add(summary.frames_lost);
         assert!(
             summary.reconnection_ticks > 0,
             "graine {seed} : aucun tick de convergence"
@@ -93,8 +94,12 @@ fn governance_scenario_converges_with_10_to_30_percent_loss_on_30_seeds() {
             summary.too_many_heads_refusals >= 1,
             "graine {seed} : aucun refus TooManyHeads"
         );
-    }
-    assert!(total_lost > 0, "aucune perte : le scénario est vide");
+        summary.frames_lost
+    });
+    assert!(
+        lost.iter().any(|&frames| frames > 0),
+        "aucune perte : le scénario est vide"
+    );
 }
 
 #[test]
