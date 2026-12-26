@@ -4697,8 +4697,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (utilisateur, 2026-12-25, issue #414) ; corrige D-190 et
   D-191, précise D-181, D-183 et D-189 ; complétée par D-203 ;
   **amendée le 2026-12-26 (#428)** (repli `answer` sur liste `Body::Ids` non vide et tri
-  topologique DAG) - **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges.
-  (1) Au-delà d'environ
+  topologique DAG)
+- **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
   1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond
   des listes vides, que FORMAT §11 fusionne en une seule sur toute la plage ; l'autre pair, avec
   plus de clés que son plafond de travail, redécoupait et renvoyait le même message. À 9,6 kbit/s,
