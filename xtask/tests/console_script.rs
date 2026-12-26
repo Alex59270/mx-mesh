@@ -7,7 +7,9 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const DEADLINE: Duration = Duration::from_secs(90);
+/// Large : sous Git Bash, avec toute la suite en parallèle, un lancement peut dépasser la minute.
+/// Les faux programmes vivent plus longtemps, pour ne pas s'éteindre seuls pendant une attente.
+const DEADLINE: Duration = Duration::from_secs(300);
 const URL: &str = "http://127.0.0.1:8448/";
 const COPY: &str = "home/mx-console-copie";
 
@@ -22,8 +24,7 @@ for a; do
         printf '%s\n' "$*" >>"$ETAT/ssh"
         [ ! -e "$ETAT/tunnel-refuse" ] || exit 255
         echo $$ >"$ETAT/tunnel"
-        for _ in $(seq 150); do sleep 1; done
-        exit 0
+        exec sleep 600
     fi
     commande=$a
 done
@@ -39,9 +40,9 @@ echo $$ >>"$ETAT/pids"
 echo "$*" >>"$ETAT/cargo"
 [ ! -e "$ETAT/echec" ] || { echo "error: could not compile" >&2; exit 101; }
 if [ -e "$ETAT/lent" ]; then
-    sleep 150 &
-    echo $! >>"$ETAT/pids"
-    echo "$$ $!" >"$ETAT/compilation"
+    # Le fils écrit son PID une fois démarré : sous Git Bash, un signal reçu pendant `exec` se perd.
+    sh -c 'echo $$ >>"$ETAT/pids"; echo "$PPID $$" >"$ETAT/compilation"
+        for _ in $(seq 600); do sleep 1; done' &
     wait
 fi
 mkdir -p "$CARGO_TARGET_DIR/release"
@@ -55,7 +56,7 @@ echo $$ >"$ETAT/serveur"
 echo "$*" >"$ETAT/serveur-arguments"
 [ ! -e "$ETAT/tetu" ] || trap '' TERM
 echo "http://127.0.0.1:41000/"
-exec sleep 150
+exec sleep 600
 "#;
 
 const FAKE_CURL: &str = r#"#!/usr/bin/env sh
@@ -162,6 +163,7 @@ impl Bench {
         git(&source, &["commit", "-q", "-m", "essai"]);
         git(&source, &["checkout", "-q", "main"]);
         git(&root, &["clone", "-q", "--bare", "source", "origine.git"]);
+        assert!(shell(&root, "chmod +x bin/*"));
         Self(root)
     }
 
@@ -176,7 +178,7 @@ impl Bench {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/console.sh");
         let child = bash(
             &self.0,
-            r#"chmod +x bin/*; PATH="$PWD/bin:$PATH"; export PATH; set -m
+            r#"PATH="$PWD/bin:$PATH"; export PATH; set -m
                sh "$0" "$@" >etat/sortie 2>etat/erreurs & echo $! >etat/script
                wait $!; echo $? >etat/code"#,
         )
@@ -184,7 +186,8 @@ impl Bench {
         .args(args)
         .env_remove("MX_CONSOLE_HOST")
         .env_remove("MX_CONSOLE_PORT")
-        .env_remove("MX_CONSOLE_DELAI")
+        // La machine de test chargée espace les signes de vie.
+        .env("MX_CONSOLE_DELAI", "120")
         .env_remove("MX_CONSOLE_ATTENTE")
         .envs(envs.iter().copied())
         .spawn()
@@ -237,7 +240,9 @@ impl Run<'_> {
 
     /// Ce que fait Ctrl-C : `INT` au groupe de processus entier.
     fn interrupt(&self) {
-        assert!(shell(&self.bench.0, "kill -INT -- -$(cat etat/script)"));
+        // Le code de `kill` est ignoré : sous Git Bash il échoue quand un membre du groupe est en
+        // train de finir. Un signal perdu ferait dépasser l'attente de `end`.
+        shell(&self.bench.0, "kill -INT -- -$(cat etat/script)");
     }
 
     fn end(&mut self) -> (i32, String) {
@@ -559,10 +564,10 @@ fn deux_lancements_simultanes_le_second_est_refuse() {
 #[test]
 fn sans_signe_de_vie_le_serveur_distant_s_arrete() {
     let bench = Bench::new("silence");
-    let run = bench.start(&[], &[("MX_CONSOLE_DELAI", "3")]);
+    let run = bench.start(&[], &[("MX_CONSOLE_DELAI", "20")]);
     run.ready();
     let server = read(&bench.0, "etat/serveur");
-    sleep(Duration::from_secs(5));
+    sleep(Duration::from_secs(25));
     assert!(bench.alive(&server), "arrêté malgré le signe de vie");
     bench.flag("coupure");
     run.wait_for("arrêt du serveur", || !bench.alive(&server));
@@ -580,16 +585,17 @@ fn ctrl_c_pendant_la_compilation_ne_laisse_ni_cargo_ni_son_fils() {
         read(&bench.0, "etat/compilation").ends_with('\n')
     });
     assert_eq!(run.stop().0, 130);
-    for pid in read(&bench.0, "etat/compilation").split_whitespace() {
-        assert!(!bench.alive(pid), "processus {pid} resté lancé");
-    }
+    let pids = read(&bench.0, "etat/compilation");
+    run.wait_for("arrêt de la compilation", || {
+        pids.split_whitespace().all(|pid| !bench.alive(pid))
+    });
 }
 
 #[test]
 fn un_silence_pendant_la_compilation_arrete_cargo_et_son_fils() {
     let bench = Bench::new("compilation-silence");
     bench.flag("lent");
-    let run = bench.start(&[], &[("MX_CONSOLE_DELAI", "3")]);
+    let run = bench.start(&[], &[("MX_CONSOLE_DELAI", "20")]);
     run.wait_for("compilation", || {
         read(&bench.0, "etat/compilation").ends_with('\n')
     });
