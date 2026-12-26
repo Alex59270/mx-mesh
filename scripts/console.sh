@@ -82,6 +82,8 @@ lost() {
 set -- -T -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3
 remote=$(sed "s/'/'\\\\''/g" "$(dirname "$0")/console-distant.sh")
 : >"$work/alive"
+# La redirection d'une commande en arrière-plan peut suivre la première lecture : créer avant.
+: >"$work/address"
 while [ -e "$work/alive" ]; do
     echo || break
     sleep 1
