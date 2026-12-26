@@ -4909,17 +4909,23 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-195
 - **Contexte** : la première version de D-195 (#453, `9a218ca`) doublait l'attente dès le premier
   envoi de `_mx` et laissait passer, par sens et par période, une annonce `05` et une réponse.
-  Mesuré : p99 d'une révocation sur 3 sauts à 30 % de perte de 462,6 s, contre 216 s sans
-  espacement ; 70 o au repos par sens et par période.
+  Mesuré : p99 d'une révocation sur 3 sauts à 30 % de perte de 462,6 s ; 70 o au repos par sens et
+  par période. La relecture a ensuite montré que des copies complètes de `_mx` s'empilaient dans la
+  file d'un lien lent ou bloqué.
 - **Décision** :
   - **espacement** : sur un écart qui dure, les trois premiers envois complets de `_mx` sont
     séparés d'une `sync_period` ; l'attente double ensuite, jusqu'à `sync_period_max`. Une
     empreinte égale ou une opération `_mx` nouvelle remet le compte à zéro. Au plus un envoi par
-    lien et par période ;
+    lien et par période. L'envoi de sortie d'amorçage est hors compte ;
+  - **un envoi en file à la fois** : aucun envoi complet ne part tant que le précédent, celui
+    d'amorçage compris, n'a pas quitté la file du lien ; la période ou l'attente suivante se compte
+    à partir de sa sortie. Sorti : remis au transport, écarté par un budget rétréci, ou file rendue
+    vide par l'ordonnanceur. Un envoi d'amorçage remis au transport d'un seul vidage ne repousse
+    rien : la relance d'un voisin qui l'a perdu l'obtient aussitôt ;
   - **une `05` par période** : hors amorçage, un nœud ne répond pas à une `05` s'il en a émis une
     sur ce lien dans la période, annonce ou réponse ; une réponse tient lieu d'annonce. La `05` du
     `LinkUp` et ses relances ne comptent pas, pour qu'un voisin encore en amorçage soit libéré par
-    la réponse.
+    la réponse. Une `sync_period` nulle ne fait émettre aucune `05` périodique.
 - **Mesures** (`cargo run --release -p mx-sim --example mesures_propagation_mx`) :
 
   | métrique | `9a218ca` (avant) | D-196 |

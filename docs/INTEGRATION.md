@@ -189,13 +189,15 @@ rustflags = [
   demande de parents ne dépensent rien.
 - **Propagation du registre (`_mx`)** : une opération `_mx` reçue et nouvelle est relayée sur les
   autres liens ouverts, dans la même sortie ; jamais vers son lien d'origine, jamais par un nœud
-  feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` (35 o) par
+  feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` par
   `sync_period`, au `Tick` ou en réponse à celle du voisin ; `next_deadline` ne l'annonce pas,
   donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`. Une empreinte différente
   fait renvoyer les opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant
-  l'attente jusqu'à `sync_period_max` (D-195, D-196 ; `docs/LIMITES.md` L-31). Ni le relais ni
-  l'empreinte ne dépendent de `reconcile`. Un lien dont le budget ne porte pas la trame est passé
-  sans erreur.
+  l'attente jusqu'à `sync_period_max` (D-195, D-196 ; `docs/LIMITES.md` L-31). Aucun renvoi ne
+  part tant que le précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez
+  par `LinkReady`. Une `sync_period` nulle coupe l'empreinte périodique. Coûts et délais mesurés :
+  `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de `reconcile`. Un
+  lien dont le budget ne porte pas la trame est passé sans erreur.
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les

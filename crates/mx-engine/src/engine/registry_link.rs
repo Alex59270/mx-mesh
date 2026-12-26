@@ -25,6 +25,10 @@ pub(super) struct RegistryLink {
     sends: u8,
     // Attente avant le prochain envoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
     wait: Option<Millis>,
+    // Corps des opérations d'envois complets de `_mx` que la file du lien n'a pas encore rendus.
+    queued: BTreeSet<Vec<u8>>,
+    // Vrai si un vidage de la file s'est arrêté avant le dernier de ces corps.
+    waited: bool,
 }
 
 impl RegistryLink {
@@ -35,6 +39,33 @@ impl RegistryLink {
             resent: None,
             sends: 0,
             wait: None,
+            queued: BTreeSet::new(),
+            waited: false,
+        }
+    }
+
+    pub(super) fn note_queued(&mut self, body: Vec<u8>) {
+        self.queued.insert(body);
+    }
+
+    /// Note, en fin de vidage, qu'un envoi complet reste en file.
+    pub(super) fn note_drained(&mut self) {
+        self.waited |= !self.queued.is_empty();
+    }
+
+    /// Oublie les corps en file que `keep` refuse. Quand le dernier sort, l'attente du prochain
+    /// envoi se compte à partir de `now`. Un envoi d'amorçage parti d'un seul vidage, sans
+    /// attendre, reste hors compte : la relance du voisin l'obtient aussitôt.
+    pub(super) fn retain_queued(&mut self, now: UnixMillis, keep: impl Fn(&[u8]) -> bool) {
+        if self.queued.is_empty() {
+            return;
+        }
+        self.queued.retain(|body| keep(body));
+        if self.queued.is_empty() {
+            if self.resent.is_some() || self.waited {
+                self.resent = Some(now);
+            }
+            self.waited = false;
         }
     }
 
@@ -44,7 +75,7 @@ impl RegistryLink {
     }
 
     fn may_reply(&self, now: UnixMillis, period: Millis) -> bool {
-        !self.spoken || elapsed(self.since, now, period)
+        !self.spoken || periodic_due(self.since, now, period)
     }
 
     fn note_spoken(&mut self, now: UnixMillis) {
@@ -52,8 +83,9 @@ impl RegistryLink {
         self.spoken = true;
     }
 
-    /// Autorise un envoi de `_mx` et le compte. Les `CLOSE_SENDS` premiers d'un écart sont
-    /// séparés de `period` ; l'attente double ensuite, jusqu'à `max` au plus.
+    /// Autorise un envoi de `_mx` et le compte ; l'appelant vérifie que la file n'en tient plus.
+    /// Les `CLOSE_SENDS` premiers d'un écart sont séparés de `period` ; l'attente double ensuite,
+    /// jusqu'à `max` au plus.
     fn take_resend(&mut self, now: UnixMillis, period: Millis, max: Millis) -> bool {
         let due = self
             .resent
@@ -80,6 +112,12 @@ impl RegistryLink {
     }
 }
 
+/// Vrai si une nouvelle empreinte est due. Une période nulle n'en redonne jamais : deux nœuds se
+/// répondraient sans fin.
+fn periodic_due(since: UnixMillis, now: UnixMillis, period: Millis) -> bool {
+    period.0 > 0 && elapsed(since, now, period)
+}
+
 /// Vrai si `period` est écoulée depuis `since`, ou si l'horloge est repassée avant `since`.
 fn elapsed(since: UnixMillis, now: UnixMillis, period: Millis) -> bool {
     since > now || since.0.saturating_add(period.0) <= now.0
@@ -98,7 +136,9 @@ impl<
     /// de `_mx` qui s'ensuit n'entre pas dans l'espacement. Ensuite, le nœud répond s'il n'a
     /// émis aucune empreinte sur ce lien depuis une période, celle de l'ouverture et ses relances
     /// non comprises, et renvoie `_mx` si l'empreinte diffère, en espaçant les envois tant que
-    /// l'écart dure. Une réponse que le budget du lien ne porte pas est abandonnée sans erreur.
+    /// l'écart dure. Aucun envoi ne part tant qu'un envoi précédent, celui d'amorçage compris,
+    /// attend encore dans la file du lien ; l'attente se compte à partir de sa sortie. Une réponse
+    /// que le budget du lien ne porte pas est abandonnée sans erreur.
     pub(super) fn on_registry_fingerprint(
         &mut self,
         from: LinkId,
@@ -111,26 +151,18 @@ impl<
             return self.release_bootstrap(from, differs);
         }
         let (period, max) = (self.config.sync_period, self.config.sync_period_max);
-        let resend = differs && !self.config.leaf && !self.registry_syncs.contains_key(&from);
+        let syncing = self.registry_syncs.contains_key(&from);
         let Some(state) = self.registry_links.get_mut(&from) else {
             return Ok(());
         };
+        let resend = differs && !self.config.leaf && !syncing && state.queued.is_empty();
         let reply = state.may_reply(now, period);
         if !differs {
             state.end_spacing();
         }
         let resend = resend && state.take_resend(now, period, max);
         if reply {
-            let frame = encode_registry_fingerprint_frame(
-                &self.registry.fingerprint(),
-                self.budget_of(from),
-            );
-            if let Ok(frame) = frame {
-                if let Some(state) = self.registry_links.get_mut(&from) {
-                    state.note_spoken(now);
-                }
-                self.emit_control_frame(from, frame, actions);
-            }
+            self.speak_fingerprint(from, now, actions);
         }
         if resend {
             self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
@@ -147,22 +179,27 @@ impl<
             .registry_links
             .iter()
             .filter(|(link, state)| {
-                !self.bootstraps.contains_key(link) && elapsed(state.since, now, period)
+                !self.bootstraps.contains_key(link) && periodic_due(state.since, now, period)
             })
             .map(|(link, _)| *link)
             .collect();
         for link in due {
-            let Ok(frame) = encode_registry_fingerprint_frame(
-                &self.registry.fingerprint(),
-                self.budget_of(link),
-            ) else {
-                continue;
-            };
-            if let Some(state) = self.registry_links.get_mut(&link) {
-                state.note_spoken(now);
-            }
-            self.emit_control_frame(link, frame, actions);
+            self.speak_fingerprint(link, now, actions);
         }
+    }
+
+    /// Émet l'empreinte `05` du registre sur `link` et note l'instant ; rien, sans erreur, si le
+    /// budget du lien ne la porte pas.
+    fn speak_fingerprint(&mut self, link: LinkId, now: UnixMillis, actions: &mut Vec<Action>) {
+        let fingerprint = self.registry.fingerprint();
+        let Ok(frame) = encode_registry_fingerprint_frame(&fingerprint, self.budget_of(link))
+        else {
+            return;
+        };
+        if let Some(state) = self.registry_links.get_mut(&link) {
+            state.note_spoken(now);
+        }
+        self.emit_control_frame(link, frame, actions);
     }
 
     pub(super) fn end_registry_spacing(&mut self) {

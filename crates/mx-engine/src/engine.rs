@@ -324,7 +324,9 @@ pub struct EngineConfig {
     /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors
     /// amorçage, un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du
     /// voisin ; celle de l'ouverture du lien et ses relances ne comptent pas. Un lien dont le
-    /// budget ne porte pas la trame est passé sans erreur.
+    /// budget ne porte pas la trame est passé sans erreur. Nulle, elle ne fait émettre aucune
+    /// `05` périodique, et une seule réponse par ouverture de lien : une perte de `_mx` n'est
+    /// alors réparée que si le voisin annonce la sienne.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
@@ -1156,6 +1158,8 @@ impl<
     /// tête des actions de la prochaine sortie réussie, une seule fois. Le moteur en retient
     /// [`MAX_PENDING_CLOCK_FAULTS`] au plus ; au-delà, les plus anciens sont oubliés.
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
+        // Une sortie en erreur, ou un `Tick` qui vide déjà tous les liens, a pu en laisser.
+        self.relayed.clear();
         self.complete_boot()?;
         let (event, fault) = self.guard_clock(event);
         self.rebase();
@@ -1583,6 +1587,11 @@ impl<
                 meta: op_meta(&held, body.len()),
                 bytes: body,
             };
+            if let (Some(state), Outgoing::Operation { bytes, .. }) =
+                (self.registry_links.get_mut(&link), &item)
+            {
+                state.note_queued(bytes.clone());
+            }
             self.enqueue_direct(link, item, &[]);
             *enqueued = enqueued.saturating_add(1);
             sync.after_op = Some(id);
@@ -2046,7 +2055,7 @@ impl<
         }
         self.retransmit(now)?;
         self.flush_all(now, &mut output);
-        // Après le vidage : l'empreinte ne prend pas le crédit des données.
+        // Après le vidage : les données en file se servent du crédit avant que la `05` le débite.
         self.announce_registry(now, &mut output.actions);
         Ok(output)
     }
@@ -2238,11 +2247,19 @@ impl<
             if limited && self.link_credits.get(&link).copied().unwrap_or(0) < budget {
                 break;
             }
+            // `next_frame` écarte ce que le budget ne porte plus : un corps écarté n'est plus
+            // en file. Une file qui ne rend rien ne contient plus aucun envoi.
+            if let Some(state) = self.registry_links.get_mut(&link) {
+                state.retain_queued(now, |body| body.len() < budget);
+            }
             let next = self
                 .schedulers
                 .get_mut(&link)
                 .and_then(|scheduler| scheduler.next_frame(budget));
             let Some(frame) = next else {
+                if let Some(state) = self.registry_links.get_mut(&link) {
+                    state.retain_queued(now, |_| false);
+                }
                 break;
             };
             let len = frame.bytes.len();
@@ -2254,19 +2271,31 @@ impl<
             self.on_frame_sent(link, &frame, now);
             output.actions.push(Action::Send { to: link, frame });
         }
+        if let Some(state) = self.registry_links.get_mut(&link) {
+            state.note_drained();
+        }
     }
 
     fn on_frame_sent(&mut self, link: LinkId, frame: &Frame, now: UnixMillis) {
         match decode_frame(frame) {
-            Ok(FrameBody::Sync(message)) => self.syncs.on_sync_sent(link, &message, now),
             Ok(FrameBody::Composite(items)) => {
                 for item in items {
-                    if let FrameBody::Sync(message) = item {
-                        self.syncs.on_sync_sent(link, &message, now);
-                    }
+                    self.on_item_sent(link, &item, now);
                 }
             }
-            _ => {}
+            Ok(item) => self.on_item_sent(link, &item, now),
+            Err(_) => {}
+        }
+    }
+
+    fn on_item_sent(&mut self, link: LinkId, item: &FrameBody, now: UnixMillis) {
+        if let FrameBody::Sync(message) = item {
+            self.syncs.on_sync_sent(link, message, now);
+        } else if let Some(state) = self.registry_links.get_mut(&link) {
+            // La trame seule est le type suivi du corps, tel qu'il a été mis en file.
+            if let Ok(single) = encode_frame_body(item, usize::MAX) {
+                state.retain_queued(now, |body| single.bytes.get(1..) != Some(body));
+            }
         }
     }
 

@@ -1,14 +1,19 @@
 //! Propagation de `_mx` sur des liens stables : relais à la réception et empreinte `05`
 //! périodique.
 
-use mx_core::{Hlc, Millis, NodeId, Operation, Priority, UnixMillis};
+use std::collections::VecDeque;
+use std::num::NonZeroUsize;
+
+use mx_core::{EntityName, Hlc, Millis, NodeId, OpId, Operation, Priority, UnixMillis};
 use mx_crypto::{op_id, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_registry_fingerprint_frame, Action, Engine,
     EngineConfig, Event, FrameBody, FrameBudget, HostTime, Ingestion, LinkId, Output,
+    ReleasedBytes,
 };
-use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
+use mx_ports::{AllowAll, Frame, LocalWrite, Outgoing, Scheduler, Signer};
 use mx_registry::RegistryFingerprint;
+use mx_sched::LinkScheduler;
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
@@ -125,11 +130,16 @@ fn fingerprints_to(output: &Output) -> Vec<LinkId> {
 
 /// Liens sur lesquels `output` porte l'opération `_mx` `op`.
 fn carried_to(engine: &TestEngine, output: &Output, op: &Operation) -> Vec<LinkId> {
+    // Les clés et les noms des observations que `observe` écrit, et de l'opération attendue.
+    let mut names =
+        vec![mx_registry::key_entity_name("t1", &signer(TARGET_SEED).public_key()).expect("nom")];
+    names.extend((0..8).map(|index| observed_entity(index)));
     let observer = Observer {
-        keys: vec![signer(ADMIN_SEED).public_key()],
-        names: vec![
-            mx_registry::key_entity_name("t1", &signer(TARGET_SEED).public_key()).expect("nom"),
+        keys: vec![
+            signer(ADMIN_SEED).public_key(),
+            signer(NODE_SEED).public_key(),
         ],
+        names,
         store: engine.store(),
     };
     output
@@ -137,7 +147,10 @@ fn carried_to(engine: &TestEngine, output: &Output, op: &Operation) -> Vec<LinkI
         .iter()
         .filter_map(|action| match action {
             Action::Send { to, frame }
-                if !matches!(decode_frame(frame), Ok(FrameBody::RegistryFingerprint(_))) =>
+                if !matches!(
+                    decode_frame(frame),
+                    Ok(FrameBody::RegistryFingerprint(_) | FrameBody::ParentsRequest(_))
+                ) =>
             {
                 read_sent_all(frame, &observer)
                     .iter()
@@ -704,4 +717,354 @@ proptest! {
             prop_assert!(end - last.min(end) <= 3 * PERIOD);
         }
     }
+}
+
+/// Nœud au crédit d'une seule trame qui tient l'opération avant l'ouverture de `FROM` : son envoi
+/// complet attend dans la file du lien, puisque la `05` d'ouverture a déjà pris du crédit.
+fn blocked_link_owing_the_registry() -> (TestEngine, Frame) {
+    let mut engine = engine_with(|config| config.link_credit_frames = NonZeroUsize::new(1));
+    open_link(&mut engine, OTHER);
+    receive(&mut engine, OTHER, &enrolment());
+    let own = own_fingerprint(&mut engine);
+    link_up(&mut engine, FROM, NOW);
+    hear(&mut engine, FROM, &foreign_fingerprint(1), NOW);
+    (engine, own)
+}
+
+/// Acquitte `FROM` jusqu'à ce que sa file ne rende plus rien.
+fn drain(engine: &mut TestEngine, offset: u64) -> Vec<Output> {
+    let mut outputs = Vec::new();
+    for _ in 0..64 {
+        let output = release(engine, offset);
+        if output.actions.is_empty() {
+            return outputs;
+        }
+        outputs.push(output);
+    }
+    panic!("la file de FROM ne se vide pas");
+}
+
+fn release(engine: &mut TestEngine, offset: u64) -> Output {
+    engine
+        .handle(Event::LinkReady {
+            link: FROM,
+            bytes: ReleasedBytes(400),
+            now: host(at(offset)),
+        })
+        .expect("LinkReady")
+}
+
+fn copies(engine: &TestEngine, outputs: &[Output]) -> usize {
+    outputs
+        .iter()
+        .map(|output| carried_to(engine, output, &enrolment()).len())
+        .sum()
+}
+
+fn observed_entity(index: u64) -> EntityName {
+    format!("/t1/c42/obs/pos/{index}").parse().expect("nom")
+}
+
+/// L'empreinte différente reçue à `offset`, puis les acquittements : tout ce qui part ensuite.
+fn disagree_then_drain(engine: &mut TestEngine, offset: u64) -> Vec<Output> {
+    let heard = hear(engine, FROM, &foreign_fingerprint(1), at(offset));
+    let mut outputs = drain(engine, offset);
+    outputs.insert(0, heard);
+    outputs
+}
+
+/// Écrit une observation `Flash` sur une entité neuve ; rend la sortie de l'écriture.
+fn observe(engine: &mut TestEngine, index: u64, offset: u64) -> Output {
+    engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: observed_entity(index),
+                priority: Priority::Flash,
+                payload: Vec::new(),
+            },
+            now: host(at(offset)),
+        })
+        .expect("écriture")
+}
+
+/// Taille sur le fil de la trame seule par laquelle un envoi complet porte l'opération.
+fn operation_frame_len() -> usize {
+    let (mut engine, _) = blocked_link_owing_the_registry();
+    match drain(&mut engine, 0).remove(0).actions.as_slice() {
+        [Action::Send { frame, .. }] => frame.bytes.len(),
+        other => panic!("une trame attendue, obtenu {other:?}"),
+    }
+}
+
+#[test]
+fn a_blocked_link_queues_the_registry_once_however_long_the_peer_disagrees() {
+    let (mut engine, own) = blocked_link_owing_the_registry();
+
+    for period in 0..1_000 {
+        for frame in [own.clone(), foreign_fingerprint(1)] {
+            hear(&mut engine, FROM, &frame, at(period * PERIOD));
+        }
+    }
+
+    let sent = drain(&mut engine, 1_000 * PERIOD);
+    assert_eq!(copies(&engine, &sent), 1);
+}
+
+#[test]
+fn the_wait_before_a_resend_starts_when_the_previous_copy_leaves_the_queue() {
+    let (mut engine, _) = blocked_link_owing_the_registry();
+    let sent = drain(&mut engine, 5 * PERIOD);
+    assert_eq!(copies(&engine, &sent), 1);
+
+    let early = disagree_then_drain(&mut engine, 11 * PERIOD / 2);
+    let due = disagree_then_drain(&mut engine, 6 * PERIOD);
+
+    assert_eq!((copies(&engine, &early), copies(&engine, &due)), (0, 1));
+}
+
+#[test]
+fn a_copy_that_left_a_busy_queue_no_longer_holds_back_the_next_one() {
+    let (mut engine, _) = blocked_link_owing_the_registry();
+    for index in 0..8 {
+        observe(&mut engine, index, 0);
+    }
+    // La copie sort en tête de file ; des observations restent derrière elle.
+    let first = release(&mut engine, 0);
+    assert_eq!(copies(&engine, &[first]), 1);
+
+    let sent = disagree_then_drain(&mut engine, PERIOD);
+
+    assert_eq!(copies(&engine, &sent), 1);
+}
+
+#[test]
+fn a_copy_dropped_by_a_narrower_budget_no_longer_holds_back_the_next_one() {
+    let (mut engine, _) = blocked_link_owing_the_registry();
+    observe(&mut engine, 0, 0);
+    engine.set_link_frame_budget(FROM, FrameBudget(operation_frame_len() - 1));
+    let narrowed = release(&mut engine, 0);
+    assert_eq!(narrowed.actions.len(), 1, "l'observation seule");
+    assert_eq!(copies(&engine, &[narrowed]), 0);
+    engine.set_link_frame_budget(FROM, FrameBudget(400));
+    // La file n'est jamais vue vide : une observation y entre avant le prochain acquittement.
+    observe(&mut engine, 1, 0);
+
+    let sent = disagree_then_drain(&mut engine, PERIOD);
+
+    assert_eq!(copies(&engine, &sent), 1);
+}
+
+#[test]
+fn a_copy_that_exactly_fits_the_narrowed_budget_is_still_queued() {
+    let (mut engine, _) = blocked_link_owing_the_registry();
+    drain(&mut engine, 0);
+    observe(&mut engine, 0, 0);
+    observe(&mut engine, 1, 0);
+    hear(&mut engine, FROM, &foreign_fingerprint(1), at(PERIOD));
+    engine.set_link_frame_budget(FROM, FrameBudget(operation_frame_len()));
+    let narrowed = release(&mut engine, PERIOD);
+    assert_eq!(copies(&engine, &[narrowed]), 0, "une observation devant");
+
+    let sent = disagree_then_drain(&mut engine, 3 * PERIOD);
+
+    assert_eq!(copies(&engine, &sent), 1);
+}
+
+/// Ordonnanceur qui perd sans le dire la première opération mise en file sur chaque lien.
+#[derive(Clone, Default)]
+struct LosesFirstOperation {
+    inner: LinkScheduler,
+    lost: bool,
+}
+
+impl Scheduler for LosesFirstOperation {
+    fn enqueue(&mut self, item: Outgoing) {
+        if !self.lost && matches!(item, Outgoing::Operation { .. }) {
+            self.lost = true;
+            return;
+        }
+        self.inner.enqueue(item);
+    }
+
+    fn promote(&mut self, id: &OpId, to: Priority) {
+        self.inner.promote(id, to);
+    }
+
+    fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame> {
+        self.inner.next_frame(budget_bytes)
+    }
+}
+
+#[test]
+fn a_copy_the_scheduler_lost_does_not_hold_back_the_next_one_once_its_queue_is_empty() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.reconcile = false;
+    config.sync_period = Millis(PERIOD);
+    let mut engine = Engine::with_policies_and_access(
+        MemStore::new(),
+        signer(NODE_SEED),
+        registry_enrolling(&[]),
+        config,
+        LosesFirstOperation::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let frame = encode_envelope_frame(&sealed(&enrolment(), ADMIN_SEED), 400).expect("tient");
+    let event = |from, frame: &Frame, offset| Event::FrameReceived {
+        from,
+        peer: NodeId([0; 32]),
+        frame: frame.clone(),
+        now: host(at(offset)),
+    };
+    engine.handle(event(OTHER, &frame, 0)).expect("réception");
+    engine
+        .handle(Event::LinkUp {
+            link: FROM,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    let lost = engine
+        .handle(event(FROM, &foreign_fingerprint(1), 0))
+        .expect("réception");
+    assert!(lost.actions.is_empty(), "la copie s'est perdue");
+
+    let again = engine
+        .handle(event(FROM, &foreign_fingerprint(1), PERIOD))
+        .expect("réception");
+
+    assert_eq!(fingerprints_to(&again), [FROM]);
+    assert_eq!(again.actions.len(), 2, "la réponse 05 et la copie");
+}
+
+/// Deux nœuds sur un lien sérialisé à 1 kbit/s, soit 8 ms par octet, `a` tenant `count`
+/// opérations `_mx`. Rend les octets de `a` vers `b` et le nombre d'opérations reçues par `b`.
+fn over_a_one_kbit_link(count: u8, duration: u64) -> (usize, usize) {
+    let mut nodes = [0x09, 0x0a].map(|seed| {
+        engine_signed_by([seed; 32], |config| {
+            config.link_credit_frames = EngineConfig::default().link_credit_frames;
+            config.sync_period = EngineConfig::default().sync_period;
+            config.sync_period_max = EngineConfig::default().sync_period_max;
+        })
+    });
+    for index in 0..count {
+        let mut key = [0x77; 32];
+        key[0] = index;
+        let op = enrolment_op(&signer(key).public_key(), 1_000 + u64::from(index));
+        receive(&mut nodes[0], OTHER, &op);
+    }
+    let mut queues: [VecDeque<Frame>; 2] = Default::default();
+    let mut in_flight: [Option<(u64, Frame)>; 2] = [None, None];
+    let (mut bytes, mut received) = (0, 0);
+    for ms in (0..duration).step_by(8) {
+        for side in 0..2 {
+            let now = host(at(ms));
+            let mut outputs = Vec::new();
+            if ms == 0 {
+                let up = nodes[side].handle(Event::LinkUp { link: FROM, now });
+                outputs.push((side, up.expect("LinkUp")));
+            }
+            if ms % 1_000 == 0 {
+                outputs.push((side, tick(&mut nodes[side], ms)));
+            }
+            if let Some((_, frame)) = in_flight[side].take_if(|(due, _)| *due <= ms) {
+                let len = ReleasedBytes(frame.bytes.len());
+                let ready = nodes[side].handle(Event::LinkReady {
+                    link: FROM,
+                    bytes: len,
+                    now,
+                });
+                outputs.push((side, ready.expect("LinkReady")));
+                let heard = hear(&mut nodes[1 - side], FROM, &frame, at(ms));
+                if side == 0 {
+                    received += heard
+                        .ingestions
+                        .iter()
+                        .filter(|ingestion| matches!(ingestion, Ingestion::Inserted(_)))
+                        .count();
+                }
+                outputs.push((1 - side, heard));
+            }
+            for (from, output) in outputs {
+                for action in output.actions {
+                    if let Action::Send { to: FROM, frame } = action {
+                        queues[from].push_back(frame);
+                    }
+                }
+            }
+        }
+        for side in 0..2 {
+            if in_flight[side].is_some() {
+                continue;
+            }
+            if let Some(frame) = queues[side].pop_front() {
+                if side == 0 {
+                    bytes += frame.bytes.len();
+                }
+                in_flight[side] = Some((ms + 8 * frame.bytes.len() as u64, frame));
+            }
+        }
+    }
+    (bytes, received)
+}
+
+#[test]
+fn over_a_one_kbit_link_the_registry_crosses_once() {
+    let (bytes, received) = over_a_one_kbit_link(100, 400_000);
+
+    assert_eq!(received, 100);
+    // Base avant #453 : 15 985 o.
+    assert!(bytes <= 18_000, "{bytes} o");
+}
+
+#[test]
+fn with_a_null_sync_period_two_neighbours_stop_answering_each_other() {
+    let mut nodes = [0x09, 0x0a]
+        .map(|seed| engine_signed_by([seed; 32], |config| config.sync_period = Millis(0)));
+    let [first, second] = [0, 1].map(|side: usize| link_up(&mut nodes[side], FROM, NOW));
+    // Une empreinte doublée par le lien appelle une première réponse, hors amorçage.
+    let mut queue = VecDeque::from([(1, first.clone()), (0, second), (1, first)]);
+
+    for offset in 1..=20 {
+        let Some((to, frame)) = queue.pop_front() else {
+            assert!(fingerprints_to(&tick(&mut nodes[0], offset * PERIOD)).is_empty());
+            return;
+        };
+        for action in hear(&mut nodes[to], FROM, &frame, at(offset)).actions {
+            if let Action::Send { frame, .. } = action {
+                queue.push_back((1 - to, frame));
+            }
+        }
+    }
+    panic!("les empreintes tournent encore : {}", queue.len());
+}
+
+#[test]
+fn a_registry_operation_admitted_after_waiting_for_its_parent_is_relayed() {
+    let mut engine = engine_with(|_| {});
+    for link in [FROM, OTHER] {
+        open_link(&mut engine, link);
+    }
+    let parent = enrolment();
+    let (entity, payload) =
+        mx_registry::enrolment("t1", &signer(TARGET_SEED).public_key()).expect("enrôlement");
+    let child = Operation::new(
+        entity,
+        vec![op_id(&parent)],
+        Hlc::from_raw(2_000),
+        parent.author(),
+        Priority::Flash,
+        payload,
+    )
+    .expect("state");
+    let waiting = receive(&mut engine, FROM, &child);
+    assert!(matches!(
+        waiting.ingestions.as_slice(),
+        [Ingestion::AwaitingParents { .. }]
+    ));
+    assert!(carried_to(&engine, &waiting, &child).is_empty());
+
+    let output = receive(&mut engine, FROM, &parent);
+
+    assert_eq!(carried_to(&engine, &output, &child), [OTHER]);
 }

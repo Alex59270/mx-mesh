@@ -1821,7 +1821,7 @@ fn two_thousand_operations_apart_on_each_side_converge_with_the_default_cap() {
 }
 
 #[test]
-fn without_gap_or_loss_the_exchange_costs_no_frame_more_than_before() {
+fn without_gap_or_loss_each_period_adds_only_one_fingerprint_per_direction() {
     let mut a = node(A_SEED, RangeReconciler::default());
     let mut b = node(B_SEED, RangeReconciler::default());
     for index in 0..12_u16 {

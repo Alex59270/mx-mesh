@@ -790,9 +790,11 @@ classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérat
 **Constat.** Le moteur ne distingue pas un envoi de `_mx` perdu d'un écart qui ne peut pas se
 résorber : tant que l'empreinte du voisin diffère, les trois premiers envois sont séparés d'une
 `sync_period`, puis l'attente double jusqu'à `sync_period_max`. Une insertion `_mx` nouvelle ou une
-empreinte égale remet le compte à zéro. **Conséquence.** Sur une chaîne de 3 sauts à 30 % de perte
-(200 graines), une révocation arrive en 19,4 s en médiane, 223,3 s au p99 et 333,3 s au plus. La
-queue au-delà des 200 graines n'est pas mesurée. **Statut (2026-12-26) : acceptée (D-196).**
+empreinte égale remet le compte à zéro. **Conséquence.** Sous pertes, la queue du délai d'une
+révocation sur plusieurs sauts s'allonge (mesures : `docs/RESULTATS.md`, `#453`) ; au-delà des
+graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa propre opération
+`_mx` perdue : il ne renvoie pas `_mx` sur écart d'empreinte, et seule la retransmission de garde
+(`k > 0`) peut la rattraper. **Statut (2026-12-26) : acceptée (D-196).**
 
 ---
 
