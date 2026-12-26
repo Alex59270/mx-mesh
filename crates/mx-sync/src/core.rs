@@ -34,9 +34,11 @@ fn sorted_ids(keys: &[SyncKey]) -> Vec<OpId> {
 
 /// Fenêtre d'envoi : deux listes pleines, quelques trames d'opérations que le lien porte avant la
 /// réponse suivante, au lieu de tout ce que le plafond de travail permet de lire. Les listes vides
-/// d'un message rendent à envoyer au plus une fenêtre. Une liste non vide est comparée entière
-/// tant que le total du message reste dans deux fenêtres, borne de tout message cadencé. Jamais
-/// moins qu'une liste pleine, sans quoi deux pairs se renverraient indéfiniment leurs listes.
+/// d'un message rendent à envoyer au plus une fenêtre. Une liste non vide est comparée entière si
+/// le nombre d'opérations de sa plage, ajouté à celles que le message rend déjà à envoyer, tient
+/// dans deux fenêtres, et si le travail restant permet de les lire. Deux fenêtres bornent ce que
+/// rend tout message cadencé. Une fenêtre ne compte jamais moins qu'une liste pleine, sans quoi
+/// deux pairs se renverraient indéfiniment leurs listes.
 #[must_use]
 pub fn send_window(budget: usize) -> usize {
     id_cap(effective_budget(budget)).saturating_mul(2)

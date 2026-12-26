@@ -4634,7 +4634,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     `Routine` de l'autre :
     `Routine` n'évince donc jamais une priorité haute. Une opération `Routine` qui est ancêtre
     d'une opération prioritaire du même message compte dans la classe prioritaire. Dans un message,
-    les opérations sont prises par HLC puis identifiant : les parents avant les enfants ; une
+    les opérations sont prises parents avant enfants (tri de l'amendement #428 de D-192, l'HLC
+    seul ne le garantit pas) ; une
     opération qui ne tient plus est écartée avec ses descendants, comme `parent_skipped` ; les
     opérations qui tiennent encore sont envoyées ;
   - **identifiants demandés** : au plus `sync_requests_per_tick` par lien et par fenêtre, dans
@@ -4769,6 +4770,16 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - En complément dans `mx-engine` (`enqueue_sync_operations`), le tri par `(hlc, id)` est remplacé
     par un tri topologique du DAG `parents` (tie-break déterministe par `(hlc, id)`), car l'HLC
     n'est pas un ordre causal (D-137, L-29, FORMAT §2.4).
+  - **Forme du tri** (utilisateur, 2026-12-26) : sur place, sur la liste des opérations (tri par
+    `(hlc, id)`, dédoublonnage, puis rotation de la première opération dont aucun parent n'attend),
+    pour le coût en Flash d'un tri sur arbres. Coût en `n log n` quand l'ordre `(hlc, id)` respecte
+    déjà les parents, de l'ordre de `n²` quand il les inverse.
+  - **Borne de `n` avec `Range`** : `min(2 fenêtres, travail restant)`, soit 12 à un budget de
+    200 o, 128 à 1 200 o, et 1 024 au plus avec le plafond de travail par défaut. Pire coût mesuré
+    sur hôte (`--release`, chaîne aux `HLC` inversés) : 0,4 ms à `n = 128`, 45 ms à `n = 1 024`.
+  - `NaiveHeads` ne rend rien à envoyer. `NaiveIds` n'a aucune borne (`n` = tout le journal,
+    5,5 s mesurées à `n = 10 000` dans le pire cas) : ligne de base de mesure, à ne pas exposer à
+    un pair non fiable (utilisateur, 2026-12-26).
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 

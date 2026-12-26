@@ -1,7 +1,7 @@
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
-use mx_core::{Hlc, Millis, OpId, Priority, UnixMillis, VerifiedOp};
+use mx_core::{Millis, OpId, Priority, UnixMillis, VerifiedOp};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, Outgoing, ReconcileError, Reconciler, Scheduler, Signer, Store,
     SyncMessage,
@@ -641,49 +641,46 @@ impl<
     }
 }
 
-/// Ordonne `held` parents avant enfants, selon les seuls parents présents dans `held` ; entre
-/// opérations prêtes, par `(hlc, id)`. L'`HLC` n'ordonne pas la causalité : un enfant peut porter
-/// un `HLC` plus petit que son parent. Une opération répétée n'est rendue qu'une fois. Celles que
-/// bloque un cycle sortent à la fin par `id`, sans ordre causal entre elles.
-fn topo_sort_ops(held: Vec<VerifiedOp>) -> Vec<VerifiedOp> {
-    let mut ops: BTreeMap<OpId, VerifiedOp> = held.into_iter().map(|op| (op.id(), op)).collect();
-    let mut blocked: BTreeMap<OpId, usize> = BTreeMap::new();
-    let mut children: BTreeMap<OpId, Vec<(Hlc, OpId)>> = BTreeMap::new();
-    let mut ready: BTreeSet<(Hlc, OpId)> = BTreeSet::new();
-    for (&id, op) in &ops {
-        let key = (op.op().hlc(), id);
-        let mut held_parents = 0_usize;
-        for parent in op.op().parents() {
-            if ops.contains_key(parent) {
-                children.entry(*parent).or_default().push(key);
-                held_parents = held_parents.saturating_add(1);
-            }
+/// Ordonne `held` parents avant enfants, selon les seuls parents présents dans `held` : à chaque
+/// pas, la première opération prête par `(hlc, id)`. L'`HLC` n'ordonne pas la causalité : un
+/// enfant peut porter un `HLC` plus petit que son parent. Une opération répétée n'est rendue
+/// qu'une fois. Si un cycle ne laisse aucune opération prête, la première par `(hlc, id)` sort.
+///
+/// Le tri est fait sur place. Il coûte `n log n` quand l'ordre `(hlc, id)` respecte déjà les
+/// parents, et de l'ordre de `n²` quand il les inverse.
+fn topo_sort_ops(mut held: Vec<VerifiedOp>) -> Vec<VerifiedOp> {
+    held.sort_by_key(|op| (op.op().hlc(), op.id()));
+    held.dedup_by_key(|op| op.id());
+    let mut ids: Vec<OpId> = held.iter().map(VerifiedOp::id).collect();
+    ids.sort();
+    let mut sent = alloc::vec![false; ids.len()];
+    for done in 0..held.len() {
+        let Some(rest) = held.get_mut(done..) else {
+            break;
+        };
+        let ready = |op: &VerifiedOp| {
+            op.op().parents().iter().all(|parent| {
+                let place = ids.binary_search(parent).ok();
+                place.is_none_or(|at| sent.get(at) == Some(&true))
+            })
+        };
+        let next = rest.iter().position(ready).unwrap_or(0);
+        if let Some(head) = rest.get_mut(..=next) {
+            head.rotate_right(1);
         }
-        if held_parents == 0 {
-            ready.insert(key);
-        } else {
-            blocked.insert(id, held_parents);
-        }
-    }
-    let mut ordered = Vec::with_capacity(ops.len());
-    while let Some((_, id)) = ready.pop_first() {
-        ordered.extend(ops.remove(&id));
-        for child in children.remove(&id).unwrap_or_default() {
-            if let Some(count) = blocked.get_mut(&child.1) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    ready.insert(child);
-                }
+        if let Some(Ok(at)) = rest.first().map(|op| ids.binary_search(&op.id())) {
+            if let Some(flag) = sent.get_mut(at) {
+                *flag = true;
             }
         }
     }
-    ordered.extend(ops.into_values());
-    ordered
+    held
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mx_core::Hlc;
 
     const LINK: LinkId = LinkId(1);
 
@@ -860,7 +857,9 @@ mod tests {
             fake_op(1, 50, &[]),
             fake_op(1, 50, &[]),
         ];
-        assert_eq!(ids_of(&topo_sort_ops(ops)), alloc::vec![1, 2, 3, 4, 5]);
+        let mut sent = ids_of(&topo_sort_ops(ops));
+        sent.sort_unstable();
+        assert_eq!(sent, alloc::vec![1, 2, 3, 4, 5]);
     }
 
     /// Un `HLC` par opération et un masque de ses parents parmi les précédentes.

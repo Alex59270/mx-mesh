@@ -877,7 +877,9 @@ bit 1 est posé. Pour chaque entrée reçue, il applique la première règle qui
    message ne rend donc jamais à envoyer plus de deux fenêtres. Sinon :
    - pour une liste vide (que la fusion ci-dessous étend à toute une plage), il lit les premières
      clés que `room` permet, les rend à envoyer, répond « égal » jusqu'à la clé suivante, puis
-     traite le reste de la plage comme une plage à éclaircir ;
+     traite le reste de la plage comme une plage à éclaircir. Si aucune clé n'est permise (`room`
+     nul, ou un seul point de travail restant, gardé pour l'empreinte du reste), il clôt le message
+     par l'empreinte du reste ;
    - pour une liste non vide : si sa plage tient dans un message neuf (`mine` d'au plus deux
      fenêtres) et que le message rend déjà des opérations à envoyer, il le clôt par l'empreinte du
      reste (`null`) afin que la plage soit comparée entière au message suivant ; sinon il traite la
