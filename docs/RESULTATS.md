@@ -3574,3 +3574,83 @@ for sha in db86322 9548794; do for graine in 1 2 3; do
     sh scripts/mesures-mcu.sh target/mesures/mcu/$sha-g$graine
 done; done
 ```
+
+## Pré-T6b : liste non vide bornée à deux fenêtres et tri par le DAG (#428, 2026-12-26)
+
+### Verdict
+
+**Aucun gain de vitesse.** La livraison est une correction d'ordre (parents avant enfants) et une
+protection contre un pair hostile (un message rend à envoyer au plus deux fenêtres). La médiane de
+`t_converge` augmente de 2,1 % sur S2 à 9,6 kbit/s et de 4,1 % à 1 Mbit/s en rafales ; elle est
+identique sur les trois autres cas. **Les intervalles à 95 % n'excluent pas une régression de plus
+de 10 %** : jusqu'à +11,6 % sur S2 et +13,9 % à 1 Mbit/s. Le maximum à 1 Mbit/s passe de 790 à
+1 402 s.
+
+### Protocole
+
+- Référence : `main` `db86322`. Méthode : `023e14d`. `Range`, plafond par défaut, `--release`,
+  temps virtuel, graines appariées.
+- Un dossier de compilation par version ; le script compare les binaires par `md5sum` et s'arrête
+  s'ils sont identiques.
+- Médiane = rang `n / 2` des valeurs triées ; p90 = rang le plus proche.
+- Intervalle : rééchantillonnage apparié des graines (10 000 tirages, percentiles 2,5 et 97,5 de
+  l'écart relatif des médianes).
+- Rejeu (moins de 10 minutes, 3 exécutions simultanées sur 8 cœurs) :
+  `bash scripts/mesures-428.sh db86322 023e14d`.
+- Sorties non versionnées : `target/mesures/428/`.
+
+### `t_converge` (s)
+
+Toutes les graines convergent et aucune trame n'est refusée, sur les deux versions.
+
+| cas | graines | `db86322`, méd. / p90 / max | `023e14d` | écart de médiane [IC 95 %] | graines au `t_converge` différent |
+|---|---:|---:|---:|---:|---:|
+| S2 9,6 kbit/s | 300 | 527 / 972 / 1 975 | 538 / 1 053 / 1 537 | +2,1 % [−8,1 ; +11,6] | 209 |
+| S2 à 1 Mbit/s, rafales | 200 | 170 / 404 / 790 | 177 / 396 / 1 402 | +4,1 % [−11,2 ; +13,9] | 79 |
+| S1 | 120 | 211 / 224 / 228 | 211 / 224 / 228 | 0 % | 0 |
+| `4-clock-jump-and-sleep` | 60 | 212 / 213 / 213 | 212 / 213 / 213 | 0 % | 0 |
+| éparpillé 10 %, rafales, 1 000 opérations | 12 | 3 965 / 4 900 / 5 025 | 3 965 / 4 900 / 5 025 | 0 % | 0 |
+
+### Limites
+
+- Simulation `mx-sim` seule, sans transport radio réel.
+- La protection contre un pair hostile est prouvée par les tests de `mx-sync`, pas mesurée ici.
+- Un essai séparé des deux moitiés (non versionné, décrit dans l'issue #428) attribue tout l'écart
+  au repli : le tri topologique seul donnait les mêmes durées que `main`.
+
+### Coût du tri en classe 0 (Flash, pile, admission)
+
+Le premier tri topologique, sur `BTreeMap` et `BTreeSet`, ajoutait 8 868 o de Flash. Il est
+remplacé par un tri sur place. Renode sur l'hôte, `12×20`, graine 1, `thumbv7em-none-eabihf`,
+corpus compris (48 060 o) ; un dossier de construction par commit, ELF distincts par `md5sum`.
+
+| métrique | `main` `e0c34b0` | arbres `2ced394` | sur place `f9ef96b` | écart à `main` |
+|---|---:|---:|---:|---:|
+| Flash totale (o) | 474 568 | 483 436 | 475 000 | **+432** (+0,09 %) |
+| Watermark de pile (o) | 20 316 | 20 316 | 20 316 | 0 |
+| Pic de tas `m_pic` (o) | 207 868 | 207 868 | 207 868 | 0 |
+| Admission (insns) | 671 659 128 | 673 074 843 | 671 659 489 | +361 |
+| Révocation totale (insns) | 6 651 676 | 6 693 022 | 6 652 058 | +382 |
+
+Ce corpus admet et révoque sans réconciliation : la pile et le tas du tri lui-même ne sont pas
+exercés. Rejeu, par commit :
+
+```sh
+MX_SHA=f9ef96b MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
+  CARGO_TARGET_DIR=$PWD/target/mcu-build sh scripts/mesures-mcu.sh target/mesures/mcu/f9ef96b
+```
+
+S2, graines 1 à 60, `Range` et `NaiveIds`, aux deux plafonds : les 240 lignes de `series` de
+`f9ef96b` sont identiques à celles de `2ced394`. Les durées du tableau `t_converge` valent donc
+pour la version livrée sur ces graines.
+
+### Durée du tri (hôte, `--release`, essai non versionné)
+
+`VerifiedOp` de 256 o, trois parents par opération, médiane de 5 passes.
+
+| `n` | ordre `(hlc, id)` causal | `HLC` inversés (pire cas mesuré) |
+|---:|---:|---:|
+| 128 | 41 µs | 0,38 ms |
+| 1 024 | 0,34 ms | 45 ms |
+| 10 000 (`NaiveIds` seul) | 6,2 ms | 5,5 s |
+
