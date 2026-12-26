@@ -269,9 +269,18 @@ pub struct EngineConfig {
     pub parents_failover_after: FailoverAfter,
     /// Nombre maximal d'entités dont l'état fusionné reste en mémoire ; `None` pour aucune borne.
     /// Une entité évincée est reconstruite depuis le journal quand on en a de nouveau besoin :
-    /// la borne ne change aucun résultat. Hors borne, le moteur retient aussi, par entité `obs`,
-    /// la dernière `obs` appliquée sans être stockée : ces entrées n'existent qu'après une
-    /// révocation.
+    /// la borne ne change pas les valeurs fusionnées. Pour une entité hors cache, évincée ou
+    /// recalculée (révocation, retrait ACL) sans avoir été chargée, le moteur retient une
+    /// empreinte de sa valeur et n'émet rien si le recalcul la retrouve. Il émet un `Publish` ou un
+    /// `Retract` peut-être à valeur inchangée quand l'empreinte manque :
+    /// - au premier recalcul, après un redémarrage, d'une entité pas encore rechargée ;
+    /// - avec une borne, quand l'empreinte a été oubliée : au plus `4 × capacity` sont retenues.
+    ///
+    /// Sans borne, les empreintes ne sont pas plafonnées : la mémoire en garde une par entité
+    /// recalculée et pas encore rechargée.
+    ///
+    /// Hors borne, le moteur retient aussi, par entité `obs`, la dernière `obs` appliquée sans
+    /// être stockée : ces entrées n'existent qu'après une révocation.
     pub state_cache_capacity: Option<NonZeroUsize>,
     /// Entités recalculées au plus par `Tick` après une révocation ou un retrait ACL ; `None` :
     /// le recalcul a lieu en entier dans l'événement qui abaisse l'horizon. Une entité en
@@ -790,6 +799,11 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 }
             }
         }
+        for admin in registry.anchor() {
+            for target in registry.enrolment_targets(&admin) {
+                custody.set_guardian_expiry(target, registry.authorization_cutoff(&target));
+            }
+        }
         Self {
             store,
             signer,
@@ -982,9 +996,9 @@ impl<
     /// l'échéance de regroupement des écritures locales `Routine`, la prochaine échéance de
     /// réémission de garde, le prochain renvoi d'une requête de réconciliation restée sans
     /// réponse, l'instant courant quand des réponses d'un lien, des messages de réconciliation en
-    /// file ou des réémissions de garde différées attendent la fenêtre de `Tick` suivante, ou `0`
-    /// quand un lien ouvert attend encore l'empreinte du voisin pour armer ses relances. `None`
-    /// quand rien n'attend.
+    /// file, des réémissions de garde différées, des accusés de garde en attente ou des recalculs
+    /// différés attendent la fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore
+    /// l'empreinte du voisin pour armer ses relances. `None` quand rien n'attend.
     ///
     /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
     /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
@@ -1281,7 +1295,12 @@ impl<
 
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
-            Event::LocalWrite { write, now } => self.local_write(write, now.unix),
+            Event::LocalWrite { write, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                let output = self.local_write(write, now.unix)?;
+                self.custody.sync_guardian_expiries(now.unix);
+                Ok(output)
+            }
             Event::FrameReceived {
                 from,
                 peer,
@@ -1289,10 +1308,19 @@ impl<
                 now,
             } => {
                 self.peers.insert(from, peer);
-                self.receive(from, &frame, now.unix)
+                self.custody.sync_guardian_expiries(now.unix);
+                let output = self.receive(from, &frame, now.unix)?;
+                self.custody.sync_guardian_expiries(now.unix);
+                Ok(output)
             }
-            Event::Tick { now } => self.tick(now.unix),
-            Event::LinkUp { link, now } => self.bring_up(link, now.unix),
+            Event::Tick { now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                self.tick(now.unix)
+            }
+            Event::LinkUp { link, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                self.bring_up(link, now.unix)
+            }
             Event::LinkReady { link, bytes, now } => {
                 Ok(self.on_link_ready(link, bytes.0, now.unix))
             }
@@ -1308,10 +1336,8 @@ impl<
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
                 self.custody.drop_deferred_for_link(link);
-                if self.answer_queues.values().all(AnswerQueue::is_empty)
-                    && self.registry_syncs.is_empty()
-                    && !self.syncs.has_deferred()
-                {
+                self.custody.drop_pending_acks_for_link(link);
+                if !self.has_immediate_work() {
                     self.emit_due = None;
                 }
                 if self
@@ -1352,6 +1378,7 @@ impl<
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
         self.custody.drop_deferred_for_link(link);
+        self.custody.drop_pending_acks_for_link(link);
         if self
             .schedulers
             .keys()
@@ -1654,6 +1681,9 @@ impl<
         }
         self.names.learn(&write.entity, now);
         self.apply_registry(registry, &mut actions)?;
+        if write.entity.class() == DataClass::Obs {
+            self.merged.clear_unstored(&write.entity);
+        }
         if merging {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
             actions.splice(0..0, update.map(Action::Publish));
@@ -1678,6 +1708,7 @@ impl<
                 }
             }
         }
+        self.refresh_emit_due(now);
         Ok(output)
     }
 
@@ -2250,15 +2281,28 @@ impl<
         self.refresh_emit_due(now);
     }
 
-    fn refresh_emit_due(&mut self, now: UnixMillis) {
+    fn has_immediate_work(&self) -> bool {
         let answers_waiting = self.answer_queues.iter().any(|(link, queue)| {
             self.schedulers.contains_key(link)
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
         });
-        let waiting =
-            answers_waiting || !self.registry_syncs.is_empty() || self.syncs.has_deferred();
-        self.emit_due = if waiting { Some(now) } else { None };
+        let acks_waiting = self.custody.pending_ack_links().any(|link| {
+            self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
+        });
+        answers_waiting
+            || !self.registry_syncs.is_empty()
+            || self.syncs.has_deferred()
+            || self.merged.awaiting_len() > 0
+            || acks_waiting
+    }
+
+    fn refresh_emit_due(&mut self, now: UnixMillis) {
+        self.emit_due = if self.has_immediate_work() {
+            Some(now)
+        } else {
+            None
+        };
     }
 
     fn verifs_exhausted(&self) -> bool {
@@ -2634,13 +2678,13 @@ impl<
                 }
             }
         }
+        let inserted = insertion.inserted;
         let is_registry = registry.is_some();
-        if class == DataClass::State && !is_registry {
+        if inserted == Inserted::New && class == DataClass::State && !is_registry {
             if let Some(held) = self.store.get(&id)? {
                 self.note_equivocation(&held, &entity, author, actions)?;
             }
         }
-        let inserted = insertion.inserted;
         self.names.learn(&entity, now);
         self.apply_registry(registry, actions)?;
         match inserted {
@@ -2665,6 +2709,9 @@ impl<
                 if beyond_pull_cap {
                     let count = self.clock_anomalies.entry(author).or_insert(0);
                     *count = count.saturating_add(1);
+                }
+                if class == DataClass::Obs {
+                    self.merged.clear_unstored(&entity);
                 }
                 if let Some(op) = merged_op {
                     let update = self.merged.fold(&self.store, &entity, &[op])?;
@@ -2824,6 +2871,10 @@ impl<
         for (key, horizon) in &change.revocation_cutoffs {
             let unsecured = self.custody.on_guardian_revoked(&NodeId(key.0), *horizon);
             actions.extend(unsecured.into_iter().map(Action::Unsecured));
+        }
+        for key in &change.keys {
+            self.custody
+                .set_guardian_expiry(*key, self.registry.authorization_cutoff(key));
         }
         let mut targets = change.keys;
         if self.access.is_none() {

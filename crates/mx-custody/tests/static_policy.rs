@@ -714,3 +714,147 @@ fn revoking_a_guardian_only_reports_ops_that_transition_from_secured_to_unsecure
         vec![node(G2), node(G3)]
     );
 }
+
+#[test]
+fn expired_guardian_is_excluded_from_pending_and_updates_k_unreachable_until_renewed() {
+    let mut policy =
+        make_retransmit_policy(ME, &[G1, G2, G3], 2, retransmit_config(1_000, 4_000, 7));
+    let op = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    assert_eq!(
+        policy.pending_guardians(&op.id),
+        vec![node(G1), node(G2), node(G3)]
+    );
+    assert!(!policy.is_k_unreachable());
+
+    // Un non-gardien expiré n'a aucun effet.
+    policy.set_guardian_expired(&node(OUTSIDER), true);
+    assert!(!policy.is_k_unreachable());
+
+    // G1 expire : exclu de pending_guardians, on_link_up ignoré, k=2 toujours atteignable (G2, G3).
+    let before_link_up = policy.next_retransmit_deadline();
+    policy.set_guardian_expired(&node(G1), true);
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G2), node(G3)]);
+    assert!(!policy.is_k_unreachable());
+    policy.on_link_up(&node(G1), Millis(50_000));
+    assert_eq!(
+        policy.next_retransmit_deadline(),
+        before_link_up,
+        "un LinkUp d'un gardien expiré ne réarme pas"
+    );
+
+    // G2 expire aussi : seul G3 reste valide, k = 2 devient inatteignable.
+    policy.set_guardian_expired(&node(G2), true);
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G3)]);
+    assert!(policy.is_k_unreachable());
+
+    // Révoquer G1 déjà expiré ne le compte pas deux fois : renouveler G2 suffit à retrouver k = 2.
+    let _ = policy.on_guardian_revoked(&node(G1), Hlc::from_raw(0));
+    assert!(policy.is_k_unreachable());
+    policy.set_guardian_expired(&node(G2), false);
+    assert!(!policy.is_k_unreachable());
+    assert_eq!(policy.pending_guardians(&op.id), vec![node(G2), node(G3)]);
+
+    // Un accusé antérieur à l'expiration reste valide et sécurise l'opération.
+    policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(50));
+    policy.on_custody_ack(&op.id, &node(G3), Hlc::from_raw(50));
+    assert!(policy.is_secured(&op.id));
+    policy.set_guardian_expired(&node(G2), true);
+    assert!(
+        policy.is_secured(&op.id),
+        "expirer un gardien n'invalide pas un accusé déjà reçu avant expiration"
+    );
+    assert!(policy.is_k_unreachable());
+}
+
+#[test]
+fn deadline_index_and_compacted_secured_handle_k_zero_one_two_and_multiple_revocations() {
+    // k = 0 : aucune échéance.
+    let mut zero = StaticPolicy::unsecured();
+    assert_eq!(zero.next_retransmit_deadline(), None);
+    let op0 = meta(0, DataClass::State, ME);
+    assert!(!zero.take_custody(&op0, &node(ME), Millis(0)));
+    assert_eq!(zero.next_retransmit_deadline(), None);
+
+    // k = 1, 1 op : échéance -> Secured (None) -> Unsecured (Millis(0)) -> Secured (None).
+    let mut one = make_retransmit_policy(ME, &[G1, G2], 1, retransmit_config(1_000, 4_000, 3));
+    assert_eq!(one.next_retransmit_deadline(), None);
+    let op1 = meta(1, DataClass::State, ME);
+    assert!(one.take_custody(&op1, &node(ME), Millis(0)));
+    let d1 = one.next_retransmit_deadline().expect("échéance armée");
+    assert!((1_000..=1_500).contains(&d1.0));
+    one.on_custody_ack(&op1.id, &node(G1), Hlc::from_raw(100));
+    assert!(one.is_secured(&op1.id));
+    assert_eq!(one.next_retransmit_deadline(), None);
+    assert_eq!(
+        one.on_guardian_revoked(&node(G1), Hlc::from_raw(50)),
+        vec![op1.id]
+    );
+    assert!(!one.is_secured(&op1.id));
+    assert_eq!(one.next_retransmit_deadline(), Some(Millis(0)));
+    assert_eq!(one.due_for_retransmit(Millis(10)), vec![op1.id]);
+    assert!(one.next_retransmit_deadline().is_some_and(|d| d.0 > 10));
+    one.on_custody_ack(&op1.id, &node(G2), Hlc::from_raw(200));
+    assert!(one.is_secured(&op1.id));
+    assert_eq!(one.next_retransmit_deadline(), None);
+
+    // k = 2, plusieurs ops + sur-sécurisation après compactage + révocations multiples.
+    let mut two = make_retransmit_policy(ME, &[G1, G2, G3], 2, retransmit_config(1_000, 4_000, 9));
+    let a = meta(10, DataClass::State, ME);
+    let b = meta(20, DataClass::State, ME);
+    assert!(two.take_custody(&a, &node(ME), Millis(0)));
+    let due_a = two.next_retransmit_deadline().expect("échéance a");
+    assert!(two.take_custody(&b, &node(ME), Millis(10_000)));
+    assert_eq!(
+        two.next_retransmit_deadline(),
+        Some(due_a),
+        "a reste la plus proche échéance"
+    );
+
+    // Sécuriser a (compactage) fait passer la plus proche échéance à b.
+    two.on_custody_ack(&a.id, &node(G1), Hlc::from_raw(200));
+    two.on_custody_ack(&a.id, &node(G2), Hlc::from_raw(200));
+    assert!(two.is_secured(&a.id));
+    let due_b = two.next_retransmit_deadline().expect("échéance b");
+    assert!(due_b.0 >= 11_000);
+
+    // Un 3e accusé reçu après compactage est conservé (et un doublon garde le min HLC).
+    two.on_custody_ack(&a.id, &node(G3), Hlc::from_raw(200));
+    two.on_custody_ack(&a.id, &node(G3), Hlc::from_raw(150));
+
+    // Sécuriser b : plus aucune échéance active.
+    two.on_custody_ack(&b.id, &node(G1), Hlc::from_raw(200));
+    two.on_custody_ack(&b.id, &node(G2), Hlc::from_raw(200));
+    assert!(two.is_secured(&b.id));
+    assert_eq!(two.next_retransmit_deadline(), None);
+
+    // Révocation 1 (G1) : a survit (G2 + G3), b bascule Secured -> Unsecured.
+    assert_eq!(
+        two.on_guardian_revoked(&node(G1), Hlc::from_raw(100)),
+        vec![b.id]
+    );
+    assert!(two.is_secured(&a.id));
+    assert!(!two.is_secured(&b.id));
+    assert_eq!(two.next_retransmit_deadline(), Some(Millis(0)));
+
+    // Révocation 2 (G2) : a bascule Secured -> Unsecured aussi (seul G3 reste).
+    assert_eq!(
+        two.on_guardian_revoked(&node(G2), Hlc::from_raw(100)),
+        vec![a.id]
+    );
+    assert!(!two.is_secured(&a.id));
+    assert!(two.is_k_unreachable());
+    assert_eq!(two.pending_guardians(&a.id), Vec::<NodeId>::new());
+    assert_eq!(two.pending_guardians(&b.id), vec![node(G3)]);
+    assert_eq!(two.due_for_retransmit(Millis(0)), vec![a.id, b.id]);
+}
+
+#[test]
+fn due_for_retransmit_with_zero_delay_terminates_without_looping() {
+    let mut policy = make_retransmit_policy(ME, &[G1], 1, retransmit_config(0, 0, 1));
+    let op = meta(1, DataClass::State, ME);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    assert_eq!(policy.next_retransmit_deadline(), Some(Millis(0)));
+    assert_eq!(policy.due_for_retransmit(Millis(0)), vec![op.id]);
+    assert_eq!(policy.next_retransmit_deadline(), Some(Millis(0)));
+}

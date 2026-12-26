@@ -4,7 +4,7 @@ use core::ops::Bound;
 
 use mx_core::{Hlc, OpId, PublicKey, Value};
 
-use crate::causal::reached;
+use crate::causal::{ancestors_of, reached};
 use crate::size;
 use crate::{Causality, Entry, Mutation, StateError};
 
@@ -223,34 +223,37 @@ impl OrMap {
     }
 
     fn prune<C: Causality>(&mut self, dag: &C) -> Result<(), StateError<C::Error>> {
-        let mut key_removes: BTreeMap<Vec<u8>, Vec<OpId>> = BTreeMap::new();
+        let mut key_covered: BTreeMap<Vec<u8>, BTreeSet<OpId>> = BTreeMap::new();
         if self.values == Values::Set {
             for ((key, element), cell) in &self.cells {
-                if element.is_none() {
-                    key_removes.insert(key.clone(), cell.removes.keys().copied().collect());
+                if element.is_none() && !cell.removes.is_empty() {
+                    let covered =
+                        ancestors_of(dag, cell.removes.keys()).map_err(StateError::Causality)?;
+                    key_covered.insert(key.clone(), covered);
                 }
             }
         }
         for ((key, element), cell) in &mut self.cells {
-            let (adds, removes) = (keys(&cell.adds), keys(&cell.removes));
-            let mut killers: Vec<OpId> = adds.iter().chain(&removes).copied().collect();
-            if element.is_some() {
-                killers.extend(key_removes.get(key).into_iter().flatten().copied());
-            }
-            let mut covered_adds = BTreeSet::new();
-            let mut covered_removes = BTreeSet::new();
-            for id in &killers {
-                let parents = dag
-                    .parents(id)
-                    .map_err(StateError::Causality)?
-                    .unwrap_or_default();
-                covered_adds.extend(reached(dag, &parents, &adds).map_err(StateError::Causality)?);
-                if removes.contains(id) {
-                    covered_removes
-                        .extend(reached(dag, &parents, &removes).map_err(StateError::Causality)?);
+            let local_removes;
+            let covered_removes = match element.is_none().then(|| key_covered.get(key)).flatten() {
+                Some(covered) => covered,
+                None => {
+                    local_removes =
+                        ancestors_of(dag, cell.removes.keys()).map_err(StateError::Causality)?;
+                    &local_removes
                 }
-            }
-            cell.adds.retain(|id, _| !covered_adds.contains(id));
+            };
+            let covered_adds = if cell.adds.len() > 1 {
+                ancestors_of(dag, cell.adds.keys()).map_err(StateError::Causality)?
+            } else {
+                BTreeSet::new()
+            };
+            let key_removes = element.as_ref().and_then(|_| key_covered.get(key));
+            cell.adds.retain(|id, _| {
+                !covered_adds.contains(id)
+                    && !covered_removes.contains(id)
+                    && !key_removes.is_some_and(|set| set.contains(id))
+            });
             cell.removes.retain(|id, _| !covered_removes.contains(id));
         }
         Ok(())

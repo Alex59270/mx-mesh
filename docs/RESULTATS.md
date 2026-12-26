@@ -2181,6 +2181,87 @@ hôte en #241 et #275 (D-160).
 | `64×20` en 256 Ko RAM | 1 325 789 o (`M_pic`, hôte) | OOM à 240 / 1 280 ops | journal RAM trop gros |
 | `N_attente` (`64×1`) | 8 `Tick` | 8 `Tick` | identique |
 
+### Rejeu post-T6a : `main` (`b16baa1`) contre la tête `8bab4d0` (#427)
+
+**La cible de la classe 0 (≤ 350 Ko de Flash hors corpus, < 16 Ko de pile) n'est pas atteinte** :
+`8bab4d0` occupe **466 208 o** hors corpus, sans vrai signataire Ed25519 (au moins 116 Ko de trop),
+et **20 316 o** de pile. La dérive post-T6a (`.text` + vecteurs : 381 312 o en `97d7518`, 497 664 o
+en `10129c6`, rustc et Renode différents de ceux ci-dessous) est réduite, pas résorbée.
+
+`12×20`, `thumbv7em-none-eabihf`, tas 229 376 o, corpus 48 060 o. Base : `main` `b16baa1`
+(`opt-level = "s"`), qui diffère de `10129c6` et le remplace comme ligne de base. Méthode : tête
+`8bab4d0` (`opt-level = "z"`, `prune` en `O(M)` et le reste du code livré ; l'écart n'est attribué
+à aucun changement en particulier). Médiane [min – max] des graines 1, 2 et 3. Avec trois graines,
+un p99 n'a pas de sens : le max en tient lieu. Une valeur seule est identique aux trois graines.
+
+| métrique | `main` `b16baa1` | tête `8bab4d0` | écart (médianes) |
+|---|---|---|---|
+| `.text` + vecteurs (o) | 499 168 | 449 400 | −49 768 (−10,0 %) |
+| `.rodata` totale (o, corpus compris) | 63 684 | 64 868 | +1 184 (+1,9 %) |
+| Flash totale (o, part de 1 Mo) | 562 852 (53,7 %) | 514 268 (49,0 %) | −48 584 (−8,6 %) |
+| Flash hors corpus (o, déduite) | 514 792 | 466 208 | −48 584 (−9,4 %) |
+| Watermark de pile `stack_used` (o) | 20 968 | 20 316 | −652 (−3,1 %) |
+| `M_moteur` (o) | 12 228 | 12 860 | +632 (+5,2 %) |
+| `M_recalc` (o) | 21 929 [21 209 – 26 553] | 10 756 [10 756 – 16 100] | −11 173 (−50,9 %) |
+| Pire `Tick` de recalcul (insns, émulé) | 14 430 567 [14 291 418 – 15 346 325] | 2 774 074 [2 710 570 – 2 861 614] | −80,8 % (5,2×) |
+| Révocation totale (insns, émulé) | 17 914 009 [17 775 304 – 18 905 372] | 6 888 620 [6 767 933 – 7 023 281] | −61,5 % (2,6×) |
+
+**Conditions.** `rustc 1.101.0 (4fe83d837 2026-12-22)` ; Renode v1.17.1 lancé sur l'hôte, **hors
+Docker** (non accessible sur la machine). `main` : deux séances de trois graines, identiques entre
+elles. Tête : **une seule séance** (écart à la règle des deux séances, l'émulation étant
+déterministe sur les séances de `main` et d'une tête antérieure, `d19fc03`). La charge de la machine
+(autres Renode en parallèle) change la durée, pas les comptes d'instructions.
+
+**Les tailles dépendent du chemin de compilation.** Les tailles de `main` sont prises au chemin du
+rejeu ci-dessous (à un autre chemin : 499 180 o de `.text`, 562 848 o de Flash). Mêmes sources
+`8bab4d0`, trois chemins : `.text` = 449 400, 450 240 et 450 452 o, soit environ 1 Ko d'écart (le
+chemin entre dans l'empreinte des crates, ce qui change l'ordre et l'inlining à l'édition de liens).
+Pile et `M_recalc` sont identiques, les instructions à moins de 0,01 % (graine 1, contrôle par une
+autre session). Ne pas conclure d'un écart de taille de l'ordre de 1 Ko mesuré à des chemins
+différents.
+
+**Rejeu** (depuis la racine du dépôt ; `MX_SHA` extrait le commit sous `target/mcu-src/`, d'où des
+chemins de même longueur pour les deux commits ; sans `MX_RENODE_BIN`, Renode tourne sous Docker) :
+
+```sh
+for sha in b16baa1 8bab4d0; do for graine in 1 2 3; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu/$sha-g$graine
+done; done
+```
+
+Le prototype `4c64804`, publié ici auparavant, n'était pas le code livré : ses chiffres sont
+retirés.
+
+**Audit `.text` / `.rodata` / pile (`readelf -sW` sur `firmware.elf`, historique : `10129c6`, non
+refait sur `8bab4d0`) :**
+
+- **Crypto** : `sha2::sha512::compress512` pèse **26 638 o** (~26,6 Ko), `sha2::sha256::compress256`
+  **7 024 o**, et `AFFINE_ODD_MULTIPLES` **7 680 o** (`.rodata`). `ED25519_BASEPOINT_TABLE`
+  (**30 720 o**) est aujourd'hui éliminée par LTO car `CountingSigner` ne signe pas : un vrai
+  signataire Ed25519 la réintroduit intégralement.
+- **Monolithe `Engine` et pile** : les 6 fonctions majeures d'`Engine` totalisent **49,1 Ko** +
+  `drop_glue<Engine>` (**4,4 Ko**) ; `Registry::apply` (**12 120 o**), `merge::rebuild_state`
+  (**8 708 o**), `WireEnvelope::decode` (**7 780 o**), `BTreeStore::insert` (**6 682 o**),
+  `VerifyingKey::verify_strict` (**5 734 o**), `EntityState::snapshot` (**5 272 o**). Le passage et
+  la construction d'`Engine` par valeur expliquent le watermark de pile (**20 816 o**
+  sur `10129c6`).
+- **Code mort en classe 0** : la forme 4 (`~525` LOC) est liée dans le firmware bien que non émise
+  en classe 0.
+- **Recalcul `O(M²)` corrigé (#427)** : `Register::prune`, `OrSet::prune` et `OrMap::prune`
+  utilisent un DFS partagé (`ancestors_of`), en sautant le parcours des `adds` lorsqu'un slot ou une
+  cellule n'a qu'un seul ajout (`O(M)` sur un élément/clé unique ou sur M éléments/clés distincts à
+  ajout unique sans retrait ; reste `O(R × M)` pour `R` éléments/clés distincts portant au moins un
+  retrait ou au moins deux `adds`). Le pire `Tick` médian passe de 14,4 M à 2,8 M instructions.
+
+**Cible avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash), non atteinte :**
+
+- **Flash firmware seul (hors corpus, avec vrai signataire Ed25519) : ≤ 350 Ko**, pour laisser de la
+  place à une pile BLE / SoftDevice et au stockage dans 1 Mo. Mesuré : 466 208 o sans signataire,
+  environ 497 Ko en ajoutant les 30 720 o de `ED25519_BASEPOINT_TABLE` (estimation, non mesuré).
+- **Watermark de pile (`stack_used`) : < 16 Ko.** Mesuré : 20 316 o. Pistes : `Box<Engine>` ou
+  construction sur le tas, découpage des chemins lourds. Suivi dans `docs/LIMITES.md` (`L-28`).
+
 ### Limites de l'émulateur et ce qu'il ne prouve pas
 
 - **Limites du harnais** : le store `BTreeStore` est entièrement en RAM (le stockage Flash réel,
@@ -3269,3 +3350,60 @@ graine) + 15 alertes `Flash` (toutes les 2 s), suivis de la vidange complète (`
 
 Limites : simulation déterministe (`mx-sim`) sans pile réseau réelle ; la contre-pression par
 crédit suppose que le transport signale la fin de sérialisation par `Event::LinkReady`.
+
+## Tranche 6 : scénario de référence garde active (`k = 2`) sur lien dégradé type S2 (#429)
+
+### Protocole
+
+- Scénario : `crates/mx-sim/scenarios/S2-garde-k2-9k6-burst.toml` (4 nœuds : `admin` ancre du
+  registre, `relais`, `a` et `c` gardiens déclarés, `k = 2`, `retransmit_after_ms = 5 000`,
+  `retransmit_max_ms = 60 000`).
+- Liens : `admin-relais`, `a-relais`, `relais-c`, `a-c` à **9,6 kbit/s**, file **4 096 o**,
+  latence **50 ms**, pertes en rafales **30 %** (Gilbert-Elliott : 6 s à 10 %, 2 s à 90 %),
+  réconciliation périodique `sync_period_ms = 30 000`.
+- Trafic : 40 écritures `state` initiales (0 à 120 s), coupure de `c` (`relais-c` et `a-c`) de
+  120 s à 300 s avec 22 écritures `state` et 20 écritures `obs` des deux côtés, puis rétablissement
+  à 300 s ; arrêt `tail = 10 s` après le premier accord (`with_tail(Millis(10_000))`).
+- Ligne de base : même scénario sans la section `[custody]` (`k = 0`).
+- Graines mesurées : **1 à 5** (5 graines, temps virtuel et compteurs déterministes ; mesure
+  rejouée sur la tête de `chaine/426`, avec `#425` et sans `#428`).
+- Rejeu :
+  `cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture`.
+
+### Résultats (graines 1 à 5)
+
+| mode | graine | `t_converge` (ms) | doublons (`AlreadyPresent`) | octets émis (`bytes_tx`) | octets `CustodyAck` | part `CustodyAck` (%) | réémissions garde | `Secured` |
+|---|---|---|---|---|---|---|---|---|
+| `k = 0` | 1 | 65 000 | 64 | 85 920 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 2 | 131 000 | 60 | 128 192 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 3 | 125 000 | 56 | 114 905 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 4 | 140 000 | 33 | 97 371 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 5 | 129 000 | 62 | 102 630 | 0 | 0,00 | 0 | 0 |
+| `k = 2` | 1 | 34 000 | 139 | 105 350 | 16 155 | 15,33 | 96 | 59 |
+| `k = 2` | 2 | 35 000 | 185 | 158 814 | 16 568 | 10,43 | 92 | 62 |
+| `k = 2` | 3 | 110 000 | 86 | 121 261 | 15 974 | 13,17 | 110 | 61 |
+| `k = 2` | 4 | 47 000 | 104 | 109 696 | 17 227 | 15,70 | 99 | 57 |
+| `k = 2` | 5 | 63 000 | 156 | 149 218 | 17 544 | 11,76 | 148 | 57 |
+
+### Synthèse (médiane / max sur 5 graines)
+
+| grandeur | `k = 0` (base) | `k = 2` (garde active) |
+|---|---|---|
+| `t_converge` (ms) | 129 000 / 140 000 | 47 000 / 110 000 |
+| doublons (`AlreadyPresent`) | 60 / 64 | 139 / 185 |
+| octets émis totaux (`bytes_tx`) | 102 630 / 128 192 | 121 261 / 158 814 |
+| octets `CustodyAck` | 0 / 0 | 16 568 / 17 544 |
+| part `CustodyAck` sur `bytes_tx` | 0,00 % / 0,00 % | 13,17 % / 15,70 % |
+| réémissions de garde | 0 / 0 | 99 / 148 |
+
+### Limites
+
+- 5 graines seulement (graines 1 à 5) et 62 écritures `state` (+ 20 `obs`) pour un temps d'exécution
+  rapide en CI ; pas de mesure p99 sur 30 graines.
+- La part de garde ne compte que les octets `CustodyAck`, pas ceux des réémissions : elle
+  sous-estime le coût en octets de la garde.
+- Les 62 écritures `state` visent une seule entité (`/t1/c42/state/track/r1`) : rien n'est mesuré
+  avec plusieurs entités.
+- Les `Secured` sont relevés à `t_converge + 10 s` (les dernières écritures de partition peuvent
+  encore recevoir leur second accusé quelques secondes après la convergence des journaux).
+- Simulation déterministe en temps virtuel (`mx-sim`), sans transport radio réel.

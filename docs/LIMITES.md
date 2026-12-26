@@ -55,6 +55,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; à trancher | 6b |
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond CPU/requêtes par unité de temps à traiter en T6b | 6b |
+| L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, cible ≤ 350 Ko Flash / < 16 Ko pile avant `#283` / `#342` | 6b, 7a |
+| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -712,6 +714,38 @@ le processeur et, en radio, le canal. **Statut (2026-12-25) : la contre-pression
 d'octets en vol (`Event::LinkReady`, D-193) borne désormais les octets poussés vers la file du
 transport (0 drop sur S1, S2 et les 5 scénarios `revue-externe`, dont `break-5`), mais un plafond
 CPU et requêtes par unité de temps reste le premier sujet de la T6b (L-25).**
+
+## L-28 : dérive Flash et pile du monolithe classe 0 (#427)
+
+**Constat.** Sur Renode v1.17.1 (`12×20`, `thumbv7em-none-eabihf`), la tête `8bab4d0` mesure
+`.text` + vecteurs = **449 400 o** contre 499 168 o sur `main` `b16baa1`, **466 208 o** de Flash
+hors corpus (contre 514 792 o) et un watermark de pile de **20 316 o** (contre 20 968 o). **La cible
+(≤ 350 Ko de Flash, < 16 Ko de pile) n'est pas atteinte.** Les tailles varient d'environ 1 Ko selon
+le chemin de compilation (tableau, conditions et rejeu : `docs/RESULTATS.md`). Sur `10129c6`, les
+principaux contributeurs identifiés par `readelf -sW` étaient `sha2::sha512::compress512` (**26,6
+Ko**), le monolithe `Engine` (**49,1 Ko** sur 6 fonctions + **4,4 Ko** de `drop_glue`,
+construit/passé par valeur sur la pile) et la forme 4 liée bien que non émise en classe 0. Le
+harnais `tools/mesure-mcu` utilise `CountingSigner` (sans signature), ce qui laisse LTO éliminer
+`ED25519_BASEPOINT_TABLE` (**30,7 Ko**). **Conséquence.** Un vrai signataire Ed25519 porterait le
+firmware vers 497 Ko (estimation), avant toute pile BLE / SoftDevice, et la pile dépasse déjà 16 Ko.
+**Pistes.** `opt-level = "z"` et `mx-crdt::prune` en `O(M)` sont livrés (reste `O(R × M)` pour `R`
+éléments/clés distincts portant au moins un retrait ou au moins deux `adds`). Restent, avant `#283`
+(carte physique) et `#342` (journal NOR Flash) : feature-gating `leaf` / forme 4, audit `sha512`,
+`Box<Engine>` ou réduction des frames par valeur. **Statut (2026-12-26) : ouverte, suivie pour T6b /
+pré-`#283` et `#342`.**
+
+## L-30 : le suivi de garde grandit sans borne (#429)
+
+**Constat.** Avec `k > 0`, `StaticPolicy::take_custody` (`crates/mx-custody/src/lib.rs`) ajoute à
+`ops` une entrée par opération `state` qu'on lui présente, et rien ne la retire : une opération
+`Secured` y reste, avec ses accusés. `CustodyState::reported`
+(`crates/mx-engine/src/custody.rs`) garde l'identifiant de chaque opération signalée `Secured`, et
+ne le retire que si la révocation d'un gardien la fait repasser sous `k`. La file `deferred` des
+réémissions reportées n'a pas de croissance propre (elle est vidée puis reconstruite sans doublon à
+chaque réémission), mais elle peut atteindre une entrée par couple (opération locale encore
+`Active`, lien). **Conséquence.** La mémoire croît avec la durée de vie du processus, et la
+révocation d'un gardien parcourt tout `ops`. L'ampleur n'est pas mesurée. **Statut (2026-12-26) :
+ouverte.**
 
 ---
 

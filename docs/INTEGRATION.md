@@ -360,6 +360,11 @@ Une révocation à horizon retire aussi ce qui a déjà été reçu : la valeur 
 disparaître (D-138). Le moteur le signale par `Action::Retract(entité)` ; le trait `Adapter` n'a pas
 encore de méthode correspondante (port gelé, D-051), l'appelant de `Engine::handle` traite l'action.
 
+L'hôte doit traiter `Action::Publish` et `Action::Retract` comme idempotentes. Un recalcul
+(révocation, retrait ACL) peut republier une valeur inchangée, ou retirer une entité que l'hôte n'a
+jamais reçue : au premier recalcul après un redémarrage, ou, avec `state_cache_capacity` fixée,
+quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 × capacity`).
+
 ## 7. Piloter le nœud
 
 **Mode A, votre boucle** :
