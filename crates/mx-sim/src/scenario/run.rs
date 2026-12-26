@@ -9,6 +9,7 @@ use mx_ports::{LocalWrite, Store, SyncKey};
 use mx_transport_sim::{Random, SplitMix64};
 
 use super::{global, Event, Label, LinkSpec, RunError, Scenario};
+use crate::observe::Mark;
 use crate::{preload, SimError, SimLinkId, Simulation, SimulationSetup, WireCounts};
 
 /// Mesures d'un nœud, tirées du journal et de la trace.
@@ -70,7 +71,7 @@ pub struct Run {
 }
 
 enum Step<'a> {
-    Cut(SimLinkId),
+    Cut(usize, SimLinkId),
     Restore(SimLinkId, usize, &'a LinkSpec),
     Write(usize, LocalWrite),
 }
@@ -110,7 +111,7 @@ impl Scenario {
             match event {
                 Event::Cut { at, link } => {
                     let id = ids.get(*link).copied().ok_or(RunError::NoSuchLink(*link))?;
-                    steps.push((*at, Step::Cut(id)));
+                    steps.push((*at, Step::Cut(*link, id)));
                 }
                 Event::Restore { at, link } => {
                     let id = ids.get(*link).copied().ok_or(RunError::NoSuchLink(*link))?;
@@ -170,6 +171,10 @@ impl Scenario {
     /// nœud en veille à l'instant d'une écriture ou d'un rétablissement ; [`RunError::Mutation`]
     /// si le contenu d'une écriture `state` ne s'encode pas.
     pub fn run(&self, seed: u64) -> Result<Run, RunError> {
+        self.execute(seed, false)
+    }
+
+    pub(super) fn execute(&self, seed: u64, observed: bool) -> Result<Run, RunError> {
         let mut setup = SimulationSetup::new(seed, self.nodes.len(), self.administrators)
             .with_engine_config(self.base_config())
             .with_fail_closed(self.fail_closed)
@@ -199,6 +204,9 @@ impl Scenario {
             setup = setup.with_node_clock(index, node.clock.clone());
         }
         let mut sim = Simulation::from_setup(setup)?.with_periodic_reconciliation();
+        if observed {
+            sim.observe()?;
+        }
         sim.run_until(global(origin))?;
         let mut ids: Vec<SimLinkId> = Vec::with_capacity(self.links.len());
         for (index, link) in self.links.iter().enumerate() {
@@ -217,8 +225,12 @@ impl Scenario {
             sim.run_until(global(at))?;
             last = at;
             match step {
-                Step::Cut(id) => sim.disconnect_link(id)?,
+                Step::Cut(link, id) => {
+                    sim.mark(Mark::Cut { link });
+                    sim.disconnect_link(id)?;
+                }
                 Step::Restore(id, link, spec) => {
+                    sim.mark(Mark::Restore { link });
                     reunion = Some(at);
                     sim.reconnect_link_with_profiles(
                         id,
@@ -227,7 +239,14 @@ impl Scenario {
                         spec.backward.profile(burst_seed(seed, link, true)),
                     )?;
                 }
-                Step::Write(node, write) => sim.write(node, write)?,
+                Step::Write(node, write) => {
+                    sim.mark(Mark::Write {
+                        node,
+                        entity: write.entity.clone(),
+                        priority: write.priority,
+                    });
+                    sim.write(node, write)?;
+                }
             }
         }
         let reunion = reunion.unwrap_or(last);

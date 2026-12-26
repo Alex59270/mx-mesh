@@ -1,0 +1,9 @@
+# Sous Windows, Git Bash crée les processus lentement, et plus encore en parallèle : ces tests, qui
+# en lancent beaucoup, dépassaient leurs délais dans la suite complète.
+[test-groups]
+processus-shell = { max-threads = 4 }
+
+[[profile.default.overrides]]
+platform = "cfg(windows)"
+filter = "binary(console_script)"
+test-group = "processus-shell"
