@@ -80,7 +80,7 @@ function par_cas(    i, j, p, c, seen_c, n, sx, sy, sxx, sxy, a, b, e, maxrel) {
     }
 }
 # `Tick` entièrement en cache contre entièrement hors cache, à cas et nombre de reconstructions égaux.
-function cache(    i, p, key_, nin, nout, sin, sout) {
+function cache(    i, p, key_, nin, nout, somme_c, somme_h) {
     print ""
     print "#### `Tick` en cache contre hors cache, même cas, même budget (classement calculé)"
     print ""
@@ -88,14 +88,14 @@ function cache(    i, p, key_, nin, nout, sin, sout) {
     print "|---|---|---|---|---|"
     for (i = 1; i <= nk; i++) {
         key_ = order[i]
-        nin = nout = sin = sout = 0
+        nin = nout = somme_c = somme_h = 0
         for (p = 1; p <= np; p++) {
             if (pk[p] != key_ || pr[p] != kb[i]) continue
-            if (ph[p] == 0) { nin++; sin += pt[p] }
-            else if (ph[p] == pr[p]) { nout++; sout += pt[p] }
+            if (ph[p] == 0) { nin++; somme_c += pt[p] }
+            else if (ph[p] == pr[p]) { nout++; somme_h += pt[p] }
         }
         if (nin && nout)
-            printf "| `%s` | %d | %.0f (%d) | %.0f (%d) | %+.1f %% |\n", kcas[i], kb[i], sin / nin, nin, sout / nout, nout, 100 * (sout / nout - sin / nin) / (sin / nin)
+            printf "| `%s` | %d | %.0f (%d) | %.0f (%d) | %+.1f %% |\n", kcas[i], kb[i], somme_c / nin, nin, somme_h / nout, nout, 100 * (somme_h / nout - somme_c / nin) / (somme_c / nin)
     }
 }
 /^### / {
@@ -142,60 +142,61 @@ function cache(    i, p, key_, nin, nout, sin, sout) {
     add("recon", wr); add("hors", wh); add("rang", wi)
     next
 }
-function solve(k, n_points,    i, j, p, q, f, a, x, t) {
-    for (i = 1; i <= k; i++) for (j = 1; j <= k + 1; j++) a[i, j] = 0
-    for (p = 1; p <= n_points; p++) {
+# Moindres carrés de `fixe + r x (entité + M x opération)` sur les Tick des journaux d\047au moins
+# 200 opérations : à 160 (8x20), le coût par opération est nettement plus bas (voir modèle par cas).
+function feats(p, x) { x[1] = 1; x[2] = pr[p]; x[3] = pr[p] * pm[p] }
+function predict(p,    x) { feats(p, x); return coef[1] * x[1] + coef[2] * x[2] + coef[3] * x[3] }
+function fit(    n, p, i, j, q, f, a, x, t, e, rel, maxe, maxrel, sum2, key_, so, sp, s, best, bp) {
+    for (p = 1; p <= np; p++) {
+        if (pj[p] < 200) continue
+        n++
         feats(p, x)
-        for (i = 1; i <= k; i++) {
-            for (j = 1; j <= k; j++) a[i, j] += x[i] * x[j]
-            a[i, k + 1] += x[i] * pt[p]
+        for (i = 1; i <= 3; i++) {
+            for (j = 1; j <= 3; j++) a[i, j] += x[i] * x[j]
+            a[i, 4] += x[i] * pt[p]
         }
     }
-    for (i = 1; i <= k; i++) {
+    if (n < 20) return
+    for (i = 1; i <= 3; i++) {
         q = i
-        for (j = i + 1; j <= k; j++) if (a[j, i] * a[j, i] > a[q, i] * a[q, i]) q = j
-        for (j = 1; j <= k + 1; j++) { t = a[i, j]; a[i, j] = a[q, j]; a[q, j] = t }
-        for (j = 1; j <= k; j++) {
+        for (j = i + 1; j <= 3; j++) if (a[j, i] * a[j, i] > a[q, i] * a[q, i]) q = j
+        for (j = 1; j <= 4; j++) { t = a[i, j]; a[i, j] = a[q, j]; a[q, j] = t }
+        for (j = 1; j <= 3; j++) {
             if (j == i) continue
             f = a[j, i] / a[i, i]
-            for (p = i; p <= k + 1; p++) a[j, p] -= f * a[i, p]
+            for (p = i; p <= 4; p++) a[j, p] -= f * a[i, p]
         }
     }
-    for (i = 1; i <= k; i++) coef[i] = a[i, k + 1] / a[i, i]
-}
-function feats(p, x) { x[1] = 1; x[2] = pr[p]; x[3] = pr[p] * pm[p]; x[4] = pr[p] * pm[p] * pj[p] / 100 }
-function predict(p, k,    x, i, s) { feats(p, x); for (i = 1; i <= k; i++) s += coef[i] * x[i]; return s }
-function fit(k, title,    n, p, e, rel, maxe, maxrel, sum2, i, key_, so, sp, c) {
-    solve(k, np)
-    print ""
-    print "#### " title
-    print ""
-    printf "Coefficients (insns, %d `Tick`) : fixe %.0f ; par entité reconstruite %.0f ; par entité et par opération d\047historique %.0f", np, coef[1], coef[2], coef[3]
-    if (k == 4) printf " ; par entité, par opération et par tranche de 100 opérations au journal %.0f", coef[4]
-    print "."
+    for (i = 1; i <= 3; i++) coef[i] = a[i, 4] / a[i, i]
     for (p = 1; p <= np; p++) {
-        e = pt[p] - predict(p, k); rel = 100 * e / pt[p]
+        if (pj[p] < 200) continue
+        e = pt[p] - predict(p); rel = 100 * e / pt[p]
         if (e < 0) e = -e
         if (rel < 0) rel = -rel
         if (e > maxe) maxe = e
         if (rel > maxrel) maxrel = rel
         sum2 += rel * rel
     }
-    printf "Écart aux points : maximum %.0f insns ; relatif maximum %.1f %%, quadratique moyen %.1f %%.\n", maxe, maxrel, sqrt(sum2 / np)
+    print ""
+    print "#### Modèle commun aux journaux de 224 à 240 opérations : fixe + r x (entité + M x opération)"
+    print ""
+    printf "Coefficients (insns, ajustés sur %d `Tick`) : fixe %.0f ; par entité reconstruite %.0f ; par entité et par opération d\047historique %.0f.\n", n, coef[1], coef[2], coef[3]
+    printf "Écart aux points : maximum %.0f insns ; relatif maximum %.1f %%, quadratique moyen %.1f %%.\n", maxe, maxrel, sqrt(sum2 / n)
     print ""
     print "| cas | budget | pire `Tick` mesuré (moyenne des graines) | ajusté au même rang | écart |"
     print "|---|---|---|---|---|"
     for (i = 1; i <= nk; i++) {
         key_ = order[i]; if (!ok[key_]) continue
-        so = sp = c = 0
-        # pire Tick de chaque graine : le point maximal de chaque parcours
-        delete best; delete bp; s = 0
+        split(kcas[i], d, "x")
+        if (d[1] * d[2] < 200) continue
+        so = sp = s = 0
+        delete best; delete bp
         for (p = 1; p <= np; p++) {
             if (pk[p] != key_) continue
             if (p == 1 || pk[p - 1] != key_ || pidx[p] <= pidx[p - 1]) s++
             if (pt[p] > best[s]) { best[s] = pt[p]; bp[s] = p }
         }
-        for (j = 1; j <= s; j++) { so += best[j]; sp += predict(bp[j], k) }
+        for (j = 1; j <= s; j++) { so += best[j]; sp += predict(bp[j]) }
         printf "| `%s` | %d | %.0f | %.0f | %+.1f %% |\n", kcas[i], kb[i], so / s, sp / s, 100 * (so - sp) / so
     }
 }
@@ -230,11 +231,10 @@ END {
         key = order[i]
         printf "| `%s` | %d | %d%s | %s | %s | %s |\n", kcas[i], kb[i], ok[key], fail[key] == "" ? "" : " (échec :" fail[key] ")", span(m[key, "recalc"]), span(m[key, "pic"]), span(m[key, "pile"])
     }
-    if (np >= 20) {
-        fit(3, "Modèle A : fixe + r x (entité + M x opération)")
-        fit(4, "Modèle B : modèle A, coût par opération croissant avec la taille du journal J = entités x M")
+    if (np) {
         par_cas()
         cache()
+        fit()
     }
 }
 ' "${files[@]}"
