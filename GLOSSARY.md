@@ -650,6 +650,12 @@ Plafond d'octets qu'un moteur peut maintenir simultanément dans la file d'émis
 transport sans `LinkReady` (D-193).
 _À éviter_ : fenêtre TCP, quota de lien
 
+**Seau de travail** :
+Réserve qui se remplit avec le temps et que le moteur dépense pour vérifier une signature ou
+répondre à une réconciliation ; vide, le travail attend. Borne un débit de calcul, là où le crédit
+d'octets en vol borne une émission (D-202).
+_À éviter_ : quota par `Tick`, limiteur
+
 ## Garde
 
 **Garde** :
