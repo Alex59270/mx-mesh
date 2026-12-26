@@ -3,7 +3,7 @@
 # résumé `resume.txt` que lit `xtask compare-sessions`.
 # Usage : mesures-mcu-grille.sh <dossier_séance>
 # Deux séances archivées et comparées :
-#   MX_COMMANDE=scripts/mesures-mcu-grille.sh MX_FICHIER=resume.txt sh scripts/mesures-seances.sh
+#   MX_COMMANDE=scripts/mesures-mcu-grille.sh MX_FICHIER=resume.txt bash scripts/mesures-seances.sh
 # Variables : MX_CASES, MX_BUDGETS, MX_SEED (listes ; défauts ci-dessous), MX_PREFIXE (commande
 # placée devant chaque lot d'un cas et d'une graine, ex. "nice -n 19"), et celles de
 # mesures-mcu.sh. Un dossier de lot déjà terminé est gardé tel quel, ce qui permet de reprendre.
@@ -26,4 +26,4 @@ for seed in $seeds; do
     done
 done
 
-sh scripts/tableaux-mcu-409.sh --resume "$out" > "$out/resume.txt"
+bash scripts/tableaux-mcu-409.sh --resume "$out" > "$out/resume.txt"
