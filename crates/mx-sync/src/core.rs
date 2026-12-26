@@ -462,7 +462,7 @@ impl Responder<'_> {
             return self.push_list(lower, upper, &keys);
         }
         let (from, to) = match upper {
-            Some(upper) => (lower, upper),
+            Some(upper) => (self.first_position(lower)?, upper),
             None => self.extent(lower)?.unwrap_or((lower, Pos::MAX)),
         };
         let Some(pieces) = self.pieces(from, to, upper) else {
@@ -543,6 +543,19 @@ impl Responder<'_> {
                 .holds_only_equal_entries()
                 .then(|| largest(0).unwrap_or_else(|| cut(2)))
         })
+    }
+
+    /// La position de la première clé à partir de `lower`, d'où partent les coupes d'une plage
+    /// bornée : des coupes faites avant elle ne sépareraient rien. `lower` s'il n'y a plus de clé.
+    fn first_position(&mut self, lower: Pos) -> Result<Pos, StoreError> {
+        let after = lower.pred().map(Pos::to_key);
+        let first = self
+            .view
+            .keys_after(after.as_ref(), 1)?
+            .first()
+            .map(Pos::from_key);
+        self.work.spend(self.view.pass.priorities().len());
+        Ok(first.unwrap_or(lower))
     }
 
     /// Étendue des clés de `[lower, fin)` : la première, et une position qui suit le plus grand
@@ -1158,6 +1171,27 @@ mod tests {
             Some(&Body::Ids(alloc::vec![]))
         );
         assert_eq!(outcome.entries.last().map(|entry| entry.upper), Some(None));
+    }
+
+    #[test]
+    fn a_bounded_range_is_cut_from_its_first_key_not_from_its_lower_bound() {
+        let keys: Vec<(u64, u8, Priority)> = (1..=40)
+            .map(|index| (NOW + u64::from(index), index, Priority::Flash))
+            .collect();
+        let store = store_with(&keys);
+        let incoming = [wrong_fingerprint(Some(long_bound(NOW + 1_000)))];
+        let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
+        let first_cut = outcome
+            .entries
+            .first()
+            .and_then(|entry| entry.upper)
+            .map(|upper| upper.hlc());
+        // quatre parts de [première clé, borne haute) : la première coupe suit les clés, au lieu
+        // de tomber au quart de l'espace qui précède la première
+        assert!(
+            first_cut.is_some_and(|hlc| (NOW..NOW + 1_000).contains(&hlc)),
+            "{first_cut:?}"
+        );
     }
 
     #[test]
