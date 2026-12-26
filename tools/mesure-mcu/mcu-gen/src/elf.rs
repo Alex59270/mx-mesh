@@ -34,6 +34,8 @@ pub enum ElfError {
     OutOfBounds,
 }
 
+impl std::error::Error for ElfError {}
+
 impl fmt::Display for ElfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

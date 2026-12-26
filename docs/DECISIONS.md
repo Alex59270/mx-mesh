@@ -185,7 +185,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-014 : toolchain Rust stable, cible MSVC sous Windows
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; amendée par D-207
 - **Décision** : `rust-toolchain.toml` sur `stable`, avec `clippy` et `rustfmt`. Édition
   2021 et lints dans le `Cargo.toml` du workspace (`unsafe_code = "forbid"`).
 - **Alternative écartée** : la cible GNU sous Windows, moins standard et fragile avec les
@@ -5237,7 +5237,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-207 : `rustc` fixé à 1.101.0 ; taille Flash de la classe 0 mesurée en CI, à titre informatif
 
-- **Statut** : acceptée (2026-12-26, choix de l'utilisateur, `#502`) ; précise D-194
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur, `#502`) ; précise D-194 ; amende D-014
 - **Contexte** : la taille du moteur dépend de la version de `rustc`. Sur `3a1b02b`, avec la vraie
   signature (Windows), elle est de 446 864 o en 1.101 et 451 832 o en 1.100.
 - **Décision** :
@@ -5253,9 +5253,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-209 : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite
 
-- **Statut** : acceptée (2026-12-26, choix de l'utilisateur, `#502`) ; complète D-131
-- **Décision** :
-  - drones et passerelles sous Linux d'abord, microcontrôleurs ensuite, avec le même format sur
-    le fil ;
-  - deux profils nommés plus tard (complet, capteur), sans options libres ;
-  - d'ici là, chaque module optionnel garde un seul point d'entrée dans le moteur.
+- **Statut** : acceptée pour l'ordre des cibles (2026-12-26 : proposition de la session de
+  direction, acceptée par l'utilisateur) ; complète D-131. Les profils et le point d'entrée unique
+  restent proposés.
+- **Contexte** : D-131 définit les classes matérielles sans dire laquelle passe d'abord. Un petit
+  microcontrôleur (nRF52840) garde environ 240 opérations en mémoire (émulateur, journal en RAM,
+  `docs/RESULTATS.md`, « Tranche 6 : profil classe 0 ») : capteur ou balise, pas relais. Un drone
+  avec un ordinateur Linux embarqué (Raspberry Pi, Jetson) peut être un nœud complet ; mx ne va pas
+  sur l'autopilote. LoRa et les petits microcontrôleurs restent visés.
+- **Décision** : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite, avec le même
+  format sur le fil.
+- **Proposé, à valider par l'utilisateur** : deux profils nommés plus tard (complet, capteur), sans
+  options libres ; d'ici là, un seul point d'entrée dans le moteur par module optionnel.
+- **Alternative écartée** : les microcontrôleurs d'abord, non retenus par la question posée ;
+  aucune autre alternative discutée.
+- **Conséquences** : même format pour les deux ; l'ordre des tranches de `docs/PLAN.md` ne change
+  pas ; le plafond de D-194 reste.

@@ -1,41 +1,23 @@
 //! Taille du moteur dans un ELF du firmware : Flash totale moins le corpus pré-signé.
 
-use std::fmt;
-
 use crate::elf::{contient_un_symbole, parse_elf32_sizes, ElfError};
 
 /// Routine de signature Ed25519 ; la vérification ne l'appelle pas.
 const SYMBOLE_SIGNATURE: &str = "raw_sign";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TailleError {
-    Elf(ElfError),
+    #[error(transparent)]
+    Elf(#[from] ElfError),
+    #[error("corpus vide")]
     CorpusVide,
+    #[error("corpus absent de l'ELF")]
     CorpusAbsent,
+    #[error("signature Ed25519 absente de l'ELF (feature `signature` ?)")]
     SignatureAbsente,
+    #[error("Flash plus petite que le corpus")]
     FlashPlusPetiteQueLeCorpus,
-}
-
-impl fmt::Display for TailleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Elf(erreur) => write!(f, "{erreur}"),
-            Self::CorpusVide => write!(f, "corpus vide"),
-            Self::CorpusAbsent => write!(f, "corpus absent de l'ELF"),
-            Self::SignatureAbsente => write!(
-                f,
-                "signature Ed25519 absente de l'ELF (feature `signature` ?)"
-            ),
-            Self::FlashPlusPetiteQueLeCorpus => write!(f, "Flash plus petite que le corpus"),
-        }
-    }
-}
-
-impl From<ElfError> for TailleError {
-    fn from(erreur: ElfError) -> Self {
-        Self::Elf(erreur)
-    }
 }
 
 /// Octets de Flash hors corpus. `Ok` prouve que la routine de signature est liée, pas qu'un

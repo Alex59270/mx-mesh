@@ -116,6 +116,7 @@ La nightly de `scripts/fuzz.sh` n'est pas concernée.
 
 La mesure de taille (vraie signature, corpus `12x20` de graine 1, hors corpus) est informative :
 au-dessus du plafond écrit dans le script, le job `mesure-taille-classe0` avertit et reste vert.
-Il n'échoue que si le firmware ne se construit pas ou si la mesure est illisible. La taille dépend
+Jamais à cause de la taille, il échoue si les tests de `mcu-gen` échouent, si le firmware ne se
+construit pas, si l'ELF est illisible, ou si le corpus ou la signature y manque. La taille dépend
 aussi de la machine (chemins des sources dans le binaire) : comparer des mesures faites au même
 endroit.

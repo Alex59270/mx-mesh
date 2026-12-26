@@ -23,27 +23,31 @@ fn divergences(workflow: &str, channel: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|line| !line.starts_with('#'))
         .filter(|line| {
-            let action = line
-                .trim_start_matches("- ")
-                .strip_prefix("uses:")
-                .filter(|used| used.contains("toolchain"));
-            if let Some(used) = action {
-                return used.trim() != format!("dtolnay/rust-toolchain@{channel}");
-            }
-            [
-                "toolchain:",
-                "toolchain install",
-                "rustup default",
-                "rustup override",
-                "rustup update",
-                "RUSTUP_TOOLCHAIN",
-                "cargo +",
-                "rustc +",
-                "image: rust",
-                "container: rust",
-            ]
-            .iter()
-            .any(|forbidden| line.contains(forbidden))
+            // `uses:` se trouve en début de ligne ou dans la forme `- { uses: … }`.
+            let other_action = line
+                .split_once("uses:")
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .map(|used| used.trim_end_matches([',', '}']))
+                .filter(|used| used.contains("toolchain"))
+                .is_some_and(|used| used != format!("dtolnay/rust-toolchain@{channel}"));
+            other_action
+                || [
+                    "toolchain:",
+                    "toolchain install",
+                    "toolchain add",
+                    "rustup install",
+                    "rustup run",
+                    "rustup default",
+                    "rustup override",
+                    "rustup update",
+                    "RUSTUP_TOOLCHAIN",
+                    "cargo +",
+                    "rustc +",
+                    "image: rust",
+                    "container: rust",
+                ]
+                .iter()
+                .any(|forbidden| line.contains(forbidden))
         })
         .map(str::to_owned)
         .collect()
@@ -78,7 +82,7 @@ fn every_workflow_installs_the_channel_and_nothing_else() {
 
 #[test]
 fn a_later_job_with_another_version_is_reported() {
-    for line in [
+    let missed: Vec<&str> = [
         "      - uses: dtolnay/rust-toolchain@stable",
         "      - uses: dtolnay/rust-toolchain@1.100.0",
         "      - uses: dtolnay/rust-toolchain@master",
@@ -89,10 +93,19 @@ fn a_later_job_with_another_version_is_reported() {
         "      - run: cargo +stable build",
         "          RUSTUP_TOOLCHAIN: stable",
         "    container: rust:latest",
-    ] {
-        assert_eq!(divergences(line, "1.101.0"), [line.trim()], "{line}");
-    }
-    let accepted = "      - uses: dtolnay/rust-toolchain@1.101.0\n# toolchain: nightly";
+        "      - run: rustup install nightly",
+        "      - run: rustup run stable cargo build",
+        "      - run: rustup toolchain add stable",
+        "      - { uses: dtolnay/rust-toolchain@stable }",
+        "      - { uses: dtolnay/rust-toolchain@1.101.0, with: { toolchain: nightly } }",
+    ]
+    .into_iter()
+    .filter(|line| divergences(line, "1.101.0") != [line.trim()])
+    .collect();
+    assert_eq!(missed, Vec::<&str>::new());
+    let accepted = "      - uses: dtolnay/rust-toolchain@1.101.0\n\
+                    - { uses: dtolnay/rust-toolchain@1.101.0 }\n\
+                    # toolchain: nightly";
     assert_eq!(divergences(accepted, "1.101.0"), Vec::<String>::new());
 }
 
