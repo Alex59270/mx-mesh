@@ -1,4 +1,5 @@
 use core::fmt;
+use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use mx_core::{NodeId, PublicKey, UnixMillis};
@@ -20,6 +21,29 @@ use crate::store::BTreeStore;
 /// de la classe 0 (identique à `crates/mx-sim/examples/mesures_classe0/scenario.rs`).
 pub const BURST: usize = 16;
 
+/// `max_recalc_per_tick` fixé à la construction par `MX_RECALC_BUDGET` ; `None` (variable
+/// absente) : la valeur de `EngineConfig::class_0()`, et un firmware inchangé.
+const RECALC_BUDGET: Option<NonZeroUsize> = match option_env!("MX_RECALC_BUDGET") {
+    Some(raw) => Some(parse_budget(raw)),
+    None => None,
+};
+
+/// Évalué à la compilation : une valeur invalide arrête la construction.
+const fn parse_budget(raw: &str) -> NonZeroUsize {
+    let digits = raw.as_bytes();
+    let mut value = 0usize;
+    let mut idx = 0;
+    while idx < digits.len() {
+        assert!(digits[idx].is_ascii_digit(), "MX_RECALC_BUDGET : entier attendu");
+        value = value * 10 + (digits[idx] - b'0') as usize;
+        idx += 1;
+    }
+    match NonZeroUsize::new(value) {
+        Some(budget) => budget,
+        None => panic!("MX_RECALC_BUDGET : entier strictement positif attendu"),
+    }
+}
+
 const FROM: LinkId = LinkId(7);
 const PEER: NodeId = NodeId([0; 32]);
 #[cfg(not(feature = "signature"))]
@@ -36,6 +60,10 @@ pub trait Probe {
     fn read_instructions(&mut self) -> Option<u64> {
         None
     }
+    /// Un événement de la révocation : `index` 0 pour la trame, puis un par `Tick` de recalcul ;
+    /// `rebuilds` compte les lectures du journal d'une entité (une par reconstruction).
+    #[cfg(feature = "detail")]
+    fn on_recalc_event(&mut self, _index: usize, _rebuilds: usize, _actions: usize, _insns: u64) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,7 +212,10 @@ pub fn run_class_0(
     drop(enrol_frame);
 
     let sign_calls = AtomicUsize::new(0);
-    let config = EngineConfig::class_0();
+    let mut config = EngineConfig::class_0();
+    if let Some(budget) = RECALC_BUDGET {
+        config.max_recalc_per_tick = Some(budget);
+    }
     let has_verif_cap = config.admission.max_verifs_per_tick.is_some();
 
     let base = probe.live_bytes();
@@ -229,6 +260,8 @@ pub fn run_class_0(
 
     probe.on_phase(Phase::Revoke);
     probe.reset_peak();
+    #[cfg(feature = "detail")]
+    let _ = crate::store::take_rebuilds();
     let rev_start = probe.read_instructions();
     let mut published = receive(&mut node, corpus.revocation_frame(), now)?;
     let rev_after_frame = probe.read_instructions();
@@ -236,14 +269,29 @@ pub fn run_class_0(
         (Some(start), Some(end)) => Some(end.saturating_sub(start)),
         _ => None,
     };
+    #[cfg(feature = "detail")]
+    probe.on_recalc_event(
+        0,
+        crate::store::take_rebuilds(),
+        published,
+        emulated_revoke_frame_insns.unwrap_or(0),
+    );
     let mut worst_tick_insns: Option<u64> = None;
     let mut worst_insns = emulated_revoke_frame_insns;
 
     let mut recalc_ticks = 0usize;
     while node.awaiting_recalc() > 0 {
         let t_start = probe.read_instructions();
-        published += tick(&mut node, now)?;
+        let actions = tick(&mut node, now)?;
+        published += actions;
         let t_end = probe.read_instructions();
+        #[cfg(feature = "detail")]
+        probe.on_recalc_event(
+            recalc_ticks + 1,
+            crate::store::take_rebuilds(),
+            actions,
+            t_end.unwrap_or(0).saturating_sub(t_start.unwrap_or(0)),
+        );
         if let (Some(start), Some(end)) = (t_start, t_end) {
             let delta = end.saturating_sub(start);
             worst_tick_insns = Some(worst_tick_insns.map_or(delta, |prev| prev.max(delta)));
@@ -459,5 +507,31 @@ mod tests {
         assert!(report.emulated_revoke_frame_insns.is_some());
         assert!(report.emulated_revoke_tick_worst_insns.is_some());
         assert!(report.emulated_revoke_worst_insns.is_some());
+    }
+
+    #[cfg(feature = "detail")]
+    #[test]
+    fn each_recalc_tick_rebuilds_one_entity_per_publication() {
+        #[derive(Default)]
+        struct Detail {
+            events: Vec<(usize, usize)>,
+        }
+        impl Probe for Detail {
+            fn live_bytes(&self) -> usize {
+                0
+            }
+            fn peak_bytes(&self) -> usize {
+                0
+            }
+            fn reset_peak(&mut self) {}
+            fn on_recalc_event(&mut self, _: usize, rebuilds: usize, actions: usize, _: u64) {
+                self.events.push((rebuilds, actions));
+            }
+        }
+        let blob = build_signed_corpus(20, 4, 1);
+        let reader = CorpusReader::parse(&blob).expect("corpus");
+        let mut probe = Detail::default();
+        run_class_0(&reader, &mut probe).expect("exécution classe 0");
+        assert_eq!(probe.events, vec![(0, 0), (8, 8), (8, 8), (4, 4)]);
     }
 }
