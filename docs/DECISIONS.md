@@ -5242,19 +5242,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   1,1 Ko (émulateur, signature calculée). Chaque `BTreeMap<LinkId, _>` de `mx-engine` instancie
   son propre code d'arbre. D-194 avait écarté les « tables plates hybrides », un lot plus large
   (environ 600 lignes), gardé en réserve.
-- **Décision** : les 17 tables indexées par lien de `mx-engine` sont des `LinkTable`, un tableau
-  trié par `LinkId` interne au crate, parcouru dans le même ordre qu'une `BTreeMap`.
-  `Engine::dispatch` porte `#[inline(never)]` : intégrée dans `handle`, son cadre restait sur la
-  pile pendant tout le `Tick` (+2 744 o au pic sur le prototype). Les autres tables du moteur et
-  des autres crates restent des arbres.
-- **Mesures** (émulateur, `12×20`, `docs/RESULTATS.md`, `#503`) : Flash hors corpus avec signature
-  calculée 446 280 → 406 888 o (−39 392) ; pic de pile 20 060 → 20 020 o ; pic de tas −260 o ; plus
-  grand bloc demandé inchangé (2 696 o) ; admission de −0,4 à +0,7 % d'instructions, pire `Tick` de
-  −1,7 à +3,7 %.
+- **Décision** : 16 tables indexées par lien de `mx-engine` sont des `LinkTable`, un tableau trié
+  par `LinkId` interne au crate, parcouru dans le même ordre qu'une `BTreeMap`. `peers` reste une
+  `BTreeMap` : non purgée à `LinkDown`, elle demanderait un bloc contigu qui grandit avec les
+  `LinkId` vus. `Engine::dispatch` porte `#[inline(never)]` : sans lui, le pic de pile du prototype
+  montait de 2 744 o. Les autres tables du moteur et des autres crates restent des arbres.
+- **Mesures** (émulateur, `12×20`, `docs/RESULTATS.md`, `#503`, commit `5fc360b`) : Flash hors
+  corpus avec signature calculée 446 280 → 407 944 o (−38 336) ; pic de pile 20 060 → 20 020 o ;
+  pic de tas et plus grand bloc demandé (2 696 o) inchangés ; instructions d'admission et du pire
+  `Tick` à moins de 0,1 %.
 - **Alternatives écartées** : retirer `ed25519/fast` (signer coûte plus cher et la pile monte,
   D-194) ; convertir aussi les autres tables (certaines grandissent avec le journal, à décider table
-  par table) ; une seule table `LinkId → état` (refonte plus large, gain non mesuré).
-- **Conséquences** : une table tient en un bloc contigu, qui grandit avec le nombre de liens et ne
-  rétrécit pas. Sur PC, à 256 liens le plus grand bloc passe de 2 000 à 34 816 o. `peers` n'est pas
-  purgée à `LinkDown` : des `LinkId` toujours neufs lui font demander 36 864 o d'un bloc au bout de
-  1 000, contre 1 904 o avant. Un échec d'allocation arrête toujours le nœud, comme avant.
+  par table) ; une seule table `LinkId → état` (refonte plus large, gain non mesuré) ; convertir
+  aussi `peers` (rend environ 1 Ko de plus, au prix du bloc contigu).
+- **Conséquences** : chacune des 16 tables tient en un bloc contigu, qui grandit avec le nombre de
+  liens et ne rétrécit pas ; sur PC, à 256 liens le plus grand bloc passe de 2 000 à 34 816 o.
+  `peers` n'est toujours ni purgée ni bornée : elle grandit comme avant, sans grand bloc contigu.
+  Un échec d'allocation arrête toujours le nœud, comme avant.
