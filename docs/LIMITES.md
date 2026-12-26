@@ -752,8 +752,9 @@ chaque réémission), mais elle peut atteindre une entrée par couple (opératio
 `Active`, lien). **Conséquence.** La mémoire croît avec la durée de vie du processus, et la
 révocation d'un gardien parcourt tout `ops`. Depuis #443 les accusés ne coûtent plus un nœud
 d'arbre par opération `Active`, mais rien n'est retiré : sur émulateur, garde active et profil de
-classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérations (`docs/RESULTATS.md`,
-#443 ; #437). La croissance dans la durée n'est pas mesurée. **Statut (2026-12-26) : ouverte.**
+classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérations
+(`docs/RESULTATS.md`, #443 ; #437). La croissance dans la durée n'est pas mesurée. **Statut
+(2026-12-26) : ouverte.**
 
 ---
 
