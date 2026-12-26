@@ -3730,3 +3730,33 @@ exécutions de 9 passes.
   égaux : leurs égaux sont des valeurs identiques (identifiants, préfixes, noms courts, clés,
   écarts d'horloge), et `topo_sort_ops` ne voit sous une même clé `(hlc, id)` que des copies de la
   même entrée du magasin.
+
+## Pré-T6b : purge CRDT, parcours évités et cases vides retirées (#459, 2026-12-26)
+
+OR-map à valeurs ensemblistes reconstruite depuis 2 000 opérations en chaîne : 1 950 ajouts
+d'éléments distincts sur 50 clés et 50 retraits de clé, placés comme le dit la première colonne.
+Hôte 64 bits, allocateur de comptage, `--release`, 8 cœurs partagés. « Avant » : `fd3d1be`. Tas
+au-dessus des entrées et du journal de test, identique d'une exécution à l'autre ; temps : médiane
+de 31 reconstructions, puis [min – max] des médianes de 3 exécutions, avant et après en
+alternance.
+
+| retraits | mesure | avant | après |
+|---|---|---:|---:|
+| en fin | pic de tas (o) | 7 343 914 | 2 653 348 |
+| en fin | tas retenu par l'état (o) | 2 456 596 | 31 772 |
+| en fin | temps de reconstruction (ms) | [35,8 – 35,9] | [36,3 – 36,8] |
+| répartis (un par clé, après ses ajouts) | pic de tas (o) | 5 150 762 | 2 683 412 |
+| répartis | tas retenu par l'état (o) | 2 487 476 | 31 772 |
+| répartis | temps de reconstruction (ms) | [18,3 – 18,5] | [18,9 – 19,1] |
+
+`retained_bytes` passe de 25 700 à 2 300 : les 1 950 cases vidées par les retraits de clé ne
+sont plus comptées.
+
+Le temps ne baisse pas. Chaque clé retirée a des ajouts à effacer, ses ancêtres sont donc encore
+parcourus. Il monte de 1 à 3 % dans cette série ; une série précédente donnait des intervalles
+qui se recouvraient. La cause, probablement le retrait des 1 950 entrées de la carte, n'est pas
+vérifiée. Le parcours évité est celui d'un retrait seul sans ajout, que ce banc ne contient pas et
+dont le gain de temps n'est pas mesuré. Le pic restant vient surtout des cases construites avant
+la purge.
+
+`cargo run --release --manifest-path tools/mesure-alloc/Cargo.toml -- purge`.
