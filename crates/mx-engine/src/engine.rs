@@ -2073,7 +2073,11 @@ impl<
             self.enqueue_request(emission);
         }
         self.names.deactivate_due(now);
-        while !self.verifs_exhausted() {
+        // Une trame ne repasse en file qu'une fois le budget épuisé : un tour par trame suffit.
+        for _ in 0..self.pending.deferred_len() {
+            if self.verifs_exhausted() {
+                break;
+            }
             let Some(deferred) = self.pending.take_deferred() else {
                 break;
             };
