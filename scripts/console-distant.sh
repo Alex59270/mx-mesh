@@ -39,7 +39,8 @@ prepare() {
     git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null || found=$?
     [ "$found" -ne 2 ] || refuse "branche inconnue sur le dépôt : $branch"
     [ "$found" -eq 0 ] || refuse "dépôt injoignable depuis l'hôte"
-    git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" >&2
+    # Sans le verrou : un ramasse-miettes détaché le garderait après la console.
+    git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" >&2 9<&-
     git checkout --quiet --detach "refs/remotes/origin/$branch" >&2
 
     say "compilation de $branch"

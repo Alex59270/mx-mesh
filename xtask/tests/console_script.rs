@@ -284,6 +284,15 @@ fn des_valeurs_avec_des_caracteres_du_shell_sont_refusees_avant_ssh() {
         assert_eq!(code, 2, "{name} : {errors}");
         assert!(errors.contains(name), "{errors}");
     }
+    for (name, value) in [
+        ("MX_CONSOLE_PORT", "0"),
+        ("MX_CONSOLE_PORT", "65536"),
+        ("MX_CONSOLE_DELAI", "1"),
+    ] {
+        let (code, errors) = bench.refused(&[], &[(name, value)]);
+        assert_eq!(code, 2, "{name}={value} : {errors}");
+        assert!(errors.contains(name), "{errors}");
+    }
     let (code, errors) = bench.refused(&["main", "essai"], &[]);
     assert_eq!(code, 2, "{errors}");
     assert!(errors.contains("une seule branche"), "{errors}");
@@ -436,6 +445,17 @@ fn ctrl_c_ne_rend_la_main_qu_une_fois_l_hote_nettoye_meme_si_le_serveur_resiste(
     run.ready();
     let server = read(&bench.0, "etat/serveur");
     assert_eq!(run.stop().0, 130);
+    assert!(!bench.alive(&server), "serveur distant resté lancé");
+}
+
+#[test]
+fn un_arret_demande_au_script_arrete_aussi_le_serveur() {
+    let bench = Bench::new("term");
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    let server = read(&bench.0, "etat/serveur");
+    assert!(shell(&bench.0, "kill -TERM $(cat etat/script)"));
+    assert_eq!(run.end().0, 143);
     assert!(!bench.alive(&server), "serveur distant resté lancé");
 }
 

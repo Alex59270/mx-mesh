@@ -31,6 +31,9 @@ for pair in "MX_CONSOLE_PORT=$port" "MX_CONSOLE_DELAI=$delay" "MX_CONSOLE_ATTENT
     *[!0-9]*) fail 2 "${pair%%=*} : nombre attendu" ;;
     esac
 done
+[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail 2 "MX_CONSOLE_PORT : de 1 à 65535"
+# Un signe de vie part chaque seconde : en dessous de 2 s, tout s'arrêterait aussitôt.
+[ "$delay" -ge 2 ] || fail 2 "MX_CONSOLE_DELAI : 2 au moins"
 
 url=http://127.0.0.1:$port/
 probe() { curl -s -o /dev/null --max-time 5 "$url"; }
