@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{EntityName, OpId};
-use mx_crdt::{EntityState, Entry, Mutation};
+use mx_crdt::{EntityState, Entry, Mutation, Snapshot};
 use proptest::prelude::*;
 
 use crate::support::{author, name, MemDag, MAP, MAPSET, OBS, SET, STATE};
@@ -370,8 +370,87 @@ impl History {
     }
 }
 
+/// Vrai si `later`, qui descend `earlier`, efface sa trace.
+fn erases(later: &Mutation, earlier: &Mutation) -> bool {
+    use Mutation::{Add, AddTo, DropFrom, Put, Remove, RemoveKey, Set};
+    match (earlier, later) {
+        (Set(_), Set(_)) => true,
+        (Add(e), Add(f) | Remove(f)) | (Remove(e), Remove(f)) => e == f,
+        (Put { key, .. }, Put { key: k, .. } | RemoveKey { key: k })
+        | (AddTo { key, .. } | RemoveKey { key }, RemoveKey { key: k }) => key == k,
+        (
+            AddTo { key, element },
+            AddTo { key: k, element: f } | DropFrom { key: k, element: f },
+        )
+        | (DropFrom { key, element }, DropFrom { key: k, element: f }) => key == k && element == f,
+        _ => false,
+    }
+}
+
+impl History {
+    /// Les écritures qu'aucune écriture de la même chose ne descend : ce qu'un état retient.
+    fn traces(&self, members: &BTreeSet<usize>) -> Vec<(usize, Mutation)> {
+        let all = self.mutations(members);
+        all.iter()
+            .filter(|(earlier, held)| {
+                *held != Mutation::NoOp
+                    && !all
+                        .iter()
+                        .any(|(i, later)| erases(later, held) && self.is_ancestor(*earlier, *i))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Valeur publiée et son HLC, lus sans passer par l'état.
+    fn published(&self, members: &BTreeSet<usize>) -> Option<Snapshot> {
+        let traces = self.traces(members);
+        let newest = traces.iter().map(|&(i, _)| self.nodes[i].hlc).max()?;
+        let (hlc, value) = match self.entity.as_str() {
+            STATE => traces
+                .iter()
+                .filter_map(|(i, held)| match held {
+                    Mutation::Set(value) => Some((&self.nodes[*i], value.clone())),
+                    _ => None,
+                })
+                .max_by_key(|(node, _)| (node.hlc, node.by, node.id))
+                .map(|(node, value)| (node.hlc, value))?,
+            SET => (newest, self.live_elements(members)),
+            MAP => (newest, self.live_register_map(members)),
+            _ => (newest, self.live_set_map(members)),
+        };
+        Some(Snapshot {
+            hlc: mx_core::Hlc::from_raw(hlc),
+            value,
+        })
+    }
+}
+
+fn state_kinds() -> impl Strategy<Value = History> {
+    prop_oneof![
+        history(Flavor::Register),
+        history(Flavor::Set),
+        history(Flavor::Map),
+        history(Flavor::MapSet)
+    ]
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    #[test]
+    fn the_published_state_is_that_of_the_surviving_writes_however_it_is_reached(
+        h in state_kinds(), left in subset(), right in subset(), order in keys(), other in keys()
+    ) {
+        let union: BTreeSet<usize> = left.union(&right).copied().collect();
+        let members = h.closure(&union);
+        let expected = h.published(&members);
+        prop_assert_eq!(h.replica(&union, &order).snapshot(), expected.clone());
+        let reversed: Vec<usize> = h.causal_order(&members, &other).into_iter().rev().collect();
+        prop_assert_eq!(h.rebuilt(&reversed).snapshot(), expected.clone());
+        let merged = h.merged(&h.replica(&left, &order), &h.replica(&right, &other));
+        prop_assert_eq!(merged.snapshot(), expected);
+    }
 
     #[test]
     fn the_value_of_a_map_is_what_the_add_wins_rule_says_in_any_order(
@@ -449,5 +528,52 @@ proptest! {
         let (a, b) = (h.replica(&left, &order), h.replica(&right, &order));
         let union: BTreeSet<usize> = left.union(&right).copied().collect();
         prop_assert_eq!(h.merged(&a, &b), h.replica(&union, &order));
+    }
+}
+
+impl History {
+    /// Octets retenus par les seules traces, une clé ou un élément compté une fois s'il en a une.
+    fn traced_bytes(&self, members: &BTreeSet<usize>) -> usize {
+        const TRACE: usize = 32 + 8;
+        const AUTHOR: usize = 32;
+        let mut slots = BTreeMap::new();
+        let mut bytes = 0;
+        for (_, held) in self.traces(members) {
+            let (slot, written) = match held {
+                Mutation::Set(value) => ((None, None), Some(AUTHOR + value.len())),
+                Mutation::Add(element) => ((None, Some(element)), None),
+                Mutation::Remove(element) => ((None, Some(element)), None),
+                Mutation::Put { key, value } => ((Some(key), None), Some(AUTHOR + value.len())),
+                Mutation::AddTo { key, element } => ((Some(key), Some(element)), Some(AUTHOR)),
+                Mutation::DropFrom { key, element } => ((Some(key), Some(element)), None),
+                Mutation::RemoveKey { key } => ((Some(key), None), None),
+                _ => continue,
+            };
+            let name = slot.0.as_ref().map_or(0, Vec::len) + slot.1.as_ref().map_or(0, Vec::len);
+            slots.insert(slot, name);
+            bytes += TRACE + written.unwrap_or(0);
+        }
+        bytes + slots.values().sum::<usize>()
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    #[test]
+    fn a_state_retains_its_surviving_writes_and_no_empty_slot(
+        h in state_kinds(), left in subset(), right in subset(), order in keys(), other in keys()
+    ) {
+        let union: BTreeSet<usize> = left.union(&right).copied().collect();
+        let members = h.closure(&union);
+        let expected = h.traced_bytes(&members);
+        let applied = h.replica(&union, &order);
+        prop_assert_eq!(applied.retained_bytes(), expected);
+        let rebuilt = h.rebuilt(&h.causal_order(&members, &other));
+        prop_assert_eq!(rebuilt.retained_bytes(), expected);
+        let merged = h.merged(&h.replica(&left, &order), &h.replica(&right, &other));
+        prop_assert_eq!(merged.retained_bytes(), expected);
+        prop_assert_eq!(&applied, &rebuilt);
+        prop_assert_eq!(&applied, &merged);
     }
 }

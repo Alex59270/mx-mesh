@@ -12,6 +12,7 @@ description = "Firmware Cortex-M4F (nRF52840 / Renode) de mesure du profil class
 
 [features]
 garde = ["mcu-core/garde"]
+cle = ["mcu-core/cle"]
 
 [dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }

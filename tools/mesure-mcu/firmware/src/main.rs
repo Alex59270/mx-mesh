@@ -12,7 +12,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use cortex_m_rt::entry;
-#[cfg(not(feature = "garde"))]
+#[cfg(not(any(feature = "garde", feature = "cle")))]
 use mcu_core::run_class_0;
 use mcu_core::{CorpusReader, Phase, Probe};
 
@@ -130,7 +130,9 @@ fn main() -> ! {
     let mut probe = McuProbe;
     #[cfg(feature = "garde")]
     run_garde(&reader, &mut probe, &mut uart);
-    #[cfg(not(feature = "garde"))]
+    #[cfg(feature = "cle")]
+    run_cle(&mut probe, &mut uart);
+    #[cfg(not(any(feature = "garde", feature = "cle")))]
     match run_class_0(&reader, &mut probe) {
         Ok(report) => {
             let wm = stack::measure_watermark();
@@ -189,6 +191,22 @@ fn run_garde(reader: &CorpusReader<'_>, probe: &mut McuProbe, uart: &mut Uart0) 
         wm.used_bytes,
         wm.overflowed
     );
+}
+
+/// Banc du contrôle de clé ; le corpus ne sert pas.
+#[cfg(feature = "cle")]
+fn run_cle(probe: &mut McuProbe, uart: &mut Uart0) {
+    let _ = match mcu_core::cle::run_key_check(probe) {
+        Some(report) => writeln!(
+            uart,
+            "RESULT status=ok keys={} succeeded={} emu_check_insns={} emu_open_insns={}",
+            mcu_core::cle::KEYS,
+            report.succeeded,
+            report.check_insns.unwrap_or(0),
+            report.open_insns.unwrap_or(0),
+        ),
+        None => writeln!(uart, "RESULT status=run_error"),
+    };
 }
 
 #[panic_handler]

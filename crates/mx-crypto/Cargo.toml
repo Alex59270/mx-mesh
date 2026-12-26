@@ -8,6 +8,10 @@ rust-version.workspace = true
 autobenches = false
 
 [[bench]]
+name = "cle"
+harness = false
+
+[[bench]]
 name = "surcout"
 harness = false
 

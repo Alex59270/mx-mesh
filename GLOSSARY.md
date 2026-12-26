@@ -508,9 +508,31 @@ _À éviter_ : budget global
 
 **Budget mx utile** :
 Charge utile réellement disponible pour une trame mx sur un lien physique donné, égale à
-`MTU_physique − en-tête_radio − surcoût_chiffrement_T8` ; sert à qualifier les profils du
-benchmark T6b sans masquer le coût du chiffrement de lien (D-180).
+`MTU_physique − en-têtes de transport − surcoût de chiffrement` ; sert à qualifier les profils du
+benchmark T6b sans masquer le coût du chiffrement de lien (D-180) et fixe le budget par lien à
+l'ouverture (D-198).
 _À éviter_ : MTU (qui inclut les en-têtes)
+
+**Débit déclaré** :
+Débit d'un lien annoncé par l'intégrateur, au rythme duquel un transport qui ignore la fin
+d'émission rend le crédit d'octets en vol (D-196).
+_À éviter_ : débit estimé (mesuré par la supervision des liens, tranche 11)
+
+**Session de lien** :
+État de chiffrement partagé par les deux nœuds d'un lien après une poignée de main ; coupée à la
+révocation du voisin et renouvelée sans couper le lien (D-197).
+_À éviter_ : session seule (la réconciliation et Zenoh ont les leurs), connexion
+
+**Attestation de lien** :
+Signature, par la clé d'un nœud, de la clé dédiée au chiffrement d'un lien ; elle prouve au voisin
+à qui il parle (D-134, D-197).
+_À éviter_ : certificat, attestation seule (réservée à la signature d'une opération)
+
+**Époque d'émission** :
+Numéro propre à une ouverture de lien à clé partagée, unique pour tout le nœud et conservé d'un
+redémarrage à l'autre, pour que deux trames ne soient jamais chiffrées de la même façon ; sans
+objet quand le nœud n'a pas de stockage fiable (D-197).
+_À éviter_ : HLC, version de clé
 
 **Étiquette de trame** :
 Octets que mx place en tête de chaque trame pour que le récepteur sache ce qu'elle

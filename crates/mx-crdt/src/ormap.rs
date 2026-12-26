@@ -4,7 +4,7 @@ use core::ops::Bound;
 
 use mx_core::{Hlc, OpId, PublicKey, Value};
 
-use crate::causal::{ancestors_of, reached};
+use crate::causal::{ancestors_of, prune_traces, reached};
 use crate::size;
 use crate::{Causality, Entry, Mutation, StateError};
 
@@ -39,7 +39,7 @@ enum Act {
 
 /// OR-map à ajout gagnant. Chaque case garde les ajouts qu'aucun ajout ni aucun retrait ne
 /// descend, et les retraits qu'aucun retrait ne descend. Un retrait de clé efface aussi les
-/// éléments de la clé qu'il descend.
+/// éléments de la clé qu'il descend. Une case sans ajout ni retrait sort de l'état.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrMap {
     values: Values,
@@ -163,11 +163,18 @@ impl OrMap {
         }
         if removing_key && self.values == Values::Set {
             let from = (Bound::Excluded((key.clone(), None)), Bound::Unbounded);
-            for ((held, _), cell) in self.cells.range_mut(from) {
-                if *held != key {
+            let mut emptied = Vec::new();
+            for (slot, cell) in self.cells.range_mut(from) {
+                if slot.0 != key {
                     break;
                 }
                 cell.cover_adds(entry.parents, dag)?;
+                if cell.is_empty() {
+                    emptied.push(slot.clone());
+                }
+            }
+            for slot in emptied {
+                self.cells.remove(&slot);
             }
         }
         Ok(())
@@ -223,44 +230,53 @@ impl OrMap {
     }
 
     fn prune<C: Causality>(&mut self, dag: &C) -> Result<(), StateError<C::Error>> {
-        let mut key_covered: BTreeMap<Vec<u8>, BTreeSet<OpId>> = BTreeMap::new();
-        if self.values == Values::Set {
-            for ((key, element), cell) in &self.cells {
-                if element.is_none() && !cell.removes.is_empty() {
-                    let covered =
-                        ancestors_of(dag, cell.removes.keys()).map_err(StateError::Causality)?;
-                    key_covered.insert(key.clone(), covered);
+        // Les cases d'une clé se suivent, son retrait de clé en tête : les ancêtres d'une seule
+        // clé sont tenus à la fois.
+        let mut removal: Option<KeyRemoval<'_>> = None;
+        for ((key, element), cell) in &mut self.cells {
+            let covered = prune_traces(dag, &mut cell.adds, &mut cell.removes)
+                .map_err(StateError::Causality)?;
+            if element.is_none() {
+                removal = Some(KeyRemoval {
+                    key,
+                    removes: cell.removes.keys().copied().collect(),
+                    covered,
+                });
+            } else if !cell.adds.is_empty() {
+                if let Some(removal) = removal.as_mut().filter(|removal| removal.key == key) {
+                    let covered = removal.covered(dag).map_err(StateError::Causality)?;
+                    cell.adds.retain(|id, _| !covered.contains(id));
                 }
             }
         }
-        for ((key, element), cell) in &mut self.cells {
-            let local_removes;
-            let covered_removes = match element.is_none().then(|| key_covered.get(key)).flatten() {
-                Some(covered) => covered,
-                None => {
-                    local_removes =
-                        ancestors_of(dag, cell.removes.keys()).map_err(StateError::Causality)?;
-                    &local_removes
-                }
-            };
-            let covered_adds = if cell.adds.len() > 1 {
-                ancestors_of(dag, cell.adds.keys()).map_err(StateError::Causality)?
-            } else {
-                BTreeSet::new()
-            };
-            let key_removes = element.as_ref().and_then(|_| key_covered.get(key));
-            cell.adds.retain(|id, _| {
-                !covered_adds.contains(id)
-                    && !covered_removes.contains(id)
-                    && !key_removes.is_some_and(|set| set.contains(id))
-            });
-            cell.removes.retain(|id, _| !covered_removes.contains(id));
-        }
+        self.cells.retain(|_, cell| !cell.is_empty());
         Ok(())
     }
 }
 
+/// Retrait de la clé en cours de purge : les ancêtres ne sont parcourus que si un élément de la
+/// clé a un ajout à effacer.
+struct KeyRemoval<'a> {
+    key: &'a [u8],
+    removes: Vec<OpId>,
+    covered: Option<BTreeSet<OpId>>,
+}
+
+impl KeyRemoval<'_> {
+    fn covered<C: Causality>(&mut self, dag: &C) -> Result<&BTreeSet<OpId>, C::Error> {
+        let covered = match self.covered.take() {
+            Some(covered) => covered,
+            None => ancestors_of(dag, &self.removes)?,
+        };
+        Ok(self.covered.insert(covered))
+    }
+}
+
 impl Cell {
+    fn is_empty(&self) -> bool {
+        self.adds.is_empty() && self.removes.is_empty()
+    }
+
     fn winner(&self) -> Option<&[u8]> {
         self.adds
             .iter()

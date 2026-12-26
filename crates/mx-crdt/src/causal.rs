@@ -1,7 +1,7 @@
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use mx_core::OpId;
+use mx_core::{Hlc, OpId};
 
 /// Relation causale du journal : les parents de chaque opération qu'il détient.
 pub trait Causality {
@@ -42,6 +42,27 @@ pub(crate) fn ancestors_of<'a, C: Causality>(
         }
     }
     Ok(seen)
+}
+
+/// Retire les ajouts qu'un ajout ou un retrait descend, et les retraits qu'un retrait descend.
+/// Rend les ancêtres des retraits, ou `None` s'ils n'ont pas été parcourus : sans ajout, un
+/// retrait seul ne peut rien effacer parmi ces traces.
+pub(crate) fn prune_traces<C: Causality, A>(
+    dag: &C,
+    adds: &mut BTreeMap<OpId, A>,
+    removes: &mut BTreeMap<OpId, Hlc>,
+) -> Result<Option<BTreeSet<OpId>>, C::Error> {
+    if adds.len() > 1 {
+        let covered = ancestors_of(dag, adds.keys())?;
+        adds.retain(|id, _| !covered.contains(id));
+    }
+    if adds.is_empty() && removes.len() <= 1 {
+        return Ok(None);
+    }
+    let covered = ancestors_of(dag, removes.keys())?;
+    adds.retain(|id, _| !covered.contains(id));
+    removes.retain(|id, _| !covered.contains(id));
+    Ok(Some(covered))
 }
 
 /// Éléments de `targets` qui sont dans `from` ou ancêtres de l'un d'eux. `from` liste les

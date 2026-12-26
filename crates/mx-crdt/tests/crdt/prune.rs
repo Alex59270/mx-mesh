@@ -323,6 +323,18 @@ fn prune_handles_empty_single_diamond_and_causality_error() {
         &FailingDag,
     );
     assert!(matches!(err, Err(StateError::Causality("boom"))));
+
+    // Un retrait seul n'efface rien : le journal illisible n'est pas lu.
+    let remove = Mutation::Remove(b"x".to_vec()).encode().expect("encodable");
+    let lone = EntityState::rebuild(
+        &name(SET),
+        [entry(id(1), &[], 1, author(1), &remove)],
+        &FailingDag,
+    )
+    .expect("aucune lecture");
+    let mut merged = lone.clone();
+    merged.merge(&lone, &FailingDag).expect("aucune lecture");
+    assert_eq!(merged, lone);
 }
 
 #[test]
@@ -451,4 +463,106 @@ fn ormap_set_distinct_keys_prunes_without_quadratic_dag_reads() {
         0,
         "M clés/éléments distincts sans retrait ne doivent lire aucun parent"
     );
+}
+
+/// Reconstruit `entity` depuis une chaîne où chaque opération cite la précédente.
+fn rebuild_chain(entity: &str, mutations: &[Mutation]) -> (EntityState, usize) {
+    let mut dag = MemDag::new();
+    let ops: Vec<(OpId, Vec<OpId>, Vec<u8>)> = mutations
+        .iter()
+        .zip(1_u8..)
+        .map(|(mutation, op)| {
+            let parents = if op == 1 {
+                Vec::new()
+            } else {
+                vec![id(op - 1)]
+            };
+            dag.record(id(op), &parents);
+            (id(op), parents, mutation.encode().expect("encodable"))
+        })
+        .collect();
+    let entries = ops
+        .iter()
+        .zip(1_u64..)
+        .map(|((op, parents, payload), hlc)| entry(*op, parents, hlc, author(1), payload));
+    let counting = CountingDag::new(dag);
+    let rebuilt = EntityState::rebuild(&name(entity), entries, &counting).expect("rebuild");
+    (rebuilt, counting.calls())
+}
+
+fn put(key: &[u8]) -> Mutation {
+    Mutation::Put {
+        key: key.to_vec(),
+        value: b"v".to_vec(),
+    }
+}
+
+fn remove_key(key: &[u8]) -> Mutation {
+    Mutation::RemoveKey { key: key.to_vec() }
+}
+
+fn add_to(key: &[u8], element: &[u8]) -> Mutation {
+    Mutation::AddTo {
+        key: key.to_vec(),
+        element: element.to_vec(),
+    }
+}
+
+fn drop_from(key: &[u8], element: &[u8]) -> Mutation {
+    Mutation::DropFrom {
+        key: key.to_vec(),
+        element: element.to_vec(),
+    }
+}
+
+#[test]
+fn a_lone_remove_reads_no_parent() {
+    // Une écriture d'abord sur autre chose : le retrait a un ancêtre à parcourir.
+    let cases = [
+        (
+            SET,
+            vec![
+                Mutation::Add(b"y".to_vec()),
+                Mutation::Remove(b"x".to_vec()),
+            ],
+        ),
+        (MAP, vec![put(b"j"), remove_key(b"k")]),
+        (MAPSET, vec![add_to(b"j", b"e"), drop_from(b"k", b"e")]),
+        (MAPSET, vec![add_to(b"j", b"e"), remove_key(b"k")]),
+        (MAPSET, vec![drop_from(b"k", b"e"), remove_key(b"k")]),
+    ];
+    for (entity, mutations) in cases {
+        assert_eq!(rebuild_chain(entity, &mutations).1, 0, "{mutations:?}");
+    }
+}
+
+#[test]
+fn of_two_chained_removes_only_the_last_one_is_retained() {
+    let remove = || Mutation::Remove(b"x".to_vec());
+    for (entity, mutations, retained) in [
+        (SET, [remove(), remove()], 1 + 40),
+        (MAP, [remove_key(b"k"), remove_key(b"k")], 1 + 40),
+        (
+            MAPSET,
+            [drop_from(b"k", b"e"), drop_from(b"k", b"e")],
+            1 + 1 + 40,
+        ),
+        (MAPSET, [remove_key(b"k"), remove_key(b"k")], 1 + 40),
+    ] {
+        let (state, _) = rebuild_chain(entity, &mutations);
+        assert_eq!(state.retained_bytes(), retained, "{mutations:?}");
+    }
+}
+
+#[test]
+fn a_removed_key_has_its_ancestors_read_once_whatever_the_number_of_its_elements() {
+    let ops = [
+        add_to(b"k", b"e"),
+        add_to(b"k", b"f"),
+        add_to(b"k", b"g"),
+        remove_key(b"k"),
+    ];
+    let (state, calls) = rebuild_chain(MAPSET, &ops);
+    assert_eq!(calls, ops.len());
+    assert_eq!(state.retained_bytes(), 1 + 32 + 8);
 }

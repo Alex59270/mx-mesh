@@ -12,6 +12,8 @@ workspace = true
 [features]
 # Remplace la passe classe 0 par le scénario de garde active : fausse la taille du firmware.
 garde = ["dep:mx-crdt"]
+# Remplace la passe classe 0 par le banc du contrôle de clé : fausse la taille du firmware.
+cle = []
 
 [dependencies]
 mx-core = { path = "../../../crates/mx-core", default-features = false }

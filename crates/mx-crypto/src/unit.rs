@@ -82,11 +82,19 @@ impl TryFrom<PublicKey> for UsableKey {
         if parsed.is_weak() {
             return Err(KeyError::Weak(key));
         }
-        if parsed.to_edwards().compress().to_bytes() != key.0 {
+        // Seul autre encodage non canonique que la décompression accepte : `x = 0` avec le bit
+        // de signe. Il impose `y = ±1`, des points d'ordre faible, refusés ci-dessus.
+        if !is_y_reduced(&key.0) {
             return Err(KeyError::NonCanonical(key));
         }
         Ok(Self(parsed))
     }
+}
+
+/// `y < p = 2^255 - 19`, `y` étant les 255 bits de poids faible lus en petit-boutiste.
+fn is_y_reduced(encoded: &[u8; 32]) -> bool {
+    let [low, middle @ .., high] = encoded;
+    *low < 0xed || high & 0x7f != 0x7f || middle.iter().any(|&byte| byte != 0xff)
 }
 
 impl UsableKey {
@@ -353,6 +361,20 @@ mod tests {
         assert_eq!(r(108), r(109));
         assert_eq!(vector(110).public_key, vector(111).public_key);
         assert_eq!(vector(110).signature, vector(111).signature);
+    }
+
+    // `p = 2^255 - 19` s'écrit `ed ff … ff 7f`. Sur l'interface publique, `y = p` et `y = p + 1`
+    // sont refusés comme faibles : la borne exacte ne s'observe qu'ici.
+    #[test]
+    fn y_is_reduced_below_p_only_whatever_the_sign_bit() {
+        for high in [0x7f, 0xff] {
+            let mut bytes = [0xff; 32];
+            bytes[31] = high;
+            bytes[0] = 0xec;
+            assert!(is_y_reduced(&bytes), "p - 1");
+            bytes[0] = 0xed;
+            assert!(!is_y_reduced(&bytes), "p");
+        }
     }
 
     #[test]
