@@ -661,12 +661,23 @@ proptest! {
         let mut in_flight: Vec<(u64, usize, Frame)> = Vec::new();
         let mut heard = [0, 0];
         let end = 40 * PERIOD;
-        loop {
+        // Une empreinte par période et par nœud au plus : au-delà, ils se répondent sans fin.
+        let most_deliveries = 2 * (end / PERIOD + 1);
+        let mut deliveries = 0;
+        // Au plus un tour par `Tick` des deux nœuds et un par livraison.
+        let most_turns = 2 * (end / (PERIOD / 4) + 2) + most_deliveries + 2;
+        let mut finished = false;
+        for _ in 0..most_turns {
             let tick_of = usize::from(next_tick[1] < next_tick[0]);
             let delivery = (0..in_flight.len()).min_by_key(|&index| in_flight[index].0);
             let (now, node, output) = match delivery {
                 Some(index) if in_flight[index].0 <= next_tick[tick_of] => {
                     let (now, node, frame) = in_flight.remove(index);
+                    deliveries += 1;
+                    prop_assert!(
+                        deliveries <= most_deliveries,
+                        "plus d'une empreinte par période et par nœud"
+                    );
                     let silence = now - heard[node];
                     prop_assert!(silence <= PERIOD + every[1 - node] + latency, "{silence}");
                     heard[node] = now;
@@ -679,6 +690,7 @@ proptest! {
                 }
             };
             if now > end {
+                finished = true;
                 break;
             }
             for action in output.actions {
@@ -687,6 +699,7 @@ proptest! {
                 }
             }
         }
+        prop_assert!(finished, "l'échange n'atteint pas la fin en {most_turns} tours");
         for last in heard {
             prop_assert!(end - last.min(end) <= 3 * PERIOD);
         }
