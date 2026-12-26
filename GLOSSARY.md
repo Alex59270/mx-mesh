@@ -529,8 +529,9 @@ Signature, par la clé d'un nœud, de la clé dédiée au chiffrement d'un lien 
 _À éviter_ : certificat, attestation seule (réservée à la signature d'une opération)
 
 **Époque d'émission** :
-Compteur que l'hôte incrémente et écrit avant d'ouvrir un lien à clé partagée, pour qu'un nœud
-redémarré ne chiffre jamais deux trames de la même façon (D-197).
+Numéro propre à une ouverture de lien à clé partagée, unique pour tout le nœud et conservé d'un
+redémarrage à l'autre, pour que deux trames ne soient jamais chiffrées de la même façon ; sans
+objet quand le nœud n'a pas de stockage fiable (D-197).
 _À éviter_ : HLC, version de clé
 
 **Étiquette de trame** :
