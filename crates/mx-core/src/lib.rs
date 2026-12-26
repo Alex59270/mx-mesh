@@ -25,6 +25,8 @@ extern crate alloc;
 
 mod compressed;
 mod custody;
+#[cfg(test)]
+mod depth_tests;
 mod envelope;
 mod equivocation;
 mod hlc;
@@ -462,7 +464,7 @@ pub enum CodecError {
         batch_size: u64,
         siblings: usize,
     },
-    #[error("profondeur supérieure à {MAX_DEPTH}")]
+    #[error("profondeur supérieure à la borne")]
     TooDeep,
     #[error("nom d'entité refusé : {0}")]
     Name(#[from] NameError),

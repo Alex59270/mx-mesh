@@ -4,7 +4,7 @@ use alloc::vec::{IntoIter, Vec};
 use core::convert::Infallible;
 
 use crate::envelope::{
-    decode_array_and_head, decode_proof_fields, signature_from, ENVELOPE_VERSION,
+    decode_array_and_head, ENVELOPE_DEPTH, decode_proof_fields, signature_from, ENVELOPE_VERSION,
     FORM_COMPRESSED_BATCH, FORM_COMPRESSED_PROOF, FORM_COMPRESSED_UNIT,
 };
 use crate::{
@@ -379,7 +379,11 @@ impl CompressedUnit {
     /// [`CodecError::TooManyParents`] ou [`CodecError::UnsortedParents`] si une règle de
     /// l'opération est rompue.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         if form != FORM_COMPRESSED_UNIT {
             return Err(CodecError::UnsupportedForm(form));
         }
@@ -478,7 +482,11 @@ impl CompressedBatch {
     /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
     /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         if form != FORM_COMPRESSED_BATCH {
             return Err(CodecError::UnsupportedForm(form));
         }
@@ -601,7 +609,11 @@ impl CompressedBatchProof {
     /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
     /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         if form != FORM_COMPRESSED_PROOF {
             return Err(CodecError::UnsupportedForm(form));
         }

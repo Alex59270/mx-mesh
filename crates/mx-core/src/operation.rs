@@ -115,7 +115,11 @@ impl Operation {
     /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
     /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        Self::from_value(Value::decode(bytes)?)
+        Self::decode_within(bytes, OPERATION_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        Self::from_value(Value::decode_within(bytes, depth)?)
     }
 
     pub(crate) fn from_value(value: Value) -> Result<Self, CodecError> {
@@ -176,6 +180,9 @@ impl Operation {
 }
 
 const OPERATION_VERSION: u8 = 1;
+
+/// L'opération, puis le tableau de ses parents ; tous les autres champs sont des scalaires.
+const OPERATION_DEPTH: usize = 2;
 
 fn check_version(version: u64) -> Result<(), CodecError> {
     if version != u64::from(OPERATION_VERSION) {
