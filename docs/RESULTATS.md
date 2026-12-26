@@ -3889,6 +3889,47 @@ la trame, en laissant 68 o pour des listes ; la coupe part de la première clé 
 écrite porte au plus 32 identifiants. La fin d'une plage sans borne se cherche en 11 empreintes au
 plus par priorité, au lieu de 64. Aucun octet du format ne change.
 
+### Gains et dégradations à 200, 233 et 1 200 o
+
+Cibles prioritaires : drones et passerelles sous Linux, puis microcontrôleurs, avec le même format.
+Chaque case : octets totaux / allers-retours de `Range`, réglage retenu contre `637a3b6`, médiane de
+5 graines (négatif : gain).
+
+| n | profil | écart | 200 o | 233 o | 1 200 o |
+|---|---|---|---|---|---|
+| 10k | récents | 0,1 % | -29 % / -42 % | -28 % / -40 % | -66 % / -50 % |
+| 10k | récents | 1 % | -11 % / -13 % | -10 % / -13 % | -13 % / -22 % |
+| 10k | récents | 10 % | +7 % / +72 % | +4 % / +54 % | -4 % / -17 % |
+| 10k | éparpillés | 0,1 % | -48 % / -34 % | -53 % / -44 % | -65 % / -68 % |
+| 10k | éparpillés | 1 % | -44 % / -29 % | -49 % / -40 % | -46 % / -53 % |
+| 10k | éparpillés | 10 % | -15 % / +11 % | -23 % / -7 % | +1 % / -4 % |
+| 100k | récents | 0,1 % | -8 % / -5 % | -11 % / -18 % | -9 % / -22 % |
+| 100k | récents | 1 % | +3 % / +48 % | +4 % / +45 % | -6 % / -21 % |
+| 100k | récents | 10 % | +8 % / +72 % | +3 % / +44 % | +1 % / -0 % |
+| 100k | éparpillés | 0,1 % | -52 % / -40 % | -54 % / -46 % | -73 % / -75 % |
+| 100k | éparpillés | 1 % | -44 % / -28 % | -48 % / -37 % | -60 % / -64 % |
+| 100k | éparpillés | 10 % | -22 % / +3 % | -27 % / -11 % | -11 % / -18 % |
+
+À 1 200 o, la pire dégradation est de 1 % en octets (10k, éparpillés, 10 % ; 100k, récents, 10 %) et
+aucune cellule n'a plus d'allers-retours.
+
+Plafond de liste à 1 200 o, 32 contre 16 : octets en ko et allers-retours.
+
+| n | profil | écart | ko 32 / 16 | allers-retours 32 / 16 |
+|---|---|---|---|---|
+| 10k | récents | 0,1 % | 5,2 / 5,2 (+0 %) | 4 / 4 |
+| 10k | récents | 1 % | 42,7 / 43,8 (+3 %) | 7 / 6 |
+| 10k | récents | 10 % | 411,2 / 412,4 (+0 %) | 29 / 30 |
+| 10k | éparpillés | 0,1 % | 39,2 / 40,3 (+3 %) | 21 / 22 |
+| 10k | éparpillés | 1 % | 270,9 / 298,2 (+10 %) | 122 / 137 |
+| 10k | éparpillés | 10 % | 988,3 / 1 002,4 (+1 %) | 329 / 328 |
+| 100k | récents | 0,1 % | 43,4 / 43,4 (+0 %) | 7 / 7 |
+| 100k | récents | 1 % | 415,4 / 417,5 (+1 %) | 31 / 32 |
+| 100k | récents | 10 % | 4 242,6 / 4 277,2 (+1 %) | 346 / 367 |
+| 100k | éparpillés | 0,1 % | 524,7 / 502,2 (-4 %) | 244 / 233 |
+| 100k | éparpillés | 1 % | 3 296,9 / 3 351,1 (+2 %) | 1 473 / 1 497 |
+| 100k | éparpillés | 10 % | 11 189,3 / 11 538,5 (+3 %) | 3 853 / 3 959 |
+
 ### Ce qui se dégrade
 
 - **Écarts récents à 200 et 233 o** : jusqu'à 8 % d'octets de plus (100k, 10 %, 200 o : 5 047 à
@@ -4107,6 +4148,8 @@ graine) pour des octets voisins ; les écarts récents et S2 coûtent plus.
 MX_METHODS=Range MX_SIZES=100000 MX_PCTS=1,10,100 MX_BUDGETS=200,233,400,1200 \
   MX_PROFILES=recents,eparpilles,uncote MX_SEEDS=5 MX_LIST_CAP=16 \
   cargo bench -p mx-sync --bench grille
+MX_METHODS=Range cargo run --release -p mx-sim --example series -- \
+  crates/mx-sim/scenarios/S1-partition-10m-1kbps.toml
 MX_METHODS=Range cargo run --release -p mx-sim --example series -- \
   crates/mx-sim/scenarios/S2-perte-30pct-burst.toml
 ```
