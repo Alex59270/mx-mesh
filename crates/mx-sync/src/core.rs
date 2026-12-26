@@ -32,10 +32,10 @@ fn sorted_ids(keys: &[SyncKey]) -> Vec<OpId> {
     ids
 }
 
-/// Nombre d'opérations qu'un message de réponse à une liste vide rend à envoyer, au plus : deux
-/// listes pleines, quelques trames d'opérations que le lien porte avant la réponse suivante, au
-/// lieu de tout ce que le plafond de travail permet de lire. Jamais moins qu'une liste pleine,
-/// sans quoi deux pairs se renverraient indéfiniment leurs listes.
+/// Nombre d'opérations qu'un message de réponse à une liste `Body::Ids` (vide ou non vide)
+/// rend à envoyer, au plus : deux listes pleines, quelques trames d'opérations que le lien porte
+/// avant la réponse suivante, au lieu de tout ce que le plafond de travail permet de lire. Jamais
+/// moins qu'une liste pleine, sans quoi deux pairs se renverraient indéfiniment leurs listes.
 #[must_use]
 pub fn send_window(budget: usize) -> usize {
     id_cap(effective_budget(budget)).saturating_mul(2)
@@ -1164,6 +1164,39 @@ mod tests {
             "trois par la comparaison, trois par le reste"
         );
         assert_eq!(outcome.to_send, id_run(1, 6));
+    }
+
+    #[test]
+    fn a_non_empty_list_within_fresh_window_but_above_remaining_work_answers_instead_of_closing() {
+        let store = flash_keys(40);
+        let mut work = Work::new(WorkLimits::new(256));
+        work.spend(256 - 35);
+        let mut responder = Responder {
+            view: View {
+                store: &store,
+                pass: Pass::Flash,
+            },
+            work,
+            out: Builder::new(0, 1_200, FpLen::Long),
+            fp: FpLen::Long,
+            id_cap: 0,
+            send_limit: 64,
+            send_left: 64,
+            to_send: alloc::vec![],
+            to_request: alloc::vec![],
+        };
+        let entry = Entry {
+            upper: Some(Pos::from_parts(100, &[]).expect("borne")),
+            body: Body::Ids(alloc::vec![OpId([250; 32])]),
+        };
+        let flow = responder.entry(Pos::MIN, &entry).expect("réponse");
+        assert!(matches!(flow, Flow::Open));
+        assert!(responder.to_send.is_empty());
+        let entries = responder.out.finish();
+        assert!(
+            entries.len() >= 2,
+            "repli answer attendu (découpage en plages/empreintes), obtenu {entries:?}"
+        );
     }
 
     #[test]
