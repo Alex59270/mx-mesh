@@ -3858,10 +3858,10 @@ calculé) :
 
 | métrique (o) | base | livrée | écart |
 |---|---:|---:|---:|
-| Flash totale, corpus compris | 453 548 | 458 736 | +5 188 |
-| hors corpus (48 060 o) | 405 488 | 410 676 | +5 188 |
-| hors corpus, avec signature (calculé) | 441 488 | 446 676 | +5 188 |
-| marge sous le plafond de 450 000 o (calculé) | 8 512 | 3 324 | −5 188 |
+| Flash totale, corpus compris | 453 548 | 459 132 | +5 584 |
+| hors corpus (48 060 o) | 405 488 | 411 072 | +5 584 |
+| hors corpus, avec signature (calculé) | 441 488 | 447 072 | +5 584 |
+| marge sous le plafond de 450 000 o (calculé) | 8 512 | 2 928 | −5 584 |
 
 ```sh
 for sha in 3f65b61 ed6bc15; do
