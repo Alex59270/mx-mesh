@@ -106,3 +106,4 @@ jobs:
         with:
           workspaces: tools/mesure-alloc
       - run: cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked
+      - run: cargo test --manifest-path tools/mesure-alloc/Cargo.toml --locked

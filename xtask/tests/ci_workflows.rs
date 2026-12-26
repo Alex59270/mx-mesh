@@ -422,6 +422,7 @@ fn local_ci_scripts_check_the_same_crates_and_locked_out_of_workspace_manifests(
 
     for command in [
         "cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked",
+        "cargo test --manifest-path tools/mesure-alloc/Cargo.toml --locked",
         "cargo check --manifest-path fuzz/Cargo.toml --bins --locked",
     ] {
         for (script, commands) in [("scripts/ci.sh", &sh), ("scripts/ci.ps1", &ps1)] {

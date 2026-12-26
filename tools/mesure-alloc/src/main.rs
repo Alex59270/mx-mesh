@@ -33,6 +33,7 @@ static PEAK: AtomicUsize = AtomicUsize::new(0);
 std::thread_local! {
     static THREAD_ALLOC_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static THREAD_ALLOC_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static THREAD_ALLOC_LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Compte les octets vivants et leur maximum ; délègue tout à `System`.
@@ -50,6 +51,7 @@ fn grow(by: usize) {
 fn record_thread_alloc(bytes: usize) {
     let _ = THREAD_ALLOC_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
     let _ = THREAD_ALLOC_BYTES.try_with(|total| total.set(total.get().saturating_add(bytes)));
+    let _ = THREAD_ALLOC_LARGEST.try_with(|largest| largest.set(largest.get().max(bytes)));
 }
 
 #[expect(
@@ -339,12 +341,16 @@ fin : mesures terminées"
 mod tests {
     use std::hint::black_box;
 
-    use mx_core::{EntityName, EntityPrefix, Hlc, Operation, Priority, PublicKey};
+    use mx_core::{
+        EntityName, EntityPrefix, Hlc, OpId, Operation, Priority, PublicKey, VerifiedOp,
+    };
     use mx_crypto::{seal_verified, Ed25519Signer};
+    use mx_engine::{encode_envelope_frame, EngineConfig};
     use mx_ports::{AccessPolicy, Signer};
     use mx_registry::Registry;
 
-    use super::{THREAD_ALLOC_BYTES, THREAD_ALLOC_COUNT};
+    use super::scenario::{self, Generator, Order, Workload};
+    use super::{THREAD_ALLOC_BYTES, THREAD_ALLOC_COUNT, THREAD_ALLOC_LARGEST};
 
     const THEATRE: &str = "t1";
     const HLC_BASE: u64 = 0x019b_76da_a800_0000;
@@ -577,6 +583,74 @@ mod tests {
             assert_eq!(cached_fp, expected_fp);
             assert_eq!(fp_allocs, 0, "fingerprint en cache doit allouer 0 fois");
             assert_eq!(fp_bytes, 0, "fingerprint en cache doit allouer 0 octet");
+        }
+    }
+
+    /// Plus grand bloc demandé par les `Tick` qui recalculent une entité de `ops` opérations,
+    /// toutes gardées par l'horizon de la révocation.
+    fn largest_block_while_rebuilding(ops: usize) -> usize {
+        let workload = Workload {
+            entities: 1,
+            ops,
+            order: Order::RoundRobin,
+            seed: 1,
+        };
+        let config = EngineConfig::class_0();
+        let mut generator = Generator::new(workload);
+        let mut node = scenario::node(config, &generator);
+        scenario::admit_all(
+            &mut node,
+            &mut generator,
+            scenario::verifs_per_tick(&config),
+        );
+
+        let admin = Ed25519Signer::from_seed(ADMIN_A);
+        let after_every_op = Hlc::from_raw(HLC_BASE + 1_000_000);
+        let (entity, payload) =
+            mx_registry::revocation(THEATRE, &generator.writer(), after_every_op)
+                .expect("révocation");
+        let op = Operation::new(
+            entity,
+            Vec::new(),
+            Hlc::from_raw(after_every_op.to_raw() + 1),
+            admin.public_key(),
+            Priority::Flash,
+            payload,
+        )
+        .expect("state sans parent");
+        let (envelope, _) = seal_verified(op, &admin).expect("signature valide");
+        scenario::receive(
+            &mut node,
+            encode_envelope_frame(&envelope, 400).expect("tient"),
+        );
+        assert_eq!(node.awaiting_recalc(), 1, "le recalcul doit être différé");
+
+        THREAD_ALLOC_LARGEST.with(|largest| largest.set(0));
+        while node.awaiting_recalc() > 0 {
+            scenario::tick(&mut node);
+        }
+        THREAD_ALLOC_LARGEST.with(std::cell::Cell::get)
+    }
+
+    #[test]
+    fn rebuilding_an_entity_requests_no_block_that_follows_its_operation_sizes() {
+        for ops in [1_usize, 20, 200] {
+            let largest = largest_block_while_rebuilding(ops);
+            // Il reste des blocs d'identifiants : la liste rendue par `Store::entity_ops` (un
+            // `OpId` par opération) et la pile des ancêtres de la fusion, qui double.
+            let index = ops * size_of::<OpId>();
+            let bound = 2_048 + 2 * index;
+            println!("N={ops} : plus grand bloc {largest} o, borne {bound} o");
+            assert!(
+                largest >= index,
+                "N={ops} : les {ops} opérations doivent être relues (bloc {largest} o)"
+            );
+            assert!(
+                largest <= bound,
+                "N={ops} : plus grand bloc {largest} o au-delà de {bound} o \
+                 (VerifiedOp : {} o)",
+                size_of::<VerifiedOp>()
+            );
         }
     }
 }
