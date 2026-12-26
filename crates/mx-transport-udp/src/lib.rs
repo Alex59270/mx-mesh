@@ -161,11 +161,19 @@ impl<S: Datagrams> UdpTransport<S> {
     /// moteur par `Event::LinkReady` ; toujours zéro sans débit déclaré.
     ///
     /// Compte toute trame remise à [`Transport::send`], perdue ou refusée comprise : ce n'est
-    /// pas la preuve qu'elle est partie. `now` est un temps monotone ; un temps qui recule ne
-    /// rend rien. Une trame remise après l'appel qui a rendu les derniers octets s'écoule depuis
-    /// cet appel-là ; après un appel sur un lien au repos, depuis l'appel suivant. Appeler à
-    /// chaque tour de boucle, file vide comprise, et après les envois : sinon un long silence
-    /// compte comme du temps d'émission et les octets reviennent d'un coup.
+    /// pas la preuve qu'elle est partie. `now` est un temps monotone ; un temps antérieur au
+    /// plus grand déjà reçu compte comme lui.
+    ///
+    /// Appeler au début de chaque tour de boucle, avant tout envoi, file vide comprise. Appelé
+    /// seulement après les envois, le lien compte le silence qui les précède comme du temps
+    /// d'émission et rend leurs octets d'un coup. Une trame remise après l'appel qui a rendu les
+    /// derniers octets s'écoule depuis cet appel-là ; après un appel sur un lien au repos, depuis
+    /// l'appel suivant.
+    ///
+    /// `Engine::next_deadline` n'annonce pas le retour du crédit : un hôte réveillé par lui seul
+    /// laisse les trames en file. Appeler à période courte et bornée. Le lien ignore `LinkDown`
+    /// et `LinkUp` : les octets en attente sont rendus après la réouverture, pour un écart d'au
+    /// plus un crédit.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
         self.bucket
             .as_mut()

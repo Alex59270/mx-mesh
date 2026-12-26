@@ -109,6 +109,19 @@ fn a_repeated_or_earlier_time_releases_nothing_and_is_not_counted_twice() {
 }
 
 #[test]
+fn an_earlier_time_on_a_link_at_rest_does_not_count_a_millisecond_twice() {
+    let mut a = link(1_076_000);
+    send(&mut a, 1).expect("envoi");
+    assert_eq!(release(&mut a, 0), 0);
+    assert_eq!(release(&mut a, 1), 1);
+    assert_eq!(release(&mut a, 0), 0);
+    send(&mut a, 941).expect("envoi");
+    assert_eq!(release(&mut a, 0), 0);
+    assert_eq!(release(&mut a, 1), 0);
+    assert_eq!(release(&mut a, 2), 134);
+}
+
+#[test]
 fn the_largest_rate_and_jump_release_everything_without_overflow() {
     let mut a = link(u64::MAX);
     send(&mut a, 1_232).expect("envoi");

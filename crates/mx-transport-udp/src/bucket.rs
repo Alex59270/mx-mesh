@@ -23,6 +23,8 @@ pub(crate) struct Bucket {
     remainder: u128,
     /// Instant depuis lequel les octets en attente s'écoulent ; `None` : lien au repos.
     since: Option<Millis>,
+    /// Plus grand temps vu, gardé au repos : un temps qui recule ne compte pas deux fois.
+    latest: Millis,
 }
 
 impl Bucket {
@@ -32,6 +34,7 @@ impl Bucket {
             pending: 0,
             remainder: 0,
             since: None,
+            latest: Millis(0),
         }
     }
 
@@ -40,16 +43,16 @@ impl Bucket {
     }
 
     pub(crate) fn drain(&mut self, now: Millis) -> ReleasedBytes {
+        let now = now.max(self.latest);
+        self.latest = now;
         if self.pending == 0 {
             self.since = None;
             self.remainder = 0;
             return ReleasedBytes(0);
         }
-        let Some(since) = self.since else {
-            self.since = Some(now);
+        let Some(since) = self.since.replace(now) else {
             return ReleasedBytes(0);
         };
-        self.since = Some(since.max(now));
         let elapsed = now.0.saturating_sub(since.0);
         // Au plus (2^64 - 1)^2 plus un reste inférieur à 8 000 : tient dans un u128.
         let units = u128::from(elapsed) * u128::from(self.rate.0.get()) + self.remainder;

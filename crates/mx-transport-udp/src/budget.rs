@@ -1,6 +1,5 @@
 //! Budget mx utile d'un lien : la place d'une trame une fois retirés les en-têtes.
 
-use std::fmt;
 use std::net::IpAddr;
 
 /// MTU d'un lien, en octets, en-têtes IP compris.
@@ -19,25 +18,20 @@ pub struct LinkBudget(pub usize);
 pub const MIN_BUDGET: LinkBudget = LinkBudget(200);
 
 /// Les termes d'un calcul dont le résultat reste sous [`MIN_BUDGET`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "budget mx sous {min} o : MTU {mtu} o - en-têtes de transport {headers} o - chiffrement {encryption} o",
+    min = MIN_BUDGET.0,
+    mtu = .mtu.0,
+    headers = .transport_headers.0,
+    encryption = .encryption_overhead.0
+)]
 #[non_exhaustive]
 pub struct BudgetTooSmall {
     pub mtu: Mtu,
     pub transport_headers: Overhead,
     pub encryption_overhead: Overhead,
 }
-
-impl fmt::Display for BudgetTooSmall {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "budget mx sous {} o : MTU {} o - en-têtes de transport {} o - chiffrement {} o",
-            MIN_BUDGET.0, self.mtu.0, self.transport_headers.0, self.encryption_overhead.0
-        )
-    }
-}
-
-impl std::error::Error for BudgetTooSmall {}
 
 /// En-têtes IP et UDP vers `remote`, sans options ni extensions. Une adresse IPv4 écrite en IPv6
 /// compte comme IPv4.

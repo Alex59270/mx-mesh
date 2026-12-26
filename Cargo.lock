@@ -467,6 +467,7 @@ dependencies = [
  "mx-registry",
  "mx-store-mem",
  "proptest",
+ "thiserror",
 ]
 
 [[package]]
