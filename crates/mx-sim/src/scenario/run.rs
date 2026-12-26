@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use mx_core::{DataClass, EntityName, Millis};
+use mx_core::{DataClass, EntityName, Hlc, Millis, Priority, PublicKey};
 use mx_crdt::{Mutation, MutationError};
 use mx_custody::{RetransmitConfig, RetransmitSeed};
 use mx_engine::EngineConfig;
@@ -9,9 +9,9 @@ use mx_ports::LocalWrite;
 use mx_transport_sim::{Random, SplitMix64};
 
 use super::{global, Event, Label, LinkSpec, RunError, Scenario};
-use crate::convergence::{journal, JournalProbe};
+use crate::convergence::{identical_among, journal, JournalProbe};
 use crate::observe::Mark;
-use crate::{preload, SimError, SimLinkId, Simulation, SimulationSetup, WireCounts};
+use crate::{preload, SimError, SimLinkId, Simulation, SimulationSetup, WireCounts, THEATRE};
 
 /// Mesures d'un nœud, tirées du journal et de la trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,12 +33,13 @@ pub struct Outcome {
     /// événement ; 0 sans événement.
     pub reunion: Millis,
     /// Premier instant de mesure, après le dernier événement, où les journaux et les états
-    /// publiés de tous les nœuds sont égaux, compté depuis la réunion. `None` : pas d'accord à
+    /// publiés des nœuds ni perdus ni révoqués sont égaux, compté depuis la réunion. `None` : pas d'accord à
     /// une sonde avant la fin de la durée.
     pub t_converge: Option<Millis>,
-    /// En fin de durée, tous les journaux contiennent les mêmes opérations.
+    /// En fin de durée, les journaux des nœuds ni perdus ni révoqués contiennent les mêmes
+    /// opérations, hors celles d'un nœud révoqué postérieures à son horizon.
     pub identical_journals: bool,
-    /// En fin de durée, tous les nœuds publient le même état pour chaque entité écrite.
+    /// En fin de durée, ces nœuds publient le même état pour chaque entité écrite.
     pub identical_states: bool,
     pub nodes: Vec<NodeOutcome>,
     /// Compteurs au premier accord (à la sonde près), `None` sans accord : ce que la
@@ -55,7 +56,7 @@ pub struct AtConvergence {
 }
 
 impl Outcome {
-    /// Journaux et états publiés égaux sur tous les nœuds en fin de durée.
+    /// Journaux et états publiés égaux en fin de durée, au sens des deux champs.
     #[must_use]
     pub fn converged(&self) -> bool {
         self.identical_journals && self.identical_states
@@ -75,6 +76,20 @@ enum Step<'a> {
     Cut(usize, SimLinkId),
     Restore(SimLinkId, usize, &'a LinkSpec),
     Write(usize, LocalWrite),
+    Lose(Vec<(usize, SimLinkId)>),
+}
+
+/// Les nœuds entre lesquels la convergence se juge, et les horizons des nœuds révoqués.
+struct Witnesses {
+    nodes: Vec<usize>,
+    horizons: Vec<(PublicKey, Hlc)>,
+    /// Aucun nœud perdu ni révoqué : la sonde qui ne recompare pas des journaux inchangés suffit.
+    everyone: bool,
+}
+
+/// Dernier HLC de la milliseconde `at` de la simulation.
+fn horizon_at(at: Millis) -> Hlc {
+    Hlc::from_raw((global(at).0 << 16) | 0xffff)
 }
 
 fn burst_seed(seed: u64, link: usize, backward: bool) -> u64 {
@@ -102,7 +117,11 @@ impl Scenario {
         config
     }
 
-    fn steps(&self, ids: &[SimLinkId]) -> Result<Vec<(Millis, Step<'_>)>, RunError> {
+    fn steps(
+        &self,
+        sim: &Simulation,
+        ids: &[SimLinkId],
+    ) -> Result<Vec<(Millis, Step<'_>)>, RunError> {
         let mut steps = Vec::new();
         for event in &self.events {
             match event {
@@ -137,6 +156,34 @@ impl Scenario {
                         ));
                     }
                 }
+                Event::Lose { at, node } => {
+                    let links = self
+                        .links
+                        .iter()
+                        .zip(ids)
+                        .enumerate()
+                        .filter(|(_, (spec, _))| spec.a == *node || spec.b == *node)
+                        .map(|(index, (_, id))| (index, *id))
+                        .collect();
+                    steps.push((*at, Step::Lose(links)));
+                }
+                Event::Revoke {
+                    at,
+                    writer,
+                    target,
+                    horizon,
+                } => {
+                    let key = sim.key(*target).ok_or(SimError::NoSuchNode(*target))?;
+                    let (entity, payload) =
+                        mx_registry::revocation(THEATRE, &key, horizon_at(*horizon))
+                            .map_err(SimError::from)?;
+                    let write = LocalWrite {
+                        entity,
+                        priority: Priority::Flash,
+                        payload,
+                    };
+                    steps.push((*at, Step::Write(*writer, write)));
+                }
             }
         }
         steps.sort_by_key(|(at, _)| *at);
@@ -151,6 +198,33 @@ impl Scenario {
                 _ => None,
             })
             .collect()
+    }
+
+    fn witnesses(&self, sim: &Simulation) -> Result<Witnesses, SimError> {
+        let mut excluded = BTreeSet::new();
+        let mut horizons = Vec::new();
+        for event in &self.events {
+            match event {
+                Event::Lose { node, .. } => {
+                    excluded.insert(*node);
+                }
+                Event::Revoke {
+                    target, horizon, ..
+                } => {
+                    excluded.insert(*target);
+                    let key = sim.key(*target).ok_or(SimError::NoSuchNode(*target))?;
+                    horizons.push((key, horizon_at(*horizon)));
+                }
+                _ => {}
+            }
+        }
+        Ok(Witnesses {
+            nodes: (0..self.nodes.len())
+                .filter(|node| !excluded.contains(node))
+                .collect(),
+            horizons,
+            everyone: excluded.is_empty(),
+        })
     }
 
     /// Exécute le scénario pour `seed` : clés, aléa de la perte et rafales en dérivent, rien
@@ -225,7 +299,9 @@ impl Scenario {
                 }
             });
         }
-        let steps = self.steps(&ids)?;
+        let steps = self.steps(&sim, &ids)?;
+        let witnesses = self.witnesses(&sim)?;
+        let mut down = BTreeSet::new();
         let mut last = origin;
         let mut reunion = None;
         for (at, step) in steps {
@@ -233,10 +309,20 @@ impl Scenario {
             last = at;
             match step {
                 Step::Cut(link, id) => {
+                    down.insert(link);
                     sim.mark(Mark::Cut { link });
                     sim.disconnect_link(id)?;
                 }
+                Step::Lose(links) => {
+                    for (link, id) in links {
+                        if down.insert(link) {
+                            sim.mark(Mark::Cut { link });
+                            sim.disconnect_link(id)?;
+                        }
+                    }
+                }
                 Step::Restore(id, link, spec) => {
+                    down.remove(&link);
                     sim.mark(Mark::Restore { link });
                     reunion = Some(at);
                     sim.reconnect_link_with_profiles(
@@ -266,7 +352,7 @@ impl Scenario {
         for round in 0..=remaining / self.probe.0 {
             let at = Millis(last.0.saturating_add(round.saturating_mul(self.probe.0)));
             sim.run_until(global(at))?;
-            let (journals, states) = agreement(&mut probe, &sim, &entities)?;
+            let (journals, states) = agreement(&mut probe, &sim, &entities, &witnesses)?;
             if journals && states {
                 t_converge = Some(Millis(at.0.saturating_sub(reunion.0)));
                 at_convergence = Some(self.snapshot(&sim)?);
@@ -277,7 +363,8 @@ impl Scenario {
             }
         }
         sim.run_until(global(settled))?;
-        let (identical_journals, identical_states) = agreement(&mut probe, &sim, &entities)?;
+        let (identical_journals, identical_states) =
+            agreement(&mut probe, &sim, &entities, &witnesses)?;
         let nodes = self.node_outcomes(&sim)?;
         Ok(Run {
             outcome: Outcome {
@@ -320,11 +407,20 @@ fn agreement(
     probe: &mut JournalProbe,
     sim: &Simulation,
     entities: &BTreeSet<EntityName>,
+    witnesses: &Witnesses,
 ) -> Result<(bool, bool), SimError> {
-    let journals = probe.identical(sim)?;
+    let journals = if witnesses.everyone {
+        probe.identical(sim)?
+    } else {
+        identical_among(sim, &witnesses.nodes, &witnesses.horizons)?
+    };
     let states = entities.iter().all(|entity| {
-        let reference = sim.published_state(0, entity);
-        (1..sim.nodes.len()).all(|node| sim.published_state(node, entity) == reference)
+        let mut published = witnesses
+            .nodes
+            .iter()
+            .map(|&node| sim.published_state(node, entity));
+        let reference = published.next();
+        published.all(|state| Some(state) == reference)
     });
     Ok((journals, states))
 }

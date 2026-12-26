@@ -1,6 +1,6 @@
 //! Sonde d'égalité des journaux des nœuds d'une simulation.
 
-use mx_core::Priority;
+use mx_core::{Hlc, Priority, PublicKey};
 use mx_engine::EngineError;
 use mx_ports::{Store, StoreError, SyncDigest, SyncKey, SyncRange};
 use mx_store_mem::MemStore;
@@ -54,6 +54,39 @@ impl JournalProbe {
         }
         journal(sim, node)
     }
+}
+
+/// Comme [`JournalProbe::identical`], entre les seuls nœuds `witnesses` et sans les opérations
+/// d'un auteur de `horizons` postérieures à son horizon. Tout est recopié à chaque appel.
+pub(crate) fn identical_among(
+    sim: &Simulation,
+    witnesses: &[usize],
+    horizons: &[(PublicKey, Hlc)],
+) -> Result<bool, SimError> {
+    let mut reference = None;
+    for &node in witnesses {
+        let held = store(sim, node)?;
+        let mut keys = journal(sim, node)?;
+        let mut failure = None;
+        keys.retain(|key| match held.get(&key.id) {
+            Ok(op) => !op.is_some_and(|op| {
+                horizons
+                    .iter()
+                    .any(|&(author, horizon)| op.op().author() == author && key.hlc > horizon)
+            }),
+            Err(error) => {
+                failure = Some(error);
+                true
+            }
+        });
+        if let Some(error) = failure {
+            return Err(store_error(error));
+        }
+        if reference.get_or_insert_with(|| keys.clone()) != &keys {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Copie des clés du journal, dans l'ordre `(hlc, id)` du `Store` : égales d'un nœud à l'autre
