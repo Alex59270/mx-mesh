@@ -6,8 +6,8 @@ publish = false
 description = "Mesure du tas du moteur en profil de classe 0 (#241) ; hors workspace, seul porteur d'unsafe"
 
 # Hors du workspace du dépôt (comme `fuzz/`) : `unsafe_code = "forbid"` y interdit tout
-# `GlobalAlloc`. Ce crate est le seul à en porter un ; il ne touche pas au cœur et ne fait pas
-# partie de `scripts/ci.sh`. Voir `scripts/mesures-classe0.sh`.
+# `GlobalAlloc`. Ce crate est le seul à en porter un ; il ne touche pas au cœur. `scripts/ci.sh` le
+# vérifie et lance ses tests, pas ses mesures, voir `scripts/mesures-classe0.sh`.
 [workspace]
 
 [dependencies]

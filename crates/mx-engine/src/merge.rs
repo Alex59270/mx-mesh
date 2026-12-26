@@ -1,4 +1,4 @@
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, LinkedList};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
@@ -628,11 +628,13 @@ fn rebuild_state<S: Store, A: AccessPolicy>(
     access: Option<&A>,
     entity: &EntityName,
 ) -> Result<EntityState, EngineError> {
-    let mut held = Vec::new();
+    // Une liste chaînée : un tableau demanderait un bloc contigu à la taille de l'historique,
+    // à côté de l'ancien pendant qu'il grandit.
+    let mut held = LinkedList::new();
     for id in store.entity_ops(entity)? {
         let Some(op) = store.get(&id)? else { continue };
         if is_op_allowed(registry, access, &op) {
-            held.push(op);
+            held.push_back(op);
         }
     }
     Ok(EntityState::rebuild(
@@ -646,8 +648,14 @@ fn rebuild_state<S: Store, A: AccessPolicy>(
 mod tests {
     use super::*;
     use alloc::format;
-    use mx_ports::AllowAll;
+    use alloc::vec;
+    use core::cell::Cell;
+    use mx_core::{Attestation, Operation, Priority, Signature};
+    use mx_crdt::Mutation;
+    use mx_crypto::{seal_verified, Ed25519Signer};
+    use mx_ports::{AllowAll, Inserted, Signer, SyncKey};
     use mx_store_mem::MemStore;
+    use proptest::prelude::*;
 
     #[test]
     fn snapshot_digest_uses_fnv1a_64() {
@@ -776,5 +784,240 @@ mod tests {
             .expect("load");
         assert_eq!(merged.evicted_digests.len(), 4);
         assert!(!merged.evicted_digests.contains_key(&entities[0]));
+    }
+
+    const ENTITIES: [&str; 5] = [
+        "/t1/c42/state/track/0001",
+        "/t1/c42/state/set-tags/0001",
+        "/t1/c42/state/map-meta/0001",
+        "/t1/c42/state/mapset-groups/0001",
+        "/t1/c42/obs/pos/0001",
+    ];
+
+    /// Registre qui enrôle les deux auteurs des opérations.
+    fn registry_with_authors() -> (Registry, [PublicKey; 2]) {
+        let admin = Ed25519Signer::from_seed([1; 32]);
+        let authors = [[2; 32], [3; 32]].map(|seed| Ed25519Signer::from_seed(seed).public_key());
+        let mut registry = Registry::new("t1", [admin.public_key()]).expect("théâtre");
+        for (rank, author) in (1_u64..).zip(&authors) {
+            let (entity, payload) = mx_registry::enrolment("t1", author).expect("enrôlement");
+            let op = Operation::new(
+                entity,
+                Vec::new(),
+                Hlc::from_raw(rank),
+                admin.public_key(),
+                Priority::Flash,
+                payload,
+            )
+            .expect("state sans parent");
+            let (_, verified) = seal_verified(op, &admin).expect("signature");
+            registry.admit(&verified).expect("admission");
+        }
+        (registry, authors)
+    }
+
+    fn mutation(entity: &EntityName, choice: u8) -> Vec<u8> {
+        let key = vec![choice & 1];
+        let element = vec![(choice >> 1) & 1];
+        let kind = entity.as_str().split('/').nth(4).expect("type");
+        let mutation = match (kind, choice >> 2) {
+            _ if entity.class() == DataClass::Obs => return vec![choice],
+            (_, 0) => Mutation::NoOp,
+            ("set-tags", 1) => Mutation::Remove(element),
+            ("set-tags", _) => Mutation::Add(element),
+            ("map-meta", 1) => Mutation::RemoveKey { key },
+            ("map-meta", _) => Mutation::Put {
+                key,
+                value: element,
+            },
+            ("mapset-groups", 1) => Mutation::RemoveKey { key },
+            ("mapset-groups", 2) => Mutation::DropFrom { key, element },
+            ("mapset-groups", _) => Mutation::AddTo { key, element },
+            _ => Mutation::Set(vec![choice]),
+        };
+        mutation.encode().expect("encodable")
+    }
+
+    /// Ce que tire proptest pour une opération : auteur, mutation, parents parmi les
+    /// précédentes, identifiant (qui fixe l'ordre de lecture) et filtrage.
+    #[derive(Debug, Clone)]
+    struct Draft {
+        author: bool,
+        choice: u8,
+        parents: Vec<proptest::sample::Index>,
+        id: [u8; 8],
+        excluded: bool,
+    }
+
+    fn draft() -> impl Strategy<Value = Draft> {
+        (
+            any::<bool>(),
+            0_u8..16,
+            proptest::collection::vec(any::<proptest::sample::Index>(), 0..=3),
+            any::<[u8; 8]>(),
+            proptest::bool::weighted(0.25),
+        )
+            .prop_map(|(author, choice, parents, id, excluded)| Draft {
+                author,
+                choice,
+                parents,
+                id,
+                excluded,
+            })
+    }
+
+    /// Refuse les écritures aux horodatages listés.
+    struct Refuse(BTreeSet<Hlc>);
+
+    impl AccessPolicy for Refuse {
+        fn can_write(&self, _: &PublicKey, _: &EntityName, hlc: Hlc) -> bool {
+            !self.0.contains(&hlc)
+        }
+    }
+
+    /// Opérations de `drafts` dans un ordre causal, et les horodatages à refuser.
+    fn history(
+        entity: &EntityName,
+        authors: [PublicKey; 2],
+        drafts: &[Draft],
+    ) -> (Vec<VerifiedOp>, Refuse) {
+        let mut ops: Vec<VerifiedOp> = Vec::new();
+        let mut refused = BTreeSet::new();
+        for (rank, draft) in (0_u8..).zip(drafts) {
+            let parents: BTreeSet<OpId> = draft
+                .parents
+                .iter()
+                .filter(|_| entity.class() == DataClass::State && !ops.is_empty())
+                .map(|index| ops[index.index(ops.len())].id())
+                .collect();
+            let hlc = Hlc::from_raw(100 + u64::from(rank));
+            let op = Operation::new(
+                entity.clone(),
+                parents.into_iter().collect(),
+                hlc,
+                authors[usize::from(draft.author)],
+                Priority::Routine,
+                mutation(entity, draft.choice),
+            )
+            .expect("opération");
+            let mut id = [rank; 32];
+            id[..8].copy_from_slice(&draft.id);
+            ops.push(VerifiedOp::assume_verified(
+                OpId(id),
+                op,
+                Attestation::Unit(Signature([0; 64])),
+            ));
+            if draft.excluded {
+                refused.insert(hlc);
+            }
+        }
+        (ops, Refuse(refused))
+    }
+
+    proptest! {
+        #[test]
+        fn rebuild_state_equals_the_state_built_from_one_slice_of_allowed_ops(
+            which in 0..ENTITIES.len(),
+            drafts in proptest::collection::vec(draft(), 0..24),
+        ) {
+            let (registry, authors) = registry_with_authors();
+            let entity: EntityName = ENTITIES[which].parse().expect("nom");
+            let (ops, refused) = history(&entity, authors, &drafts);
+            let mut store = MemStore::new();
+            for op in &ops {
+                store.insert(op.clone()).expect("insertion");
+            }
+
+            // Ancienne construction : toutes les opérations gardées dans un seul tableau. Le
+            // journal ne garde qu'une `obs` par entité.
+            let kept: BTreeSet<OpId> = store.entity_ops(&entity).expect("identifiants").into_iter().collect();
+            let held: Vec<&VerifiedOp> = ops
+                .iter()
+                .filter(|op| kept.contains(&op.id()) && !refused.0.contains(&op.op().hlc()))
+                .collect();
+            let expected = EntityState::rebuild(
+                &entity,
+                held.iter().copied().map(Entry::of),
+                &JournalCausality(&store),
+            )
+            .expect("référence");
+
+            let actual = rebuild_state(&store, &registry, Some(&refused), &entity).expect("état");
+            prop_assert_eq!(actual, expected);
+        }
+    }
+
+    /// Journal qui compte les lectures d'opérations.
+    #[derive(Default)]
+    struct CountingStore {
+        inner: MemStore,
+        reads: Cell<usize>,
+    }
+
+    impl Store for CountingStore {
+        fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+            self.inner.insert(op)
+        }
+        fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+            self.reads.set(self.reads.get() + 1);
+            self.inner.get(id)
+        }
+        fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+            self.inner.heads(entity)
+        }
+        fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+            self.inner.latest_obs(entity)
+        }
+        fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+            self.inner.missing_parents()
+        }
+        fn sync_keys(
+            &self,
+            after: Option<&SyncKey>,
+            limit: usize,
+        ) -> Result<Vec<SyncKey>, StoreError> {
+            self.inner.sync_keys(after, limit)
+        }
+        fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+            self.inner.entity_ops(entity)
+        }
+    }
+
+    #[test]
+    fn rebuild_state_reads_the_journal_twice_per_operation_of_a_chain() {
+        let (registry, [author, _]) = registry_with_authors();
+        let entity: EntityName = ENTITIES[0].parse().expect("nom");
+        for ops in [1_u64, 20, 200] {
+            let mut store = CountingStore::default();
+            let mut parents = Vec::new();
+            for rank in 0..ops {
+                let op = Operation::new(
+                    entity.clone(),
+                    parents,
+                    Hlc::from_raw(100 + rank),
+                    author,
+                    Priority::Routine,
+                    Mutation::Set(rank.to_be_bytes().to_vec())
+                        .encode()
+                        .expect("encodable"),
+                )
+                .expect("opération");
+                let mut id = [0; 32];
+                id[..8].copy_from_slice(&rank.to_be_bytes());
+                parents = vec![OpId(id)];
+                store
+                    .insert(VerifiedOp::assume_verified(
+                        OpId(id),
+                        op,
+                        Attestation::Unit(Signature([0; 64])),
+                    ))
+                    .expect("insertion");
+            }
+
+            rebuild_state(&store, &registry, Some(&AllowAll), &entity).expect("état");
+            // Une lecture pour charger l'opération, une pour ses parents à la fusion.
+            let expected = usize::try_from(2 * ops).expect("petit");
+            assert_eq!(store.reads.get(), expected, "N={ops}");
+        }
     }
 }
