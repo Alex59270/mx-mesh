@@ -7,7 +7,9 @@
 #     target/mcu-src/<12 caractères> et mesuré avec ce script-ci),
 #   MX_CASES (ex. "8x20 12x20 13x20 64x1 64x20 256x2 256x20"), MX_SEED (1),
 #   MX_HEAP_BYTES (229376), MX_RENODE_IMAGE (antmicro/renode:latest),
-#   MX_RENODE_BIN (vide : Docker ; sinon Renode de l'hôte, hors Docker, POSIX seulement).
+#   MX_RENODE_BIN (vide : Docker ; sinon Renode de l'hôte, hors Docker, POSIX seulement),
+#   MX_SANS (vide ; ligne de base seulement : "sha2", "icf" ou "sha2,icf" retire ces réglages),
+#   CARGO_TARGET_DIR (dossier de construction de mcu-gen et du firmware).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
@@ -32,7 +34,24 @@ seed="${MX_SEED:-1}"
 heap_bytes="${MX_HEAP_BYTES:-229376}"
 renode_image="${MX_RENODE_IMAGE:-antmicro/renode:latest}"
 renode_bin="${MX_RENODE_BIN:-}"
+sans="${MX_SANS:-}"
 cases="${MX_CASES:-8x20 11x20 12x20 13x20 64x1 64x20 256x1 256x20}"
+
+host_target="$root/tools/mesure-mcu/target"
+fw_target="$root/tools/mesure-mcu/firmware/target"
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    mkdir -p "$CARGO_TARGET_DIR"
+    CARGO_TARGET_DIR="$(cd "$CARGO_TARGET_DIR" && pwd)"
+    host_target="$CARGO_TARGET_DIR"
+    fw_target="$CARGO_TARGET_DIR"
+fi
+
+# Un commit antérieur aux réglages (MX_SHA) n'a rien à contrôler.
+controle=true
+if [ -n "${MX_COMMIT:-}" ] && ! grep -q MX_SANS tools/mesure-mcu/firmware/build.rs; then
+    controle=false
+    sans="sans objet (commit antérieur aux réglages)"
+fi
 
 mkdir -p "$out"
 out_abs="$(cd "$out" && pwd)"
@@ -52,14 +71,14 @@ docker_path() {
 
 echo "==> Construction de mcu-gen (hôte)"
 cargo build --release -q --manifest-path tools/mesure-mcu/Cargo.toml -p mcu-gen
-mcu_gen="$root/tools/mesure-mcu/target/release/mcu-gen"
+mcu_gen="$host_target/release/mcu-gen"
 if $windows && [ -x "${mcu_gen}.exe" ]; then
     mcu_gen="${mcu_gen}.exe"
 fi
 
 {
     echo "## Mesure classe 0 sur émulateur Renode nRF52840 (Cortex-M4F, 1 Mo Flash, 256 Ko RAM)"
-    echo "seed=$seed heap_bytes=$heap_bytes image=${renode_bin:-$renode_image} commit=${MX_COMMIT:-arbre courant}"
+    echo "seed=$seed heap_bytes=$heap_bytes image=${renode_bin:-$renode_image} commit=${MX_COMMIT:-arbre courant} sans=$sans"
     echo ""
 } > "$summary"
 
@@ -81,8 +100,13 @@ for case_spec in $cases; do
     } >> "$summary"
 
     build_log="$case_dir/build.log"
-    if ! MX_CORPUS_PATH="$corpus_path" MX_HEAP_BYTES="$heap_bytes" \
-        cargo build --release --manifest-path tools/mesure-mcu/firmware/Cargo.toml --target thumbv7em-none-eabihf >"$build_log" 2>&1; then
+    # Construit depuis le dossier du firmware : Cargo ne lit sa configuration que là.
+    if ! (
+        cd tools/mesure-mcu/firmware
+        case ",$sans," in *,sha2,*) export RUSTFLAGS="" ;; esac
+        MX_CORPUS_PATH="$corpus_path" MX_HEAP_BYTES="$heap_bytes" \
+            cargo build --release --target thumbv7em-none-eabihf
+    ) >"$build_log" 2>&1; then
         if grep -qE "region .FLASH.:? overflowed" "$build_log"; then
             overflow="$(sed -n "s/.*region .FLASH.:\{0,1\} overflowed by \([0-9]*\) bytes.*/\1/p" "$build_log" | head -n 1)"
             msg="RESULT status=flash_overflow entities=$entities ops=$ops seed=$seed corpus_flash_bytes=$corpus_len overflow_bytes=${overflow:-unknown}"
@@ -95,9 +119,15 @@ for case_spec in $cases; do
         exit 1
     fi
 
-    elf_src="$root/tools/mesure-mcu/firmware/target/thumbv7em-none-eabihf/release/mesure-mcu-firmware"
+    elf_src="$fw_target/thumbv7em-none-eabihf/release/mesure-mcu-firmware"
     elf_dst="$case_dir/firmware.elf"
     cp "$elf_src" "$elf_dst"
+
+    if $controle; then
+        reglages="$("$mcu_gen" elf-reglages --elf "$elf_dst" --sans "$sans")"
+        echo "    $reglages"
+        echo "$reglages" >> "$summary"
+    fi
 
     elf_out="$("$mcu_gen" elf-size --elf "$elf_dst")"
     echo "    $elf_out"
