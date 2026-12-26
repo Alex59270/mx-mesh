@@ -3204,9 +3204,9 @@ Tokens, par modèle (sessions de cette machine seulement) :
 Limites : pas de workers d'autres fournisseurs ni d'autres machines ; 185 PR sur 207 sans jalon,
 donc pas de découpage fiable par tranche ; coût par issue non mesuré (voir `--branches`).
 
-## Pré-T6b : sortie moteur, contre-pression par crédit et scénarios revue externe (D-193, 2026-12-25)
+## Pré-T6b : sortie moteur, contre-pression par crédit et scénarios revue externe (D-193, 2026-12-26)
 
-Rejeu (profil `--release`, commit `639151f`) :
+Rejeu (profil `--release`, commit `2d12385`) :
 
 ```sh
 cargo run --release -p mx-sim --example mesures_backpressure
@@ -3215,24 +3215,24 @@ cargo run --release -p mx-sim --example mesures_backpressure
 ### 1. Délai `Flash` sous saturation (`9,6 kbit/s`, file `4 096 o`, `Routine` + `obs` 10 Hz)
 
 Deux nœuds reliés à `9,6 kbit/s` (latence `20 ms`, perte `0 %`, file de service `4 096 o`),
-400 écritures `state` `Routine` préchargées + `obs` `Routine` à 10 Hz pendant 30 s + 15 alertes
-`Flash` (toutes les 2 s).
+400 écritures `state` `Routine` préchargées + `obs` `Routine` à 10 Hz pendant 30 s (300 par
+graine) + 15 alertes `Flash` (toutes les 2 s), suivis de la vidange complète (`run_until_idle`).
 
 | Configuration | Graines | `Flash` manquées | Délai `Flash` p50 | Délai `Flash` p99 | Max | Drops file | `obs` coalescées |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Ligne de base (`link_credit_frames = None`) | 6 | 84 / 84 | — | — | — | 2 640 | 17,0 % (1 494 / 1 800 livrées) |
-| Crédit par défaut (`Some(4)` = 800 o en vol) | 12 | 0 / 180 | 599 ms | 662 ms | 662 ms | 0 | 100,0 % |
+| Ligne de base (`link_credit_frames = None`) | 6 | 84 / 90 | 134 ms (6/90 reçues) | 134 ms | 134 ms | 2 640 | 16,6 % (1 500 / 1 800 livrées) |
+| Crédit par défaut (`Some(4)` = 800 o en vol) | 12 | 0 / 180 | 600 ms | 650 ms | 650 ms | 0 | 99,6 % (12 / 3 600 livrées) |
 
 ### 2. Rejeu S1, S2 et les 5 scénarios `revue-externe`
 
 | Scénario | Graines convergées | `t_converge` médiane | `t_converge` p99 | `bytes_tx` médiane | Drops |
 |---|---:|---:|---:|---:|---:|
-| `S1-partition-10m-1kbps` | 12 / 12 | 213 000 ms | 222 000 ms | 157 365 o | 0 |
+| `S1-partition-10m-1kbps` | 12 / 12 | 212 000 ms | 222 000 ms | 157 245 o | 0 |
 | `S2-perte-30pct-burst` | 12 / 12 | 517 000 ms | 879 000 ms | 484 828 o | 0 |
-| `revue-externe/1-concurrent-writes` | 3 / 3 | 616 000 ms | 616 000 ms | 281 491 o | 0 |
+| `revue-externe/1-concurrent-writes` | 3 / 3 | 623 000 ms | 623 000 ms | 284 678 o | 0 |
 | `revue-externe/2-flapping-asymmetric` | 3 / 3 | 57 000 ms | 57 000 ms | 109 210 o | 0 |
 | `revue-externe/3-loop-star-5nodes` | 3 / 3 | 0 ms | 0 ms | 178 358 o | 0 |
-| `revue-externe/4-clock-jump-and-sleep` | 3 / 3 | 211 000 ms | 211 000 ms | 62 348 o | 0 |
+| `revue-externe/4-clock-jump-and-sleep` | 3 / 3 | 211 000 ms | 211 000 ms | 62 536 o | 0 |
 | `revue-externe/5-fast-tick-host` (`break-5`) | 3 / 3 | 374 000 ms | 374 000 ms | 270 633 o | 0 |
 
 Limites : simulation déterministe (`mx-sim`) sans pile réseau réelle ; la contre-pression par

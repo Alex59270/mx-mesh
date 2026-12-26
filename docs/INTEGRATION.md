@@ -148,16 +148,16 @@ est **hors périmètre v1** (un profil minimal `obs`-only sans `alloc` reste env
 | `link_credit_frames` | `Some(4)` | `Some(4)` |
 
 - **Sortie d'écriture locale et contre-pression par crédit (`Event::LinkReady`, D-193)** :
-  `Event::LocalWrite` en `Flash` ou `Immediate` vide aussitôt les liens prêts dans la même sortie
-  `Output` sans attendre de `Tick`. En `Routine`, il n'émet pas immédiatement mais arme une
-  échéance `routine_flush_delay` (100 ms par défaut) annoncée par `Engine::next_deadline` et
-  recalée par `confirm_wall_clock`, afin de préserver les trames composites et la coalescence
-  `obs`. Sur chaque lien, `link_credit_frames` (`Some(4)` par défaut, surchargeable par
-  `Engine::set_link_credit_frames`) plafonne les octets en vol à `n × budget` ; le transport
-  signale la fin de sérialisation ou de transmission par `Event::LinkReady { link, bytes, now }`,
-  qui recharge le crédit et libère les trames suivantes depuis `LinkScheduler` (où `Flash` passe
-  devant `Routine` et les `obs` continuent de se fusionner). Un transport sans `LinkReady` règle
-  `link_credit_frames = None`.
+  `Event::LocalWrite` en `Flash` ou `Immediate` déclenche un vidage immédiat des liens prêts dans
+  la même sortie `Output`, dans la limite du crédit disponible. En `Routine`, il n'émet pas
+  immédiatement mais arme une échéance `routine_flush_delay` (100 ms par défaut) annoncée par
+  `Engine::next_deadline` et recalée par `confirm_wall_clock`, afin de préserver les trames
+  composites et la coalescence `obs`. Sur chaque lien, `link_credit_frames` (`Some(4)` par défaut,
+  surchargeable par `Engine::set_link_credit_frames`) plafonne les octets en vol à `n × budget` ;
+  le transport signale la fin de sérialisation ou de transmission par `Event::LinkReady { link,
+  bytes: ReleasedBytes, now }`, qui recharge le crédit et libère les trames suivantes depuis
+  `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
+  place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
 - `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
   signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
