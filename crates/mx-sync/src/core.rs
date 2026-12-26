@@ -20,6 +20,9 @@ const ID_RESERVE: usize = 80;
 /// la placent à moins d'un seizième de l'écart entre la première clé et le plus grand HLC.
 const EXTENT_REFINEMENTS: u32 = 4;
 
+/// Sondes qui suffisent à trouver un exposant parmi les 65 qui vont de 0 à `u64::BITS`.
+const EXPONENT_PROBES: u32 = 7;
+
 /// Place qu'un découpage laisse libre dans la trame, quand il le peut, pour qu'une part assez
 /// petite parte en liste au lieu de son empreinte : celle de deux identifiants.
 const SPLIT_LIST_ROOM: usize = 2 * ID_BYTES;
@@ -574,7 +577,10 @@ impl Responder<'_> {
         let base = first.hlc.to_raw();
         // Plus petit exposant tel qu'aucune clé n'a un HLC d'au moins `base + 2^exposant`.
         let (mut low, mut high) = (0_u32, u64::BITS);
-        while low < high {
+        for _ in 0..EXPONENT_PROBES {
+            if low >= high {
+                break;
+            }
             let middle = low.midpoint(high);
             let reached = match 1_u64
                 .checked_shl(middle)
