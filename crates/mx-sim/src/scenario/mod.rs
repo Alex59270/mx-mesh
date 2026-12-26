@@ -34,6 +34,10 @@
 //! a = "a"
 //! b = "b"
 //! latency_ms = 20
+//! channel = "radio"          # facultatif : les liens de même nom de canal n'émettent qu'une
+//!                            # trame à la fois à eux tous, chaque nœud à son tour ; sans lui,
+//!                            # chaque sens a son débit. `rate_bps` exigé des deux sens,
+//!                            # `cross_traffic` refusé
 //! loss_permille = 0          # perte de Bernoulli, les deux sens
 //! forward = { rate_bps = 1000, queue_o = 4096, windows = [{ start_ms = 0, end_ms = 600_000 }] }
 //! # burst = { mean_good_ms, mean_bad_ms, loss_good_permille, loss_bad_permille } remplace
@@ -60,7 +64,8 @@ use mx_core::{DataClass, EntityName, Millis, Priority, UnixMillis};
 use mx_custody::{GuardFactor, RetransmitConfig};
 use mx_engine::{EngineConfig, FrameBudget};
 use mx_transport_sim::{
-    CrossTraffic, GilbertElliott, LinkParams, LinkProfile, Permille, ProfileError, Window,
+    ChannelError, CrossTraffic, GilbertElliott, LinkParams, LinkProfile, Permille, ProfileError,
+    Window,
 };
 
 use crate::clock::NodeClock;
@@ -155,6 +160,7 @@ struct LinkSpec {
     name: Label,
     a: usize,
     b: usize,
+    channel: Option<Label>,
     params: LinkParams,
     forward: DirectionSpec,
     backward: DirectionSpec,
@@ -454,16 +460,34 @@ fn link(
     if a == b {
         return Err(ScenarioError::SelfLink { field: field("b") });
     }
+    let params = LinkParams {
+        latency: within(raw.latency_ms, duration, field("latency_ms"))?,
+        loss: permille(raw.loss_permille, field("loss_permille"))?,
+    };
+    let forward = direction(&raw.forward, index, "forward", duration)?;
+    let backward = direction(&raw.backward, index, "backward", duration)?;
+    if raw.channel.is_some() {
+        for (part, held) in [("forward", &forward), ("backward", &backward)] {
+            held.base
+                .check_shared()
+                .map_err(|source| ScenarioError::Channel {
+                    field: field(match source {
+                        ChannelError::CrossTraffic => "cross_traffic",
+                        _ => "rate_bps",
+                    })
+                    .within(part),
+                    source,
+                })?;
+        }
+    }
     Ok(LinkSpec {
         name: Label::new(&raw.name),
         a,
         b,
-        params: LinkParams {
-            latency: within(raw.latency_ms, duration, field("latency_ms"))?,
-            loss: permille(raw.loss_permille, field("loss_permille"))?,
-        },
-        forward: direction(&raw.forward, index, "forward", duration)?,
-        backward: direction(&raw.backward, index, "backward", duration)?,
+        channel: raw.channel.as_deref().map(Label::new),
+        params,
+        forward,
+        backward,
     })
 }
 

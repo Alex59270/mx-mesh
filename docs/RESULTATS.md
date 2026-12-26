@@ -3870,3 +3870,35 @@ for sha in 3f65b61 ed6bc15; do
 done
 ```
 
+
+## Canal radio partagé : S2 avec garde `k = 2` à 9,6 kbit/s (#484, D-206, 2026-12-26)
+
+Même scénario, mêmes graines 1 à 30 (`mx-sim`, temps simulé). Liens séparés : les 4 liens ont
+chacun 2 sens indépendants à 9,6 kbit/s (`S2-garde-k2-9k6-burst`). Canal partagé : ils se
+partagent un canal à 9,6 kbit/s au tourniquet par nœud (`S2-garde-k2-9k6-burst-canal`). p99 sur
+30 graines = maximum. `t_converge` se compte depuis le rétablissement à 300 s. Mesure
+d'acceptation, pas une campagne (D-201).
+
+| métrique, médiane / p99 | liens séparés | canal partagé |
+|---|---:|---:|
+| graines convergées | 30/30 | 30/30 |
+| `t_converge` (s) | 78 / 803 | 155 / 506 |
+| octets émis en 1 800 s | 170 793 / 199 310 | 187 168 / 229 549 |
+| trames émises | 2 715 / 2 986 | 2 827 / 3 331 |
+| trames refusées par une file | 0 / 0 | 0 / 0 |
+| passages à « sécurisé », tous nœuds | 62 / 62 | 62 / 62 |
+
+```sh
+cargo run --release -p mx-sim --example mesures_canal
+```
+
+Limites :
+
+- **Les chiffres du canal partagé sont pessimistes** : sans diffusion radio, une même information
+  envoyée sur 3 liens occupe 3 fois le canal.
+- Ni collisions, ni préambule, ni en-têtes de la couche radio.
+- Le partage change l'instant des émissions, donc les trames que les rafales de perte touchent :
+  les deux colonnes ne se comparent pas graine à graine. La baisse du p99 de `t_converge` n'a pas
+  été expliquée.
+- Occupation moyenne du canal : environ 9 % sur la durée (calculé : médiane des octets × 8 /
+  9 600 / 1 800 s).

@@ -5233,3 +5233,29 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   Le chiffrement mx laisse environ 204 o en Noise ou AES-GCM, mais 191 o en XChaCha20, que D-198
   refuse (calculé sur D-134). Le quota est appliqué par Meshtastic : pas de *duty-cycle* dans le
   cœur (D-163).
+
+## D-206 : canal radio partagé simulé : tourniquet par nœud, sans diffusion
+
+- **Statut** : acceptée (2026-12-26, question remontée par `#484`, choix de l'utilisateur) ; sur le
+  canal de D-205
+- **Contexte** : D-201 et D-205 demandent un canal à l'alternat sans dire qui émet quand il se
+  libère. Une file unique dans l'ordre de soumission et une alternance par trame donnent des
+  instants d'émission, donc des pertes en rafales et des mesures, différents.
+- **Décision** :
+  - **tourniquet par nœud**, une trame à la fois, arbitré à la libération du canal, sans aléa.
+    Le suivant est le nœud d'indice le plus petit au-dessus du dernier à avoir émis, sinon le
+    plus petit ; au départ, le plus petit. Un nœud à plusieurs liens a un seul tour et émet sa
+    trame soumise en premier ;
+  - **pas de diffusion** : une même information envoyée sur trois liens occupe trois fois le
+    canal ;
+  - file, pertes et fenêtres restent propres à chaque sens de lien, et la durée suit le débit du
+    sens. Une trame perdue occupe le canal. Un sens sans débit est refusé sur un canal ;
+  - un lien coupé abandonne ses trames en attente ; celle à l'antenne occupe le canal jusqu'à sa
+    fin.
+- **Alternatives écartées** : tirage à graine entre les nœuds en attente (résultats plus
+  dispersés, un générateur de plus) ; file unique dans l'ordre de soumission (la rafale d'un nœud
+  retarde le `Flash` d'un autre) ; collisions CSMA ; diffusion radio, à étudier avec les profils
+  Meshtastic (`#485`).
+- **Conséquences** : les mesures sur canal partagé sont pessimistes pour un nœud à plusieurs
+  voisins. La charge concurrente (`cross_traffic`) n'est pas simulée sur un canal : elle y est
+  refusée.

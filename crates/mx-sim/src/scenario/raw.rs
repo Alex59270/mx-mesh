@@ -96,6 +96,7 @@ pub(super) struct RawLink {
     pub(super) a: String,
     pub(super) b: String,
     pub(super) latency_ms: u64,
+    pub(super) channel: Option<String>,
     #[serde(default)]
     pub(super) loss_permille: u16,
     #[serde(default)]
