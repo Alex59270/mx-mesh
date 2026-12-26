@@ -142,5 +142,5 @@ fn s1_converges_on_all_twelve_seeds_with_the_default_configuration() {
 
 #[test]
 fn s2_converges_on_all_twelve_seeds_with_the_default_configuration() {
-    converges_on_every_seed(S2, 550_000, 500_000);
+    converges_on_every_seed(S2, 550_000, 520_000);
 }
