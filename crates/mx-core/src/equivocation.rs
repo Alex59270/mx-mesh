@@ -118,7 +118,8 @@ impl EquivocationProof {
     ///
     /// # Errors
     ///
-    /// [`EquivocationError::Codec`] pour des octets non canoniques, en trop ou mal formés,
+    /// [`EquivocationError::Codec`] pour des octets non canoniques, en trop, mal formés ou
+    /// emboîtés au-delà de cinq conteneurs,
     /// une entrée qui n'est pas une enveloppe valide, ou une entrée de forme 1 (lot entier)
     /// alors qu'une attestation est de forme 0 ou 2.
     pub fn decode(bytes: &[u8]) -> Result<Self, EquivocationError> {

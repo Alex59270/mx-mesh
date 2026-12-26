@@ -72,7 +72,8 @@ impl Mutation {
     ///
     /// # Errors
     ///
-    /// [`MutationError::Codec`] si le contenu n'est pas du CBOR canonique ;
+    /// [`MutationError::Codec`] si le contenu n'est pas du CBOR canonique, ou emboîte un
+    /// conteneur dans le tableau de la mutation ;
     /// [`MutationError::UnknownTag`] pour une étiquette inconnue ;
     /// [`MutationError::Shape`] pour toute autre forme.
     pub fn decode(bytes: &[u8]) -> Result<Self, MutationError> {

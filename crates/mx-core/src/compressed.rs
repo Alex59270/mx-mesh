@@ -370,7 +370,8 @@ impl CompressedUnit {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] si la valeur lue n'a pas la
     /// forme attendue (dont un préfixe, une empreinte ou une signature de mauvaise longueur) ;
     /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
     /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
@@ -473,7 +474,8 @@ impl CompressedBatch {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] (dont une empreinte, un
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] (dont une empreinte, un
     /// préfixe, un identifiant court ou une signature de mauvaise longueur) ;
     /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] pour l'enveloppe ;
     /// [`CodecError::BatchSize`] si le lot est vide ou dépasse [`MAX_BATCH_OPS`] ; pour chaque
@@ -600,7 +602,8 @@ impl CompressedBatchProof {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] (dont une empreinte, un
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] (dont une empreinte, un
     /// préfixe, un identifiant court, un frère ou une signature de mauvaise longueur) ;
     /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] pour l'enveloppe ;
     /// [`CodecError::ProofShape`] si la position, N ou le nombre de frères sont incohérents ;

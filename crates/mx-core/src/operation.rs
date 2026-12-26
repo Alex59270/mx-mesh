@@ -107,7 +107,8 @@ impl Operation {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ;
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès deux conteneurs
+    /// dépassés, avant le contrôle de la version ;
     /// [`CodecError::Malformed`] si la valeur lue n'a pas la forme d'une opération ;
     /// [`CodecError::UnsupportedVersion`], [`CodecError::ClassMismatch`],
     /// [`CodecError::UnsortedParents`], [`CodecError::TooManyParents`] ou

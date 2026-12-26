@@ -28,7 +28,7 @@ fn contents() -> Vec<Vec<u8>> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
 
-    /// Une map trop profonde passait pour un contenu inconnu ; la borne la refuse plus tôt.
+    /// Une map trop profonde, sinon contenu inconnu, est refusée à la lecture.
     #[test]
     fn the_content_check_keeps_its_verdicts(bytes in variants(contents())) {
         for kind in [EntityKind::Key, EntityKind::Acl] {

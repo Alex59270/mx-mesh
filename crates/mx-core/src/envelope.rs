@@ -45,7 +45,7 @@ impl WireEnvelope {
     /// # Errors
     ///
     /// Celles de [`Envelope::decode`], [`CompressedUnit::decode`], [`CompressedBatch::decode`]
-    /// et [`CompressedBatchProof::decode`].
+    /// et [`CompressedBatchProof::decode`], [`CodecError::TooDeep`] comprise.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         Self::decode_within(bytes, ENVELOPE_DEPTH)
     }
@@ -124,8 +124,8 @@ impl Envelope {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
-    /// forme d'une enveloppe ; [`CodecError::UnsupportedVersion`] ou
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] si la valeur lue n'a pas la forme d'une enveloppe ; [`CodecError::UnsupportedVersion`] ou
     /// [`CodecError::UnsupportedForm`] ; [`CodecError::BatchSize`] pour un lot vide ou trop
     /// grand ; [`CodecError::ProofShape`] pour une position hors du lot, un N hors de 1 à
     /// [`MAX_BATCH_OPS`] ou un nombre de frères incohérent ;
