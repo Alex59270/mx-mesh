@@ -113,9 +113,7 @@ fn converges_on_every_seed(
 ) {
     let mut times = Vec::with_capacity(seeds.len());
     let mut bytes = Vec::with_capacity(seeds.len());
-    let outcomes = each_seed(seeds, |seed| {
-        scenario.run(seed).expect("exécution").outcome
-    });
+    let outcomes = each_seed(seeds, |seed| scenario.run(seed).expect("exécution").outcome);
     for (&seed, outcome) in seeds.iter().zip(outcomes) {
         assert!(outcome.converged(), "graine {seed} : {outcome:?}");
         let converged = outcome.t_converge.expect("convergé");
