@@ -690,12 +690,13 @@ redondance sous perte : ne pas la retirer sans autre protection.
 **Cadrage T6b (2026-12-26)** : D-202 à D-204 retiennent le travail borné par unité de temps, les
 réglages de `mx-sync` et une attente plus robuste ; Rateless IBLT est reporté (D-201) et le seau
 d'octets écarté (D-202). **Pistes d'origine** : un seul réglage de débit en sortie (seau à
-jetons, en octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ; réponse aux
-demandes de parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être fixe ; listes
-d'identifiants (#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les longues chaînes
-(T7a, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par lien, le nombre de
-renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et le petit matériel
-(D-190 à D-192). **Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur, à surveiller.**
+jetons, en octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ;
+réponse aux demandes de parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être
+fixe ; listes d'identifiants (#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les
+longues chaînes (T7a, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par lien,
+le nombre de renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et le
+petit matériel (D-190 à D-192). **Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur,
+à surveiller.**
 
 ## L-26 : l'empreinte de plage est une somme (D-181)
 
