@@ -867,6 +867,9 @@ impl<
     /// Remplace la réconciliation par défaut ([`RangeReconciler`]) par `reconciler`, par exemple
     /// `NaiveIds`, une ligne de base des mesures. À appeler avant le premier événement : les
     /// sessions ouvertes avec la précédente sont perdues.
+    ///
+    /// `NaiveIds` ne borne pas le nombre d'opérations qu'un message rend à envoyer : un court
+    /// message peut faire charger et trier tout le journal. Ne pas l'exposer à un pair non fiable.
     #[must_use]
     pub fn with_reconciler<R2: Reconciler>(self, reconciler: R2) -> Engine<S, G, A, Q, C, R2> {
         Engine {
@@ -2083,7 +2086,7 @@ impl<
             }
         }
         let mut fresh: Vec<OpId> = due.into_iter().filter(|id| data.contains_key(id)).collect();
-        fresh.sort_by(|left, right| {
+        mx_core::sort::sort_by(&mut fresh, |left, right| {
             let left_priority = data
                 .get(left)
                 .map_or(Priority::Routine, |entry| entry.priority);

@@ -28,7 +28,7 @@ impl Operation {
         priority: Priority,
         payload: Vec<u8>,
     ) -> Result<Self, OperationError> {
-        parents.sort_unstable();
+        crate::sort::sort(&mut parents);
         parents.dedup();
         if id.class() == DataClass::Obs && !parents.is_empty() {
             return Err(OperationError::ObservationWithParents);

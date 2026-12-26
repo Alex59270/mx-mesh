@@ -351,3 +351,191 @@ fn reviewer_agents_must_check_status_with_git_c_and_require_the_tree() {
         assert_passes(&good);
     }
 }
+
+fn statuses_fixture(name: &str, statuses: &[(&str, &str)]) -> PathBuf {
+    let mut decisions =
+        String::from("# Décisions\n\n## D-101 : socle\n\n- **Statut** : acceptée\n");
+    for (id, status) in statuses {
+        decisions.push_str(&format!(
+            "\n## {id} : titre\n\n- **Statut** : {status}\n- **Contexte** : sans objet\n"
+        ));
+    }
+    base_fixture(
+        name,
+        &[
+            ("docs/DECISIONS.md", &decisions),
+            ("GLOSSARY.md", "# Glossaire\n"),
+            ("UNDERSTANDING.md", "# Understanding\n"),
+            ("crates/mx-core/README.md", "# mx-core\n"),
+        ],
+    )
+}
+
+#[test]
+fn refuses_a_missing_reciprocal_status_and_names_both_decisions() {
+    for (verb, case) in [
+        ("complète", "complete"),
+        ("amende", "amende"),
+        ("remplace", "remplace"),
+    ] {
+        let active = format!("acceptée ; {verb} D-201");
+        let root = statuses_fixture(
+            &format!("status-missing-{case}"),
+            &[("D-201", "acceptée"), ("D-202", &active)],
+        );
+        assert_violation(
+            &root,
+            &[&format!("D-202 {verb} D-201"), "le statut de D-201"],
+        );
+    }
+    for (passive, case) in [
+        ("complétée", "completee"),
+        ("amendée", "amendee"),
+        ("remplacée", "remplacee"),
+        ("précisée", "precisee"),
+    ] {
+        let reciprocal = format!("acceptée ; {passive} par D-202");
+        let root = statuses_fixture(
+            &format!("status-reciprocal-{case}"),
+            &[("D-201", &reciprocal), ("D-202", "acceptée ; amende D-201")],
+        );
+        assert_passes(&root);
+    }
+}
+
+#[test]
+fn reads_a_status_over_several_lines_up_to_the_next_bullet() {
+    let wrapped = statuses_fixture(
+        "status-wrapped-missing",
+        &[
+            ("D-201", "acceptée"),
+            ("D-202", "acceptée (cadrage) ;\n  amende\n  D-201"),
+        ],
+    );
+    assert_violation(&wrapped, &["D-202 amende D-201"]);
+    let reciprocal = statuses_fixture(
+        "status-wrapped-reciprocal",
+        &[
+            ("D-201", "acceptée ; amendée\n  par\n  D-202"),
+            ("D-202", "acceptée ; amende D-201"),
+        ],
+    );
+    assert_passes(&reciprocal);
+    let outside = statuses_fixture(
+        "status-next-bullet",
+        &[
+            ("D-201", "acceptée"),
+            (
+                "D-202",
+                "acceptée\n- **Décision** : amende D-201\n  complète D-201",
+            ),
+        ],
+    );
+    assert_passes(&outside);
+}
+
+#[test]
+fn reads_a_list_of_decisions_on_both_sides() {
+    let missing = statuses_fixture(
+        "status-list-missing",
+        &[
+            ("D-201", "acceptée ; complétée par D-204"),
+            ("D-202", "acceptée"),
+            ("D-203", "acceptée"),
+            ("D-204", "acceptée ; complète D-201, D-202 et\n  D-203"),
+        ],
+    );
+    assert_violation(&missing, &["D-204 complète D-202", "D-204 complète D-203"]);
+    let reciprocal = statuses_fixture(
+        "status-list-reciprocal",
+        &[
+            ("D-201", "acceptée ; complétée par D-202, D-203 et D-204"),
+            ("D-202", "acceptée ; complète D-201"),
+            ("D-203", "acceptée ; complète D-201"),
+            ("D-204", "acceptée ; complète D-201"),
+        ],
+    );
+    assert_passes(&reciprocal);
+    let interrupted = statuses_fixture(
+        "status-list-end",
+        &[
+            ("D-201", "acceptée ; amendée par D-203"),
+            ("D-202", "acceptée"),
+            ("D-203", "acceptée ; amende D-201, applique D-202"),
+        ],
+    );
+    assert_passes(&interrupted);
+}
+
+#[test]
+fn accepts_an_adverb_after_the_link_verb() {
+    let missing = statuses_fixture(
+        "status-adverb-missing",
+        &[
+            ("D-201", "acceptée"),
+            ("D-202", "acceptée ; amende définitivement D-201"),
+        ],
+    );
+    assert_violation(&missing, &["D-202 amende D-201"]);
+    let reciprocal = statuses_fixture(
+        "status-adverb-reciprocal",
+        &[
+            ("D-201", "acceptée ; puis amendée définitivement par D-202"),
+            ("D-202", "acceptée ; amende temporairement D-201"),
+        ],
+    );
+    assert_passes(&reciprocal);
+}
+
+#[test]
+fn ignores_precise_and_passive_links_without_their_active_counterpart() {
+    let root = statuses_fixture(
+        "status-one-way",
+        &[
+            ("D-201", "acceptée"),
+            ("D-202", "acceptée ; précise D-201 ; complétée par D-201"),
+            ("D-203", "acceptée ; amende la ligne 5 de `docs/PLAN.md`"),
+        ],
+    );
+    assert_passes(&root);
+}
+
+fn range_fixture(name: &str, file: &str, text: &str) -> PathBuf {
+    let limits = "# Limites\n\n## L-1 : une\n\n## L-12 : douze\n\n## L-9 : neuf\n";
+    base_fixture(name, &[("docs/LIMITES.md", limits), (file, text)])
+}
+
+#[test]
+fn refuses_a_stale_limit_range_in_each_root_document() {
+    for file in ["CLAUDE.md", "AGENTS.md", "README.md"] {
+        for (end, case) in [("L-9", "below"), ("L-13", "above")] {
+            let text = format!("# Doc\n\nLes limites (L-1 à {end}), la veille.\n");
+            let root = range_fixture(&format!("range-{case}-{file}"), file, &text);
+            assert_violation(&root, &[&format!("L-1 à {end}"), file, "L-12"]);
+        }
+    }
+    let wrapped = range_fixture("range-wrapped", "CLAUDE.md", "Limites L-1 à\nL-9.\n");
+    assert_violation(&wrapped, &["L-1 à L-9", "CLAUDE.md:1"]);
+    let quoted = range_fixture("range-quoted", "README.md", "| Limites (`L-1` à `L-9`) |\n");
+    assert_violation(&quoted, &["L-1 à L-9", "README.md:1"]);
+    let undefined = base_fixture(
+        "range-no-limits",
+        &[
+            ("docs/LIMITES.md", "# Limites\n"),
+            ("CLAUDE.md", "L-1 à L-9\n"),
+        ],
+    );
+    assert_violation(&undefined, &["L-1 à L-9", "L-0"]);
+}
+
+#[test]
+fn accepts_a_current_limit_range_or_none() {
+    let current = range_fixture("range-current", "CLAUDE.md", "Limites (L-1 à L-12).\n");
+    assert_passes(&current);
+    let none = range_fixture(
+        "range-none",
+        "README.md",
+        "Voir L-1, L-9 et les plages L-2 à L-9 ou D-001 à D-009.\n",
+    );
+    assert_passes(&none);
+}

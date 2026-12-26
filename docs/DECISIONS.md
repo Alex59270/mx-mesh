@@ -385,7 +385,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-021 : forme canonique des valeurs génériques, dans `mx-core`
 
 - **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question
-  ; répond à « même valeur, mêmes octets quel que soit l'ordre d'insertion »)
+  ; répond à « même valeur, mêmes octets quel que soit l'ordre d'insertion ») ; complétée par D-050
 - **Contexte** : l'en-tête est un tableau positionnel (D-004) ; l'ordre d'insertion ne
   concerne que les maps des contenus définis par mx (registre maintenant, deltas CRDT à la
   tranche 4).
@@ -623,7 +623,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-033 : format v1 provisoire ; mesure du surcoût par opération
 
-- **Statut** : acceptée (questions/01, Q8)
+- **Statut** : acceptée (questions/01, Q8) ; complétée par D-037
 - **Contexte** : estimation en signature unitaire : ≈ 142 o de surcoût pour une `obs` sans
   parent, ≈ 179 o pour un `state` à un parent (auteur 34 o, signature 66 o, nom 23 à 26 o,
   HLC 9 o, 34 o par parent). Une `obs` de 64 o (≈ 206 o) ou un `state` de 32 o (≈ 211 o) ne
@@ -688,7 +688,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-035 : règle de dépendance vérifiée par un crate `xtask`, liste blanche et liste noire
 
-- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121 ; complétée par D-129
+- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121 ; complétée par D-129 et D-183
 - **Contexte** : D-017 fait de la règle de dépendance une liste blanche de crates externes
   par crate du cœur ; D-025 demande de contrôler les appelants de
   `VerifiedOp::assume_verified`. `cargo deny` ne sait pas faire ce second contrôle et
@@ -806,7 +806,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-038 : encodage exact de l'opération et règles de validité au décodage
 
 - **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-1 et T-2, tranché
-  sans question ; précise D-004)
+  sans question ; précise D-004) ; complétée par D-050
 - **Décision** :
   - l'opération est un tableau CBOR de 8 éléments, dans cet ordre : `[version: uint, id:
     tstr, parents: [bstr(32)…], hlc: uint, author: bstr(32), class: uint, priority: uint,
@@ -1152,7 +1152,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184 et D-193
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188 et D-193
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -1539,7 +1539,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-066 : réconciliation par plages écrite par nous ; `negentropy` en oracle de test (P-2)
 
 - **Statut** : acceptée (questions/04, Q16 ; était la proposition P-2 de PLAN §2) ; précisée par
-  D-181
+  D-181 ; complétée par D-183
 - **Contexte** : `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4 096 o ; le
   budget de trame est de 200 o (D-046).
 - **Décision** : `mx-sync` implémente une réconciliation par plages à messages bornés par le
@@ -1966,7 +1966,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-087 : SHA-256 remplace BLAKE3 pour l'`OpId`, le Merkle et les empreintes
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q9, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q9, 2026-12-01) ; complétée par D-183
 - **Contexte** : L-9 : BLAKE3 ne figure dans aucun référentiel FIPS ; Ed25519 figure dans FIPS
   186-5. Changer de fonction après le gel changerait tous les `OpId` et demanderait une
   nouvelle version.
@@ -2366,8 +2366,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-109 : le verdict de relecture est posté en commentaire de la pull request
 
-- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122 ;
-  complétée par D-173 et D-178
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122 et
+  D-186 ; complétée par D-173 et D-178
 - **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
   visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
   Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
@@ -2596,7 +2596,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-122 : un statut de commit `code-review` vérifie le verdict de relecture
 
-- **Statut** : acceptée (2026-12-08, retro des tranches 1 et 2, #147 et #165)
+- **Statut** : acceptée (2026-12-08, retro des tranches 1 et 2, #147 et #165) ; complétée par D-186
 - **Contexte** : D-109 fait poster le verdict en commentaire de la PR, sans rien qui le vérifie ;
   11 PR ont été fusionnées sans verdict visible.
 - **Décision** : un job de CI pose un statut de commit `code-review` sur la tête de chaque PR. Il
@@ -2860,7 +2860,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; précisée par D-142 et D-165
+  D-158 ; précisée par D-142, D-165 et D-194
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3191,7 +3191,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-144 : positionnement : mx est une couche de confiance et de convergence au-dessus des transports, et ne route pas
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-053, D-097 et
-  D-136 ; complétée par D-148 et D-154
+  D-136 ; complétée par D-148 et D-154 ;
+  précisée par D-195
 - **Contexte** : une synthèse externe proposait une pile `mx-mesh` de routage multi-sauts propre
   à mx. L'étude `docs/recherche/etude-faisabilite-t4/` montre que MeshCore et Reticulum couvrent
   déjà le maillage. Pour le pilote 1 (secours ATAK/CoT), Meshtastic et son TAKPacket-SDK
@@ -3551,7 +3552,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-158 : classe 0 : prérequis `alloc` explicite, *bare metal* sans *heap* hors périmètre v1
 
 - **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#274`) ; complète D-131 ;
-  complétée par D-161 et D-179
+  complétée par D-161 et D-179 ; précisée par D-194
 - **Contexte** : D-131 calibre déjà la classe 0 sur des microcontrôleurs de 128 à 512 Ko de RAM
   (ESP32, STM32) et justifie `#![no_std]` + `alloc` (D-129), livré sur les 6 crates du cœur et
   `mx-crdt` (D-149). Toutefois, aucun document d'intégration n'indiquait explicitement qu'un
@@ -3900,7 +3901,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-171 : trame d'empreinte du registre (`05`) et synchronisation complète de `_mx` en tranche 5
 
 - **Statut** : acceptée (2026-12-20, relecture de la PR #313, choix de l'utilisateur) ; précise
-  D-163 ; complète D-130 et D-169 ; complétée par D-175 et D-181
+  D-163 ; complète D-130 et D-169 ; complétée par D-175 et D-181 ;
+  amendée par D-195
 - **Contexte** : D-163 prévoit au `LinkUp` l'échange de l'empreinte du registre puis la
   synchronisation de `_mx` en `Flash`, sans en fixer les octets. D-130 exige une décision pour
   tout ajout au format avant le gel `format-v1.0`. Par ailleurs, #291 et D-163 parlent des
@@ -4110,7 +4112,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-178 : relecture croisée multi-modèles permanente et durcissement du parallélisme même-crate
 
 - **Statut** : acceptée (2026-12-22, clôture et `/retro` de la tranche 5b, choix de
-  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109
+  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ; amendée par D-186
 - **Contexte** : l'essai de relecture croisée multi-modèles mené sur la tranche 5b (D-173) a
   couvert 11 PR (`#325`, `#334` à `#338`, `#341`, `#343` à `#346`) et a intercepté de vrais
   défauts critiques avant fusion sur 7 PR sur 11 (logique de protocole, recalcul après révocation
@@ -4242,7 +4244,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-181 : extension `mx-ports` (D-051) et protocole `mx-sync` (trame `06`) en tranche 6a
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066 ; précisée par D-183
+  l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066 ; précisée par D-183 ;
+  complétée par D-195
 - **Contexte** : `mx_ports::SyncKey` ne porte pas la priorité, `Store` n'expose pas de digest de
   plage (un répondeur stateless qui scanne `sync_keys` coûterait O(N) par message, créant un
   vecteur DoS CPU et faussant la grille 1M), `Outgoing` n'a pas de variante de synchronisation, et
@@ -4316,7 +4319,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-183 : `mx-sync` dépend de `sha2` ; plafond de travail et clé de session précisés
 
 - **Statut** : acceptée (2026-12-23, relecture de #365, choix de l'utilisateur) ; complète D-035,
-  D-066, D-087 et D-181
+  D-066, D-087 et D-181 ; complétée par D-188
 - **Contexte** : l'empreinte de plage de la trame `06` est un SHA-256 tronqué, comme celle de
   `negentropy`. La liste blanche de `xtask` ne donnait aucune dépendance à `mx-sync`. D-181 parle
   d'un plafond de travail « par message et par pair » et d'une session `(LinkId, SessionId)`, alors
@@ -4634,7 +4637,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     `Routine` de l'autre :
     `Routine` n'évince donc jamais une priorité haute. Une opération `Routine` qui est ancêtre
     d'une opération prioritaire du même message compte dans la classe prioritaire. Dans un message,
-    les opérations sont prises par HLC puis identifiant : les parents avant les enfants ; une
+    les opérations sont prises parents avant enfants (tri de l'amendement #428 de D-192, l'HLC
+    seul ne le garantit pas) ; une
     opération qui ne tient plus est écartée avec ses descendants, comme `parent_skipped` ; les
     opérations qui tiennent encore sont envoyées ;
   - **identifiants demandés** : au plus `sync_requests_per_tick` par lien et par fenêtre, dans
@@ -4678,7 +4682,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
 
 - **Statut** : acceptée (utilisateur, 2026-12-25, issue #414) ; corrige D-190 et
-  D-191, précise D-181, D-183 et D-189
+  D-191, précise D-181, D-183 et D-189 ; **amendée le 2026-12-26 (#428)** (repli `answer` sur
+  liste `Body::Ids` non vide et tri topologique DAG)
 - **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
   1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond
   des listes vides, que FORMAT §11 fusionne en une seule sur toute la plage ; l'autre pair, avec
@@ -4744,6 +4749,40 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (D-190, ne reconnaît pas un double recalculé).
 - **Conséquences** : FORMAT §11 et INTEGRATION décrivent la liste vide sur une plage trop grande et
   les sessions par pair ; L-24 est corrigée.
+- **Amendement (2026-12-26, #428)** : l'exception accordée aux listes `Body::Ids` non vides
+  (comparaison en entier sans fenêtre `send_window`) permettait à un message de quelques dizaines
+  d'octets (1 à 3 `OpId`) de déverser jusqu'à ~1 022 opérations dans `to_send`, saturant la file
+  FIFO (4 096 o) même entre pairs honnêtes et amplifiant jusqu'à 305–3 660× sur pair hostile.
+  - Désormais, pour `Range` (`paced = true`), une liste vide reste bornée à une fenêtre
+    (`send_window(budget)`) et une liste `Body::Ids` non vide est comparée entière si sa plage
+    tient dans ce qui reste de deux fenêtres (utilisateur, 2026-12-26). Le total des opérations
+    qu'un message rend à envoyer, toutes listes confondues, ne dépasse jamais deux fenêtres
+    (`NaiveIds` reste non cadencé, `send_limit = usize::MAX`).
+  - Sinon, pour une liste non vide : si la plage tient dans un message neuf (au plus deux
+    fenêtres) et que le message rend déjà des opérations à envoyer, le répondeur le clôt
+    (`close()`, `Flow::Closed`) ; sinon (plage de plus de deux fenêtres ou travail insuffisant),
+    il se replie sur `answer` (découpage / liste bornée).
+  - **Raison** : avec une tolérance d'une seule fenêtre, `answer` ne rend rien à envoyer même
+    quand la plage dépasse la fenêtre de peu (8 à 10 opérations pour 6 au scénario
+    `4-clock-jump-and-sleep`), et la convergence passait de 211 s à 272 s en médiane (3 graines,
+    tête intermédiaire `d19fc03`).
+  - **Coût** : par rapport à une tolérance d'une fenêtre, l'amplification maximale d'un message
+    est doublée ; elle reste bornée par le budget de trame et non par le plafond de travail.
+  - **Portée** : correction d'ordre et protection contre un pair hostile ; aucun gain de vitesse
+    n'est mesuré (`docs/RESULTATS.md`, #428).
+  - En complément dans `mx-engine` (`enqueue_sync_operations`), le tri par `(hlc, id)` est remplacé
+    par un tri topologique du DAG `parents` (tie-break déterministe par `(hlc, id)`), car l'HLC
+    n'est pas un ordre causal (D-137, L-29, FORMAT §2.4).
+  - **Forme du tri** (utilisateur, 2026-12-26) : sur place, sur la liste des opérations (tri par
+    `(hlc, id)`, dédoublonnage, puis rotation de la première opération dont aucun parent n'attend),
+    pour le coût en Flash d'un tri sur arbres. Coût en `n log n` quand l'ordre `(hlc, id)` respecte
+    déjà les parents, de l'ordre de `n²` quand il les inverse.
+  - **Borne de `n` avec `Range`** : `min(2 fenêtres, travail restant)`, soit 12 à un budget de
+    200 o, 128 à 1 200 o, et 1 024 au plus avec le plafond de travail par défaut. Pire coût mesuré
+    sur hôte (`--release`, chaîne aux `HLC` inversés) : 0,4 ms à `n = 128`, 45 ms à `n = 1 024`.
+  - `NaiveHeads` ne rend rien à envoyer. `NaiveIds` n'a aucune borne (`n` = tout le journal,
+    5,5 s mesurées à `n = 10 000` dans le pire cas) : ligne de base de mesure, à ne pas exposer à
+    un pair non fiable (utilisateur, 2026-12-26).
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 
@@ -4807,3 +4846,60 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `EngineConfig::link_credit_frames` entrent dans `mx-engine` ; `docs/INTEGRATION.md`,
   `docs/RESULTATS.md`, `docs/LIMITES.md`, `GLOSSARY.md` et `docs/PLAN.md` sont mis à jour.
 
+## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158
+- **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
+  variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
+  l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
+  signature, soit environ 443 Ko avec la vraie signature (calculé : +36 000 o, écart mesuré entre
+  les deux firmwares ; les 30 720 o de `docs/RESULTATS.md` ne comptent que la table Ed25519). Les
+  chiffres sans autre source viennent de l'étude `exp/flash-classe0` (base `db86322`, émulateur),
+  branche locale non poussée.
+- **Décision** :
+  - **une seule copie** du firmware en Flash interne ; moteur **≤ 450 Ko** (450 000 o), hors corpus
+    et avec la vraie signature Ed25519 ;
+  - `ed25519/fast` est gardé jusqu'à la mesure sur carte (`#283`) : le retirer rend environ 38 Ko,
+    mais signer coûte 2,6 fois plus et la pile monte ;
+  - **32 Ko de pile réservés**, pic mesuré **≤ 24 Ko**, trame CBOR hostile comprise. La RAM de la
+    pile BLE se chiffre à part sur `#283`.
+- **Alternatives écartées** : tables plates hybrides, ≤ 360 Ko (environ 600 lignes, seconde passe
+  de CI, blocs contigus ; deux copies et un journal `64×20` restent trop serrés), gardées en réserve
+  si T8 consomme trop ; Flash QSPI externe (matériel imposé, pilote, énergie, usure), à rouvrir si
+  la mise à jour à double copie ou un journal au-delà de `64×20` devient nécessaire.
+- **Conséquences** : la cible de L-28 est remplacée. La marge est d'environ 7 Ko avant le code de
+  T6b : un dépassement se compense ou rouvre cette décision. Pas de mise à jour à double copie en
+  Flash interne ; le journal `64×20` (230 à 270 Ko, calculé) tient à côté du moteur (`#342`).
+
+## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
+  précise D-144
+- **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
+  l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
+  confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
+  `sync_period` ; sur `A–B` avec `k = 0`, une trame `_mx` perdue n'est pas rattrapée dans le même
+  délai. Un `state` ordinaire passe dans les deux cas. Le scénario de gouvernance le masquait
+  (topologie complète, anti-entropie injectée).
+- **Décision** :
+  - **relais de `_mx`** : une opération `_mx` nouvelle, admise et insérée est mise en file sur tous
+    les autres liens ouverts ; jamais une opération déjà présente, jamais vers le lien d'origine ;
+  - **réparation** : l'empreinte `05` est aussi émise périodiquement sur chaque lien ouvert, à la
+    période de réconciliation ; un écart provoque l'envoi de tout `_mx` (D-171). La trame ne dit
+    pas si son émetteur est en amorçage : un nœud répond donc à une empreinte égale, mais au plus
+    une fois par lien et par période. L'échange s'éteint, et un voisin dont un `05` s'est perdu au
+    `LinkUp` est libéré par cette réponse, par le `05` périodique ou, au pire, après ses relances ;
+  - le plafond de réponses `05` par lien se renouvelle au lieu de durer jusqu'au prochain `LinkUp`.
+    Un écart qui ne se résorbe pas espace les renvois jusqu'à `sync_period_max` ;
+  - **relais `Flash`** : les opérations `Flash` ordinaires nouvelles suivent le même chemin sur les
+    liens où l'intégrateur l'active ; **désactivé par défaut** ;
+  - un nœud feuille ne relaie jamais (D-165) ; une écriture révoquée n'est jamais relayée (D-138).
+- **Alternatives écartées** : empreinte `05` seule (jusqu'à une période d'attente par saut) ;
+  relais seul (une perte reste sans réparation) ; `_mx` dans `mx-sync` (rouvre le périmètre de
+  D-181) ; relais `Flash` actif par défaut (doublons sur un maillage cyclique ou un transport déjà
+  routé).
+- **Conséquences** : mx ne route toujours pas (D-053, D-144) : ni table, ni choix de chemin ;
+  l'idempotence par `OpId` (D-005) absorbe les doublons. Coût au repos : 70 o au plus par sens et
+  par période (un `05` périodique et une réponse). Le format sur le fil ne change pas.
+  `docs/INTEGRATION.md` (réglage par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de
+  relais ») suivront avec le code.

@@ -55,7 +55,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; à trancher | 6b |
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond CPU/requêtes par unité de temps à traiter en T6b | 6b |
-| L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible ≤ 350 Ko Flash / < 16 Ko pile avant `#283` / `#342` | 6b, 7a |
+| L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, 7a |
+| L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
@@ -719,26 +720,51 @@ CPU et requêtes par unité de temps reste le premier sujet de la T6b (L-25).**
 
 **Constat.** Sur Renode v1.17.1 (`12×20`, `thumbv7em-none-eabihf`), la tête `8bab4d0` mesure
 `.text` + vecteurs = **449 400 o** contre 499 168 o sur `main` `b16baa1`, **466 208 o** de Flash
-hors corpus (contre 514 792 o) et un watermark de pile de **20 316 o** (contre 20 968 o). **La cible
-(≤ 350 Ko de Flash, < 16 Ko de pile) n'est pas atteinte.** Les tailles varient d'environ 1 Ko selon
-le chemin de compilation (tableau, conditions et rejeu : `docs/RESULTATS.md`). Sur `10129c6`, les
-principaux contributeurs identifiés par `readelf -sW` étaient `sha2::sha512::compress512` (**26,6
-Ko**), le monolithe `Engine` (**49,1 Ko** sur 6 fonctions + **4,4 Ko** de `drop_glue`,
-construit/passé par valeur sur la pile) et la forme 4 liée bien que non émise en classe 0. Le
-harnais `tools/mesure-mcu` utilise `CountingSigner` (sans signature), ce qui laisse LTO éliminer
-`ED25519_BASEPOINT_TABLE` (**30,7 Ko**). **Conséquence.** Un vrai signataire Ed25519 porterait le
-firmware vers 497 Ko (estimation), avant toute pile BLE / SoftDevice, et la pile dépasse déjà 16 Ko.
-**Pistes.** `opt-level = "z"` et `mx-crdt::prune` en `O(M)` sont livrés (reste `O(R × M)` pour `R`
-éléments/clés distincts portant au moins un retrait ou au moins deux `adds`). Restent, avant `#283`
-(carte physique) et `#342` (journal NOR Flash) : feature-gating `leaf` / forme 4, audit `sha512`,
-`Box<Engine>` ou réduction des frames par valeur. **Statut (2026-12-26) : ouverte, suivie pour T6b /
-pré-`#283` et `#342`.**
+hors corpus (contre 514 792 o) et un watermark de pile de **20 316 o** (contre 20 968 o). **La
+cible d'alors (≤ 350 Ko de Flash, < 16 Ko de pile), remplacée par D-194, n'était pas atteinte.**
+Les tailles varient d'environ 1 Ko selon le chemin de compilation (tableau, conditions et rejeu :
+`docs/RESULTATS.md`). Sur `10129c6`, les principaux contributeurs identifiés par `readelf -sW`
+étaient `sha2::sha512::compress512` (**26,6 Ko**), le monolithe `Engine` (**49,1 Ko** sur 6
+fonctions + **4,4 Ko** de `drop_glue`, construit/passé par valeur sur la pile) et la forme 4 liée
+bien que non émise en classe 0. Le harnais `tools/mesure-mcu` utilise `CountingSigner` (sans
+signature), ce qui laisse LTO éliminer `ED25519_BASEPOINT_TABLE` (**30,7 Ko**). **Conséquence.** Un
+vrai signataire Ed25519 porterait le firmware vers 497 Ko (estimation), avant toute pile BLE /
+SoftDevice, et la pile dépasse déjà 16 Ko. **Pistes.** `opt-level = "z"` et `mx-crdt::prune` en
+`O(M)` sont livrés (reste `O(R × M)` pour `R` éléments/clés distincts portant au moins un retrait
+ou au moins deux `adds`). Restent, avant `#283` (carte physique) et `#342` (journal NOR Flash) :
+feature-gating `leaf` / forme 4, audit `sha512`, `Box<Engine>` ou réduction des frames par valeur.
+**Statut (2026-12-26) : ouverte, suivie pour T6b / pré-`#283` et `#342`.**
 
 **Réglages de construction (#435, 2026-12-26).** `sha2` compact et `--icf=all` sont posés sur le
 firmware de mesure : 467 160 → **426 280 o** de Flash hors corpus sur émulateur (−40 880 o), pile
 inchangée (20 316 o), admission +0,25 % d'instructions (`docs/RESULTATS.md`, « Réglages de taille du
-firmware de classe 0 »). La cible reste non atteinte. Un intégrateur doit les poser lui-même
-(`docs/INTEGRATION.md`).
+firmware de classe 0 »). Un intégrateur doit les poser lui-même (`docs/INTEGRATION.md`).
+
+**Tri des envois (#428, 2026-12-26).** Le tri topologique ajoute **432 o** de Flash à `main`
+`e0c34b0` (474 568 → 475 000 o, corpus compris), pile inchangée (`docs/RESULTATS.md`, #428). Une
+première écriture sur `BTreeMap` et `BTreeSet` coûtait 8 868 o.
+
+**Un seul tri compact (#446, 2026-12-26).** Les appels à `sort` des crates du cœur embarquées
+passent par `mx_core::sort` (tri par tas), sur toutes les cibles : **−19 464 o** de Flash sur
+émulateur (426 692 → 407 228 o hors corpus), pile et tas inchangés (`docs/RESULTATS.md`, #446). Il
+reste des tris de `core` dans l'image : le `due.sort()` de
+`mx-custody` (2 156 o) et ceux que les `collect()` vers `BTreeMap` ou `BTreeSet` instancient.
+
+**Cible en vigueur (D-194, 2026-12-26).** Taille avec la vraie signature sous le contrat d'après le
+calcul, pas encore mesurée ; pic de pile sous le contrat hors trame CBOR hostile, qui reste à
+mesurer (#455).
+
+## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
+
+**Constat.** Aucune règle du format (`docs/FORMAT.md` §2.4) ni de l'ingestion n'impose
+`HLC(enfant) > HLC(parent)`. Même un nœud honnête peut produire `HLC(enfant) < HLC(parent)` à cause
+du plafond de tirage `max_clock_pull = 5 s` (D-137, `crates/mx-core/src/hlc.rs`), et imposer un
+ordre HLC strict sur les parents ouvrirait un déni de service permanent en publiant une opération à
+`HLC ≈ u64::MAX`. **Conséquence.** Tout composant qui repose sur la causalité (ordonnancement
+d'émission en réconciliation, héritage de priorité) doit s'appuyer sur le DAG `parents` (tri
+topologique) et jamais sur l'ordre HLC ; l'HLC reste réservé au départage LWW et à l'indexation
+par plage de réconciliation. **Statut (2026-12-26) : acceptée et documentée avant le gel
+`format-v1.0` (`#428`) ; tri topologique DAG en place dans `enqueue_sync_operations`.**
 
 ## L-30 : le suivi de garde grandit sans borne (#429)
 
@@ -750,8 +776,11 @@ ne le retire que si la révocation d'un gardien la fait repasser sous `k`. La fi
 réémissions reportées n'a pas de croissance propre (elle est vidée puis reconstruite sans doublon à
 chaque réémission), mais elle peut atteindre une entrée par couple (opération locale encore
 `Active`, lien). **Conséquence.** La mémoire croît avec la durée de vie du processus, et la
-révocation d'un gardien parcourt tout `ops`. L'ampleur n'est pas mesurée. **Statut (2026-12-26) :
-ouverte.**
+révocation d'un gardien parcourt tout `ops`. Depuis #443 les accusés ne coûtent plus un nœud
+d'arbre par opération `Active`, mais rien n'est retiré : sur émulateur, garde active et profil de
+classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérations
+(`docs/RESULTATS.md`, #443 ; #437). La croissance dans la durée n'est pas mesurée. **Statut
+(2026-12-26) : ouverte.**
 
 ---
 

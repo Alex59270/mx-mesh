@@ -119,6 +119,13 @@ millisecondes Unix, les **16 bits de poids faible** un compteur. Le HLC brut est
 tel quel (D-088). Exemple : 2026-01-01T00:00:00Z, compteur 0 = 1 767 225 600 000 × 2¹⁶ =
 `0x019b76daa8000000`, encodé `1b 019b76daa8000000` (9 o).
 
+L'HLC **n'est pas un ordre causal** (D-137, L-29) : aucune règle du format ni de l'ingestion
+n'impose `HLC(enfant) > HLC(parent)`. Même un nœud honnête peut émettre `HLC(enfant) <
+HLC(parent)` du fait du plafond de tirage d'horloge (`max_clock_pull`), et imposer un ordre HLC
+strict sur les parents ouvrirait un déni de service permanent par publication à `HLC ≈ u64::MAX`.
+L'ordre causal est défini exclusivement par le graphe acyclique des `parents` ; l'HLC sert au
+départage LWW et au découpage par plage de réconciliation.
+
 ### 2.5 Identifiant d'opération
 
 `OpId = SHA-256("mx/v1/op-id" ‖ encodage canonique de l'opération)` (32 o), où l'encodage
@@ -861,14 +868,22 @@ bit 1 est posé. Pour chaque entrée reçue, il applique la première règle qui
 1. corps « égal » : il répond « égal » ;
 2. empreinte : si la sienne est identique, « égal » ; sinon il traite la plage comme une
    plage à éclaircir (règle 4) ;
-3. liste : si sa plage tient dans son plafond de travail, il compare les deux listes, répond
-   « égal », et en déduit les `OpId` qu'il doit envoyer (les siens, absents de la liste) et
-   demander (ceux de la liste qu'il n'a pas) ; sinon il traite la plage comme une plage à
-   éclaircir. Pour une liste vide (que la fusion ci-dessous étend à toute une plage), le plafond
-   est ce qu'il reste de travail et, pour `Range`, au plus deux listes pleines à envoyer par
-   message (`NaiveIds` ne borne pas ce nombre) : au-delà,
-   il lit les premières clés que ce plafond permet, les rend à envoyer, répond « égal » jusqu'à
-   la clé suivante, puis traite le reste de la plage comme une plage à éclaircir ;
+3. liste : soit `mine` le nombre d'opérations de sa plage, `fenêtre` la fenêtre d'envoi (deux
+   listes pleines) et `room` le minimum entre le travail restant et : pour une liste vide, ce qui
+   reste d'**une** fenêtre après les opérations que le message rend déjà à envoyer ; pour une
+   liste non vide, ce qui reste de **deux** fenêtres (`NaiveIds` ne borne pas ce nombre). Si
+   `mine <= room`, il compare les deux listes, répond « égal », et en déduit les `OpId` qu'il doit
+   envoyer (les siens, absents de la liste) et demander (ceux de la liste qu'il n'a pas). Un
+   message ne rend donc jamais à envoyer plus de deux fenêtres. Sinon :
+   - pour une liste vide (que la fusion ci-dessous étend à toute une plage), il lit les premières
+     clés que `room` permet, les rend à envoyer, répond « égal » jusqu'à la clé suivante, puis
+     traite le reste de la plage comme une plage à éclaircir. Si aucune clé n'est permise (`room`
+     nul, ou un seul point de travail restant, gardé pour l'empreinte du reste), il clôt le message
+     par l'empreinte du reste ;
+   - pour une liste non vide : si sa plage tient dans un message neuf (`mine` d'au plus deux
+     fenêtres) et que le message rend déjà des opérations à envoyer, il le clôt par l'empreinte du
+     reste (`null`) afin que la plage soit comparée entière au message suivant ; sinon il traite la
+     plage comme une plage à éclaircir (règle 4) ;
 4. plage à éclaircir : si elle compte au plus `(budget − 80) / 34` identifiants (au moins un),
    il répond par sa liste ; sinon il la coupe en 16 parts de largeur voisine, ou en 2 si elle
    est trop étroite pour 16, et répond pour chaque part par sa liste si elle est assez

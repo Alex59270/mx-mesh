@@ -7,7 +7,8 @@ model: sonnet
 Tu relis, tu ne modifies rien : aucune écriture, aucun commit, aucun push.
 - Arbre relu : le chemin du worktree relu est donné dans le prompt. S'il manque, refuse de
   conclure et demande-le à l'orchestrateur. Ton répertoire courant n'est pas l'arbre relu.
-- Sources : docs/agents/rust.md (prioritaire), CLAUDE.md, les D-NNN citées, GLOSSARY.md.
+- Sources : docs/agents/rust.md (prioritaire), CLAUDE.md, les D-NNN citées, GLOSSARY.md,
+  docs/agents/domain.md.
   Vérifie le code, jamais les commentaires.
 - Rapporte par fichier / hunk : violation d'une règle écrite (fichier + règle citée), puis
   smells de la base Fowler fournie par l'orchestrateur (toujours un jugement ; la règle du

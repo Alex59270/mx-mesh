@@ -2254,7 +2254,8 @@ refait sur `8bab4d0`) :**
   ajout unique sans retrait ; reste `O(R × M)` pour `R` éléments/clés distincts portant au moins un
   retrait ou au moins deux `adds`). Le pire `Tick` médian passe de 14,4 M à 2,8 M instructions.
 
-**Cible avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash), non atteinte :**
+**Cible d'alors, remplacée par D-194, avant `#283` (carte physique nRF52840) et `#342` (journal NOR
+Flash), non atteinte :**
 
 - **Flash firmware seul (hors corpus, avec vrai signataire Ed25519) : ≤ 350 Ko**, pour laisser de la
   place à une pile BLE / SoftDevice et au stockage dans 1 Mo. Mesuré : 466 208 o sans signataire,
@@ -3453,6 +3454,75 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
   encore recevoir leur second accusé quelques secondes après la convergence des journaux).
 - Simulation déterministe en temps virtuel (`mx-sim`), sans transport radio réel.
 
+## Tranche 6 : accusés de garde en tranche triée à capacité exacte (#443)
+
+Une opération `Active` gardait ses accusés dans un `BTreeMap<PublicKey, Hlc>`, dont le premier
+élément alloue un nœud entier. Elle les garde dans une tranche triée sans place réservée, comme
+une opération `Secured`.
+
+### Octets vivants ajoutés (hôte 64 bits, allocateur de comptage)
+
+`k = 2`, un accusé de 40 o. Les tailles de la puce 32 bits diffèrent. La révocation est mesurée
+sur des opérations sécurisées, liste rendue non comptée, table des révocations déjà allouée.
+
+| événement | N | avant | après |
+|---|---|---|---|
+| premier accusé | 1 / 20 / 200 | 456 / 9 120 / 91 200 | 40 / 800 / 8 000 |
+| révocation, auteur distant | 1 / 20 / 200 | 376 / 7 520 / 75 200 | −40 / −800 / −8 000 |
+| révocation, auteur local (index d'échéances réarmé) | 1 / 20 / 200 | 376 / 8 984 / 90 272 | −40 / 664 / 7 072 |
+
+Rejeu : `cargo test --manifest-path tools/mesure-alloc/Cargo.toml -- --nocapture --test-threads=1
+guard` (premier accusé) et `revoking` (révocation).
+
+### Émulateur, garde active (`386d6b0` contre `8a5f4c4`, une graine)
+
+Renode nRF52840 (Cortex-M4F), tas 229 376 o ; chiffres d'émulateur, pas de mesure sur carte.
+Scénario `MX_FEATURES=garde` : le nœud écrit N `state` avec `k = 2`, deux gardiens accusent par
+lots de cinq (un dernier lot incomplet ne l'est pas), puis un gardien est révoqué à horizon 0.
+Tas après révocation / pic, en octets :
+
+| N (entités) | avant | après |
+|---|---|---|
+| 108 (12) | 187 320 / 202 315 | 143 336 / 158 331 |
+| 120 (12) | manque de mémoire à la révocation | 157 772 / 169 994 |
+| 126 (1) | manque de mémoire à la révocation | 148 214 / 165 365 |
+| 180 (12) | manque de mémoire à la révocation | manque de mémoire à la révocation |
+
+| métrique à N = 108 | avant | après |
+|---|---|---|
+| Tas avant révocation (o) | 135 704 | 134 560 |
+| Trame de révocation (instructions) | 3 666 102 | 3 468 649 (−5,4 %) |
+| `Tick` suivant (instructions) | 1 708 847 | 1 776 182 (+3,9 %) |
+| Traitement des accusés, total / pire (instructions) | 103 176 453 / 2 659 571 | 102 858 643 / 2 634 803 |
+| Flash totale, corpus compris (o) | 488 316 | 482 376 |
+| Watermark de pile (o) | 19 428 | 19 404 |
+
+**Limite qui reste.** Vers 180 opérations, la révocation manque encore de mémoire : le suivi de
+garde grandit sans borne (L-30, #437).
+
+### Rejeu `12x20` sans garde (`e0c34b0` contre `8a5f4c4`, graines 1 à 3)
+
+`m_pic`, `m_stable`, `m_moteur`, `m_recalc` et `m_transitoire` sont identiques à graine égale
+(médiane de `m_pic` : 207 815 o). Instructions, médianes : admission +0,02 %, révocation totale
++0,06 %. Pile : 20 316 → 20 292 o. Flash : 474 424 → 469 032 o.
+
+La Flash dépend du chemin de compilation. Les trois commits compilés l'un après l'autre au même
+chemin donnent 474 536 o pour `e0c34b0` et pour `386d6b0` (le banc seul : `.text` et `.rodata`
+identiques) et 469 700 o pour `8a5f4c4`, soit −4 836 o.
+
+Rejeu (`rustc 1.101.0`, Renode v1.17.1 sur l'hôte, hors Docker) :
+
+```sh
+for sha in 386d6b0 8a5f4c4; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=garde MX_CASES="12x9 12x10 1x126 12x15" \
+    sh scripts/mesures-mcu.sh target/mesures/mcu/garde-$sha
+done
+for sha in e0c34b0 8a5f4c4; do for graine in 1 2 3; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu/$sha-g$graine
+done; done
+```
+
 ## Tranche 6 : reconstruction d'une entité sans bloc contigu à la taille de l'historique (#436)
 
 `rebuild_state` gardait les opérations autorisées d'une entité dans un tableau qui double en
@@ -3505,3 +3575,159 @@ for sha in db86322 9548794; do for graine in 1 2 3; do
     sh scripts/mesures-mcu.sh target/mesures/mcu/$sha-g$graine
 done; done
 ```
+
+## Pré-T6b : liste non vide bornée à deux fenêtres et tri par le DAG (#428, 2026-12-26)
+
+### Verdict
+
+**Aucun gain de vitesse.** La livraison est une correction d'ordre (parents avant enfants) et une
+protection contre un pair hostile (un message rend à envoyer au plus deux fenêtres). La médiane de
+`t_converge` augmente de 2,1 % sur S2 à 9,6 kbit/s et de 4,1 % à 1 Mbit/s en rafales ; elle est
+identique sur les trois autres cas. **Les intervalles à 95 % n'excluent pas une régression de plus
+de 10 %** : jusqu'à +11,6 % sur S2 et +13,9 % à 1 Mbit/s. Le maximum à 1 Mbit/s passe de 790 à
+1 402 s.
+
+### Protocole
+
+- Référence : `main` `db86322`. Méthode : `023e14d`. `Range`, plafond par défaut, `--release`,
+  temps virtuel, graines appariées.
+- Un dossier de compilation par version ; le script compare les binaires par `md5sum` et s'arrête
+  s'ils sont identiques.
+- Médiane = rang `n / 2` des valeurs triées ; p90 = rang le plus proche.
+- Intervalle : rééchantillonnage apparié des graines (10 000 tirages, percentiles 2,5 et 97,5 de
+  l'écart relatif des médianes).
+- Rejeu (moins de 10 minutes, 3 exécutions simultanées sur 8 cœurs) :
+  `bash scripts/mesures-428.sh db86322 023e14d`.
+- Sorties non versionnées : `target/mesures/428/`.
+
+### `t_converge` (s)
+
+Toutes les graines convergent et aucune trame n'est refusée, sur les deux versions.
+
+| cas | graines | `db86322`, méd. / p90 / max | `023e14d` | écart de médiane [IC 95 %] | graines au `t_converge` différent |
+|---|---:|---:|---:|---:|---:|
+| S2 9,6 kbit/s | 300 | 527 / 972 / 1 975 | 538 / 1 053 / 1 537 | +2,1 % [−8,1 ; +11,6] | 209 |
+| S2 à 1 Mbit/s, rafales | 200 | 170 / 404 / 790 | 177 / 396 / 1 402 | +4,1 % [−11,2 ; +13,9] | 79 |
+| S1 | 120 | 211 / 224 / 228 | 211 / 224 / 228 | 0 % | 0 |
+| `4-clock-jump-and-sleep` | 60 | 212 / 213 / 213 | 212 / 213 / 213 | 0 % | 0 |
+| éparpillé 10 %, rafales, 1 000 opérations | 12 | 3 965 / 4 900 / 5 025 | 3 965 / 4 900 / 5 025 | 0 % | 0 |
+
+### Limites
+
+- Simulation `mx-sim` seule, sans transport radio réel.
+- La protection contre un pair hostile est prouvée par les tests de `mx-sync`, pas mesurée ici.
+- Un essai séparé des deux moitiés (non versionné, décrit dans l'issue #428) attribue tout l'écart
+  au repli : le tri topologique seul donnait les mêmes durées que `main`.
+
+### Coût du tri en classe 0 (Flash, pile, admission)
+
+Le premier tri topologique, sur `BTreeMap` et `BTreeSet`, ajoutait 8 868 o de Flash. Il est
+remplacé par un tri sur place. Renode sur l'hôte, `12×20`, graine 1, `thumbv7em-none-eabihf`,
+corpus compris (48 060 o) ; un dossier de construction par commit, ELF distincts par `md5sum`.
+
+| métrique | `main` `e0c34b0` | arbres `2ced394` | sur place `f9ef96b` | écart à `main` |
+|---|---:|---:|---:|---:|
+| Flash totale (o) | 474 568 | 483 436 | 475 000 | **+432** (+0,09 %) |
+| Watermark de pile (o) | 20 316 | 20 316 | 20 316 | 0 |
+| Pic de tas `m_pic` (o) | 207 868 | 207 868 | 207 868 | 0 |
+| Admission (insns) | 671 659 128 | 673 074 843 | 671 659 489 | +361 |
+| Révocation totale (insns) | 6 651 676 | 6 693 022 | 6 652 058 | +382 |
+
+Ce corpus admet et révoque sans réconciliation : la pile et le tas du tri lui-même ne sont pas
+exercés. Rejeu, par commit :
+
+```sh
+MX_SHA=f9ef96b MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
+  CARGO_TARGET_DIR=$PWD/target/mcu-build sh scripts/mesures-mcu.sh target/mesures/mcu/f9ef96b
+```
+
+S2, graines 1 à 60, `Range` et `NaiveIds`, aux deux plafonds : les 240 lignes de `series` de
+`f9ef96b` sont identiques à celles de `2ced394`. Les durées du tableau `t_converge` valent donc
+pour la version livrée sur ces graines.
+
+### Durée du tri (hôte, `--release`, essai non versionné)
+
+`VerifiedOp` de 256 o, trois parents par opération, médiane de 5 passes.
+
+| `n` | ordre `(hlc, id)` causal | `HLC` inversés (pire cas mesuré) |
+|---:|---:|---:|
+| 128 | 41 µs | 0,38 ms |
+| 1 024 | 0,34 ms | 45 ms |
+| 10 000 (`NaiveIds` seul) | 6,2 ms | 5,5 s |
+
+
+## Pré-T6b : un seul tri compact pour les crates embarquées (#446, 2026-12-26)
+
+### Verdict
+
+**−19 464 o de Flash (426 692 → 407 228 o hors corpus, −4,6 %), même tri sur toutes les cibles.**
+Pile et tas inchangés. La réconciliation sur PC varie de −0,2 à +0,9 %, sous le seuil de 5 %. **Le
+tri seul est 1,5 à 3,3 fois plus lent que ceux de `core` sur une liste mêlée, et 7 à 60 fois sur une
+liste déjà triée** : ce surcoût ne se voit pas dans la réconciliation mesurée. La cible de 350 Ko
+de Flash n'est pas atteinte.
+
+### Firmware de classe 0
+
+Chiffres d'émulateur (Renode v1.17.1, instructions comptées), pas de carte (D-158). `12×20`,
+`thumbv7em-none-eabihf`, tas 229 376 o, corpus 48 060 o, graines 1 à 3, `CountingSigner` (sans
+signature). Sources de `3e15ee8` et `13ea98d` à des chemins de même longueur, un dossier de
+construction par version, les six ELF distincts par `md5sum`. Médiane [min – max] ; avec trois
+graines, le max tient lieu de p99. Une valeur seule est identique aux trois graines.
+
+| métrique | `3e15ee8` (avant) | tri par tas (après) | écart |
+|---|---:|---:|---:|
+| Flash hors corpus (o, déduite) | 426 692 | 407 228 | −19 464 |
+| Watermark de pile (o) | 20 316 | 20 316 | 0 |
+| Pic de tas `m_pic` (o) | 207 815 [204 447 – 207 868] | idem | 0 |
+| Admission (insns) | 674 188 279 [671 709 020 – 678 604 540] | 673 731 773 [671 249 895 – 678 146 968] | −0,07 % |
+| Pire `Tick` de recalcul (insns) | 2 703 026 [2 617 631 – 2 758 274] | 2 698 526 [2 613 131 – 2 753 774] | −0,17 % |
+| Révocation totale (insns) | 6 778 508 [6 652 058 – 6 854 925] | 6 771 553 [6 645 098 – 6 847 972] | −0,10 % |
+
+```sh
+for graine in 1 2 3; do
+  MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu446/g$graine
+done
+```
+
+### PC : réconciliation de 10 000 opérations
+
+`temps_10k`, `--release`, 8 cœurs partagés, 4 tours de chaque binaire en alternance, 5 graines par
+charge (20 valeurs par case). « Meilleur » = médiane sur les graines du plus petit temps des 4
+tours ; entre crochets, l'intervalle interquartile des 20 valeurs. Même nombre de trames échangées
+avant et après.
+
+| charge | avant, meilleur (ms) | après, meilleur (ms) | écart | écart de médiane |
+|---|---:|---:|---:|---:|
+| 1000×10 | 142,5 [142,9 – 147,7] | 143,0 [143,4 – 149,7] | +0,4 % | +0,4 % |
+| 10000×1 | 144,2 [144,7 – 149,5] | 144,1 [144,6 – 148,3] | −0,1 % | −0,2 % |
+| 100×100 | 163,7 [164,0 – 168,6] | 165,1 [165,6 – 168,7] | +0,9 % | −0,2 % |
+| 10×1000 | 351,1 [352,3 – 361,8] | 353,9 [357,1 – 364,0] | +0,8 % | +0,9 % |
+
+Admission : −0,1 à +0,6 % sur le meilleur temps, −0,1 à +4,7 % sur la médiane (dispersion de la
+machine partagée). Révocation : −1,5 à −0,5 % sur le meilleur temps.
+
+### PC : le tri seul
+
+`temps_tri`, `--release`, listes d'`OpId` (32 o), ns par élément, médiane [min – max] de 3
+exécutions de 9 passes.
+
+| longueur, entrée | `sort` de `core` | `sort_unstable` de `core` | `mx_core::sort` |
+|---|---:|---:|---:|
+| 10, mêlée | 12,9 [12,9 – 13,0] | 12,9 [12,8 – 12,9] | 19,4 [19,4 – 19,6] |
+| 10, triée | 3,0 [3,0 – 3,1] | 3,0 [3,0 – 3,1] | 22,3 [22,2 – 22,4] |
+| 1 000, mêlée | 46,3 [46,2 – 47,0] | 40,5 [40,3 – 40,8] | 114,6 [114,1 – 115,4] |
+| 1 000, triée | 2,7 [2,7 – 2,8] | 2,7 [2,7 – 2,7] | 104,3 [103,1 – 118,3] |
+| 100 000, mêlée | 81,4 [81,4 – 81,6] | 66,9 [66,8 – 67,5] | 221,0 [220,7 – 222,9] |
+| 100 000, triée | 2,6 [2,6 – 2,6] | 2,6 [2,6 – 2,7] | 160,3 [159,8 – 160,9] |
+
+`cargo run --release -p mx-sim --example temps_tri` (et `temps_10k` pour la réconciliation).
+
+### Comportement
+
+- **Traces.** `empreinte_traces` sur S1, S2 avec garde `k = 2`, S2 à 30 % de perte, la référence et
+  les cinq scénarios de la revue externe : 54 174 596 octets identiques avant et après.
+- **Éléments égaux.** Le tri n'est pas stable. Aucun appel n'a d'ordre observable entre éléments
+  égaux : leurs égaux sont des valeurs identiques (identifiants, préfixes, noms courts, clés,
+  écarts d'horloge), et `topo_sort_ops` ne voit sous une même clé `(hlc, id)` que des copies de la
+  même entrée du magasin.

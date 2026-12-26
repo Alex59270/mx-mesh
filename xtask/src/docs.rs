@@ -12,7 +12,14 @@
 //! 5. largeur des lignes de prose des fichiers de référence de `docs/*.md` (100 caractères
 //!    au plus, hors tableaux, blocs de code, titres, commentaires HTML et liens/URLs) ;
 //! 6. chaque fiche `.claude/agents/relecteur-*.md` demande `git -C <arbre relu> status
-//!    --porcelain` (le contrôle porte sur l'arbre relu, pas sur le répertoire courant).
+//!    --porcelain` (le contrôle porte sur l'arbre relu, pas sur le répertoire courant) ;
+//! 7. dans `docs/DECISIONS.md`, un statut qui « complète », « amende » ou « remplace » une
+//!    décision (adverbe en « -ment » admis, liste comprise) est nommé en retour par le statut
+//!    de celle-ci après « complétée par », « amendée par », « remplacée par » ou « précisée
+//!    par ». Ni « précise » ni le sens inverse ne sont contrôlés, et toute autre tournure
+//!    (« complète aussi D-001 ») est ignorée sans message ;
+//! 8. une plage « L-1 à L-N » de `CLAUDE.md`, `AGENTS.md` ou `README.md` s'arrête à la plus
+//!    grande limite titrée « ## L-N » dans `docs/LIMITES.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -31,6 +38,8 @@ pub(crate) fn check(root: &Path) -> Result<Vec<String>, String> {
     check_statut_headers(root, &doc_files, &mut violations)?;
     check_prose_width(root, &doc_files, &mut violations)?;
     check_reviewer_status_tree(root, &mut violations)?;
+    check_reciprocal_statuses(root, &mut violations)?;
+    check_limit_ranges(root, &mut violations)?;
     Ok(violations)
 }
 
@@ -233,6 +242,151 @@ fn parse_defined_decisions(content: &str) -> BTreeSet<String> {
         }
     }
     defined
+}
+
+const ACTIVE_LINKS: [&str; 3] = ["complète", "amende", "remplace"];
+const PASSIVE_LINKS: [&str; 4] = ["complétée", "amendée", "remplacée", "précisée"];
+
+fn check_reciprocal_statuses(root: &Path, violations: &mut Vec<String>) -> Result<(), String> {
+    let content = read_text(&root.join("docs/DECISIONS.md"))?;
+    let statuses = parse_statuses(&content);
+    for (id, status) in &statuses {
+        let words: Vec<&str> = status.split_whitespace().collect();
+        for (idx, verb) in words.iter().enumerate() {
+            if !ACTIVE_LINKS.contains(verb) {
+                continue;
+            }
+            for target in decision_list(after_adverb(&words, idx + 1).iter()) {
+                if !statuses
+                    .get(target)
+                    .is_some_and(|other| names_back(other, id))
+                {
+                    violations.push(format!(
+                        "doc : statuts non réciproques dans docs/DECISIONS.md : {id} {verb} \
+                         {target}, mais le statut de {target} ne nomme pas {id} après « complétée \
+                         par », « amendée par », « remplacée par » ou « précisée par »"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn names_back(status: &str, id: &str) -> bool {
+    let words: Vec<&str> = status.split_whitespace().collect();
+    words.iter().enumerate().any(|(idx, word)| {
+        if !PASSIVE_LINKS.contains(word) {
+            return false;
+        }
+        match after_adverb(&words, idx + 1).split_first() {
+            Some((&"par", list)) => decision_list(list.iter()).contains(&id),
+            _ => false,
+        }
+    })
+}
+
+fn after_adverb<'a, 'b>(words: &'a [&'b str], start: usize) -> &'a [&'b str] {
+    let rest = words.get(start..).unwrap_or_default();
+    match rest.split_first() {
+        Some((first, tail)) if first.ends_with("ment") => tail,
+        _ => rest,
+    }
+}
+
+/// La liste (« D-001, D-002 et D-003 ») s'arrête au premier mot qui la rompt : une
+/// parenthèse ou un « à » entre deux décisions masque les suivantes.
+fn decision_list<'a, 'b: 'a>(words: impl Iterator<Item = &'a &'b str>) -> Vec<&'b str> {
+    let mut list = Vec::new();
+    let mut expects_id = true;
+    for word in words {
+        let bare = word.trim_matches(|ch: char| !ch.is_alphanumeric());
+        if let Some(id) = leading_decision_id(bare).filter(|_| expects_id) {
+            list.push(id);
+            expects_id = word.ends_with(',');
+        } else if *word == "et" && !expects_id {
+            expects_id = true;
+        } else {
+            break;
+        }
+    }
+    list
+}
+
+fn parse_statuses(content: &str) -> BTreeMap<&str, String> {
+    let mut statuses: BTreeMap<&str, String> = BTreeMap::new();
+    let mut current = None;
+    let mut in_status = false;
+    for line in content.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            current = leading_decision_id(heading);
+            in_status = false;
+        } else if let Some(first) = line.strip_prefix("- **Statut** :") {
+            in_status = current.is_some();
+            if let Some(id) = current {
+                statuses.insert(id, first.to_owned());
+            }
+        } else if in_status && line.starts_with(' ') {
+            if let Some(status) = current.and_then(|id| statuses.get_mut(id)) {
+                status.push('\n');
+                status.push_str(line);
+            }
+        } else {
+            in_status = false;
+        }
+    }
+    statuses
+}
+
+fn check_limit_ranges(root: &Path, violations: &mut Vec<String>) -> Result<(), String> {
+    for name in ["CLAUDE.md", "AGENTS.md", "README.md"] {
+        let path = root.join(name);
+        if !path.is_file() {
+            continue;
+        }
+        let content = read_text(&path)?;
+        for (line, end) in limit_range_ends(&content) {
+            let limits = read_text(&root.join("docs/LIMITES.md"))?;
+            let last = last_defined_limit(&limits);
+            if end != last {
+                violations.push(format!(
+                    "doc : plage des limites périmée `L-1 à L-{end}` dans {name}:{line} (la plus \
+                     grande limite de docs/LIMITES.md est L-{last})"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Chaque plage « L-1 à L-N », même coupée par un retour à la ligne : ligne de « L-1 » et N.
+fn limit_range_ends(content: &str) -> Vec<(usize, u32)> {
+    let words: Vec<(usize, &str)> = content
+        .lines()
+        .enumerate()
+        .flat_map(|(idx, line)| {
+            line.split_whitespace()
+                .map(move |word| (idx + 1, word.trim_matches(|ch: char| !ch.is_alphanumeric())))
+        })
+        .collect();
+    words
+        .windows(3)
+        .filter_map(|w| match w {
+            [(line, "L-1"), (_, "à"), (_, end)] => {
+                Some((*line, end.strip_prefix("L-")?.parse().ok()?))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Une limite est définie par son titre « ## L-N » ; 0 s'il n'y en a aucun.
+fn last_defined_limit(content: &str) -> u32 {
+    content
+        .lines()
+        .filter_map(|line| line.strip_prefix("## L-")?.split_once(' ')?.0.parse().ok())
+        .max()
+        .unwrap_or(0)
 }
 
 fn is_ident_byte(b: u8) -> bool {

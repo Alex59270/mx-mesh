@@ -214,7 +214,7 @@ impl Evidence {
     fn agreed(&self) -> Option<u64> {
         let mut offsets: alloc::vec::Vec<u64> =
             self.entries.values().map(|entry| entry.offset_ms).collect();
-        offsets.sort_unstable();
+        mx_core::sort::sort(&mut offsets);
         offsets.windows(2).find_map(|pair| match pair {
             [low, high] if high.saturating_sub(*low) <= self.concordance => Some(*low),
             _ => None,

@@ -9,8 +9,13 @@ description = "Store no_std + alloc, lecteur de corpus pré-signé et protocole 
 [lints]
 workspace = true
 
+[features]
+# Remplace la passe classe 0 par le scénario de garde active : fausse la taille du firmware.
+garde = ["dep:mx-crdt"]
+
 [dependencies]
 mx-core = { path = "../../../crates/mx-core", default-features = false }
+mx-crdt = { path = "../../../crates/mx-crdt", default-features = false, optional = true }
 mx-crypto = { path = "../../../crates/mx-crypto", default-features = false }
 mx-custody = { path = "../../../crates/mx-custody", default-features = false }
 mx-engine = { path = "../../../crates/mx-engine", default-features = false }
