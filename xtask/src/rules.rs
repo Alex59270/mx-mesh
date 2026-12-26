@@ -29,7 +29,7 @@ pub(crate) fn mutated() -> impl Iterator<Item = &'static str> {
 }
 
 /// Crates hors du cœur connus du workspace.
-pub(crate) const NON_CORE: [&str; 9] = [
+pub(crate) const NON_CORE: [&str; 10] = [
     "matrix",
     "mx-adapter-hydris",
     "mx-fec",
@@ -37,6 +37,7 @@ pub(crate) const NON_CORE: [&str; 9] = [
     "mx-store-mem",
     "mx-store-redb",
     "mx-transport-sim",
+    "mx-transport-udp",
     "mx-transport-zenoh",
     "xtask",
 ];
@@ -119,6 +120,14 @@ fn sim_blacklisted(name: &str) -> bool {
         )
 }
 
+/// Runtimes asynchrones et leurs réacteurs, interdits dans l'arbre de `mx-transport-udp`.
+fn async_runtime(name: &str) -> bool {
+    matches!(
+        name,
+        "tokio" | "async-std" | "async-io" | "smol" | "mio" | "embassy-executor"
+    )
+}
+
 /// Rend un message par violation, nommant le crate et la règle numérotée de `docs/DECISIONS.md`.
 pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<String>, String> {
     let mut violations = Vec::new();
@@ -146,6 +155,8 @@ pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<Str
             check_core(workspace, member, &mut violations);
         } else if krate == "mx-sim" {
             check_sim(workspace, member, &mut violations);
+        } else if krate == "mx-transport-udp" {
+            check_udp(workspace, member, &mut violations);
         }
         for (finding, place) in calls::forbidden(krate, &member.root, &member.sources, core)? {
             let what = match finding {
@@ -206,6 +217,19 @@ fn check_sim(workspace: &Workspace, member: &Member, violations: &mut Vec<String
             violations.push(format!(
                 "crate `{krate}` : règle 3 (liste noire de `mx-sim`) : `{name}` \
                  (chemin : {})",
+                path.join(" -> ")
+            ));
+        }
+    }
+}
+
+/// Arbre complet de `mx-transport-udp`, dépendances de test exclues.
+fn check_udp(workspace: &Workspace, member: &Member, violations: &mut Vec<String>) {
+    let krate = member.name.as_str();
+    for (name, path) in workspace.tree(member) {
+        if async_runtime(name) {
+            violations.push(format!(
+                "crate `{krate}` : transport sans runtime asynchrone : `{name}` (chemin : {})",
                 path.join(" -> ")
             ));
         }
