@@ -26,7 +26,8 @@ pub(super) struct RegistryLink {
     // Attente avant le prochain envoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
     wait: Option<Millis>,
     // Corps des opérations d'envois complets de `_mx` que la file du lien n'a pas encore rendus.
-    queued: BTreeSet<Vec<u8>>,
+    // Un `Vec` : un ensemble ordonné coûterait plusieurs Ko de Flash en classe 0 (D-194).
+    queued: Vec<Vec<u8>>,
     // Vrai si un vidage de la file s'est arrêté avant le dernier de ces corps.
     waited: bool,
 }
@@ -39,13 +40,13 @@ impl RegistryLink {
             resent: None,
             sends: 0,
             wait: None,
-            queued: BTreeSet::new(),
+            queued: Vec::new(),
             waited: false,
         }
     }
 
     pub(super) fn note_queued(&mut self, body: Vec<u8>) {
-        self.queued.insert(body);
+        self.queued.push(body);
     }
 
     /// Note, en fin de vidage, qu'un envoi complet reste en file.

@@ -3851,3 +3851,22 @@ envois (`docs/LIMITES.md` L-31).
 ```sh
 cargo run --release -p mx-sim --example mesures_propagation_mx
 ```
+
+Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker), base
+`3f65b61` contre la version livrée ; la signature se compte comme dans D-194 (+36 000 o,
+calculé) :
+
+| métrique (o) | base | livrée | écart |
+|---|---:|---:|---:|
+| Flash totale, corpus compris | 453 548 | 458 736 | +5 188 |
+| hors corpus (48 060 o) | 405 488 | 410 676 | +5 188 |
+| hors corpus, avec signature (calculé) | 441 488 | 446 676 | +5 188 |
+| marge sous le plafond de 450 000 o (calculé) | 8 512 | 3 324 | −5 188 |
+
+```sh
+for sha in 3f65b61 <tête>; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu453/$sha-g1
+done
+```
+
