@@ -42,10 +42,10 @@ chunks() { # <version> <cas> <scénario> <graines> <taille de paquet>
 for sha in "$ref" "$method"; do
     scenarios="$work/src-$sha/crates/mx-sim/scenarios"
     s2="$scenarios/S2-perte-30pct-burst.toml"
-    sed 's/rate_bps = 9_600/rate_bps = 1_000_000/g' "$s2" > "$work/out-$sha/s2-1m.base"
+    sed 's/rate_bps = 9_600/rate_bps = 1_000_000/g' "$s2" > "$work/out-$sha/s2m.base"
     rm -f "$work/out-$sha/"*.toml
     chunks "$sha" s2 "$s2" 300 10
-    chunks "$sha" s2-1m "$work/out-$sha/s2-1m.base" 200 10
+    chunks "$sha" s2m "$work/out-$sha/s2m.base" 200 10
     chunks "$sha" s1 "$scenarios/S1-partition-10m-1kbps.toml" 120 10
     chunks "$sha" c4 "$scenarios/revue-externe/4-clock-jump-and-sleep.toml" 60 5
     # `series` rejoue ensuite avec un plafond non limitant : arrêté à sa première ligne.
@@ -60,7 +60,7 @@ python3 -I - "$work" "$ref" "$method" <<'PY' | tee "$work/synthese.md"
 import glob, math, random, re, sys
 
 work, ref, method = sys.argv[1:]
-cases = [("s2", "S2 9,6 kbit/s", 300), ("s2-1m", "S2 à 1 Mbit/s, rafales", 200), ("s1", "S1", 120),
+cases = [("s2", "S2 9,6 kbit/s", 300), ("s2m", "S2 à 1 Mbit/s, rafales", 200), ("s1", "S1", 120),
          ("c4", "4-clock-jump", 60), ("ep", "éparpillé 10 %, rafales", 12)]
 line = re.compile(r" graine (\d+) convergee (\w+) t_converge_ms (?:Some\((\d+)\)|None).* refusees (\d+) ")
 
@@ -72,6 +72,8 @@ def read(sha, case, count):
             if found:
                 seed, ok, t, dropped = found.groups()
                 value = int(t) / 1000 if ok == "true" else math.inf
+                if int(seed) in rows:
+                    sys.exit(f"{sha} {case} : graine {seed} lue deux fois")
                 rows[int(seed)] = (value, int(dropped), ok == "true")
     if sorted(rows) != list(range(1, count + 1)):
         sys.exit(f"{sha} {case} : {len(rows)} graines lues sur {count}")
