@@ -22,6 +22,7 @@ function field(line, name,    i, n, parts) {
         if (index(parts[i], name "=") == 1) return substr(parts[i], length(name) + 2)
     return ""
 }
+BEGIN { CONVFMT = OFMT = "%.10g" }
 function sorted(list, v,    n, i, j, t) {
     n = split(list, v, " ")
     for (i = 2; i <= n; i++)
@@ -47,6 +48,56 @@ function hors(k, b, n,    hi, lo) {
     if (hi > n - 8) hi = n - 8
     return hi > lo ? hi - lo : 0
 }
+# Droite `pire Tick = fixe + r x pente` de chaque cas, sur tous ses Tick.
+function par_cas(    i, j, p, c, seen_c, n, sx, sy, sxx, sxy, a, b, e, maxrel) {
+    print ""
+    print "#### Modèle C : une droite par cas, `Tick` = fixe + r x coût par entité reconstruite"
+    print ""
+    print "| cas | M (opérations par entité) | J (journal) | fixe | coût par entité reconstruite | écart relatif maximum aux points | `Tick` |"
+    print "|---|---|---|---|---|---|---|"
+    for (i = 1; i <= nk; i++) {
+        c = kcas[i]
+        if (c in seen_c) continue
+        seen_c[c] = 1
+        split(c, d, "x")
+        n = sx = sy = sxx = sxy = 0
+        for (p = 1; p <= np; p++) {
+            split(pk[p], kk, SUBSEP)
+            if (kk[1] != c) continue
+            n++; sx += pr[p]; sy += pt[p]; sxx += pr[p] * pr[p]; sxy += pr[p] * pt[p]
+        }
+        b = (n * sxy - sx * sy) / (n * sxx - sx * sx)
+        a = (sy - b * sx) / n
+        maxrel = 0
+        for (p = 1; p <= np; p++) {
+            split(pk[p], kk, SUBSEP)
+            if (kk[1] != c) continue
+            e = 100 * (pt[p] - a - b * pr[p]) / pt[p]
+            if (e < 0) e = -e
+            if (e > maxrel) maxrel = e
+        }
+        printf "| `%s` | %d | %d | %.0f | %.0f | %.1f %% | %d |\n", c, d[2], d[1] * d[2], a, b, maxrel, n
+    }
+}
+# `Tick` entièrement en cache contre entièrement hors cache, à cas et nombre de reconstructions égaux.
+function cache(    i, p, key_, nin, nout, sin, sout) {
+    print ""
+    print "#### `Tick` en cache contre hors cache, même cas, même budget (classement calculé)"
+    print ""
+    print "| cas | budget | en cache : moyenne (`Tick`) | hors cache : moyenne (`Tick`) | hors cache contre en cache |"
+    print "|---|---|---|---|---|"
+    for (i = 1; i <= nk; i++) {
+        key_ = order[i]
+        nin = nout = sin = sout = 0
+        for (p = 1; p <= np; p++) {
+            if (pk[p] != key_ || pr[p] != kb[i]) continue
+            if (ph[p] == 0) { nin++; sin += pt[p] }
+            else if (ph[p] == pr[p]) { nout++; sout += pt[p] }
+        }
+        if (nin && nout)
+            printf "| `%s` | %d | %.0f (%d) | %.0f (%d) | %+.1f %% |\n", kcas[i], kb[i], sin / nin, nin, sout / nout, nout, 100 * (sout / nout - sin / nin) / (sin / nin)
+    }
+}
 /^### / {
     cas = $2
     b = field($0, "budget") + 0
@@ -66,6 +117,7 @@ function hors(k, b, n,    hi, lo) {
     somme += ins
     np++
     pk[np] = key; pidx[np] = idx; pt[np] = ins; pr[np] = r; pm[np] = dims[2] + 0
+    pj[np] = dims[1] * dims[2]
     ph[np] = hors(idx, b, dims[1] + 0)
     if (ins > worst) { worst = ins; wr = r; wh = ph[np]; wi = idx }
     next
@@ -111,7 +163,7 @@ function solve(k, n_points,    i, j, p, q, f, a, x, t) {
     }
     for (i = 1; i <= k; i++) coef[i] = a[i, k + 1] / a[i, i]
 }
-function feats(p, x) { x[1] = 1; x[2] = pr[p]; x[3] = pr[p] * pm[p]; x[4] = ph[p] }
+function feats(p, x) { x[1] = 1; x[2] = pr[p]; x[3] = pr[p] * pm[p]; x[4] = pr[p] * pm[p] * pj[p] / 100 }
 function predict(p, k,    x, i, s) { feats(p, x); for (i = 1; i <= k; i++) s += coef[i] * x[i]; return s }
 function fit(k, title,    n, p, e, rel, maxe, maxrel, sum2, i, key_, so, sp, c) {
     solve(k, np)
@@ -119,7 +171,7 @@ function fit(k, title,    n, p, e, rel, maxe, maxrel, sum2, i, key_, so, sp, c) 
     print "#### " title
     print ""
     printf "Coefficients (insns, %d `Tick`) : fixe %.0f ; par entité reconstruite %.0f ; par entité et par opération d\047historique %.0f", np, coef[1], coef[2], coef[3]
-    if (k == 4) printf " ; par entité hors cache %.0f", coef[4]
+    if (k == 4) printf " ; par entité, par opération et par tranche de 100 opérations au journal %.0f", coef[4]
     print "."
     for (p = 1; p <= np; p++) {
         e = pt[p] - predict(p, k); rel = 100 * e / pt[p]
@@ -180,7 +232,9 @@ END {
     }
     if (np >= 20) {
         fit(3, "Modèle A : fixe + r x (entité + M x opération)")
-        fit(4, "Modèle B : modèle A + h x surcoût hors cache")
+        fit(4, "Modèle B : modèle A, coût par opération croissant avec la taille du journal J = entités x M")
+        par_cas()
+        cache()
     }
 }
 ' "${files[@]}"
