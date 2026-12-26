@@ -11,7 +11,8 @@ use common::*;
 
 /// Plus de messages que cela, et la réconciliation est tenue pour sans fin. Les bornes de ce
 /// fichier (messages, `to_send`) valent pour le domaine testé : écarts de moins de 1 500 opérations
-/// par côté, budgets de 160 à 1 200 o, plafonds de travail de 256 à 1 100, blocs contigus.
+/// par côté, budgets de 160 à 1 200 o, plafonds de travail de 256 à 1 100, blocs contigus ou journaux
+/// épars de moins de 600 opérations (sans borne de messages pour ces derniers).
 const MESSAGE_LIMIT: usize = 6_000;
 
 struct Outcome {
@@ -170,11 +171,37 @@ proptest! {
         prop_assert_eq!(outcome.b_only(), set_b.difference(&set_a).copied().collect::<BTreeSet<_>>());
         let differing = usize::try_from(only_a + only_b).expect("petit");
         let window = 2 * ((budget - 80) / 34).max(1);
-        prop_assert!(outcome.largest_send <= work);
+        prop_assert!(outcome.largest_send <= work.min(2 * window));
         prop_assert!(
             outcome.messages <= 100 + 3 * differing / window.min(work),
             "{} messages pour {differing} opérations, travail {work}",
             outcome.messages
         );
+    }
+
+    #[test]
+    fn scattered_journals_end_within_two_windows_per_message_although_nothing_is_delivered(
+        budget in 160_usize..1_201,
+        work in 256_usize..1_100,
+        holders in proptest::collection::vec(0_u8..3, 0..600),
+    ) {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for (i, holder) in (0_u64..).zip(&holders) {
+            let spec = at(i, 1_000_000 + i * 100);
+            if *holder != 1 {
+                a.push(spec);
+            }
+            if *holder != 0 {
+                b.push(spec);
+            }
+        }
+        let outcome = drive(&a, &b, budget, work);
+        prop_assert!(outcome.is_some(), "sans fin");
+        let outcome = outcome.expect("vérifié");
+        let window = 2 * ((budget - 80) / 34).max(1);
+        prop_assert!(outcome.largest_send <= 2 * window);
+        let (set_a, set_b) = (op_set(&a), op_set(&b));
+        prop_assert_eq!(outcome.a_only(), set_a.difference(&set_b).copied().collect::<BTreeSet<_>>());
+        prop_assert_eq!(outcome.b_only(), set_b.difference(&set_a).copied().collect::<BTreeSet<_>>());
     }
 }
