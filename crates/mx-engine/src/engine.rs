@@ -2682,7 +2682,7 @@ impl<
         held.then_some(author)
     }
 
-    /// Vrai pour un élément dont le traitement vérifie une signature : il attend le `Tick`
+    /// Vrai pour un élément dont le traitement peut vérifier une signature : il attend le `Tick`
     /// suivant quand le budget est épuisé.
     fn costs_verification(&self, item: &FrameBody) -> bool {
         match item {
