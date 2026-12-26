@@ -2,3 +2,4 @@
 
 pub mod corpus;
 pub mod elf;
+pub mod taille;
