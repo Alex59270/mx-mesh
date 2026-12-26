@@ -3902,7 +3902,8 @@ cargo run --release -p mx-sim --example mesures_relais_flash
 **Réglage coupé** : `empreinte_traces` sur les scénarios de `crates/mx-sim/scenarios/` et
 `revue-externe/` rend la même sortie, octet pour octet, à `3a1b02b` et à `43d01e3`. La sortie et son
 empreinte dépendent de l'ordre des fichiers ; la commande ci-dessous (11 fichiers, `LC_ALL=C`) rend
-111 431 041 o, SHA-256 `fbac8cc9e00f0bf1854d1791e4afb79ce5fc6fd02ff79fccc7705c555a458238` à `43d01e3` :
+111 431 041 o à `43d01e3`, de SHA-256
+`fbac8cc9e00f0bf1854d1791e4afb79ce5fc6fd02ff79fccc7705c555a458238` :
 
 ```sh
 files=$(ls crates/mx-sim/scenarios/*.toml | LC_ALL=C sort
@@ -3935,8 +3936,8 @@ d'émulateur, pas de carte.** Avant : `523e21a` (le harnais sur les crates de `0
 `580889b`.
 
 Pic de pile trame par trame (`MX_FEATURES=profondeur`, signature Ed25519 réelle) : la pile est
-repeinte avant chaque trame, remise à un moteur de classe 0 presque vide, puis quatre `Tick`. 160 cas
-par tête : chaque type de trame, seul et en composite, tableaux et maps à 2, 4, 7 et 32 niveaux ;
+repeinte avant chaque trame, remise à un moteur de classe 0 presque vide, puis quatre `Tick`.
+160 cas par tête : chaque type de trame, seul et en composite, tableaux et maps à 2, 4, 7 et 32 niveaux ;
 trame hostile de 32 o ; réponse de parents valide ; opérations `state` et registre signées.
 
 | pic de pile (o) | avant | après |
@@ -3949,8 +3950,8 @@ trame hostile de 32 o ; réponse de parents valide ; opérations `state` et regi
 | opération signée, contenu à 32 niveaux (admin, registre) | 29 664 | 19 740 |
 | maximum des 160 cas | 29 664 | 19 740 |
 
-La passe de classe 0 (`12×20`, `CountingSigner`, sans trame hostile) reste à 20 060 o avant et après.
-Le pic est sous les 24 Ko de D-194, trame hostile comprise ; avant correction, il les dépassait de
+La passe de classe 0 (`12×20`, `CountingSigner`, sans trame hostile) reste à 20 060 o avant et
+après. Le pic est sous les 24 Ko de D-194, trame hostile comprise ; avant correction, il les dépassait de
 plus de 5 Ko.
 
 | Flash en classe 0 (`12×20`, o) | `0aec3ec` | `580889b` | écart |
@@ -3965,7 +3966,8 @@ Les tailles dépendent du chemin de construction : `9394e3f`, de même code que 
 
 ```sh
 for sha in 0aec3ec 580889b; do
-  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/mcu455/$sha
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu455/$sha
 done
 for sha in 523e21a 580889b; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
