@@ -767,8 +767,8 @@ mod tests {
     #[test]
     fn revoking_a_guardian_adds_only_the_deadline_index_to_a_local_operation() {
         // La réémission d'une opération locale est réarmée : une entrée (échéance, identifiant)
-        // dans un arbre B dont les nœuds sont au moins à moitié pleins, soit moins de deux fois
-        // l'entrée par opération, plus un nœud partiel.
+        // par opération dans un arbre B, dont un nœud peut n'être rempli qu'à 5 places sur 11.
+        // Accusé rendu déduit, deux entrées par opération et seize de marge la couvrent.
         let entry = size_of::<(Millis, OpId)>();
         for ops in [1_usize, 20, 200] {
             let added = added_by_revocation(ops, LOCAL);
