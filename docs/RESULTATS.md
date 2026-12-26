@@ -3548,3 +3548,40 @@ Toutes les graines convergent et aucune trame n'est refusée, sur les deux versi
 - La protection contre un pair hostile est prouvée par les tests de `mx-sync`, pas mesurée ici.
 - Un essai séparé des deux moitiés (non versionné, décrit dans l'issue #428) attribue tout l'écart
   au repli : le tri topologique seul donnait les mêmes durées que `main`.
+
+### Coût du tri en classe 0 (Flash, pile, admission)
+
+Le premier tri topologique, sur `BTreeMap` et `BTreeSet`, ajoutait 8 868 o de Flash. Il est
+remplacé par un tri sur place. Renode sur l'hôte, `12×20`, graine 1, `thumbv7em-none-eabihf`,
+corpus compris (48 060 o) ; un dossier de construction par commit, ELF distincts par `md5sum`.
+
+| métrique | `main` `e0c34b0` | arbres `2ced394` | sur place `f9ef96b` | écart à `main` |
+|---|---:|---:|---:|---:|
+| Flash totale (o) | 474 568 | 483 436 | 475 000 | **+432** (+0,09 %) |
+| Watermark de pile (o) | 20 316 | 20 316 | 20 316 | 0 |
+| Pic de tas `m_pic` (o) | 207 868 | 207 868 | 207 868 | 0 |
+| Admission (insns) | 671 659 128 | 673 074 843 | 671 659 489 | +361 |
+| Révocation totale (insns) | 6 651 676 | 6 693 022 | 6 652 058 | +382 |
+
+Ce corpus admet et révoque sans réconciliation : la pile et le tas du tri lui-même ne sont pas
+exercés. Rejeu, par commit :
+
+```sh
+MX_SHA=f9ef96b MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
+  CARGO_TARGET_DIR=$PWD/target/mcu-build sh scripts/mesures-mcu.sh target/mesures/mcu/f9ef96b
+```
+
+S2, graines 1 à 60, `Range` et `NaiveIds`, aux deux plafonds : les 240 lignes de `series` de
+`f9ef96b` sont identiques à celles de `2ced394`. Les durées du tableau `t_converge` valent donc
+pour la version livrée sur ces graines.
+
+### Durée du tri (hôte, `--release`, essai non versionné)
+
+`VerifiedOp` de 256 o, trois parents par opération, médiane de 5 passes.
+
+| `n` | ordre `(hlc, id)` causal | `HLC` inversés (pire cas mesuré) |
+|---:|---:|---:|
+| 128 | 41 µs | 0,38 ms |
+| 1 024 | 0,34 ms | 45 ms |
+| 10 000 (`NaiveIds` seul) | 6,2 ms | 5,5 s |
+

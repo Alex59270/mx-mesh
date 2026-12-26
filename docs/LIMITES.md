@@ -741,6 +741,10 @@ inchangée (20 316 o), admission +0,25 % d'instructions (`docs/RESULTATS.md`, «
 firmware de classe 0 »). La cible reste non atteinte. Un intégrateur doit les poser lui-même
 (`docs/INTEGRATION.md`).
 
+**Tri des envois (#428, 2026-12-26).** Le tri topologique ajoute **432 o** de Flash à `main`
+`e0c34b0` (474 568 → 475 000 o, corpus compris), pile inchangée (`docs/RESULTATS.md`, #428). Une
+première écriture sur `BTreeMap` et `BTreeSet` coûtait 8 868 o.
+
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 
 **Constat.** Aucune règle du format (`docs/FORMAT.md` §2.4) ni de l'ingestion n'impose
