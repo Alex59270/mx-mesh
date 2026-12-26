@@ -209,6 +209,7 @@ name = "mcu-core"
 version = "0.0.0"
 dependencies = [
  "mx-core",
+ "mx-crdt",
  "mx-crypto",
  "mx-custody",
  "mx-engine",

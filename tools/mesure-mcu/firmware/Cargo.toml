@@ -10,6 +10,9 @@ description = "Firmware Cortex-M4F (nRF52840 / Renode) de mesure du profil class
 # et portant le seul `unsafe` matériel (GlobalAlloc, pile sentinelle, UART0, cortex-m-rt).
 [workspace]
 
+[features]
+garde = ["mcu-core/garde"]
+
 [dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"

@@ -5,6 +5,8 @@
 extern crate alloc;
 
 pub mod corpus;
+#[cfg(feature = "garde")]
+pub mod garde;
 pub mod metrics;
 pub mod runner;
 pub mod signer;
