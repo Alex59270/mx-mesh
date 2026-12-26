@@ -5210,7 +5210,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-205 : Meshtastic, première cible radio : profils simulés, réglages conseillés et prototype USB
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-148 ; complète D-144, D-152 et D-182
+  l'utilisateur) ; amende D-148 ; complète D-144, D-152 et D-182 ; complétée par D-210
 - **Contexte** : les premiers essais réels se feront sur des ESP32 LoRa, au-dessus de Meshtastic
   (233 o de charge utile). Documentation consultée le 2026-12-26 (`meshtastic.org/docs`, « Radio
   Settings », « LoRa », « Mesh Algorithm ») : en `EU_868`, 10 % d'émission par heure glissante,
@@ -5237,7 +5237,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-206 : canal radio partagé simulé : tourniquet par nœud, sans diffusion
 
 - **Statut** : acceptée (2026-12-26, question remontée par `#484`, choix de l'utilisateur) ; sur le
-  canal de D-205
+  canal de D-205 ; complétée par D-210
 - **Contexte** : D-201 et D-205 demandent un canal à l'alternat sans dire qui émet quand il se
   libère. Une file unique dans l'ordre de soumission et une alternance par trame donnent des
   instants d'émission, donc des pertes en rafales et des mesures, différents.
@@ -5259,3 +5259,21 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : les mesures sur canal partagé sont pessimistes pour un nœud à plusieurs
   voisins. La charge concurrente (`cross_traffic`) n'est pas simulée sur un canal : elle y est
   refusée.
+
+## D-210 : rediffusion radio simulée : une répétition par saut ; LongFast sur une charge allégée
+
+- **Statut** : acceptée (2026-12-26 ; l'utilisateur a fusionné `#507` après avoir été prévenu que la
+  fusion valait accord sur cette règle ; à corriger par lui si ce n'est pas le cas) ; complète D-205
+  et D-206
+- **Contexte** : D-205 demande la rediffusion sans dire qui répète ni qui entend. S2 tel quel sature
+  LongFast.
+- **Décision** : deux nœuds s'entendent s'ils ont un lien déclaré sur le canal. À chaque saut, parmi
+  les voisins qui entendent la trame pour la première fois, hors destinataire, le premier à son tour
+  au tourniquet la répète, les autres s'abstiennent ; 3 sauts par défaut. La répétition a lieu que
+  le destinataire ait reçu la trame ou non, et compte au quota du répéteur. Pas de diffusion (D-206
+  inchangée). Le scénario LongFast porte 10 écritures au lieu de 82.
+- **Alternatives écartées** : facteur fixe d'occupation (ni seconde chance ni quota du voisin) ;
+  tous les voisins répètent (plus pessimiste que Meshtastic) ; vraie diffusion (touche le moteur).
+- **Conséquences** : plus proche de l'inondation que du routage par prochain saut des messages
+  directs (Meshtastic 2.6) : l'occupation est sans doute surestimée. Rien ne dit que mx tient S2 en
+  LongFast.
