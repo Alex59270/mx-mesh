@@ -58,11 +58,12 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-23 | Le pilote de `NaiveHeads` ne plafonne pas les identifiants qu'il demande : un pair hostile peut le tenir occupé | faible | nouvelle (#374) ; **acceptée** (D-188), ligne de base de mesure non câblée dans `mx-engine` | 6a |
 | L-24 | Le renvoi d'une session ne couvre ni la première requête ni les opérations envoyées après la fin d'une session | faible | nouvelle (#400) ; **acceptée** (D-190) | 6a |
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
-| L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; à trancher | 6b |
-| L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond CPU/requêtes par unité de temps à traiter en T6b | 6b |
+| L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; note de coût, puis décision avant `format-v1.0` (D-201) | 6b, 9a |
+| L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond de travail par unité de temps **décidé** (D-202), à livrer | 6b |
 | L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, 7a |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
-| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
+| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | avant 7a (D-204, `#437`) |
+| L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -687,13 +688,16 @@ plus petit `NodeId` initie : S1 passe de 176 à 133 ko, la référence de 35 à 
 443 s à 1 245 s (médiane, graines 13 à 60, 48/48 dans les deux cas). La seconde session sert de
 redondance sous perte : ne pas la retirer sans autre protection.
 
-**Pistes, à cadrer en T6b, aucune décidée** : un seul réglage de débit en sortie (seau à jetons, en
-octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ; réponse aux
-demandes de parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être fixe ; listes
-d'identifiants (#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les longues chaînes
-(T7a, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par lien, le nombre de
-renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et le petit matériel
-(D-190 à D-192). **Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur, à surveiller.**
+**Cadrage T6b (2026-12-26)** : D-202 à D-204 retiennent le travail borné par unité de temps, les
+réglages de `mx-sync` et une attente plus robuste ; Rateless IBLT est reporté (D-201) et le seau
+d'octets écarté (D-202). **Pistes d'origine** : un seul réglage de débit en sortie (seau à
+jetons, en octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ;
+réponse aux demandes de parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être
+fixe ; listes d'identifiants (#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les
+longues chaînes (T7a, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par lien,
+le nombre de renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et le
+petit matériel (D-190 à D-192). **Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur,
+à surveiller.**
 
 ## L-26 : l'empreinte de plage est une somme (D-181)
 
@@ -704,7 +708,8 @@ identifiants linéaires, le défaut apparaît (72 sur 800) : un banc de test doi
 identifiants hachés. **Risque.** Un auteur enrôlé, qui choisit le contenu de nombreuses opérations
 et dispose de très grands moyens de calcul, pourrait chercher de tels ensembles et cacher des
 opérations à la réconciliation entre deux nœuds ; le coût exact n'a pas été évalué. **Statut
-(2026-12-25) : à trancher en T6b.**
+(2026-12-26, D-201) : une note chiffre
+le coût de l'attaque ; décision avant le gel `format-v1.0`.**
 
 ## L-27 : les plafonds bornent un `Tick`, pas un débit (D-190, D-191)
 
@@ -719,7 +724,7 @@ par requête ; chiffres non rejoués). Les autres liens gardent leurs propres fe
 le processeur et, en radio, le canal. **Statut (2026-12-25) : la contre-pression par crédit
 d'octets en vol (`Event::LinkReady`, D-193) borne désormais les octets poussés vers la file du
 transport (0 drop sur S1, S2 et les 5 scénarios `revue-externe`, dont `break-5`), mais un plafond
-CPU et requêtes par unité de temps reste le premier sujet de la T6b (L-25).**
+CPU et requêtes par unité de temps reste à livrer en T6b : règle décidée par D-202.**
 
 ## L-28 : dérive Flash et pile du monolithe classe 0 (#427)
 
@@ -786,6 +791,21 @@ d'arbre par opération `Active`, mais rien n'est retiré : sur émulateur, garde
 classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérations
 (`docs/RESULTATS.md`, #443 ; #437). La croissance dans la durée n'est pas mesurée. **Statut
 (2026-12-26) : ouverte.**
+
+---
+
+## L-31 : sous pertes, la réparation de `_mx` s'espace (D-195, D-200, #453)
+
+**Constat.** Le moteur ne distingue pas un envoi de `_mx` perdu d'un écart qui ne peut pas se
+résorber : tant que l'empreinte du voisin diffère, les trois premiers envois sont séparés d'une
+`sync_period`, puis l'attente double jusqu'à `sync_period_max`. Une insertion `_mx` nouvelle ou une
+empreinte égale remet le compte à zéro. **Conséquence.** Sous pertes, la queue du délai d'une
+révocation sur plusieurs sauts s'allonge (mesures : `docs/RESULTATS.md`, `#453`) ; au-delà des
+graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa propre opération
+`_mx` perdue : il ne renvoie pas `_mx` sur écart d'empreinte, et seule la retransmission de garde
+(`k > 0`) peut la rattraper. Sur un lien lent, le côté qui reçoit encore voit aussi un écart et
+renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut approcher un second registre.
+**Statut (2026-12-26) : acceptée (D-200).**
 
 ---
 
