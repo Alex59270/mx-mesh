@@ -4,6 +4,8 @@
 
 extern crate alloc;
 
+#[cfg(feature = "cle")]
+pub mod cle;
 pub mod corpus;
 #[cfg(feature = "garde")]
 pub mod garde;
