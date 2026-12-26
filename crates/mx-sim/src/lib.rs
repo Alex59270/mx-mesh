@@ -39,6 +39,7 @@ macro_rules! on_engine {
 }
 
 pub mod clock;
+mod convergence;
 pub mod governance;
 mod metrics;
 pub mod preload;
@@ -357,6 +358,9 @@ struct Node {
     states: BTreeMap<EntityName, Vec<u8>>,
     outbound: BTreeMap<LinkId, usize>,
     fingerprint: Option<RegistryFingerprint>,
+    /// Nombre d'événements remis au moteur, seul chemin qui modifie son journal après la
+    /// construction : inchangé, le journal l'est aussi.
+    revision: u64,
 }
 
 /// Plan de simulation multi-nœuds : `administrators` premiers nœuds portent chacun une clé
@@ -727,6 +731,7 @@ impl Simulation {
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
                 fingerprint: None,
+                revision: 0,
             });
         }
         Ok(Self {
@@ -868,6 +873,7 @@ impl Simulation {
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
                 fingerprint: None,
+                revision: 0,
             });
         }
         Ok(Self {
@@ -1741,12 +1747,9 @@ impl Simulation {
     }
 
     fn apply(&mut self, node: usize, event: Event) -> Result<(), SimError> {
-        let output = self
-            .nodes
-            .get_mut(node)
-            .ok_or(SimError::NoSuchNode(node))?
-            .engine
-            .handle(event)?;
+        let held = self.nodes.get_mut(node).ok_or(SimError::NoSuchNode(node))?;
+        held.revision = held.revision.saturating_add(1);
+        let output = held.engine.handle(event)?;
         self.record(node, output)
     }
 
