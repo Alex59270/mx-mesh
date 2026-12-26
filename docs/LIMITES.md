@@ -55,6 +55,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; à trancher | 6b |
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; **acceptée en T6a**, à traiter en T6b | 6b |
+| L-28 | Dérive Flash (+116 Ko) et pile (+3,4 Ko) du monolithe classe 0 (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` + `opt-level = "z"` livrés, cible ≤ 350 Ko Flash / < 16 Ko pile avant `#283` / `#342` | 6b, 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -710,6 +711,25 @@ fait lire le journal et renvoyer des opérations, dans la limite de 64 trames pa
 par requête ; chiffres non rejoués). Les autres liens gardent leurs propres fenêtres, mais partagent
 le processeur et, en radio, le canal. **Statut (2026-12-25) : acceptée en T6a par l'utilisateur ; un
 plafond par unité de temps est le premier sujet de la T6b (L-25).**
+
+## L-28 : dérive Flash et pile du monolithe classe 0 (#427)
+
+**Constat.** Un rejeu natif Renode v1.17.1 (`12×20`, graine 1, `thumbv7em-none-eabihf`) sur `main`
+post-T6a (`10129c6`, `opt-level = "s"`) mesure `.text + vecteurs = 497 664 o` (contre `381 312 o`
+en `97d7518`, soit `+116,4 Ko` / `+30,5 %` en une tranche ; firmware seul ≈ `513 Ko`) et un
+watermark de pile `stack_used = 20 816 o` (contre `17 376 o`, `+3,4 Ko` / `+19,8 %`). Les
+principaux contributeurs identifiés par `readelf -sW` sont `sha2::sha512::compress512`
+(**26,6 Ko**), le monolithe `Engine` (**49,1 Ko** sur 6 fonctions + **4,4 Ko** de `drop_glue`,
+construit/passé par valeur sur la pile), et la forme 4 liée bien que non émise en classe 0. Le
+harnais `tools/mesure-mcu` utilise `CountingSigner` (sans signature), ce qui laisse LTO éliminer
+`ED25519_BASEPOINT_TABLE` (**30,7 Ko**). **Conséquence.** Avec un vrai signataire Ed25519
+(`+30,7 Ko`) et une pile BLE / SoftDevice, l'image risque de dépasser 1 Mo Flash sur nRF52840, et
+la pile dépasse déjà 16 Ko. **Pistes.** `#427` passe `tools/mesure-mcu/firmware/Cargo.toml` à
+`opt-level = "z"` (`497,7 Ko → 429,0 Ko` mesuré sur prototype `4c64804`) et `mx-crdt::prune` en
+`O(M)`. Avant `#283` (carte physique) et `#342` (journal NOR Flash), ramener le firmware classe 0
+(avec vrai signataire) sous **≤ 350 Ko Flash** et **< 16 Ko pile** (feature-gating `leaf` /
+forme 4, audit `sha512`, `Box<Engine>` ou réduction des frames par valeur). **Statut (2026-12-26) :
+ouverte, suivie pour T6b / pré-`#283` et `#342` (`docs/RESULTATS.md`).**
 
 ---
 

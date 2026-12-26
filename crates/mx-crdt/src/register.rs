@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use mx_core::{Hlc, OpId, PublicKey};
 
-use crate::causal::reached;
+use crate::causal::{ancestors_of, reached};
 use crate::size;
 use crate::{Causality, Entry, Mutation, StateError};
 
@@ -98,15 +98,7 @@ impl Register {
     }
 
     fn prune<C: Causality>(&mut self, dag: &C) -> Result<(), StateError<C::Error>> {
-        let all: BTreeSet<OpId> = self.heads.keys().copied().collect();
-        let mut covered = BTreeSet::new();
-        for id in &all {
-            let parents = dag
-                .parents(id)
-                .map_err(StateError::Causality)?
-                .unwrap_or_default();
-            covered.extend(reached(dag, &parents, &all).map_err(StateError::Causality)?);
-        }
+        let covered = ancestors_of(dag, self.heads.keys()).map_err(StateError::Causality)?;
         self.heads.retain(|id, _| !covered.contains(id));
         Ok(())
     }

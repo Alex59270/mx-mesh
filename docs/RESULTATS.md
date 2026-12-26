@@ -2181,6 +2181,51 @@ hôte en #241 et #275 (D-160).
 | `64×20` en 256 Ko RAM | 1 325 789 o (`M_pic`, hôte) | OOM à 240 / 1 280 ops | journal RAM trop gros |
 | `N_attente` (`64×1`) | 8 `Tick` | 8 `Tick` | identique |
 
+### Rejeu post-T6a (`10129c6`), `opt-level = "z"` et audit Flash / pile (#427)
+
+Un rejeu natif Renode v1.17.1 sur `main` post-T6a (`10129c6`, `12×20` graine 1,
+`thumbv7em-none-eabihf`, `opt-level = "s"`) a mis en évidence une dérive Flash et pile par
+rapport au jalon `97d7518` ci-dessus, suivie d'une première correction mesurée sur prototype
+(`4c64804` : `Register::prune` en un seul DFS `O(M)`, `preview_recompute` sans double
+reconstruction et `opt-level = "z"` dans `tools/mesure-mcu/firmware/Cargo.toml`) :
+
+| métrique (`12×20`, graine 1) | jalon `97d7518` (`opt-level = "s"`) | `main` post-T6a `10129c6` (`opt-level = "s"`) | prototype `4c64804` (`opt-level = "z"` + `prune` `O(M)`) | écart prototype vs `10129c6` |
+|---|---|---|---|---|
+| `.text` + vecteurs (o) | 381 312 | **497 664** (+116,4 Ko, +30,5 %) | **428 952** | −68,7 Ko (−13,8 %) |
+| `.rodata` totale (o, corpus 48 060 o) | 63 248 | 63 628 | — | — |
+| Flash totale `12×20` (o) | 444 560 (42,4 %) | **561 292 (53,5 %)** | — | — |
+| Watermark pile (`stack_used`, o) | 17 376 | **20 816** (+3 440 o, +19,8 %) | **19 972** | −844 o (−4,1 %) |
+| `M_recalc` (o) | 25 973 | 26 553 | **15 096** | −11,5 Ko (−43,1 %) |
+| Pire `Tick` recalcul (insns, émulé) | 14 777 085 | 14 291 397 | **2 461 679** | −82,8 % (5,8×) |
+| Révocation totale (insns, émulé) | 17 891 494 | 17 775 194 | **6 357 980** | −64,2 % (2,8×) |
+
+**Audit `.text` / `.rodata` / pile (`readelf -sW` sur `firmware.elf`, `10129c6`) :**
+
+- **Crypto** : `sha2::sha512::compress512` pèse **26 638 o** (~26,6 Ko), `sha2::sha256::compress256`
+  **7 024 o**, et `AFFINE_ODD_MULTIPLES` **7 680 o** (`.rodata`). `ED25519_BASEPOINT_TABLE`
+  (**30 720 o**) est aujourd'hui éliminée par LTO car `CountingSigner` ne signe pas : un vrai
+  signataire Ed25519 la réintroduit intégralement.
+- **Monolithe `Engine` et pile** : les 6 fonctions majeures d'`Engine` totalisent **49,1 Ko** +
+  `drop_glue<Engine>` (**4,4 Ko**) ; `Registry::apply` (**12 120 o**), `merge::rebuild_state`
+  (**8 708 o**), `WireEnvelope::decode` (**7 780 o**), `BTreeStore::insert` (**6 682 o**),
+  `VerifyingKey::verify_strict` (**5 734 o**), `EntityState::snapshot` (**5 272 o**). Le passage et
+  la construction d'`Engine` par valeur expliquent le watermark de pile à **20 816 o** (et
+  **19 972 o** sous `opt-level = "z"`).
+- **Code mort en classe 0** : la forme 4 (`~525` LOC) est liée dans le firmware bien que non émise
+  en classe 0.
+- **Recalcul `O(M²)` corrigé (#427)** : `Register::prune`, `OrSet::prune` et `OrMap::prune`
+  utilisent désormais un DFS partagé `O(M)` (`ancestors_of`), supprimant le pic quadratique dès
+  l'éviction du cache LRU de 8 entités (`14,29 M → 2,46 M` insns sur prototype).
+
+**Cible Flash / pile avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash) :**
+
+- **Flash firmware seul (hors corpus, avec vrai signataire Ed25519)** : **≤ 350 Ko** (contre
+  ~513 Ko sur `10129c6` hors signataire, et ~445 Ko hors signataire sous `opt-level = "z"`), afin
+  de laisser la marge nécessaire à une pile BLE / SoftDevice et au stockage Flash dans 1 Mo.
+- **Watermark de pile (`stack_used`)** : **< 16 Ko** (contre `20 816 o` / `19 972 o`), via
+  réduction des trames de pile (`Box<Engine>` ou construction sur le tas) et découpage des chemins
+  lourds. Suivi dans `docs/LIMITES.md` (`L-28`).
+
 ### Limites de l'émulateur et ce qu'il ne prouve pas
 
 - **Limites du harnais** : le store `BTreeStore` est entièrement en RAM (le stockage Flash réel,

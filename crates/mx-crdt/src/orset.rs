@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use mx_core::{Hlc, OpId, Value};
 
-use crate::causal::reached;
+use crate::causal::{ancestors_of, reached};
 use crate::size;
 use crate::{Causality, Entry, Mutation, StateError};
 
@@ -121,21 +121,12 @@ impl OrSet {
 
     fn prune<C: Causality>(&mut self, dag: &C) -> Result<(), StateError<C::Error>> {
         for slot in self.slots.values_mut() {
-            let (adds, removes) = (keys(&slot.adds), keys(&slot.removes));
-            let mut covered_adds = BTreeSet::new();
-            let mut covered_removes = BTreeSet::new();
-            for id in adds.iter().chain(&removes) {
-                let parents = dag
-                    .parents(id)
-                    .map_err(StateError::Causality)?
-                    .unwrap_or_default();
-                covered_adds.extend(reached(dag, &parents, &adds).map_err(StateError::Causality)?);
-                if removes.contains(id) {
-                    covered_removes
-                        .extend(reached(dag, &parents, &removes).map_err(StateError::Causality)?);
-                }
-            }
-            slot.adds.retain(|id, _| !covered_adds.contains(id));
+            let covered_removes =
+                ancestors_of(dag, slot.removes.keys()).map_err(StateError::Causality)?;
+            let covered_adds =
+                ancestors_of(dag, slot.adds.keys()).map_err(StateError::Causality)?;
+            slot.adds
+                .retain(|id, _| !covered_adds.contains(id) && !covered_removes.contains(id));
             slot.removes.retain(|id, _| !covered_removes.contains(id));
         }
         Ok(())

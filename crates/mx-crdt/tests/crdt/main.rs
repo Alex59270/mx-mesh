@@ -2,6 +2,7 @@ mod laws;
 mod map;
 mod mutation;
 mod obs;
+mod prune;
 mod register;
 mod retained;
 mod set;
