@@ -25,6 +25,14 @@
 //! sync_messages_per_tick = 16
 //! frame_budget_o = 200
 //!
+//! [[channels]]               # facultatif : fait d'un canal une radio LoRa Meshtastic
+//! name = "radio"             # nom que les liens citent
+//! preset = "short_fast"      # ou "long_fast"
+//! hop_limit = 3              # rediffusions au plus, de 0 à 7 (défaut 3)
+//! encryption_o = 0           # surcoût de chiffrement par trame, au plus 33 (défaut 0) : le
+//!                            # budget de trame de ses liens est de 233 moins ce surcoût, et
+//!                            # prime sur `frame_budget_o`
+//!
 //! [[nodes]]                  # `engine` et `clock` facultatifs, `engine` prime sur le global
 //! name = "a"
 //! clock = { offset_ms = 0, drift_ppm = 0, jumps = [], sleeps = [] }
@@ -37,7 +45,10 @@
 //! channel = "radio"          # facultatif : les liens de même nom de canal n'émettent qu'une
 //!                            # trame à la fois à eux tous, chaque nœud à son tour ; sans lui,
 //!                            # chaque sens a son débit. `rate_bps` exigé des deux sens,
-//!                            # `cross_traffic` refusé
+//!                            # `cross_traffic` refusé. Si le canal est déclaré dans
+//!                            # `[[channels]]`, temps d'antenne, quota de 10 % par heure
+//!                            # glissante et rediffusion sont ceux de
+//!                            # `mx_transport_sim::LoraChannel`, et `rate_bps` est refusé
 //! loss_permille = 0          # perte de Bernoulli, les deux sens
 //! forward = { rate_bps = 1000, queue_o = 4096, windows = [{ start_ms = 0, end_ms = 600_000 }] }
 //! # burst = { mean_good_ms, mean_bad_ms, loss_good_permille, loss_bad_permille } remplace
@@ -64,8 +75,8 @@ use mx_core::{DataClass, EntityName, Millis, Priority, UnixMillis};
 use mx_custody::{GuardFactor, RetransmitConfig};
 use mx_engine::{EngineConfig, FrameBudget};
 use mx_transport_sim::{
-    ChannelError, CrossTraffic, GilbertElliott, LinkParams, LinkProfile, Permille, ProfileError,
-    Window,
+    ChannelError, CrossTraffic, GilbertElliott, HopLimit, LinkParams, LinkProfile, Lora,
+    LoraPreset, Permille, ProfileError, Window,
 };
 
 use crate::clock::NodeClock;
@@ -73,8 +84,8 @@ use crate::preload::Plan;
 use crate::{ReconcilerKind, START};
 pub use error::{FieldPath, Label, RunError, ScenarioError};
 use raw::{
-    RawClock, RawCustody, RawDirection, RawEngine, RawEvent, RawLink, RawPriority, RawScenario,
-    RawSpan,
+    RawChannel, RawClock, RawCustody, RawDirection, RawEngine, RawEvent, RawLink, RawPreset,
+    RawPriority, RawScenario, RawSpan,
 };
 pub use run::{AtConvergence, NodeOutcome, Outcome, Run};
 
@@ -89,6 +100,8 @@ const MAX_WRITES: u64 = 100_000;
 /// Sondes de convergence : laisse passer 24 h à 1 s.
 const MAX_PROBES: u64 = 100_000;
 const MAX_CROSS_BYTES_O: usize = 1_000_000;
+/// Plus petit budget de trame d'un lien.
+const MIN_FRAME_BUDGET_O: usize = 200;
 /// Trames de charge concurrente injectées sur la durée, par sens de lien.
 const MAX_CROSS_FRAMES: u64 = 100_000;
 
@@ -103,6 +116,7 @@ pub struct Scenario {
     fail_closed: bool,
     engine: EngineSettings,
     custody: Option<CustodySpec>,
+    radios: Vec<RadioSpec>,
     nodes: Vec<NodeSpec>,
     links: Vec<LinkSpec>,
     events: Vec<Event>,
@@ -146,6 +160,13 @@ struct CustodySpec {
     factor: GuardFactor,
     retransmit_after: Millis,
     retransmit_max: Millis,
+}
+
+#[derive(Debug, Clone)]
+struct RadioSpec {
+    name: Label,
+    radio: Lora,
+    hops: HopLimit,
 }
 
 #[derive(Debug, Clone)]
@@ -448,10 +469,47 @@ fn custody_spec(raw: &RawCustody, nodes: &[NodeSpec]) -> Result<CustodySpec, Sce
     })
 }
 
+fn radios(raw: &[RawChannel]) -> Result<Vec<RadioSpec>, ScenarioError> {
+    let mut radios: Vec<RadioSpec> = Vec::with_capacity(raw.len());
+    for (index, channel) in raw.iter().enumerate() {
+        let field = |name| FieldPath::item("channels", index, name);
+        let name = Label::new(&channel.name);
+        if radios.iter().any(|held| held.name == name) {
+            return Err(ScenarioError::Duplicate {
+                field: field("name"),
+                name,
+            });
+        }
+        let preset = match channel.preset {
+            RawPreset::ShortFast => LoraPreset::ShortFast,
+            RawPreset::LongFast => LoraPreset::LongFast,
+        };
+        let lora = Lora::new(preset);
+        let max = lora.frame_budget().saturating_sub(MIN_FRAME_BUDGET_O);
+        let too_much = || too_large(channel.encryption_o, max, field("encryption_o"));
+        if channel.encryption_o > max {
+            return Err(too_much());
+        }
+        let radio = lora.sealed(channel.encryption_o).map_err(|_| too_much())?;
+        let hops = channel
+            .hop_limit
+            .map(HopLimit::try_from)
+            .transpose()
+            .map_err(|source| ScenarioError::HopLimit {
+                field: field("hop_limit"),
+                source,
+            })?
+            .unwrap_or_default();
+        radios.push(RadioSpec { name, radio, hops });
+    }
+    Ok(radios)
+}
+
 fn link(
     raw: &RawLink,
     index: usize,
     nodes: &[NodeSpec],
+    radios: &[RadioSpec],
     duration: Millis,
 ) -> Result<LinkSpec, ScenarioError> {
     let field = |name| FieldPath::item("links", index, name);
@@ -466,18 +524,22 @@ fn link(
     };
     let forward = direction(&raw.forward, index, "forward", duration)?;
     let backward = direction(&raw.backward, index, "backward", duration)?;
-    if raw.channel.is_some() {
+    if let Some(channel) = &raw.channel {
+        let radio = radios.iter().any(|held| held.name.as_str() == channel);
         for (part, held) in [("forward", &forward), ("backward", &backward)] {
-            held.base
-                .check_shared()
-                .map_err(|source| ScenarioError::Channel {
-                    field: field(match source {
-                        ChannelError::CrossTraffic => "cross_traffic",
-                        _ => "rate_bps",
-                    })
-                    .within(part),
-                    source,
-                })?;
+            let admitted = if radio {
+                held.base.check_radio()
+            } else {
+                held.base.check_shared()
+            };
+            admitted.map_err(|source| ScenarioError::Channel {
+                field: field(match source {
+                    ChannelError::CrossTraffic => "cross_traffic",
+                    _ => "rate_bps",
+                })
+                .within(part),
+                source,
+            })?;
         }
     }
     Ok(LinkSpec {
@@ -622,8 +684,8 @@ impl Scenario {
     ///
     /// [`ScenarioError`], qui nomme le champ fautif : TOML illisible ou champ inconnu
     /// ([`ScenarioError::Syntax`]), version autre que 1, liste vide, valeur nulle, valeur au-delà
-    /// de sa limite (charge utile, écritures, sondes, charge concurrente), graine ou nom en
-    /// double, plafond de période inférieur à la période, nœud ou lien inconnu, lien d'un nœud à lui-même, coupure d'un lien déjà
+    /// de sa limite (charge utile, écritures, sondes, charge concurrente, surcoût de
+    /// chiffrement), graine ou nom en double, plus de 7 sauts, débit sur un lien radio, plafond de période inférieur à la période, nœud ou lien inconnu, lien d'un nœud à lui-même, coupure d'un lien déjà
     /// coupé ou rétablissement d'un lien actif, événement hors de la durée, nom d'entité invalide
     /// ou de classe `order`, fenêtre ou charge concurrente invalide, horloge refusée.
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
@@ -706,9 +768,10 @@ impl Scenario {
             .as_ref()
             .map(|raw| custody_spec(raw, &nodes))
             .transpose()?;
+        let radios = radios(&raw.channels)?;
         let mut links: Vec<LinkSpec> = Vec::with_capacity(raw.links.len());
         for (index, raw_link) in raw.links.iter().enumerate() {
-            let spec = link(raw_link, index, &nodes, duration)?;
+            let spec = link(raw_link, index, &nodes, &radios, duration)?;
             if links.iter().any(|held| held.name == spec.name) {
                 return Err(ScenarioError::Duplicate {
                     field: FieldPath::item("links", index, "name"),
@@ -749,6 +812,7 @@ impl Scenario {
             fail_closed: raw.fail_closed,
             engine,
             custody,
+            radios,
             nodes,
             links,
             events,

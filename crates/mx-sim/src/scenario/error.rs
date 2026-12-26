@@ -2,7 +2,7 @@ use std::fmt;
 
 use mx_core::{Millis, NameError};
 use mx_crdt::MutationError;
-use mx_transport_sim::{ChannelError, PermilleError, ProfileError};
+use mx_transport_sim::{ChannelError, HopLimitError, PermilleError, ProfileError};
 
 use crate::clock::ClockError;
 
@@ -178,6 +178,11 @@ pub enum ScenarioError {
     Channel {
         field: FieldPath,
         source: ChannelError,
+    },
+    #[error("{field} : {source}")]
+    HopLimit {
+        field: FieldPath,
+        source: HopLimitError,
     },
     #[error("{field} : {source}")]
     Permille {

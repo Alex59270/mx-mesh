@@ -59,7 +59,8 @@ pub struct WireCounts {
     /// Trames que le moteur a remises au fil, quelle qu'en soit l'issue.
     pub emitted: Flow,
     /// Acceptées par la liaison, livrées ou non. Sur un canal partagé, celles qui attendent
-    /// leur tour en font partie ; une perte du canal ne les passe dans `lost` qu'à leur émission.
+    /// leur tour en font partie ; une perte du canal ne les passe dans `lost` qu'à leur émission,
+    /// ou, sur un canal radio, à la dernière répétition qui les manque.
     pub queued: Flow,
     pub delivered: Flow,
     /// Perdues par le canal.

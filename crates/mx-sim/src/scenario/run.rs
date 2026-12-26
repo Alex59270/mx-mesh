@@ -204,9 +204,12 @@ impl Scenario {
             let backward = link.backward.profile(burst_seed(seed, index, true));
             ids.push(match &link.channel {
                 Some(name) => {
-                    let channel = *channels
-                        .entry(name.as_str())
-                        .or_insert_with(|| sim.add_channel());
+                    let channel = *channels.entry(name.as_str()).or_insert_with(|| {
+                        match self.radios.iter().find(|held| held.name == *name) {
+                            Some(held) => sim.add_radio_channel(held.radio, held.hops),
+                            None => sim.add_channel(),
+                        }
+                    });
                     sim.connect_on_channel(channel, link.a, link.b, link.params, forward, backward)?
                 }
                 None => {
