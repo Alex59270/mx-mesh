@@ -31,6 +31,7 @@ mx-sync.workspace = true
 mx-transport-sim.workspace = true
 mx-crdt.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 

@@ -414,6 +414,7 @@ dependencies = [
  "mx-transport-sim",
  "proptest",
  "serde",
+ "serde_json",
  "thiserror",
  "toml",
 ]
