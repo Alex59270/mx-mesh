@@ -3900,8 +3900,15 @@ cargo run --release -p mx-sim --example mesures_relais_flash
 ```
 
 **Réglage coupé** : `empreinte_traces` sur les scénarios de `crates/mx-sim/scenarios/` et
-`revue-externe/` rend la même sortie, octet pour octet (111 431 041 o, SHA-256 `a4f96ed2…`), à
-`3a1b02b` et à `43d01e3`.
+`revue-externe/` rend la même sortie, octet pour octet, à `3a1b02b` et à `43d01e3`. La sortie et son
+empreinte dépendent de l'ordre des fichiers ; la commande ci-dessous (11 fichiers, `LC_ALL=C`) rend
+111 431 041 o, SHA-256 `fbac8cc9e00f0bf1854d1791e4afb79ce5fc6fd02ff79fccc7705c555a458238` à `43d01e3` :
+
+```sh
+files=$(ls crates/mx-sim/scenarios/*.toml | LC_ALL=C sort
+        ls crates/mx-sim/scenarios/revue-externe/*.toml | LC_ALL=C sort)
+cargo run -q --release -p mx-sim --example empreinte_traces -- $files | sha256sum
+```
 
 Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker). **Chiffres
 d'émulateur, pas de carte.** La signature se compte comme dans D-194 (+36 000 o, calculé) :
@@ -3918,5 +3925,50 @@ d'émulateur, pas de carte.** La signature se compte comme dans D-194 (+36 000 o
 for sha in 3a1b02b 9394e3f; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
     sh scripts/mesures-mcu.sh target/mesures/mcu454/$sha-g1
+done
+```
+
+## Profondeur CBOR bornée par décodeur (#455, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
+d'émulateur, pas de carte.** Avant : `523e21a` (le harnais sur les crates de `0aec3ec`) ; après :
+`580889b`.
+
+Pic de pile trame par trame (`MX_FEATURES=profondeur`, signature Ed25519 réelle) : la pile est
+repeinte avant chaque trame, remise à un moteur de classe 0 presque vide, puis quatre `Tick`. 160 cas
+par tête : chaque type de trame, seul et en composite, tableaux et maps à 2, 4, 7 et 32 niveaux ;
+trame hostile de 32 o ; réponse de parents valide ; opérations `state` et registre signées.
+
+| pic de pile (o) | avant | après |
+|---|---:|---:|
+| trame vide | 9 680 | 9 680 |
+| trame hostile de 32 o (pire type, enveloppe) | 26 036 | 14 096 |
+| 32 niveaux, sans signature (pire type) | 26 784 | 14 632 |
+| réponse de parents valide, 7 niveaux | 14 232 | 14 224 |
+| opération signée, contenu à 1 niveau | 19 740 | 19 740 |
+| opération signée, contenu à 32 niveaux (admin, registre) | 29 664 | 19 740 |
+| maximum des 160 cas | 29 664 | 19 740 |
+
+La passe de classe 0 (`12×20`, `CountingSigner`, sans trame hostile) reste à 20 060 o avant et après.
+Le pic est sous les 24 Ko de D-194, trame hostile comprise ; avant correction, il les dépassait de
+plus de 5 Ko.
+
+| Flash en classe 0 (`12×20`, o) | `0aec3ec` | `580889b` | écart |
+|---|---:|---:|---:|
+| Flash totale, corpus compris | 458 544 | 459 052 | +508 |
+| hors corpus (48 060 o) | 410 484 | 410 992 | +508 |
+| hors corpus, avec signature (calculé, +36 000 o) | 446 484 | 446 992 | +508 |
+| marge sous le plafond de 450 000 o (calculé) | 3 516 | 3 008 | −508 |
+
+Les tailles dépendent du chemin de construction : `9394e3f`, de même code que `0aec3ec`, avait donné
+459 276 o (#454). Seul l'écart entre deux constructions du même arbre de travail se compare.
+
+```sh
+for sha in 0aec3ec 580889b; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/mcu455/$sha
+done
+for sha in 523e21a 580889b; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu455/prof-$sha
 done
 ```

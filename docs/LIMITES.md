@@ -765,8 +765,9 @@ reste des tris de `core` dans l'image : le `due.sort()` de
 #453).
 
 **Cible en vigueur (D-194, 2026-12-26).** Taille avec la vraie signature sous le contrat d'après le
-calcul, pas encore mesurée ; pic de pile sous le contrat hors trame CBOR hostile, qui reste à
-mesurer (#455).
+calcul, pas encore mesurée ; pic de pile sous le contrat, trame CBOR hostile comprise : 20 060 o en
+classe 0, contre 29 664 o sur la trame la plus profonde avant que chaque décodeur ne borne sa
+profondeur (émulateur ; `docs/RESULTATS.md`, #455).
 
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 
