@@ -1,69 +1,61 @@
 # Fiche T8 : transports réels (`udp`, `zenoh`) et chiffrement de lien (`mx-crypto-link`)
 
 > **Date** : 2026-12-26. **À lire** : à l'implémentation et la relecture de la **Tranche 8**
-> (le cadrage T8 a été acté dans **D-196 à D-199** ; cette fiche conserve le tableau des falaises
-> MTU et la liste des points de vigilance à contrôler en code et en mesure).
+> (le cadrage T8 est acté dans **D-196 à D-199** ; cette fiche rassemble le tableau des falaises
+> MTU et les points de vigilance à contrôler en code et en mesure).
 > **Portée** : constats vérifiés ; **ne décide rien** (`docs/DECISIONS.md` fait foi).
 
-## 1. Falaises MTU et propagation de `budget_mx_utile`
+## 1. Falaises MTU et contrôle de `budget_mx_utile` (D-198)
 
-Dès que `mx-crypto-link` (D-134) et `mx-transport-zenoh` (D-048, D-058) s'empilent sur le lien,
-l'écart entre le MTU réseau et le budget vu par le moteur devient critique :
+D-198 fixe `budget_mx_utile = MTU_lien − en-têtes de transport − surcoût de chiffrement`, calculé
+à l'ouverture du lien et transmis au moteur, avec **refus d'ouvrir le lien sous 200 o** quel que
+soit le mode, et **1 232 o** par défaut sur IP (IPv6 MTU `1 280 − 48`). Le tableau ci-dessous
+résume les cas limites à vérifier lors des mesures T8 :
 
-| Lien / profil | MTU utile | Surcoût crypto (`mx-crypto-link`) | Surcoût transport | `budget_mx_utile` restant | Risque identifié |
+| Lien / profil | MTU utile | Surcoût crypto (`mx-crypto-link`) | Surcoût transport | `budget_mx_utile` restant | Comportement attendu (D-198) |
 |---|---:|---:|---:|---:|---|
-| MeshCore (`184 o`) | 184 o | +25–29 o (`Noise_XX`) / +24–42 o (`AEAD-PSK`) | 0 o | **142 – 159 o** | Déjà hors v1 au pire cas (D-180) ; sous 168 o, `CustodyAck` (5 préfixes) et `mx-sync` (`160 o`) sont droppés silencieusement |
-| Meshtastic (`233 o`) | 233 o | +29 o (`Noise_XX`) / +42 o (`XChaCha20`) | 0 o | **191 – 204 o** | Sous `XChaCha20`, `191 o < 197 o` (pire cas palier 1) et `< 201 o` (retrait ACL nom complet) |
-| LoRaWAN DR4–5 (`242 o`) | 242 o | +42 o (`XChaCha20`) | 0 o | **200 o** | Marge de 3 o seulement (retrait ACL nom complet 201 o casse) |
-| Zenoh UDP (`batch_size=214`) | 214 o | +29 o (`Noise_XX`) | +10 à +65 o Zenoh (+28 o UDP/IPv4) | — | Toute trame 200 o chiffrée atteint `239–294 o` côté Zenoh → **100 % fragmentée** si `batch_size` reste calibré sur 214 o |
-| **IPv6 MTU min (`1 280 o`)** | 1 232 o (hors IPv6+UDP 48 o) | +25–42 o | +10 à +65 o Zenoh | **1 125 – 1 197 o** | **Palier 3 fixé à `1 200 o` brut fragmente chaque composite pleine** sous IPv6 + AEAD + Zenoh |
+| MeshCore (`184 o`) | 184 o | +25–29 o (`Noise_XX`) / +24–42 o (`AEAD-PSK`) | 0 o | **142 – 159 o** | **Refusé à l'ouverture (< 200 o)** ; reste hors périmètre v1 (D-180, D-198) |
+| Meshtastic (`233 o`) | 233 o | +29 o (`Noise_XX`) / +42 o (`XChaCha20`) | 0 o | **191 – 204 o** | Passe sous `Noise_XX` (`204 o`) ; **refusé à l'ouverture** sous `XChaCha20` (`191 o < 200 o`) |
+| LoRaWAN DR4–5 (`242 o`) | 242 o | +42 o (`XChaCha20`) | 0 o | **200 o** | Juste au seuil de 200 o (un retrait ACL nom complet à 201 o ne tient pas) |
+| Zenoh UDP (`batch_size=214`) | 214 o | +29 o (`Noise_XX`) | +10 à +65 o Zenoh (+28 o UDP/IPv4) | — | Toute trame 200 o chiffrée atteint `239–294 o` côté Zenoh → `batch_size` doit suivre le MTU réel |
+| **IPv6 MTU min (`1 280 o`)** | 1 232 o (hors IPv6+UDP 48 o) | +25–42 o | +10 à +65 o Zenoh | **1 125 – 1 197 o** | Tient sur UDP + `Noise_XX` (`~1 207 o`) ; sous Zenoh, budget utile ramené sous 1 200 o sans fragmentation IPv6 |
 
-- **Règle d'architecture recommandée au cadrage T8** :
-  - Exposer le surcoût maximal (ou `max_payload_bytes()`) sur chaque transport et décorateur, afin
-    de calculer `budget_mx_utile = MTU_lien − surcoût_transport − surcoût_crypto` au montage
-    (`NodeBuilder` / `matrix`) ;
-  - Ne pas fixer en dur le Palier 3 avant mesure T8 : poser `budget_mx_utile = 1 232 − surcoûts
-    mesurés` pour garantir 0 fragmentation IPv6 ;
-  - Refuser au démarrage (`D-046`) tout lien dont la trame chiffrée + en-tête de transport
-    dépasserait le MTU sans fragmentation.
+- **Point de contrôle `LinkReady` (D-198)** : les octets rendus par `Event::LinkReady` doivent être
+  ceux des trames `mx` **surcoûts déduits**, sinon le crédit d'octets en vol du moteur (D-193)
+  dérive.
 
-## 2. `mx-transport-zenoh` : contraintes mesurées en D-048
+## 2. Points de vigilance `mx-transport-udp` et `mx-transport-zenoh` (D-196, D-199)
 
-L'essai D-048 (`docs/RESULTATS.md:486-586`) impose quatre règles strictes à vérifier dès le cadrage
-et les tests T8 :
+1. **`mx-transport-udp` (D-196)** : une instance et une socket synchrone non bloquante par lien,
+   sans `tokio`. Si un débit est déclaré, un seau à jetons rend les octets par `LinkReady` (sinon
+   `link_credit_frames = None`). Vérifier que les datagrammes d'une source inconnue sont ignorés et
+   comptés.
+2. **Abonnements exacts Zenoh (D-048, D-199)** : une expression de clé exacte, courte et neutre par
+   lien (sans nom d'entité, jamais de motif `**` qui ajoute +29 à +55 o/trame selon `RESULTATS.md`).
+3. **Réglages Zenoh (D-048, D-058, D-199)** : `timestamping` désactivé (économie de 11 à
+   26 o/trame), `Reliability::BestEffort`, `CongestionControl::Drop`, une session par lien,
+   **priorité Zenoh unique** (ne pas exposer les `Flash`, M-1), et **multilink désactivé et non
+   compilé**.
 
-1. **Abonnements exacts obligatoires** : s'abonner par motif générique (`mx/**`) force Zenoh à
-   renvoyer l'expression de clé en texte à chaque paquet (**+29 à +55 o/trame**, soit 39–65 o au
-   lieu de 10 o). Déclarer l'expression de clé côté publieur seul ne change rien : c'est
-   l'abonnement exact côté récepteur qui active l'identifiant court.
-2. **`timestamping` désactivé** (`false`, économie de 11 à 26 o/trame).
-3. **`Reliability::BestEffort` + `CongestionControl::Drop` + 1 session par lien** (D-058) : évite
-   d'empiler la réémission Zenoh sur `mx-custody` (R-6).
-4. **Remontée `Event::LinkReady` (D-193)** : vérifier comment `mx-transport-udp` et
-   `mx-transport-zenoh` signalent la libération des octets en vol pour conserver la contre-pression
-   par crédit (`#425`).
+## 3. Points de vigilance `mx-crypto-link` (D-134, D-147, D-197, D-199)
 
-## 3. `mx-crypto-link` : sécurité & cycle de vie des sessions (D-134, D-147)
+- **Empilement (D-199)** : `mx-crypto-link` enveloppe `mx-transport-zenoh` comme
+  `mx-transport-udp` (`External` avec `reason` reste utilisable si Zenoh tourne en TLS/QUIC).
+- **Coupure immédiate à la révocation (D-197)** : `mx-engine` expose une lecture d'autorisation et
+  l'appelant ferme la session et émet `LinkDown` sans attendre un timeout.
+- **Rotation AEAD-PSK sous partition (D-197)** : au plus **3 clés actives** simultanément
+  (tolérance de 2 rotations manquées). En AES-GCM, ne jamais réutiliser un nonce après restauration
+  d'une ancienne sauvegarde.
+- **Impact Flash classe 0 (D-194, D-197)** : la marge sous les 450 Ko de D-194 est d'environ 7 Ko
+  après `#446` ; le coût Flash de `mx-crypto-link` sur Cortex-M4F doit être mesuré en fin de T8.
 
-- **3 modes opt-out** : `Noise_XX` par défaut (clé X25519 attestée par `Signer`), `AEAD-PSK` 0-RTT
-  (AES-256-GCM / XChaCha20 sur MCU), `External` avec `reason` obligatoire.
-- **Coupure immédiate à la révocation** : un nœud révoqué dans `Registry` doit voir sa session de
-  lien `Noise_XX` coupée sans attendre un timeout ; définir le signal ou le couplage entre `Engine`
-  et `mx-crypto-link`.
-- **Rotation PSK sous partition** (D-147) : prévoir une fenêtre de chevauchement (clé courante +
-  clé précédente) pour ne pas couper un lien qui revient après une partition.
-- **Ordre d'empilement avec Zenoh / FEC** : clarifier si `mx-crypto-link` s'applique au-dessus de
-  `mx-transport-udp` seul, au-dessus de `mx-transport-zenoh`, ou si Zenoh porte son propre TLS/QUIC
-  (avec `External`).
+## 4. Runtime `tokio` interne et séparation CI (D-199)
 
-## 4. Isolation `Engine` hors `tokio` et impact CI (`R-13`)
-
-- **Ne jamais bloquer les workers `tokio`** : `Engine::handle()` est synchrone (D-002) et combine
-  Ed25519, `recompute` et I/O `redb` (1 à 50+ ms). L'appeler directement sur un thread `tokio`
-  gèlerait les keepalives et pings Zenoh. Isoler `Engine` sur un `std::thread` dédié relié aux
-  transports asynchrones par canaux bornés (zéro changement dans le cœur).
-- **Impact CI (`--workspace --all-features`)** : l'entrée de `zenoh` + `tokio` (~300 crates) dans
-  le workspace alourdira fortement `scripts/ci.sh`, `cargo doc` et les 8 shards `mutants`
-  (+25–40 min estimées sans cache). Garder `zenoh`/`tokio` strictement confinés à
-  `mx-transport-zenoh` (et derrière une feature Cargo de `matrix`, R-13) et vérifier que `#462`
-  (cache shards `mutants`) est en place avant l'ajout de `zenoh`.
+- **Isolation `Engine` (D-199)** : `mx-transport-zenoh` porte son propre runtime `tokio` interne
+  relié au moteur synchrone par deux files bornées (file pleine = trame perdue et comptée).
+  `Engine` ne tourne jamais sur un thread `tokio`, et `tokio` n'apparaît pas dans l'API publique.
+- **CI (D-199)** : `scripts/ci.sh` exclut `mx-transport-zenoh` (qui reste dans le workspace) ; un
+  job CI dédié le vérifie quand une PR touche ce crate, `mx-ports`, `mx-core` ou `Cargo.lock` (et
+  toujours sur `main`). Les jobs `mutants` (limités au cœur et à `mx-store-mem`) ne compilent pas
+  Zenoh. En T9a, veiller à ce que les features par défaut de `matrix` ne ramènent pas Zenoh dans le
+  build par défaut.

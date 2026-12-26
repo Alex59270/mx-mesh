@@ -14,7 +14,8 @@
   - `crates/mx-sched/src/lib.rs` (`fits_budget`) écarte silencieusement (`oversized_dropped`) toute
     trame dépassant `budget_of(link)`.
 - **Conséquence** : à `128 o` (et à `160 o` dès que `k > 0`), les paquets `mx-sync` pleins et les
-  `CustodyAck` de 5 préfixes sont perdus en boucle → **toute la Vague 1 de D-180 serait faussée**.
+  `CustodyAck` de 5 préfixes sont perdus en boucle → **les points `128 o` et `160 o` de la Vague 1
+  de D-180 seraient faussés** (les points `200–1 500 o` ne sont pas touchés par ce seuil).
 - **À faire avant Pareto** : adapter dynamiquement le nombre de préfixes d'un `CustodyAck` à
   `(budget_of(link) - 83) / 17` et rendre `mx-sync` cohérent avec les budgets `< 200 o` mesurés par
   D-180 (le refus d'un budget `< 200 o` en déploiement relève de `matrix` selon D-046, pas d'un

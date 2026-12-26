@@ -15,11 +15,11 @@ immuable :
 1. **`MAX_CUSTODY_PREFIXES = 5`** (`crates/mx-core/src/custody.rs:6`, `FORMAT.md:717`) : calibré
    pour `168 o`. Sur Palier 3 (`~1 150 o`), impose 1 signature Ed25519 tous les 5 ops alors que
    ~60 préfixes tiendraient (×12 de coût crypto/octets de garde sur liens IP).
-2. **`MAX_REQUEST_REFS = 8`** (`crates/mx-engine/src/frame.rs:20`, `FORMAT.md:649`) : calibré pour
+2. **`MAX_REQUEST_REFS = 8`** (`crates/mx-engine/src/frame.rs:20`, `FORMAT.md:655`) : calibré pour
    `140 o`. Sur Palier 3, ~65 préfixes tiendraient par trame `01`.
-3. **`MAX_COMPOSITE_ITEMS = 8`** (`crates/mx-sched/src/lib.rs:49`, `FORMAT.md:629`) : empêche de
-   remplir une trame Palier 3 avec de petits messages (`obs`, `NameHint`, `CustodyAck`).
-4. **`MAX_NAME_LEN = 40`** (`crates/mx-core/src/lib.rs:55`, `FORMAT.md:70`) : **recommandé de le
+3. **`MAX_COMPOSITE_ITEMS = 8`** (`crates/mx-sched/src/lib.rs:49`, `FORMAT.md:634, 644`) : empêche
+   de remplir une trame Palier 3 avec de petits messages (`obs`, `NameHint`, `CustodyAck`).
+4. **`MAX_NAME_LEN = 40`** (`crates/mx-core/src/lib.rs:55`, `FORMAT.md:84`) : **recommandé de le
    garder à 40** ; D-125 prévoit déjà un identifiant dérivé de l'UID CoT dans `mx-adapter-cot`
    (un UUID brut ou UID ATAK + préfixe `/t1/c42/obs/cot/` dépasse 40 o).
 5. **Palier 3 définitif** : fixer `budget_mx_utile` à partir des surcoûts réels mesurés en T8
@@ -34,17 +34,18 @@ immuable :
 - **Thread dédié pour `Engine`** : exécuter `Engine` sur un `std::thread` hors du runtime `tokio`
   de Zenoh pour éviter tout gel des sessions réseau pendant un `recompute` ou un commit `redb`.
 - **Cohérence redémarrage** : aligner la persistance de boot (`last_local_hlc`, ops sous garde
-  actives, LRU `NameTable`) avec `docs/INTEGRATION.md:332` et `:645`.
+  actives, LRU `NameTable`) avec `docs/INTEGRATION.md:312` et `:648-649`.
 
 ## 3. Scalabilité longue durée (T11, grands théâtres et lots Forme 1/4)
 
 Ces goulots sont secondaires pour le MVP initial mais apparaîtront dès qu'un théâtre dépasse
 quelques centaines de clés/ACL, fonctionne plusieurs mois, ou active les lots Forme 1/4 :
 
-- **`mx-registry::author_candidates` en `O(N_keys)` SHA-256** (`crates/mx-registry/src/lib.rs:1010`) :
-  recalcule SHA-256 sur toutes les clés `anchor` + `enrolments` à chaque trame compressée et chaque
-  `CustodyAck` (pour 0 crédit `verifs_spent` en cas d'empreinte inconnue). Un index secondaire
-  `AuthorFingerprint -> Vec<PublicKey>` ramène la recherche à `O(log N)` sans SHA-256.
+- **`mx-registry::author_candidates` en `O(N_keys)` SHA-256**
+  (`crates/mx-registry/src/lib.rs:1022`) : recalcule SHA-256 sur toutes les clés `anchor` +
+  `enrolments` à chaque trame compressée et chaque `CustodyAck` (pour 0 crédit `verifs_spent` en
+  cas d'empreinte inconnue). Un index secondaire `AuthorFingerprint -> Vec<PublicKey>` ramène la
+  recherche à `O(log N)` sans SHA-256.
 - **`mx-registry` : `within_solo_quota` et `describe()`** (`lib.rs:777-885, 1089-1149`) :
   `#355` a retiré l'allocation, mais `within_solo_quota` scanne toujours 100 % des `revocations` et
   `acl_retractions` sur chaque vote solo légitime, et `describe()` dans `apply()` fait un scan
@@ -53,7 +54,7 @@ quelques centaines de clés/ACL, fonctionne plusieurs mois, ou active les lots F
   `engine.rs:2656`) : matérialise tout le registre en arbre `Value` + `Vec<u8>` contigu (~500 Ko de
   pic à 1 000 clés), et `apply_registry` invalide le cache même sur un doublon `_mx` déjà présent.
   De plus `enrolments` et `acl_grants` imbriquent des `BTreeSet` (11 slots par clé et par préfixe).
-- **`mx-custody::on_guardian_revoked` en `O(G × |ops|)`** (`mx-custody/src/lib.rs:413-475`,
+- **`mx-custody::on_guardian_revoked` en `O(G × |ops|)`** (`mx-custody/src/lib.rs:463`,
   `engine.rs:2808-2811`) : sur révocation d'un admin ayant enrôlé `G` gardiens, balaye `G` fois
   tout `ops` synchronement dans un seul `FrameReceived` (hors budget `max_recalc_per_tick`).
   Important en T11 (`ScoredPolicy`, révocations de gardiens plus fréquentes).
@@ -75,5 +76,5 @@ quelques centaines de clés/ACL, fonctionne plusieurs mois, ou active les lots F
   de streamer dans `Sha256` ; `signed_message`/`root_message` allouant un `Vec<u8>` pour 44/56 o ;
   `name_answer` parcourant `entity_ops` même quand `AnswerQueue` est pleine ; `LinkBootstrap::held`
   et `reported_equivocations` non bornés.
-- **CI hors `#462`** : `tools/mesure-mcu` et `scripts/no-std-croise.sh` ne sont pas vérifiés en
-  CI ; `fuzz` et `mesure-alloc` sont compilés en double (dans `check` et dans leurs jobs dédiés).
+- **CI** : `tools/mesure-mcu` et `scripts/no-std-croise.sh` ne sont pas vérifiés en CI ; `fuzz` et
+  `mesure-alloc` sont compilés en double (dans `check` et dans leurs jobs dédiés).

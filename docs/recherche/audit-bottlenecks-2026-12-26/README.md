@@ -21,7 +21,7 @@ dans le code et `docs/RESULTATS.md`.
 |---|---|---|
 | Cadrage **T6b** & avant campagne Pareto | [`t6b-sync-garde-sim.md`](t6b-sync-garde-sim.md) | `FANOUT` + `extent` + `#404` ; mur `< 200 o` (Vague 1) ; `CustodyAck` adaptatif/groupé ; L-27 & spin-loops ; `Pending.unverified` ; fidélité `mx-sim` & `mx-metrics` |
 | Cadrage **T7a** (`mx-store-redb`, purge, `#342`) | [`t7a-store-redb-purge.md`](t7a-store-redb-purge.md) | `#437` avant persistance garde ; `mx-ports::Store` (`insert_batch`, `obs` vs `state`, `contains`/`get_meta`) ; `sync_digest` buckets ; `assume_verified` dans `xtask` ; état au reboot ; coupe causale L-5 ; NOR Flash `#342` |
-| Cadrage **T8** (`udp`, `mx-crypto-link`, `zenoh`) | [`t8-transports-crypto-link.md`](t8-transports-crypto-link.md) | `budget_mx_utile = MTU − transport − crypto` ; falaises MTU MeshCore/Meshtastic/IPv6 Palier 3 ; abonnements exacts Zenoh ; isolation `Engine` hors `tokio` ; impact CI `zenoh`+`tokio` |
+| Implémentation & relecture **T8** *(cadrage acté D-196 à D-199)* | [`t8-transports-crypto-link.md`](t8-transports-crypto-link.md) | Falaises MTU & `budget_mx_utile` (D-198) ; abonnements exacts Zenoh & runtime `tokio` interne (D-199) ; coupure révocation & 3 clés PSK (D-197) ; `LinkReady` UDP (D-196) |
 | Pré-gel **`format-v1.0`** (**T9a**), `matrix` & **T11** | [`t9a-gel-format-v1-et-t11.md`](t9a-gel-format-v1-et-t11.md) | Constantes §11 calibrées pour 200 o (`MAX_CUSTODY_PREFIXES`, `MAX_REQUEST_REFS`, `MAX_COMPOSITE_ITEMS`) ; `MAX_NAME_LEN = 40` ; `matrix` ; scalabilité longue durée (`mx-registry`, `mx-crdt`, lots Forme 1/4) |
 
 ## Ce qui est déjà livré ou pris en charge (ne pas dupliquer)
@@ -40,8 +40,9 @@ au 2026-12-26 :
 - **Tickets déjà ouverts (chaîne sûreté & quick wins)** : `#453` (`_mx`), `#454` (relais `Flash`),
   `#455` (profondeur CBOR par appelant), `#456` (plafond vérifs par élément/accusé), `#457` (3
   coûts chauds `mx-engine` : filtre `note_equivocation`, curseur fantôme `remaining == 0`,
-  `on_frame_sent`), `#458` (fuzz `Engine::handle`), `#461` (`agreement()` `mx-sim`), `#462` (cache
-  shards `mutants` CI).
+  `on_frame_sent`), `#458` (fuzz `Engine::handle`), `#461` (`agreement()` `mx-sim`).
+- **Piste mesurée et écartée** : `#462` (cache shards `mutants` CI) fermée `NOT_PLANNED` (aucun
+  gain net mesuré : rien n'est changé).
 
 ## Faux bons plans à ne pas relancer sans nouvelle mesure
 

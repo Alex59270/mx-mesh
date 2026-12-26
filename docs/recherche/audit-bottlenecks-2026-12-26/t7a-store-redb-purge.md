@@ -58,11 +58,11 @@ sur disque (`redb`) et NOR Flash (`#342`) :
 
 ## 3. État volatile au redémarrage & contradiction `INTEGRATION.md`
 
-`Engine::assemble` ne relit aujourd'hui que `store.max_local_hlc(&signer.public_key())`. Points à
-trancher en T7a/T9a :
+`Engine::complete_boot` ne relit aujourd'hui que `store.max_local_hlc(&signer.public_key())`.
+Points à trancher en T7a/T9a :
 
-- **`CustodyState`** : `docs/INTEGRATION.md:332` indique « vit en mémoire seulement » alors que
-  `docs/INTEGRATION.md:645` indique « les opérations `state` encore sous garde reprennent leur
+- **`CustodyState`** : `docs/INTEGRATION.md:312` indique « vit en mémoire seulement » alors que
+  `docs/INTEGRATION.md:648-649` indique « les opérations `state` encore sous garde reprennent leur
   réémission » après `build()`. Sans persistance latérale minimale (opérations actives + accusés
   reçus), un crash avant `k` accusés perd silencieusement la garde.
 - **`max_local_hlc` non monotone après éviction/purge `obs`** : si la dernière `obs` locale est
