@@ -45,6 +45,7 @@ pub mod clock;
 mod convergence;
 pub mod governance;
 mod metrics;
+mod observe;
 pub mod preload;
 pub mod scenario;
 
@@ -541,6 +542,7 @@ pub struct Simulation {
     periodic: bool,
     max_rounds: u32,
     trace: Vec<TraceEntry>,
+    observer: Option<observe::Observer>,
 }
 
 /// Temps des liaisons : les millisecondes écoulées depuis [`START`], que `mx-transport-sim` lit
@@ -776,6 +778,7 @@ impl Simulation {
             periodic: false,
             max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
+            observer: None,
         })
     }
 
@@ -919,6 +922,7 @@ impl Simulation {
             periodic: false,
             max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
+            observer: None,
         })
     }
 
@@ -2072,7 +2076,45 @@ impl Simulation {
         let held = self.nodes.get_mut(node).ok_or(SimError::NoSuchNode(node))?;
         held.revision = held.revision.saturating_add(1);
         let output = held.engine.handle(event)?;
-        self.record(node, output)
+        self.record(node, output)?;
+        self.observe_journal(node)
+    }
+
+    /// Commence à observer : marque l'état initial de chaque journal.
+    pub(crate) fn observe(&mut self) -> Result<(), SimError> {
+        let mut observer = observe::Observer::new(self.nodes.len());
+        for (index, node) in self.nodes.iter().enumerate() {
+            observer
+                .refresh(index, node.engine.store())
+                .map_err(|error| SimError::Engine(EngineError::Store(error)))?;
+        }
+        observer.report(self.trace.len(), self.now);
+        self.observer = Some(observer);
+        Ok(())
+    }
+
+    fn observe_journal(&mut self, node: usize) -> Result<(), SimError> {
+        let (Some(observer), Some(held)) = (self.observer.as_mut(), self.nodes.get(node)) else {
+            return Ok(());
+        };
+        observer
+            .refresh(node, held.engine.store())
+            .map_err(|error| SimError::Engine(EngineError::Store(error)))?;
+        observer.report(self.trace.len(), self.now);
+        Ok(())
+    }
+
+    pub(crate) fn mark(&mut self, mark: observe::Mark) {
+        if let Some(observer) = self.observer.as_mut() {
+            observer.mark(self.trace.len(), self.now, mark);
+        }
+    }
+
+    pub(crate) fn take_marks(&mut self) -> Vec<observe::Placed> {
+        self.observer
+            .take()
+            .map(|observer| observer.marks)
+            .unwrap_or_default()
     }
 
     fn record(&mut self, node: usize, output: Output) -> Result<(), SimError> {
