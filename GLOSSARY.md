@@ -274,7 +274,8 @@ _À éviter_ : réémission (réservée à la garde)
 **Filtre de relais** :
 Règle du moteur : une opération déjà stockée qu'un horizon de révocation connu invalide n'est
 plus renvoyée (réponse à une demande de parents ou de noms). Les opérations du registre sous
-`_mx` sont toujours renvoyées (D-028, D-138).
+`_mx` sont toujours renvoyées, et un nœud relaie à ses autres liens celles qu'il vient
+d'insérer ; un nœud feuille ne relaie rien (D-028, D-138, D-165, D-195).
 _À éviter_ : liste noire
 
 **Profil de classe 0** (`EngineConfig::class_0()`) :
@@ -430,8 +431,9 @@ _À éviter_ : empreinte d'auteur (usage et contexte différents)
 
 **Empreinte du registre** (`RegistryFingerprint`) :
 Les 32 octets de SHA-256(`"mx/v1/registry-fp"` ‖ contenu canonique du registre), échangés au
-`LinkUp` pour décider si les opérations `_mx` manquantes partent en `Flash` avant tout autre
-trafic (D-142, D-163 ; `docs/FORMAT.md` §11).
+`LinkUp`, puis sur chaque lien ouvert à la période de réconciliation, pour décider si les
+opérations `_mx` partent en `Flash` ; au `LinkUp`, avant tout autre trafic. Un écart qui dure
+espace les envois (D-142, D-163, D-171, D-195 ; `docs/FORMAT.md` §11).
 _À éviter_ : hash du registre, empreinte d'auteur
 
 **Résolveur** (`Resolver`) :

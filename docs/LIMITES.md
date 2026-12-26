@@ -58,6 +58,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, 7a |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
+| L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-196) | 6b |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -781,6 +782,17 @@ d'arbre par opération `Active`, mais rien n'est retiré : sur émulateur, garde
 classe 0, la révocation d'un gardien manque encore de mémoire vers 180 opérations
 (`docs/RESULTATS.md`, #443 ; #437). La croissance dans la durée n'est pas mesurée. **Statut
 (2026-12-26) : ouverte.**
+
+---
+
+## L-31 : sous pertes, la réparation de `_mx` s'espace (D-195, D-196, #453)
+
+**Constat.** Le moteur ne distingue pas un envoi de `_mx` perdu d'un écart qui ne peut pas se
+résorber : tant que l'empreinte du voisin diffère, les trois premiers envois sont séparés d'une
+`sync_period`, puis l'attente double jusqu'à `sync_period_max`. Une insertion `_mx` nouvelle ou une
+empreinte égale remet le compte à zéro. **Conséquence.** Sur une chaîne de 3 sauts à 30 % de perte
+(200 graines), une révocation arrive en 19,4 s en médiane, 223,3 s au p99 et 333,3 s au plus. La
+queue au-delà des 200 graines n'est pas mesurée. **Statut (2026-12-26) : acceptée (D-196).**
 
 ---
 

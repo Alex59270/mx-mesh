@@ -759,7 +759,8 @@ référence (`/t1/c42/obs/track/7f3a`, identifiant court `f151ff9325f1eae6`), 34
 76 2f74312f6334322f6f62732f747261636b2f37663361 | nom complet
 ```
 
-**Trame d'empreinte du registre** (`05`, D-142, D-163). Elle sert à l'amorçage d'un lien :
+**Trame d'empreinte du registre** (`05`, D-142, D-163). Elle sert à l'amorçage d'un lien, puis
+est répétée sur le lien ouvert pour détecter un écart de registre (cadence : D-195, D-196) :
 `05 ‖ empreinte`, où l'empreinte est la valeur CBOR canonique (§2.1) `bstr(32)`. Le type `05`
 est l'étiquette de la trame seule et celle de l'élément dans une trame composite.
 

@@ -187,6 +187,15 @@ rustflags = [
   limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
   `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
   demande de parents ne dépensent rien.
+- **Propagation du registre (`_mx`)** : une opération `_mx` reçue et nouvelle est relayée sur les
+  autres liens ouverts, dans la même sortie ; jamais vers son lien d'origine, jamais par un nœud
+  feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` (35 o) par
+  `sync_period`, au `Tick` ou en réponse à celle du voisin ; `next_deadline` ne l'annonce pas,
+  donc l'hôte doit envoyer un `Tick` au moins une fois par `sync_period`. Une empreinte différente
+  fait renvoyer les opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant
+  l'attente jusqu'à `sync_period_max` (D-195, D-196 ; `docs/LIMITES.md` L-31). Ni le relais ni
+  l'empreinte ne dépendent de `reconcile`. Un lien dont le budget ne porte pas la trame est passé
+  sans erreur.
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -217,9 +226,10 @@ rustflags = [
   `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveIds`, une ligne de
   base des mesures).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
-  (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris la
-  synchronisation `_mx` à l'amorçage) pour les opérations des autres. Il continue d'émettre
-  ses propres écritures locales et de recevoir et fusionner les opérations des autres. Le mode
+  (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris l'envoi
+  de `_mx` à l'amorçage ou sur écart d'empreinte) pour les opérations des autres. Il continue
+  d'émettre ses propres écritures locales et son empreinte de registre, et de recevoir et
+  fusionner les opérations des autres. Le mode
   est actif par défaut en classe 0 (`EngineConfig::class_0().leaf == true`), désactivable en
   classe 0 et activable dans toute classe par `EngineConfig::leaf` (D-131, D-165). Un gardien
   déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à

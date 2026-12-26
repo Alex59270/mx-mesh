@@ -1614,6 +1614,11 @@ fn tick_and_settle<RA: Reconciler, RB: Reconciler>(
     run
 }
 
+/// Plafonds de [`settle`], environ le double de ce que le plus gros échange sain demande : deux
+/// nœuds qui se répondent sans fin échouent avant le délai d'un mutant.
+const MOST_DELIVERIES: usize = 20_000;
+const MOST_TIME_JUMPS: usize = 400;
+
 fn settle<RA: Reconciler, RB: Reconciler>(
     a: &mut Node<RA>,
     b: &mut Node<RB>,
@@ -1623,7 +1628,7 @@ fn settle<RA: Reconciler, RB: Reconciler>(
     run: &mut Lossy,
 ) {
     let mut now = start;
-    for _ in 0..2_000 {
+    for _ in 0..MOST_TIME_JUMPS {
         while let Some((from, frame)) = flying.pop_front() {
             let len = frame.bytes.len();
             let ready = match from {
@@ -1656,8 +1661,8 @@ fn settle<RA: Reconciler, RB: Reconciler>(
             }
             run.delivered += 1;
             assert!(
-                run.delivered < 200_000,
-                "la réconciliation ne se termine pas"
+                run.delivered <= MOST_DELIVERIES,
+                "la réconciliation ne se termine pas : plus de {MOST_DELIVERIES} trames livrées"
             );
             let output = match from {
                 Side::A => b.handle(Event::FrameReceived {
@@ -1689,6 +1694,7 @@ fn settle<RA: Reconciler, RB: Reconciler>(
         flying.extend(sends(&tick(a, now)).into_iter().map(|f| (Side::A, f)));
         flying.extend(sends(&tick(b, now)).into_iter().map(|f| (Side::B, f)));
     }
+    panic!("la réconciliation ne se termine pas : plus de {MOST_TIME_JUMPS} sauts de temps");
 }
 
 fn gapped_nodes<RA: Reconciler, RB: Reconciler>(
@@ -1835,7 +1841,8 @@ fn without_gap_or_loss_the_exchange_costs_no_frame_more_than_before() {
 
     assert_eq!(ids(&a), ids(&b));
     assert_eq!((gap.sync_frames, gap.delivered), (14, 56), "avec écart");
-    assert_eq!(equal, vec![(8, 8); 3], "sans écart, par période");
+    // En plus de la réconciliation : une empreinte `05` par sens et par période.
+    assert_eq!(equal, vec![(8, 10); 3], "sans écart, par période");
 }
 
 #[test]

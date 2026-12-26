@@ -23,7 +23,7 @@ use mx_ports::{
     AccessPolicy, CustodyPolicy, EntityUpdate, Frame, Inserted, LocalWrite, Outgoing,
     ReconcileError, Reconciler, Scheduler, Signer, Store, StoreError,
 };
-use mx_registry::{Registry, RegistryError, RegistryFingerprint, RegistryUpdate, RESERVED_CELL};
+use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
 use mx_sched::{LinkScheduler, RoutineReserve};
 use mx_sync::RangeReconciler;
 
@@ -45,8 +45,10 @@ use crate::parents::{
 };
 use crate::pending::Pending;
 use crate::resolver::EngineResolver;
+use registry_link::RegistryLink;
 use sync::SyncSchedule;
 
+mod registry_link;
 mod sync;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -152,9 +154,6 @@ pub struct RetrySeed(pub u64);
 
 /// Nombre de relances par défaut avant l'abandon d'une opération en attente.
 pub const DEFAULT_PARENTS_RETRY_LIMIT: RetryLimit = RetryLimit(8);
-
-/// Plafond de réponses d'empreinte par lien après sortie d'amorçage.
-const MAX_FINGERPRINT_REPLIES: u32 = 8;
 
 /// Délai par défaut avant la première relance d'une demande de parents.
 pub const DEFAULT_PARENTS_RETRY_DELAY: Millis = Millis(1_000);
@@ -297,10 +296,10 @@ pub struct EngineConfig {
     /// d'opération et par envoi vers un lien de destination ; `None` : sans budget.
     pub custody_retransmit_budget: Option<RetransmitBudget>,
     /// Mode feuille : le nœud n'émet ni accusé de garde ni réponse de relais (demandes de
-    /// parents, demandes de noms, relais d'opérations des autres, synchronisation `_mx` à
-    /// l'amorçage) pour les opérations des autres ; il continue d'émettre ses propres écritures
-    /// et de recevoir et fusionner celles des autres. `false` par défaut, `true` dans
-    /// [`EngineConfig::class_0`].
+    /// parents, demandes de noms, relais d'opérations des autres, envoi de `_mx` sur écart
+    /// d'empreinte) pour les opérations des autres ; il continue d'émettre ses propres écritures,
+    /// d'annoncer son empreinte de registre et de recevoir et fusionner celles des autres.
+    /// `false` par défaut, `true` dans [`EngineConfig::class_0`].
     pub leaf: bool,
     /// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur
     /// une entité `state` ; une opération entrante qui le dépasserait est refusée localement.
@@ -310,7 +309,8 @@ pub struct EngineConfig {
     pub clock_guard: ClockGuardConfig,
     /// Réconciliation avec les voisins par le `Reconciler` : ouverte à l'ouverture des liens et
     /// périodiquement, et répondue quand le voisin l'ouvre. `false` : aucun message de
-    /// réconciliation n'est émis et ceux qui arrivent sont ignorés.
+    /// réconciliation n'est émis et ceux qui arrivent sont ignorés. Le relais de `_mx` et
+    /// l'empreinte de registre périodique ne dépendent pas de ce réglage.
     pub reconcile: bool,
     /// Délai entre deux réconciliations ouvertes par ce nœud sur un même lien, à partir de
     /// l'ouverture de la précédente. Elles partent au `Tick` ou à la trame suivant l'échéance :
@@ -319,11 +319,23 @@ pub struct EngineConfig {
     /// pas remplacée à l'échéance : sa dernière requête est renvoyée à l'instant que
     /// [`Engine::next_deadline`] annonce, quatre fois au plus ; une session sans aucune réponse
     /// est remplacée.
+    ///
+    /// C'est aussi la période de l'empreinte de registre `05`, émise au `Tick` sur chaque lien
+    /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors
+    /// amorçage, un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du
+    /// voisin ; celle de l'ouverture du lien et ses relances ne comptent pas. Un lien dont le
+    /// budget ne porte pas la trame est passé sans erreur.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
     /// revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle.
     /// Une valeur inférieure à `sync_period` laisse la période inchangée.
+    ///
+    /// Il borne de même l'espacement des envois de `_mx` à un voisin dont l'empreinte de registre
+    /// reste différente : les trois premiers envois sont séparés de `sync_period`, puis l'attente
+    /// double. Le compte repart de zéro à l'ouverture du lien, à la réception d'une empreinte
+    /// égale ou à l'insertion d'une opération `_mx` nouvelle. Un envoi perdu peut donc, après
+    /// trois pertes, n'être repris qu'après cette borne.
     pub sync_period_max: Millis,
     /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
     /// reçus qui sont traités entre deux `Tick`. L'excédent attend, dans une file de ce même
@@ -663,7 +675,9 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     link_credits: BTreeMap<LinkId, usize>,
     bootstraps: BTreeMap<LinkId, LinkBootstrap>,
     registry_syncs: BTreeMap<LinkId, RegistrySync>,
-    fingerprint_replies: BTreeMap<LinkId, u32>,
+    /// Liens à vider dans la sortie de la réception en cours : ils portent une opération relayée.
+    relayed: BTreeSet<LinkId>,
+    registry_links: BTreeMap<LinkId, RegistryLink>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
     clock: Hlc,
@@ -818,7 +832,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             link_credits: BTreeMap::new(),
             bootstraps: BTreeMap::new(),
             registry_syncs: BTreeMap::new(),
-            fingerprint_replies: BTreeMap::new(),
+            relayed: BTreeSet::new(),
+            registry_links: BTreeMap::new(),
             peers: BTreeMap::new(),
             custody,
             clock: boot_floor(config.clock_guard.build_epoch),
@@ -886,7 +901,8 @@ impl<
             link_credits: self.link_credits,
             bootstraps: self.bootstraps,
             registry_syncs: self.registry_syncs,
-            fingerprint_replies: self.fingerprint_replies,
+            relayed: self.relayed,
+            registry_links: self.registry_links,
             peers: self.peers,
             custody: self.custody,
             clock: self.clock,
@@ -1250,6 +1266,9 @@ impl<
             bootstrap.shift(shift);
         }
         self.custody.shift(shift);
+        for state in self.registry_links.values_mut() {
+            state.shift(shift);
+        }
         self.syncs.shift(shift);
         self.names.shift(shift);
     }
@@ -1335,7 +1354,7 @@ impl<
                 self.close_sessions_if_gone(link);
                 self.bootstraps.remove(&link);
                 self.registry_syncs.remove(&link);
-                self.fingerprint_replies.remove(&link);
+                self.registry_links.remove(&link);
                 self.answer_queues.remove(&link);
                 self.answer_used.remove(&link);
                 self.custody.drop_deferred_for_link(link);
@@ -1377,7 +1396,7 @@ impl<
             ),
         );
         self.registry_syncs.remove(&link);
-        self.fingerprint_replies.remove(&link);
+        self.registry_links.insert(link, RegistryLink::new(now));
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
         self.custody.drop_deferred_for_link(link);
@@ -1407,33 +1426,6 @@ impl<
             }
         }
         actions.push(Action::Send { to: link, frame });
-    }
-
-    fn on_registry_fingerprint(
-        &mut self,
-        from: LinkId,
-        fingerprint: &RegistryFingerprint,
-        actions: &mut Vec<Action>,
-    ) -> Result<(), EngineError> {
-        let differs = self.registry.fingerprint() != *fingerprint;
-        if self.bootstraps.contains_key(&from) {
-            return self.release_bootstrap(from, differs);
-        }
-        if !self.schedulers.contains_key(&from) {
-            return Ok(());
-        }
-        let replies = self.fingerprint_replies.entry(from).or_insert(0);
-        if *replies == MAX_FINGERPRINT_REPLIES {
-            return Ok(());
-        }
-        *replies = replies.saturating_add(1);
-        let frame =
-            encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(from))?;
-        self.emit_control_frame(from, frame, actions);
-        if differs && !self.config.leaf && !self.registry_syncs.contains_key(&from) {
-            self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
-        }
-        Ok(())
     }
 
     fn release_bootstrap(&mut self, link: LinkId, sync_registry: bool) -> Result<(), EngineError> {
@@ -1683,6 +1675,9 @@ impl<
             });
         }
         self.names.learn(&write.entity, now);
+        if registry.is_some() {
+            self.end_registry_spacing();
+        }
         self.apply_registry(registry, &mut actions)?;
         if write.entity.class() == DataClass::Obs {
             self.merged.clear_unstored(&write.entity);
@@ -1837,7 +1832,7 @@ impl<
         let body = match decode_frame(frame) {
             Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
                 let mut output = Output::default();
-                self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
+                self.on_registry_fingerprint(from, &fingerprint, now, &mut output.actions)?;
                 self.start_sync(from, now)?;
                 self.flush_link(from, now, &mut output);
                 return Ok(output);
@@ -1881,6 +1876,9 @@ impl<
         self.settle(now, names_learned, &mut output)?;
         self.start_sync(from, now)?;
         self.flush_link(from, now, &mut output);
+        for link in core::mem::take(&mut self.relayed) {
+            self.flush_link(link, now, &mut output);
+        }
         Ok(output)
     }
 
@@ -1904,7 +1902,7 @@ impl<
                 return Ok(());
             }
             FrameBody::RegistryFingerprint(fingerprint) => {
-                self.on_registry_fingerprint(from, &fingerprint, &mut output.actions)?;
+                self.on_registry_fingerprint(from, &fingerprint, now, &mut output.actions)?;
                 return Ok(());
             }
             FrameBody::Sync(message) => {
@@ -2048,6 +2046,8 @@ impl<
         }
         self.retransmit(now)?;
         self.flush_all(now, &mut output);
+        // Après le vidage : l'empreinte ne prend pas le crédit des données.
+        self.announce_registry(now, &mut output.actions);
         Ok(output)
     }
 
@@ -2719,6 +2719,12 @@ impl<
                 if let Some(op) = merged_op {
                     let update = self.merged.fold(&self.store, &entity, &[op])?;
                     actions.extend(update.map(Action::Publish));
+                }
+                if is_registry {
+                    self.end_registry_spacing();
+                    if let Some(op) = self.store.get(&id)? {
+                        self.relay_registry(&op, origin);
+                    }
                 }
                 Ok(Ingestion::Inserted(id))
             }
