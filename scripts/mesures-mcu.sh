@@ -9,7 +9,8 @@
 #   MX_HEAP_BYTES (229376), MX_RENODE_IMAGE (antmicro/renode:latest),
 #   MX_RENODE_BIN (vide : Docker ; sinon Renode de l'hôte, hors Docker, POSIX seulement),
 #   MX_SANS (vide ; ligne de base seulement : "sha2", "icf" ou "sha2,icf" retire ces réglages),
-#   MX_FEATURES (vide ; "garde" : scénario de garde active à la place de la passe classe 0),
+#   MX_FEATURES (vide ; "garde" : scénario de garde active à la place de la passe classe 0 ;
+#     "cle" : banc isolé du contrôle de clé publique, à lancer avec MX_CASES=8x1),
 #   CARGO_TARGET_DIR (dossier de construction de mcu-gen et du firmware).
 set -euo pipefail
 cd "$(dirname "$0")/.."
