@@ -18,3 +18,4 @@ mx-engine = { path = "../../../crates/mx-engine" }
 mx-ports = { path = "../../../crates/mx-ports" }
 mx-registry = { path = "../../../crates/mx-registry" }
 mx-transport-sim = { path = "../../../crates/mx-transport-sim" }
+thiserror = "2"

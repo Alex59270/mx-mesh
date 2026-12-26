@@ -14,6 +14,8 @@ workspace = true
 garde = ["dep:mx-crdt"]
 # Remplace la passe classe 0 par le banc du contrôle de clé : fausse la taille du firmware.
 cle = []
+# Lie la vraie signature Ed25519 au lieu du signataire factice, pour mesurer la taille.
+signature = []
 
 [dependencies]
 mx-core = { path = "../../../crates/mx-core", default-features = false }
