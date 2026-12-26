@@ -4,7 +4,7 @@
 # Sortie : 130 après Ctrl-C ; 2 usage ; 255 hôte injoignable ou perdu ; autre : échec.
 # Variables : MX_CONSOLE_HOST (`dell`), MX_CONSOLE_PORT (port local, 8448), MX_CONSOLE_DELAI
 # (30 s sans signe de vie avant que l'hôte arrête tout), MX_CONSOLE_ATTENTE (30 s pour que la page
-# réponde une fois le serveur lancé).
+# réponde une fois le serveur lancé), MX_CONSOLE_SANS_PAGE (`1` : ne pas ouvrir le navigateur).
 set -eu
 
 fail() {
@@ -17,6 +17,7 @@ branch=${1:-main}
 port=${MX_CONSOLE_PORT:-8448}
 delay=${MX_CONSOLE_DELAI:-30}
 patience=${MX_CONSOLE_ATTENTE:-30}
+no_page=${MX_CONSOLE_SANS_PAGE:-}
 # Plages de caractères en ASCII strict.
 LC_ALL=C
 [ $# -le 1 ] || fail 2 "une seule branche attendue"
@@ -34,6 +35,10 @@ done
 [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail 2 "MX_CONSOLE_PORT : de 1 à 65535"
 # Un signe de vie part chaque seconde : en dessous de 2 s, tout s'arrêterait aussitôt.
 [ "$delay" -ge 2 ] || fail 2 "MX_CONSOLE_DELAI : 2 au moins"
+case "$no_page" in
+'' | 1) ;;
+*) fail 2 "MX_CONSOLE_SANS_PAGE : 1 ou rien" ;;
+esac
 
 url=http://127.0.0.1:$port/
 probe() { curl -s -o /dev/null --max-time 5 "$url"; }
@@ -105,10 +110,12 @@ until probe; do
 done
 
 echo "console : $url (Ctrl-C pour arrêter)"
-case "$(uname -s)" in
-MINGW* | MSYS* | CYGWIN*) cmd //c start "" "$url" >/dev/null 2>&1 & ;;
-*) xdg-open "$url" >/dev/null 2>&1 & ;;
-esac
+if [ -z "$no_page" ]; then
+    case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) cmd //c start "" "$url" >/dev/null 2>&1 & ;;
+    *) xdg-open "$url" >/dev/null 2>&1 & ;;
+    esac
+fi
 
 while kill -0 "$session" 2>/dev/null && kill -0 "$tunnel" 2>/dev/null; do
     sleep 1

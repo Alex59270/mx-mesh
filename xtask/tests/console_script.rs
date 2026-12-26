@@ -178,7 +178,14 @@ impl Bench {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/console.sh");
         let child = bash(
             &self.0,
-            r#"PATH="$PWD/bin:$PATH"; export PATH; set -m
+            r#"PATH="$PWD/bin:$PATH"; export PATH
+               # Aucun test ne doit atteindre un vrai navigateur.
+               for opener in cmd xdg-open; do
+                   [ "$(command -v $opener)" = "$PWD/bin/$opener" ] || {
+                       echo "ouverture non remplacée : $opener" >etat/erreurs; echo 99 >etat/code; exit
+                   }
+               done
+               set -m
                sh "$0" "$@" >etat/sortie 2>etat/erreurs & echo $! >etat/script
                wait $!; echo $? >etat/code"#,
         )
@@ -189,6 +196,7 @@ impl Bench {
         // La machine de test chargée espace les signes de vie.
         .env("MX_CONSOLE_DELAI", "120")
         .env_remove("MX_CONSOLE_ATTENTE")
+        .env_remove("MX_CONSOLE_SANS_PAGE")
         .envs(envs.iter().copied())
         .spawn()
         .expect("lancement de bash");
@@ -293,6 +301,8 @@ fn des_valeurs_avec_des_caracteres_du_shell_sont_refusees_avant_ssh() {
         ("MX_CONSOLE_PORT", "0"),
         ("MX_CONSOLE_PORT", "65536"),
         ("MX_CONSOLE_DELAI", "1"),
+        ("MX_CONSOLE_SANS_PAGE", "0"),
+        ("MX_CONSOLE_SANS_PAGE", "oui"),
     ] {
         let (code, errors) = bench.refused(&[], &[(name, value)]);
         assert_eq!(code, 2, "{name}={value} : {errors}");
@@ -336,6 +346,15 @@ fn la_console_sert_la_branche_par_le_tunnel_puis_ctrl_c_arrete_tout() {
     });
     assert_eq!(bench.head(), bench.origin("main"));
     assert_eq!(again.stop().0, 130);
+}
+
+#[test]
+fn sans_page_l_adresse_est_affichee_et_rien_n_est_ouvert() {
+    let bench = Bench::new("sans-page");
+    let mut run = bench.start(&[], &[("MX_CONSOLE_SANS_PAGE", "1")]);
+    run.ready();
+    assert_eq!(run.stop().0, 130);
+    assert_eq!(read(&bench.0, "etat/navigateur"), "");
 }
 
 #[test]

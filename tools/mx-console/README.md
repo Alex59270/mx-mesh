@@ -59,6 +59,7 @@ seule console à la fois par copie.
 | `MX_CONSOLE_PORT` | port local (8448 par défaut) ; le port distant est choisi par l'hôte |
 | `MX_CONSOLE_DELAI` | secondes sans signe de vie avant l'arrêt (30) |
 | `MX_CONSOLE_ATTENTE` | secondes d'attente de la première réponse par le tunnel (30) |
+| `MX_CONSOLE_SANS_PAGE` | `1` : affiche l'adresse sans ouvrir le navigateur |
 
 Le script ouvre deux connexions SSH : avec une authentification par mot de passe, il est demandé
 deux fois.
