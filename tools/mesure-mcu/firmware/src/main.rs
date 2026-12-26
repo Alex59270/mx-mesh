@@ -12,7 +12,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use cortex_m_rt::entry;
-#[cfg(not(any(feature = "garde", feature = "cle")))]
+#[cfg(not(any(feature = "garde", feature = "cle", feature = "profondeur")))]
 use mcu_core::run_class_0;
 use mcu_core::{CorpusReader, Phase, Probe};
 
@@ -132,7 +132,9 @@ fn main() -> ! {
     run_garde(&reader, &mut probe, &mut uart);
     #[cfg(feature = "cle")]
     run_cle(&mut probe, &mut uart);
-    #[cfg(not(any(feature = "garde", feature = "cle")))]
+    #[cfg(feature = "profondeur")]
+    run_depth(&mut uart);
+    #[cfg(not(any(feature = "garde", feature = "cle", feature = "profondeur")))]
     match run_class_0(&reader, &mut probe) {
         Ok(report) => {
             let wm = stack::measure_watermark();
@@ -207,6 +209,25 @@ fn run_cle(probe: &mut McuProbe, uart: &mut Uart0) {
         ),
         None => writeln!(uart, "RESULT status=run_error"),
     };
+}
+
+/// Pile repeinte avant chaque trame : le pic lu est celui de cette trame, pile de l'appelant
+/// comprise ; le corpus ne sert pas.
+#[cfg(feature = "profondeur")]
+fn run_depth(uart: &mut Uart0) {
+    let outcome = mcu_core::profondeur::run_depth(|case, depth, len, deliver| {
+        stack::paint_unused();
+        let handled = deliver();
+        let wm = stack::measure_watermark();
+        let _ = writeln!(
+            uart,
+            "RESULT status=ok case={case} depth={depth} frame_bytes={len} handled={handled} stack_used={} stack_overflow={}",
+            wm.used_bytes, wm.overflowed
+        );
+    });
+    if outcome.is_err() {
+        let _ = writeln!(uart, "RESULT status=run_error");
+    }
 }
 
 #[panic_handler]
