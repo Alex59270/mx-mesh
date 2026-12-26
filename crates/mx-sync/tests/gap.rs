@@ -11,7 +11,8 @@ use common::*;
 
 /// Plus de messages que cela, et la réconciliation est tenue pour sans fin. Les bornes de ce
 /// fichier (messages, `to_send`) valent pour le domaine testé : écarts de moins de 1 500 opérations
-/// par côté, budgets de 160 à 1 200 o, plafonds de travail de 256 à 1 100, blocs contigus.
+/// par côté, budgets de 160 à 1 200 o, plafonds de travail de 256 à 1 100, blocs contigus ou journaux
+/// épars de moins de 600 opérations (sans borne de messages pour ces derniers).
 const MESSAGE_LIMIT: usize = 6_000;
 
 struct Outcome {

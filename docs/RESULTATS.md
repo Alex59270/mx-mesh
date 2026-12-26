@@ -3473,7 +3473,7 @@ de 10 %** : jusqu'à +11,6 % sur S2 et +13,9 % à 1 Mbit/s. Le maximum à 1 Mbit
 - Médiane = rang `n / 2` des valeurs triées ; p90 = rang le plus proche.
 - Intervalle : rééchantillonnage apparié des graines (10 000 tirages, percentiles 2,5 et 97,5 de
   l'écart relatif des médianes).
-- Rejeu (moins de 10 minutes sur 8 cœurs) : `bash scripts/mesures-428.sh db86322 023e14d`.
+- Rejeu (moins de 10 minutes, 3 exécutions simultanées sur 8 cœurs) : `bash scripts/mesures-428.sh db86322 023e14d`.
 - Sorties non versionnées : `target/mesures/428/`.
 
 ### `t_converge` (s)
