@@ -1,0 +1,230 @@
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+
+use mx_core::{Millis, UnixMillis, VerifiedOp};
+use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store};
+use mx_registry::RegistryFingerprint;
+
+use super::{op_meta, operation_item, Action, Engine, EngineError, LinkId};
+use crate::clock_guard::shifted;
+use crate::emission::encode_reply_body;
+use crate::frame::encode_registry_fingerprint_frame;
+
+/// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
+const CLOSE_SENDS: u8 = 3;
+
+/// Suivi des empreintes `05` d'un lien ouvert.
+#[derive(Debug)]
+pub(super) struct RegistryLink {
+    // Dernière empreinte émise, annonce ou réponse ; à défaut, l'ouverture du lien.
+    since: UnixMillis,
+    // Faux tant que seules celle de l'ouverture du lien et ses relances sont parties.
+    spoken: bool,
+    resent: Option<UnixMillis>,
+    // Envois de `_mx` depuis le début de l'écart, comptés jusqu'à `CLOSE_SENDS`.
+    sends: u8,
+    // Attente avant le prochain envoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
+    wait: Option<Millis>,
+    // Corps des opérations d'envois complets de `_mx` que la file du lien n'a pas encore rendus.
+    // Un `Vec` : un ensemble ordonné coûterait plusieurs Ko de Flash en classe 0.
+    queued: Vec<Vec<u8>>,
+    // Vrai si un vidage de la file s'est arrêté avant le dernier de ces corps.
+    waited: bool,
+}
+
+impl RegistryLink {
+    pub(super) fn new(now: UnixMillis) -> Self {
+        Self {
+            since: now,
+            spoken: false,
+            resent: None,
+            sends: 0,
+            wait: None,
+            queued: Vec::new(),
+            waited: false,
+        }
+    }
+
+    pub(super) fn note_queued(&mut self, body: Vec<u8>) {
+        self.queued.push(body);
+    }
+
+    /// Note, en fin de vidage, qu'un envoi complet reste en file.
+    pub(super) fn note_drained(&mut self) {
+        self.waited |= !self.queued.is_empty();
+    }
+
+    /// Oublie les corps en file que `keep` refuse. Quand le dernier sort, l'attente du prochain
+    /// envoi se compte à partir de `now`. Un envoi d'amorçage parti d'un seul vidage, sans
+    /// attendre, reste hors compte : la relance du voisin l'obtient aussitôt.
+    pub(super) fn retain_queued(&mut self, now: UnixMillis, keep: impl Fn(&[u8]) -> bool) {
+        if self.queued.is_empty() {
+            return;
+        }
+        self.queued.retain(|body| keep(body));
+        if self.queued.is_empty() {
+            if self.resent.is_some() || self.waited {
+                self.resent = Some(now);
+            }
+            self.waited = false;
+        }
+    }
+
+    pub(super) fn shift(&mut self, shift: i128) {
+        self.since = shifted(self.since, shift);
+        self.resent = self.resent.map(|at| shifted(at, shift));
+    }
+
+    fn may_reply(&self, now: UnixMillis, period: Millis) -> bool {
+        !self.spoken || periodic_due(self.since, now, period)
+    }
+
+    fn note_spoken(&mut self, now: UnixMillis) {
+        self.since = now;
+        self.spoken = true;
+    }
+
+    /// Autorise un envoi de `_mx` et le compte ; l'appelant vérifie que la file n'en tient plus.
+    /// Les `CLOSE_SENDS` premiers d'un écart sont séparés de `period` ; l'attente double ensuite,
+    /// jusqu'à `max` au plus.
+    fn take_resend(&mut self, now: UnixMillis, period: Millis, max: Millis) -> bool {
+        let due = self
+            .resent
+            .is_none_or(|since| elapsed(since, now, self.wait.unwrap_or(period)));
+        if due {
+            self.sends = self.sends.saturating_add(1).min(CLOSE_SENDS);
+            let next = match self.wait {
+                Some(wait) if self.sends == CLOSE_SENDS => {
+                    Millis(wait.0.saturating_mul(2).min(max.0).max(period.0))
+                }
+                _ => period,
+            };
+            self.wait = Some(next);
+            self.resent = Some(now);
+        }
+        due
+    }
+
+    /// L'écart a disparu ou le registre a changé : le compte repart de zéro, et le prochain
+    /// envoi n'attend qu'une période depuis le précédent.
+    fn end_spacing(&mut self) {
+        self.sends = 0;
+        self.wait = None;
+    }
+}
+
+/// Vrai si une nouvelle empreinte est due. Une période nulle n'en redonne jamais : deux nœuds se
+/// répondraient sans fin.
+fn periodic_due(since: UnixMillis, now: UnixMillis, period: Millis) -> bool {
+    period.0 > 0 && elapsed(since, now, period)
+}
+
+/// Vrai si `period` est écoulée depuis `since`, ou si l'horloge est repassée avant `since`.
+fn elapsed(since: UnixMillis, now: UnixMillis, period: Millis) -> bool {
+    since > now || since.0.saturating_add(period.0) <= now.0
+}
+
+impl<
+        S: Store,
+        G: Signer,
+        A: AccessPolicy,
+        Q: Scheduler + Clone,
+        C: CustodyPolicy,
+        R: Reconciler,
+    > Engine<S, G, A, Q, C, R>
+{
+    /// Traite l'empreinte `05` du voisin de `from`. En amorçage, elle libère le lien, et l'envoi
+    /// de `_mx` qui s'ensuit n'entre pas dans l'espacement. Ensuite, le nœud répond s'il n'a
+    /// émis aucune empreinte sur ce lien depuis une période, celle de l'ouverture et ses relances
+    /// non comprises, et renvoie `_mx` si l'empreinte diffère, en espaçant les envois tant que
+    /// l'écart dure. Aucun envoi ne part tant qu'un envoi précédent, celui d'amorçage compris,
+    /// attend encore dans la file du lien ; l'attente se compte à partir de sa sortie. Une réponse
+    /// que le budget du lien ne porte pas est abandonnée sans erreur.
+    pub(super) fn on_registry_fingerprint(
+        &mut self,
+        from: LinkId,
+        fingerprint: &RegistryFingerprint,
+        now: UnixMillis,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), EngineError> {
+        let differs = self.registry.fingerprint() != *fingerprint;
+        if self.bootstraps.contains_key(&from) {
+            return self.release_bootstrap(from, differs);
+        }
+        let (period, max) = (self.config.sync_period, self.config.sync_period_max);
+        let syncing = self.registry_syncs.contains_key(&from);
+        let Some(state) = self.registry_links.get_mut(&from) else {
+            return Ok(());
+        };
+        let resend = differs && !self.config.leaf && !syncing && state.queued.is_empty();
+        let reply = state.may_reply(now, period);
+        if !differs {
+            state.end_spacing();
+        }
+        let resend = resend && state.take_resend(now, period, max);
+        if reply {
+            self.speak_fingerprint(from, now, actions);
+        }
+        if resend {
+            self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
+        }
+        Ok(())
+    }
+
+    /// Émet l'empreinte `05` sur chaque lien ouvert, hors amorçage, qui n'en a émis aucune,
+    /// annonce ou réponse, depuis une période.
+    /// Un lien dont le budget ne porte pas la trame est passé sans erreur.
+    pub(super) fn announce_registry(&mut self, now: UnixMillis, actions: &mut Vec<Action>) {
+        let period = self.config.sync_period;
+        let due: Vec<LinkId> = self
+            .registry_links
+            .iter()
+            .filter(|(link, state)| {
+                !self.bootstraps.contains_key(link) && periodic_due(state.since, now, period)
+            })
+            .map(|(link, _)| *link)
+            .collect();
+        for link in due {
+            self.speak_fingerprint(link, now, actions);
+        }
+    }
+
+    /// Émet l'empreinte `05` du registre sur `link` et note l'instant ; rien, sans erreur, si le
+    /// budget du lien ne la porte pas.
+    fn speak_fingerprint(&mut self, link: LinkId, now: UnixMillis, actions: &mut Vec<Action>) {
+        let fingerprint = self.registry.fingerprint();
+        let Ok(frame) = encode_registry_fingerprint_frame(&fingerprint, self.budget_of(link))
+        else {
+            return;
+        };
+        if let Some(state) = self.registry_links.get_mut(&link) {
+            state.note_spoken(now);
+        }
+        self.emit_control_frame(link, frame, actions);
+    }
+
+    pub(super) fn end_registry_spacing(&mut self) {
+        for state in self.registry_links.values_mut() {
+            state.end_spacing();
+        }
+    }
+
+    /// Met `op`, une opération `_mx` nouvelle reçue de `origin`, en file sur les autres liens
+    /// ouverts. Un lien dont le budget ne la porte pas est passé sans erreur ; un nœud feuille ne
+    /// relaie rien.
+    pub(super) fn relay_registry(&mut self, op: &VerifiedOp, origin: LinkId) {
+        if self.config.leaf {
+            return;
+        }
+        let envelope = op.to_envelope();
+        let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
+        for link in links.into_iter().filter(|link| *link != origin) {
+            let Some(body) = encode_reply_body(&envelope, self.budget_of(link)) else {
+                continue;
+            };
+            let item = operation_item(&op_meta(op, body.len()), body);
+            self.queue(link, item, op.op().parents());
+            self.relayed.insert(link);
+        }
+    }
+}
