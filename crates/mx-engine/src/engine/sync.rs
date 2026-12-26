@@ -685,4 +685,73 @@ mod tests {
         syncs.new_window();
         assert!(syncs.take_cut(LINK).is_empty());
     }
+
+    #[test]
+    fn is_due_waits_strictly_until_sent_plus_delay_when_round_trip_is_known() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(1_000), Millis(1_000), Millis(60_000));
+        if let Some(sync) = syncs.links.get_mut(&LINK) {
+            sync.round_trip = Some(500);
+            sync.delay = Millis(2_000);
+        }
+        let request = SyncMessage {
+            bytes: alloc::vec![6, 1],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(1_000));
+
+        assert!(!syncs.is_due(LINK, UnixMillis(2_500)));
+        assert!(!syncs.is_due(LINK, UnixMillis(2_999)));
+        assert!(syncs.is_due(LINK, UnixMillis(3_000)));
+        assert!(syncs.is_due(LINK, UnixMillis(3_001)));
+    }
+
+    #[test]
+    fn on_sync_sent_shifts_opened_only_before_first_reply() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(1_000), Millis(1_000), Millis(60_000));
+        let request = SyncMessage {
+            bytes: alloc::vec![6, 1],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(1_500));
+
+        assert!(!syncs.is_due(LINK, UnixMillis(2_000)));
+        assert!(syncs.is_due(LINK, UnixMillis(2_500)));
+
+        if let Some(sync) = syncs.links.get_mut(&LINK) {
+            sync.heard = true;
+            sync.opened = UnixMillis(1_000);
+        }
+        syncs.await_reply(LINK, &request, 2, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(1_800));
+        assert_eq!(
+            syncs.links.get(&LINK).map(|s| s.opened),
+            Some(UnixMillis(1_000))
+        );
+    }
+
+    #[test]
+    fn drop_oversized_awaiting_keeps_exact_budget_and_drops_strictly_larger() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(0), Millis(1_000), Millis(60_000));
+        let request = SyncMessage {
+            bytes: alloc::vec![6; 10],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+
+        syncs.drop_oversized_awaiting(LINK, 10);
+        assert!(syncs
+            .links
+            .get(&LINK)
+            .and_then(|s| s.awaiting.as_ref())
+            .is_some());
+
+        syncs.drop_oversized_awaiting(LINK, 9);
+        assert!(syncs
+            .links
+            .get(&LINK)
+            .and_then(|s| s.awaiting.as_ref())
+            .is_none());
+    }
 }

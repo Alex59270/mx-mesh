@@ -518,3 +518,53 @@ fn dropping_oversized_queued_sync_request_unblocks_reconciliation() {
         "la réconciliation ne doit pas rester figée après drop_oversized d'une requête Sync"
     );
 }
+
+#[test]
+fn set_link_credit_frames_updates_live_credit_on_an_already_open_link() {
+    let mut config = EngineConfig::default();
+    config.reconcile = false;
+    let mut engine = make_engine(config);
+    open_link(&mut engine, LINK);
+    engine
+        .handle(Event::LinkReady {
+            link: LINK,
+            bytes: ReleasedBytes(200),
+            now: host(NOW),
+        })
+        .expect("LinkReady empreinte");
+
+    // Abaisse le crédit de Some(4) (800 o) à Some(1) (200 o) alors que le lien est déjà ouvert.
+    engine.set_link_credit_frames(LINK, NonZeroUsize::new(1));
+    for i in 0..3_u8 {
+        engine
+            .handle(Event::LocalWrite {
+                write: LocalWrite {
+                    entity: name(&format!("/t1/c42/obs/track/live{i}")),
+                    priority: Priority::Routine,
+                    payload: vec![i; 40],
+                },
+                now: host(NOW),
+            })
+            .expect("écriture");
+    }
+    let out = engine
+        .handle(Event::Tick {
+            now: host(UnixMillis(NOW.0 + 100)),
+        })
+        .expect("Tick");
+    assert!(
+        sent_bytes(&out) <= 200,
+        "crédit réduit en direct à 1 * 200 o, obtenu {}",
+        sent_bytes(&out)
+    );
+    assert_eq!(sent_frames(&out).len(), 1);
+
+    // Désactive le crédit en direct (None) : les 2 trames restantes partent immédiatement au Tick.
+    engine.set_link_credit_frames(LINK, None);
+    let rest = engine
+        .handle(Event::Tick {
+            now: host(UnixMillis(NOW.0 + 200)),
+        })
+        .expect("Tick sans crédit");
+    assert_eq!(sent_frames(&rest).len(), 2);
+}
