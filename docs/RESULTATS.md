@@ -3975,3 +3975,42 @@ for sha in f01ca93 6f6cbfa; do
     sh scripts/mesures-mcu.sh target/mesures/mcu455/prof-$sha
 done
 ```
+
+## Plafond de vérifications à chaque élément reçu (#456, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
+d'émulateur, pas de carte.** Avant : `09cd691` ; après : `030e7ba`, les deux construits par
+`scripts/mesures-mcu.sh` depuis le même dossier.
+
+| classe 0 (o) | `09cd691` | `030e7ba` | écart |
+|---|---:|---:|---:|
+| Flash, corpus compris (`12×20`, rustc 1.101.0) | 458 340 | 461 720 | +3 380 |
+| hors corpus (48 060 o) | 410 280 | 413 660 | +3 380 |
+| hors corpus, avec signature (calculé, +36 000 o) | 446 280 | 449 660 | +3 380 |
+| marge sous le plafond de 450 000 o (calculé) | 3 720 | 340 | −3 380 |
+| marge avec `#404` en plus, +2 296 o (calculé) | 1 424 | −1 956 | −3 380 |
+| pic de pile, passe `12×20` | 20 060 | 20 540 | +480 |
+| pic de pile, maximum des 160 cas `profondeur` | 19 740 | 20 068 | +328 |
+
+La réunion réelle de `chaine/404`, `chaine/454` et `368f391` (tête antérieure à `030e7ba`), mesurée
+à part, fait 451 988 o avec signature (calculé), soit 1 988 o au-dessus du plafond ; 448 892 o sans
+#456.
+
+Vérifications de signature faites entre deux `Tick`, plafond de 3 (hôte, moteur en mémoire ; le
+premier nombre couvre la réception, les suivants un `Tick` chacun) :
+
+| flot reçu avant le premier `Tick` | avant | après |
+|---|---|---|
+| composite de 8 signatures fausses d'un auteur connu | 8, puis 0 | 3, 3, 2 |
+| composite de 8 opérations d'un auteur inconnu | 8, puis 0 | 0 |
+| 30 trames d'un auteur inconnu | 3 par `Tick` sur 6 `Tick`, puis 1 | 0 |
+| 8 composites de 8, auteur inconnu | 8 par `Tick` sur 7 `Tick` | 0 |
+
+```sh
+for sha in 09cd691 030e7ba; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu456/$sha
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu456/prof-$sha
+done
+```

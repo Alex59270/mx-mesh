@@ -765,10 +765,10 @@ reste des tris de `core` dans l'image : le `due.sort()` de
 #453).
 
 **Cible en vigueur (D-194, 2026-12-26).** Taille avec la vraie signature sous le contrat d'après le
-calcul, pas encore mesurée ; pics de pile sous le contrat (émulateur ; `docs/RESULTATS.md`, #455) :
-20 060 o sur la passe de classe 0, sans trame hostile ; 19 740 o au pire des trames hostiles, sur
-un moteur presque vide, contre 29 664 o avant que chaque décodeur ne borne sa profondeur. Aucun
-banc ne réunit moteur chargé, signature réelle et trame hostile.
+calcul, pas encore mesurée, la marge n'étant plus que de 340 o avec #456 ; pics de pile sous le
+contrat (émulateur ; `docs/RESULTATS.md`, #456) : 20 540 o sur la passe de classe 0, sans trame
+hostile ; 20 068 o au pire des trames hostiles, sur un moteur presque vide. Aucun banc ne réunit
+moteur chargé, signature réelle et trame hostile.
 
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 
