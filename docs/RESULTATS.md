@@ -3854,7 +3854,7 @@ cargo run --release -p mx-sim --example mesures_propagation_mx
 
 Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker), base
 `3f65b61` contre la version livrée ; la signature se compte comme dans D-194 (+36 000 o,
-calculé) :
+calculé). **Chiffres d'émulateur, pas de carte** (D-158), sur une seule graine :
 
 | métrique (o) | base | livrée | écart |
 |---|---:|---:|---:|
@@ -3862,6 +3862,7 @@ calculé) :
 | hors corpus (48 060 o) | 405 488 | 411 072 | +5 584 |
 | hors corpus, avec signature (calculé) | 441 488 | 447 072 | +5 584 |
 | marge sous le plafond de 450 000 o (calculé) | 8 512 | 2 928 | −5 584 |
+| pic de pile (plafond 24 Ko) | 20 324 | 20 044 | −280 |
 
 ```sh
 for sha in 3f65b61 ed6bc15; do
