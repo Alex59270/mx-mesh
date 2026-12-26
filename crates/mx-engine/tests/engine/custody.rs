@@ -325,7 +325,7 @@ fn sent_acks(output: &Output) -> Vec<CustodyAck> {
         })
         .filter_map(|body| match body {
             FrameBody::CustodyAck(ack) => Some(ack),
-            FrameBody::Sync(_) => None,
+            FrameBody::Sync(_) | FrameBody::RegistryFingerprint(_) => None,
             other => panic!("accusé de garde attendu, obtenu {other:?}"),
         })
         .collect()
@@ -349,7 +349,12 @@ fn sends_by_link(output: &Output) -> Vec<(LinkId, Frame)> {
             Action::Send { to, frame } => Some((*to, frame.clone())),
             _ => None,
         })
-        .filter(|(_, frame)| !matches!(decode_frame(frame), Ok(FrameBody::Sync(_))))
+        .filter(|(_, frame)| {
+            !matches!(
+                decode_frame(frame),
+                Ok(FrameBody::Sync(_) | FrameBody::RegistryFingerprint(_))
+            )
+        })
         .collect()
 }
 

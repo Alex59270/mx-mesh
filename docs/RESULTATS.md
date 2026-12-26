@@ -3822,6 +3822,54 @@ alternance ; chaque tour rend la médiane de 15 passes sur 64 clés. Médiane de
 Rejeu, sur chacun des deux commits :
 `taskset -c 2 cargo bench -p mx-crypto --bench cle`.
 
+## Propagation de `_mx` sur liens stables : relais et empreinte `05` périodique (#453, D-195, D-200, 2026-12-26)
+
+Avant : `d3eb567`. D-195 : première version (`9a218ca`). D-200 : version livrée. Temps simulé
+(`mx-sim`), donc reproductible par graine. Délai d'une révocation écrite au bout d'une chaîne de
+4 nœuds (3 sauts), liens à 50 ms, `sync_period` 30 s, 200 graines ; octets au repos sur un lien,
+40 périodes, registres égaux.
+
+| métrique | avant | D-195 | D-200 |
+|---|---:|---:|---:|
+| repos sans réconciliation (o par sens et par période) | 0 | 70 | 35 |
+| repos avec réconciliation (o par sens et par période) | 29 | 99 | 64 |
+| 3 sauts sans perte : graines atteintes en 1 h | 0/200 | 200/200 | 200/200 |
+| 3 sauts sans perte : délai p50 / p99 (ms) | jamais | 150 / 150 | 150 / 150 |
+| 3 sauts à 30 % de perte : graines atteintes en 1 h | 0/200 | 200/200 | 200/200 |
+| 3 sauts à 30 % de perte : délai p50 (ms) | jamais | 20 720 | 19 403 |
+| 3 sauts à 30 % de perte : délai p99 (ms) | jamais | 462 564 | 223 331 |
+| 3 sauts à 30 % de perte : délai max (ms) | jamais | 660 550 | 333 321 |
+| S1 (12 graines) : convergés, `t_converge` p50 / p99 (s) | 12/12, 212 / 222 | 12/12, 221 / 225 | 12/12, 214 / 228 |
+| S1 : octets émis p50 | 157 245 | 188 954 | 176 801 |
+| S2 (60 graines) : convergés, `t_converge` p50 / p99 (s) | 60/60, 475 / 1 187 | 60/60, 407 / 852 | 60/60, 475 / 1 157 |
+| S2 : octets émis p50 | 464 749 | 568 656 | 544 262 |
+
+Les octets de S1 et S2 couvrent toute la durée du scénario : l'empreinte au repos s'y ajoute à
+chaque période (35 o par sens et par lien). La queue à 30 % de perte vient de l'espacement des
+envois (`docs/LIMITES.md` L-31).
+
+```sh
+cargo run --release -p mx-sim --example mesures_propagation_mx
+```
+
+Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker), base
+`3f65b61` contre la version livrée ; la signature se compte comme dans D-194 (+36 000 o,
+calculé) :
+
+| métrique (o) | base | livrée | écart |
+|---|---:|---:|---:|
+| Flash totale, corpus compris | 453 548 | 459 132 | +5 584 |
+| hors corpus (48 060 o) | 405 488 | 411 072 | +5 584 |
+| hors corpus, avec signature (calculé) | 441 488 | 447 072 | +5 584 |
+| marge sous le plafond de 450 000 o (calculé) | 8 512 | 2 928 | −5 584 |
+
+```sh
+for sha in 3f65b61 ed6bc15; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu453/$sha-g1
+done
+```
+
 ## Tranche 6b : découpage, listes et étendue de `mx-sync` (#404, D-203, 2026-12-26)
 
 Base `637a3b6` contre `4652c03`, mêmes graines. **Octets, allers-retours et temps simulé
