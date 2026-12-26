@@ -3248,3 +3248,54 @@ Tokens, par modèle (sessions de cette machine seulement) :
 
 Limites : pas de workers d'autres fournisseurs ni d'autres machines ; 185 PR sur 207 sans jalon,
 donc pas de découpage fiable par tranche ; coût par issue non mesuré (voir `--branches`).
+
+## Tranche 6 : scénario de référence garde active (`k = 2`) sur lien dégradé type S2 (#429)
+
+### Protocole
+
+- Scénario : `crates/mx-sim/scenarios/S2-garde-k2-9k6-burst.toml` (4 nœuds : `admin` ancre du
+  registre, `relais`, `a` et `c` gardiens déclarés, `k = 2`, `retransmit_after_ms = 5 000`,
+  `retransmit_max_ms = 60 000`).
+- Liens : `admin-relais`, `a-relais`, `relais-c`, `a-c` à **9,6 kbit/s**, file **4 096 o**,
+  latence **50 ms**, pertes en rafales **30 %** (Gilbert-Elliott : 6 s à 10 %, 2 s à 90 %),
+  réconciliation périodique `sync_period_ms = 30 000`.
+- Trafic : 40 écritures `state` initiales (0 à 120 s), coupure de `c` (`relais-c` et `a-c`) de
+  120 s à 300 s avec 22 écritures `state` et 20 écritures `obs` des deux côtés, puis rétablissement
+  à 300 s ; arrêt `tail = 10 s` après le premier accord (`with_tail(Millis(10_000))`).
+- Ligne de base : même scénario sans la section `[custody]` (`k = 0`).
+- Graines mesurées : **1 à 5** (5 graines, temps virtuel et compteurs déterministes).
+- Rejeu : `cargo test -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture`.
+
+### Résultats (graines 1 à 5)
+
+| mode | graine | `t_converge` (ms) | doublons (`AlreadyPresent`) | octets émis (`bytes_tx`) | octets `CustodyAck` | part `CustodyAck` (%) | réémissions garde | `Secured` |
+|---|---|---|---|---|---|---|---|---|
+| `k = 0` | 1 | 35 000 | 26 | 83 043 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 2 | 39 000 | 103 | 119 981 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 3 | 185 000 | 67 | 113 681 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 4 | 42 000 | 44 | 85 705 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 5 | 79 000 | 79 | 119 207 | 0 | 0,00 | 0 | 0 |
+| `k = 2` | 1 | 65 000 | 127 | 119 189 | 10 483 | 8,80 | 130 | 62 |
+| `k = 2` | 2 | 71 000 | 138 | 162 468 | 11 840 | 7,29 | 129 | 62 |
+| `k = 2` | 3 | 190 000 | 104 | 122 709 | 10 898 | 8,88 | 129 | 61 |
+| `k = 2` | 4 | 65 000 | 140 | 109 325 | 10 924 | 9,99 | 122 | 53 |
+| `k = 2` | 5 | 47 000 | 129 | 130 400 | 11 549 | 8,86 | 186 | 59 |
+
+### Synthèse (médiane / max sur 5 graines)
+
+| grandeur | `k = 0` (base) | `k = 2` (garde active) |
+|---|---|---|
+| `t_converge` (ms) | 42 000 / 185 000 | 65 000 / 190 000 |
+| doublons (`AlreadyPresent`) | 67 / 103 | 129 / 140 |
+| octets émis totaux (`bytes_tx`) | 113 681 / 119 981 | 122 709 / 162 468 |
+| octets `CustodyAck` | 0 / 0 | 10 924 / 11 840 |
+| part `CustodyAck` sur `bytes_tx` | 0,00 % / 0,00 % | 8,86 % / 9,99 % |
+| réémissions de garde | 0 / 0 | 129 / 186 |
+
+### Limites
+
+- 5 graines seulement (graines 1 à 5) et 62 écritures `state` (+ 20 `obs`) pour un temps d'exécution
+  rapide en CI ; pas de mesure p99 sur 30 graines.
+- Les `Secured` sont relevés à `t_converge + 10 s` (les dernières écritures de partition peuvent
+  encore recevoir leur second accusé quelques secondes après la convergence des journaux).
+- Simulation déterministe en temps virtuel (`mx-sim`), sans transport radio réel.

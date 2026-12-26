@@ -1,0 +1,161 @@
+# Scénario de référence garde active (k = 2) sur lien dégradé type S2 :
+# - 4 nœuds (`admin` ancre du registre, `relais`, `a` et `c` nœuds terrain gardiens déclarés, k = 2)
+# - liens à 9,6 kbit/s, file 4 096 o, latence 50 ms, pertes en rafales 30 %
+#   (Gilbert-Elliott : 6 s à 10 %, 2 s à 90 %)
+# - historique commun de 40 écritures `state` (0 à 120 s), puis coupure de `c` (120 à 300 s) avec
+#   écritures `state` et `obs` des deux côtés, puis rétablissement à 300 s.
+format_version = 1
+name = "S2-garde-k2-9k6-burst"
+seeds = [1, 2, 3, 4, 5]
+duration_ms = 1_800_000
+probe_ms = 1_000
+
+[engine]
+reconcile = true
+sync_period_ms = 30_000
+
+[custody]
+guardians = ["relais", "a", "c"]
+k = 2
+retransmit_after_ms = 5_000
+retransmit_max_ms = 60_000
+
+[[nodes]]
+name = "admin"
+
+[[nodes]]
+name = "relais"
+
+[[nodes]]
+name = "a"
+
+[[nodes]]
+name = "c"
+
+[[links]]
+name = "admin-relais"
+a = "admin"
+b = "relais"
+latency_ms = 50
+forward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+backward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+
+[[links]]
+name = "a-relais"
+a = "a"
+b = "relais"
+latency_ms = 50
+forward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+backward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+
+[[links]]
+name = "relais-c"
+a = "relais"
+b = "c"
+latency_ms = 50
+forward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+backward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+
+[[links]]
+name = "a-c"
+a = "a"
+b = "c"
+latency_ms = 50
+forward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+backward = { rate_bps = 9_600, queue_o = 4_096, burst = { mean_good_ms = 6_000, mean_bad_ms = 2_000, loss_good_permille = 100, loss_bad_permille = 900 } }
+
+[[events]]
+kind = "write"
+at_ms = 1_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 20
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 3_500
+node = "c"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 20
+every_ms = 5_000
+
+[[events]]
+kind = "cut"
+at_ms = 120_000
+link = "relais-c"
+
+[[events]]
+kind = "cut"
+at_ms = 120_000
+link = "a-c"
+
+[[events]]
+kind = "write"
+at_ms = 130_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "flash"
+payload_o = 16
+
+[[events]]
+kind = "write"
+at_ms = 140_000
+node = "c"
+entity = "/t1/c42/state/track/r1"
+priority = "immediate"
+payload_o = 16
+
+[[events]]
+kind = "write"
+at_ms = 150_000
+node = "a"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 10
+every_ms = 12_000
+
+[[events]]
+kind = "write"
+at_ms = 155_000
+node = "c"
+entity = "/t1/c42/state/track/r1"
+priority = "routine"
+payload_o = 16
+count = 10
+every_ms = 12_000
+
+[[events]]
+kind = "write"
+at_ms = 160_000
+node = "a"
+entity = "/t1/c42/obs/track/o1"
+priority = "routine"
+payload_o = 24
+count = 10
+every_ms = 12_000
+
+[[events]]
+kind = "write"
+at_ms = 165_000
+node = "c"
+entity = "/t1/c42/obs/track/o2"
+priority = "routine"
+payload_o = 24
+count = 10
+every_ms = 12_000
+
+[[events]]
+kind = "restore"
+at_ms = 300_000
+link = "relais-c"
+
+[[events]]
+kind = "restore"
+at_ms = 300_000
+link = "a-c"

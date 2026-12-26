@@ -57,6 +57,7 @@ mod run;
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use mx_core::{DataClass, EntityName, Millis, Priority, UnixMillis};
+use mx_custody::{GuardFactor, RetransmitConfig};
 use mx_engine::{EngineConfig, FrameBudget};
 use mx_transport_sim::{
     CrossTraffic, GilbertElliott, LinkParams, LinkProfile, Permille, ProfileError, Window,
@@ -67,7 +68,8 @@ use crate::preload::Plan;
 use crate::{ReconcilerKind, START};
 pub use error::{FieldPath, Label, RunError, ScenarioError};
 use raw::{
-    RawClock, RawDirection, RawEngine, RawEvent, RawLink, RawPriority, RawScenario, RawSpan,
+    RawClock, RawCustody, RawDirection, RawEngine, RawEvent, RawLink, RawPriority, RawScenario,
+    RawSpan,
 };
 pub use run::{AtConvergence, NodeOutcome, Outcome, Run};
 
@@ -95,6 +97,7 @@ pub struct Scenario {
     administrators: usize,
     fail_closed: bool,
     engine: EngineSettings,
+    custody: Option<CustodySpec>,
     nodes: Vec<NodeSpec>,
     links: Vec<LinkSpec>,
     events: Vec<Event>,
@@ -130,6 +133,14 @@ impl EngineSettings {
             config.frame_budget = budget;
         }
     }
+}
+
+#[derive(Debug, Clone)]
+struct CustodySpec {
+    guardians: Vec<usize>,
+    factor: GuardFactor,
+    retransmit_after: Millis,
+    retransmit_max: Millis,
 }
 
 #[derive(Debug, Clone)]
@@ -401,6 +412,36 @@ fn node_index(nodes: &[NodeSpec], name: &str, field: FieldPath) -> Result<usize,
         })
 }
 
+fn custody_spec(raw: &RawCustody, nodes: &[NodeSpec]) -> Result<CustodySpec, ScenarioError> {
+    let mut guardians = Vec::with_capacity(raw.guardians.len());
+    for (index, name) in raw.guardians.iter().enumerate() {
+        let field = FieldPath::element("custody.guardians", index);
+        let node = node_index(nodes, name, field)?;
+        if guardians.contains(&node) {
+            return Err(ScenarioError::Duplicate {
+                field,
+                name: Label::new(name),
+            });
+        }
+        guardians.push(node);
+    }
+    let defaults = RetransmitConfig::default();
+    let retransmit_after = match raw.retransmit_after_ms {
+        Some(ms) => nonzero(ms, FieldPath::section("custody", "retransmit_after_ms"))?,
+        None => defaults.after(),
+    };
+    let retransmit_max = match raw.retransmit_max_ms {
+        Some(ms) => nonzero(ms, FieldPath::section("custody", "retransmit_max_ms"))?,
+        None => defaults.max_backoff(),
+    };
+    Ok(CustodySpec {
+        guardians,
+        factor: GuardFactor::new(raw.k),
+        retransmit_after,
+        retransmit_max,
+    })
+}
+
 fn link(
     raw: &RawLink,
     index: usize,
@@ -636,6 +677,11 @@ impl Scenario {
                 check_periods(&engine, section, Some(settings))?;
             }
         }
+        let custody = raw
+            .custody
+            .as_ref()
+            .map(|raw| custody_spec(raw, &nodes))
+            .transpose()?;
         let mut links: Vec<LinkSpec> = Vec::with_capacity(raw.links.len());
         for (index, raw_link) in raw.links.iter().enumerate() {
             let spec = link(raw_link, index, &nodes, duration)?;
@@ -678,6 +724,7 @@ impl Scenario {
             administrators: raw.administrators,
             fail_closed: raw.fail_closed,
             engine,
+            custody,
             nodes,
             links,
             events,

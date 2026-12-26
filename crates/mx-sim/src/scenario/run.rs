@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use mx_core::{DataClass, EntityName, Millis};
 use mx_crdt::{Mutation, MutationError};
+use mx_custody::{RetransmitConfig, RetransmitSeed};
 use mx_engine::{EngineConfig, EngineError};
 use mx_metrics::Energy;
 use mx_ports::{LocalWrite, Store, SyncKey};
@@ -173,6 +174,14 @@ impl Scenario {
             .with_engine_config(self.base_config())
             .with_fail_closed(self.fail_closed)
             .with_reconciler(self.reconciler);
+        if let Some(custody) = &self.custody {
+            let retransmit = RetransmitConfig::new(
+                custody.retransmit_after,
+                custody.retransmit_max,
+                RetransmitSeed(seed),
+            );
+            setup = setup.with_custody(&custody.guardians, custody.factor, retransmit);
+        }
         let mut origin = Millis(0);
         if let Some(plan) = &self.preload {
             let forged = preload::forge(seed, self.nodes.len(), self.administrators, plan)?;

@@ -2,7 +2,8 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use mx_core::{
-    Hlc, Millis, NodeId, OpId, OpMeta, ParentPrefix, Priority, UnixMillis, MAX_CUSTODY_PREFIXES,
+    Hlc, Millis, NodeId, OpId, OpMeta, ParentPrefix, Priority, PublicKey, UnixMillis,
+    MAX_CUSTODY_PREFIXES,
 };
 use mx_ports::CustodyPolicy;
 
@@ -22,6 +23,7 @@ pub(crate) struct CustodyState<C> {
     pending: BTreeMap<LinkId, AckBatch>,
     deferred: VecDeque<DeferredSend>,
     deferred_at: Option<UnixMillis>,
+    guardian_expiries: BTreeMap<PublicKey, Hlc>,
     skew: i128,
 }
 
@@ -39,6 +41,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
             pending: BTreeMap::new(),
             deferred: VecDeque::new(),
             deferred_at: None,
+            guardian_expiries: BTreeMap::new(),
             skew: 0,
         }
     }
@@ -79,6 +82,33 @@ impl<C: CustodyPolicy> CustodyState<C> {
 
     pub(crate) fn is_k_unreachable(&self) -> bool {
         self.policy.is_k_unreachable()
+    }
+
+    pub(crate) fn set_guardian_expiry(&mut self, guardian: PublicKey, cutoff: Option<Hlc>) {
+        match cutoff {
+            Some(horizon) if horizon > Hlc::from_raw(0) => {
+                self.guardian_expiries.insert(guardian, horizon);
+            }
+            Some(_) => {
+                self.guardian_expiries.remove(&guardian);
+            }
+            None => {
+                self.guardian_expiries.remove(&guardian);
+                self.policy.set_guardian_expired(&NodeId(guardian.0), false);
+            }
+        }
+    }
+
+    pub(crate) fn sync_guardian_expiries(&mut self, now: UnixMillis) {
+        if self.guardian_expiries.is_empty() {
+            return;
+        }
+        let max_millis = u64::MAX >> 16;
+        let at = Hlc::from_raw(now.0.min(max_millis) << 16);
+        for (&guardian, &cutoff) in &self.guardian_expiries {
+            self.policy
+                .set_guardian_expired(&NodeId(guardian.0), at > cutoff);
+        }
     }
 
     pub(crate) fn pending_guardians(&self, op: &OpId) -> Vec<NodeId> {

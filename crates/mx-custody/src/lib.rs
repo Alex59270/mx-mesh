@@ -20,6 +20,7 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
 use alloc::collections::btree_map::Entry;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -153,10 +154,16 @@ pub enum CustodyError {
 }
 
 #[derive(Debug, Clone)]
-struct TrackedOp {
-    author: PublicKey,
-    acked: BTreeMap<PublicKey, Hlc>,
-    retransmit: Option<Retransmit>,
+enum OpState {
+    Active {
+        author: PublicKey,
+        acked: BTreeMap<PublicKey, Hlc>,
+        retransmit: Option<Retransmit>,
+    },
+    Secured {
+        author: PublicKey,
+        acked: Box<[(PublicKey, Hlc)]>,
+    },
 }
 
 fn is_revoked_at(horizon: Hlc, hlc: Hlc) -> bool {
@@ -235,9 +242,11 @@ pub struct StaticPolicy {
     local_is_guardian: bool,
     guardians: BTreeSet<PublicKey>,
     revoked: BTreeMap<PublicKey, Hlc>,
+    expired: BTreeSet<PublicKey>,
     factor: GuardFactor,
     retransmit: RetransmitConfig,
-    ops: BTreeMap<OpId, TrackedOp>,
+    ops: BTreeMap<OpId, OpState>,
+    deadlines: BTreeSet<(Millis, OpId)>,
 }
 
 impl StaticPolicy {
@@ -249,9 +258,11 @@ impl StaticPolicy {
             local_is_guardian: false,
             guardians: BTreeSet::new(),
             revoked: BTreeMap::new(),
+            expired: BTreeSet::new(),
             factor: GuardFactor::NONE,
             retransmit: RetransmitConfig::default(),
             ops: BTreeMap::new(),
+            deadlines: BTreeSet::new(),
         }
     }
 
@@ -315,9 +326,11 @@ impl StaticPolicy {
             local_is_guardian,
             guardians: declared_keys,
             revoked: BTreeMap::new(),
+            expired: BTreeSet::new(),
             factor,
             retransmit,
             ops: BTreeMap::new(),
+            deadlines: BTreeSet::new(),
         })
     }
 }
@@ -331,9 +344,12 @@ impl CustodyPolicy for StaticPolicy {
         if !self.ops.contains_key(&op.id) {
             let retransmit =
                 (op.author == self.local).then(|| Retransmit::armed(&op.id, config, now));
+            if let Some(ref retransmit) = retransmit {
+                self.deadlines.insert((retransmit.due, op.id));
+            }
             self.ops.insert(
                 op.id,
-                TrackedOp {
+                OpState::Active {
                     author: op.author,
                     acked: BTreeMap::new(),
                     retransmit,
@@ -346,11 +362,7 @@ impl CustodyPolicy for StaticPolicy {
     fn on_ack(&mut self, _op: &OpId, _by: &NodeId) {}
 
     fn is_secured(&self, op: &OpId) -> bool {
-        let Some(tracked) = self.ops.get(op) else {
-            return false;
-        };
-        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
-        tracked.acked.len() >= required
+        matches!(self.ops.get(op), Some(OpState::Secured { .. }))
     }
 
     fn on_custody_ack(&mut self, op: &OpId, guardian: &NodeId, hlc: Hlc) {
@@ -366,19 +378,52 @@ impl CustodyPolicy for StaticPolicy {
             return;
         }
         let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
-        let Some(tracked) = self.ops.get_mut(op) else {
+        let Some(state) = self.ops.get_mut(op) else {
             return;
         };
-        if tracked.author == guardian {
-            return;
-        }
-        tracked
-            .acked
-            .entry(guardian)
-            .and_modify(|existing| *existing = (*existing).min(hlc))
-            .or_insert(hlc);
-        if tracked.acked.len() >= required {
-            tracked.retransmit = None;
+        match state {
+            OpState::Active {
+                author,
+                acked,
+                retransmit,
+            } => {
+                if *author == guardian {
+                    return;
+                }
+                acked
+                    .entry(guardian)
+                    .and_modify(|existing| *existing = (*existing).min(hlc))
+                    .or_insert(hlc);
+                if acked.len() >= required {
+                    if let Some(retransmit) = retransmit.take() {
+                        self.deadlines.remove(&(retransmit.due, *op));
+                    }
+                    let compacted: Box<[(PublicKey, Hlc)]> =
+                        core::mem::take(acked).into_iter().collect();
+                    *state = OpState::Secured {
+                        author: *author,
+                        acked: compacted,
+                    };
+                }
+            }
+            OpState::Secured { author, acked } => {
+                if *author == guardian {
+                    return;
+                }
+                match acked.binary_search_by_key(&guardian, |&(key, _)| key) {
+                    Ok(index) => {
+                        if let Some((_, existing)) = acked.get_mut(index) {
+                            *existing = (*existing).min(hlc);
+                        }
+                    }
+                    Err(index) => {
+                        let mut updated = Vec::with_capacity(acked.len().saturating_add(1));
+                        updated.extend_from_slice(acked);
+                        updated.insert(index, (guardian, hlc));
+                        *acked = updated.into_boxed_slice();
+                    }
+                }
+            }
         }
     }
 
@@ -399,21 +444,47 @@ impl CustodyPolicy for StaticPolicy {
         let config = self.retransmit;
         let local = self.local;
         let mut unsecured = Vec::new();
-        for (&id, tracked) in &mut self.ops {
-            let was_secured = tracked.acked.len() >= required;
-            let drop_ack = tracked
-                .acked
-                .get(&key)
-                .is_some_and(|&hlc| is_revoked_at(effective, hlc));
-            if !drop_ack {
-                continue;
-            }
-            tracked.acked.remove(&key);
-            if was_secured && tracked.acked.len() < required {
-                if tracked.author == local {
-                    tracked.retransmit = Some(Retransmit::due_now(&id, config));
+        for (&id, state) in &mut self.ops {
+            match state {
+                OpState::Active { acked, .. } => {
+                    if acked
+                        .get(&key)
+                        .is_some_and(|&hlc| is_revoked_at(effective, hlc))
+                    {
+                        acked.remove(&key);
+                    }
                 }
-                unsecured.push(id);
+                OpState::Secured { author, acked } => {
+                    let Ok(index) = acked.binary_search_by_key(&key, |&(k, _)| k) else {
+                        continue;
+                    };
+                    let Some(&(_, hlc)) = acked.get(index) else {
+                        continue;
+                    };
+                    if !is_revoked_at(effective, hlc) {
+                        continue;
+                    }
+                    let remaining_len = acked.len().saturating_sub(1);
+                    if remaining_len < required {
+                        let remaining: BTreeMap<PublicKey, Hlc> =
+                            acked.iter().copied().filter(|&(k, _)| k != key).collect();
+                        let retransmit = (*author == local).then(|| {
+                            let retransmit = Retransmit::due_now(&id, config);
+                            self.deadlines.insert((retransmit.due, id));
+                            retransmit
+                        });
+                        *state = OpState::Active {
+                            author: *author,
+                            acked: remaining,
+                            retransmit,
+                        };
+                        unsecured.push(id);
+                    } else {
+                        let remaining: Box<[(PublicKey, Hlc)]> =
+                            acked.iter().copied().filter(|&(k, _)| k != key).collect();
+                        *acked = remaining;
+                    }
+                }
             }
         }
         unsecured
@@ -422,41 +493,45 @@ impl CustodyPolicy for StaticPolicy {
     fn due_for_retransmit(&mut self, now: Millis) -> Vec<OpId> {
         let config = self.retransmit;
         let mut due = Vec::new();
-        for (id, tracked) in &mut self.ops {
-            let Some(retransmit) = tracked.retransmit.as_mut() else {
-                continue;
-            };
-            if retransmit.due > now {
-                continue;
+        let mut rescheduled = Vec::new();
+        while let Some(&(deadline, id)) = self.deadlines.first() {
+            if deadline > now {
+                break;
             }
-            due.push(*id);
-            retransmit.next(config, now);
+            self.deadlines.pop_first();
+            if let Some(OpState::Active {
+                retransmit: Some(retransmit),
+                ..
+            }) = self.ops.get_mut(&id)
+            {
+                due.push(id);
+                retransmit.next(config, now);
+                rescheduled.push((retransmit.due, id));
+            }
         }
+        for entry in rescheduled {
+            self.deadlines.insert(entry);
+        }
+        due.sort();
         due
     }
 
     fn next_retransmit_deadline(&self) -> Option<Millis> {
-        self.ops
-            .values()
-            .filter_map(|tracked| tracked.retransmit.as_ref().map(|retransmit| retransmit.due))
-            .min()
+        self.deadlines.first().map(|&(due, _)| due)
     }
 
     fn pending_guardians(&self, op: &OpId) -> Vec<NodeId> {
-        let Some(tracked) = self.ops.get(op) else {
+        let Some(OpState::Active { author, acked, .. }) = self.ops.get(op) else {
             return Vec::new();
         };
-        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
-        if tracked.acked.len() >= required {
-            return Vec::new();
-        }
         self.guardians
             .iter()
             .copied()
             .filter(|guardian| {
-                *guardian != tracked.author
-                    && !tracked.acked.contains_key(guardian)
+                *guardian != *author
+                    && !acked.contains_key(guardian)
                     && !self.revoked.contains_key(guardian)
+                    && !self.expired.contains(guardian)
             })
             .map(|guardian| NodeId(guardian.0))
             .collect()
@@ -464,23 +539,54 @@ impl CustodyPolicy for StaticPolicy {
 
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis) {
         let key = PublicKey(neighbor.0);
-        if !self.guardians.contains(&key) || self.revoked.contains_key(&key) {
+        if !self.guardians.contains(&key)
+            || self.revoked.contains_key(&key)
+            || self.expired.contains(&key)
+        {
             return;
         }
         let config = self.retransmit;
         let local = self.local;
-        for tracked in self.ops.values_mut() {
-            if tracked.author != local || tracked.acked.contains_key(&key) {
+        let active: Vec<(Millis, OpId)> = self.deadlines.iter().copied().collect();
+        for (old_due, id) in active {
+            let Some(OpState::Active {
+                author,
+                acked,
+                retransmit: Some(retransmit),
+            }) = self.ops.get_mut(&id)
+            else {
+                continue;
+            };
+            if *author != local || acked.contains_key(&key) {
                 continue;
             }
-            if let Some(retransmit) = tracked.retransmit.as_mut() {
-                retransmit.rearm(config, now);
-            }
+            self.deadlines.remove(&(old_due, id));
+            retransmit.rearm(config, now);
+            self.deadlines.insert((retransmit.due, id));
         }
     }
 
     fn is_k_unreachable(&self) -> bool {
         let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
-        self.guardians.len().saturating_sub(self.revoked.len()) < required
+        let valid = self
+            .guardians
+            .iter()
+            .filter(|guardian| {
+                !self.revoked.contains_key(*guardian) && !self.expired.contains(*guardian)
+            })
+            .count();
+        valid < required
+    }
+
+    fn set_guardian_expired(&mut self, guardian: &NodeId, expired: bool) {
+        let key = PublicKey(guardian.0);
+        if !self.guardians.contains(&key) {
+            return;
+        }
+        if expired {
+            self.expired.insert(key);
+        } else {
+            self.expired.remove(&key);
+        }
     }
 }

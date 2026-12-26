@@ -750,6 +750,11 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 }
             }
         }
+        for admin in registry.anchor() {
+            for target in registry.enrolment_targets(&admin) {
+                custody.set_guardian_expiry(target, registry.authorization_cutoff(&target));
+            }
+        }
         Self {
             store,
             signer,
@@ -1176,7 +1181,12 @@ impl<
 
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
-            Event::LocalWrite { write, now } => self.local_write(write, now.unix),
+            Event::LocalWrite { write, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                let output = self.local_write(write, now.unix)?;
+                self.custody.sync_guardian_expiries(now.unix);
+                Ok(output)
+            }
             Event::FrameReceived {
                 from,
                 peer,
@@ -1184,10 +1194,19 @@ impl<
                 now,
             } => {
                 self.peers.insert(from, peer);
-                self.receive(from, &frame, now.unix)
+                self.custody.sync_guardian_expiries(now.unix);
+                let output = self.receive(from, &frame, now.unix)?;
+                self.custody.sync_guardian_expiries(now.unix);
+                Ok(output)
             }
-            Event::Tick { now } => self.tick(now.unix),
-            Event::LinkUp { link, now } => self.bring_up(link, now.unix),
+            Event::Tick { now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                self.tick(now.unix)
+            }
+            Event::LinkUp { link, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                self.bring_up(link, now.unix)
+            }
             Event::LinkDown { link } => {
                 self.metrics.close_link(LinkKey(link.0));
                 self.schedulers.remove(&link);
@@ -2645,6 +2664,10 @@ impl<
         for (key, horizon) in &change.revocation_cutoffs {
             let unsecured = self.custody.on_guardian_revoked(&NodeId(key.0), *horizon);
             actions.extend(unsecured.into_iter().map(Action::Unsecured));
+        }
+        for key in &change.keys {
+            self.custody
+                .set_guardian_expiry(*key, self.registry.authorization_cutoff(key));
         }
         let mut targets = change.keys;
         if self.access.is_none() {
