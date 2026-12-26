@@ -4901,4 +4901,5 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : mx ne route toujours pas (D-053, D-144) : ni table, ni choix de chemin ;
   l'idempotence par `OpId` (D-005) absorbe les doublons. Coût au repos : 35 o par sens et par
   période. Le format sur le fil ne change pas. `docs/INTEGRATION.md` (réglage
-  par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de relais ») suivront avec le code.
+  par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de relais ») suivront avec le
+  code.

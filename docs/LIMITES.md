@@ -720,20 +720,20 @@ CPU et requêtes par unité de temps reste le premier sujet de la T6b (L-25).**
 
 **Constat.** Sur Renode v1.17.1 (`12×20`, `thumbv7em-none-eabihf`), la tête `8bab4d0` mesure
 `.text` + vecteurs = **449 400 o** contre 499 168 o sur `main` `b16baa1`, **466 208 o** de Flash
-hors corpus (contre 514 792 o) et un watermark de pile de **20 316 o** (contre 20 968 o). **La cible
-d'alors (≤ 350 Ko de Flash, < 16 Ko de pile), remplacée par D-194, n'était pas atteinte.** Les tailles varient d'environ 1 Ko selon
-le chemin de compilation (tableau, conditions et rejeu : `docs/RESULTATS.md`). Sur `10129c6`, les
-principaux contributeurs identifiés par `readelf -sW` étaient `sha2::sha512::compress512` (**26,6
-Ko**), le monolithe `Engine` (**49,1 Ko** sur 6 fonctions + **4,4 Ko** de `drop_glue`,
-construit/passé par valeur sur la pile) et la forme 4 liée bien que non émise en classe 0. Le
-harnais `tools/mesure-mcu` utilise `CountingSigner` (sans signature), ce qui laisse LTO éliminer
-`ED25519_BASEPOINT_TABLE` (**30,7 Ko**). **Conséquence.** Un vrai signataire Ed25519 porterait le
-firmware vers 497 Ko (estimation), avant toute pile BLE / SoftDevice, et la pile dépasse déjà 16 Ko.
-**Pistes.** `opt-level = "z"` et `mx-crdt::prune` en `O(M)` sont livrés (reste `O(R × M)` pour `R`
-éléments/clés distincts portant au moins un retrait ou au moins deux `adds`). Restent, avant `#283`
-(carte physique) et `#342` (journal NOR Flash) : feature-gating `leaf` / forme 4, audit `sha512`,
-`Box<Engine>` ou réduction des frames par valeur. **Statut (2026-12-26) : ouverte, suivie pour T6b /
-pré-`#283` et `#342`.**
+hors corpus (contre 514 792 o) et un watermark de pile de **20 316 o** (contre 20 968 o). **La
+cible d'alors (≤ 350 Ko de Flash, < 16 Ko de pile), remplacée par D-194, n'était pas atteinte.**
+Les tailles varient d'environ 1 Ko selon le chemin de compilation (tableau, conditions et rejeu :
+`docs/RESULTATS.md`). Sur `10129c6`, les principaux contributeurs identifiés par `readelf -sW`
+étaient `sha2::sha512::compress512` (**26,6 Ko**), le monolithe `Engine` (**49,1 Ko** sur 6
+fonctions + **4,4 Ko** de `drop_glue`, construit/passé par valeur sur la pile) et la forme 4 liée
+bien que non émise en classe 0. Le harnais `tools/mesure-mcu` utilise `CountingSigner` (sans
+signature), ce qui laisse LTO éliminer `ED25519_BASEPOINT_TABLE` (**30,7 Ko**). **Conséquence.** Un
+vrai signataire Ed25519 porterait le firmware vers 497 Ko (estimation), avant toute pile BLE /
+SoftDevice, et la pile dépasse déjà 16 Ko. **Pistes.** `opt-level = "z"` et `mx-crdt::prune` en
+`O(M)` sont livrés (reste `O(R × M)` pour `R` éléments/clés distincts portant au moins un retrait
+ou au moins deux `adds`). Restent, avant `#283` (carte physique) et `#342` (journal NOR Flash) :
+feature-gating `leaf` / forme 4, audit `sha512`, `Box<Engine>` ou réduction des frames par valeur.
+**Statut (2026-12-26) : ouverte, suivie pour T6b / pré-`#283` et `#342`.**
 
 **Réglages de construction (#435, 2026-12-26).** `sha2` compact et `--icf=all` sont posés sur le
 firmware de mesure : 467 160 → **426 280 o** de Flash hors corpus sur émulateur (−40 880 o), pile
