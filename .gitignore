@@ -10,3 +10,4 @@
 .claude/settings.local.json
 /mutants.out
 /mutants.out.old
+/tools/mx-console/target

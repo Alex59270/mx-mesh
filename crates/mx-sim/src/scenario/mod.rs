@@ -57,6 +57,7 @@
 mod error;
 mod raw;
 mod run;
+pub mod trace;
 
 use std::num::{NonZeroU64, NonZeroUsize};
 
@@ -169,6 +170,7 @@ struct LinkSpec {
 #[derive(Debug, Clone)]
 struct DirectionSpec {
     base: LinkProfile,
+    rate_bps: Option<u64>,
     burst: Option<GilbertElliott>,
 }
 
@@ -405,7 +407,11 @@ fn direction(
             })
         })
         .transpose()?;
-    Ok(DirectionSpec { base, burst })
+    Ok(DirectionSpec {
+        base,
+        rate_bps: raw.rate_bps,
+        burst,
+    })
 }
 
 fn node_index(nodes: &[NodeSpec], name: &str, field: FieldPath) -> Result<usize, ScenarioError> {
