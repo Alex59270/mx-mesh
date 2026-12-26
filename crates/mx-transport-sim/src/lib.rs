@@ -1,5 +1,6 @@
 //! Liaison simulée à sens unique : latence fixe et perte paramétrables, plus un profil de lien
-//! dégradé (débit, file bornée, rafales, fenêtres, charge concurrente).
+//! dégradé (débit, file bornée, rafales, fenêtres, charge concurrente). Des liaisons peuvent
+//! partager un canal radio à l'alternat ([`Channel`]).
 //!
 //! Déterministe : le temps (`now`) vient de l'appelant, ainsi que le générateur de la perte de
 //! Bernoulli ; en mode rafales, la liaison tient ses propres générateurs, fixés par la graine du
@@ -11,6 +12,10 @@ use std::num::NonZeroU64;
 
 use mx_core::Millis;
 use mx_ports::Frame;
+
+mod channel;
+
+pub use channel::{Channel, ChannelError, Emission, Station};
 
 /// Proportion en pour mille, de 0 à 1000.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,6 +88,9 @@ pub enum Sent {
     Lost,
     /// Refusée : la file de service était pleine.
     Dropped,
+    /// Acceptée par un canal partagé, en attente de son tour : son sort est rendu par
+    /// [`Channel::start`].
+    Waiting,
 }
 
 /// Canal à deux états de Gilbert-Elliott, piloté par le temps : à chaque milliseconde écoulée,
@@ -192,6 +200,16 @@ struct Slot {
     cut: bool,
 }
 
+/// Trame confiée à un canal partagé, dont l'émission n'a pas commencé.
+#[derive(Debug, Clone)]
+struct Waiting {
+    arrival: u64,
+    /// Rang de soumission sur le canal.
+    order: u64,
+    draw: u64,
+    frame: Frame,
+}
+
 enum Admission {
     Full,
     Closed,
@@ -282,6 +300,7 @@ pub struct SimLink {
     queued: u128,
     busy_until: u128,
     in_flight: VecDeque<(Millis, Frame)>,
+    waiting: VecDeque<Waiting>,
     ready: BTreeMap<Millis, usize>,
 }
 
@@ -312,6 +331,7 @@ impl SimLink {
             queued: 0,
             busy_until: 0,
             in_flight: VecDeque::new(),
+            waiting: VecDeque::new(),
             ready: BTreeMap::new(),
         }
     }
@@ -320,10 +340,7 @@ impl SimLink {
     /// Sans perte en rafales, tire exactement un nombre de `rng` par trame, même refusée ; la
     /// trame est perdue si `tirage % 1000` est inférieur à la perte en pour mille.
     pub fn send(&mut self, now: Millis, frame: Frame, rng: &mut impl Random) -> Sent {
-        let draw = match self.burst {
-            Some(_) => 0,
-            None => rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0),
-        };
+        let draw = self.loss_draw(rng);
         self.inject_cross(now.0);
         let len = frame.bytes.len();
         let slot = match self.admit(now.0, len) {
@@ -337,6 +354,19 @@ impl SimLink {
             }
             Admission::Slot(slot) => slot,
         };
+        self.serve(slot, draw, frame)
+    }
+
+    fn loss_draw(&self, rng: &mut impl Random) -> u64 {
+        match self.burst {
+            Some(_) => 0,
+            None => rng.next_u64().checked_rem(u64::from(ALL)).unwrap_or(0),
+        }
+    }
+
+    /// Sort d'une trame dont l'antenne est réservée par `slot`.
+    fn serve(&mut self, slot: Slot, draw: u64, frame: Frame) -> Sent {
+        let len = frame.bytes.len();
         let served = u64::try_from(slot.end.div_ceil(self.scale)).unwrap_or(u64::MAX);
         self.note_ready(Millis(served), len);
         let at = Millis(served.saturating_add(self.params.latency.0));
@@ -369,37 +399,53 @@ impl SimLink {
 
     fn admit(&mut self, arrival: u64, len: usize) -> Admission {
         let arrival_scaled = u128::from(arrival).saturating_mul(self.scale);
-        while self
-            .backlog
-            .front()
-            .is_some_and(|(end, _)| *end <= arrival_scaled)
-        {
+        self.forget_served(arrival_scaled);
+        let Some(wanted) = self.room_for(len) else {
+            return Admission::Full;
+        };
+        let Some(slot) = self.place(self.busy_until.max(arrival_scaled), len) else {
+            return Admission::Closed;
+        };
+        self.queued = wanted;
+        self.occupy(&slot, len);
+        Admission::Slot(slot)
+    }
+
+    fn forget_served(&mut self, until: u128) {
+        while self.backlog.front().is_some_and(|(end, _)| *end <= until) {
             if let Some((_, bytes)) = self.backlog.pop_front() {
-                self.queued = self
-                    .queued
-                    .saturating_sub(u128::try_from(bytes).unwrap_or(u128::MAX));
+                self.forget(bytes);
             }
         }
+    }
+
+    fn forget(&mut self, bytes: usize) {
+        self.queued = self
+            .queued
+            .saturating_sub(u128::try_from(bytes).unwrap_or(u128::MAX));
+    }
+
+    /// Occupation de la file avec `len` octets de plus, `None` si la borne la refuse.
+    fn room_for(&self, len: usize) -> Option<u128> {
         let wanted = self
             .queued
             .saturating_add(u128::try_from(len).unwrap_or(u128::MAX));
-        if self
+        let full = self
             .queue_bytes
-            .is_some_and(|limit| wanted > u128::try_from(limit).unwrap_or(u128::MAX))
-        {
-            return Admission::Full;
-        }
-        let mut start = self.busy_until.max(arrival_scaled);
+            .is_some_and(|limit| wanted > u128::try_from(limit).unwrap_or(u128::MAX));
+        (!full).then_some(wanted)
+    }
+
+    /// Temps d'antenne de `len` octets à partir de `start` au plus tôt, `None` si plus aucune
+    /// fenêtre ne s'ouvre.
+    fn place(&self, mut start: u128, len: usize) -> Option<Slot> {
         let mut closing = u128::MAX;
         if !self.windows.is_empty() {
             let scale = self.scale;
-            let Some(open) = self
+            let open = self
                 .windows
                 .iter()
-                .find(|w| u128::from(w.end.0).saturating_mul(scale) > start)
-            else {
-                return Admission::Closed;
-            };
+                .find(|w| u128::from(w.end.0).saturating_mul(scale) > start)?;
             start = start.max(u128::from(open.start.0).saturating_mul(scale));
             closing = u128::from(open.end.0).saturating_mul(scale);
         }
@@ -408,10 +454,12 @@ impl SimLink {
             .saturating_mul(self.service_per_byte);
         let cut = start.saturating_add(service) > closing;
         let end = start.saturating_add(service).min(closing);
-        self.busy_until = end;
-        self.backlog.push_back((end, len));
-        self.queued = wanted;
-        Admission::Slot(Slot { start, end, cut })
+        Some(Slot { start, end, cut })
+    }
+
+    fn occupy(&mut self, slot: &Slot, len: usize) {
+        self.busy_until = slot.end;
+        self.backlog.push_back((slot.end, len));
     }
 
     fn inject_cross(&mut self, now: u64) {
@@ -454,10 +502,11 @@ impl SimLink {
         total
     }
 
-    /// Nombre de trames acceptées, pas encore livrées.
+    /// Nombre de trames acceptées, pas encore livrées, celles qui attendent leur tour sur un
+    /// canal comprises.
     #[must_use]
     pub fn pending(&self) -> usize {
-        self.in_flight.len()
+        self.in_flight.len().saturating_add(self.waiting.len())
     }
 
     /// Instant de la prochaine livraison.

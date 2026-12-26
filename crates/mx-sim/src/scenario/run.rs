@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{DataClass, EntityName, Millis};
 use mx_crdt::{Mutation, MutationError};
@@ -198,14 +198,21 @@ impl Scenario {
         let mut sim = Simulation::from_setup(setup)?.with_periodic_reconciliation();
         sim.run_until(global(origin))?;
         let mut ids: Vec<SimLinkId> = Vec::with_capacity(self.links.len());
+        let mut channels = BTreeMap::new();
         for (index, link) in self.links.iter().enumerate() {
-            ids.push(sim.connect_with_profiles(
-                link.a,
-                link.b,
-                link.params,
-                link.forward.profile(burst_seed(seed, index, false)),
-                link.backward.profile(burst_seed(seed, index, true)),
-            )?);
+            let forward = link.forward.profile(burst_seed(seed, index, false));
+            let backward = link.backward.profile(burst_seed(seed, index, true));
+            ids.push(match &link.channel {
+                Some(name) => {
+                    let channel = *channels
+                        .entry(name.as_str())
+                        .or_insert_with(|| sim.add_channel());
+                    sim.connect_on_channel(channel, link.a, link.b, link.params, forward, backward)?
+                }
+                None => {
+                    sim.connect_with_profiles(link.a, link.b, link.params, forward, backward)?
+                }
+            });
         }
         let steps = self.steps(&ids)?;
         let mut last = origin;

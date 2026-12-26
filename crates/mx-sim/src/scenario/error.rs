@@ -2,7 +2,7 @@ use std::fmt;
 
 use mx_core::{Millis, NameError};
 use mx_crdt::MutationError;
-use mx_transport_sim::{PermilleError, ProfileError};
+use mx_transport_sim::{ChannelError, PermilleError, ProfileError};
 
 use crate::clock::ClockError;
 
@@ -173,6 +173,11 @@ pub enum ScenarioError {
     Profile {
         field: FieldPath,
         source: ProfileError,
+    },
+    #[error("{field} : {source}")]
+    Channel {
+        field: FieldPath,
+        source: ChannelError,
     },
     #[error("{field} : {source}")]
     Permille {
