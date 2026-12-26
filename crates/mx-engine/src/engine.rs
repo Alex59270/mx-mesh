@@ -37,6 +37,7 @@ use crate::frame::{
     encode_registry_fingerprint_frame, FrameBody, FrameError, NameHint, ParentsRequest,
     MAX_REQUEST_REFS,
 };
+use crate::link_table::LinkTable;
 use crate::merge::{is_merged, Merged};
 use crate::metrics::{split_frame, verify_calls};
 use crate::names::NameTable;
@@ -674,23 +675,23 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     names: NameTable,
     config: EngineConfig,
     scheduler: Q,
-    schedulers: BTreeMap<LinkId, Q>,
-    link_budgets: BTreeMap<LinkId, FrameBudget>,
-    link_credit_overrides: BTreeMap<LinkId, Option<NonZeroUsize>>,
-    link_credits: BTreeMap<LinkId, usize>,
-    bootstraps: BTreeMap<LinkId, LinkBootstrap>,
-    registry_syncs: BTreeMap<LinkId, RegistrySync>,
+    schedulers: LinkTable<Q>,
+    link_budgets: LinkTable<FrameBudget>,
+    link_credit_overrides: LinkTable<Option<NonZeroUsize>>,
+    link_credits: LinkTable<usize>,
+    bootstraps: LinkTable<LinkBootstrap>,
+    registry_syncs: LinkTable<RegistrySync>,
     /// Liens à vider dans la sortie de la réception en cours : ils portent une opération relayée.
     relayed: BTreeSet<LinkId>,
     /// Liens sur lesquels l'intégrateur a activé le relais des opérations `Flash`.
     flash_relays: BTreeSet<LinkId>,
-    registry_links: BTreeMap<LinkId, RegistryLink>,
-    peers: BTreeMap<LinkId, NodeId>,
+    registry_links: LinkTable<RegistryLink>,
+    peers: LinkTable<NodeId>,
     custody: CustodyState<C>,
     clock: Hlc,
     pending: Pending,
-    answer_queues: BTreeMap<LinkId, AnswerQueue>,
-    answer_used: BTreeMap<LinkId, usize>,
+    answer_queues: LinkTable<AnswerQueue>,
+    answer_used: LinkTable<usize>,
     emit_due: Option<UnixMillis>,
     routine_flush_due: Option<UnixMillis>,
     answers_dropped: u64,
@@ -833,16 +834,16 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             names: NameTable::new(config.name_dictionary_capacity, config.entity_inactivity),
             config,
             scheduler,
-            schedulers: BTreeMap::new(),
-            link_budgets: BTreeMap::new(),
-            link_credit_overrides: BTreeMap::new(),
-            link_credits: BTreeMap::new(),
-            bootstraps: BTreeMap::new(),
-            registry_syncs: BTreeMap::new(),
+            schedulers: LinkTable::default(),
+            link_budgets: LinkTable::default(),
+            link_credit_overrides: LinkTable::default(),
+            link_credits: LinkTable::default(),
+            bootstraps: LinkTable::default(),
+            registry_syncs: LinkTable::default(),
             relayed: BTreeSet::new(),
             flash_relays: BTreeSet::new(),
-            registry_links: BTreeMap::new(),
-            peers: BTreeMap::new(),
+            registry_links: LinkTable::default(),
+            peers: LinkTable::default(),
             custody,
             clock: boot_floor(config.clock_guard.build_epoch),
             pending: Pending::new(
@@ -853,8 +854,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 retry_seed,
                 config.parents_failover_after,
             ),
-            answer_queues: BTreeMap::new(),
-            answer_used: BTreeMap::new(),
+            answer_queues: LinkTable::default(),
+            answer_used: LinkTable::default(),
             emit_due: None,
             routine_flush_due: None,
             answers_dropped: 0,
@@ -1326,6 +1327,8 @@ impl<
         }
     }
 
+    // Intégrée dans `handle`, son cadre resterait sur la pile pendant tout un `Tick`.
+    #[inline(never)]
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => {
@@ -2232,8 +2235,11 @@ impl<
             return Output::default();
         }
         if let Some(max) = self.max_link_credit(link) {
-            let credit = self.link_credits.entry(link).or_insert(max);
-            *credit = credit.saturating_add(bytes).min(max);
+            self.link_credits.update_or_insert_with(
+                link,
+                || max,
+                |credit| *credit = credit.saturating_add(bytes).min(max),
+            );
         }
         let mut output = Output::default();
         self.flush_link(link, now, &mut output);
@@ -2357,15 +2363,18 @@ impl<
         // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
         let answers = self.answers_for(to, request)?;
         let capacity = self.config.parents_answer_capacity;
-        let queue = self
-            .answer_queues
-            .entry(to)
-            .or_insert_with(|| AnswerQueue::new(capacity));
-        for item in answers {
-            if queue.push(item) == PushOutcome::Dropped {
-                self.answers_dropped = self.answers_dropped.saturating_add(1);
-            }
-        }
+        let dropped = &mut self.answers_dropped;
+        self.answer_queues.update_or_insert_with(
+            to,
+            || AnswerQueue::new(capacity),
+            |queue| {
+                for item in answers {
+                    if queue.push(item) == PushOutcome::Dropped {
+                        *dropped = dropped.saturating_add(1);
+                    }
+                }
+            },
+        );
         Ok(())
     }
 
