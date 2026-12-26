@@ -760,6 +760,10 @@ passent par `mx_core::sort` (tri par tas), sur toutes les cibles : **−19 464 o
 reste des tris de `core` dans l'image : le `due.sort()` de
 `mx-custody` (2 156 o) et ceux que les `collect()` vers `BTreeMap` ou `BTreeSet` instancient.
 
+**Propagation de `_mx` (#453, 2026-12-26).** Le relais et l'empreinte `05` périodique ajoutent
+**+5 584 o** de Flash (405 488 → 411 072 o hors corpus, émulateur, une graine ; `docs/RESULTATS.md`,
+#453).
+
 **Cible en vigueur (D-194, 2026-12-26).** Taille avec la vraie signature sous le contrat d'après le
 calcul, pas encore mesurée ; pic de pile sous le contrat hors trame CBOR hostile, qui reste à
 mesurer (#455).
@@ -804,7 +808,10 @@ révocation sur plusieurs sauts s'allonge (mesures : `docs/RESULTATS.md`, `#453`
 graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa propre opération
 `_mx` perdue : il ne renvoie pas `_mx` sur écart d'empreinte, et seule la retransmission de garde
 (`k > 0`) peut la rattraper. Sur un lien lent, le côté qui reçoit encore voit aussi un écart et
-renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut approcher un second registre.
+renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut dépasser un second registre
+(à 1 kbit/s et 100 opérations `_mx`, relecture de la PR #466 : 17 397 o contre 16 440 o émis avec
+une copie de retour). Une `sync_period` nulle ôte la borne d'un envoi par période : chaque empreinte
+différente reçue fait partir `_mx` en entier, dès que la file du lien est vide.
 **Statut (2026-12-26) : acceptée (D-200).**
 
 ---

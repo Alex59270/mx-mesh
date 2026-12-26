@@ -3854,7 +3854,7 @@ cargo run --release -p mx-sim --example mesures_propagation_mx
 
 Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker), base
 `3f65b61` contre la version livrée ; la signature se compte comme dans D-194 (+36 000 o,
-calculé) :
+calculé). **Chiffres d'émulateur, pas de carte** (D-158), sur une seule graine :
 
 | métrique (o) | base | livrée | écart |
 |---|---:|---:|---:|
@@ -3862,6 +3862,7 @@ calculé) :
 | hors corpus (48 060 o) | 405 488 | 411 072 | +5 584 |
 | hors corpus, avec signature (calculé) | 441 488 | 447 072 | +5 584 |
 | marge sous le plafond de 450 000 o (calculé) | 8 512 | 2 928 | −5 584 |
+| pic de pile (plafond 24 Ko) | 20 324 | 20 044 | −280 |
 
 ```sh
 for sha in 3f65b61 ed6bc15; do
@@ -3870,3 +3871,52 @@ for sha in 3f65b61 ed6bc15; do
 done
 ```
 
+
+## Relais `Flash` à la réception, réglage éteint puis actif (#454, D-195, 2026-12-26)
+
+Temps simulé (`mx-sim`), donc reproductible par graine. Une opération `state` `Flash` de 32 octets
+utiles écrite à un bout ; liens à 50 ms ; réconciliation périodique de 30 s active dans les deux
+cas ; 200 graines. Chaîne de 5 nœuds (4 sauts) et maillage cyclique en grille 3×3 (4 sauts depuis un
+coin). Les trames et octets sont ceux de tout le réseau pendant les 150 s qui suivent l'écriture,
+réconciliation et empreintes comprises : ils ne comptent pas le relais seul.
+
+| topologie, perte | relais | saut 1 : p50 / p99 (ms) | saut 2 | saut 3 | saut 4 | trames p50 / p99 | octets p50 / p99 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| chaîne, 0 % | éteint | 50 / 50 | 15 555 / 29 513 | 45 555 / 59 513 | 75 555 / 89 513 | 201 / 201 | 4 767 / 4 767 |
+| chaîne, 0 % | actif | 50 / 50 | 100 / 100 | 150 / 150 | 200 / 200 | 204 / 204 | 4 524 / 4 524 |
+| chaîne, 10 % | éteint | 50 / 27 249 | 18 366 / 85 525 | 46 592 / 117 609 | 73 151 / 147 559 | 145 / 170 | 4 055 / 4 611 |
+| chaîne, 10 % | actif | 50 / 27 249 | 100 / 56 112 | 150 / 87 109 | 200 / 88 796 | 144 / 172 | 4 083 / 4 528 |
+| grille, 0 % | éteint | 50 / 50 | 15 555 / 29 513 | 45 555 / 59 513 | 75 555 / 89 513 | 602 / 602 | 14 590 / 14 590 |
+| grille, 0 % | actif | 50 / 50 | 100 / 100 | 150 / 150 | 200 / 200 | 616 / 616 | 14 232 / 14 232 |
+| grille, 10 % | éteint | 50 / 56 252 | 18 366 / 80 630 | 35 405 / 75 505 | 49 633 / 87 559 | 434 / 490 | 11 976 / 13 156 |
+| grille, 10 % | actif | 50 / 26 202 | 100 / 27 389 | 150 / 24 448 | 200 / 27 489 | 436 / 490 | 12 774 / 13 689 |
+
+Toutes les graines atteignent tous les nœuds. Sous pertes, une copie relayée perdue n'est rattrapée
+que par la réconciliation : la chaîne, sans second chemin, garde une queue longue. Sur la grille à
+10 % de perte, le relais coûte 798 o de plus au p50.
+
+```sh
+cargo run --release -p mx-sim --example mesures_relais_flash
+```
+
+**Réglage coupé** : `empreinte_traces` sur les scénarios de `crates/mx-sim/scenarios/` et
+`revue-externe/` rend la même sortie, octet pour octet (111 431 041 o, SHA-256 `a4f96ed2…`), à
+`3a1b02b` et à `43d01e3`.
+
+Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker). **Chiffres
+d'émulateur, pas de carte.** La signature se compte comme dans D-194 (+36 000 o, calculé) :
+
+| métrique (o) | `3a1b02b` | `9394e3f` | écart |
+|---|---:|---:|---:|
+| Flash totale, corpus compris | 458 240 | 459 276 | +1 036 |
+| hors corpus (48 060 o) | 410 180 | 411 216 | +1 036 |
+| hors corpus, avec signature (calculé) | 446 180 | 447 216 | +1 036 |
+| marge sous le plafond de 450 000 o (calculé) | 3 820 | 2 784 | −1 036 |
+| pic de pile (plafond 24 Ko) | 20 044 | 20 060 | +16 |
+
+```sh
+for sha in 3a1b02b 9394e3f; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu454/$sha-g1
+done
+```

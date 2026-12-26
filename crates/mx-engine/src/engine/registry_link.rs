@@ -1,13 +1,13 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mx_core::{Millis, UnixMillis, VerifiedOp};
+use mx_core::{Millis, UnixMillis};
+use mx_crypto::{envelope_digest, EnvelopeDigest};
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store};
 use mx_registry::RegistryFingerprint;
 
-use super::{op_meta, operation_item, Action, Engine, EngineError, LinkId};
+use super::{Action, Engine, EngineError, LinkId};
 use crate::clock_guard::shifted;
-use crate::emission::encode_reply_body;
 use crate::frame::encode_registry_fingerprint_frame;
 
 /// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
@@ -20,16 +20,38 @@ pub(super) struct RegistryLink {
     since: UnixMillis,
     // Faux tant que seules celle de l'ouverture du lien et ses relances sont parties.
     spoken: bool,
-    resent: Option<UnixMillis>,
+    // Origine de l'attente avant le prochain envoi de `_mx` : l'émission du dernier, puis sa
+    // sortie de file. `None` tant qu'aucun envoi n'a été compté.
+    resend_from: Option<UnixMillis>,
     // Envois de `_mx` depuis le début de l'écart, comptés jusqu'à `CLOSE_SENDS`.
     sends: u8,
     // Attente avant le prochain envoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
     wait: Option<Millis>,
-    // Corps des opérations d'envois complets de `_mx` que la file du lien n'a pas encore rendus.
+    // Opérations d'envois complets de `_mx` que la file du lien n'a pas encore rendues.
     // Un `Vec` : un ensemble ordonné coûterait plusieurs Ko de Flash en classe 0.
-    queued: Vec<Vec<u8>>,
+    queued: Vec<QueuedBody>,
     // Vrai si un vidage de la file s'est arrêté avant le dernier de ces corps.
     waited: bool,
+}
+
+/// Trace d'un corps en file, sans en garder une seconde copie. Deux corps de même longueur et de
+/// même condensé seraient confondus : la sortie de l'un libérerait le lien, et un envoi complet de
+/// trop pourrait partir ; rien d'autre ne dépend de cette trace.
+#[derive(Debug, PartialEq, Eq)]
+struct QueuedBody {
+    len: usize,
+    digest: u64,
+}
+
+impl QueuedBody {
+    fn of(body: &[u8]) -> Self {
+        let digest: &EnvelopeDigest = &envelope_digest(body);
+        let [a, b, c, d, e, f, g, h, ..] = *digest.as_bytes();
+        Self {
+            len: body.len(),
+            digest: u64::from_le_bytes([a, b, c, d, e, f, g, h]),
+        }
+    }
 }
 
 impl RegistryLink {
@@ -37,7 +59,7 @@ impl RegistryLink {
         Self {
             since: now,
             spoken: false,
-            resent: None,
+            resend_from: None,
             sends: 0,
             wait: None,
             queued: Vec::new(),
@@ -45,8 +67,28 @@ impl RegistryLink {
         }
     }
 
-    pub(super) fn note_queued(&mut self, body: Vec<u8>) {
-        self.queued.push(body);
+    pub(super) fn note_queued(&mut self, body: &[u8]) {
+        self.queued.push(QueuedBody::of(body));
+    }
+
+    pub(super) fn holds_queued(&self) -> bool {
+        !self.queued.is_empty()
+    }
+
+    /// Oublie le corps que le transport vient de prendre.
+    pub(super) fn note_sent(&mut self, now: UnixMillis, body: &[u8]) {
+        let sent = QueuedBody::of(body);
+        self.retain_queued(now, |queued| *queued != sent);
+    }
+
+    /// Oublie les corps que le budget du lien ne porte plus, octet de type compris.
+    pub(super) fn drop_oversized(&mut self, now: UnixMillis, budget: usize) {
+        self.retain_queued(now, |queued| queued.len < budget);
+    }
+
+    /// Oublie tous les corps : la file du lien ne rend plus rien.
+    pub(super) fn forget_queued(&mut self, now: UnixMillis) {
+        self.retain_queued(now, |_| false);
     }
 
     /// Note, en fin de vidage, qu'un envoi complet reste en file.
@@ -57,14 +99,14 @@ impl RegistryLink {
     /// Oublie les corps en file que `keep` refuse. Quand le dernier sort, l'attente du prochain
     /// envoi se compte à partir de `now`. Un envoi d'amorçage parti d'un seul vidage, sans
     /// attendre, reste hors compte : la relance du voisin l'obtient aussitôt.
-    pub(super) fn retain_queued(&mut self, now: UnixMillis, keep: impl Fn(&[u8]) -> bool) {
+    fn retain_queued(&mut self, now: UnixMillis, keep: impl Fn(&QueuedBody) -> bool) {
         if self.queued.is_empty() {
             return;
         }
         self.queued.retain(|body| keep(body));
         if self.queued.is_empty() {
-            if self.resent.is_some() || self.waited {
-                self.resent = Some(now);
+            if self.resend_from.is_some() || self.waited {
+                self.resend_from = Some(now);
             }
             self.waited = false;
         }
@@ -72,7 +114,7 @@ impl RegistryLink {
 
     pub(super) fn shift(&mut self, shift: i128) {
         self.since = shifted(self.since, shift);
-        self.resent = self.resent.map(|at| shifted(at, shift));
+        self.resend_from = self.resend_from.map(|at| shifted(at, shift));
     }
 
     fn may_reply(&self, now: UnixMillis, period: Millis) -> bool {
@@ -86,10 +128,10 @@ impl RegistryLink {
 
     /// Autorise un envoi de `_mx` et le compte ; l'appelant vérifie que la file n'en tient plus.
     /// Les `CLOSE_SENDS` premiers d'un écart sont séparés de `period` ; l'attente double ensuite,
-    /// jusqu'à `max` au plus.
+    /// jusqu'à `max` au plus. Une `period` nulle autorise tout envoi.
     fn take_resend(&mut self, now: UnixMillis, period: Millis, max: Millis) -> bool {
         let due = self
-            .resent
+            .resend_from
             .is_none_or(|since| elapsed(since, now, self.wait.unwrap_or(period)));
         if due {
             self.sends = self.sends.saturating_add(1).min(CLOSE_SENDS);
@@ -100,7 +142,7 @@ impl RegistryLink {
                 _ => period,
             };
             self.wait = Some(next);
-            self.resent = Some(now);
+            self.resend_from = Some(now);
         }
         due
     }
@@ -156,7 +198,7 @@ impl<
         let Some(state) = self.registry_links.get_mut(&from) else {
             return Ok(());
         };
-        let resend = differs && !self.config.leaf && !syncing && state.queued.is_empty();
+        let resend = differs && !self.config.leaf && !syncing && !state.holds_queued();
         let reply = state.may_reply(now, period);
         if !differs {
             state.end_spacing();
@@ -206,25 +248,6 @@ impl<
     pub(super) fn end_registry_spacing(&mut self) {
         for state in self.registry_links.values_mut() {
             state.end_spacing();
-        }
-    }
-
-    /// Met `op`, une opération `_mx` nouvelle reçue de `origin`, en file sur les autres liens
-    /// ouverts. Un lien dont le budget ne la porte pas est passé sans erreur ; un nœud feuille ne
-    /// relaie rien.
-    pub(super) fn relay_registry(&mut self, op: &VerifiedOp, origin: LinkId) {
-        if self.config.leaf {
-            return;
-        }
-        let envelope = op.to_envelope();
-        let links: Vec<LinkId> = self.schedulers.keys().copied().collect();
-        for link in links.into_iter().filter(|link| *link != origin) {
-            let Some(body) = encode_reply_body(&envelope, self.budget_of(link)) else {
-                continue;
-            };
-            let item = operation_item(&op_meta(op, body.len()), body);
-            self.queue(link, item, op.op().parents());
-            self.relayed.insert(link);
         }
     }
 }

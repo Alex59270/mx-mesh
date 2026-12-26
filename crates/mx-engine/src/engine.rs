@@ -49,6 +49,7 @@ use registry_link::RegistryLink;
 use sync::SyncSchedule;
 
 mod registry_link;
+mod relay;
 mod sync;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -326,7 +327,9 @@ pub struct EngineConfig {
     /// voisin ; celle de l'ouverture du lien et ses relances ne comptent pas. Un lien dont le
     /// budget ne porte pas la trame est passé sans erreur. Nulle, elle ne fait émettre aucune
     /// `05` périodique, et une seule réponse par ouverture de lien : une perte de `_mx` n'est
-    /// alors réparée que si le voisin annonce la sienne.
+    /// alors réparée que si le voisin annonce la sienne. Nulle, elle ne borne pas non plus les
+    /// envois de `_mx` : chaque empreinte différente reçue en fait partir un complet, dès que le
+    /// précédent a quitté la file du lien.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
@@ -679,6 +682,8 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     registry_syncs: BTreeMap<LinkId, RegistrySync>,
     /// Liens à vider dans la sortie de la réception en cours : ils portent une opération relayée.
     relayed: BTreeSet<LinkId>,
+    /// Liens sur lesquels l'intégrateur a activé le relais des opérations `Flash`.
+    flash_relays: BTreeSet<LinkId>,
     registry_links: BTreeMap<LinkId, RegistryLink>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
@@ -835,6 +840,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             bootstraps: BTreeMap::new(),
             registry_syncs: BTreeMap::new(),
             relayed: BTreeSet::new(),
+            flash_relays: BTreeSet::new(),
             registry_links: BTreeMap::new(),
             peers: BTreeMap::new(),
             custody,
@@ -904,6 +910,7 @@ impl<
             bootstraps: self.bootstraps,
             registry_syncs: self.registry_syncs,
             relayed: self.relayed,
+            flash_relays: self.flash_relays,
             registry_links: self.registry_links,
             peers: self.peers,
             custody: self.custody,
@@ -1583,15 +1590,13 @@ impl<
             if *enqueued == limit {
                 return Ok(false);
             }
+            if let Some(state) = self.registry_links.get_mut(&link) {
+                state.note_queued(&body);
+            }
             let item = Outgoing::Operation {
                 meta: op_meta(&held, body.len()),
                 bytes: body,
             };
-            if let (Some(state), Outgoing::Operation { bytes, .. }) =
-                (self.registry_links.get_mut(&link), &item)
-            {
-                state.note_queued(bytes.clone());
-            }
             self.enqueue_direct(link, item, &[]);
             *enqueued = enqueued.saturating_add(1);
             sync.after_op = Some(id);
@@ -2250,7 +2255,7 @@ impl<
             // `next_frame` écarte ce que le budget ne porte plus : un corps écarté n'est plus
             // en file. Une file qui ne rend rien ne contient plus aucun envoi.
             if let Some(state) = self.registry_links.get_mut(&link) {
-                state.retain_queued(now, |body| body.len() < budget);
+                state.drop_oversized(now, budget);
             }
             let next = self
                 .schedulers
@@ -2258,7 +2263,7 @@ impl<
                 .and_then(|scheduler| scheduler.next_frame(budget));
             let Some(frame) = next else {
                 if let Some(state) = self.registry_links.get_mut(&link) {
-                    state.retain_queued(now, |_| false);
+                    state.forget_queued(now);
                 }
                 break;
             };
@@ -2291,10 +2296,14 @@ impl<
     fn on_item_sent(&mut self, link: LinkId, item: &FrameBody, now: UnixMillis) {
         if let FrameBody::Sync(message) = item {
             self.syncs.on_sync_sent(link, message, now);
-        } else if let Some(state) = self.registry_links.get_mut(&link) {
+        } else if let Some(state) = self
+            .registry_links
+            .get_mut(&link)
+            .filter(|state| state.holds_queued())
+        {
             // La trame seule est le type suivi du corps, tel qu'il a été mis en file.
             if let Ok(single) = encode_frame_body(item, usize::MAX) {
-                state.retain_queued(now, |body| single.bytes.get(1..) != Some(body));
+                state.note_sent(now, single.bytes.get(1..).unwrap_or_default());
             }
         }
     }
@@ -2639,6 +2648,7 @@ impl<
         let entity = verified.op().id().clone();
         let author = verified.op().author();
         let class = verified.op().class();
+        let priority = verified.op().priority();
         if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
@@ -2751,8 +2761,11 @@ impl<
                 }
                 if is_registry {
                     self.end_registry_spacing();
+                }
+                let urgent = priority == Priority::Flash && !self.flash_relays.is_empty();
+                if is_registry || urgent {
                     if let Some(op) = self.store.get(&id)? {
-                        self.relay_registry(&op, origin);
+                        self.relay(&op, origin);
                     }
                 }
                 Ok(Ingestion::Inserted(id))
