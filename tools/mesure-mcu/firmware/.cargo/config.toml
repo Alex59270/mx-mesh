@@ -1,2 +1,7 @@
 [build]
 target = "thumbv7em-none-eabihf"
+
+# `sha2` compact : boucle au lieu de la compression déroulée. Ici et non à la racine, pour que les
+# hôtes PC gardent la version rapide ; Cargo ne lit pas ce fichier s'il est lancé de plus haut.
+[target.thumbv7em-none-eabihf]
+rustflags = ["--cfg", 'sha2_backend_soft="compact"']
