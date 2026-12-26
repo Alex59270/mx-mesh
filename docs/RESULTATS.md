@@ -2181,25 +2181,60 @@ hôte en #241 et #275 (D-160).
 | `64×20` en 256 Ko RAM | 1 325 789 o (`M_pic`, hôte) | OOM à 240 / 1 280 ops | journal RAM trop gros |
 | `N_attente` (`64×1`) | 8 `Tick` | 8 `Tick` | identique |
 
-### Rejeu post-T6a (`10129c6`), `opt-level = "z"` et audit Flash / pile (#427)
+### Rejeu post-T6a : `main` (`b16baa1`) contre la tête `8bab4d0` (#427)
 
-Un rejeu natif Renode v1.17.1 sur `main` post-T6a (`10129c6`, `12×20` graine 1,
-`thumbv7em-none-eabihf`, `opt-level = "s"`) a mis en évidence une dérive Flash et pile par
-rapport au jalon `97d7518` ci-dessus, suivie d'une première correction mesurée sur prototype
-(`4c64804` : `Register::prune` en un seul DFS `O(M)`, `preview_recompute` sans double
-reconstruction et `opt-level = "z"` dans `tools/mesure-mcu/firmware/Cargo.toml`) :
+**La cible de la classe 0 (≤ 350 Ko de Flash hors corpus, < 16 Ko de pile) n'est pas atteinte** :
+`8bab4d0` occupe **466 208 o** hors corpus, sans vrai signataire Ed25519 (au moins 116 Ko de trop),
+et **20 316 o** de pile. La dérive post-T6a (`.text` + vecteurs : 381 312 o en `97d7518`, 497 664 o
+en `10129c6`, rustc et Renode différents de ceux ci-dessous) est réduite, pas résorbée.
 
-| métrique (`12×20`, graine 1) | jalon `97d7518` (`opt-level = "s"`) | `main` post-T6a `10129c6` (`opt-level = "s"`) | prototype `4c64804` (`opt-level = "z"` + `prune` `O(M)`) | écart prototype vs `10129c6` |
-|---|---|---|---|---|
-| `.text` + vecteurs (o) | 381 312 | **497 664** (+116,4 Ko, +30,5 %) | **428 952** | −68,7 Ko (−13,8 %) |
-| `.rodata` totale (o, corpus 48 060 o) | 63 248 | 63 628 | — | — |
-| Flash totale `12×20` (o) | 444 560 (42,4 %) | **561 292 (53,5 %)** | — | — |
-| Watermark pile (`stack_used`, o) | 17 376 | **20 816** (+3 440 o, +19,8 %) | **19 972** | −844 o (−4,1 %) |
-| `M_recalc` (o) | 25 973 | 26 553 | **15 096** | −11,5 Ko (−43,1 %) |
-| Pire `Tick` recalcul (insns, émulé) | 14 777 085 | 14 291 397 | **2 461 679** | −82,8 % (5,8×) |
-| Révocation totale (insns, émulé) | 17 891 494 | 17 775 194 | **6 357 980** | −64,2 % (2,8×) |
+`12×20`, `thumbv7em-none-eabihf`, tas 229 376 o, corpus 48 060 o. Base : `main` `b16baa1`
+(`opt-level = "s"`), qui diffère de `10129c6` et le remplace comme ligne de base. Méthode : tête
+`8bab4d0` (`opt-level = "z"`, `prune` en `O(M)` et le reste du code livré ; l'écart n'est attribué
+à aucun changement en particulier). Médiane [min – max] des graines 1, 2 et 3. Avec trois graines,
+un p99 n'a pas de sens : le max en tient lieu. Une valeur seule est identique aux trois graines.
 
-**Audit `.text` / `.rodata` / pile (`readelf -sW` sur `firmware.elf`, `10129c6`) :**
+| métrique | `main` `b16baa1` | tête `8bab4d0` | écart (médianes) |
+|---|---|---|---|
+| `.text` + vecteurs (o) | 499 168 | 449 400 | −49 768 (−10,0 %) |
+| `.rodata` totale (o, corpus compris) | 63 684 | 64 868 | +1 184 (+1,9 %) |
+| Flash totale (o, part de 1 Mo) | 562 852 (53,7 %) | 514 268 (49,0 %) | −48 584 (−8,6 %) |
+| Flash hors corpus (o, déduite) | 514 792 | 466 208 | −48 584 (−9,4 %) |
+| Watermark de pile `stack_used` (o) | 20 968 | 20 316 | −652 (−3,1 %) |
+| `M_moteur` (o) | 12 228 | 12 860 | +632 (+5,2 %) |
+| `M_recalc` (o) | 21 929 [21 209 – 26 553] | 10 756 [10 756 – 16 100] | −11 173 (−50,9 %) |
+| Pire `Tick` de recalcul (insns, émulé) | 14 430 567 [14 291 418 – 15 346 325] | 2 774 074 [2 710 570 – 2 861 614] | −80,8 % (5,2×) |
+| Révocation totale (insns, émulé) | 17 914 009 [17 775 304 – 18 905 372] | 6 888 620 [6 767 933 – 7 023 281] | −61,5 % (2,6×) |
+
+**Conditions.** `rustc 1.101.0 (4fe83d837 2026-12-22)` ; Renode v1.17.1 lancé sur l'hôte, **hors
+Docker** (non accessible sur la machine). `main` : deux séances de trois graines, identiques entre
+elles. Tête : **une seule séance** (écart à la règle des deux séances, l'émulation étant
+déterministe sur les séances de `main` et d'une tête antérieure, `d19fc03`). La charge de la machine
+(autres Renode en parallèle) change la durée, pas les comptes d'instructions.
+
+**Les tailles dépendent du chemin de compilation.** Les tailles de `main` sont prises au chemin du
+rejeu ci-dessous (à un autre chemin : 499 180 o de `.text`, 562 848 o de Flash). Mêmes sources
+`8bab4d0`, trois chemins : `.text` = 449 400, 450 240 et 450 452 o, soit environ 1 Ko d'écart (le
+chemin entre dans l'empreinte des crates, ce qui change l'ordre et l'inlining à l'édition de liens).
+Pile et `M_recalc` sont identiques, les instructions à moins de 0,01 % (graine 1, contrôle par une
+autre session). Ne pas conclure d'un écart de taille de l'ordre de 1 Ko mesuré à des chemins
+différents.
+
+**Rejeu** (depuis la racine du dépôt ; `MX_SHA` extrait le commit sous `target/mcu-src/`, d'où des
+chemins de même longueur pour les deux commits ; sans `MX_RENODE_BIN`, Renode tourne sous Docker) :
+
+```sh
+for sha in b16baa1 8bab4d0; do for graine in 1 2 3; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu/$sha-g$graine
+done; done
+```
+
+Le prototype `4c64804`, publié ici auparavant, n'était pas le code livré : ses chiffres sont
+retirés.
+
+**Audit `.text` / `.rodata` / pile (`readelf -sW` sur `firmware.elf`, historique : `10129c6`, non
+refait sur `8bab4d0`) :**
 
 - **Crypto** : `sha2::sha512::compress512` pèse **26 638 o** (~26,6 Ko), `sha2::sha256::compress256`
   **7 024 o**, et `AFFINE_ODD_MULTIPLES` **7 680 o** (`.rodata`). `ED25519_BASEPOINT_TABLE`
@@ -2209,25 +2244,23 @@ reconstruction et `opt-level = "z"` dans `tools/mesure-mcu/firmware/Cargo.toml`)
   `drop_glue<Engine>` (**4,4 Ko**) ; `Registry::apply` (**12 120 o**), `merge::rebuild_state`
   (**8 708 o**), `WireEnvelope::decode` (**7 780 o**), `BTreeStore::insert` (**6 682 o**),
   `VerifyingKey::verify_strict` (**5 734 o**), `EntityState::snapshot` (**5 272 o**). Le passage et
-  la construction d'`Engine` par valeur expliquent le watermark de pile à **20 816 o** (et
-  **19 972 o** sous `opt-level = "z"`).
+  la construction d'`Engine` par valeur expliquent le watermark de pile (**20 816 o**
+  sur `10129c6`).
 - **Code mort en classe 0** : la forme 4 (`~525` LOC) est liée dans le firmware bien que non émise
   en classe 0.
 - **Recalcul `O(M²)` corrigé (#427)** : `Register::prune`, `OrSet::prune` et `OrMap::prune`
-  utilisent désormais un DFS partagé (`ancestors_of`), en sautant le parcours des `adds` lorsqu'un
-  slot ou une cellule n'a qu'un seul ajout (`O(M)` sur un élément/clé unique ou sur M éléments/clés
-  distincts à ajout unique sans retrait ; reste `O(R × M)` pour `R` éléments/clés distincts portant
-  au moins un retrait ou au moins deux `adds`), supprimant le pic quadratique dès l'éviction du
-  cache LRU de 8 entités (`14,29 M → 2,46 M` insns sur prototype).
+  utilisent un DFS partagé (`ancestors_of`), en sautant le parcours des `adds` lorsqu'un slot ou une
+  cellule n'a qu'un seul ajout (`O(M)` sur un élément/clé unique ou sur M éléments/clés distincts à
+  ajout unique sans retrait ; reste `O(R × M)` pour `R` éléments/clés distincts portant au moins un
+  retrait ou au moins deux `adds`). Le pire `Tick` médian passe de 14,4 M à 2,8 M instructions.
 
-**Cible Flash / pile avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash) :**
+**Cible avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash), non atteinte :**
 
-- **Flash firmware seul (hors corpus, avec vrai signataire Ed25519)** : **≤ 350 Ko** (contre
-  ~513 Ko sur `10129c6` hors signataire, et ~445 Ko hors signataire sous `opt-level = "z"`), afin
-  de laisser la marge nécessaire à une pile BLE / SoftDevice et au stockage Flash dans 1 Mo.
-- **Watermark de pile (`stack_used`)** : **< 16 Ko** (contre `20 816 o` / `19 972 o`), via
-  réduction des trames de pile (`Box<Engine>` ou construction sur le tas) et découpage des chemins
-  lourds. Suivi dans `docs/LIMITES.md` (`L-28`).
+- **Flash firmware seul (hors corpus, avec vrai signataire Ed25519) : ≤ 350 Ko**, pour laisser de la
+  place à une pile BLE / SoftDevice et au stockage dans 1 Mo. Mesuré : 466 208 o sans signataire,
+  environ 497 Ko en ajoutant les 30 720 o de `ED25519_BASEPOINT_TABLE` (estimation, non mesuré).
+- **Watermark de pile (`stack_used`) : < 16 Ko.** Mesuré : 20 316 o. Pistes : `Box<Engine>` ou
+  construction sur le tas, découpage des chemins lourds. Suivi dans `docs/LIMITES.md` (`L-28`).
 
 ### Limites de l'émulateur et ce qu'il ne prouve pas
 

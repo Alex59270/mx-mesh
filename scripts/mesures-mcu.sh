@@ -2,10 +2,12 @@
 # Rejoue la mesure du profil de classe 0 sur émulateur Cortex-M4F (Renode nRF52840, #324).
 # Hors scripts/ci.sh : requiert la cible Rust `thumbv7em-none-eabihf` et Docker (`antmicro/renode`).
 # Usage : sh scripts/mesures-mcu.sh [dossier_sortie]
-# Variables : MX_SHA (vide : arbre courant ; sinon commit mesuré, extrait par `git archive` sous
-#   target/mcu-src/<12 caractères>, mesuré avec ce script-ci), MX_CASES (ex. "8x20 12x20 13x20 64x1 64x20 256x2 256x20"), MX_SEED (1),
+# Variables :
+#   MX_SHA (vide : arbre courant ; sinon commit mesuré, extrait par `git archive` sous
+#     target/mcu-src/<12 caractères> et mesuré avec ce script-ci),
+#   MX_CASES (ex. "8x20 12x20 13x20 64x1 64x20 256x2 256x20"), MX_SEED (1),
 #   MX_HEAP_BYTES (229376), MX_RENODE_IMAGE (antmicro/renode:latest),
-#   MX_RENODE_BIN (vide : Docker ; sinon exécutable Renode de l'hôte, hors Docker, POSIX seulement).
+#   MX_RENODE_BIN (vide : Docker ; sinon Renode de l'hôte, hors Docker, POSIX seulement).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
