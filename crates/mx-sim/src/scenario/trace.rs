@@ -54,6 +54,7 @@
 //! | `dropped` | idem | est refusée par la file de service de la liaison |
 //! | `delivered` | idem | est remise au moteur du nœud d'arrivée |
 //! | `lost_asleep` | idem | arrive sur un nœud en veille |
+//! | `repeated` | `t_ms`, `node`, `len` | d'un voisin est répétée par `node` sur un canal radio |
 //!
 //! Aucune ligne ne signale une trame encore en vol à une coupure (elle est écartée : un `sent`
 //! sans `delivered`), ni une trame émise sur un lien déjà coupé.
@@ -134,6 +135,11 @@ enum Line<'a> {
     Dropped(Frame),
     Delivered(Frame),
     LostAsleep(Frame),
+    Repeated {
+        t_ms: u64,
+        node: usize,
+        len: usize,
+    },
     Tick {
         t_ms: u64,
         node: usize,
@@ -328,6 +334,11 @@ fn entry_line<'a>(entry: &'a TraceEntry, ends: &Ends) -> Option<Line<'a>> {
             link,
             len,
         } => Line::LostAsleep(frame(at, node, link, len, false)?),
+        &TraceEntry::Repeated { at, node, len } => Line::Repeated {
+            t_ms: elapsed(at),
+            node,
+            len,
+        },
         &TraceEntry::Ticked { at, node } => Line::Tick {
             t_ms: elapsed(at),
             node,
@@ -682,6 +693,14 @@ mod tests {
             (
                 TraceEntry::Ticked { at: at(), node: 1 },
                 json!({"type": "tick", "t_ms": 7, "node": 1}),
+            ),
+            (
+                TraceEntry::Repeated {
+                    at: at(),
+                    node: 1,
+                    len: 9,
+                },
+                json!({"type": "repeated", "t_ms": 7, "node": 1, "len": 9}),
             ),
         ];
         for (entry, expected) in cases {

@@ -1286,8 +1286,8 @@ impl Simulation {
     /// # Errors
     ///
     /// [`SimError::UnknownLink`] ; [`SimError::NoSuchLink`] si le lien est actif ;
-    /// [`SimError::Engine`] ; [`SimError::Channel`] si le lien est sur un canal à débit, qui demande un
-    /// débit : le rétablir par [`Simulation::reconnect_link_with_profiles`].
+    /// [`SimError::Engine`] ; [`SimError::Channel`] si le lien est sur un canal à débit, qui
+    /// demande un débit : le rétablir par [`Simulation::reconnect_link_with_profiles`].
     pub fn reconnect_link(&mut self, id: SimLinkId, params: LinkParams) -> Result<(), SimError> {
         self.reconnect_link_with_profiles(
             id,

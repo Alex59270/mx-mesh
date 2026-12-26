@@ -194,7 +194,7 @@ fn a_frame_nobody_can_repeat_is_counted_lost() {
     assert_eq!(after.lost.frames - before.lost.frames, 1);
     assert_eq!(after.delivered, before.delivered);
     assert_eq!(after.in_flight().frames, 0);
-    assert_eq!(repetitions(&sim, mark), []);
+    assert!(repetitions(&sim, mark).is_empty());
     assert!(sim.trace()[mark..]
         .iter()
         .any(|entry| matches!(entry, TraceEntry::Lost { node: 1, .. })));

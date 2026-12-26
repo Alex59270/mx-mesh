@@ -690,10 +690,11 @@ impl Scenario {
     ///
     /// [`ScenarioError`], qui nomme le champ fautif : TOML illisible ou champ inconnu
     /// ([`ScenarioError::Syntax`]), version autre que 1, liste vide, valeur nulle, valeur au-delà
-    /// de sa limite (charge utile, écritures, sondes, charge concurrente, surcoût de
-    /// chiffrement), graine ou nom en double, plus de 7 sauts, débit sur un lien radio, plafond de période inférieur à la période, nœud ou lien inconnu, lien d'un nœud à lui-même, coupure d'un lien déjà
-    /// coupé ou rétablissement d'un lien actif, événement hors de la durée, nom d'entité invalide
-    /// ou de classe `order`, fenêtre ou charge concurrente invalide, horloge refusée.
+    /// de sa limite (charge utile, écritures, sondes, charge concurrente, surcoût de chiffrement),
+    /// graine ou nom en double, plus de 7 sauts, débit sur un lien radio, plafond de période
+    /// inférieur à la période, nœud ou lien inconnu, lien d'un nœud à lui-même, coupure d'un lien
+    /// déjà coupé ou rétablissement d'un lien actif, événement hors de la durée, nom d'entité
+    /// invalide ou de classe `order`, fenêtre ou charge concurrente invalide, horloge refusée.
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
         let raw: RawScenario = toml::from_str(text)?;
         if raw.format_version != FORMAT_VERSION {

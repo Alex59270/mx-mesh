@@ -172,6 +172,18 @@ fn stations_of_a_radio_channel_emit_one_packet_at_a_time_for_its_airtime() {
 }
 
 #[test]
+fn a_station_emits_its_oldest_frame_first_whichever_of_its_links_holds_it() {
+    let (mut radio, mut net) = (channel(0), Net::new(&[(0, 1, 0), (0, 2, 0)]));
+    net.submit(&mut radio, 1, 0, 61);
+    net.submit(&mut radio, 0, 0, 10);
+    let run = net.drain(&mut radio);
+    assert_eq!(
+        run.iter().map(|(_, sent)| sent.path).collect::<Vec<_>>(),
+        [PathId(1), PathId(0)]
+    );
+}
+
+#[test]
 fn a_frame_beyond_the_radio_payload_is_refused_and_frees_the_link_at_once() {
     let (mut radio, mut net) = (channel(3), Net::new(&[(0, 1, 0)]));
     assert_eq!(net.submit(&mut radio, 0, 3, 234), Sent::Dropped);
