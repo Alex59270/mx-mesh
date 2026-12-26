@@ -123,8 +123,11 @@ impl OrSet {
         for slot in self.slots.values_mut() {
             let covered_removes =
                 ancestors_of(dag, slot.removes.keys()).map_err(StateError::Causality)?;
-            let covered_adds =
-                ancestors_of(dag, slot.adds.keys()).map_err(StateError::Causality)?;
+            let covered_adds = if slot.adds.len() > 1 {
+                ancestors_of(dag, slot.adds.keys()).map_err(StateError::Causality)?
+            } else {
+                BTreeSet::new()
+            };
             slot.adds
                 .retain(|id, _| !covered_adds.contains(id) && !covered_removes.contains(id));
             slot.removes.retain(|id, _| !covered_removes.contains(id));

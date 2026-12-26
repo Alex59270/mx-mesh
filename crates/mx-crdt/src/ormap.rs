@@ -226,7 +226,7 @@ impl OrMap {
         let mut key_covered: BTreeMap<Vec<u8>, BTreeSet<OpId>> = BTreeMap::new();
         if self.values == Values::Set {
             for ((key, element), cell) in &self.cells {
-                if element.is_none() {
+                if element.is_none() && !cell.removes.is_empty() {
                     let covered =
                         ancestors_of(dag, cell.removes.keys()).map_err(StateError::Causality)?;
                     key_covered.insert(key.clone(), covered);
@@ -243,8 +243,11 @@ impl OrMap {
                     &local_removes
                 }
             };
-            let covered_adds =
-                ancestors_of(dag, cell.adds.keys()).map_err(StateError::Causality)?;
+            let covered_adds = if cell.adds.len() > 1 {
+                ancestors_of(dag, cell.adds.keys()).map_err(StateError::Causality)?
+            } else {
+                BTreeSet::new()
+            };
             let key_removes = element.as_ref().and_then(|_| key_covered.get(key));
             cell.adds.retain(|id, _| {
                 !covered_adds.contains(id)

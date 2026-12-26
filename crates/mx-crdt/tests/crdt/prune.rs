@@ -324,3 +324,131 @@ fn prune_handles_empty_single_diamond_and_causality_error() {
     );
     assert!(matches!(err, Err(StateError::Causality("boom"))));
 }
+
+#[test]
+fn orset_distinct_elements_prunes_without_quadratic_dag_reads() {
+    let mut dag = MemDag::new();
+    let mut payloads = Vec::with_capacity(CHAIN_LEN);
+    let mut parent_vecs = Vec::with_capacity(CHAIN_LEN);
+    for i in 0..CHAIN_LEN {
+        let op = u8::try_from(i + 1).expect("u8");
+        let parents = if i == 0 {
+            Vec::new()
+        } else {
+            vec![id(u8::try_from(i).expect("u8"))]
+        };
+        dag.record(id(op), &parents);
+        parent_vecs.push(parents);
+        payloads.push(Mutation::Add(vec![op]).encode().expect("encodable"));
+    }
+
+    let entries = (0..CHAIN_LEN).map(|i| {
+        let op = u8::try_from(i + 1).expect("u8");
+        entry(
+            id(op),
+            &parent_vecs[i],
+            u64::try_from(i + 1).expect("u64"),
+            author(1),
+            &payloads[i],
+        )
+    });
+
+    let counting = CountingDag::new(dag);
+    let rebuilt = EntityState::rebuild(&name(SET), entries, &counting).expect("rebuild");
+    assert!(rebuilt.snapshot().is_some());
+    assert_eq!(
+        counting.calls(),
+        0,
+        "M éléments distincts sans retrait ne doivent lire aucun parent"
+    );
+}
+
+#[test]
+fn ormap_register_distinct_keys_prunes_without_quadratic_dag_reads() {
+    let mut dag = MemDag::new();
+    let mut payloads = Vec::with_capacity(CHAIN_LEN);
+    let mut parent_vecs = Vec::with_capacity(CHAIN_LEN);
+    for i in 0..CHAIN_LEN {
+        let op = u8::try_from(i + 1).expect("u8");
+        let parents = if i == 0 {
+            Vec::new()
+        } else {
+            vec![id(u8::try_from(i).expect("u8"))]
+        };
+        dag.record(id(op), &parents);
+        parent_vecs.push(parents);
+        payloads.push(
+            Mutation::Put {
+                key: vec![op],
+                value: vec![op],
+            }
+            .encode()
+            .expect("encodable"),
+        );
+    }
+
+    let entries = (0..CHAIN_LEN).map(|i| {
+        let op = u8::try_from(i + 1).expect("u8");
+        entry(
+            id(op),
+            &parent_vecs[i],
+            u64::try_from(i + 1).expect("u64"),
+            author(1),
+            &payloads[i],
+        )
+    });
+
+    let counting = CountingDag::new(dag);
+    let rebuilt = EntityState::rebuild(&name(MAP), entries, &counting).expect("rebuild");
+    assert!(rebuilt.snapshot().is_some());
+    assert_eq!(
+        counting.calls(),
+        0,
+        "M clés distinctes sans retrait ne doivent lire aucun parent"
+    );
+}
+
+#[test]
+fn ormap_set_distinct_keys_prunes_without_quadratic_dag_reads() {
+    let mut dag = MemDag::new();
+    let mut payloads = Vec::with_capacity(CHAIN_LEN);
+    let mut parent_vecs = Vec::with_capacity(CHAIN_LEN);
+    for i in 0..CHAIN_LEN {
+        let op = u8::try_from(i + 1).expect("u8");
+        let parents = if i == 0 {
+            Vec::new()
+        } else {
+            vec![id(u8::try_from(i).expect("u8"))]
+        };
+        dag.record(id(op), &parents);
+        parent_vecs.push(parents);
+        payloads.push(
+            Mutation::AddTo {
+                key: vec![op],
+                element: vec![op],
+            }
+            .encode()
+            .expect("encodable"),
+        );
+    }
+
+    let entries = (0..CHAIN_LEN).map(|i| {
+        let op = u8::try_from(i + 1).expect("u8");
+        entry(
+            id(op),
+            &parent_vecs[i],
+            u64::try_from(i + 1).expect("u64"),
+            author(1),
+            &payloads[i],
+        )
+    });
+
+    let counting = CountingDag::new(dag);
+    let rebuilt = EntityState::rebuild(&name(MAPSET), entries, &counting).expect("rebuild");
+    assert!(rebuilt.snapshot().is_some());
+    assert_eq!(
+        counting.calls(),
+        0,
+        "M clés/éléments distincts sans retrait ne doivent lire aucun parent"
+    );
+}
