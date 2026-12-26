@@ -385,7 +385,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-021 : forme canonique des valeurs génériques, dans `mx-core`
 
 - **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question
-  ; répond à « même valeur, mêmes octets quel que soit l'ordre d'insertion »)
+  ; répond à « même valeur, mêmes octets quel que soit l'ordre d'insertion ») ; complétée par D-050
 - **Contexte** : l'en-tête est un tableau positionnel (D-004) ; l'ordre d'insertion ne
   concerne que les maps des contenus définis par mx (registre maintenant, deltas CRDT à la
   tranche 4).
@@ -623,7 +623,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-033 : format v1 provisoire ; mesure du surcoût par opération
 
-- **Statut** : acceptée (questions/01, Q8)
+- **Statut** : acceptée (questions/01, Q8) ; complétée par D-037
 - **Contexte** : estimation en signature unitaire : ≈ 142 o de surcoût pour une `obs` sans
   parent, ≈ 179 o pour un `state` à un parent (auteur 34 o, signature 66 o, nom 23 à 26 o,
   HLC 9 o, 34 o par parent). Une `obs` de 64 o (≈ 206 o) ou un `state` de 32 o (≈ 211 o) ne
@@ -688,7 +688,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-035 : règle de dépendance vérifiée par un crate `xtask`, liste blanche et liste noire
 
-- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121 ; complétée par D-129
+- **Statut** : acceptée (questions/02, Q1) ; amendée par D-121 ; complétée par D-129 et D-183
 - **Contexte** : D-017 fait de la règle de dépendance une liste blanche de crates externes
   par crate du cœur ; D-025 demande de contrôler les appelants de
   `VerifiedOp::assume_verified`. `cargo deny` ne sait pas faire ce second contrôle et
@@ -806,7 +806,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-038 : encodage exact de l'opération et règles de validité au décodage
 
 - **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/02, T-1 et T-2, tranché
-  sans question ; précise D-004)
+  sans question ; précise D-004) ; complétée par D-050
 - **Décision** :
   - l'opération est un tableau CBOR de 8 éléments, dans cet ordre : `[version: uint, id:
     tstr, parents: [bstr(32)…], hlc: uint, author: bstr(32), class: uint, priority: uint,
@@ -1152,7 +1152,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184 et D-193
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188 et D-193
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -1539,7 +1539,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-066 : réconciliation par plages écrite par nous ; `negentropy` en oracle de test (P-2)
 
 - **Statut** : acceptée (questions/04, Q16 ; était la proposition P-2 de PLAN §2) ; précisée par
-  D-181
+  D-181 ; complétée par D-183
 - **Contexte** : `negentropy` 0.5.3 refuse toute limite de trame inférieure à 4 096 o ; le
   budget de trame est de 200 o (D-046).
 - **Décision** : `mx-sync` implémente une réconciliation par plages à messages bornés par le
@@ -1966,7 +1966,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-087 : SHA-256 remplace BLAKE3 pour l'`OpId`, le Merkle et les empreintes
 
-- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q9, 2026-12-01)
+- **Statut** : acceptée (cadrage de la tranche 2, passe 2, Q9, 2026-12-01) ; complétée par D-183
 - **Contexte** : L-9 : BLAKE3 ne figure dans aucun référentiel FIPS ; Ed25519 figure dans FIPS
   186-5. Changer de fonction après le gel changerait tous les `OpId` et demanderait une
   nouvelle version.
@@ -2366,8 +2366,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-109 : le verdict de relecture est posté en commentaire de la pull request
 
-- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122 ;
-  complétée par D-173 et D-178
+- **Statut** : acceptée (2026-12-07, cadrage du processus, chantier C) ; amendée par D-122 et
+  D-186 ; complétée par D-173 et D-178
 - **Contexte** : 11 PR fusionnées (#102 à #106, #112 à #114, #121, #124, #129) n'ont aucune trace
   visible d'APPROUVÉ, alors que leurs commits « relecture » montrent que la relecture a eu lieu.
   Le tampon de relecture (D-099) est local et jamais commité, et la porte est optionnelle (D-100) :
@@ -2596,7 +2596,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-122 : un statut de commit `code-review` vérifie le verdict de relecture
 
-- **Statut** : acceptée (2026-12-08, retro des tranches 1 et 2, #147 et #165)
+- **Statut** : acceptée (2026-12-08, retro des tranches 1 et 2, #147 et #165) ; complétée par D-186
 - **Contexte** : D-109 fait poster le verdict en commentaire de la PR, sans rien qui le vérifie ;
   11 PR ont été fusionnées sans verdict visible.
 - **Décision** : un job de CI pose un statut de commit `code-review` sur la tête de chaque PR. Il
@@ -4110,7 +4110,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-178 : relecture croisée multi-modèles permanente et durcissement du parallélisme même-crate
 
 - **Statut** : acceptée (2026-12-22, clôture et `/retro` de la tranche 5b, choix de
-  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109
+  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ; amendée par D-186
 - **Contexte** : l'essai de relecture croisée multi-modèles mené sur la tranche 5b (D-173) a
   couvert 11 PR (`#325`, `#334` à `#338`, `#341`, `#343` à `#346`) et a intercepté de vrais
   défauts critiques avant fusion sur 7 PR sur 11 (logique de protocole, recalcul après révocation
@@ -4316,7 +4316,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-183 : `mx-sync` dépend de `sha2` ; plafond de travail et clé de session précisés
 
 - **Statut** : acceptée (2026-12-23, relecture de #365, choix de l'utilisateur) ; complète D-035,
-  D-066, D-087 et D-181
+  D-066, D-087 et D-181 ; complétée par D-188
 - **Contexte** : l'empreinte de plage de la trame `06` est un SHA-256 tronqué, comme celle de
   `negentropy`. La liste blanche de `xtask` ne donnait aucune dépendance à `mx-sync`. D-181 parle
   d'un plafond de travail « par message et par pair » et d'une session `(LinkId, SessionId)`, alors
