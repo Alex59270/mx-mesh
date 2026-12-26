@@ -1470,7 +1470,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-062 : évaluations Rateless IBLT et RLNC en tranche 6
 
-- **Statut** : acceptée (questions/04, Q13) ; amendée par D-133 (RLNC sorti du chemin critique T6)
+- **Statut** : acceptée (questions/04, Q13) ; amendée par D-133 (RLNC sorti du chemin critique T6) ;
+  amendée par D-201 (Rateless IBLT reporté)
 - **Décision** :
   - **Rateless IBLT** (réconciliation) : évaluation écrite en tranche 6, comparée sur la
     grille de D-056 (octets, allers-retours), plus un prototype jetable si elle est
@@ -1553,7 +1554,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-067 : FEC en décorateur de `Transport`, conditionnelle, redondance selon la perte mesurée (P-3)
 
 - **Statut** : acceptée (questions/04, Q16, avec deux ajouts ; était la proposition P-3 de
-  PLAN §2) ; seuils de déclenchement acceptés (questions/04, P4-2)
+  PLAN §2) ; seuils de déclenchement acceptés (questions/04, P4-2) ;
+  complétée par D-201
 - **Décision** :
   - FEC dans `mx-fec`, décorateur de `Transport`, sans nouveau port ;
   - **conditionnelle** : la tranche 10 n'a lieu que si, dans `mx-sim` à 30 % de perte, les
@@ -2861,7 +2863,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; précisée par D-142, D-165 et D-194
+  D-158 ; complétée par D-202 ; précisée par D-142, D-165 et D-194
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -3130,7 +3132,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-141 : relances de demande de parents : 8 par défaut, attente exponentielle avec aléa, par classe
 
-- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complète D-126
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complète D-126 ; complétée par
+  D-204
 - **Contexte** : #211 relève que le scénario à 30 % de perte (`mx-sim/tests/lost_parents.rs`)
   fixe `RetryLimit(8)` alors que le défaut vaut 3 (`engine.rs:62`). À 30 % de perte, un
   aller-retour échoue 51 % du temps : l'échec par parent est de 13,3 % avec 3 relances et de
@@ -3193,7 +3196,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-053, D-097 et
   D-136 ; complétée par D-148 et D-154 ;
-  précisée par D-195
+  précisée par D-195 ; complétée par D-205
 - **Contexte** : une synthèse externe proposait une pile `mx-mesh` de routage multi-sauts propre
   à mx. L'étude `docs/recherche/etude-faisabilite-t4/` montre que MeshCore et Reticulum couvrent
   déjà le maillage. Pour le pilote 1 (secours ATAK/CoT), Meshtastic et son TAKPacket-SDK
@@ -3276,7 +3279,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-148 : suites de recherche de l'étude : prototype MeshCore et expérience stochastique après la tranche 6, scénarios après D-143
 
-- **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-144 et D-136
+- **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-144 et D-136 ;
+  amendée par D-205
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` laisse ouvertes quatre
   propositions : P12 (adaptateur de transport), P13 (routage probabiliste), P16 (scénarios
   industrie et zones isolées) et le statut du document externe. La vérification du 2026-12-16
@@ -3381,7 +3385,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrage A3 revu après relecture) ;
-  complète D-013, D-053, D-054 et D-057 ; précisée par D-163
+  complète D-013, D-053, D-054 et D-057 ; précisée par D-163 ; complétée
+  par D-205
 - **Contexte** : l'audit physique (`notes/N2`) montre que sur LoRa EU868 (1 % = 36 s/h), une trame
   mx de 162 à 200 o consomme 261 à 318 ms en SF7 et 1 518 à 1 845 ms en SF10 brut (17× à 615× une
   vérification Ed25519 en classe 0). Toutefois, un budget *duty-cycle* par lien se heurte à cinq
@@ -3726,7 +3731,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170 et D-172
+  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170, D-172
+  et D-204
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -3877,7 +3883,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-170 : `CustodyPolicy` désigne les gardiens à relancer, donne son échéance et réarme au `LinkUp`
 
-- **Statut** : acceptée (2026-12-20, validation de l'utilisateur) ; complète D-051, D-164 et D-167
+- **Statut** : acceptée (2026-12-20, validation de l'utilisateur) ; complète D-051, D-164 et D-167 ;
+  amendée par D-204
 - **Contexte** : D-164 veut que l'auteur réémette une opération non sécurisée vers les gardiens
   déclarés qui ne l'ont pas accusée, et que l'attente reparte au `LinkUp`. Le port
   `CustodyPolicy` (D-167) n'expose que `due_for_retransmit(now)` : il ne dit ni quels gardiens
@@ -4150,7 +4157,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-179 : franchissement de D-166, découpage T6a / T6b et report du stockage Flash classe 0 (`#342`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; amende D-130 ; complète D-143, D-147, D-157, D-158 et D-166
+  l'utilisateur) ; amende D-130 ; complète D-143, D-147, D-157, D-158 et D-166 ;
+  amendée par D-201
 - **Contexte** : le 2026-12-22, trois entretiens civils distincts ont été menés et consignés dans
   `docs/recherche/p19-kit-2026-12-19/` (`entretien-01-drones-autonomes.md`, Fort / Intégrable ;
   `entretien-02-moyens-essai-drones.md`, Moyen / Intégrable sous réserve MTU LoRa ;
@@ -4200,7 +4208,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; amende D-130 ; complète D-046, D-051, D-086, D-163 et D-174 ;
-  complétée par D-198
+  complétée par D-198 et D-204 ; amendée par D-201
 - **Contexte** : la note de recherche `docs/recherche/tailles-trames-liens-2026-12-22.md` (PR
   `#352`) montre que les plafonds radio réels forment un continuum (`51, 115, 184, 233, 242, 255,
   256, 340, 383, 464, 500, 1 232, 1 472, 1 500 o`), que le moteur applique encore un unique
@@ -4248,7 +4256,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066 ; précisée par D-183 ;
-  complétée par D-195
+  complétée par D-195 ; amendée par D-203
 - **Contexte** : `mx_ports::SyncKey` ne porte pas la priorité, `Store` n'expose pas de digest de
   plage (un répondeur stateless qui scanne `sync_keys` coûterait O(N) par message, créant un
   vecteur DoS CPU et faussant la grille 1M), `Outgoing` n'a pas de variante de synchronisation, et
@@ -4281,7 +4289,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185 et D-187
+  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185 et D-187 ; complétée
+  par D-205
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
   rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
   les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
@@ -4553,7 +4562,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-190 : file des messages au-delà du plafond, renvoi de la requête de session sans réponse (#400)
 
 - **Statut** : acceptée (utilisateur, 2026-12-24, issue #400) ; précise D-189 et D-183 ; corrigée
-  et complétée par D-192 et D-193
+  et complétée par D-192 et D-193 ; amendée par D-202 ;
+  complétée par D-203
 - **Contexte** : deux causes, prouvées sur S1 et S2 (12 graines, configuration par défaut). (A)
   `sync_messages_per_tick` (16) faisait ignorer l'excédent d'une fenêtre de `Tick` : la session
   s'arrêtait, S1 convergeait 0 fois sur 12 (12 sur 12 sans plafond). (B) une trame de session
@@ -4623,7 +4633,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
 
 - **Statut** : acceptée (utilisateur, #387) pour le principe ; constantes mesurées ; précise D-181,
-  D-189 et D-190 ; corrigée et complétée par D-192
+  D-189 et D-190 ; corrigée et complétée par D-192 ; amendée par D-202
 - **Contexte** : le travail d'un lien était borné en messages reçus par fenêtre de `Tick`
   (`sync_messages_per_tick`), pas en ce que ces messages font émettre : un pair qui enchaîne des
   messages obtient, par message, autant d'opérations à envoyer et d'identifiants à demander que le
@@ -4685,9 +4695,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
 
 - **Statut** : acceptée (utilisateur, 2026-12-25, issue #414) ; corrige D-190 et
-  D-191, précise D-181, D-183 et D-189 ; **amendée le 2026-12-26 (#428)** (repli `answer` sur
-  liste `Body::Ids` non vide et tri topologique DAG)
-- **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
+  D-191, précise D-181, D-183 et D-189 ; complétée par D-203 ;
+  **amendée le 2026-12-26 (#428)** (repli `answer` sur liste `Body::Ids` non vide et tri
+  topologique DAG) - **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges.
+  (1) Au-delà d'environ
   1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond
   des listes vides, que FORMAT §11 fusionne en une seule sur toute la plage ; l'autre pair, avec
   plus de clés que son plafond de travail, redécoupait et renvoyait le même message. À 9,6 kbit/s,
@@ -4789,7 +4800,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 
-- **Statut** : acceptée (utilisateur, 2026-12-26) ; complétée par D-196
+- **Statut** : acceptée (utilisateur, 2026-12-26) ; complétée par D-196 et D-202
 - **Contexte** : deux défauts de sortie moteur étaient masqués jusqu'ici :
   1. `Event::LocalWrite` mettait en file sans flusher ni armer `next_deadline` : sur un hôte réel
      réveillé par `next_deadline`, une écriture `Flash` attendait le prochain `Tick` (30 s par
@@ -5048,3 +5059,131 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   T9a, les features de `matrix` ne devront pas ramener Zenoh dans le build par défaut. Une PR qui
   ne touche que `mx-engine` ou `mx-crypto-link` ne lance pas le job Zenoh : une casse éventuelle
   n'apparaît que sur `main`.
+
+## D-201 : tranche 6b resserrée ; grille de mesure à partir de 200 o
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
+  l'utilisateur) ; amende D-062, D-179 et D-180 ; complète D-067
+- **Contexte** : la ligne 6b du plan cumule correctifs, campagnes, évaluations et console, au
+  risque de retarder le palier 1 (`6b → 7a ∥ 8 → 9a`). D-198 refuse désormais d'ouvrir un lien
+  sous 200 o : rendre `mx-sync` et les accusés de garde compatibles avec 128 et 160 o ne servirait
+  qu'au banc.
+- **Décision** :
+  - **gardé** : correctifs (D-202 à D-204), `S3` et `S4`, perte définitive d'un nœud, canal radio
+    à l'alternat, grille de pertes 5 à 50 % (verdict de D-067), garde `k = 1, 2, 3`, coût de
+    révocation (D-151) et vague 1 du benchmark taille/cargaison, jusqu'aux paliers définitifs ;
+  - **reporté hors du chemin critique** : lots forme `4`, Rateless IBLT, vague 2 du benchmark ;
+  - **console** (`#144`) : sa chaîne se poursuit à part et ne bloque pas la tranche ;
+  - **grille** : `200, 233, 300 o`, puis par pas de 100 o jusqu'à 1 500 o, avec les points
+    externes de D-180 au-dessus de 200 o. Les points `128, 160` et `184 o` sont retirés ;
+  - **ordre** : aucune campagne avant la livraison des correctifs, pour ne pas mesurer deux fois ;
+  - **L-26** : une note chiffre le coût de l'attaque sur l'empreinte de plage. La décision est
+    prise avant le gel `format-v1.0`, sans bloquer la tranche.
+- **Alternatives écartées** : garder les lots forme `4` (code moteur en plus, marge Flash
+  d'environ 7 Ko, D-194) ; retirer aussi `S3`, `S4` et l'alternat (verdict FEC sur des liens trop
+  optimistes) ; garder 128 et 160 o (code moteur utile au seul banc) ; changer l'empreinte dès
+  maintenant.
+- **Conséquences** : rien ne mesurera l'intérêt de descendre sous 200 o. Si Rateless IBLT était
+  retenu après le gel, il demanderait un ajout de format.
+
+## D-202 : le travail du moteur est borné par unité de temps (L-27)
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
+  l'utilisateur) ; complète D-131 et D-193 ; amende D-190 et D-191
+- **Contexte** : les plafonds sont remis à zéro à chaque `Tick`, et un travail en attente demande
+  un `Tick` immédiat : ils ne bornent aucun débit. Sur un lien sans crédit, une réponse en file
+  fait tourner le moteur à vide. Hors classe 0, le nombre de vérifications n'a aucun plafond,
+  malgré D-131. Les octets en vol sont déjà bornés par le crédit de D-193.
+- **Décision** :
+  - **seau de vérifications** Ed25519 pour le nœud, en temps monotone. Chaque lien actif garde une
+    part égale. La rafale reprend les valeurs de D-131 pour les classes 0, 1 et 2 ; le remplissage
+    vise au plus la moitié du processeur, valeurs calibrées par mesure ;
+  - **seau de travail de réconciliation** par lien ;
+  - **seau vide** : l'élément attend dans une file bornée ; l'échéance annoncée est celle du
+    prochain jeton, jamais l'instant courant ;
+  - **pas de seau d'octets** : le crédit s'en charge, et un message ne fait envoyer que deux
+    fenêtres au plus (D-192) ;
+  - **réveils** : aucune échéance immédiate pour un travail que le crédit du lien empêche
+    d'émettre.
+- **Alternatives écartées** : seau d'octets en plus (double emploi, un débit de plus à régler) ;
+  vérifications seules (la lecture du journal resterait ouverte) ; seau unique (un pair qui inonde
+  son lien retarderait les `Flash` des autres) ; plafond en classe 0 seulement.
+- **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) n'a pas de borne
+  directe en octets. L'état ajouté compte dans les 450 Ko de D-194.
+
+## D-203 : réglages de `mx-sync` livrés ensemble, puis comparaison d'un et de deux initiateurs
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
+  l'utilisateur) ; amende D-181 ; complète D-190 et D-192
+- **Contexte** : à 200 o, une plage est coupée en 16 alors que 5 empreintes environ tiennent dans
+  la trame. Sur les gros budgets, une plage part en liste dès qu'elle tient (`#404`). Chercher
+  l'étendue d'une plage coûte 64 à 128 lectures d'empreinte. Enfin, les deux bouts d'un lien
+  ouvrent chacun leur session : en retirer une réduit les octets, mais ralentit S2 sous perte
+  (L-25).
+- **Décision** :
+  - **un seul lot, avant toute campagne** : découpage adapté au budget restant, liste
+    d'identifiants plafonnée en nombre, recherche d'étendue bornée. Aucun octet du format ne
+    change ;
+  - le plafond de liste est choisi par mesure sur plusieurs graines et trois densités d'écart ;
+  - **initiateurs** : après ce lot et D-202, comparer un et deux initiateurs sur 30 graines, avec
+    et sans renvoi de la première requête. Un seul initiateur est retenu si les octets baissent
+    d'au moins 20 % et si la convergence à 30 % de perte ne ralentit pas de plus de 10 % ; sinon
+    rien ne change.
+- **Alternatives écartées** : `#404` seul (le défaut de découpage resterait dans les mesures) ; y
+  joindre les micro-coûts de décodage et d'allocation (relecture plus large, mêmes octets) ;
+  session double réglable par lien.
+- **Conséquences** : le plafond « en octets, pas en nombre fixe » de D-181 est abandonné. Le
+  renvoi de la première requête n'est pas acquis : le prototype de D-190 n'y gagnait rien.
+
+## D-204 : accusés de garde regroupés, attente et garde plus robustes, `mx-sched` sur preuve
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
+  l'utilisateur) ; amende D-170 ; complète D-141, D-164 et D-180
+- **Contexte** : un accusé de garde part dès sa première opération, donc rarement groupé : 13,2 à
+  15,7 % des octets émis sur S2 avec garde (`#429`). À 9,6 kbit/s, une trame de 200 o prend
+  environ 167 ms : une fenêtre de 50 à 150 ms ne regrouperait presque rien. L'audit du 2026-12-26
+  relève aussi quatre défauts de robustesse, et des défauts de `mx-sched` lus dans le code, non
+  mesurés.
+- **Décision** :
+  - **regroupement** : un accusé attend 1 s au plus, réglable ; un lot plein ou un accusé `Flash`
+    part aussitôt. La valeur est confirmée par une mesure à 0, 100, 500 et 1 000 ms ;
+  - **attente pleine** : évincer l'opération au HLC le plus élevé chez le pair qui occupe le plus
+    de place. Le HLC n'est qu'un indice, jamais une preuve de causalité (L-29) ;
+  - **demandes de parents** : ne pas redemander un parent déjà demandé et encore attendu ;
+  - **`NameHint`** : accepté seulement s'il répond à un identifiant court attendu ;
+  - **échéances de garde** : un `LinkUp` ne repousse plus une échéance déjà fixée ; aucune
+    réémission à vide quand `k` est inatteignable ;
+  - **`mx-sched`** : les campagnes comptent doublons et place perdue. Un ticket n'est ouvert que
+    si l'un dépasse 5 % des octets émis, ou si le p99 d'un `Flash` augmente de plus d'une trame.
+- **Alternatives écartées** : fenêtre de 100 ms ; fenêtre calculée sur le débit (T11) ; aucun
+  regroupement ; corriger `mx-sched` d'office (doublons mesurés à 0,6 % au plus, D-191).
+- **Conséquences** : l'état « sécurisé » arrive jusqu'à 1 s plus tard. Un lot plein (168 o) tient
+  dans tout lien admis par D-198 : sa taille n'a pas à suivre le budget. L-30 (`#437`) reste à
+  traiter avant T7a.
+
+## D-205 : Meshtastic, première cible radio : profils simulés, réglages conseillés et prototype USB
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
+  l'utilisateur) ; amende D-148 ; complète D-144, D-152 et D-182
+- **Contexte** : les premiers essais réels se feront sur des ESP32 LoRa, au-dessus de Meshtastic
+  (233 o de charge utile). Documentation consultée le 2026-12-26 (`meshtastic.org/docs`, « Radio
+  Settings », « LoRa », « Mesh Algorithm ») : en `EU_868`, 10 % d'émission par heure glissante,
+  appliqués par le micrologiciel ; rediffusion par les voisins, 3 sauts par défaut. Un paquet LoRa
+  de 255 o prend environ 0,2 s en ShortFast et 2,2 s en LongFast, le défaut (calculé, préambule de
+  16 symboles), soit environ 1 760 et 167 paquets par heure avant toute rediffusion.
+- **Décision** :
+  - **`mx-sim`** : profils ShortFast et LongFast, avec temps d'antenne, canal partagé, rediffusion
+    et quota de 10 % mesuré par nœud ;
+  - **réglages conseillés par préréglage** (période de réconciliation, réémission de garde,
+    regroupement des accusés), tirés de la campagne et publiés dans `docs/INTEGRATION.md`. Ils
+    valent pour tout le nœud : un nœud mixte prend ceux de son lien le plus lent ;
+  - **prototype jetable hors dépôt**, après T6b et en parallèle de T7a et T8 : mx sur PC ou
+    Raspberry Pi, l'ESP32 servant de modem Meshtastic par USB. Il remplace le prototype MeshCore
+    de D-148.
+- **Alternatives écartées** : LoRa brute ; MeshCore (184 o, sous le minimum) ; LoRaWAN ; mx dans
+  le micrologiciel (GPL-3.0, mémoire partagée) ; second microcontrôleur ; réglages par lien ou
+  automatiques (T11) ; transport LoRa maintenu dès T8 ; essai après le gel du format.
+- **Conséquences** : le prototype ne teste pas mx sur microcontrôleur (`#283` reste nécessaire).
+  Le chiffrement mx laisse environ 204 o en Noise ou AES-GCM, mais 191 o en XChaCha20, que D-198
+  refuse (calculé sur D-134). Le quota est appliqué par Meshtastic : pas de *duty-cycle* dans le
+  cœur (D-163).
