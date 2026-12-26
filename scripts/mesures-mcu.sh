@@ -2,8 +2,10 @@
 # Rejoue la mesure du profil de classe 0 sur émulateur Cortex-M4F (Renode nRF52840, #324).
 # Hors scripts/ci.sh : requiert la cible Rust `thumbv7em-none-eabihf` et Docker (`antmicro/renode`).
 # Usage : sh scripts/mesures-mcu.sh [dossier_sortie]
-# Variables : MX_CASES (ex. "8x20 12x20 13x20 64x1 64x20 256x2 256x20"), MX_SEED (1),
-#   MX_HEAP_BYTES (229376), MX_RENODE_IMAGE (antmicro/renode:latest).
+# Variables : MX_SHA (vide : arbre courant ; sinon commit mesuré, extrait par `git archive` sous
+#   target/mcu-src/<12 caractères>, mesuré avec ce script-ci), MX_CASES (ex. "8x20 12x20 13x20 64x1 64x20 256x2 256x20"), MX_SEED (1),
+#   MX_HEAP_BYTES (229376), MX_RENODE_IMAGE (antmicro/renode:latest),
+#   MX_RENODE_BIN (vide : Docker ; sinon exécutable Renode de l'hôte, hors Docker, POSIX seulement).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
@@ -13,9 +15,21 @@ if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
     PATH="$HOME/.cargo/bin:$PATH"
 fi
 
+if [ -n "${MX_SHA:-}" ]; then
+    sha="$(git rev-parse --verify "$MX_SHA^{commit}")"
+    short="${sha:0:12}"
+    src="$root/target/mcu-src/$short"
+    mkdir -p "$src" "${1:-target/mesures/mcu/$short}"
+    out_dir="$(cd "${1:-target/mesures/mcu/$short}" && pwd)"
+    git archive "$sha" | tar -x -C "$src"
+    cp scripts/mesures-mcu.sh "$src/scripts/mesures-mcu.sh"
+    MX_SHA="" MX_COMMIT="$sha" exec bash "$src/scripts/mesures-mcu.sh" "$out_dir"
+fi
+
 seed="${MX_SEED:-1}"
 heap_bytes="${MX_HEAP_BYTES:-229376}"
 renode_image="${MX_RENODE_IMAGE:-antmicro/renode:latest}"
+renode_bin="${MX_RENODE_BIN:-}"
 cases="${MX_CASES:-8x20 11x20 12x20 13x20 64x1 64x20 256x1 256x20}"
 
 mkdir -p "$out"
@@ -43,7 +57,7 @@ fi
 
 {
     echo "## Mesure classe 0 sur émulateur Renode nRF52840 (Cortex-M4F, 1 Mo Flash, 256 Ko RAM)"
-    echo "seed=$seed heap_bytes=$heap_bytes image=$renode_image"
+    echo "seed=$seed heap_bytes=$heap_bytes image=${renode_bin:-$renode_image} commit=${MX_COMMIT:-arbre courant}"
     echo ""
 } > "$summary"
 
@@ -90,11 +104,17 @@ for case_spec in $cases; do
     uart_log="$case_dir/uart.log"
     rm -f "$uart_log"
     renode_log="$case_dir/renode.log"
-    MSYS_NO_PATHCONV=1 docker run --rm \
-        -v "$(docker_path "$case_dir"):/work" \
-        -v "$(docker_path "$resc_dir"):/resc:ro" \
-        "$renode_image" renode --disable-xwt --plain --console -e 'include @/resc/nrf52840.resc' \
-        >"$renode_log" 2>&1 || true
+    if [ -n "$renode_bin" ]; then
+        "$renode_bin" --disable-xwt --plain --console \
+            -e "\$bin=@$elf_dst; \$uart_log=\"$uart_log\"; include @$resc_dir/nrf52840.resc" \
+            >"$renode_log" 2>&1 || true
+    else
+        MSYS_NO_PATHCONV=1 docker run --rm \
+            -v "$(docker_path "$case_dir"):/work" \
+            -v "$(docker_path "$resc_dir"):/resc:ro" \
+            "$renode_image" renode --disable-xwt --plain --console -e 'include @/resc/nrf52840.resc' \
+            >"$renode_log" 2>&1 || true
+    fi
 
     if [ ! -f "$uart_log" ] || ! grep -q '^END_BENCH' "$uart_log"; then
         echo "END_BENCH absent pour $case_spec (voir $uart_log et $renode_log)" >&2
