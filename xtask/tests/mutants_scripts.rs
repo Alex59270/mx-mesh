@@ -99,6 +99,20 @@ fn l_essai_a_blanc_affiche_la_commande_sur_chaque_crate_mute() {
 }
 
 #[test]
+fn chaque_crate_a_sa_commande_et_son_dossier_sous_la_sortie_demandee() {
+    let args = ["--dry-run", "--output", "target/reprise"];
+    let (ok, stdout, stderr) = run("scripts/mutants-full.sh", &args);
+    assert!(ok, "{stderr}");
+    let expected: Vec<String> = mutated_of_rules()
+        .iter()
+        .map(|name| {
+            format!("cargo mutants --jobs 4 --output target/reprise/{name} --package {name}")
+        })
+        .collect();
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
+#[test]
 fn un_parallelisme_invalide_est_refuse() {
     let (ok, _, stderr) = run("scripts/mutants-full.sh", &["--dry-run", "--jobs", "zéro"]);
     assert!(!ok);
