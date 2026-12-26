@@ -978,7 +978,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-046 : budget de trame : 200 o pour mx, en-têtes de transport non compris
 
 - **Statut** : acceptée (questions/03, Q1 ; T-2 et T-4 acceptés tels quels) ; amendée par D-130 ;
-  complétée par D-180
+  complétée par D-180 et D-198
 - **Contexte** : ARCHITECTURE §2 parlait de « trame utile ≥ 200 octets » et le glossaire du
   « budget d'octets du lien », sans dire si les 200 o comprennent l'en-tête de transport
   (Zenoh, transport de l'intégrateur). Le port figé (`Transport::send`, D-031, D-045) et la
@@ -1368,7 +1368,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-058 : Zenoh : fiabilité, contrôle de congestion, priorités et liens
 
-- **Statut** : acceptée (questions/04, Q9 ; donne une décision à R-6)
+- **Statut** : acceptée (questions/04, Q9 ; donne une décision à R-6) ;
+  amendée par D-199
 - **Contexte** : le brief demande la correspondance classes et priorités vers les priorités
   et le contrôle de congestion de Zenoh (`drop` pour `obs`, `block` pour `state`), le test
   de TCP, UDP et QUIC, et l'option multilink. R-6 avait tranché la fiabilité (mode « au
@@ -2943,7 +2944,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147 et D-153
+  complétée par D-145, D-147, D-153, D-197 et D-198
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -3246,7 +3247,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-147 : calendrier des suites techniques de l'étude : lots en T6, contrôles du lien en T8, crates après T6, vecteurs en T9a
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-018, D-130,
-  D-134 et D-052 ; complétée par D-153, D-163 et D-179
+  D-134 et D-052 ; complétée par D-153, D-163, D-179, D-197 et D-198
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P03, P06, P09, note N3) laisse
   quatre choix de calendrier sans réponse.
   - Les formes de lot du format v1 ne sont jamais émises. Mesure : 36 o par opération pour un lot
@@ -3414,6 +3415,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrages A4, A5 et A6 revus après
   relecture) ; complète D-026, D-028, D-051, D-130, D-133, D-134 et D-147 ; précisée par D-176
+  et D-196
 - **Contexte** : trois pistes techniques issues de la veille (`notes/N1`, `notes/N3`, `notes/N4`)
   doivent nourrir les cadrages T5, T7a–T9a et T8 sans figer prématurément de signatures de ports
   (D-051) ni introduire de régression de convergence ou de vocabulaire (`GLOSSARY.md`).
@@ -4786,7 +4788,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 
-- **Statut** : acceptée (utilisateur, 2026-12-26)
+- **Statut** : acceptée (utilisateur, 2026-12-26) ; complétée par D-196
 - **Contexte** : deux défauts de sortie moteur étaient masqués jusqu'ici :
   1. `Event::LocalWrite` mettait en file sans flusher ni armer `next_deadline` : sur un hôte réel
      réveillé par `next_deadline`, une écriture `Flash` attendait le prochain `Tick` (30 s par
@@ -4903,3 +4905,127 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   par période (un `05` périodique et une réponse). Le format sur le fil ne change pas.
   `docs/INTEGRATION.md` (réglage par lien) et `GLOSSARY.md` (« Empreinte du registre », « Filtre de
   relais ») suivront avec le code.
+
+## D-196 : `mx-transport-udp` : une socket par lien, `LinkReady` au débit déclaré ; découpage de la tranche 8 et `turmoil` écarté
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
+  l'utilisateur) ; complète D-193 ; précise D-133 et D-153
+- **Contexte** : le port `Transport` rend un `NodeId` avec chaque trame, alors qu'UDP ne donne
+  qu'une adresse. Le noyau accepte un datagramme aussitôt : UDP ne dit jamais quand une trame a
+  fini de partir, donc `Event::LinkReady` n'a pas de source. La façade `matrix`, qui portera la
+  boucle de pilotage, n'arrive qu'en tranche 9a.
+- **Décision** :
+  - **une instance et une socket par lien**, synchrone et non bloquante, sans `tokio` : adresse
+    locale, adresse distante et `NodeId` du voisin sont fixés en configuration ; un datagramme
+    d'une autre source est ignoré et compté. Pas de broadcast en tranche 8 ;
+  - **`LinkReady` au débit déclaré** : si l'intégrateur déclare le débit du lien, un seau à jetons
+    rend les octets à ce rythme ; sinon `link_credit_frames = None`. L'heure arrive par une méthode
+    propre à l'adaptateur, hors du port. L'estimation du débit reste en tranche 11 ;
+  - **premier ticket** : un exemple `deux_noeuds`, à lancer dans deux terminaux, et un test
+    d'intégration sur boucle locale, avec `mx-engine` et `mx-store-mem` en `dev-dependencies` ;
+  - **découpage** : UDP, puis deux chaînes indépendantes (`mx-crypto-link` ∥
+    `mx-transport-zenoh`), puis un ticket d'empilement, de mesures et de documentation ;
+  - **`turmoil` écarté de la tranche 8** : il ne simule que les sockets de `turmoil::net`. UDP et
+    `mx-crypto-link` étant synchrones, la coupure de session et la rotation PSK se testent dans
+    `mx-sim`. À rouvrir au cadrage T9a seulement si la boucle de `matrix` devient asynchrone.
+- **Alternatives écartées** : une socket partagée par tous les liens (démultiplexage des crédits et
+  des sessions) ; un débit obligatoire (contraignant sur un réseau local) ; le crédit désactivé
+  partout (`Flash` retardé derrière `Routine` sur un lien lent) ; une boucle minimale dans `matrix`
+  dès T8 (fige la façade avant son cadrage) ; tranche scindée en 8a et 8b.
+- **Conséquences** : un port UDP local par voisin. Un débit déclaré trop haut rend la
+  contre-pression inopérante ; trop bas, il bride le lien.
+
+## D-197 : `mx-crypto-link` : sessions `Noise_XX`, nonces et rotation AEAD-PSK, coupure à la révocation
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
+  l'utilisateur) ; complète D-134 et D-147
+- **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
+  l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
+  coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
+  comptent chacun depuis zéro : sans séparation des émetteurs, deux nœuds produiraient le même
+  nonce, ce qui casse AES-GCM.
+- **Décision** :
+  - **crates** : `snow` 0.10, `aes-gcm` 0.11 et `chacha20poly1305` 0.11, sans features par défaut ;
+    `snow` accepte les versions de `sha2` et `curve25519-dalek` du `Cargo.lock`. L'aléa est fourni
+    par l'hôte (`getrandom` reste interdit) ;
+  - **suite unique** `Noise_XX_25519_AESGCM_SHA256`, sans négociation (cohérente avec D-087) ;
+  - **horloge** : une méthode `poll(now)` propre au décorateur, hors du port, renvoie les messages
+    de poignée de main perdus et annonce l'ouverture et la chute de la session. Le moteur ne reçoit
+    `LinkUp` qu'une fois la session établie ;
+  - **identité** : la clé qui signe l'attestation X25519 (D-134) doit être celle du voisin
+    configuré (D-196) ;
+  - **révocation** : `mx-engine` expose une lecture « cette clé est-elle révoquée ? ». L'appelant
+    la pose à la fin de la poignée de main et après chaque événement traité, puis ferme la session
+    et émet `LinkDown`. Une clé encore inconnue du registre passe : un nœud neuf reçoit `_mx` par
+    ce lien ;
+  - **renouvellement** : nouvelle poignée de main quand un voisin a redémarré, et au plus tard
+    toutes les 24 h (réglable). L'ancienne session sert jusqu'à ce que la nouvelle soit établie ;
+  - **nonces PSK** : chaque émetteur chiffre avec une sous-clé dérivée de la PSK et de son
+    identité. Une époque, incrémentée et écrite par l'hôte avant l'ouverture du lien, couvre les
+    redémarrages ; si l'écriture échoue, AES-GCM est refusé ;
+  - **rotation PSK** : 3 clés actives au plus, ajoutées et retirées par l'opérateur, sans
+    expiration. L'octet d'identifiant de clé, authentifié, porte la clé utilisée et la plus récente
+    que l'émetteur possède ; un nœud émet avec la plus récente commune aux deux. Tolérance : deux
+    rotations manquées, quelle que soit leur durée ;
+  - **niveau de contrôle du cœur** : compilation `no_std`, liste blanche de dépendances, mutation
+    sur chaque PR, fuzzing du décodage des trames reçues, relecture en deux axes (chaîne sensible).
+- **Alternatives écartées** : ajouter l'heure à `Transport` (figé) ; relancer la poignée de main
+  à chaque envoi ; exiger une clé enrôlée (bloque le premier contact) ; une action du moteur à la
+  révocation (second mécanisme requis pour la reconnexion) ; `clatter` (doublons `sha2` 0.10 et
+  `x25519-dalek` 2) ; Noise écrit par nous ; ChaCha20-Poly1305 pour Noise ; expiration datée des
+  PSK ; numéro d'émetteur dans le nonce ; renouvellement toutes les 2 min (environ 290 Ko par jour
+  et par lien, calculé).
+- **Conséquences** : en AEAD-PSK, une révocation ferme le lien avec le nœud révoqué, mais seul le
+  retrait de la PSK qu'il connaît l'empêche d'usurper un voisin ou de lire le trafic. Sur un lien à
+  sens unique, l'émetteur n'apprend jamais les clés de son voisin : la tolérance de rotation ne s'y
+  applique pas. Après un redémarrage, un récepteur PSK a oublié les époques vues et peut accepter
+  une ancienne trame rejouée ; les opérations restent protégées par leur signature et leur `OpId`.
+
+## D-198 : budget mx utile calculé à l'ouverture du lien, refus sous 200 o, 1 232 o par défaut sur IP
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
+  l'utilisateur) ; complète D-046, D-134 et D-147
+- **Contexte** : sous 200 o, des accusés de garde (168 o) et des trames de réconciliation (160 o)
+  peuvent être écartés sans erreur. Sur IPv6 (MTU de 1 280 o), une trame de 1 200 o fragmente dès
+  que s'ajoutent le chiffrement et l'en-tête Zenoh.
+- **Décision** :
+  - budget mx utile = MTU du lien − en-têtes de transport − surcoût de chiffrement, calculé à
+    l'ouverture du lien et transmis au moteur comme budget par lien (D-180) ;
+  - **refus d'ouvrir le lien sous 200 o**, quel que soit le mode : XChaCha20 n'est pas interdit au
+    palier 1, il exige seulement la place ;
+  - sur IP, la charge UDP est de **1 232 o** par défaut (1 280 − 48), sans fragmentation IPv6 ;
+  - les octets rendus par `LinkReady` sont ceux des trames mx, surcoûts déduits : sinon le crédit
+    du moteur (D-193) dérive.
+- **Alternatives écartées** : interdire XChaCha20 au palier 1 (bloque des liens qui ont la place) ;
+  avertir sans refuser (pertes silencieuses).
+- **Conséquences** : MeshCore (184 o) reste hors périmètre v1 (D-180). Le palier de 1 200 o tient
+  sur UDP avec Noise (1 207 o, calculé avec 25 o de surcoût), pas forcément sur Zenoh. Les surcoûts
+  réels sont mesurés en fin de tranche 8.
+
+## D-199 : Zenoh transporte des trames déjà chiffrées, à priorité unique, runtime interne et CI séparée
+
+- **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
+  l'utilisateur) ; amende D-058 ; précise D-106
+- **Contexte** : D-058 donnait à une trame Zenoh la priorité la plus haute qu'elle contient. Or
+  l'adaptateur reçoit des trames chiffrées et le port `Transport` ne transmet pas de priorité.
+  Zenoh et `tokio` alourdiraient chaque build complet ; les jobs `mutants`, limités au cœur et à
+  `mx-store-mem`, ne les compilent pas.
+- **Décision** :
+  - **empilement** : `mx-crypto-link` enveloppe l'adaptateur Zenoh comme il enveloppe UDP. Si Zenoh
+    est en TLS ou QUIC, l'intégrateur peut choisir `external` avec sa raison ;
+  - **une expression de clé exacte, courte et neutre par lien**, sans nom d'entité ;
+  - **une seule priorité Zenoh** pour toutes les trames : `mx-sched` les a déjà ordonnées, et une
+    priorité lisible signalerait chaque `Flash` à un observateur (M-1) ;
+  - **multilink désactivé et non compilé**, sans évaluation : il retirerait à mx le choix du lien
+    (D-053) ;
+  - **runtime `tokio` interne à l'adaptateur**, sur ses propres threads, relié au moteur par deux
+    files bornées ; file pleine = trame perdue et comptée. Le moteur ne tourne jamais sur un thread
+    `tokio`, et `tokio` n'apparaît pas dans l'API publique ;
+  - **CI** : `scripts/ci.sh` exclut `mx-transport-zenoh`, qui reste dans le workspace. Un job dédié
+    le vérifie quand une PR touche ce crate, `mx-ports`, `mx-core` ou `Cargo.lock`, et toujours sur
+    `main`.
+- **Alternatives écartées** : s'en remettre au TLS/QUIC de Zenoh (ne couvre pas UDP, et un routeur
+  lit les trames) ; les deux couches ensemble ; ajouter la priorité au port ; runtime fourni par
+  l'hôte ; Zenoh hors du workspace (`matrix` ne pourrait plus l'activer par une feature).
+- **Conséquences** : l'expression de clé et l'identifiant de session Zenoh restent visibles. En
+  T9a, les features de `matrix` ne devront pas ramener Zenoh dans le build par défaut.
