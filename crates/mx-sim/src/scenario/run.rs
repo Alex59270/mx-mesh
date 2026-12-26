@@ -33,8 +33,8 @@ pub struct Outcome {
     /// événement ; 0 sans événement.
     pub reunion: Millis,
     /// Premier instant de mesure, après le dernier événement, où les journaux et les états
-    /// publiés des nœuds ni perdus ni révoqués sont égaux, compté depuis la réunion. `None` : pas d'accord à
-    /// une sonde avant la fin de la durée.
+    /// publiés des nœuds ni perdus ni révoqués sont égaux, compté depuis la réunion. `None` :
+    /// pas d'accord à une sonde avant la fin de la durée.
     pub t_converge: Option<Millis>,
     /// En fin de durée, les journaux des nœuds ni perdus ni révoqués contiennent les mêmes
     /// opérations, hors celles d'un nœud révoqué postérieures à son horizon.

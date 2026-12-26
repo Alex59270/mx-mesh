@@ -66,21 +66,17 @@ pub(crate) fn identical_among(
     let mut reference = None;
     for &node in witnesses {
         let held = store(sim, node)?;
-        let mut keys = journal(sim, node)?;
-        let mut failure = None;
-        keys.retain(|key| match held.get(&key.id) {
-            Ok(op) => !op.is_some_and(|op| {
+        let mut keys = Vec::new();
+        for key in journal(sim, node)? {
+            let op = held.get(&key.id).map_err(store_error)?;
+            let withdrawn = op.is_some_and(|op| {
                 horizons
                     .iter()
                     .any(|&(author, horizon)| op.op().author() == author && key.hlc > horizon)
-            }),
-            Err(error) => {
-                failure = Some(error);
-                true
+            });
+            if !withdrawn {
+                keys.push(key);
             }
-        });
-        if let Some(error) = failure {
-            return Err(store_error(error));
         }
         if reference.get_or_insert_with(|| keys.clone()) != &keys {
             return Ok(false);
