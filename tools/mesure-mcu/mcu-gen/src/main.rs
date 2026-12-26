@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use mcu_gen::corpus::generate_corpus;
 use mcu_gen::elf::{parse_elf32_reglages, parse_elf32_sizes};
+use mcu_gen::taille::{compte_rendu, taille_moteur};
 
 const DEFAULT_RAM_ORIGIN: u64 = 0x2000_0000;
 const DEFAULT_RAM_SIZE: u64 = 0x4_0000; // 256 Ko (nRF52840)
@@ -150,16 +151,52 @@ fn run_elf_reglages(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_taille_moteur(args: &[String]) -> Result<(), String> {
+    let mut elf: Option<PathBuf> = None;
+    let mut corpus: Option<PathBuf> = None;
+    let mut plafond: Option<u64> = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        let flag = args[idx].as_str();
+        let val = args
+            .get(idx + 1)
+            .ok_or_else(|| format!("valeur manquante pour {flag}"))?;
+        match flag {
+            "--elf" => elf = Some(PathBuf::from(val)),
+            "--corpus" => corpus = Some(PathBuf::from(val)),
+            "--plafond" => {
+                plafond = Some(
+                    val.parse()
+                        .map_err(|_| format!("plafond invalide : {val}"))?,
+                );
+            }
+            other => return Err(format!("option inconnue : {other}")),
+        }
+        idx += 2;
+    }
+    let lire = |chemin: Option<PathBuf>, option: &str| {
+        let chemin = chemin.ok_or_else(|| format!("option {option} requise"))?;
+        fs::read(&chemin).map_err(|e| format!("lecture {} : {e}", chemin.display()))
+    };
+    let plafond = plafond.ok_or("option --plafond requise")?;
+    let moteur = taille_moteur(&lire(elf, "--elf")?, &lire(corpus, "--corpus")?)
+        .map_err(|e| format!("mesure impossible : {e}"))?;
+    print!("{}", compte_rendu(moteur, plafond));
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("gen-corpus") => run_gen_corpus(&args[1..]),
         Some("elf-size") => run_elf_size(&args[1..]),
         Some("elf-reglages") => run_elf_reglages(&args[1..]),
+        Some("taille-moteur") => run_taille_moteur(&args[1..]),
         _ => Err(
             "usage : mcu-gen gen-corpus --entities <E> --ops <O> [--seed <S>] --out <PATH>\n        \
              mcu-gen elf-size --elf <PATH> [--ram-origin <HEX>] [--ram-size <HEX>]\n        \
-             mcu-gen elf-reglages --elf <PATH> [--sans sha2,icf]"
+             mcu-gen elf-reglages --elf <PATH> [--sans sha2,icf]\n        \
+             mcu-gen taille-moteur --elf <PATH> --corpus <PATH> --plafond <O>"
                 .to_owned(),
         ),
     };

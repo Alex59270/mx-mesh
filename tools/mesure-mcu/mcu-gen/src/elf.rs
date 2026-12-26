@@ -221,14 +221,51 @@ pub struct Reglages {
 ///
 /// Rend [`ElfError`] si le tampon n'est pas un ELF32 petit-boutiste valide.
 pub fn parse_elf32_reglages(bytes: &[u8]) -> Result<Reglages, ElfError> {
+    // Par adresse : noms distincts des fonctions.
+    let mut fonctions: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
+    let mut sha512_compress_bytes = None;
+    pour_chaque_fonction(bytes, |nom, adresse, taille| {
+        if nom.contains("sha2") && nom.contains("11compress512") {
+            sha512_compress_bytes = Some(u64::from(taille));
+        }
+        fonctions.entry(adresse).or_default().insert(nom);
+    })?;
+
+    let mut fonctions_fusionnees = 0u64;
+    let mut hook_partage = false;
+    for noms in fonctions.values() {
+        let partages = u64::try_from(noms.len().saturating_sub(1)).unwrap_or(u64::MAX);
+        fonctions_fusionnees = fonctions_fusionnees.saturating_add(partages);
+        hook_partage |= noms.len() > 1 && noms.contains(HOOK_RENODE);
+    }
+    Ok(Reglages {
+        sha512_compress_bytes,
+        fonctions_fusionnees,
+        hook_partage,
+    })
+}
+
+/// Vrai si un symbole de fonction de taille non nulle a `fragment` dans son nom. Un ELF sans
+/// table des symboles rend `false`.
+///
+/// # Errors
+///
+/// Rend [`ElfError`] si le tampon n'est pas un ELF32 petit-boutiste valide.
+pub fn contient_un_symbole(bytes: &[u8], fragment: &str) -> Result<bool, ElfError> {
+    let mut trouve = false;
+    pour_chaque_fonction(bytes, |nom, _, _| trouve |= nom.contains(fragment))?;
+    Ok(trouve)
+}
+
+/// Appelle `visite(nom, adresse, taille)` pour chaque fonction de taille non nulle.
+fn pour_chaque_fonction<'a>(
+    bytes: &'a [u8],
+    mut visite: impl FnMut(&'a str, u32, u32),
+) -> Result<(), ElfError> {
     verifier_entete(bytes)?;
     let shoff = usize::try_from(read_u32(bytes, 32)?).map_err(|_| ElfError::OutOfBounds)?;
     let shentsize = usize::from(read_u16(bytes, 46)?);
     let shnum = usize::from(read_u16(bytes, 48)?);
-
-    // Par adresse : noms distincts des fonctions.
-    let mut fonctions: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
-    let mut sha512_compress_bytes = None;
     for idx in 0..shnum {
         let base = entete_de_section(shoff, shentsize, idx)?;
         if read_u32(bytes, base + 4)? != SHT_SYMTAB {
@@ -244,29 +281,10 @@ pub fn parse_elf32_reglages(bytes: &[u8]) -> Result<Reglages, ElfError> {
             }
             let debut =
                 usize::try_from(read_u32(symbole, 0)?).map_err(|_| ElfError::OutOfBounds)?;
-            let nom = cstr_at(noms, debut);
-            if nom.contains("sha2") && nom.contains("11compress512") {
-                sha512_compress_bytes = Some(u64::from(taille));
-            }
-            fonctions
-                .entry(read_u32(symbole, 4)?)
-                .or_default()
-                .insert(nom);
+            visite(cstr_at(noms, debut), read_u32(symbole, 4)?, taille);
         }
     }
-
-    let mut fonctions_fusionnees = 0u64;
-    let mut hook_partage = false;
-    for noms in fonctions.values() {
-        let partages = u64::try_from(noms.len().saturating_sub(1)).unwrap_or(u64::MAX);
-        fonctions_fusionnees = fonctions_fusionnees.saturating_add(partages);
-        hook_partage |= noms.len() > 1 && noms.contains(HOOK_RENODE);
-    }
-    Ok(Reglages {
-        sha512_compress_bytes,
-        fonctions_fusionnees,
-        hook_partage,
-    })
+    Ok(())
 }
 
 impl Reglages {

@@ -2863,7 +2863,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; amendée par D-202 ; précisée par D-142, D-165 et D-194
+  D-158 ; amendée par D-202 ; précisée par D-142, D-165 et D-194 ; complétée par D-209
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -4863,7 +4863,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
 
-- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; précisée
+  par D-207
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
   l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
@@ -5233,3 +5234,28 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   Le chiffrement mx laisse environ 204 o en Noise ou AES-GCM, mais 191 o en XChaCha20, que D-198
   refuse (calculé sur D-134). Le quota est appliqué par Meshtastic : pas de *duty-cycle* dans le
   cœur (D-163).
+
+## D-207 : `rustc` fixé à 1.101.0 ; taille Flash de la classe 0 mesurée en CI, à titre informatif
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur, `#502`) ; précise D-194
+- **Contexte** : la taille du moteur dépend de la version de `rustc`. Sur `3a1b02b`, avec la vraie
+  signature (Windows), elle est de 446 864 o en 1.101 et 451 832 o en 1.100.
+- **Décision** :
+  - **`rustc` 1.101.0**, pour le dépôt (`rust-toolchain.toml`) et la CI ;
+  - **mode de mesure** : firmware de `tools/mesure-mcu` avec la vraie signature Ed25519, taille
+    ELF, corpus `12x20` de graine 1, `MX_HEAP_BYTES=229376`, corpus retranché
+    (`sh scripts/mesure-taille-classe0.sh`, sans Renode) ;
+  - la taille est **informative** en CI : elle s'affiche avec le plafond, la marge et l'écart.
+    Le plafond de D-194 ne change pas, et la CI ne le fait pas respecter.
+- **Alternative écartée** : un job bloquant au plafond, avant le MVP.
+- **Conséquences** : un dépassement se voit (avertissement et résumé du job) sans arrêter la CI.
+  Changer de version de `rustc` suit `docs/agents/rust.md` §6.
+
+## D-209 : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur, `#502`) ; complète D-131
+- **Décision** :
+  - drones et passerelles sous Linux d'abord, microcontrôleurs ensuite, avec le même format sur
+    le fil ;
+  - deux profils nommés plus tard (complet, capteur), sans options libres ;
+  - d'ici là, chaque module optionnel garde un seul point d'entrée dans le moteur.

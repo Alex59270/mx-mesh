@@ -7,6 +7,8 @@
 #               que des tests lisent (docs/FORMAT.md, .claude/settings.json).
 #   zenoh     : `mx-transport-zenoh`, `mx-ports`, `mx-core`, `Cargo.lock` ou la CI est touché.
 # Une entrée vide donne rust=true, docs_only=false et zenoh=true : dans le doute, tout tourne.
+# Écrit aussi `taille=<bool>` : une crate liée dans le firmware de classe 0, ce qui le construit ou
+# la façon de le mesurer est touché (vrai aussi pour une entrée vide).
 # Usage : git diff --name-only <base>...HEAD | sh scripts/ci-scope.sh
 set -eu
 
@@ -14,6 +16,7 @@ rust=false
 docs_only=true
 seen=false
 zenoh=false
+taille=false
 while IFS= read -r path || [ -n "$path" ]; do
     path=${path%"$(printf '\r')"}
     [ -n "$path" ] || continue
@@ -38,11 +41,21 @@ while IFS= read -r path || [ -n "$path" ]; do
             docs_only=false
             ;;
     esac
+    case "$path" in
+        crates/mx-core/* | crates/mx-crdt/* | crates/mx-crypto/* | crates/mx-custody/* | \
+            crates/mx-dag/* | crates/mx-engine/* | crates/mx-metrics/* | crates/mx-ports/* | \
+            crates/mx-registry/* | crates/mx-sched/* | crates/mx-sync/*) taille=true ;;
+        tools/mesure-mcu/* | Cargo.toml | Cargo.lock | rust-toolchain* | .cargo/* | \
+            scripts/mesure-taille-classe0.sh | scripts/ci-scope.sh | .github/workflows/*)
+            taille=true
+            ;;
+    esac
 done
 
 if [ "$seen" = false ]; then
     rust=true
     docs_only=false
     zenoh=true
+    taille=true
 fi
-printf 'rust=%s\ndocs_only=%s\nzenoh=%s\n' "$rust" "$docs_only" "$zenoh"
+printf 'rust=%s\ndocs_only=%s\nzenoh=%s\ntaille=%s\n' "$rust" "$docs_only" "$zenoh" "$taille"

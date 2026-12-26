@@ -104,9 +104,24 @@ fn a_size_above_the_ceiling_warns_and_still_succeeds() {
 fn an_impossible_measure_fails() {
     for (nom, binaire, corpus, attendu) in [
         ("illisible", b"nope".to_vec(), CORPUS, "trop court"),
-        ("vide", elf(1_014, SIGNATURE, CORPUS), &b""[..], "corpus vide"),
-        ("sans-corpus", elf(1_014, SIGNATURE, b""), CORPUS, "corpus absent"),
-        ("sans-signature", elf(1_014, "main", CORPUS), CORPUS, "signature"),
+        (
+            "vide",
+            elf(1_014, SIGNATURE, CORPUS),
+            &b""[..],
+            "corpus vide",
+        ),
+        (
+            "sans-corpus",
+            elf(1_014, SIGNATURE, b""),
+            CORPUS,
+            "corpus absent",
+        ),
+        (
+            "sans-signature",
+            elf(1_014, "main", CORPUS),
+            CORPUS,
+            "signature",
+        ),
         ("flash", elf(13, SIGNATURE, CORPUS), CORPUS, "plus petite"),
     ] {
         let sortie = mesurer(nom, &binaire, corpus, 1_200);
