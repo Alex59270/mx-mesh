@@ -107,13 +107,12 @@ impl Operation {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès deux conteneurs
-    /// dépassés, avant le contrôle de la version ;
-    /// [`CodecError::Malformed`] si la valeur lue n'a pas la forme d'une opération ;
-    /// [`CodecError::UnsupportedVersion`], [`CodecError::ClassMismatch`],
-    /// [`CodecError::UnsortedParents`], [`CodecError::TooManyParents`] ou
-    /// [`CodecError::ObservationWithParents`] si une règle de l'opération est rompue ;
-    /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] au-delà de deux
+    /// conteneurs emboîtés, avant le contrôle de la version ; [`CodecError::Malformed`] si la
+    /// valeur lue n'a pas la forme d'une opération ; [`CodecError::UnsupportedVersion`],
+    /// [`CodecError::ClassMismatch`], [`CodecError::UnsortedParents`],
+    /// [`CodecError::TooManyParents`] ou [`CodecError::ObservationWithParents`] si une règle de
+    /// l'opération est rompue ; [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
     /// [`CodecError::UnknownPriorityCode`] pour un nom ou un code refusé.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         Self::decode_within(bytes, OPERATION_DEPTH)
