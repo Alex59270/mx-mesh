@@ -328,3 +328,45 @@ fn an_add_after_a_remove_key_brings_the_element_back() {
     apply(&mut state, &mut dag, 3, &[2], 3, &add_to(b"k", b"e"));
     assert_eq!(value(&state), Some(K_E.to_vec()));
 }
+
+#[test]
+fn an_element_emptied_by_a_remove_key_leaves_the_state_however_it_is_built() {
+    let mut dag = MemDag::new();
+    let (add, remove) = (add_to(b"k", b"e"), remove_key(b"k"));
+    let mut applied = fresh(MAPSET);
+    apply(&mut applied, &mut dag, 1, &[], 1, &add);
+    let mut merged = applied.clone();
+    apply(&mut applied, &mut dag, 2, &[1], 2, &remove);
+    let parents = [id(1)];
+    let rebuilt = EntityState::rebuild(
+        &name(MAPSET),
+        [
+            entry(id(1), &[], 1, author(1), &add),
+            entry(id(2), &parents, 2, author(1), &remove),
+        ],
+        &dag,
+    )
+    .expect("rebuild");
+    merged.merge(&applied, &dag).expect("même type");
+    // La clé, et un retrait : identifiant et HLC.
+    for state in [&applied, &rebuilt, &merged] {
+        assert_eq!(state.retained_bytes(), 1 + 32 + 8);
+    }
+    assert_eq!(applied, rebuilt);
+    assert_eq!(applied, merged);
+}
+
+#[test]
+fn a_remove_key_erases_no_element_of_another_key_even_when_it_descends_from_it() {
+    let (mut state, mut dag) = (fresh(MAPSET), MemDag::new());
+    apply(&mut state, &mut dag, 1, &[], 1, &add_to(b"j", b"e"));
+    apply(&mut state, &mut dag, 2, &[1], 2, &add_to(b"a", b"e"));
+    apply(&mut state, &mut dag, 3, &[2], 3, &remove_key(b"a"));
+    // La fusion repasse par la purge.
+    let other = state.clone();
+    state.merge(&other, &dag).expect("même type");
+    assert_eq!(
+        value(&state),
+        Some(vec![0x81, 0x82, 0x41, b'j', 0x81, 0x41, b'e'])
+    );
+}
