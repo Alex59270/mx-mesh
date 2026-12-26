@@ -1027,7 +1027,7 @@ impl Registry {
             .filter(|key| author_fingerprint(key) == fingerprint)
             .copied()
             .collect();
-        candidates.sort_unstable();
+        mx_core::sort::sort(&mut candidates);
         candidates
     }
 

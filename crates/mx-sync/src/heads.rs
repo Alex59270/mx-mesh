@@ -114,7 +114,7 @@ impl Drive {
         }
         let take = ask_capacity(budget).min(self.queue.len());
         let mut ids: Vec<OpId> = self.queue.drain(..take).collect();
-        ids.sort();
+        mx_core::sort::sort(&mut ids);
         self.inflight.clone_from(&ids);
         Some(turn.message(
             Role::Initiator,

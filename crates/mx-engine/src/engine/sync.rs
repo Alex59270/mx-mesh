@@ -649,10 +649,12 @@ impl<
 /// Le tri est fait sur place. Il coûte `n log n` quand l'ordre `(hlc, id)` respecte déjà les
 /// parents, et de l'ordre de `n²` quand il les inverse.
 fn topo_sort_ops(mut held: Vec<VerifiedOp>) -> Vec<VerifiedOp> {
-    held.sort_by_key(|op| (op.op().hlc(), op.id()));
+    mx_core::sort::sort_by(&mut held, |left, right| {
+        (left.op().hlc(), left.id()).cmp(&(right.op().hlc(), right.id()))
+    });
     held.dedup_by_key(|op| op.id());
     let mut ids: Vec<OpId> = held.iter().map(VerifiedOp::id).collect();
-    ids.sort();
+    mx_core::sort::sort(&mut ids);
     let mut sent = alloc::vec![false; ids.len()];
     for done in 0..held.len() {
         let Some(rest) = held.get_mut(done..) else {

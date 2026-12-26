@@ -31,6 +31,7 @@ mod hlc;
 mod operation;
 mod prefix;
 mod rng;
+pub mod sort;
 mod value;
 
 pub use compressed::{
