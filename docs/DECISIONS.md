@@ -4863,7 +4863,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
 
-- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; amendée par
+  D-208
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
   l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
@@ -5233,3 +5234,27 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   Le chiffrement mx laisse environ 204 o en Noise ou AES-GCM, mais 191 o en XChaCha20, que D-198
   refuse (calculé sur D-134). Le quota est appliqué par Meshtastic : pas de *duty-cycle* dans le
   cœur (D-163).
+
+## D-208 : données par lien du moteur en tables triées
+
+- **Statut** : proposée (2026-12-26, `#503`) ; amende D-194
+- **Contexte** : avec `#404` et `#455` réunies, la marge sous les 450 Ko de D-194 tombe à environ
+  1,1 Ko (émulateur, signature calculée). Chaque `BTreeMap<LinkId, _>` de `mx-engine` instancie
+  son propre code d'arbre. D-194 avait écarté les « tables plates hybrides », un lot plus large
+  (environ 600 lignes), gardé en réserve.
+- **Décision** : les 17 tables indexées par lien de `mx-engine` sont des `LinkTable`, un tableau
+  trié par `LinkId` interne au crate, parcouru dans le même ordre qu'une `BTreeMap`.
+  `Engine::dispatch` porte `#[inline(never)]` : intégrée dans `handle`, son cadre restait sur la
+  pile pendant tout le `Tick` (+2 744 o au pic sur le prototype). Les autres tables du moteur et
+  des autres crates restent des arbres.
+- **Mesures** (émulateur, `12×20`, `docs/RESULTATS.md`, `#503`) : Flash hors corpus avec signature
+  calculée 446 280 → 406 888 o (−39 392) ; pic de pile 20 060 → 20 020 o ; pic de tas −260 o ; plus
+  grand bloc demandé inchangé (2 696 o) ; admission de −0,4 à +0,7 % d'instructions, pire `Tick` de
+  −1,7 à +3,7 %.
+- **Alternatives écartées** : retirer `ed25519/fast` (signer coûte plus cher et la pile monte,
+  D-194) ; convertir aussi les autres tables (certaines grandissent avec le journal, à décider table
+  par table) ; une seule table `LinkId → état` (refonte plus large, gain non mesuré).
+- **Conséquences** : une table tient en un bloc contigu, qui grandit avec le nombre de liens et ne
+  rétrécit pas. Sur PC, à 256 liens le plus grand bloc passe de 2 000 à 34 816 o. `peers` n'est pas
+  purgée à `LinkDown` : des `LinkId` toujours neufs lui font demander 36 864 o d'un bloc au bout de
+  1 000, contre 1 904 o avant. Un échec d'allocation arrête toujours le nœud, comme avant.

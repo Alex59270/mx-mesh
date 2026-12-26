@@ -3975,3 +3975,74 @@ for sha in f01ca93 6f6cbfa; do
     sh scripts/mesures-mcu.sh target/mesures/mcu455/prof-$sha
 done
 ```
+
+## Tables triées pour les données par lien (#503, D-208, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, tas 229 376 o. **Chiffres
+d'émulateur, pas de carte.** Avant : `09cd691` ; après : `54f524e`.
+
+Passe de référence : `scripts/mesures-mcu.sh` avec `MX_SHA`, lancé depuis le worktree de mesure
+`union-flash` (la taille varie de quelques centaines d'octets avec le dossier de construction),
+`12×20`, `CountingSigner`, graines 1 / 2 / 3.
+
+| | avant | après |
+|---|---:|---:|
+| Flash totale, corpus compris (o) | 458 340 | 418 948 |
+| hors corpus, avec signature (calculé : − 48 060 + 36 000) | 446 280 | 406 888 |
+| marge sous 450 000 o (calculé) | 3 720 | 43 112 |
+| pic de pile (o) | 20 060 ×3 | 20 020 ×3 |
+| pic de tas (o) | 207 868 / 204 447 / 207 815 | 207 608 / 204 187 / 207 555 |
+| admission (M instr.) | 642,1 / 649,0 / 644,6 | 646,7 / 650,3 / 642,1 |
+| pire `Tick` (M instr.) | 2,62 / 2,76 / 2,70 | 2,71 / 2,81 / 2,65 |
+
+Signature Ed25519 réelle et sonde du plus grand bloc demandé, posées dans une copie jetable
+(`git archive`), non livrées :
+
+| | avant | après |
+|---|---:|---:|
+| Flash hors corpus, signature liée (o) | 447 236 | 406 772 |
+| pic de pile, graines 1 / 2 / 3 (o) | 20 584 ×3 | 20 512 ×3 |
+| plus grand bloc demandé, `12×20` (o) | 2 696 ×3 | 2 696 ×3 |
+| trame CBOR hostile sur moteur chargé : pic de pile (o) | 20 592 | 20 504 |
+
+La trame hostile est refusée et le nœud termine, avant comme après.
+
+| Garde active (`MX_FEATURES=garde`, `12×9`, graine 1) | avant | après |
+|---|---:|---:|
+| Flash totale (o) | 471 468 | 432 616 |
+| pic de pile (o) | 19 124 | 19 148 |
+| pic de tas (o) | 159 003 | 156 679 |
+| plus grand bloc demandé (o, signature réelle) | 8 400 | 8 400 |
+| `Tick` après révocation (instr.) | 1 775 641 | 1 803 017 |
+
+Profondeur (`MX_FEATURES=profondeur`, `8×1`, 160 cas) : pic maximal 19 740 → **19 300 o**, aucun
+débordement. Le plafond de 24 Ko (D-194) est tenu dans toutes les passes.
+
+**Beaucoup de liens** (PC 64 bits, `EngineConfig::default`, banc jetable hors dépôt, plus grand bloc
+demandé en octets) :
+
+| liens ouverts | 1 | 16 | 256 | 4 096 |
+|---|---:|---:|---:|---:|
+| avant | 1 904 | 2 000 | 2 000 | 2 000 |
+| après | 1 904 | 2 176 | 34 816 | 557 056 |
+
+| `LinkId` neufs, ouverts puis fermés | 1 000 | 20 000 |
+|---|---:|---:|
+| tas retenu avant → après (o) | 77 432 → 41 048 | 1 412 048 → 1 183 832 |
+| plus grand bloc avant → après (o) | 1 904 → 36 864 | 1 904 → 1 179 648 |
+
+**Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus sur les 11 scénarios,
+`LC_ALL=C`) rend 111 431 041 o identiques octet pour octet, SHA-256 `fbac8cc9…8238`.
+
+```sh
+for sha in 09cd691 54f524e; do
+  for seed in 1 2 3; do
+    MX_SHA=$sha MX_SEED=$seed MX_RENODE_BIN=renode MX_CASES=12x20 \
+      sh scripts/mesures-mcu.sh target/mesures/m503/$sha-g$seed
+  done
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=garde MX_CASES=12x9 \
+    sh scripts/mesures-mcu.sh target/mesures/m503/$sha-garde
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/m503/$sha-profondeur
+done
+```
