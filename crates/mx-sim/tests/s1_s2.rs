@@ -102,23 +102,45 @@ sync_messages_per_tick = 1
     assert_eq!(emitted_bytes(&narrow), emitted_bytes(&explicit));
 }
 
-fn converges_on_every_seed(text: &str) {
+fn converges_on_every_seed(text: &str, max_median_ms: u64, max_median_bytes: u64) {
     let scenario = read(text);
     let seeds = scenario.seeds().to_vec();
     assert_eq!(seeds.len(), 12);
+    let mut times = Vec::with_capacity(seeds.len());
+    let mut bytes = Vec::with_capacity(seeds.len());
     for seed in seeds {
         let outcome = scenario.run(seed).expect("exécution").outcome;
         assert!(outcome.converged(), "graine {seed} : {outcome:?}");
-        assert!(outcome.t_converge.is_some(), "graine {seed}");
+        let converged = outcome.t_converge.expect("convergé");
+        let drops: u64 = outcome
+            .nodes
+            .iter()
+            .map(|node| node.counts.dropped.frames)
+            .sum();
+        assert_eq!(drops, 0, "graine {seed} : 0 drop attendu, obtenu {drops}");
+        times.push(converged.0);
+        bytes.push(emitted_bytes(&outcome));
     }
+    times.sort_unstable();
+    bytes.sort_unstable();
+    let median_ms = times[times.len() / 2];
+    let median_bytes = bytes[bytes.len() / 2];
+    assert!(
+        median_ms <= max_median_ms,
+        "médiane t_converge {median_ms} ms > {max_median_ms} ms"
+    );
+    assert!(
+        median_bytes <= max_median_bytes,
+        "médiane bytes_tx {median_bytes} o > {max_median_bytes} o"
+    );
 }
 
 #[test]
 fn s1_converges_on_all_twelve_seeds_with_the_default_configuration() {
-    converges_on_every_seed(S1);
+    converges_on_every_seed(S1, 253_000, 176_206);
 }
 
 #[test]
 fn s2_converges_on_all_twelve_seeds_with_the_default_configuration() {
-    converges_on_every_seed(S2);
+    converges_on_every_seed(S2, 550_000, 520_000);
 }

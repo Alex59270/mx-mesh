@@ -32,8 +32,10 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    (D-178). Un seul relecteur couvre Standards (`docs/agents/rust.md`, CLAUDE.md, D-NNN,
    GLOSSARY) et Spec (les issues de la chaîne) ; les deux sous-agents `relecteur-standards` et
    `relecteur-spec`, de contexte neuf et rapportés séparément, restent pour une chaîne sensible
-   (format, crypto, D-NNN, règles). L'axe Spec vérifie le tableau Tests de chaque PR de la
-   chaîne (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
+   (format, crypto, D-NNN, règles). Tout relecteur lance lui-même `check-hygiene` et `check-docs`
+   sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. L'axe Spec
+   vérifie le tableau Tests de chaque PR de la chaîne
+   (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
    le rouge n'est ni prouvé ni justifié est bloquant. Verdict : APPROUVÉ (aucun bloquant ni
    important), ou les remarques classées bloquant / important / mineur ; les mineurs sont notés
    dans la PR, sans nouveau tour. Le verdict est posté sur la PR vers `main` avec le SHA relu :
@@ -46,7 +48,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    (ligne de base vs méthode, plusieurs graines, médiane et p99).
 8. **Fusion par l'utilisateur seul** : l'orchestrateur annonce la PR de la chaîne « prête à
    fusionner » (APPROUVÉ, CI verte, branche à jour sur `main`) et s'arrête ; l'utilisateur fusionne.
-   Ensuite l'orchestrateur vérifie tests et clippy sur `main` et supprime le worktree.
+   Ensuite l'orchestrateur vérifie tests et clippy sur `main`, archive les résultats du worktree
+   (`sh scripts/archiver-worktree.sh <worktree> <dossier hors du worktree>`) et le supprime. Pour attendre une CI :
+   `sh scripts/attendre-ci.sh <PR> [sha]`.
 9. **Fin de tranche** : `cargo mutants` complet sur les crates du cœur (`sh scripts/mutants-full.sh`,
    `docs/agents/rust.md` §5 ; chaque PR a déjà passé `cargo mutants --in-diff` en CI), chaque mutant survivant
    devient une issue ou est justifié ; `/retro` ; mise à jour de la vulgarisation par

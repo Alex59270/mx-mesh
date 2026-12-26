@@ -22,4 +22,8 @@ Méthode : skills préchargées `diagnosing-bugs`. Si l'une manque dans ton cont
 - Les quatre chiffres clés : surcoût par opération ; octets de rattrapage ; délai Flash sous
   charge ; pertes et reconvergence HYDRIS seul vs avec la brique.
 - Si un chiffre invalide une hypothèse, dis-le en premier.
+- Avant d'annoncer un résultat : relis `git show HEAD` et vérifie que chaque correction annoncée y
+  est ; donne le SHA et le code de sortie de chaque contrôle, lancé sur ce SHA. Un contrôle non
+  terminé, ou lancé avant le dernier commit, se dit « non fait ».
+- Un tableau généré est régénéré juste avant d'être inséré, jamais repris d'un fichier plus ancien.
 Fini quand : RESULTATS.md à jour et chiffres reproductibles par un script.

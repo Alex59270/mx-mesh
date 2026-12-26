@@ -92,6 +92,8 @@ Fixés dans `[workspace.lints]` de `Cargo.toml` et `clippy.toml`, `-D warnings` 
   survivant fait échouer le job. Un mutant équivalent s'exclut par une entrée nommée et
   commentée de `.cargo/mutants.toml`, relue en code-review.
 - **Mutation** : `cargo mutants` complet sur les crates mutés en fin de tranche
-  (`sh scripts/mutants-full.sh [--jobs N]`, même liste que `mutants-diff.sh`, sorties sous
-  `target/mutants-full-<date>/`). Chaque mutant
-  survivant devient une issue (test manquant) ou est justifié dans le résumé de tranche.
+  (`sh scripts/mutants-full.sh [--jobs N] [--output DOSSIER]`, même liste que `mutants-diff.sh`,
+  sorties sous `target/mutants-full-<date>/` par défaut). Un crate à la fois ; relancer avec le même
+  `--output` reprend après une coupure. Chaque mutant survivant devient une issue (test manquant) ou
+  est justifié dans le résumé de tranche. Un dépassement de temps se justifie aussi : boucle sans fin
+  créée par le mutant, ou test déjà en échec dans son journal.

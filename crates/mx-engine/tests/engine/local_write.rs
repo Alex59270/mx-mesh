@@ -252,3 +252,246 @@ fn local_write_does_not_self_verify_ed25519_signature() {
     assert_eq!(output.ingestions.len(), 1);
     assert!(matches!(output.ingestions[0], Ingestion::Inserted(_)));
 }
+
+#[test]
+fn a_flash_local_write_sends_immediately_without_tick() {
+    let mut engine = engine();
+    link_up(&mut engine, 1);
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(REFERENCE_NAME),
+                priority: Priority::Flash,
+                payload: vec![0x11; 16],
+            },
+            now: host(NOW),
+        })
+        .expect("écriture Flash");
+    assert!(
+        output
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Send { to: LinkId(1), .. })),
+        "Flash doit émettre Action::Send dans la même sortie sans Tick : {:?}",
+        output.actions
+    );
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn an_immediate_local_write_sends_immediately_without_tick() {
+    let mut engine = engine();
+    link_up(&mut engine, 1);
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(REFERENCE_NAME),
+                priority: Priority::Immediate,
+                payload: vec![0x22; 16],
+            },
+            now: host(NOW),
+        })
+        .expect("écriture Immediate");
+    assert!(
+        output
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Send { to: LinkId(1), .. })),
+        "Immediate doit émettre Action::Send dans la même sortie sans Tick : {:?}",
+        output.actions
+    );
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn a_routine_local_write_arms_next_deadline_and_coalesces_two_obs_at_tick() {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(REFERENCE_SEED),
+        registry_enrolling(&[]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    link_up(&mut engine, 1);
+
+    let first = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name("/t1/c42/obs/track/aaaa"),
+                priority: Priority::Routine,
+                payload: vec![0x01; 16],
+            },
+            now: host(NOW),
+        })
+        .expect("première écriture Routine");
+    assert!(
+        !first
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Send { .. })),
+        "Routine ne doit pas émettre immédiatement : {:?}",
+        first.actions
+    );
+    assert_eq!(
+        engine.next_deadline(),
+        Some(UnixMillis(NOW.0 + 100)),
+        "Routine doit armer next_deadline à now + 100 ms"
+    );
+
+    let second = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name("/t1/c42/obs/track/bbbb"),
+                priority: Priority::Routine,
+                payload: vec![0x02; 16],
+            },
+            now: host(UnixMillis(NOW.0 + 40)),
+        })
+        .expect("seconde écriture Routine");
+    assert!(
+        !second
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Send { .. })),
+        "seconde Routine ne doit pas émettre immédiatement"
+    );
+    assert_eq!(
+        engine.next_deadline(),
+        Some(UnixMillis(NOW.0 + 100)),
+        "la seconde écriture dans la fenêtre ne doit pas repousser l'échéance initiale"
+    );
+
+    let tick = engine
+        .handle(Event::Tick {
+            now: host(UnixMillis(NOW.0 + 100)),
+        })
+        .expect("Tick");
+    let frames: Vec<_> = tick
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Send {
+                to: LinkId(1),
+                frame,
+            } => Some(frame),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        frames.len(),
+        1,
+        "les deux obs Routine dans la fenêtre doivent partir en une seule trame composite"
+    );
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn routine_flush_delay_defaults_to_100ms_and_supports_zero_or_custom_values() {
+    assert_eq!(
+        EngineConfig::default().routine_flush_delay,
+        mx_core::Millis(100)
+    );
+    assert_eq!(
+        EngineConfig::class_0().routine_flush_delay,
+        mx_core::Millis(100)
+    );
+
+    for delay in [0_u64, 250] {
+        let mut config = EngineConfig::default();
+        config.routine_flush_delay = mx_core::Millis(delay);
+        let mut engine = Engine::with_access(
+            MemStore::new(),
+            signer(REFERENCE_SEED),
+            registry_enrolling(&[]),
+            config,
+            mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
+        );
+        link_up(&mut engine, 1);
+        let output = engine
+            .handle(Event::LocalWrite {
+                write: obs_write(vec![0x33; 16]),
+                now: host(NOW),
+            })
+            .expect("écriture Routine");
+        assert!(!output
+            .actions
+            .iter()
+            .any(|action| matches!(action, Action::Send { .. })));
+        assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + delay)));
+    }
+}
+
+#[test]
+fn a_routine_write_without_open_link_or_only_bootstrapping_link_does_not_arm_routine_deadline() {
+    let mut engine = engine();
+    engine
+        .handle(Event::LocalWrite {
+            write: obs_write(vec![0x44; 16]),
+            now: host(NOW),
+        })
+        .expect("écriture sans lien");
+    assert_eq!(engine.next_deadline(), None);
+
+    // Lien en amorçage `_mx` (pas encore d'empreinte reçue) : pas d'échéance Routine.
+    engine
+        .handle(Event::LinkUp {
+            link: LinkId(1),
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
+    let before = engine.next_deadline();
+    assert_eq!(before, Some(UnixMillis(NOW.0 + 1_000)));
+    engine
+        .handle(Event::LocalWrite {
+            write: obs_write(vec![0x55; 16]),
+            now: host(NOW),
+        })
+        .expect("écriture pendant amorçage");
+    assert_eq!(engine.next_deadline(), before);
+}
+
+#[test]
+fn link_down_and_flash_clear_an_armed_routine_flush_deadline() {
+    let mut engine = engine();
+    link_up(&mut engine, 1);
+    engine
+        .handle(Event::LocalWrite {
+            write: obs_write(vec![0x66; 16]),
+            now: host(NOW),
+        })
+        .expect("Routine");
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 100)));
+    engine
+        .handle(Event::LinkDown { link: LinkId(1) })
+        .expect("LinkDown");
+    assert_eq!(engine.next_deadline(), None);
+
+    link_up(&mut engine, 1);
+    engine
+        .handle(Event::LocalWrite {
+            write: obs_write(vec![0x77; 16]),
+            now: host(NOW),
+        })
+        .expect("Routine");
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 100)));
+    let flash = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name("/t1/c42/obs/track/bbbb"),
+                priority: Priority::Flash,
+                payload: vec![0x88; 16],
+            },
+            now: host(NOW),
+        })
+        .expect("Flash");
+    assert!(flash
+        .actions
+        .iter()
+        .any(|action| matches!(action, Action::Send { to: LinkId(1), .. })));
+    assert_eq!(engine.next_deadline(), None);
+}

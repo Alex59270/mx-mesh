@@ -38,7 +38,7 @@ struct Awaiting {
     request: SyncMessage,
     session: u32,
     floor: Option<Priority>,
-    sent: UnixMillis,
+    sent: Option<UnixMillis>,
     resends: u8,
 }
 
@@ -84,8 +84,20 @@ pub(super) struct SyncSchedule {
 impl SyncSchedule {
     fn is_due(&self, link: LinkId, now: UnixMillis) -> bool {
         self.links.get(&link).is_none_or(|sync| {
+            let queued = sync
+                .awaiting
+                .as_ref()
+                .is_some_and(|awaiting| awaiting.sent.is_none());
             let progressing = sync.heard && sync.awaiting.is_some();
-            !progressing
+            let waiting_rtt = sync.round_trip.is_some()
+                && sync
+                    .awaiting
+                    .as_ref()
+                    .and_then(|awaiting| awaiting.sent)
+                    .is_some_and(|sent| sent <= now && now.0 < sent.0.saturating_add(sync.delay.0));
+            !queued
+                && !progressing
+                && !waiting_rtt
                 && (sync.opened > now || sync.opened.0.saturating_add(sync.period.0) <= now.0)
         })
     }
@@ -94,7 +106,7 @@ impl SyncSchedule {
         for sync in self.links.values_mut() {
             sync.opened = shifted(sync.opened, shift);
             if let Some(awaiting) = sync.awaiting.as_mut() {
-                awaiting.sent = shifted(awaiting.sent, shift);
+                awaiting.sent = awaiting.sent.map(|sent| shifted(sent, shift));
             }
         }
     }
@@ -104,7 +116,8 @@ impl SyncSchedule {
             .values()
             .filter_map(|sync| {
                 let awaiting = sync.awaiting.as_ref().filter(|_| sync.heard)?;
-                Some(UnixMillis(awaiting.sent.0.saturating_add(sync.delay.0)))
+                let sent = awaiting.sent?;
+                Some(UnixMillis(sent.0.saturating_add(sync.delay.0)))
             })
             .min()
     }
@@ -115,16 +128,44 @@ impl SyncSchedule {
         request: &SyncMessage,
         session: u32,
         floor: Option<Priority>,
-        now: UnixMillis,
     ) {
         if let Some(sync) = self.links.get_mut(&link) {
             sync.awaiting = Some(Awaiting {
                 request: request.clone(),
                 session,
                 floor,
-                sent: now,
+                sent: None,
                 resends: 0,
             });
+        }
+    }
+
+    pub(super) fn on_sync_sent(&mut self, link: LinkId, message: &SyncMessage, now: UnixMillis) {
+        let Some(sync) = self.links.get_mut(&link) else {
+            return;
+        };
+        let Some(awaiting) = sync.awaiting.as_mut() else {
+            return;
+        };
+        if awaiting.request.bytes == message.bytes {
+            awaiting.sent = Some(now);
+            if !sync.heard {
+                sync.opened = now;
+            }
+        }
+    }
+
+    /// Libère une requête en file qui dépasse le nouveau budget du lien : l'ordonnanceur va
+    /// l'écarter par `drop_oversized` sans jamais l'émettre.
+    pub(super) fn drop_oversized_awaiting(&mut self, link: LinkId, budget: usize) {
+        let Some(sync) = self.links.get_mut(&link) else {
+            return;
+        };
+        let oversized = sync.awaiting.as_ref().is_some_and(|awaiting| {
+            awaiting.sent.is_none() && awaiting.request.bytes.len().max(1) > budget
+        });
+        if oversized {
+            sync.awaiting = None;
         }
     }
 
@@ -161,17 +202,19 @@ impl SyncSchedule {
             left: awaiting.resends,
         });
         if awaiting.resends == 0 {
-            let sample = now.0.saturating_sub(awaiting.sent.0);
-            let smoothed = match sync.round_trip {
-                Some(previous) => previous.saturating_mul(3).saturating_add(sample) / 4,
-                None => sample,
-            };
-            sync.round_trip = Some(smoothed);
-            sync.delay = Millis(
-                smoothed
-                    .saturating_mul(DELAY_PER_ROUND_TRIP)
-                    .clamp(MIN_RESEND_DELAY, MAX_RESEND_DELAY),
-            );
+            if let Some(sent) = awaiting.sent {
+                let sample = now.0.saturating_sub(sent.0);
+                let smoothed = match sync.round_trip {
+                    Some(previous) => previous.saturating_mul(3).saturating_add(sample) / 4,
+                    None => sample,
+                };
+                sync.round_trip = Some(smoothed);
+                sync.delay = Millis(
+                    smoothed
+                        .saturating_mul(DELAY_PER_ROUND_TRIP)
+                        .clamp(MIN_RESEND_DELAY, MAX_RESEND_DELAY),
+                );
+            }
         }
     }
 
@@ -181,8 +224,11 @@ impl SyncSchedule {
             let Some(awaiting) = sync.awaiting.as_mut().filter(|_| sync.heard) else {
                 continue;
             };
-            let due_at = awaiting.sent.0.saturating_add(sync.delay.0);
-            if awaiting.sent <= now && now.0 < due_at {
+            let Some(sent) = awaiting.sent else {
+                continue;
+            };
+            let due_at = sent.0.saturating_add(sync.delay.0);
+            if sent <= now && now.0 < due_at {
                 continue;
             }
             if awaiting.resends >= MAX_RESENDS {
@@ -190,7 +236,7 @@ impl SyncSchedule {
                 continue;
             }
             awaiting.resends = awaiting.resends.saturating_add(1);
-            awaiting.sent = now;
+            awaiting.sent = None;
             sync.delay = Millis(sync.delay.0.saturating_mul(2).min(MAX_RESEND_DELAY));
             due.push((*link, awaiting.request.clone(), awaiting.floor));
         }
@@ -372,7 +418,7 @@ impl<
             self.config.sync_period,
             self.config.sync_period_max,
         );
-        self.enqueue_sync(link, &message, now, None)
+        self.enqueue_sync(link, &message, None)
     }
 
     pub(super) fn handle_deferred_sync(
@@ -390,13 +436,12 @@ impl<
         &mut self,
         link: LinkId,
         message: &SyncMessage,
-        now: UnixMillis,
         floor: Option<Priority>,
     ) -> Result<(), EngineError> {
         self.queue_sync(link, message, floor)?;
         if is_request(message)? {
             self.syncs
-                .await_reply(link, message, message_session(message)?, floor, now);
+                .await_reply(link, message, message_session(message)?, floor);
         }
         Ok(())
     }
@@ -477,7 +522,7 @@ impl<
             .enqueue_sync_operations(from, &step.to_send)?
             .filter(|_| paced);
         if let Some(reply) = &step.reply {
-            self.enqueue_sync(from, reply, now, floor)?;
+            self.enqueue_sync(from, reply, floor)?;
         }
         self.request_missing(from, &step.to_request, priority)
     }
@@ -656,7 +701,8 @@ mod tests {
         let request = SyncMessage {
             bytes: alloc::vec![6, 1],
         };
-        syncs.await_reply(LINK, &request, 3, Some(Priority::Routine), UnixMillis(0));
+        syncs.await_reply(LINK, &request, 3, Some(Priority::Routine));
+        syncs.on_sync_sent(LINK, &request, UnixMillis(0));
         if let Some(sync) = syncs.links.get_mut(&LINK) {
             sync.heard = true;
         }
@@ -740,5 +786,74 @@ mod tests {
             alloc::vec![5, 1, 2, 3, 4],
             "parent absent ignoré (5 d'abord), puis racine 1, tie-break id 2 < 3 à HLC égal, enfin feuille 4"
         );
+    }
+
+    #[test]
+    fn is_due_waits_strictly_until_sent_plus_delay_when_round_trip_is_known() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(1_000), Millis(1_000), Millis(60_000));
+        if let Some(sync) = syncs.links.get_mut(&LINK) {
+            sync.round_trip = Some(500);
+            sync.delay = Millis(2_000);
+        }
+        let request = SyncMessage {
+            bytes: alloc::vec![6, 1],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(1_000));
+
+        assert!(!syncs.is_due(LINK, UnixMillis(2_500)));
+        assert!(!syncs.is_due(LINK, UnixMillis(2_999)));
+        assert!(syncs.is_due(LINK, UnixMillis(3_000)));
+        assert!(syncs.is_due(LINK, UnixMillis(3_001)));
+    }
+
+    #[test]
+    fn on_sync_sent_shifts_opened_only_before_first_reply() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(1_000), Millis(1_000), Millis(60_000));
+        let request = SyncMessage {
+            bytes: alloc::vec![6, 1],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(1_500));
+
+        assert!(!syncs.is_due(LINK, UnixMillis(2_000)));
+        assert!(syncs.is_due(LINK, UnixMillis(2_500)));
+
+        if let Some(sync) = syncs.links.get_mut(&LINK) {
+            sync.heard = true;
+            sync.opened = UnixMillis(1_000);
+        }
+        syncs.await_reply(LINK, &request, 2, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(1_800));
+        assert_eq!(
+            syncs.links.get(&LINK).map(|s| s.opened),
+            Some(UnixMillis(1_000))
+        );
+    }
+
+    #[test]
+    fn drop_oversized_awaiting_keeps_exact_budget_and_drops_strictly_larger() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(0), Millis(1_000), Millis(60_000));
+        let request = SyncMessage {
+            bytes: alloc::vec![6; 10],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+
+        syncs.drop_oversized_awaiting(LINK, 10);
+        assert!(syncs
+            .links
+            .get(&LINK)
+            .and_then(|s| s.awaiting.as_ref())
+            .is_some());
+
+        syncs.drop_oversized_awaiting(LINK, 9);
+        assert!(syncs
+            .links
+            .get(&LINK)
+            .and_then(|s| s.awaiting.as_ref())
+            .is_none());
     }
 }

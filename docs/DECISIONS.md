@@ -1152,7 +1152,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181 et D-184
+  D-170, D-172, D-174, D-180, D-181, D-184 et D-193
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -1220,7 +1220,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-053 : supervision des liens (`mx-link`), choix du lien et contre-pression en tranche 11
 
 - **Statut** : acceptée (questions/04, Q4, avec les points 1 à 4 comme recommandés) ; complétée
-  par D-144, D-152 et D-154
+  par D-144, D-152, D-154 et D-193
 - **Contexte** : le brief demande `matrix-link` (signes de vie adaptatifs, phi accrual,
   pertes, RTT, débit estimé, ETX, classification lien coupé / nœud perdu / partition par
   sondes indirectes, état des liens publié) et, dans l'ordonnanceur, un choix du lien par
@@ -4547,7 +4547,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-190 : file des messages au-delà du plafond, renvoi de la requête de session sans réponse (#400)
 
 - **Statut** : acceptée (utilisateur, 2026-12-24, issue #400) ; précise D-189 et D-183 ; corrigée
-  et complétée par D-192
+  et complétée par D-192 et D-193
 - **Contexte** : deux causes, prouvées sur S1 et S2 (12 graines, configuration par défaut). (A)
   `sync_messages_per_tick` (16) faisait ignorer l'excédent d'une fenêtre de `Tick` : la session
   s'arrêtait, S1 convergeait 0 fois sur 12 (12 sur 12 sans plafond). (B) une trame de session
@@ -4760,4 +4760,66 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - En complément dans `mx-engine` (`enqueue_sync_operations`), le tri par `(hlc, id)` est remplacé
     par un tri topologique du DAG `parents` (tie-break déterministe par `(hlc, id)`), car l'HLC
     n'est pas un ordre causal (D-137, L-29, FORMAT §2.4).
+
+## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
+
+- **Statut** : acceptée (utilisateur, 2026-12-26)
+- **Contexte** : deux défauts de sortie moteur étaient masqués jusqu'ici :
+  1. `Event::LocalWrite` mettait en file sans flusher ni armer `next_deadline` : sur un hôte réel
+     réveillé par `next_deadline`, une écriture `Flash` attendait le prochain `Tick` (30 s par
+     défaut). `Simulation::write` masquait le défaut en forçant un `Event::Tick` immédiat après
+     chaque écriture, cassant en retour la coalescence `obs` et les trames composites ;
+  2. `flush_link` / `flush_all` vidaient `LinkScheduler` jusqu'à épuisement dans la file FIFO du
+     transport. Sur un lien saturé (`9,6 kbit/s`, file `4 096 o`, `Routine` + `obs` 10 Hz), la
+     priorité `Flash` (D-013) et la coalescence `obs` cessaient d'agir dès la sortie du moteur
+     (84/90 alertes `Flash` perdues par débordement, 2 640 drops, 16,6 % d'`obs` coalescées). En
+     outre, `SyncSchedule::await_reply` armait son minuteur à la mise en file plutôt qu'à l'envoi
+     effectif sur le fil, et sur un lien à `1 kbit/s` avec `sync_period = 1 s` (`break-5`),
+     `start_sync` rouvrait sans cesse des sessions tant que la requête initiale attendait son
+     émission ou un aller-retour plus long que `sync_period`.
+- **Décision** :
+  - **sortie `local_write`** : `Flash` et `Immediate` appellent `flush_all` dans la même sortie
+    `Output` (dans la limite du crédit disponible, sans `Tick`) ; `Routine` ne flushe pas
+    immédiatement mais arme une échéance courte `routine_flush_delay` (`Millis`, défaut `100 ms`,
+    configurable dans `EngineConfig`), annoncée par `Engine::next_deadline` et recalée par
+    `rebase()` après `confirm_wall_clock` ; `Simulation::write` dans `mx-sim` ne force plus de
+    `Tick` ; dans `mx-sched`, la coalescence d'une `obs` remplace en place dans la même file de
+    priorité pour éviter sa famine derrière les `state` `Routine` ;
+  - **contre-pression minimale par crédit d'octets en vol** (avancée avant la supervision T11,
+    amende D-053 et D-051) : ajout additif `Event::LinkReady { link: LinkId, bytes: ReleasedBytes,
+    now: HostTime }`. Chaque lien dispose d'un crédit `link_credit_frames` (`Option<NonZeroUsize>`,
+    défaut `Some(4)` soit `4 × budget` octets en vol, surchargeable par
+    `Engine::set_link_credit_frames`, `None` pour un transport sans `LinkReady`). Chaque
+    `Action::Send` (trames ordonnancées et empreintes de registre) débite le crédit de
+    `frame.bytes.len()` ; `flush_link` / `flush_all` ne tirent de `LinkScheduler::next_frame` que
+    tant que le crédit restant est au moins `budget`. `LinkReady` recharge le crédit (au plus le
+    plafond) et rappelle `flush_link`. `LinkUp` initialise le crédit ; `LinkDown` le nettoie ;
+  - **timer `await_reply` et garde-fou `break-5`** (amende D-190) : `await_reply` n'arme le
+    minuteur de renvoi qu'à l'émission effective (`Action::Send`) de la trame `Sync` ; tant qu'une
+    requête est en attente dans `LinkScheduler` (ou qu'un aller-retour mesuré `round_trip` n'a pas
+    encore dépassé `delay`), `start_sync` ne rouvre pas de nouvelle session ; une baisse de budget
+    qui rend la requête en file trop grande libère `awaiting` pour éviter un blocage ;
+  - **simulateur** : `SimLink` (`mx-transport-sim`) expose la fin de sérialisation (`next_ready` /
+    `drain_ready`), que `mx-sim` traduit en `Event::LinkReady`.
+- **Mesures** (`cargo run --release -p mx-sim --example mesures_backpressure`, commit `2d12385`) :
+  - `Flash` sous saturation `9,6 kbit/s` (file `4 096 o`, 400 `Routine` + `obs` 10 Hz, 15 `Flash`
+    par graine) : sans crédit (`None`, 6 graines) 84/90 `Flash` manquées, 2 640 drops, 16,6 %
+    d'`obs` coalescées ; avec crédit (`Some(4)`, 12 graines) 0/180 `Flash` manquée, p50 = 600 ms,
+    p99 = 650 ms, max = 650 ms (< 2 s), 0 drop, 99,6 % d'`obs` coalescées (12/3 600 livrées,
+    dernière valeur livrée sur chaque graine) ;
+  - S1 (12 graines) : 12/12, p50 = 212 s (avant : 253 s), p99 = 222 s, 157 245 o, 0 drop ;
+  - S2 (12 graines) : 12/12, p50 = 517 s (avant : 519 s), p99 = 879 s, 484 828 o, 0 drop ;
+  - 5 scénarios `revue-externe` (3 graines chacun) : 15/15 convergés, 0 drop, dont
+    `5-fast-tick-host` (`break-5`) 3/3 en 374 s médiane (avant : 0/3).
+- **Limites** : la contre-pression par crédit borne les octets en vol dans le transport, pas le
+  débit CPU/requêtes d'un pair hostile (L-27 reste ouverte pour T6b) ; un transport sans
+  `LinkReady` (UDP brut) doit régler `link_credit_frames = None` (ou utiliser un seau à jetons en
+  T8).
+- **Alternatives écartées** : flusher immédiatement toutes les priorités (casse la coalescence
+  `obs` et les trames composites) ; reporter toute contre-pression en T11 (laisse la priorité
+  `Flash` inopérante sur lien saturé dès le MVP) ; changer le trait `Transport` dans `mx-ports`
+  (l'événement `Event::LinkReady` sur le moteur suffit et reste purement additif).
+- **Conséquences** : `Event::LinkReady`, `EngineConfig::routine_flush_delay` et
+  `EngineConfig::link_credit_frames` entrent dans `mx-engine` ; `docs/INTEGRATION.md`,
+  `docs/RESULTATS.md`, `docs/LIMITES.md`, `GLOSSARY.md` et `docs/PLAN.md` sont mis à jour.
 

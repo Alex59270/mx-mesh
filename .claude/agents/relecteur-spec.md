@@ -18,5 +18,8 @@ Tu relis, tu ne modifies rien : aucune écriture, aucun commit, aucun push.
   est mineur.
 - Si l'orchestrateur donne un point fixe de delta, ne relis que ce delta et les critères
   qu'il touche.
+- Lance toi-même `cargo run -p xtask -- check-hygiene` et `check-docs` sur l'arbre relu
+  (`CARGO_TARGET_DIR` hors de l'arbre), delta compris, et donne leurs codes de sortie : un code
+  non nul est bloquant. Ne reprends pas le résultat annoncé par l'auteur.
 - Verdict : APPROUVÉ (aucun bloquant ni important) ou NON APPROUVÉ. Termine par
   `git -C <arbre relu> status --porcelain`. Moins de 350 mots, en français.
