@@ -107,3 +107,18 @@ jobs:
           workspaces: tools/mesure-alloc
       - run: cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked
       - run: cargo test --manifest-path tools/mesure-alloc/Cargo.toml --locked
+  mx-console-check:
+    needs: scope
+    timeout-minutes: 20
+    if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/mx-console
+      - run: cargo clippy --manifest-path tools/mx-console/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path tools/mx-console/Cargo.toml --locked
