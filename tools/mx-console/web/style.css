@@ -33,6 +33,8 @@ svg { display: block; width: 100%; background: var(--fond); }
 svg text { fill: var(--texte); font-size: 11px; }
 svg text.secondaire { fill: var(--texte2); }
 svg text.halo { paint-order: stroke; stroke: var(--fond); stroke-width: 4px; }
+/* Un nom court (« r1 ») laisse passer un lien entre ses lettres avec un halo mince. */
+svg text.halo.nom { stroke-width: 14px; stroke-linejoin: round; }
 .grille { stroke: var(--grille); }
 .axe { stroke: var(--axe); }
 .bande { fill: var(--texte2); opacity: 0.16; }

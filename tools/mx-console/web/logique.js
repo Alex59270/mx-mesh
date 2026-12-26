@@ -16,49 +16,67 @@ MX.lireTrace = (texte, maxIntervalles = 240) => {
   if (entete.type !== 'header' || entete.format_version !== 1) {
     throw new Error(`format de trace ${entete.format_version} : seule la version 1 est lue`);
   }
-  const duree = entete.duration_ms;
-  const pas = MX.pas(duree, maxIntervalles);
-  const nombre = Math.max(1, Math.ceil(duree / pas));
-  const sens = () => ({
-    octets: new Array(nombre).fill(0),
-    perdues: new Array(nombre).fill(0),
-    refusees: new Array(nombre).fill(0),
-  });
   const serie = () => ({ t: [], v: [] });
   const trace = {
     noms: entete.nodes,
-    duree,
-    pas,
-    nombre,
+    duree: entete.duration_ms,
     manquantes: entete.nodes.map(serie),
     detenues: entete.nodes.map(serie),
-    liens: entete.links.map(l => ({
-      nom: l.name, a: l.a, b: l.b, coupures: [], sens: [sens(), sens()],
-    })),
+    // Une coupure jamais rétablie n'a pas de fin.
+    liens: entete.links.map(l => ({ nom: l.name, a: l.a, b: l.b, coupures: [] })),
+    trames: [],
     resultat: null,
   };
   const poser = (s, t, v) => { s.t.push(t); s.v.push(v); };
   for (let i = 1; i < lignes.length; i++) {
     const e = JSON.parse(lignes[i]);
     const lien = trace.liens[e.link];
-    const trafic = () => lien.sens[e.dir === 'forward' ? 0 : 1];
-    const rang = () => Math.min(nombre - 1, Math.floor(e.t_ms / pas));
     switch (e.type) {
       case 'journal':
         poser(trace.manquantes[e.node], e.t_ms, e.missing);
         poser(trace.detenues[e.node], e.t_ms, e.held);
         break;
-      case 'sent': trafic().octets[rang()] += e.len; break;
-      case 'lost':
-      case 'lost_asleep': trafic().perdues[rang()] += 1; break;
-      case 'dropped': trafic().refusees[rang()] += 1; break;
-      case 'cut': lien.coupures.push([e.t_ms, duree]); break;
+      case 'sent': case 'lost': case 'lost_asleep': case 'dropped': trace.trames.push(e); break;
+      case 'cut': lien.coupures.push([e.t_ms, Infinity]); break;
       case 'restore': lien.coupures[lien.coupures.length - 1][1] = e.t_ms; break;
       case 'result': trace.resultat = e; break;
     }
   }
   if (trace.resultat === null) throw new Error('trace tronquée : pas de ligne « result »');
-  return trace;
+  return MX.vue(trace, trace.duree, maxIntervalles);
+};
+
+// La trace de 0 à `fin` compris : trafic regroupé en intervalles à la mesure de cette période, sans
+// les trames postérieures. Les séries et les coupures restent entières, les lecteurs s'arrêtent à
+// `duree`.
+MX.vue = (trace, fin, maxIntervalles = 240) => {
+  const pas = MX.pas(fin, maxIntervalles);
+  const nombre = Math.max(1, Math.ceil(fin / pas));
+  const sens = () => ({
+    octets: new Array(nombre).fill(0),
+    perdues: new Array(nombre).fill(0),
+    refusees: new Array(nombre).fill(0),
+  });
+  const liens = trace.liens.map(l => ({ ...l, sens: [sens(), sens()] }));
+  for (const e of trace.trames) {
+    if (e.t_ms > fin) continue;
+    const s = liens[e.link].sens[e.dir === 'forward' ? 0 : 1];
+    const rang = Math.min(nombre - 1, Math.floor(e.t_ms / pas));
+    if (e.type === 'sent') s.octets[rang] += e.len;
+    else if (e.type === 'dropped') s.refusees[rang] += 1;
+    else s.perdues[rang] += 1;
+  }
+  return { ...trace, duree: fin, pas, nombre, liens };
+};
+
+// Fin de la période « jusqu'à l'accord » : un vingtième après l'accord, arrondi au pas rond
+// supérieur, sans dépasser la durée. `null` si les nœuds ne se sont pas accordés.
+MX.finAccord = trace => {
+  const { reunion_ms: reunion, t_converge_ms: accord } = trace.resultat;
+  if (accord === null) return null;
+  const vise = (reunion + accord) * 1.05;
+  const pas = MX.pas(vise, 20);
+  return Math.min(trace.duree, Math.max(1, Math.ceil(vise / pas)) * pas);
 };
 
 // Valeur en cours à `t` d'une série en escalier : celle du dernier point à `t` ou avant, sinon 0.
@@ -81,8 +99,9 @@ MX.regrouper = (serie, debut, fin, colonnes) => {
   for (let c = 0; c < colonnes; c++) {
     while (i < serie.t.length && serie.t[i] <= debut + c * largeur) courante = serie.v[i++];
     let max = courante;
-    const borne = c === colonnes - 1 ? Infinity : debut + (c + 1) * largeur;
-    while (i < serie.t.length && serie.t[i] < borne) {
+    const derniere = c === colonnes - 1;
+    while (i < serie.t.length &&
+        (derniere ? serie.t[i] <= fin : serie.t[i] < debut + (c + 1) * largeur)) {
       courante = serie.v[i++];
       max = Math.max(max, courante);
     }
@@ -101,7 +120,7 @@ MX.etatA = (trace, t) => {
       detenues: MX.valeurA(trace.detenues[n], t),
     })),
     liens: trace.liens.map(l => ({
-      coupe: l.coupures.some(([de, a]) => de <= t && (t < a || a === trace.duree)),
+      coupe: l.coupures.some(([de, a]) => de <= t && t < a),
       sens: l.sens.map(s => ({
         octets: s.octets[rang], perdues: s.perdues[rang], refusees: s.refusees[rang],
       })),
@@ -110,14 +129,52 @@ MX.etatA = (trace, t) => {
 };
 
 // Bandes de coupure, sans recouvrement : chacune nomme les liens coupés pendant toute sa durée.
-MX.bandes = liens => {
-  const bornes = [...new Set(liens.flatMap(l => l.coupures.flat()))].sort((x, y) => x - y);
+MX.bandes = (liens, fin = Infinity) => {
+  const bornes = [...new Set(liens.flatMap(l => l.coupures.flat()).map(t => Math.min(t, fin)))]
+    .sort((x, y) => x - y);
   return bornes.slice(1).map((fin, i) => ({
     debut: bornes[i],
     fin,
     noms: liens.filter(l => l.coupures.some(([de, a]) => de <= bornes[i] && fin <= a))
       .map(l => l.nom),
   })).filter(b => b.noms.length > 0);
+};
+
+// Étiquette d'une bande large de `largeur` pixels : elle ne dit jamais « coupé » sans le lien, sauf
+// si le graphique est celui d'un seul lien, que son titre nomme. Vide quand rien ne tient.
+MX.etiquette = (noms, largeur, seul) => {
+  const long = `coupé : ${noms.join(', ')}`;
+  if (largeur > 6.5 * long.length) return long;
+  return seul && largeur > 40 ? 'coupé' : '';
+};
+
+// Graduations rondes à partir de 0, à `intervalles` intervalles au plus ; la dernière vaut au moins
+// `max` et sert de haut d'échelle.
+MX.graduations = (max, intervalles) => {
+  const brut = Math.max(1, max / intervalles);
+  const base = 10 ** Math.floor(Math.log10(brut));
+  const pas = base * [1, 2, 5, 10].find(m => m * base >= brut);
+  const nombre = Math.max(1, Math.ceil(max / pas));
+  return Array.from({ length: nombre + 1 }, (_, i) => i * pas);
+};
+
+// Lignes de la bulle de survol : pour le graphique d'un sens d'un lien (`sens` = [lien, sens]), ses
+// seules valeurs et coupures ; sinon (`null`) le retard de chaque nœud et toutes les coupures.
+MX.bulle = (trace, instant, sens) => {
+  const etat = MX.etatA(trace, instant);
+  const lignes = [MX.instant(instant)];
+  if (sens) {
+    const v = etat.liens[sens[0]].sens[sens[1]];
+    lignes.push(`de ${MX.instant(etat.debut)} à ${MX.instant(etat.fin)}`,
+      `${v.octets} o envoyés`, `${v.perdues} perdues`, `${v.refusees} refusées`);
+  } else {
+    etat.noeuds.forEach((n, i) => lignes.push(`${trace.noms[i]} : ${n.manquantes} manquantes`));
+  }
+  const coupes = trace.liens
+    .filter((_, i) => etat.liens[i].coupe && (!sens || i === sens[0]))
+    .map(l => l.nom);
+  if (coupes.length) lignes.push(`coupé : ${coupes.join(', ')}`);
+  return lignes;
 };
 
 // Place les `n` nœuds dans le carré unité : ressorts le long des liens, répulsion entre nœuds.

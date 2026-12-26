@@ -8,7 +8,10 @@ const DROITE = 72;
 // Sous le titre d'un graphique, la rangée des étiquettes de coupure commence ici.
 const TITRE = 16;
 
+// La trace entière, et ce qui en est affiché sur la période choisie.
+let complete = null;
 let trace = null;
+let periode = adresse.get('periode');
 let t = 0;
 let graphes = [];
 let carte = null;
@@ -47,22 +50,23 @@ function duree(ms) {
   return `${ms / 1000} s`;
 }
 
-// Fond commun : bandes de coupure étiquetées, grille, axe du temps, curseurs.
-function graphe(parent, hauteur, haut, max, titre, avecAxe) {
-  const svg = el($(parent), 'svg', { height: hauteur });
-  const g = { svg, hauteur, largeur: svg.clientWidth };
+// Fond commun : bandes de coupure étiquetées, grille, axe du temps, curseurs. `sens` = [lien, sens]
+// limite les bandes à ce lien ; `null` les montre toutes.
+function graphe(parent, id, hauteur, haut, max, intervalles, titre, avecAxe, sens) {
+  const svg = el($(parent), 'svg', { id, height: hauteur });
+  const g = { svg, hauteur, sens, largeur: svg.clientWidth };
   const bas = hauteur - (avecAxe ? 16 : 4);
-  g.ordonnee = v => bas - (bas - haut) * v / max;
-  for (const bande of MX.bandes(trace.liens)) {
+  const graduations = MX.graduations(max, intervalles);
+  g.ordonnee = v => bas - (bas - haut) * v / graduations[graduations.length - 1];
+  for (const bande of MX.bandes(sens ? [trace.liens[sens[0]]] : trace.liens, trace.duree)) {
     const x = abscisse(g, bande.debut);
     const w = abscisse(g, bande.fin) - x;
     el(svg, 'rect', { class: 'bande', x, y: TITRE, width: w, height: bas - TITRE });
-    const long = `coupé : ${bande.noms.join(', ')}`;
-    const etiquette = w > 6.5 * long.length ? long : w > 40 ? 'coupé' : '';
+    const etiquette = MX.etiquette(bande.noms, w, sens !== null);
     el(svg, 'text', { class: 'secondaire', x: x + 3, y: TITRE + 10 }, etiquette);
   }
   if (titre) el(svg, 'text', { x: GAUCHE, y: 12 }, titre);
-  for (const v of [...new Set([0, Math.ceil(max / 2), max])]) {
+  for (const v of graduations) {
     const y = g.ordonnee(v);
     el(svg, 'line', { class: v ? 'grille' : 'axe', x1: GAUCHE, x2: g.largeur - DROITE, y1: y, y2: y });
     el(svg, 'text', { class: 'secondaire', x: GAUCHE - 4, y: y + 4, 'text-anchor': 'end' }, v);
@@ -102,20 +106,8 @@ function survoler(g, e) {
     x.survol.setAttribute('x2', abscisse(x, instant));
     x.survol.setAttribute('visibility', 'visible');
   }
-  const etat = MX.etatA(trace, instant);
-  const lignes = [MX.instant(instant)];
-  if (g.sens) {
-    const [l, s] = g.sens;
-    const v = etat.liens[l].sens[s];
-    lignes.push(`de ${MX.instant(etat.debut)} à ${MX.instant(etat.fin)}`,
-      `${v.octets} o envoyés`, `${v.perdues} perdues`, `${v.refusees} refusées`);
-  } else {
-    etat.noeuds.forEach((n, i) => lignes.push(`${trace.noms[i]} : ${n.manquantes} manquantes`));
-  }
-  const coupes = trace.liens.filter((_, i) => etat.liens[i].coupe).map(l => l.nom);
-  if (coupes.length) lignes.push(`coupé : ${coupes.join(', ')}`);
   const bulle = $('bulle');
-  bulle.textContent = lignes.join('\n');
+  bulle.textContent = MX.bulle(trace, instant, g.sens).join('\n');
   bulle.hidden = false;
   const droite = e.clientX + 14 + bulle.offsetWidth < innerWidth;
   bulle.style.left = `${droite ? e.clientX + 14 : e.clientX - 14 - bulle.offsetWidth}px`;
@@ -124,8 +116,9 @@ function survoler(g, e) {
 
 function courbes() {
   // Sans `...` : une longue trace dépasserait le nombre d'arguments permis.
-  const max = trace.manquantes.reduce((m, s) => s.v.reduce((x, v) => Math.max(x, v), m), 1);
-  const g = graphe('retard', 236, 34, max, null, true);
+  const max = trace.manquantes.reduce((m, s) =>
+    s.v.reduce((x, v, i) => (s.t[i] <= trace.duree ? Math.max(x, v) : x), m), 1);
+  const g = graphe('retard', 'graphe-retard', 236, 34, max, 4, null, true, null);
   const colonnes = Math.max(1, Math.floor(g.largeur - GAUCHE - DROITE));
   const fins = trace.manquantes.map((serie, n) => {
     const maxima = MX.regrouper(serie, 0, trace.duree, colonnes);
@@ -158,8 +151,8 @@ function barres() {
     const dernier = l === trace.liens.length - 1 && s === 1;
     const titre = `${lien.nom} : ${trace.noms[de]} → ${trace.noms[vers]} (octets)`;
     // De haut en bas : titre, coupures, trames perdues, trames refusées, octets.
-    const g = graphe('trafic', dernier ? 112 : 100, 52, max, titre, dernier);
-    g.sens = [l, s];
+    const g = graphe('trafic', `trafic-l${l}-s${s}`, dernier ? 112 : 100, 52, max, 2, titre,
+      dernier, [l, s]);
     let d = '';
     for (let i = 0; i < trace.nombre; i++) {
       const x = abscisse(g, i * trace.pas);
@@ -205,7 +198,7 @@ function dessinerCarte(positions) {
     const dy = (b.x - a.x) / n * 30 * rang;
     const trait = el(svg, 'line', { x1: a.x + dx, y1: a.y + dy, x2: b.x + dx, y2: b.y + dy });
     const milieu = { x: (a.x + b.x) / 2 + dx, y: (a.y + b.y) / 2 + dy };
-    const nom = el(svg, 'text', { class: 'halo', x: milieu.x, y: milieu.y - 8,
+    const nom = el(svg, 'text', { class: 'halo nom', x: milieu.x, y: milieu.y - 8,
       'text-anchor': 'middle' });
     const sens = [[lien.a, a, b], [lien.b, b, a]].map(([de, depuis, vers], s) => {
       // Au quart du lien, et plus loin sur un lien court pour ne pas couvrir le nom du nœud.
@@ -224,8 +217,8 @@ function dessinerCarte(positions) {
   const noeuds = trace.noms.map((nom, n) => {
     const { x, y } = points[n];
     el(svg, 'circle', { cx: x, cy: y, r: 13 }).style.fill = couleur(n);
-    el(svg, 'text', { class: 'halo', x, y: y + 27, 'text-anchor': 'middle' }, nom);
-    return el(svg, 'text', { class: 'halo secondaire', x, y: y + 40, 'text-anchor': 'middle' });
+    el(svg, 'text', { class: 'halo nom', x, y: y + 27, 'text-anchor': 'middle' }, nom);
+    return el(svg, 'text', { class: 'halo nom secondaire', x, y: y + 40, 'text-anchor': 'middle' });
   });
   // Les textes des liens passent au-dessus de tous les traits et flèches.
   liens.forEach(l => svg.append(l.nom, ...l.sens.map(s => s.texte)));
@@ -290,6 +283,8 @@ function aller(instant) {
 
 function partager() {
   adresse.set('t', t / 1000);
+  if ($('periode').value === 'accord') adresse.set('periode', 'accord');
+  else adresse.delete('periode');
   history.replaceState(null, '', `?${adresse}`);
 }
 
@@ -323,12 +318,26 @@ function dessiner() {
   aller(t);
 }
 
-function afficher(entete) {
-  $('contenu').hidden = false;
-  $('lecture').hidden = false;
+// Découpe la trace sur la période choisie et redessine : rien n'est redemandé au serveur.
+function appliquer() {
+  const fin = MX.finAccord(complete);
+  const accord = periode === 'accord' && fin !== null;
+  $('periode').disabled = fin === null;
+  $('periode').value = accord ? 'accord' : 'tout';
+  $('periode-note').textContent = fin === null ? 'pas d\'accord entre les nœuds : durée entière' : '';
+  trace = accord ? MX.vue(complete, fin) : complete;
   $('curseur').max = trace.duree;
   // Un dixième d'intervalle par flèche du clavier.
   $('curseur').step = Math.max(100, trace.pas / 10);
+  $('note-trafic').textContent = `Octets acceptés par la liaison par intervalle de ` +
+    `${duree(trace.pas)} (les trames perdues et refusées n'y sont pas). ` +
+    `Même échelle pour tous les liens.`;
+  dessiner();
+}
+
+function afficher(entete) {
+  $('contenu').hidden = false;
+  $('lecture').hidden = false;
   const r = trace.resultat;
   const oui = v => (v ? 'oui' : 'non');
   $('resume').textContent = `${entete.scenario}, graine ${entete.graine} — dernière réunion à ` +
@@ -336,9 +345,6 @@ function afficher(entete) {
     (r.t_converge_ms === null ? 'aucun accord' : `accord ${r.t_converge_ms / 1000} s après`) +
     ` ; journaux identiques : ${oui(r.identical_journals)} ; ` +
     `états identiques : ${oui(r.identical_states)}`;
-  $('note-trafic').textContent = `Octets acceptés par la liaison par intervalle de ` +
-    `${duree(trace.pas)} (les trames perdues et refusées n'y sont pas). ` +
-    `Même échelle pour tous les liens.`;
   const legende = $('legende');
   legende.replaceChildren();
   if (trace.noms.length > 1) {
@@ -349,7 +355,7 @@ function afficher(entete) {
   }
   tables();
   carte = null;
-  dessiner();
+  appliquer();
 }
 
 async function lancer() {
@@ -362,7 +368,8 @@ async function lancer() {
     const texte = await demander(
       `/trace?scenario=${encodeURIComponent(entete.scenario)}` +
       `&graine=${encodeURIComponent(entete.graine)}`);
-    trace = MX.lireTrace(texte);
+    complete = MX.lireTrace(texte);
+    trace = complete;
     afficher(entete);
     message('');
     document.body.dataset.etat = 'pret';
@@ -387,6 +394,12 @@ async function demarrer() {
   $('jouer').addEventListener('click', jouer);
   $('curseur').addEventListener('input', () => { pause(); aller(Number($('curseur').value)); });
   $('curseur').addEventListener('change', partager);
+  $('periode').addEventListener('change', () => {
+    periode = $('periode').value;
+    pause();
+    appliquer();
+    partager();
+  });
   addEventListener('resize', () => { if (trace) dessiner(); });
   try {
     for (const nom of JSON.parse(await demander('/scenarios'))) {

@@ -131,6 +131,87 @@ fn simultaneous_cuts_share_one_band_that_names_them_all() {
 }
 
 #[test]
+fn a_band_never_says_cut_without_telling_which_link() {
+    // Trop étroite pour les noms : rien, sauf sur un graphique dont le titre nomme le lien.
+    check(
+        "[[['r1-b', 'r1-c'], 400, false], [['r1-b', 'r1-c'], 70, false], [['r1-b'], 70, true], \
+         [['r1-b'], 30, true]].map(([noms, w, seul]) => MX.etiquette(noms, w, seul))",
+        "[\"coupé : r1-b, r1-c\",\"\",\"coupé\",\"\"]",
+    );
+}
+
+#[test]
+fn the_bubble_of_a_traffic_chart_names_only_the_cut_of_its_own_link() {
+    // Second lien `z`, jamais coupé, à côté de `a-b`.
+    let two = "MX.lireTrace(trace.replace('\"links\":[', \
+               '\"links\":[{\"name\":\"z\",\"a\":1,\"b\":0},').replace(/\"link\":0/g, '\"link\":1'))";
+    check(
+        &format!(
+            "[[0, 0], [1, 0], null].map(sens => MX.bulle({two}, 3000, sens) \
+             .filter(ligne => ligne.startsWith('coupé')))"
+        ),
+        "[[],[\"coupé : a-b\"],[\"coupé : a-b\"]]",
+    );
+}
+
+#[test]
+fn vertical_ticks_are_round_and_the_highest_holds_the_maximum() {
+    check(
+        "[0, 1, 3, 45, 17351, 360331].map(max => MX.graduations(max, 2))",
+        "[[0,1],[0,1],[0,2,4],[0,50],[0,10000,20000],[0,200000,400000]]",
+    );
+    check("MX.graduations(115, 4)", "[0,50,100,150]");
+}
+
+#[test]
+fn the_period_until_agreement_ends_a_little_after_it_on_a_round_step() {
+    // [réunion, t_converge] sur 10 s : accord à 6,1 s, aucun accord, marge au-delà de la durée,
+    // accord à la réunion même, scénario sans événement.
+    check(
+        "[[6000, 100], [6000, null], [9900, 50], [6000, 0], [0, 0]].map(([r, c]) => \
+         MX.finAccord({duree: 10000, resultat: {reunion_ms: r, t_converge_ms: c}}))",
+        "[6500,null,10000,6500,100]",
+    );
+}
+
+#[test]
+fn a_shorter_period_has_finer_intervals_without_the_later_events() {
+    // Jusqu'à 1 s en 10 intervalles : la trame de 999 ms et celles de 1 000 ms ferment la
+    // période ; le refus de 1 500 ms n'y est pas.
+    check(
+        "(() => { const v = MX.vue(MX.lireTrace(trace), 1000, 10); const e = MX.etatA(v, 1000); \
+         return [v.duree, v.pas, e.debut, e.fin, ...e.liens[0].sens.map(s => \
+         [s.octets, s.perdues, s.refusees]), v.liens[0].sens[0].octets.reduce((a, b) => a + b)]; })()",
+        "[1000,100,900,1000,[12,0,0],[0,1,0],22]",
+    );
+}
+
+#[test]
+fn the_last_column_of_a_step_curve_stops_at_the_end_of_the_period() {
+    check(
+        "MX.regrouper({t: [0, 30, 40, 50], v: [1, 2, 3, 9]}, 0, 40, 4)",
+        "[1,1,1,3]",
+    );
+}
+
+#[test]
+fn a_cut_still_open_at_the_end_of_the_period_stays_cut() {
+    // Coupure de 2 s à 6 s ; la période s'arrête à 4 s, puis à 6 s où le lien est rétabli.
+    check(
+        "[4000, 6000].map(fin => { const v = MX.vue(MX.lireTrace(trace), fin); \
+         return [MX.etatA(v, fin).liens[0].coupe, MX.bandes(v.liens, v.duree)]; })",
+        "[[true,[{\"debut\":2000,\"fin\":4000,\"noms\":[\"a-b\"]}]],\
+         [false,[{\"debut\":2000,\"fin\":6000,\"noms\":[\"a-b\"]}]]]",
+    );
+    // Jamais rétabli : coupé jusqu'au dernier instant de la trace entière.
+    check(
+        "(() => { const v = MX.lireTrace(trace.replace('\"type\":\"restore\"', '\"type\":\"tick\"')); \
+         return [MX.etatA(v, 10000).liens[0].coupe, MX.bandes(v.liens, v.duree)[0].fin]; })()",
+        "[true,10000]",
+    );
+}
+
+#[test]
 fn a_truncated_or_foreign_trace_is_refused() {
     check(
         "MX.lireTrace(trace.slice(0, trace.indexOf('{\"type\":\"result\"')))",

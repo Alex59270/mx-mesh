@@ -25,15 +25,18 @@ NDJSON, format décrit par la rustdoc de `mx_sim::scenario::trace`). Un seul cal
 
 ## Lire la page
 
-- L'adresse `/?scenario=<nom>&graine=<n>&t=<secondes>&theme=<clair|sombre>` ouvre directement un
-  instant et se partage.
+- L'adresse `/?scenario=<nom>&graine=<n>&t=<secondes>&periode=accord&theme=<clair|sombre>` ouvre
+  directement un instant et se partage. `periode` et `theme` sont facultatifs.
+- « Période » : toute la durée (défaut), ou jusqu'à l'accord, qui s'arrête un peu après
+  `reunion_ms + t_converge_ms` et refait les intervalles de trafic sur cette période. Sans accord
+  des nœuds, le choix est désactivé.
 - Carte : un lien coupé est en tirets et porte « coupé » ; les valeurs de trafic sont celles de
   l'intervalle écrit au-dessus, comme dans le tableau.
 - Courbes : opérations manquantes par nœud, puis octets acceptés par lien et par sens, avec les
-  trames perdues (✕) et refusées (▲). Les bandes grises sont les coupures. Cliquer place le
-  curseur ; survoler donne les valeurs.
-- Le temps couvre toute la durée du scénario, sans zoom : sur un scénario long dont l'activité
-  est au début, elle est tassée à gauche.
+  trames perdues (✕) et refusées (▲). Les bandes grises sont les coupures : toutes sur le
+  graphique du retard, celles de son seul lien sur un graphique de trafic. Une bande trop étroite
+  pour nommer son lien n'a pas d'étiquette : survoler la donne. Cliquer place le curseur ;
+  survoler donne les valeurs.
 
 ## Tester
 
