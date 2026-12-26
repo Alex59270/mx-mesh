@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use mx_core::NodeId;
 use mx_ports::{Destination, Frame, Transport, TransportError};
-use mx_transport_udp::{UdpTransport, MAX_PAYLOAD};
+use mx_transport_udp::{UdpTransport, DEFAULT_PAYLOAD};
 
 const A: NodeId = NodeId([0xaa; 32]);
 const B: NodeId = NodeId([0xbb; 32]);
@@ -105,7 +105,7 @@ fn a_datagram_from_another_source_is_ignored_and_counted() {
 #[test]
 fn a_frame_of_the_maximum_size_crosses_the_link_whole() {
     let (mut a, mut b) = pair();
-    for len in [0, MAX_PAYLOAD] {
+    for len in [0, DEFAULT_PAYLOAD] {
         let sent = frame(&vec![0x5a; len]);
         a.send(&Destination::Peer(B), sent.clone()).expect("envoi");
         assert_eq!(receive(&mut b), (A, sent));
@@ -115,7 +115,7 @@ fn a_frame_of_the_maximum_size_crosses_the_link_whole() {
 #[test]
 fn a_larger_frame_is_refused_with_its_size_and_the_maximum() {
     let (mut a, _b) = pair();
-    assert_eq!(MAX_PAYLOAD, 1_232);
+    assert_eq!(DEFAULT_PAYLOAD, 1_232);
     assert_eq!(
         a.send(&Destination::Peer(B), frame(&[0; 1_233])),
         Err(TransportError::FrameTooLarge {

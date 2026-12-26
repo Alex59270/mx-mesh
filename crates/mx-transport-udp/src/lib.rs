@@ -1,22 +1,28 @@
 //! [`Transport`] sur UDP : une instance et une socket par lien, synchrone et non bloquante.
 #![forbid(unsafe_code)]
 
+mod bucket;
+mod budget;
 mod datagrams;
 
 use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, UdpSocket};
 
-use mx_core::NodeId;
+use mx_core::{Millis, NodeId};
 use mx_ports::{Destination, Frame, Transport, TransportError};
 
+pub use bucket::{BitsPerSecond, ReleasedBytes};
+pub use budget::{
+    ip_udp_headers, mx_budget, BudgetTooSmall, LinkBudget, Mtu, Overhead, MIN_BUDGET,
+};
 pub use datagrams::{Datagrams, MemSocket};
 
 /// Plus grand datagramme qu'UDP sache porter : un tampon de cette taille ne tronque rien.
 const RECEIVE_BUFFER: usize = 65_535;
 
-/// Charge UDP la plus grande que le lien émet, en octets : le MTU minimal d'IPv6 (1 280 o) moins
-/// les en-têtes IPv6 et UDP.
-pub const MAX_PAYLOAD: usize = 1_232;
+/// Charge UDP d'un lien sans MTU déclaré, en octets : le MTU minimal d'IPv6 (1 280 o) moins les
+/// en-têtes IPv6 et UDP, sur les deux familles d'adresses.
+pub const DEFAULT_PAYLOAD: usize = 1_232;
 
 /// Lectures au plus par appel de `poll_recv`, pour qu'un flot d'intrus ne retienne pas l'appelant.
 pub const MAX_READS_PER_POLL: usize = 64;
@@ -49,7 +55,7 @@ fn is_port_closed_report(kind: ErrorKind) -> bool {
 /// Lien UDP vers un seul voisin, dont l'adresse et le [`NodeId`] sont fixés à la construction.
 ///
 /// La source d'un datagramme n'est pas authentifiée : une adresse se falsifie. Un datagramme du
-/// voisin plus long que [`MAX_PAYLOAD`] est rendu entier.
+/// voisin plus long que le budget du lien est rendu entier.
 ///
 /// [`Transport::send`] n'atteint que `Destination::Peer` du voisin ; toute autre destination,
 /// diffusion comprise, est `Unreachable`. `Ok` ne garantit ni le départ ni l'arrivée de la trame,
@@ -60,6 +66,8 @@ pub struct UdpTransport<S = UdpSocket> {
     remote: SocketAddr,
     neighbor: NodeId,
     buffer: Vec<u8>,
+    budget: LinkBudget,
+    bucket: Option<bucket::Bucket>,
     stats: LinkStats,
 }
 
@@ -69,6 +77,8 @@ impl<S: std::fmt::Debug> std::fmt::Debug for UdpTransport<S> {
             .field("datagrams", &self.datagrams)
             .field("remote", &self.remote)
             .field("neighbor", &self.neighbor)
+            .field("budget", &self.budget)
+            .field("bucket", &self.bucket)
             .field("stats", &self.stats)
             .finish_non_exhaustive()
     }
@@ -116,6 +126,8 @@ impl<S: Datagrams> UdpTransport<S> {
             remote,
             neighbor,
             buffer: vec![0; RECEIVE_BUFFER],
+            budget: LinkBudget(DEFAULT_PAYLOAD),
+            bucket: None,
             stats: LinkStats::default(),
         }
     }
@@ -123,6 +135,47 @@ impl<S: Datagrams> UdpTransport<S> {
     #[must_use]
     pub fn neighbor(&self) -> NodeId {
         self.neighbor
+    }
+
+    /// Déclare le MTU du lien, à l'ouverture : le budget devient ce MTU moins les en-têtes IP et
+    /// UDP vers `remote`.
+    ///
+    /// # Errors
+    /// [`BudgetTooSmall`] si ce budget est inférieur à [`MIN_BUDGET`] ; le lien est alors
+    /// détruit, et sa socket fermée.
+    pub fn with_mtu(mut self, mtu: Mtu) -> Result<Self, BudgetTooSmall> {
+        let headers = ip_udp_headers(self.remote.ip());
+        self.budget = mx_budget(mtu, headers, Overhead(0))?;
+        Ok(self)
+    }
+
+    /// Déclare le débit du lien, à l'ouverture : [`UdpTransport::release`] rend alors les octets
+    /// à ce rythme. À appeler avant le premier envoi.
+    #[must_use]
+    pub fn with_rate(mut self, rate: BitsPerSecond) -> Self {
+        self.bucket = Some(bucket::Bucket::new(rate));
+        self
+    }
+
+    /// Octets de trames que le débit déclaré a écoulés depuis l'appel précédent, à passer au
+    /// moteur par `Event::LinkReady` ; toujours zéro sans débit déclaré.
+    ///
+    /// Compte toute trame remise à [`Transport::send`], perdue ou refusée comprise : ce n'est
+    /// pas la preuve qu'elle est partie. `now` est un temps monotone ; un temps qui recule ne
+    /// rend rien. Une trame remise après l'appel qui a rendu les derniers octets s'écoule depuis
+    /// cet appel-là ; après un appel sur un lien au repos, depuis l'appel suivant. Appeler à
+    /// chaque tour de boucle, file vide comprise, et après les envois : sinon un long silence
+    /// compte comme du temps d'émission et les octets reviennent d'un coup.
+    pub fn release(&mut self, now: Millis) -> ReleasedBytes {
+        self.bucket
+            .as_mut()
+            .map_or(ReleasedBytes(0), |bucket| bucket.drain(now))
+    }
+
+    /// Taille maximale d'une trame émise, à passer au moteur comme budget de ce lien.
+    #[must_use]
+    pub fn budget(&self) -> LinkBudget {
+        self.budget
     }
 
     #[must_use]
@@ -152,15 +205,16 @@ impl<S: Datagrams> UdpTransport<S> {
 
 impl<S: Datagrams> Transport for UdpTransport<S> {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        if let Some(bucket) = &mut self.bucket {
+            bucket.fill(frame.bytes.len());
+        }
         if *to != Destination::Peer(self.neighbor) {
             return Err(TransportError::Unreachable);
         }
         let len = frame.bytes.len();
-        if len > MAX_PAYLOAD {
-            return Err(TransportError::FrameTooLarge {
-                len,
-                max: MAX_PAYLOAD,
-            });
+        let max = self.budget.0;
+        if len > max {
+            return Err(TransportError::FrameTooLarge { len, max });
         }
         let mut sent = self.datagrams.send_to(&frame.bytes, self.remote);
         if matches!(&sent, Err(error) if is_port_closed_report(error.kind())) {

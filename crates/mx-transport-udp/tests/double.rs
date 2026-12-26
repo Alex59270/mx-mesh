@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 
 use mx_core::NodeId;
 use mx_ports::{Destination, Frame, Transport, TransportError};
-use mx_transport_udp::{MemSocket, UdpTransport, MAX_PAYLOAD, MAX_READS_PER_POLL};
+use mx_transport_udp::{MemSocket, UdpTransport, DEFAULT_PAYLOAD, MAX_READS_PER_POLL};
 
 const A: NodeId = NodeId([0xaa; 32]);
 const B: NodeId = NodeId([0xbb; 32]);
@@ -65,7 +65,7 @@ fn an_ipv4_mapped_source_is_the_neighbor() {
 #[test]
 fn a_datagram_of_the_neighbor_longer_than_the_maximum_is_returned_whole() {
     let mut a = link();
-    let long = vec![3; MAX_PAYLOAD + 1];
+    let long = vec![3; DEFAULT_PAYLOAD + 1];
     a.datagrams_mut().deliver(address("192.0.2.2:47000"), &long);
     assert_eq!(a.neighbor(), B);
     assert_eq!(a.poll_recv(), Some((B, Frame { bytes: long })));
