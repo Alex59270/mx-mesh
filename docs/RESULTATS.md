@@ -2326,6 +2326,9 @@ done; done
 
 ## Tranche 6a : chiffre clé n° 2, grille sur `Reconciler` pur (D-056, D-181, D-188, #394, #373)
 
+**Chiffres de `Range` périmés depuis #404** : voir la section « Tranche 6b : découpage, listes et
+étendue de `mx-sync` ».
+
 Partie « grille » du chiffre clé n° 2 : `Range` contre `NaiveHeads` et `NaiveIds` sur deux journaux
 en mémoire, sans réseau ni perte. La mesure sous perte dans le moteur (`mx-sim`, 10k) et les
 compteurs d'énergie sont dans la section suivante. **La grille a été rejouée en entier pour #373**
@@ -2626,6 +2629,9 @@ commande `mesures-seances.sh` ci-dessus.
 Mémoire : pic de 2,2 Go à 1M.
 
 ## Tranche 6a : chiffre clé n° 2 sous perte, dans le moteur (D-056, D-181, D-188, D-190, D-192, #373)
+
+**Chiffres de `Range` périmés depuis #404** : voir la section « Tranche 6b : découpage, listes et
+étendue de `mx-sync` ».
 
 Le chiffre clé n° 2 mesuré dans le moteur réel (`mx-sim`, vrais `Engine`, vrais messages, liens
 à 9,6 kbit/s avec perte) : `Range` contre `NaiveHeads` sur 10 000 opérations déjà présentes des
@@ -3892,6 +3898,28 @@ plus par priorité, au lieu de 64. Aucun octet du format ne change.
   de moins.
 - **S1** converge plus tôt, **S2 à 12 graines** aussi ; leurs maxima ne montent pas sauf S2 à 300
   graines (1 537 à 1 590 s).
+- **Une trame perdue peut emporter des demandes d'opérations.** La réponse, plus courte, laisse
+  dans la trame composite la place d'une demande de parents : les opérations demandées attendent
+  alors la période suivante.
+
+### Deux garanties de test changées (`mx-engine`, `tests/engine/reconcile.rs`)
+
+- **Sans perte**, sur 21 opérations en deux chaînes : 56 à 64 trames livrées, dont 14 de
+  réconciliation dans les deux cas. Les éléments « opération » passent de 40 à 43 et les demandes
+  de parents de 8 à 15 : un chaînon demandé arrive après ses descendants, qui attendent et font
+  redemander leurs parents. Sur 21 entités distinctes, sans chaîne : 55 à 57 trames.
+  `mx-sync` ne connaît pas les parents ; aucun réglage simple n'y évite ces envois.
+- **Une trame perdue** : la session finit toujours sans période supplémentaire, mais les
+  opérations que cette trame portait ou demandait peuvent manquer jusqu'à la suivante. Avant,
+  tout était là à la fin de la session. Avec le renvoi de requête neutralisé, le test échoue
+  (77 à 105 opérations manquantes hors de la trame perdue).
+
+### Chiffres de `Range` périmés ailleurs dans ce fichier
+
+Les colonnes `Range` et les rapports contre `NaiveHeads` des deux sections « Tranche 6a : chiffre
+clé n° 2 » (grille et sous perte) décrivent `Range` avant ce changement. Ils ne sont pas rejoués.
+`NaiveHeads` et `NaiveIds` ne changent pas ; la colonne `base` ci-dessous reprend la grille de
+6a à 200 et 1 200 o.
 
 ### Plafond de liste
 
@@ -4041,6 +4069,17 @@ Forme moyenne. `base` est `637a3b6` ; les autres colonnes sont le code final ave
 
 La médiane de S2 sur 12 graines (647 s) et sur les graines 13 à 60 (371 s) diffèrent de moitié à
 code égal : lire la ligne à 300 graines.
+
+Après la fusion de `main` (#453 change le moteur), 12 graines, `origin/main` (`3a1b02b`) contre
+cette branche, `Range` au plafond de travail du fichier :
+
+| scénario | `t_converge` médian (s) | maximum (s) | octets émis médians |
+|---|---|---|---|
+| S1 | 215 / 200 | 240 / 218 | 177 591 / 162 599 |
+| S2 | 575 / 483 | 938 / 795 | 544 262 / 461 592 |
+
+Les 12 graines convergent des deux côtés. Les autres lignes du tableau précédent datent d'avant la
+fusion.
 
 ### Variantes essayées puis écartées (S1 sur 12 graines, `t_converge` médian)
 
