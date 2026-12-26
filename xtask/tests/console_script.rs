@@ -484,6 +484,23 @@ fn un_arret_demande_au_script_arrete_aussi_le_serveur() {
 }
 
 #[test]
+fn un_script_tue_seul_arrete_le_serveur_distant_et_le_tunnel() {
+    let bench = Bench::new("tue");
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    let server = read(&bench.0, "etat/serveur");
+    let tunnel = read(&bench.0, "etat/tunnel");
+    // Le script seul, pas son groupe. Le délai du banc (120 s) exclut un arrêt par silence.
+    assert!(shell(&bench.0, "kill -KILL $(cat etat/script)"));
+    assert_eq!(run.end().0, 137);
+    let killed = Instant::now();
+    run.wait_for("arrêt du serveur et du tunnel", || {
+        !bench.alive(&server) && !bench.alive(&tunnel)
+    });
+    assert!(killed.elapsed() < Duration::from_secs(60));
+}
+
+#[test]
 fn une_copie_modifiee_n_est_pas_touchee() {
     let bench = Bench::new("modifiee");
     let copy = bench.0.join(COPY);

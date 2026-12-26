@@ -84,10 +84,17 @@ remote=$(sed "s/'/'\\\\''/g" "$(dirname "$0")/console-distant.sh")
 : >"$work/alive"
 # La redirection d'une commande en arrière-plan peut suivre la première lecture : créer avant.
 : >"$work/address"
-while [ -e "$work/alive" ]; do
-    echo || break
-    sleep 1
-done 2>/dev/null |
+# `$$` reste le PID du script dans ce sous-shell : tué sans `cleanup`, les signes cessent aussi.
+{
+    while [ -e "$work/alive" ] && kill -0 $$; do
+        echo || break
+        sleep 1
+    done
+    if ! kill -0 $$; then
+        [ ! -s "$work/tunnel" ] || kill "$(cat "$work/tunnel")"
+        rm -rf "$work"
+    fi
+} 2>/dev/null |
     ssh "$@" -o ClearAllForwardings=yes "$host" \
         "bash -c '$remote' console-distant '$branch' $delay" >"$work/address" &
 session=$!
@@ -102,6 +109,7 @@ done
 
 ssh "$@" -n -N -o ExitOnForwardFailure=yes -L "127.0.0.1:$port:127.0.0.1:$far" "$host" &
 tunnel=$!
+echo "$tunnel" >"$work/tunnel"
 i=0
 until probe; do
     kill -0 "$session" 2>/dev/null || lost
