@@ -780,7 +780,7 @@ fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() 
 }
 
 #[test]
-fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count() {
+fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_one_answer_each() {
     let author = signer(REFERENCE_SEED);
     let peer = signer(PEER_SEED);
     let registry = || registry_enrolling(&[author.public_key(), peer.public_key()]);
@@ -858,11 +858,9 @@ fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_a_bounded_count(
         to_a.is_empty() && to_b.is_empty(),
         "l'échange d'empreintes doit s'arrêter sans boucle infinie"
     );
-    assert!(replies_b > 0, "B doit avoir répondu au moins une fois");
-    assert_eq!(replies_b, 8);
-    assert_eq!(replies_a, 8);
+    assert_eq!((replies_b, replies_a), (1, 1));
 
-    // Après LinkDown + LinkUp, le plafond est réinitialisé.
+    // Après LinkDown + LinkUp, la réponse est de nouveau disponible.
     b.handle(Event::LinkDown { link: LINK }).expect("LinkDown");
     let b_reup = b
         .handle(Event::LinkUp {

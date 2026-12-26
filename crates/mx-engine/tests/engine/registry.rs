@@ -408,6 +408,8 @@ fn more_than_three_concurrent_writes_on_a_registry_entity_never_fold_heads_and_c
         let mut admin = administrator();
         let mut peer = administrator();
         open_link(&mut admin, LinkId(1));
+        // Les enrôlements relayés prendraient le crédit, faute de `LinkReady`.
+        admin.set_link_credit_frames(LinkId(1), None);
 
         for offset in 0..head_count {
             let concurrent = enrolment_op(&newcomer_key(), (REFERENCE_MS << 16) + offset);

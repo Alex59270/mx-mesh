@@ -1835,7 +1835,8 @@ fn without_gap_or_loss_the_exchange_costs_no_frame_more_than_before() {
 
     assert_eq!(ids(&a), ids(&b));
     assert_eq!((gap.sync_frames, gap.delivered), (14, 56), "avec écart");
-    assert_eq!(equal, vec![(8, 8); 3], "sans écart, par période");
+    // Par sens et par période, en plus de la réconciliation : une empreinte `05` et une réponse.
+    assert_eq!(equal, vec![(8, 12); 3], "sans écart, par période");
 }
 
 #[test]

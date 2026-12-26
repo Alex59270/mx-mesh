@@ -3731,3 +3731,30 @@ exécutions de 9 passes.
   égaux : leurs égaux sont des valeurs identiques (identifiants, préfixes, noms courts, clés,
   écarts d'horloge), et `topo_sort_ops` ne voit sous une même clé `(hlc, id)` que des copies de la
   même entrée du magasin.
+
+## Propagation de `_mx` sur liens stables : relais et empreinte `05` périodique (#453, D-195, 2026-12-26)
+
+Avant : `d3eb567`. Après : #453. Temps simulé (`mx-sim`), donc reproductible par graine. Délai
+d'une révocation écrite au bout d'une chaîne de 4 nœuds (3 sauts), liens à 50 ms, `sync_period`
+30 s, 200 graines ; octets au repos sur un lien, 40 périodes, registres égaux.
+
+| métrique | avant | après |
+|---|---:|---:|
+| repos sans réconciliation (o par sens et par période) | 0 | 70 |
+| repos avec réconciliation (o par sens et par période) | 29 | 99 |
+| 3 sauts sans perte : graines atteintes en 1 h | 0/200 | 200/200 |
+| 3 sauts sans perte : délai p50 / p99 (ms) | jamais | 150 / 150 |
+| 3 sauts à 30 % de perte : graines atteintes en 1 h | 0/200 | 200/200 |
+| 3 sauts à 30 % de perte : délai p50 / p99 / max (ms) | jamais | 20 720 / 462 564 / 660 550 |
+| S1 (12 graines) : convergés, `t_converge` p50 / p99 (s) | 12/12, 212 / 222 | 12/12, 221 / 225 |
+| S1 : octets émis p50 | 157 245 | 188 954 |
+| S2 (60 graines) : convergés, `t_converge` p50 / p99 (s) | 60/60, 475 / 1 187 | 60/60, 407 / 852 |
+| S2 : octets émis p50 | 464 749 | 568 656 |
+
+Les octets de S1 et S2 couvrent toute la durée du scénario : l'empreinte au repos s'y ajoute à
+chaque période (70 o par sens et par lien). La queue à 30 % de perte vient de l'espacement des
+envois (`docs/LIMITES.md` L-31).
+
+```sh
+cargo run --release -p mx-sim --example mesures_propagation_mx
+```
