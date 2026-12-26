@@ -335,3 +335,119 @@ fn custody_scenario_is_reproducible_by_seed() {
     assert_eq!(first.lost, second.lost);
     assert_eq!(first.trace_len, second.trace_len);
 }
+
+#[test]
+fn degraded_link_s2_with_active_custody_k2_converges_and_secures_state() {
+    const S2_CUSTODY: &str = include_str!("../scenarios/S2-garde-k2-9k6-burst.toml");
+    let scenario = mx_sim::scenario::Scenario::parse(S2_CUSTODY)
+        .expect("scénario garde k=2 valide")
+        .with_tail(Millis(10_000));
+    let run = scenario.run(1).expect("exécution scénario garde k=2");
+    assert!(
+        run.outcome.converged(),
+        "convergence attendue sur lien 9,6 kbit/s + rafales 30 %"
+    );
+    assert!(run.outcome.t_converge.is_some());
+
+    let custody_ack_bytes: u64 = (0..scenario.node_count())
+        .filter_map(|index| run.simulation.metrics(index))
+        .map(|snap| snap.node().bytes(mx_metrics::Category::CustodyAck))
+        .sum();
+    assert!(
+        custody_ack_bytes > 0,
+        "la garde k=2 doit émettre des accusés de garde"
+    );
+
+    let secured_count = run
+        .simulation
+        .trace()
+        .iter()
+        .filter(|entry| matches!(entry, TraceEntry::Secured { .. }))
+        .count();
+    assert!(
+        secured_count > 0,
+        "des opérations state doivent atteindre Secured"
+    );
+
+    // Validation des erreurs de parsing de la section [custody].
+    let bad_guardian = S2_CUSTODY.replace(
+        "guardians = [\"relais\", \"a\", \"c\"]",
+        "guardians = [\"relais\", \"inconnu\"]",
+    );
+    assert!(mx_sim::scenario::Scenario::parse(&bad_guardian).is_err());
+
+    let dup_guardian = S2_CUSTODY.replace(
+        "guardians = [\"relais\", \"a\", \"c\"]",
+        "guardians = [\"relais\", \"a\", \"a\"]",
+    );
+    assert!(mx_sim::scenario::Scenario::parse(&dup_guardian).is_err());
+
+    let zero_retransmit =
+        S2_CUSTODY.replace("retransmit_after_ms = 5_000", "retransmit_after_ms = 0");
+    assert!(mx_sim::scenario::Scenario::parse(&zero_retransmit).is_err());
+}
+
+#[test]
+#[ignore = "mesure de référence pour docs/RESULTATS.md"]
+fn measure_degraded_link_s2_custody_k2_vs_k0() {
+    const S2_CUSTODY: &str = include_str!("../scenarios/S2-garde-k2-9k6-burst.toml");
+    let s2_no_custody = S2_CUSTODY.replace(
+        "[custody]\nguardians = [\"relais\", \"a\", \"c\"]\nk = 2\nretransmit_after_ms = 5_000\nretransmit_max_ms = 60_000\n",
+        "",
+    );
+    let with_k2 = mx_sim::scenario::Scenario::parse(S2_CUSTODY)
+        .expect("scénario k=2")
+        .with_tail(Millis(10_000));
+    let with_k0 = mx_sim::scenario::Scenario::parse(&s2_no_custody)
+        .expect("scénario k=0")
+        .with_tail(Millis(10_000));
+
+    let measure = |scenario: &mx_sim::scenario::Scenario, label: &str| {
+        for &seed in scenario.seeds() {
+            let run = scenario.run(seed).expect("exécution");
+            assert!(run.outcome.converged(), "{label} graine {seed}");
+            let t_conv = run.outcome.t_converge.map_or(0, |m| m.0);
+            let duplicates = run
+                .simulation
+                .trace()
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        entry,
+                        TraceEntry::Ingested {
+                            ingestion: Ingestion::AlreadyPresent(_),
+                            ..
+                        }
+                    )
+                })
+                .count();
+            let secured = run
+                .simulation
+                .trace()
+                .iter()
+                .filter(|entry| matches!(entry, TraceEntry::Secured { .. }))
+                .count();
+            let mut tx_bytes = 0_u64;
+            let mut ack_bytes = 0_u64;
+            let mut retransmits = 0_u64;
+            for index in 0..scenario.node_count() {
+                if let Some(snap) = run.simulation.metrics(index) {
+                    tx_bytes = tx_bytes.saturating_add(snap.energy().bytes_tx);
+                    ack_bytes = ack_bytes
+                        .saturating_add(snap.node().bytes(mx_metrics::Category::CustodyAck));
+                    retransmits = retransmits.saturating_add(snap.custody_retransmits());
+                }
+            }
+            let ack_pct = if tx_bytes > 0 {
+                (ack_bytes as f64) * 100.0 / (tx_bytes as f64)
+            } else {
+                0.0
+            };
+            println!(
+                "{label} seed={seed} t_converge_ms={t_conv} duplicates={duplicates} tx_bytes={tx_bytes} ack_bytes={ack_bytes} ack_pct={ack_pct:.2} retransmits={retransmits} secured={secured}"
+            );
+        }
+    };
+    measure(&with_k0, "k0");
+    measure(&with_k2, "k2");
+}

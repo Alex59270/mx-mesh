@@ -1689,3 +1689,91 @@ proptest::proptest! {
         proptest::prop_assert_eq!(permuted, baseline);
     }
 }
+
+#[test]
+fn expired_guardian_is_excluded_from_retransmissions_and_updates_k_unreachable() {
+    let expiry_ms = NOW.0 + 10_000;
+    let expiry_hlc = expiry_ms << 16;
+    let mut registry = registry_enrolling_seeds(&[AUTHOR_SEED, G2_SEED]);
+    let admin = signer(ADMIN_SEED);
+    let g1_enrol = crate::support::enrolment_op_with_expiry(&key(G1_SEED), 1_000, expiry_hlc);
+    registry
+        .admit(&open(seal(&g1_enrol, &admin).expect("scellée")).expect("ouverte"))
+        .expect("enrôlement expirant admis");
+
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 4_000, 7),
+        registry,
+        config,
+    );
+    for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED)] {
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
+        register_peer(&mut engine, link, seed);
+    }
+
+    assert!(
+        !engine.is_k_unreachable(),
+        "avant expiration : G1 et G2 valides"
+    );
+    let id = write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+
+    // Avant expiration : les deux gardiens reçoivent la réémission.
+    let before = tick_at(&mut engine, UnixMillis(NOW.0 + 2_000));
+    let links_before: Vec<LinkId> = sent_operations(&engine, &before, &[STATE])
+        .into_iter()
+        .map(|(link, _, _)| link)
+        .collect();
+    assert!(
+        links_before.contains(&LINK),
+        "G1 encore valide avant expiration"
+    );
+    assert!(links_before.contains(&LINK2), "G2 valide");
+    assert!(!engine.is_k_unreachable());
+
+    // Après expiration de G1 : G1 exclu des réémissions et k = 2 devient inatteignable.
+    let after = tick_at(&mut engine, UnixMillis(expiry_ms + 5_000));
+    assert!(
+        engine.is_k_unreachable(),
+        "G1 expiré : il ne reste que G2 pour k = 2"
+    );
+    let links_after: Vec<LinkId> = sent_operations(&engine, &after, &[STATE])
+        .into_iter()
+        .map(|(link, _, _)| link)
+        .collect();
+    assert!(
+        !links_after.contains(&LINK),
+        "G1 expiré ne doit plus recevoir de réémissions"
+    );
+    assert!(links_after.contains(&LINK2), "G2 reçoit toujours");
+
+    // Renouvellement de G1 sans expiration : k redevient atteignable et G1 est réinclus.
+    let renew = enrolment_op(&key(G1_SEED), (expiry_ms + 5_001) << 16);
+    let renew_frame = encode_envelope_frame(&sealed(&renew, ADMIN_SEED), 400).expect("tient");
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(key(G1_SEED).0),
+            frame: renew_frame,
+            now: host(UnixMillis(expiry_ms + 5_001)),
+        })
+        .expect("réception renouvellement");
+    assert!(
+        !engine.is_k_unreachable(),
+        "après renouvellement de G1, k = 2 est de nouveau atteignable"
+    );
+    let resumed = tick_at(&mut engine, UnixMillis(expiry_ms + 10_000));
+    let links_resumed: Vec<LinkId> = sent_operations(&engine, &resumed, &[STATE])
+        .into_iter()
+        .map(|(link, _, _)| link)
+        .collect();
+    assert!(
+        links_resumed.contains(&LINK),
+        "G1 renouvelé reçoit de nouveau les réémissions"
+    );
+    assert!(links_resumed.contains(&LINK2));
+    assert!(!engine.is_secured(&id));
+}

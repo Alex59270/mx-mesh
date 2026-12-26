@@ -699,6 +699,12 @@ pub trait CustodyPolicy {
     fn is_k_unreachable(&self) -> bool {
         false
     }
+
+    /// Signale si `guardian` est expiré (au-delà de son `expires_at`) ou redevenu valide
+    /// (renouvellement d'enrôlement) : un gardien expiré est exclu de [`Self::pending_guardians`]
+    /// et ne compte plus pour l'atteignabilité de `k`, sans invalider ses accusés antérieurs.
+    /// Sans effet par défaut.
+    fn set_guardian_expired(&mut self, _guardian: &NodeId, _expired: bool) {}
 }
 
 /// Réconciliation d'ensembles avec un pair après une partition.

@@ -26,6 +26,7 @@ pub(super) struct RawScenario {
     pub(super) fail_closed: bool,
     #[serde(default)]
     pub(super) engine: RawEngine,
+    pub(super) custody: Option<RawCustody>,
     pub(super) nodes: Vec<RawNode>,
     #[serde(default)]
     pub(super) links: Vec<RawLink>,
@@ -41,6 +42,15 @@ pub(super) struct RawEngine {
     pub(super) sync_period_max_ms: Option<u64>,
     pub(super) sync_messages_per_tick: Option<usize>,
     pub(super) frame_budget_o: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RawCustody {
+    pub(super) guardians: Vec<String>,
+    pub(super) k: u32,
+    pub(super) retransmit_after_ms: Option<u64>,
+    pub(super) retransmit_max_ms: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
