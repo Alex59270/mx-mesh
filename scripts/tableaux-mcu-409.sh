@@ -54,13 +54,16 @@ function hors(k, b, n,    hi, lo) {
     key = cas SUBSEP b
     if (!(key in seen)) { seen[key] = 1; order[++nk] = key; kcas[nk] = cas; kb[nk] = b }
     worst = -1
+    somme = 0
     next
 }
 /^EVENT / {
     idx = field($0, "index") + 0
     ins = field($0, "insns") + 0
     r = field($0, "rebuilds") + 0
-    if (idx == 0) { add("trame_recon", r); next }
+    # La somme des événements exclut l\047écriture des lignes EVENT, que compte le total du firmware.
+    if (idx == 0) { add("trame_recon", r); somme = ins; next }
+    somme += ins
     np++
     pk[np] = key; pidx[np] = idx; pt[np] = ins; pr[np] = r; pm[np] = dims[2] + 0
     ph[np] = hors(idx, b, dims[1] + 0)
@@ -79,7 +82,7 @@ function hors(k, b, n,    hi, lo) {
     add("tick", field($0, "emu_revoke_tick_worst_insns"))
     add("evt", field($0, "emu_revoke_worst_insns"))
     add("trame", field($0, "emu_revoke_frame_insns"))
-    add("total", field($0, "emu_revoke_total_insns"))
+    add("total", somme ? somme : field($0, "emu_revoke_total_insns"))
     add("attente", field($0, "recalc_ticks"))
     add("recalc", field($0, "m_recalc"))
     add("pic", field($0, "m_pic"))
@@ -175,7 +178,7 @@ END {
         key = order[i]
         printf "| `%s` | %d | %d%s | %s | %s | %s |\n", kcas[i], kb[i], ok[key], fail[key] == "" ? "" : " (échec :" fail[key] ")", span(m[key, "recalc"]), span(m[key, "pic"]), span(m[key, "pile"])
     }
-    if (np) {
+    if (np >= 20) {
         fit(3, "Modèle A : fixe + r x (entité + M x opération)")
         fit(4, "Modèle B : modèle A + h x surcoût hors cache")
     }
