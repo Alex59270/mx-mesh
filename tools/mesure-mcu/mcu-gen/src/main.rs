@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mcu_gen::corpus::generate_corpus;
-use mcu_gen::elf::parse_elf32_sizes;
+use mcu_gen::elf::{parse_elf32_reglages, parse_elf32_sizes};
 
 const DEFAULT_RAM_ORIGIN: u64 = 0x2000_0000;
 const DEFAULT_RAM_SIZE: u64 = 0x4_0000; // 256 Ko (nRF52840)
@@ -113,14 +113,53 @@ fn run_elf_size(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_elf_reglages(args: &[String]) -> Result<(), String> {
+    let mut elf: Option<PathBuf> = None;
+    let mut sans = String::new();
+    let mut idx = 0;
+    while idx < args.len() {
+        let flag = args[idx].as_str();
+        let val = args
+            .get(idx + 1)
+            .ok_or_else(|| format!("valeur manquante pour {flag}"))?;
+        match flag {
+            "--elf" => elf = Some(PathBuf::from(val)),
+            "--sans" => sans.clone_from(val),
+            other => return Err(format!("option inconnue : {other}")),
+        }
+        idx += 2;
+    }
+    let (mut sha2_compact, mut icf) = (true, true);
+    for reglage in sans.split(',').filter(|r| !r.is_empty()) {
+        match reglage {
+            "sha2" => sha2_compact = false,
+            "icf" => icf = false,
+            other => return Err(format!("réglage inconnu : {other}")),
+        }
+    }
+    let elf = elf.ok_or("option --elf requise")?;
+    let bytes = fs::read(&elf).map_err(|e| format!("lecture {} : {e}", elf.display()))?;
+    let reglages =
+        parse_elf32_reglages(&bytes).map_err(|e| format!("analyse ELF {} : {e}", elf.display()))?;
+    reglages.verifier(sha2_compact, icf)?;
+    println!(
+        "elf_reglages sha2_compact={sha2_compact} icf={icf} sha512_compress_bytes={} fonctions_fusionnees={}",
+        reglages.sha512_compress_bytes.unwrap_or_default(),
+        reglages.fonctions_fusionnees,
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("gen-corpus") => run_gen_corpus(&args[1..]),
         Some("elf-size") => run_elf_size(&args[1..]),
+        Some("elf-reglages") => run_elf_reglages(&args[1..]),
         _ => Err(
             "usage : mcu-gen gen-corpus --entities <E> --ops <O> [--seed <S>] --out <PATH>\n        \
-             mcu-gen elf-size --elf <PATH> [--ram-origin <HEX>] [--ram-size <HEX>]"
+             mcu-gen elf-size --elf <PATH> [--ram-origin <HEX>] [--ram-size <HEX>]\n        \
+             mcu-gen elf-reglages --elf <PATH> [--sans sha2,icf]"
                 .to_owned(),
         ),
     };
