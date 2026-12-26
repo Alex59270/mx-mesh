@@ -741,7 +741,7 @@ fn evicted_entity_noop_revocation_and_second_total_revocation_emit_no_spurious_a
 fn after_a_restart_an_ineffective_revocation_republishes_unchanged_entities() {
     // (capacité, entités au journal, `Publish` à la 2e révocation sans effet)
     for (capacity, count, second_count) in [
-        (None, 3, 3),
+        (None, 3, 0),
         (Some(8), 3, 0),
         (Some(1), 4, 0),
         (Some(1), 5, 5),
@@ -798,4 +798,77 @@ fn after_a_restart_an_ineffective_revocation_republishes_unchanged_entities() {
             "cap={capacity:?}, n={count}"
         );
     }
+}
+
+#[test]
+fn an_unbounded_cache_still_emits_real_changes_after_an_ineffective_revocation() {
+    let admin1 = signer(ADMIN_SEED).public_key();
+    let admin2 = signer(ADMIN2_SEED).public_key();
+    let writer = signer(REFERENCE_SEED).public_key();
+    let mut registry = Registry::new("t1", [admin1, admin2]).expect("théâtre valide");
+    registry
+        .admit(&verified(
+            &enrolment_op_by(ADMIN_SEED, &writer, 1_000),
+            ADMIN_SEED,
+        ))
+        .expect("enrôlement writer");
+
+    let mut store = MemStore::new();
+    let op = state_at(
+        REFERENCE_SEED,
+        REGISTER,
+        REFERENCE_HLC + 100,
+        Vec::new(),
+        b"v1".to_vec(),
+    );
+    store
+        .insert(verified(&op, REFERENCE_SEED))
+        .expect("insertion");
+    let mut engine = Engine::with_access(
+        store,
+        signer([0x09; 32]),
+        registry,
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let mut receive = |op: &mx_core::Operation| {
+        let frame = encode_envelope_frame(&sealed(op, ADMIN2_SEED), 400).expect("tient");
+        engine
+            .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
+                from: LinkId(7),
+                frame,
+                now: host(NOW),
+            })
+            .expect("réception")
+            .actions
+    };
+    let publish = vec![Action::Publish(EntityUpdate {
+        entity: name(REGISTER),
+        hlc: Hlc::from_raw(REFERENCE_HLC + 100),
+        value: b"v1".to_vec(),
+    })];
+
+    let noop = |horizon: u64, hlc: u64| {
+        revocation_op_by(
+            ADMIN2_SEED,
+            &writer,
+            REFERENCE_HLC + horizon,
+            hlc,
+            Vec::new(),
+        )
+    };
+    assert_eq!(receive(&noop(500, 2_000)), publish);
+    assert_eq!(receive(&noop(400, 2_001)), Vec::new());
+
+    let revoke_admin1 = revocation_op_by(ADMIN2_SEED, &admin1, 0, 2_002, Vec::new());
+    assert_eq!(
+        receive(&revoke_admin1),
+        vec![Action::Retract(name(REGISTER))]
+    );
+    assert_eq!(
+        receive(&enrolment_op_by(ADMIN2_SEED, &writer, 2_003)),
+        publish
+    );
 }

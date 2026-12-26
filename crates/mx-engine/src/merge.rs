@@ -42,18 +42,19 @@ pub(crate) struct Merged {
     awaiting: BTreeMap<PublicKey, RecalcCursor>,
 }
 
-/// Empreinte compacte du dernier snapshot connu d'une entité évincée du cache LRU, pour éviter
-/// les `Publish`/`Retract` parasites lors d'un recalcul hors cache.
+/// Empreinte compacte du dernier snapshot connu d'une entité hors cache, pour éviter les
+/// `Publish`/`Retract` parasites à son prochain recalcul.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SnapshotDigest {
     hlc: Hlc,
     value_hash: u64,
 }
 
-/// Empreinte d'une entité évincée et instant de sa dernière mise à jour, pour borner
-/// `evicted_digests` en LRU à `4 × capacity`. Sans empreinte, le recalcul d'une entité hors cache
-/// émet un `Publish`/`Retract`, redondant si la valeur n'a pas changé : entité pas chargée depuis
-/// le démarrage, capacité non bornée (aucune empreinte n'est retenue) ou empreinte oubliée.
+/// Empreinte d'une entité évincée, ou recalculée sans être en cache, et instant de sa dernière
+/// mise à jour. Avec une borne, `evicted_digests` est une LRU de `4 × capacity` entrées ; sans
+/// borne, il n'est pas plafonné. Sans empreinte, le recalcul d'une entité hors cache émet un
+/// `Publish`/`Retract`, redondant si la valeur n'a pas changé : ni chargée ni recalculée depuis le
+/// démarrage, ou empreinte oubliée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct EvictedDigest {
     digest: Option<SnapshotDigest>,
@@ -154,26 +155,25 @@ impl Merged {
     }
 
     fn record_evicted_digest(&mut self, entity: EntityName, digest: Option<SnapshotDigest>) {
-        let Some(capacity) = self.capacity else {
-            return;
-        };
-        let limit = capacity.get().saturating_mul(4);
         let now = self.next_tick();
         if let Some(entry) = self.evicted_digests.get_mut(&entity) {
             entry.digest = digest;
             entry.last_used = now;
             return;
         }
-        while self.evicted_digests.len() >= limit {
-            let Some(oldest) = self
-                .evicted_digests
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(name, _)| name.clone())
-            else {
-                break;
-            };
-            self.evicted_digests.remove(&oldest);
+        if let Some(capacity) = self.capacity {
+            let limit = capacity.get().saturating_mul(4);
+            while self.evicted_digests.len() >= limit {
+                let Some(oldest) = self
+                    .evicted_digests
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(name, _)| name.clone())
+                else {
+                    break;
+                };
+                self.evicted_digests.remove(&oldest);
+            }
         }
         self.evicted_digests.insert(
             entity,
@@ -758,21 +758,23 @@ mod tests {
     }
 
     #[test]
-    fn evicted_digests_stays_empty_when_capacity_is_unbounded() {
+    fn evicted_digests_is_uncapped_when_capacity_is_unbounded_and_dropped_on_reload() {
         let store = MemStore::new();
         let registry = Registry::new("t1", [PublicKey([1; 32])]).expect("théâtre");
-        let e1: EntityName = "/t1/c42/state/track/0001".parse().expect("nom");
-        let e2: EntityName = "/t1/c42/state/track/0002".parse().expect("nom");
+        let entities: Vec<EntityName> = (1..=5)
+            .map(|i| format!("/t1/c42/state/track/{i:04}").parse().expect("nom"))
+            .collect();
         let mut merged = Merged::new(None);
 
-        merged
-            .load_state::<_, AllowAll>(&store, &registry, None, &e1)
-            .expect("load e1");
-        merged
-            .load_state::<_, AllowAll>(&store, &registry, None, &e2)
-            .expect("load e2");
-        merged.record_evicted_digest(e1, None);
+        for entity in &entities {
+            merged.record_evicted_digest(entity.clone(), None);
+        }
+        assert_eq!(merged.evicted_digests.len(), 5);
 
-        assert!(merged.evicted_digests.is_empty());
+        merged
+            .load_state::<_, AllowAll>(&store, &registry, None, &entities[0])
+            .expect("load");
+        assert_eq!(merged.evicted_digests.len(), 4);
+        assert!(!merged.evicted_digests.contains_key(&entities[0]));
     }
 }

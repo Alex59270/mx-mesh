@@ -362,8 +362,8 @@ encore de méthode correspondante (port gelé, D-051), l'appelant de `Engine::ha
 
 L'hôte doit traiter `Action::Publish` et `Action::Retract` comme idempotentes. Un recalcul
 (révocation, retrait ACL) peut republier une valeur inchangée, ou retirer une entité que l'hôte n'a
-jamais reçue : après un redémarrage, sans borne `state_cache_capacity`, ou quand le moteur a oublié
-l'empreinte d'une entité évincée (au-delà de `4 × capacity`).
+jamais reçue : au premier recalcul après un redémarrage, ou, avec `state_cache_capacity` fixée,
+quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 × capacity`).
 
 ## 7. Piloter le nœud
 
