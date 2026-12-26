@@ -3932,8 +3932,8 @@ done
 ## Profondeur CBOR bornée par décodeur (#455, 2026-12-26)
 
 Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
-d'émulateur, pas de carte.** Avant : `523e21a` (le harnais sur les crates de `0aec3ec`) ; après :
-`580889b`.
+d'émulateur, pas de carte.** Avant : `f01ca93` (le harnais sur les crates de `0aec3ec`) ; après :
+`6f6cbfa`.
 
 Pic de pile trame par trame (`MX_FEATURES=profondeur`, signature Ed25519 réelle) : la pile est
 repeinte avant chaque trame, remise à un moteur de classe 0 presque vide, puis quatre `Tick`. 160
@@ -3945,7 +3945,7 @@ cas par tête : chaque type de trame, seul et en composite, tableaux et maps à 
 | trame vide | 9 680 | 9 680 |
 | trame hostile de 32 o (pire type) | 26 036 | 14 096 |
 | 32 niveaux, sans signature (pire type) | 26 784 | 14 632 |
-| réponse de parents valide, 7 niveaux | 14 224 | 14 224 |
+| réponse de parents valide, 7 niveaux | 15 632 | 15 640 |
 | opération signée, contenu à 1 niveau | 19 740 | 19 740 |
 | opération signée, contenu à 32 niveaux (admin, registre) | 29 664 | 19 740 |
 | maximum des 160 cas | 29 664 | 19 740 |
@@ -3954,22 +3954,23 @@ La passe de classe 0 (`12×20`, `CountingSigner`, sans trame hostile) reste à 2
 après. Le pic est sous les 24 Ko de D-194, trame hostile comprise ; avant correction, il les
 dépassait de plus de 5 Ko.
 
-| Flash en classe 0 (`12×20`, o) | `0aec3ec` | `580889b` | écart |
+| Flash en classe 0 (`12×20`, o) | `0aec3ec` | `6f6cbfa` | écart |
 |---|---:|---:|---:|
-| Flash totale, corpus compris | 458 544 | 459 052 | +508 |
-| hors corpus (48 060 o) | 410 484 | 410 992 | +508 |
-| hors corpus, avec signature (calculé, +36 000 o) | 446 484 | 446 992 | +508 |
-| marge sous le plafond de 450 000 o (calculé) | 3 516 | 3 008 | −508 |
+| Flash totale, corpus compris | 458 544 | 458 772 | +228 |
+| hors corpus (48 060 o) | 410 484 | 410 712 | +228 |
+| hors corpus, avec signature (calculé, +36 000 o) | 446 484 | 446 712 | +228 |
+| marge sous le plafond de 450 000 o (calculé) | 3 516 | 3 288 | −228 |
 
-Les tailles dépendent du chemin de construction : `9394e3f`, de même code que `0aec3ec`, avait donné
-459 276 o (#454). Seul l'écart entre deux constructions du même arbre de travail se compare.
+Les tailles dépendent du chemin de construction, à quelques centaines d'octets près : `580889b`, qui
+ne diffère de `6f6cbfa` que par des commentaires et la mise en forme, a donné 459 052 o (+508), et
+`9394e3f`, de même code que `0aec3ec`, 459 276 o (#454).
 
 ```sh
-for sha in 0aec3ec 580889b; do
+for sha in 0aec3ec 6f6cbfa; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
     sh scripts/mesures-mcu.sh target/mesures/mcu455/$sha
 done
-for sha in 523e21a 580889b; do
+for sha in f01ca93 6f6cbfa; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
     sh scripts/mesures-mcu.sh target/mesures/mcu455/prof-$sha
 done
