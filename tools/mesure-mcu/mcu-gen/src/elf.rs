@@ -214,8 +214,8 @@ pub struct Reglages {
     pub hook_partage: bool,
 }
 
-/// Lit la table des symboles d'un ELF32, sans les symboles de taille nulle. Un ELF sans cette table rend `None` et zéro fusion,
-/// que [`Reglages::verifier`] refuse dès qu'un réglage est attendu.
+/// Lit la table des symboles d'un ELF32, sans les symboles de taille nulle. Un ELF sans cette
+/// table rend `None` et zéro fusion, que [`Reglages::verifier`] refuse toujours.
 ///
 /// # Errors
 ///
@@ -271,6 +271,7 @@ pub fn parse_elf32_reglages(bytes: &[u8]) -> Result<Reglages, ElfError> {
 
 impl Reglages {
     /// Compare l'ELF aux réglages attendus : `sha2` compact et fusion des fonctions identiques.
+    /// `Ok` ne prouve ni le niveau de fusion (`all` ou `safe`) ni le mode de SHA-256.
     ///
     /// # Errors
     ///
@@ -471,6 +472,21 @@ mod tests {
         assert_eq!(sans_fusion.verifier(true, false), Ok(()));
         assert!(bon.verifier(false, true).is_err());
         assert!(bon.verifier(true, false).is_err());
+    }
+
+    #[test]
+    fn compact_limit_is_inclusive() {
+        let limite = Reglages {
+            sha512_compress_bytes: Some(4096),
+            fonctions_fusionnees: 1,
+            hook_partage: false,
+        };
+        let au_dela = Reglages {
+            sha512_compress_bytes: Some(4097),
+            ..limite
+        };
+        assert_eq!(limite.verifier(true, true), Ok(()));
+        assert!(au_dela.verifier(true, true).is_err());
     }
 
     #[test]
