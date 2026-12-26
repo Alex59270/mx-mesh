@@ -2,6 +2,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::envelope::ENVELOPE_DEPTH;
 use crate::{
     Attestation, CodecError, DataClass, EntityName, Envelope, OpId, Operation, PublicKey, Value,
 };
@@ -10,6 +11,10 @@ const ENVELOPE_VERSION: u64 = 1;
 const FORM_UNIT: u64 = 0;
 const FORM_BATCH_PROOF: u64 = 2;
 const FORM_BATCH: u64 = 1;
+
+/// La paire, puis une enveloppe. Les formes acceptées s'arrêtent à 4 niveaux ; le cinquième
+/// laisse lire une entrée de forme 1, pour la refuser comme forme non prise en charge.
+const PROOF_DEPTH: usize = 1 + ENVELOPE_DEPTH;
 
 /// Preuve auto-portante d'équivoque : deux opérations `state` distinctes d'un même auteur,
 /// sur une même entité hors cellule `_mx`, soit deux racines, soit partageant au moins un
@@ -113,18 +118,23 @@ impl EquivocationProof {
     ///
     /// # Errors
     ///
-    /// [`EquivocationError::Codec`] pour des octets non canoniques, en trop ou mal formés,
+    /// [`EquivocationError::Codec`] pour des octets non canoniques, en trop, mal formés ou
+    /// emboîtés au-delà de cinq conteneurs,
     /// une entrée qui n'est pas une enveloppe valide, ou une entrée de forme 1 (lot entier)
     /// alors qu'une attestation est de forme 0 ou 2.
     pub fn decode(bytes: &[u8]) -> Result<Self, EquivocationError> {
-        let Value::Array(entries) = Value::decode(bytes)? else {
+        Self::decode_within(bytes, PROOF_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, EquivocationError> {
+        let Value::Array(entries) = Value::decode_within(bytes, depth)? else {
             return Err(CodecError::Malformed.into());
         };
         let Ok([entry_a, entry_b]) = <[Value; 2]>::try_from(entries) else {
             return Err(CodecError::Malformed.into());
         };
-        let (op_a, attestation_a) = decode_entry(entry_a)?;
-        let (op_b, attestation_b) = decode_entry(entry_b)?;
+        let (op_a, attestation_a) = decode_entry(entry_a, depth)?;
+        let (op_b, attestation_b) = decode_entry(entry_b, depth)?;
         Ok(Self::new(op_a, attestation_a, op_b, attestation_b))
     }
 }
@@ -159,9 +169,9 @@ fn entry_value(op: &Operation, attestation: &Attestation) -> Value {
     }
 }
 
-fn decode_entry(value: Value) -> Result<(Operation, Attestation), EquivocationError> {
+fn decode_entry(value: Value, depth: usize) -> Result<(Operation, Attestation), EquivocationError> {
     let bytes = value.encode()?;
-    match Envelope::decode(&bytes)? {
+    match Envelope::decode_within(&bytes, depth)? {
         Envelope::Unit { op, signature } => Ok((op, Attestation::Unit(signature))),
         Envelope::BatchProof {
             op,

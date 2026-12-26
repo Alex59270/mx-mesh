@@ -4,7 +4,7 @@ use alloc::vec::{IntoIter, Vec};
 use core::convert::Infallible;
 
 use crate::envelope::{
-    decode_array_and_head, decode_proof_fields, signature_from, ENVELOPE_VERSION,
+    decode_array_and_head, decode_proof_fields, signature_from, ENVELOPE_DEPTH, ENVELOPE_VERSION,
     FORM_COMPRESSED_BATCH, FORM_COMPRESSED_PROOF, FORM_COMPRESSED_UNIT,
 };
 use crate::{
@@ -370,7 +370,8 @@ impl CompressedUnit {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] si la valeur lue n'a pas la
     /// forme attendue (dont un préfixe, une empreinte ou une signature de mauvaise longueur) ;
     /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] ;
     /// [`CodecError::Name`], [`CodecError::UnknownClassCode`] ou
@@ -379,7 +380,11 @@ impl CompressedUnit {
     /// [`CodecError::TooManyParents`] ou [`CodecError::UnsortedParents`] si une règle de
     /// l'opération est rompue.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         if form != FORM_COMPRESSED_UNIT {
             return Err(CodecError::UnsupportedForm(form));
         }
@@ -469,7 +474,8 @@ impl CompressedBatch {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] (dont une empreinte, un
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] (dont une empreinte, un
     /// préfixe, un identifiant court ou une signature de mauvaise longueur) ;
     /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] pour l'enveloppe ;
     /// [`CodecError::BatchSize`] si le lot est vide ou dépasse [`MAX_BATCH_OPS`] ; pour chaque
@@ -478,7 +484,11 @@ impl CompressedBatch {
     /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
     /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         if form != FORM_COMPRESSED_BATCH {
             return Err(CodecError::UnsupportedForm(form));
         }
@@ -592,7 +602,8 @@ impl CompressedBatchProof {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] (dont une empreinte, un
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] (dont une empreinte, un
     /// préfixe, un identifiant court, un frère ou une signature de mauvaise longueur) ;
     /// [`CodecError::UnsupportedVersion`] ou [`CodecError::UnsupportedForm`] pour l'enveloppe ;
     /// [`CodecError::ProofShape`] si la position, N ou le nombre de frères sont incohérents ;
@@ -601,7 +612,11 @@ impl CompressedBatchProof {
     /// [`CodecError::ObservationWithParents`], [`CodecError::TooManyParents`] ou
     /// [`CodecError::UnsortedParents`].
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         if form != FORM_COMPRESSED_PROOF {
             return Err(CodecError::UnsupportedForm(form));
         }

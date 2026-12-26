@@ -209,6 +209,10 @@ impl Entry {
     }
 }
 
+/// Du message aux parents d'une opération : message, liste d'entrées, entrée, corps étiqueté,
+/// liste des lignées, lignée, liste des parents.
+const MESSAGE_DEPTH: usize = 7;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Message {
     pub(crate) session: u32,
@@ -268,10 +272,14 @@ impl Message {
     /// [`ReconcileError::Malformed`] pour tout octet qui n'est pas la forme canonique d'un
     /// message bien formé.
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, ReconcileError> {
+        Self::decode_within(bytes, MESSAGE_DEPTH)
+    }
+
+    fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, ReconcileError> {
         let Some((&TYPE_SYNC, body)) = bytes.split_first() else {
             return Err(ReconcileError::Malformed);
         };
-        let value = Value::decode(body).map_err(|_| ReconcileError::Malformed)?;
+        let value = Value::decode_within(body, depth).map_err(|_| ReconcileError::Malformed)?;
         let Value::Array(items) = value else {
             return Err(ReconcileError::Malformed);
         };
@@ -481,12 +489,18 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 #[cfg(test)]
+#[path = "../../mx-core/tests/support/depth.rs"]
+mod depth_support;
+
+#[cfg(test)]
 mod tests {
     use alloc::string::String;
     use alloc::vec;
     use proptest::prelude::*;
 
+    use super::depth_support::{same_verdict, variants};
     use super::*;
+    use mx_core::MAX_DEPTH;
 
     const FORMAT: &str = include_str!("../../../docs/FORMAT.md");
 
@@ -1151,6 +1165,41 @@ mod tests {
             if let Ok(message) = Message::decode(&bytes) {
                 prop_assert_eq!(message.encode(), bytes);
             }
+        }
+    }
+
+    #[test]
+    fn the_deepest_message_is_seven_levels_and_one_more_is_refused() {
+        let lineage = |parent: Value| {
+            tagged(
+                2,
+                vec![Value::Array(vec![id_value(1), Value::Array(vec![parent])])],
+            )
+        };
+        assert!(decoded_body(lineage(id_value(2))).is_ok());
+        assert_eq!(
+            decoded_body(lineage(Value::Array(vec![id_value(2)]))),
+            Err(ReconcileError::Malformed)
+        );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2048))]
+
+        #[test]
+        fn the_message_decoder_keeps_its_verdicts(
+            body in variants(
+                [opening(), reply(), parents_request(), parents_reply(), hand_over()]
+                    .map(|message| message.encode().split_off(1))
+                    .into(),
+            )
+        ) {
+            let bytes = [&[TYPE_SYNC][..], &body].concat();
+            same_verdict(
+                &Message::decode_within(&bytes, MAX_DEPTH),
+                &Message::decode(&bytes),
+                &[],
+            )?;
         }
     }
 }

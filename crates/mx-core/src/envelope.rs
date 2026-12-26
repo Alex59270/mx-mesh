@@ -45,9 +45,13 @@ impl WireEnvelope {
     /// # Errors
     ///
     /// Celles de [`Envelope::decode`], [`CompressedUnit::decode`], [`CompressedBatch::decode`]
-    /// et [`CompressedBatchProof::decode`].
+    /// et [`CompressedBatchProof::decode`], [`CodecError::TooDeep`] comprise.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         match form {
             FORM_UNIT => Envelope::decode_unit(fields).map(Self::Canonical),
             FORM_BATCH => Envelope::decode_batch(fields).map(Self::Canonical),
@@ -120,14 +124,18 @@ impl Envelope {
     ///
     /// # Errors
     ///
-    /// Celles de [`Value::decode`] ; [`CodecError::Malformed`] si la valeur lue n'a pas la
-    /// forme d'une enveloppe ; [`CodecError::UnsupportedVersion`] ou
+    /// Celles de [`Value::decode`], [`CodecError::TooDeep`] venant dès quatre conteneurs
+    /// dépassés ; [`CodecError::Malformed`] si la valeur lue n'a pas la forme d'une enveloppe ; [`CodecError::UnsupportedVersion`] ou
     /// [`CodecError::UnsupportedForm`] ; [`CodecError::BatchSize`] pour un lot vide ou trop
     /// grand ; [`CodecError::ProofShape`] pour une position hors du lot, un N hors de 1 à
     /// [`MAX_BATCH_OPS`] ou un nombre de frères incohérent ;
     /// celles de [`Operation::decode`] pour les opérations imbriquées.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let (form, fields) = decode_array_and_head(bytes)?;
+        Self::decode_within(bytes, ENVELOPE_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let (form, fields) = decode_array_and_head(bytes, depth)?;
         match form {
             FORM_UNIT => Self::decode_unit(fields),
             FORM_BATCH => Self::decode_batch(fields),
@@ -178,8 +186,17 @@ impl Envelope {
     }
 }
 
-pub(crate) fn decode_array_and_head(bytes: &[u8]) -> Result<(u64, IntoIter<Value>), CodecError> {
-    let Value::Array(fields) = Value::decode(bytes)? else {
+/// Profondeur de la plus profonde des six formes, le lot entier (`[…, [opération…], …]`, ou
+/// ses entrées compressées, avec leurs parents). La forme ne se connaît qu'une fois la valeur
+/// lue : tous les décodeurs d'enveloppe la partagent, pour qu'une forme valide confiée à un
+/// autre décodeur reste une forme non prise en charge.
+pub(crate) const ENVELOPE_DEPTH: usize = 4;
+
+pub(crate) fn decode_array_and_head(
+    bytes: &[u8],
+    depth: usize,
+) -> Result<(u64, IntoIter<Value>), CodecError> {
+    let Value::Array(fields) = Value::decode_within(bytes, depth)? else {
         return Err(CodecError::Malformed);
     };
     let mut fields = fields.into_iter();
