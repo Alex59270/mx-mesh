@@ -105,7 +105,7 @@ pub(crate) fn chunk_entries(
 ) -> (Vec<Entry>, Option<Pos>) {
     let next = keys.get(capacity).map(Pos::from_key);
     let mut ids: Vec<OpId> = keys.iter().take(capacity).map(|key| key.id).collect();
-    ids.sort();
+    mx_core::sort::sort(&mut ids);
     let mut entries = Vec::new();
     if start != Pos::MIN {
         entries.push(Entry {

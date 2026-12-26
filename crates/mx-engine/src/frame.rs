@@ -39,9 +39,9 @@ impl ParentsRequest {
         mut prefixes: Vec<ParentPrefix>,
         mut names: Vec<ShortNameId>,
     ) -> Result<Self, FrameError> {
-        prefixes.sort();
+        mx_core::sort::sort(&mut prefixes);
         prefixes.dedup();
-        names.sort();
+        mx_core::sort::sort(&mut names);
         names.dedup();
         match prefixes.len().saturating_add(names.len()) {
             0 => Err(FrameError::EmptyRequest),

@@ -3654,3 +3654,79 @@ pour la version livrée sur ces graines.
 | 1 024 | 0,34 ms | 45 ms |
 | 10 000 (`NaiveIds` seul) | 6,2 ms | 5,5 s |
 
+
+## Pré-T6b : un seul tri compact pour les crates embarquées (#446, 2026-12-26)
+
+### Verdict
+
+**−19 464 o de Flash (426 692 → 407 228 o hors corpus, −4,6 %), même tri sur toutes les cibles.**
+Pile et tas inchangés. La réconciliation sur PC varie de −0,2 à +0,9 %, sous le seuil de 5 %. **Le
+tri seul est 1,5 à 3,3 fois plus lent que ceux de `core` sur une liste mêlée, et 7 à 60 fois sur une
+liste déjà triée** : ce surcoût ne se voit pas dans la réconciliation mesurée. La cible de 350 Ko
+de Flash n'est pas atteinte.
+
+### Firmware de classe 0
+
+Chiffres d'émulateur (Renode v1.17.1, instructions comptées), pas de carte (D-158). `12×20`,
+`thumbv7em-none-eabihf`, tas 229 376 o, corpus 48 060 o, graines 1 à 3, `CountingSigner` (sans
+signature). Sources de `3e15ee8` et `13ea98d` à des chemins de même longueur, un dossier de
+construction par version, les six ELF distincts par `md5sum`. Médiane [min – max] ; avec trois
+graines, le max tient lieu de p99. Une valeur seule est identique aux trois graines.
+
+| métrique | `3e15ee8` (avant) | tri par tas (après) | écart |
+|---|---:|---:|---:|
+| Flash hors corpus (o, déduite) | 426 692 | 407 228 | −19 464 |
+| Watermark de pile (o) | 20 316 | 20 316 | 0 |
+| Pic de tas `m_pic` (o) | 207 815 [204 447 – 207 868] | idem | 0 |
+| Admission (insns) | 674 188 279 [671 709 020 – 678 604 540] | 673 731 773 [671 249 895 – 678 146 968] | −0,07 % |
+| Pire `Tick` de recalcul (insns) | 2 703 026 [2 617 631 – 2 758 274] | 2 698 526 [2 613 131 – 2 753 774] | −0,17 % |
+| Révocation totale (insns) | 6 778 508 [6 652 058 – 6 854 925] | 6 771 553 [6 645 098 – 6 847 972] | −0,10 % |
+
+```sh
+for graine in 1 2 3; do
+  MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=$graine \
+    sh scripts/mesures-mcu.sh target/mesures/mcu446/g$graine
+done
+```
+
+### PC : réconciliation de 10 000 opérations
+
+`temps_10k`, `--release`, 8 cœurs partagés, 4 tours de chaque binaire en alternance, 5 graines par
+charge (20 valeurs par case). « Meilleur » = médiane sur les graines du plus petit temps des 4
+tours ; entre crochets, l'intervalle interquartile des 20 valeurs. Même nombre de trames échangées
+avant et après.
+
+| charge | avant, meilleur (ms) | après, meilleur (ms) | écart | écart de médiane |
+|---|---:|---:|---:|---:|
+| 1000×10 | 142,5 [142,9 – 147,7] | 143,0 [143,4 – 149,7] | +0,4 % | +0,4 % |
+| 10000×1 | 144,2 [144,7 – 149,5] | 144,1 [144,6 – 148,3] | −0,1 % | −0,2 % |
+| 100×100 | 163,7 [164,0 – 168,6] | 165,1 [165,6 – 168,7] | +0,9 % | −0,2 % |
+| 10×1000 | 351,1 [352,3 – 361,8] | 353,9 [357,1 – 364,0] | +0,8 % | +0,9 % |
+
+Admission : −0,1 à +0,6 % sur le meilleur temps, −0,1 à +4,7 % sur la médiane (dispersion de la
+machine partagée). Révocation : −1,5 à −0,5 % sur le meilleur temps.
+
+### PC : le tri seul
+
+`temps_tri`, `--release`, listes d'`OpId` (32 o), ns par élément, médiane [min – max] de 3
+exécutions de 9 passes.
+
+| longueur, entrée | `sort` de `core` | `sort_unstable` de `core` | `mx_core::sort` |
+|---|---:|---:|---:|
+| 10, mêlée | 12,9 [12,9 – 13,0] | 12,9 [12,8 – 12,9] | 19,4 [19,4 – 19,6] |
+| 10, triée | 3,0 [3,0 – 3,1] | 3,0 [3,0 – 3,1] | 22,3 [22,2 – 22,4] |
+| 1 000, mêlée | 46,3 [46,2 – 47,0] | 40,5 [40,3 – 40,8] | 114,6 [114,1 – 115,4] |
+| 1 000, triée | 2,7 [2,7 – 2,8] | 2,7 [2,7 – 2,7] | 104,3 [103,1 – 118,3] |
+| 100 000, mêlée | 81,4 [81,4 – 81,6] | 66,9 [66,8 – 67,5] | 221,0 [220,7 – 222,9] |
+| 100 000, triée | 2,6 [2,6 – 2,6] | 2,6 [2,6 – 2,7] | 160,3 [159,8 – 160,9] |
+
+`cargo run --release -p mx-sim --example temps_tri` (et `temps_10k` pour la réconciliation).
+
+### Comportement
+
+- **Traces.** `empreinte_traces` sur S1, S2 avec garde `k = 2`, S2 à 30 % de perte, la référence et
+  les cinq scénarios de la revue externe : 54 174 596 octets identiques avant et après.
+- **Éléments égaux.** Le tri n'est pas stable. Aucun appel n'a d'ordre observable entre éléments
+  égaux : leurs égaux sont des valeurs identiques (identifiants, préfixes, noms courts, clés,
+  écarts d'horloge), et `topo_sort_ops` ne voit sous une même clé `(hlc, id)` que des copies de la
+  même entrée du magasin.

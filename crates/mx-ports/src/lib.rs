@@ -427,7 +427,7 @@ pub trait Store {
             }
             Ok(())
         })?;
-        found.sort();
+        mx_core::sort::sort(&mut found);
         Ok(found)
     }
 
@@ -450,7 +450,7 @@ pub trait Store {
             }
             Ok(())
         })?;
-        found.sort();
+        mx_core::sort::sort(&mut found);
         Ok(found)
     }
 

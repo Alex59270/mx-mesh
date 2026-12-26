@@ -42,7 +42,7 @@ impl CustodyAck {
         mut prefixes: Vec<ParentPrefix>,
         signature: Signature,
     ) -> Result<Self, CustodyAckError> {
-        prefixes.sort_unstable();
+        crate::sort::sort(&mut prefixes);
         prefixes.dedup();
         if prefixes.is_empty() {
             return Err(CustodyAckError::Empty);

@@ -52,7 +52,7 @@ pub fn sign_custody_ack(
     mut prefixes: Vec<ParentPrefix>,
     signer: &impl Signer,
 ) -> Result<CustodyAck, CustodyAckError> {
-    prefixes.sort_unstable();
+    mx_core::sort::sort(&mut prefixes);
     prefixes.dedup();
     let guardian = author_fingerprint(&signer.public_key());
     let message = custody_ack_message(guardian, hlc, &prefixes);

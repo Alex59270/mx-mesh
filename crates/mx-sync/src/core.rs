@@ -28,7 +28,7 @@ fn count_of(digest: &SyncDigest) -> usize {
 
 fn sorted_ids(keys: &[SyncKey]) -> Vec<OpId> {
     let mut ids: Vec<OpId> = keys.iter().map(|key| key.id).collect();
-    ids.sort();
+    mx_core::sort::sort(&mut ids);
     ids
 }
 
@@ -101,7 +101,7 @@ impl View<'_> {
         for priority in self.pass.priorities() {
             keys.extend(self.store.sync_keys_by_priority(*priority, after, limit)?);
         }
-        keys.sort();
+        mx_core::sort::sort(&mut keys);
         keys.truncate(limit);
         Ok(keys)
     }
