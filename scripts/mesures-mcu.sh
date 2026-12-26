@@ -21,11 +21,17 @@ fi
 
 if [ -n "${MX_SHA:-}" ]; then
     sha="$(git rev-parse --verify "$MX_SHA^{commit}")"
-    short="${sha:0:12}"
+    short="$(printf '%.12s' "$sha")"
     src="$root/target/mcu-src/$short"
     mkdir -p "$src" "${1:-target/mesures/mcu/$short}"
     out_dir="$(cd "${1:-target/mesures/mcu/$short}" && pwd)"
     git archive "$sha" | tar -x -C "$src"
+    # Dans un dossier de construction commun, Cargo prendrait une copie des sources pour l'autre.
+    if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+        mkdir -p "$CARGO_TARGET_DIR/$short"
+        CARGO_TARGET_DIR="$(cd "$CARGO_TARGET_DIR/$short" && pwd)"
+        export CARGO_TARGET_DIR
+    fi
     cp scripts/mesures-mcu.sh "$src/scripts/mesures-mcu.sh"
     MX_SHA="" MX_COMMIT="$sha" exec bash "$src/scripts/mesures-mcu.sh" "$out_dir"
 fi
