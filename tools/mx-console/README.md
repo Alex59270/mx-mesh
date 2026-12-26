@@ -38,6 +38,31 @@ NDJSON, format décrit par la rustdoc de `mx_sim::scenario::trace`). Un seul cal
   pour nommer son lien n'a pas d'étiquette : survoler la donne. Cliquer place le curseur ;
   survoler donne les valeurs.
 
+## Sur un hôte distant
+
+```sh
+sh scripts/console.sh [branche]   # `main` par défaut
+```
+
+Depuis Git Bash ou un shell Linux : compile la branche **poussée** sur l'hôte SSH, lance la console
+sur son `127.0.0.1`, ouvre un tunnel et la page. Ctrl-C arrête tout. Si le réseau coupe, l'hôte
+s'arrête seul après 30 s sans signe de vie, et le script local le dit.
+
+L'hôte doit avoir Linux, `git`, `cargo` (dans le `PATH` ou `~/.cargo/bin`) et `flock`. Le script
+n'y écrit que dans `~/mx-console-copie`, clonée au premier lancement, et dans les caches de
+`cargo`. S'il y trouve des fichiers ou des commits locaux, il s'arrête sans rien écraser. Une
+seule console à la fois par copie.
+
+| Variable | Effet |
+|---|---|
+| `MX_CONSOLE_HOST` | alias ou nom SSH de l'hôte (`dell` par défaut) |
+| `MX_CONSOLE_PORT` | port local (8448 par défaut) ; le port distant est choisi par l'hôte |
+| `MX_CONSOLE_DELAI` | secondes sans signe de vie avant l'arrêt (30) |
+| `MX_CONSOLE_ATTENTE` | secondes d'attente de la première réponse par le tunnel (30) |
+
+Le script ouvre deux connexions SSH : avec une authentification par mot de passe, il est demandé
+deux fois.
+
 ## Tester
 
 ```sh
