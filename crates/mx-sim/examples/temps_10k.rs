@@ -1,8 +1,8 @@
-//! Étude Flash de classe 0 : effet sur PC des tables du cœur avec 10 000 opérations, profil par
-//! défaut. Trois durées par charge et par graine : admission, révocation de l'auteur avec son
-//! recalcul, réconciliation d'un pair à qui manque une opération sur dix.
+//! Temps sur PC avec 10 000 opérations. Trois durées par charge et par graine : admission,
+//! révocation de l'auteur avec son recalcul, réconciliation d'un pair à qui manque une opération
+//! sur dix.
 //!
-//! `cargo run --release -p mx-sim --example temps_10k [--features mx-core/flat-tables,...]`
+//! `cargo run --release -p mx-sim --example temps_10k`
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

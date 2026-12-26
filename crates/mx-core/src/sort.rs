@@ -1,5 +1,6 @@
-//! Le tri des crates du cœur embarquées : un tri par tas, au code bien plus petit que les tris de
-//! `core`. En place, sans allocation, `O(n log n)` au pire quelle que soit la liste.
+//! Tri par tas, au code machine bien plus petit que les tris de `core`. En place, sans
+//! allocation, `O(n log n)` au pire quelle que soit la liste. Plus lent que ceux de `core`, surtout
+//! sur une liste déjà triée.
 //!
 //! Il n'est pas stable : des éléments que la comparaison tient pour égaux sortent dans un ordre
 //! quelconque, le même d'une cible à l'autre pour une même entrée.

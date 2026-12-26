@@ -745,6 +745,12 @@ firmware de classe 0 »). La cible reste non atteinte. Un intégrateur doit les 
 `e0c34b0` (474 568 → 475 000 o, corpus compris), pile inchangée (`docs/RESULTATS.md`, #428). Une
 première écriture sur `BTreeMap` et `BTreeSet` coûtait 8 868 o.
 
+**Un seul tri compact (#446, 2026-12-26).** Les appels à `sort` des crates du cœur embarquées
+passent par `mx_core::sort` (tri par tas), sur toutes les cibles : **−19 464 o** de Flash sur
+émulateur (426 692 → 407 228 o hors corpus), pile et tas inchangés (`docs/RESULTATS.md`, #446). La
+cible reste non atteinte. Il reste des tris de `core` dans l'image : le `due.sort()` de
+`mx-custody` (2 156 o) et ceux que les `collect()` vers `BTreeMap` ou `BTreeSet` instancient.
+
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 
 **Constat.** Aucune règle du format (`docs/FORMAT.md` §2.4) ni de l'ingestion n'impose
