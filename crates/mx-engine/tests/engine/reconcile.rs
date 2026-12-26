@@ -1548,6 +1548,8 @@ struct Lossy {
     from_a: usize,
     delivered: usize,
     quiet: bool,
+    /// Opérations que les trames perdues portaient, ou demandaient à l'autre nœud.
+    lost: BTreeSet<OpId>,
 }
 
 /// Fait vivre deux nœuds reliés : les trames partent dans l'ordre, celle qui porte un message de
@@ -1580,6 +1582,7 @@ fn run_lossy<RA: Reconciler, RB: Reconciler>(
         from_a: 0,
         delivered: 0,
         quiet: false,
+        lost: BTreeSet::new(),
     };
     settle(a, b, flying, NOW, &lose, &mut run);
     run
@@ -1609,6 +1612,7 @@ fn tick_and_settle<RA: Reconciler, RB: Reconciler>(
         from_a: 0,
         delivered: 0,
         quiet: false,
+        lost: BTreeSet::new(),
     };
     settle(a, b, flying, now, &lose, &mut run);
     run
@@ -1656,6 +1660,11 @@ fn settle<RA: Reconciler, RB: Reconciler>(
                 run.sync_frames += 1;
                 run.from_a += usize::from(from == Side::A);
                 if lose(from, rank) {
+                    let (own, other) = match from {
+                        Side::A => (a.store(), b.store()),
+                        Side::B => (b.store(), a.store()),
+                    };
+                    run.lost.extend(operations_of(&frame, own, other));
                     continue;
                 }
             }
@@ -1728,6 +1737,39 @@ fn gapped_nodes<RA: Reconciler, RB: Reconciler>(
     (a, b)
 }
 
+/// Identifiants des opérations que `frame`, émise depuis `own`, porte ou demande à `other`.
+fn operations_of(frame: &Frame, own: &MemStore, other: &MemStore) -> Vec<OpId> {
+    let observer = Observer {
+        keys: vec![key(A_SEED), key(B_SEED)],
+        names: stored_ops(own)
+            .iter()
+            .map(|op| op.op().id().clone())
+            .collect(),
+        store: own,
+    };
+    let mut found = Vec::new();
+    for body in items(frame) {
+        match body {
+            FrameBody::Envelope(envelope) => {
+                found.push(open(envelope).expect("signature").id());
+            }
+            FrameBody::CompressedUnit(unit) => {
+                let opened = open_compressed(&unit, &observer).expect("résolvable");
+                found.push(opened.id());
+            }
+            FrameBody::ParentsRequest(request) => found.extend(
+                stored_ops(other)
+                    .iter()
+                    .map(mx_core::VerifiedOp::id)
+                    .filter(|id| request.prefixes().contains(&id.prefix())),
+            ),
+            FrameBody::Sync(_) => {}
+            other => panic!("trame inattendue : {other:?}"),
+        }
+    }
+    found
+}
+
 /// Seul A ouvre une session : la première trame de B est perdue. Le message n° `lost` de A l'est
 /// aussi.
 fn one_session_losing(lost: Option<usize>) -> impl Fn(Side, usize) -> bool {
@@ -1737,8 +1779,18 @@ fn one_session_losing(lost: Option<usize>) -> impl Fn(Side, usize) -> bool {
     }
 }
 
+/// Ce qui peut encore manquer quand la session finit, avant la période suivante.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    Nothing,
+    /// Les opérations que la trame perdue portait ou demandait : le renvoi porte sur le message
+    /// de réconciliation, pas sur elles.
+    LostOperations,
+}
+
 fn carried_through_every_loss<RA: Reconciler, RB: Reconciler>(
     nodes: impl Fn() -> (Node<RA>, Node<RB>) + Sync,
+    owed: Owed,
 ) {
     let (mut a, mut b) = nodes();
     let lossless = run_lossy(&mut a, &mut b, one_session_losing(None));
@@ -1752,8 +1804,23 @@ fn carried_through_every_loss<RA: Reconciler, RB: Reconciler>(
         let (mut a, mut b) = nodes();
         let run = run_lossy(&mut a, &mut b, one_session_losing(Some(lost)));
         assert!(run.quiet, "message perdu n° {lost} : la fin est atteinte");
+        let (held_a, held_b) = (ids(&a), ids(&b));
+        let everywhere: BTreeSet<OpId> = held_a.intersection(&held_b).copied().collect();
+        let missing: BTreeSet<OpId> = held_a
+            .union(&held_b)
+            .copied()
+            .filter(|id| !everywhere.contains(id))
+            .collect();
         if lost == 0 {
-            assert_ne!(ids(&a), ids(&b), "l'ouverture perdue attend la période");
+            assert_ne!(held_a, held_b, "l'ouverture perdue attend la période");
+        } else if owed == Owed::LostOperations {
+            assert!(
+                missing.is_subset(&run.lost),
+                "message perdu n° {lost} : {} manquantes hors de la trame perdue",
+                missing.difference(&run.lost).count()
+            );
+        }
+        if lost == 0 || (owed == Owed::LostOperations && !missing.is_empty()) {
             tick_and_settle(&mut a, &mut b, at(30_000), one_session_losing(None));
         }
         assert_eq!(ids(&a), ids(&b), "message perdu n° {lost}");
@@ -1770,19 +1837,25 @@ fn carried_through_every_loss<RA: Reconciler, RB: Reconciler>(
 
 #[test]
 fn a_session_is_carried_through_whichever_single_message_is_lost() {
-    carried_through_every_loss(|| {
-        gapped_nodes(
-            RangeReconciler::default(),
-            RangeReconciler::default(),
-            60,
-            45,
-        )
-    });
+    carried_through_every_loss(
+        || {
+            gapped_nodes(
+                RangeReconciler::default(),
+                RangeReconciler::default(),
+                60,
+                45,
+            )
+        },
+        Owed::LostOperations,
+    );
 }
 
 #[test]
 fn the_naive_baseline_is_carried_through_a_lost_message_too() {
-    carried_through_every_loss(|| gapped_nodes(NaiveIds::new(4), NaiveIds::new(4), 60, 45));
+    carried_through_every_loss(
+        || gapped_nodes(NaiveIds::new(4), NaiveIds::new(4), 60, 45),
+        Owed::Nothing,
+    );
 }
 
 #[test]
@@ -1840,7 +1913,9 @@ fn without_gap_or_loss_each_period_adds_only_one_fingerprint_per_direction() {
         .collect();
 
     assert_eq!(ids(&a), ids(&b));
-    assert_eq!((gap.sync_frames, gap.delivered), (14, 56), "avec écart");
+    // 14 trames de réconciliation ; le reste porte des opérations et des demandes de parents : un
+    // chaînon tiré après ses descendants les laisse en attente, et le moteur redemande les parents.
+    assert_eq!((gap.sync_frames, gap.delivered), (14, 64), "avec écart");
     // En plus de la réconciliation : une empreinte `05` par sens et par période.
     assert_eq!(equal, vec![(8, 10); 3], "sans écart, par période");
 }

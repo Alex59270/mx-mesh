@@ -869,10 +869,10 @@ bit 1 est posé. Pour chaque entrée reçue, il applique la première règle qui
 1. corps « égal » : il répond « égal » ;
 2. empreinte : si la sienne est identique, « égal » ; sinon il traite la plage comme une
    plage à éclaircir (règle 4) ;
-3. liste : soit `mine` le nombre d'opérations de sa plage, `fenêtre` la fenêtre d'envoi (deux
-   listes pleines) et `room` le minimum entre le travail restant et : pour une liste vide, ce qui
-   reste d'**une** fenêtre après les opérations que le message rend déjà à envoyer ; pour une
-   liste non vide, ce qui reste de **deux** fenêtres (`NaiveIds` ne borne pas ce nombre). Si
+3. liste : soit `mine` le nombre d'opérations de sa plage, `fenêtre` la fenêtre d'envoi (deux fois
+   `(budget − 80) / 34`) et `room` le minimum entre le travail restant et : pour une liste vide,
+   ce qui reste d'**une** fenêtre après les opérations que le message rend déjà à envoyer ; pour
+   une liste non vide, ce qui reste de **deux** fenêtres (`NaiveIds` ne borne pas ce nombre). Si
    `mine <= room`, il compare les deux listes, répond « égal », et en déduit les `OpId` qu'il doit
    envoyer (les siens, absents de la liste) et demander (ceux de la liste qu'il n'a pas). Un
    message ne rend donc jamais à envoyer plus de deux fenêtres. Sinon :
@@ -885,13 +885,21 @@ bit 1 est posé. Pour chaque entrée reçue, il applique la première règle qui
      fenêtres) et que le message rend déjà des opérations à envoyer, il le clôt par l'empreinte du
      reste (`null`) afin que la plage soit comparée entière au message suivant ; sinon il traite la
      plage comme une plage à éclaircir (règle 4) ;
-4. plage à éclaircir : si elle compte au plus `(budget − 80) / 34` identifiants (au moins un),
-   il répond par sa liste ; sinon il la coupe en 16 parts de largeur voisine, ou en 2 si elle
-   est trop étroite pour 16, et répond pour chaque part par sa liste si elle est assez
-   petite, sinon par son empreinte. Les bornes des parts sont arrondies à la forme la plus
-   courte qui reste après la précédente ; une plage sans borne supérieure se coupe entre sa
-   première clé et son plus grand HLC, que le répondeur trouve par dichotomie sur les
-   empreintes.
+4. plage à éclaircir : si elle compte au plus `(budget − 80) / 34` identifiants (au moins un, et
+   `mx-sync` n'en écrit pas plus de 32 par défaut, la fenêtre de la règle 3 n'en dépendant pas), il
+   répond par sa liste ; sinon il la coupe en parts de largeur voisine et répond pour chaque part
+   par sa liste si elle est assez petite et tient, sinon par son empreinte. `mx-sync` prend le plus
+   grand nombre de parts, de 2 à 16, dont les empreintes tiennent toutes dans le budget restant en
+   laissant 68 o libres. Si aucun nombre ne tient et que le message porte déjà autre chose que des
+   « égal », il le clôt par l'empreinte du reste ; sinon il prend le plus grand nombre qui tient
+   sans ces 68 o, ou à défaut écrit ce qui tient d'un découpage en 2. Une plage trop étroite pour
+   ce nombre de parts est coupée en 2. Les bornes des parts sont arrondies à la forme la plus
+   courte qui reste après la précédente. `mx-sync` coupe à partir de la première clé de la plage
+   (la première part commençant à la borne de la plage) ; une plage sans borne supérieure se coupe
+   entre cette clé et une position qui suit son plus grand HLC, que le répondeur cherche par au
+   plus 11 empreintes par priorité de la passe : elle dépasse ce HLC d'au plus un seizième de son
+   écart à la première clé. Le nombre de parts et la précision de cette fin sont des choix de
+   l'émetteur : toutes les bornes sont sur le fil, le pair n'a pas à les connaître.
 
 Les entrées « égal » consécutives, et les listes vides consécutives, se fusionnent en une seule
 entrée. Les « égal » de fin de message sont omis. Si le budget de trame ne laisse plus la place
