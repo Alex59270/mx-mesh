@@ -35,7 +35,7 @@ impl From<StateError<StoreError>> for EngineError {
 #[derive(Debug)]
 pub(crate) struct Merged {
     states: BTreeMap<EntityName, Cached>,
-    evicted_digests: BTreeMap<EntityName, Option<SnapshotDigest>>,
+    evicted_digests: BTreeMap<EntityName, EvictedDigest>,
     capacity: Option<NonZeroUsize>,
     tick: Tick,
     unstored: BTreeMap<EntityName, VerifiedOp>,
@@ -48,6 +48,15 @@ pub(crate) struct Merged {
 struct SnapshotDigest {
     hlc: Hlc,
     value_hash: u64,
+}
+
+/// Empreinte d'une entité évincée et instant de sa dernière mise à jour, pour borner
+/// `evicted_digests` en LRU à `4 × capacity` (au-delà, une empreinte oubliée peut entraîner
+/// un `Publish`/`Retract` redondant, jamais d'omission).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EvictedDigest {
+    digest: Option<SnapshotDigest>,
+    last_used: Tick,
 }
 
 fn snapshot_digest(snapshot: Option<&Snapshot>) -> Option<SnapshotDigest> {
@@ -138,6 +147,42 @@ impl Merged {
         }
     }
 
+    fn next_tick(&mut self) -> Tick {
+        self.tick = self.tick.next();
+        self.tick
+    }
+
+    fn record_evicted_digest(&mut self, entity: EntityName, digest: Option<SnapshotDigest>) {
+        let Some(capacity) = self.capacity else {
+            return;
+        };
+        let limit = capacity.get().saturating_mul(4);
+        let now = self.next_tick();
+        if let Some(entry) = self.evicted_digests.get_mut(&entity) {
+            entry.digest = digest;
+            entry.last_used = now;
+            return;
+        }
+        while self.evicted_digests.len() >= limit {
+            let Some(oldest) = self
+                .evicted_digests
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(name, _)| name.clone())
+            else {
+                break;
+            };
+            self.evicted_digests.remove(&oldest);
+        }
+        self.evicted_digests.insert(
+            entity,
+            EvictedDigest {
+                digest,
+                last_used: now,
+            },
+        );
+    }
+
     fn evict_oldest(&mut self) {
         let oldest = self
             .states
@@ -147,7 +192,7 @@ impl Merged {
         if let Some(oldest) = oldest {
             if let Some(cached) = self.states.remove(&oldest) {
                 let digest = snapshot_digest(cached.state.snapshot().as_ref());
-                self.evicted_digests.insert(oldest, digest);
+                self.record_evicted_digest(oldest, digest);
             }
         }
     }
@@ -244,9 +289,9 @@ impl Merged {
         access: Option<&A>,
         entity: &EntityName,
     ) -> Result<(), EngineError> {
-        self.tick = self.tick.next();
+        let now = self.next_tick();
         if let Some(cached) = self.states.get_mut(entity) {
-            cached.last_used = self.tick;
+            cached.last_used = now;
             return Ok(());
         }
         let state = if entity.class() == DataClass::State {
@@ -488,7 +533,11 @@ impl Merged {
             }
             None => {
                 let after_digest = snapshot_digest(after.as_ref());
-                let action = if self.evicted_digests.get(entity) == Some(&after_digest) {
+                let action = if self
+                    .evicted_digests
+                    .get(entity)
+                    .is_some_and(|entry| entry.digest == after_digest)
+                {
                     None
                 } else {
                     Some(snapshot_to_action(entity, after))
@@ -510,7 +559,7 @@ impl Merged {
                 }
             }
             RecalcUpdate::Evicted(digest) => {
-                self.evicted_digests.insert(entity.clone(), digest);
+                self.record_evicted_digest(entity.clone(), digest);
             }
         }
     }
@@ -595,6 +644,7 @@ fn rebuild_state<S: Store, A: AccessPolicy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::format;
     use mx_ports::AllowAll;
     use mx_store_mem::MemStore;
 
@@ -637,5 +687,91 @@ mod tests {
             .expect("reload e1");
         assert!(!merged.evicted_digests.contains_key(&e1));
         assert!(merged.evicted_digests.contains_key(&e2));
+    }
+
+    #[test]
+    fn evicted_digests_is_bounded_to_four_times_capacity_in_lru_order() {
+        let store = MemStore::new();
+        let registry = Registry::new("t1", [PublicKey([1; 32])]).expect("théâtre");
+        let entities: Vec<EntityName> = (1..=7)
+            .map(|i| format!("/t1/c42/state/track/{i:04}").parse().expect("nom"))
+            .collect();
+        let mut merged = Merged::new(NonZeroUsize::new(1));
+
+        // Charger 7 entités avec capacity = 1 évince 6 entités (entities[0..6]) ;
+        // le plafond de evicted_digests est 4 × 1 = 4, donc les 2 plus anciennes sont expulsées.
+        for entity in &entities {
+            merged
+                .load_state::<_, AllowAll>(&store, &registry, None, entity)
+                .expect("load");
+        }
+
+        assert_eq!(merged.evicted_digests.len(), 4);
+        assert!(!merged.evicted_digests.contains_key(&entities[0]));
+        assert!(!merged.evicted_digests.contains_key(&entities[1]));
+        for entity in &entities[2..6] {
+            assert!(merged.evicted_digests.contains_key(entity));
+        }
+    }
+
+    #[test]
+    fn updating_existing_evicted_digest_refreshes_last_used_without_exceeding_bound() {
+        let mut merged = Merged::new(NonZeroUsize::new(1));
+        let entities: Vec<EntityName> = (1..=5)
+            .map(|i| format!("/t1/c42/state/track/{i:04}").parse().expect("nom"))
+            .collect();
+        let initial = Some(SnapshotDigest {
+            hlc: Hlc::from_raw(1),
+            value_hash: 10,
+        });
+        let updated = Some(SnapshotDigest {
+            hlc: Hlc::from_raw(2),
+            value_hash: 20,
+        });
+
+        for entity in &entities[0..4] {
+            merged.record_evicted_digest(entity.clone(), initial);
+        }
+        assert_eq!(merged.evicted_digests.len(), 4);
+
+        // Rafraîchir la plus ancienne (entities[0]) met à jour son empreinte et son horloge
+        // sans dépasser le plafond ni évincer une autre entrée.
+        merged.record_evicted_digest(entities[0].clone(), updated);
+        assert_eq!(merged.evicted_digests.len(), 4);
+        assert_eq!(
+            merged
+                .evicted_digests
+                .get(&entities[0])
+                .map(|entry| entry.digest),
+            Some(updated)
+        );
+
+        // L'insertion suivante doit donc évincer entities[1] (devenue la plus ancienne) et garder entities[0].
+        merged.record_evicted_digest(entities[4].clone(), initial);
+        assert_eq!(merged.evicted_digests.len(), 4);
+        assert!(merged.evicted_digests.contains_key(&entities[0]));
+        assert!(!merged.evicted_digests.contains_key(&entities[1]));
+        assert!(merged.evicted_digests.contains_key(&entities[2]));
+        assert!(merged.evicted_digests.contains_key(&entities[3]));
+        assert!(merged.evicted_digests.contains_key(&entities[4]));
+    }
+
+    #[test]
+    fn evicted_digests_stays_empty_when_capacity_is_unbounded() {
+        let store = MemStore::new();
+        let registry = Registry::new("t1", [PublicKey([1; 32])]).expect("théâtre");
+        let e1: EntityName = "/t1/c42/state/track/0001".parse().expect("nom");
+        let e2: EntityName = "/t1/c42/state/track/0002".parse().expect("nom");
+        let mut merged = Merged::new(None);
+
+        merged
+            .load_state::<_, AllowAll>(&store, &registry, None, &e1)
+            .expect("load e1");
+        merged
+            .load_state::<_, AllowAll>(&store, &registry, None, &e2)
+            .expect("load e2");
+        merged.record_evicted_digest(e1, None);
+
+        assert!(merged.evicted_digests.is_empty());
     }
 }

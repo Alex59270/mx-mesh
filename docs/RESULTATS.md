@@ -2216,9 +2216,9 @@ reconstruction et `opt-level = "z"` dans `tools/mesure-mcu/firmware/Cargo.toml`)
 - **Recalcul `O(M²)` corrigé (#427)** : `Register::prune`, `OrSet::prune` et `OrMap::prune`
   utilisent désormais un DFS partagé (`ancestors_of`), en sautant le parcours des `adds` lorsqu'un
   slot ou une cellule n'a qu'un seul ajout (`O(M)` sur un élément/clé unique ou sur M éléments/clés
-  distincts sans retraits multiples ; reste `O(R × M)` pour `R` éléments/clés distincts portant
-  chacun un retrait), supprimant le pic quadratique dès l'éviction du cache LRU de 8 entités
-  (`14,29 M → 2,46 M` insns sur prototype).
+  distincts à ajout unique sans retrait ; reste `O(R × M)` pour `R` éléments/clés distincts portant
+  au moins un retrait ou au moins deux `adds`), supprimant le pic quadratique dès l'éviction du
+  cache LRU de 8 entités (`14,29 M → 2,46 M` insns sur prototype).
 
 **Cible Flash / pile avant `#283` (carte physique nRF52840) et `#342` (journal NOR Flash) :**
 
