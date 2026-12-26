@@ -3864,7 +3864,7 @@ calculé) :
 | marge sous le plafond de 450 000 o (calculé) | 8 512 | 3 324 | −5 188 |
 
 ```sh
-for sha in 3f65b61 <tête>; do
+for sha in 3f65b61 ed6bc15; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
     sh scripts/mesures-mcu.sh target/mesures/mcu453/$sha-g1
 done
