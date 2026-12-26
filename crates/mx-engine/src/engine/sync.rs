@@ -155,6 +155,20 @@ impl SyncSchedule {
         }
     }
 
+    /// Libère une requête en file qui dépasse le nouveau budget du lien : l'ordonnanceur va
+    /// l'écarter par `drop_oversized` sans jamais l'émettre.
+    pub(super) fn drop_oversized_awaiting(&mut self, link: LinkId, budget: usize) {
+        let Some(sync) = self.links.get_mut(&link) else {
+            return;
+        };
+        let oversized = sync.awaiting.as_ref().is_some_and(|awaiting| {
+            awaiting.sent.is_none() && awaiting.request.bytes.len().max(1) > budget
+        });
+        if oversized {
+            sync.awaiting = None;
+        }
+    }
+
     fn is_echo(&mut self, link: LinkId, reply: &SyncMessage) -> bool {
         let Some(echo) = self
             .links

@@ -58,6 +58,11 @@ pub struct LinkId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameBudget(pub usize);
 
+/// Octets libérés sur un lien lorsqu'une trame achève sa sérialisation ou sa transmission,
+/// portés par [`Event::LinkReady`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReleasedBytes(pub usize);
+
 /// Budget de trame par défaut : 200 o.
 pub const DEFAULT_FRAME_BUDGET: FrameBudget = FrameBudget(200);
 
@@ -332,7 +337,8 @@ pub struct EngineConfig {
     /// Délai de regroupement avant l'envoi d'une écriture locale `Routine` :
     /// [`Engine::next_deadline`] annonce `now + routine_flush_delay` dès qu'une écriture `Routine`
     /// est mise en file sur au moins un lien prêt (hors amorçage) ; `Flash` et `Immediate`
-    /// partent immédiatement dans la sortie de `Event::LocalWrite`.
+    /// déclenchent un vidage immédiat dans la sortie de `Event::LocalWrite`, dans la limite du
+    /// crédit disponible sur chaque lien.
     pub routine_flush_delay: Millis,
     /// Crédit d'octets en vol autorisé par lien, en nombre de trames du budget du lien (`Some(n)`
     /// = `n × budget` octets ; `None` = sans limite, pour un transport qui n'émet pas
@@ -449,7 +455,7 @@ pub enum Event {
     /// en vol et vide la file d'envoi du lien jusqu'au crédit disponible.
     LinkReady {
         link: LinkId,
-        bytes: usize,
+        bytes: ReleasedBytes,
         now: HostTime,
     },
 }
@@ -898,6 +904,7 @@ impl<
     pub fn set_link_frame_budget(&mut self, link: LinkId, budget: FrameBudget) {
         let old_max = self.max_link_credit(link);
         self.link_budgets.insert(link, budget);
+        self.syncs.drop_oversized_awaiting(link, budget.0);
         if let (Some(old_max), Some(new_max)) = (old_max, self.max_link_credit(link)) {
             if let Some(credit) = self.link_credits.get_mut(&link) {
                 let in_flight = old_max.saturating_sub(*credit);
@@ -1286,7 +1293,9 @@ impl<
             }
             Event::Tick { now } => self.tick(now.unix),
             Event::LinkUp { link, now } => self.bring_up(link, now.unix),
-            Event::LinkReady { link, bytes, now } => Ok(self.on_link_ready(link, bytes, now.unix)),
+            Event::LinkReady { link, bytes, now } => {
+                Ok(self.on_link_ready(link, bytes.0, now.unix))
+            }
             Event::LinkDown { link } => {
                 self.metrics.close_link(LinkKey(link.0));
                 self.schedulers.remove(&link);
@@ -1353,10 +1362,21 @@ impl<
         if let Some(neighbor) = self.peers.get(&link).copied() {
             self.custody.on_link_up(&neighbor, Millis(now.0));
         }
+        let mut actions = Vec::new();
+        self.emit_control_frame(link, frame, &mut actions);
         Ok(Output {
-            actions: vec![Action::Send { to: link, frame }],
+            actions,
             ingestions: Vec::new(),
         })
+    }
+
+    fn emit_control_frame(&mut self, link: LinkId, frame: Frame, actions: &mut Vec<Action>) {
+        if self.max_link_credit(link).is_some() {
+            if let Some(credit) = self.link_credits.get_mut(&link) {
+                *credit = credit.saturating_sub(frame.bytes.len());
+            }
+        }
+        actions.push(Action::Send { to: link, frame });
     }
 
     fn on_registry_fingerprint(
@@ -1379,7 +1399,7 @@ impl<
         *replies = replies.saturating_add(1);
         let frame =
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(from))?;
-        actions.push(Action::Send { to: from, frame });
+        self.emit_control_frame(from, frame, actions);
         if differs && !self.config.leaf && !self.registry_syncs.contains_key(&from) {
             self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
         }
@@ -1569,7 +1589,7 @@ impl<
                         &self.registry.fingerprint(),
                         self.budget_of(link),
                     )?;
-                    actions.push(Action::Send { to: link, frame });
+                    self.emit_control_frame(link, frame, actions);
                 }
                 RetryStep::Release => self.release_bootstrap(link, true)?,
             }
@@ -2178,6 +2198,7 @@ impl<
         }
         self.admit_answers(link);
         let budget = self.budget_of(link);
+        self.syncs.drop_oversized_awaiting(link, budget);
         let limited = self.max_link_credit(link).is_some();
         loop {
             if limited && self.link_credits.get(&link).copied().unwrap_or(0) < budget {

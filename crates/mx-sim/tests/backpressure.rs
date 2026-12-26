@@ -74,9 +74,10 @@ fn flash_under_9600bps_saturation_keeps_p99_under_2s_zero_drop_and_coalesces_obs
     let obs_entity: EntityName = "/t1/c42/obs/track/pos0".parse().expect("nom");
     let flash_entity: EntityName = "/t1/c42/obs/alert/flsh".parse().expect("nom");
 
-    // 30 s de charge saturante : 10 obs/s (10 Hz) + rafale de 400 Routine state (dépasse largement
-    // 9,6 kbit/s = 1 200 o/s) + 15 alertes Flash (toutes les 2 s).
+    // 30 s de charge saturante : 400 Routine state (dépasse largement 9,6 kbit/s = 1 200 o/s)
+    // + 300 obs Routine (10 Hz) + 15 alertes Flash (toutes les 2 s).
     let mut obs_written = 0_u64;
+    let mut last_obs_payload = Vec::new();
     let mut flash_sent_at: Vec<(u8, u64)> = Vec::new();
     let mut flash_seq = 0_u8;
 
@@ -100,18 +101,20 @@ fn flash_under_9600bps_saturation_keeps_p99_under_2s_zero_drop_and_coalesces_obs
     for step in 0..300_u64 {
         let target = UnixMillis(base + step * 100);
         sim.run_until(target).expect("avance");
+        let payload = vec![u8::try_from(step & 0xFF).unwrap_or(0); 32];
+        last_obs_payload = payload.clone();
         sim.write(
             0,
             LocalWrite {
                 entity: obs_entity.clone(),
                 priority: Priority::Routine,
-                payload: vec![u8::try_from(step & 0xFF).unwrap_or(0); 32],
+                payload,
             },
         )
         .expect("obs 10 Hz");
         obs_written += 1;
 
-        if step > 0 && step % 20 == 0 {
+        if step % 20 == 0 {
             flash_seq = flash_seq.wrapping_add(1);
             sim.write(
                 0,
@@ -125,7 +128,7 @@ fn flash_under_9600bps_saturation_keeps_p99_under_2s_zero_drop_and_coalesces_obs
             flash_sent_at.push((flash_seq, target.0));
         }
     }
-    sim.run_until(UnixMillis(base + 32_000)).expect("fin");
+    sim.run_until_idle().expect("vidange complète");
 
     let counts = sim
         .link_counts(link_id, Direction::Forward)
@@ -135,6 +138,7 @@ fn flash_under_9600bps_saturation_keeps_p99_under_2s_zero_drop_and_coalesces_obs
         "zéro drop attendu sur la file 4 096 o"
     );
 
+    assert_eq!(flash_sent_at.len(), 15, "15 alertes Flash émises");
     let mut latencies_ms = Vec::new();
     for (seq, sent_at) in &flash_sent_at {
         let received_at = sim
@@ -172,6 +176,15 @@ fn flash_under_9600bps_saturation_keeps_p99_under_2s_zero_drop_and_coalesces_obs
             .count(),
     )
     .unwrap_or(u64::MAX);
+    assert!(
+        obs_delivered >= 1,
+        "les obs doivent être effectivement livrées (pas de famine)"
+    );
+    assert_eq!(
+        sim.published_state(1, &obs_entity),
+        Some(last_obs_payload.as_slice()),
+        "la dernière valeur obs doit être livrée au récepteur"
+    );
     let coalesced_pct = (obs_written.saturating_sub(obs_delivered)) * 100 / obs_written;
     assert!(
         coalesced_pct > 90,

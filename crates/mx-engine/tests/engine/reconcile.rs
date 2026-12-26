@@ -8,8 +8,8 @@ use mx_crypto::{open, open_compressed, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_sync_frame, Action, Engine, EngineConfig,
     EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime, Ingestion, LinkId, Output,
-    Refusal, RetryLimit, DEFAULT_SYNC_FRAMES_PER_TICK, DEFAULT_SYNC_MESSAGES_PER_TICK,
-    DEFAULT_SYNC_PERIOD, DEFAULT_SYNC_REQUESTS_PER_TICK,
+    Refusal, ReleasedBytes, RetryLimit, DEFAULT_SYNC_FRAMES_PER_TICK,
+    DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD, DEFAULT_SYNC_REQUESTS_PER_TICK,
 };
 use mx_ports::{
     AllowAll, Frame, LocalWrite, ReconcileError, ReconcileStep, Reconciler, Signer, Store,
@@ -158,7 +158,7 @@ fn exchange<RA: Reconciler, RB: Reconciler>(
             let ready = a
                 .handle(Event::LinkReady {
                     link: LINK,
-                    bytes: len,
+                    bytes: ReleasedBytes(len),
                     now: host(now),
                 })
                 .expect("LinkReady de A");
@@ -179,7 +179,7 @@ fn exchange<RA: Reconciler, RB: Reconciler>(
             let ready = b
                 .handle(Event::LinkReady {
                     link: LINK,
-                    bytes: len,
+                    bytes: ReleasedBytes(len),
                     now: host(now),
                 })
                 .expect("LinkReady de B");
@@ -1018,7 +1018,7 @@ fn openings(
             let _ = engine
                 .handle(Event::LinkReady {
                     link: LINK,
-                    bytes: sent_len,
+                    bytes: ReleasedBytes(sent_len),
                     now: host(at(t)),
                 })
                 .expect("LinkReady");
@@ -1036,7 +1036,7 @@ fn openings(
                 let _ = engine
                     .handle(Event::LinkReady {
                         link: LINK,
-                        bytes: reply_len,
+                        bytes: ReleasedBytes(reply_len),
                         now: host(at(t)),
                     })
                     .expect("LinkReady");
@@ -1629,12 +1629,12 @@ fn settle<RA: Reconciler, RB: Reconciler>(
             let ready = match from {
                 Side::A => a.handle(Event::LinkReady {
                     link: LINK,
-                    bytes: len,
+                    bytes: ReleasedBytes(len),
                     now: host(now),
                 }),
                 Side::B => b.handle(Event::LinkReady {
                     link: LINK,
-                    bytes: len,
+                    bytes: ReleasedBytes(len),
                     now: host(now),
                 }),
             }

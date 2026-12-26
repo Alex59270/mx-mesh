@@ -110,7 +110,7 @@ fn run_flash_saturation(credit: Option<std::num::NonZeroUsize>, seeds: u64) {
             .expect("obs");
             total_obs_written += 1;
 
-            if step > 0 && step % 20 == 0 {
+            if step % 20 == 0 {
                 seq = seq.wrapping_add(1);
                 sim.write(
                     0,
@@ -124,7 +124,7 @@ fn run_flash_saturation(credit: Option<std::num::NonZeroUsize>, seeds: u64) {
                 flash_sent_at.push((seq, target.0));
             }
         }
-        sim.run_until(UnixMillis(base + 40_000)).expect("fin");
+        sim.run_until_idle().expect("vidange complète");
 
         let counts = sim
             .link_counts(link_id, Direction::Forward)

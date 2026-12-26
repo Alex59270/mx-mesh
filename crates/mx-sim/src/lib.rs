@@ -16,7 +16,7 @@ use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{
     decode_frame, Action, ClockFault, Engine, EngineConfig, EngineError, Event, FrameBody,
-    HostTime, Ingestion, LinkId, Output,
+    HostTime, Ingestion, LinkId, Output, ReleasedBytes,
 };
 use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_registry::{Registry, RegistryConfig, RegistryError, RegistryFingerprint};
@@ -1652,7 +1652,7 @@ impl Simulation {
                 from_node,
                 Event::LinkReady {
                     link: from_link,
-                    bytes,
+                    bytes: ReleasedBytes(bytes),
                     now: at,
                 },
             )?;

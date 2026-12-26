@@ -4,7 +4,7 @@ use mx_core::{Millis, NodeId, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_sync_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
-    LinkId, Output, DEFAULT_LINK_CREDIT_FRAMES,
+    LinkId, Output, ReleasedBytes, DEFAULT_LINK_CREDIT_FRAMES,
 };
 use mx_ports::{AllowAll, LocalWrite, Reconciler, Signer};
 use mx_store_mem::MemStore;
@@ -151,7 +151,7 @@ fn link_credit_caps_in_flight_bytes_lets_flash_jump_ahead_and_coalesces_obs() {
     let ready = engine
         .handle(Event::LinkReady {
             link: LINK,
-            bytes: budget,
+            bytes: ReleasedBytes(budget),
             now: host(UnixMillis(NOW.0 + 300)),
         })
         .expect("LinkReady");
@@ -178,7 +178,7 @@ fn link_credit_caps_in_flight_bytes_lets_flash_jump_ahead_and_coalesces_obs() {
         let out = engine
             .handle(Event::LinkReady {
                 link: LINK,
-                bytes: 4 * budget,
+                bytes: ReleasedBytes(4 * budget),
                 now: host(UnixMillis(NOW.0 + 300 + step * 50)),
             })
             .expect("LinkReady vidange");
@@ -249,7 +249,7 @@ fn link_ready_caps_credit_at_maximum_and_link_down_up_resets_it() {
     engine
         .handle(Event::LinkReady {
             link: LINK,
-            bytes: 100_000,
+            bytes: ReleasedBytes(100_000),
             now: host(NOW),
         })
         .expect("LinkReady");
@@ -374,7 +374,7 @@ fn await_reply_does_not_trigger_premature_resend_while_sync_request_is_queued() 
         let ready = engine
             .handle(Event::LinkReady {
                 link: LINK,
-                bytes: 400,
+                bytes: ReleasedBytes(400),
                 now: host(UnixMillis(NOW.0 + 10_050 + step)),
             })
             .expect("LinkReady");
@@ -396,5 +396,125 @@ fn await_reply_does_not_trigger_premature_resend_while_sync_request_is_queued() 
     assert!(
         deadline.0 >= NOW.0 + 10_050 + 2_000,
         "l'échéance de renvoi doit partir de l'émission effective, obtenu {deadline:?}"
+    );
+}
+
+#[test]
+fn fingerprint_sends_debit_link_credit_so_in_flight_never_exceeds_cap() {
+    let mut config = EngineConfig::default();
+    config.link_credit_frames = NonZeroUsize::new(1);
+    config.frame_budget = FrameBudget(200);
+    config.reconcile = false;
+    let mut engine = make_engine(config);
+
+    // LinkUp émet une trame d'empreinte qui débite le crédit (200 - len < 200).
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    let fp_frame = sent_frames(&up)
+        .first()
+        .copied()
+        .expect("empreinte au LinkUp")
+        .clone();
+    let fp_len = fp_frame.bytes.len();
+    assert!(fp_len > 0 && fp_len < 200);
+
+    // Le pair renvoie la même empreinte -> sortie d'amorçage, mais le crédit restant (< 200)
+    // empêche d'émettre une nouvelle trame avant que l'empreinte ait fini de sérialiser.
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(signer(PEER_SEED).public_key().0),
+            frame: fp_frame,
+            now: host(NOW),
+        })
+        .expect("empreinte du pair");
+
+    let flash = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name("/t1/c42/obs/track/boot"),
+                priority: Priority::Flash,
+                payload: vec![1; 40],
+            },
+            now: host(NOW),
+        })
+        .expect("Flash");
+    assert_eq!(
+        sent_bytes(&flash),
+        0,
+        "avec crédit Some(1) débité par l'empreinte, les octets en vol ne dépassent jamais 1 * budget"
+    );
+
+    // Une fois LinkReady reçu pour l'empreinte, le crédit remonte à 200 et la Flash part.
+    let ready = engine
+        .handle(Event::LinkReady {
+            link: LINK,
+            bytes: ReleasedBytes(fp_len),
+            now: host(UnixMillis(NOW.0 + 10)),
+        })
+        .expect("LinkReady");
+    assert_eq!(sent_frames(&ready).len(), 1);
+}
+
+#[test]
+fn dropping_oversized_queued_sync_request_unblocks_reconciliation() {
+    let mut config = EngineConfig::default();
+    config.link_credit_frames = NonZeroUsize::new(1);
+    config.sync_period = Millis(1_000);
+    config.frame_budget = FrameBudget(400);
+    let mut engine = make_engine(config);
+    let peer = NodeId(signer(PEER_SEED).public_key().0);
+
+    // Ouvre le lien (crédit 400 débité par l'empreinte -> < 400), puis reçoit l'empreinte du pair :
+    // la requête Sync initiale est mise en file mais reste retenue par le crédit (`sent = None`).
+    let up = engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    let fp = sent_frames(&up)[0].clone();
+    let recv = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer,
+            frame: fp.clone(),
+            now: host(NOW),
+        })
+        .expect("réception empreinte");
+    assert_eq!(sent_bytes(&recv), 0, "requête Sync retenue faute de crédit");
+
+    // Baisse le budget sous la taille de la requête Sync en file, puis libère le crédit :
+    // `drop_oversized` jette la requête et doit débloquer `SyncSchedule`.
+    engine.set_link_frame_budget(LINK, FrameBudget(4));
+    let _ = engine
+        .handle(Event::LinkReady {
+            link: LINK,
+            bytes: ReleasedBytes(fp.bytes.len()),
+            now: host(UnixMillis(NOW.0 + 10)),
+        })
+        .expect("LinkReady");
+
+    // Remonte le budget et avance d'une période : une nouvelle session Sync doit s'ouvrir !
+    engine.set_link_frame_budget(LINK, FrameBudget(400));
+    let tick = engine
+        .handle(Event::Tick {
+            now: host(UnixMillis(NOW.0 + 1_500)),
+        })
+        .expect("Tick");
+    let sent_sync = tick.actions.iter().any(|action| match action {
+        Action::Send { frame, .. } => matches!(
+            decode_frame(frame),
+            Ok(FrameBody::Sync(_) | FrameBody::Composite(_))
+        ),
+        _ => false,
+    });
+    assert!(
+        sent_sync,
+        "la réconciliation ne doit pas rester figée après drop_oversized d'une requête Sync"
     );
 }
