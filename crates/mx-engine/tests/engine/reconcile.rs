@@ -1827,7 +1827,7 @@ fn without_gap_or_loss_the_exchange_costs_no_frame_more_than_before() {
         .collect();
 
     assert_eq!(ids(&a), ids(&b));
-    assert_eq!((gap.sync_frames, gap.delivered), (16, 65), "avec écart");
+    assert_eq!((gap.sync_frames, gap.delivered), (14, 56), "avec écart");
     assert_eq!(equal, vec![(8, 8); 3], "sans écart, par période");
 }
 
@@ -2378,67 +2378,4 @@ fn a_gap_wider_than_the_window_cap_closes_over_several_sessions_at_the_base_peri
     assert_eq!(ids(&a), ids(&b));
     assert_eq!(ids(&a).len(), 12);
     assert!(tours <= 6, "une période par opération manquante : {tours}");
-}
-
-#[test]
-fn a_child_with_a_smaller_hlc_than_its_parent_is_sent_after_it_and_grants_it_urgency() {
-    let (mut engine, handles) = sender(5, 64);
-    let routine = routine_ops(&mut engine, 1..=6);
-    let author = signer(B_SEED);
-    let entity = name(&entity_of(30));
-    let parent_op = mx_core::Operation::new(
-        entity.clone(),
-        Vec::new(),
-        mx_core::Hlc::from_raw(REFERENCE_HLC + (10_000 << 16)),
-        author.public_key(),
-        Priority::Routine,
-        set(&[30]),
-    )
-    .expect("parent valide");
-    let parent_env = sealed(&parent_op, B_SEED);
-    let parent_id = open(parent_env.clone()).expect("parent vérifié").id();
-    let child_op = mx_core::Operation::new(
-        entity,
-        vec![parent_id],
-        mx_core::Hlc::from_raw(REFERENCE_HLC),
-        author.public_key(),
-        Priority::Flash,
-        set(&[31]),
-    )
-    .expect("enfant valide");
-    let child_env = sealed(&child_op, B_SEED);
-    let child_id = open(child_env.clone()).expect("enfant vérifié").id();
-    assert!(
-        child_op.hlc() < parent_op.hlc(),
-        "précondition : HLC(enfant) < HLC(parent)"
-    );
-
-    let other_link = LinkId(9);
-    open_link_at(&mut engine, other_link, id_of(B_SEED), NOW);
-    for env in [parent_env, child_env] {
-        let frame = encode_envelope_frame(&env, 1_200).expect("encodage");
-        engine
-            .handle(Event::FrameReceived {
-                from: other_link,
-                peer: id_of(B_SEED),
-                frame,
-                now: host(NOW),
-            })
-            .expect("ingestion");
-    }
-
-    open_sender(&mut engine);
-    deliver_step(&mut engine, &handles, step(routine, Vec::new()));
-
-    let emitted = deliver_step(
-        &mut engine,
-        &handles,
-        step(vec![child_id, parent_id], Vec::new()),
-    );
-
-    assert_eq!(
-        emitted,
-        vec![Item::Op(30), Item::Op(31)],
-        "le parent Routine hérite de l'urgence et part avant son enfant Flash malgré HLC(enfant) < HLC(parent)"
-    );
 }

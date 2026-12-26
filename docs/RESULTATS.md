@@ -3333,7 +3333,7 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
   à 300 s ; arrêt `tail = 10 s` après le premier accord (`with_tail(Millis(10_000))`).
 - Ligne de base : même scénario sans la section `[custody]` (`k = 0`).
 - Graines mesurées : **1 à 5** (5 graines, temps virtuel et compteurs déterministes ; mesure
-  rejouée sur la tête de `chaine/426` incluant `#425` et `#428`).
+  rejouée sur la tête de `chaine/426`, avec `#425` et sans `#428`).
 - Rejeu :
   `cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture`.
 
@@ -3341,27 +3341,27 @@ crédit suppose que le transport signale la fin de sérialisation par `Event::Li
 
 | mode | graine | `t_converge` (ms) | doublons (`AlreadyPresent`) | octets émis (`bytes_tx`) | octets `CustodyAck` | part `CustodyAck` (%) | réémissions garde | `Secured` |
 |---|---|---|---|---|---|---|---|---|
-| `k = 0` | 1 | 48 000 | 42 | 83 955 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 2 | 453 000 | 40 | 122 797 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 3 | 191 000 | 39 | 105 428 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 4 | 185 000 | 32 | 100 400 | 0 | 0,00 | 0 | 0 |
-| `k = 0` | 5 | 183 000 | 45 | 112 242 | 0 | 0,00 | 0 | 0 |
-| `k = 2` | 1 | 48 000 | 138 | 107 891 | 16 254 | 15,07 | 97 | 61 |
-| `k = 2` | 2 | 219 000 | 96 | 161 449 | 16 834 | 10,43 | 106 | 62 |
-| `k = 2` | 3 | 105 000 | 93 | 139 870 | 15 875 | 11,35 | 110 | 61 |
-| `k = 2` | 4 | 61 000 | 104 | 114 277 | 16 684 | 14,60 | 100 | 59 |
-| `k = 2` | 5 | 69 000 | 112 | 136 769 | 16 718 | 12,22 | 136 | 58 |
+| `k = 0` | 1 | 65 000 | 64 | 85 920 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 2 | 131 000 | 60 | 128 192 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 3 | 125 000 | 56 | 114 905 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 4 | 140 000 | 33 | 97 371 | 0 | 0,00 | 0 | 0 |
+| `k = 0` | 5 | 129 000 | 62 | 102 630 | 0 | 0,00 | 0 | 0 |
+| `k = 2` | 1 | 34 000 | 139 | 105 350 | 16 155 | 15,33 | 96 | 59 |
+| `k = 2` | 2 | 35 000 | 185 | 158 814 | 16 568 | 10,43 | 92 | 62 |
+| `k = 2` | 3 | 110 000 | 86 | 121 261 | 15 974 | 13,17 | 110 | 61 |
+| `k = 2` | 4 | 47 000 | 104 | 109 696 | 17 227 | 15,70 | 99 | 57 |
+| `k = 2` | 5 | 63 000 | 156 | 149 218 | 17 544 | 11,76 | 148 | 57 |
 
 ### Synthèse (médiane / max sur 5 graines)
 
 | grandeur | `k = 0` (base) | `k = 2` (garde active) |
 |---|---|---|
-| `t_converge` (ms) | 185 000 / 453 000 | 69 000 / 219 000 |
-| doublons (`AlreadyPresent`) | 40 / 45 | 104 / 138 |
-| octets émis totaux (`bytes_tx`) | 105 428 / 122 797 | 136 769 / 161 449 |
-| octets `CustodyAck` | 0 / 0 | 16 684 / 16 834 |
-| part `CustodyAck` sur `bytes_tx` | 0,00 % / 0,00 % | 12,22 % / 15,07 % |
-| réémissions de garde | 0 / 0 | 106 / 136 |
+| `t_converge` (ms) | 129 000 / 140 000 | 47 000 / 110 000 |
+| doublons (`AlreadyPresent`) | 60 / 64 | 139 / 185 |
+| octets émis totaux (`bytes_tx`) | 102 630 / 128 192 | 121 261 / 158 814 |
+| octets `CustodyAck` | 0 / 0 | 16 568 / 17 544 |
+| part `CustodyAck` sur `bytes_tx` | 0,00 % / 0,00 % | 13,17 % / 15,70 % |
+| réémissions de garde | 0 / 0 | 99 / 148 |
 
 ### Limites
 

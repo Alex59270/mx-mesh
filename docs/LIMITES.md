@@ -56,7 +56,6 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; à trancher | 6b |
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond CPU/requêtes par unité de temps à traiter en T6b | 6b |
 | L-28 | Dérive Flash (+116 Ko) et pile (+3,4 Ko) du monolithe classe 0 (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, cible ≤ 350 Ko Flash / < 16 Ko pile avant `#283` / `#342` | 6b, 7a |
-| L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | à trancher |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
@@ -735,18 +734,6 @@ deux `adds`). Avant `#283` (carte physique) et `#342` (journal NOR Flash), ramen
 classe 0 (avec vrai signataire) sous **≤ 350 Ko Flash** et **< 16 Ko pile** (feature-gating `leaf` /
 forme 4, audit `sha512`, `Box<Engine>` ou réduction des frames par valeur). **Statut (2026-12-26) :
 ouverte, suivie pour T6b / pré-`#283` et `#342` (`docs/RESULTATS.md`).**
-
-## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
-
-**Constat.** Aucune règle du format (`docs/FORMAT.md` §2.4) ni de l'ingestion n'impose
-`HLC(enfant) > HLC(parent)`. Même un nœud honnête peut produire `HLC(enfant) < HLC(parent)` à cause
-du plafond de tirage `max_clock_pull = 5 s` (D-137, `crates/mx-core/src/hlc.rs`), et imposer un
-ordre HLC strict sur les parents ouvrirait un déni de service permanent en publiant une opération à
-`HLC ≈ u64::MAX`. **Conséquence.** Tout composant qui repose sur la causalité (ordonnancement
-d'émission en réconciliation, héritage de priorité) doit s'appuyer sur le DAG `parents` (tri
-topologique) et jamais sur l'ordre HLC ; l'HLC reste réservé au départage LWW et à l'indexation
-par plage de réconciliation. **Statut (2026-12-26) : acceptée et documentée avant le gel
-`format-v1.0` (`#428`) ; tri topologique DAG en place dans `enqueue_sync_operations`.**
 
 ## L-30 : le suivi de garde grandit sans borne (#429)
 

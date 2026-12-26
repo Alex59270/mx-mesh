@@ -4678,8 +4678,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-192 : réconciliation menée à terme sur un gros écart d'un seul côté (#414)
 
 - **Statut** : acceptée (utilisateur, 2026-12-25, issue #414) ; corrige D-190 et
-  D-191, précise D-181, D-183 et D-189 ; **amendée le 2026-12-26 (#428)** (repli `answer` sur
-  liste `Body::Ids` non vide et tri topologique DAG)
+  D-191, précise D-181, D-183 et D-189
 - **Contexte** : trois défauts de `chaine/360`, prouvés par des tests rouges. (1) Au-delà d'environ
   1 020 opérations contiguës absentes d'un pair, la session ne finissait pas : le pair vide répond
   des listes vides, que FORMAT §11 fusionne en une seule sur toute la plage ; l'autre pair, avec
@@ -4745,21 +4744,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (D-190, ne reconnaît pas un double recalculé).
 - **Conséquences** : FORMAT §11 et INTEGRATION décrivent la liste vide sur une plage trop grande et
   les sessions par pair ; L-24 est corrigée.
-- **Amendement (2026-12-26, #428)** : l'exception accordée aux listes `Body::Ids` non vides
-  (comparaison en entier sans fenêtre `send_window`) permettait à un message de quelques dizaines
-  d'octets (1 à 3 `OpId`) de déverser jusqu'à ~1 022 opérations dans `to_send`, saturant la file
-  FIFO (4 096 o) même entre pairs honnêtes et amplifiant jusqu'à 305–3 660× sur pair hostile.
-  - Désormais, pour `Range` (`paced = true`), la comparaison d'une liste `Body::Ids` (vide ou non)
-    exige `mine <= work.remaining().min(send_left)` où `send_left` démarre à `send_limit =
-    send_window(budget)` (`NaiveIds` reste non cadencé, `send_limit = usize::MAX`).
-  - Sur liste non vide quand `mine > room` : si `mine <= send_limit && send_left < send_limit` (la
-    plage tient dans une fenêtre neuve mais la fenêtre du message est déjà entamée), le répondeur
-    clôt le message (`close()`, `Flow::Closed`) pour la comparer entière au message suivant ; sinon
-    (`mine > send_limit` ou travail insuffisant), il se replie sur `answer` (découpage / liste
-    bornée).
-  - En complément dans `mx-engine` (`enqueue_sync_operations`), le tri par `(hlc, id)` est remplacé
-    par un tri topologique du DAG `parents` (tie-break déterministe par `(hlc, id)`), car l'HLC
-    n'est pas un ordre causal (D-137, L-29, FORMAT §2.4).
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 

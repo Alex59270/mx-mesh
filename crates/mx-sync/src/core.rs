@@ -32,10 +32,10 @@ fn sorted_ids(keys: &[SyncKey]) -> Vec<OpId> {
     ids
 }
 
-/// Nombre d'opérations qu'un message de réponse à une liste `Body::Ids` (vide ou non vide)
-/// rend à envoyer, au plus : deux listes pleines, quelques trames d'opérations que le lien porte
-/// avant la réponse suivante, au lieu de tout ce que le plafond de travail permet de lire. Jamais
-/// moins qu'une liste pleine, sans quoi deux pairs se renverraient indéfiniment leurs listes.
+/// Nombre d'opérations qu'un message de réponse à une liste vide rend à envoyer, au plus : deux
+/// listes pleines, quelques trames d'opérations que le lien porte avant la réponse suivante, au
+/// lieu de tout ce que le plafond de travail permet de lire. Jamais moins qu'une liste pleine,
+/// sans quoi deux pairs se renverraient indéfiniment leurs listes.
 #[must_use]
 pub fn send_window(budget: usize) -> usize {
     id_cap(effective_budget(budget)).saturating_mul(2)
@@ -238,7 +238,6 @@ struct Responder<'a> {
     out: Builder,
     fp: FpLen,
     id_cap: usize,
-    send_limit: usize,
     send_left: usize,
     to_send: Vec<OpId>,
     to_request: Vec<OpId>,
@@ -260,11 +259,6 @@ pub(crate) fn respond(
         out: Builder::new(params.session, params.budget, params.fp),
         fp: params.fp,
         id_cap: id_cap(params.budget),
-        send_limit: if params.paced {
-            send_window(params.budget)
-        } else {
-            usize::MAX
-        },
         send_left: if params.paced {
             send_window(params.budget)
         } else {
@@ -313,16 +307,16 @@ impl Responder<'_> {
             }
             Body::Ids(theirs) => {
                 let digest = self.view.digest(range, &mut self.work)?;
-                let mine = count_of(&digest);
-                let room = self.work.remaining().min(self.send_left);
-                if mine <= room {
+                let room = if theirs.is_empty() {
+                    self.work.remaining().min(self.send_left)
+                } else {
+                    self.work.remaining()
+                };
+                if count_of(&digest) <= room {
                     self.compare(lower, &digest, theirs)?;
                     self.settle(entry.upper)
                 } else if theirs.is_empty() {
                     self.drain(lower, entry.upper, &digest)
-                } else if mine <= self.send_limit && self.send_left < self.send_limit {
-                    self.close()?;
-                    Ok(Flow::Closed)
                 } else {
                     self.answer(lower, entry.upper, &digest)
                 }
@@ -897,7 +891,6 @@ mod tests {
             out: Builder::new(0, 1_000, FpLen::Long),
             fp: FpLen::Long,
             id_cap: 1,
-            send_limit: 8,
             send_left: 8,
             to_send: alloc::vec![],
             to_request: alloc::vec![],
@@ -936,7 +929,6 @@ mod tests {
             out: Builder::new(0, 1_000, FpLen::Long),
             fp: FpLen::Long,
             id_cap: 1,
-            send_limit: 8,
             send_left: 8,
             to_send: alloc::vec![],
             to_request: alloc::vec![],
@@ -998,7 +990,6 @@ mod tests {
             out: Builder::new(0, 1_200, FpLen::Long),
             fp: FpLen::Long,
             id_cap: 32,
-            send_limit: 32,
             send_left: 32,
             to_send: alloc::vec![],
             to_request: alloc::vec![],
@@ -1061,85 +1052,13 @@ mod tests {
     }
 
     #[test]
-    fn a_non_empty_list_above_the_window_falls_back_to_answer() {
+    fn a_non_empty_list_is_compared_whole_whatever_the_window() {
         let store = flash_keys(100);
         let incoming = [Entry {
             upper: None,
             body: Body::Ids(alloc::vec![OpId([250; 32])]),
         }];
         let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
-        assert!(outcome.to_send.is_empty());
-        assert!(outcome.to_request.is_empty());
-        assert!(
-            outcome.entries.len() > 1,
-            "repli answer : découpe la plage au lieu de tout comparer ou de clore"
-        );
-    }
-
-    #[test]
-    fn a_non_empty_list_fitting_a_fresh_window_closes_when_the_window_is_partially_used() {
-        let store = flash_keys(8);
-        let incoming = [
-            Entry {
-                upper: Some(Pos::from_parts(12, &[]).expect("borne")),
-                body: Body::Ids(alloc::vec![]),
-            },
-            Entry {
-                upper: None,
-                body: Body::Ids(alloc::vec![OpId([250; 32])]),
-            },
-        ];
-        let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
-        assert_eq!(outcome.to_send, id_run(1, 2));
-        assert!(outcome.to_request.is_empty());
-        assert_eq!(outcome.entries.len(), 2);
-        assert_eq!(
-            outcome.entries.first(),
-            Some(&skip(Pos::from_parts(12, &[]).expect("borne")))
-        );
-        assert!(matches!(
-            outcome.entries.get(1),
-            Some(Entry {
-                upper: None,
-                body: Body::Fingerprint(_),
-            })
-        ));
-    }
-
-    #[test]
-    fn a_non_empty_list_above_a_fresh_window_answers_even_when_the_window_is_partially_used() {
-        let store = flash_keys(9);
-        let incoming = [
-            Entry {
-                upper: Some(Pos::from_parts(12, &[]).expect("borne")),
-                body: Body::Ids(alloc::vec![]),
-            },
-            Entry {
-                upper: None,
-                body: Body::Ids(alloc::vec![OpId([250; 32])]),
-            },
-        ];
-        let outcome = respond(&store, &incoming, &params(200)).expect("réponse");
-        assert_eq!(outcome.to_send, id_run(1, 2));
-        assert!(outcome.to_request.is_empty());
-        assert!(
-            outcome.entries.len() > 2,
-            "mine = 7 > send_limit = 6 : repli answer et non close()"
-        );
-    }
-
-    #[test]
-    fn an_unpaced_non_empty_list_is_still_compared_whole() {
-        let store = flash_keys(100);
-        let incoming = [Entry {
-            upper: None,
-            body: Body::Ids(alloc::vec![OpId([250; 32])]),
-        }];
-        let unpaced = Params {
-            paced: false,
-            ..params(200)
-        };
-        let outcome = respond(&store, &incoming, &unpaced).expect("réponse");
         assert_eq!(outcome.to_send, id_run(1, 100));
         assert_eq!(outcome.to_request, alloc::vec![OpId([250; 32])]);
     }
@@ -1167,39 +1086,6 @@ mod tests {
     }
 
     #[test]
-    fn a_non_empty_list_within_fresh_window_but_above_remaining_work_answers_instead_of_closing() {
-        let store = flash_keys(40);
-        let mut work = Work::new(WorkLimits::new(256));
-        work.spend(256 - 35);
-        let mut responder = Responder {
-            view: View {
-                store: &store,
-                pass: Pass::Flash,
-            },
-            work,
-            out: Builder::new(0, 1_200, FpLen::Long),
-            fp: FpLen::Long,
-            id_cap: 0,
-            send_limit: 64,
-            send_left: 64,
-            to_send: alloc::vec![],
-            to_request: alloc::vec![],
-        };
-        let entry = Entry {
-            upper: Some(Pos::from_parts(100, &[]).expect("borne")),
-            body: Body::Ids(alloc::vec![OpId([250; 32])]),
-        };
-        let flow = responder.entry(Pos::MIN, &entry).expect("réponse");
-        assert!(matches!(flow, Flow::Open));
-        assert!(responder.to_send.is_empty());
-        let entries = responder.out.finish();
-        assert!(
-            entries.len() >= 2,
-            "repli answer attendu (découpage en plages/empreintes), obtenu {entries:?}"
-        );
-    }
-
-    #[test]
     fn an_entry_that_finds_no_work_left_for_its_window_closes_the_message() {
         let store = flash_keys(100);
         let mut work = Work::new(WorkLimits::new(256));
@@ -1213,7 +1099,6 @@ mod tests {
             out: Builder::new(0, 1_200, FpLen::Long),
             fp: FpLen::Long,
             id_cap: 32,
-            send_limit: 64,
             send_left: 64,
             to_send: alloc::vec![],
             to_request: alloc::vec![],
