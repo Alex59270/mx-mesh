@@ -1883,22 +1883,17 @@ impl<
         for (at, item) in items.into_iter().enumerate().skip(progress.done) {
             let cut = if self.verifs_exhausted() && self.costs_verification(&item) {
                 Some(None)
+            } else if let FrameBody::CustodyAck(ack) = item {
+                self.receive_custody_ack(&ack, ack_after.take(), now, &mut output.actions)?
+                    .map(Some)
             } else {
                 let single = if composite {
                     Cow::Owned(encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?)
                 } else {
                     Cow::Borrowed(frame)
                 };
-                self.receive_item(
-                    item,
-                    from,
-                    &single,
-                    now,
-                    ack_after.take(),
-                    &mut output,
-                    &mut names_learned,
-                )?
-                .map(Some)
+                self.receive_item(item, from, &single, now, &mut output, &mut names_learned)?;
+                None
             };
             let Some(ack_after) = cut else {
                 continue;
@@ -1935,38 +1930,34 @@ impl<
         from: LinkId,
         frame: &Frame,
         now: UnixMillis,
-        ack_after: Option<PublicKey>,
         output: &mut Output,
         names_learned: &mut bool,
-    ) -> Result<Option<PublicKey>, EngineError> {
+    ) -> Result<(), EngineError> {
         let body = match body {
-            FrameBody::CustodyAck(ack) => {
-                return self.receive_custody_ack(&ack, ack_after, now, &mut output.actions);
-            }
             FrameBody::NameHint(hint) => {
                 self.names.learn(hint.name(), now);
                 *names_learned = true;
-                return Ok(None);
+                return Ok(());
             }
             FrameBody::RegistryFingerprint(fingerprint) => {
                 self.on_registry_fingerprint(from, &fingerprint, now, &mut output.actions)?;
-                return Ok(None);
+                return Ok(());
             }
             FrameBody::Sync(message) => {
                 self.on_sync(from, &message, now, output)?;
-                return Ok(None);
+                return Ok(());
             }
             other => other,
         };
         if let FrameBody::ParentsRequest(request) = body {
             self.answer(from, &request)?;
-            return Ok(None);
+            return Ok(());
         }
         let opened = match self.open_body(body)? {
             Ok(opened) => opened,
             Err(refusal) => {
                 output.ingestions.push(Ingestion::Refused(refusal));
-                return Ok(None);
+                return Ok(());
             }
         };
         match opened {
@@ -1981,7 +1972,7 @@ impl<
                 output.ingestions.push(ingestion);
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     fn receive_custody_ack(
