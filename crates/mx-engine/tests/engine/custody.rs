@@ -110,6 +110,7 @@ const G4_SEED: [u8; 32] = [0x14; 32];
 const STATE: &str = "/t1/c42/state/track/aaaa";
 const OTHER_STATE: &str = "/t1/c42/state/track/bbbb";
 const THIRD_STATE: &str = "/t1/c42/state/track/cccc";
+const OBS_ENTITY: &str = "/t1/c42/obs/track/aaaa";
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
 const LINK: LinkId = LinkId(1);
 const LINK2: LinkId = LinkId(2);
@@ -1818,4 +1819,133 @@ fn expired_guardian_is_excluded_from_retransmissions_and_updates_k_unreachable()
     );
     assert!(links_resumed.contains(&LINK2));
     assert!(!engine.is_secured(&id));
+}
+
+/// Deux gardiens dont l'empreinte de 4 octets est la même, le premier dans l'ordre des clés en
+/// tête : l'accusé du second essaie d'abord la clé du premier.
+fn colliding_guardians() -> ([u8; 32], [u8; 32]) {
+    let seed = |counter: u32| {
+        let mut seed = [0; 32];
+        seed[..4].copy_from_slice(&counter.to_le_bytes());
+        seed[31] = 0xee;
+        seed
+    };
+    let (first, second) = (seed(19_191), seed(45_846));
+    assert_eq!(
+        author_fingerprint(&key(first)),
+        author_fingerprint(&key(second))
+    );
+    if key(first) < key(second) {
+        (first, second)
+    } else {
+        (second, first)
+    }
+}
+
+fn colliding_engine(budget: usize) -> (TestEngine, OpId) {
+    let (first, second) = colliding_guardians();
+    let mut config = EngineConfig::default();
+    config.admission.max_verifs_per_tick = VerifsPerTick::new(budget);
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy(AUTHOR_SEED, &[first, second], 1),
+        registry_enrolling_seeds(&[AUTHOR_SEED, first, second]),
+        config,
+    );
+    let id = write_state(&mut engine, STATE, 1);
+    (engine, id)
+}
+
+fn verifs(engine: &TestEngine) -> u64 {
+    engine.metrics().energy().verify_strict
+}
+
+#[test]
+fn an_ack_with_more_candidate_keys_than_the_budget_resumes_on_the_next_tick() {
+    let (_, second) = colliding_guardians();
+    let (mut engine, id) = colliding_engine(1);
+
+    let received = feed_ack(&mut engine, &ack(second, vec![id.prefix()]));
+    assert_eq!(verifs(&engine), 1);
+    assert_eq!(received.ingestions, vec![Ingestion::Deferred]);
+    assert!(!engine.is_secured(&id));
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    let next = tick(&mut engine);
+    assert_eq!(verifs(&engine), 2);
+    assert_eq!(secured(&next), vec![id]);
+    assert!(next.ingestions.is_empty());
+}
+
+#[test]
+fn a_forged_ack_stops_after_the_last_candidate_key() {
+    let (_, second) = colliding_guardians();
+    let (mut engine, id) = colliding_engine(1);
+    let forged = wrong_context(second, vec![id.prefix()]);
+
+    feed_ack(&mut engine, &forged);
+    let next = tick(&mut engine);
+    let after = tick(&mut engine);
+
+    assert_eq!(verifs(&engine), 2);
+    assert!(next.ingestions.is_empty());
+    assert!(after.ingestions.is_empty());
+    assert!(!engine.is_secured(&id));
+}
+
+#[test]
+fn a_budget_covering_every_candidate_key_checks_the_ack_at_once() {
+    let (_, second) = colliding_guardians();
+    let (mut engine, id) = colliding_engine(2);
+
+    let received = feed_ack(&mut engine, &ack(second, vec![id.prefix()]));
+
+    assert_eq!(secured(&received), vec![id]);
+    assert!(received.ingestions.is_empty());
+}
+
+#[test]
+fn a_composite_cut_inside_an_ack_resumes_at_the_next_key_without_redoing_the_first_items() {
+    for (budget, ticks) in [(1, 2), (2, 1)] {
+        let (_, second) = colliding_guardians();
+        let (mut engine, id) = colliding_engine(budget);
+        let op = obs_at(AUTHOR_SEED, OBS_ENTITY, REFERENCE_HLC, vec![1]);
+        let envelope = encode_envelope_frame(&sealed(&op, AUTHOR_SEED), 400).expect("tient");
+        let frames = [envelope, ack_frame(&ack(second, vec![id.prefix()]))];
+        let mut bytes = vec![0x02];
+        for frame in &frames {
+            let (tag, body) = frame.bytes.split_first().expect("trame non vide");
+            bytes.push(*tag);
+            bytes.extend(u16::try_from(body.len()).expect("courte").to_be_bytes());
+            bytes.extend(body);
+        }
+
+        let received = engine
+            .handle(Event::FrameReceived {
+                peer: NodeId([0; 32]),
+                from: LINK,
+                frame: Frame { bytes },
+                now: host(NOW),
+            })
+            .expect("réception");
+        let mut ingestions = received.ingestions;
+        let mut reached = secured(&Output {
+            actions: received.actions,
+            ingestions: Vec::new(),
+        });
+        for _ in 0..ticks {
+            assert!(reached.is_empty(), "budget {budget}");
+            let next = tick(&mut engine);
+            reached.extend(secured(&next));
+            ingestions.extend(next.ingestions);
+        }
+
+        assert_eq!(reached, vec![id], "budget {budget}");
+        assert_eq!(verifs(&engine), 3, "budget {budget}");
+        let inserted = ingestions
+            .iter()
+            .filter(|ingestion| !matches!(ingestion, Ingestion::Deferred))
+            .count();
+        assert_eq!(inserted, 1, "budget {budget}");
+    }
 }

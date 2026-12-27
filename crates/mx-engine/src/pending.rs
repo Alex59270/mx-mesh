@@ -2,7 +2,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
-use mx_core::{splitmix64, Millis, OpId, UnixMillis, VerifiedOp};
+use mx_core::{splitmix64, Millis, OpId, PublicKey, UnixMillis, VerifiedOp};
 use mx_crypto::EnvelopeDigest;
 use mx_ports::Frame;
 
@@ -82,17 +82,48 @@ impl Pending {
     }
 
     /// Met une trame reçue en attente du `Tick` suivant, faute de budget de vérifications.
-    pub(crate) fn defer(&mut self, frame: Frame, origin: LinkId, now: UnixMillis) {
+    pub(crate) fn defer(
+        &mut self,
+        frame: Frame,
+        origin: LinkId,
+        now: UnixMillis,
+        progress: Progress,
+    ) {
+        let (seq, entry) = self.deferred_entry(frame, origin, now, progress);
+        if self.deferred.insert_fair(seq, entry, |entry| entry.origin) == InsertOutcome::Evicted {
+            self.evicted = self.evicted.saturating_add(1);
+        }
+    }
+
+    /// Comme [`Pending::defer`], mais en tête de file et sans éviction : l'appelant garantit que
+    /// la file est vide ou qu'il vient d'en retirer la trame.
+    pub(crate) fn defer_first(
+        &mut self,
+        frame: Frame,
+        origin: LinkId,
+        now: UnixMillis,
+        progress: Progress,
+    ) {
+        let (seq, entry) = self.deferred_entry(frame, origin, now, progress);
+        self.deferred.push_front(seq, entry);
+    }
+
+    fn deferred_entry(
+        &mut self,
+        frame: Frame,
+        origin: LinkId,
+        now: UnixMillis,
+        progress: Progress,
+    ) -> (u64, Deferred) {
         let seq = self.deferred_seq;
         self.deferred_seq = self.deferred_seq.saturating_add(1);
         let entry = Deferred {
             frame,
             origin,
+            progress,
             queued_at: now,
         };
-        if self.deferred.insert_fair(seq, entry, |entry| entry.origin) == InsertOutcome::Evicted {
-            self.evicted = self.evicted.saturating_add(1);
-        }
+        (seq, entry)
     }
 
     /// Retire et rend la plus ancienne trame en attente de budget.
@@ -392,6 +423,10 @@ impl<K: PartialEq + Clone, V> Buffer<K, V> {
         }
     }
 
+    fn push_front(&mut self, key: K, value: V) {
+        self.entries.push_front((key, value));
+    }
+
     fn pop_front(&mut self) -> Option<(K, V)> {
         self.entries.pop_front()
     }
@@ -420,7 +455,17 @@ struct Awaiting {
 pub(crate) struct Deferred {
     pub(crate) frame: Frame,
     pub(crate) origin: LinkId,
+    pub(crate) progress: Progress,
     queued_at: UnixMillis,
+}
+
+/// Ce qu'une trame différée a déjà fait traiter.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Progress {
+    /// Éléments traités, en tête de trame.
+    pub(crate) done: usize,
+    /// Dernière clé candidate essayée pour l'accusé de garde qui suit ces éléments.
+    pub(crate) ack_after: Option<PublicKey>,
 }
 
 #[derive(Debug)]

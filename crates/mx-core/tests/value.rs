@@ -440,7 +440,7 @@ fn codec_errors_are_standard_errors_with_a_message() {
         (CodecError::Malformed, "octets mal formés"),
         (CodecError::NonCanonical, "forme non canonique"),
         (CodecError::UnsupportedVersion(7), "version inconnue : 7"),
-        (CodecError::TooDeep, "profondeur supérieure à 32"),
+        (CodecError::TooDeep, "profondeur supérieure à la borne"),
     ];
     for (error, message) in cases {
         let error: &dyn std::error::Error = &error;
@@ -477,4 +477,35 @@ fn map_is_empty_only_without_entries() {
     assert!(map.is_empty());
     map.insert(Value::Unsigned(1), Value::Null);
     assert!(!map.is_empty());
+}
+
+#[test]
+fn a_caller_bound_accepts_its_depth_and_refuses_one_more() {
+    for bound in [0, 1, 2, 7, 31, 32] {
+        for wrapper in WRAPPERS {
+            for (core, core_depth) in cores() {
+                if core_depth <= bound {
+                    let (value, bytes) = nest(wrapper, core.clone(), core_depth, bound);
+                    assert_eq!(Value::decode_within(&bytes, bound), Ok(value), "{bound}");
+                }
+                if bound >= core_depth {
+                    let (_, bytes) = nest(wrapper, core, core_depth, bound + 1);
+                    assert_eq!(
+                        Value::decode_within(&bytes, bound),
+                        Err(CodecError::TooDeep),
+                        "{bound}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_caller_bound_never_goes_past_the_format_bound() {
+    let (_, bytes) = nest(WRAPPERS[0], Value::Null, 0, MAX_DEPTH + 1);
+    assert_eq!(
+        Value::decode_within(&bytes, usize::MAX),
+        Err(CodecError::TooDeep)
+    );
 }

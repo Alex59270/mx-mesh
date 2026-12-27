@@ -278,6 +278,12 @@ plus renvoyée (réponse à une demande de parents ou de noms). Les opérations 
 d'insérer ; un nœud feuille ne relaie rien (D-028, D-138, D-165, D-195).
 _À éviter_ : liste noire
 
+**Relais `Flash`** :
+Réglage par lien, coupé par défaut : une opération `Flash` hors `_mx`, reçue d'un autre lien et
+nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table ni choix de chemin
+(D-053, D-195).
+_À éviter_ : routage, inondation
+
 **Profil de classe 0** (`EngineConfig::class_0()`) :
 Réglages du moteur d'un nœud de classe matérielle 0 (microcontrôleur) : tampons réduits, peu
 de relances, vérifications par `Tick` et résolutions plafonnées. Les valeurs sont dans

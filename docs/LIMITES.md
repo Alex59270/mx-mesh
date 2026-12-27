@@ -764,9 +764,20 @@ passent par `mx_core::sort` (tri par tas), sur toutes les cibles : **−19 464 o
 reste des tris de `core` dans l'image : le `due.sort()` de
 `mx-custody` (2 156 o) et ceux que les `collect()` vers `BTreeMap` ou `BTreeSet` instancient.
 
-**Cible en vigueur (D-194, 2026-12-26).** Taille avec la vraie signature sous le contrat d'après le
-calcul, pas encore mesurée ; pic de pile sous le contrat hors trame CBOR hostile, qui reste à
-mesurer (#455).
+**Tables triées par lien (#503, D-208).** 16 tables rendent **38 336 o** de Flash (émulateur,
+`docs/RESULTATS.md`, #503). En contrepartie, chacune tient en un bloc contigu qui grandit avec le
+nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
+
+**Propagation de `_mx` (#453, 2026-12-26).** Le relais et l'empreinte `05` périodique ajoutent
+**+5 584 o** de Flash (405 488 → 411 072 o hors corpus, émulateur, une graine ; `docs/RESULTATS.md`,
+#453).
+
+**Cible en vigueur (D-194, 2026-12-26).** Avec la vraie signature, la taille du moteur est de 413
+984 o à `1bf405d` (chaîne #454), soit 36 016 o sous les 450 000 o du contrat
+(`scripts/mesure-taille-classe0.sh`, D-207 ; `docs/RESULTATS.md`, chaîne moteur). Pics de pile sous
+les 24 Ko (émulateur) : 20 532 o sur la passe de classe 0, sans trame hostile ; 19 716 o au pire
+des trames hostiles, sur un moteur presque vide. Aucun banc livré ne réunit moteur chargé,
+signature réelle et trame hostile (les chiffres de #503 faits ainsi ne sont pas rejouables).
 
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 
@@ -808,7 +819,10 @@ révocation sur plusieurs sauts s'allonge (mesures : `docs/RESULTATS.md`, `#453`
 graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa propre opération
 `_mx` perdue : il ne renvoie pas `_mx` sur écart d'empreinte, et seule la retransmission de garde
 (`k > 0`) peut la rattraper. Sur un lien lent, le côté qui reçoit encore voit aussi un écart et
-renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut approcher un second registre.
+renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut dépasser un second registre
+(à 1 kbit/s et 100 opérations `_mx`, relecture de la PR #466 : 17 397 o contre 16 440 o émis avec
+une copie de retour). Une `sync_period` nulle ôte la borne d'un envoi par période : chaque empreinte
+différente reçue fait partir `_mx` en entier, dès que la file du lien est vide.
 **Statut (2026-12-26) : acceptée (D-200).**
 
 ## L-32 : après une révocation, une écriture honnête peut ne pas atteindre un nœud coupé (#486, #521)

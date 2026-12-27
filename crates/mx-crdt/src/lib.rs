@@ -26,6 +26,8 @@
 extern crate alloc;
 
 mod causal;
+#[cfg(test)]
+mod depth_tests;
 mod entry;
 mod error;
 mod mutation;

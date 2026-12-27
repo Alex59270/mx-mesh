@@ -1,4 +1,4 @@
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use mx_core::{Millis, OpId, Priority, UnixMillis, VerifiedOp};
@@ -12,6 +12,7 @@ use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Out
 use crate::clock_guard::shifted;
 use crate::emission::encode_reply_body;
 use crate::frame::{encode_parents_request_body, FrameError, ParentsRequest, MAX_REQUEST_REFS};
+use crate::link_table::LinkTable;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Session {
@@ -73,12 +74,12 @@ struct SentBytes {
 
 #[derive(Debug, Default)]
 pub(super) struct SyncSchedule {
-    links: BTreeMap<LinkId, LinkSync>,
-    window: BTreeMap<LinkId, usize>,
-    sent: BTreeMap<LinkId, SentBytes>,
-    requested: BTreeMap<LinkId, usize>,
-    cut: BTreeMap<LinkId, BTreeSet<OpId>>,
-    deferred: BTreeMap<LinkId, VecDeque<SyncMessage>>,
+    links: LinkTable<LinkSync>,
+    window: LinkTable<usize>,
+    sent: LinkTable<SentBytes>,
+    requested: LinkTable<usize>,
+    cut: LinkTable<BTreeSet<OpId>>,
+    deferred: LinkTable<VecDeque<SyncMessage>>,
 }
 
 impl SyncSchedule {
@@ -220,7 +221,7 @@ impl SyncSchedule {
 
     fn due_resends(&mut self, now: UnixMillis) -> Vec<(LinkId, SyncMessage, Option<Priority>)> {
         let mut due = Vec::new();
-        for (link, sync) in &mut self.links {
+        for (link, sync) in self.links.iter_mut() {
             let Some(awaiting) = sync.awaiting.as_mut().filter(|_| sync.heard) else {
                 continue;
             };
@@ -302,18 +303,20 @@ impl SyncSchedule {
     }
 
     fn admit_operation(&mut self, link: LinkId, high: bool, bytes: usize, cap: usize) -> bool {
-        let sent = self.sent.entry(link).or_default();
-        let class = if high {
-            &mut sent.high
-        } else {
-            &mut sent.routine
-        };
-        let total = class.saturating_add(bytes);
-        if total > cap {
-            return false;
-        }
-        *class = total;
-        true
+        self.sent
+            .update_or_insert_with(link, SentBytes::default, |sent| {
+                let class = if high {
+                    &mut sent.high
+                } else {
+                    &mut sent.routine
+                };
+                let total = class.saturating_add(bytes);
+                if total > cap {
+                    return false;
+                }
+                *class = total;
+                true
+            })
     }
 
     /// Les opérations de ce lien que la fenêtre a écartées : leurs descendants ne partent pas seuls
@@ -338,26 +341,38 @@ impl SyncSchedule {
     }
 
     fn admit_requests(&mut self, link: LinkId, wanted: usize, cap: usize) -> usize {
-        let asked = self.requested.entry(link).or_insert(0);
-        let granted = wanted.min(cap.saturating_sub(*asked));
-        *asked = asked.saturating_add(granted);
-        granted
+        self.requested.update_or_insert_with(
+            link,
+            || 0,
+            |asked| {
+                let granted = wanted.min(cap.saturating_sub(*asked));
+                *asked = asked.saturating_add(granted);
+                granted
+            },
+        )
     }
 
     pub(super) fn admit(&mut self, link: LinkId, cap: usize) -> bool {
-        let handled = self.window.entry(link).or_insert(0);
-        if *handled >= cap {
-            return false;
-        }
-        *handled = handled.saturating_add(1);
-        true
+        self.window.update_or_insert_with(
+            link,
+            || 0,
+            |handled| {
+                if *handled >= cap {
+                    return false;
+                }
+                *handled = handled.saturating_add(1);
+                true
+            },
+        )
     }
 
     fn defer(&mut self, link: LinkId, message: &SyncMessage, cap: usize) {
-        let queue = self.deferred.entry(link).or_default();
-        if queue.len() < cap {
-            queue.push_back(message.clone());
-        }
+        self.deferred
+            .update_or_insert_with(link, VecDeque::new, |queue| {
+                if queue.len() < cap {
+                    queue.push_back(message.clone());
+                }
+            });
     }
 
     pub(super) fn has_deferred(&self) -> bool {
@@ -366,7 +381,7 @@ impl SyncSchedule {
 
     fn take_deferred(&mut self) -> Vec<(LinkId, SyncMessage)> {
         let mut taken = Vec::new();
-        for (link, queue) in &mut self.deferred {
+        for (link, queue) in self.deferred.iter_mut() {
             taken.extend(queue.drain(..).map(|message| (*link, message)));
         }
         taken

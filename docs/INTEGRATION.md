@@ -190,12 +190,20 @@ rustflags = [
   `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
   place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
-- `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
-  signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
-  (`Ingestion::Deferred`) et traitée par les `Tick` suivants dans l'ordre d'arrivée, dans la
-  limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
-  `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
-  demande de parents ne dépensent rien.
+- `max_verifs_per_tick` borne les vérifications de signature entre deux `Tick`, élément par
+  élément. Une trame reçue au-delà est mise en attente (`Ingestion::Deferred`) et traitée par les
+  `Tick` suivants dans l'ordre d'arrivée ; une trame composite coupée ne garde que ses éléments
+  non traités, et un accusé de garde à plusieurs clés candidates reprend à la suivante. La file
+  contient au plus `unverified_wait_capacity` trames (au-delà, les plus anciennes du voisin qui
+  en détient le plus sont évincées) ; `next_deadline` demande alors un `Tick` immédiat. Une
+  opération canonique d'un auteur inconnu (hors cellule réservée), une trame compressée non
+  résolue et une demande de parents ne dépensent rien. L'ouverture d'une forme compressée compte
+  pour une vérification, même si plusieurs candidats en font essayer davantage (au plus
+  `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0, au pire 12
+  vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
+- **Auteur inconnu** : sa trame attend dans le tampon des non vérifiées, sans aucune
+  vérification de signature ; une signature fausse n'est refusée qu'après l'enrôlement. Elle
+  expire ou est évincée comme les autres entrées du tampon.
 - **Propagation du registre (`_mx`)** : une opération `_mx` reçue et nouvelle est relayée sur les
   autres liens ouverts, dans la même sortie ; jamais vers son lien d'origine, jamais par un nœud
   feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` par
@@ -207,6 +215,24 @@ rustflags = [
   par `LinkReady`. Une `sync_period` nulle coupe l'empreinte périodique. Coûts et délais mesurés :
   `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de `reconcile`. Un
   lien dont le budget ne porte pas la trame est passé sans erreur.
+- **Relais `Flash`** : `Engine::set_link_flash_relay(link, true)` fait partir sur `link`, dès sa
+  réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
+  journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
+  `Routine` ne sont jamais relayées, et un nœud feuille ne relaie rien.
+  - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
+    reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
+    jusqu'à une `sync_period`.
+  - **Évitez-le** quand le voisin reçoit déjà l'opération autrement : transport qui route ou
+    diffuse lui-même (Meshtastic, MeshCore, Zenoh en mode routé), liens tous directs entre les
+    nœuds, plusieurs liens vers le même voisin. Sur un maillage cyclique, l'`OpId` arrête les
+    boucles, mais des copies en double sont émises et coûtent du débit.
+  - **Ce qu'il ne garantit pas** : une copie relayée n'est ni acquittée ni réémise ; une opération
+    que le budget du lien ne porte pas est passée sans erreur. Seule la réconciliation les
+    rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il les
+    obtienne. La file d'un lien n'est pas refiltrée : ce qui y attend (amorçage, crédit épuisé)
+    avant une révocation part ensuite, et le voisin le refuse ou le retire quand il applique la
+    révocation.
+  - Coûts et délais mesurés : `docs/RESULTATS.md` (`#454`).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
