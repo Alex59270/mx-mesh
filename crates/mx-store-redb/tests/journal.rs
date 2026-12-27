@@ -1,0 +1,439 @@
+//! Ce que le fichier porte, ce qu'une réouverture retrouve et ce qu'elle refuse.
+
+mod common;
+
+use std::path::Path;
+
+use common::{open, try_open, Scratch, NODE};
+use mx_core::{
+    CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, UnixMillis, VerifiedOp,
+};
+use mx_crypto::{open_proof, seal, seal_batch, seal_batch_proof, Ed25519Signer};
+use mx_ports::{Inserted, Signer, Store, StoreError};
+use mx_store_redb::{Arrival, RedbOpenError, RedbStore, SchemaVersion};
+use redb::{
+    Database, MultimapTableDefinition, ReadableDatabase, ReadableTable, TableDefinition,
+    TableHandle,
+};
+
+const OPERATIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("mx_operations");
+const METADATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mx_metadata");
+const STATE: &str = "/t1/c1/state/track/a";
+const OBS: &str = "/t1/c1/obs/pos/a";
+
+fn signer() -> Ed25519Signer {
+    Ed25519Signer::from_seed([1; 32])
+}
+
+fn operation(entity: &str, ms: u64) -> Operation {
+    Operation::new(
+        entity.parse().expect("nom"),
+        Vec::new(),
+        Hlc::default().local_write(UnixMillis(ms)).expect("horloge"),
+        signer().public_key(),
+        Priority::Routine,
+        b"v".to_vec(),
+    )
+    .expect("opération")
+}
+
+fn verified(entity: &str, ms: u64) -> VerifiedOp {
+    let envelope = seal(&operation(entity, ms), &signer()).expect("scellement");
+    mx_crypto::open(envelope).expect("ouverture")
+}
+
+/// Journal qui contient `ops`, fermé.
+fn written(path: &Path, ops: &[&VerifiedOp]) {
+    let mut store = open(path);
+    for op in ops {
+        assert_eq!(store.insert((*op).clone()), Ok(Inserted::New));
+    }
+}
+
+fn rows(path: &Path) -> Vec<(u64, Vec<u8>)> {
+    let database = Database::open(path).expect("redb");
+    let read = database.begin_read().expect("lecture");
+    let table = read.open_table(OPERATIONS).expect("table");
+    table
+        .iter()
+        .expect("lignes")
+        .map(|row| {
+            let (number, bytes) = row.expect("ligne");
+            (number.value(), bytes.value().to_vec())
+        })
+        .collect()
+}
+
+fn put_row(path: &Path, number: u64, bytes: &[u8]) {
+    let database = Database::open(path).expect("redb");
+    let write = database.begin_write().expect("écriture");
+    write
+        .open_table(OPERATIONS)
+        .expect("table")
+        .insert(number, bytes)
+        .expect("ligne");
+    write.commit().expect("validation");
+}
+
+fn set_metadata(path: &Path, key: &[u8], value: Option<&[u8]>) {
+    let database = Database::open(path).expect("redb");
+    let write = database.begin_write().expect("écriture");
+    {
+        let mut table = write.open_table(METADATA).expect("table");
+        match value {
+            Some(value) => table.insert(key, value).expect("écriture"),
+            None => table.remove(key).expect("retrait"),
+        };
+    }
+    write.commit().expect("validation");
+}
+
+#[test]
+fn the_file_holds_the_identity_and_the_envelopes_in_arrival_order() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let old = verified(OBS, 10);
+    let state = verified(STATE, 11);
+    let new = verified(OBS, 12);
+    written(&path, &[&old, &state, &new]);
+
+    assert_eq!(
+        rows(&path),
+        [
+            (1, state.to_envelope().encode()),
+            (2, new.to_envelope().encode())
+        ]
+    );
+    let database = Database::open(&path).expect("redb");
+    let read = database.begin_read().expect("lecture");
+    let mut tables: Vec<String> = read
+        .list_tables()
+        .expect("tables")
+        .map(|table| table.name().to_owned())
+        .collect();
+    tables.sort();
+    assert_eq!(tables, ["mx_metadata", "mx_operations"]);
+    let metadata = read.open_table(METADATA).expect("table");
+    let entries: Vec<(Vec<u8>, Vec<u8>)> = metadata
+        .iter()
+        .expect("entrées")
+        .map(|entry| {
+            let (key, value) = entry.expect("entrée");
+            (key.value().to_vec(), value.value().to_vec())
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            (b"node_key".to_vec(), NODE.0.to_vec()),
+            (b"schema".to_vec(), vec![0, 0, 0, 1]),
+            (b"theatre".to_vec(), b"t1".to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn a_superseded_observation_is_gone_after_reopening() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let (old, new) = (verified(OBS, 10), verified(OBS, 20));
+    written(&path, &[&old, &new]);
+
+    let store = open(&path);
+    assert_eq!(store.get(&old.id()), Ok(None));
+    assert_eq!(store.get(&new.id()), Ok(Some(new)));
+    assert_eq!(store.sync_keys(None, 10).expect("clés").len(), 1);
+}
+
+#[test]
+fn an_observation_loaded_at_opening_is_removed_when_superseded() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let (old, new) = (verified(OBS, 10), verified(OBS, 20));
+    written(&path, &[&old]);
+    written(&path, &[&new]);
+    assert_eq!(rows(&path), [(1, new.to_envelope().encode())]);
+}
+
+#[test]
+fn an_operation_already_held_or_already_superseded_writes_nothing() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let (old, new, state) = (verified(OBS, 10), verified(OBS, 20), verified(STATE, 1));
+    written(&path, &[&new, &state]);
+
+    let mut store = open(&path);
+    for op in [&new, &state, &old] {
+        assert_eq!(store.insert(op.clone()), Ok(Inserted::AlreadyPresent));
+    }
+    drop(store);
+    assert_eq!(
+        rows(&path),
+        [
+            (0, new.to_envelope().encode()),
+            (1, state.to_envelope().encode())
+        ]
+    );
+    assert_eq!(open(&path).get(&state.id()), Ok(Some(state)));
+}
+
+#[test]
+fn an_operation_received_in_a_batch_is_read_back() {
+    let ops = [operation(STATE, 10), operation(OBS, 11)];
+    let held = open_proof(seal_batch_proof(&ops, 1, &signer()).expect("lot")).expect("preuve");
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[&held]);
+    assert_eq!(open(&path).get(&held.id()), Ok(Some(held)));
+}
+
+#[test]
+fn an_empty_file_becomes_a_journal() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    std::fs::write(&path, []).expect("fichier vide");
+    let op = verified(STATE, 1);
+    written(&path, &[&op]);
+    assert_eq!(open(&path).get(&op.id()), Ok(Some(op)));
+}
+
+#[test]
+fn a_redb_file_without_any_table_becomes_a_journal() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    drop(Database::create(&path).expect("redb"));
+    written(&path, &[&verified(STATE, 1)]);
+    assert_eq!(rows(&path).len(), 1);
+}
+
+#[test]
+fn the_journal_of_another_theatre_is_refused() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[]);
+    let refused = RedbStore::open(&path, "t2", NODE);
+    assert!(
+        matches!(&refused, Err(RedbOpenError::OtherTheatre { found }) if found == b"t1"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn the_journal_of_another_node_is_refused() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[]);
+    let refused = RedbStore::open(&path, "t1", PublicKey([8; 32]));
+    assert!(
+        matches!(refused, Err(RedbOpenError::OtherNode { found }) if found == NODE),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_unknown_schema_version_is_refused() {
+    let scratch = Scratch::new();
+    for version in [0_u32, 2] {
+        let path = scratch.path();
+        written(&path, &[]);
+        set_metadata(&path, b"schema", Some(&version.to_be_bytes()));
+        let refused = try_open(&path);
+        assert!(
+            matches!(
+                refused,
+                Err(RedbOpenError::UnsupportedSchema { found }) if found == SchemaVersion(version)
+            ),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn missing_or_malformed_metadata_is_refused() {
+    let scratch = Scratch::new();
+    for (key, value) in [
+        (b"schema".as_slice(), None),
+        (b"schema", Some([1_u8].as_slice())),
+        (b"theatre", None),
+        (b"node_key", None),
+        (b"node_key", Some(&[7_u8; 31])),
+    ] {
+        let path = scratch.path();
+        written(&path, &[]);
+        set_metadata(&path, key, value);
+        let refused = try_open(&path);
+        assert!(
+            matches!(refused, Err(RedbOpenError::Metadata)),
+            "{key:?} {value:?} : {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_journal_already_open_is_refused_at_once() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let holder = open(&path);
+    let refused = try_open(&path);
+    assert!(
+        matches!(refused, Err(RedbOpenError::AlreadyOpen)),
+        "{refused:?}"
+    );
+    drop(holder);
+    open(&path);
+}
+
+#[test]
+fn a_foreign_file_is_refused_and_left_unchanged() {
+    let scratch = Scratch::new();
+    for content in [b"x".as_slice(), &[0; 4096], b"ceci n'est pas un journal\n"] {
+        let path = scratch.path();
+        std::fs::write(&path, content).expect("fichier");
+        let refused = try_open(&path);
+        assert!(
+            matches!(refused, Err(RedbOpenError::NotRedb)),
+            "{refused:?}"
+        );
+        assert_eq!(std::fs::read(&path).expect("lecture"), content);
+    }
+}
+
+#[test]
+fn another_redb_database_is_refused() {
+    let scratch = Scratch::new();
+    let table = scratch.path();
+    let database = Database::create(&table).expect("redb");
+    let write = database.begin_write().expect("écriture");
+    write
+        .open_table(TableDefinition::<u64, u64>::new("other"))
+        .expect("table");
+    write.commit().expect("validation");
+    drop(database);
+
+    let multimap = scratch.path();
+    let database = Database::create(&multimap).expect("redb");
+    let write = database.begin_write().expect("écriture");
+    write
+        .open_multimap_table(MultimapTableDefinition::<u64, u64>::new("other"))
+        .expect("table");
+    write.commit().expect("validation");
+    drop(database);
+
+    for path in [table, multimap] {
+        let refused = try_open(&path);
+        assert!(
+            matches!(refused, Err(RedbOpenError::NotAJournal)),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_path_that_cannot_be_opened_reports_the_io_error() {
+    let scratch = Scratch::new();
+    let refused = try_open(&scratch.path().join("absent"));
+    assert!(
+        matches!(
+            refused,
+            Err(RedbOpenError::Io(std::io::ErrorKind::NotFound))
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_truncated_or_too_deeply_nested_row_is_an_error() {
+    let scratch = Scratch::new();
+    let envelope = verified(STATE, 1).to_envelope().encode();
+    let truncated = envelope[..envelope.len() - 1].to_vec();
+    // Des tableaux d'un élément, bien plus qu'une enveloppe n'en emboîte.
+    let nested = vec![0x81; 100_000];
+    for (bytes, expected) in [
+        (truncated, CodecError::Malformed),
+        (nested, CodecError::TooDeep),
+    ] {
+        let path = scratch.path();
+        written(&path, &[]);
+        put_row(&path, 3, &bytes);
+        let refused = try_open(&path);
+        assert!(
+            matches!(
+                &refused,
+                Err(RedbOpenError::Decode { arrival: Arrival(3), source }) if *source == expected
+            ),
+            "{expected:?} : {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn every_signature_is_verified_at_opening() {
+    let scratch = Scratch::new();
+    let forged = Envelope::Unit {
+        op: operation(STATE, 1),
+        signature: Signature([0; 64]),
+    };
+    let Envelope::BatchProof {
+        op,
+        position,
+        batch_size,
+        siblings,
+        ..
+    } = seal_batch_proof(&[operation(STATE, 2)], 0, &signer()).expect("lot")
+    else {
+        panic!("forme 2 attendue");
+    };
+    let forged_proof = Envelope::BatchProof {
+        op,
+        position,
+        batch_size,
+        siblings,
+        root_signature: Signature([0; 64]),
+    };
+    let whole_batch = seal_batch(&[operation(STATE, 3)], &signer()).expect("lot");
+    for (envelope, expected) in [
+        (forged, mx_crypto::OpenError::InvalidSignature),
+        (forged_proof, mx_crypto::OpenError::InvalidSignature),
+        (whole_batch, mx_crypto::OpenError::UnsupportedForm),
+    ] {
+        let path = scratch.path();
+        written(&path, &[&verified(OBS, 1)]);
+        put_row(&path, 1, &envelope.encode());
+        let refused = try_open(&path);
+        assert!(
+            matches!(
+                &refused,
+                Err(RedbOpenError::Verify { arrival: Arrival(1), source }) if *source == expected
+            ),
+            "{expected:?} : {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn exhausted_arrival_numbers_are_an_error_not_an_overwrite() {
+    let scratch = Scratch::new();
+    let held = verified(STATE, 1).to_envelope().encode();
+
+    let full = scratch.path();
+    written(&full, &[]);
+    put_row(&full, u64::MAX, &held);
+    let refused = try_open(&full);
+    assert!(
+        matches!(refused, Err(RedbOpenError::ArrivalExhausted)),
+        "{refused:?}"
+    );
+
+    let last = scratch.path();
+    written(&last, &[]);
+    put_row(&last, u64::MAX - 1, &held);
+    let mut store = open(&last);
+    let op = verified(STATE, 2);
+    assert!(matches!(
+        store.insert(op.clone()),
+        Err(StoreError::Backend(_))
+    ));
+    assert_eq!(store.get(&op.id()), Ok(None));
+    drop(store);
+    assert_eq!(rows(&last), [(u64::MAX - 1, held)]);
+}

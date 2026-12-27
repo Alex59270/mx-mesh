@@ -9,7 +9,7 @@ use crate::{Arrival, SchemaVersion};
 pub enum RedbOpenError {
     #[error("journal déjà ouvert")]
     AlreadyOpen,
-    /// Fichier non vide qui ne commence pas comme un fichier `redb`.
+    /// `redb` ne reconnaît pas le contenu du fichier.
     #[error("le fichier n'est pas un fichier redb")]
     NotRedb,
     #[error("accès au fichier impossible : {0}")]

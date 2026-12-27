@@ -116,8 +116,8 @@ impl RedbStore {
     }
 }
 
-/// Vrai pour un fichier que `redb` vient de créer, ou dont la création de nos tables n'a pas été
-/// validée.
+/// Vrai pour une base sans aucune table : créée à l'instant, ou dont la création de nos tables
+/// n'a pas été validée.
 fn is_blank(database: &Database) -> Result<bool, redb::Error> {
     let read = database.begin_read()?;
     Ok(read.list_tables()?.all(|_| false) && read.list_multimap_tables()?.all(|_| false))
@@ -194,8 +194,8 @@ fn backend(error: impl std::fmt::Display) -> StoreError {
 // Une méthode à défaut oubliée ici répondrait juste, mais en parcourant tout le journal.
 #[deny(clippy::missing_trait_methods)]
 impl Store for RedbStore {
-    /// L'opération est durable quand `Ok` revient. Sur une erreur, la mémoire est inchangée,
-    /// mais rien ne dit que le disque le soit : la réouverture tranche.
+    /// Une opération rendue [`Inserted::New`] est durable. Sur une erreur, la mémoire est
+    /// inchangée, mais rien ne dit que le disque le soit : la réouverture tranche.
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         if self.memory.get(&op.id())?.is_some() {
             return Ok(Inserted::AlreadyPresent);
@@ -285,5 +285,85 @@ impl Store for RedbStore {
 
     fn max_local_hlc(&self, author: &PublicKey) -> Result<Option<Hlc>, StoreError> {
         self.memory.max_local_hlc(author)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use mx_core::{Operation, UnixMillis};
+    use mx_crypto::{open, seal, Ed25519Signer};
+    use mx_ports::Signer;
+    use redb::backends::InMemoryBackend;
+    use redb::{BackendError, StorageBackend};
+
+    use super::*;
+
+    /// Support qui refuse de forcer les écritures tant que le drapeau est levé.
+    #[derive(Debug)]
+    struct Failing {
+        inner: InMemoryBackend,
+        down: Arc<AtomicBool>,
+    }
+
+    impl StorageBackend for Failing {
+        fn len(&self) -> Result<u64, BackendError> {
+            self.inner.len()
+        }
+        fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+            self.inner.read(offset, out)
+        }
+        fn set_len(&self, len: u64) -> Result<(), BackendError> {
+            self.inner.set_len(len)
+        }
+        fn sync_data(&self) -> Result<(), BackendError> {
+            if self.down.load(Ordering::Relaxed) {
+                Err(BackendError::Io(std::io::ErrorKind::StorageFull.into()))
+            } else {
+                self.inner.sync_data()
+            }
+        }
+        fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+            self.inner.write(offset, data)
+        }
+    }
+
+    fn observation(ms: u64) -> VerifiedOp {
+        let signer = Ed25519Signer::from_seed([1; 32]);
+        let op = Operation::new(
+            "/t1/c1/obs/pos/a".parse().expect("nom"),
+            Vec::new(),
+            Hlc::default().local_write(UnixMillis(ms)).expect("horloge"),
+            signer.public_key(),
+            Priority::Routine,
+            Vec::new(),
+        )
+        .expect("opération");
+        open(seal(&op, &signer).expect("scellement")).expect("ouverture")
+    }
+
+    #[test]
+    fn a_failed_disk_write_leaves_the_memory_unchanged() {
+        let down = Arc::new(AtomicBool::new(false));
+        let backend = Failing {
+            inner: InMemoryBackend::new(),
+            down: down.clone(),
+        };
+        let database = Database::builder()
+            .create_with_backend(backend)
+            .expect("redb");
+        let mut store = RedbStore::load(database, "t1", PublicKey([7; 32])).expect("journal");
+        let (old, new) = (observation(10), observation(20));
+        assert_eq!(store.insert(old.clone()), Ok(Inserted::New));
+
+        down.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            store.insert(new.clone()),
+            Err(StoreError::Backend(_))
+        ));
+        assert_eq!(store.get(&new.id()), Ok(None));
+        assert_eq!(store.latest_obs(old.op().id()), Ok(Some(old)));
     }
 }
