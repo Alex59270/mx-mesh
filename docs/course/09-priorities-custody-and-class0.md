@@ -23,7 +23,7 @@ Spreading alone kept a linear heap term (~120 bytes per entity) because `Store::
 returned the entire list at once. Adding paginated traversal (`Store::entities_by_author_page`,
 D-168) brought the revocation heap peak `M_recalc` to a flat ~25 Ko across 64, 256 and 1 000
 entities, with `T_recalc` around 0.8–0.9 ms on the host (`docs/RESULTATS.md`, slice 5). Physical
-microcontroller verification remains open in `#283` (D-158).
+microcontroller verification is not done yet (`#283`, to be reopened when the board arrives; D-158).
 
 ## Ordering the wire: `mx-sched`, composite frames and `LinkUp` bootstrap
 
@@ -42,7 +42,8 @@ microcontroller verification remains open in `#283` (D-158).
   switch neighbours after 3 failed retries, and are rate-limited per link (`L-13`). On `LinkUp`,
   nodes exchange a registry fingerprint (`05`, D-171) and sync `_mx` in `Flash` before regular
   traffic; an asymmetric loss of the reply is recovered on retry with a bounded anti-ping-pong cap
-  (`#320`). Self-certifying `NameHint` frames (`04`) are decoded and verified on receipt.
+  (`#320`). Since slice 6b, new `_mx` operations are also relayed and the fingerprint is sent again
+  periodically (D-195, D-200). Self-certifying `NameHint` frames (`04`) are decoded and verified on receipt.
 
 ## Not losing `state`: `mx-custody` and leaf mode
 

@@ -195,21 +195,27 @@ est un concurrent sérieux : la tranche 10 mesure les deux.
 
 `sh scripts/ci.sh` (ou `powershell -File scripts/ci.ps1` sous Windows) enchaîne :
 
-1. `cargo fmt --all --check`
-2. `cargo fmt --manifest-path fuzz/Cargo.toml --all --check`
-3. `cargo clippy --workspace --exclude mx-transport-zenoh --all-targets --all-features`,
+1. `cargo fmt --all --check`, et de même pour `fuzz/`
+2. `cargo clippy --workspace --exclude mx-transport-zenoh --all-targets --all-features`,
    avec `-- -D warnings`
-4. `cargo test --workspace --exclude mx-transport-zenoh --all-features`
-5. `cargo run -p xtask -- check-deps`
-6. `cargo run -p xtask -- check-core-lints`
-7. `cargo run -p xtask -- check-hygiene`
-8. `cargo doc --workspace --exclude mx-transport-zenoh --no-deps --all-features`,
+3. `cargo check --no-default-features` des crates `no_std` du cœur
+4. `tools/mesure-alloc` : `check` et `test`
+5. `tools/mx-console` : `fmt`, `clippy` et `test` (les tests de la page demandent un Chrome ou un
+   Edge sans fenêtre)
+6. `cargo check` des cibles de `fuzz/`
+7. les tests du workspace, sans `mx-transport-zenoh` (`cargo nextest run` puis les tests de
+   documentation si nextest est installé, sinon `cargo test`)
+8. `cargo run -p xtask --` : `check-deps`, `check-core-lints`, `check-hygiene`, `check-docs`
+9. `cargo doc --workspace --exclude mx-transport-zenoh --no-deps --all-features`,
    avec `RUSTDOCFLAGS="-D warnings"`
-9. `cargo run -p xtask -- stamp-ci`
+10. `cargo run -p xtask -- stamp-ci`
 
 `.github/workflows/ci.yml` appelle le même script : une seule définition de la CI. Le
 workspace refuse les dépendances déclarées et inutilisées (`cargo::unused_dependencies =
-"deny"`) : un crate ne déclare une dépendance que lorsqu'il s'en sert.
+"deny"`) : un crate ne déclare une dépendance que lorsqu'il s'en sert. La version de `rustc` est
+fixée dans `rust-toolchain.toml`. Le job `mesure-taille-classe0` mesure la Flash du moteur en
+classe 0 (`sh scripts/mesure-taille-classe0.sh`) ; un dépassement du plafond avertit sans faire
+échouer la CI.
 
 `mx-transport-zenoh` n'est pas compilé par ces étapes (D-199, R-13). Pour le vérifier
 en local : `sh scripts/ci-zenoh.sh` (clippy, tests et documentation de ce seul crate). En CI, le
