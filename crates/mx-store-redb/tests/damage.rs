@@ -158,15 +158,15 @@ fn flipped(image: &[u8], at: usize, bit: u8) -> Vec<u8> {
     damaged
 }
 
-/// Chaque octet de l'en-tête de `redb`, où se choisit la validation lue : `first` sur les 16
-/// premiers, `after` sur les suivants.
+/// Les octets de l'en-tête de `redb`, où se choisit la validation lue : les bits `first` sur les
+/// 16 premiers, `after` sur les suivants.
 fn damage_the_header(killed: bool, count: u64, first: &[u8], after: &[u8]) {
     let (scratch, sweep) = in_memory();
     let path = scratch.path();
     let (image, ops) = image(&path, killed, count);
     let mut tally = Tally::default();
     // L'échantillon : l'octet des drapeaux, celui d'une taille et le début d'un emplacement de
-    // validation, un bit chacun.
+    // validation, avec le premier des bits demandés.
     let (places, bits) = match sweep {
         Sweep::Whole => ((0..320).collect(), usize::MAX),
         Sweep::Sample => (vec![9, 16, 64], 1),
@@ -198,7 +198,7 @@ fn damage_the_pages(killed: bool) {
                 .chain([image.len() - 1])
                 .collect(),
         ),
-        // L'en-tête et la page qui le suit.
+        // L'échantillon : quelques octets, la page d'en-tête et la suivante, deux longueurs.
         Sweep::Sample => (4999, vec![0, 4096], vec![3000, image.len() - 1]),
     };
     let written = (320..image.len()).filter(|at| image[*at] != 0);

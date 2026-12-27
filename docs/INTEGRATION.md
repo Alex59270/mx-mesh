@@ -863,17 +863,18 @@ restent `enabled: false` par défaut).
   cette panique. Une panique retenue passe quand même par le crochet de panique de l'hôte : avec
   le crochet par défaut, son message s'affiche sur `stderr`. Le support doit porter des liens
   physiques : sur FAT ou exFAT, la remise à zéro échoue sans rien remplacer. Il doit aussi offrir
-  des verrous de fichier : si la prise du verrou échoue, `open` et `reset` rendent
-  `RedbOpenError::Io` sans lire le journal. Chez un hôte qui compile `redb` avec ses assertions de
-  débogage, la remise à zéro peut reprendre moins d'opérations sur des pages abîmées.
+  des verrous de fichier : si le système ne sait pas prendre celui de `path.lock`, `open` et
+  `reset` rendent `RedbOpenError::Io` sans lire le journal. Chez un hôte qui compile `redb` avec
+  ses assertions de débogage, la remise à zéro peut reprendre moins d'opérations sur des pages
+  abîmées.
 - **Erreur de lecture du support** : `open` et `reset` échouent par `RedbOpenError::Io`,
-  `is_damaged()` faux, sans rien remplacer. Si l'endroit reste illisible, chaque essai échoue de
-  même. Dans l'ordre :
+  `is_damaged()` faux. Tant que c'est le journal en place qui se lit mal, rien n'est remplacé. Si
+  l'endroit reste illisible, chaque essai échoue de même. Dans l'ordre :
   1. copiez le fichier sur un support sain, puis recommencez sur la copie ;
   2. si la copie échoue aussi, une copie de secours qui met des zéros à la place des endroits
      illisibles donne un fichier qu'`open` juge abîmé, donc que `reset` accepte, ou qu'il ouvre si
      les zéros ne touchent rien qu'il lise. Des révocations peuvent manquer après la remise à zéro,
-     ou toutes si l'en-tête est touché. Aucun outil de copie n'a été essayé ;
+     voire toutes (marque du fichier effacée, par exemple). Aucun outil de copie n'a été essayé ;
   3. en dernier recours, gardez l'ancien support et repartez d'un journal neuf : les révocations
      reçues sont oubliées (`docs/LIMITES.md` L-33), joignez un voisin avant d'écrire.
 

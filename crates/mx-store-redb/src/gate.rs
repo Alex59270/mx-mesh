@@ -39,7 +39,7 @@ fn end(offset: u64, length: usize) -> Result<u64, BackendError> {
     u64::try_from(length)
         .ok()
         .and_then(|length| offset.checked_add(length))
-        .ok_or_else(|| BackendError::Io(std::io::ErrorKind::InvalidInput.into()))
+        .ok_or_else(|| BackendError::Io(ErrorKind::InvalidInput.into()))
 }
 
 /// Copie dans `out`, lu à `offset`, la part de `data`, écrit à `at`, qui le recouvre.
@@ -133,7 +133,7 @@ impl StorageBackend for Gate {
             return self.noted(self.0.file.read(offset, out));
         }
         if end(offset, out.len())? > self.len()? {
-            return Err(BackendError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+            return Err(BackendError::Io(ErrorKind::UnexpectedEof.into()));
         }
         out.fill(0);
         let on_disk = self.noted(self.0.file.len())?.saturating_sub(offset);

@@ -128,10 +128,9 @@ impl RedbStore {
     /// ([`NotDamaged`](RedbOpenError::NotDamaged)), absent, déjà ouvert ou inaccessible, si c'est
     /// un fichier sain d'un autre théâtre, d'un autre nœud ou de version inconnue, ou une base
     /// `redb` sans les tables d'un journal, même vide. De même pour une erreur de lecture du
-    /// support pendant le jugement ou la reprise ([`Io`](RedbOpenError::Io)) : rien de ce qui est
-    /// lu n'est alors gardé. Une erreur de disque pendant le
-    /// remplacement laisse à `path` l'ancien journal ou le neuf, complet ; l'ancien peut déjà être
-    /// conservé à côté.
+    /// support pendant le jugement ou la reprise ([`Io`](RedbOpenError::Io)). Une erreur de disque
+    /// pendant le remplacement laisse à `path` l'ancien journal ou le neuf, complet ; l'ancien
+    /// peut déjà être conservé à côté.
     pub fn reset(
         path: impl AsRef<Path>,
         theatre: &str,
