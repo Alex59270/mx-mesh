@@ -5045,19 +5045,24 @@ Lecture : au plus 1 024 trames par `step`, soit 102 400 par seconde à 10 ms. Tr
 **Durée du `step` le plus long** : rafale de 5 000 trames, 7 à 9 ms (`main` : 3,8 ms, 64 trames) ;
 rafale en trames composites, 13 ms (`main` : 12,5 ms).
 
-**Voisin discret pendant que d'autres inondent**, aucune trame perdue dans les cas ci-dessous
-(`famine.rs` et `inondation.rs`), pire retard :
+**Voisin discret pendant que d'autres inondent**, sous sa part et dans son tour, aucune trame
+perdue dans les cas ci-dessous (`famine.rs` et `inondation.rs`), pire retard :
 
-| hôte | cas essayés | pire retard |
+| hôte | cas | pire retard |
 |---|---|---:|
-| à l'échéance | 2 à 70 voisins, trames simples ou composites de 8, discret sous sa part | 31 ms |
+| à l'échéance | 2 à 70 voisins, trames simples ou composites de 8 ; le pire : 70 voisins, discret émettant par 8 | 31 ms |
 | pas de 1 ms | 1 ou 9 inondeurs, 5 000 à 20 000 trames par seconde | moins de 1 ms |
-| pas de 10 ms | les mêmes ; 70 voisins à 100 000 trames par seconde | 10 ms |
+| pas de 1 ms | 69 inondeurs tirés au hasard, 20 000 par seconde, discret à 120 par seconde par 8 | 43 ms |
+| pas de 10 ms | 1 ou 9 inondeurs, 5 000 à 20 000 ; 69 inondeurs à 100 000, discret à 120 par seconde | 10 ms |
+| pas de 10 ms | 69 inondeurs tirés au hasard, 9 000 par seconde, discret à 120 par seconde par 8 | 219 ms au départ, 75 ms en seconde moitié |
 | pas de 50 ms | 1 ou 9 inondeurs, 5 000 à 20 000 trames par seconde | 49 ms |
+| pas de 50 ms | 69 inondeurs tirés au hasard, 9 000 par seconde, discret à 30 par seconde | 65 ms |
 
-Les 31 ms viennent de 70 voisins quand le discret émet par 8 : il épuise sa part et attend la
-reprise commune.
+Par 8 parmi 70 voisins, le discret épuise sa part d'avance (3 trames) et attend la reprise commune.
 
-**Pas fixe long**, le discret au-delà de son tour (`128 / (n × P)` par seconde), 3 s, essai non
-versionné : 25 voisins à 50 ms, 120 par seconde, 257 ms et le retard grandit ; 70 voisins à
-50 ms, 40 par seconde, 349 ms de même. En deçà du tour, 49 ms.
+**Pas fixe long**, essais non versionnés. Le discret au-delà du tour (`128 / (n × P)` par
+seconde) : 70 voisins à 50 ms, 40 par seconde, 349 ms et le retard grandit ; 25 voisins à 50 ms,
+120 par seconde, 257 ms et le retard grandit quand les inondeurs se suivent, 240 ms au départ sans
+grandir quand ils sont tirés au hasard. Au-delà de la part d'avance (`256 / d` par pas) : 25
+déclarés dont un seul parle, à 50 ms, le retard grandit dès 210 trames par seconde (essai de la
+relecture).

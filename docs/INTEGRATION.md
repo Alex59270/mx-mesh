@@ -535,17 +535,24 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
 
 - **Perte.** Une file garde au plus 1 000 trames et 1 000 × le budget de trame en octets (1,2 Mo
   avec 1 200 o). Au-delà, les plus anciennes du voisin qui l'a remplie sont jetées, **sans
-  signalement** : elles ne reviennent qu'à la réconciliation. Plus grande rafale instantanée sans
+  signalement** : elles ne reviennent qu'à la réconciliation. Les éléments d'une trame composite
+  entamée, 7 au plus par voisin, sont hors de ces plafonds. Plus grande rafale instantanée sans
   perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
   1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
 - **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels,
   elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
-- **Rythme.** Au plus 128 trames vont au moteur à tour de rôle par `step`, et 128 de plus quand
-  une file pleine en jetterait. À un pas fixe de 10 ms ou moins, c'est plus que le seau. À un pas
-  fixe `P` plus long, chacun des `n` voisins qui émettent ne dispose que de `128 / (n × P)` trames
-  par seconde : un voisin qui dépasse ce rythme prend du retard, puis perd des trames, même sous
-  sa part (25 voisins à 50 ms : 102 par seconde). Un pas long borne aussi chaque voisin à sa part
-  d'avance, `256 / n` vérifications par pas. Suivez `next_deadline`.
+- **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
+  10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
+  trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
+  jetterait. À un pas fixe de `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus
+  basse l'emporte :
+  - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
+    émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
+  - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins
+    **déclarés**, qu'ils émettent ou non (25 déclarés dont un seul parle, à 50 ms : environ 200
+    par seconde).
+
+  À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin.
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
   du même voisin : environ 75 ms derrière 1 000 trames s'il parle seul. Pour un voisin discret
   pendant que les autres inondent, les pires cas essayés sont dans `docs/RESULTATS.md` (`#572`).
