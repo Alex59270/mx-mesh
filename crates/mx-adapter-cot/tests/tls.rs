@@ -402,3 +402,185 @@ fn the_client_says_close_notify_when_it_is_the_one_to_close() {
     let (_client, session) = connect(Duration::from_millis(100));
     session.wait_close_notify();
 }
+
+const NAME: &str = "mx-poste-1";
+
+/// Le texte compte un événement entier.
+fn has_an_event(clear: &[u8]) -> bool {
+    clear.ends_with(b"</event>")
+}
+
+fn wall() -> u64 {
+    let since = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .expect("horloge");
+    u64::try_from(since.as_millis()).expect("horloge")
+}
+
+/// L'unique présentation de `clear`, datée entre `from` et maintenant : son `time`.
+fn presented(clear: &[u8], from: u64) -> u64 {
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let read = mx_adapter_cot::CotStream::new(connection).push(clear);
+    let [Ok(event)] = read.as_slice() else {
+        panic!("{read:?}");
+    };
+    assert_eq!(event.uid.as_str(), NAME);
+    assert_eq!(event.cot_type.as_str(), "t-x-takp-q");
+    assert_eq!(event.stale.0, event.time.0 + 60_000);
+    assert!((from..=wall()).contains(&event.time.0), "{:?}", event.time);
+    let text = std::str::from_utf8(clear).expect("UTF-8");
+    assert!(text.starts_with("<event "), "{text}");
+    assert_eq!(
+        text.matches("<contact callsign=\"mx-poste-1\"/>").count(),
+        1
+    );
+    event.time.0
+}
+
+#[test]
+fn without_a_presentation_no_application_byte_is_sent() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let client = start(client_config(&server.address(), &authority, None), input());
+    let mut session = server.accept().expect("négociation");
+    session.send(&xml("a", 0));
+    wait_for(&client, |status| status.events == 1);
+    assert_prompt(client.stop());
+    assert_eq!(session.receive(|_| false), b"");
+}
+
+#[test]
+fn a_presentation_is_sent_once_on_each_connection() {
+    let authority = Authority::new();
+    for versions in [[&TLS12], [&TLS13]] {
+        let server = Server::with(server_config(&authority.server(), None, &versions));
+        let config = client_config(&server.address(), &authority, None)
+            .with_presentation(NAME)
+            .expect("nom")
+            // Le client ferme lui-même : tout ce qu'il a envoyé se lit jusqu'à `close_notify`.
+            .with_silence_limit(Duration::from_millis(800))
+            .expect("délai");
+        let before = wall();
+        let client = start(config, input());
+        let mut first = server.accept().expect("négociation");
+        // Elle part vers un serveur muet, sans attendre de donnée ni de fermeture.
+        let clear = first.receive(has_an_event);
+        assert_eq!(client.status().failures, 0);
+        let time = presented(&clear, before);
+        assert_eq!(first.receive(|_| false), b"");
+        let mut second = server.accept().expect("reconnexion");
+        let clear = second.receive(|_| false);
+        // Datée de sa connexion, et non de la configuration.
+        assert!(presented(&clear, before) > time);
+    }
+}
+
+/// Une socket qui garde ce que le client envoie.
+struct Tee {
+    socket: std::net::TcpStream,
+    received: Vec<u8>,
+}
+
+impl std::io::Read for Tee {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = std::io::Read::read(&mut self.socket, buffer)?;
+        self.received.extend_from_slice(&buffer[..read]);
+        Ok(read)
+    }
+}
+
+impl std::io::Write for Tee {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        std::io::Write::write(&mut self.socket, bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Type et longueur de chaque enregistrement TLS de `bytes`.
+fn records(mut bytes: &[u8]) -> Vec<(u8, usize)> {
+    let mut records = Vec::new();
+    while let [kind, _, _, high, low, rest @ ..] = bytes {
+        let length = usize::from(u16::from_be_bytes([*high, *low]));
+        records.push((*kind, length));
+        bytes = rest.get(length..).expect("enregistrement entier");
+    }
+    assert!(bytes.is_empty(), "{bytes:?}");
+    records
+}
+
+#[test]
+fn a_server_that_is_not_authenticated_receives_no_presentation() {
+    use std::io::Read;
+    let authority = Authority::new();
+    for certificate in [
+        Authority::new().server(),
+        authority.server_named("autre.test"),
+    ] {
+        for versions in [[&TLS12], [&TLS13]] {
+            let server = Server::with(server_config(&certificate, None, &versions));
+            let config = client_config(&server.address(), &authority, None)
+                .with_presentation(NAME)
+                .expect("nom");
+            let client = start(config, input());
+            let mut tee = Tee {
+                socket: server.accept_tcp(),
+                received: Vec::new(),
+            };
+            let tls = server_config(&certificate, None, &versions);
+            let mut tls = rustls::ServerConnection::new(tls.into()).expect("session");
+            while tls.is_handshaking() {
+                if tls.complete_io(&mut tee).is_err() {
+                    break;
+                }
+            }
+            let status = wait_for(&client, |status| status.failures >= 1);
+            assert_eq!(status.connections, 0);
+            // Jusqu'à la fermeture du client, qui peut couper sans ménagement.
+            let _ = tee.read_to_end(&mut Vec::new());
+            let records = records(&tee.received);
+            assert!(!records.is_empty());
+            // Une négociation, un changement de clés et une alerte : rien de la taille d'un
+            // événement, chiffré ou non.
+            for (kind, length) in records {
+                assert!(kind != 23 || length < 64, "{length} octets applicatifs");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_client_connected_but_deaf_is_told_apart() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let client = start(client_config(&server.address(), &authority, None), input());
+    let mut session = server.accept().expect("négociation");
+    let status = wait_for(&client, |status| status.connections == 1);
+    assert_eq!(status.state, ConnectionState::Connected);
+    assert_eq!(status.events_since_connected, 0);
+    session.send(&xml("a", 0));
+    wait_for(&client, |status| status.events_since_connected == 1);
+    session.cut();
+    let _second = server.accept().expect("reconnexion");
+    let status = wait_for(&client, |status| status.connections == 2);
+    assert_eq!((status.events, status.events_since_connected), (1, 0));
+}
+
+#[test]
+fn a_client_certificate_refused_is_still_reported_with_a_presentation() {
+    let authority = Authority::new();
+    let clients = Authority::new();
+    let leaf = authority.server();
+    for versions in [[&TLS12], [&TLS13]] {
+        let server = Server::with(server_config(&leaf, Some(&clients), &versions));
+        let config = client_config(&server.address(), &authority, None)
+            .with_presentation(NAME)
+            .expect("nom");
+        let client = start(config, input());
+        let _ = server.accept().err().expect("le serveur refuse le client");
+        let status = wait_for(&client, |status| status.failures >= 1);
+        assert_eq!(status.last_failure, Some(ClientFailure::ServerAlert));
+    }
+}

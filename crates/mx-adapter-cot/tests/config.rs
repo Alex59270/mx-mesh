@@ -186,6 +186,47 @@ fn a_zero_silence_limit_is_refused() {
     assert!(build().with_silence_limit(Duration::from_nanos(1)).is_ok());
 }
 
+#[test]
+fn a_presentation_name_of_1_to_64_bytes_is_accepted() {
+    let authorities = Authority::new().cert_pem();
+    for name in [
+        "a".to_owned(),
+        "a".repeat(64),
+        "é".repeat(32),
+        "mx <&\"'> 1".to_owned(),
+    ] {
+        let base = config("tak.test:8089", SERVER_NAME, &authorities, None).expect("base");
+        assert!(base.with_presentation(&name).is_ok(), "{name:?}");
+    }
+}
+
+#[test]
+fn an_invalid_presentation_name_is_refused_with_its_own_error() {
+    let authorities = Authority::new().cert_pem();
+    for name in [
+        "",
+        &"a".repeat(65),
+        &format!("{}a", "é".repeat(32)),
+        " ",
+        " \u{a0} ",
+        "a\0",
+        "a\tb",
+        "a\nb",
+        "a\u{1b}",
+        "a\u{7f}",
+        "a\u{85}",
+        "a\u{fffe}",
+        "a\u{ffff}",
+    ] {
+        let base = config("tak.test:8089", SERVER_NAME, &authorities, None).expect("base");
+        assert_eq!(
+            base.with_presentation(name).err(),
+            Some(ConfigError::PresentationName),
+            "{name:?}"
+        );
+    }
+}
+
 /// Une fonction publique de plus pourrait mener au TCP en clair : elle s'ajoute ici après
 /// examen. Les implémentations de traits ne sont pas vues.
 #[test]
@@ -194,6 +235,7 @@ fn only_the_expected_functions_of_the_client_are_public() {
         include_str!("../src/client.rs"),
         include_str!("../src/client/config.rs"),
         include_str!("../src/client/link.rs"),
+        include_str!("../src/client/presentation.rs"),
     ];
     let public: Vec<&str> = sources
         .iter()
@@ -208,6 +250,13 @@ fn only_the_expected_functions_of_the_client_are_public() {
         .collect();
     assert_eq!(
         public,
-        ["start", "stop", "status", "new", "with_silence_limit"]
+        [
+            "start",
+            "stop",
+            "status",
+            "new",
+            "with_silence_limit",
+            "with_presentation"
+        ]
     );
 }
