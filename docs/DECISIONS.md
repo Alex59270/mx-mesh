@@ -5331,10 +5331,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   plus à gérer) ; la remise à zéro (un événement ancien non expiré peut remplacer une position plus
   récente).
 - **Conséquences** :
-  - si l'entité est inconnue ou l'état perdu, une position ancienne mais non expirée peut passer un
-    court moment : jusqu'à un événement plus récent, au plus tard jusqu'à son expiration. Écrite
-    avec un HLC plus récent (si l'horloge du nœud n'a pas reculé), elle l'emporte d'ici là aussi chez
-    les voisins ;
+  - si l'entité est inconnue ou l'état perdu, une position ancienne mais non expirée peut passer
+    un court moment : jusqu'à un événement plus récent, au plus tard jusqu'à son expiration.
+    Écrite avec un HLC plus récent (si l'horloge du nœud n'a pas reculé), elle l'emporte d'ici là
+    aussi chez les voisins ;
   - après un redémarrage, le refus ne porte que sur le `time` de l'observation présente, qui peut
     être antérieur au dernier accepté avant l'arrêt ;
   - le contenu de l'observation garde le `time` CoT : le HLC de l'opération ne le remplace pas ;
