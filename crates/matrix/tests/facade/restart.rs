@@ -31,6 +31,22 @@ impl Scratch {
         RedbStore::open(self.path(), "t1", key(1)).expect("journal")
     }
 
+    /// Change un bit à chaque endroit du fichier qui porte `content`, et vérifie que le journal
+    /// est refusé comme abîmé.
+    fn damage(&self, content: &[u8]) {
+        let mut bytes = std::fs::read(self.path()).expect("journal");
+        let held: Vec<usize> = (0..bytes.len())
+            .filter(|at| bytes[*at..].starts_with(content))
+            .collect();
+        assert!(!held.is_empty());
+        for at in held {
+            bytes[at] ^= 1;
+        }
+        std::fs::write(self.path(), bytes).expect("journal abîmé");
+        let refused = RedbStore::open(self.path(), "t1", key(1));
+        assert!(refused.is_err_and(|error| error.is_damaged()));
+    }
+
     fn reset(&self) -> (RedbStore, ResetReport) {
         RedbStore::reset(self.path(), "t1", key(1)).expect("remise à zéro")
     }
@@ -144,6 +160,7 @@ fn a_state_written_again_after_starting_over_is_reported_as_an_equivocation_by_a
         }
         assert_eq!(host_peer.published().len(), 1, "première écriture reçue");
     }
+    scratch.damage(&set(b'a'));
     let (journal, report) = scratch.reset();
     assert_eq!(report.recovered, 0);
 
@@ -181,18 +198,8 @@ fn a_state_written_again_after_starting_over_is_reported_as_an_equivocation_by_a
 fn a_revocation_taken_back_from_a_damaged_journal_still_applies() {
     let scratch = Scratch::new();
     revoked_then_stopped(&scratch);
-    // Le contenu de l'`obs` écrite par le nœud, partout où le fichier le porte.
-    let mut bytes = std::fs::read(scratch.path()).expect("journal");
-    let held: Vec<usize> = (0..bytes.len())
-        .filter(|at| bytes[*at..].starts_with(b"ici"))
-        .collect();
-    assert!(!held.is_empty());
-    for at in held {
-        bytes[at] ^= 1;
-    }
-    std::fs::write(scratch.path(), bytes).expect("journal abîmé");
-    let refused = RedbStore::open(scratch.path(), "t1", key(1));
-    assert!(refused.is_err_and(|error| error.is_damaged()));
+    // Le contenu de l'`obs` écrite par le nœud.
+    scratch.damage(b"ici");
 
     let (journal, report) = scratch.reset();
     assert_eq!(report.recovered, 1);

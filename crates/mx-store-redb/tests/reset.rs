@@ -73,6 +73,18 @@ fn preserved(path: &Path, number: u32) -> PathBuf {
     name.into()
 }
 
+/// Abîme la métadonnée du schéma : les lignes restent lisibles.
+fn damaged(path: &Path) {
+    set_metadata(path, b"schema", &[0; 2]);
+    assert!(try_open(path).expect_err("abîmé").is_damaged());
+}
+
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
 fn holds(store: &RedbStore, op: &VerifiedOp) -> bool {
     store.get(&op.id()).expect("lecture").is_some()
 }
@@ -122,6 +134,7 @@ fn the_journal_after_a_reset_takes_writes_and_reopens() {
     let scratch = Scratch::new();
     let path = scratch.path();
     written(&path, &[registry(1)]);
+    damaged(&path);
     let (mut store, _) = reset(&path).expect("remise à zéro");
     let observation = verified("/t1/c1/obs/pos/a", 5);
     for op in [state(2), observation.clone(), registry(3)] {
@@ -192,6 +205,7 @@ fn a_leftover_of_an_interrupted_reset_does_not_block_the_next_one() {
     let scratch = Scratch::new();
     let path = scratch.path();
     written(&path, &[registry(1)]);
+    damaged(&path);
     let mut leftover = path.as_os_str().to_owned();
     leftover.push(".new");
     std::fs::write(&leftover, b"a moitie").expect("reste");
@@ -210,8 +224,32 @@ fn assert_refused(path: &Path, expected: fn(&RedbOpenError) -> bool) {
     let before = bytes(path);
     let refused = reset(path).map(|(_, report)| report);
     assert!(refused.as_ref().is_err_and(expected), "{refused:?}");
-    assert_eq!(bytes(path), before);
+    assert!(!refused.expect_err("refus").is_damaged());
+    assert!(bytes(path) == before, "fichier modifié");
     assert!(!preserved(path, 1).exists());
+    assert!(!beside(path, ".new").exists());
+}
+
+#[test]
+fn a_healthy_journal_is_not_reset_and_still_opens() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[registry(1), state(2)]);
+    assert_refused(&path, |e| matches!(e, RedbOpenError::NotDamaged));
+    let store = open(&path);
+    assert!(holds(&store, &registry(1)) && holds(&store, &state(2)));
+}
+
+/// Comme après un arrêt brutal : `redb` a une réparation à faire à l'ouverture.
+#[test]
+fn a_healthy_journal_left_by_a_killed_process_is_not_reset() {
+    let scratch = Scratch::new();
+    let (live, path) = (scratch.path(), scratch.path());
+    let mut store = open(&live);
+    assert_eq!(store.insert(registry(1)), Ok(Inserted::New));
+    std::fs::copy(&live, &path).expect("image");
+    assert_refused(&path, |e| matches!(e, RedbOpenError::NotDamaged));
+    assert!(holds(&open(&path), &registry(1)));
 }
 
 fn set_metadata(path: &Path, key: &[u8], value: &[u8]) {
@@ -298,6 +336,11 @@ fn damaged_pages_never_stop_a_reset() {
         }
         damaged[start..end].fill(0);
         std::fs::write(&path, &damaged).expect("écriture");
+        // Une page libre à zéro laisse le journal sain.
+        if try_open(&path).is_ok() {
+            self::damaged(&path);
+        }
+        let damaged = bytes(&path);
         let (store, report) = reset(&path).expect("remise à zéro");
         assert!(bytes(&report.preserved) == damaged, "page {start}");
         let kept = ops.iter().filter(|op| holds(&store, op)).count();
@@ -320,6 +363,7 @@ fn a_reset_keeps_the_permissions_and_follows_a_symbolic_link() {
     let target = scratch.path();
     let link = scratch.path();
     written(&target, &[registry(1)]);
+    damaged(&target);
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).expect("droits");
     symlink(&target, &link).expect("lien");
 
@@ -484,5 +528,127 @@ fn closing_a_damaged_base_never_stops_the_process() {
         let (store, report) = reset(&path).expect("remise à zéro");
         drop(store);
         std::fs::remove_file(report.preserved).expect("retrait");
+    }
+}
+
+/// Le fichier tel qu'un arrêt brutal le laisserait, pris journal ouvert puis remis à sa place.
+fn killed(store: RedbStore, path: &Path) {
+    let image = bytes(path);
+    drop(store);
+    std::fs::write(path, image).expect("image");
+}
+
+#[test]
+fn a_reset_is_repeated_at_every_opening_until_the_host_acknowledges_it() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[registry(1), registry(2)]);
+    damaged(&path);
+    let (store, report) = reset(&path).expect("remise à zéro");
+    assert_eq!(report.recovered, 2);
+    assert_eq!(store.pending_reset(), Some(&report));
+    killed(store, &path);
+
+    for _ in 0..3 {
+        let store = open(&path);
+        assert_eq!(store.pending_reset(), Some(&report));
+        killed(store, &path);
+    }
+
+    let mut store = open(&path);
+    assert_eq!(store.acknowledge_reset(), Ok(()));
+    assert_eq!(store.pending_reset(), None);
+    killed(store, &path);
+    for number in 3..6 {
+        let mut store = open(&path);
+        assert_eq!(store.pending_reset(), None);
+        assert_eq!(store.insert(state(number)), Ok(Inserted::New));
+    }
+}
+
+#[test]
+fn a_reset_that_took_nothing_back_is_repeated_as_such() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    std::fs::write(&path, b"abime").expect("fichier");
+    let (store, report) = reset(&path).expect("remise à zéro");
+    drop(store);
+    let store = open(&path);
+    let pending = store.pending_reset().expect("trace");
+    assert_eq!(pending, &report);
+    assert!(pending.to_string().contains("AUCUNE opération"));
+}
+
+#[test]
+fn operations_written_before_the_acknowledgement_are_kept_by_it() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[registry(1)]);
+    damaged(&path);
+    let (mut store, report) = reset(&path).expect("remise à zéro");
+    let observation = verified("/t1/c1/obs/pos/a", 5);
+    for op in [state(2), observation.clone()] {
+        assert_eq!(store.insert(op), Ok(Inserted::New));
+    }
+    assert_eq!(store.pending_reset(), Some(&report));
+    assert_eq!(store.acknowledge_reset(), Ok(()));
+    assert_eq!(store.insert(state(3)), Ok(Inserted::New));
+    drop(store);
+    let store = open(&path);
+    assert_eq!(store.pending_reset(), None);
+    for op in [registry(1), state(2), observation, state(3)] {
+        assert!(holds(&store, &op));
+    }
+}
+
+#[test]
+fn acknowledging_without_a_reset_does_nothing() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[state(1)]);
+    let mut store = open(&path);
+    assert_eq!(store.pending_reset(), None);
+    let before = bytes(&path);
+    assert_eq!(store.acknowledge_reset(), Ok(()));
+    assert!(bytes(&path) == before, "écriture sans trace");
+    assert!(holds(&store, &state(1)));
+}
+
+#[test]
+fn a_journal_damaged_again_before_the_acknowledgement_reports_the_second_reset() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[registry(1)]);
+    damaged(&path);
+    let first_damaged = bytes(&path);
+    let (mut store, _) = reset(&path).expect("remise à zéro");
+    assert_eq!(store.insert(registry(2)), Ok(Inserted::New));
+    drop(store);
+    damaged(&path);
+    let second_damaged = bytes(&path);
+
+    let (store, report) = reset(&path).expect("remise à zéro");
+
+    assert_eq!(report.preserved, preserved(&path, 2));
+    assert_eq!(report.recovered, 2);
+    drop(store);
+    assert_eq!(open(&path).pending_reset(), Some(&report));
+    assert!(bytes(&preserved(&path, 1)) == first_damaged);
+    assert!(bytes(&preserved(&path, 2)) == second_damaged);
+}
+
+#[test]
+fn a_malformed_reset_trace_is_damage() {
+    for length in [0, 9, 11] {
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        written(&path, &[]);
+        set_metadata(&path, b"pending_reset", &vec![0; length]);
+        let refused = try_open(&path).map(drop);
+        assert!(
+            matches!(refused, Err(RedbOpenError::Metadata)),
+            "{length} octets : {refused:?}"
+        );
+        drop(reset(&path).expect("remise à zéro"));
     }
 }

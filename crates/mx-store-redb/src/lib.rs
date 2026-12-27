@@ -18,7 +18,10 @@ use mx_core::{
 use mx_ports::{Inserted, Store, StoreError, SyncDigest, SyncKey, SyncRange};
 use mx_registry::RESERVED_CELL;
 use mx_store_mem::MemStore;
-use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition, TableError};
+use redb::{
+    Database, Durability, ReadableDatabase, ReadableTable, TableDefinition, TableError,
+    WriteTransaction,
+};
 
 pub use error::RedbOpenError;
 use gate::Gate;
@@ -30,6 +33,8 @@ const METADATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mx_metadat
 const SCHEMA_KEY: &[u8] = b"schema";
 const THEATRE_KEY: &[u8] = b"theatre";
 const NODE_KEY: &[u8] = b"node_key";
+/// Présente depuis une remise à zéro jusqu'à sa confirmation par l'hôte.
+const RESET_KEY: &[u8] = b"pending_reset";
 
 /// Version de la disposition du fichier, écrite en 4 octets gros-boutistes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +55,8 @@ pub struct RedbStore {
     next: Arrival,
     /// Ligne de l'`obs` retenue pour chaque entité, à retirer quand une autre la supplante.
     observations: BTreeMap<EntityName, Arrival>,
+    /// Remise à zéro que l'hôte n'a pas confirmée.
+    pending: Option<ResetReport>,
     /// Déclaré après `database` : relâché une fois la base fermée.
     lock: Option<File>,
 }
@@ -68,6 +75,9 @@ impl RedbStore {
     /// sa signature. Ni une ligne retirée ni un fichier remplacé par une ancienne copie ne se
     /// voient, et un journal supprimé repart de zéro sans erreur.
     ///
+    /// Après une remise à zéro, lisez [`pending_reset`](Self::pending_reset) : `open` réussit et ne
+    /// le signale pas autrement.
+    ///
     /// # Errors
     ///
     /// Une variante de [`RedbOpenError`] ; [`RedbOpenError::is_damaged`] dit si le journal est
@@ -80,8 +90,7 @@ impl RedbStore {
         let path = files::resolve(path.as_ref());
         let lock = files::lock(&path)?;
         match fs::metadata(&path) {
-            Ok(held) if held.len() > 0 => {}
-            Ok(_) => return Err(RedbOpenError::Empty),
+            Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 create(&path, theatre, node)?;
             }
@@ -90,19 +99,22 @@ impl RedbStore {
         Self::open_locked(&path, lock, theatre, node)
     }
 
-    /// Ordre explicite de repartir de zéro : remplace le journal de `path` par un journal neuf qui
-    /// ne reprend que les opérations `_mx` à la signature valide, et garde l'ancien fichier à
-    /// côté. [`open`](Self::open) ne le fait jamais de lui-même.
+    /// Ordre explicite de repartir de zéro sur un journal abîmé : remplace le journal de `path`
+    /// par un journal neuf qui ne reprend que les opérations `_mx` à la signature valide, et garde
+    /// l'ancien fichier à côté. [`open`](Self::open) ne le fait jamais de lui-même.
+    ///
+    /// Le fichier est d'abord jugé comme par `open`, sans être écrit. Seul un journal
+    /// [abîmé](RedbOpenError::is_damaged) est remis à zéro, quel que soit le nœud ou le théâtre
+    /// qu'on croit y lire.
     ///
     /// **Joindre un voisin avant d'écrire.** Une révocation qui n'a pas pu être reprise est
     /// oubliée jusqu'au rattrapage, et une écriture `state` faite avant peut passer pour une
-    /// équivoque chez les pairs. Rien n'est interdit ensuite.
+    /// équivoque chez les pairs. Rien n'est interdit ensuite. Le journal neuf garde
+    /// l'avertissement jusqu'à [`acknowledge_reset`](Self::acknowledge_reset).
     ///
-    /// `Ok` ne dit pas que toutes les opérations `_mx` ont été reprises, ni que le journal était
-    /// abîmé : un journal sain est aussi remis à zéro. Seules les `_mx` dont le nom porte
-    /// `theatre` sont reprises. Si le fichier est vide ou que `redb` ne l'ouvre pas, aucune ne
-    /// l'est. Si ses métadonnées sont illisibles, ni le théâtre ni le nœud du fichier ne sont
-    /// contrôlés.
+    /// `Ok` ne dit pas que toutes les opérations `_mx` ont été reprises, ni que le fichier abîmé
+    /// était un journal de ce nœud. Seules les `_mx` dont le nom porte `theatre` sont reprises. Si
+    /// le fichier est vide ou que `redb` ne l'ouvre pas, aucune ne l'est.
     ///
     /// La remise à zéro retient les paniques de `redb` sur des pages abîmées : sous
     /// `panic = "abort"`, elles arrêtent le processus. Elle exige un système de fichiers à liens
@@ -110,11 +122,12 @@ impl RedbStore {
     ///
     /// # Errors
     ///
-    /// Une variante de [`RedbOpenError`]. Rien n'est remplacé si le fichier est absent, déjà
-    /// ouvert ou inaccessible, d'un autre théâtre ou d'un autre nœud, de version inconnue, ou si
-    /// c'est une base qui n'est pas un journal. Une erreur de disque pendant le remplacement
-    /// laisse à `path` l'ancien journal ou le neuf, complet ; l'ancien peut déjà être conservé à
-    /// côté.
+    /// Une variante de [`RedbOpenError`]. Rien n'est conservé ni remplacé si le journal est sain
+    /// ([`NotDamaged`](RedbOpenError::NotDamaged)), absent, déjà ouvert ou inaccessible, si c'est
+    /// un fichier sain d'un autre théâtre, d'un autre nœud ou de version inconnue, ou une base
+    /// `redb` sans les tables d'un journal, même vide. Une erreur de disque pendant le
+    /// remplacement laisse à `path` l'ancien journal ou le neuf, complet ; l'ancien peut déjà être
+    /// conservé à côté.
     pub fn reset(
         path: impl AsRef<Path>,
         theatre: &str,
@@ -126,13 +139,48 @@ impl RedbStore {
         Ok((Self::open_locked(&path, lock, theatre, node)?, report))
     }
 
+    /// La remise à zéro que [`acknowledge_reset`](Self::acknowledge_reset) n'a pas encore
+    /// confirmée : rendue après [`reset`](Self::reset) puis à chaque ouverture, même après un
+    /// arrêt brutal.
+    ///
+    /// L'hôte la lit **à chaque démarrage**, avant de donner le journal au moteur, transmet
+    /// l'avertissement à l'opérateur, puis confirme. `preserved` est nommé d'après le chemin
+    /// ouvert : rien ne dit que l'ancien fichier y soit encore.
+    #[must_use]
+    pub fn pending_reset(&self) -> Option<&ResetReport> {
+        self.pending.as_ref()
+    }
+
+    /// Confirme que l'opérateur a reçu l'avertissement : il n'est plus redonné. Sans remise à
+    /// zéro en attente, rien n'est écrit.
+    ///
+    /// Ne confirmez qu'une fois l'avertissement transmis : il peut ainsi être vu deux fois, si
+    /// une coupure survient entre les deux, mais il n'est pas perdu.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Backend`] : [`pending_reset`](Self::pending_reset) la rend encore, mais la
+    /// réouverture peut la trouver déjà effacée.
+    pub fn acknowledge_reset(&mut self) -> Result<(), StoreError> {
+        if self.pending.is_none() {
+            return Ok(());
+        }
+        self.durably(|write| {
+            write.open_table(METADATA)?.remove(RESET_KEY)?;
+            Ok(())
+        })
+        .map_err(backend)?;
+        self.pending = None;
+        Ok(())
+    }
+
     fn open_locked(
         path: &Path,
         lock: File,
         theatre: &str,
         node: PublicKey,
     ) -> Result<Self, RedbOpenError> {
-        let (gate, mut store) = Self::examine(path, theatre, node)?;
+        let (gate, mut store, _) = Self::examine(path, theatre, node)?;
         gate.release()
             .map_err(|error| redb::Error::from(redb::StorageError::from(error)))?;
         files::sync_parent(path)?;
@@ -141,11 +189,24 @@ impl RedbStore {
     }
 
     /// Lit le journal comme une ouverture, sans rien écrire : le fichier ne change qu'au
-    /// relâchement du support rendu. Ce qui est refusé ici est ce que `open` refuse.
-    fn examine(path: &Path, theatre: &str, node: PublicKey) -> Result<(Gate, Self), RedbOpenError> {
-        let gate = Gate::new(files::journal(path)?);
-        let store = Self::load(gate.database(true)?, theatre, node)?;
-        Ok((gate, store))
+    /// relâchement du support rendu. Ce qui est refusé ici est ce que `open` refuse. Le booléen
+    /// dit que la base n'avait aucune table.
+    fn examine(
+        path: &Path,
+        theatre: &str,
+        node: PublicKey,
+    ) -> Result<(Gate, Self, bool), RedbOpenError> {
+        let file = files::journal(path)?;
+        // `redb` ferait d'un fichier vide une base neuve.
+        if file.metadata().map_err(files::io_error)?.len() == 0 {
+            return Err(RedbOpenError::Empty);
+        }
+        let gate = Gate::new(file);
+        let database = gate.database(true)?;
+        let blank = is_blank(&database)?;
+        let mut store = Self::load(database, theatre, node)?;
+        store.pending = reset::pending(&store.database, path)?;
+        Ok((gate, store, blank))
     }
 
     fn load(database: Database, theatre: &str, node: PublicKey) -> Result<Self, RedbOpenError> {
@@ -158,6 +219,7 @@ impl RedbStore {
             memory: MemStore::new(),
             next: Arrival(0),
             observations: BTreeMap::new(),
+            pending: None,
             lock: None,
         };
         store.reload()?;
@@ -189,15 +251,24 @@ impl RedbStore {
         bytes: &[u8],
         superseded: Option<Arrival>,
     ) -> Result<(), redb::Error> {
-        let mut write = self.database.begin_write()?;
-        write.set_durability(Durability::Immediate)?;
-        {
+        self.durably(|write| {
             let mut table = write.open_table(OPERATIONS)?;
             table.insert(arrival.0, checksum::seal(arrival, bytes).as_slice())?;
             if let Some(old) = superseded {
                 table.remove(old.0)?;
             }
-        }
+            Ok(())
+        })
+    }
+
+    /// Valide ce que `change` écrit, durable au retour.
+    fn durably(
+        &self,
+        change: impl FnOnce(&WriteTransaction) -> Result<(), redb::Error>,
+    ) -> Result<(), redb::Error> {
+        let mut write = self.database.begin_write()?;
+        write.set_durability(Durability::Immediate)?;
+        change(&write)?;
         write.commit()?;
         // `redb` peut revenir sans le dire à la validation précédente quand la dernière est
         // abîmée. Une seconde, vide, fait porter l'écriture aux deux.
@@ -464,7 +535,7 @@ mod tests {
     /// permises.
     #[derive(Debug)]
     struct Failing {
-        inner: InMemoryBackend,
+        inner: Arc<InMemoryBackend>,
         syncs_left: Arc<AtomicUsize>,
     }
 
@@ -542,7 +613,7 @@ mod tests {
         for allowed in [0, 1] {
             let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
             let backend = Failing {
-                inner: InMemoryBackend::new(),
+                inner: Arc::default(),
                 syncs_left: syncs_left.clone(),
             };
             let database = Database::builder()
@@ -560,6 +631,65 @@ mod tests {
             );
             assert_eq!(store.get(&new.id()), Ok(None));
             assert_eq!(store.latest_obs(old.op().id()), Ok(Some(old)));
+        }
+    }
+
+    /// Octets que le support porte, comme un processus tué les laisserait.
+    fn bytes(disk: &InMemoryBackend) -> Vec<u8> {
+        let length = usize::try_from(disk.len().expect("taille")).expect("taille");
+        let mut out = vec![0; length];
+        disk.read(0, &mut out).expect("lecture");
+        out
+    }
+
+    /// Les deux synchronisations de la confirmation, chacune à son tour, puis une coupure : le
+    /// fichier relu porte la trace ou ne la porte plus, et s'ouvre dans les deux cas.
+    #[test]
+    fn a_failed_acknowledgement_leaves_a_journal_that_opens() {
+        for allowed in [0, 1] {
+            let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
+            let disk = Arc::new(InMemoryBackend::new());
+            let database = Database::builder()
+                .create_with_backend(Failing {
+                    inner: disk.clone(),
+                    syncs_left: syncs_left.clone(),
+                })
+                .expect("redb");
+            let node = PublicKey([7; 32]);
+            let mut store = RedbStore::load(database, "t1", node).expect("journal");
+            store
+                .durably(|write| {
+                    write
+                        .open_table(METADATA)?
+                        .insert(RESET_KEY, [0, 1, 0, 0, 0, 0, 0, 0, 0, 2].as_slice())?;
+                    Ok(())
+                })
+                .expect("trace");
+            let report = reset::pending(&store.database, Path::new("journal"))
+                .expect("lecture")
+                .expect("trace");
+            assert_eq!(report.recovered, 2);
+            store.pending = Some(report.clone());
+
+            syncs_left.store(allowed, Ordering::Relaxed);
+            let refused = store.acknowledge_reset();
+            assert!(
+                matches!(refused, Err(StoreError::Backend(_))),
+                "{allowed} : {refused:?}"
+            );
+            assert_eq!(store.pending_reset(), Some(&report));
+
+            let path = std::env::temp_dir()
+                .join(format!("mx-acknowledge-{allowed}-{}", std::process::id()));
+            fs::write(&path, bytes(&disk)).expect("image");
+            let reopened = RedbStore::open(&path, "t1", node).expect("journal");
+            let pending = reopened.pending_reset();
+            assert!(
+                pending.is_none_or(|p| p.recovered == report.recovered),
+                "{allowed} : {pending:?}"
+            );
+            drop(reopened);
+            fs::remove_file(path).expect("retrait");
         }
     }
 
@@ -590,6 +720,7 @@ mod tests {
         }
         let usable = [
             E::AlreadyOpen,
+            E::NotDamaged,
             E::Io(std::io::ErrorKind::PermissionDenied),
             E::NotAJournal,
             E::UnsupportedSchema {

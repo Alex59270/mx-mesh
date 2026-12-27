@@ -775,19 +775,35 @@ restent `enabled: false` par défaut).
 - **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
   `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
   théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal.
-  `is_damaged()` vrai ne promet pas que la remise à zéro l'accepte. Un fichier dont la marque
+  `is_damaged()` vrai désigne le seul cas que la remise à zéro accepte. Un fichier dont la marque
   `redb` est détruite ne se distingue pas d'un fichier étranger : compté abîmé.
   Un fichier présent mais de 0 octet est abîmé aussi (`RedbOpenError::Empty`) : ne créez pas
   d'avance un fichier vide à la place du journal.
   `open` ne remet jamais à zéro de lui-même.
 - **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
   l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
-  de `theatre` à la signature valide, et un `ResetReport` dont l'affichage est l'avertissement à
-  transmettre : **joindre un voisin avant d'écrire**. Rien n'est interdit ensuite, mais une
-  révocation non reprise est oubliée jusqu'au rattrapage (`docs/LIMITES.md` L-33). Ne l'appelez pas
-  automatiquement après un échec d'`open`. Ne compilez pas avec `panic = "abort"` : `redb` peut
-  paniquer en lisant le fichier abîmé, et la remise à zéro retient cette panique. Le support doit
-  porter des liens physiques : sur FAT ou exFAT, la remise à zéro échoue sans rien remplacer.
+  de `theatre` à la signature valide, et un `ResetReport`. Elle juge le fichier comme `open` : un
+  journal abîmé est accepté, quel que soit le nœud ou le théâtre qu'on croit y lire ; un journal
+  sain est refusé (`RedbOpenError::NotDamaged`) sans être touché, comme un fichier sain qui n'est
+  pas à ce nœud. Ne l'appelez pas automatiquement après un échec d'`open`. Ne compilez pas avec
+  `panic = "abort"` : `redb` peut paniquer en lisant le fichier abîmé, et la remise à zéro retient
+  cette panique. Le support doit porter des liens physiques : sur FAT ou exFAT, la remise à zéro
+  échoue sans rien remplacer.
+- **Avertissement après une remise à zéro** : **à chaque démarrage**, lisez la trace avant de
+  donner le journal au nœud, transmettez-la à l'opérateur (**joindre un voisin avant d'écrire**),
+  puis confirmez. Rien n'est interdit ensuite, mais une révocation non reprise est oubliée jusqu'au
+  rattrapage (`docs/LIMITES.md` L-33). Tant que la confirmation n'est pas faite, l'avertissement
+  revient : il peut être vu deux fois, il n'est pas perdu.
+
+  ```rust,ignore
+  let mut journal = RedbStore::open(path, theatre, node)?;
+  if let Some(report) = journal.pending_reset() {
+      operator.warn(&report.to_string())?; // votre canal vers l'opérateur
+      journal.acknowledge_reset()?;
+  }
+  let node = builder.store(journal).build()?;
+  ```
+
 - **Fichiers du journal** : `path`, `path.lock` (verrou) et, le temps d'une création ou d'une
   remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
   journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ».

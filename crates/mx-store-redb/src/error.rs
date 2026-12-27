@@ -9,6 +9,9 @@ use crate::{Arrival, SchemaVersion};
 pub enum RedbOpenError {
     #[error("journal déjà ouvert")]
     AlreadyOpen,
+    /// [`RedbStore::reset`](crate::RedbStore::reset) seul la rend : le journal s'ouvre.
+    #[error("journal sain : rien à remettre à zéro")]
+    NotDamaged,
     /// Le fichier est là mais ne contient rien : un journal créé ici n'est jamais vide.
     #[error("le journal est vide (0 octet)")]
     Empty,
@@ -55,10 +58,10 @@ pub enum RedbOpenError {
 }
 
 impl RedbOpenError {
-    /// Vrai pour un journal abîmé. Cela ne promet pas que
-    /// [`RedbStore::reset`](crate::RedbStore::reset) l'accepte. Faux quand le journal n'est pas en
-    /// cause : déjà ouvert, accès refusé, autre théâtre, autre nœud, version inconnue, ou fichier
-    /// `redb` qui n'est pas un journal.
+    /// Vrai pour un journal abîmé, le seul que [`RedbStore::reset`](crate::RedbStore::reset)
+    /// peut remettre à zéro : la remise à zéro peut encore échouer sur le disque. Faux quand le
+    /// journal n'est pas en cause : sain, déjà ouvert, accès refusé, autre théâtre, autre nœud,
+    /// version inconnue, ou fichier `redb` qui n'est pas un journal.
     ///
     /// Un journal dont l'en-tête est détruit ne se distingue pas d'un fichier étranger : les deux
     /// rendent [`NotRedb`](Self::NotRedb), compté ici comme abîmé.
@@ -80,6 +83,7 @@ impl RedbOpenError {
                 redb::Error::Corrupted(_) | redb::Error::UpgradeRequired(_)
             ),
             Self::AlreadyOpen
+            | Self::NotDamaged
             | Self::Io(_)
             | Self::NotAJournal
             | Self::UnsupportedSchema { .. }
