@@ -3,11 +3,14 @@
 //! compris pour un fichier qu'il ou nous refusons ensuite.
 
 use std::fs::File;
+use std::io::ErrorKind;
 use std::ops::Bound;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use redb::backends::FileBackend;
 use redb::{BackendError, Builder, Database, StorageBackend};
+
+use crate::RedbOpenError;
 
 /// Écriture retenue, dans l'ordre où `redb` l'a demandée.
 #[derive(Debug)]
@@ -22,10 +25,15 @@ struct Shared {
     file: Box<dyn StorageBackend>,
     /// `None` une fois le fichier accepté : les appels vont droit au fichier.
     held: Mutex<Option<Vec<Change>>>,
+    /// Première erreur d'accès du fichier en lecture.
+    failure: OnceLock<ErrorKind>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct Gate(Arc<Shared>);
+
+/// Monte le support de `redb` sur le fichier ouvert. Les tests y glissent des pannes.
+pub(crate) type Support<'a> = &'a dyn Fn(File) -> Gate;
 
 fn end(offset: u64, length: usize) -> Result<u64, BackendError> {
     u64::try_from(length)
@@ -50,10 +58,11 @@ impl Gate {
         Self::over(Box::new(FileBackend::new(file)))
     }
 
-    fn over(file: Box<dyn StorageBackend>) -> Self {
+    pub(crate) fn over(file: Box<dyn StorageBackend>) -> Self {
         Self(Arc::new(Shared {
             file,
             held: Mutex::new(Some(Vec::new())),
+            failure: OnceLock::new(),
         }))
     }
 
@@ -62,6 +71,27 @@ impl Gate {
         let mut builder = Builder::new();
         builder.set_check_integrity_on_open(check);
         Ok(builder.create_with_backend(self.clone())?)
+    }
+
+    /// Retient la première erreur de lecture du fichier. Une fin de fichier prématurée n'en est
+    /// pas une : elle vient du contenu.
+    fn noted<T>(&self, done: Result<T, BackendError>) -> Result<T, BackendError> {
+        if let Err(BackendError::Io(error)) = &done {
+            if error.kind() != ErrorKind::UnexpectedEof {
+                // Déjà retenue : la première reste.
+                let _ = self.0.failure.set(error.kind());
+            }
+        }
+        done
+    }
+
+    /// Échoue si une lecture du fichier a échoué, quoi que `redb` en ait fait : il peut ensuite
+    /// répondre autre chose, paniquer, ou rendre moins que le fichier ne porte.
+    pub(crate) fn check(&self) -> Result<(), RedbOpenError> {
+        match self.0.failure.get() {
+            Some(kind) => Err(RedbOpenError::Io(*kind)),
+            None => Ok(()),
+        }
     }
 
     fn held(&self) -> MutexGuard<'_, Option<Vec<Change>>> {
@@ -87,7 +117,7 @@ impl Gate {
 impl StorageBackend for Gate {
     fn len(&self) -> Result<u64, BackendError> {
         let held = self.held();
-        let mut length = self.0.file.len()?;
+        let mut length = self.noted(self.0.file.len())?;
         for change in held.iter().flatten() {
             match change {
                 Change::Write(offset, data) => length = length.max(end(*offset, data.len())?),
@@ -100,16 +130,16 @@ impl StorageBackend for Gate {
 
     fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
         if self.held().is_none() {
-            return self.0.file.read(offset, out);
+            return self.noted(self.0.file.read(offset, out));
         }
         if end(offset, out.len())? > self.len()? {
             return Err(BackendError::Io(std::io::ErrorKind::UnexpectedEof.into()));
         }
         out.fill(0);
-        let on_disk = self.0.file.len()?.saturating_sub(offset);
+        let on_disk = self.noted(self.0.file.len())?.saturating_sub(offset);
         let on_disk = usize::try_from(on_disk).map_or(out.len(), |n| n.min(out.len()));
         if let Some(part) = out.get_mut(..on_disk) {
-            self.0.file.read(offset, part)?;
+            self.noted(self.0.file.read(offset, part))?;
         }
         for change in self.held().iter().flatten() {
             match change {
@@ -231,6 +261,51 @@ mod tests {
         assert_eq!(syncs.load(Ordering::Relaxed), 0);
         gate.release().expect("rejeu");
         assert_eq!(syncs.load(Ordering::Relaxed), 2);
+    }
+
+    /// Support qui rend l'une après l'autre les erreurs `0`, puis réussit.
+    #[derive(Debug)]
+    struct Erring(Mutex<Vec<ErrorKind>>);
+
+    impl StorageBackend for Erring {
+        fn len(&self) -> Result<u64, BackendError> {
+            Ok(1)
+        }
+        fn read(&self, _: u64, _: &mut [u8]) -> Result<(), BackendError> {
+            match self.0.lock().expect("verrou").pop() {
+                Some(kind) => Err(BackendError::Io(kind.into())),
+                None => Ok(()),
+            }
+        }
+        fn set_len(&self, _: u64) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn sync_data(&self) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn write(&self, _: u64, _: &[u8]) -> Result<(), BackendError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_first_access_error_is_kept_and_a_premature_end_is_not_one() {
+        let errors = vec![
+            ErrorKind::PermissionDenied,
+            ErrorKind::Other,
+            ErrorKind::UnexpectedEof,
+        ];
+        let gate = Gate::over(Box::new(Erring(Mutex::new(errors))));
+        assert!(read(&gate, 0, 1).is_err());
+        assert!(gate.check().is_ok());
+        assert!(read(&gate, 0, 1).is_err());
+        assert!(read(&gate, 0, 1).is_err());
+        assert!(read(&gate, 0, 1).is_ok());
+        let kept = gate.check();
+        assert!(
+            matches!(kept, Err(RedbOpenError::Io(ErrorKind::Other))),
+            "{kept:?}"
+        );
     }
 
     fn read(gate: &Gate, offset: u64, length: usize) -> Result<Vec<u8>, BackendError> {

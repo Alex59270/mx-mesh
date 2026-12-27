@@ -24,7 +24,7 @@ use redb::{
 };
 
 pub use error::RedbOpenError;
-use gate::Gate;
+use gate::{Gate, Support};
 pub use reset::ResetReport;
 
 /// Numéro d'arrivée → somme de contrôle et enveloppe encodée par `mx`.
@@ -97,7 +97,7 @@ impl RedbStore {
             }
             Err(error) => return Err(files::io_error(error)),
         }
-        Self::open_locked(&path, lock, theatre, node)
+        Self::open_locked(&path, lock, theatre, node, &Gate::new)
     }
 
     /// Ordre explicite de repartir de zéro sur un journal abîmé : remplace le journal de `path`
@@ -136,8 +136,9 @@ impl RedbStore {
     ) -> Result<(Self, ResetReport), RedbOpenError> {
         let path = files::resolve(path.as_ref());
         let lock = files::lock(&path)?;
-        let report = reset::replace(&path, theatre, node)?;
-        Ok((Self::open_locked(&path, lock, theatre, node)?, report))
+        let report = reset::replace(&path, theatre, node, &Gate::new)?;
+        let store = Self::open_locked(&path, lock, theatre, node, &Gate::new)?;
+        Ok((store, report))
     }
 
     /// La remise à zéro que [`acknowledge_reset`](Self::acknowledge_reset) n'a pas encore
@@ -183,8 +184,12 @@ impl RedbStore {
         lock: File,
         theatre: &str,
         node: PublicKey,
+        support: Support<'_>,
     ) -> Result<Self, RedbOpenError> {
-        let (gate, mut store, _) = Self::examine(path, theatre, node)?;
+        let gate = gate_on(path, support)?;
+        let examined = Self::examine(&gate, path, theatre, node);
+        gate.check()?;
+        let (mut store, _) = examined?;
         gate.release()
             .map_err(|error| redb::Error::from(redb::StorageError::from(error)))?;
         files::sync_parent(path)?;
@@ -192,25 +197,20 @@ impl RedbStore {
         Ok(store)
     }
 
-    /// Lit le journal comme une ouverture, sans rien écrire : le fichier ne change qu'au
-    /// relâchement du support rendu. Ce qui est refusé ici est ce que `open` refuse. Le booléen
-    /// dit que la base n'avait aucune table.
+    /// Lit le journal de `gate` comme une ouverture, sans rien écrire : le fichier ne change qu'au
+    /// relâchement du support. Ce qui est refusé ici est ce que `open` refuse. Le booléen dit que
+    /// la base n'avait aucune table.
     fn examine(
+        gate: &Gate,
         path: &Path,
         theatre: &str,
         node: PublicKey,
-    ) -> Result<(Gate, Self, bool), RedbOpenError> {
-        let file = files::journal(path)?;
-        // `redb` ferait d'un fichier vide une base neuve.
-        if file.metadata().map_err(files::io_error)?.len() == 0 {
-            return Err(RedbOpenError::Empty);
-        }
-        let gate = Gate::new(file);
+    ) -> Result<(Self, bool), RedbOpenError> {
         let database = gate.database(true)?;
         let blank = is_blank(&database)?;
         let mut store = Self::load(database, theatre, node)?;
         store.pending = reset::pending(&store.database, path)?;
-        Ok((gate, store, blank))
+        Ok((store, blank))
     }
 
     fn load(database: Database, theatre: &str, node: PublicKey) -> Result<Self, RedbOpenError> {
@@ -279,6 +279,16 @@ impl RedbStore {
         self.database.begin_write()?.commit()?;
         Ok(())
     }
+}
+
+/// Support monté sur le journal de `path`. Un fichier vide est refusé : `redb` en ferait une base
+/// neuve, et y écrirait à la fermeture.
+fn gate_on(path: &Path, support: Support<'_>) -> Result<Gate, RedbOpenError> {
+    let file = files::journal(path)?;
+    if file.metadata().map_err(files::io_error)?.len() == 0 {
+        return Err(RedbOpenError::Empty);
+    }
+    Ok(support(file))
 }
 
 /// Journal neuf mis en place d'un coup : une coupure laisse `path` tel qu'avant, jamais à moitié
