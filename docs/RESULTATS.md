@@ -4526,3 +4526,351 @@ capture ; pas de diffusion (D-206) ; ni accusé ni réémission de Meshtastic, n
 saut des messages directs, qui réduirait les répétitions ; aucun trafic propre à Meshtastic ; le
 micrologiciel recalcule son quota chaque minute, le simulateur à chaque paquet ; topologie à quatre
 nœuds où presque tous s'entendent.
+
+## Tranche 6 : pire `Tick` de recalcul selon le budget et les entités hors cache (D-162, #409)
+
+### Verdict
+
+**La prémisse de #409 est infirmée sur le moteur actuel : une entité hors cache ne coûte pas plus
+qu'une entité en cache.** Le recalcul reconstruit depuis le journal **toute** entité de l'auteur,
+en cache ou non (mesuré : `8x20`, toutes en cache, fait 8 reconstructions dans son `Tick`). À cas et
+budget égaux, un `Tick` entièrement hors cache coûte de −1,1 % à +2,8 % d'un `Tick` entièrement en
+cache. Le coût d'un `Tick` suit le **nombre d'entités recalculées** et la **longueur de leur
+historique** : environ **50 000 + 14 100 x M instructions par entité** (M : opérations de l'entité,
+7 à 20, journal de 224 à 240 opérations ; écart aux points 6,3 % au plus), et non les ~3,5 M
+déduits de deux points dans #409. Le pire `Tick` mesuré est de **2,70 M d'instructions** en médiane
+des graines, 2,75 M au maximum (`12x20`, budget 8).
+
+**L'événement le plus long de la révocation n'est presque jamais un `Tick`** : la trame de
+révocation (`FrameReceived`, 2,35 à 2,68 M) dépasse le pire `Tick` à tous les budgets et sur tous
+les cas, sauf `12x20` à budget 8 (2,70 M contre 2,50 M). Un budget inférieur à 8 ne réduit donc
+presque pas le pire événement.
+
+Ce que les chiffres disent des budgets, sans décider (instructions émulées, médianes des graines,
+six cas) :
+
+| budget | pire `Tick`, du cas le moins cher au plus cher | pire événement | `N_attente` pour 32 entités |
+|---|---|---|---|
+| 1 | 0,18 à 0,37 M | 2,42 à 2,68 M (la trame) | 32 `Tick` |
+| 2 | 0,33 à 0,70 M | 2,41 à 2,60 M (la trame) | 16 `Tick` |
+| 4 | 0,63 à 1,36 M | 2,40 à 2,57 M (la trame) | 8 `Tick` |
+| 8 | 1,22 à 2,70 M | 2,40 à 2,70 M | 4 `Tick` |
+
+La révocation totale croît quand le budget baisse : à `32x7`, 8,40 M à budget 1 contre 7,40 M à
+budget 8 (+13,6 %).
+
+### Grandeurs et ligne de base
+
+Pire `Tick` de recalcul, pire événement de la révocation (trame ou `Tick`), révocation totale,
+`N_attente`, `M_recalc`, `M_pic`, pile (noms de D-151 et de la section Renode ci-dessus). Ligne de
+base : budget 8, la valeur de `EngineConfig::class_0()` ; méthode : budgets 1, 2 et 4, mêmes cas,
+mêmes graines. Budget 8 passé explicitement ou par défaut : comptes identiques (contrôlé sur
+`12x20` et `32x7`). La révocation totale est ici la somme des événements : le compteur du firmware
+inclurait l'écriture des lignes `EVENT` de la feature `detail`.
+
+### Conditions
+
+- Commit mesuré : `f9ca699` (firmware, bancs et rejeu ; les commits suivants ne changent que
+  l'agrégateur et ce fichier). Aucun fichier sous `crates/` n'est modifié.
+- `rustc 1.101.0 (4fe83d837 2026-12-22)`, cible `thumbv7em-none-eabihf`, `opt-level = "z"`, LTO ;
+  Renode 1.17.1 sur l'hôte (hors Docker), plateforme `nrf52840` (1 Mo Flash, 256 Ko RAM), tas de
+  229 376 o ; hôte Linux x86_64, chargé par d'autres travaux (la charge change la durée, pas les
+  comptes).
+- Corpus : celui de la section Renode (`RoundRobin`, contenu 16 o, révocation à horizon qui ne
+  garde que la première opération de chaque entité, un seul auteur). Il **ne dépend pas du budget**
+  (`mcu-gen gen-corpus` ne lit que le cas et la graine) ; le budget est compilé dans le firmware
+  (`MX_RECALC_BUDGET`). Sans cette variable ni la feature `detail`, les segments chargés des deux
+  firmwares (banc et taille) sont identiques à l'octet à ceux d'avant #409 (taille du moteur :
+  449 124 o avant et après).
+- 6 cas x 4 budgets x graines 1, 2 et 3 = 72 points, **2 séances complètes**. Les 72 sorties UART
+  sont identiques à l'octet d'une séance à l'autre ; les 168 lignes du comparatif ont un écart nul.
+  Avec trois graines, un p99 n'a pas de sens : le max en tient lieu (colonnes `[min - max]`).
+  72 points réussis, aucun OOM ni débordement de pile.
+- « Reconstructions » est **mesuré** (appels à `Store::entity_ops` par événement).
+  « Hors cache » est **calculé** : le parcours suit l'ordre des noms et le cache de 8 garde les 8
+  dernières entités admises.
+
+### Tableaux (générés par `scripts/tableaux-mcu-409.sh`)
+
+#### Instructions émulées : médiane [min - max] des graines
+
+| cas | budget | pire `Tick` de recalcul | reconstructions dans ce `Tick` (mesuré) | dont hors cache (calculé) | `FrameReceived` de révocation | pire événement | révocation totale | `N_attente` (`Tick`) |
+|---|---|---|---|---|---|---|---|---|
+| `8x20` | 1 | 275915 [271608 - 278218] | 1 | 0 | 2419264 [2369491 - 2427056] | 2419264 [2369491 - 2427056] | 4117330 [4065387 - 4130595] | 8 |
+| `8x20` | 2 | 536564 [527969 - 543159] | 2 | 0 | 2406329 [2356545 - 2413784] | 2406329 [2356545 - 2413784] | 4123606 [4065651 - 4138184] | 4 |
+| `8x20` | 4 | 1047578 [1043481 - 1049225] | 4 | 0 | 2400007 [2350079 - 2407354] | 2400007 [2350079 - 2407354] | 4225118 [4172255 - 4237181] | 2 |
+| `8x20` | 8 | 2083805 [2074252 - 2109568] | 8 | 0 | 2398595 [2348656 - 2405884] | 2398595 [2348656 - 2405884] | 4482400 [4422908 - 4515452] | 1 |
+| `12x20` | 1 | 370458 [360747 - 375272] | 1 | 1 [0 - 1] | 2534546 [2534521 - 2538098] | 2534546 [2534521 - 2538098] | 6931025 [6810723 - 7008629] | 12 |
+| `12x20` | 2 | 703294 [686567 - 719272] | 2 | 2 | 2509292 [2508490 - 2512620] | 2509292 [2508490 - 2512620] | 6630880 [6516456 - 6702881] | 6 |
+| `12x20` | 4 | 1358859 [1318300 - 1395762] | 4 | 4 [0 - 4] | 2496327 [2495094 - 2499624] | 2496327 [2495094 - 2499624] | 6551389 [6429145 - 6638037] | 3 |
+| `12x20` | 8 | 2698871 [2613476 - 2754119] | 8 | 4 | 2495091 [2493576 - 2498317] | 2698871 [2613476 - 2754119] | 6532683 [6405851 - 6609131] | 2 |
+| `16x14` | 1 | 278762 [277811 - 292693] | 1 | 0 | 2556520 [2551442 - 2573408] | 2556520 [2551442 - 2573408] | 6963798 [6942976 - 7169621] | 16 |
+| `16x14` | 2 | 523955 [520655 - 541508] | 2 | 2 | 2521460 [2515842 - 2536589] | 2521460 [2515842 - 2536589] | 6608007 [6593492 - 6758783] | 8 |
+| `16x14` | 4 | 1023552 [1012402 - 1051308] | 4 | 4 | 2503734 [2497908 - 2518179] | 2503734 [2497908 - 2518179] | 6512055 [6492847 - 6638295] | 4 |
+| `16x14` | 8 | 1992436 [1983950 - 2063807] | 8 | 8 | 2500685 [2495006 - 2515503] | 2500685 [2495006 - 2515503] | 6445933 [6437631 - 6605218] | 2 |
+| `20x12` | 1 | 259322 [254305 - 263173] | 1 | 1 [0 - 1] | 2582384 [2576210 - 2587795] | 2582384 [2576210 - 2587795] | 7697337 [7590818 - 7792186] | 20 |
+| `20x12` | 2 | 485422 [475951 - 492973] | 2 | 2 | 2536771 [2530972 - 2539690] | 2536771 [2530972 - 2539690] | 7226691 [7163084 - 7327487] | 10 |
+| `20x12` | 4 | 936710 [913832 - 940836] | 4 | 4 | 2514588 [2508950 - 2516502] | 2514588 [2508950 - 2516502] | 7121894 [7040642 - 7184044] | 5 |
+| `20x12` | 8 | 1827007 [1797627 - 1857902] | 8 | 8 [4 - 8] | 2511407 [2505743 - 2513550] | 2511407 [2505743 - 2513550] | 7068900 [6985593 - 7150904] | 3 |
+| `24x10` | 1 | 230106 [226885 - 230975] | 1 | 0 | 2630779 [2623287 - 2639753] | 2630779 [2623287 - 2639753] | 8048690 [7959132 - 8067940] | 24 |
+| `24x10` | 2 | 419866 [418264 - 421498] | 2 | 2 | 2573532 [2566271 - 2583064] | 2573532 [2566271 - 2583064] | 7514041 [7443493 - 7517556] | 12 |
+| `24x10` | 4 | 805772 [801769 - 812718] | 4 | 4 | 2546004 [2539074 - 2555854] | 2546004 [2539074 - 2555854] | 7324953 [7269021 - 7361728] | 6 |
+| `24x10` | 8 | 1587689 [1580325 - 1593215] | 8 | 8 | 2540701 [2534326 - 2550725] | 2540701 [2534326 - 2550725] | 7262587 [7205723 - 7302174] | 3 |
+| `32x7` | 1 | 183909 [183132 - 183956] | 1 | 0 | 2681367 [2677441 - 2681870] | 2681367 [2677441 - 2681870] | 8403816 [8374683 - 8419664] | 32 |
+| `32x7` | 2 | 327999 [325941 - 328881] | 2 | 2 [0 - 2] | 2603349 [2601052 - 2603845] | 2603349 [2601052 - 2603845] | 7731483 [7702541 - 7733665] | 16 |
+| `32x7` | 4 | 630120 [623994 - 632516] | 4 | 4 | 2568244 [2567240 - 2568901] | 2568244 [2567240 - 2568901] | 7494242 [7481357 - 7497682] | 8 |
+| `32x7` | 8 | 1222051 [1221761 - 1224531] | 8 | 8 | 2560934 [2560570 - 2562727] | 2560934 [2560570 - 2562727] | 7396507 [7394348 - 7406842] | 4 |
+
+#### Mémoire (o) : médiane [min - max] des graines
+
+| cas | budget | graines réussies | `M_recalc` | `M_pic` | pile utilisée |
+|---|---|---|---|---|---|
+| `8x20` | 1 | 3 | 5550 | 133510 [133150 - 136518] | 20068 |
+| `8x20` | 2 | 3 | 6996 | 134956 [134596 - 137964] | 20068 |
+| `8x20` | 4 | 3 | 9148 | 137108 [136748 - 140116] | 20068 |
+| `8x20` | 8 | 3 | 13956 | 141916 [141556 - 144924] | 20068 |
+| `12x20` | 1 | 3 | 5550 [5550 - 10894] | 206735 [204447 - 207815] | 20068 |
+| `12x20` | 2 | 3 | 6996 [6996 - 12340] | 206735 [204447 - 207815] | 20068 |
+| `12x20` | 4 | 3 | 9172 [9172 - 14516] | 206900 [204447 - 207815] | 20068 |
+| `12x20` | 8 | 3 | 10140 [10140 - 15484] | 207815 [204447 - 207868] | 20068 |
+| `16x14` | 1 | 3 | 5550 | 195053 [191685 - 202637] | 20068 |
+| `16x14` | 2 | 3 | 6996 | 195053 [191685 - 202637] | 20068 |
+| `16x14` | 4 | 3 | 9172 | 195053 [191685 - 202637] | 20068 |
+| `16x14` | 8 | 3 | 13980 | 198412 [195044 - 205996] | 20068 |
+| `20x12` | 1 | 3 | 5550 [5550 - 6086] | 213927 [210919 - 214270] | 20068 |
+| `20x12` | 2 | 3 | 6996 [6996 - 7532] | 215180 [212172 - 215716] | 20068 |
+| `20x12` | 4 | 3 | 9172 [9172 - 9708] | 217356 [214348 - 217892] | 20068 |
+| `20x12` | 8 | 3 | 10164 [10164 - 10700] | 218348 [215340 - 218884] | 20068 |
+| `24x10` | 1 | 3 | 5550 | 195818 [189802 - 198385] | 20068 |
+| `24x10` | 2 | 3 | 6996 | 197092 [191076 - 199740] | 20068 |
+| `24x10` | 4 | 3 | 9172 | 199268 [193252 - 201916] | 20068 |
+| `24x10` | 8 | 3 | 13980 | 204076 [198060 - 206724] | 20068 |
+| `32x7` | 1 | 3 | 5550 [5550 - 8198] | 192726 [191958 - 196534] | 20068 |
+| `32x7` | 2 | 3 | 6996 [6996 - 9644] | 194172 [193404 - 197980] | 20068 |
+| `32x7` | 4 | 3 | 9172 [9172 - 11820] | 196348 [195580 - 200156] | 20068 |
+| `32x7` | 8 | 3 | 13980 [13980 - 16628] | 201156 [200388 - 204964] | 20068 |
+
+#### Modèle C : une droite par cas, `Tick` = fixe + r x coût par entité reconstruite
+
+| cas | M (opérations par entité) | J (journal) | fixe | coût par entité reconstruite | écart relatif maximum aux points | `Tick` |
+|---|---|---|---|---|---|---|
+| `8x20` | 20 | 160 | -68381 | 261147 | 30.7 % | 45 |
+| `12x20` | 20 | 240 | 30956 | 329967 | 5.8 % | 69 |
+| `16x14` | 14 | 224 | 31456 | 245059 | 5.5 % | 90 |
+| `20x12` | 12 | 240 | 29680 | 223090 | 7.1 % | 114 |
+| `24x10` | 10 | 240 | 30346 | 192004 | 4.6 % | 135 |
+| `32x7` | 7 | 224 | 29854 | 146941 | 4.4 % | 180 |
+
+#### `Tick` en cache contre hors cache, même cas, même budget (classement calculé)
+
+| cas | budget | en cache : moyenne (`Tick`) | hors cache : moyenne (`Tick`) | hors cache contre en cache |
+|---|---|---|---|---|
+| `12x20` | 1 | 364871 (24) | 365526 (12) | +0.2 % |
+| `12x20` | 2 | 678038 (12) | 697227 (6) | +2.8 % |
+| `12x20` | 4 | 1342750 (6) | 1357010 (3) | +1.1 % |
+| `16x14` | 1 | 279375 (24) | 278751 (24) | -0.2 % |
+| `16x14` | 2 | 510420 (12) | 521779 (12) | +2.2 % |
+| `16x14` | 4 | 1001396 (6) | 1019167 (6) | +1.8 % |
+| `16x14` | 8 | 1979132 (3) | 2013398 (3) | +1.7 % |
+| `20x12` | 1 | 255793 (24) | 255414 (36) | -0.1 % |
+| `20x12` | 2 | 467060 (12) | 472506 (18) | +1.2 % |
+| `20x12` | 4 | 915384 (6) | 923804 (9) | +0.9 % |
+| `24x10` | 1 | 225630 (24) | 224309 (48) | -0.6 % |
+| `24x10` | 2 | 406318 (12) | 411517 (24) | +1.3 % |
+| `24x10` | 4 | 787785 (6) | 799005 (12) | +1.4 % |
+| `24x10` | 8 | 1555677 (3) | 1579617 (6) | +1.5 % |
+| `32x7` | 1 | 180210 (24) | 178228 (72) | -1.1 % |
+| `32x7` | 2 | 319251 (12) | 320234 (36) | +0.3 % |
+| `32x7` | 4 | 610182 (6) | 617100 (18) | +1.1 % |
+| `32x7` | 8 | 1196341 (3) | 1213827 (9) | +1.5 % |
+
+#### Modèle commun aux journaux de 224 à 240 opérations : fixe + r x (entité + M x opération)
+
+Coefficients (insns, ajustés sur 588 `Tick`) : fixe 30419 ; par entité reconstruite 49723 ;
+par entité et par opération d'historique 14106.
+Écart aux points : maximum 75515 insns ; relatif maximum 6.3 %, quadratique moyen 2.2 %.
+
+| cas | budget | pire `Tick` mesuré (moyenne des graines) | ajusté au même rang | écart |
+|---|---|---|---|---|
+| `12x20` | 1 | 368826 | 362264 | +1.8 % |
+| `12x20` | 2 | 703044 | 694108 | +1.3 % |
+| `12x20` | 4 | 1357640 | 1357797 | -0.0 % |
+| `12x20` | 8 | 2688822 | 2685175 | +0.1 % |
+| `16x14` | 1 | 283089 | 277627 | +1.9 % |
+| `16x14` | 2 | 528706 | 524835 | +0.7 % |
+| `16x14` | 4 | 1029087 | 1019252 | +1.0 % |
+| `16x14` | 8 | 2013398 | 2008084 | +0.3 % |
+| `20x12` | 1 | 258933 | 249415 | +3.7 % |
+| `20x12` | 2 | 484782 | 468411 | +3.4 % |
+| `20x12` | 4 | 930459 | 906403 | +2.6 % |
+| `20x12` | 8 | 1827512 | 1782387 | +2.5 % |
+| `24x10` | 1 | 229322 | 221203 | +3.5 % |
+| `24x10` | 2 | 419876 | 411987 | +1.9 % |
+| `24x10` | 4 | 806753 | 793555 | +1.6 % |
+| `24x10` | 8 | 1587076 | 1556690 | +1.9 % |
+| `32x7` | 1 | 183666 | 178885 | +2.6 % |
+| `32x7` | 2 | 327607 | 327350 | +0.1 % |
+| `32x7` | 4 | 628877 | 624282 | +0.7 % |
+| `32x7` | 8 | 1222781 | 1218145 | +0.4 % |
+
+Lecture des tableaux :
+
+- **8 reconstructions dans un même `Tick`** sont exercées sur les six cas à budget 8 ; **8 hors
+  cache** (calculé) sur `16x14`, `24x10`, `32x7` et `20x12`.
+- **Le coût d'une entité dépend aussi de la taille du journal** : à M = 20, 329 967 instructions
+  avec 240 opérations (`12x20`) contre environ 202 000 avec 160 (`8x20`, d'après ses `Tick`
+  suivants). La cause n'est **pas établie** (hypothèses non testées : parcours de la liste libre de
+  l'allocateur quand le tas se remplit, profondeur des `BTreeMap`). `8x20` est donc exclu du modèle
+  commun, et sa droite s'ajuste mal (30,7 %) : son premier `Tick` coûte environ 70 000
+  instructions de plus que les suivants, sans explication.
+- La trame de révocation varie avec le budget (jusqu'à 0,12 M entre 1 et 8 à `32x7`). Lu dans le
+  code, non mesuré séparément : elle compte les entités de l'auteur par pages de `budget` au plus.
+- `M_pic` atteint 218 884 o sur 229 376 (`20x12`, budget 8) : il reste environ 10 Ko de tas.
+- Calcul, hors mesure : le modèle commun donnerait environ 5,3 M pour 16 entités de 20 opérations
+  dans un `Tick`, contre les ~28 M extrapolés dans #409.
+
+### Conversion en temps : hypothèse, rien n'est mesuré
+
+Renode compte des instructions, pas des cycles. **Supposé** : cœur à 64 MHz (fréquence du Cortex-M4
+de la spécification produit Nordic nRF52840) ; IPC de 1 ou de 0,5. Ces deux IPC ne viennent d'aucune
+mesure : la table des temps d'instruction du *Cortex-M4 Technical Reference Manual* d'Arm donne un
+cycle à la plupart des instructions et davantage aux chargements et aux branchements, si bien que 1
+est optimiste ; les états d'attente Flash sont ignorés. **Calculé** à partir de ces suppositions :
+
+| événement (maximum des graines et des cas) | instructions (mesuré) | IPC 1 | IPC 0,5 |
+|---|---|---|---|
+| pire `Tick`, budget 1 | 0,38 M | 6 ms | 12 ms |
+| pire `Tick`, budget 2 | 0,72 M | 11 ms | 22 ms |
+| pire `Tick`, budget 4 | 1,40 M | 22 ms | 44 ms |
+| pire `Tick`, budget 8 | 2,75 M | 43 ms | 86 ms |
+| trame de révocation | 2,68 M | 42 ms | 84 ms |
+
+Le seuil de gel de 100 ms retenu en #241 vaudrait 6,4 M d'instructions à IPC 1 et 3,2 M à IPC 0,5.
+
+### `N_attente` et L-19
+
+`N_attente` mesuré vaut `ceil(N / budget)` sur tous les points (N = 8 à 32). Pour les N de L-19,
+**calcul** et non mesure, en `Tick` :
+
+| budget | N = 16 | N = 24 | N = 64 | N = 256 | N = 1 000 |
+|---|---|---|---|---|---|
+| 1 | 16 | 24 | 64 | 256 | 1 000 |
+| 2 | 8 | 12 | 32 | 128 | 500 |
+| 4 | 4 | 6 | 16 | 64 | 250 |
+| 8 | 2 | 3 | 8 | 32 | 125 |
+
+La durée en temps dépend en plus de la période de `Tick` de l'hôte, non mesurée ici.
+
+### Limites
+
+- Émulateur : ni cycles, ni états d'attente, ni temps réel, ni carte (#283 ; voir « Limites de
+  l'émulateur » plus haut).
+- **Une seule opération par entité survit à la révocation** : le coût mesuré est surtout la lecture
+  et le filtre des M opérations. Un historique dont beaucoup d'écritures restent autorisées (fusion
+  et purge CRDT) n'est pas exercé, ni un `OrSet` ou un `OrMap`.
+- Journal en RAM (`BTreeStore`), au plus 240 opérations : ni journal Flash (#342), ni historique de
+  plus de 20 opérations, ni plus de 32 entités. Un seul auteur révoqué.
+- Le modèle commun ne vaut que dans ses bornes (M de 7 à 20, journal de 224 à 240 opérations).
+- Le rejeu PowerShell porte les mêmes variables mais n'a pas été exécuté (pas de PowerShell sur
+  l'hôte de mesure), et la grille en deux séances n'a de script que sous bash.
+- Les cas à une écriture par entité (`64x1`, `128x1`) restent refusés par le banc (attente de 0
+  publication, commentaire du 2026-12-26 sur #409) : hors de cette grille, non corrigé.
+
+### Commandes de rejeu
+
+```sh
+MX_RENODE_BIN=renode MX_COMMANDE=scripts/mesures-mcu-grille.sh MX_FICHIER=resume.txt \
+  bash scripts/mesures-seances.sh target/mesures/409-seances
+bash scripts/tableaux-mcu-409.sh target/mesures/409-seances/seance-1
+```
+
+Sans `MX_RENODE_BIN`, Renode tourne sous Docker. Une grille seule, sans séances :
+`MX_CASES="8x20 12x20 16x14 20x12 24x10 32x7" MX_BUDGETS="1 2 4 8" MX_SEED="1 2 3" sh
+scripts/mesures-mcu.sh`. Une séance prend environ 40 minutes (33 s par point, construction
+comprise). Sorties archivées sous `target/mesures/409-seances/` (non versionné).
+
+## Tranche 9 : file des trames en attente d'un nom, 16 puis 64 places (#519)
+
+La façade `matrix` passe `unverified_wait_capacity` de 16 (défaut du moteur) à 64. Ce tableau donne
+le tas retenu par le récepteur quand la file est pleine de trames à la longueur du budget.
+
+| trames | 16 places (avant) | 64 places (après) | écart |
+|---|---:|---:|---:|
+| 200 o | 5 440 o | 21 760 o | +16 320 o |
+| 1 200 o | 21 440 o | 85 760 o | +64 320 o |
+
+Soit, par trame gardée, sa longueur plus 140 o.
+
+Méthode : mesure réelle d'allocation (allocateur de comptage de `tools/mesure-alloc`, hôte 64 bits).
+Un moteur écrit 100 objets `obs` aux noms de 20 caractères, au plus grand contenu qui part encore.
+Un second, qui n'en connaît aucun nom, reçoit les 100 trames ; ses demandes de noms restent sans
+réponse. On compte les octets vivants ajoutés entre la première et la dernière trame.
+
+Rejeu :
+`cargo test --locked --manifest-path tools/mesure-alloc/Cargo.toml -- --nocapture name_wait`.
+
+Limites :
+- Une puce 32 bits a un surcoût par trame différent ; non mesuré.
+- Le chiffre suppose des trames d'au plus `transport.frame_bytes` octets : la file garde la trame
+  reçue en entier.
+- Ici chaque trame attend un seul nom. Une trame qui en attend plusieurs garde une demande un peu
+  plus lourde.
+- Les fragments et l'en-tête propres à l'allocateur ne sont pas comptés.
+- La même capacité borne la file des trames en attente de vérification. La façade ne la remplit
+  pas : elle laisse `admission.max_verifs_per_tick` à `None` et n'a pas de clé pour ce plafond.
+
+## S3 et S4 : compromission puis révocation, perte définitive d'un nœud (#486, D-151, D-054)
+
+Conditions : graines 1 à 30, cinq nœuds, liens à 2,4 kbit/s, file 4 096 o, latence 50 ms, perte
+indépendante 10 %, réconciliation par plages toutes les 30 s, 30 min simulées, rustc 1.101.0. Ces
+mesures sont des sorties du simulateur, les mêmes sur toute machine. Rejeu :
+`cargo run --release -p mx-sim --example mesures_s3_s4`.
+
+S3 (`S3-compromission-revocation`) : `c` écrit avant et après l'horizon de sa révocation, écrite
+à 200 s pour un horizon à 60 s. `b` est coupé de 70 à 300 s. Convergence jugée entre les quatre
+nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
+
+| médiane / p99 | S3 | sans l'écriture honnête posée sur une écriture retirée |
+|---|---:|---:|
+| graines convergées | **13/30** | 30/30 |
+| `t_converge` (s) | inf / inf | 1 / 61 |
+| octets émis | 80 677 / 86 265 | 76 759 / 86 142 |
+| écritures honnêtes absentes d'un nœud honnête, total des 30 graines | **17 sur 330** | 0 sur 300 |
+| dernier retrait après la révocation (s) | 1,3 / 71 | 1,3 / 161 |
+
+- Aucune graine ne publie, en fin de simulation, une écriture de `c` d'après l'horizon sur un nœud
+  honnête.
+- **Une écriture honnête peut être perdue.** À 130 s, `a` écrit par-dessus ce qu'il a reçu. Si
+  c'est une écriture retirée ensuite, `b`, qui ne la détenait pas, n'obtient jamais celle de `a` :
+  le parent n'est plus redonné ni admis (D-028, D-138). `b` publie la dernière valeur d'avant
+  l'horizon, sans accord jusqu'à la fin. Il apprend seulement qu'une trame attend des références.
+  Défaut connu : L-32 (`docs/LIMITES.md`), suivi par `#521`.
+- Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
+  graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
+  est couvert par `#521` (L-32).
+- Un nœud honnête publie les écritures d'après l'horizon tant que la révocation ne lui est pas
+  parvenue.
+
+S4 (`S4-perte-noeud-garde`) : `t` écrit, est coupé à 150 s, écrit encore, puis disparaît à 200 s.
+Gardiens `g1`, `g2`, `g3`. Les survivants sont déjà d'accord à la première sonde après la perte
+(`t_converge` 0 s aux 30 graines, avec et sans garde) : cette grandeur ne dit rien ici.
+
+| total des 30 graines, 26 écritures chacune | `k = 2` | sans garde |
+|---|---:|---:|
+| sécurisées à la perte | 600 | 0 |
+| sécurisées puis perdues | **0** | 0 |
+| non sécurisées et perdues | 150 | 150 |
+| non sécurisées mais détenues par un survivant | 30 | 630 |
+| octets émis, médiane / p99 par graine | 86 121 / 93 688 | 78 623 / 83 972 |
+
+- **Ce que l'hôte apprend d'une perte avant l'état « sécurisée »** : seulement, sur le nœud qui
+  écrit et tant qu'il vit, que `Action::Secured` n'est pas venu et que `is_secured` répond faux. Les
+  survivants n'apprennent rien d'une écriture qu'ils n'ont jamais reçue. L'absence de `Secured` ne
+  prouve pas la perte : l'écriture faite à 149 s est détenue par les survivants aux 30 graines.
+- La garde n'a sauvé ici aucune écriture que la réconciliation n'aurait pas répliquée ; elle donne
+  le signal `Secured`.
+
+Limites : perte indépendante et non en rafales ; une seule topologie et une seule chronologie par
+scénario ; les nœuds gardent leur état en mémoire, aucun redémarrage ; la disparition coupe les
+liens et jette les trames en vol, et les voisins en sont avertis (`LinkDown`), ce que mx ne sait pas
+détecter seul (L-20) ; l'équivoque n'est pas jouée.

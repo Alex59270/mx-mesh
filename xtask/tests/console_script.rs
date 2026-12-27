@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,16 @@ use std::time::{Duration, Instant};
 const DEADLINE: Duration = Duration::from_secs(300);
 const URL: &str = "http://127.0.0.1:8448/";
 const COPY: &str = "home/mx-console-copie";
+
+/// Processus dont l'environnement porte le `ETAT` passé en `$0` : ceux de ce banc seulement.
+const PROCESSES: &str = r#"
+for environ in $(grep -lsxzF "ETAT=$0" /proc/[0-9]*/environ); do
+    proc=${environ%/environ}
+    stat=$(cat "$proc/stat" 2>/dev/null) || continue
+    set -- ${stat##*) }
+    echo "  ${proc#/proc/} $2 $3 $(tr '\0\n' '  ' <"$proc/cmdline" 2>/dev/null)"
+done
+"#;
 
 const FAKE_SSH: &str = r#"#!/usr/bin/env bash
 echo $$ >>"$ETAT/pids"
@@ -33,6 +43,14 @@ printf '%s\n' "${*%"$commande"}" >>"$ETAT/ssh"
 distant="$(cd "$ETAT/../bin" && pwd):$(dirname "$(command -v git)"):/usr/bin:/bin"
 while read -r _; do [ -e "$ETAT/coupure" ] || echo; done |
     HOME="$(cd "$ETAT/../home" && pwd)" PATH="$distant" bash -c "$commande"
+"#;
+
+/// Supprime, puis ne rend jamais la main après un fichier `alive` : `cleanup` reste bloqué.
+const STUCK_RM: &str = r#"#!/usr/bin/env sh
+/bin/rm "$@" || exit
+case "$*" in
+*/alive) echo $$ >>"$ETAT/pids"; exec sleep 600 ;;
+esac
 "#;
 
 const FAKE_CARGO: &str = r#"#!/usr/bin/env sh
@@ -61,6 +79,7 @@ exec sleep 600
 
 const FAKE_CURL: &str = r#"#!/usr/bin/env sh
 [ ! -e "$ETAT/port-occupe" ] || exit 0
+[ ! -e "$ETAT/sonde-bloquee" ] || { echo $$ >>"$ETAT/pids"; : >"$ETAT/sonde"; exec sleep 600; }
 [ -e "$ETAT/tunnel" ] || exit 7
 [ ! -e "$ETAT/muet" ] || exit 52
 "#;
@@ -116,6 +135,17 @@ fn bash(root: &Path, script: &str) -> Command {
 
 fn shell(root: &Path, script: &str) -> bool {
     bash(root, script).status().expect("bash").success()
+}
+
+fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() >= limit {
+            return false;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    true
 }
 
 /// Un dépôt d'origine (branches `main` et `essai`), un dossier personnel d'hôte vide et les faux
@@ -175,6 +205,10 @@ impl Bench {
         for file in ["code", "sortie", "erreurs", "tunnel", "serveur"] {
             let _ = fs::remove_file(self.0.join("etat").join(file));
         }
+        // Le `TMPDIR` du script, propre au banc : son dossier de travail s'y retrouve.
+        let tmp = self.0.join("tmp");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("répertoire temporaire");
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/console.sh");
         let child = bash(
             &self.0,
@@ -185,7 +219,9 @@ impl Bench {
                        echo "ouverture non remplacée : $opener" >etat/erreurs; echo 99 >etat/code; exit
                    }
                done
+               echo $$ >etat/lanceur
                set -m
+               [ ! -e etat/int-ignore ] || trap '' INT
                sh "$0" "$@" >etat/sortie 2>etat/erreurs & echo $! >etat/script
                wait $!; echo $? >etat/code"#,
         )
@@ -195,12 +231,17 @@ impl Bench {
         .env_remove("MX_CONSOLE_PORT")
         // La machine de test chargée espace les signes de vie.
         .env("MX_CONSOLE_DELAI", "120")
+        .env("TMPDIR", posix(&tmp))
         .env_remove("MX_CONSOLE_ATTENTE")
         .env_remove("MX_CONSOLE_SANS_PAGE")
         .envs(envs.iter().copied())
         .spawn()
         .expect("lancement de bash");
-        Run { bench: self, child }
+        Run {
+            bench: self,
+            child,
+            int: None,
+        }
     }
 
     fn refused(&self, args: &[&str], envs: &[(&str, &str)]) -> (i32, String) {
@@ -224,20 +265,33 @@ impl Bench {
 struct Run<'a> {
     bench: &'a Bench,
     child: Child,
+    int: Option<Output>,
 }
 
 impl Run<'_> {
     fn wait_for(&self, what: &str, done: impl Fn() -> bool) {
-        let start = Instant::now();
-        while !done() {
-            assert!(
-                start.elapsed() < DEADLINE,
-                "attente dépassée : {what}\n{}{}",
-                read(&self.bench.0, "etat/sortie"),
-                read(&self.bench.0, "etat/erreurs"),
-            );
-            sleep(Duration::from_millis(100));
+        self.wait_within(DEADLINE, what, done)
+            .unwrap_or_else(|report| panic!("{report}"));
+    }
+
+    fn wait_within(
+        &self,
+        limit: Duration,
+        what: &str,
+        done: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        if within(limit, done) {
+            return Ok(());
         }
+        Err(format!(
+            "attente dépassée : {what}\n{}{}",
+            self.diagnosis(),
+            self.output()
+        ))
+    }
+
+    fn output(&self) -> String {
+        read(&self.bench.0, "etat/sortie") + &read(&self.bench.0, "etat/erreurs")
     }
 
     fn ready(&self) {
@@ -247,19 +301,85 @@ impl Run<'_> {
     }
 
     /// Ce que fait Ctrl-C : `INT` au groupe de processus entier.
-    fn interrupt(&self) {
-        // Le code de `kill` est ignoré : sous Git Bash il échoue quand un membre du groupe est en
-        // train de finir. Un signal perdu ferait dépasser l'attente de `end`.
-        shell(&self.bench.0, "kill -INT -- -$(cat etat/script)");
+    fn interrupt(&mut self) {
+        // L'échec de `kill` ne fait pas échouer le test : sous Git Bash il échoue quand un membre
+        // du groupe est en train de finir. Un signal perdu ferait dépasser l'attente de `end`.
+        let kill = bash(&self.bench.0, "LC_ALL=C; kill -INT -- -$(cat etat/script)")
+            .stderr(Stdio::piped())
+            .output()
+            .expect("bash");
+        self.int = Some(kill);
+    }
+
+    fn work_dirs(&self) -> impl Iterator<Item = PathBuf> {
+        fs::read_dir(self.bench.0.join("tmp"))
+            .expect("répertoire temporaire")
+            .flatten()
+            .map(|entry| entry.path())
+    }
+
+    fn heartbeats(&self) -> bool {
+        self.work_dirs().any(|work| work.join("alive").exists())
+    }
+
+    /// Où en est le script quand une attente échoue. L'état est relevé avant la liste des
+    /// processus, plus lente.
+    fn diagnosis(&self) -> String {
+        let root = &self.bench.0;
+        let alive = self.heartbeats();
+        let code = read(root, "etat/code");
+        let case = if code.ends_with('\n') {
+            &format!("script terminé, code {}", code.trim())
+        } else if !self.bench.alive(&read(root, "etat/script")) {
+            "script mort sans `etat/code` : défaut du lanceur du test"
+        } else if alive && self.int.is_none() {
+            "script vivant et `alive` présent : aucun signal envoyé"
+        } else if alive {
+            "script vivant et `alive` présent : signal non reçu ou non traité"
+        } else if self.work_dirs().next().is_none() {
+            "script vivant sans dossier de travail : arrêt pas commencé ou déjà fini, \
+             `alive` ne dit rien"
+        } else {
+            "script vivant et `alive` absent : arrêt bloqué, défaut de console.sh"
+        };
+        let kill = self.int.as_ref().map_or("non envoyé".to_owned(), |kill| {
+            let error = String::from_utf8_lossy(&kill.stderr);
+            let error = match error.trim() {
+                "" => "aucune",
+                error => error,
+            };
+            let code = kill
+                .status
+                .code()
+                .map_or("aucun".to_owned(), |c| c.to_string());
+            format!("code {code}, erreur : {error}")
+        });
+        let alive = if alive { "présent" } else { "absent" };
+        let processes = bash(root, PROCESSES)
+            .arg(posix(&root.join("etat")))
+            .env_remove("ETAT")
+            .stdout(Stdio::piped())
+            .output()
+            .expect("bash");
+        format!(
+            "cas reconnu : {case}\nkill -INT : {kill}\nalive : {alive}\n\
+             processus du banc (PID PPID PGID commande) :\n{}",
+            String::from_utf8_lossy(&processes.stdout),
+        )
     }
 
     fn end(&mut self) -> (i32, String) {
-        self.wait_for("fin du script", || {
+        self.end_within(DEADLINE)
+            .unwrap_or_else(|report| panic!("{report}"))
+    }
+
+    fn end_within(&mut self, limit: Duration) -> Result<(i32, String), String> {
+        self.wait_within(limit, "fin du script", || {
             read(&self.bench.0, "etat/code").ends_with('\n')
-        });
+        })?;
         let code = read(&self.bench.0, "etat/code");
         let code = code.trim().parse().expect("code");
-        (code, read(&self.bench.0, "etat/erreurs"))
+        Ok((code, read(&self.bench.0, "etat/erreurs")))
     }
 
     fn stop(&mut self) -> (i32, String) {
@@ -620,7 +740,8 @@ fn ctrl_c_pendant_la_compilation_ne_laisse_ni_cargo_ni_son_fils() {
     run.wait_for("compilation", || {
         read(&bench.0, "etat/compilation").ends_with('\n')
     });
-    assert_eq!(run.stop().0, 130);
+    let (code, errors) = run.stop();
+    assert_eq!(code, 130, "{errors}{}", run.diagnosis());
     let pids = read(&bench.0, "etat/compilation");
     run.wait_for("arrêt de la compilation", || {
         pids.split_whitespace().all(|pid| !bench.alive(pid))
@@ -664,4 +785,146 @@ fn un_serveur_qui_s_arrete_termine_le_script_avec_un_code_non_nul() {
     let (code, errors) = run.end();
     assert_ne!(code, 0, "{errors}");
     assert!(errors.contains("session distante"), "{errors}");
+}
+
+#[test]
+fn un_script_sourd_a_ctrl_c_est_dit_signal_non_traite() {
+    let bench = Bench::new("diag-signal");
+    // Un `INT` ignoré à l'entrée d'un shell ne peut plus être intercepté.
+    bench.flag("int-ignore");
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    let mut outsider = bash(
+        &bench.0,
+        "echo $$ >>etat/pids; echo $$ >etat/etranger; exec sleep 600",
+    )
+    .env("ETAT", "ailleurs")
+    .spawn()
+    .expect("bash");
+    run.wait_for("étranger", || {
+        read(&bench.0, "etat/etranger").ends_with('\n')
+    });
+    run.interrupt();
+    let report = run
+        .end_within(Duration::from_secs(2))
+        .expect_err("script arrêté malgré INT ignoré");
+    for expected in [
+        "cas reconnu : script vivant et `alive` présent : signal non reçu ou non traité\n",
+        "kill -INT : code ",
+        "alive : présent\n",
+    ] {
+        assert!(report.contains(expected), "{expected} : {report}");
+    }
+    for pid in [
+        read(&bench.0, "etat/script"),
+        read(&bench.0, "etat/serveur"),
+    ] {
+        let line = format!("\n  {} ", pid.trim());
+        assert!(report.contains(&line), "{line} : {report}");
+    }
+    let line = format!("\n  {} ", read(&bench.0, "etat/etranger").trim());
+    assert!(!report.contains(&line), "{line} : {report}");
+    drop(run);
+    let _ = outsider.wait();
+}
+
+#[test]
+fn un_arret_qui_ne_finit_pas_est_dit_defaut_de_console_sh() {
+    let bench = Bench::new("diag-arret");
+    write(&bench.0, "bin/rm", STUCK_RM);
+    assert!(shell(&bench.0, "chmod +x bin/rm"));
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    run.interrupt();
+    run.wait_for("suppression de alive", || !run.heartbeats());
+    let report = run
+        .end_within(Duration::from_secs(1))
+        .expect_err("script fini malgré `rm` bloqué");
+    for expected in [
+        "cas reconnu : script vivant et `alive` absent : arrêt bloqué, défaut de console.sh\n",
+        "kill -INT : code ",
+        "alive : absent\n",
+    ] {
+        assert!(report.contains(expected), "{expected} : {report}");
+    }
+    let script = format!("\n  {} ", read(&bench.0, "etat/script").trim());
+    assert!(report.contains(&script), "{script} : {report}");
+}
+
+#[test]
+fn un_script_mort_sans_code_est_dit_defaut_du_lanceur() {
+    let bench = Bench::new("diag-lanceur");
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    let script = read(&bench.0, "etat/script");
+    // Le lanceur d'abord : il ne doit pas écrire `etat/code`.
+    assert!(shell(&bench.0, "kill -KILL $(cat etat/lanceur)"));
+    shell(&bench.0, "kill -KILL -- -$(cat etat/script)");
+    run.wait_for("mort du script", || !bench.alive(&script));
+    // D'autres membres du groupe peuvent finir après lui : viser un PID absent fait échouer `kill`.
+    write(&bench.0, "etat/script", "99999999\n");
+    run.interrupt();
+    let report = run
+        .end_within(Duration::from_secs(1))
+        .expect_err("code écrit sans lanceur");
+    for expected in [
+        "cas reconnu : script mort sans `etat/code` : défaut du lanceur du test\n",
+        "kill -INT : code 1, erreur : ",
+        "No such process\n",
+    ] {
+        assert!(report.contains(expected), "{expected} : {report}");
+    }
+}
+
+#[test]
+fn un_script_bloque_sans_dossier_de_travail_n_accuse_pas_l_arret() {
+    let bench = Bench::new("diag-sonde");
+    bench.flag("sonde-bloquee");
+    let mut run = bench.start(&[], &[]);
+    run.wait_for("sonde", || bench.0.join("etat/sonde").exists());
+    let report = run
+        .end_within(Duration::from_secs(1))
+        .expect_err("script fini malgré la sonde bloquée");
+    for expected in [
+        "cas reconnu : script vivant sans dossier de travail : arrêt pas commencé ou déjà fini, \
+         `alive` ne dit rien\n",
+        "kill -INT : non envoyé\n",
+        "alive : absent\n",
+    ] {
+        assert!(report.contains(expected), "{expected} : {report}");
+    }
+}
+
+#[test]
+fn sans_signal_envoye_le_diagnostic_n_en_dit_aucun_perdu() {
+    let bench = Bench::new("diag-sans-signal");
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    let report = run
+        .end_within(Duration::from_secs(1))
+        .expect_err("script fini sans signal");
+    for expected in [
+        "cas reconnu : script vivant et `alive` présent : aucun signal envoyé\n",
+        "kill -INT : non envoyé\n",
+    ] {
+        assert!(report.contains(expected), "{expected} : {report}");
+    }
+}
+
+#[test]
+fn une_attente_depassee_apres_la_fin_du_script_donne_son_code() {
+    let bench = Bench::new("diag-termine");
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    assert_eq!(run.stop().0, 130);
+    let report = run
+        .wait_within(Duration::from_secs(1), "arrêt de la compilation", || false)
+        .expect_err("attente sans fin réussie");
+    for expected in [
+        "attente dépassée : arrêt de la compilation\n",
+        "cas reconnu : script terminé, code 130\n",
+        "kill -INT : code ",
+    ] {
+        assert!(report.contains(expected), "{expected} : {report}");
+    }
 }

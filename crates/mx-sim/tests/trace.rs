@@ -294,6 +294,8 @@ readable! {
     s2_guard_is_readable => "S2-garde-k2-9k6-burst.toml",
     s2_guard_shared_channel_is_readable => "S2-garde-k2-9k6-burst-canal.toml",
     s2_loss_is_readable => "S2-perte-30pct-burst.toml",
+    s3_is_readable => "S3-compromission-revocation.toml",
+    s4_is_readable => "S4-perte-noeud-garde.toml",
     meshtastic_longfast_is_readable => "meshtastic-longfast.toml",
     meshtastic_shortfast_is_readable => "meshtastic-shortfast.toml",
     reference_is_readable => "reference-3-noeuds.toml",

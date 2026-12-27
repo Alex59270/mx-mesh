@@ -97,6 +97,14 @@ impl Probe for McuProbe {
     fn read_instructions(&mut self) -> Option<u64> {
         read_emulated_insns()
     }
+
+    #[cfg(feature = "detail")]
+    fn on_recalc_event(&mut self, index: usize, rebuilds: usize, actions: usize, insns: u64) {
+        let _ = writeln!(
+            Uart0::init(),
+            "EVENT index={index} rebuilds={rebuilds} actions={actions} insns={insns}"
+        );
+    }
 }
 
 fn halt_forever() -> ! {
