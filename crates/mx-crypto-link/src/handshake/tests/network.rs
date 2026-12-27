@@ -217,9 +217,10 @@ fn a_restart_while_the_third_message_is_unconfirmed_blocks_nothing() {
         let mut network = Network::new(Start::One(0));
         // La confirmation, quatrième transmission, est perdue.
         let mut lost = |rank| rank == 3;
-        while network.sent < 4 {
+        while network.sent < 4 && network.now < 5_000 {
             network.tick(&mut lost);
         }
+        assert_eq!(network.sent, 4);
         assert!(network.nodes[0].unconfirmed().is_some());
         network.restart(node, 0x80);
         network.settle(&mut lost);

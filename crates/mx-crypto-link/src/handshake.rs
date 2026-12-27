@@ -339,7 +339,7 @@ impl<E: Entropy> Handshake<E> {
     ///
     /// # Errors
     /// Une erreur ne change rien, sauf [`HandshakeError::Attestation`], qui abandonne la poignée
-    /// de main en attente sans toucher à la session établie.
+    /// de main en attente et retarde notre prochaine demande, sans toucher à la session établie.
     /// [`HandshakeError::Length`] et [`HandshakeError::UnknownType`] pour un message mal formé ;
     /// [`HandshakeError::Unexpected`] si aucune poignée de main ne l'attend ;
     /// [`HandshakeError::Unreadable`] s'il ne se déchiffre pas, altéré ou d'un voisin qui n'a
@@ -378,7 +378,7 @@ impl<E: Entropy> Handshake<E> {
                     return Ok(vec![Action::Send(pending.sending.message.clone())]);
                 }
                 Step::Offered(_) => {
-                    if self.identity.node().0 < self.neighbor.0 {
+                    if self.identity.node().0 <= self.neighbor.0 {
                         return Err(HandshakeError::OursPrevails);
                     }
                 }

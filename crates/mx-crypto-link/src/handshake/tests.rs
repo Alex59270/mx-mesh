@@ -493,6 +493,16 @@ fn when_both_offer_at_once_the_smaller_node_id_leads() {
 }
 
 #[test]
+fn a_node_set_as_its_own_neighbor_does_not_answer_its_own_request() {
+    let mut a = side(SEED_A, SEED_A);
+    let request = sent(a.poll(Millis(0)).unwrap());
+    assert_eq!(
+        a.receive(Millis(1), &request),
+        Err(HandshakeError::OursPrevails)
+    );
+}
+
+#[test]
 fn the_same_request_gets_the_same_answer() {
     let (_, mut b, message1) = before_message(0);
     let message2 = sent(b.receive(Millis(0), &message1).unwrap());
