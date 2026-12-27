@@ -1,141 +1,197 @@
 //! Client TLS d'un serveur CoT.
 
-use std::num::NonZeroU16;
-use std::sync::Arc;
+mod config;
+mod link;
 
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::{ClientConfig, RootCertStore};
+use std::io::{self, Read};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use crate::ConnectionId;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection};
 
-/// Certificat et clé du client, en PEM, pour le mTLS.
-#[derive(Clone, Copy)]
-pub struct ClientIdentity<'a> {
-    /// La feuille d'abord, puis les intermédiaires.
-    pub certificates: &'a [u8],
-    /// Clé non chiffrée.
-    pub key: &'a [u8],
+pub use config::{ClientIdentity, ConfigError, CotClientConfig};
+
+use self::link::{failure, is_pause, negotiate, Timer, TlsLink};
+use crate::{ConnectionId, CotInput, CotStream, StreamError};
+
+/// Où en est la connexion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ConnectionState {
+    #[default]
+    Connecting,
+    Negotiating,
+    Connected,
+    Waiting,
 }
 
-impl core::fmt::Debug for ClientIdentity<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("ClientIdentity").finish_non_exhaustive()
-    }
-}
-
+/// Pourquoi une connexion ou un essai a pris fin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum ConfigError {
-    #[error("adresse sans hôte ou sans port de 1 à 65535")]
-    Address,
-    #[error("nom de serveur invalide")]
-    ServerName,
-    #[error("aucune autorité de certification")]
-    NoAuthority,
-    #[error("autorité de certification illisible")]
-    Authority,
-    #[error("certificat client absent ou illisible")]
-    ClientCertificate,
-    #[error("clé client chiffrée : à déchiffrer avant")]
-    EncryptedKey,
-    #[error("clé client absente, illisible ou d'un autre certificat")]
-    ClientKey,
+pub enum ClientFailure {
+    #[error("connexion impossible : {0:?}")]
+    Connect(io::ErrorKind),
+    #[error("négociation TLS trop longue")]
+    HandshakeTimeout,
+    #[error("certificat serveur d'une autorité inconnue")]
+    UnknownAuthority,
+    #[error("certificat serveur expiré")]
+    Expired,
+    #[error("certificat serveur d'un autre nom")]
+    WrongName,
+    #[error("certificat serveur refusé")]
+    BadCertificate,
+    #[error("alerte TLS du serveur")]
+    ServerAlert,
+    #[error("échange TLS invalide")]
+    Tls,
+    #[error("connexion fermée par le serveur")]
+    Closed,
+    #[error("erreur réseau : {0:?}")]
+    Io(io::ErrorKind),
+    #[error("flux refusé : {0}")]
+    Stream(StreamError),
 }
 
-/// Ce qu'il faut pour joindre un serveur CoT. Aucun champ ne permet de se passer de TLS ni de
-/// vérifier le serveur.
-pub struct CotClientConfig {
-    address: String,
-    server_name: ServerName<'static>,
-    tls: Arc<ClientConfig>,
-    connection: ConnectionId,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ClientStatus {
+    pub state: ConnectionState,
+    pub connections: u64,
+    pub events: u64,
+    pub rejected_events: u64,
+    pub failures: u64,
+    pub last_failure: Option<ClientFailure>,
 }
 
-impl core::fmt::Debug for CotClientConfig {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("CotClientConfig")
-            .field("address", &self.address)
-            .field("server_name", &self.server_name)
-            .field("connection", &self.connection)
-            .finish_non_exhaustive()
+/// Octets lus à la fois.
+const BUFFER: usize = 16 * 1024;
+
+/// Délai d'une connexion TCP, pour chaque adresse résolue.
+const CONNECT: Duration = Duration::from_secs(10);
+
+/// Ce que le fil et son propriétaire se partagent.
+#[derive(Debug, Default)]
+struct Shared {
+    status: Mutex<ClientStatus>,
+}
+
+impl Shared {
+    fn status(&self) -> MutexGuard<'_, ClientStatus> {
+        // Aucune section verrouillée n'appelle de code de l'hôte : l'état reste cohérent.
+        self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-impl CotClientConfig {
-    /// `address` est `hôte:port`, résolue à chaque essai. `server_name` est le nom que le
-    /// certificat du serveur doit porter. Seules les autorités d'`authorities` (PEM) sont
-    /// crues, jamais celles du système. `identity` sert au mTLS.
-    ///
-    /// `Ok` ne dit ni que l'adresse se résout, ni que le serveur répond ou acceptera
-    /// `identity`, ni que les certificats sont encore valides.
-    ///
+struct SystemTimer(Instant);
+
+impl Timer for SystemTimer {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+}
+
+#[derive(Debug)]
+pub struct CotClient {
+    shared: Arc<Shared>,
+}
+
+impl CotClient {
     /// # Errors
     ///
-    /// [`ConfigError`].
-    pub fn new(
-        address: &str,
-        server_name: &str,
-        authorities: &[u8],
-        identity: Option<ClientIdentity<'_>>,
-        connection: ConnectionId,
-    ) -> Result<Self, ConfigError> {
-        let has_host_and_port = address
-            .rsplit_once(':')
-            .is_some_and(|(host, port)| !host.is_empty() && port.parse::<NonZeroU16>().is_ok());
-        if !has_host_and_port {
-            return Err(ConfigError::Address);
+    /// Si le fil ne peut pas être créé.
+    pub fn start(config: CotClientConfig, input: CotInput) -> io::Result<Self> {
+        let shared = Arc::new(Shared::default());
+        let thread_shared = Arc::clone(&shared);
+        let connector = tls_connector(config.address, config.server_name, config.tls);
+        let connection = config.connection;
+        thread::Builder::new()
+            .name("mx-cot-client".into())
+            .spawn(move || run(&thread_shared, connector, &connection, &input))?;
+        Ok(Self { shared })
+    }
+
+    #[must_use]
+    pub fn status(&self) -> ClientStatus {
+        *self.shared.status()
+    }
+}
+
+fn tls_connector(
+    address: String,
+    server_name: ServerName<'static>,
+    config: Arc<ClientConfig>,
+) -> impl FnMut(&Shared) -> Result<TlsLink<TcpStream>, ClientFailure> + Send + 'static {
+    move |shared| {
+        let mut socket = connect(&address).map_err(|error| ClientFailure::Connect(error.kind()))?;
+        shared.status().state = ConnectionState::Negotiating;
+        let mut tls = ClientConnection::new(Arc::clone(&config), server_name.clone())
+            .map_err(|_| ClientFailure::Tls)?;
+        negotiate(&mut tls, &mut socket, &SystemTimer(Instant::now()))?;
+        Ok(TlsLink { tls, socket })
+    }
+}
+
+/// La première adresse de `address` qui répond.
+fn connect(address: &str) -> io::Result<TcpStream> {
+    let mut last = io::Error::from(io::ErrorKind::NotFound);
+    for resolved in address.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&resolved, CONNECT) {
+            Ok(socket) => return Ok(socket),
+            Err(error) => last = error,
         }
-        let server_name =
-            ServerName::try_from(server_name.to_owned()).map_err(|_| ConfigError::ServerName)?;
-        let mut roots = RootCertStore::empty();
-        for certificate in certificates(authorities).ok_or(ConfigError::Authority)? {
-            roots.add(certificate).map_err(|_| ConfigError::Authority)?;
+    }
+    Err(last)
+}
+
+/// Le fil : une connexion, puis sa lecture.
+fn run<L: Read>(
+    shared: &Shared,
+    mut connector: impl FnMut(&Shared) -> Result<L, ClientFailure>,
+    connection: &ConnectionId,
+    input: &CotInput,
+) {
+    let failure = match connector(shared) {
+        Ok(link) => {
+            let mut status = shared.status();
+            status.state = ConnectionState::Connected;
+            status.connections = status.connections.saturating_add(1);
+            drop(status);
+            read(shared, link, connection, input)
         }
-        if roots.is_empty() {
-            return Err(ConfigError::NoAuthority);
-        }
-        #[expect(
-            deprecated,
-            reason = "`ring` seul est admis ; rustls le déconseille faute d'échange post-quantique"
-        )]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        // Ne peut échouer : `ring` offre des suites pour TLS 1.2 et 1.3.
-        let builder = ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|_| ConfigError::ClientKey)?
-            .with_root_certificates(roots);
-        let tls = match identity {
-            None => builder.with_no_client_auth(),
-            Some(identity) => {
-                let chain = certificates(identity.certificates)
-                    .filter(|chain| !chain.is_empty())
-                    .ok_or(ConfigError::ClientCertificate)?;
-                builder
-                    .with_client_auth_cert(chain, private_key(identity.key)?)
-                    .map_err(|_| ConfigError::ClientKey)?
-            }
+        Err(failure) => failure,
+    };
+    let mut status = shared.status();
+    status.failures = status.failures.saturating_add(1);
+    status.last_failure = Some(failure);
+}
+
+/// Lit une connexion jusqu'à sa fin.
+fn read(
+    shared: &Shared,
+    mut link: impl Read,
+    connection: &ConnectionId,
+    input: &CotInput,
+) -> ClientFailure {
+    let mut stream = CotStream::new(connection.clone());
+    let mut buffer = vec![0; BUFFER];
+    loop {
+        let bytes = match link.read(&mut buffer) {
+            Ok(0) => return ClientFailure::Closed,
+            Ok(read) => buffer.get(..read).unwrap_or_default(),
+            Err(error) if is_pause(&error) => continue,
+            Err(error) => return failure(&error),
         };
-        Ok(Self {
-            address: address.to_owned(),
-            server_name,
-            tls: Arc::new(tls),
-            connection,
-        })
+        for item in stream.push(bytes) {
+            if let Ok(observation) = item {
+                // Une file pleine est comptée par `input`.
+                let _ = input.offer(observation);
+                let mut status = shared.status();
+                status.events = status.events.saturating_add(1);
+            }
+        }
     }
-}
-
-/// Les certificats d'un texte PEM, `None` s'il est mal formé.
-fn certificates(pem: &[u8]) -> Option<Vec<CertificateDer<'static>>> {
-    CertificateDer::pem_slice_iter(pem)
-        .collect::<Result<_, _>>()
-        .ok()
-}
-
-fn private_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, ConfigError> {
-    // PKCS#8 le dit dans son libellé, l'ancien format dans un en-tête.
-    if pem.windows(9).any(|window| window == b"ENCRYPTED") {
-        return Err(ConfigError::EncryptedKey);
-    }
-    PrivateKeyDer::from_pem_slice(pem).map_err(|_| ConfigError::ClientKey)
 }

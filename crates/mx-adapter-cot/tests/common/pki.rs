@@ -1,8 +1,10 @@
 //! Autorités, certificats et clés créés à l'exécution : rien n'est enregistré dans le dépôt.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use rcgen::{
-    date_time_ymd, BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer,
-    KeyPair,
+    date_time_ymd, BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa,
+    Issuer, KeyPair,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
@@ -67,6 +69,10 @@ impl Authority {
         let key = KeyPair::generate().expect("clé");
         let mut params = CertificateParams::new(Vec::new()).expect("paramètres");
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        // Deux autorités de même nom ne se distingueraient que par leur signature.
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!("autorité {}", COUNT.fetch_add(1, Ordering::Relaxed));
+        params.distinguished_name.push(DnType::CommonName, name);
         let der = params.self_signed(&key).expect("autorité").der().clone();
         Self {
             der,

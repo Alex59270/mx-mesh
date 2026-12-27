@@ -109,7 +109,10 @@ mod reference;
 mod stream;
 
 pub use adapter::{CotAdapter, CotInput, CotLimits, QueueFull, Refusals};
-pub use client::{ClientIdentity, ConfigError, CotClientConfig};
+pub use client::{
+    ClientFailure, ClientIdentity, ClientStatus, ConfigError, ConnectionState, CotClient,
+    CotClientConfig,
+};
 pub use content::{
     Altitude, ConnectionId, CotObservation, CotType, DecodeError, Field, FieldError, Latitude,
     Longitude, Precision, MAX_CONTENT_LEN,
