@@ -19,8 +19,8 @@ The idea, in four steps:
 
 1. A node announces a **range** of positions and a **fingerprint** of what it holds there: a hash of the sum of the `OpId`s in the range and of their count. By default the fingerprint is 16 bytes; 8 bytes can be chosen for small links.
 2. The other node computes the fingerprint of the same range. **Same fingerprint: the range is equal**, and nothing else is sent. One answer settles thousands of operations.
-3. **Different fingerprint**: the range is cut into 16 parts (2 if it is too narrow), and each part is answered with its own fingerprint.
-4. A range small enough to fit in one frame is sent as a **list of `OpId`s**. Each side then knows what to send and what to ask.
+3. **Different fingerprint**: the range is cut into as many parts (2 to 16) as their fingerprints fit in the frame (D-203), and each part is answered with its own fingerprint.
+4. A range small enough to fit in one frame is sent as a **list of `OpId`s** (at most 32 by default, D-203). Each side then knows what to send and what to ask.
 
 The fingerprint construction is the one of `negentropy`, which serves as an oracle in the tests of `mx-sync` (D-183). The cost thus follows the number of **differing ranges**, not the size of the log.
 
@@ -69,11 +69,11 @@ Three `Reconciler` implementations share the same frame, the same passes and the
 | `NaiveHeads` | each peer reads the heads of the other and walks back through parents; the baseline of slice 6 |
 | `NaiveIds` | sends all identifiers by chunks; a second baseline |
 
-`Engine::with_reconciler` swaps the default one. The grid of slice 6a was measured on the pure `Reconciler`, with no network and no loss (`docs/RESULTATS.md`, section "Tranche 6a"):
+`Engine::with_reconciler` swaps the default one. The grid of slice 6a was measured on the pure `Reconciler`, with no network and no loss (`docs/RESULTATS.md`, section "Tranche 6a"), before the slice 6b tuning:
 
 - **Recent differences, as after a cut: `Range` wins in the 34 cells.** The byte ratio `NaiveHeads / Range` goes from 1.85 to 113.8 on the main grid.
 - **Scattered differences: the picture reverses.** At 10 % of differing operations, `Range` costs 1.6 to 2.4 times `NaiveHeads` with a 200-byte budget.
-- With a 1 200-byte frame, `Range` costs *more* than with 200 bytes on scattered differences. Cause (reviewed): a range becomes a list as soon as it fits in the frame, and only 3 identifiers fit at 200 bytes against 35 at 1 200 (`docs/RESULTATS.md`). A setting decision is planned for slice 6b (#404).
+- With a 1 200-byte frame, `Range` costs *more* than with 200 bytes on scattered differences. Cause (reviewed): a range becomes a list as soon as it fits in the frame, and only 3 identifiers fit at 200 bytes against 35 at 1 200 (`docs/RESULTATS.md`). Slice 6b changed the split and capped lists (#404, D-203): it gains on scattered differences and costs more round trips on some recent ones (`docs/RESULTATS.md`, section "Tranche 6b").
 
 So the hypothesis "ranges are the cheapest everywhere" is false: the verdict depends on the profile of the differences.
 

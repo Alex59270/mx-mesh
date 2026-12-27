@@ -19,6 +19,9 @@ pub enum CustodyAckError {
     Unsorted,
 }
 
+/// L'accusé, puis le tableau de ses préfixes.
+const CUSTODY_ACK_DEPTH: usize = 2;
+
 /// Accusé de garde signé par un gardien : empreinte du gardien, son HLC, les préfixes des
 /// opérations gardées et la signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +104,11 @@ impl CustodyAck {
     ///
     /// [`CustodyAckError`] si les octets ne sont pas un accusé canonique valide.
     pub fn decode(bytes: &[u8]) -> Result<Self, CustodyAckError> {
-        let Ok(Value::Array(fields)) = Value::decode(bytes) else {
+        Self::decode_within(bytes, CUSTODY_ACK_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CustodyAckError> {
+        let Ok(Value::Array(fields)) = Value::decode_within(bytes, depth) else {
             return Err(CustodyAckError::Malformed);
         };
         let [Value::Bytes(guardian), Value::Unsigned(hlc), Value::Array(prefixes), Value::Bytes(signature)] =

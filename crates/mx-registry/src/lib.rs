@@ -487,6 +487,7 @@ fn entity_prefixes(entity: &EntityName) -> [&str; 5] {
     ["", p1, p2, p3, relative]
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum Content {
     Enrolment(PublicKey, Option<Hlc>),
     Revocation(PublicKey, Hlc),
@@ -1384,8 +1385,19 @@ fn name_fingerprint(name: &EntityName) -> Option<(EntityKind, KeyFingerprint)> {
     KeyFingerprint::from_hex(id).map(|fingerprint| (kind, fingerprint))
 }
 
+/// Le contenu est une map de scalaires et de chaînes.
+const CONTENT_DEPTH: usize = 1;
+
 fn check_content(payload: &[u8], kind: EntityKind) -> Result<Content, RegistryError> {
-    let value = Value::decode(payload).map_err(RegistryError::InvalidContent)?;
+    check_content_within(payload, kind, CONTENT_DEPTH)
+}
+
+fn check_content_within(
+    payload: &[u8],
+    kind: EntityKind,
+    depth: usize,
+) -> Result<Content, RegistryError> {
+    let value = Value::decode_within(payload, depth).map_err(RegistryError::InvalidContent)?;
     let Value::Map(map) = &value else {
         return Err(RegistryError::UnknownContent(value));
     };
@@ -1656,6 +1668,9 @@ pub fn acl_retraction(
         acl_retraction_payload(target, prefix, horizon)?,
     ))
 }
+
+#[cfg(test)]
+mod depth_tests;
 
 #[cfg(test)]
 mod tests {

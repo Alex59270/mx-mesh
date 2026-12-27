@@ -28,7 +28,7 @@ backed by `EntityPrefix` in `mx-core`:
 - **Bounded recalculation**: an ACL retraction triggers the same paginated, per-`Tick` CRDT
   recalculation (`M_recalc` flat at 26.0–26.6 Ko median on host for ACL retractions, and
   25.9–27.0 Ko across both ACL retractions and `k_admin = 2` admin revocations over 64 to 1 000
-  entities, `docs/RESULTATS.md`; physical MCU measurement stays open in `#283`, D-158) and stops
+  entities, `docs/RESULTATS.md`; physical MCU measurement not done yet (`#283`, to be reopened when the board arrives), D-158) and stops
   relaying and custody-retransmitting revoked writes (D-138, D-162).
 
 ## Asymmetric administration threshold `k_admin` and 3 convergent locks (D-135, D-175)

@@ -10,6 +10,8 @@ pub mod corpus;
 #[cfg(feature = "garde")]
 pub mod garde;
 pub mod metrics;
+#[cfg(feature = "profondeur")]
+pub mod profondeur;
 pub mod runner;
 pub mod signer;
 pub mod store;

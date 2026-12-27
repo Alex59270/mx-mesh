@@ -1040,6 +1040,20 @@ fn with_a_null_sync_period_two_neighbours_stop_answering_each_other() {
 }
 
 #[test]
+fn with_a_null_sync_period_every_different_fingerprint_sends_the_registry_again() {
+    let (mut engine, _) = holding_an_operation(|config| config.sync_period = Millis(0));
+
+    for byte in 1..=3 {
+        let output = hear(&mut engine, FROM, &foreign_fingerprint(byte), at(0));
+        assert_eq!(
+            carried_to(&engine, &output, &enrolment()),
+            [FROM],
+            "empreinte {byte} au même instant"
+        );
+    }
+}
+
+#[test]
 fn a_registry_operation_admitted_after_waiting_for_its_parent_is_relayed() {
     let mut engine = engine_with(|_| {});
     for link in [FROM, OTHER] {
