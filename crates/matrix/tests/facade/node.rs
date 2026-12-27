@@ -16,7 +16,12 @@ pub(crate) fn builder(seed: u8, host: &Host, wire: &Wire) -> NodeBuilder<Host, W
 }
 
 /// Deux nœuds voisins, un pas chacun toutes les 100 ms pendant `rounds` tours.
-pub(crate) fn run(a: &mut TestNode, b: &mut TestNode, from: u64, rounds: u64) -> u64 {
+pub(crate) fn run<S: Store, R: Store>(
+    a: &mut Node<Host, Wire, S>,
+    b: &mut Node<Host, Wire, R>,
+    from: u64,
+    rounds: u64,
+) -> u64 {
     for round in 0..rounds {
         let now = from + round * 100;
         a.step(at(now)).expect("pas de a");
@@ -129,4 +134,42 @@ fn grants_learnt_before_a_restart_are_read_back_from_the_journal() {
     host.push(write("/t1/c42/obs/track/a", Priority::Routine, b"ici"));
     assert_eq!(node.step(at(0)), Ok(Vec::new()));
     assert_eq!(host.published().len(), 1);
+}
+
+#[test]
+fn a_write_refused_for_its_right_or_its_size_leaves_the_node_running() {
+    let (host, wire) = (Host::default(), Wire::alone(1));
+    let mut node = builder(1, &host, &wire).build().expect("nœud");
+    let too_big = write("/t1/c42/obs/track/a", Priority::Routine, &[0; 70_000]);
+    host.push(too_big.clone());
+    let notices = node.step(at(0)).expect("pas");
+    assert!(
+        matches!(
+            notices.as_slice(),
+            [Notice::WriteRejected {
+                write,
+                error: EngineError::Frame(_)
+            }] if *write == too_big
+        ),
+        "{notices:?}"
+    );
+    host.push(write("/t1/c42/obs/track/b", Priority::Routine, b"ici"));
+    assert_eq!(node.step(at(1)), Ok(Vec::new()));
+    assert_eq!(host.published().len(), 1);
+
+    let denied = Host::default();
+    let mut node = builder(1, &denied, &Wire::alone(1))
+        .registry(anchored_registry("t1"))
+        .build()
+        .expect("nœud");
+    denied.push(write("/t1/c42/obs/track/a", Priority::Routine, b"ici"));
+    assert!(matches!(
+        node.step(at(0)).expect("pas").as_slice(),
+        [Notice::WriteRejected {
+            error: EngineError::AccessDenied { .. },
+            ..
+        }]
+    ));
+    assert_eq!(node.step(at(1)), Ok(Vec::new()));
+    assert_eq!(node.shutdown(at(2)), Ok(Vec::new()));
 }

@@ -1,11 +1,12 @@
 //! `NodeBuilder::build` : ce qui l'empêche, et ce qu'il signale d'un journal relu.
 
 use crate::common::*;
+use crate::pas::{disk_full, Failing, Fault, Faults};
 use matrix::mx_core::{EntityName, Hlc, OpId, Operation, Priority, VerifiedOp};
 use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry::{self, Registry, RegistryConfig, RegistryError};
 use matrix::ports::{Inserted, Signer, Store, StoreError, SyncKey};
-use matrix::{BuildError, NodeBuilder, NodeConfig, Notice};
+use matrix::{BuildError, NodeBuilder, NodeConfig, NodeError, Notice};
 use mx_store_mem::MemStore;
 
 fn base() -> NodeBuilder<Host, Wire> {
@@ -427,4 +428,28 @@ fn a_key_is_not_listed_while_the_remaining_signatures_reach_the_threshold() {
     ]);
     let registry = anchor_needing_two(&[ADMIN, 0xbf, 0xc0]);
     assert_eq!(restart_on(registry, store), Vec::new());
+}
+
+#[test]
+fn the_startup_notices_leave_with_the_error_of_a_failing_first_step() {
+    let [enrolment, _] = provisioning("t1", 2);
+    let expected = vec![ignored(2, &enrolment), Notice::RevocationLost(key(5))];
+    let faults = Faults::default();
+    let store = Failing {
+        inner: journal([enrolment, revocation(REMOVED, 5, 500)]),
+        faults: faults.clone(),
+    };
+    let mut node = base()
+        .registry(anchor(&[ADMIN, 2]))
+        .store(store)
+        .build()
+        .expect("nœud");
+    *faults.borrow_mut() = Fault::All;
+    assert_eq!(
+        node.step(at(0)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: expected,
+        })
+    );
 }

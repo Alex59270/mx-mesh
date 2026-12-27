@@ -168,8 +168,9 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
     /// [`Node::step`] ouvre les liens. Le nœud ne demande aucune garde des écritures. `Ok` ne
     /// dit ni que la clé du nœud est enrôlée ou a un droit d'écriture, ni que les voisins sont
     /// joignables, ni que tout le journal a été appliqué. Le premier [`Node::step`] rend les
-    /// [`Notice::PromotedKeyOpIgnored`] et les [`Notice::RevocationLost`] ; les autres opérations
-    /// `_mx` signées hors de l'ancre ne sont ni appliquées ni signalées.
+    /// [`Notice::PromotedKeyOpIgnored`] et les [`Notice::RevocationLost`], avec son erreur s'il
+    /// échoue sur le stockage ; les autres opérations `_mx` signées hors de l'ancre ne sont ni
+    /// appliquées ni signalées.
     ///
     /// # Errors
     ///

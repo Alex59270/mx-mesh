@@ -5,12 +5,14 @@ use std::rc::Rc;
 
 use matrix::mx_core::{EntityName, Hlc, OpId, Priority, UnixMillis, VerifiedOp};
 use matrix::mx_registry;
-use matrix::ports::{Frame, Inserted, Store, StoreError, SyncKey, TransportError};
-use matrix::{Action, ClockFault, HostTime, NodeBuilder, NodeError, Notice};
+use matrix::ports::{
+    Frame, Inserted, Store, StoreError, SyncDigest, SyncKey, SyncRange, TransportError,
+};
+use matrix::{Action, ClockFault, EngineError, HostTime, Node, NodeBuilder, NodeError, Notice};
 use mx_store_mem::MemStore;
 
 use crate::common::*;
-use crate::node::{builder, connected, run};
+use crate::node::{builder, connected, run, TestNode};
 
 const OBS: &str = "/t1/c42/obs/track/a";
 
@@ -110,7 +112,7 @@ fn a_clock_jump_is_reported_and_the_host_confirms_the_new_time() {
         ),
         "{notices:?}"
     );
-    let dated = |node: &mut crate::node::TestNode, now: HostTime| {
+    let dated = |node: &mut TestNode, now: HostTime| {
         host.push(write(OBS, Priority::Routine, b"v"));
         node.step(now).expect("pas");
         let published = host.0.borrow();
@@ -154,81 +156,114 @@ fn a_retraction_is_handed_back_to_the_host() {
     );
 }
 
-/// Journal en panne tant que le drapeau est levé.
-struct Failing {
-    inner: MemStore,
-    down: Rc<RefCell<bool>>,
+/// Ce que le journal de [`Failing`] refuse.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Fault {
+    #[default]
+    None,
+    /// Toute lecture et toute écriture.
+    All,
+    /// Les seules écritures, après en avoir encore réussi `after`.
+    Inserts { after: usize },
+    /// Les seules lectures propres à la réconciliation.
+    Reconciliation,
+}
+
+pub(crate) type Faults = Rc<RefCell<Fault>>;
+
+pub(crate) fn disk_full() -> StoreError {
+    StoreError::Backend("disque plein".to_owned())
+}
+
+pub(crate) struct Failing {
+    pub(crate) inner: MemStore,
+    pub(crate) faults: Faults,
 }
 
 impl Failing {
-    fn check(&self) -> Result<(), StoreError> {
-        if *self.down.borrow() {
-            Err(StoreError::Corrupted)
-        } else {
-            Ok(())
+    fn read(&self) -> Result<(), StoreError> {
+        match *self.faults.borrow() {
+            Fault::All => Err(disk_full()),
+            Fault::None | Fault::Inserts { .. } | Fault::Reconciliation => Ok(()),
+        }
+    }
+
+    fn reconciliation_read(&self) -> Result<(), StoreError> {
+        match *self.faults.borrow() {
+            Fault::Reconciliation => Err(disk_full()),
+            _ => self.read(),
         }
     }
 }
 
 impl Store for Failing {
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
-        self.check()?;
+        let mut fault = self.faults.borrow_mut();
+        match *fault {
+            Fault::All | Fault::Inserts { after: 0 } => return Err(disk_full()),
+            Fault::Inserts { after } => *fault = Fault::Inserts { after: after - 1 },
+            Fault::None | Fault::Reconciliation => {}
+        }
+        drop(fault);
         self.inner.insert(op)
     }
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
-        self.check()?;
+        self.read()?;
         self.inner.get(id)
     }
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
-        self.check()?;
+        self.read()?;
         self.inner.heads(entity)
     }
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
-        self.check()?;
+        self.read()?;
         self.inner.latest_obs(entity)
     }
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
-        self.check()?;
+        self.read()?;
         self.inner.missing_parents()
     }
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
-        self.check()?;
+        self.read()?;
         self.inner.sync_keys(after, limit)
+    }
+    fn sync_keys_by_priority(
+        &self,
+        priority: Priority,
+        after: Option<&SyncKey>,
+        limit: usize,
+    ) -> Result<Vec<SyncKey>, StoreError> {
+        self.reconciliation_read()?;
+        self.inner.sync_keys_by_priority(priority, after, limit)
+    }
+    fn sync_digest(&self, range: SyncRange, priority: Priority) -> Result<SyncDigest, StoreError> {
+        self.reconciliation_read()?;
+        self.inner.sync_digest(range, priority)
     }
 }
 
-#[test]
-fn a_failing_journal_stops_the_step_until_it_answers_again() {
-    let down = Rc::new(RefCell::new(false));
-    let (host, wire) = (Host::default(), Wire::alone(1));
-    let mut node = builder(1, &host, &wire)
-        .neighbor(neighbor(2))
-        .store(Failing {
-            inner: MemStore::new(),
-            down: down.clone(),
-        })
-        .build()
-        .expect("nœud");
-    *down.borrow_mut() = true;
-    host.push(write(OBS, Priority::Routine, b"v"));
-    assert!(matches!(node.step(at(0)), Err(NodeError::Engine(_))));
-    assert!(wire.sent.borrow().is_empty());
+pub(crate) type FailingNode = Node<Host, Wire, Failing>;
 
-    *down.borrow_mut() = false;
-    node.step(at(100)).expect("pas");
-    assert!(!wire.sent.borrow().is_empty(), "le lien s'ouvre enfin");
+/// Deux voisins aux liens ouverts, dont le journal du premier obéit à `faults`.
+pub(crate) struct Linked {
+    pub(crate) a: FailingNode,
+    pub(crate) host_a: Host,
+    pub(crate) wire_a: Wire,
+    pub(crate) faults: Faults,
+    pub(crate) b: TestNode,
+    pub(crate) host_b: Host,
+    pub(crate) now: u64,
 }
 
-#[test]
-fn a_failing_step_keeps_its_notices_for_the_next_successful_one() {
-    let down = Rc::new(RefCell::new(false));
+pub(crate) fn linked() -> Linked {
     let (wire_a, wire_b) = Wire::pair(1, 2);
     let (host_a, host_b) = (Host::default(), Host::default());
+    let faults = Faults::default();
     let mut a = builder(1, &host_a, &wire_a)
         .neighbor(neighbor(2))
         .store(Failing {
             inner: MemStore::new(),
-            down: down.clone(),
+            faults: faults.clone(),
         })
         .build()
         .expect("a");
@@ -236,19 +271,127 @@ fn a_failing_step_keeps_its_notices_for_the_next_successful_one() {
         .neighbor(neighbor(1))
         .build()
         .expect("b");
-    for round in 0..5 {
-        a.step(at(round * 100)).expect("a");
-        b.step(at(round * 100)).expect("b");
+    let now = run(&mut a, &mut b, 0, 5);
+    Linked {
+        a,
+        host_a,
+        wire_a,
+        faults,
+        b,
+        host_b,
+        now,
     }
-    wire_a.inbox.borrow_mut().clear();
-    host_b.push(write(OBS, Priority::Flash, b"de b"));
-    b.step(at(500)).expect("b");
+}
+
+#[test]
+fn a_write_the_journal_cannot_record_stops_the_node() {
+    let mut net = linked();
+    let lost = write(OBS, Priority::Flash, b"perdue");
+    let sent = net.wire_a.sent.borrow().len();
+    *net.faults.borrow_mut() = Fault::Inserts { after: 0 };
+    net.host_a.push(lost.clone());
+    assert_eq!(
+        net.a.step(at(net.now)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: vec![Notice::WriteRejected {
+                write: lost,
+                error: EngineError::Store(disk_full()),
+            }],
+        })
+    );
+    assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
+    assert!(net.host_a.published().is_empty(), "rien n'est publié");
+}
+
+#[test]
+fn a_failing_journal_stops_the_node_even_once_it_answers_again() {
+    let faults = Faults::default();
+    let (host, wire) = (Host::default(), Wire::alone(1));
+    let mut node = builder(1, &host, &wire)
+        .neighbor(neighbor(2))
+        .store(Failing {
+            inner: MemStore::new(),
+            faults: faults.clone(),
+        })
+        .build()
+        .expect("nœud");
+    *faults.borrow_mut() = Fault::All;
+    host.push(write(OBS, Priority::Routine, b"v"));
+    let stopped = Err(NodeError::Storage {
+        error: disk_full(),
+        notices: Vec::new(),
+    });
+    // L'ouverture du lien échoue avant que l'écriture soit retirée.
+    assert_eq!(node.step(at(0)), stopped);
+    assert!(wire.sent.borrow().is_empty());
+    assert_eq!(host.pending(), 1);
+
+    *faults.borrow_mut() = Fault::None;
+    assert_eq!(node.step(at(100)), stopped);
+    assert!(wire.sent.borrow().is_empty(), "le lien ne s'ouvre plus");
+}
+
+#[test]
+fn a_failing_step_hands_its_notices_over_with_the_error() {
+    let mut net = linked();
+    net.wire_a.inbox.borrow_mut().clear();
+    net.host_b.push(write(OBS, Priority::Flash, b"de b"));
+    net.b.step(at(net.now)).expect("b");
     let stranger = (neighbor(9), Frame { bytes: vec![1] });
-    wire_a.inbox.borrow_mut().push_front(stranger);
-    *down.borrow_mut() = true;
-    assert!(matches!(a.step(at(600)), Err(NodeError::Engine(_))));
-    *down.borrow_mut() = false;
-    assert_eq!(a.step(at(700)), Ok(vec![Notice::UnknownPeer(neighbor(9))]));
+    net.wire_a.inbox.borrow_mut().push_front(stranger);
+    *net.faults.borrow_mut() = Fault::All;
+    assert_eq!(
+        net.a.step(at(net.now + 100)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: vec![Notice::UnknownPeer(neighbor(9))],
+        })
+    );
+    *net.faults.borrow_mut() = Fault::None;
+    assert_eq!(
+        net.a.step(at(net.now + 200)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: Vec::new(),
+        }),
+        "les notifications ne sortent qu'une fois"
+    );
+}
+
+#[test]
+fn a_received_operation_the_journal_cannot_record_stops_the_node() {
+    let mut net = linked();
+    net.host_b.push(write(OBS, Priority::Flash, b"de b"));
+    net.b.step(at(net.now)).expect("b");
+    let sent = net.wire_a.sent.borrow().len();
+    *net.faults.borrow_mut() = Fault::Inserts { after: 0 };
+    assert_eq!(
+        net.a.step(at(net.now)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: Vec::new(),
+        })
+    );
+    assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
+    assert!(net.host_a.published().is_empty(), "rien n'est publié");
+}
+
+/// Sans trame ni écriture, seule l'échéance lit le journal : la réconciliation suivante.
+#[test]
+fn a_journal_that_fails_on_a_tick_stops_the_node() {
+    let mut net = linked();
+    net.wire_a.inbox.borrow_mut().clear();
+    let sent = net.wire_a.sent.borrow().len();
+    *net.faults.borrow_mut() = Fault::Reconciliation;
+    assert_eq!(
+        net.a.step(at(net.now + 40_000)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: Vec::new(),
+        })
+    );
+    assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
 }
 
 /// Le port ne signale pas la fin d'une émission : un lien ne doit pas l'attendre.
