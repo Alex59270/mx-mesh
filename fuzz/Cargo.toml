@@ -118,3 +118,10 @@ path = "fuzz_targets/link_frame.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "link_handshake"
+path = "fuzz_targets/link_handshake.rs"
+test = false
+doc = false
+bench = false

@@ -633,6 +633,44 @@ fn ed25519_dalek_feature_enabled_through_features_table_fails() {
     }
 }
 
+fn link_fixture(name: &str, dependency: &str, declaration: &str) -> String {
+    let manifest = format!("[dependencies]\n{declaration}\n");
+    let external = package(dependency, "[features]\nzeroize = []\nextra = []\n");
+    let external_manifest = format!("ext/{dependency}/Cargo.toml");
+    let external_library = format!("ext/{dependency}/src/lib.rs");
+    fixture(
+        name,
+        &[
+            (
+                "crates/mx-crypto-link/Cargo.toml",
+                &package("mx-crypto-link", &manifest),
+            ),
+            ("crates/mx-crypto-link/src/lib.rs", ""),
+            (&external_manifest, &external),
+            (&external_library, ""),
+        ],
+    )
+}
+
+/// Les features de `sha2` et de `snow` sont fixées : toute autre est refusée.
+#[test]
+fn a_link_dependency_with_another_feature_fails() {
+    for dependency in ["sha2", "snow"] {
+        let manifest = link_fixture(
+            &format!("link-{dependency}"),
+            dependency,
+            &format!(
+                "{dependency} = {{ path = \"../../ext/{dependency}\", default-features = false, \
+                 features = [\"extra\"] }}"
+            ),
+        );
+        assert_violation(
+            &manifest,
+            &["mx-crypto-link", "règle 1", dependency, "extra"],
+        );
+    }
+}
+
 /// Un crate du cœur renommé ou retiré ne doit pas sortir du contrôle sans bruit.
 #[test]
 fn missing_core_crate_fails_when_required() {
