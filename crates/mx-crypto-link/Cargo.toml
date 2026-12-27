@@ -1,0 +1,29 @@
+[package]
+name = "mx-crypto-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+hkdf.workspace = true
+mx-core.workspace = true
+mx-ports.workspace = true
+# Sans elle, l'état de SHA-256 qui a vu la clé partagée ne serait pas effacé.
+sha2 = { workspace = true, features = ["zeroize"] }
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+mx-crypto.workspace = true
+mx-custody.workspace = true
+mx-engine.workspace = true
+mx-registry.workspace = true
+mx-store-mem.workspace = true
+mx-transport-udp.workspace = true
+proptest.workspace = true

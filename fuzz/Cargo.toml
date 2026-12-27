@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 mx-core = { path = "../crates/mx-core" }
 mx-crdt = { path = "../crates/mx-crdt" }
 mx-crypto = { path = "../crates/mx-crypto" }
+mx-crypto-link = { path = "../crates/mx-crypto-link" }
 mx-engine = { path = "../crates/mx-engine" }
 mx-ports = { path = "../crates/mx-ports" }
 mx-registry = { path = "../crates/mx-registry" }
@@ -107,6 +108,13 @@ bench = false
 [[bin]]
 name = "sync_message"
 path = "fuzz_targets/sync_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "link_frame"
+path = "fuzz_targets/link_frame.rs"
 test = false
 doc = false
 bench = false

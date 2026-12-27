@@ -32,12 +32,17 @@ mx-engine = { path = "crates/mx-engine" }
 mx-metrics = { path = "crates/mx-metrics" }
 mx-store-mem = { path = "crates/mx-store-mem" }
 mx-transport-sim = { path = "crates/mx-transport-sim" }
+mx-transport-udp = { path = "crates/mx-transport-udp" }
 thiserror = { version = "2", default-features = false }
 # Encodage CBOR (D-004, D-021).
 minicbor = { version = "2.3", default-features = false, features = ["alloc"] }
 # Hachage (SHA-256, D-087) et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
 sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# Chiffrement de lien (D-197) : aucune feature par défaut, donc pas de `getrandom`.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zeroize"] }
+hkdf = { version = "0.13", default-features = false }
+zeroize = { version = "1", default-features = false }
 # Lecture des scénarios de `mx-sim` (D-016) et de la configuration de `matrix` (D-068) seulement,
 # jamais le format sur le fil.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
@@ -88,6 +93,8 @@ opt-level = 1
 [profile.dev.package.mx-core]
 opt-level = 1
 [profile.dev.package.mx-crypto]
+opt-level = 1
+[profile.dev.package.mx-crypto-link]
 opt-level = 1
 [profile.dev.package.mx-registry]
 opt-level = 1
