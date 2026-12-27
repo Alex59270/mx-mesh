@@ -41,7 +41,9 @@ impl VerifsPerSecond {
 ///
 /// Chaque lien ouvert en a une part égale ; les liens non ouverts dont des trames attendent en
 /// partagent une. Ce qu'une part pleine ne prend pas va aux autres. Avec plus de parts que
-/// `burst`, chacune contient une vérification et la réserve dépasse `burst`. L'ouverture d'une
+/// `burst`, chacune peut en contenir une et la réserve peut dépasser `burst`. Une part qui entre ne
+/// crée aucune vérification : si les autres n'ont rien à rendre, elle attend le remplissage, même
+/// sur un nœud au repos. L'ouverture d'une
 /// forme compressée compte pour une, même quand plusieurs clés ou parents candidats en font
 /// essayer davantage (au plus [`ResolutionTries`]) : le temps de calcul réel peut donc dépasser
 /// d'autant celui que `per_second` laisse attendre.

@@ -14,7 +14,7 @@ const TOKEN: u64 = 1_000;
 pub(crate) type Member = Option<LinkId>;
 
 /// La part d'un membre contient `rafale / membres` jetons, un au moins : avec plus de membres que
-/// la rafale ne compte de jetons, le seau en contient un par membre. Le remplissage est réparti à
+/// la rafale ne compte de jetons, le seau peut en contenir un par membre. Le remplissage est réparti à
 /// parts égales, et ce qu'une part pleine ne prend pas va aux autres. Un membre qui entre ou sort
 /// ne crée aucun jeton.
 #[derive(Debug)]

@@ -199,8 +199,10 @@ rustflags = [
   - **Part par lien** : chaque lien ouvert en a une égale ; les liens non ouverts dont des trames
     attendent en partagent une. Ce qu'une part pleine ne prend pas va aux autres. Un lien seul
     dispose de toute la rafale ; à deux, de la moitié chacun. Avec plus de parts que `burst`,
-    chacune contient une vérification et la réserve dépasse `burst`. Ouvrir ou fermer un lien ne
-    crée aucune vérification.
+    chacune peut en contenir une et la réserve peut dépasser `burst`. Ouvrir ou fermer un lien ne
+    crée aucune vérification : une part qui entre quand les autres n'ont rien à rendre attend le
+    remplissage, même sur un nœud au repos. C'est le cas d'un lien qui vient de s'ouvrir et de la
+    première trame d'un lien non ouvert.
   - **Seau vide** : la trame est mise en attente (`Ingestion::Deferred`), derrière celles déjà en
     attente du même lien, et traitée par un `Tick` ultérieur ; une trame composite coupée ne garde
     que ses éléments non traités, et un accusé de garde à plusieurs clés candidates reprend à la

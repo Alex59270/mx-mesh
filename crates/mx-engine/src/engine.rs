@@ -1059,7 +1059,8 @@ impl<
     /// Quand des trames reçues, ou des trames à rouvrir, attendent une vérification
     /// ([`AdmissionConfig::verif_budget`]), l'instant annoncé pour elles est celui du prochain
     /// jeton de la part de leur lien ; il n'est immédiat que si cette part en contient déjà un. Il
-    /// suppose que l'hôte fait avancer le temps monotone autant que le temps Unix.
+    /// suppose que l'hôte fait avancer le temps monotone autant que le temps Unix. `LinkDown` ne le
+    /// recalcule pas : il peut rester plus tardif que nécessaire jusqu'au prochain événement daté.
     ///
     /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
     /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
