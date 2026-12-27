@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 mx-core.workspace = true
+quick-xml.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 

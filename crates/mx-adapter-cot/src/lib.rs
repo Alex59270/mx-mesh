@@ -1,5 +1,25 @@
-//! Adaptateur Cursor-on-Target : nom d'entité tiré d'un UID et contenu des observations.
-//! Ni réseau ni XML.
+//! Adaptateur Cursor-on-Target : lecture d'un flux d'événements XML, nom d'entité tiré d'un UID
+//! et contenu des observations. Aucun réseau.
+//!
+//! # Flux
+//!
+//! [`CotStream`] reçoit les octets d'une connexion, coupés n'importe où, et rend une
+//! [`CotObservation`] par événement. Un [`Refusal::Event`] écarte un événement, un
+//! [`Refusal::Stream`] tout ce qui suit.
+//!
+//! - Entre deux événements : blancs et déclaration `<?xml …?>` en UTF-8. Un événement et une
+//!   déclaration font [`MAX_EVENT_LEN`] octets au plus : un événement plus grand est sauté avec
+//!   un seul refus, sans que les noms de ses balises soient comparés, et une déclaration plus
+//!   grande ferme le flux. Une DTD ferme le flux.
+//! - Lus : `version` (`2.0`), `uid`, `type`, `time` et `stale` de `<event>`, et `lat`, `lon`,
+//!   `hae`, `ce`, `le` de son unique enfant `<point>`. Le reste, dont `<detail>`, est ignoré,
+//!   mais un défaut de forme y refuse aussi l'événement. Les valeurs suivent la normalisation
+//!   des attributs XML, sans normalisation Unicode.
+//! - Nombres : décimaux, exposant admis, arrondis au plus proche, la moitié en s'éloignant de
+//!   zéro : degrés ×10⁷, mètres au centimètre. Les bornes de position valent avant l'arrondi.
+//!   Un `hae`, `ce` ou `le` absent ou égal à 9999999 est inconnu.
+//! - Dates : `AAAA-MM-JJTHH:MM:SS[.f…]` suivi de `Z` ou `±HH:MM` (14 h au plus), à partir de
+//!   1970, tronquées à la milliseconde.
 //!
 //! # Nom
 //!
@@ -45,10 +65,14 @@
 )]
 
 mod content;
+mod event;
 mod name;
+mod stream;
 
 pub use content::{
     Altitude, ConnectionId, CotObservation, CotType, DecodeError, Field, FieldError, Latitude,
     Longitude, Precision, MAX_CONTENT_LEN,
 };
+pub use event::{Attribute, EventError};
 pub use name::{EntityArea, Uid};
+pub use stream::{CotStream, Refusal, StreamError, MAX_EVENT_LEN};
