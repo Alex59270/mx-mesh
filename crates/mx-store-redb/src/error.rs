@@ -48,6 +48,38 @@ pub enum RedbOpenError {
     Index(#[from] StoreError),
 }
 
+impl RedbOpenError {
+    /// Vrai pour un journal abîmé, que [`RedbStore::reset`](crate::RedbStore::reset) peut
+    /// remettre à zéro. Faux quand le journal n'est pas en cause : déjà ouvert, accès refusé,
+    /// autre théâtre, autre nœud, version inconnue, ou fichier `redb` qui n'est pas un journal.
+    ///
+    /// Un journal dont l'en-tête est détruit ne se distingue pas d'un fichier étranger : les deux
+    /// rendent [`NotRedb`](Self::NotRedb), compté ici comme abîmé.
+    #[must_use]
+    pub fn is_damaged(&self) -> bool {
+        match self {
+            Self::NotRedb
+            | Self::Metadata
+            | Self::Checksum { .. }
+            | Self::Decode { .. }
+            | Self::Verify { .. }
+            | Self::ArrivalExhausted
+            | Self::Index(_) => true,
+            // Ce journal n'est écrit qu'au format courant : une version ancienne est un dégât.
+            Self::Redb(error) => matches!(
+                **error,
+                redb::Error::Corrupted(_) | redb::Error::UpgradeRequired(_)
+            ),
+            Self::AlreadyOpen
+            | Self::Io(_)
+            | Self::NotAJournal
+            | Self::UnsupportedSchema { .. }
+            | Self::OtherTheatre { .. }
+            | Self::OtherNode { .. } => false,
+        }
+    }
+}
+
 impl From<redb::Error> for RedbOpenError {
     fn from(error: redb::Error) -> Self {
         match error {
