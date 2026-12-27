@@ -245,6 +245,12 @@ rustflags = [
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
   `Routine` ne sont jamais relayées, et un nœud feuille ne relaie rien.
+  - **Stockage en panne** : le relais, comme celui de `_mx`, part de l'opération reçue, sans la
+    relire dans le journal. Si l'insertion échoue, `handle` rend une erreur, sans relais ni
+    `Publish`, et une nouvelle réception traite l'opération comme neuve. Après l'insertion,
+    d'autres lectures du journal (fusion, détection d'équivoque, recalcul qu'entraîne une
+    opération `_mx`) peuvent encore échouer : `handle` rend alors une erreur, sans relais ni
+    `Publish`, l'opération reste dans le journal et une nouvelle réception la dit déjà présente.
   - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
     reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
     jusqu'à une `sync_period`.
