@@ -220,7 +220,9 @@ pub(crate) fn node(config: EngineConfig, generator: &Generator) -> Node {
 
 /// Réglages de la ligne de base : aucun plafond, aucun cache borné.
 pub(crate) fn baseline_config() -> EngineConfig {
-    EngineConfig::default()
+    let mut config = EngineConfig::default();
+    config.admission.verif_budget = None;
+    config
 }
 
 /// Classe 0 dont le cache d'états retient `capacity` entités (`None` : non borné).

@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn without_a_cap_no_tick_is_needed() {
         let (_, ticks, _, _) =
-            admission_once(&EngineConfig::default(), work(4, 8, Order::RoundRobin, 1));
+            admission_once(&scenario::baseline_config(), work(4, 8, Order::RoundRobin, 1));
         assert!(ticks.is_empty());
     }
 }
