@@ -20,7 +20,8 @@
 //!   réseau coupé sans fermeture du TCP ne se voient pas autrement. Seul le clair compte : un
 //!   enregistrement TLS incomplet ne repousse pas l'échéance. Un serveur en marche mais
 //!   calme subit donc une reconnexion périodique ; les événements qu'il renvoie sont écartés par
-//!   l'ordre des `time`.
+//!   l'ordre des `time`. Ce que le client écrit ne repousse pas l'échéance : avec la publication,
+//!   chacune de ces reconnexions renvoie tous les objets à publier non expirés.
 //! - Quand le client ferme (arrêt, flux refusé, silence), il tente une fois d'envoyer
 //!   `close_notify`.
 //! - Après un essai raté ou une connexion finie, nouvel essai après 1 s, puis le double à chaque
@@ -71,11 +72,42 @@
 //! **Ce qui part.** La dernière valeur de tout objet CoT lisible de l'espace, reçu par ce nœud
 //! ou par un autre, présent sous le nom de son UID, sauf :
 //!
+//! - l'objet laissé de côté à la borne d'UID suivis ([`CotLimits::tracked_uids`]) ;
+//! - l'objet retiré par [`CotOutput::retract`], jusqu'à sa valeur suivante ;
 //! - l'objet dont la connexion d'origine est celle du client ;
 //! - un type autre qu'une position ou un repère (`a-…`, `b-m-p`, `b-m-p-…`) ;
 //! - un `stale` atteint, ou un `time` à plus de 10 minutes dans le futur, jugés à l'envoi avec
 //!   l'heure du système, et non celle de l'adaptateur ;
 //! - un UID ou un type avec un caractère que XML interdit.
+//!
+//! Un objet écarté à l'envoi, par exemple pour un `time` trop en avance, n'est rejugé qu'à sa
+//! mise à jour suivante ou à la connexion suivante.
+//!
+//! **Retrait.** Après une révocation, un objet peut n'avoir plus de valeur. Le nœud le dit à
+//! l'hôte par `Action::Retract`, pas à l'adaptateur : l'hôte qui publie **doit** appeler
+//! [`CotOutput::retract`] à chacun, y compris ceux que portent `NodeError::Storage` et
+//! `Node::shutdown`. Sans cet appel, l'objet est renvoyé à chaque connexion jusqu'à son `stale`.
+//!
+//! ```no_run
+//! use matrix::{Action, HostTime, Node, NodeError, Notice};
+//! use matrix::ports::{Store, Transport};
+//! use mx_adapter_cot::{CotAdapter, CotOutput};
+//! # use matrix::mx_core::UnixMillis;
+//!
+//! fn step<T: Transport, S: Store>(
+//!     node: &mut Node<CotAdapter<fn() -> UnixMillis>, T, S>,
+//!     output: &CotOutput,
+//!     now: HostTime,
+//! ) -> Result<(), NodeError> {
+//!     for notice in node.step(now)? {
+//!         if let Notice::Action(Action::Retract(name)) = &notice {
+//!             output.retract(name);
+//!         }
+//!         // Le reste des avis, comme d'habitude.
+//!     }
+//!     Ok(())
+//! }
+//! ```
 //!
 //! **Boucles.** Pour chaque UID, le client retient le plus grand `time` reçu de son serveur, dès
 //! la lecture et même si l'observation est ensuite refusée ou perdue, ou envoyé à ce serveur, et
@@ -84,10 +116,10 @@
 //! [`CotLimits::tracked_uids`] UID, et oublie à la borne celui dont le `stale` est le plus
 //! ancien.
 //!
-//! **Connexion.** La présentation part la première, puis la dernière valeur de chaque objet non
-//! expiré, dans l'ordre des noms, puis les changements. Pendant une coupure, seule la dernière
-//! valeur de chaque objet est gardée. L'événement en cours à la coupure est perdu ; la connexion
-//! suivante renvoie la valeur alors présente.
+//! **Connexion.** La présentation part la première, puis la dernière valeur de chaque objet à
+//! publier non expiré, dans l'ordre des noms, puis les changements. Pendant une coupure, seule la
+//! dernière valeur de chaque objet est gardée. L'événement en cours à la coupure est perdu ; la
+//! connexion suivante renvoie la valeur alors présente.
 //!
 //! **Événement émis.** `version` 2.0, `uid`, `type`, `time` d'origine, repris dans `start`,
 //! `stale` d'origine, `how="h-g-i-g-o"`, `<point>` et `<contact callsign>` égal à l'UID. Les
@@ -107,9 +139,15 @@
 //! redémarrage, une reconnexion, une coupure du réseau mx, quand deux nœuds publient vers le
 //! même serveur, ou quand la mémoire déborde. Il peut remplacer sur la carte l'indicatif et les
 //! détails par l'UID, jusqu'à l'événement suivant de la source. Un nœud resté coupé peut envoyer
-//! une position plus ancienne que celle du serveur. Un objet retiré de mx, par exemple après la
-//! révocation de son auteur, ou supprimé dans TAK, reste affiché ailleurs jusqu'à son `stale`.
-//! L'effet de ces cas sur un ATAK réel n'est pas connu.
+//! une position plus ancienne que celle du serveur. mx n'envoie pas de suppression : un serveur
+//! qui a déjà reçu un objet, retiré ensuite de mx, le garde affiché jusqu'à son `stale`, et un
+//! objet supprimé dans TAK reste ailleurs de même. L'effet de ces cas sur un ATAK réel n'est pas
+//! connu.
+//!
+//! **Redémarrage après une révocation** (limite en attente de validation). La relecture du magasin
+//! reprend aussi l'observation d'un auteur révoqué, sans registre pour le savoir, et aucun
+//! `Action::Retract` ne précède sa publication : l'objet peut repartir vers le serveur jusqu'à son
+//! `stale`.
 //!
 //! # Serveurs
 //!
@@ -210,6 +248,7 @@
 //!
 //! La relecture du magasin ne consulte pas le registre, et le nœud ne prévient pas l'adaptateur
 //! d'un retrait après révocation : l'observation d'un auteur révoqué peut servir de référence.
+//! [`CotOutput::retract`] ne touche que la publication.
 //!
 //! Le moteur refuse un contenu de plus de 102 octets sur des trames de 200 octets avec un nom de
 //! 40 octets : le nœud le rend dans ses avis (`WriteRejected`).

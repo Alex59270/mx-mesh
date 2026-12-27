@@ -10,10 +10,12 @@ use crate::event::write;
 use crate::reference::{expired, Followed};
 use crate::{ConnectionId, CotObservation, EntityArea};
 
-/// Compteurs de publication d'un client, depuis son démarrage. `not_cot`, `outside_area`,
-/// `other_uid`, `other_type`, `own_origin` et `too_many_uids` sont jugés à chaque mise à jour que
-/// le nœud publie, répétée ou non ; ce que l'adaptateur a relu du magasin à sa construction n'y
-/// est pas. Les autres sont jugés à l'envoi.
+/// Compteurs de publication d'un client, depuis son démarrage. Sont jugés à chaque mise à jour
+/// que le nœud publie, répétée ou non : `not_cot`, `outside_area`, `other_uid`, `other_type`,
+/// `own_origin`, `too_many_uids`, `replaced` et, à la borne d'UID suivis, `expired` ; ce que
+/// l'adaptateur a relu du magasin à sa construction n'y est pas. Sont jugés à l'envoi :
+/// `expired`, `future`, `already_known` et `unwritable`. `published` est compté une fois
+/// l'événement parti. [`CotOutput::retract`] ne compte rien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct PublicationCounts {
@@ -190,6 +192,23 @@ impl CotOutput {
             Followed::OutsideArea => hub.refuse(entity, |counts| &mut counts.outside_area),
             Followed::Expired => hub.refuse(entity, |counts| &mut counts.expired),
             Followed::LeftOut => hub.refuse(entity, |counts| &mut counts.too_many_uids),
+        }
+    }
+
+    /// `entity` n'a plus de valeur : elle quitte les objets à publier et ce qui attend chez chaque
+    /// client. L'hôte l'appelle à chaque `Action::Retract` que le nœud lui rend (voir
+    /// « Publication » en tête du crate). Sans effet pour un nom inconnu ; une valeur publiée
+    /// ensuite repart normalement. La mémoire contre les boucles ne change pas.
+    ///
+    /// Ne rappelle rien : un événement déjà en cours d'écriture peut finir de partir sur la
+    /// connexion en cours, et le serveur garde un objet reçu jusqu'à son `stale`. Une valeur
+    /// publiée par le même `Node::step`, après le `Retract`, mais avant cet appel, est retirée
+    /// avec l'ancienne : elle ne part qu'à sa mise à jour suivante.
+    pub fn retract(&self, entity: &EntityName) {
+        let mut hub = self.lock();
+        hub.objects.remove(entity);
+        for feed in hub.feeds.values_mut() {
+            feed.withdraw(entity);
         }
     }
 

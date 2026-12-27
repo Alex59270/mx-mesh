@@ -393,3 +393,46 @@ fn each_event_written_is_counted() {
     client.sent();
     assert_eq!(client.counts(), counts(|c| c.published = 2));
 }
+
+#[test]
+fn a_retracted_object_no_longer_waits_for_any_client_nor_comes_back_on_connection() {
+    let mut host = host();
+    let one = client(&host, "tak-b");
+    let two = client(&host, "tak-c");
+    publish(&mut host, &object("u", NOW));
+    publish(&mut host, &object("v", NOW));
+    host.adapter.output().retract(&name("u"));
+    for client in [&one, &two] {
+        assert_eq!(drain(client, NOW), [sent("v", NOW)]);
+        client.connected(UnixMillis(NOW));
+        assert_eq!(drain(client, NOW), [sent("v", NOW)]);
+        // Un retrait n'est ni un refus ni un remplacement.
+        assert_eq!(client.counts(), PublicationCounts::default());
+    }
+}
+
+#[test]
+fn a_retraction_keeps_the_memory_of_the_server_and_a_newer_value_is_sent() {
+    let mut host = host();
+    let client = client(&host, "tak-b");
+    publish(&mut host, &object("u", NOW));
+    assert_eq!(drain(&client, NOW), [sent("u", NOW)]);
+    host.adapter.output().retract(&name("u"));
+    publish(&mut host, &object("u", NOW));
+    assert_eq!(drain(&client, NOW), []);
+    assert_eq!(client.counts(), counts(|c| c.already_known = 1));
+    publish(&mut host, &object("u", NOW + 1));
+    assert_eq!(drain(&client, NOW), [sent("u", NOW + 1)]);
+}
+
+#[test]
+fn retracting_an_unknown_name_twice_changes_nothing() {
+    let mut host = host();
+    let client = client(&host, "tak-b");
+    publish(&mut host, &object("u", NOW));
+    let output = host.adapter.output();
+    output.retract(&name("inconnu"));
+    output.retract(&name("inconnu"));
+    assert_eq!(drain(&client, NOW), [sent("u", NOW)]);
+    assert_eq!(client.counts(), PublicationCounts::default());
+}

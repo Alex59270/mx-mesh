@@ -235,7 +235,8 @@ impl<C: Fn() -> UnixMillis> Adapter for CotAdapter<C> {
     }
 
     fn publish(&mut self, update: EntityUpdate) {
-        // Une entité laissée de côté faute de place n'est comptée qu'à son prochain événement.
+        // Dans `Refusals`, une entité laissée de côté faute de place n'est comptée qu'à son
+        // prochain événement ; la sortie la compte tout de suite.
         let now = (self.clock)();
         let done = self.references.follow(&update.entity, &update.value, now);
         self.output.apply(&update.entity, done);

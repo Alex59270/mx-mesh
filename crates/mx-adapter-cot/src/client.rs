@@ -112,12 +112,12 @@ const CONNECT: Duration = Duration::from_secs(10);
 const WAKE: Duration = Duration::from_millis(250);
 
 /// Seul [`CotClient::start`] doit créer le fil, avec TLS. Le bloc ci-dessous montre seulement
-/// qu'on ne peut pas écrire cet appel d'ici : même `spawn` publique, il échouerait encore, faute
-/// de types inférables. La liste des fonctions publiques est surveillée par le test
+/// qu'on ne peut pas écrire cet appel d'ici : même `spawn_shared` publique, il échouerait encore,
+/// faute de types inférables. La liste des fonctions publiques est surveillée par le test
 /// `only_the_expected_functions_of_the_client_are_public` de `tests/config.rs`.
 ///
 /// ```compile_fail
-/// let _ = mx_adapter_cot::CotClient::spawn::<std::net::TcpStream>;
+/// let _ = mx_adapter_cot::CotClient::spawn_shared::<std::net::TcpStream>;
 /// ```
 #[cfg(doctest)]
 struct NoPlaintext;
@@ -178,7 +178,8 @@ impl CotClient {
             config.presentation,
         );
         let timer = SystemTimer(Instant::now());
-        // Dès maintenant : ce qui est publié avant la première connexion l'attend.
+        // Dès maintenant, pour que les compteurs couvrent ce qui est publié avant la première
+        // connexion, qui refait la file depuis les objets présents.
         let publication = config
             .publication
             .map(|output| output.subscribe(config.connection.clone()));

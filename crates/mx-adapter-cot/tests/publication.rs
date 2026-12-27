@@ -21,10 +21,13 @@ use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{config, name, node_of, registry, Journal, Queue, START};
-use matrix::mx_core::{Hlc, Millis, NodeId, UnixMillis};
-use matrix::ports::{Adapter, Destination, EntityUpdate, Frame, Transport, TransportError};
-use matrix::{HostTime, Node, NodeBuilder};
+use common::{admin, config, name, node_of, registry, sealed, signer, Journal, Queue, START};
+use matrix::mx_core::{EntityName, Hlc, Millis, NodeId, Priority, UnixMillis};
+use matrix::mx_registry;
+use matrix::ports::{
+    Adapter, Destination, EntityUpdate, Frame, Signer, Store, Transport, TransportError,
+};
+use matrix::{Action, HostTime, Node, NodeBuilder, Notice};
 use mx_adapter_cot::{
     ConnectionId, CotAdapter, CotClientConfig, CotInput, CotLimits, CotObservation, CotOutput,
     CotStream, CotType, EntityArea, Latitude, Longitude, PublicationCounts, Uid,
@@ -381,6 +384,70 @@ fn a_loop_through_a_third_node_stops_after_a_bounded_number_of_sends() {
     }
 }
 
+impl Mesh {
+    /// Comme [`Mesh::run`], l'hôte de chaque nœud passant chaque `Retract` à sa sortie, comme
+    /// l'intégration le demande. Rend les noms retirés par le nœud `index`.
+    fn run_retracting(&mut self, turns: usize, index: usize) -> Vec<EntityName> {
+        let mut retracted = Vec::new();
+        for _ in 0..turns {
+            let host = HostTime::new(UnixMillis(self.now.get()), Millis(self.now.get() - START));
+            for (at, node) in self.nodes.iter_mut().enumerate() {
+                for notice in node.node.step(host).expect("pas") {
+                    let Notice::Action(Action::Retract(entity)) = notice else {
+                        continue;
+                    };
+                    node.output.retract(&entity);
+                    if at == index {
+                        retracted.push(entity);
+                    }
+                }
+            }
+            self.now.set(self.now.get() + 100);
+        }
+        retracted
+    }
+}
+
+#[test]
+fn an_object_of_a_revoked_author_is_not_sent_to_a_new_nor_to_a_reconnected_client() {
+    let authority = Authority::new();
+    let mut mesh = Mesh::new(2);
+    let node = &mesh.nodes[0];
+    let mut early = Link::new(&authority, "tak-1", node.input.clone(), node.output.clone());
+    node.input.offer(observation("u", 0)).expect("file");
+    mesh.run(20);
+    early.published(1);
+    // Le voisin apporte la révocation de l'auteur, le nœud qui publie.
+    let (entity, payload) =
+        mx_registry::revocation("t1", &signer(seed(0)).public_key(), Hlc::from_raw(0))
+            .expect("révocation");
+    let revocation = sealed(
+        &admin(),
+        entity,
+        Hlc::from_raw((mesh.now.get()) << 16),
+        Priority::Flash,
+        payload,
+    );
+    let mut journal = mesh.nodes[1].journal.clone();
+    journal.insert(revocation).expect("insertion");
+    mesh.restart(1, journal);
+    assert_eq!(mesh.run_retracting(100, 0), [name("u")]);
+
+    early.reconnect(|| {});
+    let node = &mesh.nodes[0];
+    let late = Link::new(&authority, "tak-2", node.input.clone(), node.output.clone());
+    // Un objet du voisin, lui, part : ce qui le précède serait déjà arrivé.
+    mesh.nodes[1]
+        .input
+        .offer(observation("w", 0))
+        .expect("file");
+    assert_eq!(mesh.run_retracting(100, 0), []);
+    early.published(2);
+    late.published(1);
+    assert_eq!(early.end(), [sent("w", 0)]);
+    assert_eq!(late.end(), [sent("w", 0)]);
+}
+
 #[test]
 fn a_restarted_node_sends_what_it_kept_once_and_what_it_lost_after_the_resync() {
     let authority = Authority::new();
@@ -555,22 +622,23 @@ fn a_server_that_sends_without_pause_still_receives_the_objects() {
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
-/// Le serveur ne lit plus : la socket se remplit et ne prend plus rien.
-#[test]
-fn a_server_that_does_not_read_is_still_heard_and_does_not_hold_the_stop() {
-    let authority = Authority::new();
-    let mut adapter = adapter();
-    let mut link = Link::new(&authority, "tak", adapter.input(), adapter.output());
-    // Des valeurs toujours plus récentes, jusqu'à ce que plus rien ne parte.
+const FILLING: u32 = 1_000;
+
+/// Des guillemets : chacun s'écrit sur 6 octets, la socket se remplit plus vite.
+fn filling_uid(n: u32) -> String {
+    format!("{n:04}{}", "\"".repeat(60))
+}
+
+/// Publie des valeurs toujours plus récentes, vers un serveur qui ne lit pas, jusqu'à ce que plus
+/// rien ne parte : un événement est alors en cours d'écriture. Rend le nombre d'objets partis.
+fn fill(adapter: &mut CotAdapter<Clock>, link: &Link) -> u64 {
     let deadline = Instant::now() + LIMIT * 3;
     let (mut second, mut before, mut still) = (0, 0, 0);
     while still < 10 {
         assert!(Instant::now() < deadline, "la socket ne se remplit pas");
         second += 1;
-        for n in 0..1_000 {
-            // Des guillemets : chacun s'écrit sur 6 octets, la socket se remplit plus vite.
-            let uid = format!("{n:04}{}", "\"".repeat(60));
-            publish(&mut adapter, &observation(&uid, second));
+        for n in 0..FILLING {
+            publish(adapter, &observation(&filling_uid(n), second));
         }
         thread::sleep(Duration::from_millis(50));
         let published = link.counts().published;
@@ -581,6 +649,37 @@ fn a_server_that_does_not_read_is_still_heard_and_does_not_hold_the_stop() {
         };
         before = published;
     }
+    before
+}
+
+#[test]
+fn a_retraction_during_an_unfinished_write_leaves_nothing_of_the_object_to_the_next_session() {
+    let authority = Authority::new();
+    let mut adapter = adapter();
+    let output = adapter.output();
+    let mut link = Link::new(&authority, "tak", adapter.input(), output.clone());
+    fill(&mut adapter, &link);
+    for n in 0..FILLING {
+        output.retract(&name(&filling_uid(n)));
+    }
+    link.reconnect(|| {});
+    publish(&mut adapter, &observation("fin", 0));
+    wait_for(&link.client, |status| status.connections == 2);
+    // La présentation d'abord, ce que `end` vérifie, puis le seul objet publié depuis.
+    while !link.clear.windows(10).any(|w| w == b"uid=\"fin\" ") {
+        read_some(&mut link.session, &mut link.clear);
+        assert!(link.client.status().connections == 2);
+    }
+    assert_eq!(link.end(), [sent("fin", 0)]);
+}
+
+/// Le serveur ne lit plus : la socket se remplit et ne prend plus rien.
+#[test]
+fn a_server_that_does_not_read_is_still_heard_and_does_not_hold_the_stop() {
+    let authority = Authority::new();
+    let mut adapter = adapter();
+    let mut link = Link::new(&authority, "tak", adapter.input(), adapter.output());
+    let before = fill(&mut adapter, &link);
     link.send(&event("recu", 0), 1);
     let took = link.client.stop();
     println!("arrêt face à un serveur qui ne lit pas : {took:?}, {before} objets partis");
