@@ -72,7 +72,8 @@ Fixés dans `[workspace.lints]` de `Cargo.toml` et `clippy.toml`, `-D warnings` 
 - Contrôles structurels `xtask` (en CI) :
   - `xtask check-deps` : listes blanches/noires du cœur (sans la feature `batch` de
     `ed25519-dalek`), liste noire de `mx-sim`, classification explicite de tous les crates du
-    workspace, et restriction des appelants de `VerifiedOp::assume_verified`.
+    workspace, et restriction des appelants de `VerifiedOp::assume_verified` (`mx-crypto`,
+    `mx-store-redb`, code de test).
   - `xtask check-hygiene` : `[lints] workspace = true` et `#![forbid(unsafe_code)]` partout ;
     interdiction de `std::{fs, net, time, thread, process, env}` dans le cœur et de
     `std::{time, thread, process, net}` dans `mx-sim` (hors tests) ; `OrderHandler` vide sans

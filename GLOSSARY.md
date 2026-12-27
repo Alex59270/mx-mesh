@@ -233,8 +233,9 @@ _À éviter_ : version du format (ambigu avec la version d'enveloppe)
 
 **Opération vérifiée** (`VerifiedOp`) :
 Opération, son `OpId` et son attestation, après vérification ; seul type admis dans le
-`Store`. Construite par `VerifiedOp::assume_verified`, réservé à `mx-crypto` et aux tests,
-ce que contrôle `xtask` (D-025, D-035, D-041).
+`Store`. Construite par `VerifiedOp::assume_verified`, réservé à `mx-crypto`, aux tests et à
+`mx-store-redb`, qui relit son journal sans revérifier les signatures hors `_mx` ; ce que contrôle
+`xtask` (D-025, D-035, D-041, D-217).
 _À éviter_ : `SignedOp` (type supprimé, D-041), opération signée
 
 **Opération en attente** :

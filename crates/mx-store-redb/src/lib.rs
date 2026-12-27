@@ -53,9 +53,9 @@ impl RedbStore {
     ///
     /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
     /// une ligne abîmée, pas une modification volontaire : qui écrit le fichier peut la
-    /// recalculer, et une opération hors `_mx` est alors rendue telle qu'écrite, sans que sa
-    /// signature ne la couvre. Ni une ligne retirée ni un fichier remplacé par une ancienne
-    /// copie ne se voient.
+    /// recalculer, et une opération hors `_mx` est alors rendue telle qu'écrite, sans contrôle de
+    /// sa signature. Ni une ligne retirée ni un fichier remplacé par une ancienne copie ne se
+    /// voient.
     ///
     /// # Errors
     ///
