@@ -28,7 +28,7 @@ type Wire = Rc<RefCell<Vec<Vec<u8>>>>;
 const LINK: LinkId = LinkId(0);
 const SEEDS: [[u8; 32]; 2] = [[0x0a; 32], [0x0b; 32]];
 const VALUES: [&[u8]; 2] = [&[0x41; 48], &[0x42; 48]];
-const DEADLINE: Duration = Duration::from_secs(20);
+const DEADLINE: Duration = Duration::from_secs(10);
 /// Longueur d'un fragment de trame mx cherché dans les datagrammes.
 const FRAGMENT: usize = 8;
 
@@ -252,10 +252,11 @@ fn two_engines_synchronise_and_no_mx_frame_fragment_is_readable_on_udp() -> AppR
         }
         seen[1] |= b.step()?.iter().any(|value| value == VALUES[0]);
         seen[0] |= a.step()?.iter().any(|value| value == VALUES[1]);
+        // Une trame écartée arrête le test sans attendre le délai.
+        assert_eq!(a.link.stats(), LinkStats::default());
+        assert_eq!(b.link.stats(), LinkStats::default());
         thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(a.link.stats(), LinkStats::default());
-    assert_eq!(b.link.stats(), LinkStats::default());
 
     let plain: Vec<&Vec<u8>> = a.plain.iter().chain(&b.plain).collect();
     for value in VALUES {
