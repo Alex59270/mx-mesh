@@ -30,7 +30,7 @@ impl Uid {
 /// Théâtre et cellule sous lesquels l'adaptateur nomme ses entités,
 /// `/theatre/cell/obs/cot/{id}`.
 ///
-/// Le nom fait 40 octets au plus : théâtre et cellule en ont 5 à eux deux.
+/// Le nom fait 40 octets au plus : théâtre et cellule en ont au plus 5 à eux deux.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityArea {
     prefix: String,

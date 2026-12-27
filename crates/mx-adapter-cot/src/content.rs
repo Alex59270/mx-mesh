@@ -9,9 +9,6 @@ pub const MAX_CONTENT_LEN: usize = 196;
 /// Version de l'encodage, premier élément du tableau.
 const VERSION: u64 = 1;
 
-/// Centimètres qui, sur le fil, disent qu'une altitude ou une précision est absente.
-const ABSENT: u32 = 999_999;
-
 const MAX_CONNECTION_LEN: usize = 32;
 const MAX_TYPE_LEN: usize = 32;
 const MAX_LATITUDE_E7: i32 = 900_000_000;
@@ -48,8 +45,6 @@ pub enum FieldError {
     Latitude(i32),
     #[error("longitude {0} (×10⁷) hors de ±180°")]
     Longitude(i32),
-    #[error("999999 cm veut dire « absent » et ne peut pas être une valeur")]
-    ReservedCentimeters,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -155,15 +150,9 @@ impl Longitude {
 pub struct Altitude(i32);
 
 impl Altitude {
-    /// # Errors
-    ///
-    /// [`FieldError::ReservedCentimeters`] pour 999999 : une altitude de 9999,99 m ne peut pas
-    /// être portée.
-    pub fn from_cm(cm: i32) -> Result<Self, FieldError> {
-        if u32::try_from(cm) == Ok(ABSENT) {
-            return Err(FieldError::ReservedCentimeters);
-        }
-        Ok(Self(cm))
+    #[must_use]
+    pub fn from_cm(cm: i32) -> Self {
+        Self(cm)
     }
 
     #[must_use]
@@ -177,15 +166,9 @@ impl Altitude {
 pub struct Precision(u32);
 
 impl Precision {
-    /// # Errors
-    ///
-    /// [`FieldError::ReservedCentimeters`] pour 999999 : une précision de 9999,99 m ne peut pas
-    /// être portée.
-    pub fn from_cm(cm: u32) -> Result<Self, FieldError> {
-        if cm == ABSENT {
-            return Err(FieldError::ReservedCentimeters);
-        }
-        Ok(Self(cm))
+    #[must_use]
+    pub fn from_cm(cm: u32) -> Self {
+        Self(cm)
     }
 
     #[must_use]
@@ -213,8 +196,12 @@ pub struct CotObservation {
 
 impl CotObservation {
     /// Contenu canonique de l'opération `obs`.
-    #[must_use]
-    pub fn encode(&self) -> Vec<u8> {
+    ///
+    /// # Errors
+    ///
+    /// Celle de [`Value::encode`], propagée. Aucune en pratique : le tableau a une profondeur
+    /// de 1.
+    pub fn encode(&self) -> Result<Vec<u8>, CodecError> {
         let fields = vec![
             Value::Unsigned(VERSION),
             Value::Text(self.uid.as_str().to_owned()),
@@ -225,12 +212,11 @@ impl CotObservation {
             signed(self.lat.e7()),
             signed(self.lon.e7()),
             self.hae
-                .map_or_else(absent, |altitude| signed(altitude.cm())),
-            self.ce.map_or_else(absent, unsigned),
-            self.le.map_or_else(absent, unsigned),
+                .map_or(Value::Null, |altitude| signed(altitude.cm())),
+            self.ce.map_or(Value::Null, unsigned),
+            self.le.map_or(Value::Null, unsigned),
         ];
-        // Profondeur 1, sous `MAX_DEPTH` : l'encodage ne peut pas échouer.
-        Value::Array(fields).encode().unwrap_or_default()
+        Value::Array(fields).encode()
     }
 
     /// Lit un contenu reçu. `Ok` dit seulement que les octets sont la forme canonique d'un
@@ -263,8 +249,7 @@ impl CotObservation {
             stale: read_instant(&stale, Field::Stale)?,
             lat: Latitude::from_e7(read_signed(&lat, Field::Latitude)?)?,
             lon: Longitude::from_e7(read_signed(&lon, Field::Longitude)?)?,
-            // Le seul refus de `from_cm` est la valeur qui dit « absent ».
-            hae: Altitude::from_cm(read_signed(&hae, Field::Altitude)?).ok(),
+            hae: read_altitude(&hae)?,
             ce: read_precision(&ce, Field::CircularError)?,
             le: read_precision(&le, Field::LinearError)?,
         })
@@ -283,10 +268,6 @@ fn signed(n: i32) -> Value {
 
 fn unsigned(precision: Precision) -> Value {
     Value::Unsigned(u64::from(precision.cm()))
-}
-
-fn absent() -> Value {
-    Value::Unsigned(u64::from(ABSENT))
 }
 
 fn read_text(value: &Value, field: Field) -> Result<&str, DecodeError> {
@@ -313,14 +294,21 @@ fn read_signed(value: &Value, field: Field) -> Result<i32, DecodeError> {
     n.ok_or(DecodeError::FieldType(field))
 }
 
+fn read_altitude(value: &Value) -> Result<Option<Altitude>, DecodeError> {
+    match value {
+        Value::Null => Ok(None),
+        _ => read_signed(value, Field::Altitude).map(|cm| Some(Altitude::from_cm(cm))),
+    }
+}
+
 fn read_precision(value: &Value, field: Field) -> Result<Option<Precision>, DecodeError> {
     let cm = match *value {
+        Value::Null => return Ok(None),
         Value::Unsigned(cm) => u32::try_from(cm).ok(),
         _ => None,
     };
-    let cm = cm.ok_or(DecodeError::FieldType(field))?;
-    // Le seul refus de `from_cm` est la valeur qui dit « absent ».
-    Ok(Precision::from_cm(cm).ok())
+    cm.map(|cm| Some(Precision::from_cm(cm)))
+        .ok_or(DecodeError::FieldType(field))
 }
 
 /// Texte non vide d'au plus `max` octets.

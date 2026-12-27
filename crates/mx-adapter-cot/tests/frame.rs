@@ -215,9 +215,9 @@ fn event(uid: &str) -> CotObservation {
         stale: UnixMillis(START + 60_000),
         lat: Latitude::from_e7(488_566_000).expect("latitude"),
         lon: Longitude::from_e7(23_522_000).expect("longitude"),
-        hae: Some(Altitude::from_cm(3_500).expect("altitude")),
-        ce: Some(Precision::from_cm(500).expect("précision")),
-        le: Some(Precision::from_cm(1_000).expect("précision")),
+        hae: Some(Altitude::from_cm(3_500)),
+        ce: Some(Precision::from_cm(500)),
+        le: Some(Precision::from_cm(1_000)),
     }
 }
 
@@ -232,7 +232,7 @@ fn without_precisions(observation: CotObservation) -> CotObservation {
 
 fn high(observation: CotObservation) -> CotObservation {
     CotObservation {
-        hae: Some(Altitude::from_cm(120_000).expect("altitude")),
+        hae: Some(Altitude::from_cm(120_000)),
         ..observation
     }
 }
@@ -246,9 +246,9 @@ fn worst_case() -> CotObservation {
         stale: UnixMillis(START + 60_000),
         lat: Latitude::from_e7(-900_000_000).expect("latitude"),
         lon: Longitude::from_e7(-1_800_000_000).expect("longitude"),
-        hae: Some(Altitude::from_cm(i32::MIN).expect("altitude")),
-        ce: Some(Precision::from_cm(u32::MAX).expect("précision")),
-        le: Some(Precision::from_cm(u32::MAX).expect("précision")),
+        hae: Some(Altitude::from_cm(i32::MIN)),
+        ce: Some(Precision::from_cm(u32::MAX)),
+        le: Some(Precision::from_cm(u32::MAX)),
     }
 }
 
@@ -261,25 +261,25 @@ fn common_events_fit_a_200_byte_frame_only_with_the_short_name_id() {
         (
             "UUID, sans précisions",
             without_precisions(event(UUID)),
-            99,
-            230,
-            Some(197),
+            87,
+            218,
+            Some(185),
         ),
         ("ANDROID", event(ANDROID), 81, 212, Some(179)),
         ("ANDROID, 1200 m", high(event(ANDROID)), 83, 214, Some(181)),
         (
             "ANDROID, sans précisions",
             without_precisions(event(ANDROID)),
-            87,
-            218,
-            Some(185),
+            75,
+            206,
+            Some(173),
         ),
         ("pire cas", worst_case(), 179, 310, None),
     ];
     println!("cas | contenu | trame, nom complet | trame émise à 200 o");
     for (label, observation, content, with_full_name, at_200) in cases {
         let entity = entity(observation.uid.as_str());
-        let payload = observation.encode();
+        let payload = observation.encode().expect("encodage");
         assert_eq!(payload.len(), content, "{label}");
         // Ce budget est le plus petit où le nom complet part : un octet de moins, il ne part plus.
         assert_eq!(

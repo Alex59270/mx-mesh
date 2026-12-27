@@ -20,9 +20,9 @@ fn sample() -> CotObservation {
         stale: UnixMillis(1_767_225_660_000),
         lat: Latitude::from_e7(488_566_000).expect("latitude"),
         lon: Longitude::from_e7(-23_522_000).expect("longitude"),
-        hae: Some(Altitude::from_cm(3500).expect("altitude")),
+        hae: Some(Altitude::from_cm(3500)),
         ce: None,
-        le: Some(Precision::from_cm(250).expect("précision")),
+        le: Some(Precision::from_cm(250)),
     }
 }
 
@@ -39,7 +39,7 @@ fn sample_bytes() -> Vec<u8> {
         &[0x1a, 0x1d, 0x1e, 0xec, 0xf0],
         &[0x3a, 0x01, 0x66, 0xea, 0xcf],
         &[0x19, 0x0d, 0xac],
-        &[0x1a, 0x00, 0x0f, 0x42, 0x3f],
+        &[0xf6],
         &[0x18, 0xfa],
     ];
     items.concat()
@@ -72,15 +72,15 @@ fn worst_case() -> CotObservation {
         stale: UnixMillis(u64::MAX),
         lat: Latitude::from_e7(-E7_LAT).expect("latitude"),
         lon: Longitude::from_e7(-E7_LON).expect("longitude"),
-        hae: Some(Altitude::from_cm(i32::MIN).expect("altitude")),
-        ce: Some(Precision::from_cm(u32::MAX).expect("précision")),
-        le: Some(Precision::from_cm(u32::MAX).expect("précision")),
+        hae: Some(Altitude::from_cm(i32::MIN)),
+        ce: Some(Precision::from_cm(u32::MAX)),
+        le: Some(Precision::from_cm(u32::MAX)),
     }
 }
 
 #[test]
 fn the_encoding_is_frozen() {
-    assert_eq!(sample().encode(), sample_bytes());
+    assert_eq!(sample().encode(), Ok(sample_bytes()));
     assert_eq!(CotObservation::decode(&sample_bytes()), Ok(sample()));
 }
 
@@ -91,22 +91,21 @@ fn the_fuzz_seed_is_a_valid_content() {
 }
 
 #[test]
-fn absent_values_are_stored_as_999999() {
+fn absent_values_are_stored_as_null() {
     let observation = CotObservation {
         hae: None,
         ce: None,
         le: None,
         ..sample()
     };
-    let bytes = observation.encode();
-    let absent = [0x1a, 0x00, 0x0f, 0x42, 0x3f];
-    assert!(bytes.ends_with(&[absent, absent, absent].concat()));
+    let bytes = observation.encode().expect("encodage");
+    assert!(bytes.ends_with(&[0xf6, 0xf6, 0xf6]));
     assert_eq!(CotObservation::decode(&bytes), Ok(observation));
 }
 
 #[test]
 fn the_worst_case_is_179_bytes_and_under_the_limit() {
-    let bytes = worst_case().encode();
+    let bytes = worst_case().encode().expect("encodage");
     assert_eq!(bytes.len(), 179);
     assert!(bytes.len() <= MAX_CONTENT_LEN);
     assert_eq!(CotObservation::decode(&bytes), Ok(worst_case()));
@@ -135,17 +134,16 @@ fn signed(limit: i32) -> impl Strategy<Value = i32> {
 }
 
 fn altitude() -> impl Strategy<Value = Option<Altitude>> {
-    prop::option::of(
-        signed(i32::MAX).prop_filter_map("999999 est réservé", |cm| Altitude::from_cm(cm).ok()),
-    )
+    let cm = prop_oneof![signed(i32::MAX), Just(999_999)];
+    prop::option::of(cm.prop_map(Altitude::from_cm))
 }
 
 fn precision() -> impl Strategy<Value = Option<Precision>> {
     let cm = prop_oneof![
         any::<u32>(),
-        prop::sample::select(vec![0, 23, 24, 255, 256, 999_998, 1_000_000, u32::MAX]),
+        prop::sample::select(vec![0, 23, 24, 255, 256, 999_999, u32::MAX]),
     ];
-    prop::option::of(cm.prop_filter_map("999999 est réservé", |cm| Precision::from_cm(cm).ok()))
+    prop::option::of(cm.prop_map(Precision::from_cm))
 }
 
 fn instant() -> impl Strategy<Value = UnixMillis> {
@@ -183,7 +181,7 @@ prop_compose! {
 proptest! {
     #[test]
     fn a_content_survives_a_round_trip(observation in observation()) {
-        let bytes = observation.encode();
+        let bytes = observation.encode().expect("encodage");
         prop_assert!(bytes.len() <= 179);
         prop_assert_eq!(CotObservation::decode(&bytes), Ok(observation));
     }
@@ -199,7 +197,7 @@ proptest! {
         altered[at] = byte;
         for input in [bytes, altered] {
             if let Ok(observation) = CotObservation::decode(&input) {
-                prop_assert_eq!(observation.encode(), input);
+                prop_assert_eq!(observation.encode(), Ok(input));
             }
         }
     }
@@ -249,22 +247,14 @@ fn coordinates_stay_on_earth() {
 }
 
 #[test]
-fn a_real_value_of_999999_cm_is_refused_rather_than_read_as_absent() {
-    assert_eq!(
-        Altitude::from_cm(999_999),
-        Err(FieldError::ReservedCentimeters)
-    );
-    assert_eq!(
-        Precision::from_cm(999_999),
-        Err(FieldError::ReservedCentimeters)
-    );
-    for cm in [999_998, 1_000_000] {
-        assert_eq!(Altitude::from_cm(cm).map(Altitude::cm), Ok(cm));
-    }
-    for cm in [999_998, 1_000_000] {
-        assert_eq!(Precision::from_cm(cm).map(Precision::cm), Ok(cm));
-    }
-    assert_eq!(Altitude::from_cm(-999_999).map(Altitude::cm), Ok(-999_999));
+fn a_value_of_999999_cm_is_read_as_a_value_and_not_as_absent() {
+    let value = Value::Unsigned(999_999);
+    let hae = decode_with(8, value.clone()).map(|read| read.hae.map(Altitude::cm));
+    let ce = decode_with(9, value.clone()).map(|read| read.ce.map(Precision::cm));
+    let le = decode_with(10, value).map(|read| read.le.map(Precision::cm));
+    assert_eq!(hae, Ok(Some(999_999)));
+    assert_eq!(ce, Ok(Some(999_999)));
+    assert_eq!(le, Ok(Some(999_999)));
 }
 
 #[test]
@@ -341,7 +331,7 @@ fn version_1_has_exactly_11_elements() {
 }
 
 #[test]
-fn each_field_refuses_another_type() {
+fn every_field_that_is_always_present_refuses_null() {
     for (index, field) in [
         Field::Uid,
         Field::Connection,
@@ -350,9 +340,6 @@ fn each_field_refuses_another_type() {
         Field::Stale,
         Field::Latitude,
         Field::Longitude,
-        Field::Altitude,
-        Field::CircularError,
-        Field::LinearError,
     ]
     .into_iter()
     .enumerate()
@@ -360,6 +347,48 @@ fn each_field_refuses_another_type() {
         assert_eq!(
             decode_with(index + 1, Value::Null),
             Err(DecodeError::FieldType(field))
+        );
+    }
+}
+
+/// Ce qui n'est ni `null` ni un entier que le champ peut stocker.
+fn neither_null_nor_storable(past_the_end: Value) -> [Value; 3] {
+    [
+        Value::Text("1".to_owned()),
+        Value::Bool(false),
+        past_the_end,
+    ]
+}
+
+#[test]
+fn hae_is_null_or_an_integer_and_nothing_else_reads_as_absent() {
+    assert_eq!(decode_with(8, Value::Null).map(|read| read.hae), Ok(None));
+    for value in neither_null_nor_storable(Value::Unsigned(1 << 31)) {
+        assert_eq!(
+            decode_with(8, value),
+            Err(DecodeError::FieldType(Field::Altitude))
+        );
+    }
+}
+
+#[test]
+fn ce_is_null_or_an_integer_and_nothing_else_reads_as_absent() {
+    assert_eq!(decode_with(9, Value::Null).map(|read| read.ce), Ok(None));
+    for value in neither_null_nor_storable(Value::Unsigned(1 << 32)) {
+        assert_eq!(
+            decode_with(9, value),
+            Err(DecodeError::FieldType(Field::CircularError))
+        );
+    }
+}
+
+#[test]
+fn le_is_null_or_an_integer_and_nothing_else_reads_as_absent() {
+    assert_eq!(decode_with(10, Value::Null).map(|read| read.le), Ok(None));
+    for value in neither_null_nor_storable(Value::Negative(0)) {
+        assert_eq!(
+            decode_with(10, value),
+            Err(DecodeError::FieldType(Field::LinearError))
         );
     }
 }
@@ -428,7 +457,7 @@ fn a_stale_before_time_is_not_the_codec_s_concern() {
         ..sample()
     };
     assert_eq!(
-        CotObservation::decode(&observation.encode()),
+        CotObservation::decode(&observation.encode().expect("encodage")),
         Ok(observation)
     );
 }

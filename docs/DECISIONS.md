@@ -5361,8 +5361,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **contenu** : tableau CBOR canonique, sans flottant, dans l'ordre version (1), UID (1 à 64
     octets UTF-8), connexion (32 octets au plus), type (32 octets au plus), `time`, `stale`
     (millisecondes Unix), latitude, longitude (×10⁷), `hae`, `ce`, `le` (centimètres ; absent =
-    999999 dans l'unité stockée). `start` n'est pas conservé. 196 o au plus ; un contenu trop gros
-    est refusé, jamais coupé ;
+    `null` CBOR, choix de l'utilisateur du 2026-12-27, qui remplace la valeur 999999 fixée d'abord
+    par le PRD `#179`). `start` n'est pas conservé. 196 o au plus ; un contenu trop gros est
+    refusé, jamais coupé ;
+  - **« inconnu » de CoT** : pour `hae`, `ce` et `le`, la valeur CoT `9999999.0` se lit comme
+    absente, donc `null` (choix de l'utilisateur du 2026-12-27) ;
   - **dépendances autorisées de l'adaptateur** : `quick-xml` ; `rustls` avec `ring`, sans les
     options par défaut ; `rcgen` en test seulement ;
   - un événement dont `time` dépasse de plus de 10 minutes l'heure de l'adaptateur est refusé ;
@@ -5370,11 +5373,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - le magasin est lu à la construction de l'adaptateur, avant de le confier au nœud.
 - **Alternatives écartées** : accepter un `time` lointain (il bloquerait l'UID jusqu'à cette
   date) ; faire republier par le nœud ses observations au premier pas, pour tous les hôtes (la
-  façade ne change pas) ; TCP sans TLS hors des tests.
+  façade ne change pas) ; TCP sans TLS hors des tests ; 999999 pour dire « absent » (5 octets, et
+  une vraie valeur de 9999,99 m impossible à porter).
 - **Conséquences** :
   - l'encodage est décrit dans la documentation du crate `mx-adapter-cot`, pas dans
     `docs/FORMAT.md` : aucun octet du format mx ne change ;
   - le contenu le plus long fait 179 o. Avec un nom de 40 o, une trame de 200 o porte au plus 102 o
     de contenu, avec l'identifiant court du nom, et 69 o avec le nom complet (mesure :
     `crates/mx-adapter-cot/tests/frame.rs`) ;
-  - les règles de réception (`time`, TLS, lecture du magasin) restent à écrire dans `#182`.
+  - les règles de réception (`time`, TLS, lecture du magasin) restent à écrire dans `#182`, et la
+    lecture de `9999999.0` dans `#529`.
