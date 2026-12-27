@@ -41,9 +41,10 @@ pub enum Notice {
     /// Opération de registre du journal ignorée au démarrage : un enrôlement, un octroi ou un
     /// retrait de droit visant `key`, devenue clé d'administration.
     PromotedKeyOpIgnored { key: PublicKey, op: OpId },
-    /// Clé visée par une révocation du journal signée hors de l'ancre, et par aucune de l'ancre :
-    /// la révocation ne compte plus. Un vote de l'ancre suffit à ne pas la rendre ici, même s'il
-    /// ne la révoque pas à lui seul ([`Registry::lost_revocation`]).
+    /// Clé visée par une révocation du journal signée hors de l'ancre, et que le registre rebâti
+    /// ne révoque pas, même si des clés de l'ancre l'avaient aussi signée sans suffire. La clé
+    /// peut n'avoir jamais été révoquée, si la signature retirée ne suffisait pas
+    /// ([`Registry::lost_revocation`]).
     ///
     /// [`Registry::lost_revocation`]: mx_registry::Registry::lost_revocation
     RevocationLost(PublicKey),

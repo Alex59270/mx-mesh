@@ -669,13 +669,16 @@ impl Registry {
         Ok(header)
     }
 
-    /// Clé que `op` révoque, si `op` est une révocation bien formée de ce théâtre, signée hors
-    /// de l'ancre, contre une clé qu'aucune révocation admise ne vise. `op` n'est pas admise.
+    /// Clé que `op` vise, si `op` est une révocation bien formée de ce théâtre, signée hors de
+    /// l'ancre, et que [`revocation_horizon`](Self::revocation_horizon) de cette clé est `None`.
+    /// `op` n'est pas admise.
     ///
     /// Sert à dire ce qu'une clé d'administration retirée de l'ancre ne révoque plus : admettre
-    /// d'abord toutes les opérations de l'ancre. `None` ne dit pas que la clé est révoquée : un
-    /// vote de l'ancre suffit à l'écarter d'ici, même s'il ne la révoque pas à lui seul (seuil,
-    /// horizon profond, quota) ou porte un horizon plus tardif.
+    /// d'abord toutes les opérations de l'ancre. Des votes de l'ancre qui ne suffisent pas à
+    /// révoquer (seuil, horizon profond, quota) n'écartent pas la clé. La clé rendue peut
+    /// n'avoir jamais été révoquée : rien ne dit que la signature retirée suffisait. `None` ne
+    /// dit pas que les droits d'avant le retrait sont les mêmes : une clé encore révoquée peut
+    /// l'être à un horizon plus tardif.
     #[must_use]
     pub fn lost_revocation(&self, op: &VerifiedOp) -> Option<PublicKey> {
         let op = op.op();
@@ -684,7 +687,7 @@ impl Registry {
         }
         let (kind, fingerprint) = self.check_header(op).ok()?;
         match check_target(op, kind, fingerprint).ok()? {
-            Content::Revocation(target, _) if !self.revocations.contains_key(&target) => {
+            Content::Revocation(target, _) if self.revocation_horizon(&target).is_none() => {
                 Some(target)
             }
             _ => None,

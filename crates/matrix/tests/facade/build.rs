@@ -3,7 +3,7 @@
 use crate::common::*;
 use matrix::mx_core::{EntityName, Hlc, OpId, Operation, Priority, VerifiedOp};
 use matrix::mx_crypto::{open, seal};
-use matrix::mx_registry::{self, Registry, RegistryError};
+use matrix::mx_registry::{self, Registry, RegistryConfig, RegistryError};
 use matrix::ports::{Inserted, Signer, Store, StoreError, SyncKey};
 use matrix::{BuildError, NodeBuilder, NodeConfig, Notice};
 use mx_store_mem::MemStore;
@@ -235,8 +235,12 @@ fn revocation(author: u8, target: u8, horizon: u64) -> VerifiedOp {
 
 /// Ce que rend le premier `step` d'un nœud reconstruit sur `store`, sans voisin.
 fn restart(admins: &[u8], store: MemStore) -> Vec<Notice> {
+    restart_on(anchor(admins), store)
+}
+
+fn restart_on(registry: Registry, store: MemStore) -> Vec<Notice> {
     let mut node = base()
-        .registry(anchor(admins))
+        .registry(registry)
         .store(store)
         .build()
         .expect("nœud");
@@ -373,4 +377,54 @@ fn the_whole_of_a_long_journal_is_replayed() {
     let last = revocation(REMOVED, 5, 500);
     let store = journal(ordinary.chain([last]));
     assert_eq!(restart(&[ADMIN], store), [Notice::RevocationLost(key(5))]);
+}
+
+/// Ancre où deux signatures sont exigées pour une révocation à horizon profond, même à deux clés.
+fn anchor_needing_two(admins: &[u8]) -> Registry {
+    let config = RegistryConfig::for_anchor(admins.len()).with_k_admin(2);
+    Registry::with_config("t1", admins.iter().map(|seed| key(*seed)), config).expect("registre")
+}
+
+/// Révocation dont l'horizon précède de plus d'un jour l'opération : une signature seule ne
+/// suffit pas.
+fn deep_revocation(author: u8, target: u8) -> VerifiedOp {
+    let content = mx_registry::revocation("t1", &key(target), Hlc::from_raw(1));
+    signed(author, content.expect("révocation"), 1 << 48)
+}
+
+/// Horizon de `target` une fois les `ops` admises dans `registry`.
+fn horizon_after(mut registry: Registry, ops: &[VerifiedOp], target: u8) -> Option<Hlc> {
+    for op in ops {
+        registry.admit(op).expect("admission");
+    }
+    registry.revocation_horizon(&key(target))
+}
+
+#[test]
+fn a_key_is_listed_when_the_remaining_signatures_no_longer_reach_the_threshold() {
+    let ops = || [deep_revocation(ADMIN, 5), deep_revocation(REMOVED, 5)];
+    let before = [ADMIN, REMOVED, 0xbf];
+    assert_eq!(
+        horizon_after(anchor_needing_two(&before), &ops(), 5),
+        Some(Hlc::from_raw(1))
+    );
+    let registry = anchor_needing_two(&before);
+    assert_eq!(restart_on(registry, journal(ops())), Vec::new());
+
+    let registry = anchor_needing_two(&[ADMIN, 0xbf]);
+    assert_eq!(
+        restart_on(registry, journal(ops())),
+        [Notice::RevocationLost(key(5))]
+    );
+}
+
+#[test]
+fn a_key_is_not_listed_while_the_remaining_signatures_reach_the_threshold() {
+    let store = journal([
+        deep_revocation(ADMIN, 5),
+        deep_revocation(0xbf, 5),
+        deep_revocation(REMOVED, 5),
+    ]);
+    let registry = anchor_needing_two(&[ADMIN, 0xbf, 0xc0]);
+    assert_eq!(restart_on(registry, store), Vec::new());
 }

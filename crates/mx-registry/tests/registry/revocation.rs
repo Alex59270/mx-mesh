@@ -171,10 +171,8 @@ fn a_revocation_signed_by_the_anchor_is_not_lost() {
     assert_eq!(registry.lost_revocation(&op), None);
 }
 
-/// Le vote d'une clé de l'ancre suffit, même sans effet à lui seul (horizon profond) ou plus
-/// tardif que celui de l'opération.
 #[test]
-fn a_key_the_anchor_voted_against_is_not_lost_whatever_the_vote_is_worth() {
+fn a_key_is_lost_only_if_the_admitted_votes_no_longer_revoke_it() {
     use mx_core::Hlc;
 
     let lost = revocation(NODE, 100).signed_by(ADMIN_C);
@@ -194,7 +192,16 @@ fn a_key_the_anchor_voted_against_is_not_lost_whatever_the_vote_is_worth() {
         )
         .expect("révocation");
     assert_eq!(alone.revocation_horizon(&NODE.public()), None);
-    assert_eq!(alone.lost_revocation(&lost), None);
+    assert_eq!(alone.lost_revocation(&lost), Some(NODE.public()));
+
+    let mut of_an_admin = two_admin_registry();
+    of_an_admin
+        .admit(&revocation(ADMIN_B, 100).signed_by(ADMIN_A))
+        .expect("révocation");
+    assert_eq!(
+        of_an_admin.lost_revocation(&revocation(ADMIN_B, 100).signed_by(ADMIN_C)),
+        Some(ADMIN_B.public())
+    );
 }
 
 /// Deux voix sur les deux de l'ancre sont nécessaires pour qu'un horizon profond compte.
