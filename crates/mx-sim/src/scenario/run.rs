@@ -1,14 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mx_core::{DataClass, EntityName, Millis};
 use mx_crdt::{Mutation, MutationError};
 use mx_custody::{RetransmitConfig, RetransmitSeed};
-use mx_engine::{EngineConfig, EngineError};
+use mx_engine::EngineConfig;
 use mx_metrics::Energy;
-use mx_ports::{LocalWrite, Store, SyncKey};
+use mx_ports::LocalWrite;
 use mx_transport_sim::{Random, SplitMix64};
 
 use super::{global, Event, Label, LinkSpec, RunError, Scenario};
+use crate::convergence::{journal, JournalProbe};
 use crate::observe::Mark;
 use crate::{preload, SimError, SimLinkId, Simulation, SimulationSetup, WireCounts};
 
@@ -74,10 +75,6 @@ enum Step<'a> {
     Cut(usize, SimLinkId),
     Restore(SimLinkId, usize, &'a LinkSpec),
     Write(usize, LocalWrite),
-}
-
-fn store_error(error: mx_ports::StoreError) -> SimError {
-    SimError::Engine(EngineError::Store(error))
 }
 
 fn burst_seed(seed: u64, link: usize, backward: bool) -> u64 {
@@ -209,14 +206,24 @@ impl Scenario {
         }
         sim.run_until(global(origin))?;
         let mut ids: Vec<SimLinkId> = Vec::with_capacity(self.links.len());
+        let mut channels = BTreeMap::new();
         for (index, link) in self.links.iter().enumerate() {
-            ids.push(sim.connect_with_profiles(
-                link.a,
-                link.b,
-                link.params,
-                link.forward.profile(burst_seed(seed, index, false)),
-                link.backward.profile(burst_seed(seed, index, true)),
-            )?);
+            let forward = link.forward.profile(burst_seed(seed, index, false));
+            let backward = link.backward.profile(burst_seed(seed, index, true));
+            ids.push(match &link.channel {
+                Some(name) => {
+                    let channel = *channels.entry(name.as_str()).or_insert_with(|| {
+                        match self.radios.iter().find(|held| held.name == *name) {
+                            Some(held) => sim.add_radio_channel(held.radio, held.hops),
+                            None => sim.add_channel(),
+                        }
+                    });
+                    sim.connect_on_channel(channel, link.a, link.b, link.params, forward, backward)?
+                }
+                None => {
+                    sim.connect_with_profiles(link.a, link.b, link.params, forward, backward)?
+                }
+            });
         }
         let steps = self.steps(&ids)?;
         let mut last = origin;
@@ -251,6 +258,7 @@ impl Scenario {
         }
         let reunion = reunion.unwrap_or(last);
         let entities = self.written_entities();
+        let mut probe = JournalProbe::default();
         let mut t_converge = None;
         let mut at_convergence = None;
         let mut settled = self.duration;
@@ -258,7 +266,7 @@ impl Scenario {
         for round in 0..=remaining / self.probe.0 {
             let at = Millis(last.0.saturating_add(round.saturating_mul(self.probe.0)));
             sim.run_until(global(at))?;
-            let (journals, states) = agreement(&sim, self.nodes.len(), &entities)?;
+            let (journals, states) = agreement(&mut probe, &sim, &entities)?;
             if journals && states {
                 t_converge = Some(Millis(at.0.saturating_sub(reunion.0)));
                 at_convergence = Some(self.snapshot(&sim)?);
@@ -269,7 +277,7 @@ impl Scenario {
             }
         }
         sim.run_until(global(settled))?;
-        let (identical_journals, identical_states) = agreement(&sim, self.nodes.len(), &entities)?;
+        let (identical_journals, identical_states) = agreement(&mut probe, &sim, &entities)?;
         let nodes = self.node_outcomes(&sim)?;
         Ok(Run {
             outcome: Outcome {
@@ -308,32 +316,15 @@ impl Scenario {
     }
 }
 
-/// Clés du journal, dans l'ordre `(hlc, id)` du `Store` : égales d'un nœud à l'autre si et
-/// seulement si les journaux ont les mêmes opérations.
-fn journal(sim: &Simulation, node: usize) -> Result<Vec<SyncKey>, SimError> {
-    let engine = sim.engine(node).ok_or(SimError::NoSuchNode(node))?;
-    engine
-        .store()
-        .sync_keys(None, usize::MAX)
-        .map_err(store_error)
-}
-
 fn agreement(
+    probe: &mut JournalProbe,
     sim: &Simulation,
-    count: usize,
     entities: &BTreeSet<EntityName>,
 ) -> Result<(bool, bool), SimError> {
-    let first = journal(sim, 0)?;
-    let mut journals = true;
-    for node in 1..count {
-        if journal(sim, node)? != first {
-            journals = false;
-            break;
-        }
-    }
+    let journals = probe.identical(sim)?;
     let states = entities.iter().all(|entity| {
         let reference = sim.published_state(0, entity);
-        (1..count).all(|node| sim.published_state(node, entity) == reference)
+        (1..sim.nodes.len()).all(|node| sim.published_state(node, entity) == reference)
     });
     Ok((journals, states))
 }
