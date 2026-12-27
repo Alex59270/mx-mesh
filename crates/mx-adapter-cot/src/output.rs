@@ -10,7 +10,10 @@ use crate::event::write;
 use crate::reference::{expired, Followed};
 use crate::{ConnectionId, CotObservation, EntityArea};
 
-/// Compteurs de publication d'un client, depuis son démarrage.
+/// Compteurs de publication d'un client, depuis son démarrage. `not_cot`, `outside_area`,
+/// `other_uid`, `other_type`, `own_origin` et `too_many_uids` sont jugés à chaque mise à jour que
+/// le nœud publie, répétée ou non ; ce que l'adaptateur a relu du magasin à sa construction n'y
+/// est pas. Les autres sont jugés à l'envoi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct PublicationCounts {
@@ -28,7 +31,8 @@ pub struct PublicationCounts {
     pub other_type: u64,
     /// Objet venu du serveur de ce client.
     pub own_origin: u64,
-    /// `stale` atteint ou passé.
+    /// `stale` atteint ou passé, à l'envoi ; ou objet expiré qui cède ou ne trouve pas de place
+    /// à la borne d'UID suivis.
     pub expired: u64,
     /// `time` à plus de 10 minutes dans le futur.
     pub future: u64,
@@ -36,7 +40,7 @@ pub struct PublicationCounts {
     pub already_known: u64,
     /// UID ou type avec un caractère que XML interdit.
     pub unwritable: u64,
-    /// Objet laissé de côté faute de place sous la borne d'UID suivis.
+    /// Objet non expiré laissé de côté faute de place sous la borne d'UID suivis.
     pub too_many_uids: u64,
 }
 

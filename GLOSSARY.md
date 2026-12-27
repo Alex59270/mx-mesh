@@ -180,8 +180,15 @@ des temps de validité et une position. TAK Protocol v1 peut représenter les m�
 en Protocol Buffers. CoT ne prouve pas l'identité de l'émetteur de l'événement (D-063, D-125).
 
 **Identifiant de connexion CoT** :
-Étiquette configurée pour une connexion TCP à un serveur CoT ; elle est conservée avec l'UID
-CoT à titre de provenance et ne constitue pas une identité authentifiée (D-125).
+Étiquette configurée qui désigne un serveur CoT, et non le nœud qui s'y relie : la même pour
+tous les nœuds d'un serveur, une par serveur (D-231). Elle est conservée avec l'UID CoT à titre
+de provenance et ne constitue pas une identité authentifiée (D-125).
+
+**Présentation** (CoT) :
+Événement de service `t-x-takp-q` que l'adaptateur envoie, sur réglage, à chaque connexion, sous
+un nom choisi par l'opérateur ; sans position ni donnée de mx (D-229). La publication vers le
+serveur l'exige (D-231).
+_À éviter_ : annonce, salut, enregistrement
 
 **Provenance CoT** :
 UID de l'événement CoT et identifiant de la connexion configurée par laquelle il a été reçu.

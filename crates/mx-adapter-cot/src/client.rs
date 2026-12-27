@@ -162,7 +162,8 @@ pub struct CotClient {
 }
 
 impl CotClient {
-    /// Démarre le fil, qui offre à `input` les observations reçues.
+    /// Démarre le fil, qui offre à `input` les observations reçues et, sur réglage, publie vers
+    /// le serveur.
     ///
     /// `Ok` ne dit rien de la connexion : elle se suit par [`CotClient::status`].
     ///

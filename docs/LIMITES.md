@@ -862,6 +862,26 @@ de joindre un voisin. **Statut (2026-12-27) : acceptée**, à livrer avec la tra
 
 ---
 
+## Publication vers TAK : doublons et position plus ancienne (D-231, #183)
+
+**Constat.** La mémoire contre les boucles est par client, par connexion, bornée et non gardée.
+Le même UID au même `time` peut atteindre un serveur plusieurs fois : après un redémarrage, une
+reconnexion, une coupure du réseau mx, quand deux nœuds publient vers lui, ou quand la mémoire
+déborde. L'événement émis ne porte ni indicatif ni détails de la source.
+
+**Conséquence.** Jamais de boucle sans fin, mais un doublon peut remplacer sur la carte
+l'indicatif et les détails par l'UID, jusqu'à l'événement suivant de la source. Un nœud resté
+coupé peut envoyer une position plus ancienne que celle du serveur. Un objet retiré de mx reste
+affiché jusqu'à son `stale`. Deux serveurs fédérés hors de mx donnent les mêmes effets. Effet sur
+un ATAK réel inconnu.
+
+**Pistes.** Transporter l'indicatif dans le contenu (décision et format à part) ; garder la
+mémoire sur disque (une écriture par envoi).
+
+**Statut.** Connue (D-231), acceptée pour v1.
+
+---
+
 ## Ce qui résiste
 
 - Pas d'attaque Sybil : il faut un enrôlement signé par l'ancre.

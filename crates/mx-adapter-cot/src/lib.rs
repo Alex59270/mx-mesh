@@ -1,7 +1,6 @@
 //! Adaptateur Cursor-on-Target : client TLS d'un serveur CoT, lecture d'un flux d'événements XML,
-//! nom d'entité tiré d'un UID, contenu des observations et réception par le nœud. Il reçoit : les
-//! objets de mx ne sont pas envoyés au serveur, qui ne reçoit, sur réglage, qu'un événement de
-//! présentation (voir « Présentation »).
+//! nom d'entité tiré d'un UID, contenu des observations, réception par le nœud et, sur réglage,
+//! publication vers le serveur (voir « Publication »).
 //!
 //! # Client
 //!
@@ -54,8 +53,63 @@
 //!   présentation part quand même, vers un serveur authentifié.
 //! - La réception et l'arrêt n'attendent pas que l'événement parte, au plus l'essai d'écriture
 //!   en cours ; chaque écriture sur la socket expire après 250 ms. Envers un serveur qui ne lit
-//!   pas, l'événement est gardé et réessayé après chaque pause de la réception : tant que les
-//!   données arrivent sans pause, il attend. Rien ne dit à l'hôte qu'il est parti.
+//!   pas, l'événement est gardé et réessayé à la première pause de la réception, ou au bout d'une
+//!   seconde si les données arrivent sans pause. Rien ne dit à l'hôte qu'il est parti.
+//!
+//! # Publication
+//!
+//! Désactivée par défaut. Pour l'activer, la sortie de l'adaptateur se donne au client, après la
+//! présentation : `config.with_presentation(nom)?.with_publication(adapter.output())?`. Sans
+//! présentation, [`ConfigError::PublicationWithoutPresentation`]. Plusieurs clients peuvent
+//! prendre la sortie d'un même adaptateur : chacun garde son état d'envoi.
+//!
+//! **Identifiant de connexion.** Il désigne le serveur, et non le nœud : tous les nœuds reliés
+//! au même serveur lui donnent le même [`ConnectionId`], deux serveurs différents en ont deux
+//! différents. mx ne détecte pas une erreur de ce réglage : deux serveurs au même identifiant ne
+//! s'échangent rien, un serveur sous deux identifiants reçoit des doublons.
+//!
+//! **Ce qui part.** La dernière valeur de tout objet CoT lisible de l'espace, reçu par ce nœud
+//! ou par un autre, présent sous le nom de son UID, sauf :
+//!
+//! - l'objet dont la connexion d'origine est celle du client ;
+//! - un type autre qu'une position ou un repère (`a-…`, `b-m-p`, `b-m-p-…`) ;
+//! - un `stale` atteint, ou un `time` à plus de 10 minutes dans le futur, jugés à l'envoi avec
+//!   l'heure du système, et non celle de l'adaptateur ;
+//! - un UID ou un type avec un caractère que XML interdit.
+//!
+//! **Boucles.** Pour chaque UID, le client retient le plus grand `time` reçu de son serveur, dès
+//! la lecture et même si l'observation est ensuite refusée ou perdue, ou envoyé à ce serveur, et
+//! ne publie qu'un `time` strictement plus grand. Un `time` reçu à plus de 10 minutes dans le
+//! futur ne compte pas. Cette mémoire vaut pour la connexion en cours ; elle retient au plus
+//! [`CotLimits::tracked_uids`] UID, et oublie à la borne celui dont le `stale` est le plus
+//! ancien.
+//!
+//! **Connexion.** La présentation part la première, puis la dernière valeur de chaque objet non
+//! expiré, dans l'ordre des noms, puis les changements. Pendant une coupure, seule la dernière
+//! valeur de chaque objet est gardée. L'événement en cours à la coupure est perdu ; la connexion
+//! suivante renvoie la valeur alors présente.
+//!
+//! **Événement émis.** `version` 2.0, `uid`, `type`, `time` d'origine, repris dans `start`,
+//! `stale` d'origine, `how="h-g-i-g-o"`, `<point>` et `<contact callsign>` égal à l'UID. Les
+//! nombres sont écrits en décimal exact ; un `hae`, `ce` ou `le` absent vaut `9999999.0`, et la
+//! valeur égale à cette marque s'écrit `9999998.999`, relue exacte.
+//!
+//! **Écriture.** Un événement à la fois, et une écriture sur la socket par lecture au plus. Au
+//! calme, un objet publié part dans les 250 ms environ. Après une écriture qui n'a pas tout
+//! pris, la suivante attend une pause de la réception, ou une seconde. Un serveur qui ne lit pas
+//! ne retient ni la réception, ni le nœud ; l'arrêt attend au plus l'essai en cours, puis
+//! l'annonce de fermeture.
+//!
+//! **Compteurs.** [`ClientStatus::publication`] ([`PublicationCounts`]). « Publié » veut dire
+//! écrit sur la socket, pas reçu.
+//!
+//! **Limites.** Un doublon, même UID et même `time`, peut atteindre le serveur après un
+//! redémarrage, une reconnexion, une coupure du réseau mx, quand deux nœuds publient vers le
+//! même serveur, ou quand la mémoire déborde. Il peut remplacer sur la carte l'indicatif et les
+//! détails par l'UID, jusqu'à l'événement suivant de la source. Un nœud resté coupé peut envoyer
+//! une position plus ancienne que celle du serveur. Un objet retiré de mx, par exemple après la
+//! révocation de son auteur, ou supprimé dans TAK, reste affiché ailleurs jusqu'à son `stale`.
+//! L'effet de ces cas sur un ATAK réel n'est pas connu.
 //!
 //! # Serveurs
 //!
