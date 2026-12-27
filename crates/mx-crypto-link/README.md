@@ -2,10 +2,13 @@
 
 Chiffrement de lien : des décorateurs du port `Transport` de `mx-ports`, entre le moteur et
 l'adaptateur de transport. `AeadPskLink` chiffre avec une clé partagée ; `ExternalLink` laisse
-passer les trames d'un lien protégé ailleurs.
+passer les trames d'un lien protégé ailleurs. `Handshake` mène la poignée de main `Noise_XX` du
+mode `noise` avec un voisin, sans entrées-sorties : les trames de données et le décorateur de ce
+mode ne sont pas encore écrits (`#472`).
 
-Sources : D-134, D-197 et D-212 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md), place du crate
-dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la rustdoc.
+Sources : D-134, D-197, D-212 et D-226 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
+place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la
+rustdoc.
 
 ## Usage
 
@@ -51,4 +54,12 @@ let released = link.release(now);
 `EpochStore::next_epoch` l'augmente et l'écrit durablement avant de la rendre, pour tout le nœud.
 Après la restauration d'une sauvegarde, changer de PSK avant de rouvrir un lien.
 
-Vecteurs de référence : `python crates/mx-crypto-link/vecteurs/aead_psk.py`.
+Après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame d'un lien à
+clé partagée peut être acceptée une seconde fois.
+
+Pour la poignée de main, l'aléa fourni par `Entropy` ne doit jamais se répéter, redémarrage
+compris. La clé X25519 du lien est attestée par la clé du nœud, sans expiration : si elle est
+volée, l'identité est à révoquer. `snow` n'efface pas toutes ses clés de la mémoire.
+
+Vecteurs de référence : `python crates/mx-crypto-link/vecteurs/aead_psk.py` et
+`python crates/mx-crypto-link/vecteurs/noise_xx.py`.

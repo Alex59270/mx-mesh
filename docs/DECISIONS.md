@@ -2947,7 +2947,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147, D-153, D-197, D-198 et D-212
+  complétée par D-145, D-147, D-153, D-197, D-198, D-212 et D-226
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -4953,7 +4953,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-197 : `mx-crypto-link` : sessions `Noise_XX`, nonces et rotation AEAD-PSK, coupure à la révocation
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212
+  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212 et D-226
 - **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
   l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
   coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
@@ -5013,7 +5013,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-198 : budget mx utile calculé à l'ouverture du lien, refus sous 200 o, 1 232 o par défaut sur IP
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-046, D-134, D-147 et D-180
+  l'utilisateur) ; complète D-046, D-134, D-147 et D-180 ; complétée par D-226
 - **Contexte** : un accusé de garde plein (168 o) ou une trame de réconciliation pleine (160 o) est
   écarté sans erreur dès que le budget passe sous sa taille ; 200 o est le minimum de D-046. Sur
   IPv6 (MTU de 1 280 o), une trame de 1 200 o fragmente dès que s'ajoutent le chiffrement et
@@ -5373,17 +5373,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **`zeroize`** en dépendance directe, sans features par défaut, et feature `zeroize`
   d'`aes-gcm`.
 - **Compteur** : de 0 à 2^32 - 1 inclus, puis le lien se ferme durablement (`Closed`), sans
-  reboucler ; l'hôte en rouvre un avec une nouvelle époque.
+  reboucler ; l'hôte en rouvre un avec une nouvelle époque. La réception se ferme aussi, et ne
+  rend plus rien.
+- **Effacement** : feature `zeroize` de `sha2`, fixée pour `mx-crypto-link` seul. Sans elle, le
+  tampon HMAC qui reçoit la PSK n'est pas effacé.
 - **Époque** : l'hôte l'augmente puis l'écrit. Une fois la dernière atteinte, l'ouverture est
   refusée et la PSK doit changer.
 
 ### Choix de conception
 
-- **Lien fermé** : la réception se ferme aussi, et ne rend plus rien.
-- **Effacement** : feature `zeroize` de `sha2`, permise à `mx-crypto-link` seul. Sans elle, le
-  tampon HMAC qui reçoit la PSK n'est pas effacé. Restent en mémoire : la clé pseudo-aléatoire
-  intermédiaire de HKDF, des copies de la sous-clé et des valeurs de calcul de SHA-256 sur la pile,
-  et les copies de la PSK que garde l'appelant.
+- **Restes en mémoire** : la clé pseudo-aléatoire intermédiaire de HKDF et le bloc de clé HMAC
+  qui en est tiré ; sur la pile, des copies de la sous-clé, de la PSK (laissées par ses
+  déplacements) et des valeurs de calcul de SHA-256 ; les copies de la PSK que garde l'appelant.
+  Le programme de clés AES et la clé GHASH sont effacés.
 - **Numéro de clé** : de 0 à 15, donné par l'opérateur avec la PSK. L'octet d'algorithme `0x00`
   reste inutilisé, pour qu'un octet non renseigné ne désigne aucun algorithme.
 
@@ -5395,3 +5397,34 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : une sauvegarde restaurée fait reculer l'époque : l'hôte change de PSK avant
   de rouvrir. La diffusion n'a pas de destinataire à authentifier : ce mode la refuse.
   `external` et AEAD-PSK refusent tous deux un budget sous 200 o (D-198).
+
+## D-226 : poignée de main et trame du mode `noise`
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#472`) ; complète D-134, D-197 et
+  D-198
+- **Contexte** : D-134 et D-197 fixent `Noise_XX_25519_AESGCM_SHA256`, l'attestation de 96 o et le
+  compteur explicite, mais ni l'en-tête des trames, ni le contenu exact de l'attestation, ni ce qui
+  se passe quand les deux nœuds commencent ensemble ou qu'un message se perd.
+- **Décision** :
+  - **trame** : type (1 o ; 1 à 3 poignée de main, 4 données). Données : type, compteur (8 o,
+    gros-boutiste), texte chiffré, sceau (16 o), soit 25 o de surcoût. Le type est authentifié en
+    données associées, alors que le transport Noise standard les laisse vides ;
+  - **attestation** : clé Ed25519 (32 o) puis signature (64 o) de `"mx/v1/link-x25519" ‖ clé X25519
+    (32 o)`. La clé doit être celle du voisin configuré ;
+  - **prologue** : `"mx/v1/link-noise" ‖ NodeId de l'initiateur ‖ NodeId du répondeur` : une session
+    ne vaut que pour ces deux nœuds, sans octet de plus sur le lien ;
+  - **départ simultané** : si notre premier message attend sa réponse, la demande du plus petit
+    `NodeId` l'emporte. Sinon, une demande nouvelle remplace la poignée en attente, une fois
+    celle-ci assez ancienne. Une demande identique reçoit la même réponse. Toute poignée inachevée
+    expire ;
+  - **ouverture** : `LinkUp` seulement quand le voisin a prouvé qu'il a les clés. Le répondeur ouvre
+    au troisième message valide et répond par une trame de données vide ; l'initiateur ouvre à la
+    première trame authentifiée. Une trame vide n'est jamais remise au moteur.
+- **Alternatives écartées** : type non authentifié (un futur type sous les mêmes clés pourrait être
+  confondu) ; signature seule, 64 o (amende D-134, diagnostic moins clair) ; identités hors de la
+  poignée de main ; rôles fixes (un nœud redémarré attendrait l'autre) ; `LinkUp` dès le dernier
+  message envoyé (premières trames perdues s'il se perd).
+- **Conséquences** : l'attestation n'expire pas : une clé X25519 volée impose de révoquer
+  l'identité. En `Noise_XX`, le répondeur envoie sa clé et son attestation avant d'avoir authentifié
+  l'initiateur. L'hôte fournit un aléa qui ne se répète jamais, redémarrage compris. `snow` n'efface
+  pas toutes ses clés de la mémoire.
