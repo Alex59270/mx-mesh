@@ -42,9 +42,9 @@ type attendu (certificat, ou clé privée en clair : PKCS #8, PKCS #1 ou SEC1), 
 d'en-tête PEM n'est pas seule et complète, ou si son chemin porte `;` ou `?`, que Zenoh lirait mal.
 Zenoh relit ensuite ces fichiers, l'autorité à chaque tentative : un fichier modifié après `open`
 n'est plus contrôlé. Au niveau `DEBUG`, Zenoh journalise sa configuration, chemins compris. Un
-certificat refusé n'établit aucune session, **sans erreur ni compteur**. Renouveler un certificat est à la charge de l'hôte : le
-bout qui écoute le relit à l'ouverture seulement, et une session ouverte n'est pas coupée à son
-expiration (lu dans les sources).
+certificat refusé n'établit aucune session, **sans erreur ni compteur**. Renouveler un certificat
+est à la charge de l'hôte : le bout qui écoute le relit à l'ouverture seulement, et une session
+ouverte n'est pas coupée à son expiration (lu dans les sources).
 
 - Zenoh 1.10.2 ajoute l'autorité fournie aux autorités publiques du web, sans réglage pour les
   retirer : un certificat délivré par l'une d'elles pour cette adresse serait accepté aussi (lu dans
