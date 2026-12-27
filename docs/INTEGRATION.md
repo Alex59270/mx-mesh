@@ -287,6 +287,22 @@ Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame
 son propre en-tête sans la fragmenter ; l'adaptateur Zenoh le vérifie au démarrage et
 refuse de démarrer sinon.
 
+### Rafale d'objets nouveaux (façade `matrix`)
+
+Quand le nom complet d'une entité et le contenu ne tiennent pas dans la trame, celle-ci part avec
+l'identifiant court du nom. Un voisin qui ne connaît pas ce nom garde la trame et demande le nom.
+La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus. Le moteur seul en garde
+16 par défaut (`unverified_wait_capacity`), comme la classe 0. Ce n'est pas une clé TOML. La mémoire
+prise par cette file pleine est mesurée dans `docs/RESULTATS.md` (`#519`).
+
+**Limite.** Plus de 64 objets nouveaux d'un coup sur un lien à 200 o peuvent dépasser la file. La
+plus ancienne trame du voisin qui en détient le plus est alors écartée, **sans signalement**. Son
+objet n'arrive qu'à la réconciliation périodique suivante (toutes les 30 s), et une très grosse
+rafale peut finir après elle. Mesuré entre deux nœuds en mémoire, sans perte : 65 objets sont tous
+reçus après 26 s, 1 000 après 44 s (essai non versionné). Un `transport.frame_bytes` plus grand,
+si le transport le permet, évite le cas tant que le nom complet et le contenu tiennent dans la
+trame.
+
 ### Plafond de têtes par auteur (`max_heads_per_author`, L-21)
 
 `EngineConfig::max_heads_per_author` borne le nombre de têtes concurrentes non fusionnées
