@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use mx_core::{PublicKey, VerifiedOp};
@@ -12,7 +12,7 @@ use redb::{Database, ReadableDatabase, ReadableTable};
 
 use crate::gate::Gate;
 use crate::{
-    admit, check_identity, files, initialise, install, is_registry, RedbOpenError, RedbStore,
+    admit, blank_beside, check_identity, files, install, is_registry, RedbOpenError, RedbStore,
     OPERATIONS,
 };
 
@@ -42,47 +42,102 @@ impl fmt::Display for ResetReport {
     }
 }
 
-/// Opérations `_mx` à la signature valide de l'ancien journal, dans l'ordre d'arrivée. Le fichier
-/// n'est pas écrit.
+/// Opérations `_mx` de `theatre` à la signature valide de l'ancien journal, dans l'ordre
+/// d'arrivée. Le fichier n'est pas écrit.
 ///
 /// `redb` est ouvert sans contrôle d'intégrité, pour lire ce qui peut l'être : il peut alors
-/// paniquer sur une page abîmée, à l'ouverture, à la lecture ou à la fermeture : la panique est
-/// retenue et la remise à zéro continue avec ce qui est déjà lu.
+/// paniquer sur une page abîmée, à l'ouverture ou à la lecture : la panique est retenue et la
+/// remise à zéro continue avec ce qui est déjà lu.
 fn salvage(path: &Path, theatre: &str, node: PublicKey) -> Result<Vec<VerifiedOp>, RedbOpenError> {
     let file = files::journal(path)?;
     // `redb` ferait d'un fichier vide une base neuve, refusée ensuite comme n'étant pas un journal.
     if file.metadata().map_err(files::io_error)?.len() == 0 {
         return Ok(Vec::new());
     }
-    let gate = Gate::new(file);
+    // Le support n'est pas gardé : `redb` libère le fichier avec la base.
     let opened = catch_unwind(AssertUnwindSafe(|| {
-        let database = gate.database(false)?;
-        match check_identity(&database, theatre, node) {
-            Err(refusal) if !refusal.is_damaged() => Err(refusal),
-            _ => Ok(database),
-        }
+        Gate::new(file).database(false).map_err(RedbOpenError::from)
     }));
     let database = match opened {
         Ok(Ok(database)) => database,
-        Ok(Err(refusal)) if !refusal.is_damaged() => return Err(refusal),
-        Ok(Err(_)) | Err(_) => return Ok(Vec::new()),
+        Ok(Err(refusal)) => {
+            unless_damaged(path, theatre, node, refusal)?;
+            return Ok(Vec::new());
+        }
+        Err(_) => return Ok(Vec::new()),
     };
+    let identity = catch_unwind(AssertUnwindSafe(|| {
+        check_identity(&database, theatre, node)
+    }));
     let mut found = BTreeMap::new();
     // Depuis le début puis depuis la fin : les lignes qui suivent la dernière page illisible sont
     // prises aussi.
     for backwards in [false, true] {
         // Une panique n'arrête que ce sens ; ce qui est déjà pris reste.
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            collect(&database, backwards, &mut found);
+            collect(&database, theatre, backwards, &mut found);
         }));
     }
-    // La fermeture relit le fichier, et panique sur les mêmes pages.
-    let _ = catch_unwind(AssertUnwindSafe(|| drop(database)));
+    close_unwritten(database);
+    if let Ok(Err(refusal)) = identity {
+        unless_damaged(path, theatre, node, refusal)?;
+    }
     Ok(found.into_values().collect())
 }
 
+/// Ferme la base sans que `redb` y écrive : sa validation de fermeture relit des pages abîmées,
+/// et y panique parfois deux fois, ce qui arrête le processus. `redb` la saute quand la base est
+/// lâchée pendant le déroulement d'une panique, lancée ici sans message.
+fn close_unwritten(database: Database) {
+    // Sans déroulement, la panique lancée ci-dessous arrêterait le processus.
+    if cfg!(panic = "abort") {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(move || {
+        let _closed = database;
+        resume_unwind(Box::new(()));
+    }));
+}
+
+/// Passe outre `refusal`, opposé par la lecture sans contrôle, si le journal est abîmé.
+///
+/// Une identité lue et différente de la nôtre, ou une base sans nos tables, reste un refus. Ce qui
+/// ne se lit pas est jugé par une ouverture avec contrôle.
+fn unless_damaged(
+    path: &Path,
+    theatre: &str,
+    node: PublicKey,
+    refusal: RedbOpenError,
+) -> Result<(), RedbOpenError> {
+    use RedbOpenError as E;
+    match refusal {
+        _ if refusal.is_damaged() => Ok(()),
+        E::AlreadyOpen
+        | E::Io(_)
+        | E::NotAJournal
+        | E::UnsupportedSchema { .. }
+        | E::OtherTheatre { .. }
+        | E::OtherNode { .. } => Err(refusal),
+        _ => {
+            let verdict = catch_unwind(AssertUnwindSafe(|| {
+                RedbStore::examine(path, theatre, node).map(drop)
+            }));
+            match verdict {
+                Ok(Err(error)) if error.is_damaged() => Ok(()),
+                Err(_) => Ok(()),
+                Ok(_) => Err(refusal),
+            }
+        }
+    }
+}
+
 /// Lit les lignes dans un sens, jusqu'à la première que `redb` ne sait pas rendre.
-fn collect(database: &Database, backwards: bool, found: &mut BTreeMap<u64, VerifiedOp>) {
+fn collect(
+    database: &Database,
+    theatre: &str,
+    backwards: bool,
+    found: &mut BTreeMap<u64, VerifiedOp>,
+) {
     let Ok(read) = database.begin_read() else {
         return;
     };
@@ -103,7 +158,7 @@ fn collect(database: &Database, backwards: bool, found: &mut BTreeMap<u64, Verif
         };
         let arrival = crate::Arrival(number.value());
         if let Ok(op) = admit(arrival, bytes) {
-            if is_registry(op.op()) {
+            if is_registry(op.op()) && op.op().id().theatre() == theatre {
                 found.insert(arrival.0, op);
             }
         }
@@ -134,10 +189,7 @@ pub(crate) fn replace(
     node: PublicKey,
 ) -> Result<ResetReport, RedbOpenError> {
     let ops = salvage(path, theatre, node)?;
-    let new = files::beside(path, ".new");
-    files::discard(&new)?;
-    let database = Database::create(&new).map_err(redb::Error::from)?;
-    initialise(&database, theatre, node)?;
+    let (new, database) = blank_beside(path, theatre, node)?;
     let mut store = RedbStore::load(database, theatre, node)?;
     let mut recovered = 0_usize;
     for op in ops {

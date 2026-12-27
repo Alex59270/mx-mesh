@@ -774,18 +774,20 @@ restent `enabled: false` par défaut).
   l'hôte au redémarrage.
 - **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
   `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
-  théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal. Un fichier
-  dont la marque `redb` est détruite ne se distingue pas d'un fichier étranger : compté abîmé.
+  théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal.
+  `is_damaged()` vrai ne promet pas que la remise à zéro l'accepte. Un fichier dont la marque
+  `redb` est détruite ne se distingue pas d'un fichier étranger : compté abîmé.
   Un fichier présent mais de 0 octet est abîmé aussi (`RedbOpenError::Empty`) : ne créez pas
   d'avance un fichier vide à la place du journal.
   `open` ne remet jamais à zéro de lui-même.
 - **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
   l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
-  à la signature valide, et un `ResetReport` dont l'affichage est l'avertissement à transmettre :
-  **joindre un voisin avant d'écrire**. Rien n'est interdit ensuite, mais une révocation non
-  reprise est oubliée jusqu'au rattrapage (`docs/LIMITES.md` L-33). Ne l'appelez pas
+  de `theatre` à la signature valide, et un `ResetReport` dont l'affichage est l'avertissement à
+  transmettre : **joindre un voisin avant d'écrire**. Rien n'est interdit ensuite, mais une
+  révocation non reprise est oubliée jusqu'au rattrapage (`docs/LIMITES.md` L-33). Ne l'appelez pas
   automatiquement après un échec d'`open`. Ne compilez pas avec `panic = "abort"` : `redb` peut
-  paniquer en lisant le fichier abîmé, et la remise à zéro retient cette panique.
+  paniquer en lisant le fichier abîmé, et la remise à zéro retient cette panique. Le support doit
+  porter des liens physiques : sur FAT ou exFAT, la remise à zéro échoue sans rien remplacer.
 - **Fichiers du journal** : `path`, `path.lock` (verrou) et, le temps d'une création ou d'une
   remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
   journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ».

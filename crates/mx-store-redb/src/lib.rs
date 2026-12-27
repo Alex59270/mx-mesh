@@ -9,7 +9,7 @@ mod reset;
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mx_core::{
     Attestation, DataClass, EntityName, Envelope, Hlc, OpId, Operation, ParentPrefix, Priority,
@@ -99,9 +99,14 @@ impl RedbStore {
     /// équivoque chez les pairs. Rien n'est interdit ensuite.
     ///
     /// `Ok` ne dit pas que toutes les opérations `_mx` ont été reprises, ni que le journal était
-    /// abîmé : un journal sain est aussi remis à zéro. Si le fichier est vide ou que `redb` ne
-    /// l'ouvre pas, aucune n'est reprise. Si ses métadonnées sont illisibles, ni le théâtre ni le
-    /// nœud ne sont contrôlés.
+    /// abîmé : un journal sain est aussi remis à zéro. Seules les `_mx` dont le nom porte
+    /// `theatre` sont reprises. Si le fichier est vide ou que `redb` ne l'ouvre pas, aucune ne
+    /// l'est. Si ses métadonnées sont illisibles, ni le théâtre ni le nœud du fichier ne sont
+    /// contrôlés.
+    ///
+    /// La remise à zéro retient les paniques de `redb` sur des pages abîmées : sous
+    /// `panic = "abort"`, elles arrêtent le processus. Elle exige un système de fichiers à liens
+    /// physiques : sur FAT ou exFAT, elle échoue sans rien remplacer.
     ///
     /// # Errors
     ///
@@ -127,13 +132,20 @@ impl RedbStore {
         theatre: &str,
         node: PublicKey,
     ) -> Result<Self, RedbOpenError> {
-        let gate = Gate::new(files::journal(path)?);
-        let mut store = Self::load(gate.database(true)?, theatre, node)?;
+        let (gate, mut store) = Self::examine(path, theatre, node)?;
         gate.release()
             .map_err(|error| redb::Error::from(redb::StorageError::from(error)))?;
         files::sync_parent(path)?;
         store.lock = Some(lock);
         Ok(store)
+    }
+
+    /// Lit le journal comme une ouverture, sans rien écrire : le fichier ne change qu'au
+    /// relâchement du support rendu. Ce qui est refusé ici est ce que `open` refuse.
+    fn examine(path: &Path, theatre: &str, node: PublicKey) -> Result<(Gate, Self), RedbOpenError> {
+        let gate = Gate::new(files::journal(path)?);
+        let store = Self::load(gate.database(true)?, theatre, node)?;
+        Ok((gate, store))
     }
 
     fn load(database: Database, theatre: &str, node: PublicKey) -> Result<Self, RedbOpenError> {
@@ -199,12 +211,22 @@ impl RedbStore {
 fn create(path: &Path, theatre: &str, node: PublicKey) -> Result<(), RedbOpenError> {
     // Avant d'écrire : un dossier qui ne se force pas ne reçoit rien.
     files::sync_parent(path)?;
+    let (new, database) = blank_beside(path, theatre, node)?;
+    drop(database);
+    install(&new, path)
+}
+
+/// Journal vide préparé à côté de `path`, à mettre en place par [`install`].
+fn blank_beside(
+    path: &Path,
+    theatre: &str,
+    node: PublicKey,
+) -> Result<(PathBuf, Database), RedbOpenError> {
     let new = files::beside(path, ".new");
     files::discard(&new)?;
     let database = Database::create(&new).map_err(redb::Error::from)?;
     initialise(&database, theatre, node)?;
-    drop(database);
-    install(&new, path)
+    Ok((new, database))
 }
 
 /// Met `new` à la place de `path`, avec les droits du fichier remplacé.
@@ -547,6 +569,7 @@ mod tests {
         let arrival = Arrival(1);
         let damaged = [
             E::NotRedb,
+            E::Truncated,
             E::Metadata,
             E::Checksum { arrival },
             E::Decode {

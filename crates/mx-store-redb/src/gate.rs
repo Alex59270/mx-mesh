@@ -19,7 +19,7 @@ enum Change {
 
 #[derive(Debug)]
 struct Shared {
-    file: FileBackend,
+    file: Box<dyn StorageBackend>,
     /// `None` une fois le fichier accepté : les appels vont droit au fichier.
     held: Mutex<Option<Vec<Change>>>,
 }
@@ -47,8 +47,12 @@ fn overlay(out: &mut [u8], offset: u64, data: &[u8], at: u64) {
 
 impl Gate {
     pub(crate) fn new(file: File) -> Self {
+        Self::over(Box::new(FileBackend::new(file)))
+    }
+
+    fn over(file: Box<dyn StorageBackend>) -> Self {
         Self(Arc::new(Shared {
-            file: FileBackend::new(file),
+            file,
             held: Mutex::new(Some(Vec::new())),
         }))
     }
@@ -181,9 +185,53 @@ impl StorageBackend for Gate {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use redb::backends::InMemoryBackend;
 
     use super::*;
+
+    /// Support qui compte les synchronisations reçues.
+    #[derive(Debug)]
+    struct Counting {
+        inner: InMemoryBackend,
+        syncs: Arc<AtomicUsize>,
+    }
+
+    impl StorageBackend for Counting {
+        fn len(&self) -> Result<u64, BackendError> {
+            self.inner.len()
+        }
+        fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+            self.inner.read(offset, out)
+        }
+        fn set_len(&self, len: u64) -> Result<(), BackendError> {
+            self.inner.set_len(len)
+        }
+        fn sync_data(&self) -> Result<(), BackendError> {
+            self.syncs.fetch_add(1, Ordering::Relaxed);
+            self.inner.sync_data()
+        }
+        fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+            self.inner.write(offset, data)
+        }
+    }
+
+    #[test]
+    fn every_held_sync_is_replayed_at_release() {
+        let syncs = Arc::new(AtomicUsize::new(0));
+        let gate = Gate::over(Box::new(Counting {
+            inner: InMemoryBackend::new(),
+            syncs: syncs.clone(),
+        }));
+        gate.set_len(1).expect("taille");
+        gate.sync_data().expect("synchronisation");
+        gate.write(0, &[1]).expect("écriture");
+        gate.sync_data().expect("synchronisation");
+        assert_eq!(syncs.load(Ordering::Relaxed), 0);
+        gate.release().expect("rejeu");
+        assert_eq!(syncs.load(Ordering::Relaxed), 2);
+    }
 
     fn read(gate: &Gate, offset: u64, length: usize) -> Result<Vec<u8>, BackendError> {
         let mut out = vec![0xEE; length];
@@ -193,9 +241,7 @@ mod tests {
 
     #[test]
     fn writes_are_seen_at_once_and_reach_the_file_only_once_released() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("gate-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("mx-gate-{}", std::process::id()));
         std::fs::write(&path, [1, 2, 3, 4, 5, 6]).expect("fichier");
         let file = File::options()
             .read(true)

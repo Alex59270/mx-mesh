@@ -392,3 +392,97 @@ fn the_lock_beside_the_journal_keeps_opening_and_reset_out() {
     assert!(matches!(try_open(&path), Err(RedbOpenError::AlreadyOpen)));
     assert_refused(&path, |e| matches!(e, RedbOpenError::AlreadyOpen));
 }
+
+/// Le registre refuse de se construire sur une opération d'un autre théâtre : la reprendre
+/// laisserait un journal inutilisable.
+#[test]
+fn only_registry_operations_of_the_requested_theatre_are_taken_back() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let ours = registry(1);
+    let theirs = verified("/t2/_mx/state/key/0000000000000002", 2);
+    written(&path, &[theirs.clone(), ours.clone()]);
+    set_metadata(&path, b"schema", &[0; 2]);
+
+    let (store, report) = reset(&path).expect("remise à zéro");
+
+    assert_eq!(report.recovered, 1);
+    assert!(holds(&store, &ours) && !holds(&store, &theirs));
+}
+
+/// Rien de ce qui tient à l'accès n'est un dégât : ni `open` ni `reset` ne touchent au fichier.
+#[test]
+fn an_unreachable_journal_is_neither_damaged_nor_reset() {
+    let refusals = |path: &Path| {
+        [try_open(path).map(drop), reset(path).map(drop)].map(|refused| refused.expect_err("refus"))
+    };
+    let scratch = Scratch::new();
+
+    let directory = scratch.path();
+    std::fs::create_dir(&directory).expect("dossier");
+    for refused in refusals(&directory) {
+        assert!(!refused.is_damaged(), "{refused:?}");
+    }
+    assert!(directory.is_dir() && !preserved(&directory, 1).exists());
+
+    let held = scratch.path();
+    std::fs::write(&held, b"abime").expect("fichier");
+    let mut name = held.as_os_str().to_owned();
+    name.push(".lock");
+    let lock = std::fs::File::create(name).expect("verrou");
+    lock.try_lock().expect("verrou");
+    for refused in refusals(&held) {
+        assert!(matches!(refused, RedbOpenError::AlreadyOpen), "{refused:?}");
+        assert!(!refused.is_damaged());
+    }
+    assert_eq!(bytes(&held), b"abime");
+    assert!(!preserved(&held, 1).exists());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let forbidden = scratch.path();
+        std::fs::write(&forbidden, b"abime").expect("fichier");
+        let mode = |mode| {
+            std::fs::set_permissions(&forbidden, std::fs::Permissions::from_mode(mode))
+                .expect("droits");
+        };
+        mode(0);
+        // Sans effet pour l'administrateur.
+        if std::fs::File::open(&forbidden).is_err() {
+            for refused in refusals(&forbidden) {
+                assert!(
+                    matches!(
+                        refused,
+                        RedbOpenError::Io(std::io::ErrorKind::PermissionDenied)
+                    ),
+                    "{refused:?}"
+                );
+                assert!(!refused.is_damaged());
+            }
+            mode(0o600);
+            assert_eq!(bytes(&forbidden), b"abime");
+            assert!(!preserved(&forbidden, 1).exists());
+        }
+        mode(0o600);
+    }
+}
+
+/// Sur ces octets, `redb` panique deux fois en fermant la base lue sans contrôle, ce qui arrête
+/// le processus.
+#[test]
+fn closing_a_damaged_base_never_stops_the_process() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let ops: Vec<_> = (1..=8).map(registry).collect();
+    written(&path, &ops);
+    let image = bytes(&path);
+    for at in 36_864..36_880 {
+        let mut damaged = image.clone();
+        damaged[at] ^= 16;
+        std::fs::write(&path, &damaged).expect("écriture");
+        let (store, report) = reset(&path).expect("remise à zéro");
+        drop(store);
+        std::fs::remove_file(report.preserved).expect("retrait");
+    }
+}
