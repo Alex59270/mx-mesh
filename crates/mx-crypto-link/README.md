@@ -62,10 +62,10 @@ compris. La clé X25519 du lien est attestée par la clé du nœud, sans expirat
 volée, l'identité est à révoquer.
 
 `snow` 0.10.3 n'efface aucune des clés qu'il garde : clé X25519 de longue durée, clé éphémère,
-clé de chaînage, clés de transport. `NoiseIdentity::new` et chaque poignée de main laissent en
-mémoire une copie de la clé X25519 de longue durée. La feature `zeroize` d'`aes-gcm` efface le
-programme de clés AES et la clé GHASH que `snow` fait reconstruire à chaque chiffrement ou
-déchiffrement, pas la clé de 32 o qu'il conserve.
+clé de chaînage, clés de transport. `NoiseIdentity::new`, chaque poignée de main et chaque réponse
+dont l'attestation est refusée laissent en mémoire une copie de la clé X25519 de longue durée. La
+feature `zeroize` d'`aes-gcm` efface le programme de clés AES et la clé GHASH que `snow` fait
+reconstruire à chaque chiffrement ou déchiffrement, pas la clé de 32 o qu'il conserve.
 
 Vecteurs de référence : `python crates/mx-crypto-link/vecteurs/aead_psk.py` et
 `python crates/mx-crypto-link/vecteurs/noise_xx.py`.

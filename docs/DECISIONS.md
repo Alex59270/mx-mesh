@@ -5616,7 +5616,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-226 : poignée de main et trame du mode `noise`
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#472`) ; complète D-134, D-197 et
-  D-198
+  D-198 ; modifiée le 2026-12-27, choix de l'utilisateur, `#472`
 - **Contexte** : D-134 et D-197 fixent `Noise_XX_25519_AESGCM_SHA256`, l'attestation de 96 o et le
   compteur explicite, mais ni l'en-tête des trames, ni le contenu exact de l'attestation, ni ce qui
   se passe quand les deux nœuds commencent ensemble ou qu'un message se perd.
@@ -5632,13 +5632,16 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     `NodeId` l'emporte. Sinon, une demande nouvelle remplace la poignée en attente, une fois
     celle-ci assez ancienne. Une demande identique reçoit la même réponse. Toute poignée inachevée
     expire ;
+  - **réponse refusée** : un message 2 à l'attestation refusée est ignoré, et la demande et ses
+    renvois attendent toujours la vraie réponse : une pause après ce refus laissait un tiers
+    empêcher l'ouverture du lien. L'aléa de la demande est gardé jusqu'à la réponse valide,
+    l'abandon ou le remplacement ;
   - **ouverture** : `LinkUp` seulement quand le voisin a prouvé qu'il a les clés. Le répondeur ouvre
     au troisième message valide et répond par une trame de données vide ; l'initiateur ouvre à la
     première trame authentifiée. Une trame vide n'est jamais remise au moteur.
 - **Réglages** : hors format, propres à chaque nœud, modifiables après des essais radio. Renvoi
   après 500 ms, doublé jusqu'à 30 s ; abandon après 8 envois ; remplacement d'une demande en attente
-  après 2 s ; pause de 30 s chez l'initiateur seul, après un message 2 refusé ; une confirmation
-  répétée au plus toutes les 500 ms.
+  après 2 s ; une confirmation répétée au plus toutes les 500 ms.
 - **Alternatives écartées** : type non authentifié (un futur type sous les mêmes clés pourrait être
   confondu) ; signature seule, 64 o (amende D-134, diagnostic moins clair) ; identités hors de la
   poignée de main ; rôles fixes (un nœud redémarré attendrait l'autre) ; `LinkUp` dès le dernier
@@ -5647,7 +5650,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   l'identité. En `Noise_XX`, le répondeur envoie sa clé et son attestation avant d'avoir authentifié
   l'initiateur. L'hôte fournit un aléa qui ne se répète jamais, redémarrage compris. `snow` 0.10.3
   n'efface aucune des clés qu'il garde (clé X25519 de longue durée, clé éphémère, clé de chaînage,
-  clés de transport) : `NoiseIdentity::new` et chaque poignée de main laissent en mémoire une copie
-  de la clé X25519 de longue durée. La feature `zeroize` d'`aes-gcm` efface le programme de clés AES
-  et la clé GHASH reconstruits à chaque chiffrement ou déchiffrement, pas la clé de 32 o que `snow`
-  conserve.
+  clés de transport) : `NoiseIdentity::new`, chaque poignée de main et chaque message 2 refusé
+  laissent en mémoire une copie de la clé X25519 de longue durée. La feature `zeroize` d'`aes-gcm`
+  efface le programme de clés AES et la clé GHASH reconstruits à chaque chiffrement ou
+  déchiffrement, pas la clé de 32 o que `snow` conserve.

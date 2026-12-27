@@ -33,8 +33,7 @@ pub struct HandshakeTiming {
     /// Attente avant le premier renvoi, doublée à chaque renvoi. Nulle, chaque appel de
     /// [`Handshake::poll`] renvoie.
     pub first_retry: DelayMillis,
-    /// Attente la plus longue entre deux renvois, et délai sans demande de notre part après le
-    /// refus de l'attestation d'un deuxième message.
+    /// Attente la plus longue entre deux renvois.
     pub max_retry: DelayMillis,
     /// Envois d'un même message au plus, le premier compris : la poignée de main est ensuite
     /// abandonnée.
@@ -110,9 +109,15 @@ struct Established {
     third: Option<(Vec<u8>, Millis)>,
 }
 
+/// Les 32 octets d'aléa d'une poignée de main, sur le tas : la déplacer ne les copie pas.
+type Draw = Box<Zeroizing<[u8; 32]>>;
+
 enum Step {
-    /// Notre demande est partie.
-    Offered(Box<HandshakeState>),
+    /// Notre demande est partie. `draw` permet d'en reconstruire l'état après une réponse refusée.
+    Offered {
+        state: Box<HandshakeState>,
+        draw: Draw,
+    },
     /// Nous avons répondu à la demande `request`.
     Answered {
         state: Box<HandshakeState>,
@@ -161,9 +166,6 @@ pub struct Handshake<E> {
     neighbor: NodeId,
     timing: HandshakeTiming,
     entropy: E,
-    /// Dernier refus de l'attestation d'un deuxième message : aucune demande de notre part
-    /// pendant l'attente la plus longue qui le suit.
-    refused_at: Option<Millis>,
     pending: Option<Pending>,
     established: Option<Established>,
 }
@@ -213,7 +215,6 @@ impl<E: Entropy> Handshake<E> {
             neighbor,
             timing,
             entropy,
-            refused_at: None,
             pending: None,
             established: None,
         }
@@ -233,6 +234,15 @@ impl<E: Entropy> Handshake<E> {
     pub(crate) fn unconfirmed(&self) -> Option<SessionId> {
         match &self.pending.as_ref()?.step {
             Step::Completed { session, .. } => Some(session.id),
+            _ => None,
+        }
+    }
+
+    /// L'aléa gardé pour la demande en attente.
+    #[cfg(test)]
+    pub(crate) fn kept_draw(&self) -> Option<[u8; 32]> {
+        match &self.pending.as_ref()?.step {
+            Step::Offered { draw, .. } => Some(***draw),
             _ => None,
         }
     }
@@ -270,16 +280,28 @@ impl<E: Entropy> Handshake<E> {
         }
     }
 
+    fn draw(&mut self) -> Result<Draw, HandshakeError> {
+        let mut draw = Box::new(Zeroizing::new([0; 32]));
+        self.entropy.fill(draw.as_mut_slice())?;
+        Ok(draw)
+    }
+
     fn start(
-        &mut self,
+        &self,
         initiator: NodeId,
         responder: NodeId,
+        draw: &Draw,
     ) -> Result<Box<HandshakeState>, HandshakeError> {
-        let mut ephemeral = Zeroizing::new([0; 32]);
-        self.entropy.fill(ephemeral.as_mut_slice())?;
         self.identity
-            .start(initiator, responder, ephemeral)
+            .start(initiator, responder, Zeroizing::clone(draw))
             .ok_or(HandshakeError::Internal)
+    }
+
+    /// Notre demande et son état de départ : le même `draw` rend les mêmes octets.
+    fn offer(&self, draw: Draw) -> Result<(Step, Vec<u8>), HandshakeError> {
+        let mut state = self.start(self.identity.node(), self.neighbor, &draw)?;
+        let message = write(&mut state, MESSAGE_1, &[], MESSAGE_1_LEN)?;
+        Ok((Step::Offered { state, draw }, message))
     }
 
     fn wait(&mut self, now: Millis, step: Step, message: Vec<u8>) -> Vec<Action> {
@@ -296,9 +318,8 @@ impl<E: Entropy> Handshake<E> {
     }
 
     /// Renvoie le message en attente quand son délai est écoulé, abandonne la poignée de main
-    /// à bout d'envois, et en ouvre une quand il n'y a ni session de lien ni attente, sauf
-    /// pendant [`HandshakeTiming::max_retry`] après le refus de l'attestation d'un deuxième
-    /// message. `now` est un temps monotone.
+    /// à bout d'envois, et en ouvre une quand il n'y a ni session de lien ni attente. `now` est un
+    /// temps monotone.
     ///
     /// # Errors
     /// [`HandshakeError::Entropy`] si l'hôte ne donne pas d'aléa pour une nouvelle demande : une
@@ -318,15 +339,12 @@ impl<E: Entropy> Handshake<E> {
             }
             self.pending = None;
         }
-        let held = self
-            .refused_at
-            .is_some_and(|at| within(now, at, self.timing.max_retry));
-        if self.established.is_some() || held {
+        if self.established.is_some() {
             return Ok(Vec::new());
         }
-        let mut state = self.start(self.identity.node(), self.neighbor)?;
-        let message = write(&mut state, MESSAGE_1, &[], MESSAGE_1_LEN)?;
-        Ok(self.wait(now, Step::Offered(state), message))
+        let draw = self.draw()?;
+        let (step, message) = self.offer(draw)?;
+        Ok(self.wait(now, step, message))
     }
 
     /// Traite un message reçu du voisin.
@@ -337,9 +355,10 @@ impl<E: Entropy> Handshake<E> {
     /// [`HandshakeTiming::first_retry`], et sinon rend une liste vide.
     ///
     /// # Errors
-    /// Une erreur ne change rien, sauf [`HandshakeError::Attestation`], qui abandonne la poignée
-    /// de main en attente sans toucher à la session de lien établie ; sur un deuxième message,
-    /// elle retarde aussi notre prochaine demande.
+    /// Une erreur ne change rien, sauf [`HandshakeError::Attestation`] sur un troisième message,
+    /// qui abandonne la poignée de main en attente sans toucher à la session de lien établie. Sur
+    /// un deuxième message, ce refus laisse notre demande et ses renvois en attente de la vraie
+    /// réponse.
     /// [`HandshakeError::Length`] et [`HandshakeError::UnknownType`] pour un message mal formé ;
     /// [`HandshakeError::Unexpected`] si aucune poignée de main ne l'attend ;
     /// [`HandshakeError::Unreadable`] s'il ne se déchiffre pas : altéré, d'un voisin qui n'a pas
@@ -378,7 +397,7 @@ impl<E: Entropy> Handshake<E> {
                 Step::Answered { request: seen, .. } if seen == request => {
                     return Ok(vec![Action::Send(pending.sending.message.clone())]);
                 }
-                Step::Offered(_) => {
+                Step::Offered { .. } => {
                     if self.identity.node().0 <= self.neighbor.0 {
                         return Err(HandshakeError::OursPrevails);
                     }
@@ -390,7 +409,8 @@ impl<E: Entropy> Handshake<E> {
                 }
             }
         }
-        let mut state = self.start(self.neighbor, self.identity.node())?;
+        let draw = self.draw()?;
+        let mut state = self.start(self.neighbor, self.identity.node(), &draw)?;
         state
             .read_message(noise, &mut [])
             .map_err(|_| HandshakeError::Unreadable)?;
@@ -422,9 +442,9 @@ impl<E: Entropy> Handshake<E> {
                 return Ok(vec![Action::Send(sending.message.clone())]);
             }
         }
-        let offered = |pending: &mut Pending| matches!(pending.step, Step::Offered(_));
+        let offered = |pending: &mut Pending| matches!(pending.step, Step::Offered { .. });
         let Some(Pending {
-            step: Step::Offered(mut state),
+            step: Step::Offered { mut state, draw },
             sending,
         }) = self.pending.take_if(offered)
         else {
@@ -432,12 +452,16 @@ impl<E: Entropy> Handshake<E> {
         };
         let mut attestation = [0; LINK_ATTESTATION_LEN];
         if state.read_message(noise, &mut attestation).is_err() {
-            let step = Step::Offered(state);
+            let step = Step::Offered { state, draw };
             self.pending = Some(Pending { step, sending });
             return Err(HandshakeError::Unreadable);
         }
-        self.verify(&state, &attestation)
-            .inspect_err(|_| self.refused_at = Some(now))?;
+        if let Err(refused) = self.verify(&state, &attestation) {
+            // `snow` a avancé en lisant la réponse et ne revient pas en arrière.
+            let (step, _) = self.offer(draw)?;
+            self.pending = Some(Pending { step, sending });
+            return Err(refused);
+        }
         let message = write(
             &mut state,
             MESSAGE_3,
@@ -494,8 +518,7 @@ impl<E: Entropy> Handshake<E> {
         Ok(vec![Action::Established(id), Action::Confirm])
     }
 
-    /// La clé X25519 reçue doit être attestée par le voisin configuré. L'appelant a déjà retiré
-    /// la poignée de main : un refus l'abandonne.
+    /// La clé X25519 reçue doit être attestée par le voisin configuré.
     fn verify(
         &self,
         state: &HandshakeState,

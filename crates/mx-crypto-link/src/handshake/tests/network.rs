@@ -20,6 +20,16 @@ enum Wire {
     Confirm(SessionId),
 }
 
+/// Réponses à attestation refusée adressées à un nœud qui demande.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Forging {
+    Never,
+    /// Une à chaque nœud, à sa première demande.
+    Once,
+    /// Une à chaque demande émise, et une autre en même temps que chaque vraie réponse.
+    Always,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Start {
     /// Le nœud d'indice donné demande ; l'autre n'est pas sollicité avant de l'avoir entendu.
@@ -39,6 +49,13 @@ struct Network {
     /// est refusée au troisième message.
     refused_exchanges: bool,
     refusals: usize,
+    forging: Forging,
+    /// Les réponses refusées arrivent avant les vrais messages du même instant, ou après.
+    forged_first: bool,
+    forged: Vec<(usize, Wire)>,
+    /// Dernière demande émise par chaque nœud.
+    requests: [Option<Vec<u8>>; 2],
+    forgeries: [usize; 2],
 }
 
 impl Network {
@@ -58,6 +75,11 @@ impl Network {
             sessions: BTreeSet::new(),
             refused_exchanges: false,
             refusals: 0,
+            forging: Forging::Never,
+            forged_first: false,
+            forged: Vec::new(),
+            requests: [None, None],
+            forgeries: [0, 0],
         }
     }
 
@@ -73,12 +95,43 @@ impl Network {
                     continue;
                 }
             };
+            if let Wire::Message(message) = &wire {
+                self.forge(from, message);
+            }
             let rank = self.sent;
             self.sent += 1;
             if !lost(rank) {
                 self.in_flight.push((1 - from, wire));
             }
         }
+    }
+
+    /// Ce qu'un tiers sans la clé du voisin met en vol quand `from` émet `message`. Ces réponses
+    /// ne comptent pas parmi les transmissions des nœuds.
+    fn forge(&mut self, from: usize, message: &[u8]) {
+        let victim = match message.first() {
+            Some(&super::super::MESSAGE_1) => {
+                self.requests[from] = Some(message.to_vec());
+                from
+            }
+            Some(&super::super::MESSAGE_2) if self.forging == Forging::Always => 1 - from,
+            _ => return,
+        };
+        let wanted = match self.forging {
+            Forging::Never => false,
+            Forging::Once => self.forgeries[victim] == 0,
+            Forging::Always => true,
+        };
+        let Some(request) = self.requests[victim].as_ref().filter(|_| wanted) else {
+            return;
+        };
+        let seeds = [SEED_A, SEED_B];
+        let mut other = side(seeds[1 - victim], seeds[victim]);
+        other.identity = faulty_identities(seeds[1 - victim]).remove(0).0;
+        other.entropy.next = 0x90_u8.wrapping_add(u8::try_from(self.sent % 64).unwrap());
+        let answer = sent(other.receive(Millis(self.now), request).unwrap());
+        self.forgeries[victim] += 1;
+        self.forged.push((victim, Wire::Message(answer)));
     }
 
     /// Les nœuds qui écartent la demande, la leur l'emportant ou la poignée en attente étant
@@ -106,7 +159,11 @@ impl Network {
             self.refused_exchange(0);
             self.refused_exchange(1);
         }
-        for (to, wire) in core::mem::take(&mut self.in_flight) {
+        let mut arriving = core::mem::take(&mut self.in_flight);
+        let forged = core::mem::take(&mut self.forged);
+        let at = if self.forged_first { 0 } else { arriving.len() };
+        arriving.splice(at..at, forged);
+        for (to, wire) in arriving {
             self.delivered += 1;
             self.awake[to] = true;
             let node = &mut self.nodes[to];
@@ -154,6 +211,17 @@ impl Network {
             assert_eq!(self.nodes[1].session(), Some(agreed));
         }
         agreed
+    }
+
+    /// L'instant de la session commune, si elle vient au plus tard à `deadline`.
+    fn agreed_by(&mut self, deadline: u64, lost: &mut impl FnMut(usize) -> bool) -> Option<u64> {
+        while self.agreed().is_none() {
+            if self.now > deadline {
+                return None;
+            }
+            self.tick(lost);
+        }
+        Some(self.now - TICK)
     }
 
     fn restart(&mut self, node: usize, entropy: u8) {
@@ -264,5 +332,76 @@ fn a_restart_while_the_third_message_is_unconfirmed_blocks_nothing() {
         assert!(network.nodes[0].unconfirmed().is_some());
         network.restart(node, 0x80);
         network.settle(&mut lost);
+    }
+}
+
+/// Les quatre façons de glisser des réponses refusées parmi les vrais messages.
+const FORGED: [(Forging, bool); 4] = [
+    (Forging::Once, true),
+    (Forging::Once, false),
+    (Forging::Always, true),
+    (Forging::Always, false),
+];
+
+/// Avec les mêmes pertes, des réponses refusées ne changent ni l'instant de la session commune ni
+/// le nombre de transmissions des nœuds.
+fn assert_forged_answers_change_nothing<L: FnMut(usize) -> bool>(
+    start: Start,
+    losses: impl Fn() -> L,
+    context: &str,
+) {
+    let mut quiet = Network::new(start);
+    let at = quiet.agreed_by(LIMIT, &mut losses()).unwrap();
+    for (forging, first) in FORGED {
+        let mut network = Network::new(start);
+        network.forging = forging;
+        network.forged_first = first;
+        let context = alloc::format!("{context}, {start:?}, {forging:?}, avant : {first}");
+        assert_eq!(network.agreed_by(at, &mut losses()), Some(at), "{context}");
+        assert_eq!(network.sent, quiet.sent, "{context}");
+        assert!(network.forgeries != [0, 0], "{context}");
+    }
+}
+
+#[test]
+fn refused_answers_do_not_delay_the_session() {
+    for start in STARTS {
+        let mut quiet = Network::new(start);
+        assert!(quiet.agreed_by(500, &mut |_| false).is_some(), "{start:?}");
+        assert_forged_answers_change_nothing(start, || |_| false, "sans perte");
+    }
+}
+
+#[test]
+fn refused_answers_to_both_nodes_leave_a_common_session() {
+    let mut network = Network::new(Start::Both);
+    network.forging = Forging::Always;
+    assert!(network.agreed_by(1_000, &mut |_| false).is_some());
+    assert!(network.forgeries.iter().all(|&count| count > 0));
+}
+
+#[test]
+fn refused_answers_with_one_lost_transmission_change_nothing() {
+    for start in STARTS {
+        for lost_rank in 0..6 {
+            assert_forged_answers_change_nothing(
+                start,
+                || move |rank| rank == lost_rank,
+                &alloc::format!("rang {lost_rank}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn refused_answers_at_thirty_percent_loss_change_nothing() {
+    for seed in 0..8 {
+        for start in STARTS {
+            assert_forged_answers_change_nothing(
+                start,
+                || thirty_percent(seed),
+                &alloc::format!("graine {seed}"),
+            );
+        }
     }
 }

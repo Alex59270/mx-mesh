@@ -33,8 +33,8 @@ pub struct EntropyError;
 /// Clé privée X25519 de longue durée, dédiée aux liens.
 ///
 /// Cette valeur est effacée à la destruction, pas la copie de l'appelant ni celles que fait
-/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`] et chaque poignée de main laissent en
-/// mémoire une copie de cette clé.
+/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`], chaque poignée de main et chaque
+/// réponse dont l'attestation est refusée laissent en mémoire une copie de cette clé.
 #[derive(Clone)]
 pub struct LinkKey(Zeroizing<[u8; 32]>);
 

@@ -333,31 +333,62 @@ fn faulty_identities(seed: u8) -> Vec<(NoiseIdentity, LinkAttestationError)> {
 }
 
 #[test]
-fn a_responder_with_a_refused_attestation_opens_nothing_then_a_true_one_succeeds() {
+fn a_refused_answer_opens_nothing_and_the_true_answer_is_still_awaited() {
     for (faulty, expected) in faulty_identities(SEED_B) {
         let (mut a, mut b) = pair();
         b.identity = faulty;
         let message1 = sent(a.poll(Millis(0)).unwrap());
-        let message2 = sent(b.receive(Millis(0), &message1).unwrap());
-        assert_eq!(
-            a.receive(Millis(10), &message2),
-            Err(HandshakeError::Attestation(expected))
-        );
-        assert_eq!((a.session(), a.unconfirmed()), (None, None));
-        assert_eq!(
-            a.receive(Millis(11), &message2),
-            Err(HandshakeError::Unexpected)
-        );
-        assert_eq!(a.poll(Millis(30_009)).unwrap(), Vec::new());
+        let refused = sent(b.receive(Millis(0), &message1).unwrap());
+        for now in [10, 11] {
+            assert_eq!(
+                a.receive(Millis(now), &refused),
+                Err(HandshakeError::Attestation(expected))
+            );
+            assert_eq!((a.session(), a.unconfirmed()), (None, None));
+        }
+        assert_eq!(a.poll(Millis(12)).unwrap(), Vec::new());
 
-        b.identity = identity(SEED_B);
-        let message1 = sent(a.poll(Millis(30_010)).unwrap());
-        let message2 = sent(b.receive(Millis(30_010), &message1).unwrap());
-        let message3 = sent(a.receive(Millis(30_010), &message2).unwrap());
-        b.receive(Millis(30_010), &message3).unwrap();
+        let mut b = side(SEED_B, SEED_A);
+        let message2 = sent(b.receive(Millis(20), &message1).unwrap());
+        let message3 = sent(a.receive(Millis(20), &message2).unwrap());
+        b.receive(Millis(20), &message3).unwrap();
         assert!(a.peer_confirmed().is_some());
         assert_eq!(a.session(), b.session());
     }
+}
+
+/// La réponse, à l'attestation refusée, qu'un nœud d'identité `SEED_B` ferait à `request`.
+fn refused_answer(faulty: &NoiseIdentity, draw: u8, request: &[u8]) -> Vec<u8> {
+    let mut other = side(SEED_B, SEED_A);
+    other.identity = faulty.clone();
+    other.entropy.next = draw;
+    sent(other.receive(Millis(0), request).unwrap())
+}
+
+#[test]
+fn many_refused_answers_change_neither_the_request_nor_its_resends() {
+    let (faulty, expected) = faulty_identities(SEED_B).remove(0);
+    let (mut a, mut b) = pair();
+    let message1 = sent(a.poll(Millis(0)).unwrap());
+    let drawn = a.entropy.next;
+    for draw in 0..=u8::MAX {
+        let refused = refused_answer(&faulty, draw, &message1);
+        assert_eq!(
+            a.receive(Millis(1), &refused),
+            Err(HandshakeError::Attestation(expected)),
+            "{draw}"
+        );
+    }
+    assert_eq!(a.entropy.next, drawn);
+    assert_resends(&mut a, 0, &message1);
+    assert_eq!(a.entropy.next, drawn);
+
+    let late = Millis(EXPIRY - 1);
+    let message2 = sent(b.receive(late, &message1).unwrap());
+    let message3 = sent(a.receive(late, &message2).unwrap());
+    b.receive(late, &message3).unwrap();
+    assert!(a.peer_confirmed().is_some());
+    assert_eq!(a.session(), b.session());
 }
 
 #[test]
@@ -377,7 +408,7 @@ fn an_initiator_with_a_refused_attestation_opens_nothing_then_a_true_one_succeed
             b.receive(Millis(11), &message3),
             Err(HandshakeError::Unexpected)
         );
-        // Aucune attente après un troisième message refusé.
+        // La demande suivante part sans attendre.
         assert_eq!(sent(b.poll(Millis(11)).unwrap())[0], 1);
 
         let mut a = side(SEED_A, SEED_B);
@@ -454,6 +485,34 @@ fn the_only_randomness_is_the_one_the_host_gives() {
     };
     assert_eq!(message1(9), message1(9));
     assert_ne!(message1(9), message1(10));
+}
+
+#[test]
+fn the_draw_of_a_request_is_kept_only_while_it_awaits_an_answer() {
+    let (mut a, mut b) = pair();
+    let message1 = sent(a.poll(Millis(0)).unwrap());
+    let first = a.kept_draw().unwrap();
+    let message2 = sent(b.receive(Millis(0), &message1).unwrap());
+    assert_eq!(b.kept_draw(), None);
+    sent(a.receive(Millis(0), &message2).unwrap());
+    assert_eq!(a.kept_draw(), None);
+
+    // Abandon à bout d'envois : la demande suivante a son propre tirage.
+    let (mut a, _, message1) = before_message(0);
+    assert_resends(&mut a, 0, &message1);
+    a.entropy.failing = true;
+    assert!(a.poll(Millis(EXPIRY)).is_err());
+    assert_eq!(a.kept_draw(), None);
+    a.entropy.failing = false;
+    let fresh = sent(a.poll(Millis(EXPIRY)).unwrap());
+    assert_ne!(fresh, message1);
+    assert_ne!(a.kept_draw().unwrap(), first);
+
+    // Remplacement par la demande du voisin.
+    let (mut a, _, _, from_b) = both_offering();
+    assert!(a.kept_draw().is_some());
+    sent(a.receive(Millis(1), &from_b).unwrap());
+    assert_eq!(a.kept_draw(), None);
 }
 
 /// Les deux nœuds émettent leur demande ; rend `(a, b, demande de a, demande de b)`.
