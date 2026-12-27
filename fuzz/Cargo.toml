@@ -118,3 +118,10 @@ path = "fuzz_targets/cot_content.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "cot_stream"
+path = "fuzz_targets/cot_stream.rs"
+test = false
+doc = false
+bench = false
