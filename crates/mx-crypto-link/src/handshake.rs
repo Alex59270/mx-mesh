@@ -33,7 +33,7 @@ pub struct DelayMillis(pub u64);
 #[non_exhaustive]
 pub struct HandshakeTiming {
     /// Attente avant le premier renvoi, doublée à chaque renvoi. Nulle, chaque appel de
-    /// [`Handshake::poll`] renvoie.
+    /// [`Handshake::poll`] renvoie, sauf après un abandon (voir `max_retry`).
     pub first_retry: DelayMillis,
     /// Attente la plus longue entre deux renvois. Après un abandon et jusqu'à la session de lien
     /// suivante, c'est l'attente dès le premier renvoi.
@@ -149,7 +149,8 @@ struct Sending {
 ///
 /// Elle ne garde rien d'une demande reçue : sa réponse se recalcule d'un secret local et de la
 /// demande. Ce secret ouvre au plus une session de lien, et il est remplacé avec elle. Une
-/// session de lien établie n'est remplacée que par une poignée de main menée à son terme.
+/// session de lien établie n'est remplacée que par une poignée de main menée à son terme, et
+/// n'est fermée que dans le cas de [`Action::Closed`].
 ///
 /// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée
 /// par une trame de données : les trames de données ne sont pas encore écrites (`#472`), donc ce
@@ -398,10 +399,11 @@ impl<E: Entropy> Handshake<E> {
     /// Une erreur ne change ni la session de lien ni la poignée de main en attente.
     /// [`HandshakeError::Length`] et [`HandshakeError::UnknownType`] pour un message mal formé ;
     /// [`HandshakeError::Unexpected`] si aucune poignée de main ne l'attend, ou pour un troisième
-    /// message tant que le nœud n'a ni répondu à une demande ni vu la sienne confirmée ; [`HandshakeError::Unreadable`] s'il ne se
-    /// déchiffre pas : altéré, d'un voisin qui n'a pas la même idée des deux identités, réponse
-    /// tardive à une demande abandonnée, ou troisième message répondant à une réponse faite sous
-    /// un secret remplacé ; [`HandshakeError::Attestation`] pour une attestation refusée ;
+    /// message tant que le nœud n'a ni répondu à une demande ni vu la sienne confirmée ;
+    /// [`HandshakeError::Unreadable`] s'il ne se déchiffre pas : altéré, d'un voisin qui n'a pas
+    /// la même idée des deux identités, réponse tardive à une demande abandonnée, ou troisième
+    /// message répondant à une réponse faite sous un secret remplacé ;
+    /// [`HandshakeError::Attestation`] pour une attestation refusée ;
     /// [`HandshakeError::OursPrevails`] pour une demande écartée ; [`HandshakeError::Entropy`] si
     /// l'hôte ne donne pas d'aléa. [`HandshakeError::Internal`] ne se produit pas.
     pub fn receive(&mut self, now: Millis, bytes: &[u8]) -> Result<Vec<Action>, HandshakeError> {
