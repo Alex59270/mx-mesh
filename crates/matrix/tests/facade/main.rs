@@ -5,4 +5,5 @@ mod common;
 mod node;
 mod pas;
 mod rafale;
+mod restart;
 mod shutdown;

@@ -1,0 +1,57 @@
+use mx_core::{CodecError, PublicKey};
+use mx_ports::StoreError;
+
+use crate::{Arrival, SchemaVersion};
+
+/// Journal refusé par [`RedbStore::open`](crate::RedbStore::open) : aucun `Store` n'est rendu.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RedbOpenError {
+    #[error("journal déjà ouvert")]
+    AlreadyOpen,
+    /// `redb` ne reconnaît pas le contenu du fichier.
+    #[error("le fichier n'est pas un fichier redb")]
+    NotRedb,
+    #[error("accès au fichier impossible : {0}")]
+    Io(std::io::ErrorKind),
+    #[error("redb : {0}")]
+    Redb(#[source] Box<redb::Error>),
+    /// Fichier `redb` qui porte des tables sans être un journal de `mx`.
+    #[error("le fichier redb n'est pas un journal mx")]
+    NotAJournal,
+    #[error("métadonnées du journal absentes ou mal formées")]
+    Metadata,
+    #[error("version de journal inconnue : {found:?}")]
+    UnsupportedSchema { found: SchemaVersion },
+    /// `found` : octets du théâtre lus dans le fichier.
+    #[error("journal d'un autre théâtre : {found:?}")]
+    OtherTheatre { found: Vec<u8> },
+    #[error("journal d'un autre nœud : {found:?}")]
+    OtherNode { found: PublicKey },
+    #[error("ligne {arrival:?} illisible : {source}")]
+    Decode {
+        arrival: Arrival,
+        source: CodecError,
+    },
+    #[error("ligne {arrival:?} non vérifiée : {source}")]
+    Verify {
+        arrival: Arrival,
+        source: mx_crypto::OpenError,
+    },
+    #[error("numéros d'arrivée épuisés")]
+    ArrivalExhausted,
+    #[error("index en mémoire : {0}")]
+    Index(#[from] StoreError),
+}
+
+impl From<redb::Error> for RedbOpenError {
+    fn from(error: redb::Error) -> Self {
+        match error {
+            redb::Error::DatabaseAlreadyOpen => Self::AlreadyOpen,
+            // `redb` rapporte ainsi un fichier dont l'en-tête n'est pas le sien.
+            redb::Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidData => Self::NotRedb,
+            redb::Error::Io(io) => Self::Io(io.kind()),
+            other => Self::Redb(Box::new(other)),
+        }
+    }
+}
