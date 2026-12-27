@@ -149,7 +149,7 @@ pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<Str
         }
         for (finding, place) in calls::forbidden(krate, &member.root, &member.sources, core)? {
             let what = match finding {
-                Finding::Call => "appel hors de `mx-crypto` et du code de test",
+                Finding::Call => "appel hors de `mx-crypto`, `mx-store-redb` et du code de test",
                 Finding::PathAttribute => "`#[path]` hors du code de test",
                 Finding::IncludeMacro => "`include!` hors du code de test",
                 Finding::UncheckedTarget => "source de cible hors des fichiers contrôlés :",

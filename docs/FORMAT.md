@@ -353,7 +353,7 @@ ordre, mêmes preuves d'inclusion.
 
 ## 6. Vérification
 
-Rien n'est stocké ni relayé avant d'avoir été vérifié.
+Une opération reçue n'est ni stockée ni relayée avant d'avoir été vérifiée.
 
 ### 6.1 Forme 0 (et 3 après reconstruction)
 

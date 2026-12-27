@@ -38,8 +38,10 @@ que mx fait, ce qui est reporté.
   défaut si un intégrateur l'exige (D-157).
 - **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos et
   intégrité du `Store` local acceptés en v1 comme responsabilité de l'hôte (D-157, D-179, L-17 ;
-  CRC32/CRC64 contre la corruption matérielle seulement, sans re-vérification Ed25519 au démarrage
-  sur MCU ; un pair distant re-vérifie toujours à la réception).
+  un pair distant re-vérifie toujours à la réception). `mx-store-redb` détecte une ligne abîmée par
+  son CRC-32 et revérifie à l'ouverture les seules signatures `_mx` (D-217). Restent non détectés
+  une fausse valeur hors `_mx` écrite avec une somme juste, une suppression et une ancienne copie du
+  fichier.
 
 ## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135, D-175)
 
@@ -164,8 +166,8 @@ que mx fait, ce qui est reporté.
   vérifier la signature (L-10). Côté processus, un hook `PreToolUse` en échec ou un mot
   reconstruit par le shell échappe au filet brut de `guard-hook` (L-11, L-12).
 - **Parade retenue.** Dans ce dépôt, `xtask check-deps` interdit mécaniquement tout appel à
-  `assume_verified` hors `mx-crypto` et tests (D-025, D-035) ; côté GitHub, la protection de
-  branche et la porte `code-review` (D-122) doublent les hooks locaux.
+  `assume_verified` hors `mx-crypto`, `mx-store-redb` et tests (D-025, D-035, D-217) ; côté GitHub,
+  la protection de branche et la porte `code-review` (D-122) doublent les hooks locaux.
 - **Reporté.** Documenter la restriction dans `mx-core` rustdoc / réexaminer le scellement si
   `mx-core` est publié séparément sur crates.io (tranche 15).
 - **Statut.** Atténuée mécaniquement dans le dépôt ; vigilance maintenue pour usage externe.
