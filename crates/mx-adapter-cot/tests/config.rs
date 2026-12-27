@@ -4,6 +4,8 @@
 #[path = "common/pki.rs"]
 mod pki;
 
+use std::time::Duration;
+
 use mx_adapter_cot::{ClientIdentity, ConfigError, ConnectionId, CotClientConfig};
 use pki::{pem, Authority, SERVER_NAME};
 
@@ -171,4 +173,15 @@ fn the_crate_has_no_cargo_option_a_user_could_turn_on() {
     for way in ["[features", "optional"] {
         assert!(!manifest.contains(way), "{way}");
     }
+}
+
+#[test]
+fn a_zero_silence_limit_is_refused() {
+    let authorities = Authority::new().cert_pem();
+    let build = || config("tak.test:8089", SERVER_NAME, &authorities, None).expect("base");
+    assert_eq!(
+        build().with_silence_limit(Duration::ZERO).err(),
+        Some(ConfigError::ZeroSilenceLimit)
+    );
+    assert!(build().with_silence_limit(Duration::from_nanos(1)).is_ok());
 }

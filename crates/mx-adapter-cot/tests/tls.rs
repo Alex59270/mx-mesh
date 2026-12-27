@@ -363,3 +363,17 @@ fn an_absent_server_is_reported_and_waited_for() {
     );
     assert_eq!(status.connections, 0);
 }
+
+#[test]
+fn the_silence_limit_of_the_configuration_closes_a_quiet_connection() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let config = client_config(&server.address(), &authority, None)
+        .with_silence_limit(Duration::from_millis(100))
+        .expect("délai");
+    let client = start(config, input());
+    let session = server.accept().expect("négociation");
+    let status = wait_for(&client, |status| status.failures >= 1);
+    assert_eq!(status.last_failure, Some(ClientFailure::Silent));
+    session.wait_closed();
+}

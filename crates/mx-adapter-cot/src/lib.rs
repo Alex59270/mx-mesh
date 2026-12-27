@@ -14,7 +14,12 @@
 //!   y sont données, jamais celles du système. Aucune liste de révocation n'est consultée.
 //! - mTLS facultatif, avec une clé non chiffrée.
 //! - Connexion TCP : 10 s au plus par adresse résolue. Négociation : 10 s au plus au total, à
-//!   une seconde près. Une fois connecté, un serveur muet ne ferme rien.
+//!   une seconde près.
+//! - Une fois connecté, 5 minutes sans rien recevoir
+//!   ([`CotClientConfig::with_silence_limit`]) ferment la connexion : un serveur éteint ou un
+//!   réseau coupé sans fermeture du TCP ne se voient pas autrement. Un serveur en marche mais
+//!   calme subit donc une reconnexion périodique ; les événements qu'il renvoie sont écartés par
+//!   l'ordre des `time`.
 //! - Après un essai raté ou une connexion finie, nouvel essai après 1 s, puis le double à chaque
 //!   fois, 60 s au plus. Seul un événement lisible ramène à 1 s, pas la connexion.
 //! - Chaque connexion a un [`CotStream`] neuf : un événement coupé est jeté. Les événements que

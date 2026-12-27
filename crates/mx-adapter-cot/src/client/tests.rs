@@ -44,6 +44,9 @@ const EVENT: &[u8] = b"<event version=\"2.0\" uid=\"a\" type=\"a-f\" \
     time=\"2023-11-14T22:13:20Z\" stale=\"2023-11-14T23:13:20Z\">\
     <point lat=\"45\" lon=\"5\"/></event>";
 
+/// Un délai de silence qu'aucun de ces tests n'atteint.
+const FAR: Duration = Duration::from_secs(3_600);
+
 /// Ce que donne un essai, en clair : ce chemin n'existe que dans les tests.
 enum Attempt {
     Absent,
@@ -69,7 +72,7 @@ fn play(attempts: Vec<Attempt>) -> (Vec<u64>, ClientStatus) {
         }
     };
     let connection = ConnectionId::new("tak").expect("connexion");
-    run(&shared, connector, &connection, &input(), &timer);
+    run(&shared, connector, &connection, &input(), &timer, FAR);
     let waits = starts
         .windows(2)
         .map(|pair| (pair[1] - pair[0]).as_secs())
@@ -140,7 +143,15 @@ fn a_read_pause_keeps_the_connection_and_a_read_error_ends_it() {
         let connection = ConnectionId::new("tak").expect("connexion");
         let link = Faulty(Some(kind), Cursor::new(EVENT));
         assert_eq!(
-            read(&shared, link, &connection, &input(), &mut Backoff::new()),
+            read(
+                &shared,
+                link,
+                &connection,
+                &input(),
+                &mut Backoff::new(),
+                &FakeTimer::default(),
+                FAR
+            ),
             Some(failure),
             "{kind:?}"
         );
@@ -176,7 +187,7 @@ fn client(
     connector: impl FnMut(&Shared) -> Result<Cursor<Vec<u8>>, ClientFailure> + Send + 'static,
 ) -> CotClient {
     let connection = ConnectionId::new("tak").expect("connexion");
-    CotClient::spawn(connector, connection, input(), FrozenTimer).expect("fil")
+    CotClient::spawn(connector, connection, input(), FrozenTimer, FAR).expect("fil")
 }
 
 /// Le fil possède le connecteur : `alive` n'est rendu que quand il est fini.
@@ -267,7 +278,7 @@ fn a_stop_ends_the_thread_while_the_server_keeps_sending() {
         let _held = &held;
         Ok::<_, ClientFailure>(Endless(0, Instant::now() + LIMIT))
     };
-    let client = CotClient::spawn(connector, connection, input(), FrozenTimer).expect("fil");
+    let client = CotClient::spawn(connector, connection, input(), FrozenTimer, FAR).expect("fil");
     wait_until(|| client.status().events > 1_000);
     assert_stops_and_ends(client, &alive);
 }
@@ -284,3 +295,110 @@ fn a_blocking_operation_that_dies_is_an_error_and_not_an_endless_wait() {
         Err(io::ErrorKind::Other)
     );
 }
+
+/// Une liaison dont chaque lecture dure une seconde et expire, sauf celle de rang `byte`, qui
+/// rend un octet.
+struct Quiet<'a> {
+    timer: &'a FakeTimer,
+    reads: &'a Cell<u64>,
+    byte: Option<u64>,
+}
+
+impl Read for Quiet<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.reads.set(self.reads.get() + 1);
+        assert!(
+            self.reads.get() <= 100,
+            "la liaison muette n'est pas fermée"
+        );
+        self.timer.sleep_read();
+        if self.byte == Some(self.reads.get()) {
+            // Un blanc : aucun événement.
+            buffer[0] = b' ';
+            return Ok(1);
+        }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl FakeTimer {
+    fn sleep_read(&self) {
+        self.0.set(self.0.get() + Duration::from_secs(1));
+    }
+}
+
+#[test]
+fn a_dead_link_ends_at_the_silence_limit_and_is_tried_again() {
+    for limit in [1, 10] {
+        let shared = Shared::default();
+        let timer = FakeTimer::default();
+        let reads = Cell::new(0);
+        let mut starts = Vec::new();
+        let connector = |shared: &Shared| {
+            starts.push(timer.now().as_secs());
+            if starts.len() == 2 {
+                shared.stop.store(true, Ordering::SeqCst);
+            }
+            assert!(starts.len() <= 2, "un essai de trop");
+            Ok(Quiet {
+                timer: &timer,
+                reads: &reads,
+                byte: None,
+            })
+        };
+        let connection = ConnectionId::new("tak").expect("connexion");
+        let silence = Duration::from_secs(limit);
+        run(&shared, connector, &connection, &input(), &timer, silence);
+        // Une lecture de moins et le délai n'est pas atteint ; puis 1 s d'attente.
+        assert_eq!((reads.get(), starts), (limit, vec![0, limit + 1]));
+        let status = *shared.status();
+        assert_eq!(status.failures, 1);
+        assert_eq!(status.last_failure, Some(ClientFailure::Silent));
+    }
+}
+
+#[test]
+fn a_byte_received_just_before_the_limit_starts_the_silence_again() {
+    let timer = FakeTimer::default();
+    let reads = Cell::new(0);
+    let link = Quiet {
+        timer: &timer,
+        reads: &reads,
+        byte: Some(9),
+    };
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let failure = read(
+        &Shared::default(),
+        link,
+        &connection,
+        &input(),
+        &mut Backoff::new(),
+        &timer,
+        Duration::from_secs(10),
+    );
+    assert_eq!(failure, Some(ClientFailure::Silent));
+    assert_eq!(reads.get(), 19);
+}
+
+#[test]
+fn the_silence_limit_is_5_minutes_unless_set() {
+    let authority = rcgen_authority();
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let config = CotClientConfig::new("tak.test:1", "tak.test", &authority, None, connection)
+        .expect("configuration");
+    assert_eq!(config.silence, Duration::from_secs(300));
+    let set = config.with_silence_limit(Duration::from_nanos(1));
+    assert_eq!(set.expect("délai").silence, Duration::from_nanos(1));
+}
+
+/// Le PEM d'une autorité neuve.
+fn rcgen_authority() -> Vec<u8> {
+    pki::Authority::new().cert_pem()
+}
+
+#[expect(
+    dead_code,
+    reason = "certificats partagés avec les tests d'intégration"
+)]
+#[path = "../../tests/common/pki.rs"]
+mod pki;

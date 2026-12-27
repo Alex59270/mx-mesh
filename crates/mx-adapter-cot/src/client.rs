@@ -61,6 +61,9 @@ pub enum ClientFailure {
     /// Avec ou sans `close_notify`.
     #[error("connexion fermée par le serveur")]
     Closed,
+    /// Rien reçu pendant le délai de silence : le client a fermé la connexion.
+    #[error("rien reçu pendant le délai de silence")]
+    Silent,
     #[error("erreur réseau : {0:?}")]
     Io(io::ErrorKind),
     /// Le client a fermé la connexion.
@@ -153,7 +156,7 @@ impl CotClient {
     pub fn start(config: CotClientConfig, input: CotInput) -> io::Result<Self> {
         let connector = tls_connector(config.address, config.server_name, config.tls);
         let timer = SystemTimer(Instant::now());
-        Self::spawn(connector, config.connection, input, timer)
+        Self::spawn(connector, config.connection, input, timer, config.silence)
     }
 
     fn spawn<L: Read>(
@@ -161,12 +164,22 @@ impl CotClient {
         connection: ConnectionId,
         input: CotInput,
         timer: impl Timer + Send + 'static,
+        silence: Duration,
     ) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("mx-cot-client".into())
-            .spawn(move || run(&thread_shared, connector, &connection, &input, &timer))?;
+            .spawn(move || {
+                run(
+                    &thread_shared,
+                    connector,
+                    &connection,
+                    &input,
+                    &timer,
+                    silence,
+                );
+            })?;
         Ok(Self {
             shared,
             thread: Some(thread),
@@ -263,6 +276,7 @@ fn run<L: Read>(
     connection: &ConnectionId,
     input: &CotInput,
     timer: &impl Timer,
+    silence: Duration,
 ) {
     let mut backoff = Backoff::new();
     while !shared.stopping() {
@@ -273,7 +287,15 @@ fn run<L: Read>(
                 status.state = ConnectionState::Connected;
                 status.connections = status.connections.saturating_add(1);
                 drop(status);
-                read(shared, link, connection, input, &mut backoff)
+                read(
+                    shared,
+                    link,
+                    connection,
+                    input,
+                    &mut backoff,
+                    timer,
+                    silence,
+                )
             }
             Err(failure) => Some(failure),
         };
@@ -301,23 +323,34 @@ fn wait(shared: &Shared, timer: &impl Timer, delay: Duration) {
     }
 }
 
-/// Lit une connexion jusqu'à sa fin, avec un [`CotStream`] neuf. `None` : arrêt demandé.
+/// Lit une connexion jusqu'à sa fin, avec un [`CotStream`] neuf, `silence` au plus sans rien
+/// recevoir. `None` : arrêt demandé.
 fn read(
     shared: &Shared,
     mut link: impl Read,
     connection: &ConnectionId,
     input: &CotInput,
     backoff: &mut Backoff,
+    timer: &impl Timer,
+    silence: Duration,
 ) -> Option<ClientFailure> {
     let mut stream = CotStream::new(connection.clone());
     let mut buffer = vec![0; BUFFER];
+    let mut deadline = timer.now().saturating_add(silence);
     while !shared.stopping() {
         let bytes = match link.read(&mut buffer) {
             Ok(0) => return Some(ClientFailure::Closed),
             Ok(read) => buffer.get(..read).unwrap_or_default(),
-            Err(error) if is_pause(&error) => continue,
+            // Une liaison morte ne se voit qu'ainsi : sans fin ni erreur, des pauses sans fin.
+            Err(error) if is_pause(&error) => {
+                if timer.now() >= deadline {
+                    return Some(ClientFailure::Silent);
+                }
+                continue;
+            }
             Err(error) => return Some(failure(&error)),
         };
+        deadline = timer.now().saturating_add(silence);
         for item in stream.push(bytes) {
             match item {
                 Ok(observation) => {

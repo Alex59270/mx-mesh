@@ -2,12 +2,16 @@
 
 use std::num::NonZeroU16;
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 
 use crate::ConnectionId;
+
+/// Délai de silence par défaut.
+const SILENCE: Duration = Duration::from_secs(5 * 60);
 
 /// Certificat et clé du client, en PEM, pour le mTLS.
 #[derive(Clone, Copy)]
@@ -41,6 +45,8 @@ pub enum ConfigError {
     EncryptedKey,
     #[error("clé client absente, illisible ou d'un autre certificat")]
     ClientKey,
+    #[error("délai de silence nul")]
+    ZeroSilenceLimit,
 }
 
 /// Ce qu'il faut pour joindre un serveur CoT. Aucun champ ne permet de se passer de TLS ni de
@@ -50,6 +56,7 @@ pub struct CotClientConfig {
     pub(super) server_name: ServerName<'static>,
     pub(super) tls: Arc<ClientConfig>,
     pub(super) connection: ConnectionId,
+    pub(super) silence: Duration,
 }
 
 impl core::fmt::Debug for CotClientConfig {
@@ -121,7 +128,22 @@ impl CotClientConfig {
             server_name,
             tls: Arc::new(tls),
             connection,
+            silence: SILENCE,
         })
+    }
+
+    /// Change le délai sans rien recevoir au bout duquel le client se reconnecte, 5 minutes par
+    /// défaut. Il ne se désactive pas.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::ZeroSilenceLimit`] si `limit` est nul.
+    pub fn with_silence_limit(mut self, limit: Duration) -> Result<Self, ConfigError> {
+        if limit.is_zero() {
+            return Err(ConfigError::ZeroSilenceLimit);
+        }
+        self.silence = limit;
+        Ok(self)
     }
 }
 
