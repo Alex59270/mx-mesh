@@ -309,6 +309,41 @@ fn frames_of_a_closed_link_are_still_verified_and_then_leave_its_share() {
 }
 
 #[test]
+fn the_share_of_closed_links_leaves_once_none_of_their_frames_wait() {
+    // Rafale de 4, 10 jetons par seconde ; C n'est pas ouvert.
+    let mut engine = engine(4, 10, &[A]);
+    for offset in 1..=4 {
+        assert!(inserted(&deliver(&mut engine, A, frame(offset), 0)));
+    }
+    for offset in 5..=8 {
+        assert!(deferred(&deliver(&mut engine, A, frame(offset), 0)));
+    }
+    // C prend la moitié de la rafale, en dépense un jeton et ne laisse rien en file.
+    assert!(inserted(&deliver(&mut engine, C, frame(10), 1_000)));
+
+    tick(&mut engine, 1_000);
+
+    // Le jeton que C n'a pas pris revient à A : trois de ses quatre trames passent.
+    assert_eq!(waiting(&engine), 1);
+    assert_eq!(due(&engine), Some(1_100));
+}
+
+#[test]
+fn the_share_of_closed_links_stays_while_one_of_their_frames_waits() {
+    let mut engine = engine(4, 10, &[A]);
+    for offset in 1..=2 {
+        assert!(inserted(&deliver(&mut engine, C, frame(offset), 0)));
+    }
+    assert!(deferred(&deliver(&mut engine, C, frame(3), 0)));
+
+    // La trame de C attend encore : A n'a que la moitié de la rafale.
+    for offset in 11..=12 {
+        assert!(inserted(&deliver(&mut engine, A, frame(offset), 1_000)));
+    }
+    assert!(deferred(&deliver(&mut engine, A, frame(13), 1_000)));
+}
+
+#[test]
 fn with_more_links_than_the_burst_each_still_gets_a_token() {
     let mut engine = engine(1, 10, &[A, B, C]);
     tick(&mut engine, 1_000);
