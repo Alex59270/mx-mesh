@@ -158,13 +158,14 @@ fn measure(case: Case, seed: u64) -> Tally {
 
 /// Les graines `0..seeds`, réparties sur plusieurs fils, dans l'ordre des graines.
 fn tallies(case: Case, seeds: u64) -> Vec<Tally> {
-    const THREADS: u64 = 4;
+    const THREADS: usize = 4;
     std::thread::scope(|scope| {
         let threads: Vec<_> = (0..THREADS)
             .map(|first| {
                 scope.spawn(move || {
-                    (first..seeds)
-                        .step_by(4)
+                    (0..seeds)
+                        .skip(first)
+                        .step_by(THREADS)
                         .map(|seed| (seed, measure(case, seed)))
                         .collect::<Vec<_>>()
                 })
@@ -191,7 +192,8 @@ struct Bounds {
     node_bytes: usize,
     /// Octets des deux nœuds, sur tous les essais.
     all_bytes: usize,
-    /// À 30 % de pertes, sur tous les essais ; sans perte il n'y en a aucune.
+    /// À 30 % de pertes, sur tous les essais. Sans perte, ces graines et ce tiers, qui signale
+    /// aux deux nœuds au même instant, n'en donnent aucune ; ce n'est pas vrai de tout tiers.
     closed: usize,
     unread: usize,
 }

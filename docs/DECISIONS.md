@@ -5659,9 +5659,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-228 : le répondeur de la poignée de main ne garde plus d'état
 
-- **Statut** : choix de l'utilisateur (2026-12-27, `#472`) : les règles de la réponse sans état,
-  du doute et de l'ancienne session, la garde de 5 min, les fermetures provoquées acceptées,
-  l'écart d'1 h entre deux tentatives ; amende D-226
+- **Statut** : proposée (2026-12-27, `#472`). Choix déjà faits par l'utilisateur : réponse sans
+  état, session douteuse, doute, ancienne session, garde de 5 min, fermetures provoquées
+  acceptées, écart d'1 h entre deux tentatives, trame tronquée ou inconnue non comptée.
+  Rédaction et mesures à valider. Amende D-226
 - **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
   ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
   prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
@@ -5720,7 +5721,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Prix** :
   - si aucune trame de la session acceptée n'arrive avant l'abandon, parce que le voisin est muet
     ou que ses trames se perdent, une session bonne est fermée puis rouverte. Des réouvertures
-    provoquées par un tiers sans clé peuvent y mener ;
+    provoquées par un tiers sans clé peuvent y mener. Il y faut en général des pertes, pas
+    toujours : sur le lien lent, deux nœuds muets et sans aucune perte, un tiers signalant à des
+    instants au hasard ferme une session bonne sur 6 graines sur 600 d'1 h (0 sur 600 en rapide et
+    LoRa). Coupure maximum observée sans perte : 21,1 s (second essai, 300 cas sur le lien lent).
+    Les séries du dépôt signalent aux deux nœuds au même instant et ne voient pas ce cas ;
   - le répondeur ne renvoyant plus sa réponse, l'ouverture peut être plus lente sous forte perte ;
   - le nœud qui n'a fait que répondre émet aussi sa propre demande ; une seconde session peut
     s'ouvrir avant que les deux nœuds reviennent à une seule, et une trame émise entre-temps
@@ -5733,7 +5738,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   brouillage pendant les tentatives la prolongent. La garde ne règle pas une vraie séparation.
 - **Mesures** (SIMULÉ : simulateur du crate, pertes et retards tirés au sort, fenêtre anti-rejeu
   modélisée, ni radio ni trames chiffrées, temps d'antenne SF7 calculé ; liens rapide, lent
-  (aller-retour 10 s) et type LoRa) :
+  (aller-retour 10 s) et type LoRa ; le rapide avance par pas de 100 ms chez le tiers sans clé,
+  de 10 ms pour la session douteuse. Se rejouent depuis le dépôt (`--ignored`) les séries à
+  2 000 et 4 000 graines avec la règle, la première heure, la moyenne sur 4 h et la garde ; le
+  reste, colonnes « sans cette règle » comprises, vient d'essais non commités) :
   - session douteuse, 50 % de pertes, voisin muet, 2 000 graines par lien rapide et lent :
     sans cette règle, 21 graines sur 4 000 laissent les deux nœuds sur des
     sessions différentes ; avec elle, aucune ;
@@ -5763,33 +5771,46 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     | lent, deux sens 45 s | 12/12 | 12/12 | 13 149/17 448 | 10 526/14 010 | 22,1/29,1 | 17,8/23,3 |
 
   - sur ces premières heures (3 000 h) : 34 trames de données illisibles sur 1 551 085 reçues, 257
-    non émises faute de session, 83 fermetures dont 82 d'une session que le voisin tenait. La plus
-    longue coupure (un nœud au moins sans session) dure 300,5 s ;
+    non émises faute de session, 83 fermetures dont 82 d'une session que le voisin tenait ;
   - même tiers, **moyenne sur 4 h**, 20 graines, qui ne borne ni la première heure ni une durée
     plus longue : 0 à 4,50 réouvertures par heure pour les deux nœuds ; par nœud et par heure,
     0 à 5 227 o et 0 à 8,8 s d'antenne ; voisin éteint (10 h), 1,50 réouverture par heure, 396 o
     et 0,9 s par heure.
     En 2 400 h avec trafic ou silence : 3 trames illisibles sur 1 239 374 reçues, 139 non émises,
-    26 fermetures, toutes d'une session que le voisin tenait, coupure de 212 s au plus ;
-  - coupure quand un tiers choisit comment provoquer les réouvertures, sans autre perte : 0,5 s
-    (rapide), 2,1 s (LoRa), 21 s (lent) ; avec 30 % de pertes en plus, jusqu'à 267 s ;
-  - séparation après une attente portée à 1 h, 12 graines par cas : environ 58 min sans perte
-    (3 462 à 3 514 s), jusqu'à 3 662 s à 30 % de pertes et 7 147 s à 50 %. Sous un brouillage
-    soutenu pendant les tentatives, les nœuds sont encore séparés à la fin de l'essai (48 h) ;
+    26 fermetures, toutes d'une session que le voisin tenait, coupure maximum observée 212,1 s ;
+  - **coupure** (un nœud au moins sans session) sous ce tiers, sur 5 trafics et 3 liens. Maximums
+    observés, **jamais des bornes** ; elle s'allonge avec les pertes :
+
+    | Pertes | Maximum observé | Heures simulées | Depuis le dépôt |
+    |---|---|---|---|
+    | 30 % | 360,6 s | 6 000, silence et « le petit » seuls | 300,5 s (1 500 h, premières heures) |
+    | 50 % | 1 023,7 s | 6 000, silence et « le petit » seuls | 720,7 s (960 h, garde : 60 fermetures, dont 59 d'une session tenue par le voisin) |
+    | 70 % | 2 551,1 s | 1 200 | aucune série |
+
+  - coupure quand un tiers provoque les réouvertures et les pertes qu'il lui faut, sans autre
+    perte : maximum observé 0,5 s (rapide), 2,1 s (LoRa), 21,1 s (lent), 12 essais par lien ;
+    avec 30 % de pertes en plus, 361,8 s (200 essais par lien) ;
+  - séparation après une attente portée à 1 h, 12 graines par cas, maximum observé : 3 579 s sans
+    perte, 3 662 s à 30 % de pertes, 7 147 s à 50 % (le maximum dépend de l'instant de départ : un
+    second essai observe 3 588 s à 30 % et 3 631 s à 50 %). Sous un brouillage soutenu pendant les
+    tentatives, les nœuds sont encore séparés à la fin de l'unique essai de 48 h ;
   - durée de garde de l'ancienne session, trames illisibles sur les séries avec trafic. À 0 et
     30 % de pertes (1 920 h par durée) : 1 867 sans garde, 186 à 10 s, 27 à 30 s, 3 de 60 s à
     10 min. À 50 % (960 h) : 7 228 sans garde, 5 344 à 60 s, 5 090 à 2 min, 4 634 à 4 min,
     4 420 à 5 min, 3 611 à 10 min ;
   - demande faite après un abandon, confirmations perdues pendant 100 à 230 s, une trame toutes
     les 5 s : tant qu'une confirmation arrive avant l'abandon ou que le voisin peut encore
-    douter, jusqu'à 26 trames illisibles par essai avec 2 min de garde, 1 au plus avec 5 min.
-    Sinon la séparation est réelle (jusqu'à 3 210 s mesurées) et la garde n'y change presque
-    rien ;
-  - après un abandon puis des pertes au sort, 400 graines d'1 h, trafic dans un seul sens,
-    trames illisibles à 2 min puis à 5 min : 25 et 11 à 30 % de pertes, 818 et 621 à 50 %,
-    7 455 et 7 980 à 70 %. Dans les deux sens : aucune à 30 et 50 %, 184 et 256 à 70 %.
+    douter, maximum observé par essai 26 trames illisibles avec 2 min de garde et 1 avec 5 min
+    (LoRa, 8 graines par cas) ; 4 avec 5 min sur le lien lent (1 essai par durée). Sinon la
+    séparation est réelle (maximum observé 3 210 s) et la garde n'y change presque rien ;
+  - après un abandon puis des pertes au sort, 400 graines d'1 h par cas, une trame toutes les 5 s,
+    trames illisibles à 2 min puis à 5 min. Tiers signalant au seul demandeur, LoRa, lui seul
+    émetteur : 25 et 11 à 30 % de pertes, 818 et 621 à 50 %, 7 455 et 7 980 à 70 %. Tiers signalant
+    aux deux, un seul émetteur, 3 liens, à 70 % : 16 à 17 % de moins avec 5 min ; sans tiers, une
+    baisse proche du bruit. À 70 %, l'effet dépend donc des conditions.
 - **Alternatives écartées** : plusieurs poignées en attente (les places se remplissent aussi) ; un
   plafond de réponses (il écarte la vraie demande avec les autres) ; fermer la session au doute
   (une seule trame illisible aurait suffi à un tiers sans clé pour la couper ; avec la règle
-  retenue, il faut aussi des pertes) ; un cookie (un échange de plus, et sans effet contre qui
-  entend le canal).
+  retenue, il faut aussi que les trames de la session acceptée manquent jusqu'à l'abandon :
+  pertes, ou voisin muet sur un lien lent aux retards variables) ; un cookie (un échange de plus,
+  et sans effet contre qui entend le canal).

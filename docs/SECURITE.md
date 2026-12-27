@@ -210,17 +210,22 @@ que mx fait, ce qui est reporté.
   seules, ne coupent pas une session établie. Un secret local n'ouvre qu'une session. Une
   réouverture due à des trames illisibles part en gardant la session en place, et ces réouvertures
   s'espacent jusqu'à une par heure et par nœud.
-- **Limites.** Une réouverture provoquée, avec des pertes, peut finir par la fermeture d'une
-  session bonne. Coupure mesurée en simulation : 0,5 à 21 s selon le lien sans autre perte, jusqu'à
-  300 s avec 30 % de pertes. Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher
-  l'ouverture. Sur petite carte, chaque message de poignée de main qui demande un calcul coûte de
-  l'ordre de 100 ms (estimation, aucune carte mesurée), sans plafond par seconde ; un message de
-  taille ou de type faux, une demande écartée ou un message que rien n'attend ne coûtent presque
-  rien. Un tiers peut faire émettre des demandes, en nombre borné ; après une longue attaque, deux
-  tentatives de réouverture peuvent être espacées d'une heure. Ce n'est pas la durée maximale d'une
-  séparation : en simulation, environ 58 min sans perte, jusqu'à 2 h à 50 % de pertes, et au-delà
-  de 48 h sous un brouillage soutenu pendant les tentatives. Un troisième message capturé et
-  jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
+- **Limites.** Une réouverture provoquée peut finir par la fermeture d'une session bonne, si les
+  trames de la session acceptée manquent jusqu'à l'abandon : pertes, ou voisin muet sur un lien lent
+  aux retards variables (sans aucune perte : 6 graines sur 600 d'1 h sur ce lien ; coupure maximum
+  observée sans perte : 21,1 s, sur 300 cas). Coupures en simulation, maximums observés et non des
+  bornes, plus longues avec les pertes : 360,6 s à 30 % (6 000 h simulées), 1 023,7 s à 50 %
+  (6 000 h), 2 551,1 s à 70 % (1 200 h). Quand le tiers provoque aussi les pertes, sans autre
+  perte : 0,5 à 21,1 s selon le lien (12 essais par lien). Sur LoRa, un émetteur hostile proche peut
+  saturer le canal et empêcher l'ouverture. Sur petite carte, chaque message de poignée de main qui
+  demande un calcul coûte de l'ordre de 100 ms (estimation, aucune carte mesurée), sans plafond par
+  seconde ; un message de taille ou de type faux, une demande écartée ou un message que rien
+  n'attend ne coûtent presque rien. Un tiers peut faire émettre des demandes, en nombre borné ;
+  après une longue attaque, deux tentatives de réouverture peuvent être espacées d'une heure. Ce
+  n'est pas la durée maximale d'une séparation. Maximums observés en simulation, 12 graines par
+  cas : 3 579 s sans perte, 7 147 s à 50 % de pertes ; sous un brouillage soutenu pendant les
+  tentatives, les nœuds sont encore séparés à la fin de l'unique essai de 48 h. Un troisième message
+  capturé et jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
 - **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
   revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
   remplacement du secret.
