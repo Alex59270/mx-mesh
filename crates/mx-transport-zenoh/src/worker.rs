@@ -15,6 +15,7 @@ use zenoh::qos::{CongestionControl, Priority, Reliability};
 use zenoh::sample::Locality;
 
 use crate::budget::BatchSize;
+use crate::tls;
 use crate::{Endpoint, LinkConfig, LinkStats, OpenError, Protocol};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -46,7 +47,11 @@ pub(crate) struct Worker {
 
 impl Worker {
     pub(crate) fn start(config: &LinkConfig, batch: BatchSize) -> Result<Self, OpenError> {
-        let zenoh = zenoh_config(config.protocol, config.endpoint, batch)?;
+        let tls = match config.protocol {
+            Protocol::Quic => tls::settings(&config.credentials, config.endpoint)?,
+            Protocol::Udp | Protocol::Tcp => Vec::new(),
+        };
+        let zenoh = zenoh_config(config.protocol, config.endpoint, batch, &tls)?;
         let key = config.key.as_str().to_owned();
         let depth = config.queue_frames.get().min(Semaphore::MAX_PERMITS);
         let (outbound, to_publish) = mpsc::channel(depth);
@@ -156,10 +161,12 @@ fn zenoh_config(
     protocol: Protocol,
     endpoint: Endpoint,
     batch: BatchSize,
+    tls: &[(&'static str, String)],
 ) -> Result<zenoh::Config, OpenError> {
     let scheme = match protocol {
         Protocol::Udp => "udp",
         Protocol::Tcp => "tcp",
+        Protocol::Quic => "quic",
     };
     let (listen, connect) = match endpoint {
         Endpoint::Listen(local) => (format!(r#"["{scheme}/{local}"]"#), "[]".to_owned()),
@@ -184,6 +191,11 @@ fn zenoh_config(
             wait.as_str(),
         ),
     ] {
+        config
+            .insert_json5(key, value)
+            .map_err(|_| OpenError::Session)?;
+    }
+    for (key, value) in tls {
         config
             .insert_json5(key, value)
             .map_err(|_| OpenError::Session)?;
@@ -266,6 +278,7 @@ mod tests {
             Protocol::Udp,
             Endpoint::Listen(local),
             BatchSize(crate::DEFAULT_PAYLOAD.0),
+            &[],
         )
         .expect("réglages");
         for (key, value) in [

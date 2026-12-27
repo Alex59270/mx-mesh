@@ -33,6 +33,7 @@
 
 mod budget;
 mod key;
+mod tls;
 mod worker;
 
 use std::net::SocketAddr;
@@ -44,6 +45,7 @@ use mx_transport_udp::Bucket;
 
 pub use budget::{UdpPayload, DEFAULT_PAYLOAD, MAX_PAYLOAD};
 pub use key::{KeyError, LinkKey, MAX_KEY_LEN};
+pub use tls::{Credential, QuicCredentials};
 pub use mx_transport_udp::{
     BitsPerSecond, BudgetTooSmall, LinkBudget, Mtu, Overhead, ReleasedBytes, MIN_BUDGET,
 };
@@ -59,6 +61,9 @@ pub enum Protocol {
     Udp,
     /// Réémet et livre dans l'ordre : une perte retient les trames qui suivent.
     Tcp,
+    /// Chiffré, avec les certificats de [`LinkConfig::credentials`]. Un seul flux porte les
+    /// trames : il réémet et livre dans l'ordre, comme TCP.
+    Quic,
 }
 
 /// Le bout du lien que tient ce nœud. Un bout écoute, l'autre le joint.
@@ -80,6 +85,8 @@ pub struct LinkConfig {
     pub endpoint: Endpoint,
     /// [`Protocol::Udp`] sans réglage.
     pub protocol: Protocol,
+    /// Lus en QUIC seulement.
+    pub credentials: QuicCredentials,
     pub neighbor: NodeId,
     pub key: LinkKey,
     /// Sans MTU déclaré, la charge UDP est de [`DEFAULT_PAYLOAD`].
@@ -96,6 +103,7 @@ impl LinkConfig {
         Self {
             endpoint,
             protocol: Protocol::default(),
+            credentials: QuicCredentials::default(),
             neighbor,
             key,
             mtu: None,
@@ -127,6 +135,14 @@ pub enum OpenError {
     BudgetTooSmall(#[from] BudgetTooSmall),
     #[error("adresse inutilisable : {0}")]
     UnusableAddress(SocketAddr),
+    #[error("fichier QUIC non fourni : {0:?}")]
+    MissingCredential(Credential),
+    #[error("fichier QUIC inutilisable : {element:?}")]
+    UnreadableCredential {
+        element: Credential,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("le thread ou le runtime de l'adaptateur n'a pas démarré")]
     Runtime(#[source] std::io::Error),
     /// Zenoh n'a pas répondu dans les 15 s.

@@ -1738,6 +1738,7 @@ dependencies = [
  "mx-store-mem",
  "mx-transport-udp",
  "proptest",
+ "rcgen",
  "thiserror",
  "tokio",
  "zenoh",
@@ -3843,6 +3844,7 @@ checksum = "aee895dc8043786b38eee8cfee4a308b2d5bd5c0f0e7f62dd6db2a39be386ca3"
 dependencies = [
  "zenoh-config",
  "zenoh-link-commons",
+ "zenoh-link-quic",
  "zenoh-link-tcp",
  "zenoh-link-udp",
  "zenoh-protocol",
@@ -3884,6 +3886,23 @@ dependencies = [
  "zenoh-result",
  "zenoh-runtime",
  "zenoh-util",
+]
+
+[[package]]
+name = "zenoh-link-quic"
+version = "1.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d0fb7c72e08744fb7189e849bb98413c035ad94d6eaea91724f28ff60996d8d"
+dependencies = [
+ "async-trait",
+ "rustls-webpki",
+ "time",
+ "tracing",
+ "zenoh-core",
+ "zenoh-link-commons",
+ "zenoh-link-quic_datagram",
+ "zenoh-protocol",
+ "zenoh-result",
 ]
 
 [[package]]

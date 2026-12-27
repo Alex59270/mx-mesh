@@ -19,7 +19,7 @@ use mx_engine::{
 use mx_ports::{AllowAll, Destination, EntityUpdate, LocalWrite, Signer, Transport};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
-use mx_transport_zenoh::{BitsPerSecond, Endpoint, LinkConfig, Mtu, Protocol, ZenohTransport};
+use mx_transport_zenoh::{BitsPerSecond, LinkConfig, Mtu, Protocol, ZenohTransport};
 
 type AppResult<T> = Result<T, Box<dyn Error>>;
 
@@ -169,17 +169,13 @@ fn nodes_over(
 ) -> AppResult<(Node, Node)> {
     let address = free_address_for(protocol);
     let [a, b] = SEEDS;
-    let end = |endpoint, neighbor| {
-        let mut config = config(endpoint, identity(neighbor));
-        config.protocol = protocol;
-        config.mtu = mtu;
-        config.rate = rate;
-        config
-    };
-    Ok((
-        Node::open(a, end(Endpoint::Listen(address), b))?,
-        Node::open(b, end(Endpoint::Connect(address), a))?,
-    ))
+    let [mut listening, mut dialing] = ends(protocol, address, address);
+    for (end, neighbor) in [(&mut listening, b), (&mut dialing, a)] {
+        end.neighbor = identity(neighbor);
+        end.mtu = mtu;
+        end.rate = rate;
+    }
+    Ok((Node::open(a, listening)?, Node::open(b, dialing)?))
 }
 
 /// Fait tourner les deux nœuds jusqu'à ce que `to` publie `value`, que `from` réécrit à
@@ -223,6 +219,11 @@ fn syncs_both_ways(protocol: Protocol) -> AppResult<()> {
 #[test]
 fn two_engines_sync_over_tcp() -> AppResult<()> {
     syncs_both_ways(Protocol::Tcp)
+}
+
+#[test]
+fn two_engines_sync_over_quic() -> AppResult<()> {
+    syncs_both_ways(Protocol::Quic)
 }
 
 /// Douze écritures d'un coup, plusieurs fois le crédit par défaut, arrivent toutes.

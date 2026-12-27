@@ -5,6 +5,8 @@
     reason = "chaque binaire de test n'emploie qu'une partie de ce module"
 )]
 
+pub(crate) mod certs;
+
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -36,6 +38,24 @@ pub(crate) fn free_address_for(protocol: Protocol) -> SocketAddr {
 
 pub(crate) fn config(endpoint: Endpoint, neighbor: NodeId) -> LinkConfig {
     LinkConfig::new(endpoint, neighbor, LinkKey::new(KEY).expect("clé"))
+}
+
+/// Réglages des deux bouts d'un lien de `protocol` : celui qui écoute en `address` (voisin `B`),
+/// puis celui qui joint `dial` (voisin `A`).
+pub(crate) fn ends(protocol: Protocol, address: SocketAddr, dial: SocketAddr) -> [LinkConfig; 2] {
+    let mut ends = [
+        config(Endpoint::Listen(address), B),
+        config(Endpoint::Connect(dial), A),
+    ];
+    if protocol == Protocol::Quic {
+        let (listener, dialer) = certs::Authority::new().ends(dial);
+        ends[0].credentials = listener;
+        ends[1].credentials = dialer;
+    }
+    for end in &mut ends {
+        end.protocol = protocol;
+    }
+    ends
 }
 
 pub(crate) fn open(config: LinkConfig) -> ZenohTransport {
