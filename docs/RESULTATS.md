@@ -4874,3 +4874,41 @@ Limites : perte indépendante et non en rafales ; une seule topologie et une seu
 scénario ; les nœuds gardent leur état en mémoire, aucun redémarrage ; la disparition coupe les
 liens et jette les trames en vol, et les voisins en sont avertis (`LinkDown`), ce que mx ne sait pas
 détecter seul (L-20) ; l'équivoque n'est pas jouée.
+
+## Chaîne moteur complète contre `main` (#454, #455, #456, #503, 2026-12-27)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
+d'émulateur, pas de carte.** Avant : `main` à `7a05d0c` ; après : `1bf405d`, la chaîne avec ce
+`main`.
+
+| classe 0 (o) | `7a05d0c` | `1bf405d` | écart |
+|---|---:|---:|---:|
+| Flash avec la vraie signature (`mesure-taille-classe0.sh`, D-207) | 449 320 | 413 984 | −35 336 |
+| marge sous le plafond de 450 000 o | 680 | 36 016 | +35 336 |
+| Flash `12×20`, corpus compris, `CountingSigner` | 461 496 | 425 936 | −35 560 |
+| pic de pile, passe `12×20` | 20 068 | 20 532 | +464 |
+| pic de pile, maximum des 160 cas `profondeur` | non mesuré | 19 716 | |
+| pic de tas, passe `12×20` | 207 868 | 208 508 | +640 |
+| admission (M instr.) | 642,2 | 647,9 | +5,6 |
+| pire `Tick` (M instr.) | 2,61 | 2,67 | +0,05 |
+
+Les deux plafonds de D-194 sont tenus. Les deux premières lignes viennent de deux dossiers de
+construction : la taille varie de quelques centaines d'octets d'un dossier à l'autre (#455). Le banc
+`profondeur` n'existe pas dans `main` ; avant #455, son maximum était de 29 664 o.
+
+**Traces** : `empreinte_traces`, un scénario à la fois (16 scénarios de `crates/mx-sim/scenarios/`
+et `revue-externe/`), rend la même empreinte SHA-256 aux deux commits pour chacun.
+
+```sh
+for sha in 7a05d0c 1bf405d; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
+    bash scripts/mesures-mcu.sh target/mesures/chaine454/$sha
+done
+MX_SHA=1bf405d MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+  bash scripts/mesures-mcu.sh target/mesures/chaine454/1bf405d-prof
+# Dans un arbre extrait à chacun des deux commits :
+sh scripts/mesure-taille-classe0.sh
+for f in crates/mx-sim/scenarios/*.toml crates/mx-sim/scenarios/revue-externe/*.toml; do
+  cargo run -q --release -p mx-sim --example empreinte_traces -- "$f" | sha256sum
+done
+```
