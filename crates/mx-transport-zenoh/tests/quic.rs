@@ -5,6 +5,7 @@ mod common;
 mod relay;
 
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -101,13 +102,16 @@ fn an_expired_certificate_opens_no_session() {
     refused_then_accepted("127.0.0.1", 2001);
 }
 
-/// `open` rend `Ok` : l'autorité n'est lue qu'à la connexion, et son refus reste muet.
+/// `open` ne contrôle que les en-têtes PEM et le type des blocs ; Zenoh n'analyse le certificat de
+/// l'autorité qu'à la connexion, et son refus reste muet.
 #[test]
-fn an_authority_file_without_a_certificate_never_joins_and_says_nothing() {
+fn an_authority_block_that_holds_no_certificate_never_joins_and_says_nothing() {
     let authority = Authority::new();
     let listening = authority.issue("127.0.0.1", 4000);
     let mut wrong = QuicCredentials::default();
-    wrong.authority.clone_from(&listening.private_key);
+    wrong.authority = Some(file(
+        "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n",
+    ));
     let [listening, dialing] = quic_ends(&listening, &wrong);
     let mut listener = open(listening);
     let mut dialer = open(dialing);
@@ -151,7 +155,7 @@ fn a_missing_or_unreadable_file_is_refused_at_open_and_named() {
             "{element:?} : {refused:?}"
         );
         for path in [
-            std::path::PathBuf::from("/nulle/part.pem"),
+            PathBuf::from("/nulle/part.pem"),
             file(""),
             file("pas un PEM, mais assez long pour la recherche du bloc"),
         ] {
@@ -332,4 +336,159 @@ fn a_path_that_is_not_utf_8_is_refused() {
         ),
         "{refused:?}"
     );
+}
+
+/// Copie de `path` dont le nom commence par `prefix`.
+fn renamed(path: &Path, prefix: &str) -> PathBuf {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("nom");
+    let target = path.with_file_name(format!("{prefix}-{name}"));
+    std::fs::copy(path, &target).expect("copie");
+    target
+}
+
+/// Le chemin de `element` dans `credentials`.
+fn path_of(credentials: &mut QuicCredentials, element: Credential) -> &mut Option<PathBuf> {
+    match element {
+        Credential::Certificate => &mut credentials.certificate,
+        Credential::PrivateKey => &mut credentials.private_key,
+        _ => &mut credentials.authority,
+    }
+}
+
+/// Les trois fichiers, et le bout qui les lit : 0 écoute, 1 joint.
+const FILES: [(usize, Credential); 3] = [
+    (0, Credential::Certificate),
+    (0, Credential::PrivateKey),
+    (1, Credential::Authority),
+];
+
+/// Zenoh recopie le chemin dans une liste de réglages, qu'un de ces caractères découpe.
+#[test]
+fn a_path_that_zenoh_would_misread_is_refused_at_open_and_named() {
+    let authority = Authority::new();
+    let complete = [authority.issue("127.0.0.1", 4000), authority.trusted()];
+    // Windows n'admet pas `?` dans un nom de fichier.
+    let marks: &[&str] = if cfg!(windows) { &[";"] } else { &[";", "?"] };
+    for (end, element) in FILES {
+        for mark in marks {
+            let mut links = quic_ends(&complete[0], &complete[1]);
+            let path = path_of(&mut links[end].credentials, element);
+            *path = path.as_deref().map(|path| renamed(path, mark));
+            let refused = ZenohTransport::open(links[end].clone());
+            assert!(
+                matches!(&refused, Err(OpenError::UnreadableCredential { element: got, source })
+                    if *got == element && source.kind() == std::io::ErrorKind::InvalidInput),
+                "{element:?} {mark} : {refused:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn paths_with_spaces_accents_and_other_marks_carry_a_frame() {
+    let authority = Authority::new();
+    let address = free_address_for(Protocol::Quic);
+    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
+    listening.credentials = authority.issue("127.0.0.1", 4000);
+    dialing.credentials = authority.trusted();
+    for (end, element) in FILES {
+        let link = if end == 0 {
+            &mut listening
+        } else {
+            &mut dialing
+        };
+        let path = path_of(&mut link.credentials, element);
+        *path = path
+            .as_deref()
+            .map(|path| renamed(path, "clé de l'été #1=a"));
+    }
+    let mut listener = open(listening);
+    let mut dialer = open(dialing);
+    exchange(&mut dialer, &mut listener, b"aller");
+}
+
+/// Zenoh recopie dans son journal la ligne d'en-tête qu'il ne comprend pas, clé comprise : `open`
+/// refuse le fichier avant. Aucune assertion n'affiche la clé.
+#[test]
+fn a_key_whose_header_is_not_alone_on_its_line_is_refused_at_open() {
+    let authority = Authority::new();
+    let credentials = authority.issue("127.0.0.1", 4000);
+    let path = credentials.private_key.as_deref().expect("clé");
+    let pem = std::fs::read_to_string(path)
+        .expect("lecture")
+        .replace("\r\n", "\n");
+    let body = pem.lines().nth(1).expect("corps");
+    let one_line = pem.trim_end().replace('\n', " ");
+    let (without_end, _) = one_line.split_once(" -----END").expect("fin");
+    for (case, broken) in [
+        one_line.clone(),
+        without_end.to_owned(),
+        pem.replacen('\n', "", 1),
+        // Un bloc entier avant la ligne fautive ne la rachète pas.
+        format!("{pem}{one_line}\n"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut spoiled = credentials.clone();
+        spoiled.private_key = Some(file(broken));
+        let [listening, _] = quic_ends(&spoiled, &authority.trusted());
+        let refused = ZenohTransport::open(listening);
+        assert!(
+            matches!(&refused, Err(OpenError::UnreadableCredential { element, .. })
+                if *element == Credential::PrivateKey),
+            "cas {case}"
+        );
+        let error = refused.expect_err("refus");
+        let cause = std::error::Error::source(&error).expect("cause");
+        assert!(
+            !format!("{error:?} {error} {cause}").contains(body),
+            "cas {case} : l'erreur montre la clé"
+        );
+    }
+}
+
+#[test]
+fn a_file_without_a_block_of_the_expected_type_is_refused_at_open() {
+    let authority = Authority::new();
+    let complete = [authority.issue("127.0.0.1", 4000), authority.trusted()];
+    let [certificate, key] = [&complete[0].certificate, &complete[0].private_key];
+    for (end, element, other) in [
+        (0, Credential::Certificate, key),
+        (0, Credential::PrivateKey, certificate),
+        (1, Credential::Authority, key),
+    ] {
+        let mut links = quic_ends(&complete[0], &complete[1]);
+        path_of(&mut links[end].credentials, element).clone_from(other);
+        let refused = ZenohTransport::open(links[end].clone());
+        assert!(
+            matches!(&refused, Err(OpenError::UnreadableCredential { element: got, .. })
+                if *got == element),
+            "{element:?}"
+        );
+    }
+}
+
+/// Les fichiers de `rcgen`, employés par le reste de ces tests, finissent leurs lignes par `\n`.
+#[test]
+fn files_with_windows_line_endings_carry_a_frame() {
+    let address = free_address_for(Protocol::Quic);
+    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
+    for (end, element) in FILES {
+        let link = if end == 0 {
+            &mut listening
+        } else {
+            &mut dialing
+        };
+        let path = path_of(&mut link.credentials, element);
+        let pem = std::fs::read_to_string(path.as_deref().expect("chemin")).expect("lecture");
+        assert!(!pem.contains('\r'), "{element:?}");
+        *path = Some(file(&pem.replace('\n', "\r\n")));
+    }
+    let mut listener = open(listening);
+    let mut dialer = open(dialing);
+    exchange(&mut dialer, &mut listener, b"aller");
 }

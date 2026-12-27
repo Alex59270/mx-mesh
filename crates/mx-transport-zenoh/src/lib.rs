@@ -191,8 +191,9 @@ impl ZenohTransport {
     /// [`OpenError::UnusableAddress`] pour un port nul ou une adresse à joindre non spécifiée ;
     /// [`OpenError::ZonedAddress`] pour une adresse IPv6 à joindre en QUIC avec une zone ;
     /// [`OpenError::MissingCredential`] ou [`OpenError::UnreadableCredential`] en QUIC, si un
-    /// fichier de [`QuicCredentials`] que ce bout doit fournir manque, est illisible ou ne porte
-    /// aucun bloc PEM ;
+    /// fichier de [`QuicCredentials`] que ce bout doit fournir manque ou est illisible, si son
+    /// chemin n'est pas de l'UTF-8 ou porte `;` ou `?`, ou s'il ne porte pas un en-tête PEM du type
+    /// attendu, chaque en-tête seul et complet sur sa ligne ;
     /// [`OpenError::Runtime`], [`OpenError::Session`] ou [`OpenError::Timeout`] si l'adaptateur
     /// ne démarre pas.
     pub fn open(config: LinkConfig) -> Result<Self, OpenError> {
