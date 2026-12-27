@@ -37,7 +37,7 @@ fn work(entities: usize, ops: usize, order: Order, seed: u64) -> Workload {
 fn recalc_once(config: &EngineConfig, workload: Workload) -> (f64, usize, usize) {
     let mut generator = Generator::new(workload);
     let mut node = scenario::node(*config, &generator);
-    scenario::admit_all(&mut node, &mut generator, scenario::verifs_per_tick(config));
+    scenario::admit_all(&mut node, &mut generator, scenario::bounds_verifs(config));
     let revocation = scenario::revoke_timed(&mut node, generator.revocation());
     let expected = if workload.ops > 1 {
         workload.entities
@@ -106,7 +106,7 @@ fn admission_once(config: &EngineConfig, workload: Workload) -> (Vec<f64>, Vec<f
         frames.push(sealed.frame);
     }
     let count = frames.len();
-    let timings = scenario::admit_timed(&mut node, frames, scenario::verifs_per_tick(config));
+    let timings = scenario::admit_timed(&mut node, frames, scenario::bounds_verifs(config));
     let rate = count as f64 / timings.total.as_secs_f64();
     (
         timings.per_frame.into_iter().map(micros).collect(),
@@ -217,7 +217,7 @@ mod tests {
             ticks.len() >= 10,
             "13 trames en attente par rafale, 3 par Tick"
         );
-        assert_eq!(scenario::verifs_per_tick(&config), Some(3));
+        assert!(scenario::bounds_verifs(&config));
     }
 
     #[test]
@@ -240,8 +240,10 @@ mod tests {
 
     #[test]
     fn without_a_cap_no_tick_is_needed() {
-        let (_, ticks, _, _) =
-            admission_once(&EngineConfig::default(), work(4, 8, Order::RoundRobin, 1));
+        let (_, ticks, _, _) = admission_once(
+            &scenario::baseline_config(),
+            work(4, 8, Order::RoundRobin, 1),
+        );
         assert!(ticks.is_empty());
     }
 }

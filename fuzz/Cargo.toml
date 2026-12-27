@@ -9,12 +9,15 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+mx-adapter-cot = { path = "../crates/mx-adapter-cot" }
 mx-core = { path = "../crates/mx-core" }
 mx-crdt = { path = "../crates/mx-crdt" }
 mx-crypto = { path = "../crates/mx-crypto" }
+mx-custody = { path = "../crates/mx-custody" }
 mx-engine = { path = "../crates/mx-engine" }
 mx-ports = { path = "../crates/mx-ports" }
 mx-registry = { path = "../crates/mx-registry" }
+mx-sched = { path = "../crates/mx-sched" }
 mx-store-mem = { path = "../crates/mx-store-mem" }
 mx-sync = { path = "../crates/mx-sync" }
 
@@ -107,6 +110,34 @@ bench = false
 [[bin]]
 name = "sync_message"
 path = "fuzz_targets/sync_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine_default"
+path = "fuzz_targets/engine_default.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine_class0"
+path = "fuzz_targets/engine_class0.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cot_content"
+path = "fuzz_targets/cot_content.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cot_stream"
+path = "fuzz_targets/cot_stream.rs"
 test = false
 doc = false
 bench = false

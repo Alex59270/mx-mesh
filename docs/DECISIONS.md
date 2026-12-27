@@ -1488,7 +1488,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-063 : adaptateur Cursor-on-Target `mx-adapter-cot` en tranche 9
 
-- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125
+- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125 et D-213
 - **Contexte** : le brief demande un adaptateur XML CoT → opérations `obs`, avec jeux de
   test. Un événement CoT fait souvent plusieurs centaines d'octets, son `uid` admet des
   caractères hors de `[a-z0-9_-]`, et sa péremption (`stale`) donne une date de fin.
@@ -2689,7 +2689,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
 
 - **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9) ;
-  complétée par D-211
+  complétée par D-211, D-213 et D-229
 - **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
   XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
   bidirectionnelle, mais le plugin natif mx ↔ HYDRIS reste à vérifier selon D-061 et Q-2b.
@@ -2886,6 +2886,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   figé pour tous les matériels.
 - **Conséquences** : justifie `#![no_std]` + `alloc` (D-129), l'indexation disque `redb` (T7a)
   et l'ajout d'une cible contrainte dans les futurs benchmarks (`docs/RESULTATS.md`).
+- **Précision (2026-12-27, choix de l'utilisateur, #487)** : chaque part du seau de vérifications
+  peut en contenir au moins une d'avance. La rafale totale du nœud peut donc dépasser celle de sa
+  classe : environ 11 en classe 0 avec 10 voisins (10 liens et la part des liens non ouverts).
 
 ## D-132 : audit `Q-2b` sur `projectqai/hydris@cf304aa` : HYDRIS optionnel (`T9b`/`T14`), CoT prioritaire (`T9a`)
 
@@ -4125,7 +4128,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-178 : relecture croisée multi-modèles permanente et durcissement du parallélisme même-crate
 
 - **Statut** : acceptée (2026-12-22, clôture et `/retro` de la tranche 5b, choix de
-  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ; amendée par D-186
+  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ;
+  amendée par D-186 ; complétée par D-233
 - **Contexte** : l'essai de relecture croisée multi-modèles mené sur la tranche 5b (D-173) a
   couvert 11 PR (`#325`, `#334` à `#338`, `#341`, `#343` à `#346`) et a intercepté de vrais
   défauts critiques avant fusion sur 7 PR sur 11 (logique de protocole, recalcul après révocation
@@ -4413,7 +4417,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-186 : branche d'intégration par chaîne d'issues, relecture allégée, gabarit de PR réduit
 
 - **Statut** : acceptée (2026-12-23, choix de l'utilisateur, allègement de la méthode) ; amende
-  D-109 et D-178 sur le rythme de la relecture ; complète D-122
+  D-109 et D-178 sur le rythme de la relecture ; complète D-122 ; complétée par D-233
 - **Contexte** : une issue coûtait 8 à 10 étapes (annonce, PR, deux relectures, verdict détaillé,
   gabarit de six sections), répétées pour chaque issue d'une chaîne « blocked by ». L'essai D-178
   garde sa valeur : la relecture croisée interceptait de vrais défauts avant fusion.
@@ -5160,6 +5164,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   son lien retarderait les `Flash` des autres) ; plafond en classe 0 seulement.
 - **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) n'a pas de borne
   directe en octets. L'état ajouté compte dans les 450 Ko de D-194.
+- **Précision (2026-12-27, choix de l'utilisateur, #487)** : chaque part du seau de vérifications
+  peut en contenir au moins une d'avance. La rafale totale du nœud peut donc dépasser celle de sa
+  classe : environ 11 en classe 0 avec 10 voisins (10 liens et la part des liens non ouverts).
 
 ## D-203 : réglages de `mx-sync` livrés ensemble, puis comparaison d'un et de deux initiateurs
 
@@ -5283,7 +5290,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-208 : données par lien du moteur en tables triées
 
-- **Statut** : proposée (2026-12-26, `#503`) ; amende D-194
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#503`) ; amende D-194
 - **Contexte** : avec `#404` et `#455` réunies, la marge sous les 450 Ko de D-194 tombe à environ
   1,1 Ko (émulateur, signature calculée). Chaque `BTreeMap<LinkId, _>` de `mx-engine` instancie
   son propre code d'arbre. D-194 avait écarté les « tables plates hybrides », un lot plus large
@@ -5345,7 +5352,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-211 : reprise de la dernière heure CoT après un redémarrage : relue dans l'observation mx
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#181`) ; complète D-125
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#181`) ; complète D-125 ;
+  complétée par D-213
 - **Contexte** : D-125 refuse un événement CoT dont `time` est antérieur ou égal au dernier connu
   pour le même UID, mais seulement pendant la vie du processus. Il restait à choisir d'où vient
   cette référence après un redémarrage.
@@ -5375,6 +5383,46 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
        même s'il est antérieur à T, puis un événement antérieur ou égal à celui-ci est refusé ;
     4. contenu CoT de l'observation illisible : même résultat que le cas 3, sans panique. Un magasin
        illisible, une fois remplacé par un magasin vide, relève des cas 2 et 3.
+
+## D-213 : adaptateur CoT : encodage du contenu, dépendances et garde-fous de la réception
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#528`) ; complète D-063, D-125 et
+  D-211 ; complétée par D-229
+- **Contexte** : D-063 et D-125 fixent les champs du contenu et le PRD `#179` sa borne de 196 o et
+  le nom, sans le détail de l'encodage. Avant de recevoir des événements (`#182`), il restait à
+  fixer les dépendances de l'adaptateur, le sort d'un `time` lointain, l'emploi de TLS et la
+  lecture de la référence de D-211.
+- **Décision** :
+  - **contenu** : tableau CBOR canonique, sans flottant, dans l'ordre version (1), UID (1 à 64
+    octets UTF-8), connexion (32 octets au plus), type (32 octets au plus), `time`, `stale`
+    (millisecondes Unix), latitude, longitude (×10⁷), `hae`, `ce`, `le` (centimètres ; absent =
+    `null` CBOR, choix de l'utilisateur du 2026-12-27, qui remplace la valeur 999999 fixée d'abord
+    par le PRD `#179`). `start` n'est pas conservé. 196 o au plus ; un contenu trop gros est
+    refusé, jamais coupé ;
+  - **« inconnu » de CoT** : pour `hae`, `ce` et `le`, la valeur CoT `9999999.0` se lit comme
+    absente, donc `null` (choix de l'utilisateur du 2026-12-27) ;
+  - **dépendances autorisées de l'adaptateur** : `quick-xml` ; `rustls` avec `ring`, sans les
+    options par défaut ; `rcgen` en test seulement ;
+  - un événement dont `time` dépasse de plus de 10 minutes l'heure de l'adaptateur est refusé ;
+  - TLS est obligatoire hors tests ;
+  - le magasin est lu à la construction de l'adaptateur, avant de le confier au nœud ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : une observation renvoyée par un voisin
+    avec un `time` à plus de 10 minutes dans le futur ne sert pas de référence ; l'UID est traité
+    comme inconnu tant que c'est le cas, jugé à chaque événement, et l'événement normal suivant
+    passe ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : à la borne d'UID suivis, une observation
+    expirée (`stale` <= maintenant) n'occupe plus de place, à la relecture du magasin non plus.
+    Contrepartie : un événement plus ancien mais non expiré du même objet peut alors passer.
+- **Alternatives écartées** : accepter un `time` lointain (il bloquerait l'UID jusqu'à cette
+  date) ; faire republier par le nœud ses observations au premier pas, pour tous les hôtes (la
+  façade ne change pas) ; TCP sans TLS hors des tests ; 999999 pour dire « absent » (5 octets, et
+  une vraie valeur de 9999,99 m impossible à porter).
+- **Conséquences** :
+  - l'encodage est décrit dans la documentation du crate `mx-adapter-cot`, pas dans
+    `docs/FORMAT.md` : aucun octet du format mx ne change ;
+  - le contenu le plus long fait 179 o. Avec un nom de 40 o, une trame de 200 o porte au plus 102 o
+    de contenu, avec l'identifiant court du nom, et 69 o avec le nom complet (mesure :
+    `crates/mx-adapter-cot/tests/frame.rs`).
 
 ## D-214 : journal persistant : index en mémoire, rechargé au démarrage
 
@@ -5563,6 +5611,27 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `Durability::None` ; horloge virtuelle, donc des p99 optimistes de 5 à 15 ms à faible débit ; ni
   moteur, ni signature, ni réseau ; `_mx` supposé traité comme `state`.
 
+## D-229 : adaptateur CoT : présentation facultative au serveur TAK
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213
+- **Contexte** : l'adaptateur n'envoyait rien au serveur. OpenTAKServer 1.8.4 n'envoie ses objets à
+  un client qu'après un premier événement qui porte un nom : mesuré, le client reste connecté sans
+  rien recevoir. `taky` 0.10 n'en a pas besoin.
+- **Décision** :
+  - sur réglage seulement, le client envoie un événement de présentation à chaque connexion, une
+    fois le serveur authentifié. Sans réglage, aucun événement n'est envoyé ;
+  - son type est `t-x-takp-q`, un message de service, et non une unité : mx ne doit pas apparaître
+    sur la carte ;
+  - il porte un nom choisi par l'opérateur, de 1 à 64 octets, qui sert aussi d'UID. Il ne contient
+    ni position réelle, ni donnée de mx ;
+  - la réception et l'arrêt n'attendent jamais cet envoi.
+- **Alternatives écartées** : se présenter comme une unité (visible en 0°, 0°) ; toujours se
+  présenter (le serveur le transmet aux autres clients) ; ne rien envoyer (OpenTAKServer
+  inutilisable).
+- **Conséquences** : les autres clients du serveur peuvent recevoir ce nom ; l'effet sur un vrai
+  ATAK n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur. L'envoi des
+  objets de mx vers TAK reste à faire (D-125).
+
 ## D-230 : remise à zéro : seulement un journal abîmé, et un avertissement qui survit à une coupure
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-216 et D-222
@@ -5590,3 +5659,35 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   confirmation, mais il ne le perd pas. Une seconde remise à zéro avant la confirmation le remplace
   par le sien ; les deux anciens fichiers restent. Un hôte qui ne lit pas la trace ne le voit pas.
   Un chemin donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
+
+## D-233 : un relecteur au moins aussi fort que l'auteur, qui essaie et qui prouve
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-178 et D-186
+- **Contexte** : D-178 demande un modèle distinct de l'auteur, sans dire lequel ; les fiches des
+  relecteurs indiquaient Sonnet, comme celle de `dev-tdd`. Une seconde relecture de `#562`, avec des
+  sondes exécutées, a trouvé deux défauts importants que la première n'avait pas vus (`#588`,
+  `#589`). Une étude publiée indique qu'un relecteur plus faible que l'auteur peut dégrader un code
+  juste ; elle porte sur un petit banc en Python (arXiv 2607.21656).
+- **Décision** :
+  1. **Modèle** : le relecteur est distinct de l'auteur et au moins aussi fort que lui. L'auteur
+     étant Sonnet, les fiches `relecteur-*` passent à Opus. Si l'auteur est lui-même un Opus,
+     l'orchestrateur choisit au lancement un autre modèle de force au moins égale, sinon il demande
+     à l'utilisateur : seule exception, avec un relecteur sans fiche, à l'interdiction de passer un
+     paramètre `model`.
+  2. **Essai ciblé** : sur un sujet important (chaîne sensible qui change du code, réseau, stockage,
+     reprise après panne), au moins un relecteur exécute un essai que les tests de la PR ne font
+     pas, dans une copie jetable. Ailleurs, l'essai est facultatif.
+  3. **Preuve** : tout bloquant ou important porte un essai, une commande, le chemin exact dans le
+     code avec ce qui le fait échouer, ou la règle ou le critère enfreint avec son emplacement.
+     Sans preuve, la remarque est notée « à vérifier » et reste mineure.
+  4. **Indépendance** : l'orchestrateur ne donne au relecteur ni avis ni résultat à croire.
+  5. **Emplacement** : le détail est dans `docs/agents/relecture.md`, que tout relecteur lit.
+- **Alternatives écartées** : ajouter un relecteur de plus (plus cher, gain non mesuré) ; un essai
+  exécuté pour chaque PR, même simple ; faire relire Sonnet par Sonnet (lèverait D-178).
+- **Conséquences** : une relecture avec essai dure plus longtemps. L'orchestrateur mesure le gain
+  au `/retro` qui suit la dixième PR relue ainsi, depuis la ligne « relecture » de chaque verdict :
+  défauts, fausses alertes, tours de correction et coût.
+  Point de départ, du 25 au 27 décembre 2026 : 107 verdicts sur 77 PR, 25 refus sur 23 PR, 9
+  bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
+  trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
+  cher trouve autant de défauts sur nos cas réels.

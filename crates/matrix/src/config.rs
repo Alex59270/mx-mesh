@@ -12,8 +12,9 @@ const UNVERIFIED_WAIT_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 /// `node.identity` est obligatoire à l'assemblage ; `transport.frame_bytes` absent laisse le défaut
 /// du moteur. Une clé ou une table inconnue est une erreur.
 ///
-/// Le nœud garde 64 trames reçues en attente d'un nom d'entité, tous voisins confondus. Au-delà,
-/// une trame est écartée sans signalement et son objet attend la réconciliation périodique.
+/// Le nœud garde 64 trames reçues en attente d'un nom d'entité, tous voisins confondus, et une
+/// par voisin s'il en a plus de 64. Au-delà, une trame est écartée sans signalement et son objet
+/// attend la réconciliation périodique.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeConfig {

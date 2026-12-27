@@ -1,7 +1,10 @@
+use std::collections::VecDeque;
+
 use mx_core::{NodeId, OpId, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    Action, Engine, EngineError, Event, HostTime, LinkId, Output, DEFAULT_SYNC_PERIOD,
+    decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, HostTime,
+    Ingestion, LinkId, Output, DEFAULT_SYNC_PERIOD,
 };
 use mx_ports::{
     Adapter, Destination, Frame, LocalWrite, ReconcileError, Store, StoreError, Transport,
@@ -12,7 +15,18 @@ use mx_store_mem::MemStore;
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
 const WRITES_PER_STEP: usize = 64;
-const FRAMES_PER_STEP: usize = 64;
+/// Trames reçues lues du transport : les ranger ne coûte aucune vérification.
+const READS_PER_STEP: usize = 1_024;
+/// Trames données au moteur à tour de rôle : à un pas de 10 ms, plus que les 10 000 par seconde
+/// du seau.
+const FRAMES_PER_STEP: usize = 128;
+/// Trames données au moteur en plus, quand une file pleine en jetterait sinon. Avec les
+/// précédentes, l'avance de 256 vérifications du moteur.
+const OVERFLOW_PER_STEP: usize = 128;
+/// Premier octet d'une trame composite (`mx_sched::TYPE_COMPOSITE`).
+const COMPOSITE: u8 = 0x02;
+/// Trames qu'un voisin peut avoir en attente.
+const QUEUE_FRAMES: usize = 1_000;
 
 /// Appel refusé ou en échec.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -69,6 +83,20 @@ pub enum Notice {
     RevocationIneffective(PublicKey),
 }
 
+/// Voisin déclaré et les trames reçues de lui que le moteur n'a pas encore.
+#[derive(Debug)]
+struct Neighbor {
+    link: LinkId,
+    id: NodeId,
+    queue: VecDeque<Frame>,
+    /// Octets des trames de `queue`.
+    bytes: usize,
+    /// Éléments pas encore donnés de la trame composite en cours, plus anciens que `queue`.
+    parts: VecDeque<Frame>,
+    /// Le moteur a différé une trame de ce voisin : il n'en reçoit pas d'autre d'ici là.
+    waiting: bool,
+}
+
 /// Nœud assemblé par [`NodeBuilder`](crate::NodeBuilder), piloté par la boucle de l'hôte : aucun
 /// fil d'exécution, aucune lecture d'horloge.
 #[derive(Debug)]
@@ -76,10 +104,15 @@ pub struct Node<A, T, S = MemStore> {
     engine: NodeEngine<S>,
     adapter: A,
     transport: T,
-    neighbors: Vec<(LinkId, NodeId)>,
+    neighbors: Vec<Neighbor>,
     opened: bool,
-    /// Le dernier `step` s'est arrêté à une de ses bornes.
+    /// Le prochain `step` a de quoi faire tout de suite : une borne atteinte, ou une trame en file
+    /// que le moteur peut recevoir.
     backlog: bool,
+    /// Index du voisin servi en premier : les files sont vidées à tour de rôle.
+    turn: usize,
+    /// Plafond en octets de la file d'un voisin.
+    queue_bytes: usize,
     /// Heure murale du dernier appel daté.
     last: Option<UnixMillis>,
     stopped: Option<Stop>,
@@ -95,21 +128,52 @@ fn storage_failure(error: &EngineError) -> Option<&StoreError> {
     }
 }
 
+/// Trames simples d'une composite ; rien pour une autre trame, ou une composite illisible, que le
+/// moteur refusera telle quelle.
+fn split(frame: &Frame) -> VecDeque<Frame> {
+    if frame.bytes.first() != Some(&COMPOSITE) {
+        return VecDeque::new();
+    }
+    let Ok(FrameBody::Composite(items)) = decode_frame(frame) else {
+        return VecDeque::new();
+    };
+    items
+        .iter()
+        .map(|item| encode_frame_body(item, usize::MAX))
+        .collect::<Result<_, _>>()
+        .unwrap_or_default()
+}
+
 impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     pub(crate) fn new(
         engine: NodeEngine<S>,
         adapter: A,
         transport: T,
         neighbors: Vec<NodeId>,
+        frame_bytes: usize,
         notices: Vec<Notice>,
     ) -> Self {
+        let neighbors = (0..)
+            .map(LinkId)
+            .zip(neighbors)
+            .map(|(link, id)| Neighbor {
+                link,
+                id,
+                queue: VecDeque::new(),
+                bytes: 0,
+                parts: VecDeque::new(),
+                waiting: false,
+            })
+            .collect();
         Self {
             engine,
             adapter,
             transport,
-            neighbors: (0..).map(LinkId).zip(neighbors).collect(),
+            neighbors,
             opened: false,
             backlog: false,
+            turn: 0,
+            queue_bytes: frame_bytes.saturating_mul(QUEUE_FRAMES),
             last: None,
             stopped: None,
             notices,
@@ -117,8 +181,24 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     }
 
     /// Fait tout ce qui est prêt à `now` puis rend la main : au premier appel, ouvre un lien par
-    /// voisin ; puis au plus 64 écritures de l'adaptateur, au plus 64 trames reçues, puis les
-    /// échéances. Les publications vont à l'adaptateur, les trames au transport. Ce que
+    /// voisin ; puis au plus 64 écritures de l'adaptateur, au plus 1 024 trames lues du
+    /// transport, au plus 128 trames données au moteur (256 quand une file pleine allait en
+    /// jeter), et les échéances. Les publications vont à l'adaptateur, les trames au transport.
+    ///
+    /// Chaque trame lue est rangée dans la file de son voisin, et les files sont données au moteur
+    /// à tour de rôle, chacune dans son ordre d'arrivée. Quand le moteur diffère une trame, la
+    /// part de vérifications du lien étant vide, ce voisin n'est plus servi et sa file se remplit.
+    /// Les voisins ainsi en attente reprennent ensemble, après l'échéance qui a traité toutes les
+    /// trames différées : chacun attend aussi les autres. Les éléments d'une trame
+    /// composite vont au moteur un à un, et comptent ensemble pour une trame.
+    ///
+    /// Une file garde au plus 1 000 trames, et au plus 1 000 fois le budget de trame de la
+    /// configuration en octets. Au-delà, ses plus anciennes trames vont au moteur s'il peut les
+    /// recevoir, sinon elles sont jetées ; une trame plus grosse que le plafond d'octets l'est
+    /// seule. Rien ne signale une trame jetée. Les éléments d'une composite entamée, 7 au plus par
+    /// voisin, sont hors de ces plafonds.
+    ///
+    /// Les écritures et les échéances ne sont pas retenues. Ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal est rendu une fois, en
     /// tête, par le premier `step` réussi, par [`shutdown`](Self::shutdown) s'il est appelé avant
     /// tout `step`, ou dans [`NodeError::Storage`] si le stockage échoue avant.
@@ -132,16 +212,18 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// [`NodeError::Stopped`] après [`shutdown`](Self::shutdown). [`NodeError::Storage`] si le
     /// stockage échoue : le nœud s'arrête à cet échec, sans autre écriture, trame ni échéance, et
     /// tout appel suivant rend la même cause. Ce qui n'a pas été retiré de l'adaptateur ou du
-    /// transport y reste. Rien de ce qui a échoué n'est émis ni publié, mais le journal peut en
-    /// avoir enregistré une partie ; ce qui a été émis ou publié plus tôt dans le même `step`
-    /// l'était. [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture de lien,
-    /// une trame ou l'échéance : le nœud continue, et les notifications déjà recueillies sont
-    /// rendues par le prochain `step` ou `shutdown` réussi.
+    /// transport y reste ; les trames déjà lues et pas encore traitées ne le seront pas. Rien de
+    /// ce qui a échoué n'est émis ni publié, mais le journal peut en avoir enregistré une partie ;
+    /// ce qui a été émis ou publié plus tôt dans le même `step` l'était. [`NodeError::Engine`] si
+    /// le moteur échoue autrement sur une ouverture de lien, une trame ou l'échéance : le nœud
+    /// continue, et les notifications déjà recueillies sont rendues par le prochain `step` ou
+    /// `shutdown` réussi.
     pub fn step(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
         self.last = Some(now.unix);
         if !self.opened {
-            for (link, _) in self.neighbors.clone() {
+            let links: Vec<LinkId> = self.neighbors.iter().map(|n| n.link).collect();
+            for link in links {
                 self.handle(Event::LinkUp { link, now })
                     .map_err(|error| self.fail(error))?;
             }
@@ -155,24 +237,29 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             writes += 1;
             self.local_write(write, now)?;
         }
-        let mut frames = 0;
-        while frames < FRAMES_PER_STEP {
+        let mut reads = 0;
+        let (mut served, mut overflowed) = (0, 0);
+        while reads < READS_PER_STEP {
             let Some((peer, frame)) = self.transport.poll_recv() else {
                 break;
             };
-            frames += 1;
-            self.receive(peer, frame, now)
-                .map_err(|error| self.fail(error))?;
+            reads += 1;
+            self.enqueue(peer, frame, &mut overflowed, now)?;
         }
-        self.backlog = writes == WRITES_PER_STEP || frames == FRAMES_PER_STEP;
+        self.serve(&mut served, now)?;
         self.handle(Event::Tick { now })
             .map_err(|error| self.fail(error))?;
+        self.release();
+        self.serve(&mut served, now)?;
+        self.backlog =
+            writes == WRITES_PER_STEP || reads == READS_PER_STEP || self.ready().is_some();
         Ok(core::mem::take(&mut self.notices))
     }
 
     /// Arrête le nœud : fait les écritures que l'adaptateur a en attente, jusqu'à ce que
     /// `poll_write` rende `None` (l'hôte doit donc avoir cessé d'en produire), puis refuse tout
-    /// appel. Aucune trame reçue n'est plus lue. Appelé avant tout `step`, il rend aussi ce que
+    /// appel. Aucune trame reçue n'est plus lue, et celles qui attendaient sont perdues. Appelé
+    /// avant tout `step`, il rend aussi ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal.
     ///
     /// `Ok` ne dit pas que les voisins les ont reçues : une écriture `Routine` reste dans la file
@@ -211,6 +298,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// Instant, sur l'horloge murale de l'hôte, où rappeler [`step`](Self::step) au plus tard ;
     /// `0` pour tout de suite. Avec des voisins, au plus une période de réconciliation après le
     /// dernier appel. `None` après l'arrêt, ou quand rien n'attend sur un nœud sans voisin.
+    ///
+    /// Tant qu'une trame différée attend un jeton (voir [`step`](Self::step)), l'instant annoncé
+    /// n'est pas plus tardif que celui de ce jeton.
     ///
     /// Ne signale ni une trame arrivée ni une écriture de l'hôte : rappeler `step` à ces moments.
     #[must_use]
@@ -259,19 +349,136 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         }
     }
 
-    fn receive(&mut self, peer: NodeId, frame: Frame, now: HostTime) -> Result<(), EngineError> {
-        let Some((from, _)) = self.neighbors.iter().find(|n| n.1 == peer).copied() else {
+    /// Range la trame à la fin de la file de son émetteur. File au-delà d'un plafond : ses plus
+    /// anciennes trames vont au moteur s'il peut les recevoir, sinon elles sont jetées.
+    fn enqueue(
+        &mut self,
+        peer: NodeId,
+        frame: Frame,
+        overflowed: &mut usize,
+        now: HostTime,
+    ) -> Result<(), NodeError> {
+        let cap = self.queue_bytes;
+        let Some(at) = self.neighbors.iter().position(|n| n.id == peer) else {
             self.notices.push(Notice::UnknownPeer(peer));
             return Ok(());
         };
-        let output = self.engine.handle(Event::FrameReceived {
-            from,
-            peer,
-            frame,
-            now,
-        })?;
-        self.apply(output);
+        let size = frame.bytes.len();
+        if size > cap {
+            return Ok(());
+        }
+        if let Some(neighbor) = self.neighbors.get_mut(at) {
+            neighbor.bytes = neighbor.bytes.saturating_add(size);
+            neighbor.queue.push_back(frame);
+        }
+        while self.overflows(at) {
+            if *overflowed < OVERFLOW_PER_STEP && self.can_give(at) {
+                *overflowed += self.give(at, now)?;
+            } else {
+                self.pop(at);
+            }
+        }
         Ok(())
+    }
+
+    fn overflows(&self, at: usize) -> bool {
+        self.neighbors
+            .get(at)
+            .is_some_and(|n| n.queue.len() > QUEUE_FRAMES || n.bytes > self.queue_bytes)
+    }
+
+    /// Vrai si le moteur peut recevoir la plus ancienne trame de ce voisin.
+    fn can_give(&self, at: usize) -> bool {
+        self.neighbors
+            .get(at)
+            .is_some_and(|n| !n.waiting && !(n.parts.is_empty() && n.queue.is_empty()))
+    }
+
+    fn pop(&mut self, at: usize) -> Option<Frame> {
+        let neighbor = self.neighbors.get_mut(at)?;
+        let frame = neighbor.queue.pop_front()?;
+        neighbor.bytes = neighbor.bytes.saturating_sub(frame.bytes.len());
+        Some(frame)
+    }
+
+    /// Retire la plus ancienne trame à donner au moteur. Une composite est découpée : le moteur ne
+    /// dit pas quel lien une échéance a débloqué, et les voisins en attente reprennent d'autant
+    /// plus vite qu'une trame différée demande peu de vérifications. Un élément en demande une,
+    /// sauf un accusé de garde dont l'empreinte désigne plusieurs clés.
+    ///
+    /// Le booléen dit qu'une trame reçue est entamée : les éléments suivants ne comptent pas.
+    fn next_item(&mut self, at: usize) -> Option<(Frame, bool)> {
+        if let Some(part) = self.neighbors.get_mut(at)?.parts.pop_front() {
+            return Some((part, false));
+        }
+        let frame = self.pop(at)?;
+        let mut parts = split(&frame);
+        let Some(first) = parts.pop_front() else {
+            return Some((frame, true));
+        };
+        self.neighbors.get_mut(at)?.parts = parts;
+        Some((first, true))
+    }
+
+    /// Donne au moteur la plus ancienne trame de ce voisin, ou l'élément suivant d'une composite.
+    /// Rend 1 si une trame reçue est entamée, 0 sinon.
+    fn give(&mut self, at: usize, now: HostTime) -> Result<usize, NodeError> {
+        let Some((frame, started)) = self.next_item(at) else {
+            return Ok(0);
+        };
+        let Some(neighbor) = self.neighbors.get(at) else {
+            return Ok(0);
+        };
+        let (from, peer) = (neighbor.link, neighbor.id);
+        let output = self
+            .engine
+            .handle(Event::FrameReceived {
+                from,
+                peer,
+                frame,
+                now,
+            })
+            .map_err(|error| self.fail(error))?;
+        if output.ingestions.contains(&Ingestion::Deferred) {
+            if let Some(neighbor) = self.neighbors.get_mut(at) {
+                neighbor.waiting = true;
+            }
+        }
+        self.apply(output);
+        Ok(usize::from(started))
+    }
+
+    /// Prochain voisin, à partir de `turn`, dont une trame peut être donnée au moteur.
+    fn ready(&self) -> Option<usize> {
+        (self.turn..self.neighbors.len())
+            .chain(0..self.turn)
+            .find(|&at| self.can_give(at))
+    }
+
+    /// Donne au moteur les trames des files à tour de rôle, au plus [`FRAMES_PER_STEP`] par pas.
+    /// Le compte est à part de celui des files pleines : un voisin qui inonde ne prend pas le
+    /// tour des autres.
+    fn serve(&mut self, served: &mut usize, now: HostTime) -> Result<(), NodeError> {
+        while *served < FRAMES_PER_STEP {
+            let Some(at) = self.ready() else {
+                break;
+            };
+            self.turn = at + 1;
+            *served += self.give(at, now)?;
+        }
+        Ok(())
+    }
+
+    /// Le moteur ne dit pas de quel lien est la trame qu'une échéance a traitée : les voisins en
+    /// attente reprennent ensemble, quand il n'en garde plus aucune.
+    fn release(&mut self) {
+        if self.neighbors.iter().any(|n| n.waiting)
+            && self.engine.metrics().levels().deferred_frames == 0
+        {
+            for neighbor in &mut self.neighbors {
+                neighbor.waiting = false;
+            }
+        }
     }
 
     fn local_write(&mut self, write: LocalWrite, now: HostTime) -> Result<(), NodeError> {
@@ -303,7 +510,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                 Action::Send { to, frame } => {
                     // Le moteur n'émet que sur les liens des voisins, ouverts par `step` ou
                     // désignés par une trame reçue.
-                    let Some((_, to)) = self.neighbors.iter().find(|n| n.0 == to).copied() else {
+                    let Some(to) = self.neighbors.iter().find(|n| n.link == to).map(|n| n.id)
+                    else {
                         continue;
                     };
                     if let Err(error) = self.transport.send(&Destination::Peer(to), frame) {

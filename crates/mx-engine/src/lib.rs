@@ -29,6 +29,7 @@ extern crate alloc;
 
 mod admission;
 mod bootstrap;
+mod bucket;
 mod clock_guard;
 mod custody;
 #[cfg(test)]
@@ -44,7 +45,7 @@ mod parents;
 mod pending;
 mod resolver;
 
-pub use admission::{AdmissionConfig, ResolutionTries, VerifsPerTick};
+pub use admission::{AdmissionConfig, ResolutionTries, VerifBudget, VerifBurst, VerifsPerSecond};
 pub use clock_guard::{
     ClockFault, ClockGuardConfig, HostTime, DEFAULT_CLOCK_EARLY_CONCORDANCE,
     DEFAULT_CLOCK_EARLY_THRESHOLD, DEFAULT_CLOCK_EVIDENCE_TTL, DEFAULT_CLOCK_JUMP_TOLERANCE,

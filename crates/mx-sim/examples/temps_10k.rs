@@ -115,7 +115,7 @@ fn main() {
                     receive(&mut partial, frame.clone());
                 }
             }
-            let admitted = admit_timed(&mut full, frames, None);
+            let admitted = admit_timed(&mut full, frames, false);
             let mut nodes = [full, partial];
             let (reconciled, exchanged) = reconcile(&mut nodes, missing);
             let started = Instant::now();

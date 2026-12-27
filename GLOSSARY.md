@@ -46,9 +46,9 @@ et niveau). Un nouveau commit le rend périmé (D-099).
 _À éviter_ : stamp, visa, attestation
 
 **Relecture croisée** :
-Règle permanente (D-178, issue de l'essai D-173) : sur chaque pull request, les deux axes de
-`code-review` (Standards et Spec) sont relus par un fournisseur ou modèle distinct de celui qui a
-écrit la pull request.
+Règle permanente (D-178, amendée par D-186, complétée par D-233) : les axes de `code-review`
+(Standards et Spec) sont relus par un fournisseur ou modèle distinct de celui qui a écrit la pull
+request, et au moins aussi fort que lui.
 _À éviter_ : double relecture (les deux axes étaient déjà séparés)
 
 **Point d'extension** :
@@ -287,7 +287,7 @@ _À éviter_ : routage, inondation
 
 **Profil de classe 0** (`EngineConfig::class_0()`) :
 Réglages du moteur d'un nœud de classe matérielle 0 (microcontrôleur) : tampons réduits, peu
-de relances, vérifications par `Tick` et résolutions plafonnées. Les valeurs sont dans
+de relances, débit de vérifications et résolutions plafonnés. Les valeurs sont dans
 `docs/INTEGRATION.md` §4 (D-131, D-142).
 _À éviter_ : mode léger
 
@@ -690,7 +690,8 @@ _À éviter_ : fenêtre TCP, quota de lien
 **Seau de travail** :
 Réserve qui se remplit avec le temps et que le moteur dépense pour vérifier une signature ou
 répondre à une réconciliation ; vide, le travail attend. Borne un débit de calcul, là où le crédit
-d'octets en vol borne une émission (D-202).
+d'octets en vol borne une émission (D-202). Chaque lien ouvert garde une part égale du seau des
+vérifications.
 _À éviter_ : quota par `Tick`, limiteur
 
 ## Garde

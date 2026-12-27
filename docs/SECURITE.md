@@ -132,8 +132,8 @@ que mx fait, ce qui est reporté.
   taille de trame bornée en T2–T3 ; **pré-T4 (D-129)** : indexation $O(\log N)$ dans
   `mx-ports::Store` (clôt L-15) ; **#289** : demandes et réponses `ParentsRequest` par
   `mx-sched`, file de réponses bornée par lien (capacité configurable, excédent écarté et
-  compté) et budget de trame par lien et par `Tick` (L-13) ; le plafond `max_verifs_per_tick`
-  par classe matérielle (D-131) est hors du périmètre de cette PR.
+  compté) et budget de trame par lien et par `Tick` (L-13) ; **#487** : seau de vérifications en
+  temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert.
 - **Reporté.** Néant pour L-13 : file bornée et budget livrés par #289.
 - **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289.
 
