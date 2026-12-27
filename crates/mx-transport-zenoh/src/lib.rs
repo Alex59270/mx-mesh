@@ -17,8 +17,10 @@
 //! # Threads
 //!
 //! La destruction abandonne les trames encore en file, attend la publication en cours, que Zenoh
-//! abandonne faute de tampon libre au bout de 2 s, ferme la session, fermeture que Zenoh borne à 10 s, et arrête les threads de
-//! l'adaptateur. Elle n'arrête **pas** ceux de Zenoh : ses sessions tournent sur un pool commun à
+//! abandonne faute de tampon libre au bout de 2 s, ferme la session, fermeture que Zenoh borne à
+//! 10 s, et arrête les threads de l'adaptateur.
+//!
+//! Elle n'arrête **pas** ceux de Zenoh : ses sessions tournent sur un pool commun à
 //! tout le processus (6 threads de travail par défaut dans Zenoh 1.10.2), créé à la première
 //! session et gardé jusqu'à la fin du processus.
 //!

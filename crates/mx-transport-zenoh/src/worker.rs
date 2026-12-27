@@ -19,8 +19,8 @@ use crate::{Endpoint, LinkConfig, LinkStats, OpenError, UdpPayload};
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Attente d'une place dans les tampons de Zenoh avant qu'il jette la trame sans le dire. Elle
-/// couvre un datagramme de 1 232 o à environ 5 kbit/s ; pendant ce temps notre file d'émission se remplit
-/// et compte ses pertes. La destruction peut attendre d'autant la publication en cours.
+/// couvre un datagramme de 1 232 o à environ 5 kbit/s ; pendant ce temps notre file d'émission se
+/// remplit et compte ses pertes. La destruction peut attendre d'autant la publication en cours.
 const WAIT_BEFORE_DROP: Duration = Duration::from_secs(2);
 
 const THREAD_NAME: &str = "mx-zenoh";

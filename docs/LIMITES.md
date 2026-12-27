@@ -66,6 +66,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222) | 7a |
+| L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -854,6 +855,20 @@ illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Con
 accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
 de joindre un voisin. **Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
+
+---
+
+## L-34 : une déclaration Zenoh perdue peut rendre un sens du lien muet (#476, #550)
+
+**Constat.** Chaque bout d'un lien `mx-transport-zenoh` annonce son abonnement une seule fois, à
+l'ouverture de la session. Si ce datagramme se perd, Zenoh 1.10.2 ne le répète pas : le voisin peut
+ne plus rien envoyer vers ce bout tant que la session dure. Observé avec un seul datagramme perdu,
+pendant 25 s, durée de l'observation ; la même perte n'a parfois aucun effet. **Conséquence.** Un
+nœud peut ne plus rien recevoir d'un voisin qui se croit relié : `send` rend `Ok` et aucun compteur
+ne bouge. Le risque croît avec les pertes, donc sur les liens dégradés. Le transport UDP
+(`mx-transport-udp`) n'a pas cette déclaration. **Parade en attendant** : ne pas employer Zenoh sur
+un lien qui perd des datagrammes. **Statut (2026-12-27) : ouverte, suivie par `#550` ; remède à
+valider par l'utilisateur.**
 
 ---
 
