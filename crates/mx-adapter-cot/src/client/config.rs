@@ -8,6 +8,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 
+use super::presentation::Presentation;
 use crate::ConnectionId;
 
 /// Délai de silence par défaut.
@@ -47,6 +48,8 @@ pub enum ConfigError {
     ClientKey,
     #[error("délai de silence nul")]
     ZeroSilenceLimit,
+    #[error("nom de présentation vide, blanc, de plus de 64 octets ou avec un caractère interdit")]
+    PresentationName,
     #[error("le fournisseur cryptographique n'offre ni TLS 1.2 ni TLS 1.3")]
     Versions,
 }
@@ -59,6 +62,7 @@ pub struct CotClientConfig {
     pub(super) tls: Arc<ClientConfig>,
     pub(super) connection: ConnectionId,
     pub(super) silence: Duration,
+    pub(super) presentation: Option<Presentation>,
 }
 
 impl core::fmt::Debug for CotClientConfig {
@@ -131,6 +135,7 @@ impl CotClientConfig {
             tls: Arc::new(tls),
             connection,
             silence: SILENCE,
+            presentation: None,
         })
     }
 
@@ -145,6 +150,22 @@ impl CotClientConfig {
             return Err(ConfigError::ZeroSilenceLimit);
         }
         self.silence = limit;
+        Ok(self)
+    }
+
+    /// Fait envoyer au serveur, à chaque connexion, un événement de présentation sous `name`,
+    /// qui sert d'`uid` et de `callsign` (voir « Présentation » en tête du crate). Sans cet appel,
+    /// aucun événement n'est envoyé. Un second appel remplace le nom.
+    ///
+    /// `Ok` ne dit ni que l'événement partira, ni que le serveur l'acceptera. Deux clients au même
+    /// nom peuvent être confondus par le serveur.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::PresentationName`] si `name` est vide, fait seulement de blancs, de plus de
+    /// 64 octets UTF-8, ou porte un caractère de contrôle, U+FFFE ou U+FFFF.
+    pub fn with_presentation(mut self, name: &str) -> Result<Self, ConfigError> {
+        self.presentation = Some(Presentation::new(name).ok_or(ConfigError::PresentationName)?);
         Ok(self)
     }
 }

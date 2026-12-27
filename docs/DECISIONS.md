@@ -2689,7 +2689,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
 
 - **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9) ;
-  complétée par D-211 et D-213
+  complétée par D-211, D-213 et D-229
 - **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
   XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
   bidirectionnelle, mais le plugin natif mx ↔ HYDRIS reste à vérifier selon D-061 et Q-2b.
@@ -5380,7 +5380,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-213 : adaptateur CoT : encodage du contenu, dépendances et garde-fous de la réception
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#528`) ; complète D-063, D-125 et
-  D-211
+  D-211 ; complétée par D-229
 - **Contexte** : D-063 et D-125 fixent les champs du contenu et le PRD `#179` sa borne de 196 o et
   le nom, sans le détail de l'encodage. Avant de recevoir des événements (`#182`), il restait à
   fixer les dépendances de l'adaptateur, le sort d'un `time` lointain, l'emploi de TLS et la
@@ -5603,3 +5603,24 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   testée, la garantie vient du contrat de `redb` ; `obs` gardées en mémoire, et non écrites en
   `Durability::None` ; horloge virtuelle, donc des p99 optimistes de 5 à 15 ms à faible débit ; ni
   moteur, ni signature, ni réseau ; `_mx` supposé traité comme `state`.
+
+## D-229 : adaptateur CoT : présentation facultative au serveur TAK
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213
+- **Contexte** : l'adaptateur n'envoyait rien au serveur. OpenTAKServer 1.8.4 n'envoie ses objets à
+  un client qu'après un premier événement qui porte un nom : mesuré, le client reste connecté sans
+  rien recevoir. `taky` 0.10 n'en a pas besoin.
+- **Décision** :
+  - sur réglage seulement, le client envoie un événement de présentation à chaque connexion, une
+    fois le serveur authentifié. Sans réglage, aucun événement n'est envoyé ;
+  - son type est `t-x-takp-q`, un message de service, et non une unité : mx ne doit pas apparaître
+    sur la carte ;
+  - il porte un nom choisi par l'opérateur, de 1 à 64 octets, qui sert aussi d'UID. Il ne contient
+    ni position réelle, ni donnée de mx ;
+  - la réception et l'arrêt n'attendent jamais cet envoi.
+- **Alternatives écartées** : se présenter comme une unité (visible en 0°, 0°) ; toujours se
+  présenter (le serveur le transmet aux autres clients) ; ne rien envoyer (OpenTAKServer
+  inutilisable).
+- **Conséquences** : les autres clients du serveur peuvent recevoir ce nom ; l'effet sur un vrai
+  ATAK n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur. L'envoi des
+  objets de mx vers TAK reste à faire (D-125).

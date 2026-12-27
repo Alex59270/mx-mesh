@@ -114,6 +114,30 @@ fn only_a_valid_event_brings_the_delay_back_to_1_s() {
     );
 }
 
+#[test]
+fn what_was_received_on_the_current_connection_starts_again_at_each_one() {
+    // Un message de service prouve autant que la réception est ouverte.
+    let service = String::from_utf8_lossy(EVENT).replace("a-f", "t-x-c-t");
+    for (mut attempts, since) in [
+        (vec![Attempt::Sends(Vec::new())], 0),
+        // Un événement refusé à la lecture n'y compte pas.
+        (vec![Attempt::Sends(b"<event/>".to_vec())], 0),
+        (vec![Attempt::Sends(EVENT.repeat(2))], 2),
+        (vec![Attempt::Sends(service.into_bytes())], 1),
+        (
+            vec![Attempt::Sends(EVENT.to_vec()), Attempt::Sends(Vec::new())],
+            0,
+        ),
+        // Un essai raté n'est pas une connexion : la dernière garde son compte.
+        (vec![Attempt::Sends(EVENT.to_vec()), Attempt::Absent], 1),
+    ] {
+        // Le dernier essai demande l'arrêt : il n'est pas lu.
+        attempts.push(Attempt::Absent);
+        let (_, status) = play(attempts);
+        assert_eq!(status.events_since_connected, since);
+    }
+}
+
 /// Une lecture qui échoue une fois de `kind`, puis la suite.
 struct Faulty(Option<io::ErrorKind>, Cursor<&'static [u8]>);
 

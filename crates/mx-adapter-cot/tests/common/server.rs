@@ -122,6 +122,27 @@ impl Session {
         self.socket.shutdown(Shutdown::Both).expect("coupure");
     }
 
+    /// Lit le clair du client jusqu'à ce que `done` le dise complet, ou jusqu'à son
+    /// `close_notify`.
+    pub(crate) fn receive(&mut self, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+        let deadline = Instant::now() + LIMIT;
+        let (mut clear, mut buffer) = (Vec::new(), [0_u8; 4096]);
+        while !done(&clear) {
+            assert!(Instant::now() < deadline, "le client n'a pas tout envoyé");
+            match self.tls.reader().read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => clear.extend_from_slice(&buffer[..read]),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let read = self.tls.read_tls(&mut self.socket).expect("lecture");
+                    assert!(read != 0, "coupure sans close_notify");
+                    self.tls.process_new_packets().expect("TLS");
+                }
+                Err(error) => panic!("clair : {error}"),
+            }
+        }
+        clear
+    }
+
     /// Attend que le client ferme la session TLS proprement.
     pub(crate) fn wait_close_notify(mut self) {
         let deadline = Instant::now() + LIMIT;

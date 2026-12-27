@@ -469,6 +469,56 @@ fn days_since_1970(year: i64, month: i64, day: i64) -> Option<i64> {
     )
 }
 
+/// `AAAA-MM-JJTHH:MM:SS.fffZ`, que [`unix_millis`] relit. Un instant après 9999 est écrit comme
+/// sa dernière milliseconde.
+pub(crate) fn date_time(millis: u64) -> String {
+    /// 9999-12-31T23:59:59.999Z.
+    const LAST: u64 = 253_402_300_799_999;
+    let millis = millis.min(LAST);
+    let seconds = millis / 1000;
+    let (year, month, day) = civil_from_days(seconds / 86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60,
+        millis % 1000
+    )
+}
+
+/// Année, mois et jour, `days` jours après le 1er janvier 1970 : l'inverse de
+/// [`days_since_1970`]. Algorithme « civil from days » de H. Hinnant.
+fn civil_from_days(days: u64) -> (u64, u64, u64) {
+    // Jours depuis le 1er mars de l'an 0 : le jour bissextile tombe en fin d'année.
+    let days = days.saturating_add(719_468);
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era = day_of_era
+        .saturating_sub(day_of_era / 1460)
+        .saturating_add(day_of_era / 36_524)
+        .saturating_sub(day_of_era / 146_096)
+        / 365;
+    let day_of_year = day_of_era.saturating_sub(
+        year_of_era
+            .saturating_mul(365)
+            .saturating_add(year_of_era / 4)
+            .saturating_sub(year_of_era / 100),
+    );
+    let march_month = day_of_year.saturating_mul(5).saturating_add(2) / 153;
+    let day = day_of_year
+        .saturating_sub(march_month.saturating_mul(153).saturating_add(2) / 5)
+        .saturating_add(1);
+    let month = if march_month < 10 {
+        march_month.saturating_add(3)
+    } else {
+        march_month.saturating_sub(9)
+    };
+    let year = year_of_era
+        .saturating_add(era.saturating_mul(400))
+        .saturating_add(u64::from(month <= 2));
+    (year, month, day)
+}
+
 fn is_xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}'))
 }
@@ -513,6 +563,38 @@ fn is_known_reference(reference: &BytesRef<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_written_date_is_read_back_to_the_millisecond() {
+        for (millis, text) in [
+            (0, "1970-01-01T00:00:00.000Z"),
+            (999, "1970-01-01T00:00:00.999Z"),
+            (86_399_999, "1970-01-01T23:59:59.999Z"),
+            (86_400_000, "1970-01-02T00:00:00.000Z"),
+            (951_782_400_000, "2000-02-29T00:00:00.000Z"),
+            (951_868_800_000, "2000-03-01T00:00:00.000Z"),
+            (1_700_000_000_123, "2023-11-14T22:13:20.123Z"),
+            (1_709_164_800_000, "2024-02-29T00:00:00.000Z"),
+            (1_735_689_599_999, "2024-12-31T23:59:59.999Z"),
+            (1_735_689_600_000, "2025-01-01T00:00:00.000Z"),
+            // 2100 n'est pas bissextile.
+            (4_107_542_400_000, "2100-03-01T00:00:00.000Z"),
+            (253_402_300_799_999, "9999-12-31T23:59:59.999Z"),
+        ] {
+            assert_eq!(date_time(millis), text);
+            assert_eq!(unix_millis(text), Some(millis), "{text}");
+        }
+        for millis in [253_402_300_800_000, u64::MAX] {
+            assert_eq!(date_time(millis), "9999-12-31T23:59:59.999Z");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn any_date_up_to_9999_is_read_back(millis in 0..=253_402_300_799_999_u64) {
+            proptest::prop_assert_eq!(unix_millis(&date_time(millis)), Some(millis));
+        }
+    }
 
     /// La découpe ne donne jamais ces tranches : le garde se teste ici.
     #[test]
