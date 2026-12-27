@@ -159,9 +159,9 @@ impl Work {
     /// priorité au-dessus de `Routine`.
     fn urgency(&self) -> Option<bool> {
         match self {
-            Self::Sync(message) => Some(
-                message_priority(message).is_ok_and(|priority| priority != Priority::Routine),
-            ),
+            Self::Sync(message) => {
+                Some(message_priority(message).is_ok_and(|priority| priority != Priority::Routine))
+            }
             Self::Parents(_) => None,
         }
     }
@@ -473,7 +473,10 @@ impl SyncSchedule {
     /// attendent déjà sur ce lien, et il est écarté si la file contient déjà `pace.messages`
     /// travaux.
     fn admit_or_defer(&mut self, link: LinkId, work: &Work, pace: Pace) -> bool {
-        let behind = self.deferred.get(&link).is_some_and(|queue| !queue.is_empty());
+        let behind = self
+            .deferred
+            .get(&link)
+            .is_some_and(|queue| !queue.is_empty());
         if !behind && self.buckets(link, pace, |buckets| buckets.admit(work)) {
             return true;
         }

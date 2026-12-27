@@ -588,10 +588,15 @@ fn engine_owing_answers() -> (TestEngine, Output) {
                 now: host(NOW),
             })
             .expect("écriture");
-        held.extend(written.ingestions.iter().filter_map(|ingestion| match ingestion {
-            Ingestion::Inserted(id) => Some(id.prefix()),
-            _ => None,
-        }));
+        held.extend(
+            written
+                .ingestions
+                .iter()
+                .filter_map(|ingestion| match ingestion {
+                    Ingestion::Inserted(id) => Some(id.prefix()),
+                    _ => None,
+                }),
+        );
     }
     held.sort();
     assert_eq!(held.len(), 3);
@@ -655,6 +660,8 @@ fn a_link_up_announces_no_past_deadline() {
 
     assert_eq!(
         engine.next_deadline(),
-        Some(UnixMillis(NOW.0 + EngineConfig::default().parents_retry_delay.0))
+        Some(UnixMillis(
+            NOW.0 + EngineConfig::default().parents_retry_delay.0
+        ))
     );
 }

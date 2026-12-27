@@ -2474,7 +2474,10 @@ impl<
             self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
         });
         answers_waiting
-            || self.registry_syncs.keys().any(|&link| self.has_credit(link))
+            || self
+                .registry_syncs
+                .keys()
+                .any(|&link| self.has_credit(link))
             || self.merged.awaiting_len() > 0
             || acks_waiting
     }

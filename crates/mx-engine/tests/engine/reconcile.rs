@@ -6,11 +6,11 @@ use std::rc::Rc;
 use mx_core::{Millis, NodeId, OpId, ParentPrefix, Priority, PublicKey, UnixMillis};
 use mx_crypto::{open, open_compressed, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_envelope_frame, encode_parents_request_frame, encode_sync_frame, Action, Engine, EngineConfig,
-    EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime, Ingestion, LinkId, Output,
-    ParentsRequest, Refusal, ReleasedBytes, RetryLimit, DEFAULT_SYNC_FRAMES_PER_TICK,
-    DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD, DEFAULT_SYNC_REFILL,
-    DEFAULT_SYNC_REQUESTS_PER_TICK,
+    decode_frame, encode_envelope_frame, encode_parents_request_frame, encode_sync_frame, Action,
+    Engine, EngineConfig, EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime,
+    Ingestion, LinkId, Output, ParentsRequest, Refusal, ReleasedBytes, RetryLimit,
+    DEFAULT_SYNC_FRAMES_PER_TICK, DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD,
+    DEFAULT_SYNC_REFILL, DEFAULT_SYNC_REQUESTS_PER_TICK,
 };
 use mx_ports::{
     AllowAll, Frame, LocalWrite, Outgoing, ReconcileError, ReconcileStep, Reconciler, Scheduler,
@@ -1948,7 +1948,11 @@ fn another_link_going_down_does_not_cancel_the_deadline_of_a_waiting_queue() {
 
     link_down(&mut engine, other);
 
-    assert_eq!(engine.next_deadline(), Some(at(125)), "la file de LINK attend");
+    assert_eq!(
+        engine.next_deadline(),
+        Some(at(125)),
+        "la file de LINK attend"
+    );
     tick(&mut engine, at(REFILL));
     assert_eq!(handles.probe.borrow().handled.len(), 4);
 }
@@ -2625,7 +2629,9 @@ fn repeat_for_a_minute<R: Reconciler>(engine: &mut Node<R>, frame: &Frame) -> Ve
         if engine.next_deadline().is_some_and(|due| due <= now) {
             emitted.extend(sends(&tick(engine, now)));
         }
-        emitted.extend(sends(&receive(engine, frame.clone(), now).expect("réception")));
+        emitted.extend(sends(
+            &receive(engine, frame.clone(), now).expect("réception"),
+        ));
         // Le transport a tout émis : le crédit revient.
         let ready = engine.handle(Event::LinkReady {
             link: LINK,
