@@ -25,7 +25,7 @@ use mx_ports::{
     ReconcileError, Reconciler, Scheduler, Signer, Store, StoreError,
 };
 use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
-use mx_sched::{LinkScheduler, RoutineReserve, TYPE_COMPOSITE, TYPE_SYNC};
+use mx_sched::{LinkScheduler, RoutineReserve, MAX_COMPOSITE_ITEMS, TYPE_COMPOSITE, TYPE_SYNC};
 use mx_sync::RangeReconciler;
 
 use crate::admission::AdmissionConfig;
@@ -2339,7 +2339,11 @@ impl<
     fn on_frame_sent(&mut self, link: LinkId, frame: &Frame, now: UnixMillis) {
         match frame.bytes.split_first() {
             Some((&TYPE_COMPOSITE, mut rest)) => {
-                while let Ok((tag, body, remaining)) = split_composite_item(rest) {
+                // Au plus autant de tours qu'une composite porte d'éléments.
+                for _ in 0..MAX_COMPOSITE_ITEMS {
+                    let Ok((tag, body, remaining)) = split_composite_item(rest) else {
+                        break;
+                    };
                     self.on_item_sent(link, tag, body, now);
                     rest = remaining;
                 }
