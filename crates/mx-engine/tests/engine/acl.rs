@@ -503,8 +503,10 @@ fn an_acl_retraction_is_spread_over_ticks_with_the_class_0_budget() {
         "/t1/c42/state/track/0008",
         "/t1/c42/state/track/0009",
     ];
-    for entity in entities {
-        let _ = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
+    for (step, entity) in (1..).zip(entities) {
+        // Le temps avance : le seau des vérifications de classe 0 se remplit.
+        let at = UnixMillis(NOW.0 + 1_000 * step);
+        let _ = engine.handle(Event::Tick { now: host(at) }).expect("tick");
         write_chain(&mut engine, entity, BASE + 100, BASE + 500);
     }
     let _ = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");

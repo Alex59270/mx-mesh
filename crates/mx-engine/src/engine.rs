@@ -30,6 +30,7 @@ use mx_sync::RangeReconciler;
 
 use crate::admission::AdmissionConfig;
 use crate::bootstrap::{HeldItem, LinkBootstrap, RegistrySync, RetryStep};
+use crate::bucket::{Member, ShareBucket};
 use crate::clock_guard::{shifted, ClockFault, ClockGuard, ClockGuardConfig, HostTime};
 use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
@@ -488,6 +489,20 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// L'instant de l'hôte ; `LinkDown` n'en porte pas.
+    fn dated_at(&self) -> Option<HostTime> {
+        match *self {
+            Self::LocalWrite { now, .. }
+            | Self::FrameReceived { now, .. }
+            | Self::Tick { now }
+            | Self::LinkUp { now, .. }
+            | Self::LinkReady { now, .. } => Some(now),
+            Self::LinkDown { .. } => None,
+        }
+    }
+}
+
 /// Ce que le moteur demande à l'appelant de faire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -542,9 +557,10 @@ pub enum Ingestion {
         digest: EnvelopeDigest,
         missing: MissingData,
     },
-    /// Le plafond de vérifications du `Tick` courant est atteint : la trame, ou ce qui reste
-    /// d'une composite ou d'un accusé de garde à plusieurs clés candidates, attend un `Tick`
-    /// suivant. Ne garantit pas son traitement : la file est bornée et évince.
+    /// La part de vérifications du lien est vide, ou des trames de ce lien attendent déjà : la
+    /// trame, ou ce qui reste d'une composite ou d'un accusé de garde à plusieurs clés
+    /// candidates, attend un `Tick` suivant. Ne garantit pas son traitement : la file est bornée
+    /// et évince.
     Deferred,
     Refused(Refusal),
 }
@@ -697,8 +713,12 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     emit_due: Option<UnixMillis>,
     routine_flush_due: Option<UnixMillis>,
     answers_dropped: u64,
-    verifs_spent: usize,
-    reopen_blocked: bool,
+    /// `None` sans borne sur les vérifications.
+    verifs: Option<ShareBucket>,
+    /// Liens dont une trame à rouvrir attend un jeton.
+    reopen_blocked: Vec<LinkId>,
+    /// Instant physique du prochain jeton attendu par un travail en file.
+    verif_due: Option<UnixMillis>,
     equivocations: BTreeMap<PublicKey, u64>,
     reported_equivocations: BTreeSet<(PublicKey, EntityName)>,
     merged: Merged,
@@ -861,8 +881,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             emit_due: None,
             routine_flush_due: None,
             answers_dropped: 0,
-            verifs_spent: 0,
-            reopen_blocked: false,
+            verifs: config
+                .admission
+                .verif_budget
+                .map(|budget| ShareBucket::new(budget.burst.get(), budget.per_second.get())),
+            reopen_blocked: Vec::new(),
+            verif_due: None,
             equivocations: BTreeMap::new(),
             reported_equivocations: BTreeSet::new(),
             merged: Merged::new(config.state_cache_capacity),
@@ -924,8 +948,9 @@ impl<
             emit_due: self.emit_due,
             routine_flush_due: self.routine_flush_due,
             answers_dropped: self.answers_dropped,
-            verifs_spent: self.verifs_spent,
+            verifs: self.verifs,
             reopen_blocked: self.reopen_blocked,
+            verif_due: self.verif_due,
             equivocations: self.equivocations,
             reported_equivocations: self.reported_equivocations,
             merged: self.merged,
@@ -1031,6 +1056,12 @@ impl<
     /// différés attendent la fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore
     /// l'empreinte du voisin pour armer ses relances. `None` quand rien n'attend.
     ///
+    /// Quand des trames reçues, ou des trames à rouvrir, attendent une vérification
+    /// ([`AdmissionConfig::verif_budget`]), l'instant annoncé pour elles est celui du prochain
+    /// jeton de la part de leur lien ; il n'est immédiat que si cette part en contient déjà un. Il
+    /// suppose que l'hôte fait avancer le temps monotone autant que le temps Unix. `LinkDown` ne le
+    /// recalcule pas : il peut rester plus tardif que nécessaire jusqu'au prochain événement daté.
+    ///
     /// L'instant est dans l'horloge murale **brute** de l'hôte, telle qu'il l'a lue au dernier
     /// événement daté (`LinkDown` ne l'est pas) : pendant un *holdover*, le moteur date en temps
     /// dérivé du monotone, et l'échéance est rendue décalée de l'écart entre les deux. Hors
@@ -1050,6 +1081,7 @@ impl<
             .map(|deadline| UnixMillis(deadline.0));
         let mut deadline = [
             self.pending.next_deadline(),
+            self.verif_due,
             self.emit_due,
             self.routine_flush_due,
             custody,
@@ -1179,7 +1211,16 @@ impl<
             }
             self.pending_faults.push(fault);
         }
-        let mut output = self.dispatch(event)?;
+        let now = event.dated_at();
+        if let Some(now) = now {
+            self.refill_verifs(now.monotonic);
+        }
+        let dispatched = self.dispatch(event);
+        // Aussi après une erreur : ce qui reste en file garde une échéance à venir.
+        if let Some(now) = now {
+            self.arm_verifs(now.unix);
+        }
+        let mut output = dispatched?;
         self.record_output(&output);
         let due = core::mem::take(&mut self.pending_faults);
         output
@@ -1274,6 +1315,7 @@ impl<
             return;
         }
         self.pending.shift(shift);
+        self.verif_due = self.verif_due.map(|due| shifted(due, shift));
         self.emit_due = self.emit_due.map(|due| shifted(due, shift));
         self.routine_flush_due = self.routine_flush_due.map(|due| shifted(due, shift));
         for bootstrap in self.bootstraps.values_mut() {
@@ -1366,6 +1408,9 @@ impl<
             Event::LinkDown { link } => {
                 self.metrics.close_link(LinkKey(link.0));
                 self.schedulers.remove(&link);
+                if let Some(bucket) = self.verifs.as_mut() {
+                    bucket.leave(Some(link));
+                }
                 self.link_credits.remove(&link);
                 self.syncs.forget(link);
                 self.close_sessions_if_gone(link);
@@ -1396,6 +1441,9 @@ impl<
             encode_registry_fingerprint_frame(&self.registry.fingerprint(), self.budget_of(link))?;
         self.metrics.open_link(LinkKey(link.0));
         self.schedulers.insert(link, self.scheduler.clone());
+        if let Some(bucket) = self.verifs.as_mut() {
+            bucket.join(Some(link));
+        }
         match self.max_link_credit(link) {
             Some(max) => {
                 self.link_credits.insert(link, max);
@@ -1877,7 +1925,8 @@ impl<
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
-        let had_budget = !self.verifs_exhausted();
+        // Une trame neuve ne passe pas devant celles de son lien qui attendent un jeton.
+        let behind = !first && self.pending.has_deferred_from(from);
         let composite = matches!(body, FrameBody::Composite(_));
         let items = match body {
             FrameBody::Composite(items) => items,
@@ -1887,10 +1936,13 @@ impl<
         let mut names_learned = false;
         let mut ack_after = progress.ack_after;
         for (at, item) in items.into_iter().enumerate().skip(progress.done) {
-            let cut = if self.verifs_exhausted() && self.costs_verification(&item) {
+            let cut = if self.verifs.is_some()
+                && self.costs_verification(&item)
+                && (behind || self.verifs_exhausted(from))
+            {
                 Some(None)
             } else if let FrameBody::CustodyAck(ack) = item {
-                self.receive_custody_ack(&ack, ack_after.take(), now, &mut output.actions)?
+                self.receive_custody_ack(&ack, from, ack_after.take(), now, &mut output.actions)?
                     .map(Some)
             } else {
                 let single = if composite {
@@ -1908,11 +1960,11 @@ impl<
                 done: at,
                 ack_after,
             };
-            // Budget disponible à l'arrivée et personne devant : le reste garde sa place en tête.
-            if had_budget && first {
-                self.pending.defer_first(frame.clone(), from, now, rest);
+            // Personne devant : le reste garde sa place en tête.
+            if first {
+                self.pending.defer_first(frame.clone(), from, rest);
             } else {
-                self.pending.defer(frame.clone(), from, now, rest);
+                self.pending.defer(frame.clone(), from, rest);
             }
             output.ingestions.push(Ingestion::Deferred);
             if at == progress.done && ack_after.is_none() {
@@ -1958,7 +2010,7 @@ impl<
             self.answer(from, &request)?;
             return Ok(());
         }
-        let opened = match self.open_body(body)? {
+        let opened = match self.open_body(body, from)? {
             Ok(opened) => opened,
             Err(refusal) => {
                 output.ingestions.push(Ingestion::Refused(refusal));
@@ -1983,11 +2035,12 @@ impl<
     fn receive_custody_ack(
         &mut self,
         ack: &CustodyAck,
+        from: LinkId,
         after: Option<PublicKey>,
         now: UnixMillis,
         actions: &mut Vec<Action>,
     ) -> Result<Option<PublicKey>, EngineError> {
-        let guardian = match self.verify_ack_guardian(ack, after) {
+        let guardian = match self.verify_ack_guardian(ack, from, after) {
             AckCheck::Guardian(guardian) => guardian,
             AckCheck::Unknown => return Ok(None),
             AckCheck::Suspended(tried) => return Ok(Some(tried)),
@@ -2024,9 +2077,14 @@ impl<
         Ok(())
     }
 
-    /// Essaie, en ordre croissant, les clés candidates après `after` ; budget épuisé avant la
-    /// fin, rend la dernière essayée pour reprendre au `Tick` suivant.
-    fn verify_ack_guardian(&mut self, ack: &CustodyAck, after: Option<PublicKey>) -> AckCheck {
+    /// Essaie, en ordre croissant, les clés candidates après `after` ; part de `from` épuisée
+    /// avant la fin, rend la dernière essayée pour reprendre au prochain jeton.
+    fn verify_ack_guardian(
+        &mut self,
+        ack: &CustodyAck,
+        from: LinkId,
+        after: Option<PublicKey>,
+    ) -> AckCheck {
         let mut tried = after;
         for candidate in self.registry.author_candidates(ack.guardian()) {
             if after.is_some_and(|after| candidate <= after)
@@ -2034,11 +2092,11 @@ impl<
             {
                 continue;
             }
-            if let (true, Some(last)) = (self.verifs_exhausted(), tried) {
+            if let (true, Some(last)) = (self.verifs_exhausted(from), tried) {
                 return AckCheck::Suspended(last);
             }
             tried = Some(candidate);
-            self.verifs_spent = self.verifs_spent.saturating_add(1);
+            self.spend_verif(from);
             let verdict = verify_custody_ack(&candidate, ack);
             self.metrics.record_verifies(u64::from(matches!(
                 verdict,
@@ -2064,7 +2122,6 @@ impl<
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
         self.answer_used.clear();
         self.syncs.new_window();
-        self.verifs_spent = 0;
         let mut output = Output::default();
         self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
@@ -2078,12 +2135,15 @@ impl<
             self.enqueue_request(emission);
         }
         self.names.deactivate_due(now);
-        // Une trame ne repasse en file qu'une fois le budget épuisé : un tour par trame suffit.
+        // Une trame ne repasse en file qu'une fois la part de son lien épuisée : un tour par
+        // trame suffit.
         for _ in 0..self.pending.deferred_len() {
-            if self.verifs_exhausted() {
-                break;
-            }
-            let Some(deferred) = self.pending.take_deferred() else {
+            let (verifs, open) = (&mut self.verifs, &self.schedulers);
+            let Some(deferred) = self.pending.take_deferred(|link| {
+                verifs
+                    .as_mut()
+                    .is_none_or(|bucket| bucket.ready(member_of(open, link)))
+            }) else {
                 break;
             };
             let received = self.receive(
@@ -2393,7 +2453,6 @@ impl<
         answers_waiting
             || !self.registry_syncs.is_empty()
             || self.syncs.has_deferred()
-            || self.reopen_blocked
             || self.merged.awaiting_len() > 0
             || acks_waiting
     }
@@ -2406,11 +2465,55 @@ impl<
         };
     }
 
-    fn verifs_exhausted(&self) -> bool {
-        self.config
-            .admission
-            .max_verifs_per_tick
-            .is_some_and(|limit| self.verifs_spent >= limit.get())
+    fn verifs_exhausted(&mut self, link: LinkId) -> bool {
+        let member = member_of(&self.schedulers, link);
+        self.verifs
+            .as_mut()
+            .is_some_and(|bucket| !bucket.ready(member))
+    }
+
+    fn spend_verif(&mut self, link: LinkId) {
+        let member = member_of(&self.schedulers, link);
+        if let Some(bucket) = self.verifs.as_mut() {
+            bucket.spend(member);
+        }
+    }
+
+    /// Liens dont un travail en file attend un jeton, avec répétitions.
+    fn waiting_links(&self) -> impl Iterator<Item = LinkId> + '_ {
+        self.pending
+            .deferred_origins()
+            .chain(self.reopen_blocked.iter().copied())
+    }
+
+    /// La part des liens non ouverts ne survit pas à leur dernier travail en file.
+    fn refill_verifs(&mut self, monotonic: Millis) {
+        let closed_waiting = self
+            .waiting_links()
+            .any(|link| !self.schedulers.contains_key(&link));
+        if let Some(bucket) = self.verifs.as_mut() {
+            if !closed_waiting {
+                bucket.leave(None);
+            }
+            bucket.refill(monotonic);
+        }
+    }
+
+    fn arm_verifs(&mut self, now: UnixMillis) {
+        let Some(mut bucket) = self.verifs.take() else {
+            return;
+        };
+        let open = &self.schedulers;
+        // Toutes les parts d'abord : chacune qui entre change l'attente des autres.
+        for link in self.waiting_links() {
+            bucket.join(member_of(open, link));
+        }
+        let wait = self
+            .waiting_links()
+            .map(|link| bucket.wait(member_of(open, link)))
+            .min();
+        self.verif_due = wait.map(|wait| UnixMillis(now.0.saturating_add(wait.0)));
+        self.verifs = Some(bucket);
     }
 
     fn answer(&mut self, to: LinkId, request: &ParentsRequest) -> Result<(), EngineError> {
@@ -2515,10 +2618,26 @@ impl<
             .ingestions
             .iter()
             .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)));
-        if !inserted && !names_learned && !self.reopen_blocked {
+        if !inserted && !names_learned && self.reopen_blocked.is_empty() {
             return Ok(());
         }
-        self.reopen_blocked = false;
+        let blocked = core::mem::take(&mut self.reopen_blocked);
+        let settled = self.release_waiting(now, output);
+        if settled.is_err() {
+            for link in blocked {
+                self.block_reopening(link);
+            }
+        }
+        settled
+    }
+
+    fn block_reopening(&mut self, link: LinkId) {
+        if !self.reopen_blocked.contains(&link) {
+            self.reopen_blocked.push(link);
+        }
+    }
+
+    fn release_waiting(&mut self, now: UnixMillis, output: &mut Output) -> Result<(), EngineError> {
         for _ in 0..=self.pending.unverified_len() {
             while let Some(ready) = self
                 .pending
@@ -2546,21 +2665,24 @@ impl<
         output: &mut Output,
     ) -> Result<(), EngineError> {
         for digest in self.pending.unverified_digests() {
-            let Some((frame, origin)) = self.pending.unverified_entry(&digest) else {
+            let Some((frame, origin, sender)) = self.pending.unverified_entry(&digest) else {
                 continue;
             };
             let decoded = decode_frame(&frame);
-            if self.verifs_exhausted() {
-                if let Ok(body) = decoded.as_ref() {
-                    if self.costs_verification(body) {
-                        // Sans référence, le `Tick` suivant n'aurait rien à en faire.
-                        self.reopen_blocked |= !self.lacks_reference(body)?;
-                        continue;
+            if let Ok(body) = decoded.as_ref() {
+                if self.verifs.is_some()
+                    && self.costs_verification(body)
+                    && self.verifs_exhausted(sender)
+                {
+                    // Sans référence, un jeton ne servirait à rien.
+                    if !self.lacks_reference(body)? {
+                        self.block_reopening(sender);
                     }
+                    continue;
                 }
             }
             let opened = match decoded {
-                Ok(body) => self.open_body(body)?,
+                Ok(body) => self.open_body(body, sender)?,
                 Err(error) => Err(Refusal::Frame(error)),
             };
             match opened {
@@ -2647,7 +2769,11 @@ impl<
         Ok(Ingestion::AwaitingParents { id, missing })
     }
 
-    fn open_body(&mut self, body: FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
+    fn open_body(
+        &mut self,
+        body: FrameBody,
+        from: LinkId,
+    ) -> Result<Result<Opened, Refusal>, EngineError> {
         let priority = frame_priority(&body);
         if let Some(author) = self.awaited_author(&body) {
             let missing = MissingData {
@@ -2678,7 +2804,7 @@ impl<
         )?;
         self.metrics.record_verifies(verify_calls(&opened));
         if !matches!(opened, WireOpened::Unresolved(_)) {
-            self.verifs_spent = self.verifs_spent.saturating_add(1);
+            self.spend_verif(from);
         }
         match opened {
             WireOpened::Verified(ops) => Ok(Ok(Opened::Ops(ops))),
@@ -3189,6 +3315,10 @@ fn operation_item(meta: &OpMeta, bytes: Vec<u8>) -> Outgoing {
     let mut meta = meta.clone();
     meta.encoded_len = bytes.len();
     Outgoing::Operation { meta, bytes }
+}
+
+fn member_of<V>(open: &LinkTable<V>, link: LinkId) -> Member {
+    open.contains_key(&link).then_some(link)
 }
 
 /// Issue de l'essai des clés candidates d'un accusé de garde.
