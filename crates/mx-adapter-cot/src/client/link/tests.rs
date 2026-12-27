@@ -2,12 +2,17 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use mx_core::UnixMillis;
+use mx_store_mem::MemStore;
 use rustls::{ClientConnection, ServerConnection};
 
 use super::*;
-use crate::{ClientFailure, ConnectionId, CotClientConfig};
+use crate::{
+    ClientFailure, ConnectionId, ConnectionState, CotAdapter, CotClient, CotClientConfig,
+    CotLimits, EntityArea,
+};
 
 use super::super::pki::{Authority, SERVER_NAME};
 
@@ -122,7 +127,7 @@ fn negotiated() -> TlsLink<Memory> {
     while socket.server.is_handshaking() {
         tls.write_tls(&mut socket).expect("fin de négociation");
     }
-    TlsLink { tls, socket }
+    TlsLink::new(tls, socket)
 }
 
 fn kind(read: io::Result<usize>) -> io::ErrorKind {
@@ -310,6 +315,233 @@ fn the_close_notify_is_tried_once_on_a_socket_that_takes_nothing() {
     negotiate(&mut tls, &mut memory, &&FakeTimer::default(), || false).expect("négociation");
     let writes = std::rc::Rc::new(Cell::new(0));
     let socket = Counting(writes.clone());
-    drop(TlsLink { tls, socket });
+    drop(TlsLink::new(tls, socket));
     assert_eq!(writes.get(), 1);
+}
+
+/// Un serveur qui ne lit plus : la socket ne prend que `room` octets, 7 à la fois au plus, puis
+/// ses écritures expirent. Toutes sont comptées.
+struct Deaf {
+    memory: Memory,
+    room: usize,
+    writes: usize,
+}
+
+impl Read for Deaf {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.memory.read(buffer)
+    }
+}
+
+impl Write for Deaf {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.writes += 1;
+        assert!(self.writes <= 1_000, "boucle sans fin");
+        let taken = bytes.len().min(self.room).min(7);
+        if taken == 0 {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.room -= taken;
+        self.memory.write(&bytes[..taken])
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Ce que le client doit envoyer après la négociation.
+const PENDING: &[u8] = b"<event uid=\"presentation\"></event>";
+
+/// Une session négociée dont [`PENDING`] attend, face à un serveur qui ne lit plus.
+fn deaf() -> TlsLink<Deaf> {
+    let (mut tls, memory) = pair();
+    let mut socket = Deaf {
+        memory,
+        room: usize::MAX,
+        writes: 0,
+    };
+    negotiate(&mut tls, &mut socket, &&FakeTimer::default(), || false).expect("négociation");
+    while socket.memory.server.is_handshaking() {
+        tls.write_tls(&mut socket).expect("fin de négociation");
+    }
+    (socket.room, socket.writes) = (0, 0);
+    tls.writer().write_all(PENDING).expect("clair");
+    TlsLink::new(tls, socket)
+}
+
+/// Fait arriver `count` enregistrements, un par lecture de la socket.
+fn burst(server: &mut Memory, count: usize) {
+    for index in 0..count {
+        let text = format!("<event{index}/>");
+        server
+            .server
+            .writer()
+            .write_all(text.as_bytes())
+            .expect("clair");
+        let mut record = Vec::new();
+        while server.server.wants_write() {
+            server.server.write_tls(&mut record).expect("record");
+        }
+        server.script.push_back(Some(record));
+    }
+}
+
+/// Le clair que le serveur a reçu depuis le dernier appel.
+fn received(server: &mut ServerConnection) -> Vec<u8> {
+    let mut clear = Vec::new();
+    // Finit par `WouldBlock` : la session reste ouverte.
+    let _ = server.reader().read_to_end(&mut clear);
+    clear
+}
+
+#[test]
+fn a_server_that_does_not_read_is_still_read_and_written_to_once_per_pause() {
+    let mut link = deaf();
+    let mut buffer = [0_u8; 64];
+    burst(&mut link.socket.memory, 5);
+    for index in 0..5 {
+        let read = link.read(&mut buffer).expect("clair");
+        assert_eq!(&buffer[..read], format!("<event{index}/>").as_bytes());
+    }
+    assert_eq!(link.socket.writes, 1);
+    // Chaque pause de lecture donne un nouvel essai, et un seul.
+    for writes in 2..=4 {
+        assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+        assert_eq!(link.socket.writes, writes);
+    }
+    // La socket reprend une partie, puis le reste : l'événement arrive entier, une fois.
+    link.socket.room = 10;
+    assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+    assert_eq!(received(&mut link.socket.memory.server), b"");
+    link.socket.room = usize::MAX;
+    for _ in 0..3 {
+        assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+    }
+    assert_eq!(received(&mut link.socket.memory.server), PENDING);
+    // Plus rien à écrire.
+    let writes = link.socket.writes;
+    assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+    assert_eq!(link.socket.writes, writes);
+    // La socket n'est plus tenue pour bloquée : ce qui attend part sans attendre de pause.
+    link.tls.writer().write_all(PENDING).expect("clair");
+    burst(&mut link.socket.memory, 1);
+    assert_eq!(link.read(&mut buffer).expect("clair"), "<event0/>".len());
+    assert_eq!(received(&mut link.socket.memory.server), PENDING);
+}
+
+#[test]
+fn the_close_notify_behind_a_pending_event_is_still_tried_once() {
+    let (mut tls, mut memory) = pair();
+    negotiate(&mut tls, &mut memory, &&FakeTimer::default(), || false).expect("négociation");
+    tls.writer().write_all(PENDING).expect("clair");
+    let writes = std::rc::Rc::new(Cell::new(0));
+    drop(TlsLink::new(tls, Counting(writes.clone())));
+    assert_eq!(writes.get(), 1);
+}
+
+/// Une socket rompue en écriture, muette en lecture.
+struct Broken;
+
+impl Read for Broken {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Write for Broken {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_write_error_ends_the_session() {
+    let (mut tls, mut memory) = pair();
+    negotiate(&mut tls, &mut memory, &&FakeTimer::default(), || false).expect("négociation");
+    tls.writer().write_all(PENDING).expect("clair");
+    let mut link = TlsLink::new(tls, Broken);
+    let error = link.read(&mut [0_u8; 64]).expect_err("rupture");
+    assert_eq!(
+        failure(&error),
+        ClientFailure::Io(io::ErrorKind::BrokenPipe)
+    );
+}
+
+/// La liaison, dont les pauses de lecture durent, comme celles d'une socket.
+struct Slow(TlsLink<Deaf>);
+
+impl Read for Slow {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.socket.memory.reads = 0;
+        let read = self.0.read(buffer);
+        if read.is_err() {
+            // Chaque essai d'écriture suit une pause : le compte reste celui d'une boucle au repos.
+            self.0.socket.writes = 0;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        read
+    }
+}
+
+struct Sleeping(Instant);
+
+impl Timer for Sleeping {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+#[test]
+fn a_client_whose_server_does_not_read_still_receives_and_stops_promptly() {
+    const LIMIT: Duration = Duration::from_secs(10);
+    const EVENT: &[u8] = b"<event version=\"2.0\" uid=\"a\" type=\"a-f\" \
+        time=\"2023-11-14T22:13:20Z\" stale=\"2023-11-14T23:13:20Z\">\
+        <point lat=\"45\" lon=\"5\"/></event>";
+    let mut link = deaf();
+    let server = &mut link.socket.memory;
+    server.server.writer().write_all(EVENT).expect("clair");
+    let area = EntityArea::new("t1", "c42").expect("espace");
+    let input = CotAdapter::new(
+        area,
+        || UnixMillis(0),
+        CotLimits::default(),
+        &MemStore::new(),
+    )
+    .expect("adaptateur")
+    .input();
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let mut link = Some(Slow(link));
+    let connector = move |_: &_| link.take().ok_or(ClientFailure::Closed);
+    let client = CotClient::spawn(
+        connector,
+        connection,
+        input,
+        Sleeping(Instant::now()),
+        LIMIT,
+    )
+    .expect("fil");
+    let deadline = Instant::now() + LIMIT;
+    while client.status().events == 0 {
+        assert!(Instant::now() < deadline, "rien n'est reçu");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(client.status().state, ConnectionState::Connected);
+    let (done, stopped) = std::sync::mpsc::channel();
+    // Dans un fil à part : un arrêt cassé fait échouer le test au lieu de le figer.
+    std::thread::spawn(move || {
+        client.stop();
+        let _ = done.send(());
+    });
+    stopped
+        .recv_timeout(Duration::from_secs(2))
+        .expect("l'arrêt ne revient pas");
 }

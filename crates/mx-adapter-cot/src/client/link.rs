@@ -40,8 +40,9 @@ pub(super) fn negotiate<S: Read + Write>(
     Ok(())
 }
 
-/// Écrit ce qui attend, puis lit une fois et traite ce qui est arrivé. Rend la main à chaque
-/// lecture : un serveur qui envoie au compte-gouttes ne retient pas l'appelant.
+/// Un pas de négociation : écrit ce qui attend, puis lit une fois et traite ce qui est arrivé.
+/// Rend la main à chaque lecture : un serveur qui envoie au compte-gouttes ne retient pas
+/// l'appelant.
 fn advance<S: Read + Write>(tls: &mut ClientConnection, socket: &mut S) -> io::Result<()> {
     flush(tls, socket)?;
     if tls.read_tls(socket)? == 0 && tls.is_handshaking() {
@@ -101,6 +102,53 @@ pub(super) fn failure(error: &io::Error) -> ClientFailure {
 pub(super) struct TlsLink<S: Read + Write> {
     pub(super) tls: ClientConnection,
     pub(super) socket: S,
+    /// La dernière écriture a expiré : la suivante attend une pause de lecture.
+    stalled: bool,
+}
+
+impl<S: Read + Write> TlsLink<S> {
+    /// `tls` a fini de négocier sur `socket`.
+    pub(super) fn new(tls: ClientConnection, socket: S) -> Self {
+        Self {
+            tls,
+            socket,
+            stalled: false,
+        }
+    }
+
+    /// Lit une fois la socket, traite ce qui est arrivé, puis écrit ce qui attend. La lecture
+    /// passe devant : un serveur qui ne lit plus n'empêche pas de le lire, et ne coûte un délai
+    /// d'écriture qu'à chaque pause de lecture.
+    fn exchange(&mut self) -> io::Result<()> {
+        match self.tls.read_tls(&mut self.socket) {
+            Err(error) if is_pause(&error) => {
+                self.send()?;
+                return Err(error);
+            }
+            read => read?,
+        };
+        if let Err(error) = self.tls.process_new_packets() {
+            // L'alerte dit au serveur pourquoi ; qu'elle parte ou non ne change rien ici.
+            let _ = flush(&mut self.tls, &mut self.socket);
+            return Err(io::Error::new(io::ErrorKind::InvalidData, error));
+        }
+        if !self.stalled {
+            self.send()?;
+        }
+        Ok(())
+    }
+
+    /// Écrit ce qui attend. Une écriture qui expire n'est pas une erreur : le reste est gardé.
+    fn send(&mut self) -> io::Result<()> {
+        self.stalled = match flush(&mut self.tls, &mut self.socket) {
+            Err(error) if is_pause(&error) => true,
+            sent => {
+                sent?;
+                false
+            }
+        };
+        Ok(())
+    }
 }
 
 /// Dit au serveur que la fin est voulue. Une seule écriture, bornée par le délai de la socket :
@@ -120,7 +168,7 @@ impl<S: Read + Write> Read for TlsLink<S> {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             read => return read,
         }
-        advance(&mut self.tls, &mut self.socket)?;
+        self.exchange()?;
         self.tls.reader().read(buffer)
     }
 }

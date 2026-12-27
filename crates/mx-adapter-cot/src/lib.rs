@@ -1,6 +1,7 @@
 //! Adaptateur Cursor-on-Target : client TLS d'un serveur CoT, lecture d'un flux d'événements XML,
-//! nom d'entité tiré d'un UID, contenu des observations et réception par le nœud. Il reçoit
-//! seulement : rien n'est envoyé au serveur.
+//! nom d'entité tiré d'un UID, contenu des observations et réception par le nœud. Il reçoit : les
+//! objets de mx ne sont pas envoyés au serveur, qui ne reçoit, sur réglage, qu'un événement de
+//! présentation (voir « Présentation »).
 //!
 //! # Client
 //!
@@ -28,10 +29,45 @@
 //! - Chaque connexion a un [`CotStream`] neuf : un événement coupé est jeté. Les événements que
 //!   le serveur renvoie sont écartés par l'ordre des `time` (voir « Réception »).
 //! - La file de [`CotInput`] est bornée : pleine, l'observation est perdue et comptée, et la
-//!   lecture continue.
+//!   lecture continue (voir « Rafale »).
+//! - [`ClientStatus::events_since_connected`] à 0 sur une connexion établie : rien n'a encore été
+//!   reçu sur celle-ci.
 //! - Arrêter le client ([`CotClient::stop`]) avant `Node::shutdown` : celui-ci vide la file de
 //!   l'adaptateur jusqu'à ce que `poll_write` rende `None`, et demande que l'hôte ne produise
 //!   plus.
+//!
+//! # Présentation
+//!
+//! Certains serveurs n'envoient rien à un client qui ne s'est pas nommé : OpenTAKServer 1.8.4
+//! laisse le client connecté sans rien recevoir, `taky` 0.10 n'en a pas besoin.
+//! [`CotClientConfig::with_presentation`] fait envoyer un événement à chaque connexion, une fois
+//! le serveur authentifié. Sans ce réglage, aucun événement n'est envoyé.
+//!
+//! - Message de service `t-x-takp-q`, et non une unité : à 0°, 0°, altitude et précisions
+//!   inconnues, daté de l'heure murale, périmé une minute plus tard. Le nom choisi est son `uid`
+//!   et le `callsign` de son `<contact>`. Il ne porte ni position réelle ni donnée de mx.
+//! - Le serveur le transmet à ses autres clients, qui reçoivent donc ce nom ; l'effet sur un
+//!   ATAK réel n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur.
+//!   S'il nous est renvoyé, l'adaptateur l'écarte comme tout message de service.
+//! - En TLS 1.3, un serveur peut refuser le certificat client après la négociation : la
+//!   présentation part quand même, vers un serveur authentifié.
+//! - La réception et l'arrêt n'attendent pas cet envoi. Envers un serveur qui ne lit pas,
+//!   l'événement est gardé et réessayé après chaque pause de la réception : tant que les données
+//!   arrivent sans pause, il attend. Rien ne dit à l'hôte qu'il est parti.
+//!
+//! # Serveurs
+//!
+//! OpenTAKServer : l'autorité à donner est `ca.pem`, et non `ca-trusted.pem`, et le certificat du
+//! serveur doit porter en SAN le nom donné à [`CotClientConfig::new`]. N'ont pas été essayés : un
+//! ATAK réel et le TAK Server officiel.
+//!
+//! # Rafale
+//!
+//! Au-delà de la file, 256 observations par défaut, une rafale perd des objets, comptés dans
+//! [`Refusals::queue_full`]. La file ([`CotLimits::queued`]) se vide à chaque `poll_write` du
+//! nœud ; la borne d'UID suivis ([`CotLimits::tracked_uids`], 1 024 par défaut) refuse de même
+//! les objets en trop. Avec les deux à 8 192 et un hôte appelé toutes les 20 ms, 5 000 objets sur
+//! 5 000 ont été reçus.
 //!
 //! # Flux
 //!
@@ -82,6 +118,9 @@
 //! octets est refusé, jamais coupé.
 //!
 //! # Réception
+//!
+//! Un objet supprimé dans TAK reste jusqu'à son `stale` : le message de suppression est un
+//! message de service, écarté.
 //!
 //! [`CotAdapter`] juge chaque observation offerte à [`CotInput::offer`] quand le nœud appelle
 //! `poll_write`, et la refuse (compteurs [`Refusals`]) :

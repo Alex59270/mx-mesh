@@ -2,14 +2,15 @@
 
 mod config;
 mod link;
+mod presentation;
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection};
@@ -17,6 +18,7 @@ use rustls::{ClientConfig, ClientConnection};
 pub use config::{ClientIdentity, ConfigError, CotClientConfig};
 
 use self::link::{failure, is_pause, negotiate, Timer, TlsLink};
+use self::presentation::{wall_millis, Presentation};
 use crate::backoff::Backoff;
 use crate::{ConnectionId, CotInput, CotStream, Refusal, StreamError};
 
@@ -71,7 +73,7 @@ pub enum ClientFailure {
     Stream(StreamError),
 }
 
-/// État d'un [`CotClient`] et compteurs depuis son démarrage.
+/// État d'un [`CotClient`] et compteurs, depuis son démarrage sauf mention contraire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ClientStatus {
@@ -82,6 +84,12 @@ pub struct ClientStatus {
     /// Observations offertes à la file, celles qu'elle a perdues, pleine, comprises (voir
     /// [`crate::Refusals::queue_full`]).
     pub events: u64,
+    /// Comme [`ClientStatus::events`], remis à 0 à chaque passage à
+    /// [`ConnectionState::Connected`] : à 0 dans cet état, rien n'a été reçu sur cette connexion.
+    /// Un message de service TAK (`t-x-…`), que l'adaptateur écarte ensuite, compte : il prouve
+    /// que la réception est ouverte. Un événement refusé à la lecture ne compte pas. Hors de cet
+    /// état, garde le compte de la dernière connexion.
+    pub events_since_connected: u64,
     /// Événements refusés à la lecture, la connexion restant ouverte.
     pub rejected_events: u64,
     /// Essais ratés et connexions finies, hors arrêt demandé.
@@ -157,7 +165,12 @@ impl CotClient {
     ///
     /// Si le fil ne peut pas être créé.
     pub fn start(config: CotClientConfig, input: CotInput) -> io::Result<Self> {
-        let connector = tls_connector(config.address, config.server_name, config.tls);
+        let connector = tls_connector(
+            config.address,
+            config.server_name,
+            config.tls,
+            config.presentation,
+        );
         let timer = SystemTimer(Instant::now());
         Self::spawn(connector, config.connection, input, timer, config.silence)
     }
@@ -219,6 +232,7 @@ fn tls_connector(
     address: String,
     server_name: ServerName<'static>,
     config: Arc<ClientConfig>,
+    presentation: Option<Presentation>,
 ) -> impl FnMut(&Shared) -> Result<TlsLink<TcpStream>, ClientFailure> + Send + 'static {
     move |shared| {
         let target = address.clone();
@@ -234,7 +248,15 @@ fn tls_connector(
             .map_err(|_| ClientFailure::Tls)?;
         let timer = SystemTimer(Instant::now());
         negotiate(&mut tls, &mut socket, &timer, || shared.stopping())?;
-        Ok(TlsLink { tls, socket })
+        // Après la négociation, donc vers un serveur vérifié : mis dans le tampon TLS, que la
+        // liaison écrit sans jamais faire attendre la réception.
+        if let Some(presentation) = &presentation {
+            let event = presentation.event(wall_millis(SystemTime::now()));
+            tls.writer()
+                .write_all(event.as_bytes())
+                .map_err(|error| ClientFailure::Io(error.kind()))?;
+        }
+        Ok(TlsLink::new(tls, socket))
     }
 }
 
@@ -288,6 +310,7 @@ fn run<L: Read>(
             Ok(link) => {
                 let mut status = shared.status();
                 status.state = ConnectionState::Connected;
+                status.events_since_connected = 0;
                 status.connections = status.connections.saturating_add(1);
                 drop(status);
                 read(
@@ -362,6 +385,7 @@ fn read(
                     let _ = input.offer(observation);
                     let mut status = shared.status();
                     status.events = status.events.saturating_add(1);
+                    status.events_since_connected = status.events_since_connected.saturating_add(1);
                 }
                 Err(Refusal::Event(_)) => {
                     let mut status = shared.status();
