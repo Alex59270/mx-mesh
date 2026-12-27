@@ -440,14 +440,16 @@ let mut node = NodeBuilder::new(config)
 | `transport(impl Transport)` | oui | lien radio, série, etc. |
 | `registry(Registry)` | oui | `mx_registry::Registry` : ancre de confiance et opérations déjà provisionnées |
 | `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée |
-| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses opérations `_mx` sont rejouées dans le registre |
+| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
 | `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
 
 Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, aucune écriture. Le
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; le journal ne se lit pas ou porte le registre d'un autre théâtre.
+est déclaré deux fois ; le journal ne se lit pas ; une opération `_mx` signée par une clé de l'ancre
+est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
+droits d'une clé devenue clé d'administration (§7).
 
 ## 6. Implémenter `Adapter`
 
@@ -493,15 +495,22 @@ quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 �
 **Mode A, votre boucle** :
 
 ```rust
-loop {
-    // Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
-    let now = HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
-    for notice in node.step(now)? {
-        handle(notice); // ce que l'adaptateur et le transport ne portent pas
+// Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
+let clock = || HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
+while !stop_requested() {
+    match node.step(clock()) {
+        // Ce que l'adaptateur et le transport ne portent pas.
+        Ok(notices) => notices.into_iter().for_each(&mut handle),
+        Err(NodeError::Storage { error, notices }) => {
+            notices.into_iter().for_each(&mut handle); // elles ne seront pas rendues deux fois
+            return Err(alert(error)); // le nœud est arrêté : réparer le support
+        }
+        Err(error) => report(error), // erreur du moteur : le nœud continue
     }
     wait_until(node.next_deadline()); // ou jusqu'à une trame ou une écriture
 }
-node.shutdown(now)?;
+// `shutdown` peut aussi rendre `NodeError::Storage`, avec ses notifications.
+node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
 Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
@@ -510,8 +519,39 @@ Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écri
 d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
 aucun fil d'exécution en mode A.
 
+À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier
+`shutdown` les rend s'il est appelé avant tout `step`) :
+
+- `PromotedKeyOpIgnored` : ancien enrôlement, ancien droit ou ancien retrait de droit d'une clé
+  devenue clé d'administration.
+- `RevocationIneffective` : clé visée par une révocation du journal qui ne compte pas, car le
+  registre rebâti ne la révoque pas. Causes : signataire hors de l'ancre ; signataires de l'ancre
+  trop peu nombreux pour un horizon profond (plus de 24 h) ou pour une clé d'administration ; quota
+  de révocations en solo dépassé. Une clé **ajoutée** à l'ancre peut suffire : dès 3 clés
+  d'administration, le seuil par défaut passe de 1 à 2 signatures. Une révocation qui n'a jamais
+  réuni assez de signatures est signalée à chaque démarrage, et la clé peut n'avoir jamais été
+  révoquée. Si la révocation est voulue, faites-la signer par assez de clés d'administration.
+
+Une clé encore révoquée n'est pas signalée, même à un horizon plus tardif qu'avant. Les autres
+opérations signées hors de l'ancre sont écartées sans signal. Toute opération de registre de
+l'ancre refusée, hors le premier cas, empêche le démarrage (`BuildError::Registry`, qui nomme
+l'opération). Si le premier `step` échoue sur le stockage, ces signalements sont dans les `notices`
+de l'erreur.
+
 `shutdown` fait les écritures que l'adaptateur a en attente puis refuse tout appel. Il ne garantit
-pas leur arrivée : une écriture `Routine` reste dans la file d'émission.
+pas leur arrivée : une écriture `Routine` reste dans la file d'émission. Si le stockage échoue
+pendant ces écritures, `shutdown` rend `NodeError::Storage` et les suivantes restent chez l'hôte.
+
+**Panne du stockage** (disque plein, support mort) : `step` ou `shutdown` rend
+`NodeError::Storage`, qui porte la cause (`error`) et les notifications pas encore rendues
+(`notices`). Une écriture locale en échec y figure en `WriteRejected`. Le nœud est alors arrêté :
+il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le stockage répond de nouveau.
+Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` rend `None`. Une
+écriture refusée pour un droit ou une taille reste un simple `WriteRejected`.
+
+- Rien de ce qui a échoué n'est émis ni publié. Ne concluez pas que rien n'est enregistré : une
+  écriture peut donner plusieurs opérations, dont les premières sont déjà dans le journal.
+- Ce qui a été émis ou publié plus tôt dans le même appel l'était.
 
 **Mode B, la boucle de mx** (fonctionnalité `zenoh`) :
 
@@ -727,9 +767,10 @@ et un nœud capturé expose son journal ainsi que son état local (`docs/SECURIT
 
 ### Intégrité du support local (D-157, D-179)
 
-`mx` suppose le `Store` local non hostile. Au démarrage, il ne re-vérifie pas les signatures Ed25519
-du journal. Les CRC32/CRC64 décidés par D-179 ne sont pas encore livrés ; ils ne protégeront que
-contre la corruption matérielle, pas contre un attaquant qui écrit sur le support
+`mx` suppose le `Store` local non hostile. Au démarrage, `mx-store-redb` contrôle un CRC-32 par
+opération et ne revérifie que les signatures Ed25519 des opérations `_mx` (D-217). La somme détecte
+une ligne abîmée par le matériel, pas la main d'un attaquant qui écrit sur le support : une fausse
+valeur hors `_mx`, une suppression ou une ancienne copie du fichier ne sont pas détectées
 (`docs/SECURITE.md` M-2).
 
 - **Prérequis d'intégration** : l'hôte garantit que le support n'est modifiable que par le
@@ -756,11 +797,14 @@ restent `enabled: false` par défaut).
 
 ## 10. Cycle de vie
 
-- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`. L'état de
-  garde n'est pas conservé (D-223). Au premier contact avec un voisin, mx réconcilie les
-  journaux.
+- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`, sauf celles
+  que le §7 dit écartées ou ignorées. L'état de garde n'est pas conservé (D-223). Au premier
+  contact avec un voisin, mx réconcilie les journaux.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
+- **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
+  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
+  l'hôte au redémarrage.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être (D-225).
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
