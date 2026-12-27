@@ -4874,3 +4874,63 @@ Limites : perte indépendante et non en rafales ; une seule topologie et une seu
 scénario ; les nœuds gardent leur état en mémoire, aucun redémarrage ; la disparition coupe les
 liens et jette les trames en vol, et les voisins en sont avertis (`LinkDown`), ce que mx ne sait pas
 détecter seul (L-20) ; l'équivoque n'est pas jouée.
+
+## Trois coûts retirés du chemin chaud (#457, 2026-12-27)
+
+Avant : `1bf405d` ; après : `a9fe42f`.
+
+**Insertion au bout d'une chaîne.** Une chaîne `state` d'un seul auteur sur une entité ; médiane
+des 101 `handle` qui suivent la longueur donnée, signature vérifiée comprise. PC 64 bits,
+`--release`, `EngineConfig::default`, 8 cœurs ; trois exécutions, avant et après en alternance :
+médiane des trois [min – max]. Lectures du magasin : celles de la dernière insertion, identiques
+d'une exécution à l'autre.
+
+| opérations tenues | avant (µs) | après (µs) | `get` avant → après | `entity_ops` avant → après |
+|---:|---:|---:|---:|---:|
+| 10 | 61,4 [61,4 – 64,6] | 53,9 [51,1 – 54,0] | 116 → 4 | 1 → 0 |
+| 100 | 70,8 [70,3 – 71,1] | 48,2 [48,2 – 48,6] | 206 → 4 | 1 → 0 |
+| 1 000 | 237 [235 – 252] | 49,0 [48,9 – 49,0] | 1 106 → 4 | 1 → 0 |
+| 2 000 | 393 [350 – 414] | 48,6 [48,6 – 48,9] | 2 106 → 4 | 1 → 0 |
+
+La colonne de gauche compte les opérations tenues avant les 101 insertions mesurées ; les lectures
+sont celles de la 101e. Une racine, ou une opération dont un parent n'est plus une
+tête, parcourt toujours tout le journal de l'entité.
+
+```sh
+cargo test --release -p mx-engine --test engine measure_the_insertion -- --ignored --nocapture
+```
+
+Pour « avant » : mêmes tests sur `git checkout 1bf405d -- crates/mx-engine/src`.
+
+Les deux autres coûts (curseur de recalcul vide, trame redécodée à l'envoi) ne sont pas
+chronométrés : les tests de `mx-engine` montrent que le travail n'a plus lieu.
+
+**Classe 0** (`thumbv7em-none-eabihf`, `rustc 1.101.0`, Renode hors Docker, graine 1). **Chiffres
+d'émulateur, pas de carte.** Flash : `scripts/mesure-taille-classe0.sh`, signature liée, corpus
+déduit, avant et après dans le même dossier.
+
+| | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 414 100 | 414 768 | +668 |
+| pic de pile, `12×20` (o, plafond 24 Ko) | 20 532 | 20 700 | +168 |
+| pic de pile trame par trame, `8×1` (o) | 19 716 | 19 900 | +184 |
+| pic de tas, `12×20` (o) | 208 508 | 208 508 | 0 |
+| admission du corpus (M instr.) | 648,1 | 625,6 | −22,5 |
+
+```sh
+for sha in 1bf405d a9fe42f; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/pr457/$sha
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/pr457/$sha-prof
+done
+```
+
+**Traces** : `empreinte_traces`, un SHA-256 par scénario, sur les 16 scénarios de
+`crates/mx-sim/scenarios/` (`revue-externe/` compris) : identiques à `1bf405d` et `de4426e`, dont
+les sources de `mx-engine` sont celles d'`a9fe42f`.
+
+```sh
+for f in crates/mx-sim/scenarios/*.toml crates/mx-sim/scenarios/revue-externe/*.toml; do
+  echo "$(cargo run -q --release -p mx-sim --example empreinte_traces -- $f | sha256sum) $f"
+done
+```
