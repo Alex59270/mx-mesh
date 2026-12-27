@@ -4316,7 +4316,8 @@ inclurait l'écriture des lignes `EVENT` de la feature `detail`.
 
 #### Modèle commun aux journaux de 224 à 240 opérations : fixe + r x (entité + M x opération)
 
-Coefficients (insns, ajustés sur 588 `Tick`) : fixe 30419 ; par entité reconstruite 49723 ; par entité et par opération d'historique 14106.
+Coefficients (insns, ajustés sur 588 `Tick`) : fixe 30419 ; par entité reconstruite 49723 ;
+par entité et par opération d'historique 14106.
 Écart aux points : maximum 75515 insns ; relatif maximum 6.3 %, quadratique moyen 2.2 %.
 
 | cas | budget | pire `Tick` mesuré (moyenne des graines) | ajusté au même rang | écart |

@@ -180,7 +180,7 @@ function fit(    n, p, i, j, q, f, a, x, t, e, rel, maxe, maxrel, sum2, key_, so
     print ""
     print "#### Modèle commun aux journaux de 224 à 240 opérations : fixe + r x (entité + M x opération)"
     print ""
-    printf "Coefficients (insns, ajustés sur %d `Tick`) : fixe %.0f ; par entité reconstruite %.0f ; par entité et par opération d\047historique %.0f.\n", n, coef[1], coef[2], coef[3]
+    printf "Coefficients (insns, ajustés sur %d `Tick`) : fixe %.0f ; par entité reconstruite %.0f ;\npar entité et par opération d\047historique %.0f.\n", n, coef[1], coef[2], coef[3]
     printf "Écart aux points : maximum %.0f insns ; relatif maximum %.1f %%, quadratique moyen %.1f %%.\n", maxe, maxrel, sqrt(sum2 / n)
     print ""
     print "| cas | budget | pire `Tick` mesuré (moyenne des graines) | ajusté au même rang | écart |"
