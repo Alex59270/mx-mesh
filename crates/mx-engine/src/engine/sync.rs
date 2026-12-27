@@ -108,7 +108,10 @@ impl Buckets {
             high: bucket(bytes),
             routine: bucket(bytes),
             requests: bucket(pace.requests),
-            frame: u64::try_from(pace.frame).unwrap_or(u64::MAX),
+            // La rafale d'un seau tient dans un `u32` : une trame plus grande ne serait jamais admise.
+            frame: u64::try_from(pace.frame)
+                .unwrap_or(u64::MAX)
+                .min(u64::from(u32::MAX)),
         }
     }
 
