@@ -111,6 +111,8 @@ struct Network {
     delivered: usize,
     sessions: BTreeSet<[u8; 32]>,
     closed: usize,
+    /// Les fermetures d'une session de lien que le voisin tenait à ce moment-là.
+    closed_held: usize,
     /// Chaque nœud qui tient une session de lien envoie une trame à cet intervalle, comme le
     /// ferait le moteur. Ces trames ne comptent pas parmi les transmissions.
     traffic_every: Option<u64>,
@@ -142,9 +144,10 @@ struct Network {
     unread: usize,
     /// Demandes émises à cause d'une trame illisible.
     doubts: usize,
-    /// Octets et temps d'antenne des messages de poignée de main et des confirmations émis.
-    bytes: usize,
-    air_us: u64,
+    /// Par nœud émetteur, octets et temps d'antenne des messages de poignée de main et des
+    /// confirmations.
+    bytes: [usize; 2],
+    air_us: [u64; 2],
     /// Nœuds qui émettent du trafic.
     talks: [bool; 2],
     /// Tout ce qui a été remis, pour le rejouer.
@@ -172,6 +175,7 @@ impl Network {
             delivered: 0,
             sessions: BTreeSet::new(),
             closed: 0,
+            closed_held: 0,
             traffic_every: None,
             emitted: Vec::new(),
             refused_exchanges: false,
@@ -189,8 +193,8 @@ impl Network {
             read: 0,
             unread: 0,
             doubts: 0,
-            bytes: 0,
-            air_us: 0,
+            bytes: [0, 0],
+            air_us: [0, 0],
             talks: [true, true],
             heard: None,
             instances: 0,
@@ -208,8 +212,9 @@ impl Network {
                     self.sessions.insert(id.0);
                     continue;
                 }
-                Action::Closed(_) => {
+                Action::Closed(id) => {
                     self.closed += 1;
+                    self.closed_held += usize::from(self.nodes[1 - from].session() == Some(id));
                     continue;
                 }
             };
@@ -221,8 +226,8 @@ impl Network {
                 Wire::Message(message) => message.len(),
                 Wire::Frame { .. } => EMPTY_FRAME_LEN,
             };
-            self.bytes += size;
-            self.air_us += airtime_us(size);
+            self.bytes[from] += size;
+            self.air_us[from] += airtime_us(size);
             let rank = self.sent;
             self.sent += 1;
             if !lost(rank) {
@@ -692,7 +697,7 @@ fn half_loss(link: Link, seed: u64, limit: u64) -> Outcome {
     network.awake[late] = false;
     network.wakes_at = Some((late, start.below(3_000)));
     let mut lost = losing(seed, 50);
-    // Sans demande au premier pas, rien ne s'ouvrira : inutile de simuler une heure.
+    // Sans demande au premier pas, rien ne s'ouvrira : inutile de simuler jusqu'à `limit`.
     network.tick(&mut lost);
     assert!(network.sent > 0, "graine {seed} : aucune demande émise");
     let agreed = network.agreed_by(limit, &mut lost);
@@ -725,7 +730,7 @@ fn assert_series_has_no_failed_seed(link: Link, seeds: impl Iterator<Item = u64>
     );
 }
 
-/// S'arrête à la première graine en échec : un lien qui ne s'ouvre pas coûte une heure simulée.
+/// S'arrête à la première graine en échec : un lien qui ne s'ouvre pas coûte 15 min simulées.
 fn assert_frozen_seeds_open(link: Link, seeds: [u64; 6]) {
     for seed in seeds {
         let outcome = half_loss(link, seed, HALF_LOSS_LIMIT);

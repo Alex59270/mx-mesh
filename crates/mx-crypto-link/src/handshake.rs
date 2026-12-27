@@ -28,7 +28,8 @@ const EPHEMERAL_LEN: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DelayMillis(pub u64);
 
-/// Réglages des renvois, propres à l'hôte : le format sur le lien n'en dépend pas.
+/// Réglages des renvois, de la règle du doute et de la session de lien remplacée, propres à
+/// l'hôte : le format sur le lien n'en dépend pas. Aucune valeur n'est refusée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HandshakeTiming {
@@ -37,20 +38,27 @@ pub struct HandshakeTiming {
     pub first_retry: DelayMillis,
     /// Attente la plus longue entre deux renvois. Après un abandon et jusqu'à la session de lien
     /// suivante, c'est l'attente dès le premier renvoi. Très grande, elle retarde d'autant le
-    /// retour d'un voisin absent, l'abandon d'une demande et donc [`Action::Closed`].
+    /// retour d'un voisin absent, l'abandon d'une demande et donc [`Action::Closed`]. L'effet d'un
+    /// abandon dure jusqu'à la session de lien suivante, même quand une session reste en place.
     pub max_retry: DelayMillis,
     /// Envois d'un même message au plus, le premier compris : la poignée de main est ensuite
     /// abandonnée.
     pub attempts: NonZeroU8,
-    /// Temps sans trame authentifiée sous la session de lien établie avant qu'une trame illisible
-    /// fasse émettre une nouvelle demande, et écart de départ entre deux demandes de ce genre.
-    /// L'écart double à chacune.
+    /// Silence exigé, sans trame authentifiée sous la session de lien établie, avant qu'une trame
+    /// illisible fasse émettre une nouvelle demande. L'écart jusqu'à la demande suivante de ce
+    /// genre vaut le double, puis double à chaque fois. À zéro, aucun silence ni écart n'est
+    /// exigé ; très grand, la règle ne joue plus.
     pub doubt_wait: DelayMillis,
-    /// Écart le plus long entre deux demandes dues à des trames illisibles.
+    /// Écart le plus long entre deux demandes dues à des trames illisibles. Plus petit que
+    /// `doubt_wait`, il rend cet écart plus court que le silence exigé, qui reste exigé.
     pub max_doubt_wait: DelayMillis,
-    /// Temps sans demande de ce genre après lequel l'écart revient à `doubt_wait`.
+    /// Temps sans demande de ce genre après lequel la suivante n'attend plus que le silence de
+    /// `doubt_wait`, et celle d'après de nouveau le double. Plus court que l'écart en cours, il le
+    /// remplace ; à zéro, il n'y a plus d'écart.
     pub doubt_reset: DelayMillis,
-    /// Temps le plus long pendant lequel une session de lien remplacée reste lisible.
+    /// Temps le plus long pendant lequel une session de lien remplacée reste lisible ; à zéro,
+    /// elle ne l'est pas. À garder au-dessus de la durée d'une demande faite après un abandon,
+    /// `attempts` fois `max_retry`.
     pub previous_kept: DelayMillis,
 }
 
@@ -63,7 +71,7 @@ impl Default for HandshakeTiming {
             doubt_wait: DelayMillis(30_000),
             max_doubt_wait: DelayMillis(3_600_000),
             doubt_reset: DelayMillis(7_200_000),
-            previous_kept: DelayMillis(120_000),
+            previous_kept: DelayMillis(300_000),
         }
     }
 }
@@ -139,6 +147,11 @@ struct Established {
     third: Option<(Vec<u8>, Millis)>,
     /// Ouverte pendant que notre demande attendait sa confirmation, et sans trame reçue depuis.
     unproven: bool,
+    /// Instant de la dernière trame authentifiée sous cette session de lien, ou de son
+    /// établissement.
+    heard: Millis,
+    /// La session de lien que celle-ci a remplacée.
+    previous: Option<Previous>,
 }
 
 /// La session de lien remplacée, encore lisible.
@@ -219,11 +232,7 @@ pub struct Handshake<E> {
     gave_up: bool,
     pending: Option<Pending>,
     established: Option<Established>,
-    /// Instant de la dernière trame authentifiée sous la session de lien établie, ou de son
-    /// établissement.
-    heard: Millis,
     doubt: Option<Doubt>,
-    previous: Option<Previous>,
 }
 
 impl<E> core::fmt::Debug for Handshake<E> {
@@ -279,9 +288,7 @@ impl<E: Entropy> Handshake<E> {
             gave_up: false,
             pending: None,
             established: None,
-            heard: Millis(0),
             doubt: None,
-            previous: None,
         }
     }
 
@@ -321,6 +328,8 @@ impl<E: Entropy> Handshake<E> {
     /// # Errors
     /// [`EntropyError`] si l'hôte ne donne pas d'aléa pour le nouveau secret : rien ne change,
     /// la session de lien reste non confirmée et une trame suivante permet de réessayer.
+    /// L'appelant ne signale alors pas cette trame illisible et ne la compte pas comme reçue dans
+    /// sa fenêtre anti-rejeu.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "appelée par le lien de données, `#472`")
@@ -343,30 +352,23 @@ impl<E: Entropy> Handshake<E> {
             return Ok(None);
         };
         let id = session.id;
-        self.establish(
-            now,
-            secret,
-            Established {
-                session,
-                third: None,
-                unproven: false,
-            },
-        );
+        self.establish(now, secret, session, None, false);
         self.drop_previous_on_data(frame);
         Ok(Some(Action::Established(id)))
     }
 
     /// À appeler pour une trame de données authentifiée sous les clés de la session de lien
-    /// établie : le voisin l'a, elle ne sera pas fermée par [`Action::Closed`].
+    /// établie, et nouvelle pour la fenêtre anti-rejeu : le voisin a cette session, elle ne sera
+    /// pas fermée par [`Action::Closed`]. Un doublon authentifié ne se signale à aucune entrée.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "appelée par le lien de données, `#472`")
     )]
     pub(crate) fn session_proven(&mut self, now: Millis, frame: FrameKind) {
         self.observe(now);
-        self.heard = now;
         self.drop_previous_on_data(frame);
         if let Some(held) = &mut self.established {
+            held.heard = now;
             held.unproven = false;
         }
     }
@@ -376,6 +378,10 @@ impl<E: Entropy> Handshake<E> {
     /// n'est en attente, si ni trame authentifiée sous la session de lien établie ni
     /// l'établissement de celle-ci ne datent de moins de [`HandshakeTiming::doubt_wait`], et si la
     /// demande précédente de ce genre est assez ancienne.
+    ///
+    /// Une trame n'est illisible que si aucune clé tenue ne l'authentifie, quoi que dise la
+    /// fenêtre anti-rejeu : un compteur déjà vu ne prouve pas un doublon, chaque session de lien
+    /// repartant de zéro. Une trame tronquée ou de type inconnu ne se signale pas ici.
     ///
     /// Une liste vide ne dit pas que les deux nœuds sont d'accord.
     ///
@@ -388,10 +394,11 @@ impl<E: Entropy> Handshake<E> {
     )]
     pub(crate) fn unreadable_frame(&mut self, now: Millis) -> Result<Vec<Action>, HandshakeError> {
         self.observe(now);
-        if self.established.is_none()
-            || self.pending.is_some()
-            || within(now, self.heard, self.timing.doubt_wait)
-        {
+        let silent = self
+            .established
+            .as_ref()
+            .is_some_and(|held| !within(now, held.heard, self.timing.doubt_wait));
+        if !silent || self.pending.is_some() {
             return Ok(Vec::new());
         }
         let recent = self
@@ -421,32 +428,45 @@ impl<E: Entropy> Handshake<E> {
     )]
     pub(crate) fn previous(&mut self, now: Millis) -> Option<SessionId> {
         self.observe(now);
-        self.previous.as_ref().map(|held| held.session.id)
+        let previous = self.established.as_ref()?.previous.as_ref();
+        previous.map(|held| held.session.id)
     }
 
     #[cfg(test)]
     pub(crate) fn previous_transport(&mut self, now: Millis) -> Option<&StatelessTransportState> {
         self.observe(now);
-        self.previous.as_ref().map(|held| &held.session.transport)
+        let previous = self.established.as_ref()?.previous.as_ref();
+        previous.map(|held| &held.session.transport)
     }
 
     /// La session de lien, et le secret qui remplace celui sous lequel elle a pu être ouverte.
-    fn establish(&mut self, now: Millis, secret: Draw, established: Established) {
-        self.heard = now;
-        if let Some(replaced) = self.established.take() {
-            self.previous = Some(Previous {
-                session: replaced.session,
-                since: now,
-            });
-        }
+    fn establish(
+        &mut self,
+        now: Millis,
+        secret: Draw,
+        session: Session,
+        third: Option<(Vec<u8>, Millis)>,
+        unproven: bool,
+    ) {
+        let previous = self.established.take().map(|replaced| Previous {
+            session: replaced.session,
+            since: now,
+        });
         self.reply_secret = Some(secret);
         self.gave_up = false;
-        self.established = Some(established);
+        self.established = Some(Established {
+            session,
+            third,
+            unproven,
+            heard: now,
+            previous,
+        });
     }
 
     fn drop_previous_on_data(&mut self, frame: FrameKind) {
-        if frame == FrameKind::Data {
-            self.previous = None;
+        let held = self.established.as_mut();
+        if let Some(held) = held.filter(|_| frame == FrameKind::Data) {
+            held.previous = None;
         }
     }
 
@@ -454,11 +474,13 @@ impl<E: Entropy> Handshake<E> {
     /// confirmation : une heure qui recule n'allonge aucune de leurs attentes au-delà de sa durée.
     /// Efface ensuite l'ancienne session expirée.
     fn observe(&mut self, now: Millis) {
-        self.previous = self.previous.take().and_then(|mut held| {
-            held.since = held.since.min(now);
-            within(now, held.since, self.timing.previous_kept).then_some(held)
-        });
-        self.heard = self.heard.min(now);
+        if let Some(held) = &mut self.established {
+            held.previous = held.previous.take().and_then(|mut previous| {
+                previous.since = previous.since.min(now);
+                within(now, previous.since, self.timing.previous_kept).then_some(previous)
+            });
+            held.heard = held.heard.min(now);
+        }
         if let Some(pending) = &mut self.pending {
             pending.sending.sent_at = pending.sending.sent_at.min(now);
         }
@@ -533,7 +555,6 @@ impl<E: Entropy> Handshake<E> {
             self.pending = None;
             self.gave_up = true;
             if let Some(held) = self.established.take_if(|held| held.unproven) {
-                self.previous = None;
                 return Ok(vec![Action::Closed(held.session.id)]);
             }
         }
@@ -548,10 +569,10 @@ impl<E: Entropy> Handshake<E> {
     /// Traite un message reçu du voisin.
     ///
     /// Une demande reçoit une réponse, la même octet pour octet tant que le secret n'est pas
-    /// remplacé, c'est-à-dire tant qu'aucune session de lien n'est établie. Une réponse déjà
-    /// traitée reçoit le même troisième message, tant que la session de lien n'est pas confirmée ;
-    /// le troisième message de la session de lien encore établie est confirmé de nouveau, au plus
-    /// une fois par [`HandshakeTiming::first_retry`], et sinon rend une liste vide.
+    /// remplacé, c'est-à-dire tant qu'aucune nouvelle session de lien n'est établie. Une réponse
+    /// déjà traitée reçoit le même troisième message, tant que la session de lien n'est pas
+    /// confirmée ; le troisième message de la session de lien encore établie est confirmé de
+    /// nouveau, au plus une fois par [`HandshakeTiming::first_retry`], et sinon rend une liste vide.
     ///
     /// # Errors
     /// Une erreur ne change ni la session de lien ni la poignée de main en attente.
@@ -718,15 +739,8 @@ impl<E: Entropy> Handshake<E> {
         if !keeps_own {
             self.pending = None;
         }
-        self.establish(
-            now,
-            secret,
-            Established {
-                session,
-                third: Some((received.to_vec(), now)),
-                unproven: keeps_own,
-            },
-        );
+        let third = Some((received.to_vec(), now));
+        self.establish(now, secret, session, third, keeps_own);
         Ok(vec![Action::Established(id), Action::Confirm])
     }
 

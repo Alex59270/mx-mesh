@@ -5659,7 +5659,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-228 : le répondeur de la poignée de main ne garde plus d'état
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#472`) ; amende D-226
+- **Statut** : choix de l'utilisateur (2026-12-27, `#472`) : les règles de la réponse sans état,
+  du doute et de l'ancienne session, la garde de 5 min, les fermetures provoquées acceptées,
+  l'écart d'1 h entre deux tentatives ; amende D-226
 - **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
   ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
   prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
@@ -5690,15 +5692,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **doute** : un nœud qui a une session de lien et aucune poignée de main en attente, qui reçoit
     une trame de données qu'aucune de ses sessions n'authentifie et n'a reçu aucune trame valable
     depuis 30 s, émet une nouvelle demande et garde sa session. Sans aléa : une erreur, et rien ne
-    change, l'écart non plus. Aucun octet du format ne change ;
-  - **écart entre deux doutes** : 30 s d'abord, doublé après chaque réouverture due au doute,
-    jusqu'à 1 h ; retour à 30 s après 2 h sans réouverture de ce genre ;
+    change, l'écart non plus. Une trame tronquée ou de type inconnu ne compte pas comme illisible :
+    seule compte une trame de données bien formée qu'aucune clé n'authentifie. Aucun octet du
+    format ne change ;
+  - **écart entre deux doutes** : un doute exige 30 s de silence ; l'écart jusqu'au suivant est de
+    60 s au moins, puis double après chaque réouverture due au doute, jusqu'à 1 h. Après 2 h sans
+    réouverture de ce genre, un doute ne redemande que les 30 s de silence, et le suivant attend de
+    nouveau 60 s ;
   - **ancienne session** : au remplacement, dans les deux rôles, la session remplacée reste
     lisible jusqu'à la première trame de données reçue sous la nouvelle (une confirmation vide ne
-    compte pas), 2 min au plus, une seule à la fois. Rien n'est émis sous elle ; une trame lue
+    compte pas), 5 min au plus, une seule à la fois. Rien n'est émis sous elle ; une trame lue
     sous elle ne prouve pas la nouvelle et ne compte pas comme trame valable. Une session fermée
     (`Action::Closed`) ne devient pas une ancienne session, et celle qu'elle avait remplacée
-    n'est plus lue non plus.
+    n'est plus lue non plus. Les 5 min dépassent la durée d'une demande faite après un abandon,
+    240 s (8 envois à 30 s d'intervalle), contre 91,5 s pour une poignée de main ordinaire.
 - **Écart à la règle de Noise** : Noise demande une clé éphémère neuve à chaque poignée de main.
   Ici la même clé est resservie, seulement pour la même demande et avec un message 2 identique.
   Plusieurs messages 3 peuvent être essayés contre elle, comme contre une clé X25519 fixe.
@@ -5711,36 +5718,78 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   répondeur reste utilisable jusqu'à sa prochaine session ou son redémarrage. `snow` n'efface pas
   ses copies de la clé dérivée, et des copies peuvent rester sur la pile.
 - **Prix** :
-  - si le voisin est resté muet, une session bonne est fermée puis rouverte ; les réouvertures
-    dues au doute y donnent lieu ;
+  - si aucune trame de la session acceptée n'arrive avant l'abandon, parce que le voisin est muet
+    ou que ses trames se perdent, une session bonne est fermée puis rouverte. Des réouvertures
+    provoquées par un tiers sans clé peuvent y mener ;
   - le répondeur ne renvoyant plus sa réponse, l'ouverture peut être plus lente sous forte perte ;
   - le nœud qui n'a fait que répondre émet aussi sa propre demande ; une seconde session peut
     s'ouvrir avant que les deux nœuds reviennent à une seule, et une trame émise entre-temps
     peut être illisible ;
   - chaque demande et chaque message 3 reçus coûtent un calcul ;
   - un tiers sans clé peut faire émettre des demandes, au rythme de l'écart entre deux doutes ;
-  - les clés de l'ancienne session restent en mémoire jusqu'à 2 min de plus.
-- **Limites** : la règle du doute ne corrige rien sans trame reçue. Après une longue attaque, ou
-  une suite de réouvertures, une vraie séparation peut attendre jusqu'à 1 h.
+  - les clés de l'ancienne session restent en mémoire jusqu'à 5 min de plus.
+- **Limites** : la règle du doute ne corrige rien sans trame reçue. 1 h est l'écart maximal entre
+  deux tentatives de réouverture, pas la durée maximale d'une séparation : des pertes ou un
+  brouillage pendant les tentatives la prolongent. La garde ne règle pas une vraie séparation.
 - **Mesures** (SIMULÉ : simulateur du crate, pertes et retards tirés au sort, fenêtre anti-rejeu
-  modélisée, ni radio ni trames chiffrées, temps d'antenne SF7 calculé) :
+  modélisée, ni radio ni trames chiffrées, temps d'antenne SF7 calculé ; liens rapide, lent
+  (aller-retour 10 s) et type LoRa) :
   - session douteuse, 50 % de pertes, voisin muet, 2 000 graines par lien rapide et lent :
     sans cette règle, 21 graines sur 4 000 laissent les deux nœuds sur des
     sessions différentes ; avec elle, aucune ;
   - règle du doute, retards, pertes, rejeux et redémarrages puis réseau sain, 4 000 graines :
     sans cette règle, 14 graines ne reviennent pas à une session commune ;
     avec elle, aucune ;
-  - tiers sans clé signalant à chaque nœud une trame illisible par seconde, liens rapide, lent
-    (aller-retour 10 s) et type LoRa, 0 et 30 % de pertes, 20 graines de 4 h : au plus 4,5
-    réouvertures par heure et par lien ; par nœud et par heure, au plus 5 227 o et 8,8 s
-    d'antenne (2 102 o et 3,5 s sur le lien type LoRa) ; voisin éteint, 396 o et 0,9 s. Sur
-    946 071 trames de données lues, 3 illisibles ; 18 fermetures en 1 920 h, toutes d'une session
-    bonne ;
-  - durée de garde de l'ancienne session, mêmes séries avec trafic (1 440 h par durée), trames
-    illisibles : 1 129 sans garde, 123 à 10 s, 18 à 30 s, 3 à 60 s, 120 s, 240 s et 600 s. Les
-    2 min laissent une marge au-dessus des 91,5 s d'une poignée de main abandonnée. Des retards
-    de plus de quelques secondes ne sont pas mesurés.
+  - tiers sans clé signalant à chaque nœud une trame illisible par seconde, **première heure**,
+    100 graines par cas, chaque valeur en médiane/maximum ; réouvertures pour les deux nœuds,
+    octets et antenne par nœud. « Le grand » et « le petit » : seul ce `NodeId` émet des trames.
+
+    | Lien, trafic | Réouvertures, 0 % | 30 % | Octets par nœud, 0 % | 30 % | Antenne SF7 par nœud (s), 0 % | 30 % |
+    |---|---|---|---|---|---|---|
+    | rapide, silence | 12/12 | 12/12 | 1 506/1 506 | 2 736/7 769 | 2,6/2,6 | 4,7/12,8 |
+    | rapide, deux sens 5 s | 0/0 | 1/5 | 0/0 | 226/2 868 | 0,0/0,0 | 0,4/4,7 |
+    | rapide, un sens 5 s, le grand | 6/6 | 6/9 | 1 356/1 356 | 2 323/4 964 | 2,3/2,3 | 3,9/8,2 |
+    | rapide, un sens 5 s, le petit | 6/6 | 6/9 | 1 356/1 356 | 2 348/7 234 | 2,3/2,3 | 3,9/11,8 |
+    | rapide, deux sens 45 s | 12/12 | 12/12 | 2 446/2 664 | 4 095/7 191 | 4,1/4,5 | 7,0/11,9 |
+    | LoRa, silence | 12/12 | 12/12 | 4 281/5 078 | 3 710/8 776 | 7,1/8,4 | 6,4/14,4 |
+    | LoRa, deux sens 5 s | 0/0 | 1/5 | 0/0 | 436/2 646 | 0,0/0,0 | 0,7/4,4 |
+    | LoRa, un sens 5 s, le grand | 6/6 | 6/9 | 3 870/3 870 | 3 197/6 602 | 6,4/6,4 | 5,4/10,9 |
+    | LoRa, un sens 5 s, le petit | 6/6 | 6/9 | 3 870/3 870 | 3 197/8 422 | 6,4/6,4 | 5,4/13,9 |
+    | LoRa, deux sens 45 s | 12/12 | 12/12 | 5 882/6 486 | 5 253/8 765 | 9,8/10,8 | 8,8/14,5 |
+    | lent, silence | 12/12 | 12/12 | 12 570/13 728 | 8 903/13 900 | 20,6/22,5 | 14,8/23,2 |
+    | lent, deux sens 5 s | 0/0 | 1/5 | 0/0 | 704/5 595 | 0,0/0,0 | 1,2/9,4 |
+    | lent, un sens 5 s, le grand | 6/6 | 6/9 | 11 412/11 412 | 7 938/11 637 | 18,8/18,8 | 13,2/19,3 |
+    | lent, un sens 5 s, le petit | 6/6 | 6/9 | 11 412/11 412 | 7 997/13 782 | 18,8/18,8 | 13,4/22,9 |
+    | lent, deux sens 45 s | 12/12 | 12/12 | 13 149/17 448 | 10 526/14 010 | 22,1/29,1 | 17,8/23,3 |
+
+  - sur ces premières heures (3 000 h) : 34 trames de données illisibles sur 1 551 085 reçues, 257
+    non émises faute de session, 83 fermetures dont 82 d'une session que le voisin tenait. La plus
+    longue coupure (un nœud au moins sans session) dure 300,5 s ;
+  - même tiers, **moyenne sur 4 h**, 20 graines, qui ne borne ni la première heure ni une durée
+    plus longue : 0 à 4,50 réouvertures par heure pour les deux nœuds ; par nœud et par heure,
+    0 à 5 227 o et 0 à 8,8 s d'antenne ; voisin éteint (10 h), 1,50 réouverture par heure, 396 o
+    et 0,9 s par heure.
+    En 2 400 h avec trafic ou silence : 3 trames illisibles sur 1 239 374 reçues, 139 non émises,
+    26 fermetures, toutes d'une session que le voisin tenait, coupure de 212 s au plus ;
+  - coupure quand un tiers choisit comment provoquer les réouvertures, sans autre perte : 0,5 s
+    (rapide), 2,1 s (LoRa), 21 s (lent) ; avec 30 % de pertes en plus, jusqu'à 267 s ;
+  - séparation après une attente portée à 1 h, 12 graines par cas : environ 58 min sans perte
+    (3 462 à 3 514 s), jusqu'à 3 662 s à 30 % de pertes et 7 147 s à 50 %. Sous un brouillage
+    soutenu pendant les tentatives, les nœuds sont encore séparés à la fin de l'essai (48 h) ;
+  - durée de garde de l'ancienne session, trames illisibles sur les séries avec trafic. À 0 et
+    30 % de pertes (1 920 h par durée) : 1 867 sans garde, 186 à 10 s, 27 à 30 s, 3 de 60 s à
+    10 min. À 50 % (960 h) : 7 228 sans garde, 5 344 à 60 s, 5 090 à 2 min, 4 634 à 4 min,
+    4 420 à 5 min, 3 611 à 10 min ;
+  - demande faite après un abandon, confirmations perdues pendant 100 à 230 s, une trame toutes
+    les 5 s : tant qu'une confirmation arrive avant l'abandon ou que le voisin peut encore
+    douter, jusqu'à 26 trames illisibles par essai avec 2 min de garde, 1 au plus avec 5 min.
+    Sinon la séparation est réelle (jusqu'à 3 210 s mesurées) et la garde n'y change presque
+    rien ;
+  - après un abandon puis des pertes au sort, 400 graines d'1 h, trafic dans un seul sens,
+    trames illisibles à 2 min puis à 5 min : 25 et 11 à 30 % de pertes, 818 et 621 à 50 %,
+    7 455 et 7 980 à 70 %. Dans les deux sens : aucune à 30 et 50 %, 184 et 256 à 70 %.
 - **Alternatives écartées** : plusieurs poignées en attente (les places se remplissent aussi) ; un
   plafond de réponses (il écarte la vraie demande avec les autres) ; fermer la session au doute
-  (un tiers sans clé la couperait) ; un cookie (un échange de plus, et sans effet contre qui
+  (une seule trame illisible aurait suffi à un tiers sans clé pour la couper ; avec la règle
+  retenue, il faut aussi des pertes) ; un cookie (un échange de plus, et sans effet contre qui
   entend le canal).

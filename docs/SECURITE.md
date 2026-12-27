@@ -206,15 +206,20 @@ que mx fait, ce qui est reporté.
   prouvent rien : un tiers sans clé peut en émettre, pour empêcher un lien de s'ouvrir, faire
   calculer le nœud ou le faire émettre.
 - **Parade retenue.** Le répondeur ne garde aucun état par demande et n'émet qu'une réponse par
-  demande (D-228) : les demandes d'un tiers ne prennent pas la place de celle du voisin et ne
-  coupent pas une session établie. Un secret local n'ouvre qu'une session. Les réouvertures dues à
-  des trames illisibles gardent la session en place et s'espacent jusqu'à une par heure.
-- **Limites.** Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher
+  demande (D-228) : les demandes d'un tiers ne prennent pas la place de celle du voisin et, à elles
+  seules, ne coupent pas une session établie. Un secret local n'ouvre qu'une session. Une
+  réouverture due à des trames illisibles part en gardant la session en place, et ces réouvertures
+  s'espacent jusqu'à une par heure et par nœud.
+- **Limites.** Une réouverture provoquée, avec des pertes, peut finir par la fermeture d'une
+  session bonne. Coupure mesurée en simulation : 0,5 à 21 s selon le lien sans autre perte, jusqu'à
+  300 s avec 30 % de pertes. Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher
   l'ouverture. Sur petite carte, chaque message de poignée de main qui demande un calcul coûte de
   l'ordre de 100 ms (estimation, aucune carte mesurée), sans plafond par seconde ; un message de
   taille ou de type faux, une demande écartée ou un message que rien n'attend ne coûtent presque
-  rien. Un tiers peut faire émettre des demandes, en nombre borné ; après une longue attaque, une
-  vraie séparation des deux nœuds peut attendre jusqu'à une heure. Un troisième message capturé et
+  rien. Un tiers peut faire émettre des demandes, en nombre borné ; après une longue attaque, deux
+  tentatives de réouverture peuvent être espacées d'une heure. Ce n'est pas la durée maximale d'une
+  séparation : en simulation, environ 58 min sans perte, jusqu'à 2 h à 50 % de pertes, et au-delà
+  de 48 h sous un brouillage soutenu pendant les tentatives. Un troisième message capturé et
   jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
 - **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
   revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au

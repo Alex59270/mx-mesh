@@ -27,11 +27,13 @@ const LINKS: [(&str, Link); 3] = [
     ("LoRa", LORA),
     ("lent", SLOW),
 ];
-/// Intervalle entre deux trames de données de chaque nœud ; `None`, il se tait.
-const TRAFFIC: [(&str, [Option<u64>; 2]); 4] = [
+/// Intervalle entre deux trames de données de chaque nœud ; `None`, il se tait. L'indice 0 est la
+/// plus grande identité.
+const TRAFFIC: [(&str, [Option<u64>; 2]); 5] = [
     ("silence", [None, None]),
     ("deux sens 5 s", [Some(5_000), Some(5_000)]),
-    ("un sens 5 s", [Some(5_000), None]),
+    ("un sens 5 s, le grand", [Some(5_000), None]),
+    ("un sens 5 s, le petit", [None, Some(5_000)]),
     ("deux sens 45 s", [Some(45_000), Some(45_000)]),
 ];
 
@@ -47,17 +49,28 @@ struct Case {
     hours: u64,
 }
 
+/// La durée de garde des réglages par défaut.
+fn default_kept() -> u64 {
+    HandshakeTiming::default().previous_kept.0
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Tally {
     doubts: usize,
     sessions: usize,
     closed: usize,
-    bytes: usize,
-    air_us: u64,
+    closed_held: usize,
+    /// Par nœud.
+    bytes: [usize; 2],
+    air_us: [u64; 2],
     read: usize,
     unread: usize,
-    /// Après le tiers, sur un réseau sain : le temps mis à retrouver une session commune.
-    recovery: u64,
+    /// Trames de données non émises, faute de session de lien.
+    unsent: usize,
+    /// Temps passé avec au moins un nœud sans session de lien : cumul et plus long épisode. Non
+    /// compté quand un nœud est éteint.
+    apart: u64,
+    longest_apart: u64,
 }
 
 fn measure(case: Case, seed: u64) -> Tally {
@@ -74,7 +87,8 @@ fn measure(case: Case, seed: u64) -> Tally {
     network.settle(&mut |_| false);
     network.traffic_every = None;
     let sessions = network.sessions.len();
-    (network.closed, network.bytes, network.air_us) = (0, 0, 0);
+    (network.closed, network.closed_held) = (0, 0);
+    (network.bytes, network.air_us) = ([0, 0], [0, 0]);
     (network.read, network.unread, network.doubts) = (0, 0, 0);
     if let Some(node) = case.absent {
         network.awake[node] = false;
@@ -87,6 +101,8 @@ fn measure(case: Case, seed: u64) -> Tally {
     let from = network.now;
     let end = from + case.hours * HOUR;
     let off = case.absent.is_some();
+    let mut tally = Tally::default();
+    let mut apart_since = None;
     while network.now < end {
         let elapsed = network.now - from;
         for node in (0..2).filter(|&node| case.absent != Some(node)) {
@@ -96,6 +112,8 @@ fn measure(case: Case, seed: u64) -> Tally {
                     if !off && !lost(usize::MAX) {
                         network.fly(1 - node, frame);
                     }
+                } else {
+                    tally.unsent += 1;
                 }
             }
             if elapsed.is_multiple_of(EVERY_SECOND) {
@@ -107,27 +125,58 @@ fn measure(case: Case, seed: u64) -> Tally {
             }
         }
         network.tick(&mut |rank| off || lost(rank));
+        if !off && network.nodes.iter().any(|node| node.session().is_none()) {
+            let since = *apart_since.get_or_insert(network.now - network.link.tick);
+            tally.apart += network.link.tick;
+            tally.longest_apart = tally.longest_apart.max(network.now - since);
+        } else {
+            apart_since = None;
+        }
     }
-    let mut tally = Tally {
+    tally = Tally {
         doubts: network.doubts,
         sessions: network.sessions.len() - sessions,
         closed: network.closed,
+        closed_held: network.closed_held,
         bytes: network.bytes,
         air_us: network.air_us,
         read: network.read,
         unread: network.unread,
-        recovery: 0,
+        ..tally
     };
     if !off {
+        // Après le tiers, sur un réseau sain, les deux nœuds retrouvent une session commune.
         network.traffic_every = Some(5_000);
         let at = network.now;
         while network.agreed().is_none() {
             assert!(network.now < at + 2 * HOUR, "graine {seed} : {case:?}");
             network.tick(&mut |_| false);
         }
-        tally.recovery = network.now - at;
     }
     tally
+}
+
+/// Les graines `0..seeds`, réparties sur plusieurs fils, dans l'ordre des graines.
+fn tallies(case: Case, seeds: u64) -> Vec<Tally> {
+    const THREADS: u64 = 4;
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..THREADS)
+            .map(|first| {
+                scope.spawn(move || {
+                    (first..seeds)
+                        .step_by(4)
+                        .map(|seed| (seed, measure(case, seed)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut all: Vec<_> = threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect();
+        all.sort_by_key(|&(seed, _)| seed);
+        all.into_iter().map(|(_, tally)| tally).collect()
+    })
 }
 
 /// Au plus une réouverture due au doute à 0, 1, 3, 7, 15 et 31 min, puis une par heure.
@@ -135,34 +184,73 @@ fn most_doubts(hours: u64) -> usize {
     usize::try_from(5 + hours).unwrap()
 }
 
-/// Huit envois au plus de la demande, de la réponse, du troisième message et de la confirmation.
-const MOST_BYTES_A_REOPENING: usize = 8 * (33 + 193 + 193 + EMPTY_FRAME_LEN);
+/// Ce que coûte au plus la première heure sur un lien, sur les graines courtes : les valeurs
+/// mesurées, avec environ un dixième de marge sur les octets.
+struct Bounds {
+    /// Octets du nœud qui en émet le plus, dans un essai.
+    node_bytes: usize,
+    /// Octets des deux nœuds, sur tous les essais.
+    all_bytes: usize,
+    /// À 30 % de pertes, sur tous les essais ; sans perte il n'y en a aucune.
+    closed: usize,
+    unread: usize,
+}
+
+/// Dans l'ordre de [`LINKS`].
+const FIRST_HOUR: [Bounds; 3] = [
+    Bounds {
+        node_bytes: 8_500,
+        all_bytes: 343_000,
+        closed: 5,
+        unread: 0,
+    },
+    Bounds {
+        node_bytes: 8_300,
+        all_bytes: 566_000,
+        closed: 3,
+        unread: 0,
+    },
+    Bounds {
+        node_bytes: 17_500,
+        all_bytes: 1_314_000,
+        closed: 0,
+        unread: 0,
+    },
+];
 
 #[test]
 fn a_third_party_without_a_key_costs_a_bounded_number_of_reopenings() {
-    for (_, link) in LINKS {
+    for ((name, link), bounds) in LINKS.into_iter().zip(FIRST_HOUR) {
+        let mut all = Vec::new();
         for percent in [0, 30] {
-            for (name, traffic) in TRAFFIC {
+            for (traffic_name, traffic) in TRAFFIC {
                 let case = Case {
                     link,
                     percent,
                     traffic,
                     absent: None,
-                    kept: 120_000,
+                    kept: default_kept(),
                     hours: 1,
                 };
-                let tally = measure(case, 1);
-                let context = alloc::format!("{name}, {case:?} : {tally:?}");
-                assert!(tally.doubts <= 2 * most_doubts(1), "{context}");
-                assert!(
-                    tally.bytes <= 2 * most_doubts(1) * MOST_BYTES_A_REOPENING,
-                    "{context}"
-                );
-                if percent == 0 {
-                    assert_eq!((tally.closed, tally.unread), (0, 0), "{context}");
+                for tally in tallies(case, 8) {
+                    let context = alloc::format!("{name} {percent} % {traffic_name} : {tally:?}");
+                    assert!(tally.doubts <= 2 * most_doubts(1), "{context}");
+                    if percent == 0 {
+                        assert_eq!((tally.closed, tally.unread), (0, 0), "{context}");
+                    }
+                    all.push(tally);
                 }
             }
         }
+        let node_bytes = per_node(&all, |t, node| t.bytes[node] as u64).1;
+        let all_bytes: usize = total(&all, |t| t.bytes[0] + t.bytes[1]);
+        let closed: usize = total(&all, |t| t.closed);
+        let unread: usize = total(&all, |t| t.unread);
+        let measured = alloc::format!("{name} : {node_bytes} {all_bytes} {closed} {unread}");
+        assert!(node_bytes <= bounds.node_bytes as u64, "{measured}");
+        assert!(all_bytes <= bounds.all_bytes, "{measured}");
+        assert!(closed <= bounds.closed, "{measured}");
+        assert!(unread <= bounds.unread, "{measured}");
     }
 }
 
@@ -175,54 +263,51 @@ fn a_third_party_beside_a_switched_off_neighbor_costs_a_bounded_number_of_reques
             percent: 0,
             traffic: TRAFFIC[0].1,
             absent: Some(absent),
-            kept: 120_000,
+            kept: default_kept(),
             hours: 4,
         };
         let tally = measure(case, 1);
         assert!((1..=most_doubts(4)).contains(&tally.doubts), "{tally:?}");
-        assert!(tally.bytes <= most_doubts(4) * 8 * 33, "{tally:?}");
+        let bytes: usize = tally.bytes.iter().sum();
+        assert!(bytes <= most_doubts(4) * 8 * 33, "{tally:?}");
         assert_eq!(tally.closed, 0, "{tally:?}");
     }
 }
 
-const SEEDS: u64 = 20;
-const HOURS: u64 = 4;
-
-fn summed(case: Case) -> (Tally, u64) {
-    let mut sum = Tally::default();
-    for seed in 0..SEEDS {
-        let tally = measure(case, seed);
-        sum.doubts += tally.doubts;
-        sum.sessions += tally.sessions;
-        sum.closed += tally.closed;
-        sum.bytes += tally.bytes;
-        sum.air_us += tally.air_us;
-        sum.read += tally.read;
-        sum.unread += tally.unread;
-        sum.recovery = sum.recovery.max(tally.recovery);
-    }
-    (sum, SEEDS * case.hours)
+/// Valeurs d'un nœud ou d'un essai, triées : la médiane (rang du milieu, le plus haut) et le
+/// maximum.
+fn median_and_most(mut values: Vec<u64>) -> (u64, u64) {
+    values.sort_unstable();
+    (values[values.len() / 2], values[values.len() - 1])
 }
 
-fn print(label: &str, case: Case) {
-    let (sum, hours) = summed(case);
-    let nodes = if case.absent.is_some() { 1 } else { 2 };
-    println!(
-        "{label} | réouvertures/h {:.2} | sessions/h {:.2} | par nœud et par heure : {:.0} o, {:.2} s | fermetures {} en {hours} h | lues {} | illisibles {} | reprise au pire {} s",
-        sum.doubts as f64 / hours as f64,
-        sum.sessions as f64 / hours as f64,
-        sum.bytes as f64 / (hours * nodes) as f64,
-        sum.air_us as f64 / 1e6 / (hours * nodes) as f64,
-        sum.closed,
-        sum.read,
-        sum.unread,
-        sum.recovery / 1_000,
-    );
+fn per_node(tallies: &[Tally], value: impl Fn(&Tally, usize) -> u64) -> (u64, u64) {
+    let both = tallies
+        .iter()
+        .flat_map(|tally| [value(tally, 0), value(tally, 1)]);
+    median_and_most(both.collect())
 }
 
-#[test]
-#[ignore = "série longue, à lancer en release avec --nocapture"]
-fn long_series_of_a_third_party_without_a_key() {
+fn total<T: core::iter::Sum>(tallies: &[Tally], value: impl Fn(&Tally) -> T) -> T {
+    tallies.iter().map(value).sum()
+}
+
+/// Ce que les trames et les sessions perdent, sur tous les essais.
+fn losses(tallies: &[Tally]) -> alloc::string::String {
+    alloc::format!(
+        "fermetures {} dont tenues par le voisin {} | lues {} | illisibles {} | non émises {} | sans session : cumul {:.1} s, pire {:.1} s",
+        total::<usize>(tallies, |t| t.closed),
+        total::<usize>(tallies, |t| t.closed_held),
+        total::<usize>(tallies, |t| t.read),
+        total::<usize>(tallies, |t| t.unread),
+        total::<usize>(tallies, |t| t.unsent),
+        total::<u64>(tallies, |t| t.apart) as f64 / 1e3,
+        tallies.iter().map(|t| t.longest_apart).max().unwrap_or(0) as f64 / 1e3,
+    )
+}
+
+/// Le cas de chaque lien, taux de pertes et trafic.
+fn each_case(hours: u64, mut report: impl FnMut(&str, Case)) {
     for (link_name, link) in LINKS {
         for percent in [0, 30] {
             for (traffic_name, traffic) in TRAFFIC {
@@ -231,22 +316,67 @@ fn long_series_of_a_third_party_without_a_key() {
                     percent,
                     traffic,
                     absent: None,
-                    kept: 120_000,
-                    hours: HOURS,
+                    kept: default_kept(),
+                    hours,
                 };
-                print(
+                report(
                     &alloc::format!("{link_name} {percent} % {traffic_name}"),
                     case,
                 );
             }
         }
+    }
+}
+
+/// La première heure du tiers, la plus chère : médiane et maximum.
+#[test]
+#[ignore = "série longue, à lancer en release avec --nocapture"]
+fn long_series_of_the_first_hour_of_a_third_party_without_a_key() {
+    each_case(1, |label, case| {
+        let all = tallies(case, 100);
+        let doubts = median_and_most(all.iter().map(|t| t.doubts as u64).collect());
+        let bytes = per_node(&all, |t, node| t.bytes[node] as u64);
+        let air = per_node(&all, |t, node| t.air_us[node]);
+        println!(
+            "H1 {label} | réouvertures (deux nœuds) {} / {} | par nœud : {} / {} o, {:.1} / {:.1} s | {}",
+            doubts.0,
+            doubts.1,
+            bytes.0,
+            bytes.1,
+            air.0 as f64 / 1e6,
+            air.1 as f64 / 1e6,
+            losses(&all),
+        );
+    });
+}
+
+/// La moyenne sur 4 h, qui ne borne ni la première heure ni une durée plus longue.
+#[test]
+#[ignore = "série longue, à lancer en release avec --nocapture"]
+fn long_series_of_a_third_party_without_a_key() {
+    const SEEDS: u64 = 20;
+    let print = |label: &str, case: Case| {
+        let all = tallies(case, SEEDS);
+        let hours = (SEEDS * case.hours) as f64;
+        let nodes = if case.absent.is_some() { 1.0 } else { 2.0 };
+        println!(
+            "H4 {label} | réouvertures/h {:.2} | sessions/h {:.2} | par nœud et par heure : {:.0} o, {:.2} s | {}",
+            total::<usize>(&all, |t| t.doubts) as f64 / hours,
+            total::<usize>(&all, |t| t.sessions) as f64 / hours,
+            total::<usize>(&all, |t| t.bytes[0] + t.bytes[1]) as f64 / hours / nodes,
+            total::<u64>(&all, |t| t.air_us[0] + t.air_us[1]) as f64 / 1e6 / hours / nodes,
+            losses(&all),
+        );
+    };
+    each_case(4, print);
+    for (link_name, link) in LINKS {
         for absent in [0, 1] {
             let case = Case {
                 link,
                 percent: 0,
                 traffic: TRAFFIC[0].1,
                 absent: Some(absent),
-                kept: 120_000,
+                kept: default_kept(),
                 hours: 10,
             };
             print(&alloc::format!("{link_name} voisin {absent} éteint"), case);
@@ -254,27 +384,36 @@ fn long_series_of_a_third_party_without_a_key() {
     }
 }
 
-/// Ce que perd la lecture selon la durée de garde de la session de lien remplacée.
+/// Ce que perd la lecture selon la durée de garde de la session de lien remplacée. À 50 % de
+/// pertes, des demandes sont abandonnées et les suivantes durent 240 s.
 #[test]
 #[ignore = "série longue, à lancer en release avec --nocapture"]
 fn long_series_of_the_time_a_replaced_session_is_kept() {
-    for (link_name, link) in LINKS {
-        for percent in [0, 30] {
-            for (traffic_name, traffic) in &TRAFFIC[1..] {
-                for kept in [0, 10_000, 30_000, 60_000, 120_000, 240_000, 600_000] {
-                    let case = Case {
-                        link,
-                        percent,
-                        traffic: *traffic,
-                        absent: None,
-                        kept,
-                        hours: HOURS,
-                    };
-                    let label =
-                        alloc::format!("GARDE {link_name} {percent} % {traffic_name} {kept}");
-                    print(&label, case);
+    for percents in [&[0, 30][..], &[50]] {
+        for kept in [
+            0, 10_000, 30_000, 60_000, 120_000, 240_000, 300_000, 600_000,
+        ] {
+            let mut all = Vec::new();
+            for (_, link) in LINKS {
+                for &percent in percents {
+                    for &(_, traffic) in &TRAFFIC[1..] {
+                        let case = Case {
+                            link,
+                            percent,
+                            traffic,
+                            absent: None,
+                            kept,
+                            hours: 4,
+                        };
+                        all.extend(tallies(case, 20));
+                    }
                 }
             }
+            println!(
+                "GARDE {percents:?} % | {kept} ms | {} h | {}",
+                4 * all.len(),
+                losses(&all),
+            );
         }
     }
 }

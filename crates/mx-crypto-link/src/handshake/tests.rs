@@ -176,13 +176,13 @@ fn complete(a: &mut Handshake<Draws>, b: &mut Handshake<Draws>, now: Millis) {
     let message2 = sent(b.receive(now, &message1).unwrap());
     let message3 = sent(a.receive(now, &message2).unwrap());
     b.receive(now, &message3).unwrap();
-    confirm(a);
+    confirm(a, now);
 }
 
-/// La première trame authentifiée sous les clés non confirmées de `node`.
-fn confirm(node: &mut Handshake<Draws>) {
+/// La première trame authentifiée sous les clés non confirmées de `node`, reçue à `now`.
+fn confirm(node: &mut Handshake<Draws>, now: Millis) {
     assert!(matches!(
-        node.peer_confirmed(Millis(0), FrameKind::Confirmation),
+        node.peer_confirmed(now, FrameKind::Confirmation),
         Ok(Some(Action::Established(_)))
     ));
 }
@@ -403,7 +403,7 @@ fn a_refused_answer_opens_nothing_and_the_true_answer_is_still_awaited() {
         let message2 = sent(b.receive(Millis(20), &message1).unwrap());
         let message3 = sent(a.receive(Millis(20), &message2).unwrap());
         b.receive(Millis(20), &message3).unwrap();
-        confirm(&mut a);
+        confirm(&mut a, Millis(20));
         assert_eq!(a.session(), b.session());
     }
 }
@@ -438,7 +438,7 @@ fn many_refused_answers_change_neither_the_request_nor_its_resends() {
     let message2 = sent(b.receive(late, &message1).unwrap());
     let message3 = sent(a.receive(late, &message2).unwrap());
     b.receive(late, &message3).unwrap();
-    confirm(&mut a);
+    confirm(&mut a, late);
     assert_eq!(a.session(), b.session());
 }
 
@@ -597,7 +597,7 @@ fn when_both_offer_at_once_the_smaller_node_id_leads() {
         };
         let message3 = sent(b.receive(Millis(2), &answer).unwrap());
         a.receive(Millis(3), &message3).unwrap();
-        confirm(&mut b);
+        confirm(&mut b, Millis(3));
         assert!(a.session().is_some());
         assert_eq!(a.session(), b.session());
         assert_eq!((a.unconfirmed(), b.unconfirmed()), (None, None));
@@ -658,7 +658,7 @@ fn other_requests_answered_in_between_do_not_disturb_the_handshake() {
     }
     let message3 = sent(a.receive(Millis(2), &message2).unwrap());
     b.receive(Millis(2), &message3).unwrap();
-    confirm(&mut a);
+    confirm(&mut a, Millis(2));
     assert_eq!(a.session(), b.session());
 }
 
@@ -674,7 +674,7 @@ fn a_neighbor_that_restarted_is_answered_at_once_while_a_confirmation_is_awaited
     a.receive(Millis(101), &message3).unwrap();
     // La plus grande identité abandonne sa demande quand elle accepte celle du voisin.
     assert_eq!(a.unconfirmed(), None);
-    confirm(&mut restarted);
+    confirm(&mut restarted, Millis(101));
     assert_eq!(a.session(), restarted.session());
 }
 
@@ -685,7 +685,7 @@ fn a_replayed_or_forged_request_leaves_the_established_session() {
     let message2 = sent(b.receive(Millis(0), &message1).unwrap());
     let message3 = sent(a.receive(Millis(0), &message2).unwrap());
     b.receive(Millis(0), &message3).unwrap();
-    confirm(&mut a);
+    confirm(&mut a, Millis(0));
     let session = b.session();
     for (now, request) in [
         (10, message1),
@@ -1019,7 +1019,7 @@ fn without_entropy_a_confirmation_opens_nothing_and_the_next_frame_retries() {
     // La poignée de main en attente est intacte.
     assert_eq!(sent(a.poll(Millis(500)).unwrap()), message3);
     a.entropy.failing = false;
-    confirm(&mut a);
+    confirm(&mut a, Millis(500));
     assert_eq!(a.session(), kept);
 }
 
@@ -1074,7 +1074,7 @@ fn a_session_proved_by_a_frame_is_kept() {
 fn a_frame_under_our_own_keys_brings_our_own_session_back() {
     let (mut node, held) = doubtful();
     let own = node.unconfirmed();
-    confirm(&mut node);
+    confirm(&mut node, Millis(0));
     assert_eq!((node.session(), node.unconfirmed()), (own, None));
     assert_ne!(own, Some(held));
     assert_eq!(node.poll(Millis(EXPIRY)).unwrap(), Vec::new());

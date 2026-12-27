@@ -211,6 +211,35 @@ fn without_entropy_a_doubt_changes_nothing_not_even_the_gap() {
 }
 
 #[test]
+fn extreme_doubt_delays_do_what_their_rustdoc_says() {
+    // Aucun silence ni écart exigé : une demande à chaque trame, dès que la précédente est abandonnée.
+    let mut node = established();
+    node.timing.doubt_wait = DelayMillis(0);
+    assert!(doubts(&mut node, OPENED));
+    assert!(doubts(&mut node, OPENED + 1));
+    // La règle ne joue plus.
+    let mut node = established();
+    node.timing.doubt_wait = DelayMillis(u64::MAX);
+    assert!(!doubts(&mut node, OPENED + 1_000_000_000));
+    // Un écart plus court que le silence exigé.
+    let mut node = established();
+    node.timing.max_doubt_wait = DelayMillis(5);
+    let first = next_doubt(&mut node, OPENED, 30_000);
+    next_doubt(&mut node, first, 5);
+    // La remise remplace l'écart en cours, ou le supprime.
+    for (reset, gap) in [(100, 100), (0, 2)] {
+        let mut node = established();
+        node.timing.doubt_reset = DelayMillis(reset);
+        let first = next_doubt(&mut node, OPENED, 30_000);
+        assert!(doubts(&mut node, first + gap), "{reset}");
+    }
+    // Rien n'est gardé.
+    let (_, mut b, _, _) = replaced();
+    b.timing.previous_kept = DelayMillis(0);
+    assert_eq!(b.previous(Millis(OPENED + 1)), None);
+}
+
+#[test]
 fn a_clock_that_goes_back_adds_no_longer_wait() {
     // Recul après l'ouverture : 30 s à partir de l'heure reculée.
     let mut node = established();
@@ -287,41 +316,88 @@ fn a_replaced_session_stays_readable_on_both_sides_until_a_data_frame() {
 }
 
 #[test]
-fn a_replaced_session_is_dropped_after_two_minutes() {
+fn a_replaced_session_is_dropped_after_five_minutes() {
     let (_, mut b, old, _) = replaced();
-    assert_eq!(b.previous(Millis(OPENED + 1 + 119_999)), Some(old));
-    assert_eq!(b.previous(Millis(OPENED + 1 + 120_000)), None);
+    assert_eq!(b.previous(Millis(OPENED + 1 + 299_999)), Some(old));
+    assert_eq!(b.previous(Millis(OPENED + 1 + 300_000)), None);
     // Une fois écartée, elle ne revient pas, même si l'heure recule.
     assert_eq!(b.previous(Millis(OPENED + 2)), None);
     let (_, mut b, _, _) = replaced();
-    assert_eq!(b.poll(Millis(OPENED + 1 + 120_000)).unwrap(), Vec::new());
-    assert!(b.previous.is_none(), "les clés ne sont plus tenues");
+    assert_eq!(b.poll(Millis(OPENED + 1 + 300_000)).unwrap(), Vec::new());
+    let held = b.established.as_ref().unwrap();
+    assert!(held.previous.is_none(), "les clés ne sont plus tenues");
     let (_, mut b, _, _) = replaced();
     b.timing.previous_kept = DelayMillis(2);
     assert!(b.previous(Millis(OPENED + 2)).is_some());
     assert!(b.previous(Millis(OPENED + 3)).is_none());
 }
 
+/// Après une demande abandonnée, session gardée, la suivante dure `attempts` fois `max_retry`,
+/// soit 240 s : le voisin, lui, l'établit tout de suite, et ses confirmations se perdent ici.
+#[test]
+fn a_replaced_session_outlives_a_request_made_after_a_given_up_one() {
+    for x_is_a in [true, false] {
+        let (mut a, mut b) = pair();
+        complete(&mut a, &mut b, Millis(0));
+        let (x, y) = if x_is_a {
+            (&mut a, &mut b)
+        } else {
+            (&mut b, &mut a)
+        };
+        let old = x.session().unwrap();
+
+        // Premier doute : aucun envoi n'arrive, la demande est abandonnée.
+        let first = 30_000;
+        let request = sent(x.unreadable_frame(Millis(first)).unwrap());
+        assert_resends(x, first, &request);
+        assert_eq!(x.poll(Millis(first + EXPIRY)).unwrap(), Vec::new());
+        assert_eq!(x.session(), Some(old));
+
+        // Le suivant aboutit chez le voisin.
+        let asked = first + EXPIRY + 1;
+        let request = sent(x.unreadable_frame(Millis(asked)).unwrap());
+        let answer = sent(y.receive(Millis(asked), &request).unwrap());
+        let third = sent(x.receive(Millis(asked), &answer).unwrap());
+        let mut confirm_lost = |at: u64| {
+            let actions = y.receive(Millis(at), &third).unwrap();
+            assert!(actions.contains(&Action::Confirm), "{at}");
+        };
+        confirm_lost(asked);
+        assert_slow_resends(x, asked, &third);
+        for send in 1..8 {
+            confirm_lost(asked + send * 30_000);
+        }
+
+        // Jusqu'à l'abandon, `x` émet sous l'ancienne session, et `y` la lit encore.
+        let given_up = asked + 240_000;
+        assert_eq!(x.poll(Millis(given_up - 1)).unwrap(), Vec::new());
+        assert_eq!(x.session(), Some(old));
+        assert_ne!(y.session(), Some(old));
+        assert_eq!(y.previous(Millis(given_up - 1)), Some(old));
+        assert_eq!(x.poll(Millis(given_up)).unwrap(), Vec::new());
+        assert_eq!(y.previous(Millis(given_up)), Some(old));
+    }
+}
+
 #[test]
 fn a_clock_that_goes_back_does_not_keep_the_replaced_session_longer() {
     let (_, mut b, old, _) = replaced();
     assert_eq!(b.previous(Millis(10)), Some(old));
-    assert_eq!(b.previous(Millis(10 + 119_999)), Some(old));
-    assert_eq!(b.previous(Millis(10 + 120_000)), None);
+    assert_eq!(b.previous(Millis(10 + 299_999)), Some(old));
+    assert_eq!(b.previous(Millis(10 + 300_000)), None);
 }
 
 #[test]
 fn only_one_replaced_session_is_kept() {
-    let (mut a, mut b, first, second) = replaced();
+    let (mut a, mut b, _, second) = replaced();
     exchange(&mut a, &mut b, 0x80, Millis(OPENED + 2));
     assert_eq!(b.previous(Millis(OPENED + 3)), Some(second));
-    assert_ne!(b.previous(Millis(OPENED + 3)), Some(first));
 }
 
 /// La vraie crypto : une trame chiffrée sous l'ancienne session se lit avec les clés gardées, et
-/// rien n'est émis sous elle.
+/// pas avec celles de la session établie.
 #[test]
-fn the_kept_keys_read_a_frame_of_the_replaced_session_and_never_write() {
+fn the_kept_keys_read_a_frame_of_the_replaced_session_and_the_current_ones_do_not() {
     let (mut a, mut b) = pair();
     complete(&mut a, &mut b, Millis(OPENED));
     let old = a.session().unwrap();
