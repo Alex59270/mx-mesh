@@ -23,6 +23,8 @@ fn recovers(seed: u64) -> bool {
     let mut lost = losing(seed, 30);
     while network.now < HOSTILE {
         network.tick(&mut lost);
+        // Sans demande dès le premier pas, rien ne s'ouvrira : échouer tout de suite.
+        assert!(network.sent > 0, "graine {seed} : aucune demande émise");
         let heard = network.heard.as_ref().map_or(0, Vec::len);
         if heard > 0 && draws.below(19) == 0 {
             let at = usize::try_from(draws.below(u64::try_from(heard - 1).unwrap())).unwrap();

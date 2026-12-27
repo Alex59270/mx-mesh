@@ -114,6 +114,10 @@ pub enum HandshakeError {
 
 /// Ce que porte une trame de données authentifiée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "donné par le lien de données, `#472`")
+)]
 pub(crate) enum FrameKind {
     /// Trame vide : la confirmation du répondeur.
     Confirmation,

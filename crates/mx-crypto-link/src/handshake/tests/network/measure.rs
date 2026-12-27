@@ -90,14 +90,15 @@ fn measure(case: Case, seed: u64) -> Tally {
     while network.now < end {
         let elapsed = network.now - from;
         for node in (0..2).filter(|&node| case.absent != Some(node)) {
-            if case.traffic[node].is_some_and(|every| (elapsed + phase[node]) % every == 0) {
+            if case.traffic[node].is_some_and(|every| (elapsed + phase[node]).is_multiple_of(every))
+            {
                 if let Some(frame) = network.frame(node, FrameKind::Data) {
                     if !off && !lost(usize::MAX) {
                         network.fly(1 - node, frame);
                     }
                 }
             }
-            if elapsed % EVERY_SECOND == 0 {
+            if elapsed.is_multiple_of(EVERY_SECOND) {
                 let actions = network.nodes[node]
                     .unreadable_frame(Millis(network.now))
                     .unwrap();

@@ -84,8 +84,8 @@ impl World {
             })
             .collect();
         let now_held = self.nodes[node].session();
-        if now_held != held && now_held.is_some() {
-            assert_eq!(established, [now_held.unwrap()], "établie sans le dire");
+        if let Some(id) = now_held.filter(|_| now_held != held) {
+            assert_eq!(established, [id], "établie sans le dire");
         }
         for id in established {
             assert!(!self.nodes[node].entropy.failing, "établie sans aléa");
