@@ -5331,7 +5331,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - complément du 2026-12-27 (choix de l'utilisateur) : une observation renvoyée par un voisin
     avec un `time` à plus de 10 minutes dans le futur ne sert pas de référence ; l'UID est traité
     comme inconnu tant que c'est le cas, jugé à chaque événement, et l'événement normal suivant
-    passe.
+    passe ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : à la borne d'UID suivis, une observation
+    expirée (`stale` <= maintenant) n'occupe plus de place, à la relecture du magasin non plus.
+    Contrepartie : un événement plus ancien mais non expiré du même objet peut alors passer.
 - **Alternatives écartées** : un fichier dédié (une écriture à chaque mise à jour, une corruption de
   plus à gérer) ; la remise à zéro (un événement ancien non expiré peut remplacer une position plus
   récente).

@@ -61,7 +61,14 @@
 //! - si l'observation présente sous ce nom porte un autre UID ;
 //! - si `time` est antérieur ou égal à la référence, le `time` de l'observation présente. Une
 //!   référence à plus de 10 minutes dans le futur ne compte pas ;
-//! - si l'UID est nouveau et la borne d'UID atteinte. Aucun UID n'est oublié.
+//! - si l'UID est nouveau et la borne d'UID atteinte sans référence expirée.
+//!
+//! Une référence expire comme un événement, à son `stale`. Sous la borne, rien n'est oublié : elle
+//! continue de compter. À la borne, un nouvel UID, au `publish` (écrit ici ou venu d'un voisin)
+//! comme à la relecture du magasin, prend la place de la référence expirée au `stale` le plus
+//! ancien, puis au premier nom. Une observation elle-même expirée ne prend la place de personne. L'UID qui a perdu
+//! sa place est traité comme inconnu : un de ses événements plus anciens mais non expiré passe, et
+//! le contrôle « autre UID » ne porte plus sur lui.
 //!
 //! La référence ne change que par `publish` : une écriture que le moteur refuse ne la fait pas
 //! avancer. Une écriture faite mais supplantée par une observation au HLC plus récent ne publie

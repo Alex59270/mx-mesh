@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use mx_core::{Priority, UnixMillis};
 use mx_ports::{Adapter, EntityUpdate, LocalWrite, Store, StoreError};
 
-use crate::reference::References;
+use crate::reference::{expired, References};
 use crate::{CotObservation, EntityArea};
 
 /// Avance maximale d'un `time` sur l'horloge de l'adaptateur : 10 minutes.
@@ -20,7 +20,8 @@ const SERVICE_PREFIX: &str = "t-x-";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CotLimits {
-    /// UID dont la référence est suivie, 1 024 par défaut.
+    /// UID dont la référence est suivie, 1 024 par défaut. À cette borne, un nouvel UID prend la
+    /// place d'une référence dont le `stale` est atteint.
     pub tracked_uids: NonZeroUsize,
     /// Observations offertes en attente de `poll_write`, 256 par défaut.
     pub queued: NonZeroUsize,
@@ -50,7 +51,8 @@ pub struct Refusals {
     pub not_newer: u64,
     /// L'observation présente sous ce nom porte un autre UID.
     pub other_uid: u64,
-    /// Nouvel UID alors que la borne est atteinte, relecture du magasin comprise.
+    /// Nouvel UID alors que la borne est atteinte sans référence expirée ; à la relecture du
+    /// magasin, observations non expirées laissées de côté.
     pub too_many_uids: u64,
     /// File pleine.
     pub queue_full: u64,
@@ -123,7 +125,8 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
     /// appeler avant de confier `store` au nœud. Parcourt tout le journal une fois.
     ///
     /// `Ok` ne dit pas que chaque entité de `area` a une référence : un contenu illisible est
-    /// ignoré, et au-delà de la borne les entités sont laissées de côté et comptées.
+    /// ignoré, et au-delà de la borne des entités sont laissées de côté (voir
+    /// [`Refusals::too_many_uids`] pour celles qui sont comptées).
     ///
     /// # Errors
     ///
@@ -135,8 +138,9 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
         store: &impl Store,
     ) -> Result<Self, StoreError> {
         let mut references = References::new(area, limits.tracked_uids.get());
+        let now = clock();
         let refusals = Refusals {
-            too_many_uids: references.reload(store)?,
+            too_many_uids: references.reload(store, now)?,
             ..Refusals::default()
         };
         let inbox = Inbox {
@@ -167,7 +171,7 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
             count(&mut refusals.service);
             return None;
         }
-        if observation.stale <= now {
+        if expired(observation.stale, now) {
             count(&mut refusals.expired);
             return None;
         }
@@ -188,7 +192,7 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
                 count(&mut refusals.not_newer);
                 return None;
             }
-            None if self.references.is_full() => {
+            None if !self.references.has_room(now) => {
                 count(&mut refusals.too_many_uids);
                 return None;
             }
@@ -217,7 +221,8 @@ impl<C: Fn() -> UnixMillis> Adapter for CotAdapter<C> {
 
     fn publish(&mut self, update: EntityUpdate) {
         // Une entité laissée de côté faute de place n'est comptée qu'à son prochain événement.
-        self.references.follow(&update.entity, &update.value);
+        let now = (self.clock)();
+        self.references.follow(&update.entity, &update.value, now);
     }
 }
 

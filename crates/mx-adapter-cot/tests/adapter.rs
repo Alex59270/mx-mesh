@@ -323,6 +323,109 @@ fn a_neighbor_does_not_add_a_uid_past_the_limit() {
     assert_eq!(host.refusals().too_many_uids, 1);
 }
 
+fn expiring(uid: &str, time: u64, stale: u64) -> CotObservation {
+    let mut observation = event(uid, time);
+    observation.stale = UnixMillis(stale);
+    observation
+}
+
+#[test]
+fn at_the_uid_limit_a_reference_gives_its_place_once_its_stale_is_reached() {
+    let mut host = host_with(limits(1, 8));
+    assert!(host.accept(expiring("a", NOW, NOW + 1)));
+    assert!(!host.accept(event("b", NOW)));
+    assert_eq!(host.refusals().too_many_uids, 1);
+    host.now.set(NOW + 1);
+    assert!(host.accept(event("b", NOW)));
+    assert_eq!(host.refusals().too_many_uids, 1);
+}
+
+#[test]
+fn under_the_uid_limit_an_expired_reference_still_orders_its_uid() {
+    let mut host = host_with(limits(2, 8));
+    assert!(host.accept(expiring("a", NOW, NOW + 1)));
+    host.now.set(NOW + 1);
+    assert!(!host.accept(event("a", NOW - 1)));
+    assert_eq!(host.refusals().not_newer, 1);
+    assert!(host.accept(event("b", NOW)));
+    assert!(!host.accept(event("a", NOW - 1)));
+    assert_eq!(host.refusals().not_newer, 2);
+}
+
+#[test]
+fn a_uid_whose_place_was_taken_accepts_an_older_unexpired_event() {
+    let mut host = host_with(limits(1, 8));
+    assert!(host.accept(expiring("a", NOW, NOW + 1)));
+    host.now.set(NOW + 1);
+    assert!(host.accept(expiring("b", NOW, NOW + 2)));
+    host.now.set(NOW + 2);
+    assert!(host.accept(event("a", NOW - 1)));
+}
+
+#[test]
+fn a_write_that_is_never_published_frees_no_place() {
+    let mut host = host_with(limits(1, 8));
+    assert!(host.accept(expiring("a", NOW, NOW + 1)));
+    host.now.set(NOW + 1);
+    assert!(host.write(event("b", NOW)).is_some());
+    assert!(!host.accept(event("a", NOW)));
+    assert_eq!(host.refusals().not_newer, 1);
+}
+
+#[test]
+fn only_one_place_is_taken_from_the_oldest_stale() {
+    // Chaque hôte a sa propre graine de `HashMap` : le choix ne doit pas en dépendre.
+    for _ in 0..16 {
+        let mut host = host_with(limits(3, 8));
+        assert!(host.accept(expiring("a", NOW, NOW + 2)));
+        assert!(host.accept(expiring("b", NOW, NOW + 3)));
+        assert!(host.accept(expiring("c", NOW, NOW + 1)));
+        host.now.set(NOW + 10);
+        assert!(host.accept(event("d", NOW)));
+        assert!(!host.accept(event("a", NOW - 1)));
+        assert!(!host.accept(event("b", NOW - 1)));
+        assert!(host.write(event("c", NOW - 1)).is_some());
+    }
+}
+
+#[test]
+fn of_two_equal_stales_the_place_of_the_first_name_is_taken() {
+    let mut uids = ["a", "b"];
+    uids.sort_by_key(|uid| name(uid));
+    let [first, second] = uids;
+    for _ in 0..16 {
+        let mut host = host_with(limits(2, 8));
+        assert!(host.accept(expiring(first, NOW, NOW + 1)));
+        assert!(host.accept(expiring(second, NOW, NOW + 1)));
+        host.now.set(NOW + 1);
+        assert!(host.accept(event("d", NOW)));
+        assert!(!host.accept(event(second, NOW - 1)));
+        assert!(host.write(event(first, NOW - 1)).is_some());
+    }
+}
+
+#[test]
+fn a_neighbor_uid_takes_the_place_of_an_expired_reference() {
+    let mut host = host_with(limits(1, 8));
+    assert!(host.accept(expiring("a", NOW, NOW + 1)));
+    host.now.set(NOW + 1);
+    host.publish(name("b"), &event("b", NOW));
+    assert!(!host.accept(event("b", NOW)));
+    assert_eq!(host.refusals().not_newer, 1);
+    assert!(!host.accept(event("a", NOW + 1)));
+    assert_eq!(host.refusals().too_many_uids, 1);
+}
+
+#[test]
+fn an_expired_neighbor_observation_takes_no_place() {
+    let mut host = host_with(limits(1, 8));
+    assert!(host.accept(expiring("a", NOW, NOW + 1)));
+    host.now.set(NOW + 1);
+    host.publish(name("b"), &expiring("b", NOW, NOW + 1));
+    assert!(!host.accept(event("a", NOW)));
+    assert_eq!(host.refusals().not_newer, 1);
+}
+
 #[test]
 fn a_full_queue_refuses_and_counts_without_blocking() {
     let mut host = host_with(limits(8, 2));

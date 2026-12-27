@@ -14,6 +14,11 @@ const PAGE: usize = 256;
 pub(crate) struct Reference {
     pub(crate) uid: Uid,
     pub(crate) time: UnixMillis,
+    stale: UnixMillis,
+}
+
+pub(crate) fn expired(stale: UnixMillis, now: UnixMillis) -> bool {
+    stale <= now
 }
 
 #[derive(Debug)]
@@ -40,14 +45,29 @@ impl References {
         self.entries.get(entity)
     }
 
-    pub(crate) fn is_full(&self) -> bool {
+    /// Vrai si une entité nouvelle peut être suivie à `now`.
+    pub(crate) fn has_room(&self, now: UnixMillis) -> bool {
+        !self.is_full() || self.first_expired(now).is_some()
+    }
+
+    fn is_full(&self) -> bool {
         self.entries.len() >= self.max
     }
 
+    /// Entité dont la référence expirée cède sa place : le `stale` le plus ancien, puis le nom.
+    fn first_expired(&self, now: UnixMillis) -> Option<&EntityName> {
+        self.entries
+            .iter()
+            .filter(|(_, reference)| expired(reference.stale, now))
+            .min_by_key(|(name, reference)| (reference.stale, *name))
+            .map(|(name, _)| name)
+    }
+
     /// `content` devient la référence de `entity`. Un contenu illisible, ou d'une entité hors de
-    /// l'espace, ne change rien. Rend `false` si l'entité est nouvelle et qu'il n'y a plus de
-    /// place.
-    pub(crate) fn follow(&mut self, entity: &EntityName, content: &[u8]) -> bool {
+    /// l'espace, ne change rien. Une entité nouvelle, quand la borne est atteinte, prend la place
+    /// d'une référence expirée, sauf si `content` est lui-même expiré. Rend `false` si `content`,
+    /// non expiré, est laissé de côté faute de place.
+    pub(crate) fn follow(&mut self, entity: &EntityName, content: &[u8], now: UnixMillis) -> bool {
         let Ok(observation) = CotObservation::decode(content) else {
             return true;
         };
@@ -58,19 +78,31 @@ impl References {
             return true;
         }
         if !self.entries.contains_key(entity) && self.is_full() {
-            return false;
+            if expired(observation.stale, now) {
+                return true;
+            }
+            let Some(freed) = self.first_expired(now).cloned() else {
+                return false;
+            };
+            self.entries.remove(&freed);
         }
         let reference = Reference {
             uid: observation.uid,
             time: observation.time,
+            stale: observation.stale,
         };
         self.entries.insert(entity.clone(), reference);
         true
     }
 
     /// Suit toutes les opérations du journal, de tous les auteurs, dans l'ordre des clés de
-    /// réconciliation. Rend le nombre d'opérations laissées de côté faute de place.
-    pub(crate) fn reload(&mut self, store: &impl Store) -> Result<u64, StoreError> {
+    /// réconciliation. Rend le nombre d'observations non expirées à `now` laissées de côté faute
+    /// de place.
+    pub(crate) fn reload(
+        &mut self,
+        store: &impl Store,
+        now: UnixMillis,
+    ) -> Result<u64, StoreError> {
         let mut left_out = 0_u64;
         let mut after = None;
         loop {
@@ -80,7 +112,7 @@ impl References {
             };
             for key in &page {
                 if let Some(held) = store.get(&key.id)? {
-                    if !self.follow(held.op().id(), held.op().payload()) {
+                    if !self.follow(held.op().id(), held.op().payload(), now) {
                         left_out = left_out.saturating_add(1);
                     }
                 }

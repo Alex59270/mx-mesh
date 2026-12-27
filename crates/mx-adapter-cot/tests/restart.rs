@@ -264,12 +264,15 @@ impl Cot {
         notices
     }
 
-    /// Offre `observation`, fait un pas, et dit si elle est devenue l'observation présente.
+    /// Offre `observation` et fait un pas. Vrai si le pas a inséré une opération et qu'elle est
+    /// alors l'observation présente.
     fn accept(&mut self, observation: &CotObservation) -> bool {
         self.input.offer(observation.clone()).expect("file");
         let before = self.journal.seen.borrow().len();
         assert_eq!(self.step(), Vec::new());
+        let present = self.journal.present(observation.uid.as_str());
         self.journal.seen.borrow().len() > before
+            && present.is_some_and(|(_, content)| content == *observation)
     }
 }
 
@@ -608,4 +611,69 @@ fn the_journal_is_read_back_past_its_first_page_of_256_keys() {
         assert!(!cot.accept(&event(&last, START)), "{count}");
         assert_eq!(cot.input.refusals().not_newer, 1);
     }
+}
+
+/// Contenu d'une observation de `uid` à `START - 100`, qui expire à `stale`.
+fn expiring(uid: &str, stale: u64) -> Vec<u8> {
+    let mut observation = event(uid, START - 100);
+    observation.stale = UnixMillis(stale);
+    observation.encode().expect("contenu")
+}
+
+#[test]
+fn the_journal_read_back_gives_the_places_of_expired_observations_to_active_ones() {
+    let live = START + 3_600_000;
+    let journal = Journal::holding(
+        [
+            ("a", START - 1),
+            ("b", START),
+            ("c", START + 1),
+            ("d", live),
+        ]
+        .into_iter()
+        .zip(0..)
+        .map(|((uid, stale), ms)| held(PEER, uid, ms, expiring(uid, stale))),
+    );
+    let mut setup = Setup::new(&journal);
+    setup.limits = limits(2);
+    let mut cot = setup.start();
+    assert_eq!(cot.input.refusals().too_many_uids, 0);
+    assert!(!cot.accept(&event("c", START - 101)));
+    assert!(!cot.accept(&event("d", START - 101)));
+    assert_eq!(cot.input.refusals().not_newer, 2);
+}
+
+#[test]
+fn an_expired_observation_read_back_past_the_limit_is_neither_tracked_nor_counted() {
+    let live = START + 3_600_000;
+    let journal = Journal::holding(
+        [("a", live), ("x", START), ("b", live)]
+            .into_iter()
+            .zip(0..)
+            .map(|((uid, stale), ms)| held(PEER, uid, ms, expiring(uid, stale))),
+    );
+    let mut setup = Setup::new(&journal);
+    setup.limits = limits(1);
+    let mut cot = setup.start();
+    assert_eq!(cot.input.refusals().too_many_uids, 1);
+    assert!(!cot.accept(&event("a", START - 101)));
+    assert_eq!(cot.input.refusals().not_newer, 1);
+}
+
+#[test]
+fn a_write_the_engine_refuses_at_the_uid_limit_frees_no_place() {
+    let journal = Journal::holding([held(PEER, "a", 0, expiring("a", START))]);
+    let mut setup = Setup::new(&journal);
+    setup.limits = limits(1);
+    setup.registry = registry(&[PEER]);
+    let mut cot = setup.start();
+    cot.input.offer(event("b", START)).expect("file");
+    let notices = cot.step();
+    assert!(
+        matches!(notices.as_slice(), [Notice::WriteRejected { .. }]),
+        "{notices:?}"
+    );
+    assert!(!cot.accept(&event("a", START - 101)));
+    assert_eq!(cot.input.refusals().not_newer, 1);
+    assert_eq!(cot.input.refusals().too_many_uids, 0);
 }
