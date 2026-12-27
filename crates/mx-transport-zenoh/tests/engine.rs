@@ -19,7 +19,7 @@ use mx_engine::{
 use mx_ports::{AllowAll, Destination, EntityUpdate, LocalWrite, Signer, Transport};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
-use mx_transport_zenoh::{BitsPerSecond, Endpoint, LinkConfig, Mtu, ZenohTransport};
+use mx_transport_zenoh::{BitsPerSecond, Endpoint, LinkConfig, Mtu, Protocol, ZenohTransport};
 
 type AppResult<T> = Result<T, Box<dyn Error>>;
 
@@ -159,10 +159,19 @@ impl Node {
 
 /// Le nœud qui écoute et celui qui le joint.
 fn nodes(mtu: Option<Mtu>, rate: Option<BitsPerSecond>) -> AppResult<(Node, Node)> {
-    let address = free_address();
+    nodes_over(Protocol::Udp, mtu, rate)
+}
+
+fn nodes_over(
+    protocol: Protocol,
+    mtu: Option<Mtu>,
+    rate: Option<BitsPerSecond>,
+) -> AppResult<(Node, Node)> {
+    let address = free_address_for(protocol);
     let [a, b] = SEEDS;
     let end = |endpoint, neighbor| {
         let mut config = config(endpoint, identity(neighbor));
+        config.protocol = protocol;
         config.mtu = mtu;
         config.rate = rate;
         config
@@ -202,6 +211,18 @@ fn a_write_on_one_engine_is_published_by_the_other_both_ways() -> AppResult<()> 
     assert!(publishes(&mut a, &mut b, "/t1/c42/obs/track/a", b"de a")?);
     assert!(publishes(&mut b, &mut a, "/t1/c42/obs/track/b", b"de b")?);
     Ok(())
+}
+
+fn syncs_both_ways(protocol: Protocol) -> AppResult<()> {
+    let (mut a, mut b) = nodes_over(protocol, None, None)?;
+    assert!(publishes(&mut a, &mut b, "/t1/c42/obs/track/a", b"de a")?);
+    assert!(publishes(&mut b, &mut a, "/t1/c42/obs/track/b", b"de b")?);
+    Ok(())
+}
+
+#[test]
+fn two_engines_sync_over_tcp() -> AppResult<()> {
+    syncs_both_ways(Protocol::Tcp)
 }
 
 /// Douze écritures d'un coup, plusieurs fois le crédit par défaut, arrivent toutes.

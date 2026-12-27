@@ -1,8 +1,10 @@
-//! Place d'une trame mx dans un datagramme Zenoh : le calcul d'UDP, l'en-tête Zenoh en plus.
+//! Place d'une trame mx dans un paquet : les en-têtes du protocole de transport et de Zenoh.
 
 use std::net::IpAddr;
 
 use mx_transport_udp::{ip_udp_headers, mx_budget, BudgetTooSmall, LinkBudget, Mtu, Overhead};
+
+use crate::Protocol;
 
 /// Taille d'un datagramme en octets, en-têtes IP et UDP non compris.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -21,21 +23,47 @@ pub const MAX_PAYLOAD: UdpPayload = UdpPayload(8_192);
 /// deux bouts de ce crate font partir un identifiant déclaré.
 const ZENOH_HEADER_BUT_KEY: usize = 11;
 
+/// En-tête TCP avec ses horodatages ; son en-tête IP vient en plus.
+const TCP_HEADER: u16 = 32;
+
+const UDP_HEADER: u16 = 8;
+
+/// Sur un flux, Zenoh fait précéder chaque lot de sa longueur.
+const STREAM_PREFIX: u16 = 2;
+
+/// Plus grand lot émis par Zenoh, préfixe de longueur d'un flux compris. En UDP, c'est la charge
+/// du datagramme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BatchSize(pub(crate) u16);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sizes {
-    /// Plus grand datagramme émis.
-    pub(crate) payload: UdpPayload,
+    pub(crate) batch: BatchSize,
     pub(crate) budget: LinkBudget,
 }
 
-/// L'erreur porte le MTU déclaré, et pour en-têtes ceux d'IP, d'UDP et de Zenoh.
-pub(crate) fn sizes(mtu: Option<Mtu>, ip: IpAddr, key_len: usize) -> Result<Sizes, BudgetTooSmall> {
+/// L'erreur porte le MTU déclaré, et pour en-têtes ceux d'IP, du protocole et de Zenoh.
+pub(crate) fn sizes(
+    protocol: Protocol,
+    mtu: Option<Mtu>,
+    ip: IpAddr,
+    key_len: usize,
+) -> Result<Sizes, BudgetTooSmall> {
     let ip_udp = ip_udp_headers(ip).0;
     let mtu = mtu.unwrap_or(Mtu(DEFAULT_PAYLOAD.0.saturating_add(ip_udp)));
-    let zenoh = u16::try_from(key_len.saturating_add(ZENOH_HEADER_BUT_KEY)).unwrap_or(u16::MAX);
-    let budget = mx_budget(mtu, Overhead(ip_udp.saturating_add(zenoh)), Overhead(0))?;
+    let (transport, prefix) = match protocol {
+        Protocol::Udp => (ip_udp, 0),
+        Protocol::Tcp => (
+            ip_udp.saturating_sub(UDP_HEADER).saturating_add(TCP_HEADER),
+            STREAM_PREFIX,
+        ),
+    };
+    let zenoh = u16::try_from(key_len.saturating_add(ZENOH_HEADER_BUT_KEY))
+        .unwrap_or(u16::MAX)
+        .saturating_add(prefix);
+    let budget = mx_budget(mtu, Overhead(transport.saturating_add(zenoh)), Overhead(0))?;
     Ok(Sizes {
-        payload: UdpPayload(mtu.0.saturating_sub(ip_udp).min(MAX_PAYLOAD.0)),
+        batch: BatchSize(mtu.0.saturating_sub(transport).min(MAX_PAYLOAD.0)),
         budget: LinkBudget(
             budget
                 .0
@@ -56,8 +84,8 @@ mod tests {
     fn of(mtu: Option<u16>, ip: &str, key_len: usize) -> Result<(u16, usize), (usize, usize)> {
         let ip: IpAddr = ip.parse().expect("adresse");
         let ip_udp = ip_udp_headers(ip).0;
-        sizes(mtu.map(Mtu), ip, key_len)
-            .map(|s| (s.payload.0, s.budget.0))
+        sizes(Protocol::Udp, mtu.map(Mtu), ip, key_len)
+            .map(|s| (s.batch.0, s.budget.0))
             .map_err(|e| {
                 assert_eq!(e.encryption_overhead, Overhead(0));
                 (

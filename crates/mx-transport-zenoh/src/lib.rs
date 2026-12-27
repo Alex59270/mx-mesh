@@ -51,6 +51,16 @@ pub use mx_transport_udp::{
 /// Profondeur de chaque file sans réglage, en trames.
 pub const DEFAULT_QUEUE_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 
+/// Protocole qui porte le lien. Les deux bouts prennent le même.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Protocol {
+    #[default]
+    Udp,
+    /// Réémet et livre dans l'ordre : une perte retient les trames qui suivent.
+    Tcp,
+}
+
 /// Le bout du lien que tient ce nœud. Un bout écoute, l'autre le joint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -68,6 +78,8 @@ pub enum Endpoint {
 #[non_exhaustive]
 pub struct LinkConfig {
     pub endpoint: Endpoint,
+    /// [`Protocol::Udp`] sans réglage.
+    pub protocol: Protocol,
     pub neighbor: NodeId,
     pub key: LinkKey,
     /// Sans MTU déclaré, la charge UDP est de [`DEFAULT_PAYLOAD`].
@@ -83,6 +95,7 @@ impl LinkConfig {
     pub fn new(endpoint: Endpoint, neighbor: NodeId, key: LinkKey) -> Self {
         Self {
             endpoint,
+            protocol: Protocol::default(),
             neighbor,
             key,
             mtu: None,
@@ -161,8 +174,13 @@ impl ZenohTransport {
         if unusable {
             return Err(OpenError::UnusableAddress(address));
         }
-        let sizes = budget::sizes(config.mtu, address.ip(), config.key.as_str().len())?;
-        let worker = worker::Worker::start(&config, sizes.payload)?;
+        let sizes = budget::sizes(
+            config.protocol,
+            config.mtu,
+            address.ip(),
+            config.key.as_str().len(),
+        )?;
+        let worker = worker::Worker::start(&config, sizes.batch)?;
         Ok(Self {
             neighbor: config.neighbor,
             budget: sizes.budget,

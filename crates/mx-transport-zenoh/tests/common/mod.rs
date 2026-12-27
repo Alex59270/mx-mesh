@@ -5,13 +5,13 @@
     reason = "chaque binaire de test n'emploie qu'une partie de ce module"
 )]
 
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mx_core::NodeId;
 use mx_ports::{Destination, Frame, Transport};
-use mx_transport_zenoh::{Endpoint, LinkConfig, LinkKey, ZenohTransport};
+use mx_transport_zenoh::{Endpoint, LinkConfig, LinkKey, Protocol, ZenohTransport};
 use zenoh::Wait;
 
 pub(crate) const A: NodeId = NodeId([0xaa; 32]);
@@ -22,6 +22,16 @@ pub(crate) const DEADLINE: Duration = Duration::from_secs(30);
 pub(crate) fn free_address() -> SocketAddr {
     let socket = UdpSocket::bind("127.0.0.1:0").expect("port libre");
     socket.local_addr().expect("adresse")
+}
+
+/// Port libre du protocole de transport qui porte `protocol`.
+pub(crate) fn free_address_for(protocol: Protocol) -> SocketAddr {
+    match protocol {
+        Protocol::Tcp => TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("port libre"),
+        _ => free_address(),
+    }
 }
 
 pub(crate) fn config(endpoint: Endpoint, neighbor: NodeId) -> LinkConfig {
