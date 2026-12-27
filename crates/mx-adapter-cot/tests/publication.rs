@@ -568,7 +568,9 @@ fn a_server_that_does_not_read_is_still_heard_and_does_not_hold_the_stop() {
         assert!(Instant::now() < deadline, "la socket ne se remplit pas");
         second += 1;
         for n in 0..1_000 {
-            publish(&mut adapter, &observation(&format!("o{n}"), second));
+            // Des guillemets : chacun s'écrit sur 6 octets, la socket se remplit plus vite.
+            let uid = format!("{n:04}{}", "\"".repeat(60));
+            publish(&mut adapter, &observation(&uid, second));
         }
         thread::sleep(Duration::from_millis(50));
         let published = link.counts().published;

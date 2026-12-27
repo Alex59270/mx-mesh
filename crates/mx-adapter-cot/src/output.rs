@@ -31,8 +31,8 @@ pub struct PublicationCounts {
     pub other_type: u64,
     /// Objet venu du serveur de ce client.
     pub own_origin: u64,
-    /// `stale` atteint ou passé, à l'envoi ; ou objet expiré qui cède ou ne trouve pas de place
-    /// à la borne d'UID suivis.
+    /// `stale` atteint ou passé à l'envoi ; ou, à la borne d'UID suivis, objet expiré qui cède
+    /// sa place alors qu'il attendait, ou qui n'en trouve pas.
     pub expired: u64,
     /// `time` à plus de 10 minutes dans le futur.
     pub future: u64,

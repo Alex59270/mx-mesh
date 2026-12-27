@@ -677,3 +677,14 @@ fn the_socket_is_waited_on_briefly_while_something_can_be_written() {
     // Écrit à moitié, par morceaux de 7 : la socket ne prend pas tout, elle n'est plus pressée.
     assert_eq!(wait(&mut link), [WAKE]);
 }
+
+#[test]
+fn a_write_that_takes_nothing_after_the_handshake_ends_the_session() {
+    let (mut tls, mut memory) = pair();
+    negotiate(&mut tls, &mut memory, &&FakeTimer::default(), || false).expect("négociation");
+    tls.writer().write_all(PENDING).expect("clair");
+    let writes = std::rc::Rc::new(Cell::new(0));
+    let mut link = TlsLink::new(tls, Counting(writes));
+    let error = link.read(&mut [0_u8; 64]).expect_err("rien n'est pris");
+    assert_eq!(failure(&error), ClientFailure::Io(io::ErrorKind::WriteZero));
+}
