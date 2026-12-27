@@ -730,7 +730,8 @@ gardien peut la rendre de nouveau non sécurisée. Seule une opération `state` 
 _À éviter_ : répliquée, persistée, validée
 
 **Quota** :
-Limite de stockage local d'un nœud ; la purge le fait respecter (D-054, tranche 7).
+Limite de stockage local d'un nœud ; la purge le fait respecter (D-054). Prévu avec elle après le
+MVP (D-221).
 
 **Purge** :
 Suppression locale d'opérations pour tenir un quota : d'abord les `obs` périmées, puis les
@@ -738,7 +739,7 @@ Suppression locale d'opérations pour tenir un quota : d'abord les `obs` périm�
 _À éviter_ : élagage, compaction, garbage collection, nettoyage
 
 **Horizon de purge** :
-Borne, fixée par le PRD de la tranche 7, en deçà de laquelle la réconciliation ne redemande
+Borne, à fixer avec la purge après le MVP (D-221), en deçà de laquelle la réconciliation ne redemande
 pas les opérations purgées (D-054).
 _À éviter_ : horizon seul (ambigu avec l'horizon de révocation)
 
