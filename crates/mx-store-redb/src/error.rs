@@ -28,6 +28,10 @@ pub enum RedbOpenError {
     OtherTheatre { found: Vec<u8> },
     #[error("journal d'un autre nœud : {found:?}")]
     OtherNode { found: PublicKey },
+    /// La somme ne convient pas à la ligne et à son numéro d'arrivée, ou la ligne est plus
+    /// courte que la somme.
+    #[error("ligne {arrival:?} abîmée : somme de contrôle fausse")]
+    Checksum { arrival: Arrival },
     #[error("ligne {arrival:?} illisible : {source}")]
     Decode {
         arrival: Arrival,

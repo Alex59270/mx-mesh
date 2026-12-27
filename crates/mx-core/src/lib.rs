@@ -376,7 +376,9 @@ impl VerifiedOp {
     ///
     /// L'appelant s'engage sur deux points : `id` est l'identifiant calculé de `op`,
     /// et `attestation` a été vérifiée pour cet identifiant et pour l'auteur de
-    /// `op`. Réservé à `mx-crypto` et au code de test.
+    /// `op`. Réservé à `mx-crypto`, au code de test et à `mx-store-redb`, qui relit son
+    /// journal : hors de la cellule `_mx`, il n'y revérifie pas la signature et se fie au
+    /// fichier.
     pub fn assume_verified(id: OpId, op: Operation, attestation: Attestation) -> Self {
         Self {
             id,

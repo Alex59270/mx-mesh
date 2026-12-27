@@ -103,8 +103,9 @@ Ce que l'architecture ajoute :
   reconstruit la forme canonique avant de vérifier ; la résolution passe par le trait pur
   `Resolver` de `mx-core` (non un port) et par le `NameDictionary` de `mx-crypto`, et un
   candidat n'est jamais cru sans vérification cryptographique (D-093, D-102, D-103) ;
-- seule une `VerifiedOp`, construite par `VerifiedOp::assume_verified` depuis `mx-crypto` ou
-  des tests, entre dans le `Store` (D-025) ;
+- seule une `VerifiedOp`, construite par `VerifiedOp::assume_verified` depuis `mx-crypto`, des
+  tests ou la relecture du journal par `mx-store-redb` (hors `_mx`, sans revérifier la signature),
+  entre dans le `Store` (D-025, D-217) ;
 - les cibles de surcoût et le gel du format sont décidés en D-033, D-034 et D-080.
 
 ### 3.3 Classes
@@ -237,7 +238,7 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) ; proxy énergétique à 4 compteurs (D-152) ; `no_std`, sans dépendance | aucune | existe ; tranche 6 |
 | `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) ; canal partagé à l'alternat et préréglages LoRa de Meshtastic (D-205, D-206, D-210) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
 | `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-crdt` en test seulement (D-149) ; `mx-crypto-link` à partir de la tranche 8 (D-196) ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
-| `mx-store-redb` | `Store` persistant : journal sur disque, index en mémoire rechargé au démarrage (D-214), signatures `_mx` revérifiées (D-217) ; suppression pour la purge après le MVP (D-051, D-054, D-221) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-store-mem`, `redb` | existe ; tranche 7a |
+| `mx-store-redb` | `Store` persistant : journal sur disque, index en mémoire rechargé au démarrage (D-214), signatures `_mx` revérifiées (D-217) ; suppression pour la purge après le MVP (D-051, D-054, D-221) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio`, une socket par lien (Palier 1 MVP, D-133, D-196) | `mx-core`, `mx-ports` ; `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test et exemple seulement | prévu, tranche 8 |
 | `mx-crypto-link` | décorateur de `Transport` : chiffrement de lien 3 modes opt-out (`Noise_XX`, `AEAD-PSK` 0-RTT, `External`, `#![no_std] + alloc`, D-134) | `mx-core`, `mx-ports`, `mx-crypto` (vérification de l'attestation), `snow`, `aes-gcm`, `chacha20poly1305`, `hkdf`, `sha2` (sans features par défaut, D-197) | prévu, tranche 8 |
 | `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058), runtime interne (D-199) | `mx-core`, `mx-ports`, `zenoh`, `tokio` ; mêmes crates de test que `mx-transport-udp` | existe ; tranche 8 |
@@ -265,8 +266,8 @@ dépend de Zenoh, d'HYDRIS, d'un stockage précis ni d'un runtime asynchrone. La
 et `thiserror` pour `mx-registry` ; `sha2` (`default-features = false`), `ed25519-dalek`
 (`fast`, `zeroize`) et `thiserror` pour `mx-crypto` (D-087), etc. Le contrôle est en place via
 `xtask` (`check-deps`, qui vérifie
-aussi que `VerifiedOp::assume_verified` n'est appelé que par `mx-crypto` et du code de test,
-D-025 ; `check-core-lints` ; `check-hygiene`).
+aussi que `VerifiedOp::assume_verified` n'est appelé que par `mx-crypto`, `mx-store-redb` et du
+code de test, D-025, D-217 ; `check-core-lints` ; `check-hygiene`).
 
 Le workspace refuse les dépendances inutilisées (`cargo::unused_dependencies = "deny"`) :
 chacune est ajoutée par l'issue qui s'en sert.

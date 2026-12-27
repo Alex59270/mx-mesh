@@ -956,6 +956,52 @@ fn production_targets_in_checked_files_and_test_targets_pass() {
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
+#[test]
+fn rule_4_allows_the_persistent_store() {
+    let manifest = fixture(
+        "rule4-store-redb",
+        &[
+            (
+                "crates/mx-store-redb/Cargo.toml",
+                &package("mx-store-redb", ""),
+            ),
+            (
+                "crates/mx-store-redb/src/lib.rs",
+                "fn f() { VerifiedOp::assume_verified(); }",
+            ),
+        ],
+    );
+    let output = check_deps(&["--manifest-path", &manifest]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Le droit du journal persistant s'arrête à son `src/`, et ne s'étend ni à la mémoire ni
+/// au DAG.
+#[test]
+fn rule_4_still_refuses_the_other_callers() {
+    let call = "fn f() { VerifiedOp::assume_verified(); }";
+    for (case, krate, file) in [
+        ("redb-build", "mx-store-redb", "build.rs"),
+        ("redb-example", "mx-store-redb", "examples/demo.rs"),
+        ("store-mem", "mx-store-mem", "src/lib.rs"),
+        ("dag", "mx-dag", "src/lib.rs"),
+    ] {
+        let cargo_toml = format!("crates/{krate}/Cargo.toml");
+        let lib = format!("crates/{krate}/src/lib.rs");
+        let path = format!("crates/{krate}/{file}");
+        let package = package(krate, "");
+        let mut files = vec![
+            (cargo_toml.as_str(), package.as_str()),
+            (path.as_str(), call),
+        ];
+        if path != lib {
+            files.push((lib.as_str(), ""));
+        }
+        let manifest = fixture(&format!("rule4-caller-{case}"), &files);
+        assert_violation(&manifest, &[krate, "règle 4", "assume_verified", file]);
+    }
+}
+
 /// Sans `#[path]`, un `mod` peut viser un fichier non lu : depuis une racine placée à côté
 /// de `tests/`, ou dans un répertoire qui porte son propre `Cargo.toml`.
 #[test]

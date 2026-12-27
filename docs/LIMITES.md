@@ -443,8 +443,10 @@ déplacer `VerifiedOp` dans `mx-crypto`) ; à défaut, un contrôle `xtask` qui 
 hors de `mx-crypto` et des tests.
 
 **Statut.** Traitée par D-035, constat de D-114 : `xtask check-deps` (`xtask/src/calls.rs`) refuse
-tout appel à `assume_verified` hors de `mx-crypto/src` et du code de test. Le type scellé reste
-possible si ce contrôle se révèle insuffisant.
+tout appel à `assume_verified` hors de `mx-crypto/src`, de `mx-store-redb/src` et du code de test.
+`mx-store-redb` l'appelle à la relecture de son journal pour les opérations hors `_mx`, dont il ne
+revérifie pas la signature (L-17). Le type scellé reste possible si ce contrôle se révèle
+insuffisant.
 
 ## L-11 : un hook `PreToolUse` qui échoue laisse passer l'outil
 
@@ -544,11 +546,11 @@ de fichiers chiffré, FBE, LUKS, FileVault, trousseau OS) est un prérequis à l
 (`docs/INTEGRATION.md` §9). Un intégrateur qui exige un chiffrement au repos côté bibliothèque
 doit fournir une variante dédiée de `Store` (`mx-store-redb-encrypted`). **Statut (D-157,
 2026-12-18 ; complétée par D-179, 2026-12-22) : risque accepté en v1** (responsabilité de l'hôte).
-Le `Store` local est dans la frontière de confiance (CRC32/CRC64 contre la corruption matérielle
-seulement, sans re-vérification Ed25519 de tout le journal au démarrage sur MCU). **D-217
-(2026-12-27)** : les signatures `_mx` seront revérifiées à la relecture, contre un faux enrôlement
-écrit dans le fichier. Ne seront pas détectés : une fausse valeur hors `_mx` (affichée localement,
-rejetée par les pairs), une opération supprimée, un fichier remplacé par une ancienne copie.
+Le `Store` local est dans la frontière de confiance. `mx-store-redb` contrôle à l'ouverture un
+CRC-32 par ligne, contre la corruption matérielle seulement, et ne revérifie que les signatures des
+opérations `_mx` (D-217), contre un faux enrôlement écrit dans le fichier. Ne sont pas détectés :
+une fausse valeur hors `_mx` écrite avec une somme juste (affichée localement, rejetée par les
+pairs), une opération supprimée, un fichier remplacé par une ancienne copie.
 
 ---
 
