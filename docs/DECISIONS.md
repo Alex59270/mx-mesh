@@ -5744,10 +5744,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   reste, colonnes « sans cette règle » comprises, vient d'essais non commités) :
   - session douteuse, 50 % de pertes, voisin muet, 2 000 graines par lien rapide et lent :
     sans cette règle, 21 graines sur 4 000 laissent les deux nœuds sur des
-    sessions différentes ; avec elle, aucune ;
-  - règle du doute, retards, pertes, rejeux et redémarrages puis réseau sain, 4 000 graines :
-    sans cette règle, 14 graines ne reviennent pas à une session commune ;
-    avec elle, aucune ;
+    sessions différentes ; avec elle, aucune des 4 000, suivies 1 h au plus ;
+  - règle du doute, 10 min de retards, de pertes (30 %), de rejeux et de redémarrages, puis réseau
+    sain, 4 000 graines : sans cette règle, 14 graines ne reviennent pas à une session commune ;
+    avec elle, toutes les 4 000 y reviennent, en 10 min au plus observé ;
   - tiers sans clé signalant à chaque nœud une trame illisible par seconde, **première heure**,
     100 graines par cas, chaque valeur en médiane/maximum ; réouvertures pour les deux nœuds,
     octets et antenne par nœud. « Le grand » et « le petit » : seul ce `NodeId` émet des trames.
@@ -5771,46 +5771,54 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     | lent, deux sens 45 s | 12/12 | 12/12 | 13 149/17 448 | 10 526/14 010 | 22,1/29,1 | 17,8/23,3 |
 
   - sur ces premières heures (3 000 h) : 34 trames de données illisibles sur 1 551 085 reçues, 257
-    non émises faute de session, 83 fermetures dont 82 d'une session que le voisin tenait ;
-  - même tiers, **moyenne sur 4 h**, 20 graines, qui ne borne ni la première heure ni une durée
-    plus longue : 0 à 4,50 réouvertures par heure pour les deux nœuds ; par nœud et par heure,
-    0 à 5 227 o et 0 à 8,8 s d'antenne ; voisin éteint (10 h), 1,50 réouverture par heure, 396 o
-    et 0,9 s par heure.
+    non émises faute de session, 83 fermetures, toutes à 30 % de pertes (1 500 h), dont 82 d'une
+    session que le voisin tenait ;
+  - même tiers, **moyenne sur 4 h**, 20 graines par cas, 0 et 30 % de pertes, qui ne borne ni la
+    première heure ni une durée plus longue : 0 à 4,50 réouvertures par heure pour les deux nœuds ;
+    par nœud et par heure, 0 à 5 227 o et 0 à 8,8 s d'antenne ; voisin éteint (10 h, sans perte,
+    20 graines par cas), 1,50 réouverture par heure, 396 o et 0,9 s par heure.
     En 2 400 h avec trafic ou silence : 3 trames illisibles sur 1 239 374 reçues, 139 non émises,
-    26 fermetures, toutes d'une session que le voisin tenait, coupure maximum observée 212,1 s ;
+    26 fermetures, toutes à 30 % de pertes et d'une session que le voisin tenait, coupure maximum
+    observée 212,1 s ;
   - **coupure** (un nœud au moins sans session) sous ce tiers, sur 3 liens et 5 trafics, sauf
     indication. Maximums observés, **jamais des bornes** ; elle s'allonge avec les pertes :
 
     | Pertes | Maximum observé | Heures simulées | Depuis le dépôt |
     |---|---|---|---|
-    | 30 % | 360,6 s | 6 000, silence et « le petit » seuls | 300,5 s (1 500 h, premières heures) |
-    | 50 % | 1 023,7 s | 6 000, silence et « le petit » seuls | 720,7 s (960 h, garde, 4 trafics sans le silence : 60 fermetures, dont 59 d'une session tenue par le voisin) |
-    | 70 % | 2 551,1 s | 1 200 | aucune série |
+    | 30 % | 360,6 s | 6 000 (essais d'1 h), silence et « le petit » seuls | 300,5 s (1 500 h, premières heures) |
+    | 50 % | 1 023,7 s | 6 000 (essais d'1 h), silence et « le petit » seuls | 720,7 s (960 h, essais de 4 h, garde, 4 trafics sans le silence : 60 fermetures, dont 59 d'une session tenue par le voisin) |
+    | 70 % | 2 551,1 s | 1 200 (essais de 4 h) | aucune série |
 
   - coupure quand un tiers provoque les réouvertures et les pertes qu'il lui faut, sans autre
     perte : maximum observé 0,5 s (rapide), 2,1 s (LoRa), 21,1 s (lent), 12 essais par lien ;
     avec 30 % de pertes en plus, 361,8 s (200 essais par lien) ;
-  - séparation après une attente portée à 1 h, 200 graines par cas, maximum observé : 3 515 s sans
-    perte, 7 114 s à 30 % de pertes, 14 412 s à 50 % : chaque tentative qui échoue ajoute environ
-    1 h. Un second essai observe 3 579 s sans perte (12 graines par lien). Sous un brouillage qui
+  - séparation après une attente portée à 1 h, une trame toutes les 5 s dans un sens ou dans les
+    deux, 200 graines par cas, maximum observé : 3 515 s sans perte, 7 114 s à 30 % de pertes,
+    14 412 s à 50 % : chaque tentative qui échoue ajoute environ 1 h. Un second essai observe
+    3 579 s sans perte (12 graines par lien). Sous un brouillage qui
     fait échouer chaque tentative, les nœuds sont encore séparés après 48 h (108 essais sur 108) ;
-    avec 80 % de pertes au sort pendant les tentatives, ils se retrouvent toujours, en 57 à 659 min
-    (108 essais) ;
-  - durée de garde de l'ancienne session, trames illisibles sur les séries avec trafic. À 0 et
-    30 % de pertes (1 920 h par durée) : 1 867 sans garde, 186 à 10 s, 27 à 30 s, 3 de 60 s à
-    10 min. À 50 % (960 h) : 7 228 sans garde, 5 344 à 60 s, 5 090 à 2 min, 4 634 à 4 min,
-    4 420 à 5 min, 3 611 à 10 min ;
-  - demande faite après un abandon, pertes prolongées dans un sens, une trame toutes les 5 s :
-    tant qu'une réponse arrive avant l'abandon ou que le voisin peut encore douter, maximum observé
-    par essai 26 trames illisibles avec 2 min de garde et 1 avec 5 min (LoRa, 8 graines par cas) ;
-    4 avec 5 min sur le lien lent (1 essai par durée). Sinon la séparation est réelle
-    (maximum observé 3 210 s) et la garde n'y change presque rien ;
+    avec 80 % de pertes au sort pendant les tentatives, ils se sont retrouvés dans les 108 essais,
+    en 57 à 659 min ;
+  - durée de garde de l'ancienne session, trames illisibles sur les séries avec trafic (essais de
+    4 h, 20 graines par cas). À 0 et 30 % de pertes (1 920 h par durée) : 1 867 sans garde, 186 à
+    10 s, 27 à 30 s, 3 de 60 s à 10 min. À 50 % (960 h) : 7 228 sans garde, 5 344 à 60 s, 5 090 à
+    2 min, 4 634 à 4 min, 4 420 à 5 min, 3 611 à 10 min ;
+  - demande faite après un abandon, pertes dans un sens pendant 230 s au plus, une trame toutes les
+    5 s : tant qu'une trame du voisin arrive avant l'abandon ou que le voisin peut encore douter,
+    maximum observé par essai 26 trames illisibles avec 2 min de garde et 1 avec 5 min (LoRa, 8
+    graines par cas) ; 4 avec 5 min sur le lien lent (1 essai par durée).
+    Quand les pertes durent plus que la garde, les trames illisibles augmentent avec leur durée : si
+    le voisin peut encore douter, maximum observé avec 5 min de garde, 26 pour 400 s de pertes et 62
+    pour 600 s, contre 62 et 99 avec 2 min (LoRa, 60 graines par cas). Sinon la séparation est
+    réelle (maximum observé 3 210 s) et la garde y change peu : 618 trames illisibles au plus par
+    essai avec 2 min, 582 avec 5 min (LoRa, 60 graines par cas, 230 à 300 s de pertes) ;
   - après un abandon puis des pertes au sort, 400 graines d'1 h par cas, une trame toutes les 5 s,
     trames illisibles à 2 min puis à 5 min. Tiers signalant au seul demandeur, LoRa, lui seul
     émetteur : 25 et 11 à 30 % de pertes, 818 et 621 à 50 % ; à 70 %, sur 1 600 graines, 32 228 et
     26 436, soit 18 % de moins (sur les 400 premières, 7 455 et 7 980 : un écart dans le bruit).
-    Tiers signalant aux deux, un seul émetteur, 3 liens, à 70 % : 16 à 17 % de moins avec 5 min ;
-    sans tiers, une baisse proche du bruit.
+    Même cas, les deux nœuds émetteurs, 400 graines : aucune trame illisible à 30 et 50 % ; à 70 %,
+    184 et 256, sur 4 graines touchées. Tiers signalant aux deux, un seul émetteur, 3 liens, à
+    70 % : 16 à 17 % de moins avec 5 min ; sans tiers, une baisse proche du bruit.
 - **Alternatives écartées** : plusieurs poignées en attente (les places se remplissent aussi) ; un
   plafond de réponses (il écarte la vraie demande avec les autres) ; fermer la session au doute
   (une seule trame illisible aurait suffi à un tiers sans clé pour la couper ; avec la règle
