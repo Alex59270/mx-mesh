@@ -9,6 +9,7 @@ use mx_ports::CustodyPolicy;
 
 use crate::clock_guard::shifted;
 use crate::engine::LinkId;
+use crate::link_table::LinkTable;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeferredSend {
@@ -20,7 +21,7 @@ pub(crate) struct DeferredSend {
 pub(crate) struct CustodyState<C> {
     policy: C,
     reported: BTreeSet<OpId>,
-    pending: BTreeMap<LinkId, AckBatch>,
+    pending: LinkTable<AckBatch>,
     deferred: VecDeque<DeferredSend>,
     deferred_at: Option<UnixMillis>,
     guardian_expiries: BTreeMap<PublicKey, Hlc>,
@@ -38,7 +39,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
         Self {
             policy,
             reported: BTreeSet::new(),
-            pending: BTreeMap::new(),
+            pending: LinkTable::default(),
             deferred: VecDeque::new(),
             deferred_at: None,
             guardian_expiries: BTreeMap::new(),
@@ -177,13 +178,16 @@ impl<C: CustodyPolicy> CustodyState<C> {
         prefix: ParentPrefix,
         priority: Priority,
     ) -> Option<(Vec<ParentPrefix>, Priority)> {
-        let batch = self.pending.entry(link).or_insert_with(|| AckBatch {
+        let empty = || AckBatch {
             prefixes: BTreeSet::new(),
             priority,
+        };
+        let full = self.pending.update_or_insert_with(link, empty, |batch| {
+            batch.prefixes.insert(prefix);
+            batch.priority = batch.priority.max(priority);
+            batch.prefixes.len() >= MAX_CUSTODY_PREFIXES
         });
-        batch.prefixes.insert(prefix);
-        batch.priority = batch.priority.max(priority);
-        if batch.prefixes.len() >= MAX_CUSTODY_PREFIXES {
+        if full {
             let batch = self.pending.remove(&link)?;
             Some((batch.prefixes.into_iter().collect(), batch.priority))
         } else {

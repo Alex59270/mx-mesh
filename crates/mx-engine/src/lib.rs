@@ -36,6 +36,7 @@ mod depth_tests;
 mod emission;
 mod engine;
 mod frame;
+mod link_table;
 mod merge;
 mod metrics;
 mod names;

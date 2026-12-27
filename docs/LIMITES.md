@@ -763,6 +763,10 @@ passent par `mx_core::sort` (tri par tas), sur toutes les cibles : **−19 464 o
 reste des tris de `core` dans l'image : le `due.sort()` de
 `mx-custody` (2 156 o) et ceux que les `collect()` vers `BTreeMap` ou `BTreeSet` instancient.
 
+**Tables triées par lien (#503, D-208).** 16 tables rendent **38 336 o** de Flash (émulateur,
+`docs/RESULTATS.md`, #503). En contrepartie, chacune tient en un bloc contigu qui grandit avec le
+nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
+
 **Propagation de `_mx` (#453, 2026-12-26).** Le relais et l'empreinte `05` périodique ajoutent
 **+5 584 o** de Flash (405 488 → 411 072 o hors corpus, émulateur, une graine ; `docs/RESULTATS.md`,
 #453).

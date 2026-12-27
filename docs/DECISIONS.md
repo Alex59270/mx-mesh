@@ -4864,7 +4864,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; précisée
-  par D-207
+  par D-207 ; amendée par D-208
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
   l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
@@ -5276,6 +5276,31 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternative écartée** : un job bloquant au plafond, avant le MVP.
 - **Conséquences** : un dépassement se voit (avertissement et résumé du job) sans arrêter la CI.
   Changer de version de `rustc` suit `docs/agents/rust.md` §6.
+
+## D-208 : données par lien du moteur en tables triées
+
+- **Statut** : proposée (2026-12-26, `#503`) ; amende D-194
+- **Contexte** : avec `#404` et `#455` réunies, la marge sous les 450 Ko de D-194 tombe à environ
+  1,1 Ko (émulateur, signature calculée). Chaque `BTreeMap<LinkId, _>` de `mx-engine` instancie
+  son propre code d'arbre. D-194 avait écarté les « tables plates hybrides », un lot plus large
+  (environ 600 lignes), gardé en réserve.
+- **Décision** : 16 tables indexées par lien de `mx-engine` sont des `LinkTable`, un tableau trié
+  par `LinkId` interne au crate, parcouru dans le même ordre qu'une `BTreeMap`. `peers` reste une
+  `BTreeMap` : non purgée à `LinkDown`, elle demanderait un bloc contigu qui grandit avec les
+  `LinkId` vus. `Engine::dispatch` porte `#[inline(never)]` : sans lui, le pic de pile du prototype
+  montait de 2 744 o. Les autres tables du moteur et des autres crates restent des arbres.
+- **Mesures** (émulateur, `12×20`, `docs/RESULTATS.md`, `#503`, commit `5fc360b`) : Flash hors
+  corpus avec signature calculée 446 280 → 407 944 o (−38 336) ; pic de pile 20 060 → 20 020 o ;
+  pic de tas et plus grand bloc demandé (2 696 o) inchangés ; instructions d'admission et du pire
+  `Tick` à moins de 0,1 %.
+- **Alternatives écartées** : retirer `ed25519/fast` (signer coûte plus cher et la pile monte,
+  D-194) ; convertir aussi les autres tables (certaines grandissent avec le journal, à décider table
+  par table) ; une seule table `LinkId → état` (refonte plus large, gain non mesuré) ; convertir
+  aussi `peers` (rend environ 1 Ko de plus, au prix du bloc contigu).
+- **Conséquences** : chacune des 16 tables tient en un bloc contigu, qui grandit avec le nombre de
+  liens et ne rétrécit pas ; sur PC, à 256 liens le plus grand bloc passe de 2 000 à 34 816 o.
+  `peers` n'est toujours ni purgée ni bornée : elle grandit comme avant, sans grand bloc contigu.
+  Un échec d'allocation arrête toujours le nœud, comme avant.
 
 ## D-209 : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite
 

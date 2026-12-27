@@ -3982,6 +3982,90 @@ for sha in f01ca93 6f6cbfa; do
 done
 ```
 
+## Tables triées pour les données par lien (#503, D-208, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, tas 229 376 o. **Chiffres
+d'émulateur, pas de carte.** Avant : `09cd691` ; après : `5fc360b` (16 tables triées, `peers` en
+`BTreeMap`).
+
+Passe de référence : `scripts/mesures-mcu.sh` avec `MX_SHA`, lancé depuis le worktree de mesure
+`union-flash` (la taille varie de quelques centaines d'octets avec le dossier de construction),
+`12×20`, `CountingSigner`, graines 1 / 2 / 3.
+
+| | avant | après |
+|---|---:|---:|
+| Flash totale, corpus compris (o) | 458 340 | 420 004 |
+| hors corpus, avec signature (calculé : − 48 060 + 36 000) | 446 280 | 407 944 |
+| marge sous 450 000 o (calculé) | 3 720 | 42 056 |
+| pic de pile (o) | 20 060 ×3 | 20 020 ×3 |
+| pic de tas (o) | 207 868 / 204 447 / 207 815 | 207 868 / 204 447 / 207 815 |
+| admission (M instr.) | 642,1 / 649,0 / 644,6 | 642,1 / 649,0 / 644,5 |
+| pire `Tick` (M instr.) | 2,62 / 2,76 / 2,70 | 2,61 / 2,76 / 2,70 |
+
+Signature Ed25519 réelle et sonde du plus grand bloc demandé, posées dans une copie jetable
+(`git archive`). **La sonde n'est pas livrée : ces chiffres ne sont pas rejouables depuis le
+dépôt.**
+
+| | avant | après |
+|---|---:|---:|
+| Flash hors corpus, signature liée (o) | 447 236 | 409 040 |
+| pic de pile, graines 1 / 2 / 3 (o) | 20 584 ×3 | 20 504 ×3 |
+| plus grand bloc demandé, `12×20` (o) | 2 696 ×3 | 2 696 ×3 |
+| trame CBOR hostile sur moteur chargé : pic de pile (o) | 20 592 | 20 512 |
+
+La trame hostile est refusée et le nœud termine, avant comme après.
+
+| Garde active (`MX_FEATURES=garde`, `12×9`, graine 1) | avant | après |
+|---|---:|---:|
+| Flash totale (o) | 471 468 | 433 500 |
+| pic de pile (o) | 19 124 | 19 156 |
+| pic de tas (o) | 159 003 | 156 939 |
+| plus grand bloc demandé (o, signature réelle, sonde) | 8 400 | 8 400 |
+| `Tick` après révocation (instr.) | 1 775 641 | 1 788 784 |
+
+Profondeur (`MX_FEATURES=profondeur`, `8×1`, 160 cas) : pic maximal 19 740 → **19 380 o**, aucun
+débordement. Le plafond de 24 Ko (D-194) est tenu dans toutes les passes.
+
+**Beaucoup de liens** (PC 64 bits, `EngineConfig::default`, plus grand bloc demandé en octets). **Le
+banc n'est pas livré : non rejouable.**
+
+| liens ouverts | 1 | 16 | 256 | 4 096 |
+|---|---:|---:|---:|---:|
+| avant | 1 904 | 2 000 | 2 000 | 2 000 |
+| après | 1 904 | 2 176 | 34 816 | 557 056 |
+
+| `LinkId` neufs, ouverts puis fermés | 1 000 | 20 000 |
+|---|---:|---:|
+| tas retenu avant → après (o) | 77 432 → 74 624 | 1 412 048 → 1 409 240 |
+| plus grand bloc avant → après (o) | 1 904 → 1 904 | 1 904 → 1 904 |
+
+**Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus sur les 11 scénarios,
+`LC_ALL=C`) rend à `5fc360b` 111 431 041 o identiques octet pour octet, SHA-256 `fbac8cc9…8238`.
+
+**Sources des autres chiffres de D-208** (émulateur) :
+
+- Marge d'environ 1,1 Ko avant ce travail : réunion locale de `chaine/404` (`c8dad43`) et
+  `chaine/454` (`09cd691`), 448 892 o avec signature calculée, marge 1 108 o ; même script,
+  `12×20`, graine 1, `rustc 1.101.0`.
+- +2 744 o de pile sans `#[inline(never)]` : essai préalable sur prototype jetable, base `3a1b02b`,
+  `12×20`, graine 1, vraie signature : 20 552 → 23 296 o sans l'attribut, 20 488 o avec.
+- Coût de `peers` laissée en `BTreeMap` : 1 340 o (412 272 → 413 612 o), mesuré par
+  `scripts/mesure-taille-classe0.sh` (sur `main`) dans une réunion locale de `main`, `chaine/454`,
+  `#515` et `#512`.
+
+```sh
+for sha in 09cd691 5fc360b; do
+  for seed in 1 2 3; do
+    MX_SHA=$sha MX_SEED=$seed MX_RENODE_BIN=renode MX_CASES=12x20 \
+      sh scripts/mesures-mcu.sh target/mesures/m503/$sha-g$seed
+  done
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=garde MX_CASES=12x9 \
+    sh scripts/mesures-mcu.sh target/mesures/m503/$sha-garde
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/m503/$sha-profondeur
+done
+```
+
 ## Tranche 6b : découpage, listes et étendue de `mx-sync` (#404, D-203, 2026-12-26)
 
 Base `637a3b6` contre `4652c03`, mêmes graines. **Octets, allers-retours et temps simulé
