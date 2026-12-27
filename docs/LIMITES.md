@@ -65,7 +65,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
-| L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222) | 7a |
+| L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230) | 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -865,7 +865,7 @@ aucune opération si `redb` n'ouvre pas le fichier, et manque celles situées en
 dernière page illisible. Un journal **supprimé** repart encore de zéro sans erreur ni
 avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que
 `open` remplit ; un journal de 0 octet est refusé comme abîmé.
-**Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
+**Statut (2026-12-27) : acceptée** ; seul le premier cas reste à livrer avec la tranche 7a.
 
 ---
 

@@ -82,6 +82,7 @@ impl RedbStore {
     /// # Errors
     ///
     /// Une variante de [`RedbOpenError`] ; [`RedbOpenError::is_damaged`] dit si le journal est
+    /// abîmé. Une erreur de lecture du support rend [`Io`](RedbOpenError::Io), jamais un journal
     /// abîmé. Un dossier parent qui ne se force pas sur le disque est une erreur.
     pub fn open(
         path: impl AsRef<Path>,
@@ -126,7 +127,9 @@ impl RedbStore {
     /// Une variante de [`RedbOpenError`]. Rien n'est conservé ni remplacé si le journal est sain
     /// ([`NotDamaged`](RedbOpenError::NotDamaged)), absent, déjà ouvert ou inaccessible, si c'est
     /// un fichier sain d'un autre théâtre, d'un autre nœud ou de version inconnue, ou une base
-    /// `redb` sans les tables d'un journal, même vide. Une erreur de disque pendant le
+    /// `redb` sans les tables d'un journal, même vide. De même pour une erreur de lecture du
+    /// support pendant le jugement ou la reprise ([`Io`](RedbOpenError::Io)) : rien de ce qui est
+    /// lu n'est alors gardé. Une erreur de disque pendant le
     /// remplacement laisse à `path` l'ancien journal ou le neuf, complet ; l'ancien peut déjà être
     /// conservé à côté.
     pub fn reset(
@@ -678,7 +681,7 @@ mod tests {
         let (directory, new, path) = to_install("droits");
         fs::write(&path, b"ancien").expect("ancien fichier");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).expect("droits");
-        // Droits sans effet pour ce compte (administrateur).
+        // Sauté si les droits sont sans effet pour ce compte (administrateur).
         if fs::OpenOptions::new().write(true).open(&path).is_err() {
             install(&new, &path).expect("mise en place");
             assert_eq!(fs::read(&path).expect("lecture"), b"neuf");

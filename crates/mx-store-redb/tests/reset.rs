@@ -370,6 +370,46 @@ fn damaged_pages_never_stop_a_reset() {
     assert!(both_ends > 0, "rien de repris au-delà d'une page illisible");
 }
 
+/// Ce que rend une copie de secours qui met des zéros à la place des endroits illisibles.
+#[test]
+fn a_copy_with_zeroed_places_is_damaged_and_can_be_reset() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let ops: Vec<_> = (1..=60).map(registry).collect();
+    written(&path, &ops);
+    let image = bytes(&path);
+    let rows: Vec<_> = (0..image.len() / 4096)
+        .filter(|page| {
+            image[page * 4096..(page + 1) * 4096]
+                .windows(14)
+                .any(|seen| seen == b"/t1/_mx/state/")
+        })
+        .collect();
+    let row = rows[rows.len() / 2] * 4096;
+    // Une page de lignes, puis le premier secteur de l'en-tête, puis sa page entière.
+    for (zeroed, header) in [(row..row + 4096, false), (0..512, true), (0..4096, true)] {
+        let mut copy = image.clone();
+        copy[zeroed.clone()].fill(0);
+        std::fs::write(&path, &copy).expect("écriture");
+        let refused = try_open(&path).map(drop);
+        assert!(
+            refused.as_ref().is_err_and(RedbOpenError::is_damaged),
+            "{zeroed:?} : {refused:?}"
+        );
+
+        let (store, report) = reset(&path).expect("remise à zéro");
+
+        let kept = ops.iter().filter(|op| holds(&store, op)).count();
+        assert_eq!(report.recovered, kept, "{zeroed:?}");
+        if header {
+            assert_eq!(kept, 0, "{zeroed:?}");
+        } else {
+            assert!((1..ops.len()).contains(&kept), "{zeroed:?} : {kept}");
+        }
+        std::fs::remove_file(report.preserved).expect("retrait");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_reset_keeps_the_permissions_and_follows_a_symbolic_link() {
@@ -410,7 +450,7 @@ fn a_parent_directory_that_cannot_be_synced_is_an_error() {
     };
     mode(0o300);
     if std::fs::File::open(&directory).is_ok() {
-        // Droits sans effet pour ce compte (administrateur).
+        // Sauté : les droits sont sans effet pour ce compte (administrateur).
         mode(0o700);
         return;
     }
@@ -510,7 +550,7 @@ fn an_unreachable_journal_is_neither_damaged_nor_reset() {
                     .expect("droits");
             };
             mode(denied);
-            // Sans effet pour l'administrateur.
+            // Sauté si les droits sont sans effet pour ce compte (administrateur).
             if std::fs::OpenOptions::new()
                 .write(true)
                 .open(&forbidden)
