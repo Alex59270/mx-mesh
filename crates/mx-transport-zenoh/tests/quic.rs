@@ -1,0 +1,280 @@
+//! QUIC : les certificats exigés, et ce que devient un datagramme perdu.
+
+mod common;
+#[path = "common/relay.rs"]
+mod relay;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::certs::{file, Authority};
+use common::*;
+use mx_ports::Transport;
+use mx_transport_zenoh::{
+    Credential, LinkConfig, OpenError, Protocol, QuicCredentials, ZenohTransport,
+};
+
+/// Pendant 4 s, les deux bouts émettent : rien ne doit passer.
+fn nothing_crosses(listener: &mut ZenohTransport, dialer: &mut ZenohTransport) {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        send(dialer, b"refusee".to_vec());
+        send(listener, b"refusee".to_vec());
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(listener.poll_recv(), None);
+        assert_eq!(dialer.poll_recv(), None);
+    }
+}
+
+fn quic_ends(
+    listener: &QuicCredentials,
+    dialer: &QuicCredentials,
+) -> [LinkConfig; 2] {
+    let address = free_address_for(Protocol::Quic);
+    let mut links = ends(Protocol::Quic, address, address);
+    links[0].credentials = listener.clone();
+    links[1].credentials = dialer.clone();
+    links
+}
+
+#[test]
+fn a_certificate_of_another_authority_opens_no_session() {
+    let [listening, dialing] =
+        quic_ends(&Authority::new().issue("127.0.0.1", 4000), &Authority::new().trusted());
+    let mut listener = open(listening);
+    let mut dialer = open(dialing);
+    nothing_crosses(&mut listener, &mut dialer);
+}
+
+/// Le même bout qui joint passe dès que le voisin présente un bon certificat : seul le
+/// certificat le retenait.
+fn refused_then_accepted(bad_name: &str, bad_end: i32) {
+    let authority = Authority::new();
+    let address = free_address_for(Protocol::Quic);
+    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
+    listening.credentials = authority.issue(bad_name, bad_end);
+    dialing.credentials = authority.trusted();
+    let mut listener = open(listening.clone());
+    let mut dialer = open(dialing);
+    nothing_crosses(&mut listener, &mut dialer);
+    drop(listener);
+    listening.credentials = authority.issue("127.0.0.1", 4000);
+    let mut listener = until("le port d'écoute rendu", || {
+        ZenohTransport::open(listening.clone()).ok()
+    });
+    exchange(&mut dialer, &mut listener, b"aller");
+}
+
+#[test]
+fn a_certificate_for_another_address_opens_no_session() {
+    refused_then_accepted("127.0.0.2", 4000);
+}
+
+#[test]
+fn a_certificate_for_a_name_but_not_the_joined_address_opens_no_session() {
+    refused_then_accepted("localhost", 4000);
+}
+
+#[test]
+fn an_expired_certificate_opens_no_session() {
+    refused_then_accepted("127.0.0.1", 2001);
+}
+
+/// `open` rend `Ok` : l'autorité n'est lue qu'à la connexion, et son refus reste muet.
+#[test]
+fn an_authority_file_without_a_certificate_never_joins_and_says_nothing() {
+    let authority = Authority::new();
+    let listening = authority.issue("127.0.0.1", 4000);
+    let mut wrong = QuicCredentials::default();
+    wrong.authority.clone_from(&listening.private_key);
+    let [listening, dialing] = quic_ends(&listening, &wrong);
+    let mut listener = open(listening);
+    let mut dialer = open(dialing);
+    nothing_crosses(&mut listener, &mut dialer);
+    assert_eq!(dialer.stats(), Default::default());
+}
+
+#[test]
+fn a_key_that_does_not_match_the_certificate_does_not_open() {
+    let authority = Authority::new();
+    let mut credentials = authority.issue("127.0.0.1", 4000);
+    credentials.private_key = authority.issue("127.0.0.1", 4000).private_key;
+    let [listening, _] = quic_ends(&credentials, &authority.trusted());
+    let refused = ZenohTransport::open(listening);
+    assert!(matches!(refused, Err(OpenError::Session)), "{refused:?}");
+}
+
+#[test]
+fn a_missing_or_unreadable_file_is_refused_at_open_and_named() {
+    let authority = Authority::new();
+    let complete = [authority.issue("127.0.0.1", 4000), authority.trusted()];
+    for (end, element) in [
+        (0, Credential::Certificate),
+        (0, Credential::PrivateKey),
+        (1, Credential::Authority),
+    ] {
+        let spoiled = |path| {
+            let mut links = quic_ends(&complete[0], &complete[1]);
+            let credentials = &mut links[end].credentials;
+            match element {
+                Credential::Certificate => credentials.certificate = path,
+                Credential::PrivateKey => credentials.private_key = path,
+                _ => credentials.authority = path,
+            }
+            let [listening, dialing] = links;
+            ZenohTransport::open(if end == 0 { listening } else { dialing })
+        };
+        let refused = spoiled(None);
+        assert!(
+            matches!(refused, Err(OpenError::MissingCredential(got)) if got == element),
+            "{element:?} : {refused:?}"
+        );
+        for path in [
+            std::path::PathBuf::from("/nulle/part.pem"),
+            file(""),
+            file("pas un PEM, mais assez long pour la recherche du bloc"),
+        ] {
+            let refused = spoiled(Some(path));
+            assert!(
+                matches!(&refused, Err(OpenError::UnreadableCredential { element: got, .. }) if *got == element),
+                "{element:?} : {refused:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn neither_debug_nor_the_error_shows_a_path() {
+    let secret = file("secret");
+    let mut link = ends(
+        Protocol::Quic,
+        free_address_for(Protocol::Quic),
+        free_address_for(Protocol::Quic),
+    );
+    link[0].credentials.private_key = Some(secret.clone());
+    let name = secret.file_name().and_then(|name| name.to_str()).expect("nom");
+    let shown = format!("{:?}", link[0]);
+    assert!(!shown.contains(name), "{shown}");
+    assert!(shown.contains("private_key: Some"), "{shown}");
+    let error = ZenohTransport::open(link[0].clone()).expect_err("pas un PEM");
+    let shown = format!("{error:?} {error}");
+    assert!(!shown.contains(name) && !shown.contains("secret"), "{shown}");
+}
+
+/// Le relais retient tout datagramme de plus de 500 o : la grande trame et ses réémissions. La
+/// petite, émise après elle, passe le relais mais reste derrière elle chez le destinataire.
+#[test]
+fn a_lost_quic_datagram_is_sent_again_and_holds_the_next_frame() {
+    let address = free_address_for(Protocol::Quic);
+    let holding = Arc::new(AtomicBool::new(false));
+    let lost = Arc::new(AtomicUsize::new(0));
+    let passed = Arc::new(AtomicUsize::new(0));
+    let (hold, count_lost, count_passed) =
+        (Arc::clone(&holding), Arc::clone(&lost), Arc::clone(&passed));
+    let front = relay::udp(address, move |way, datagram| {
+        if way != relay::Way::Up || !hold.load(Ordering::SeqCst) {
+            return true;
+        }
+        let large = datagram.len() > 500;
+        let counter = if large { &count_lost } else { &count_passed };
+        counter.fetch_add(1, Ordering::SeqCst);
+        !large
+    });
+    let [listening, dialing] = ends(Protocol::Quic, address, front);
+    let mut listener = open(listening);
+    let mut dialer = open(dialing);
+    exchange(&mut dialer, &mut listener, b"pret");
+    thread::sleep(Duration::from_millis(300));
+    while listener.poll_recv().is_some() {}
+
+    let (large, small) = (vec![1; 900], vec![2; 100]);
+    holding.store(true, Ordering::SeqCst);
+    send(&mut dialer, large.clone());
+    until("la grande trame perdue", || {
+        (lost.load(Ordering::SeqCst) > 0).then_some(())
+    });
+    let before = passed.load(Ordering::SeqCst);
+    send(&mut dialer, small.clone());
+    thread::sleep(Duration::from_secs(1));
+    assert!(passed.load(Ordering::SeqCst) > before, "la petite est partie");
+    assert_eq!(listener.poll_recv(), None, "elle attend la grande");
+    holding.store(false, Ordering::SeqCst);
+
+    let mut got = Vec::new();
+    until("les deux trames", || {
+        got.extend(std::iter::from_fn(|| listener.poll_recv()).map(|(_, f)| f.bytes));
+        (got.len() >= 2).then_some(())
+    });
+    assert_eq!(got, [large, small]);
+}
+
+/// Zenoh annonce chaque abonnement une fois ; ici QUIC réémet. On perd tour à tour l'un des
+/// premiers datagrammes chiffrés après la poignée de main, dans chaque sens : aucun sens ne reste
+/// sourd.
+#[test]
+fn a_lost_datagram_leaves_no_direction_deaf_over_quic() {
+    for way in [relay::Way::Up, relay::Way::Down] {
+        for nth in 0..6 {
+            let address = free_address_for(Protocol::Quic);
+            let lost = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&lost);
+            let mut short = 0;
+            let front = relay::udp(address, move |seen, datagram| {
+                // En-tête court : bit de poids fort nul.
+                if seen != way || datagram.first().is_none_or(|first| first & 0x80 != 0) {
+                    return true;
+                }
+                short += 1;
+                if short == nth + 1 {
+                    flag.store(true, Ordering::SeqCst);
+                    return false;
+                }
+                true
+            });
+            let [listening, dialing] = ends(Protocol::Quic, address, front);
+            let mut listener = open(listening);
+            let mut dialer = open(dialing);
+            exchange(&mut dialer, &mut listener, b"aller");
+            exchange(&mut listener, &mut dialer, b"retour");
+            assert!(lost.load(Ordering::SeqCst), "{way:?} {nth} : rien perdu");
+        }
+    }
+}
+
+/// QUIC exige des datagrammes de 1 200 o : un MTU déclaré plus petit ouvre le lien, qui ne joint
+/// jamais un voisin derrière un chemin aussi étroit.
+#[test]
+fn quic_needs_datagrams_of_1200_bytes_whatever_the_declared_mtu() {
+    let address = free_address_for(Protocol::Quic);
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&dropped);
+    let front = relay::udp(address, move |_, datagram| {
+        let fits = datagram.len() < 1_200;
+        if !fits {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        fits
+    });
+    let [mut listening, mut dialing] = ends(Protocol::Quic, address, front);
+    listening.mtu = Some(mx_transport_zenoh::Mtu(286));
+    dialing.mtu = Some(mx_transport_zenoh::Mtu(286));
+    let mut listener = open(listening);
+    let mut dialer = open(dialing);
+    nothing_crosses(&mut listener, &mut dialer);
+    assert!(dropped.load(Ordering::SeqCst) > 0);
+}
+
+/// Zenoh 1.10.2 donne l'adresse IPv6 avec ses crochets comme nom à vérifier, que TLS refuse : le
+/// lien ne joindrait jamais, sans le dire.
+#[test]
+fn an_ipv6_address_cannot_be_joined_over_quic_and_open_says_so() {
+    let address = "[::1]:9".parse().expect("adresse");
+    let [_, dialing] = ends(Protocol::Quic, address, address);
+    let refused = ZenohTransport::open(dialing);
+    assert!(
+        matches!(refused, Err(OpenError::UnusableAddress(got)) if got == address),
+        "{refused:?}"
+    );
+}

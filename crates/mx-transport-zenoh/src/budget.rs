@@ -124,6 +124,39 @@ mod tests {
         assert_eq!(of(Some(0), V6, 4), Err((0, 15)));
     }
 
+    /// Taille de lot et budget d'un lien TCP ou QUIC ; refusé : en-têtes de Zenoh seuls.
+    fn stream(protocol: Protocol, mtu: Option<u16>, ip: &str) -> Result<(u16, usize), usize> {
+        let ip: IpAddr = ip.parse().expect("adresse");
+        sizes(protocol, mtu.map(Mtu), ip, 4)
+            .map(|s| (s.batch.0, s.budget.0))
+            .map_err(|e| usize::from(e.transport_headers.0))
+    }
+
+    #[test]
+    fn a_tcp_link_reserves_its_header_and_the_length_prefix() {
+        assert_eq!(stream(Protocol::Tcp, None, V4), Ok((1_208, 1_191)));
+        assert_eq!(stream(Protocol::Tcp, None, V6), Ok((1_208, 1_191)));
+        assert_eq!(stream(Protocol::Tcp, Some(1_500), V4), Ok((1_448, 1_431)));
+        assert_eq!(stream(Protocol::Tcp, Some(1_500), V6), Ok((1_428, 1_411)));
+        assert_eq!(stream(Protocol::Tcp, Some(268), V4), Err(69));
+    }
+
+    #[test]
+    fn a_quic_link_reserves_its_packet_and_the_length_prefix() {
+        assert_eq!(stream(Protocol::Quic, None, V4), Ok((1_191, 1_174)));
+        assert_eq!(stream(Protocol::Quic, None, V6), Ok((1_191, 1_174)));
+        assert_eq!(stream(Protocol::Quic, Some(1_500), V4), Ok((1_431, 1_414)));
+        assert_eq!(stream(Protocol::Quic, Some(1_500), V6), Ok((1_411, 1_394)));
+        assert_eq!(stream(Protocol::Quic, Some(285), V4), Err(86));
+    }
+
+    #[test]
+    fn a_jumbo_mtu_is_capped_on_a_stream_too() {
+        for protocol in [Protocol::Tcp, Protocol::Quic] {
+            assert_eq!(stream(protocol, Some(u16::MAX), V4), Ok((8_192, 8_175)));
+        }
+    }
+
     #[test]
     fn a_jumbo_mtu_is_capped_at_what_zenoh_sends_in_one_datagram() {
         assert_eq!(of(Some(8_220), V4, 4), Ok((8_192, 8_177)));

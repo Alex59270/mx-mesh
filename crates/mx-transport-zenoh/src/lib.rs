@@ -1,8 +1,11 @@
-//! [`Transport`] sur Zenoh en UDP : une instance et une session Zenoh par lien, en mode pair,
-//! sans routeur ni découverte.
+//! [`Transport`] sur Zenoh en UDP, TCP ou QUIC ([`Protocol`]) : une instance et une session Zenoh
+//! par lien, en mode pair, sans routeur ni découverte.
 //!
 //! Les trames partent « au mieux », en congestion `drop`, à une seule priorité, sans horodatage
-//! Zenoh, sous l'expression de clé exacte du lien ([`LinkKey`]). Le lien ne chiffre rien.
+//! Zenoh, sous l'expression de clé exacte du lien ([`LinkKey`]). En TCP et en QUIC, le protocole
+//! réémet quand même et retient les trames qui suivent une perte : à éviter sur un lien dégradé.
+//! En UDP et en TCP, le lien ne chiffre rien ; en QUIC, il chiffre sans authentifier le bout qui
+//! joint.
 //!
 //! Le runtime `tokio` est interne : [`Transport::send`] et [`Transport::poll_recv`] ne font que
 //! passer par deux files bornées, et s'appellent de n'importe où, runtime asynchrone compris.
@@ -15,6 +18,9 @@
 //! compteur.
 //!
 //! # Threads
+//!
+//! En QUIC, Zenoh rend le port d'écoute un instant après la destruction : rouvrir aussitôt au même
+//! port rend [`OpenError::Session`].
 //!
 //! La destruction abandonne les trames encore en file, attend la publication en cours, que Zenoh
 //! abandonne faute de tampon libre au bout de 2 s, ferme la session, fermeture que Zenoh borne à
@@ -117,8 +123,8 @@ impl LinkConfig {
 ///
 /// Ne sont comptées nulle part les trames : que Zenoh jette parce qu'aucun tampon ne s'est libéré
 /// en 2 s, puis sans attendre tant qu'aucun ne se libère (lien trop lent ou bloqué) ; dont le
-/// système refuse le datagramme ; perdues sur le réseau ; émises sans voisin joint ; encore en
-/// file à la destruction.
+/// système refuse le datagramme ; perdues sur le réseau, ou avec une connexion TCP ou QUIC qui se
+/// ferme ; émises sans voisin joint ; encore en file à la destruction.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkStats {
@@ -173,10 +179,17 @@ pub struct ZenohTransport {
 impl ZenohTransport {
     /// Ouvre le lien et sa session. Ne demande pas que le voisin soit là.
     ///
+    /// `Ok` ne dit pas que le voisin sera joint : en QUIC, un certificat refusé n'établit aucune
+    /// session, sans erreur ni compteur.
+    ///
     /// # Errors
     /// [`OpenError::BudgetTooSmall`] si une trame de [`MIN_BUDGET`] serait fragmentée, ses
-    /// en-têtes de transport comptant IP, UDP et Zenoh ;
-    /// [`OpenError::UnusableAddress`] pour un port nul, ou une adresse à joindre non spécifiée ;
+    /// en-têtes de transport comptant IP, ceux du protocole et ceux de Zenoh ;
+    /// [`OpenError::UnusableAddress`] pour un port nul, une adresse à joindre non spécifiée, ou une
+    /// adresse IPv6 à joindre en QUIC, que Zenoh ne sait pas vérifier ;
+    /// [`OpenError::MissingCredential`] ou [`OpenError::UnreadableCredential`] en QUIC, si un
+    /// fichier de [`QuicCredentials`] que ce bout doit fournir manque, est illisible ou ne porte
+    /// aucun bloc PEM ;
     /// [`OpenError::Runtime`], [`OpenError::Session`] ou [`OpenError::Timeout`] si l'adaptateur
     /// ne démarre pas.
     pub fn open(config: LinkConfig) -> Result<Self, OpenError> {
@@ -184,7 +197,9 @@ impl ZenohTransport {
             Endpoint::Listen(local) => (local, local.port() == 0),
             Endpoint::Connect(remote) => (
                 remote,
-                remote.port() == 0 || remote.ip().to_canonical().is_unspecified(),
+                remote.port() == 0
+                    || remote.ip().to_canonical().is_unspecified()
+                    || (config.protocol == Protocol::Quic && remote.is_ipv6()),
             ),
         };
         if unusable {
