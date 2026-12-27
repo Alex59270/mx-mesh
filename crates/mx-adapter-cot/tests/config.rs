@@ -1,0 +1,149 @@
+//! La configuration du client : tout ce qui est faux est refusé à la construction.
+
+#[path = "common/pki.rs"]
+mod pki;
+
+use mx_adapter_cot::{ClientIdentity, ConfigError, ConnectionId, CotClientConfig};
+use pki::{pem, Authority, SERVER_NAME};
+
+fn config(
+    address: &str,
+    name: &str,
+    authorities: &[u8],
+    identity: Option<ClientIdentity<'_>>,
+) -> Result<CotClientConfig, ConfigError> {
+    let connection = ConnectionId::new("tak").expect("connexion");
+    CotClientConfig::new(address, name, authorities, identity, connection)
+}
+
+fn refusal(address: &str, name: &str, authorities: &[u8]) -> Option<ConfigError> {
+    config(address, name, authorities, None).err()
+}
+
+fn identity_refusal(certificates: &[u8], key: &[u8]) -> Option<ConfigError> {
+    let identity = ClientIdentity { certificates, key };
+    let authorities = Authority::new().cert_pem();
+    config("tak.test:8089", SERVER_NAME, &authorities, Some(identity)).err()
+}
+
+#[test]
+fn a_complete_configuration_is_accepted() {
+    let authority = Authority::new();
+    let authorities = authority.cert_pem();
+    for address in ["tak.test:8089", "127.0.0.1:1", "[::1]:65535"] {
+        assert_eq!(refusal(address, SERVER_NAME, &authorities), None, "{address}");
+    }
+    let client = authority.client();
+    let (certificates, key) = (client.cert_pem(), client.key_pem());
+    assert_eq!(identity_refusal(&certificates, &key), None);
+}
+
+#[test]
+fn an_address_without_host_or_port_is_refused() {
+    let authorities = Authority::new().cert_pem();
+    for address in ["", "tak.test", ":8089", "tak.test:", "tak.test:0", "tak.test:65536"] {
+        assert_eq!(
+            refusal(address, SERVER_NAME, &authorities),
+            Some(ConfigError::Address),
+            "{address:?}"
+        );
+    }
+}
+
+#[test]
+fn an_invalid_server_name_is_refused() {
+    let authorities = Authority::new().cert_pem();
+    for name in ["", "tak test", "tak.test:8089"] {
+        assert_eq!(
+            refusal("tak.test:8089", name, &authorities),
+            Some(ConfigError::ServerName),
+            "{name:?}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_or_unreadable_list_of_authorities_is_refused() {
+    let key_only = Authority::new().server().key_pem();
+    for authorities in [&b""[..], b"pas du PEM", &key_only] {
+        assert_eq!(
+            refusal("tak.test:8089", SERVER_NAME, authorities),
+            Some(ConfigError::NoAuthority)
+        );
+    }
+    for authorities in [
+        pem("CERTIFICATE", b"pas un certificat"),
+        b"-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n".to_vec(),
+        b"-----BEGIN CERTIFICATE-----\n".to_vec(),
+    ] {
+        assert_eq!(
+            refusal("tak.test:8089", SERVER_NAME, &authorities),
+            Some(ConfigError::Authority)
+        );
+    }
+}
+
+#[test]
+fn a_client_certificate_that_cannot_be_read_is_refused() {
+    let key = Authority::new().client().key_pem();
+    for certificates in [
+        &b""[..],
+        b"-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+    ] {
+        assert_eq!(
+            identity_refusal(certificates, &key),
+            Some(ConfigError::ClientCertificate)
+        );
+    }
+}
+
+#[test]
+fn an_encrypted_key_is_refused_with_its_own_error() {
+    let certificates = Authority::new().client().cert_pem();
+    let pkcs8 = pem("ENCRYPTED PRIVATE KEY", b"secret");
+    let legacy = b"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\
+                   DEK-Info: AES-256-CBC,00\n\nAAAA\n-----END RSA PRIVATE KEY-----\n";
+    for key in [&pkcs8[..], legacy] {
+        assert_eq!(
+            identity_refusal(&certificates, key),
+            Some(ConfigError::EncryptedKey)
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_or_foreign_key_is_refused() {
+    let authority = Authority::new();
+    let certificates = authority.client().cert_pem();
+    let foreign = authority.client().key_pem();
+    for key in [&b""[..], &pem("PRIVATE KEY", b"pas une clef"), &foreign] {
+        assert_eq!(
+            identity_refusal(&certificates, key),
+            Some(ConfigError::ClientKey)
+        );
+    }
+}
+
+#[test]
+fn no_error_and_no_debug_shows_a_key_or_a_certificate() {
+    let authority = Authority::new();
+    let client = authority.client();
+    let (certificates, key) = (client.cert_pem(), client.key_pem());
+    let identity = ClientIdentity {
+        certificates: &certificates,
+        key: &key,
+    };
+    let secret = b"-----BEGIN PRIVATE KEY-----\nSECRETSECRET\n";
+    let error = identity_refusal(&certificates, secret).expect("refus");
+    let debugged = format!(
+        "{identity:?} {:?} {error:?} {error}",
+        config("tak.test:8089", SERVER_NAME, &authority.cert_pem(), Some(identity))
+            .expect("configuration")
+    );
+    assert!(debugged.contains("tak.test:8089"), "{debugged}");
+    assert!(debugged.len() < 300, "{debugged}");
+    // Ni le texte PEM ni ses octets écrits en liste.
+    for leak in ["SECRET", "BEGIN", "[45, 45"] {
+        assert!(!debugged.contains(leak), "{leak} : {debugged}");
+    }
+}
