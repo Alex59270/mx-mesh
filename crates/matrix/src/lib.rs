@@ -1,16 +1,15 @@
-//! Façade publique : assemble le moteur sans entrées-sorties (`mx-engine`) et les
-//! adaptateurs choisis, et pilote la boucle (trames, écritures de l'hôte, échéances).
-//!
-//! API prévue (docs/INTEGRATION.md) : `NodeConfig` lu depuis un fichier TOML, `NodeBuilder`
-//! pour assembler un nœud, `Node` pour le piloter. Adaptateurs lourds prévus derrière des
-//! fonctionnalités Cargo : `redb`, `zenoh`, `fec`.
+//! Façade publique : assemble le moteur sans entrées-sorties (`mx-engine`) avec un adaptateur
+//! hôte et un transport, et pilote la boucle (écritures de l'hôte, trames, échéances).
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
-mod tests {
-    /// Garde-fou : le squelette du workspace compile et les tests s'exécutent.
-    #[test]
-    fn workspace_builds() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "matrix");
-    }
-}
+mod builder;
+mod config;
+mod identity;
+mod node;
+
+pub use builder::{BuildError, Missing, NodeBuilder};
+pub use config::{ConfigError, NodeConfig};
+pub use mx_engine::{Action, ClockFault, EngineError, FrameBudget, HostTime};
+pub use mx_ports as ports;
+pub use node::{Node, NodeError, Notice};
+pub use {mx_core, mx_crypto, mx_registry};
