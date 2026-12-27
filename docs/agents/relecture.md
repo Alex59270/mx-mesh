@@ -14,9 +14,10 @@ donne ce fichier à lire dans chaque prompt de relecture.
 - **Essai ciblé** : demande-le quand le sujet est important : chaîne sensible (format, crypto,
   D-NNN, règles) qui change du code, réseau, stockage ou reprise après panne. Avec deux relecteurs,
   un seul suffit. Ailleurs, il est facultatif.
-- **Suivi** : ajoute au verdict posté la ligne « relecture : <modèle>, N essais, défauts : N par
-  lecture, N par essai, N fausses alertes ». Un verdict sans défaut la porte aussi. Le bilan se lit
-  dans ces lignes, au `/retro` qui suit la dixième PR.
+- **Suivi** : ajoute au verdict posté la ligne « relecture : <modèle>, tour N, N essais ; bloquants
+  et importants : N par lecture, N par essai ; N fausses alertes ». Un verdict sans défaut la porte
+  aussi. Le bilan se lit dans ces lignes au `/retro` qui suit la dixième PR, avec le coût des
+  relecteurs relevé dans les journaux des sessions.
 
 ## Pour le relecteur
 
@@ -25,8 +26,8 @@ donne ce fichier à lire dans chaque prompt de relecture.
 - **Essai ciblé** : exécute le comportement le plus risqué du diff, là où les tests de la PR ne vont
   pas : durée, redémarrage, entrée fautive, voisin hostile. Donne la commande et le résultat, même
   sans défaut trouvé.
-- **Copie jetable** : l'essai se fait dans un dossier à toi, hors de l'arbre relu, créé par
-  `git -C <arbre relu> archive <sha> | tar -x -C <dossier>`. Rien n'y est commité ni poussé.
+- **Copie jetable** : l'essai se fait dans un dossier neuf (`mktemp -d`), hors de l'arbre relu,
+  rempli par `git -C <arbre relu> archive <sha> | tar -x -C <dossier>`. Rien n'y est commité ni poussé.
   Supprime ce dossier à la fin, ou donne son chemin s'il sert de preuve.
 - **Preuve** : tout bloquant ou important porte l'une de ces preuves :
   - un essai ou une commande, avec son résultat ;

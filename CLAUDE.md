@@ -37,15 +37,14 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    (format, crypto, D-NNN, règles). Tout relecteur lance lui-même `check-hygiene` et `check-docs`
    sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. Ce prompt,
    avec ou sans fiche, donne aussi à lire `docs/agents/relecture.md` : force du modèle, essai ciblé,
-   preuve, suivi (D-233). L'axe Spec
-   vérifie le tableau Tests de chaque PR de la chaîne
+   preuve, suivi (D-233). L'axe Spec vérifie le tableau Tests de chaque PR de la chaîne
    (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
    le rouge n'est ni prouvé ni justifié est bloquant. Verdict : APPROUVÉ (aucun bloquant ni
    important), ou les remarques classées bloquant / important / mineur ; les mineurs sont notés
    dans la PR, sans nouveau tour. Le verdict est posté sur la PR vers `main` avec le SHA relu :
-   « code-review : APPROUVÉ @<sha> » suivi de « vérifié : N critères, N tests », le détail
-   seulement s'il y a des remarques (D-109, D-186) ; pas de fusion sans lui. Puis contrôle
-   `git -C <arbre relu> status --porcelain` (voir Contrôles).
+   « code-review : APPROUVÉ @<sha> » suivi de « vérifié : N critères, N tests » et de la
+   ligne « relecture : … » (D-233), le détail seulement s'il y a des remarques
+   (D-109, D-186) ; pas de fusion sans lui. Puis contrôle `git -C <arbre relu> status --porcelain` (voir Contrôles).
 6. **Correction** : retour à 3 avec les remarques bloquantes et importantes, puis nouvelle
    relecture du seul delta (point fixe : le dernier commit relu).
 7. **mesures** : si la tranche annonce une mesure, mise à jour de `docs/RESULTATS.md`
