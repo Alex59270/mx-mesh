@@ -1,4 +1,4 @@
-//! Client TLS d'un serveur CoT.
+//! Le fil du client : connexion, lecture, reconnexion et arrêt.
 
 mod config;
 mod link;
@@ -24,10 +24,13 @@ use crate::{ConnectionId, CotInput, CotStream, Refusal, StreamError};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum ConnectionState {
+    /// Résolution du nom et connexion TCP.
     #[default]
     Connecting,
+    /// Négociation TLS.
     Negotiating,
     Connected,
+    /// Entre deux essais.
     Waiting,
 }
 
@@ -35,6 +38,7 @@ pub enum ConnectionState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClientFailure {
+    /// Résolution du nom ou connexion TCP.
     #[error("connexion impossible : {0:?}")]
     Connect(io::ErrorKind),
     #[error("négociation TLS trop longue")]
@@ -45,28 +49,41 @@ pub enum ClientFailure {
     Expired,
     #[error("certificat serveur d'un autre nom")]
     WrongName,
+    /// Toute autre raison : pas encore valide, mauvais usage, signature fausse…
     #[error("certificat serveur refusé")]
     BadCertificate,
+    /// Le serveur met fin à la session par une alerte, par exemple s'il refuse le certificat
+    /// client ou son absence.
     #[error("alerte TLS du serveur")]
     ServerAlert,
     #[error("échange TLS invalide")]
     Tls,
+    /// Avec ou sans `close_notify`.
     #[error("connexion fermée par le serveur")]
     Closed,
     #[error("erreur réseau : {0:?}")]
     Io(io::ErrorKind),
+    /// Le client a fermé la connexion.
     #[error("flux refusé : {0}")]
     Stream(StreamError),
 }
 
+/// État d'un [`CotClient`] et compteurs depuis son démarrage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ClientStatus {
     pub state: ConnectionState,
+    /// Négociations TLS réussies. En TLS 1.3, un serveur qui refuse le certificat client ne le
+    /// dit qu'après : une telle connexion est comptée.
     pub connections: u64,
+    /// Observations offertes à la file, celles qu'elle a perdues, pleine, comprises (voir
+    /// [`crate::Refusals::queue_full`]).
     pub events: u64,
+    /// Événements refusés à la lecture, la connexion restant ouverte.
     pub rejected_events: u64,
+    /// Essais ratés et connexions finies, hors arrêt demandé.
     pub failures: u64,
+    /// La dernière de ces fins, gardée après la reconnexion.
     pub last_failure: Option<ClientFailure>,
 }
 
@@ -117,6 +134,8 @@ impl Timer for SystemTimer {
     }
 }
 
+/// Client TLS d'un serveur CoT, dans son propre fil : règles dans la section « Client » du crate.
+/// Le lâcher l'arrête.
 #[derive(Debug)]
 pub struct CotClient {
     shared: Arc<Shared>,
@@ -124,6 +143,10 @@ pub struct CotClient {
 }
 
 impl CotClient {
+    /// Démarre le fil, qui offre à `input` les observations reçues.
+    ///
+    /// `Ok` ne dit rien de la connexion : elle se suit par [`CotClient::status`].
+    ///
     /// # Errors
     ///
     /// Si le fil ne peut pas être créé.
@@ -150,7 +173,12 @@ impl CotClient {
         })
     }
 
-    /// Arrête le client et attend la fin de son fil.
+    /// Arrête le client et attend la fin de son fil, comme le `Drop` : sans attendre la fin
+    /// d'une connexion, d'une négociation ni d'une attente entre essais.
+    ///
+    /// La résolution de nom et la connexion TCP ne s'interrompent pas : un fil auxiliaire peut
+    /// leur survivre, le temps de la résolution puis de 10 s au plus par adresse, et il ferme
+    /// alors la connexion obtenue.
     pub fn stop(self) {
         drop(self);
     }

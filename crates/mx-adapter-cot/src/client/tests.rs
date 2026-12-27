@@ -271,3 +271,16 @@ fn a_stop_ends_the_thread_while_the_server_keeps_sending() {
     wait_until(|| client.status().events > 1_000);
     assert_stops_and_ends(client, &alive);
 }
+
+#[test]
+fn a_blocking_operation_that_dies_is_an_error_and_not_an_endless_wait() {
+    let (done, result) = mpsc::channel();
+    thread::spawn(move || {
+        let died = interruptible::<u8>(&Shared::default(), || panic!("panique voulue"));
+        let _ = done.send(died.map_err(|error| error.kind()));
+    });
+    assert_eq!(
+        result.recv_timeout(LIMIT).expect("attente sans fin"),
+        Err(io::ErrorKind::Other)
+    );
+}
