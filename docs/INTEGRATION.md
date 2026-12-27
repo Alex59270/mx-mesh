@@ -406,14 +406,16 @@ let mut node = NodeBuilder::new(config)
 | `transport(impl Transport)` | oui | lien radio, série, etc. |
 | `registry(Registry)` | oui | `mx_registry::Registry` : ancre de confiance et opérations déjà provisionnées |
 | `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée |
-| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses opérations `_mx` sont rejouées dans le registre |
+| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
 | `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
 
 Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, aucune écriture. Le
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; le journal ne se lit pas ou porte le registre d'un autre théâtre.
+est déclaré deux fois ; le journal ne se lit pas ; une opération `_mx` signée par une clé de l'ancre
+est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
+droits d'une clé devenue clé d'administration (§7).
 
 ## 6. Implémenter `Adapter`
 
@@ -459,24 +461,22 @@ quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 �
 **Mode A, votre boucle** :
 
 ```rust
-loop {
-    // Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
-    let now = HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
-    match node.step(now) {
+// Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
+let clock = || HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
+while !stop_requested() {
+    match node.step(clock()) {
         // Ce que l'adaptateur et le transport ne portent pas.
         Ok(notices) => notices.into_iter().for_each(&mut handle),
         Err(NodeError::Storage { error, notices }) => {
             notices.into_iter().for_each(&mut handle); // elles ne seront pas rendues deux fois
             return Err(alert(error)); // le nœud est arrêté : réparer le support
         }
-        Err(error) => return Err(error.into()),
-    }
-    if stop_requested() {
-        break;
+        Err(error) => report(error), // erreur du moteur : le nœud continue
     }
     wait_until(node.next_deadline()); // ou jusqu'à une trame ou une écriture
 }
-node.shutdown(now)?; // peut aussi rendre `NodeError::Storage`, avec ses notifications
+// `shutdown` peut aussi rendre `NodeError::Storage`, avec ses notifications.
+node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
 Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
@@ -485,17 +485,24 @@ Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écri
 d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
 aucun fil d'exécution en mode A.
 
-Après un changement des clés d'administration, le premier `step` signale aussi, à chaque démarrage,
-deux cas tirés du journal relu : `PromotedKeyOpIgnored` (ancien enrôlement ou ancien droit d'une clé
-devenue clé d'administration) et `RevocationLost` (clé visée par une révocation d'une clé retirée de
-l'ancre, et que les clés restantes ne révoquent pas : la révoquer de nouveau si c'est voulu). Une
-clé que les clés restantes avaient signée sans atteindre le seuil (nombre de signatures, horizon
-profond, quota) est signalée aussi. Elle peut n'avoir jamais été révoquée, si la signature retirée
-ne suffisait pas. Une clé encore révoquée n'est pas signalée, même à un horizon plus tardif
-qu'avant. Les autres opérations d'une clé retirée sont écartées sans signal. Toute opération de
-registre refusée parmi celles de l'ancre, hors ce premier cas, empêche le démarrage
-(`BuildError::Registry`, qui nomme l'opération). Si ce premier `step` échoue sur le stockage, ces
-signalements sont dans les `notices` de l'erreur.
+À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier
+`shutdown` les rend s'il est appelé avant tout `step`) :
+
+- `PromotedKeyOpIgnored` : ancien enrôlement, ancien droit ou ancien retrait de droit d'une clé
+  devenue clé d'administration.
+- `RevocationIneffective` : clé visée par une révocation du journal qui ne compte pas, car le
+  registre rebâti ne la révoque pas. Causes : signataire hors de l'ancre ; signataires de l'ancre
+  trop peu nombreux pour un horizon profond (plus de 24 h) ou pour une clé d'administration ; quota
+  de révocations en solo dépassé. Une clé **ajoutée** à l'ancre peut suffire : dès 3 clés
+  d'administration, le seuil par défaut passe de 1 à 2 signatures. Une révocation qui n'a jamais
+  réuni assez de signatures est signalée à chaque démarrage, et la clé peut n'avoir jamais été
+  révoquée. Si la révocation est voulue, faites-la signer par assez de clés d'administration.
+
+Une clé encore révoquée n'est pas signalée, même à un horizon plus tardif qu'avant. Les autres
+opérations signées hors de l'ancre sont écartées sans signal. Toute opération de registre de
+l'ancre refusée, hors le premier cas, empêche le démarrage (`BuildError::Registry`, qui nomme
+l'opération). Si le premier `step` échoue sur le stockage, ces signalements sont dans les `notices`
+de l'erreur.
 
 `shutdown` fait les écritures que l'adaptateur a en attente puis refuse tout appel. Il ne garantit
 pas leur arrivée : une écriture `Routine` reste dans la file d'émission. Si le stockage échoue
@@ -756,9 +763,9 @@ restent `enabled: false` par défaut).
 
 ## 10. Cycle de vie
 
-- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`. L'état de
-  garde n'est pas conservé (D-223). Au premier contact avec un voisin, mx réconcilie les
-  journaux.
+- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`, sauf celles
+  que le §7 dit écartées ou ignorées. L'état de garde n'est pas conservé (D-223). Au premier
+  contact avec un voisin, mx réconcilie les journaux.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.

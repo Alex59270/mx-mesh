@@ -61,13 +61,12 @@ pub enum Notice {
     /// Opération de registre du journal ignorée au démarrage : un enrôlement, un octroi ou un
     /// retrait de droit visant `key`, devenue clé d'administration.
     PromotedKeyOpIgnored { key: PublicKey, op: OpId },
-    /// Clé visée par une révocation du journal signée hors de l'ancre, et que le registre rebâti
-    /// ne révoque pas, même si des clés de l'ancre l'avaient aussi signée sans suffire. La clé
-    /// peut n'avoir jamais été révoquée, si la signature retirée ne suffisait pas
-    /// ([`Registry::lost_revocation`]).
-    ///
-    /// [`Registry::lost_revocation`]: mx_registry::Registry::lost_revocation
-    RevocationLost(PublicKey),
+    /// Clé visée par une révocation du journal qui ne compte pas : une fois tout le journal
+    /// admis, le registre ne la révoque pas. Signataire hors de l'ancre, trop peu de signatures
+    /// pour un horizon profond ou pour une clé d'administration, quota de révocations dépassé.
+    /// La clé peut n'avoir jamais été révoquée. Une clé encore révoquée, même à un horizon plus
+    /// tardif, n'est pas signalée.
+    RevocationIneffective(PublicKey),
 }
 
 /// Nœud assemblé par [`NodeBuilder`](crate::NodeBuilder), piloté par la boucle de l'hôte : aucun
@@ -121,8 +120,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// voisin ; puis au plus 64 écritures de l'adaptateur, au plus 64 trames reçues, puis les
     /// échéances. Les publications vont à l'adaptateur, les trames au transport. Ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal est rendu une fois, en
-    /// tête, par le premier `step` réussi, ou dans [`NodeError::Storage`] si le stockage échoue
-    /// avant.
+    /// tête, par le premier `step` réussi, par [`shutdown`](Self::shutdown) s'il est appelé avant
+    /// tout `step`, ou dans [`NodeError::Storage`] si le stockage échoue avant.
     ///
     /// Rend ce que ni l'un ni l'autre ne peut porter. `Ok` ne dit pas que les trames sont
     /// arrivées, ni que les écritures sont faites : voir [`Notice`]. Une opération reçue que le
@@ -173,7 +172,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
 
     /// Arrête le nœud : fait les écritures que l'adaptateur a en attente, jusqu'à ce que
     /// `poll_write` rende `None` (l'hôte doit donc avoir cessé d'en produire), puis refuse tout
-    /// appel. Aucune trame reçue n'est plus lue.
+    /// appel. Aucune trame reçue n'est plus lue. Appelé avant tout `step`, il rend aussi ce que
+    /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal.
     ///
     /// `Ok` ne dit pas que les voisins les ont reçues : une écriture `Routine` reste dans la file
     /// d'émission et ne partira pas, un lien que le voisin n'a pas encore ouvert n'émet rien, et

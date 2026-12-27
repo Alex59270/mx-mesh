@@ -328,13 +328,13 @@ fn the_revocations_of_a_removed_admin_key_are_listed_once_and_in_order() {
     expected.sort();
     assert_eq!(
         restart(&[ADMIN], store),
-        expected.map(Notice::RevocationLost)
+        expected.map(Notice::RevocationIneffective)
     );
 }
 
-/// Les autres opérations d'une clé retirée ne comptent plus et ne sont pas signalées.
+/// Les autres opérations d'une clé retirée ne comptent pas et ne sont pas signalées.
 #[test]
-fn only_the_revocations_of_a_removed_admin_key_are_listed() {
+fn the_other_operations_of_a_removed_admin_key_are_not_listed() {
     let content = mx_registry::enrolment("t1", &key(5)).expect("enrôlement");
     let store = journal([signed(REMOVED, content, 1_000)]);
     assert_eq!(restart(&[ADMIN], store), Vec::new());
@@ -364,7 +364,10 @@ fn a_revocation_provisioned_by_the_host_counts_as_remaining() {
 #[test]
 fn an_admin_key_put_back_in_the_anchor_counts_again() {
     let store = || journal([revocation(REMOVED, 5, 500)]);
-    assert_eq!(restart(&[ADMIN], store()), [Notice::RevocationLost(key(5))]);
+    assert_eq!(
+        restart(&[ADMIN], store()),
+        [Notice::RevocationIneffective(key(5))]
+    );
     assert_eq!(restart(&[ADMIN, REMOVED], store()), Vec::new());
 }
 
@@ -377,7 +380,10 @@ fn the_whole_of_a_long_journal_is_replayed() {
     });
     let last = revocation(REMOVED, 5, 500);
     let store = journal(ordinary.chain([last]));
-    assert_eq!(restart(&[ADMIN], store), [Notice::RevocationLost(key(5))]);
+    assert_eq!(
+        restart(&[ADMIN], store),
+        [Notice::RevocationIneffective(key(5))]
+    );
 }
 
 /// Ancre où deux signatures sont exigées pour une révocation à horizon profond, même à deux clés.
@@ -415,7 +421,7 @@ fn a_key_is_listed_when_the_remaining_signatures_no_longer_reach_the_threshold()
     let registry = anchor_needing_two(&[ADMIN, 0xbf]);
     assert_eq!(
         restart_on(registry, journal(ops())),
-        [Notice::RevocationLost(key(5))]
+        [Notice::RevocationIneffective(key(5))]
     );
 }
 
@@ -433,7 +439,10 @@ fn a_key_is_not_listed_while_the_remaining_signatures_reach_the_threshold() {
 #[test]
 fn the_startup_notices_leave_with_the_error_of_a_failing_first_step() {
     let [enrolment, _] = provisioning("t1", 2);
-    let expected = vec![ignored(2, &enrolment), Notice::RevocationLost(key(5))];
+    let expected = vec![
+        ignored(2, &enrolment),
+        Notice::RevocationIneffective(key(5)),
+    ];
     let faults = Faults::default();
     let store = Failing {
         inner: journal([enrolment, revocation(REMOVED, 5, 500)]),
@@ -451,5 +460,74 @@ fn the_startup_notices_leave_with_the_error_of_a_failing_first_step() {
             error: disk_full(),
             notices: expected,
         })
+    );
+}
+
+#[test]
+fn a_single_signature_stops_counting_when_the_anchor_grows_to_three() {
+    let store = || journal([deep_revocation(ADMIN, 5)]);
+    assert_eq!(restart(&[ADMIN, 0xbf], store()), Vec::new());
+    assert_eq!(
+        restart(&[ADMIN, 0xbf, 0xc0], store()),
+        [Notice::RevocationIneffective(key(5))]
+    );
+}
+
+#[test]
+fn a_single_signature_stops_counting_when_one_key_is_replaced_by_two() {
+    let store = journal([deep_revocation(ADMIN, 5)]);
+    assert_eq!(
+        restart(&[ADMIN, 0xc0, 0xc1], store),
+        [Notice::RevocationIneffective(key(5))]
+    );
+}
+
+#[test]
+fn the_revocation_of_an_admin_key_needs_a_second_signature_in_an_anchor_of_three() {
+    let store = || journal([revocation(ADMIN, 0xbf, 500)]);
+    assert_eq!(restart(&[ADMIN, 0xbf], store()), Vec::new());
+    assert_eq!(
+        restart(&[ADMIN, 0xbf, 0xc0], store()),
+        [Notice::RevocationIneffective(key(0xbf))]
+    );
+}
+
+#[test]
+fn a_revoked_key_promoted_into_an_anchor_of_three_is_listed() {
+    let store = || journal([revocation(ADMIN, 5, 500)]);
+    assert_eq!(restart(&[ADMIN, 0xbf], store()), Vec::new());
+    assert_eq!(
+        restart(&[ADMIN, 0xbf, 5], store()),
+        [Notice::RevocationIneffective(key(5))]
+    );
+}
+
+/// Quota de 2 cibles par signataire et par tranche : à HLC égal, la clé de plus grand rang le
+/// dépasse.
+#[test]
+fn a_revocation_beyond_the_solo_quota_is_listed() {
+    let admins = [ADMIN, 0xbf, 0xc0];
+    let config = RegistryConfig::for_anchor(3).with_solo_revocations_per_window(2);
+    let registry = Registry::with_config("t1", admins.map(key), config).expect("registre");
+    let store = journal([5, 6, 7].map(|target| revocation(ADMIN, target, 500)));
+    let beyond = [5, 6, 7].map(key).into_iter().max().expect("trois cibles");
+    assert_eq!(
+        restart_on(registry, store),
+        [Notice::RevocationIneffective(beyond)]
+    );
+}
+
+#[test]
+fn two_signatures_in_an_anchor_of_three_report_nothing() {
+    let store = journal([deep_revocation(ADMIN, 5), deep_revocation(0xbf, 5)]);
+    assert_eq!(restart(&[ADMIN, 0xbf, 0xc0], store), Vec::new());
+}
+
+#[test]
+fn a_key_targeted_twice_is_listed_once() {
+    let store = journal([deep_revocation(ADMIN, 5), revocation(REMOVED, 5, 500)]);
+    assert_eq!(
+        restart(&[ADMIN, 0xbf, 0xc0], store),
+        [Notice::RevocationIneffective(key(5))]
     );
 }

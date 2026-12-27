@@ -168,9 +168,10 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
     /// [`Node::step`] ouvre les liens. Le nœud ne demande aucune garde des écritures. `Ok` ne
     /// dit ni que la clé du nœud est enrôlée ou a un droit d'écriture, ni que les voisins sont
     /// joignables, ni que tout le journal a été appliqué. Le premier [`Node::step`] rend les
-    /// [`Notice::PromotedKeyOpIgnored`] et les [`Notice::RevocationLost`], avec son erreur s'il
-    /// échoue sur le stockage ; les autres opérations `_mx` signées hors de l'ancre ne sont ni
-    /// appliquées ni signalées.
+    /// [`Notice::PromotedKeyOpIgnored`] et les [`Notice::RevocationIneffective`], avec son erreur
+    /// s'il échoue sur le stockage ; [`Node::shutdown`] les rend s'il est appelé avant tout
+    /// `step`. Les autres opérations `_mx` signées hors de l'ancre ne sont pas appliquées, et
+    /// seules les révocations sont signalées.
     ///
     /// # Errors
     ///
@@ -207,10 +208,11 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
 const REPLAY_PAGE: usize = 256;
 
 /// Rend au registre ce que le journal a appris avant un redémarrage : sans cela, une révocation
-/// reçue du réseau serait oubliée. Rend ce qui n'a pas été appliqué et doit être dit à l'hôte.
+/// reçue du réseau serait oubliée. Rend ce qui doit être dit à l'hôte : les opérations ignorées et
+/// les clés visées par une révocation qui ne compte pas.
 fn replay(store: &impl Store, registry: &mut Registry) -> Result<Vec<Notice>, BuildError> {
     let mut promoted = BTreeSet::new();
-    let mut outsiders = Vec::new();
+    let mut targets = BTreeSet::new();
     let mut after = None;
     loop {
         let page = store.sync_keys(after.as_ref(), REPLAY_PAGE)?;
@@ -224,8 +226,8 @@ fn replay(store: &impl Store, registry: &mut Registry) -> Result<Vec<Notice>, Bu
             else {
                 continue;
             };
+            targets.extend(registry.revocation_target(&op));
             if !registry.is_anchor(&op.op().author()) {
-                outsiders.push(op);
                 continue;
             }
             match registry.admit(&op) {
@@ -240,14 +242,11 @@ fn replay(store: &impl Store, registry: &mut Registry) -> Result<Vec<Notice>, Bu
         after = Some(last);
     }
     // Jugées une fois toutes les opérations de l'ancre admises.
-    let lost: BTreeSet<_> = outsiders
-        .iter()
-        .filter_map(|op| registry.lost_revocation(op))
-        .collect();
+    targets.retain(|key| registry.revocation_horizon(key).is_none());
     let promoted = promoted
         .into_iter()
         .map(|(key, op)| Notice::PromotedKeyOpIgnored { key, op });
     Ok(promoted
-        .chain(lost.into_iter().map(Notice::RevocationLost))
+        .chain(targets.into_iter().map(Notice::RevocationIneffective))
         .collect())
 }
