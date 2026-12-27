@@ -28,7 +28,7 @@ const LINK: LinkId = LinkId(0);
 const FRAMES_PER_STEP: usize = 64;
 const SEEDS: [[u8; 32]; 2] = [[0x0a; 32], [0x0b; 32]];
 
-fn node_id(seed: [u8; 32]) -> NodeId {
+fn identity(seed: [u8; 32]) -> NodeId {
     NodeId(Ed25519Signer::from_seed(seed).public_key().0)
 }
 
@@ -162,7 +162,7 @@ fn nodes(mtu: Option<Mtu>, rate: Option<BitsPerSecond>) -> AppResult<(Node, Node
     let address = free_address();
     let [a, b] = SEEDS;
     let end = |endpoint, neighbor| {
-        let mut config = config(endpoint, node_id(neighbor));
+        let mut config = config(endpoint, identity(neighbor));
         config.mtu = mtu;
         config.rate = rate;
         config
