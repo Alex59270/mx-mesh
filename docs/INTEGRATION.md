@@ -159,7 +159,7 @@ rustflags = [
 
 | Réglage | Défaut hors classe 0 | Classe 0 |
 |---|---|---|
-| `admission.max_verifs_per_tick` | aucun plafond | 3 |
+| `admission.verif_budget` (rafale, par seconde) | 256, 10 000 | 3, 33 |
 | `admission.max_resolution_tries` | 16 (`MAX_RESOLUTION_TRIES`) | 4 |
 | `unverified_wait_capacity` | 16 | 16 |
 | `parents_wait_capacity` | 64 | 16 |
@@ -191,17 +191,43 @@ rustflags = [
   `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
   place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
-- `max_verifs_per_tick` borne les vérifications de signature entre deux `Tick`, élément par
-  élément. Une trame reçue au-delà est mise en attente (`Ingestion::Deferred`) et traitée par les
-  `Tick` suivants dans l'ordre d'arrivée ; une trame composite coupée ne garde que ses éléments
-  non traités, et un accusé de garde à plusieurs clés candidates reprend à la suivante. La file
-  contient au plus `unverified_wait_capacity` trames (au-delà, les plus anciennes du voisin qui
-  en détient le plus sont évincées) ; `next_deadline` demande alors un `Tick` immédiat. Une
-  opération canonique d'un auteur inconnu (hors cellule réservée), une trame compressée non
-  résolue et une demande de parents ne dépensent rien. L'ouverture d'une forme compressée compte
-  pour une vérification, même si plusieurs candidats en font essayer davantage (au plus
-  `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0, au pire 12
-  vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
+- `admission.verif_budget` est le seau des vérifications de signature du nœud, en temps monotone
+  (`HostTime::monotonic`) : plein à la création, il rend `per_second` vérifications par seconde,
+  jusqu'à `burst` en réserve ; `None` retire la borne. Un saut de l'horloge murale ne le remplit ni
+  ne le vide. L'hôte doit fournir un temps monotone qui avance : figé, rien ne se remplit et ce qui
+  attend n'est jamais traité.
+  - **Part par lien** : chaque lien ouvert en a une égale ; les liens non ouverts dont des trames
+    attendent en partagent une. Ce qu'une part pleine ne prend pas va aux autres. Un lien seul
+    dispose de toute la rafale ; à deux, de la moitié chacun. Avec plus de parts que `burst`,
+    chacune peut en contenir une et la réserve peut dépasser `burst`. Ouvrir ou fermer un lien ne
+    crée aucune vérification : une part qui entre quand les autres n'ont rien à rendre attend le
+    remplissage, même sur un nœud au repos. C'est le cas d'un lien qui vient de s'ouvrir et de la
+    première trame d'un lien non ouvert.
+  - **Seau vide** : la trame est mise en attente (`Ingestion::Deferred`), derrière celles déjà en
+    attente du même lien, et traitée par un `Tick` ultérieur ; une trame composite coupée ne garde
+    que ses éléments non traités, et un accusé de garde à plusieurs clés candidates reprend à la
+    suivante. La file contient au plus `unverified_wait_capacity` trames (au-delà, les plus
+    anciennes du voisin qui en détient le plus sont évincées : la réconciliation ou le voisin doit
+    les renvoyer). `next_deadline` annonce le prochain jeton : un hôte qui ne l'écoute pas laisse
+    la file attendre. Des trames livrées bien plus vite que `per_second` à `Engine::handle` sont
+    donc perdues une fois la file pleine. La façade `matrix` retient alors les trames de ce
+    voisin dans une file à lui (§7).
+  - **Ce qui ne coûte rien** : une opération canonique d'un auteur inconnu (hors cellule
+    réservée), une trame compressée non résolue et une demande de parents. L'ouverture d'une
+    forme compressée compte pour une vérification, même si plusieurs candidats en font essayer
+    davantage (au plus `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0,
+    au pire 4 fois le temps de calcul attendu, soit 60 ms pour une forme (calculé : 4 essais de
+    15 ms), plus que la moitié du processeur.
+
+| Profil (`AdmissionConfig`) | Rafale | Par seconde | Durée supposée d'une vérification |
+|---|---:|---:|---|
+| `class_0()` | 3 | 33 | 15 ms : **hypothèse**, à recalibrer sur carte |
+| `class_1()` | 32 | 1 000 | 0,5 ms : **hypothèse**, à mesurer |
+| `class_2()`, défaut | 256 | 10 000 | environ 47 µs, mesurée sur PC x86_64 (`docs/RESULTATS.md`, tranche 1) |
+| `class_3()` | 16 | 500 | 1 ms : **hypothèse**, à mesurer (WASM) |
+
+  Le débit vise au plus la moitié d'un processeur à la durée supposée. Une machine de classe 1, 2
+  ou 3 plus lente doit abaisser `per_second`.
 - **Auteur inconnu** : sa trame attend dans le tampon des non vérifiées, sans aucune
   vérification de signature ; une signature fausse n'est refusée qu'après l'enrôlement. Elle
   expire ou est évincée comme les autres entrées du tampon.
@@ -220,6 +246,16 @@ rustflags = [
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
   `Routine` ne sont jamais relayées, et un nœud feuille ne relaie rien.
+  - **Stockage en panne** : le relais, comme celui de `_mx`, part de l'opération reçue, sans la
+    relire dans le journal. Si l'insertion échoue, `handle` rend une erreur, sans relais ni
+    `Publish`, et une nouvelle réception traite l'opération comme neuve. Après l'insertion,
+    d'autres lectures du journal peuvent encore échouer : `handle` rend alors une erreur et la
+    sortie est perdue, `Publish` compris ; l'opération reste dans le journal et une nouvelle
+    réception la dit déjà présente. Le sort du relais dépend du moment. Panne avant sa mise en
+    file (fusion, détection d'équivoque, recalcul qu'entraîne une opération `_mx`) : rien n'est
+    relayé. Panne après (reprise des opérations en attente, ouverture d'une réconciliation) : le
+    relais reste en file et part au prochain vidage du lien, par exemple au `Tick` suivant. Avec
+    la façade `matrix`, qui s'arrête sur cette panne (§7), il ne part jamais.
   - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
     reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
     jusqu'à une `sync_period`.
@@ -322,9 +358,13 @@ refuse de démarrer sinon.
 
 Quand le nom complet d'une entité et le contenu ne tiennent pas dans la trame, celle-ci part avec
 l'identifiant court du nom. Un voisin qui ne connaît pas ce nom garde la trame et demande le nom.
-La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus. Le moteur seul en garde
-16 par défaut (`unverified_wait_capacity`), comme la classe 0. Ce n'est pas une clé TOML. La mémoire
-prise par cette file pleine est mesurée dans `docs/RESULTATS.md` (`#519`).
+La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus (une par voisin au-delà
+de 64 voisins). Le moteur seul en garde 16 par défaut (`unverified_wait_capacity`), comme la
+classe 0. Ce n'est pas une clé TOML. La mémoire prise par cette file pleine est mesurée dans
+`docs/RESULTATS.md` (`#519`).
+
+Cette limite porte sur les seuls noms inconnus. La borne de vérifications, elle, fait attendre
+les trames dans une file par voisin (§7).
 
 **Limite.** Plus de 64 objets nouveaux d'un coup sur un lien à 200 o peuvent dépasser la file. La
 plus ancienne trame du voisin qui en détient le plus est alors écartée, **sans signalement**. Son
@@ -480,10 +520,43 @@ node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
 Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
-64 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres que
-`Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises ou
-d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
-aucun fil d'exécution en mode A.
+1 024 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres
+que `Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises
+ou d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne
+crée aucun fil d'exécution en mode A.
+
+**Borne de vérifications : une file par voisin.** La façade garde le seau par défaut
+(`admission.verif_budget`, §4 : 256 d'avance, 10 000 par seconde, part égale par voisin ; pas de
+clé TOML). `step` lit le transport, range chaque trame dans la file de son voisin, puis donne les
+files au moteur à tour de rôle. Un voisin dont la part est vide cesse d'être servi et sa file se
+remplit. Il ne reprend pas seul : les voisins à court de vérifications reprennent ensemble, quand
+une échéance a traité toutes les trames différées ; `next_deadline` annonce l'instant. Un voisin
+resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À prévoir côté hôte :
+
+- **Perte.** Une file garde au plus 1 000 trames et 1 000 × le budget de trame en octets (1,2 Mo
+  avec 1 200 o). Au-delà, les plus anciennes du voisin qui l'a remplie sont jetées, **sans
+  signalement** : elles ne reviennent qu'à la réconciliation. Les éléments d'une trame composite
+  entamée, 7 au plus par voisin, sont hors de ces plafonds. Plus grande rafale instantanée sans
+  perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
+  1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
+- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels,
+  elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
+- **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
+  10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
+  trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
+  jetterait. À un pas fixe de `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus
+  basse l'emporte :
+  - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
+    émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
+  - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins
+    **déclarés**, qu'ils émettent ou non (25 déclarés dont un seul parle, à 50 ms : environ 200
+    par seconde).
+
+  À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin.
+- **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
+  du même voisin : environ 75 ms derrière 1 000 trames s'il parle seul. Pour un voisin discret
+  pendant que les autres inondent, les pires cas essayés sont dans `docs/RESULTATS.md` (`#572`).
+- **Arrêt.** `shutdown` jette les trames en file.
 
 À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier
 `shutdown` les rend s'il est appelé avant tout `step`) :

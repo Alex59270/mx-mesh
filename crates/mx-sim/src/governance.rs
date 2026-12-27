@@ -344,10 +344,14 @@ fn run(seed: u64, loss: u16) -> Result<(GovernanceSummary, Vec<TraceEntry>), Gov
     let params = link_params(loss)?;
     let registry_config = RegistryConfig::for_anchor(ADMIN_COUNT).with_k_admin(2);
     let retransmit = RetransmitConfig::new(Millis(100), Millis(400), RetransmitSeed(seed));
+    // Sans seau de vérifications : avec 10 voisins et des rafales au même instant, la feuille
+    // évincerait des trames. `tests/class0_budget.rs` simule la classe 0 avec son seau.
+    let mut leaf = EngineConfig::class_0();
+    leaf.admission.verif_budget = None;
     let setup = SimulationSetup::new(seed, NODES, ADMIN_COUNT)
         .with_registry_config(registry_config)
         .with_engine_config(EngineConfig::default())
-        .with_node_engine_config(LEAF, EngineConfig::class_0())
+        .with_node_engine_config(LEAF, leaf)
         .with_custody(&GUARDIANS, GuardFactor::new(2), retransmit)
         .with_fail_closed(true)
         .with_initial_enrolments(false);
