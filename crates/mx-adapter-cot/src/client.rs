@@ -85,9 +85,10 @@ pub struct ClientStatus {
     /// [`crate::Refusals::queue_full`]).
     pub events: u64,
     /// Comme [`ClientStatus::events`], remis à 0 à chaque passage à
-    /// [`ConnectionState::Connected`] : à 0 dans cet état, rien n'a été reçu sur cette connexion.
-    /// Un message de service TAK (`t-x-…`), que l'adaptateur écarte ensuite, compte : il prouve
-    /// que la réception est ouverte. Un événement refusé à la lecture ne compte pas. Hors de cet
+    /// [`ConnectionState::Connected`] : à 0 dans cet état, aucun événement lisible n'a été reçu
+    /// sur cette connexion. Un message de service TAK (`t-x-…`), que l'adaptateur écarte ensuite,
+    /// compte : il prouve que la réception est ouverte. Un événement refusé à la lecture ne compte
+    /// pas ici, mais dans [`ClientStatus::rejected_events`], qui n'est pas remis à 0. Hors de cet
     /// état, garde le compte de la dernière connexion.
     pub events_since_connected: u64,
     /// Événements refusés à la lecture, la connexion restant ouverte.

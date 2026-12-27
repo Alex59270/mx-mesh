@@ -480,7 +480,7 @@ impl Read for Slow {
         self.0.socket.memory.reads = 0;
         let read = self.0.read(buffer);
         if read.is_err() {
-            // Chaque essai d'écriture suit une pause : le compte reste celui d'une boucle au repos.
+            // Remis à 0 à chaque pause : la borne de `Deaf` ne vise qu'une boucle sans pause.
             self.0.socket.writes = 0;
             std::thread::sleep(Duration::from_millis(20));
         }

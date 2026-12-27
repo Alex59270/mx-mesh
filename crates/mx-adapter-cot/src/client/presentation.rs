@@ -31,8 +31,7 @@ impl Presentation {
         let name = escape(self.0.as_str());
         let time = date_time(now.0);
         let stale = date_time(now.0.saturating_add(STALE_MS));
-        // Un message de service à 0°, 0° : le serveur ouvre la réception sans qu'une unité
-        // paraisse sur la carte.
+        // Un message de service, et non une unité, à 0°, 0° : il suffit à ouvrir la réception.
         format!(
             "<event version=\"2.0\" uid=\"{name}\" type=\"t-x-takp-q\" time=\"{time}\" \
              start=\"{time}\" stale=\"{stale}\" how=\"m-g\">\

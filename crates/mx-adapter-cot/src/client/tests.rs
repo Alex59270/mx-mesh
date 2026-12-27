@@ -120,7 +120,7 @@ fn what_was_received_on_the_current_connection_starts_again_at_each_one() {
     let service = String::from_utf8_lossy(EVENT).replace("a-f", "t-x-c-t");
     for (mut attempts, since) in [
         (vec![Attempt::Sends(Vec::new())], 0),
-        // Un événement refusé n'est pas un événement reçu.
+        // Un événement refusé à la lecture n'y compte pas.
         (vec![Attempt::Sends(b"<event/>".to_vec())], 0),
         (vec![Attempt::Sends(EVENT.repeat(2))], 2),
         (vec![Attempt::Sends(service.into_bytes())], 1),

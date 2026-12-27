@@ -30,8 +30,9 @@
 //!   le serveur renvoie sont écartés par l'ordre des `time` (voir « Réception »).
 //! - La file de [`CotInput`] est bornée : pleine, l'observation est perdue et comptée, et la
 //!   lecture continue (voir « Rafale »).
-//! - [`ClientStatus::events_since_connected`] à 0 sur une connexion établie : rien n'a encore été
-//!   reçu sur celle-ci.
+//! - [`ClientStatus::events_since_connected`] à 0 sur une connexion établie : aucun événement
+//!   lisible n'a encore été reçu sur celle-ci. Ceux qui sont refusés à la lecture n'y comptent
+//!   pas : voir [`ClientStatus::rejected_events`].
 //! - Arrêter le client ([`CotClient::stop`]) avant `Node::shutdown` : celui-ci vide la file de
 //!   l'adaptateur jusqu'à ce que `poll_write` rende `None`, et demande que l'hôte ne produise
 //!   plus.
@@ -51,10 +52,10 @@
 //!   S'il nous est renvoyé, l'adaptateur l'écarte comme tout message de service.
 //! - En TLS 1.3, un serveur peut refuser le certificat client après la négociation : la
 //!   présentation part quand même, vers un serveur authentifié.
-//! - La réception et l'arrêt n'attendent pas que l'événement parte ; un essai d'écriture dure au
-//!   plus 250 ms. Envers un serveur qui ne lit pas, l'événement est gardé et réessayé après chaque
-//!   pause de la réception : tant que les données arrivent sans pause, il attend. Rien ne dit à
-//!   l'hôte qu'il est parti.
+//! - La réception et l'arrêt n'attendent pas que l'événement parte, au plus l'essai d'écriture
+//!   en cours ; chaque écriture sur la socket expire après 250 ms. Envers un serveur qui ne lit
+//!   pas, l'événement est gardé et réessayé après chaque pause de la réception : tant que les
+//!   données arrivent sans pause, il attend. Rien ne dit à l'hôte qu'il est parti.
 //!
 //! # Serveurs
 //!
@@ -65,10 +66,11 @@
 //! # Rafale
 //!
 //! Au-delà de la file, 256 observations par défaut, une rafale perd des objets, comptés dans
-//! [`Refusals::queue_full`]. La file ([`CotLimits::queued`]) se vide à chaque `poll_write` du
-//! nœud ; la borne d'UID suivis ([`CotLimits::tracked_uids`], 1 024 par défaut) refuse de même
-//! les objets en trop. Avec les deux à 8 192 et un hôte appelé toutes les 20 ms, 5 000 objets sur
-//! 5 000 ont été reçus.
+//! [`Refusals::queue_full`]. Chaque `poll_write` rend au plus une écriture, et chaque
+//! `Node::step` en prend 64 au plus : pendant une rafale, l'hôte doit rappeler `step` sans tarder
+//! (`Node::next_deadline` le demande). La file se règle par [`CotLimits::queued`]. La borne d'UID
+//! suivis ([`CotLimits::tracked_uids`], 1 024 par défaut) refuse de même les objets en trop. Avec
+//! les deux à 8 192 et un hôte appelé toutes les 20 ms, 5 000 objets sur 5 000 ont été reçus.
 //!
 //! # Flux
 //!
