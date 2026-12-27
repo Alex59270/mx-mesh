@@ -209,8 +209,9 @@ rustflags = [
     suivante. La file contient au plus `unverified_wait_capacity` trames (au-delà, les plus
     anciennes du voisin qui en détient le plus sont évincées : la réconciliation ou le voisin doit
     les renvoyer). `next_deadline` annonce le prochain jeton : un hôte qui ne l'écoute pas laisse
-    la file attendre. Des trames livrées bien plus vite que `per_second` sont donc perdues une
-    fois la file pleine.
+    la file attendre. Des trames livrées bien plus vite que `per_second` à `Engine::handle` sont
+    donc perdues une fois la file pleine. La façade `matrix` retient alors les trames de ce
+    voisin dans une file à lui (§7).
   - **Ce qui ne coûte rien** : une opération canonique d'un auteur inconnu (hors cellule
     réservée), une trame compressée non résolue et une demande de parents. L'ouverture d'une
     forme compressée compte pour une vérification, même si plusieurs candidats en font essayer
@@ -253,7 +254,8 @@ rustflags = [
     réception la dit déjà présente. Le sort du relais dépend du moment. Panne avant sa mise en
     file (fusion, détection d'équivoque, recalcul qu'entraîne une opération `_mx`) : rien n'est
     relayé. Panne après (reprise des opérations en attente, ouverture d'une réconciliation) : le
-    relais reste en file et part au prochain vidage du lien, par exemple au `Tick` suivant.
+    relais reste en file et part au prochain vidage du lien, par exemple au `Tick` suivant. Avec
+    la façade `matrix`, qui s'arrête sur cette panne (§7), il ne part jamais.
   - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
     reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
     jusqu'à une `sync_period`.
@@ -359,6 +361,9 @@ l'identifiant court du nom. Un voisin qui ne connaît pas ce nom garde la trame 
 La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus. Le moteur seul en garde
 16 par défaut (`unverified_wait_capacity`), comme la classe 0. Ce n'est pas une clé TOML. La mémoire
 prise par cette file pleine est mesurée dans `docs/RESULTATS.md` (`#519`).
+
+Cette limite porte sur les seuls noms inconnus. La borne de vérifications, elle, fait attendre
+les trames dans une file par voisin (§7).
 
 **Limite.** Plus de 64 objets nouveaux d'un coup sur un lien à 200 o peuvent dépasser la file. La
 plus ancienne trame du voisin qui en détient le plus est alors écartée, **sans signalement**. Son
@@ -514,10 +519,32 @@ node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
 Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
-64 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres que
-`Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises ou
-d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
-aucun fil d'exécution en mode A.
+1 024 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres
+que `Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises
+ou d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne
+crée aucun fil d'exécution en mode A.
+
+**Borne de vérifications : une file par voisin.** La façade garde le seau par défaut
+(`admission.verif_budget`, §4 : 256 d'avance, 10 000 par seconde, part égale par voisin ; pas de
+clé TOML). `step` lit le transport et range chaque trame dans la file de son voisin, puis donne
+les files au moteur à tour de rôle. Un voisin dont la part est vide attend seul : sa file se
+remplit, les autres continuent. Il reprend quand une échéance a traité toutes les trames
+différées ; `next_deadline` annonce l'instant. À prévoir côté hôte :
+
+- **Perte.** Une file garde au plus 1 000 trames et 1 000 × le budget de trame en octets (1,2 Mo
+  avec 1 200 o). Au-delà, les plus anciennes du voisin qui l'a remplie sont jetées, **sans
+  signalement** : elles ne reviennent qu'à la réconciliation. Plus grande rafale instantanée sans
+  perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
+  1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
+- **File du transport.** Elle doit tenir ce qui arrive entre deux `step` : au plus 1 024 trames
+  sont lues par appel.
+- **Rythme.** Au plus 64 trames vont au moteur par `step`, 256 quand une file pleine allait en
+  jeter. Rappelez `step` à l'instant annoncé : un pas fixe abaisse le débit (mesures :
+  `docs/RESULTATS.md`, `#572`).
+- **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
+  du même voisin : environ 75 ms derrière 1 000 trames quand il parle seul. Les autres voisins
+  ne l'attendent pas.
+- **Arrêt.** `shutdown` jette les trames en file.
 
 À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier
 `shutdown` les rend s'il est appelé avant tout `step`) :
