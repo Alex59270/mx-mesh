@@ -623,3 +623,141 @@ fn a_message_flagged_for_the_adopter_is_refused() {
         Err(ReconcileError::Malformed)
     );
 }
+
+/// Les entrées d'une trame `06` : la borne supérieure (HLC), ou `None` jusqu'à la fin.
+fn upper_hlcs(message: &SyncMessage) -> Vec<Option<u64>> {
+    let body = message.bytes.get(1..).expect("corps");
+    let mx_core::Value::Array(fields) = mx_core::Value::decode(body).expect("CBOR") else {
+        panic!("un tableau");
+    };
+    let Some(mx_core::Value::Array(entries)) = fields.get(2) else {
+        panic!("des plages");
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let mx_core::Value::Array(entry) = entry else {
+                panic!("une entrée");
+            };
+            match entry.first() {
+                Some(mx_core::Value::Null) => None,
+                Some(mx_core::Value::Array(bound)) => match bound.first() {
+                    Some(mx_core::Value::Unsigned(hlc)) => Some(*hlc),
+                    other => panic!("un HLC : {other:?}"),
+                },
+                other => panic!("une borne : {other:?}"),
+            }
+        })
+        .collect()
+}
+
+fn evenly_spaced(count: u64) -> Vec<Spec> {
+    (0..count)
+        .map(|seed| Spec {
+            hlc: 1_700_000_000_000 + seed * 1_000,
+            ..flash(seed)
+        })
+        .collect()
+}
+
+#[test]
+fn a_split_of_fingerprints_keeps_the_room_of_two_more_identifiers() {
+    let specs = evenly_spaced(1_000);
+    let store = store_of(&specs);
+    let fewer = store_of(&specs[1..]);
+    for budget in [200, 233, 400] {
+        let opening = RangeReconciler::default()
+            .initiate(&fewer, &NODE_B, budget)
+            .expect("ouverture");
+        let reply = RangeReconciler::default()
+            .handle(&store, &NODE_A, &opening, budget)
+            .expect("réponse")
+            .reply
+            .expect("réponse");
+        // la place de deux identifiants de 34 o reste libre
+        assert!(
+            reply.bytes.len() + 68 <= budget,
+            "{budget} o : {} o",
+            reply.bytes.len()
+        );
+    }
+}
+
+#[test]
+fn a_split_fits_the_frame_and_leaves_no_uncut_rest() {
+    let specs = evenly_spaced(1_000);
+    let store = store_of(&specs);
+    let fewer = store_of(&specs[1..]);
+    for budget in [160, 200, 233, 400, 1_200] {
+        let opening = RangeReconciler::default()
+            .initiate(&fewer, &NODE_B, budget)
+            .expect("ouverture");
+        let reply = RangeReconciler::default()
+            .handle(&store, &NODE_A, &opening, budget)
+            .expect("réponse")
+            .reply
+            .expect("réponse");
+        let uppers = upper_hlcs(&reply);
+        assert_eq!(uppers.last(), Some(&None), "{budget} o");
+        assert!(uppers.len() >= 2, "{budget} o : {uppers:?}");
+        let mut lower = 0;
+        let held: Vec<usize> = uppers
+            .iter()
+            .map(|upper| {
+                let end = upper.unwrap_or(u64::MAX);
+                let held = specs
+                    .iter()
+                    .filter(|spec| (lower..end).contains(&spec.hlc))
+                    .count();
+                lower = end;
+                held
+            })
+            .collect();
+        let even = specs.len() / uppers.len();
+        assert!(
+            held.iter().all(|held| *held <= even + even / 4 + 2),
+            "{budget} o : {held:?}"
+        );
+    }
+}
+
+/// Vrai si le premier corps d'une ouverture est une liste d'identifiants.
+fn opens_with_a_list(store: &dyn mx_ports::Store, config: RangeConfig, budget: usize) -> bool {
+    let opening = RangeReconciler::new(config)
+        .initiate(store, &NODE_B, budget)
+        .expect("ouverture");
+    let body = opening.bytes.get(1..).expect("corps");
+    let mx_core::Value::Array(fields) = mx_core::Value::decode(body).expect("CBOR") else {
+        panic!("un tableau");
+    };
+    let Some(mx_core::Value::Array(entries)) = fields.get(2) else {
+        panic!("des plages");
+    };
+    let Some(mx_core::Value::Array(entry)) = entries.first() else {
+        panic!("une entrée");
+    };
+    matches!(entry.get(1), Some(mx_core::Value::Array(_)))
+}
+
+#[test]
+fn a_list_holds_no_more_identifiers_than_the_configured_number() {
+    let five = store_of(&(0..5).map(flash).collect::<Vec<_>>());
+    let six = store_of(&(0..6).map(flash).collect::<Vec<_>>());
+    let capped = RangeConfig::new().with_max_listed_ids(5);
+    assert!(opens_with_a_list(&five, capped, 1_200));
+    assert!(!opens_with_a_list(&six, capped, 1_200));
+    let none = RangeConfig::new().with_max_listed_ids(0);
+    assert!(opens_with_a_list(&store_of(&[flash(1)]), none, 1_200));
+    assert!(!opens_with_a_list(&five, none, 1_200));
+    // Le budget de trame reste une borne : 3 identifiants à 200 o quel que soit le plafond.
+    let loose = RangeConfig::new().with_max_listed_ids(usize::MAX);
+    assert!(!opens_with_a_list(&five, loose, 200));
+}
+
+#[test]
+fn by_default_a_list_holds_at_most_thirty_two_identifiers_however_large_the_frame() {
+    let thirty_two = store_of(&(0..32).map(flash).collect::<Vec<_>>());
+    let one_more = store_of(&(0..33).map(flash).collect::<Vec<_>>());
+    assert!(opens_with_a_list(&thirty_two, RangeConfig::new(), 2_000));
+    assert!(!opens_with_a_list(&one_more, RangeConfig::new(), 2_000));
+}

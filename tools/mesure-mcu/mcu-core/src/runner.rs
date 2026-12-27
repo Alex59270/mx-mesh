@@ -10,7 +10,10 @@ use mx_registry::Registry;
 
 use crate::corpus::CorpusReader;
 use crate::metrics::{HeapMetrics, HeapSamples};
+#[cfg(not(feature = "signature"))]
 use crate::signer::CountingSigner;
+#[cfg(feature = "signature")]
+use crate::signer::Ed25519CountingSigner;
 use crate::store::BTreeStore;
 
 /// Rafale de trames remise avant vidage des `Tick`, alignée sur `unverified_wait_capacity`
@@ -19,6 +22,7 @@ pub const BURST: usize = 16;
 
 const FROM: LinkId = LinkId(7);
 const PEER: NodeId = NodeId([0; 32]);
+#[cfg(not(feature = "signature"))]
 const LOCAL_NODE_KEY: PublicKey = PublicKey([0x09; 32]);
 
 /// Sonde fournie par l'environnement (hôte ou firmware bare-metal) pour observer le tas,
@@ -94,6 +98,16 @@ impl fmt::Display for RunError {
 
 fn host(now: UnixMillis) -> HostTime {
     HostTime::new(now, mx_core::Millis(now.0))
+}
+
+#[cfg(not(feature = "signature"))]
+fn local_signer(calls: &AtomicUsize) -> CountingSigner<'_> {
+    CountingSigner::new(LOCAL_NODE_KEY, calls)
+}
+
+#[cfg(feature = "signature")]
+fn local_signer(calls: &AtomicUsize) -> Ed25519CountingSigner<'_> {
+    Ed25519CountingSigner::new(core::hint::black_box([9; 32]), calls)
 }
 
 fn receive<S: Store, G: mx_ports::Signer>(
@@ -176,7 +190,7 @@ pub fn run_class_0(
     let base = probe.live_bytes();
     let mut node = Engine::with_access(
         BTreeStore::new(),
-        CountingSigner::new(LOCAL_NODE_KEY, &sign_calls),
+        local_signer(&sign_calls),
         registry,
         config,
         StaticPolicy::unsecured(),

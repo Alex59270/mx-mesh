@@ -5,7 +5,9 @@
 //! exemple : `VerifiedOp::assume_verified` n'est permis que dans le code de test (`check-deps`).
 //! Variables : `MX_SIZES` (10000,100000,1000000), `MX_PCTS` en pour mille (1,10,100),
 //! `MX_PROFILES` (recents,eparpilles ; `uncote` : un seul pair a écrit), `MX_SHAPES` (moyenne), `MX_BUDGETS` (200), `MX_SEEDS` (5),
-//! `MX_OP_BYTES` (160), `MX_CAP_SECS` (900 : durée maximale d'une session).
+//! `MX_FIRST_SEED` (1 : première graine, pour découper une campagne),
+//! `MX_OP_BYTES` (160), `MX_CAP_SECS` (900 : durée maximale d'une session), `MX_METHODS`
+//! (les trois), `MX_LIST_CAP` (plafond de liste de `Range`, celui par défaut sinon).
 //! 160 o par opération transférée : l'enveloppe compressée d'une `obs` de 64 o (161 o, `docs/RESULTATS.md`).
 //!
 //! Chaque cellule rejoue les trois méthodes sur le même journal, le même budget et la même
@@ -22,7 +24,7 @@ use mx_core::{
 };
 use mx_ports::{Reconciler, Store, SyncMessage};
 use mx_store_mem::MemStore;
-use mx_sync::{NaiveHeads, NaiveIds, RangeReconciler};
+use mx_sync::{NaiveHeads, NaiveIds, RangeConfig, RangeReconciler};
 
 const NODE_A: NodeId = NodeId([0xa1; 32]);
 const NODE_B: NodeId = NodeId([0xb2; 32]);
@@ -36,6 +38,25 @@ const REQ_REFS: usize = 8;
 const REF_BYTES: usize = 32;
 
 const METHODS: [&str; 3] = ["Range", "NaiveHeads", "NaiveIds"];
+
+/// Méthodes à rejouer (`MX_METHODS`, toutes par défaut) et plafond de liste de `Range`
+/// (`MX_LIST_CAP`, celui de `RangeConfig::default()` par défaut).
+fn chosen_methods() -> Vec<&'static str> {
+    let wanted: Vec<String> = env_list("MX_METHODS", "Range,NaiveHeads,NaiveIds");
+    METHODS
+        .into_iter()
+        .filter(|method| wanted.iter().any(|name| name == method))
+        .collect()
+}
+
+fn range_reconciler() -> RangeReconciler {
+    let config = env_list("MX_LIST_CAP", "")
+        .first()
+        .map_or_else(RangeConfig::new, |&cap| {
+            RangeConfig::new().with_max_listed_ids(cap)
+        });
+    RangeReconciler::new(config)
+}
 
 struct SplitMix(u64);
 
@@ -565,9 +586,9 @@ fn run_cell(
     let mut cells: Vec<(usize, Vec<Cell>)> = budgets
         .iter()
         .map(|&budget| {
-            let cells = METHODS
-                .iter()
-                .map(|&method| Cell {
+            let cells = chosen_methods()
+                .into_iter()
+                .map(|method| Cell {
                     method,
                     seeds: usize::try_from(seeds).unwrap_or(0),
                     failures: Vec::new(),
@@ -590,7 +611,8 @@ fn run_cell(
             (budget, cells)
         })
         .collect();
-    for seed in 1..=seeds {
+    let first: u64 = env_list("MX_FIRST_SEED", "1").first().copied().unwrap_or(1);
+    for seed in (first..).take(usize::try_from(seeds).unwrap_or(0)) {
         let started = Instant::now();
         let world = universe(size + per_side, shape, seed);
         let gap = gaps(&world, profile, per_side, seed);
@@ -623,8 +645,8 @@ fn run_cell(
             for cell in row.iter_mut() {
                 let outcome = match cell.method {
                     "Range" => session(
-                        RangeReconciler::default(),
-                        RangeReconciler::default(),
+                        range_reconciler(),
+                        range_reconciler(),
                         &store_a,
                         &store_b,
                         budget,

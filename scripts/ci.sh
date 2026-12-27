@@ -16,25 +16,30 @@ step() {
 
 export RUSTDOCFLAGS="-D warnings"
 
+# `mx-transport-zenoh` n'est pas compilé ici : scripts/ci-zenoh.sh le vérifie.
 step cargo fmt --all --check
 step cargo fmt --manifest-path fuzz/Cargo.toml --all --check
-step cargo clippy --workspace --all-targets --all-features -- -D warnings
+step cargo clippy --workspace --exclude mx-transport-zenoh --all-targets --all-features -- -D warnings
 step cargo check -p mx-core -p mx-ports -p mx-crypto -p mx-registry -p mx-dag -p mx-crdt -p mx-metrics -p mx-engine --no-default-features
 step cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked
 step cargo test --manifest-path tools/mesure-alloc/Cargo.toml --locked
+# Les tests de la page lancent un Chrome ou un Edge sans fenêtre (tools/mx-console/README.md).
+step cargo fmt --manifest-path tools/mx-console/Cargo.toml --check
+step cargo clippy --manifest-path tools/mx-console/Cargo.toml --all-targets --locked -- -D warnings
+step cargo test --manifest-path tools/mx-console/Cargo.toml --locked
 step cargo check --manifest-path fuzz/Cargo.toml --bins --locked
 # nextest lance les binaires de test en parallèle, mais pas les tests de documentation.
 if command -v cargo-nextest >/dev/null 2>&1; then
-    step cargo nextest run --workspace --all-features --no-fail-fast
-    step cargo test --workspace --all-features --doc
+    step cargo nextest run --workspace --exclude mx-transport-zenoh --all-features --no-fail-fast
+    step cargo test --workspace --exclude mx-transport-zenoh --all-features --doc
 else
-    step cargo test --workspace --all-features
+    step cargo test --workspace --exclude mx-transport-zenoh --all-features
 fi
 step cargo run -p xtask -- check-deps
 step cargo run -p xtask -- check-core-lints
 step cargo run -p xtask -- check-hygiene
 step cargo run -p xtask -- check-docs
-step cargo doc --workspace --no-deps --all-features
+step cargo doc --workspace --exclude mx-transport-zenoh --no-deps --all-features
 step cargo run -p xtask -- stamp-ci
 
 printf '\nCI locale : OK\n'

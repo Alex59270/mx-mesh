@@ -644,8 +644,11 @@ nœuds, 9,6 kbit/s, file de 4 096 o, 2 000 opérations d'une seule entité écri
 une coupure, D-192) : 3 640 s, soit 11 fois le transport (333 s) ; avec 10 entités, 580 s. La
 cause est le trou créé par une trame refusée, pas la période. Dans un montage plus dur (#373 : trois
 nœuds, une écriture toutes les 100 ms au lieu de 6 s), la même chaîne prend 11 520 s (médiane de
-3 graines), soit environ 35 fois le transport d'un saut (`docs/RESULTATS.md`). **Statut (D-190,
-2026-12-24, corrigé par D-192, 2026-12-25) : acceptée.**
+3 graines), soit environ 35 fois le transport d'un saut (`docs/RESULTATS.md`). Depuis #404, une
+réponse de session plus courte laisse, dans la trame composite, la place d'une demande de
+parents : si cette trame est perdue, le renvoi ne répète pas la demande, et les opérations qu'elle
+**demandait**, comme celles qu'elle portait, peuvent attendre la session suivante. **Statut
+(D-190, 2026-12-24, corrigé par D-192, 2026-12-25, complété par #404, 2026-12-26) : acceptée.**
 
 ## L-25 : goulot possible, le rattrapage après une longue coupure (D-192)
 
