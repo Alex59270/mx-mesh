@@ -6,9 +6,10 @@ use std::path::Path;
 
 use common::{open, try_open, Scratch, NODE};
 use mx_core::{
-    CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, UnixMillis, VerifiedOp,
+    Attestation, CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, UnixMillis,
+    VerifiedOp,
 };
-use mx_crypto::{open_proof, seal, seal_batch, seal_batch_proof, Ed25519Signer};
+use mx_crypto::{op_id, open_proof, seal, seal_batch, seal_batch_proof, Ed25519Signer};
 use mx_ports::{Inserted, Signer, Store, StoreError};
 use mx_store_redb::{Arrival, RedbOpenError, RedbStore, SchemaVersion};
 use redb::{
@@ -20,6 +21,7 @@ const OPERATIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("mx_operati
 const METADATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mx_metadata");
 const STATE: &str = "/t1/c1/state/track/a";
 const OBS: &str = "/t1/c1/obs/pos/a";
+const REGISTRY: &str = "/t1/_mx/state/key/0123456789abcdef";
 
 fn signer() -> Ed25519Signer {
     Ed25519Signer::from_seed([1; 32])
@@ -64,7 +66,25 @@ fn rows(path: &Path) -> Vec<(u64, Vec<u8>)> {
         .collect()
 }
 
-fn put_row(path: &Path, number: u64, bytes: &[u8]) {
+/// Ligne telle que le fichier la porte : CRC-32 (IEEE) du numéro d'arrivée et de l'enveloppe,
+/// en 4 octets gros-boutistes, puis l'enveloppe. Calcul bit à bit, indépendant du crate.
+fn framed(number: u64, envelope: &[u8]) -> Vec<u8> {
+    let mut crc = !0_u32;
+    for byte in number.to_be_bytes().iter().chain(envelope) {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    [&(!crc).to_be_bytes(), envelope].concat()
+}
+
+/// Ligne à la somme de contrôle juste.
+fn put_row(path: &Path, number: u64, envelope: &[u8]) {
+    put_raw_row(path, number, &framed(number, envelope));
+}
+
+fn put_raw_row(path: &Path, number: u64, bytes: &[u8]) {
     let database = Database::open(path).expect("redb");
     let write = database.begin_write().expect("écriture");
     write
@@ -100,8 +120,8 @@ fn the_file_holds_the_identity_and_the_envelopes_in_arrival_order() {
     assert_eq!(
         rows(&path),
         [
-            (1, state.to_envelope().encode()),
-            (2, new.to_envelope().encode())
+            (1, framed(1, &state.to_envelope().encode())),
+            (2, framed(2, &new.to_envelope().encode()))
         ]
     );
     let database = Database::open(&path).expect("redb");
@@ -126,7 +146,7 @@ fn the_file_holds_the_identity_and_the_envelopes_in_arrival_order() {
         entries,
         [
             (b"node_key".to_vec(), NODE.0.to_vec()),
-            (b"schema".to_vec(), vec![0, 0, 0, 1]),
+            (b"schema".to_vec(), vec![0, 0, 0, 2]),
             (b"theatre".to_vec(), b"t1".to_vec()),
         ]
     );
@@ -152,7 +172,7 @@ fn an_observation_loaded_at_opening_is_removed_when_superseded() {
     let (old, new) = (verified(OBS, 10), verified(OBS, 20));
     written(&path, &[&old]);
     written(&path, &[&new]);
-    assert_eq!(rows(&path), [(1, new.to_envelope().encode())]);
+    assert_eq!(rows(&path), [(1, framed(1, &new.to_envelope().encode()))]);
 }
 
 #[test]
@@ -170,8 +190,8 @@ fn an_operation_already_held_or_already_superseded_writes_nothing() {
     assert_eq!(
         rows(&path),
         [
-            (0, new.to_envelope().encode()),
-            (1, state.to_envelope().encode())
+            (0, framed(0, &new.to_envelope().encode())),
+            (1, framed(1, &state.to_envelope().encode()))
         ]
     );
     assert_eq!(open(&path).get(&state.id()), Ok(Some(state)));
@@ -233,7 +253,7 @@ fn the_journal_of_another_node_is_refused() {
 #[test]
 fn an_unknown_schema_version_is_refused() {
     let scratch = Scratch::new();
-    for version in [0_u32, 2] {
+    for version in [0_u32, 1, 3] {
         let path = scratch.path();
         written(&path, &[]);
         set_metadata(&path, b"schema", Some(&version.to_be_bytes()));
@@ -384,11 +404,10 @@ fn a_truncated_or_too_deeply_nested_row_is_an_error() {
     }
 }
 
-#[test]
-fn every_signature_is_verified_at_opening() {
-    let scratch = Scratch::new();
-    let forged = Envelope::Unit {
-        op: operation(STATE, 1),
+/// Forme 0 et forme 2 d'une opération sur `entity`, à la signature fausse.
+fn forged(entity: &str, ms: u64) -> [Envelope; 2] {
+    let unit = Envelope::Unit {
+        op: operation(entity, ms),
         signature: Signature([0; 64]),
     };
     let Envelope::BatchProof {
@@ -397,7 +416,133 @@ fn every_signature_is_verified_at_opening() {
         batch_size,
         siblings,
         ..
-    } = seal_batch_proof(&[operation(STATE, 2)], 0, &signer()).expect("lot")
+    } = seal_batch_proof(&[operation(entity, ms)], 0, &signer()).expect("lot")
+    else {
+        panic!("forme 2 attendue");
+    };
+    let proof = Envelope::BatchProof {
+        op,
+        position,
+        batch_size,
+        siblings,
+        root_signature: Signature([0; 64]),
+    };
+    [unit, proof]
+}
+
+#[test]
+fn a_signature_outside_the_registry_is_not_verified_at_opening() {
+    let scratch = Scratch::new();
+    for envelope in forged(STATE, 1) {
+        let path = scratch.path();
+        written(&path, &[]);
+        put_row(&path, 1, &envelope.encode());
+        let (op, attestation) = match envelope {
+            Envelope::Unit { op, signature } => (op, Attestation::Unit(signature)),
+            Envelope::BatchProof {
+                op,
+                position,
+                batch_size,
+                siblings,
+                root_signature,
+            } => (
+                op,
+                Attestation::BatchProof {
+                    position,
+                    batch_size,
+                    siblings,
+                    root_signature,
+                },
+            ),
+            _ => panic!("forme 0 ou 2 attendue"),
+        };
+        let held = open(&path)
+            .get(&op_id(&op))
+            .expect("lecture")
+            .expect("relue sous son identifiant recalculé");
+        assert_eq!((held.op(), held.attestation()), (&op, &attestation));
+    }
+}
+
+#[test]
+fn a_whole_batch_outside_the_registry_is_refused() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let whole_batch = seal_batch(&[operation(STATE, 3)], &signer()).expect("lot");
+    written(&path, &[]);
+    put_row(&path, 1, &whole_batch.encode());
+    let refused = try_open(&path);
+    assert!(
+        matches!(
+            refused,
+            Err(RedbOpenError::Verify {
+                arrival: Arrival(1),
+                source: mx_crypto::OpenError::UnsupportedForm
+            })
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_damaged_row_is_refused_by_its_checksum() {
+    let scratch = Scratch::new();
+    for entity in [STATE, REGISTRY] {
+        let row = framed(1, &verified(entity, 1).to_envelope().encode());
+        // Dernier octet : la signature, que rien d'autre ne contrôle hors du registre.
+        for index in [0, 3, row.len() - 1] {
+            let path = scratch.path();
+            written(&path, &[]);
+            let mut damaged = row.clone();
+            damaged[index] ^= 1;
+            put_raw_row(&path, 1, &damaged);
+            let refused = try_open(&path);
+            assert!(
+                matches!(
+                    refused,
+                    Err(RedbOpenError::Checksum {
+                        arrival: Arrival(1)
+                    })
+                ),
+                "{entity} {index} : {refused:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_moved_to_another_arrival_number_is_refused() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    written(&path, &[]);
+    let row = framed(1, &verified(STATE, 1).to_envelope().encode());
+    put_raw_row(&path, 2, &row);
+    let refused = try_open(&path);
+    assert!(
+        matches!(
+            refused,
+            Err(RedbOpenError::Checksum {
+                arrival: Arrival(2)
+            })
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn every_registry_signature_is_verified_at_opening() {
+    let scratch = Scratch::new();
+    let forged = Envelope::Unit {
+        op: operation(REGISTRY, 1),
+        signature: Signature([0; 64]),
+    };
+    let Envelope::BatchProof {
+        op,
+        position,
+        batch_size,
+        siblings,
+        ..
+    } = seal_batch_proof(&[operation(REGISTRY, 2)], 0, &signer()).expect("lot")
     else {
         panic!("forme 2 attendue");
     };
@@ -408,7 +553,7 @@ fn every_signature_is_verified_at_opening() {
         siblings,
         root_signature: Signature([0; 64]),
     };
-    let whole_batch = seal_batch(&[operation(STATE, 3)], &signer()).expect("lot");
+    let whole_batch = seal_batch(&[operation(REGISTRY, 3)], &signer()).expect("lot");
     for (envelope, expected) in [
         (forged, mx_crypto::OpenError::InvalidSignature),
         (forged_proof, mx_crypto::OpenError::InvalidSignature),
@@ -453,5 +598,5 @@ fn exhausted_arrival_numbers_are_an_error_not_an_overwrite() {
     ));
     assert_eq!(store.get(&op.id()), Ok(None));
     drop(store);
-    assert_eq!(rows(&last), [(u64::MAX - 1, held)]);
+    assert_eq!(rows(&last), [(u64::MAX - 1, framed(u64::MAX - 1, &held))]);
 }

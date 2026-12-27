@@ -1,21 +1,24 @@
 //! Implémentation persistante du port `Store` sur `redb`.
 #![forbid(unsafe_code)]
 
+mod checksum;
 mod error;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use mx_core::{
-    DataClass, EntityName, Envelope, Hlc, OpId, ParentPrefix, Priority, PublicKey, VerifiedOp,
+    Attestation, DataClass, EntityName, Envelope, Hlc, OpId, Operation, ParentPrefix, Priority,
+    PublicKey, VerifiedOp,
 };
 use mx_ports::{Inserted, Store, StoreError, SyncDigest, SyncKey, SyncRange};
+use mx_registry::RESERVED_CELL;
 use mx_store_mem::MemStore;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 
 pub use error::RedbOpenError;
 
-/// Numéro d'arrivée → enveloppe encodée par `mx`.
+/// Numéro d'arrivée → somme de contrôle et enveloppe encodée par `mx`.
 const OPERATIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("mx_operations");
 const METADATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mx_metadata");
 const SCHEMA_KEY: &[u8] = b"schema";
@@ -26,7 +29,7 @@ const NODE_KEY: &[u8] = b"node_key";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SchemaVersion(pub u32);
 
-const SCHEMA: SchemaVersion = SchemaVersion(1);
+const SCHEMA: SchemaVersion = SchemaVersion(2);
 
 /// Rang d'une ligne du journal, dans l'ordre des insertions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,10 +48,14 @@ pub struct RedbStore {
 
 impl RedbStore {
     /// Ouvre le journal de `node` dans `theatre`, ou le crée si le fichier est absent ou vide.
-    /// Chaque ligne est décodée et sa signature vérifiée.
+    /// Chaque ligne est contrôlée par sa somme puis décodée. Seules les signatures des
+    /// opérations de la cellule `_mx` sont revérifiées.
     ///
-    /// `Ok` ne dit pas que le journal est complet : ni une ligne retirée ni un fichier remplacé
-    /// par une ancienne copie ne se voient.
+    /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
+    /// une ligne abîmée, pas une modification volontaire : qui écrit le fichier peut la
+    /// recalculer, et une opération hors `_mx` est alors rendue telle qu'écrite, sans que sa
+    /// signature ne la couvre. Ni une ligne retirée ni un fichier remplacé par une ancienne
+    /// copie ne se voient.
     ///
     /// # Errors
     ///
@@ -106,7 +113,7 @@ impl RedbStore {
         write.set_durability(Durability::Immediate)?;
         {
             let mut table = write.open_table(OPERATIONS)?;
-            table.insert(arrival.0, bytes)?;
+            table.insert(arrival.0, checksum::seal(arrival, bytes).as_slice())?;
             if let Some(old) = superseded {
                 table.remove(old.0)?;
             }
@@ -172,14 +179,43 @@ fn check_identity(
     Ok(())
 }
 
-fn verify(arrival: Arrival, bytes: &[u8]) -> Result<VerifiedOp, RedbOpenError> {
+fn verify(arrival: Arrival, row: &[u8]) -> Result<VerifiedOp, RedbOpenError> {
+    let bytes = checksum::unseal(arrival, row).ok_or(RedbOpenError::Checksum { arrival })?;
     let envelope =
         Envelope::decode(bytes).map_err(|source| RedbOpenError::Decode { arrival, source })?;
     let opened = match envelope {
+        Envelope::Unit { op, signature } if !is_registry(&op) => {
+            Ok(trusted(op, Attestation::Unit(signature)))
+        }
+        Envelope::BatchProof {
+            op,
+            position,
+            batch_size,
+            siblings,
+            root_signature,
+        } if !is_registry(&op) => Ok(trusted(
+            op,
+            Attestation::BatchProof {
+                position,
+                batch_size,
+                siblings,
+                root_signature,
+            },
+        )),
         proof @ Envelope::BatchProof { .. } => mx_crypto::open_proof(proof),
         other => mx_crypto::open(other),
     };
     opened.map_err(|source| RedbOpenError::Verify { arrival, source })
+}
+
+fn is_registry(op: &Operation) -> bool {
+    op.id().cell() == RESERVED_CELL
+}
+
+/// Opération hors `_mx` d'une ligne à la somme juste : crue sur la foi du fichier, qui est dans
+/// la frontière de confiance.
+fn trusted(op: Operation, attestation: Attestation) -> VerifiedOp {
+    VerifiedOp::assume_verified(mx_crypto::op_id(&op), op, attestation)
 }
 
 /// Ordre de supplantation des `obs` du port.
@@ -342,6 +378,36 @@ mod tests {
         )
         .expect("opération");
         open(seal(&op, &signer).expect("scellement")).expect("ouverture")
+    }
+
+    #[test]
+    fn any_changed_byte_of_a_row_is_refused_by_the_checksum() {
+        let arrival = Arrival(5);
+        let envelope = observation(10).to_envelope().encode();
+        let row = checksum::seal(arrival, &envelope);
+        assert!(verify(arrival, &row).is_ok());
+        for index in 0..row.len() {
+            for flip in 1..=u8::MAX {
+                let mut damaged = row.clone();
+                damaged[index] ^= flip;
+                let refused = verify(arrival, &damaged);
+                assert!(
+                    matches!(refused, Err(RedbOpenError::Checksum { arrival: a }) if a == arrival),
+                    "octet {index} ^ {flip} : {refused:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_of_up_to_four_bytes_is_refused() {
+        for length in 0..=4 {
+            let refused = verify(Arrival(0), &vec![0; length]);
+            assert!(
+                matches!(refused, Err(RedbOpenError::Checksum { .. })),
+                "{length} octets : {refused:?}"
+            );
+        }
     }
 
     #[test]

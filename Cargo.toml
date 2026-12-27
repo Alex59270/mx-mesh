@@ -45,8 +45,9 @@ serde = { version = "1", default-features = false, features = ["derive", "std"] 
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # Écriture de la trace d'observation de `mx-sim`, jamais le format sur le fil.
 serde_json = "1"
-# Journal persistant de `mx-store-redb` seulement ; les versions antérieures ont corrigé des pertes
-# après un arrêt brutal.
+# Journal persistant de `mx-store-redb` seulement. Ne pas descendre sous 4.6.0 : 4.2.0 et 4.6.0 ont
+# corrigé des pertes après un arrêt brutal. 5.0.1 est la version retenue ; son CHANGELOG n'en
+# signale pas d'autre.
 redb = "5.0.1"
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"

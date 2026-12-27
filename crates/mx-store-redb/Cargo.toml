@@ -13,6 +13,7 @@ workspace = true
 mx-core.workspace = true
 mx-ports.workspace = true
 mx-crypto.workspace = true
+mx-registry.workspace = true
 mx-store-mem.workspace = true
 redb.workspace = true
 thiserror.workspace = true

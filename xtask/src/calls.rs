@@ -1,5 +1,5 @@
-//! Appelants de `VerifiedOp::assume_verified` : permis dans `mx-crypto/src` et dans
-//! le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
+//! Appelants de `VerifiedOp::assume_verified` : permis dans `mx-crypto/src`, dans
+//! `mx-store-redb/src` (relecture du journal) et dans le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
 //!
 //! Dans les crates du cœur, tout ce qui peut compiler, hors du code de test, un fichier que
 //! ce contrôle ne lit pas (par exemple sous `tests/`) est de plus refusé : `#[path]`,
@@ -89,8 +89,8 @@ pub(crate) fn forbidden(
         .filter(|source| core && !files.contains(source))
         .map(|source| (Finding::UncheckedTarget, relative(root, source)));
 
-    // Pour `mx-crypto`, `src/` est l'appelant légitime.
-    let caller = (krate == "mx-crypto").then(|| root.join("src"));
+    // Les appelants légitimes le sont depuis leur `src/` seulement.
+    let caller = matches!(krate, "mx-crypto" | "mx-store-redb").then(|| root.join("src"));
     Ok(found
         .into_iter()
         .filter(|(file, _)| !test_paths.iter().any(|test| file.starts_with(test)))
