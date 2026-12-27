@@ -4817,7 +4817,8 @@ Limites :
   plus lourde.
 - Les fragments et l'en-tête propres à l'allocateur ne sont pas comptés.
 - La même capacité borne la file des trames en attente de vérification. La façade ne la remplit
-  pas : elle laisse `admission.max_verifs_per_tick` à `None` et n'a pas de clé pour ce plafond.
+  pas : elle garde le seau par défaut (`admission.verif_budget`, sans clé TOML) et ne donne plus
+  au moteur les trames d'un voisin dont il en diffère une (`Node::step`, section `#572`).
 
 ## S3 et S4 : compromission puis révocation, perte définitive d'un nœud (#486, D-151, D-054)
 
@@ -5010,3 +5011,58 @@ de changer ses traces (déduit de l'égalité, non instrumenté).
 
 **Débits non mesurés** : 1 000 vérifications par seconde (classe 1) et 500 (classe 3) sont des
 hypothèses, **à mesurer**. Les 33 de la classe 0 sont une hypothèse à recalibrer sur carte (#283).
+
+## File d'attente par voisin dans la façade (#572, 2026-12-27)
+
+Conditions : profil `release`, hôte 64 bits, deux nœuds en mémoire, seau par défaut (256
+d'avance, 10 000 vérifications par seconde), temps simulé sauf la durée d'un `step`. Essais non
+versionnés, sauf la mémoire et les rafales. Ces chiffres dépendent de la machine pour les seules
+durées.
+
+**Mémoire d'une file pleine** (1 000 trames d'un voisin, 1 024 places) :
+
+| trames | mesuré | calcul (1 000 × longueur + 1 024 × 24 o) |
+|---|---:|---:|
+| 200 o | 224 576 o | 224 576 o |
+| 1 200 o | 1 224 576 o | 1 224 576 o |
+
+Soit 12,2 Mo pour 10 voisins pleins à 1 200 o. L'en-tête de l'allocateur n'est pas compté. Rejeu :
+`cargo run --release --locked --manifest-path tools/mesure-alloc/Cargo.toml -- files` (la file
+seule, reproduite ; pas un nœud).
+
+**Débit**, un voisin à 20 000 trames par seconde pendant 500 ms, file du transport de 1 000, aucune
+perte au transport. Trames publiées en 500 ms, avance de 256 comprise :
+
+| voisins déclarés | à l'échéance | pas de 1 ms | pas de 10 ms |
+|---:|---:|---:|---:|
+| 1 | 5 246 | 5 246 | 5 156 |
+| 10 (un seul parle) | 5 015 | 5 015 | 1 250 |
+
+À 10 ms et 10 voisins, la borne est la part d'avance du voisin (25 trames par pas), non la façade.
+Lecture : au plus 1 024 trames par `step`, soit 102 400 par seconde à 10 ms. Traitement : au plus
+128 trames à tour de rôle et 128 de plus pour les files pleines, soit 256 par `step`.
+
+**Durée du `step` le plus long** : rafale de 5 000 trames, 7 à 9 ms (`main` : 3,8 ms, 64 trames) ;
+rafale en trames composites, 13 ms (`main` : 12,5 ms).
+
+**Voisin discret pendant que d'autres inondent**, sous sa part et dans son tour, aucune trame
+perdue dans les cas ci-dessous (`famine.rs` et `inondation.rs`), pire retard :
+
+| hôte | cas | pire retard |
+|---|---|---:|
+| à l'échéance | 2 à 70 voisins, trames simples ou composites de 8 ; le pire : 70 voisins, discret émettant par 8 | 31 ms |
+| pas de 1 ms | 1 ou 9 inondeurs, 5 000 à 20 000 trames par seconde | moins de 1 ms |
+| pas de 1 ms | 69 inondeurs tirés au hasard, 20 000 par seconde, discret à 120 par seconde par 8 | 43 ms |
+| pas de 10 ms | 1 ou 9 inondeurs, 5 000 à 20 000 ; 69 inondeurs à 100 000, discret à 120 par seconde | 10 ms |
+| pas de 10 ms | 69 inondeurs tirés au hasard, 9 000 par seconde, discret à 120 par seconde par 8 | 219 ms au départ, 75 ms en seconde moitié |
+| pas de 50 ms | 1 ou 9 inondeurs, 5 000 à 20 000 trames par seconde | 49 ms |
+| pas de 50 ms | 69 inondeurs tirés au hasard, 9 000 par seconde, discret à 30 par seconde | 65 ms |
+
+Par 8 parmi 70 voisins, le discret épuise sa part d'avance (3 trames) et attend la reprise commune.
+
+**Pas fixe long**, essais non versionnés. Le discret au-delà du tour (`128 / (n × P)` par
+seconde) : 70 voisins à 50 ms, 40 par seconde, 349 ms et le retard grandit ; 25 voisins à 50 ms,
+120 par seconde, 257 ms et le retard grandit quand les inondeurs se suivent, 240 ms au départ sans
+grandir quand ils sont tirés au hasard. Au-delà de la part d'avance (`256 / d` par pas) : 25
+déclarés dont un seul parle, à 50 ms, le retard grandit dès 210 trames par seconde (essai de la
+relecture).

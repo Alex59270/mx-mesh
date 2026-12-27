@@ -209,8 +209,9 @@ rustflags = [
     suivante. La file contient au plus `unverified_wait_capacity` trames (au-delà, les plus
     anciennes du voisin qui en détient le plus sont évincées : la réconciliation ou le voisin doit
     les renvoyer). `next_deadline` annonce le prochain jeton : un hôte qui ne l'écoute pas laisse
-    la file attendre. Des trames livrées bien plus vite que `per_second` sont donc perdues une
-    fois la file pleine.
+    la file attendre. Des trames livrées bien plus vite que `per_second` à `Engine::handle` sont
+    donc perdues une fois la file pleine. La façade `matrix` retient alors les trames de ce
+    voisin dans une file à lui (§7).
   - **Ce qui ne coûte rien** : une opération canonique d'un auteur inconnu (hors cellule
     réservée), une trame compressée non résolue et une demande de parents. L'ouverture d'une
     forme compressée compte pour une vérification, même si plusieurs candidats en font essayer
@@ -253,7 +254,8 @@ rustflags = [
     réception la dit déjà présente. Le sort du relais dépend du moment. Panne avant sa mise en
     file (fusion, détection d'équivoque, recalcul qu'entraîne une opération `_mx`) : rien n'est
     relayé. Panne après (reprise des opérations en attente, ouverture d'une réconciliation) : le
-    relais reste en file et part au prochain vidage du lien, par exemple au `Tick` suivant.
+    relais reste en file et part au prochain vidage du lien, par exemple au `Tick` suivant. Avec
+    la façade `matrix`, qui s'arrête sur cette panne (§7), il ne part jamais.
   - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
     reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
     jusqu'à une `sync_period`.
@@ -356,9 +358,13 @@ refuse de démarrer sinon.
 
 Quand le nom complet d'une entité et le contenu ne tiennent pas dans la trame, celle-ci part avec
 l'identifiant court du nom. Un voisin qui ne connaît pas ce nom garde la trame et demande le nom.
-La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus. Le moteur seul en garde
-16 par défaut (`unverified_wait_capacity`), comme la classe 0. Ce n'est pas une clé TOML. La mémoire
-prise par cette file pleine est mesurée dans `docs/RESULTATS.md` (`#519`).
+La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus (une par voisin au-delà
+de 64 voisins). Le moteur seul en garde 16 par défaut (`unverified_wait_capacity`), comme la
+classe 0. Ce n'est pas une clé TOML. La mémoire prise par cette file pleine est mesurée dans
+`docs/RESULTATS.md` (`#519`).
+
+Cette limite porte sur les seuls noms inconnus. La borne de vérifications, elle, fait attendre
+les trames dans une file par voisin (§7).
 
 **Limite.** Plus de 64 objets nouveaux d'un coup sur un lien à 200 o peuvent dépasser la file. La
 plus ancienne trame du voisin qui en détient le plus est alors écartée, **sans signalement**. Son
@@ -440,14 +446,16 @@ let mut node = NodeBuilder::new(config)
 | `transport(impl Transport)` | oui | lien radio, série, etc. |
 | `registry(Registry)` | oui | `mx_registry::Registry` : ancre de confiance et opérations déjà provisionnées |
 | `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée |
-| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses opérations `_mx` sont rejouées dans le registre |
+| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
 | `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
 
 Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, aucune écriture. Le
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; le journal ne se lit pas ou porte le registre d'un autre théâtre.
+est déclaré deux fois ; le journal ne se lit pas ; une opération `_mx` signée par une clé de l'ancre
+est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
+droits d'une clé devenue clé d'administration (§7).
 
 ## 6. Implémenter `Adapter`
 
@@ -493,25 +501,96 @@ quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 �
 **Mode A, votre boucle** :
 
 ```rust
-loop {
-    // Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
-    let now = HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
-    for notice in node.step(now)? {
-        handle(notice); // ce que l'adaptateur et le transport ne portent pas
+// Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
+let clock = || HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
+while !stop_requested() {
+    match node.step(clock()) {
+        // Ce que l'adaptateur et le transport ne portent pas.
+        Ok(notices) => notices.into_iter().for_each(&mut handle),
+        Err(NodeError::Storage { error, notices }) => {
+            notices.into_iter().for_each(&mut handle); // elles ne seront pas rendues deux fois
+            return Err(alert(error)); // le nœud est arrêté : réparer le support
+        }
+        Err(error) => report(error), // erreur du moteur : le nœud continue
     }
     wait_until(node.next_deadline()); // ou jusqu'à une trame ou une écriture
 }
-node.shutdown(now)?;
+// `shutdown` peut aussi rendre `NodeError::Storage`, avec ses notifications.
+node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
 Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
-64 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres que
-`Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises ou
-d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
-aucun fil d'exécution en mode A.
+1 024 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres
+que `Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises
+ou d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne
+crée aucun fil d'exécution en mode A.
+
+**Borne de vérifications : une file par voisin.** La façade garde le seau par défaut
+(`admission.verif_budget`, §4 : 256 d'avance, 10 000 par seconde, part égale par voisin ; pas de
+clé TOML). `step` lit le transport, range chaque trame dans la file de son voisin, puis donne les
+files au moteur à tour de rôle. Un voisin dont la part est vide cesse d'être servi et sa file se
+remplit. Il ne reprend pas seul : les voisins à court de vérifications reprennent ensemble, quand
+une échéance a traité toutes les trames différées ; `next_deadline` annonce l'instant. Un voisin
+resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À prévoir côté hôte :
+
+- **Perte.** Une file garde au plus 1 000 trames et 1 000 × le budget de trame en octets (1,2 Mo
+  avec 1 200 o). Au-delà, les plus anciennes du voisin qui l'a remplie sont jetées, **sans
+  signalement** : elles ne reviennent qu'à la réconciliation. Les éléments d'une trame composite
+  entamée, 7 au plus par voisin, sont hors de ces plafonds. Plus grande rafale instantanée sans
+  perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
+  1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
+- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels,
+  elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
+- **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
+  10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
+  trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
+  jetterait. À un pas fixe de `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus
+  basse l'emporte :
+  - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
+    émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
+  - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins
+    **déclarés**, qu'ils émettent ou non (25 déclarés dont un seul parle, à 50 ms : environ 200
+    par seconde).
+
+  À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin.
+- **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
+  du même voisin : environ 75 ms derrière 1 000 trames s'il parle seul. Pour un voisin discret
+  pendant que les autres inondent, les pires cas essayés sont dans `docs/RESULTATS.md` (`#572`).
+- **Arrêt.** `shutdown` jette les trames en file.
+
+À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier
+`shutdown` les rend s'il est appelé avant tout `step`) :
+
+- `PromotedKeyOpIgnored` : ancien enrôlement, ancien droit ou ancien retrait de droit d'une clé
+  devenue clé d'administration.
+- `RevocationIneffective` : clé visée par une révocation du journal qui ne compte pas, car le
+  registre rebâti ne la révoque pas. Causes : signataire hors de l'ancre ; signataires de l'ancre
+  trop peu nombreux pour un horizon profond (plus de 24 h) ou pour une clé d'administration ; quota
+  de révocations en solo dépassé. Une clé **ajoutée** à l'ancre peut suffire : dès 3 clés
+  d'administration, le seuil par défaut passe de 1 à 2 signatures. Une révocation qui n'a jamais
+  réuni assez de signatures est signalée à chaque démarrage, et la clé peut n'avoir jamais été
+  révoquée. Si la révocation est voulue, faites-la signer par assez de clés d'administration.
+
+Une clé encore révoquée n'est pas signalée, même à un horizon plus tardif qu'avant. Les autres
+opérations signées hors de l'ancre sont écartées sans signal. Toute opération de registre de
+l'ancre refusée, hors le premier cas, empêche le démarrage (`BuildError::Registry`, qui nomme
+l'opération). Si le premier `step` échoue sur le stockage, ces signalements sont dans les `notices`
+de l'erreur.
 
 `shutdown` fait les écritures que l'adaptateur a en attente puis refuse tout appel. Il ne garantit
-pas leur arrivée : une écriture `Routine` reste dans la file d'émission.
+pas leur arrivée : une écriture `Routine` reste dans la file d'émission. Si le stockage échoue
+pendant ces écritures, `shutdown` rend `NodeError::Storage` et les suivantes restent chez l'hôte.
+
+**Panne du stockage** (disque plein, support mort) : `step` ou `shutdown` rend
+`NodeError::Storage`, qui porte la cause (`error`) et les notifications pas encore rendues
+(`notices`). Une écriture locale en échec y figure en `WriteRejected`. Le nœud est alors arrêté :
+il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le stockage répond de nouveau.
+Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` rend `None`. Une
+écriture refusée pour un droit ou une taille reste un simple `WriteRejected`.
+
+- Rien de ce qui a échoué n'est émis ni publié. Ne concluez pas que rien n'est enregistré : une
+  écriture peut donner plusieurs opérations, dont les premières sont déjà dans le journal.
+- Ce qui a été émis ou publié plus tôt dans le même appel l'était.
 
 **Mode B, la boucle de mx** (fonctionnalité `zenoh`) :
 
@@ -727,9 +806,10 @@ et un nœud capturé expose son journal ainsi que son état local (`docs/SECURIT
 
 ### Intégrité du support local (D-157, D-179)
 
-`mx` suppose le `Store` local non hostile. Au démarrage, il ne re-vérifie pas les signatures Ed25519
-du journal. Les CRC32/CRC64 décidés par D-179 ne sont pas encore livrés ; ils ne protégeront que
-contre la corruption matérielle, pas contre un attaquant qui écrit sur le support
+`mx` suppose le `Store` local non hostile. Au démarrage, `mx-store-redb` contrôle un CRC-32 par
+opération et ne revérifie que les signatures Ed25519 des opérations `_mx` (D-217). La somme détecte
+une ligne abîmée par le matériel, pas la main d'un attaquant qui écrit sur le support : une fausse
+valeur hors `_mx`, une suppression ou une ancienne copie du fichier ne sont pas détectées
 (`docs/SECURITE.md` M-2).
 
 - **Prérequis d'intégration** : l'hôte garantit que le support n'est modifiable que par le
@@ -756,11 +836,14 @@ restent `enabled: false` par défaut).
 
 ## 10. Cycle de vie
 
-- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`. L'état de
-  garde n'est pas conservé (D-223). Au premier contact avec un voisin, mx réconcilie les
-  journaux.
+- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`, sauf celles
+  que le §7 dit écartées ou ignorées. L'état de garde n'est pas conservé (D-223). Au premier
+  contact avec un voisin, mx réconcilie les journaux.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
+- **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
+  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
+  l'hôte au redémarrage.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être (D-225).
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
