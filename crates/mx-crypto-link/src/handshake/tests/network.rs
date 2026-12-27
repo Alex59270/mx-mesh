@@ -598,19 +598,23 @@ fn assert_every_seed_ends_in_a_common_session(link: Link, seeds: impl Iterator<I
     );
 }
 
+/// S'arrête à la première graine en échec : un lien qui ne s'ouvre pas coûte une heure simulée.
+fn assert_each_seed_ends_in_a_common_session(link: Link, seeds: [u64; 6]) {
+    for seed in seeds {
+        assert_eq!(half_loss(link, seed), Outcome::Common, "graine {seed}");
+    }
+}
+
 /// Sans la fermeture de la session que rien n'a prouvée, chacune de ces graines laisse les deux
 /// nœuds sur des sessions différentes, muets.
 #[test]
 fn frozen_seeds_at_half_loss_on_a_fast_link_end_in_a_common_session() {
-    assert_every_seed_ends_in_a_common_session(FAST, [87, 179, 202, 309, 566, 1_058].into_iter());
+    assert_each_seed_ends_in_a_common_session(FAST, [87, 179, 202, 309, 566, 1_058]);
 }
 
 #[test]
 fn frozen_seeds_at_half_loss_on_a_slow_link_end_in_a_common_session() {
-    assert_every_seed_ends_in_a_common_session(
-        SLOW,
-        [272, 309, 945, 1_362, 1_452, 1_731].into_iter(),
-    );
+    assert_each_seed_ends_in_a_common_session(SLOW, [272, 309, 945, 1_362, 1_452, 1_731]);
 }
 
 #[test]
