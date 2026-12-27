@@ -472,7 +472,7 @@ fn a_file_without_a_block_of_the_expected_type_is_refused_at_open() {
     }
 }
 
-/// Les fichiers de `rcgen`, employés par le reste de ces tests, finissent leurs lignes par `\n`.
+/// `rcgen` finit ses lignes par `\n` ou, sous Windows, par `\r\n` : le test impose `\r\n` partout.
 #[test]
 fn files_with_windows_line_endings_carry_a_frame() {
     let address = free_address_for(Protocol::Quic);
@@ -484,8 +484,9 @@ fn files_with_windows_line_endings_carry_a_frame() {
             &mut dialing
         };
         let path = path_of(&mut link.credentials, element);
-        let pem = std::fs::read_to_string(path.as_deref().expect("chemin")).expect("lecture");
-        assert!(!pem.contains('\r'), "{element:?}");
+        let pem = std::fs::read_to_string(path.as_deref().expect("chemin"))
+            .expect("lecture")
+            .replace("\r\n", "\n");
         *path = Some(file(&pem.replace('\n', "\r\n")));
     }
     let mut listener = open(listening);
