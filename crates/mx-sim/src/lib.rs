@@ -16,14 +16,17 @@ use mx_crypto::{open, seal, Ed25519Signer, OpenError, SealError};
 use mx_custody::{CustodyError, GuardFactor, RetransmitConfig, StaticPolicy};
 use mx_engine::{
     decode_frame, Action, ClockFault, Engine, EngineConfig, EngineError, Event, FrameBody,
-    HostTime, Ingestion, LinkId, Output, ReleasedBytes,
+    FrameBudget, HostTime, Ingestion, LinkId, Output, ReleasedBytes,
 };
 use mx_ports::{AllowAll, EntityUpdate, Frame, LocalWrite, Signer, Store};
 use mx_registry::{Registry, RegistryConfig, RegistryError, RegistryFingerprint};
 use mx_sched::{LinkScheduler, TYPE_REGISTRY_FINGERPRINT};
 use mx_store_mem::MemStore;
 use mx_sync::{NaiveHeads, NaiveIds};
-use mx_transport_sim::{LinkParams, LinkProfile, Random, Sent, SimLink, SplitMix64};
+use mx_transport_sim::{
+    Channel, ChannelError, Emission, HopLimit, LinkParams, LinkProfile, Lora, LoraChannel, Path,
+    PathId, RadioUsage, Random, Sent, SimLink, SplitMix64, Station, Transmission, TransmissionKind,
+};
 
 macro_rules! on_engine {
     ($inner:expr, $engine:ident => $body:expr) => {
@@ -39,8 +42,10 @@ macro_rules! on_engine {
 }
 
 pub mod clock;
+mod convergence;
 pub mod governance;
 mod metrics;
+mod observe;
 pub mod preload;
 pub mod scenario;
 
@@ -134,6 +139,10 @@ impl SimEngine {
         on_engine!(&mut self.inner, engine => engine.handle(event))
     }
 
+    fn set_link_frame_budget(&mut self, link: LinkId, budget: FrameBudget) {
+        on_engine!(&mut self.inner, engine => engine.set_link_frame_budget(link, budget));
+    }
+
     fn next_deadline(&self) -> Option<UnixMillis> {
         on_engine!(&self.inner, engine => engine.next_deadline())
     }
@@ -206,6 +215,10 @@ pub enum SimError {
     Registry(#[from] RegistryError),
     #[error("garde : {0}")]
     Custody(#[from] CustodyError),
+    #[error("canal inconnu : {0:?}")]
+    UnknownChannel(SimChannelId),
+    #[error("lien refusé sur un canal partagé : {0}")]
+    Channel(#[from] ChannelError),
     #[error("aucun lien entre les nœuds {from} et {to}")]
     NoSuchLink { from: usize, to: usize },
     #[error("la réconciliation n'est pas revenue au calme en {rounds} tours")]
@@ -310,6 +323,20 @@ pub enum TraceEntry {
         at: UnixMillis,
         node: usize,
     },
+    /// Trame d'un voisin répétée par `node` sur un canal radio : elle occupe le canal et compte à
+    /// son quota. Sa livraison éventuelle est un [`TraceEntry::Delivered`] sur le lien auquel la
+    /// trame était adressée.
+    Repeated {
+        at: UnixMillis,
+        node: usize,
+        len: usize,
+    },
+}
+
+#[derive(Debug)]
+enum Medium {
+    Plain(Channel),
+    Radio(LoraChannel),
 }
 
 #[derive(Debug)]
@@ -325,12 +352,17 @@ struct Wire {
 
 const DEFAULT_MAX_ROUNDS: u32 = 256;
 
+/// Identifiant d'un canal radio partagé, rendu par [`Simulation::add_channel`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SimChannelId(usize);
+
 /// Identifiant d'un lien entre deux nœuds, rendu par [`Simulation::connect`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SimLinkId(usize);
 
 #[derive(Debug, Clone, Copy)]
 struct Pair {
+    channel: Option<SimChannelId>,
     a: usize,
     b: usize,
     link_a: LinkId,
@@ -357,6 +389,9 @@ struct Node {
     states: BTreeMap<EntityName, Vec<u8>>,
     outbound: BTreeMap<LinkId, usize>,
     fingerprint: Option<RegistryFingerprint>,
+    /// Nombre d'événements remis au moteur, seul chemin qui modifie son journal après la
+    /// construction : inchangé, le journal l'est aussi.
+    revision: u64,
 }
 
 /// Plan de simulation multi-nœuds : `administrators` premiers nœuds portent chacun une clé
@@ -502,10 +537,12 @@ pub struct Simulation {
     nodes: Vec<Node>,
     wires: Vec<Wire>,
     pairs: Vec<Pair>,
+    channels: Vec<Medium>,
     by_nodes: BTreeMap<(usize, usize), Vec<usize>>,
     periodic: bool,
     max_rounds: u32,
     trace: Vec<TraceEntry>,
+    observer: Option<observe::Observer>,
 }
 
 /// Temps des liaisons : les millisecondes écoulées depuis [`START`], que `mx-transport-sim` lit
@@ -727,6 +764,7 @@ impl Simulation {
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
                 fingerprint: None,
+                revision: 0,
             });
         }
         Ok(Self {
@@ -735,10 +773,12 @@ impl Simulation {
             nodes: built,
             wires: Vec::new(),
             pairs: Vec::new(),
+            channels: Vec::new(),
             by_nodes: BTreeMap::new(),
             periodic: false,
             max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
+            observer: None,
         })
     }
 
@@ -868,6 +908,7 @@ impl Simulation {
                 states: BTreeMap::new(),
                 outbound: BTreeMap::new(),
                 fingerprint: None,
+                revision: 0,
             });
         }
         Ok(Self {
@@ -876,10 +917,12 @@ impl Simulation {
             nodes: built,
             wires: Vec::new(),
             pairs: Vec::new(),
+            channels: Vec::new(),
             by_nodes: BTreeMap::new(),
             periodic: false,
             max_rounds: DEFAULT_MAX_ROUNDS,
             trace: Vec::new(),
+            observer: None,
         })
     }
 
@@ -967,6 +1010,117 @@ impl Simulation {
         forward: LinkProfile,
         backward: LinkProfile,
     ) -> Result<SimLinkId, SimError> {
+        self.connect_pair(None, a, b, params, forward, backward)
+    }
+
+    /// Ouvre un canal radio : les liens placés dessus par [`Simulation::connect_on_channel`]
+    /// n'émettent qu'une trame à la fois à eux tous, selon le tourniquet de
+    /// [`mx_transport_sim::Channel`], où chaque nœud a un tour.
+    pub fn add_channel(&mut self) -> SimChannelId {
+        self.add_medium(Medium::Plain(Channel::default()))
+    }
+
+    /// Ouvre un canal radio LoRa : [`mx_transport_sim::LoraChannel`], avec son temps d'antenne,
+    /// son quota par nœud et au plus `hops` rediffusions. Deux nœuds s'y entendent s'ils ont un
+    /// lien actif sur ce canal ; un nœud en veille n'y rediffuse rien.
+    ///
+    /// La réception se décide à l'émission : une copie directe qui arrive sur un destinataire en
+    /// veille est perdue ([`TraceEntry::LostAsleep`]), et aucune répétition ne la lui redonne.
+    pub fn add_radio_channel(&mut self, radio: Lora, hops: HopLimit) -> SimChannelId {
+        self.add_medium(Medium::Radio(LoraChannel::new(radio, hops)))
+    }
+
+    fn add_medium(&mut self, medium: Medium) -> SimChannelId {
+        self.channels.push(medium);
+        SimChannelId(self.channels.len().saturating_sub(1))
+    }
+
+    fn radio_of(&self, channel: SimChannelId) -> Option<Lora> {
+        match self.channels.get(channel.0)? {
+            Medium::Radio(held) => Some(held.radio()),
+            Medium::Plain(_) => None,
+        }
+    }
+
+    /// Les profils d'un lien tels que `channel` les admet ; sur un canal radio, avec son réglage.
+    fn admit(
+        &self,
+        channel: SimChannelId,
+        profiles: [LinkProfile; 2],
+    ) -> Result<[LinkProfile; 2], SimError> {
+        let radio = self.radio_of(channel);
+        for profile in &profiles {
+            match radio {
+                Some(_) => profile.check_radio()?,
+                None => profile.check_shared()?,
+            }
+        }
+        Ok(profiles.map(|profile| match radio {
+            Some(radio) => profile.lora(radio),
+            None => profile,
+        }))
+    }
+
+    /// Temps d'antenne de `node` sur chacun des canaux radio, à l'instant courant ; vide sans
+    /// canal radio ou si le nœud n'existe pas.
+    #[must_use]
+    pub fn radio_usage(&self, node: usize) -> Vec<(SimChannelId, RadioUsage)> {
+        if node >= self.nodes.len() {
+            return Vec::new();
+        }
+        let now = link_time(self.now);
+        self.channels
+            .iter()
+            .enumerate()
+            .filter_map(|(index, medium)| match medium {
+                Medium::Radio(held) => Some((SimChannelId(index), held.usage(Station(node), now))),
+                Medium::Plain(_) => None,
+            })
+            .collect()
+    }
+
+    /// Comme [`Simulation::connect_with_profiles`], les deux sens étant sur `channel`. Le lien
+    /// y reste après une coupure et un rétablissement. Une trame n'est tracée [`TraceEntry::Sent`]
+    /// ou [`TraceEntry::Lost`] qu'au début de son émission. Il n'y a pas de diffusion : une même
+    /// information envoyée sur trois liens occupe trois fois le canal.
+    ///
+    /// Sur un canal radio, une trame que des voisins ont encore à répéter est tracée
+    /// [`TraceEntry::Sent`] à son émission même si le destinataire ne l'a pas entendue ; s'il ne
+    /// l'entend d'aucune répétition, elle est tracée [`TraceEntry::Lost`] à la dernière.
+    ///
+    /// # Errors
+    ///
+    /// Comme [`Simulation::connect_with_profiles`], plus [`SimError::UnknownChannel`] et
+    /// [`SimError::Channel`] si un sens porte une charge concurrente, n'a pas de débit sur un
+    /// canal à débit, ou en a un sur un canal radio.
+    ///
+    /// Sur un canal radio, le budget de trame du lien est, aux deux bouts, celui de
+    /// [`mx_transport_sim::Lora::frame_budget`], quel que soit le réglage des moteurs.
+    pub fn connect_on_channel(
+        &mut self,
+        channel: SimChannelId,
+        a: usize,
+        b: usize,
+        params: LinkParams,
+        forward: LinkProfile,
+        backward: LinkProfile,
+    ) -> Result<SimLinkId, SimError> {
+        if channel.0 >= self.channels.len() {
+            return Err(SimError::UnknownChannel(channel));
+        }
+        let [forward, backward] = self.admit(channel, [forward, backward])?;
+        self.connect_pair(Some(channel), a, b, params, forward, backward)
+    }
+
+    fn connect_pair(
+        &mut self,
+        channel: Option<SimChannelId>,
+        a: usize,
+        b: usize,
+        params: LinkParams,
+        forward: LinkProfile,
+        backward: LinkProfile,
+    ) -> Result<SimLinkId, SimError> {
         for node in [a, b] {
             self.ensure_awake(node)?;
         }
@@ -982,6 +1136,7 @@ impl Simulation {
         );
         let id = SimLinkId(self.pairs.len());
         self.pairs.push(Pair {
+            channel,
             a,
             b,
             link_a,
@@ -993,6 +1148,14 @@ impl Simulation {
             .entry((a.min(b), a.max(b)))
             .or_default()
             .push(id.0);
+        if let Some(radio) = channel.and_then(|channel| self.radio_of(channel)) {
+            for (node, link) in [(a, link_a), (b, link_b)] {
+                if let Some(held) = self.nodes.get_mut(node) {
+                    let budget = FrameBudget(radio.frame_budget());
+                    held.engine.set_link_frame_budget(link, budget);
+                }
+            }
+        }
         self.link_up(a, link_a)?;
         self.link_up(b, link_b)?;
         Ok(id)
@@ -1055,8 +1218,9 @@ impl Simulation {
         }
     }
 
-    /// Coupe la liaison active entre `a` et `b`, écarte les trames en vol et remet `LinkDown`
-    /// aux deux moteurs. Quand plusieurs liens relient la paire, c'est le premier actif.
+    /// Coupe la liaison active entre `a` et `b`, écarte les trames en vol ou en attente et
+    /// remet `LinkDown` aux deux moteurs. Quand plusieurs liens relient la paire, c'est le
+    /// premier actif.
     ///
     /// # Errors
     ///
@@ -1086,9 +1250,14 @@ impl Simulation {
                 .wires
                 .get_mut(index)
                 .and_then(|wire| wire.link.take())
-                .map(|mut link| link.deliver_due(Millis(u64::MAX)))
+                .map(SimLink::into_undelivered)
                 .unwrap_or_default();
-            for frame in discarded {
+            let channel = self.wires.get(index).and_then(|wire| self.channel_of(wire));
+            let owed = match channel.and_then(|channel| self.channels.get_mut(channel.0)) {
+                Some(Medium::Radio(held)) => held.cut(PathId(index)),
+                _ => Vec::new(),
+            };
+            for frame in discarded.into_iter().chain(owed) {
                 self.count(index, |counts| &mut counts.discarded, frame.bytes.len());
             }
         }
@@ -1117,7 +1286,8 @@ impl Simulation {
     /// # Errors
     ///
     /// [`SimError::UnknownLink`] ; [`SimError::NoSuchLink`] si le lien est actif ;
-    /// [`SimError::Engine`].
+    /// [`SimError::Engine`] ; [`SimError::Channel`] si le lien est sur un canal à débit, qui
+    /// demande un débit : le rétablir par [`Simulation::reconnect_link_with_profiles`].
     pub fn reconnect_link(&mut self, id: SimLinkId, params: LinkParams) -> Result<(), SimError> {
         self.reconnect_link_with_profiles(
             id,
@@ -1132,7 +1302,8 @@ impl Simulation {
     /// # Errors
     ///
     /// Comme [`Simulation::reconnect_link`], plus [`SimError::Asleep`] si une extrémité est en
-    /// veille.
+    /// veille, et [`SimError::Channel`] si le lien est sur un canal et qu'un profil n'y est pas
+    /// admis.
     pub fn reconnect_link_with_profiles(
         &mut self,
         id: SimLinkId,
@@ -1149,6 +1320,10 @@ impl Simulation {
         }
         self.ensure_awake(pair.a)?;
         self.ensure_awake(pair.b)?;
+        let [forward, backward] = match pair.channel {
+            Some(channel) => self.admit(channel, [forward, backward])?,
+            None => [forward, backward],
+        };
         for (wire, profile) in [(pair.wire_a, forward), (pair.wire_b, backward)] {
             if let Some(wire) = self.wires.get_mut(wire) {
                 wire.link = Some(SimLink::with_profile(params, profile));
@@ -1576,6 +1751,29 @@ impl Simulation {
             .min()
     }
 
+    /// Prochain début d'émission sur un canal partagé.
+    fn next_emission(&self) -> Option<UnixMillis> {
+        (0..self.channels.len())
+            .filter_map(|index| {
+                let held = self.channels.get(index)?;
+                let links = self
+                    .wires
+                    .iter()
+                    .filter(|wire| self.channel_of(wire) == Some(SimChannelId(index)))
+                    .filter_map(|wire| Some((Station(wire.from_node), wire.link.as_ref()?)));
+                match held {
+                    Medium::Plain(held) => held.next_start(links.map(|(_, link)| link)),
+                    Medium::Radio(held) => held.next_start(links),
+                }
+            })
+            .map(|at| UnixMillis(START.0.saturating_add(at.0).max(self.now.0)))
+            .min()
+    }
+
+    fn channel_of(&self, wire: &Wire) -> Option<SimChannelId> {
+        self.pairs.get(wire.pair).and_then(|pair| pair.channel)
+    }
+
     fn next_event_wake(&self) -> Option<UnixMillis> {
         let delivery = self
             .next_delivery()
@@ -1591,7 +1789,12 @@ impl Simulation {
                 Some(node.clock.awake_at(at))
             })
             .min();
-        delivery.into_iter().chain(ready).chain(deadline).min()
+        delivery
+            .into_iter()
+            .chain(ready)
+            .chain(deadline)
+            .chain(self.next_emission())
+            .min()
     }
 
     fn next_periodic(&self) -> Option<UnixMillis> {
@@ -1619,7 +1822,136 @@ impl Simulation {
         self.now = UnixMillis(self.now.0.max(at.0));
         self.deliver_due()?;
         self.deliver_ready()?;
-        self.tick_due(with_periodic)
+        let periodic = self.tick_due(with_periodic)?;
+        // Après les `Tick` : deux trames soumises dans le même pas sont départagées par le
+        // tourniquet, pas par l'ordre dans lequel les nœuds sont traités.
+        self.start_emissions()?;
+        Ok(periodic)
+    }
+
+    fn start_emissions(&mut self) -> Result<(), SimError> {
+        for index in 0..self.channels.len() {
+            let channel = SimChannelId(index);
+            if self.radio_of(channel).is_some() {
+                while let Some(sent) = self.start_on_radio(channel) {
+                    self.record_transmission(sent);
+                }
+            } else {
+                while let Some((wire, emission)) = self.start_on(channel) {
+                    self.record_emission(wire, emission)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fait commencer l'émission due sur ce canal, et rend son fil.
+    fn start_on(&mut self, channel: SimChannelId) -> Option<(usize, Emission)> {
+        let now = link_time(self.now);
+        let pairs = &self.pairs;
+        let (indices, mut links): (Vec<usize>, Vec<(Station, &mut SimLink)>) = self
+            .wires
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, wire)| pairs.get(wire.pair).and_then(|pair| pair.channel) == Some(channel))
+            .filter_map(|(index, wire)| {
+                let station = Station(wire.from_node);
+                wire.link.as_mut().map(|link| (index, (station, link)))
+            })
+            .unzip();
+        let Medium::Plain(held) = self.channels.get_mut(channel.0)? else {
+            return None;
+        };
+        let emission = held.start(now, &mut links)?;
+        indices.get(emission.position).map(|&wire| (wire, emission))
+    }
+
+    fn start_on_radio(&mut self, channel: SimChannelId) -> Option<Transmission> {
+        let now = link_time(self.now);
+        let (pairs, nodes, at) = (&self.pairs, &self.nodes, self.now);
+        let mut paths: Vec<Path<'_>> = self
+            .wires
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, wire)| pairs.get(wire.pair).and_then(|pair| pair.channel) == Some(channel))
+            .filter_map(|(index, wire)| {
+                let listening = nodes
+                    .get(wire.to_node)
+                    .is_some_and(|held| !held.clock.is_asleep(at));
+                Some(Path {
+                    id: PathId(index),
+                    from: Station(wire.from_node),
+                    to: Station(wire.to_node),
+                    listening,
+                    link: wire.link.as_mut()?,
+                })
+            })
+            .collect();
+        let Medium::Radio(held) = self.channels.get_mut(channel.0)? else {
+            return None;
+        };
+        held.start(now, &mut paths, &mut self.rng)
+    }
+
+    fn record_transmission(&mut self, sent: Transmission) {
+        let (at, len) = (self.now, sent.len);
+        let repeated = sent.kind == TransmissionKind::Repetition;
+        if repeated {
+            self.trace.push(TraceEntry::Repeated {
+                at,
+                node: sent.by.0,
+                len,
+            });
+        }
+        let Some(wire) = self.wires.get_mut(sent.path.0) else {
+            return;
+        };
+        let (node, link) = (wire.from_node, wire.from_link);
+        if sent.lost {
+            wire.counts.queued.remove(len);
+            wire.counts.lost.add(len);
+            self.trace.push(TraceEntry::Lost {
+                at,
+                node,
+                link,
+                len,
+            });
+        } else if !repeated {
+            self.trace.push(TraceEntry::Sent {
+                at,
+                node,
+                link,
+                len,
+            });
+        }
+    }
+
+    fn record_emission(&mut self, index: usize, emission: Emission) -> Result<(), SimError> {
+        let Some(wire) = self.wires.get_mut(index) else {
+            return Ok(());
+        };
+        let (at, node, link, len) = (self.now, wire.from_node, wire.from_link, emission.len);
+        let entry = match emission.sent {
+            Sent::Queued(_) => TraceEntry::Sent {
+                at,
+                node,
+                link,
+                len,
+            },
+            Sent::Lost => {
+                wire.counts.queued.remove(len);
+                wire.counts.lost.add(len);
+                TraceEntry::Lost {
+                    at,
+                    node,
+                    link,
+                    len,
+                }
+            }
+            other => return Err(SimError::UnknownSendOutcome(other)),
+        };
+        self.trace.push(entry);
+        Ok(())
     }
 
     fn deliver_ready(&mut self) -> Result<(), SimError> {
@@ -1741,13 +2073,48 @@ impl Simulation {
     }
 
     fn apply(&mut self, node: usize, event: Event) -> Result<(), SimError> {
-        let output = self
-            .nodes
-            .get_mut(node)
-            .ok_or(SimError::NoSuchNode(node))?
-            .engine
-            .handle(event)?;
-        self.record(node, output)
+        let held = self.nodes.get_mut(node).ok_or(SimError::NoSuchNode(node))?;
+        held.revision = held.revision.saturating_add(1);
+        let output = held.engine.handle(event)?;
+        self.record(node, output)?;
+        self.observe_journal(node)
+    }
+
+    /// Commence à observer : marque l'état initial de chaque journal.
+    pub(crate) fn observe(&mut self) -> Result<(), SimError> {
+        let mut observer = observe::Observer::new(self.nodes.len());
+        for (index, node) in self.nodes.iter().enumerate() {
+            observer
+                .refresh(index, node.engine.store())
+                .map_err(|error| SimError::Engine(EngineError::Store(error)))?;
+        }
+        observer.report(self.trace.len(), self.now);
+        self.observer = Some(observer);
+        Ok(())
+    }
+
+    fn observe_journal(&mut self, node: usize) -> Result<(), SimError> {
+        let (Some(observer), Some(held)) = (self.observer.as_mut(), self.nodes.get(node)) else {
+            return Ok(());
+        };
+        observer
+            .refresh(node, held.engine.store())
+            .map_err(|error| SimError::Engine(EngineError::Store(error)))?;
+        observer.report(self.trace.len(), self.now);
+        Ok(())
+    }
+
+    pub(crate) fn mark(&mut self, mark: observe::Mark) {
+        if let Some(observer) = self.observer.as_mut() {
+            observer.mark(self.trace.len(), self.now, mark);
+        }
+    }
+
+    pub(crate) fn take_marks(&mut self) -> Vec<observe::Placed> {
+        self.observer
+            .take()
+            .map(|observer| observer.marks)
+            .unwrap_or_default()
     }
 
     fn record(&mut self, node: usize, output: Output) -> Result<(), SimError> {
@@ -1823,6 +2190,7 @@ impl Simulation {
             return Ok(());
         };
         self.count(index, |counts| &mut counts.emitted, len);
+        let channel = self.wires.get(index).and_then(|wire| self.channel_of(wire));
         let Some(link_sim) = self
             .wires
             .get_mut(index)
@@ -1831,37 +2199,49 @@ impl Simulation {
             self.count(index, |counts| &mut counts.refused_cut, len);
             return Ok(());
         };
-        let (entry, pick): (TraceEntry, fn(&mut WireCounts) -> &mut Flow) =
-            match link_sim.send(link_time(at), frame, &mut self.rng) {
-                Sent::Queued(_) => (
-                    TraceEntry::Sent {
-                        at,
-                        node,
-                        link,
-                        len,
-                    },
-                    |counts| &mut counts.queued,
-                ),
-                Sent::Lost => (
-                    TraceEntry::Lost {
-                        at,
-                        node,
-                        link,
-                        len,
-                    },
-                    |counts| &mut counts.lost,
-                ),
-                Sent::Dropped => (
-                    TraceEntry::Dropped {
-                        at,
-                        node,
-                        link,
-                        len,
-                    },
-                    |counts| &mut counts.dropped,
-                ),
-                other => return Err(SimError::UnknownSendOutcome(other)),
-            };
+        let sent = match channel.and_then(|channel| self.channels.get_mut(channel.0)) {
+            Some(Medium::Plain(held)) => {
+                held.submit(link_sim, link_time(at), frame, &mut self.rng)?
+            }
+            Some(Medium::Radio(held)) => {
+                held.submit(link_sim, link_time(at), frame, &mut self.rng)?
+            }
+            None => link_sim.send(link_time(at), frame, &mut self.rng),
+        };
+        if sent == Sent::Waiting {
+            self.count(index, |counts| &mut counts.queued, len);
+            return Ok(());
+        }
+        let (entry, pick): (TraceEntry, fn(&mut WireCounts) -> &mut Flow) = match sent {
+            Sent::Queued(_) => (
+                TraceEntry::Sent {
+                    at,
+                    node,
+                    link,
+                    len,
+                },
+                |counts| &mut counts.queued,
+            ),
+            Sent::Lost => (
+                TraceEntry::Lost {
+                    at,
+                    node,
+                    link,
+                    len,
+                },
+                |counts| &mut counts.lost,
+            ),
+            Sent::Dropped => (
+                TraceEntry::Dropped {
+                    at,
+                    node,
+                    link,
+                    len,
+                },
+                |counts| &mut counts.dropped,
+            ),
+            other => return Err(SimError::UnknownSendOutcome(other)),
+        };
         self.count(index, pick, len);
         self.trace.push(entry);
         Ok(())

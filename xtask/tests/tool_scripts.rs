@@ -208,6 +208,26 @@ fn l_attente_de_ci_rend_un_code_par_issue() {
 }
 
 #[test]
+fn l_attente_de_ci_attend_le_job_zenoh_requis_et_passe_outre_quand_il_est_saute() {
+    let tree = repo("zenoh");
+    write(&tree, "etat/tete", "abc");
+    let check = "pass check (ubuntu-latest)\n";
+    let cases = [
+        (format!("{check}pending zenoh-check\n"), 4),
+        (format!("{check}fail zenoh-check\n"), 1),
+        (format!("{check}pass zenoh-check\n"), 0),
+        (format!("{check}skipping zenoh-check\n"), 0),
+        // Le job Zenoh ne tient pas lieu du job `check`.
+        ("pass zenoh-check\n".to_owned(), 4),
+    ];
+    for (checks, code) in cases {
+        write(&tree, "etat/controles", &checks);
+        let outcome = run(&tree, "attendre-ci.sh", &["1", "abc"]);
+        assert_eq!(outcome.code, Some(code), "{checks} : {}", outcome.stderr);
+    }
+}
+
+#[test]
 fn l_attente_de_ci_abandonne_quand_gh_ne_repond_pas() {
     let tree = repo("panne-gh");
     let outcome = run(&tree, "attendre-ci.sh", &["1"]);

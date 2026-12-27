@@ -2326,6 +2326,9 @@ done; done
 
 ## Tranche 6a : chiffre clé n° 2, grille sur `Reconciler` pur (D-056, D-181, D-188, #394, #373)
 
+**Chiffres de `Range` périmés depuis #404** : voir la section « Tranche 6b : découpage, listes et
+étendue de `mx-sync` ».
+
 Partie « grille » du chiffre clé n° 2 : `Range` contre `NaiveHeads` et `NaiveIds` sur deux journaux
 en mémoire, sans réseau ni perte. La mesure sous perte dans le moteur (`mx-sim`, 10k) et les
 compteurs d'énergie sont dans la section suivante. **La grille a été rejouée en entier pour #373**
@@ -2626,6 +2629,9 @@ commande `mesures-seances.sh` ci-dessus.
 Mémoire : pic de 2,2 Go à 1M.
 
 ## Tranche 6a : chiffre clé n° 2 sous perte, dans le moteur (D-056, D-181, D-188, D-190, D-192, #373)
+
+**Chiffres de `Range` périmés depuis #404** : voir la section « Tranche 6b : découpage, listes et
+étendue de `mx-sync` ».
 
 Le chiffre clé n° 2 mesuré dans le moteur réel (`mx-sim`, vrais `Engine`, vrais messages, liens
 à 9,6 kbit/s avec perte) : `Range` contre `NaiveHeads` sur 10 000 opérations déjà présentes des
@@ -3870,3 +3876,416 @@ for sha in 3f65b61 ed6bc15; do
 done
 ```
 
+## Tranche 6b : découpage, listes et étendue de `mx-sync` (#404, D-203, 2026-12-26)
+
+Base `637a3b6` contre `4652c03`, mêmes graines. **Octets, allers-retours et temps simulé
+seulement**, déterministes par graine. La machine (8 cœurs) compilait pour d'autres tâches pendant
+les campagnes (charge de 1 à 8) : aucune durée de calcul n'est publiée.
+
+### Ce qui change
+
+Une plage à éclaircir est coupée en autant de parts (2 à 16) que leurs empreintes en tiennent dans
+la trame, en laissant 68 o pour des listes ; la coupe part de la première clé de la plage. Une liste
+écrite porte au plus 32 identifiants. La fin d'une plage sans borne se cherche en 11 empreintes au
+plus par priorité, au lieu de 64. Aucun octet du format ne change.
+
+### Gains et dégradations à 200, 233 et 1 200 o
+
+Cibles prioritaires : drones et passerelles sous Linux, puis microcontrôleurs, avec le même format.
+Chaque case : octets totaux / allers-retours de `Range`, réglage retenu contre `637a3b6`, médiane de
+5 graines (négatif : gain).
+
+| n | profil | écart | 200 o | 233 o | 1 200 o |
+|---|---|---|---|---|---|
+| 10k | récents | 0,1 % | -29 % / -42 % | -28 % / -40 % | -66 % / -50 % |
+| 10k | récents | 1 % | -11 % / -13 % | -10 % / -13 % | -13 % / -22 % |
+| 10k | récents | 10 % | +7 % / +72 % | +4 % / +54 % | -4 % / -17 % |
+| 10k | éparpillés | 0,1 % | -48 % / -34 % | -53 % / -44 % | -65 % / -68 % |
+| 10k | éparpillés | 1 % | -44 % / -29 % | -49 % / -40 % | -46 % / -53 % |
+| 10k | éparpillés | 10 % | -15 % / +11 % | -23 % / -7 % | +1 % / -4 % |
+| 100k | récents | 0,1 % | -8 % / -5 % | -11 % / -18 % | -9 % / -22 % |
+| 100k | récents | 1 % | +3 % / +48 % | +4 % / +45 % | -6 % / -21 % |
+| 100k | récents | 10 % | +8 % / +72 % | +3 % / +44 % | +1 % / -0 % |
+| 100k | éparpillés | 0,1 % | -52 % / -40 % | -54 % / -46 % | -73 % / -75 % |
+| 100k | éparpillés | 1 % | -44 % / -28 % | -48 % / -37 % | -60 % / -64 % |
+| 100k | éparpillés | 10 % | -22 % / +3 % | -27 % / -11 % | -11 % / -18 % |
+
+Dans ce tableau, à 1 200 o, la pire dégradation est de 1 % en octets (10k, éparpillés, 10 % ; 100k,
+récents, 10 %) et aucune cellule n'a plus d'allers-retours.
+
+Plafond de liste à 1 200 o, 32 contre 16 : octets en ko et allers-retours.
+
+| n | profil | écart | ko 32 / 16 | allers-retours 32 / 16 |
+|---|---|---|---|---|
+| 10k | récents | 0,1 % | 5,2 / 5,2 (+0 %) | 4 / 4 |
+| 10k | récents | 1 % | 42,7 / 43,8 (+3 %) | 7 / 6 |
+| 10k | récents | 10 % | 411,2 / 412,4 (+0 %) | 29 / 30 |
+| 10k | éparpillés | 0,1 % | 39,2 / 40,3 (+3 %) | 21 / 22 |
+| 10k | éparpillés | 1 % | 270,9 / 298,2 (+10 %) | 122 / 137 |
+| 10k | éparpillés | 10 % | 988,3 / 1 002,4 (+1 %) | 329 / 328 |
+| 100k | récents | 0,1 % | 43,4 / 43,4 (+0 %) | 7 / 7 |
+| 100k | récents | 1 % | 415,4 / 417,5 (+1 %) | 31 / 32 |
+| 100k | récents | 10 % | 4 242,6 / 4 277,2 (+1 %) | 346 / 367 |
+| 100k | éparpillés | 0,1 % | 524,7 / 502,2 (-4 %) | 244 / 233 |
+| 100k | éparpillés | 1 % | 3 296,9 / 3 351,1 (+2 %) | 1 473 / 1 497 |
+| 100k | éparpillés | 10 % | 11 189,3 / 11 538,5 (+3 %) | 3 853 / 3 959 |
+
+### Ce qui se dégrade
+
+- **Écarts récents à 200 et 233 o** : jusqu'à 8 % d'octets de plus (100k, 10 %, 200 o : 5 047 à
+  5 462 ko) et jusqu'à 72 % d'allers-retours de plus (4 290 à 7 376). Les différences forment un
+  bloc contigu, que l'ancien découpage (5 seizièmes puis un reste) atteignait en moins de tours.
+- **Écarts éparpillés à 10 %, 200 o** : 3 à 11 % d'allers-retours de plus, avec 15 à 22 % d'octets
+  de moins.
+- **S1** converge plus tôt, **S2 à 12 graines** aussi ; leurs maxima ne montent pas sauf S2 à 300
+  graines (1 537 à 1 590 s).
+- **Une trame perdue peut emporter des demandes d'opérations.** La réponse, plus courte, laisse
+  dans la trame composite la place d'une demande de parents : les opérations demandées attendent
+  alors la période suivante.
+
+### Deux garanties de test changées (`mx-engine`, `tests/engine/reconcile.rs`)
+
+- **Sans perte**, sur 21 opérations en deux chaînes : 56 à 64 trames livrées, dont 14 de
+  réconciliation dans les deux cas. Les éléments « opération » passent de 40 à 43 et les demandes
+  de parents de 8 à 15 : un chaînon demandé arrive après ses descendants, qui attendent et font
+  redemander leurs parents. Sur 21 entités distinctes, sans chaîne : 55 à 57 trames.
+  `mx-sync` ne connaît pas les parents ; aucun réglage simple n'y évite ces envois.
+- **Une trame perdue** : la session finit toujours sans période supplémentaire, mais les
+  opérations que cette trame portait ou demandait peuvent manquer jusqu'à la suivante. Avant,
+  tout était là à la fin de la session. Avec le renvoi de requête neutralisé, le test échoue
+  (77 à 105 opérations manquantes hors de la trame perdue).
+
+### Chiffres de `Range` périmés ailleurs dans ce fichier
+
+Les colonnes `Range` et les rapports contre `NaiveHeads` des deux sections « Tranche 6a : chiffre
+clé n° 2 » (grille et sous perte) décrivent `Range` avant ce changement. Ils ne sont pas rejoués.
+`NaiveHeads` et `NaiveIds` ne changent pas ; la colonne `base` ci-dessous reprend la grille de
+6a à 200 et 1 200 o.
+
+### Plafond de liste
+
+Aucune valeur ne gagne partout. À 200 et 233 o le plafond est sans effet (la trame porte 3 et 4
+identifiants). À 1 200 o un plafond bas gagne sur les écarts éparpillés à 0,1 % (100k : 525 à 370 ko
+pour 2) et perd à 10 % (11 189 à 14 285 ko pour 4). La valeur retenue est **32**, ce que porte une
+trame de 1 200 o : elle ne coûte rien sur cette grille et ne borne que les trames plus grandes, non
+mesurées ici. La colonne `sans` (aucun plafond en nombre) est donc aussi celle de 32. `16` est
+l'autre choix défendable : à 1 200 o et 100k, -4 % à 0,1 % éparpillés, +2 % à 1 % et +3 % à 10 %.
+
+### Grille : octets totaux de `Range`, en ko, médiane de 5 graines
+
+Forme moyenne. `base` est `637a3b6` ; les autres colonnes sont le code final avec ce plafond.
+
+10 000 opérations :
+
+| n | profil | écart | budget | base | sans | 16 | 12 | 8 | 6 | 4 | 3 | 2 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10000 | eparpilles | 0.1 | 200 | 44.4 | 23.2 | 23.2 | 23.2 | 23.2 | 23.2 | 23.2 | 23.2 | 22.9 |
+| 10000 | eparpilles | 0.1 | 233 | 48.6 | 22.7 | 22.7 | 22.7 | 22.7 | 22.7 | 22.7 | 22.4 | 22.5 |
+| 10000 | eparpilles | 0.1 | 400 | 60.0 | 25.3 | 25.3 | 25.3 | 25.3 | 26.2 | 27.5 | 27.7 | 27.1 |
+| 10000 | eparpilles | 0.1 | 1200 | 112.1 | 39.2 | 40.3 | 40.1 | 39.4 | 38.3 | 35.1 | 32.4 | 28.1 |
+| 10000 | eparpilles | 1.0 | 200 | 395.7 | 223.1 | 223.1 | 223.1 | 223.1 | 223.1 | 223.1 | 223.1 | 223.8 |
+| 10000 | eparpilles | 1.0 | 233 | 421.3 | 215.3 | 215.3 | 215.3 | 215.3 | 215.3 | 215.3 | 215.4 | 214.1 |
+| 10000 | eparpilles | 1.0 | 400 | 460.0 | 227.3 | 227.3 | 227.3 | 228.7 | 229.9 | 233.2 | 236.0 | 239.4 |
+| 10000 | eparpilles | 1.0 | 1200 | 499.7 | 270.9 | 298.2 | 296.4 | 308.2 | 309.5 | 295.6 | 259.0 | 237.6 |
+| 10000 | eparpilles | 10.0 | 200 | 1855.5 | 1573.1 | 1573.1 | 1573.1 | 1573.1 | 1573.1 | 1573.1 | 1573.1 | 1565.8 |
+| 10000 | eparpilles | 10.0 | 233 | 1878.0 | 1449.2 | 1449.2 | 1449.2 | 1449.2 | 1449.2 | 1449.2 | 1461.2 | 1456.6 |
+| 10000 | eparpilles | 10.0 | 400 | 1660.8 | 1263.3 | 1263.3 | 1263.3 | 1261.9 | 1243.9 | 1294.8 | 1312.8 | 1326.8 |
+| 10000 | eparpilles | 10.0 | 1200 | 980.9 | 988.3 | 1002.4 | 1035.8 | 1082.6 | 1115.7 | 1127.8 | 1112.1 | 1076.0 |
+| 10000 | recents | 0.1 | 200 | 6.9 | 4.9 | 4.9 | 4.9 | 4.9 | 4.9 | 4.9 | 4.9 | 4.8 |
+| 10000 | recents | 0.1 | 233 | 6.8 | 4.9 | 4.9 | 4.9 | 4.9 | 4.9 | 4.9 | 5.0 | 5.0 |
+| 10000 | recents | 0.1 | 400 | 7.7 | 4.9 | 4.9 | 4.9 | 4.9 | 4.9 | 5.0 | 5.0 | 5.0 |
+| 10000 | recents | 0.1 | 1200 | 15.5 | 5.2 | 5.2 | 5.1 | 5.4 | 5.4 | 5.4 | 5.5 | 5.4 |
+| 10000 | recents | 1.0 | 200 | 51.2 | 45.7 | 45.7 | 45.7 | 45.7 | 45.7 | 45.7 | 45.7 | 46.0 |
+| 10000 | recents | 1.0 | 233 | 50.5 | 45.5 | 45.5 | 45.5 | 45.5 | 45.5 | 45.5 | 45.2 | 44.8 |
+| 10000 | recents | 1.0 | 400 | 44.5 | 45.1 | 45.1 | 45.1 | 44.6 | 44.8 | 44.7 | 44.5 | 44.1 |
+| 10000 | recents | 1.0 | 1200 | 49.2 | 42.7 | 43.8 | 42.9 | 43.3 | 43.5 | 43.3 | 43.9 | 43.5 |
+| 10000 | recents | 10.0 | 200 | 466.0 | 499.3 | 499.3 | 499.3 | 499.3 | 499.3 | 499.3 | 499.3 | 495.4 |
+| 10000 | recents | 10.0 | 233 | 461.6 | 482.3 | 482.3 | 482.3 | 482.3 | 482.3 | 482.3 | 481.1 | 476.0 |
+| 10000 | recents | 10.0 | 400 | 454.8 | 455.0 | 455.0 | 455.0 | 456.1 | 450.7 | 454.6 | 456.6 | 457.9 |
+| 10000 | recents | 10.0 | 1200 | 426.4 | 411.2 | 412.4 | 412.2 | 412.5 | 413.0 | 412.8 | 418.8 | 428.1 |
+| 10000 | uncote | 0.1 | 200 | 5.3 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.5 |
+| 10000 | uncote | 0.1 | 233 | 5.2 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 |
+| 10000 | uncote | 0.1 | 400 | 5.5 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 | 2.6 |
+| 10000 | uncote | 0.1 | 1200 | 15.3 | 3.5 | 3.4 | 3.4 | 3.0 | 3.0 | 3.0 | 3.0 | 2.8 |
+| 10000 | uncote | 1.0 | 200 | 22.8 | 19.9 | 19.9 | 19.9 | 19.9 | 19.9 | 19.9 | 19.9 | 19.9 |
+| 10000 | uncote | 1.0 | 233 | 22.2 | 19.7 | 19.7 | 19.7 | 19.7 | 19.7 | 19.7 | 19.7 | 19.7 |
+| 10000 | uncote | 1.0 | 400 | 20.5 | 19.3 | 19.3 | 19.3 | 19.3 | 19.3 | 19.4 | 19.4 | 19.4 |
+| 10000 | uncote | 1.0 | 1200 | 20.0 | 19.5 | 20.1 | 20.1 | 20.1 | 19.8 | 19.6 | 19.1 | 18.8 |
+| 10000 | uncote | 10.0 | 200 | 205.3 | 192.0 | 192.0 | 192.0 | 192.0 | 192.0 | 192.0 | 192.0 | 192.3 |
+| 10000 | uncote | 10.0 | 233 | 199.3 | 188.0 | 188.0 | 188.0 | 188.0 | 188.0 | 188.0 | 188.0 | 187.9 |
+| 10000 | uncote | 10.0 | 400 | 191.4 | 183.1 | 183.1 | 183.1 | 183.1 | 183.2 | 183.2 | 183.2 | 183.2 |
+| 10000 | uncote | 10.0 | 1200 | 196.0 | 181.4 | 179.2 | 179.0 | 177.0 | 175.4 | 172.4 | 172.9 | 172.0 |
+
+100 000 opérations :
+
+| n | profil | écart | budget | base | sans | 16 | 12 | 8 | 6 | 4 | 3 | 2 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 100000 | eparpilles | 0.1 | 200 | 603.1 | 286.8 | 286.8 | 286.8 | 286.8 | 286.8 | 286.8 | 286.8 | 288.4 |
+| 100000 | eparpilles | 0.1 | 233 | 612.5 | 279.5 | 279.5 | 279.5 | 279.5 | 279.5 | 279.5 | 283.0 | 283.4 |
+| 100000 | eparpilles | 0.1 | 400 | 804.3 | 331.5 | 331.5 | 331.5 | 330.5 | 332.8 | 337.2 | 338.6 | 339.3 |
+| 100000 | eparpilles | 0.1 | 1200 | 1913.8 | 524.7 | 502.2 | 519.2 | 497.4 | 474.3 | 439.5 | 394.4 | 369.6 |
+| 100000 | eparpilles | 1.0 | 200 | 4853.8 | 2714.1 | 2714.1 | 2714.1 | 2714.1 | 2714.1 | 2714.1 | 2714.1 | 2724.7 |
+| 100000 | eparpilles | 1.0 | 233 | 5050.3 | 2635.2 | 2635.2 | 2635.2 | 2635.2 | 2635.2 | 2635.2 | 2656.7 | 2663.9 |
+| 100000 | eparpilles | 1.0 | 400 | 6292.8 | 2824.5 | 2824.5 | 2824.5 | 2813.7 | 2811.1 | 2943.4 | 2943.5 | 2950.3 |
+| 100000 | eparpilles | 1.0 | 1200 | 8287.7 | 3296.9 | 3351.1 | 3488.9 | 3625.9 | 3618.2 | 3513.2 | 3295.5 | 3119.8 |
+| 100000 | eparpilles | 10.0 | 200 | 24269.1 | 18928.2 | 18928.2 | 18928.2 | 18928.2 | 18928.2 | 18928.2 | 18928.2 | 18801.4 |
+| 100000 | eparpilles | 10.0 | 233 | 23972.7 | 17445.6 | 17445.6 | 17445.6 | 17445.6 | 17445.6 | 17445.6 | 17626.3 | 17582.3 |
+| 100000 | eparpilles | 10.0 | 400 | 20541.4 | 14716.6 | 14716.6 | 14716.6 | 14653.4 | 14510.4 | 15360.1 | 15635.0 | 15825.6 |
+| 100000 | eparpilles | 10.0 | 1200 | 12600.6 | 11189.3 | 11538.5 | 12173.0 | 13229.9 | 13832.0 | 14284.7 | 14222.3 | 13951.9 |
+| 100000 | recents | 0.1 | 200 | 50.2 | 46.0 | 46.0 | 46.0 | 46.0 | 46.0 | 46.0 | 46.0 | 45.2 |
+| 100000 | recents | 0.1 | 233 | 50.7 | 45.0 | 45.0 | 45.0 | 45.0 | 45.0 | 45.0 | 45.4 | 45.4 |
+| 100000 | recents | 0.1 | 400 | 44.9 | 44.1 | 44.1 | 44.1 | 44.6 | 43.8 | 43.4 | 44.4 | 44.6 |
+| 100000 | recents | 0.1 | 1200 | 47.5 | 43.4 | 43.4 | 43.4 | 43.1 | 42.1 | 42.4 | 42.0 | 42.3 |
+| 100000 | recents | 1.0 | 200 | 486.0 | 501.3 | 501.3 | 501.3 | 501.3 | 501.3 | 501.3 | 501.3 | 500.8 |
+| 100000 | recents | 1.0 | 233 | 468.8 | 486.3 | 486.3 | 486.3 | 486.3 | 486.3 | 486.3 | 481.2 | 483.9 |
+| 100000 | recents | 1.0 | 400 | 451.0 | 449.5 | 449.5 | 449.5 | 447.7 | 446.1 | 449.4 | 451.7 | 454.8 |
+| 100000 | recents | 1.0 | 1200 | 439.6 | 415.4 | 417.5 | 414.3 | 412.8 | 411.9 | 423.2 | 431.6 | 442.5 |
+| 100000 | recents | 10.0 | 200 | 5046.5 | 5461.6 | 5461.6 | 5461.6 | 5461.6 | 5461.6 | 5461.6 | 5461.6 | 5426.2 |
+| 100000 | recents | 10.0 | 233 | 5026.0 | 5200.4 | 5200.4 | 5200.4 | 5200.4 | 5200.4 | 5200.4 | 5193.8 | 5163.5 |
+| 100000 | recents | 10.0 | 400 | 4859.8 | 4770.2 | 4770.2 | 4770.2 | 4763.1 | 4753.0 | 4809.4 | 4842.7 | 4857.7 |
+| 100000 | recents | 10.0 | 1200 | 4205.9 | 4242.6 | 4277.2 | 4306.5 | 4353.1 | 4371.3 | 4390.9 | 4382.5 | 4409.3 |
+| 100000 | uncote | 0.1 | 200 | 25.1 | 20.4 | 20.4 | 20.4 | 20.4 | 20.4 | 20.4 | 20.4 | 20.4 |
+| 100000 | uncote | 0.1 | 233 | 24.3 | 19.8 | 19.8 | 19.8 | 19.8 | 19.8 | 19.8 | 19.8 | 19.8 |
+| 100000 | uncote | 0.1 | 400 | 22.9 | 20.2 | 20.2 | 20.2 | 20.2 | 20.2 | 20.2 | 20.1 | 20.1 |
+| 100000 | uncote | 0.1 | 1200 | 24.1 | 20.5 | 19.7 | 21.3 | 21.3 | 21.1 | 20.4 | 20.0 | 19.7 |
+| 100000 | uncote | 1.0 | 200 | 206.9 | 192.4 | 192.4 | 192.4 | 192.4 | 192.4 | 192.4 | 192.4 | 192.4 |
+| 100000 | uncote | 1.0 | 233 | 200.3 | 188.7 | 188.7 | 188.7 | 188.7 | 188.7 | 188.7 | 188.7 | 188.7 |
+| 100000 | uncote | 1.0 | 400 | 196.7 | 184.2 | 184.2 | 184.2 | 183.9 | 183.9 | 183.9 | 184.1 | 184.1 |
+| 100000 | uncote | 1.0 | 1200 | 194.0 | 184.8 | 181.6 | 179.6 | 178.3 | 176.6 | 174.5 | 173.5 | 172.8 |
+| 100000 | uncote | 10.0 | 200 | 2011.0 | 1911.4 | 1911.4 | 1911.4 | 1911.4 | 1911.4 | 1911.4 | 1911.4 | 1911.6 |
+| 100000 | uncote | 10.0 | 233 | 1946.8 | 1870.4 | 1870.4 | 1870.4 | 1870.4 | 1870.4 | 1870.4 | 1870.4 | 1870.0 |
+| 100000 | uncote | 10.0 | 400 | 1856.2 | 1810.3 | 1810.3 | 1810.3 | 1810.3 | 1810.2 | 1810.2 | 1810.2 | 1809.9 |
+| 100000 | uncote | 10.0 | 1200 | 1730.0 | 1708.2 | 1705.8 | 1702.2 | 1699.8 | 1697.8 | 1696.2 | 1694.2 | 1692.0 |
+
+### Grille : allers-retours, base et réglage retenu, 200 et 1 200 o
+
+| n | profil | écart | budget | base | retenu |
+|---|---|---|---|---|---|
+| 10000 | eparpilles | 0.1 | 200 | 114 | 75 |
+| 10000 | eparpilles | 0.1 | 1200 | 66 | 21 |
+| 10000 | eparpilles | 1.0 | 200 | 975 | 690 |
+| 10000 | eparpilles | 1.0 | 1200 | 260 | 122 |
+| 10000 | eparpilles | 10.0 | 200 | 4068 | 4520 |
+| 10000 | eparpilles | 10.0 | 1200 | 343 | 329 |
+| 10000 | recents | 0.1 | 200 | 12 | 7 |
+| 10000 | recents | 0.1 | 1200 | 8 | 4 |
+| 10000 | recents | 1.0 | 200 | 46 | 40 |
+| 10000 | recents | 1.0 | 1200 | 9 | 7 |
+| 10000 | recents | 10.0 | 200 | 323 | 556 |
+| 10000 | recents | 10.0 | 1200 | 35 | 29 |
+| 10000 | uncote | 0.1 | 200 | 13 | 6 |
+| 10000 | uncote | 0.1 | 1200 | 9 | 4 |
+| 10000 | uncote | 1.0 | 200 | 25 | 21 |
+| 10000 | uncote | 1.0 | 1200 | 5 | 5 |
+| 10000 | uncote | 10.0 | 200 | 180 | 171 |
+| 10000 | uncote | 10.0 | 1200 | 20 | 18 |
+| 100000 | eparpilles | 0.1 | 200 | 1537 | 923 |
+| 100000 | eparpilles | 0.1 | 1200 | 979 | 244 |
+| 100000 | eparpilles | 1.0 | 200 | 12138 | 8766 |
+| 100000 | eparpilles | 1.0 | 1200 | 4130 | 1473 |
+| 100000 | eparpilles | 10.0 | 200 | 55898 | 57740 |
+| 100000 | eparpilles | 10.0 | 1200 | 4709 | 3853 |
+| 100000 | recents | 0.1 | 200 | 44 | 42 |
+| 100000 | recents | 0.1 | 1200 | 9 | 7 |
+| 100000 | recents | 1.0 | 200 | 385 | 571 |
+| 100000 | recents | 1.0 | 1200 | 39 | 31 |
+| 100000 | recents | 10.0 | 200 | 4290 | 7376 |
+| 100000 | recents | 10.0 | 1200 | 347 | 346 |
+| 100000 | uncote | 0.1 | 200 | 31 | 23 |
+| 100000 | uncote | 0.1 | 1200 | 7 | 5 |
+| 100000 | uncote | 1.0 | 200 | 185 | 174 |
+| 100000 | uncote | 1.0 | 1200 | 20 | 18 |
+| 100000 | uncote | 10.0 | 200 | 1679 | 1674 |
+| 100000 | uncote | 10.0 | 1200 | 160 | 159 |
+
+### S1 et S2 (`mx-sim` inchangé), médiane ; convergence sur toutes les graines
+
+| scénario | graines | `t_converge` base / retenu (s) | maximum (s) | octets émis base / retenu |
+|---|---|---|---|---|
+| S1 | 1 à 12 | 217 / 184 | 226 / 206 | 157 319 / 140 032 |
+| S2 | 1 à 12 | 647 / 511 | 1 213 / 998 | 543 084 / 449 462 |
+| S2 | 13 à 60 | 371 / 395 | 1 187 / 1 168 | 447 439 / 402 042 |
+| S2 | 1 à 300 | 538 / 399 | 1 537 / 1 590 | 501 868 / 414 322 |
+| S1, fin de coupure décalée de -14 à +14 s | 45 exécutions | 218 / 197 | 313 / 231 | 157 835 / 143 800 |
+
+La médiane de S2 sur 12 graines (647 s) et sur les graines 13 à 60 (371 s) diffèrent de moitié à
+code égal : lire la ligne à 300 graines.
+
+Après la fusion de `main` (#453 change le moteur), 12 graines, `origin/main` (`3a1b02b`) contre
+cette branche, `Range` au plafond de travail du fichier :
+
+| scénario | `t_converge` médian (s) | maximum (s) | octets émis médians |
+|---|---|---|---|
+| S1 | 215 / 200 | 240 / 218 | 177 591 / 162 599 |
+| S2 | 575 / 483 | 938 / 795 | 544 262 / 461 592 |
+
+Les 12 graines convergent des deux côtés. Les autres lignes du tableau précédent datent d'avant la
+fusion.
+
+### Variantes essayées puis écartées (S1 sur 12 graines, `t_converge` médian)
+
+Mesurées sur des états intermédiaires, avant la coupe à partir de la première clé sauf mention.
+S2 porte sur 300 graines sauf mention.
+
+| variante | S1 (s) | S2 (s) |
+|---|---|---|
+| parts égales, sans place laissée aux listes | 299 | 487 (300 graines) |
+| place de 34 o | 365 | 472 |
+| place de 68 o | 231 | 534 |
+| place de 102 o, sans repli | **3 graines sur 12** | 2 918, 299 sur 300 |
+| au plus 2, 3, 4 parts | 339, 251, 248 | 1 079, 575, 506 (12 graines) |
+| parts resserrées vers la fin, toutes les plages | 401 | 998 (12 graines) |
+| parts resserrées vers la fin, plages sans borne | 333 | 623 (12 graines) |
+| code final avec une place de 0 o au lieu de 68 | 188 | 531 (300 graines, 460 212 o) |
+
+La dernière ligne a la coupe à partir de la première clé. Sans place laissée, les écarts éparpillés
+ont environ un tiers d'allers-retours de moins qu'avec (10k, 1 %, 200 o : 502 contre 695, une
+graine) pour des octets voisins ; les écarts récents et S2 coûtent plus.
+
+### Rejeu
+
+```sh
+MX_METHODS=Range MX_SIZES=100000 MX_PCTS=1,10,100 MX_BUDGETS=200,233,400,1200 \
+  MX_PROFILES=recents,eparpilles,uncote MX_SEEDS=5 MX_LIST_CAP=16 \
+  cargo bench -p mx-sync --bench grille
+MX_METHODS=Range cargo run --release -p mx-sim --example series -- \
+  crates/mx-sim/scenarios/S1-partition-10m-1kbps.toml
+MX_METHODS=Range cargo run --release -p mx-sim --example series -- \
+  crates/mx-sim/scenarios/S2-perte-30pct-burst.toml
+```
+
+Les variantes de graines et de coupure se font en modifiant `seeds` et l'instant `610_000` d'une
+copie du scénario. `rustc 1.101.0`, Linux x86_64.
+
+## Canal radio partagé : S2 avec garde `k = 2` à 9,6 kbit/s (#484, D-206, 2026-12-26)
+
+Même scénario, mêmes graines 1 à 30 (`mx-sim`, temps simulé). Liens séparés : les 4 liens ont
+chacun 2 sens indépendants à 9,6 kbit/s (`S2-garde-k2-9k6-burst`). Canal partagé : ils se
+partagent un canal à 9,6 kbit/s au tourniquet par nœud (`S2-garde-k2-9k6-burst-canal`). p99 sur
+30 graines = maximum. `t_converge` se compte depuis le rétablissement à 300 s. Mesure
+d'acceptation, pas une campagne (D-201).
+
+| métrique, médiane / p99 | liens séparés | canal partagé |
+|---|---:|---:|
+| graines convergées | 30/30 | 30/30 |
+| `t_converge` (s) | 78 / 803 | 155 / 506 |
+| octets émis en 1 800 s | 170 793 / 199 310 | 187 168 / 229 549 |
+| trames émises | 2 715 / 2 986 | 2 827 / 3 331 |
+| trames refusées par une file | 0 / 0 | 0 / 0 |
+| passages à « sécurisé », tous nœuds | 62 / 62 | 62 / 62 |
+
+```sh
+cargo run --release -p mx-sim --example mesures_canal
+```
+
+Limites :
+
+- **Les chiffres du canal partagé sont pessimistes** : sans diffusion radio, une même information
+  envoyée sur 3 liens occupe 3 fois le canal.
+- Ni collisions, ni préambule, ni en-têtes de la couche radio.
+- Le partage change l'instant des émissions, donc les trames que les rafales de perte touchent :
+  les deux colonnes ne se comparent pas graine à graine.
+- **30 graines ne suffisent pas à comparer les `t_converge`** : la baisse du p99 ci-dessus est un
+  effet d'échantillon, et le doublement de la médiane est surestimé (tableau suivant).
+- Occupation moyenne du canal : environ 9 % sur la durée (calculé : médiane des octets × 8 /
+  9 600 / 1 800 s).
+
+Mêmes scénarios sur les graines 1 à 1 000 (#485), toutes convergées :
+
+| `t_converge` (s) | liens séparés | canal partagé |
+|---|---:|---:|
+| médiane / p99 | 97 / 527 | 126 / 531 |
+
+La médiane monte de 29 s (×1,3) sur le canal partagé, intervalle à 95 % de +24 à +35 s. Au p99,
+aucune différence n'est détectable : écart de +4 s, intervalle à 95 % de −72 à +75 s (intervalles
+par rééchantillonnage, 10 000 tirages avec remise dans chaque série).
+
+```sh
+MX_SEEDS=1000 cargo run --release -p mx-sim --example mesures_canal
+```
+
+**Rejeu après #404.** Les tableaux ci-dessus ont été mesurés avant le nouveau découpage de `mx-sync`
+(`e686244`). Mêmes commandes, avec lui, toutes les graines convergées :
+
+| médiane / p99 | liens séparés | canal partagé |
+|---|---:|---:|
+| `t_converge` (s), 30 graines | 91 / 400 | 94 / 394 |
+| `t_converge` (s), 1 000 graines | 91 / 362 | 99 / 410 |
+| octets émis, 1 000 graines | 151 882 / 198 373 | 162 799 / 207 900 |
+
+Les intervalles à 95 % n'ont pas été recalculés.
+
+## Profils Meshtastic ShortFast et LongFast (#485, 2026-12-26)
+
+Graines 1 à 30 (`mx-sim`, temps simulé), p99 = maximum. Radio LoRa partagée : temps d'antenne de la
+formule de Semtech (250 kHz, préambule de 16 symboles, codage 4/5, 22 o ajoutés par paquet), quota
+de 10 % par heure glissante, une rediffusion par saut et 3 sauts au plus, budget de 233 o, sans
+chiffrement. Paramètres lus le 2026-12-26 sur `meshtastic.org/docs` : « Radio Settings »
+(préréglages), « LoRa Config » (quota, sauts), « Mesh Broadcast Algorithm » (en-tête de 16 o,
+préambule, rediffusion). Mesure d'acceptation, pas une campagne (D-201).
+
+**Les deux colonnes ne portent pas la même charge** : `meshtastic-longfast` est allégé (10 écritures
+au lieu de 82, réconciliation toutes les 5 min au lieu de 30 s).
+
+| métrique, médiane / p99 | ShortFast | LongFast allégé |
+|---|---:|---:|
+| durée simulée | 30 min | 3 h |
+| graines convergées | 30/30 | 30/30 |
+| `t_converge` depuis la réunion (s) | 257 / 891 | 1 248 / 4 471 |
+| occupation du canal sur la durée (%) | 25,4 / 33,7 | 15,2 / 16,4 |
+| heure de pointe, % du quota : `admin` | 19 / 25 | 32 / 38 |
+| `relais` | 41 / 60 | 68 / 76 |
+| `a` | 38 / 52 | 63 / 71 |
+| `c` | 29 / 36 | 49 / 58 |
+| paquets émis, tous nœuds | 5 374 / 6 429 | 2 326 / 2 497 |
+| dont répétitions | 2 394 / 2 683 | 1 007 / 1 088 |
+| trames refusées par une file | 0 / 0 | 0 / 0 |
+
+```sh
+cargo run --release -p mx-sim --example mesures_meshtastic
+```
+
+**Référence à 1 200 o, sur un autre lien.** Un paquet Meshtastic ne porte que 233 o : aucune trame
+de 1 200 o n'est simulée sur un profil radio. La référence rejoue la même charge, les mêmes pertes
+et les mêmes réglages que chaque scénario sur des **liens ordinaires à 9 600 bit/s par sens**,
+indépendants (ni canal partagé, ni quota, ni rediffusion), avec un budget de trame de 1 200 o ;
+c'est la cible des drones et des passerelles sous Linux. Elle diffère donc par le lien autant que
+par le budget : l'écart ne mesure pas le seul effet de la taille des trames. Même commande, qui
+l'affiche après chaque profil.
+
+| médiane / p99 | ShortFast, 233 o | référence, 1 200 o | LongFast allégé, 233 o | référence, 1 200 o |
+|---|---:|---:|---:|---:|
+| graines convergées | 30/30 | 30/30 | 30/30 | 30/30 |
+| `t_converge` (s) | 257 / 891 | 77 / 215 | 1 248 / 4 471 | 601 / 1 507 |
+| trames émises | 2 991 / 3 810 | 2 379 / 2 630 | 1 343 / 1 423 | 1 175 / 1 242 |
+| octets émis | 214 675 / 307 279 | 200 642 / 244 256 | 53 644 / 58 874 | 98 601 / 110 733 |
+| plus longue trame (o) | 233 / 233 | 1 200 / 1 200 | 226 / 231 | 608 / 1 042 |
+| trames refusées par une file | 0 / 0 | 2 / 16 | 0 / 0 | 0 / 0 |
+
+Les trames et les octets sont ceux que les moteurs remettent aux liens, sans les répétitions des
+voisins. En LongFast allégé la référence émet plus d'octets que la radio : la cause n'a pas été
+cherchée.
+
+**Rejeu après #404.** Les deux tableaux ci-dessus ont été mesurés avant le nouveau découpage de
+`mx-sync` (`e686244`). Même commande, avec lui, 30 graines sur 30 convergées partout :
+
+| médiane / p99 | ShortFast, 233 o | référence, 1 200 o | LongFast allégé, 233 o | référence, 1 200 o |
+|---|---:|---:|---:|---:|
+| `t_converge` (s) | 273 / 606 | 77 / 255 | 996 / 3 332 | 601 / 1 507 |
+| octets émis | 192 572 / 245 411 | 183 186 / 224 920 | 52 077 / 56 976 | 98 601 / 110 733 |
+| occupation du canal (%) | 23,6 / 29,1 | sans objet | 15,0 / 16,2 | sans objet |
+| heure de pointe du nœud le plus chargé, % du quota | 38 / 50 | sans objet | 65 / 74 | sans objet |
+
+- En ShortFast, la simulation de 30 min est plus courte que l'heure glissante : l'« heure de
+  pointe » est le temps d'antenne de toute l'exécution.
+- La charge de `meshtastic-shortfast` sur le préréglage LongFast n'atteint aucun accord sur les
+  graines 1 à 10, et trois nœuds sont au quota (essai non versionné : ce scénario avec
+  `preset = "long_fast"`).
+- En LongFast allégé, la réconciliation périodique continue à elle seule d'occuper de l'ordre de
+  15 % du canal après l'accord.
+
+Limites : pertes en rafales reprises de S2, non calibrées sur LoRa ; ni collisions, ni CSMA, ni
+capture ; pas de diffusion (D-206) ; ni accusé ni réémission de Meshtastic, ni routage par prochain
+saut des messages directs, qui réduirait les répétitions ; aucun trafic propre à Meshtastic ; le
+micrologiciel recalcule son quota chaque minute, le simulateur à chaque paquet ; topologie à quatre
+nœuds où presque tous s'entendent.

@@ -4,6 +4,10 @@ pub const MIN_BUDGET_BYTES: usize = 160;
 /// Plus petit plafond de travail : assez pour qu'une plage soit toujours coupée.
 pub const MIN_WORK_UNITS: usize = 256;
 
+/// Plafond de liste par défaut : ce qu'une trame de 1 200 o porte. Il ne borne que les trames plus
+/// grandes.
+const DEFAULT_MAX_LISTED_IDS: usize = 32;
+
 /// Plafond de travail du répondeur par message reçu.
 ///
 /// Une unité est un appel de digest au journal ou un élément lu. Le plafond n'est jamais
@@ -43,6 +47,7 @@ impl Default for WorkLimits {
 pub struct RangeConfig {
     work: WorkLimits,
     max_sessions: usize,
+    max_listed_ids: usize,
     short_fingerprint_up_to: usize,
 }
 
@@ -52,6 +57,7 @@ impl RangeConfig {
         Self {
             work: WorkLimits::DEFAULT,
             max_sessions: 4,
+            max_listed_ids: DEFAULT_MAX_LISTED_IDS,
             short_fingerprint_up_to: 0,
         }
     }
@@ -71,6 +77,15 @@ impl RangeConfig {
         self
     }
 
+    /// Nombre maximal d'identifiants d'une liste que ce nœud écrit, au moins 1 et 32 par défaut.
+    /// Le budget de trame reste une autre borne. Une liste reçue d'un pair plus longue est lue comme
+    /// les autres, et [`send_window`](crate::send_window) n'en dépend pas.
+    #[must_use]
+    pub fn with_max_listed_ids(mut self, max_listed_ids: usize) -> Self {
+        self.max_listed_ids = max_listed_ids.max(1);
+        self
+    }
+
     /// Empreintes de 8 octets au lieu de 16 pour les sessions ouvertes avec un budget d'au
     /// plus `budget_bytes`.
     #[must_use]
@@ -85,6 +100,10 @@ impl RangeConfig {
 
     pub(crate) fn max_sessions(&self) -> usize {
         self.max_sessions
+    }
+
+    pub(crate) fn max_listed_ids(&self) -> usize {
+        self.max_listed_ids
     }
 
     pub(crate) fn short_fingerprint_up_to(&self) -> usize {
