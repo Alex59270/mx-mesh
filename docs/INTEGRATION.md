@@ -787,13 +787,15 @@ restent `enabled: false` par défaut).
   sain est refusé (`RedbOpenError::NotDamaged`) sans être touché, comme un fichier sain qui n'est
   pas à ce nœud. Ne l'appelez pas automatiquement après un échec d'`open`. Ne compilez pas avec
   `panic = "abort"` : `redb` peut paniquer en lisant le fichier abîmé, et la remise à zéro retient
-  cette panique. Le support doit porter des liens physiques : sur FAT ou exFAT, la remise à zéro
-  échoue sans rien remplacer.
+  cette panique. Une panique retenue passe quand même par le crochet de panique de l'hôte : avec
+  le crochet par défaut, son message s'affiche sur `stderr`. Le support doit porter des liens
+  physiques : sur FAT ou exFAT, la remise à zéro échoue sans rien remplacer.
 - **Avertissement après une remise à zéro** : **à chaque démarrage**, lisez la trace avant de
   donner le journal au nœud, transmettez-la à l'opérateur (**joindre un voisin avant d'écrire**),
   puis confirmez. Rien n'est interdit ensuite, mais une révocation non reprise est oubliée jusqu'au
   rattrapage (`docs/LIMITES.md` L-33). Tant que la confirmation n'est pas faite, l'avertissement
-  revient : il peut être vu deux fois, il n'est pas perdu.
+  revient : il peut être vu deux fois, il n'est pas perdu. Une seconde remise à zéro avant la
+  confirmation remplace l'avertissement par le sien ; les deux anciens fichiers restent.
 
   ```rust,ignore
   let mut journal = RedbStore::open(path, theatre, node)?;
@@ -806,7 +808,8 @@ restent `enabled: false` par défaut).
 
 - **Fichiers du journal** : `path`, `path.lock` (verrou) et, le temps d'une création ou d'une
   remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
-  journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ».
+  journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ». Une base `redb` sans
+  aucune table est remplie par `open` de la même façon.
 - **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
   0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
   Non mesuré sur carte SD.

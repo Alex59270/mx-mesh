@@ -2,10 +2,12 @@
 //! signature valide sont reprises.
 
 mod common;
+mod killed;
 
 use std::path::{Path, PathBuf};
 
 use common::{open, try_open, Scratch, NODE};
+use killed::kill;
 use mx_core::{Envelope, Hlc, Operation, Priority, PublicKey, Signature, UnixMillis, VerifiedOp};
 use mx_crypto::{seal, Ed25519Signer};
 use mx_ports::{Inserted, Signer, Store};
@@ -222,10 +224,24 @@ fn a_leftover_of_an_interrupted_reset_does_not_block_the_next_one() {
 /// Refusée : rien n'est conservé ni remplacé.
 fn assert_refused(path: &Path, expected: fn(&RedbOpenError) -> bool) {
     let before = bytes(path);
+    assert_refused_beside(path, expected);
+    assert!(bytes(path) == before, "fichier modifié");
+}
+
+/// Refus d'un journal tenu ouvert.
+fn assert_held_refused(path: &Path, expected: fn(&RedbOpenError) -> bool) {
+    // Sous Windows, le verrou de `redb` interdit de lire un journal ouvert.
+    #[cfg(unix)]
+    let before = bytes(path);
+    assert_refused_beside(path, expected);
+    #[cfg(unix)]
+    assert!(bytes(path) == before, "fichier modifié");
+}
+
+fn assert_refused_beside(path: &Path, expected: fn(&RedbOpenError) -> bool) {
     let refused = reset(path).map(|(_, report)| report);
     assert!(refused.as_ref().is_err_and(expected), "{refused:?}");
     assert!(!refused.expect_err("refus").is_damaged());
-    assert!(bytes(path) == before, "fichier modifié");
     assert!(!preserved(path, 1).exists());
     assert!(!beside(path, ".new").exists());
 }
@@ -244,10 +260,10 @@ fn a_healthy_journal_is_not_reset_and_still_opens() {
 #[test]
 fn a_healthy_journal_left_by_a_killed_process_is_not_reset() {
     let scratch = Scratch::new();
-    let (live, path) = (scratch.path(), scratch.path());
-    let mut store = open(&live);
+    let path = scratch.path();
+    let mut store = open(&path);
     assert_eq!(store.insert(registry(1)), Ok(Inserted::New));
-    std::fs::copy(&live, &path).expect("image");
+    kill(store);
     assert_refused(&path, |e| matches!(e, RedbOpenError::NotDamaged));
     assert!(holds(&open(&path), &registry(1)));
 }
@@ -298,11 +314,11 @@ fn an_open_or_absent_journal_is_not_reset() {
     let scratch = Scratch::new();
     let path = scratch.path();
     let holder = open(&path);
-    assert_refused(&path, |e| matches!(e, RedbOpenError::AlreadyOpen));
+    assert_held_refused(&path, |e| matches!(e, RedbOpenError::AlreadyOpen));
     drop(holder);
 
     let foreign = Database::create(&path).expect("redb");
-    assert_refused(&path, |e| matches!(e, RedbOpenError::AlreadyOpen));
+    assert_held_refused(&path, |e| matches!(e, RedbOpenError::AlreadyOpen));
     drop(foreign);
 
     let absent = scratch.path();
@@ -485,30 +501,40 @@ fn an_unreachable_journal_is_neither_damaged_nor_reset() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let forbidden = scratch.path();
-        std::fs::write(&forbidden, b"abime").expect("fichier");
-        let mode = |mode| {
-            std::fs::set_permissions(&forbidden, std::fs::Permissions::from_mode(mode))
-                .expect("droits");
-        };
-        mode(0);
-        // Sans effet pour l'administrateur.
-        if std::fs::File::open(&forbidden).is_err() {
-            for refused in refusals(&forbidden) {
-                assert!(
-                    matches!(
-                        refused,
-                        RedbOpenError::Io(std::io::ErrorKind::PermissionDenied)
-                    ),
-                    "{refused:?}"
-                );
-                assert!(!refused.is_damaged());
+        // Aucun droit, puis lecture seule.
+        for denied in [0, 0o400] {
+            let forbidden = scratch.path();
+            std::fs::write(&forbidden, b"abime").expect("fichier");
+            let mode = |mode| {
+                std::fs::set_permissions(&forbidden, std::fs::Permissions::from_mode(mode))
+                    .expect("droits");
+            };
+            mode(denied);
+            // Sans effet pour l'administrateur.
+            if std::fs::OpenOptions::new()
+                .write(true)
+                .open(&forbidden)
+                .is_err()
+            {
+                for refused in refusals(&forbidden) {
+                    assert!(
+                        matches!(
+                            refused,
+                            RedbOpenError::Io(std::io::ErrorKind::PermissionDenied)
+                        ),
+                        "{denied:o} : {refused:?}"
+                    );
+                    assert!(!refused.is_damaged());
+                }
+                let kept = std::fs::metadata(&forbidden).expect("état").permissions();
+                assert_eq!(kept.mode() & 0o777, denied);
+                mode(0o600);
+                assert_eq!(bytes(&forbidden), b"abime");
+                assert!(!preserved(&forbidden, 1).exists());
+                assert!(!beside(&forbidden, ".new").exists());
             }
             mode(0o600);
-            assert_eq!(bytes(&forbidden), b"abime");
-            assert!(!preserved(&forbidden, 1).exists());
         }
-        mode(0o600);
     }
 }
 
@@ -531,13 +557,6 @@ fn closing_a_damaged_base_never_stops_the_process() {
     }
 }
 
-/// Le fichier tel qu'un arrêt brutal le laisserait, pris journal ouvert puis remis à sa place.
-fn killed(store: RedbStore, path: &Path) {
-    let image = bytes(path);
-    drop(store);
-    std::fs::write(path, image).expect("image");
-}
-
 #[test]
 fn a_reset_is_repeated_at_every_opening_until_the_host_acknowledges_it() {
     let scratch = Scratch::new();
@@ -547,18 +566,18 @@ fn a_reset_is_repeated_at_every_opening_until_the_host_acknowledges_it() {
     let (store, report) = reset(&path).expect("remise à zéro");
     assert_eq!(report.recovered, 2);
     assert_eq!(store.pending_reset(), Some(&report));
-    killed(store, &path);
+    kill(store);
 
     for _ in 0..3 {
         let store = open(&path);
         assert_eq!(store.pending_reset(), Some(&report));
-        killed(store, &path);
+        kill(store);
     }
 
     let mut store = open(&path);
     assert_eq!(store.acknowledge_reset(), Ok(()));
     assert_eq!(store.pending_reset(), None);
-    killed(store, &path);
+    kill(store);
     for number in 3..6 {
         let mut store = open(&path);
         assert_eq!(store.pending_reset(), None);
@@ -608,8 +627,11 @@ fn acknowledging_without_a_reset_does_nothing() {
     written(&path, &[state(1)]);
     let mut store = open(&path);
     assert_eq!(store.pending_reset(), None);
+    // Sous Windows, le verrou de `redb` interdit de lire un journal ouvert.
+    #[cfg(unix)]
     let before = bytes(&path);
     assert_eq!(store.acknowledge_reset(), Ok(()));
+    #[cfg(unix)]
     assert!(bytes(&path) == before, "écriture sans trace");
     assert!(holds(&store, &state(1)));
 }

@@ -1,12 +1,14 @@
 //! Journal abîmé : refus propre, fichier laissé à l'octet près, et jamais une opération en moins.
 
 mod common;
+mod killed;
 
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use common::{open, try_open, Scratch, NODE};
+use killed::kill;
 use mx_core::{Hlc, Operation, Priority, UnixMillis, VerifiedOp};
 use mx_crypto::{seal, Ed25519Signer};
 use mx_ports::{Inserted, Signer, Store};
@@ -46,18 +48,20 @@ fn mixed(number: u64) -> VerifiedOp {
     mx_crypto::open(seal(&op, &signer).expect("scellement")).expect("ouverture")
 }
 
-/// Image du fichier après `count` insertions rendues `New` : prise journal ouvert, comme après un
-/// processus tué, ou après une fermeture.
+/// Image du fichier après `count` insertions rendues `New`, laissé comme par un processus tué ou
+/// par une fermeture.
 fn image(path: &Path, killed: bool, count: u64) -> (Vec<u8>, Vec<VerifiedOp>) {
     let ops: Vec<_> = (1..=count).map(mixed).collect();
     let mut store = open(path);
     for op in &ops {
         assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
     }
-    let live = killed.then(|| std::fs::read(path).expect("lecture"));
-    drop(store);
-    let bytes = live.unwrap_or_else(|| std::fs::read(path).expect("lecture"));
-    (bytes, ops)
+    if killed {
+        kill(store);
+    } else {
+        drop(store);
+    }
+    (std::fs::read(path).expect("lecture"), ops)
 }
 
 /// Ce qu'ont rencontré les dégâts d'un balayage.
@@ -258,8 +262,24 @@ fn byte_16_of_a_larger_journal_can_be_reset() {
         let mut tally = Tally::default();
         for bit in [8, 16] {
             let what = format!("60 opérations, octet 16 ^ {bit}, tué {killed}");
-            refused_or_complete(&path, &flipped(&image, 16, bit), &ops, &what, &mut tally);
+            let damaged = flipped(&image, 16, bit);
+            std::fs::write(&path, &damaged).expect("écriture");
+            let refused = try_open(&path).map(drop);
+            // Journal tué : la lecture bute sur la fin du fichier. Journal fermé : `redb` compare
+            // d'abord la taille à son en-tête.
+            let cut_short = match &refused {
+                Err(RedbOpenError::Truncated) => killed,
+                Err(RedbOpenError::Redb(error)) => {
+                    !killed
+                        && matches!(&**error, redb::Error::Corrupted(why)
+                            if why.starts_with("File truncated"))
+                }
+                _ => false,
+            };
+            assert!(cut_short, "{what} : {refused:?}");
+            refused_or_complete(&path, &damaged, &ops, &what, &mut tally);
         }
+        tally.show(&format!("octet 16, tué {killed}"));
     }
 }
 

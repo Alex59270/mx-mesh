@@ -861,8 +861,9 @@ dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` ré
 de joindre un voisin, et cet avertissement survit à une coupure jusqu'à sa confirmation par
 l'hôte. **Livré pour le second cas** (`#543`) : `RedbStore::reset`. Il ne reprend
 aucune opération si `redb` n'ouvre pas le fichier, et manque celles situées entre la première et la
-dernière page illisible. Seul un journal **supprimé** repart encore de zéro sans erreur ni
-avertissement, comme un premier démarrage ; un journal de 0 octet est refusé comme abîmé.
+dernière page illisible. Un journal **supprimé** repart encore de zéro sans erreur ni
+avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que
+`open` remplit ; un journal de 0 octet est refusé comme abîmé.
 **Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
 
 ---

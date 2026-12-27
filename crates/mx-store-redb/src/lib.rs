@@ -64,10 +64,11 @@ pub struct RedbStore {
 impl RedbStore {
     /// Ouvre le journal de `node` dans `theatre`, ou le crée si le fichier est absent.
     /// Un fichier présent mais vide (0 octet) est refusé comme abîmé : l'hôte ne doit pas le créer
-    /// d'avance. Les sommes de `redb` sont vérifiées sur tout le fichier, puis chaque ligne est
-    /// contrôlée par sa somme et décodée. Seules les signatures des opérations de la cellule `_mx`
-    /// sont revérifiées. Un journal refusé à la lecture garde ses octets : rien n'y est écrit
-    /// avant qu'il soit accepté. Un fichier `<path>.lock` est créé à côté.
+    /// d'avance. Une base `redb` sans aucune table est remplie comme un journal neuf : elle repart
+    /// de zéro, sans erreur. Les sommes de `redb` sont vérifiées sur tout le fichier, puis chaque
+    /// ligne est contrôlée par sa somme et décodée. Seules les signatures des opérations de la
+    /// cellule `_mx` sont revérifiées. Un journal refusé à la lecture garde ses octets : rien n'y
+    /// est écrit avant qu'il soit accepté. Un fichier `<path>.lock` est créé à côté.
     ///
     /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
     /// une ligne abîmée, pas une modification volontaire : qui écrit le fichier peut la
@@ -156,6 +157,9 @@ impl RedbStore {
     ///
     /// Ne confirmez qu'une fois l'avertissement transmis : il peut ainsi être vu deux fois, si
     /// une coupure survient entre les deux, mais il n'est pas perdu.
+    ///
+    /// Une seconde remise à zéro avant la confirmation remplace l'avertissement par le sien ; les
+    /// deux anciens fichiers restent.
     ///
     /// # Errors
     ///
@@ -302,12 +306,22 @@ fn blank_beside(
 
 /// Met `new` à la place de `path`, avec les droits du fichier remplacé.
 fn install(new: &Path, path: &Path) -> Result<(), RedbOpenError> {
-    if let Ok(replaced) = fs::metadata(path) {
-        fs::set_permissions(new, replaced.permissions()).map_err(files::io_error)?;
-    }
-    File::open(new)
-        .and_then(|file| file.sync_all())
+    let permissions = match fs::metadata(path) {
+        Ok(replaced) => Some(replaced.permissions()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(files::io_error(error)),
+    };
+    // Ouvert en écriture, que Windows exige pour forcer un fichier, et avant de poser des droits
+    // qui peuvent l'interdire.
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(new)
         .map_err(files::io_error)?;
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions).map_err(files::io_error)?;
+    }
+    file.sync_all().map_err(files::io_error)?;
+    drop(file);
     fs::rename(new, path).map_err(files::io_error)?;
     files::sync_parent(path)
 }
@@ -634,6 +648,51 @@ mod tests {
         }
     }
 
+    /// Dossier à soi qui porte le fichier neuf à mettre en place.
+    #[cfg(unix)]
+    fn to_install(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let directory =
+            std::env::temp_dir().join(format!("mx-install-{name}-{}", std::process::id()));
+        fs::create_dir_all(&directory).expect("dossier");
+        let (new, path) = (directory.join("neuf"), directory.join("journal"));
+        fs::write(&new, b"neuf").expect("fichier neuf");
+        (directory, new, path)
+    }
+
+    /// Les droits copiés ne doivent pas interdire d'ouvrir le fichier neuf en écriture.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_file_is_replaced_and_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (directory, new, path) = to_install("droits");
+        fs::write(&path, b"ancien").expect("ancien fichier");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).expect("droits");
+        // Droits sans effet pour ce compte (administrateur).
+        if fs::OpenOptions::new().write(true).open(&path).is_err() {
+            install(&new, &path).expect("mise en place");
+            assert_eq!(fs::read(&path).expect("lecture"), b"neuf");
+            let mode = fs::metadata(&path).expect("état").permissions().mode();
+            assert_eq!(mode & 0o777, 0o400);
+        }
+        fs::remove_dir_all(directory).expect("retrait");
+    }
+
+    /// Une boucle de liens : les droits ne se lisent pas, alors que le renommage passerait.
+    #[cfg(unix)]
+    #[test]
+    fn permissions_that_cannot_be_read_stop_the_replacement() {
+        let (directory, new, path) = to_install("illisibles");
+        std::os::unix::fs::symlink(&path, &path).expect("lien");
+
+        let refused = install(&new, &path);
+
+        assert!(matches!(refused, Err(RedbOpenError::Io(_))), "{refused:?}");
+        assert!(fs::read_link(&path).is_ok(), "rien de remplacé");
+        assert_eq!(fs::read(&new).expect("lecture"), b"neuf");
+        fs::remove_dir_all(directory).expect("retrait");
+    }
+
     /// Octets que le support porte, comme un processus tué les laisserait.
     fn bytes(disk: &InMemoryBackend) -> Vec<u8> {
         let length = usize::try_from(disk.len().expect("taille")).expect("taille");
@@ -689,6 +748,7 @@ mod tests {
                 "{allowed} : {pending:?}"
             );
             drop(reopened);
+            fs::remove_file(files::beside(&path, ".lock")).expect("retrait");
             fs::remove_file(path).expect("retrait");
         }
     }
