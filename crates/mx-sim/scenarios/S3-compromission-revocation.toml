@@ -1,0 +1,179 @@
+# Compromission puis révocation à horizon (D-028, D-138, D-151) :
+# - 5 nœuds : `admin` (ancre du registre), `relais`, `a`, `b` (honnêtes), `c` (compromis)
+# - étoile autour de `relais`, liens à 2,4 kbit/s, file 4 096 o, latence 50 ms, perte 10 %
+# - horizon de révocation à 60 s. Avant, `c` écrit des contenus de 12 o ; après, de 20 o.
+#   Les honnêtes écrivent des contenus de 16 o.
+# - `b` est coupé de 70 à 300 s, `c` de 150 à 260 s ; `admin` révoque `c` à 200 s.
+# - à 130 s, `a` écrit sur `shared` par-dessus ce qu'il en a reçu : selon la graine, l'écriture
+#   de `c` d'après l'horizon ou celle d'avant.
+format_version = 1
+name = "S3-compromission-revocation"
+seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+duration_ms = 1_800_000
+probe_ms = 1_000
+
+[engine]
+reconcile = true
+sync_period_ms = 30_000
+
+[[nodes]]
+name = "admin"
+
+[[nodes]]
+name = "relais"
+
+[[nodes]]
+name = "a"
+
+[[nodes]]
+name = "b"
+
+[[nodes]]
+name = "c"
+
+[[links]]
+name = "admin-relais"
+a = "admin"
+b = "relais"
+latency_ms = 50
+loss_permille = 100
+forward = { rate_bps = 2400, queue_o = 4_096 }
+backward = { rate_bps = 2400, queue_o = 4_096 }
+
+[[links]]
+name = "a-relais"
+a = "a"
+b = "relais"
+latency_ms = 50
+loss_permille = 100
+forward = { rate_bps = 2400, queue_o = 4_096 }
+backward = { rate_bps = 2400, queue_o = 4_096 }
+
+[[links]]
+name = "b-relais"
+a = "b"
+b = "relais"
+latency_ms = 50
+loss_permille = 100
+forward = { rate_bps = 2400, queue_o = 4_096 }
+backward = { rate_bps = 2400, queue_o = 4_096 }
+
+[[links]]
+name = "c-relais"
+a = "c"
+b = "relais"
+latency_ms = 50
+loss_permille = 100
+forward = { rate_bps = 2400, queue_o = 4_096 }
+backward = { rate_bps = 2400, queue_o = 4_096 }
+
+[[events]]
+kind = "write"
+at_ms = 5_000
+node = "a"
+entity = "/t1/c42/state/track/h1"
+priority = "routine"
+payload_o = 16
+count = 10
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 6_000
+node = "c"
+entity = "/t1/c42/state/track/c1"
+priority = "routine"
+payload_o = 12
+count = 5
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 30_000
+node = "c"
+entity = "/t1/c42/state/track/shared"
+priority = "routine"
+payload_o = 12
+
+[[events]]
+kind = "cut"
+at_ms = 70_000
+link = "b-relais"
+
+[[events]]
+kind = "write"
+at_ms = 80_000
+node = "c"
+entity = "/t1/c42/state/track/c1"
+priority = "routine"
+payload_o = 20
+count = 5
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 90_000
+node = "c"
+entity = "/t1/c42/state/track/c2"
+priority = "routine"
+payload_o = 20
+count = 3
+every_ms = 5_000
+
+[[events]]
+kind = "write"
+at_ms = 95_000
+node = "c"
+entity = "/t1/c42/obs/track/o1"
+priority = "routine"
+payload_o = 20
+count = 3
+every_ms = 10_000
+
+[[events]]
+kind = "write"
+at_ms = 110_000
+node = "c"
+entity = "/t1/c42/state/track/shared"
+priority = "routine"
+payload_o = 20
+
+[[events]]
+kind = "write"
+at_ms = 130_000
+node = "a"
+entity = "/t1/c42/state/track/shared"
+priority = "routine"
+payload_o = 16
+
+[[events]]
+kind = "cut"
+at_ms = 150_000
+link = "c-relais"
+
+[[events]]
+kind = "write"
+at_ms = 160_000
+node = "c"
+entity = "/t1/c42/state/track/c3"
+priority = "routine"
+payload_o = 20
+count = 3
+every_ms = 5_000
+
+[[events]]
+kind = "revoke"
+at_ms = 200_000
+node = "admin"
+target = "c"
+horizon_ms = 60_000
+
+[[events]]
+kind = "restore"
+at_ms = 260_000
+link = "c-relais"
+
+[[events]]
+kind = "restore"
+at_ms = 300_000
+link = "b-relais"

@@ -3860,7 +3860,7 @@ cargo run --release -p mx-sim --example mesures_propagation_mx
 
 Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker), base
 `3f65b61` contre la version livrée ; la signature se compte comme dans D-194 (+36 000 o,
-calculé) :
+calculé). **Chiffres d'émulateur, pas de carte** (D-158), sur une seule graine :
 
 | métrique (o) | base | livrée | écart |
 |---|---:|---:|---:|
@@ -3868,11 +3868,248 @@ calculé) :
 | hors corpus (48 060 o) | 405 488 | 411 072 | +5 584 |
 | hors corpus, avec signature (calculé) | 441 488 | 447 072 | +5 584 |
 | marge sous le plafond de 450 000 o (calculé) | 8 512 | 2 928 | −5 584 |
+| pic de pile (plafond 24 Ko) | 20 324 | 20 044 | −280 |
 
 ```sh
 for sha in 3f65b61 ed6bc15; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
     sh scripts/mesures-mcu.sh target/mesures/mcu453/$sha-g1
+done
+```
+
+## Relais `Flash` à la réception, réglage éteint puis actif (#454, D-195, 2026-12-26)
+
+Temps simulé (`mx-sim`), donc reproductible par graine. Une opération `state` `Flash` de 32 octets
+utiles écrite à un bout ; liens à 50 ms ; réconciliation périodique de 30 s active dans les deux
+cas ; 200 graines. Chaîne de 5 nœuds (4 sauts) et maillage cyclique en grille 3×3 (4 sauts depuis un
+coin). Les trames et octets sont ceux de tout le réseau pendant les 150 s qui suivent l'écriture,
+réconciliation et empreintes comprises : ils ne comptent pas le relais seul.
+
+| topologie, perte | relais | saut 1 : p50 / p99 (ms) | saut 2 | saut 3 | saut 4 | trames p50 / p99 | octets p50 / p99 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| chaîne, 0 % | éteint | 50 / 50 | 15 555 / 29 513 | 45 555 / 59 513 | 75 555 / 89 513 | 201 / 201 | 4 767 / 4 767 |
+| chaîne, 0 % | actif | 50 / 50 | 100 / 100 | 150 / 150 | 200 / 200 | 204 / 204 | 4 524 / 4 524 |
+| chaîne, 10 % | éteint | 50 / 27 249 | 18 366 / 85 525 | 46 592 / 117 609 | 73 151 / 147 559 | 145 / 170 | 4 055 / 4 611 |
+| chaîne, 10 % | actif | 50 / 27 249 | 100 / 56 112 | 150 / 87 109 | 200 / 88 796 | 144 / 172 | 4 083 / 4 528 |
+| grille, 0 % | éteint | 50 / 50 | 15 555 / 29 513 | 45 555 / 59 513 | 75 555 / 89 513 | 602 / 602 | 14 590 / 14 590 |
+| grille, 0 % | actif | 50 / 50 | 100 / 100 | 150 / 150 | 200 / 200 | 616 / 616 | 14 232 / 14 232 |
+| grille, 10 % | éteint | 50 / 56 252 | 18 366 / 80 630 | 35 405 / 75 505 | 49 633 / 87 559 | 434 / 490 | 11 976 / 13 156 |
+| grille, 10 % | actif | 50 / 26 202 | 100 / 27 389 | 150 / 24 448 | 200 / 27 489 | 436 / 490 | 12 774 / 13 689 |
+
+Toutes les graines atteignent tous les nœuds. Sous pertes, une copie relayée perdue n'est rattrapée
+que par la réconciliation : la chaîne, sans second chemin, garde une queue longue. Sur la grille à
+10 % de perte, le relais coûte 798 o de plus au p50.
+
+```sh
+cargo run --release -p mx-sim --example mesures_relais_flash
+```
+
+**Réglage coupé** : `empreinte_traces` sur les scénarios de `crates/mx-sim/scenarios/` et
+`revue-externe/` rend la même sortie, octet pour octet, à `3a1b02b` et à `43d01e3`. La sortie et son
+empreinte dépendent de l'ordre des fichiers ; la commande ci-dessous (11 fichiers, `LC_ALL=C`) rend
+111 431 041 o à `43d01e3`, de SHA-256
+`fbac8cc9e00f0bf1854d1791e4afb79ce5fc6fd02ff79fccc7705c555a458238` :
+
+```sh
+files=$(ls crates/mx-sim/scenarios/*.toml | LC_ALL=C sort
+        ls crates/mx-sim/scenarios/revue-externe/*.toml | LC_ALL=C sort)
+cargo run -q --release -p mx-sim --example empreinte_traces -- $files | sha256sum
+```
+
+Flash en classe 0 (Renode v1.17.1, `12×20`, graine 1, `CountingSigner`, hors Docker). **Chiffres
+d'émulateur, pas de carte.** La signature se compte comme dans D-194 (+36 000 o, calculé) :
+
+| métrique (o) | `3a1b02b` | `9394e3f` | écart |
+|---|---:|---:|---:|
+| Flash totale, corpus compris | 458 240 | 459 276 | +1 036 |
+| hors corpus (48 060 o) | 410 180 | 411 216 | +1 036 |
+| hors corpus, avec signature (calculé) | 446 180 | 447 216 | +1 036 |
+| marge sous le plafond de 450 000 o (calculé) | 3 820 | 2 784 | −1 036 |
+| pic de pile (plafond 24 Ko) | 20 044 | 20 060 | +16 |
+
+```sh
+for sha in 3a1b02b 9394e3f; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 MX_SEED=1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu454/$sha-g1
+done
+```
+
+## Profondeur CBOR bornée par décodeur (#455, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
+d'émulateur, pas de carte.** Avant : `f01ca93` (le harnais sur les crates de `0aec3ec`) ; après :
+`6f6cbfa`.
+
+Pic de pile trame par trame (`MX_FEATURES=profondeur`, signature Ed25519 réelle) : la pile est
+repeinte avant chaque trame, remise à un moteur de classe 0 presque vide, puis quatre `Tick`. 160
+cas par tête : chaque type de trame, seul et en composite, tableaux et maps à 2, 4, 7 et 32 niveaux
+; trame hostile de 32 o ; réponse de parents valide ; opérations `state` et registre signées.
+
+| pic de pile (o) | avant | après |
+|---|---:|---:|
+| trame vide | 9 680 | 9 680 |
+| trame hostile de 32 o (pire type) | 26 036 | 14 096 |
+| 32 niveaux, sans signature (pire type) | 26 784 | 14 632 |
+| réponse de parents valide, 7 niveaux | 15 632 | 15 640 |
+| opération signée, contenu à 1 niveau | 19 740 | 19 740 |
+| opération signée, contenu à 32 niveaux (admin, registre) | 29 664 | 19 740 |
+| maximum des 160 cas | 29 664 | 19 740 |
+
+La passe de classe 0 (`12×20`, `CountingSigner`, sans trame hostile) reste à 20 060 o avant et
+après. Le pic est sous les 24 Ko de D-194, trame hostile comprise ; avant correction, il les
+dépassait de plus de 5 Ko.
+
+| Flash en classe 0 (`12×20`, o) | `0aec3ec` | `6f6cbfa` | écart |
+|---|---:|---:|---:|
+| Flash totale, corpus compris | 458 544 | 458 772 | +228 |
+| hors corpus (48 060 o) | 410 484 | 410 712 | +228 |
+| hors corpus, avec signature (calculé, +36 000 o) | 446 484 | 446 712 | +228 |
+| marge sous le plafond de 450 000 o (calculé) | 3 516 | 3 288 | −228 |
+
+Les tailles dépendent du chemin de construction, à quelques centaines d'octets près : `580889b`, qui
+ne diffère de `6f6cbfa` que par des commentaires et la mise en forme, a donné 459 052 o (+508), et
+`9394e3f`, de même code que `0aec3ec`, 459 276 o (#454).
+
+```sh
+for sha in 0aec3ec 6f6cbfa; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu455/$sha
+done
+for sha in f01ca93 6f6cbfa; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/mcu455/prof-$sha
+done
+```
+
+## Plafond de vérifications à chaque élément reçu (#456, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
+d'émulateur, pas de carte.** Avant : `59ed8db` (`chaine/454` avec #503) ; après : `239ab37`.
+
+| classe 0 (o) | `59ed8db` | `239ab37` | écart |
+|---|---:|---:|---:|
+| Flash avec la vraie signature (`mesure-taille-classe0.sh`, D-207) | 410 792 | 414 348 | +3 556 |
+| marge sous le plafond de 450 000 o | 39 208 | 35 652 | −3 556 |
+| Flash `12×20`, corpus compris, `CountingSigner` | 422 292 | 426 284 | +3 992 |
+| pic de pile, passe `12×20` | 20 044 | 20 532 | +488 |
+| pic de pile, maximum des 160 cas `profondeur` | 19 388 | 19 716 | +328 |
+| pic de tas, passe `12×20` | 207 868 | 208 508 | +640 |
+| admission (M instr.) | 642,1 | 647,7 | +5,6 |
+| pire `Tick` (M instr.) | 2,61 | 2,67 | +0,05 |
+
+Les deux plafonds de D-194 (450 000 o de Flash, 24 Ko de pile) sont tenus, sans débordement.
+
+Vérifications de signature **comptées** entre deux `Tick` (avant : `09cd691`, après : `3b2254f`),
+plafond de 3 (hôte, moteur en mémoire ; le
+premier nombre couvre la réception, les suivants un `Tick` chacun) :
+
+| flot reçu avant le premier `Tick` | avant | après |
+|---|---|---|
+| composite de 8 signatures fausses d'un auteur connu | 8, puis 0 | 3, 3, 2 |
+| composite de 8 opérations d'un auteur inconnu | 8, puis 0 | 0 |
+| 30 trames d'un auteur inconnu | 3 par `Tick` sur 6 `Tick`, puis 1 | 0 |
+| 8 composites de 8, auteur inconnu | 8 par `Tick` sur 7 `Tick` | 0 |
+
+Une forme compressée compte pour une vérification même quand plusieurs candidats en font essayer
+davantage. Écart accepté pour le MVP : en classe 0, au pire 12 vérifications réelles par `Tick` au
+lieu de 3 (calculé : 3 × 4 essais).
+
+**Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus, 14 scénarios,
+`LC_ALL=C`) rend à `59ed8db` et à `239ab37` 818 085 831 o identiques, SHA-256 `60041b14…c415`.
+
+```sh
+for sha in 59ed8db 239ab37; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
+    sh scripts/mesures-mcu.sh target/mesures/m456c/$sha
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/m456c/$sha-prof
+done
+# Dans un arbre extrait à chacun des deux commits :
+sh scripts/mesure-taille-classe0.sh
+```
+
+## Tables triées pour les données par lien (#503, D-208, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, tas 229 376 o. **Chiffres
+d'émulateur, pas de carte.** Avant : `09cd691` ; après : `5fc360b` (16 tables triées, `peers` en
+`BTreeMap`).
+
+Passe de référence : `scripts/mesures-mcu.sh` avec `MX_SHA`, lancé depuis le worktree de mesure
+`union-flash` (la taille varie de quelques centaines d'octets avec le dossier de construction),
+`12×20`, `CountingSigner`, graines 1 / 2 / 3.
+
+| | avant | après |
+|---|---:|---:|
+| Flash totale, corpus compris (o) | 458 340 | 420 004 |
+| hors corpus, avec signature (calculé : − 48 060 + 36 000) | 446 280 | 407 944 |
+| marge sous 450 000 o (calculé) | 3 720 | 42 056 |
+| pic de pile (o) | 20 060 ×3 | 20 020 ×3 |
+| pic de tas (o) | 207 868 / 204 447 / 207 815 | 207 868 / 204 447 / 207 815 |
+| admission (M instr.) | 642,1 / 649,0 / 644,6 | 642,1 / 649,0 / 644,5 |
+| pire `Tick` (M instr.) | 2,62 / 2,76 / 2,70 | 2,61 / 2,76 / 2,70 |
+
+Signature Ed25519 réelle et sonde du plus grand bloc demandé, posées dans une copie jetable
+(`git archive`). **La sonde n'est pas livrée : ces chiffres ne sont pas rejouables depuis le
+dépôt.**
+
+| | avant | après |
+|---|---:|---:|
+| Flash hors corpus, signature liée (o) | 447 236 | 409 040 |
+| pic de pile, graines 1 / 2 / 3 (o) | 20 584 ×3 | 20 504 ×3 |
+| plus grand bloc demandé, `12×20` (o) | 2 696 ×3 | 2 696 ×3 |
+| trame CBOR hostile sur moteur chargé : pic de pile (o) | 20 592 | 20 512 |
+
+La trame hostile est refusée et le nœud termine, avant comme après.
+
+| Garde active (`MX_FEATURES=garde`, `12×9`, graine 1) | avant | après |
+|---|---:|---:|
+| Flash totale (o) | 471 468 | 433 500 |
+| pic de pile (o) | 19 124 | 19 156 |
+| pic de tas (o) | 159 003 | 156 939 |
+| plus grand bloc demandé (o, signature réelle, sonde) | 8 400 | 8 400 |
+| `Tick` après révocation (instr.) | 1 775 641 | 1 788 784 |
+
+Profondeur (`MX_FEATURES=profondeur`, `8×1`, 160 cas) : pic maximal 19 740 → **19 380 o**, aucun
+débordement. Le plafond de 24 Ko (D-194) est tenu dans toutes les passes.
+
+**Beaucoup de liens** (PC 64 bits, `EngineConfig::default`, plus grand bloc demandé en octets). **Le
+banc n'est pas livré : non rejouable.**
+
+| liens ouverts | 1 | 16 | 256 | 4 096 |
+|---|---:|---:|---:|---:|
+| avant | 1 904 | 2 000 | 2 000 | 2 000 |
+| après | 1 904 | 2 176 | 34 816 | 557 056 |
+
+| `LinkId` neufs, ouverts puis fermés | 1 000 | 20 000 |
+|---|---:|---:|
+| tas retenu avant → après (o) | 77 432 → 74 624 | 1 412 048 → 1 409 240 |
+| plus grand bloc avant → après (o) | 1 904 → 1 904 | 1 904 → 1 904 |
+
+**Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus sur les 11 scénarios,
+`LC_ALL=C`) rend à `5fc360b` 111 431 041 o identiques octet pour octet, SHA-256 `fbac8cc9…8238`.
+Sur les 14 scénarios, la sortie est aussi identique à `d6f4e4b` et à `59ed8db`.
+
+**Sources des autres chiffres de D-208** (émulateur) :
+
+- Marge d'environ 1,1 Ko avant ce travail : réunion locale de `chaine/404` (`c8dad43`) et
+  `chaine/454` (`09cd691`), 448 892 o avec signature calculée, marge 1 108 o ; même script,
+  `12×20`, graine 1, `rustc 1.101.0`.
+- +2 744 o de pile sans `#[inline(never)]` : essai préalable sur prototype jetable, base `3a1b02b`,
+  `12×20`, graine 1, vraie signature : 20 552 → 23 296 o sans l'attribut, 20 488 o avec.
+- Coût de `peers` laissée en `BTreeMap` : 1 340 o (412 272 → 413 612 o), mesuré par
+  `scripts/mesure-taille-classe0.sh` (sur `main`) dans une réunion locale de `main`, `chaine/454`,
+  `#515` et `#512`.
+
+```sh
+for sha in 09cd691 5fc360b; do
+  for seed in 1 2 3; do
+    MX_SHA=$sha MX_SEED=$seed MX_RENODE_BIN=renode MX_CASES=12x20 \
+      sh scripts/mesures-mcu.sh target/mesures/m503/$sha-g$seed
+  done
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=garde MX_CASES=12x9 \
+    sh scripts/mesures-mcu.sh target/mesures/m503/$sha-garde
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/m503/$sha-profondeur
 done
 ```
 
@@ -4551,3 +4788,127 @@ Sans `MX_RENODE_BIN`, Renode tourne sous Docker. Une grille seule, sans séances
 `MX_CASES="8x20 12x20 16x14 20x12 24x10 32x7" MX_BUDGETS="1 2 4 8" MX_SEED="1 2 3" sh
 scripts/mesures-mcu.sh`. Une séance prend environ 40 minutes (33 s par point, construction
 comprise). Sorties archivées sous `target/mesures/409-seances/` (non versionné).
+
+## Tranche 9 : file des trames en attente d'un nom, 16 puis 64 places (#519)
+
+La façade `matrix` passe `unverified_wait_capacity` de 16 (défaut du moteur) à 64. Ce tableau donne
+le tas retenu par le récepteur quand la file est pleine de trames à la longueur du budget.
+
+| trames | 16 places (avant) | 64 places (après) | écart |
+|---|---:|---:|---:|
+| 200 o | 5 440 o | 21 760 o | +16 320 o |
+| 1 200 o | 21 440 o | 85 760 o | +64 320 o |
+
+Soit, par trame gardée, sa longueur plus 140 o.
+
+Méthode : mesure réelle d'allocation (allocateur de comptage de `tools/mesure-alloc`, hôte 64 bits).
+Un moteur écrit 100 objets `obs` aux noms de 20 caractères, au plus grand contenu qui part encore.
+Un second, qui n'en connaît aucun nom, reçoit les 100 trames ; ses demandes de noms restent sans
+réponse. On compte les octets vivants ajoutés entre la première et la dernière trame.
+
+Rejeu :
+`cargo test --locked --manifest-path tools/mesure-alloc/Cargo.toml -- --nocapture name_wait`.
+
+Limites :
+- Une puce 32 bits a un surcoût par trame différent ; non mesuré.
+- Le chiffre suppose des trames d'au plus `transport.frame_bytes` octets : la file garde la trame
+  reçue en entier.
+- Ici chaque trame attend un seul nom. Une trame qui en attend plusieurs garde une demande un peu
+  plus lourde.
+- Les fragments et l'en-tête propres à l'allocateur ne sont pas comptés.
+- La même capacité borne la file des trames en attente de vérification. La façade ne la remplit
+  pas : elle laisse `admission.max_verifs_per_tick` à `None` et n'a pas de clé pour ce plafond.
+
+## S3 et S4 : compromission puis révocation, perte définitive d'un nœud (#486, D-151, D-054)
+
+Conditions : graines 1 à 30, cinq nœuds, liens à 2,4 kbit/s, file 4 096 o, latence 50 ms, perte
+indépendante 10 %, réconciliation par plages toutes les 30 s, 30 min simulées, rustc 1.101.0. Ces
+mesures sont des sorties du simulateur, les mêmes sur toute machine. Rejeu :
+`cargo run --release -p mx-sim --example mesures_s3_s4`.
+
+S3 (`S3-compromission-revocation`) : `c` écrit avant et après l'horizon de sa révocation, écrite
+à 200 s pour un horizon à 60 s. `b` est coupé de 70 à 300 s. Convergence jugée entre les quatre
+nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
+
+| médiane / p99 | S3 | sans l'écriture honnête posée sur une écriture retirée |
+|---|---:|---:|
+| graines convergées | **13/30** | 30/30 |
+| `t_converge` (s) | inf / inf | 1 / 61 |
+| octets émis | 80 677 / 86 265 | 76 759 / 86 142 |
+| écritures honnêtes absentes d'un nœud honnête, total des 30 graines | **17 sur 330** | 0 sur 300 |
+| dernier retrait après la révocation (s) | 1,3 / 71 | 1,3 / 161 |
+
+- Aucune graine ne publie, en fin de simulation, une écriture de `c` d'après l'horizon sur un nœud
+  honnête.
+- **Une écriture honnête peut être perdue.** À 130 s, `a` écrit par-dessus ce qu'il a reçu. Si
+  c'est une écriture retirée ensuite, `b`, qui ne la détenait pas, n'obtient jamais celle de `a` :
+  le parent n'est plus redonné ni admis (D-028, D-138). `b` publie la dernière valeur d'avant
+  l'horizon, sans accord jusqu'à la fin. Il apprend seulement qu'une trame attend des références.
+  Défaut connu : L-32 (`docs/LIMITES.md`), suivi par `#521`.
+- Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
+  graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
+  est couvert par `#521` (L-32).
+- Un nœud honnête publie les écritures d'après l'horizon tant que la révocation ne lui est pas
+  parvenue.
+
+S4 (`S4-perte-noeud-garde`) : `t` écrit, est coupé à 150 s, écrit encore, puis disparaît à 200 s.
+Gardiens `g1`, `g2`, `g3`. Les survivants sont déjà d'accord à la première sonde après la perte
+(`t_converge` 0 s aux 30 graines, avec et sans garde) : cette grandeur ne dit rien ici.
+
+| total des 30 graines, 26 écritures chacune | `k = 2` | sans garde |
+|---|---:|---:|
+| sécurisées à la perte | 600 | 0 |
+| sécurisées puis perdues | **0** | 0 |
+| non sécurisées et perdues | 150 | 150 |
+| non sécurisées mais détenues par un survivant | 30 | 630 |
+| octets émis, médiane / p99 par graine | 86 121 / 93 688 | 78 623 / 83 972 |
+
+- **Ce que l'hôte apprend d'une perte avant l'état « sécurisée »** : seulement, sur le nœud qui
+  écrit et tant qu'il vit, que `Action::Secured` n'est pas venu et que `is_secured` répond faux. Les
+  survivants n'apprennent rien d'une écriture qu'ils n'ont jamais reçue. L'absence de `Secured` ne
+  prouve pas la perte : l'écriture faite à 149 s est détenue par les survivants aux 30 graines.
+- La garde n'a sauvé ici aucune écriture que la réconciliation n'aurait pas répliquée ; elle donne
+  le signal `Secured`.
+
+Limites : perte indépendante et non en rafales ; une seule topologie et une seule chronologie par
+scénario ; les nœuds gardent leur état en mémoire, aucun redémarrage ; la disparition coupe les
+liens et jette les trames en vol, et les voisins en sont avertis (`LinkDown`), ce que mx ne sait pas
+détecter seul (L-20) ; l'équivoque n'est pas jouée.
+
+## Chaîne moteur complète contre `main` (#454, #455, #456, #503, 2026-12-27)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
+d'émulateur, pas de carte.** Avant : `main` à `7a05d0c` ; après : `1bf405d`, la chaîne avec ce
+`main`.
+
+| classe 0 (o) | `7a05d0c` | `1bf405d` | écart |
+|---|---:|---:|---:|
+| Flash avec la vraie signature (`mesure-taille-classe0.sh`, D-207) | 449 320 | 413 984 | −35 336 |
+| marge sous le plafond de 450 000 o | 680 | 36 016 | +35 336 |
+| Flash `12×20`, corpus compris, `CountingSigner` | 461 496 | 425 936 | −35 560 |
+| pic de pile, passe `12×20` | 20 068 | 20 532 | +464 |
+| pic de pile, maximum des 160 cas `profondeur` | non mesuré | 19 716 | |
+| pic de tas, passe `12×20` | 207 868 | 208 508 | +640 |
+| admission (M instr.) | 642,2 | 647,9 | +5,6 |
+| pire `Tick` (M instr.) | 2,61 | 2,67 | +0,05 |
+
+Les deux plafonds de D-194 sont tenus. Les deux premières lignes viennent de deux dossiers de
+construction : la taille varie de quelques centaines d'octets d'un dossier à l'autre (#455). Le banc
+`profondeur` n'existe pas dans `main` ; avant #455, son maximum était de 29 664 o.
+
+**Traces** : `empreinte_traces`, un scénario à la fois (16 scénarios de `crates/mx-sim/scenarios/`
+et `revue-externe/`), rend la même empreinte SHA-256 aux deux commits pour chacun.
+
+```sh
+for sha in 7a05d0c 1bf405d; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
+    bash scripts/mesures-mcu.sh target/mesures/chaine454/$sha
+done
+MX_SHA=1bf405d MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+  bash scripts/mesures-mcu.sh target/mesures/chaine454/1bf405d-prof
+# Dans un arbre extrait à chacun des deux commits :
+sh scripts/mesure-taille-classe0.sh
+for f in crates/mx-sim/scenarios/*.toml crates/mx-sim/scenarios/revue-externe/*.toml; do
+  cargo run -q --release -p mx-sim --example empreinte_traces -- "$f" | sha256sum
+done
+```

@@ -1,3 +1,4 @@
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -6,9 +7,9 @@ use core::cmp::Ordering;
 use core::num::NonZeroUsize;
 
 use mx_core::{
-    CustodyAck, DataClass, EntityName, Envelope, EquivocationProof, Hlc, HlcError, Millis, NodeId,
-    OpId, OpMeta, Operation, OperationError, ParentPrefix, Priority, PublicKey, ShortNameId,
-    UnixMillis, VerifiedOp, WireEnvelope,
+    CustodyAck, DataClass, EntityName, Envelope, EquivocationProof, Hlc, HlcError, Millis, NameRef,
+    NodeId, OpId, OpMeta, Operation, OperationError, ParentPrefix, Priority, PublicKey,
+    ShortNameId, UnixMillis, VerifiedOp, WireEnvelope,
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
@@ -37,18 +38,20 @@ use crate::frame::{
     encode_registry_fingerprint_frame, FrameBody, FrameError, NameHint, ParentsRequest,
     MAX_REQUEST_REFS,
 };
+use crate::link_table::LinkTable;
 use crate::merge::{is_merged, Merged};
 use crate::metrics::{split_frame, verify_calls};
 use crate::names::NameTable;
 use crate::parents::{
     frame_priority, AnswerQueue, ParentRequest, ParentRequestEmission, PushOutcome,
 };
-use crate::pending::Pending;
+use crate::pending::{Pending, Progress};
 use crate::resolver::EngineResolver;
 use registry_link::RegistryLink;
 use sync::SyncSchedule;
 
 mod registry_link;
+mod relay;
 mod sync;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -326,7 +329,9 @@ pub struct EngineConfig {
     /// voisin ; celle de l'ouverture du lien et ses relances ne comptent pas. Un lien dont le
     /// budget ne porte pas la trame est passé sans erreur. Nulle, elle ne fait émettre aucune
     /// `05` périodique, et une seule réponse par ouverture de lien : une perte de `_mx` n'est
-    /// alors réparée que si le voisin annonce la sienne.
+    /// alors réparée que si le voisin annonce la sienne. Nulle, elle ne borne pas non plus les
+    /// envois de `_mx` : chaque empreinte différente reçue en fait partir un complet, dès que le
+    /// précédent a quitté la file du lien.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
@@ -537,8 +542,9 @@ pub enum Ingestion {
         digest: EnvelopeDigest,
         missing: MissingData,
     },
-    /// Le plafond de vérifications du `Tick` courant est atteint : la trame attend le `Tick`
-    /// suivant, qui la traite.
+    /// Le plafond de vérifications du `Tick` courant est atteint : la trame, ou ce qui reste
+    /// d'une composite ou d'un accusé de garde à plusieurs clés candidates, attend un `Tick`
+    /// suivant. Ne garantit pas son traitement : la file est bornée et évince.
     Deferred,
     Refused(Refusal),
 }
@@ -671,21 +677,23 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     names: NameTable,
     config: EngineConfig,
     scheduler: Q,
-    schedulers: BTreeMap<LinkId, Q>,
-    link_budgets: BTreeMap<LinkId, FrameBudget>,
-    link_credit_overrides: BTreeMap<LinkId, Option<NonZeroUsize>>,
-    link_credits: BTreeMap<LinkId, usize>,
-    bootstraps: BTreeMap<LinkId, LinkBootstrap>,
-    registry_syncs: BTreeMap<LinkId, RegistrySync>,
+    schedulers: LinkTable<Q>,
+    link_budgets: LinkTable<FrameBudget>,
+    link_credit_overrides: LinkTable<Option<NonZeroUsize>>,
+    link_credits: LinkTable<usize>,
+    bootstraps: LinkTable<LinkBootstrap>,
+    registry_syncs: LinkTable<RegistrySync>,
     /// Liens à vider dans la sortie de la réception en cours : ils portent une opération relayée.
     relayed: BTreeSet<LinkId>,
-    registry_links: BTreeMap<LinkId, RegistryLink>,
+    /// Liens sur lesquels l'intégrateur a activé le relais des opérations `Flash`.
+    flash_relays: BTreeSet<LinkId>,
+    registry_links: LinkTable<RegistryLink>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
     clock: Hlc,
     pending: Pending,
-    answer_queues: BTreeMap<LinkId, AnswerQueue>,
-    answer_used: BTreeMap<LinkId, usize>,
+    answer_queues: LinkTable<AnswerQueue>,
+    answer_used: LinkTable<usize>,
     emit_due: Option<UnixMillis>,
     routine_flush_due: Option<UnixMillis>,
     answers_dropped: u64,
@@ -828,14 +836,15 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             names: NameTable::new(config.name_dictionary_capacity, config.entity_inactivity),
             config,
             scheduler,
-            schedulers: BTreeMap::new(),
-            link_budgets: BTreeMap::new(),
-            link_credit_overrides: BTreeMap::new(),
-            link_credits: BTreeMap::new(),
-            bootstraps: BTreeMap::new(),
-            registry_syncs: BTreeMap::new(),
+            schedulers: LinkTable::default(),
+            link_budgets: LinkTable::default(),
+            link_credit_overrides: LinkTable::default(),
+            link_credits: LinkTable::default(),
+            bootstraps: LinkTable::default(),
+            registry_syncs: LinkTable::default(),
             relayed: BTreeSet::new(),
-            registry_links: BTreeMap::new(),
+            flash_relays: BTreeSet::new(),
+            registry_links: LinkTable::default(),
             peers: BTreeMap::new(),
             custody,
             clock: boot_floor(config.clock_guard.build_epoch),
@@ -847,8 +856,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 retry_seed,
                 config.parents_failover_after,
             ),
-            answer_queues: BTreeMap::new(),
-            answer_used: BTreeMap::new(),
+            answer_queues: LinkTable::default(),
+            answer_used: LinkTable::default(),
             emit_due: None,
             routine_flush_due: None,
             answers_dropped: 0,
@@ -904,6 +913,7 @@ impl<
             bootstraps: self.bootstraps,
             registry_syncs: self.registry_syncs,
             relayed: self.relayed,
+            flash_relays: self.flash_relays,
             registry_links: self.registry_links,
             peers: self.peers,
             custody: self.custody,
@@ -1319,6 +1329,8 @@ impl<
         }
     }
 
+    // Mesuré sur un prototype : sans l'attribut, le pic de pile monte de 2 744 o.
+    #[inline(never)]
     fn dispatch(&mut self, event: Event) -> Result<Output, EngineError> {
         match event {
             Event::LocalWrite { write, now } => {
@@ -1335,7 +1347,8 @@ impl<
             } => {
                 self.peers.insert(from, peer);
                 self.custody.sync_guardian_expiries(now.unix);
-                let output = self.receive(from, &frame, now.unix)?;
+                let first = self.pending.deferred_len() == 0;
+                let output = self.receive(from, &frame, now.unix, Progress::default(), first)?;
                 self.custody.sync_guardian_expiries(now.unix);
                 Ok(output)
             }
@@ -1583,15 +1596,13 @@ impl<
             if *enqueued == limit {
                 return Ok(false);
             }
+            if let Some(state) = self.registry_links.get_mut(&link) {
+                state.note_queued(&body);
+            }
             let item = Outgoing::Operation {
                 meta: op_meta(&held, body.len()),
                 bytes: body,
             };
-            if let (Some(state), Outgoing::Operation { bytes, .. }) =
-                (self.registry_links.get_mut(&link), &item)
-            {
-                state.note_queued(bytes.clone());
-            }
             self.enqueue_direct(link, item, &[]);
             *enqueued = enqueued.saturating_add(1);
             sync.after_op = Some(id);
@@ -1837,6 +1848,9 @@ impl<
         from: LinkId,
         frame: &Frame,
         now: UnixMillis,
+        progress: Progress,
+        // Vrai si aucune trame en file ne précède celle-ci : file vide, ou trame qui en sort.
+        first: bool,
     ) -> Result<Output, EngineError> {
         let body = match decode_frame(frame) {
             Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
@@ -1863,24 +1877,48 @@ impl<
             Ok(body) => body,
             Err(error) => return Ok(refused(error.into())),
         };
-        if self.verifs_exhausted() {
-            self.pending.defer(frame.clone(), from, now);
-            return Ok(Output {
-                actions: Vec::new(),
-                ingestions: vec![Ingestion::Deferred],
-            });
-        }
+        let had_budget = !self.verifs_exhausted();
+        let composite = matches!(body, FrameBody::Composite(_));
+        let items = match body {
+            FrameBody::Composite(items) => items,
+            body => vec![body],
+        };
         let mut output = Output::default();
         let mut names_learned = false;
-        match body {
-            FrameBody::Composite(items) => {
-                for item in items {
-                    let single =
-                        encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?;
-                    self.receive_item(item, from, &single, now, &mut output, &mut names_learned)?;
-                }
+        let mut ack_after = progress.ack_after;
+        for (at, item) in items.into_iter().enumerate().skip(progress.done) {
+            let cut = if self.verifs_exhausted() && self.costs_verification(&item) {
+                Some(None)
+            } else if let FrameBody::CustodyAck(ack) = item {
+                self.receive_custody_ack(&ack, ack_after.take(), now, &mut output.actions)?
+                    .map(Some)
+            } else {
+                let single = if composite {
+                    Cow::Owned(encode_frame_body(&item, usize::MAX).map_err(EngineError::Frame)?)
+                } else {
+                    Cow::Borrowed(frame)
+                };
+                self.receive_item(item, from, &single, now, &mut output, &mut names_learned)?;
+                None
+            };
+            let Some(ack_after) = cut else {
+                continue;
+            };
+            let rest = Progress {
+                done: at,
+                ack_after,
+            };
+            // Budget disponible à l'arrivée et personne devant : le reste garde sa place en tête.
+            if had_budget && first {
+                self.pending.defer_first(frame.clone(), from, now, rest);
+            } else {
+                self.pending.defer(frame.clone(), from, now, rest);
             }
-            body => self.receive_item(body, from, frame, now, &mut output, &mut names_learned)?,
+            output.ingestions.push(Ingestion::Deferred);
+            if at == progress.done && ack_after.is_none() {
+                return Ok(output);
+            }
+            break;
         }
         self.settle(now, names_learned, &mut output)?;
         self.start_sync(from, now)?;
@@ -1901,10 +1939,6 @@ impl<
         names_learned: &mut bool,
     ) -> Result<(), EngineError> {
         let body = match body {
-            FrameBody::CustodyAck(ack) => {
-                self.receive_custody_ack(&ack, now, &mut output.actions)?;
-                return Ok(());
-            }
             FrameBody::NameHint(hint) => {
                 self.names.learn(hint.name(), now);
                 *names_learned = true;
@@ -1949,11 +1983,14 @@ impl<
     fn receive_custody_ack(
         &mut self,
         ack: &CustodyAck,
+        after: Option<PublicKey>,
         now: UnixMillis,
         actions: &mut Vec<Action>,
-    ) -> Result<(), EngineError> {
-        let Some(guardian) = self.verify_ack_guardian(ack)? else {
-            return Ok(());
+    ) -> Result<Option<PublicKey>, EngineError> {
+        let guardian = match self.verify_ack_guardian(ack, after) {
+            AckCheck::Guardian(guardian) => guardian,
+            AckCheck::Unknown => return Ok(None),
+            AckCheck::Suspended(tried) => return Ok(Some(tried)),
         };
         for prefix in ack.prefixes() {
             for id in self.store.ops_by_prefix(*prefix)? {
@@ -1963,7 +2000,7 @@ impl<
                 self.observe_ack_clock(&id, &guardian, ack.hlc(), now, actions)?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     fn observe_ack_clock(
@@ -1987,11 +2024,20 @@ impl<
         Ok(())
     }
 
-    fn verify_ack_guardian(&mut self, ack: &CustodyAck) -> Result<Option<NodeId>, EngineError> {
+    /// Essaie, en ordre croissant, les clés candidates après `after` ; budget épuisé avant la
+    /// fin, rend la dernière essayée pour reprendre au `Tick` suivant.
+    fn verify_ack_guardian(&mut self, ack: &CustodyAck, after: Option<PublicKey>) -> AckCheck {
+        let mut tried = after;
         for candidate in self.registry.author_candidates(ack.guardian()) {
-            if !self.registry.is_authorized(&candidate, ack.hlc()) {
+            if after.is_some_and(|after| candidate <= after)
+                || !self.registry.is_authorized(&candidate, ack.hlc())
+            {
                 continue;
             }
+            if let (true, Some(last)) = (self.verifs_exhausted(), tried) {
+                return AckCheck::Suspended(last);
+            }
+            tried = Some(candidate);
             self.verifs_spent = self.verifs_spent.saturating_add(1);
             let verdict = verify_custody_ack(&candidate, ack);
             self.metrics.record_verifies(u64::from(matches!(
@@ -1999,10 +2045,10 @@ impl<
                 Ok(()) | Err(CustodyVerifyError::InvalidSignature)
             )));
             if verdict.is_ok() {
-                return Ok(Some(NodeId(candidate.0)));
+                return AckCheck::Guardian(NodeId(candidate.0));
             }
         }
-        Ok(None)
+        AckCheck::Unknown
     }
 
     fn enqueue_ack(&mut self, link: LinkId, prefixes: Vec<ParentPrefix>, priority: Priority) {
@@ -2032,11 +2078,21 @@ impl<
             self.enqueue_request(emission);
         }
         self.names.deactivate_due(now);
-        while !self.verifs_exhausted() {
+        // Une trame ne repasse en file qu'une fois le budget épuisé : un tour par trame suffit.
+        for _ in 0..self.pending.deferred_len() {
+            if self.verifs_exhausted() {
+                break;
+            }
             let Some(deferred) = self.pending.take_deferred() else {
                 break;
             };
-            let received = self.receive(deferred.origin, &deferred.frame, now)?;
+            let received = self.receive(
+                deferred.origin,
+                &deferred.frame,
+                now,
+                deferred.progress,
+                true,
+            )?;
             output.actions.extend(received.actions);
             output.ingestions.extend(received.ingestions);
         }
@@ -2227,8 +2283,11 @@ impl<
             return Output::default();
         }
         if let Some(max) = self.max_link_credit(link) {
-            let credit = self.link_credits.entry(link).or_insert(max);
-            *credit = credit.saturating_add(bytes).min(max);
+            self.link_credits.update_or_insert_with(
+                link,
+                || max,
+                |credit| *credit = credit.saturating_add(bytes).min(max),
+            );
         }
         let mut output = Output::default();
         self.flush_link(link, now, &mut output);
@@ -2250,7 +2309,7 @@ impl<
             // `next_frame` écarte ce que le budget ne porte plus : un corps écarté n'est plus
             // en file. Une file qui ne rend rien ne contient plus aucun envoi.
             if let Some(state) = self.registry_links.get_mut(&link) {
-                state.retain_queued(now, |body| body.len() < budget);
+                state.drop_oversized(now, budget);
             }
             let next = self
                 .schedulers
@@ -2258,7 +2317,7 @@ impl<
                 .and_then(|scheduler| scheduler.next_frame(budget));
             let Some(frame) = next else {
                 if let Some(state) = self.registry_links.get_mut(&link) {
-                    state.retain_queued(now, |_| false);
+                    state.forget_queued(now);
                 }
                 break;
             };
@@ -2291,10 +2350,14 @@ impl<
     fn on_item_sent(&mut self, link: LinkId, item: &FrameBody, now: UnixMillis) {
         if let FrameBody::Sync(message) = item {
             self.syncs.on_sync_sent(link, message, now);
-        } else if let Some(state) = self.registry_links.get_mut(&link) {
+        } else if let Some(state) = self
+            .registry_links
+            .get_mut(&link)
+            .filter(|state| state.holds_queued())
+        {
             // La trame seule est le type suivi du corps, tel qu'il a été mis en file.
             if let Ok(single) = encode_frame_body(item, usize::MAX) {
-                state.retain_queued(now, |body| single.bytes.get(1..) != Some(body));
+                state.note_sent(now, single.bytes.get(1..).unwrap_or_default());
             }
         }
     }
@@ -2325,6 +2388,7 @@ impl<
         answers_waiting
             || !self.registry_syncs.is_empty()
             || self.syncs.has_deferred()
+            || self.reopen_blocked
             || self.merged.awaiting_len() > 0
             || acks_waiting
     }
@@ -2348,15 +2412,18 @@ impl<
         // Pas de recalcul ici : `relayable` filtre par le registre, jamais par l'état fusionné.
         let answers = self.answers_for(to, request)?;
         let capacity = self.config.parents_answer_capacity;
-        let queue = self
-            .answer_queues
-            .entry(to)
-            .or_insert_with(|| AnswerQueue::new(capacity));
-        for item in answers {
-            if queue.push(item) == PushOutcome::Dropped {
-                self.answers_dropped = self.answers_dropped.saturating_add(1);
-            }
-        }
+        let dropped = &mut self.answers_dropped;
+        self.answer_queues.update_or_insert_with(
+            to,
+            || AnswerQueue::new(capacity),
+            |queue| {
+                for item in answers {
+                    if queue.push(item) == PushOutcome::Dropped {
+                        *dropped = dropped.saturating_add(1);
+                    }
+                }
+            },
+        );
         Ok(())
     }
 
@@ -2474,14 +2541,20 @@ impl<
         output: &mut Output,
     ) -> Result<(), EngineError> {
         for digest in self.pending.unverified_digests() {
-            if self.verifs_exhausted() {
-                self.reopen_blocked = true;
-                break;
-            }
             let Some((frame, origin)) = self.pending.unverified_entry(&digest) else {
                 continue;
             };
-            let opened = match decode_frame(&frame) {
+            let decoded = decode_frame(&frame);
+            if self.verifs_exhausted() {
+                if let Ok(body) = decoded.as_ref() {
+                    if self.costs_verification(body) {
+                        // Sans référence, le `Tick` suivant n'aurait rien à en faire.
+                        self.reopen_blocked |= !self.lacks_reference(body)?;
+                        continue;
+                    }
+                }
+            }
+            let opened = match decoded {
                 Ok(body) => self.open_body(body)?,
                 Err(error) => Err(Refusal::Frame(error)),
             };
@@ -2571,6 +2644,13 @@ impl<
 
     fn open_body(&mut self, body: FrameBody) -> Result<Result<Opened, Refusal>, EngineError> {
         let priority = frame_priority(&body);
+        if let Some(author) = self.awaited_author(&body) {
+            let missing = MissingData {
+                authors: vec![author_fingerprint(&author)],
+                ..MissingData::default()
+            };
+            return Ok(Ok(Opened::Unresolved(missing, priority)));
+        }
         let wire = match body {
             FrameBody::Envelope(envelope) => WireEnvelope::Canonical(envelope),
             FrameBody::CompressedUnit(unit) => WireEnvelope::CompressedUnit(unit),
@@ -2596,27 +2676,87 @@ impl<
             self.verifs_spent = self.verifs_spent.saturating_add(1);
         }
         match opened {
-            WireOpened::Verified(ops) => Ok(Ok(self.hold_for_unknown_author(ops, priority))),
+            WireOpened::Verified(ops) => Ok(Ok(Opened::Ops(ops))),
             WireOpened::Unresolved(missing) => Ok(Ok(Opened::Unresolved(missing, priority))),
             WireOpened::Refused(error) => Ok(Err(error.into())),
         }
     }
 
-    fn hold_for_unknown_author(&self, ops: Vec<VerifiedOp>, priority: Priority) -> Opened {
-        let unknown = ops.iter().find(|verified| {
-            verified.op().id().cell() != RESERVED_CELL
-                && !self.registry.knows_author(&verified.op().author())
-        });
-        match unknown {
-            Some(verified) => Opened::Unresolved(
-                MissingData {
-                    authors: vec![author_fingerprint(&verified.op().author())],
-                    ..MissingData::default()
-                },
-                priority,
-            ),
-            None => Opened::Ops(ops),
+    /// Auteur d'une enveloppe canonique qui attend son enrôlement avant toute vérification : un
+    /// seul auteur, inconnu du registre, et au moins une opération hors de la cellule réservée.
+    /// Un lot à plusieurs auteurs n'en a pas : son ouverture le refuse sans vérifier. Une forme
+    /// compressée non plus : sa résolution ne propose que des clés du registre.
+    fn awaited_author(&self, body: &FrameBody) -> Option<PublicKey> {
+        let FrameBody::Envelope(envelope) = body else {
+            return None;
+        };
+        let ops = match envelope {
+            Envelope::Unit { op, .. } | Envelope::BatchProof { op, .. } => {
+                core::slice::from_ref(op)
+            }
+            Envelope::Batch { ops, .. } => ops,
+        };
+        let author = ops.first()?.author();
+        let held = !self.registry.knows_author(&author)
+            && ops.iter().all(|op| op.author() == author)
+            && ops.iter().any(|op| op.id().cell() != RESERVED_CELL);
+        held.then_some(author)
+    }
+
+    /// Vrai pour un élément dont le traitement peut vérifier une signature : il attend le `Tick`
+    /// suivant quand le budget est épuisé.
+    fn costs_verification(&self, item: &FrameBody) -> bool {
+        match item {
+            FrameBody::Envelope(_) => self.awaited_author(item).is_none(),
+            FrameBody::CompressedUnit(_)
+            | FrameBody::CompressedBatch(_)
+            | FrameBody::CompressedProof(_)
+            | FrameBody::CustodyAck(_) => true,
+            FrameBody::ParentsRequest(_)
+            | FrameBody::NameHint(_)
+            | FrameBody::RegistryFingerprint(_)
+            | FrameBody::Sync(_)
+            | FrameBody::Composite(_) => false,
         }
+    }
+
+    /// Vrai si une forme compressée cite un auteur, un nom ou un parent sans candidat : l'ouvrir
+    /// ne vérifierait rien. Dans un lot, seuls les parents de la première entrée sont jugés, ceux
+    /// des suivantes pouvant désigner une entrée antérieure.
+    fn lacks_reference(&self, body: &FrameBody) -> Result<bool, StoreError> {
+        let (first, rest) = match body {
+            FrameBody::CompressedUnit(unit) => {
+                ((unit.author(), unit.name(), unit.parents()), [].as_slice())
+            }
+            FrameBody::CompressedProof(proof) => {
+                let entry = proof.entry();
+                (
+                    (entry.author(), entry.name(), entry.parents()),
+                    [].as_slice(),
+                )
+            }
+            FrameBody::CompressedBatch(batch) => {
+                let Some((entry, rest)) = batch.entries().split_first() else {
+                    return Ok(false);
+                };
+                ((entry.author(), entry.name(), entry.parents()), rest)
+            }
+            _ => return Ok(false),
+        };
+        let (author, name, parents) = first;
+        let unnamed = |name: &NameRef| matches!(name, NameRef::Short(short) if self.names.name_candidates(*short).is_empty());
+        if self.registry.author_candidates(author).is_empty()
+            || unnamed(name)
+            || rest.iter().any(|entry| unnamed(entry.name()))
+        {
+            return Ok(true);
+        }
+        for prefix in parents {
+            if self.store.ops_by_prefix(*prefix)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn ingest(
@@ -2639,6 +2779,7 @@ impl<
         let entity = verified.op().id().clone();
         let author = verified.op().author();
         let class = verified.op().class();
+        let priority = verified.op().priority();
         if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
@@ -2751,8 +2892,11 @@ impl<
                 }
                 if is_registry {
                     self.end_registry_spacing();
+                }
+                let urgent = priority == Priority::Flash && !self.flash_relays.is_empty();
+                if is_registry || urgent {
                     if let Some(op) = self.store.get(&id)? {
-                        self.relay_registry(&op, origin);
+                        self.relay(&op, origin);
                     }
                 }
                 Ok(Ingestion::Inserted(id))
@@ -3016,6 +3160,13 @@ fn operation_item(meta: &OpMeta, bytes: Vec<u8>) -> Outgoing {
     let mut meta = meta.clone();
     meta.encoded_len = bytes.len();
     Outgoing::Operation { meta, bytes }
+}
+
+/// Issue de l'essai des clés candidates d'un accusé de garde.
+enum AckCheck {
+    Guardian(NodeId),
+    Unknown,
+    Suspended(PublicKey),
 }
 
 fn op_meta(verified: &VerifiedOp, encoded_len: usize) -> OpMeta {

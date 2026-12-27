@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use mx_engine::EngineConfig;
 
+#[cfg(test)]
+mod file_noms;
 mod purge;
 #[path = "../../../crates/mx-sim/examples/mesures_classe0/scenario.rs"]
 mod scenario;

@@ -1,0 +1,41 @@
+// Sonde jetable : taille d'un fichier redb, débit de validation, relecture.
+use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
+use std::time::{Duration, Instant};
+const T: TableDefinition<&[u8], &[u8]> = TableDefinition::new("ops");
+struct R(u64);
+impl R { fn next(&mut self) -> u64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; self.0 }
+ fn fill(&mut self, b: &mut [u8]) { for c in b.chunks_mut(8) { let v = self.next().to_le_bytes(); c.copy_from_slice(&v[..c.len()]); } } }
+fn written() -> u64 { std::fs::read_to_string("/proc/self/io").unwrap().lines()
+ .find_map(|l| l.strip_prefix("write_bytes: ").map(|v| v.parse().unwrap())).unwrap() }
+fn main() {
+ let dir = std::env::args().nth(1).unwrap();
+ let mut r = R(0x9E3779B97F4A7C15);
+ // clé : empreinte aléatoire de 32 o, ou compteur de 8 o (ordre d'arrivée) ; valeur : 214 o
+ for (nom, aleatoire) in [("cle aleatoire 32 o", true), ("cle compteur 8 o", false)] {
+  for lot in [1usize, 10, 100] {
+   let p = format!("{dir}/d.redb"); let _ = std::fs::remove_file(&p);
+   let db = Database::create(&p).unwrap();
+   { let t = db.begin_write().unwrap(); t.open_table(T).unwrap(); t.commit().unwrap(); }
+   let (w0, t0) = (written(), Instant::now()); let mut lat = vec![]; let mut n = 0u64;
+   while t0.elapsed() < Duration::from_secs(6) {
+    let s = Instant::now(); let mut t = db.begin_write().unwrap(); t.set_durability(Durability::Immediate).unwrap();
+    { let mut tb = t.open_table(T).unwrap(); for _ in 0..lot { n += 1; let mut k = [0u8; 32]; r.fill(&mut k); let mut v = [0u8; 214]; r.fill(&mut v);
+      let c = n.to_be_bytes(); tb.insert(if aleatoire { &k[..] } else { &c[..] }, &v[..]).unwrap(); } }
+    t.commit().unwrap(); lat.push(s.elapsed()); }
+   let e = t0.elapsed().as_secs_f64(); lat.sort();
+   println!("{nom} lot {lot}: {:.0} op/s, p50 {:.1} ms, p99 {:.1} ms, ecrit {:.0} o/op", n as f64 / e,
+    lat[lat.len()/2].as_secs_f64()*1e3, lat[lat.len()*99/100].as_secs_f64()*1e3, (written()-w0) as f64 / n as f64);
+  }
+  for total in [10_000u64, 100_000] {
+   let p = format!("{dir}/t.redb"); let _ = std::fs::remove_file(&p);
+   let mut db = Database::create(&p).unwrap(); let mut n = 0;
+   while n < total { let t = db.begin_write().unwrap(); { let mut tb = t.open_table(T).unwrap(); for _ in 0..100 { n += 1;
+     let mut k = [0u8; 32]; r.fill(&mut k); let mut v = [0u8; 214]; r.fill(&mut v); let c = n.to_be_bytes();
+     tb.insert(if aleatoire { &k[..] } else { &c[..] }, &v[..]).unwrap(); } } t.commit().unwrap(); }
+   let a = std::fs::metadata(&p).unwrap().len(); db.compact(redb::CompactionMode::Balanced).unwrap(); let b = std::fs::metadata(&p).unwrap().len(); drop(db);
+   let s = Instant::now(); let db = Database::open(&p).unwrap(); let o = s.elapsed(); let t = db.begin_read().unwrap(); let tb = t.open_table(T).unwrap();
+   let (mut c, mut x) = (0u64, 0u64); for i in tb.iter().unwrap() { let (_, v) = i.unwrap(); c += 1; x += v.value()[0] as u64; }
+   println!("{nom} {total} op: fichier {:.0} o/op, compacte {:.0} o/op, ouverture {:?}, relecture {:?} ({c}, {x})", a as f64/total as f64, b as f64/total as f64, o, s.elapsed());
+  }
+ }
+}

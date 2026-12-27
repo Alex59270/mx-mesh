@@ -84,7 +84,20 @@ impl Value {
     /// lisent pas comme du CBOR (entrée vide, type admis coupé, texte non UTF-8, tête
     /// réservée, `break` isolé). Un type exclu est refusé sur sa tête, coupé ou non.
     pub fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
-        let value = Self::read(&mut Decoder::new(bytes), MAX_DEPTH)?;
+        Self::decode_within(bytes, MAX_DEPTH)
+    }
+
+    /// Comme [`decode`](Value::decode), sous la borne d'un appelant qui connaît la forme
+    /// attendue : la récursion, donc la pile, s'arrête à `depth`, ramenée à [`MAX_DEPTH`] si
+    /// elle la dépasse.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`decode`](Value::decode), [`CodecError::TooDeep`] dès qu'un conteneur ouvre
+    /// une profondeur au-delà de la borne : une entrée trop profonde donne cette erreur avant
+    /// toute autre que sa suite aurait donnée.
+    pub fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, CodecError> {
+        let value = Self::read(&mut Decoder::new(bytes), depth.min(MAX_DEPTH))?;
         if value.bytes() != bytes {
             return Err(CodecError::NonCanonical);
         }

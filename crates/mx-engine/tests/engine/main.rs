@@ -8,6 +8,7 @@ mod compressed;
 mod custody;
 mod emit;
 mod equivocation;
+mod flash_relay;
 mod frame;
 mod heads;
 mod hex;

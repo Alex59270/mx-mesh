@@ -2,7 +2,10 @@ use core::num::NonZeroUsize;
 
 use mx_crypto::MAX_RESOLUTION_TRIES;
 
-/// Nombre maximal de vérifications de signature entre deux `Tick`.
+/// Nombre maximal de vérifications de signature entre deux `Tick`. L'ouverture d'une forme
+/// compressée compte pour une, même quand plusieurs clés ou parents candidats en font essayer
+/// davantage (au plus [`ResolutionTries`]). Écart accepté pour le MVP : en classe 0, au pire 12
+/// vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VerifsPerTick(NonZeroUsize);
 
@@ -45,8 +48,8 @@ impl ResolutionTries {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AdmissionConfig {
-    /// Plafond de vérifications par `Tick` ; `None` pour aucun plafond. Les trames reçues au-delà
-    /// attendent le `Tick` suivant.
+    /// Plafond de vérifications par `Tick` ; `None` pour aucun plafond. Ce qui le dépasse, fin de
+    /// composite et clés candidates d'un accusé de garde comprises, attend les `Tick` suivants.
     pub max_verifs_per_tick: Option<VerifsPerTick>,
     /// Plafond de combinaisons essayées pour ouvrir une trame compressée ; une trame qui en
     /// demande davantage est refusée. Au plus [`MAX_RESOLUTION_TRIES`].

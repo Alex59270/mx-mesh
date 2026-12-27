@@ -20,6 +20,15 @@ pub const MAX_ENVELOPE_TAG_LEN: usize = 1;
 /// Nombre maximal de références (préfixes et identifiants de nom) d'une demande de parents.
 pub const MAX_REQUEST_REFS: usize = 8;
 
+/// La paire des listes, puis chaque liste de références.
+const PARENTS_REQUEST_DEPTH: usize = 2;
+
+/// La paire de l'identifiant court et du nom.
+const NAME_HINT_DEPTH: usize = 1;
+
+/// L'empreinte est une chaîne d'octets seule.
+const FINGERPRINT_DEPTH: usize = 0;
+
 /// Opérations et noms qu'un nœud demande à son voisin : de 1 à [`MAX_REQUEST_REFS`]
 /// références, chaque liste strictement croissante.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,7 +87,11 @@ impl ParentsRequest {
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, FrameError> {
-        let Ok(Value::Array(fields)) = Value::decode(bytes) else {
+        Self::decode_within(bytes, PARENTS_REQUEST_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, FrameError> {
+        let Ok(Value::Array(fields)) = Value::decode_within(bytes, depth) else {
             return Err(FrameError::NonCanonicalRequest);
         };
         let [Value::Array(prefixes), Value::Array(names)] = fields.as_slice() else {
@@ -186,7 +199,11 @@ impl NameHint {
     /// `[bstr(8), tstr]` ; [`NameHintError::Name`] si le texte n'est pas un nom d'entité
     /// valide ; [`NameHintError::Mismatch`] si l'identifiant court ne correspond pas au nom.
     pub fn decode(bytes: &[u8]) -> Result<Self, NameHintError> {
-        let Ok(Value::Array(fields)) = Value::decode(bytes) else {
+        Self::decode_within(bytes, NAME_HINT_DEPTH)
+    }
+
+    pub(crate) fn decode_within(bytes: &[u8], depth: usize) -> Result<Self, NameHintError> {
+        let Ok(Value::Array(fields)) = Value::decode_within(bytes, depth) else {
             return Err(NameHintError::Malformed);
         };
         let [Value::Bytes(short), Value::Text(name)] = fields.as_slice() else {
@@ -393,7 +410,14 @@ fn encode_fingerprint_body(fingerprint: &RegistryFingerprint) -> Result<Vec<u8>,
 }
 
 fn decode_fingerprint_body(bytes: &[u8]) -> Result<RegistryFingerprint, FrameError> {
-    let Ok(Value::Bytes(raw)) = Value::decode(bytes) else {
+    decode_fingerprint_within(bytes, FINGERPRINT_DEPTH)
+}
+
+pub(crate) fn decode_fingerprint_within(
+    bytes: &[u8],
+    depth: usize,
+) -> Result<RegistryFingerprint, FrameError> {
+    let Ok(Value::Bytes(raw)) = Value::decode_within(bytes, depth) else {
         return Err(FrameError::MalformedFingerprint);
     };
     let array =
