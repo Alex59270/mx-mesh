@@ -4,7 +4,8 @@ use mx_crypto::MAX_RESOLUTION_TRIES;
 
 /// Nombre maximal de vérifications de signature entre deux `Tick`. L'ouverture d'une forme
 /// compressée compte pour une, même quand plusieurs clés ou parents candidats en font essayer
-/// davantage (au plus [`ResolutionTries`]).
+/// davantage (au plus [`ResolutionTries`]). Écart accepté pour le MVP : en classe 0, au pire 12
+/// vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VerifsPerTick(NonZeroUsize);
 

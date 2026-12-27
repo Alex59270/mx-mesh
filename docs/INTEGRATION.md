@@ -195,7 +195,8 @@ rustflags = [
   opération canonique d'un auteur inconnu (hors cellule réservée), une trame compressée non
   résolue et une demande de parents ne dépensent rien. L'ouverture d'une forme compressée compte
   pour une vérification, même si plusieurs candidats en font essayer davantage (au plus
-  `max_resolution_tries`).
+  `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0, au pire 12
+  vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
 - **Auteur inconnu** : sa trame attend dans le tampon des non vérifiées, sans aucune
   vérification de signature ; une signature fausse n'est refusée qu'après l'enrôlement. Elle
   expire ou est évincée comme les autres entrées du tampon.
