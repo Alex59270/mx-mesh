@@ -122,6 +122,20 @@ impl Session {
         self.socket.shutdown(Shutdown::Both).expect("coupure");
     }
 
+    /// Attend que le client ferme la session TLS proprement.
+    pub(crate) fn wait_close_notify(mut self) {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            assert!(Instant::now() < deadline, "le client écrit sans fermer");
+            let read = self.tls.read_tls(&mut self.socket).expect("lecture");
+            let state = self.tls.process_new_packets().expect("TLS");
+            if state.peer_has_closed() {
+                return;
+            }
+            assert!(read != 0, "coupure sans close_notify");
+        }
+    }
+
     /// Attend que le client ferme.
     pub(crate) fn wait_closed(mut self) {
         wait_closed(&mut self.socket);

@@ -98,9 +98,18 @@ pub(super) fn failure(error: &io::Error) -> ClientFailure {
 
 /// Lit le clair d'une session négociée. `Ok(0)` : le serveur l'a close.
 #[derive(Debug)]
-pub(super) struct TlsLink<S> {
+pub(super) struct TlsLink<S: Read + Write> {
     pub(super) tls: ClientConnection,
     pub(super) socket: S,
+}
+
+/// Dit au serveur que la fin est voulue. Une seule écriture, bornée par le délai de la socket :
+/// l'arrêt ne l'attend pas davantage, et `close_notify` peut ne pas partir.
+impl<S: Read + Write> Drop for TlsLink<S> {
+    fn drop(&mut self) {
+        self.tls.send_close_notify();
+        let _ = self.tls.write_tls(&mut self.socket);
+    }
 }
 
 impl<S: Read + Write> Read for TlsLink<S> {

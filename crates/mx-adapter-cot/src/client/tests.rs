@@ -382,7 +382,7 @@ fn a_byte_received_just_before_the_limit_starts_the_silence_again() {
 
 #[test]
 fn the_silence_limit_is_5_minutes_unless_set() {
-    let authority = rcgen_authority();
+    let authority = pki::Authority::new().cert_pem();
     let connection = ConnectionId::new("tak").expect("connexion");
     let config = CotClientConfig::new("tak.test:1", "tak.test", &authority, None, connection)
         .expect("configuration");
@@ -390,15 +390,3 @@ fn the_silence_limit_is_5_minutes_unless_set() {
     let set = config.with_silence_limit(Duration::from_nanos(1));
     assert_eq!(set.expect("délai").silence, Duration::from_nanos(1));
 }
-
-/// Le PEM d'une autorité neuve.
-fn rcgen_authority() -> Vec<u8> {
-    pki::Authority::new().cert_pem()
-}
-
-#[expect(
-    dead_code,
-    reason = "certificats partagés avec les tests d'intégration"
-)]
-#[path = "../../tests/common/pki.rs"]
-mod pki;

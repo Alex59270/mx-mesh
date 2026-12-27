@@ -9,14 +9,7 @@ use rustls::{ClientConnection, ServerConnection};
 use super::*;
 use crate::{ClientFailure, ConnectionId, CotClientConfig};
 
-#[expect(
-    dead_code,
-    reason = "certificats partagés avec les tests d'intégration"
-)]
-#[path = "../../../tests/common/pki.rs"]
-mod pki;
-
-use pki::{Authority, SERVER_NAME};
+use super::super::pki::{Authority, SERVER_NAME};
 
 /// Horloge que seul le test avance.
 #[derive(Default)]
@@ -288,4 +281,35 @@ fn a_tcp_end_without_close_notify_ends_the_session() {
     let mut buffer = [0_u8; 64];
     let error = link.read(&mut buffer).expect_err("fin");
     assert_eq!(failure(&error), ClientFailure::Closed);
+}
+
+/// Compte les écritures, sans rien prendre.
+struct Counting(std::rc::Rc<Cell<usize>>);
+
+impl Read for Counting {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Write for Counting {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        self.0.set(self.0.get() + 1);
+        assert!(self.0.get() <= 100, "boucle sans fin");
+        Ok(0)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_close_notify_is_tried_once_on_a_socket_that_takes_nothing() {
+    let (mut tls, mut memory) = pair();
+    negotiate(&mut tls, &mut memory, &&FakeTimer::default(), || false).expect("négociation");
+    let writes = std::rc::Rc::new(Cell::new(0));
+    let socket = Counting(writes.clone());
+    drop(TlsLink { tls, socket });
+    assert_eq!(writes.get(), 1);
 }

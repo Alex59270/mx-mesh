@@ -47,6 +47,8 @@ pub enum ConfigError {
     ClientKey,
     #[error("délai de silence nul")]
     ZeroSilenceLimit,
+    #[error("le fournisseur cryptographique n'offre ni TLS 1.2 ni TLS 1.3")]
+    Versions,
 }
 
 /// Ce qu'il faut pour joindre un serveur CoT. Aucun champ ne permet de se passer de TLS ni de
@@ -110,7 +112,7 @@ impl CotClientConfig {
         // Ne peut échouer : `ring` offre des suites pour TLS 1.2 et 1.3.
         let builder = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
-            .map_err(|_| ConfigError::ClientKey)?
+            .map_err(|_| ConfigError::Versions)?
             .with_root_certificates(roots);
         let tls = match identity {
             None => builder.with_no_client_auth(),

@@ -372,4 +372,11 @@ fn read(
 }
 
 #[cfg(test)]
+#[expect(
+    dead_code,
+    reason = "certificats partagés avec les tests d'intégration"
+)]
+#[path = "../tests/common/pki.rs"]
+mod pki;
+#[cfg(test)]
 mod tests;

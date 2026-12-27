@@ -20,6 +20,8 @@
 //!   réseau coupé sans fermeture du TCP ne se voient pas autrement. Un serveur en marche mais
 //!   calme subit donc une reconnexion périodique ; les événements qu'il renvoie sont écartés par
 //!   l'ordre des `time`.
+//! - Quand le client ferme (arrêt, flux refusé, silence), il tente une fois d'envoyer
+//!   `close_notify`.
 //! - Après un essai raté ou une connexion finie, nouvel essai après 1 s, puis le double à chaque
 //!   fois, 60 s au plus. Seul un événement lisible ramène à 1 s, pas la connexion.
 //! - Chaque connexion a un [`CotStream`] neuf : un événement coupé est jeté. Les événements que

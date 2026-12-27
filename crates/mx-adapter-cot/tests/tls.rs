@@ -351,9 +351,8 @@ fn a_flooding_server_leaves_the_queue_bounded_and_the_losses_counted() {
 #[test]
 fn an_absent_server_is_reported_and_waited_for() {
     let authority = Authority::new();
-    let address = Server::of(&authority).address();
-    // Le serveur est fermé : plus rien n'écoute à cette adresse.
-    let client = start(client_config(&address, &authority, None), input());
+    // Port réservé : aucun port choisi par le système, donc aucun autre test, ne le prend.
+    let client = start(client_config("127.0.0.1:1", &authority, None), input());
     let status = wait_for(&client, |status| status.failures >= 1);
     assert_eq!(
         status.last_failure,
@@ -376,4 +375,30 @@ fn the_silence_limit_of_the_configuration_closes_a_quiet_connection() {
     let status = wait_for(&client, |status| status.failures >= 1);
     assert_eq!(status.last_failure, Some(ClientFailure::Silent));
     session.wait_closed();
+}
+
+#[test]
+fn the_client_says_close_notify_when_it_is_the_one_to_close() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let connect = |limit| {
+        let config = client_config(&server.address(), &authority, None)
+            .with_silence_limit(limit)
+            .expect("délai");
+        let client = start(config, input());
+        let session = server.accept().expect("négociation");
+        wait_for(&client, |status| status.connections == 1);
+        (client, session)
+    };
+    // Arrêt.
+    let (client, session) = connect(LIMIT);
+    assert_prompt(client.stop());
+    session.wait_close_notify();
+    // Flux refusé.
+    let (_client, mut session) = connect(LIMIT);
+    session.send(b"<!DOCTYPE x>");
+    session.wait_close_notify();
+    // Silence.
+    let (_client, session) = connect(Duration::from_millis(100));
+    session.wait_close_notify();
 }
