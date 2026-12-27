@@ -389,6 +389,46 @@ fn a_successor_of_the_heads_is_inserted_with_as_many_reads_on_a_long_chain_as_on
     assert_eq!(long.2, 0, "le journal de l'entité n'est pas parcouru");
 }
 
+/// Temps d'un `handle` d'une opération qui prolonge une chaîne : médiane des 101 insertions qui
+/// suivent `length` opérations, et lectures de la dernière.
+#[test]
+#[ignore = "mesure, en --release"]
+fn measure_the_insertion_time_along_a_chain() {
+    for length in [10, 100, 1_000, 2_000] {
+        let (mut engine, reads) = counting_node();
+        let mut parents = Vec::new();
+        let mut times = Vec::new();
+        for offset in 1..=length + 101 {
+            let op = state_at(
+                REFERENCE_SEED,
+                STATE,
+                REFERENCE_HLC + offset,
+                parents,
+                vec![1],
+            );
+            let event = Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
+                from: LinkId(7),
+                frame: encode_envelope_frame(&sealed(&op, REFERENCE_SEED), 400).expect("tient"),
+                now: host(NOW),
+            };
+            reads.reset();
+            let start = std::time::Instant::now();
+            let output = engine.handle(event).expect("réception");
+            if offset > length {
+                times.push(start.elapsed());
+            }
+            parents = vec![inserted_id(&output)];
+        }
+        times.sort();
+        println!(
+            "{length} opérations : {:?} par insertion, (get, heads, entity_ops) = {:?}",
+            times.get(50).expect("101 mesures"),
+            reads.totals()
+        );
+    }
+}
+
 #[test]
 fn a_shared_parent_is_still_searched_when_only_one_of_the_parents_is_a_head() {
     let mut engine = node();
