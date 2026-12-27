@@ -732,8 +732,9 @@ fait lire le journal et renvoyer des opérations, dans la limite de 64 trames pa
 par requête ; chiffres non rejoués). Les autres liens gardent leurs propres fenêtres, mais partagent
 le processeur et, en radio, le canal. **Statut (2026-12-25) : la contre-pression par crédit
 d'octets en vol (`Event::LinkReady`, D-193) borne désormais les octets poussés vers la file du
-transport (0 drop sur S1, S2 et les 5 scénarios `revue-externe`, dont `break-5`), mais un plafond
-CPU et requêtes par unité de temps reste à livrer en T6b : règle décidée par D-202.**
+transport (0 drop sur S1, S2 et les 5 scénarios `revue-externe`, dont `break-5`). Les
+vérifications de signature sont bornées par un seau en temps monotone avec une part par lien
+(#487) ; le travail de réconciliation par unité de temps reste à livrer (#488, D-202).**
 
 ## L-28 : dérive Flash et pile du monolithe classe 0 (#427)
 
@@ -777,8 +778,8 @@ nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
 **+5 584 o** de Flash (405 488 → 411 072 o hors corpus, émulateur, une graine ; `docs/RESULTATS.md`,
 #453).
 
-**Cible en vigueur (D-194, 2026-12-26).** Avec la vraie signature, la taille du moteur est de 413
-984 o à `1bf405d` (chaîne #454), soit 36 016 o sous les 450 000 o du contrat
+**Cible en vigueur (D-194, 2026-12-26).** Avec la vraie signature, la taille du moteur est de
+413 984 o à `1bf405d` (chaîne #454), soit 36 016 o sous les 450 000 o du contrat
 (`scripts/mesure-taille-classe0.sh`, D-207 ; `docs/RESULTATS.md`, chaîne moteur). Pics de pile sous
 les 24 Ko (émulateur) : 20 532 o sur la passe de classe 0, sans trame hostile ; 19 716 o au pire
 des trames hostiles, sur un moteur presque vide. Aucun banc livré ne réunit moteur chargé,

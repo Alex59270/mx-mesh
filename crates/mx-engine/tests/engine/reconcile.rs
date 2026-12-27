@@ -1871,8 +1871,12 @@ fn the_heads_baseline_still_converges_through_the_engine() {
 
 #[test]
 fn two_thousand_operations_apart_on_each_side_converge_with_the_default_cap() {
-    let mut a = node(A_SEED, RangeReconciler::default());
-    let mut b = node(B_SEED, RangeReconciler::default());
+    // Les trames livrées ici ne prennent aucun temps : aucun débit de vérifications ne suivrait,
+    // et la file d'attente en perdrait la plus grande part.
+    let mut config = EngineConfig::default();
+    config.admission.verif_budget = None;
+    let mut a = node_with(A_SEED, RangeReconciler::default(), config);
+    let mut b = node_with(B_SEED, RangeReconciler::default(), config);
     for index in 0..2_000_u16 {
         let (own, other) = (
             format!("{ENTITY_PREFIX}a{index:04x}"),

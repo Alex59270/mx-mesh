@@ -13,6 +13,7 @@
     reason = "l'exemple de temps et l'outil de mémoire n'emploient chacun qu'une partie du protocole"
 )]
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use mx_core::{
@@ -46,8 +47,11 @@ const COMPROMISED_ADMIN: usize = 2;
 
 /// Instant virtuel de l'appelant, celui des horodatages de `BASE`.
 pub(crate) fn now() -> UnixMillis {
-    UnixMillis(BASE >> 16)
+    UnixMillis((BASE >> 16).saturating_add(DRAINED_MS.load(Ordering::Relaxed)))
 }
+
+/// Temps écoulé dans les `Tick` de vidage : sans lui, le seau des vérifications ne se remplit pas.
+static DRAINED_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Nature du déclencheur mesuré.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,9 +284,9 @@ pub(crate) fn node(config: EngineConfig, generator: &Generator) -> Node {
     )
 }
 
-/// Nombre de vérifications que le moteur admet entre deux `Tick`, `None` sans plafond.
-pub(crate) fn verifs_per_tick(config: &EngineConfig) -> Option<usize> {
-    config.admission.max_verifs_per_tick.map(|cap| cap.get())
+/// Vrai si le moteur borne ses vérifications.
+pub(crate) fn bounds_verifs(config: &EngineConfig) -> bool {
+    config.admission.verif_budget.is_some()
 }
 
 /// Remet une trame au moteur ; rend le nombre d'actions publiées.
@@ -310,8 +314,8 @@ pub(crate) fn tick(node: &mut Node) -> usize {
 pub(crate) const BURST: usize = 16;
 
 /// Remet les opérations de `generator` au moteur sans les chronométrer, par rafales de
-/// [`BURST`] trames et avec le plafond de `per_tick`.
-pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, per_tick: Option<usize>) {
+/// [`BURST`] trames ; `bounded` : un dernier `Tick` après la dernière rafale.
+pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, bounded: bool) {
     let mut size = 0;
     while let Some(frame) = generator.next_op() {
         receive(node, frame);
@@ -322,7 +326,7 @@ pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, per_tick: Op
         }
     }
     drain(node, size);
-    if per_tick.is_some() {
+    if bounded {
         tick(node);
     }
 }
@@ -331,6 +335,7 @@ pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, per_tick: Op
 fn drain(node: &mut Node, size: usize) {
     let mut turns = 0;
     while node.next_deadline().is_some() && turns <= size {
+        DRAINED_MS.fetch_add(1_000, Ordering::Relaxed);
         tick(node);
         turns += 1;
     }

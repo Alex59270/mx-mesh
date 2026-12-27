@@ -8,7 +8,10 @@ use mx_core::{
     ParentPrefix, Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
-use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, HostTime, LinkId, Output};
+use mx_engine::{
+    decode_frame, Action, Engine, Event, FrameBody, HostTime, LinkId, Output, VerifBudget,
+    VerifBurst, VerifsPerSecond,
+};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, Frame, Inserted, Reconciler, Scheduler, Signer, Store, StoreError,
     SyncKey,
@@ -553,4 +556,17 @@ fn read_sent_body(body: FrameBody, observer: &Observer<'_>) -> Sent {
         }
         other => panic!("une enveloppe unitaire attendue, obtenu {other:?}"),
     }
+}
+
+/// Seau de `burst` vérifications rendant `per_second` vérifications par seconde.
+pub(crate) fn verif_budget(burst: u32, per_second: u32) -> Option<VerifBudget> {
+    Some(VerifBudget::new(
+        VerifBurst::new(burst)?,
+        VerifsPerSecond::new(per_second)?,
+    ))
+}
+
+/// Seau de `burst` vérifications, de nouveau plein une milliseconde plus tard.
+pub(crate) fn refilled_each_ms(burst: u32) -> Option<VerifBudget> {
+    verif_budget(burst, burst.saturating_mul(1_000))
 }

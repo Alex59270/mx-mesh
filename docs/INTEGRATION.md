@@ -159,7 +159,7 @@ rustflags = [
 
 | Réglage | Défaut hors classe 0 | Classe 0 |
 |---|---|---|
-| `admission.max_verifs_per_tick` | aucun plafond | 3 |
+| `admission.verif_budget` (rafale, par seconde) | 256, 10 000 | 3, 33 |
 | `admission.max_resolution_tries` | 16 (`MAX_RESOLUTION_TRIES`) | 4 |
 | `unverified_wait_capacity` | 16 | 16 |
 | `parents_wait_capacity` | 64 | 16 |
@@ -191,17 +191,40 @@ rustflags = [
   `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
   place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
-- `max_verifs_per_tick` borne les vérifications de signature entre deux `Tick`, élément par
-  élément. Une trame reçue au-delà est mise en attente (`Ingestion::Deferred`) et traitée par les
-  `Tick` suivants dans l'ordre d'arrivée ; une trame composite coupée ne garde que ses éléments
-  non traités, et un accusé de garde à plusieurs clés candidates reprend à la suivante. La file
-  contient au plus `unverified_wait_capacity` trames (au-delà, les plus anciennes du voisin qui
-  en détient le plus sont évincées) ; `next_deadline` demande alors un `Tick` immédiat. Une
-  opération canonique d'un auteur inconnu (hors cellule réservée), une trame compressée non
-  résolue et une demande de parents ne dépensent rien. L'ouverture d'une forme compressée compte
-  pour une vérification, même si plusieurs candidats en font essayer davantage (au plus
-  `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0, au pire 12
-  vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
+- `admission.verif_budget` est le seau des vérifications de signature du nœud, en temps monotone
+  (`HostTime::monotonic`) : plein à la création, il rend `per_second` vérifications par seconde,
+  jusqu'à `burst` en réserve ; `None` retire la borne. Un saut de l'horloge murale ne le remplit ni
+  ne le vide. L'hôte doit fournir un temps monotone qui avance : figé, rien ne se remplit et ce qui
+  attend n'est jamais traité.
+  - **Part par lien** : chaque lien ouvert en a une égale ; les liens non ouverts dont des trames
+    attendent en partagent une. Ce qu'une part pleine ne prend pas va aux autres. Un lien seul
+    dispose de toute la rafale ; à deux, de la moitié chacun. Avec plus de parts que `burst`,
+    chacune contient une vérification et la réserve dépasse `burst`. Ouvrir ou fermer un lien ne
+    crée aucune vérification.
+  - **Seau vide** : la trame est mise en attente (`Ingestion::Deferred`), derrière celles déjà en
+    attente du même lien, et traitée par un `Tick` ultérieur ; une trame composite coupée ne garde
+    que ses éléments non traités, et un accusé de garde à plusieurs clés candidates reprend à la
+    suivante. La file contient au plus `unverified_wait_capacity` trames (au-delà, les plus
+    anciennes du voisin qui en détient le plus sont évincées : la réconciliation ou le voisin doit
+    les renvoyer). `next_deadline` annonce le prochain jeton : un hôte qui ne l'écoute pas laisse
+    la file attendre. Des trames livrées bien plus vite que `per_second` sont donc perdues une
+    fois la file pleine.
+  - **Ce qui ne coûte rien** : une opération canonique d'un auteur inconnu (hors cellule
+    réservée), une trame compressée non résolue et une demande de parents. L'ouverture d'une
+    forme compressée compte pour une vérification, même si plusieurs candidats en font essayer
+    davantage (au plus `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0,
+    au pire 4 fois le temps de calcul attendu, soit 60 ms pour une forme (calculé : 4 essais de
+    15 ms), plus que la moitié du processeur.
+
+| Profil (`AdmissionConfig`) | Rafale | Par seconde | Durée supposée d'une vérification |
+|---|---:|---:|---|
+| `class_0()` | 3 | 33 | 15 ms : **hypothèse**, à recalibrer sur carte |
+| `class_1()` | 32 | 1 000 | 0,5 ms : **hypothèse**, non mesurée |
+| `class_2()`, défaut | 256 | 10 000 | environ 47 µs, mesurée sur PC x86_64 (`docs/RESULTATS.md`, tranche 1) |
+| `class_3()` | 16 | 500 | 1 ms : **hypothèse**, non mesurée (WASM) |
+
+  Le débit vise au plus la moitié d'un processeur à la durée supposée. Une machine de classe 1, 2
+  ou 3 plus lente doit abaisser `per_second`.
 - **Auteur inconnu** : sa trame attend dans le tampon des non vérifiées, sans aucune
   vérification de signature ; une signature fausse n'est refusée qu'après l'enrôlement. Elle
   expire ou est évincée comme les autres entrées du tampon.

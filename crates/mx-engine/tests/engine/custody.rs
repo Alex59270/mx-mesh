@@ -14,7 +14,7 @@ use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
     decode_frame, encode_custody_ack_frame, encode_envelope_frame, encode_frame_body,
     encode_registry_fingerprint_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
-    FrameError, Ingestion, LinkId, Output, RetransmitBudget, VerifsPerTick,
+    FrameError, Ingestion, LinkId, Output, RetransmitBudget,
 };
 use mx_ports::{CustodyPolicy, Frame, LocalWrite, Signer, Store};
 use mx_registry::{Registry, RegistryFingerprint};
@@ -24,9 +24,9 @@ use proptest::strategy::Strategy;
 
 use crate::skewed_host::SkewedHost;
 use crate::support::{
-    enrolment_op, host, name, obs_at, open_link, open_link_at, read_sent_all, registry_enrolling,
-    registry_enrolling_with_expiry, revocation_op, sealed, set, signer, state_at, Observer,
-    ADMIN_SEED, REFERENCE_HLC,
+    enrolment_op, host, name, obs_at, open_link, open_link_at, read_sent_all, refilled_each_ms,
+    registry_enrolling, registry_enrolling_with_expiry, revocation_op, sealed, set, signer,
+    state_at, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
 #[derive(Debug)]
@@ -738,7 +738,7 @@ fn a_custody_ack_frame_round_trips_and_five_prefixes_fit_the_tier_one_frame() {
 fn ack_verification_counts_against_the_tick_budget_and_defers_the_rest() {
     let mut config = EngineConfig::default();
     let mut admission = config.admission;
-    admission.max_verifs_per_tick = VerifsPerTick::new(1);
+    admission.verif_budget = refilled_each_ms(1);
     config.admission = admission;
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
@@ -757,7 +757,7 @@ fn ack_verification_counts_against_the_tick_budget_and_defers_the_rest() {
         Some(Ingestion::Deferred)
     ));
     assert!(!engine.is_secured(&id));
-    let output = tick(&mut engine);
+    let output = tick_at(&mut engine, UnixMillis(NOW.0 + 1));
     assert_eq!(secured(&output), vec![id]);
     assert!(engine.is_secured(&id));
 }
@@ -1842,10 +1842,10 @@ fn colliding_guardians() -> ([u8; 32], [u8; 32]) {
     }
 }
 
-fn colliding_engine(budget: usize) -> (TestEngine, OpId) {
+fn colliding_engine(budget: u32) -> (TestEngine, OpId) {
     let (first, second) = colliding_guardians();
     let mut config = EngineConfig::default();
-    config.admission.max_verifs_per_tick = VerifsPerTick::new(budget);
+    config.admission.verif_budget = refilled_each_ms(budget);
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
         policy(AUTHOR_SEED, &[first, second], 1),
@@ -1869,9 +1869,9 @@ fn an_ack_with_more_candidate_keys_than_the_budget_resumes_on_the_next_tick() {
     assert_eq!(verifs(&engine), 1);
     assert_eq!(received.ingestions, vec![Ingestion::Deferred]);
     assert!(!engine.is_secured(&id));
-    assert_eq!(engine.next_deadline(), Some(NOW));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1)));
 
-    let next = tick(&mut engine);
+    let next = tick_at(&mut engine, UnixMillis(NOW.0 + 1));
     assert_eq!(verifs(&engine), 2);
     assert_eq!(secured(&next), vec![id]);
     assert!(next.ingestions.is_empty());
@@ -1884,8 +1884,8 @@ fn a_forged_ack_stops_after_the_last_candidate_key() {
     let forged = wrong_context(second, vec![id.prefix()]);
 
     feed_ack(&mut engine, &forged);
-    let next = tick(&mut engine);
-    let after = tick(&mut engine);
+    let next = tick_at(&mut engine, UnixMillis(NOW.0 + 1));
+    let after = tick_at(&mut engine, UnixMillis(NOW.0 + 2));
 
     assert_eq!(verifs(&engine), 2);
     assert!(next.ingestions.is_empty());
@@ -1933,9 +1933,9 @@ fn a_composite_cut_inside_an_ack_resumes_at_the_next_key_without_redoing_the_fir
             actions: received.actions,
             ingestions: Vec::new(),
         });
-        for _ in 0..ticks {
+        for step in 1..=ticks {
             assert!(reached.is_empty(), "budget {budget}");
-            let next = tick(&mut engine);
+            let next = tick_at(&mut engine, UnixMillis(NOW.0 + step));
             reached.extend(secured(&next));
             ingestions.extend(next.ingestions);
         }

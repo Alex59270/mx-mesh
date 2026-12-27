@@ -80,7 +80,9 @@ fn deliver(node: &mut Node, frame: &[u8], now: HostTime) -> bool {
         now,
     };
     let mut handled = node.handle(event).is_ok();
-    for _ in 0..4 {
+    for step in 1..=4 {
+        let at = now.unix.0 + step * 1_000;
+        let now = HostTime::new(UnixMillis(at), Millis(at));
         handled &= node.handle(Event::Tick { now }).is_ok();
     }
     handled
@@ -143,8 +145,11 @@ pub fn run_depth(
         StaticPolicy::unsecured(),
         AllowAll,
     );
-    let now = HostTime::new(UnixMillis(START_MS), Millis(START_MS));
+    let mut at = START_MS;
     let mut run = |case: &str, depth: usize, frame: Vec<u8>| {
+        // Après les `Tick` de la remise précédente, et de quoi remplir le seau.
+        at += 5_000;
+        let now = HostTime::new(UnixMillis(at), Millis(at));
         measure(case, depth, frame.len(), &mut || {
             deliver(&mut node, &frame, now)
         });

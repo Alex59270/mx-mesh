@@ -25,6 +25,7 @@
 
 use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use mx_core::{EntityName, Hlc, OpId, Operation, Priority, PublicKey, UnixMillis, VerifiedOp};
@@ -51,8 +52,11 @@ const FRAME_BUDGET: usize = 400;
 
 /// Instant de l'appelant : celui des horodatages de `BASE`, sans dérive.
 pub(crate) fn now() -> UnixMillis {
-    UnixMillis(BASE >> 16)
+    UnixMillis((BASE >> 16).saturating_add(DRAINED_MS.load(Ordering::Relaxed)))
 }
+
+/// Temps écoulé dans les `Tick` de vidage : sans lui, le seau des vérifications ne se remplit pas.
+static DRAINED_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Ordre d'arrivée des opérations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,9 +230,9 @@ pub(crate) fn class_0_with_cache(capacity: Option<usize>) -> EngineConfig {
     config
 }
 
-/// Nombre de vérifications que le moteur admet entre deux `Tick`, `None` sans plafond.
-pub(crate) fn verifs_per_tick(config: &EngineConfig) -> Option<usize> {
-    config.admission.max_verifs_per_tick.map(|cap| cap.get())
+/// Vrai si le moteur borne ses vérifications.
+pub(crate) fn bounds_verifs(config: &EngineConfig) -> bool {
+    config.admission.verif_budget.is_some()
 }
 
 /// Remet une trame au moteur ; rend le nombre d'actions publiées.
@@ -264,11 +268,11 @@ pub(crate) struct Timings {
     pub(crate) total: Duration,
 }
 
-/// Remet `frames` au moteur par rafales de [`BURST`] trames. Sans plafond (`per_tick` à `None`),
-/// chaque trame est vérifiée à sa réception. Avec le plafond, les trames au-delà de `per_tick`
-/// attendent, puis des `Tick` successifs les traitent `per_tick` par `per_tick` : chaque `Tick`
-/// est chronométré seul (`T_tick`).
-pub(crate) fn admit_timed(node: &mut Node, frames: Vec<Frame>, per_tick: Option<usize>) -> Timings {
+/// Remet `frames` au moteur par rafales de [`BURST`] trames. Sans borne (`bounded` à `false`),
+/// chaque trame est vérifiée à sa réception. Avec le seau, les trames au-delà de la rafale
+/// attendent, puis des `Tick` espacés d'une seconde, chacun sur un seau plein, les traitent :
+/// chaque `Tick` est chronométré seul (`T_tick`).
+pub(crate) fn admit_timed(node: &mut Node, frames: Vec<Frame>, bounded: bool) -> Timings {
     let mut timings = Timings {
         per_frame: Vec::with_capacity(frames.len()),
         ticks: Vec::new(),
@@ -287,7 +291,7 @@ pub(crate) fn admit_timed(node: &mut Node, frames: Vec<Frame>, per_tick: Option<
             receive(node, frame);
             spent += started.elapsed();
         }
-        if per_tick.is_some() {
+        if bounded {
             for tick_time in drain_timed(node, size) {
                 timings.ticks.push(tick_time);
                 spent += tick_time;
@@ -301,8 +305,8 @@ pub(crate) fn admit_timed(node: &mut Node, frames: Vec<Frame>, per_tick: Option<
 }
 
 /// Remet les opérations de `generator` au moteur sans les chronométrer, par rafales de
-/// [`BURST`] trames et avec le plafond de `per_tick`.
-pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, per_tick: Option<usize>) {
+/// [`BURST`] trames ; `bounded` : un dernier `Tick` après la dernière rafale.
+pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, bounded: bool) {
     let mut size = 0;
     while let Some(sealed) = generator.next_op() {
         receive(node, sealed.frame);
@@ -313,18 +317,20 @@ pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, per_tick: Op
         }
     }
     drain_timed(node, size);
-    if per_tick.is_some() {
-        // Les vérifications du dernier `Tick` ont épuisé le plafond : sans ce `Tick` à vide, la
+    if bounded {
+        DRAINED_MS.fetch_add(1_000, Ordering::Relaxed);
+        // Les vérifications du dernier `Tick` ont pu vider le seau : sans ce `Tick` à vide, la
         // révocation arrivante serait mise en attente au lieu d'être recalculée.
         tick(node);
     }
 }
 
-/// `Tick` successifs tant que le moteur demande un `Tick` immédiat (des trames attendent leur
-/// vérification) ; au plus `size + 1`, une trame par `Tick` au minimum. Rend la durée de chacun.
+/// `Tick` successifs, à une seconde d'écart, tant que le moteur annonce une échéance (des trames
+/// attendent leur vérification) ; au plus `size + 1`, une trame par `Tick` au minimum. Rend la durée de chacun.
 fn drain_timed(node: &mut Node, size: usize) -> Vec<Duration> {
     let mut spent = Vec::new();
     while node.next_deadline().is_some() && spent.len() <= size {
+        DRAINED_MS.fetch_add(1_000, Ordering::Relaxed);
         let started = Instant::now();
         tick(node);
         spent.push(started.elapsed());

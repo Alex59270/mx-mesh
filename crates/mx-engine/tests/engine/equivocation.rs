@@ -39,14 +39,21 @@ fn node_with<S: Store>(store: S, config: EngineConfig) -> TestEngine<S> {
     )
 }
 
+/// Sans borne de vérifications : les chaînes reçues au même instant la dépasseraient.
+fn unbounded() -> EngineConfig {
+    let mut config = EngineConfig::default();
+    config.admission.verif_budget = None;
+    config
+}
+
 fn node() -> TestEngine {
-    node_with(MemStore::new(), EngineConfig::default())
+    node_with(MemStore::new(), unbounded())
 }
 
 fn counting_node() -> (TestEngine<CountingStore>, Rc<Reads>) {
     let store = CountingStore::default();
     let reads = Rc::clone(&store.reads);
-    (node_with(store, EngineConfig::default()), reads)
+    (node_with(store, unbounded()), reads)
 }
 
 fn receive<S: Store>(engine: &mut TestEngine<S>, op: &Operation, seed: [u8; 32]) -> Output {

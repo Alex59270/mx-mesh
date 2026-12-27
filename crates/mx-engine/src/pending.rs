@@ -63,12 +63,11 @@ impl Pending {
     pub(crate) fn next_deadline(&self) -> Option<UnixMillis> {
         let verified = self.awaiting.iter().map(|(_, entry)| entry.retry.due);
         let unverified = self.unverified.iter().map(|(_, entry)| entry.retry.due);
-        let deferred = self.deferred.iter().map(|(_, entry)| entry.queued_at);
-        verified.chain(unverified).chain(deferred).min()
+        verified.chain(unverified).min()
     }
 
-    /// Déplace de `shift` chaque échéance armée : relances, et date de mise en attente des trames
-    /// différées. Les délais, mesurés entre deux dates, ne changent pas.
+    /// Déplace de `shift` chaque relance armée. Les délais, mesurés entre deux dates, ne changent
+    /// pas.
     pub(crate) fn shift(&mut self, shift: i128) {
         for (_, entry) in self.awaiting.iter_mut() {
             entry.retry.due = shifted(entry.retry.due, shift);
@@ -76,20 +75,11 @@ impl Pending {
         for (_, entry) in self.unverified.iter_mut() {
             entry.retry.due = shifted(entry.retry.due, shift);
         }
-        for (_, entry) in self.deferred.iter_mut() {
-            entry.queued_at = shifted(entry.queued_at, shift);
-        }
     }
 
-    /// Met une trame reçue en attente du `Tick` suivant, faute de budget de vérifications.
-    pub(crate) fn defer(
-        &mut self,
-        frame: Frame,
-        origin: LinkId,
-        now: UnixMillis,
-        progress: Progress,
-    ) {
-        let (seq, entry) = self.deferred_entry(frame, origin, now, progress);
+    /// Met une trame reçue en attente d'un jeton de vérification de son lien.
+    pub(crate) fn defer(&mut self, frame: Frame, origin: LinkId, progress: Progress) {
+        let (seq, entry) = self.deferred_entry(frame, origin, progress);
         if self.deferred.insert_fair(seq, entry, |entry| entry.origin) == InsertOutcome::Evicted {
             self.evicted = self.evicted.saturating_add(1);
         }
@@ -97,14 +87,8 @@ impl Pending {
 
     /// Comme [`Pending::defer`], mais en tête de file et sans éviction : l'appelant garantit que
     /// la file est vide ou qu'il vient d'en retirer la trame.
-    pub(crate) fn defer_first(
-        &mut self,
-        frame: Frame,
-        origin: LinkId,
-        now: UnixMillis,
-        progress: Progress,
-    ) {
-        let (seq, entry) = self.deferred_entry(frame, origin, now, progress);
+    pub(crate) fn defer_first(&mut self, frame: Frame, origin: LinkId, progress: Progress) {
+        let (seq, entry) = self.deferred_entry(frame, origin, progress);
         self.deferred.push_front(seq, entry);
     }
 
@@ -112,7 +96,6 @@ impl Pending {
         &mut self,
         frame: Frame,
         origin: LinkId,
-        now: UnixMillis,
         progress: Progress,
     ) -> (u64, Deferred) {
         let seq = self.deferred_seq;
@@ -121,14 +104,29 @@ impl Pending {
             frame,
             origin,
             progress,
-            queued_at: now,
         };
         (seq, entry)
     }
 
-    /// Retire et rend la plus ancienne trame en attente de budget.
-    pub(crate) fn take_deferred(&mut self) -> Option<Deferred> {
-        self.deferred.pop_front().map(|(_, entry)| entry)
+    /// Retire et rend la plus ancienne trame en attente dont le lien répond vrai à `ready` :
+    /// l'ordre d'arrivée d'un lien est gardé.
+    pub(crate) fn take_deferred(
+        &mut self,
+        mut ready: impl FnMut(LinkId) -> bool,
+    ) -> Option<Deferred> {
+        self.deferred
+            .take_first(|entry| ready(entry.origin))
+            .map(|(_, entry)| entry)
+    }
+
+    pub(crate) fn has_deferred_from(&self, origin: LinkId) -> bool {
+        self.deferred
+            .iter()
+            .any(|(_, entry)| entry.origin == origin)
+    }
+
+    pub(crate) fn deferred_origins(&self) -> impl Iterator<Item = LinkId> + '_ {
+        self.deferred.iter().map(|(_, entry)| entry.origin)
     }
 
     #[cfg(test)]
@@ -203,6 +201,7 @@ impl Pending {
         });
         let entry = Unresolved {
             frame,
+            sender: origin,
             retry: self.new_retry(origin, request.clone(), now),
         };
         match self
@@ -296,10 +295,14 @@ impl Pending {
     }
 
     #[must_use]
-    pub(crate) fn unverified_entry(&self, digest: &EnvelopeDigest) -> Option<(Frame, LinkId)> {
+    /// Trame, lien à interroger pour ce qui lui manque, et lien qui l'a apportée.
+    pub(crate) fn unverified_entry(
+        &self,
+        digest: &EnvelopeDigest,
+    ) -> Option<(Frame, LinkId, LinkId)> {
         self.unverified
             .get(digest)
-            .map(|entry| (entry.frame.clone(), entry.retry.current))
+            .map(|entry| (entry.frame.clone(), entry.retry.current, entry.sender))
     }
 
     pub(crate) fn update_unverified_request(
@@ -427,8 +430,9 @@ impl<K: PartialEq + Clone, V> Buffer<K, V> {
         self.entries.push_front((key, value));
     }
 
-    fn pop_front(&mut self) -> Option<(K, V)> {
-        self.entries.pop_front()
+    fn take_first(&mut self, mut wanted: impl FnMut(&V) -> bool) -> Option<(K, V)> {
+        let at = self.entries.iter().position(|(_, value)| wanted(value))?;
+        self.entries.remove(at)
     }
 
     fn remove(&mut self, key: &K) -> Option<V> {
@@ -456,7 +460,6 @@ pub(crate) struct Deferred {
     pub(crate) frame: Frame,
     pub(crate) origin: LinkId,
     pub(crate) progress: Progress,
-    queued_at: UnixMillis,
 }
 
 /// Ce qu'une trame différée a déjà fait traiter.
@@ -471,6 +474,8 @@ pub(crate) struct Progress {
 #[derive(Debug)]
 struct Unresolved {
     frame: Frame,
+    /// Lien qui a apporté la trame ; `retry.current` peut basculer vers un autre.
+    sender: LinkId,
     retry: Retry,
 }
 
@@ -906,7 +911,7 @@ mod tests {
         );
         assert_eq!(
             pending.unverified_entry(&digest(1)),
-            Some((frame(10), LINK_A))
+            Some((frame(10), LINK_A, LINK_A))
         );
 
         pending.update_unverified_request(&digest(1), Some(request(2)));

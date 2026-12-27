@@ -169,14 +169,18 @@ fn tick<S: Store, G: mx_ports::Signer>(
     Ok(out.actions.len())
 }
 
+/// Pas de temps d'un `Tick` de vidage : de quoi remplir le seau des vérifications.
+const DRAIN_STEP_MS: u64 = 1_000;
+
 fn drain_ticks<S: Store, G: mx_ports::Signer>(
     node: &mut Engine<S, G, AllowAll>,
     size: usize,
-    now: UnixMillis,
+    now: &mut UnixMillis,
 ) -> Result<(), RunError> {
     let mut spent = 0;
     while node.next_deadline().is_some() && spent <= size {
-        let _ = tick(node, now)?;
+        now.0 = now.0.saturating_add(DRAIN_STEP_MS);
+        let _ = tick(node, *now)?;
         spent += 1;
     }
     Ok(())
@@ -194,7 +198,7 @@ pub fn run_class_0(
 ) -> Result<RunReport, RunError> {
     probe.on_phase(Phase::Init);
     let header = corpus.header();
-    let now = UnixMillis(header.base_hlc >> 16);
+    let mut now = UnixMillis(header.base_hlc >> 16);
     let total = usize::try_from(header.op_count).unwrap_or(usize::MAX);
 
     let enrol_frame = Frame {
@@ -219,7 +223,7 @@ pub fn run_class_0(
     if let Some(budget) = RECALC_BUDGET {
         config.max_recalc_per_tick = Some(budget);
     }
-    let has_verif_cap = config.admission.max_verifs_per_tick.is_some();
+    let has_verif_cap = config.admission.verif_budget.is_some();
 
     let base = probe.live_bytes();
     let mut node = Engine::with_access(
@@ -242,14 +246,15 @@ pub fn run_class_0(
         probe.on_admitted(admitted_ops, total);
         burst_size += 1;
         if burst_size == BURST {
-            drain_ticks(&mut node, burst_size, now)?;
+            drain_ticks(&mut node, burst_size, &mut now)?;
             burst_size = 0;
         }
     }
     if burst_size > 0 {
-        drain_ticks(&mut node, burst_size, now)?;
+        drain_ticks(&mut node, burst_size, &mut now)?;
     }
     if has_verif_cap {
+        now.0 = now.0.saturating_add(DRAIN_STEP_MS);
         let _ = tick(&mut node, now)?;
     }
     let admit_end = probe.read_instructions();
