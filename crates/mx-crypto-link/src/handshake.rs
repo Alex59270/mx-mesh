@@ -192,8 +192,9 @@ struct Sending {
 /// temps borné, jamais utilisée pour émettre.
 ///
 /// Deux nœuds peuvent se retrouver sur des sessions de lien différentes, après un message très
-/// retardé ou un redémarrage : une trame de données illisible fait alors émettre une nouvelle
-/// demande. Sans trame reçue, rien ne le corrige.
+/// retardé ou un redémarrage : une trame de données illisible doit alors faire émettre une
+/// nouvelle demande, ce que les trames de données, pas encore écrites, déclencheront. Sans trame
+/// reçue, rien ne le corrige.
 ///
 /// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée
 /// par une trame de données : les trames de données ne sont pas encore écrites (`#472`), donc ce
@@ -368,8 +369,9 @@ impl<E: Entropy> Handshake<E> {
 
     /// À appeler pour une trame de données qu'aucune session de lien tenue n'authentifie. Elle
     /// émet une nouvelle demande, la session de lien restant en place, si aucune poignée de main
-    /// n'est en attente, si aucune trame n'a été authentifiée depuis
-    /// [`HandshakeTiming::doubt_wait`] et si la demande précédente de ce genre est assez ancienne.
+    /// n'est en attente, si ni trame authentifiée sous la session de lien établie ni
+    /// l'établissement de celle-ci ne datent de moins de [`HandshakeTiming::doubt_wait`], et si la
+    /// demande précédente de ce genre est assez ancienne.
     ///
     /// Une liste vide ne dit pas que les deux nœuds sont d'accord.
     ///
