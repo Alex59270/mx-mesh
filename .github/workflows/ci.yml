@@ -27,7 +27,7 @@ jobs:
           BASE: origin/${{ github.base_ref }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            git -c core.quotepath=false diff --name-only "$BASE...HEAD"
+            git -c core.quotepath=false diff --no-renames --name-only "$BASE...HEAD"
           fi | sh scripts/ci-scope.sh >> "$GITHUB_OUTPUT"
   check:
     name: check (${{ matrix.os }})
