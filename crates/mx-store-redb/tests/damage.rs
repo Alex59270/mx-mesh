@@ -3,9 +3,10 @@
 mod common;
 mod killed;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use common::{open, try_open, Scratch, NODE};
 use killed::kill;
@@ -13,15 +14,29 @@ use mx_core::{Hlc, Operation, Priority, UnixMillis, VerifiedOp};
 use mx_crypto::{seal, Ed25519Signer};
 use mx_ports::{Inserted, Signer, Store};
 use mx_store_redb::{RedbOpenError, RedbStore};
-use redb::{Builder, ReadableDatabase, ReadableTable, TableDefinition, TableError};
+use redb::backends::InMemoryBackend;
+use redb::{
+    Builder, Database, DatabaseError, ReadableDatabase, ReadableTable, StorageBackend,
+    TableDefinition, TableError,
+};
 
-/// En mémoire là où `/dev/shm` existe : un balayage force des milliers de fois le disque.
-fn in_memory() -> Scratch {
+/// Ce que parcourt un balayage. Chaque dégât remis à zéro force des dizaines d'écritures : sur un
+/// vrai disque, la série complète prendrait des heures, et seul un échantillon fixe passe. Il ne
+/// dit rien des octets, des bits, des pages ni des longueurs qu'il laisse de côté.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sweep {
+    Whole,
+    Sample,
+}
+
+/// Dossier en mémoire et série complète là où `/dev/shm` existe, sinon dossier sur disque et
+/// échantillon.
+fn in_memory() -> (Scratch, Sweep) {
     let memory = Path::new("/dev/shm");
     if memory.is_dir() {
-        Scratch::under(memory)
+        (Scratch::under(memory), Sweep::Whole)
     } else {
-        Scratch::new()
+        (Scratch::new(), Sweep::Sample)
     }
 }
 
@@ -146,12 +161,18 @@ fn flipped(image: &[u8], at: usize, bit: u8) -> Vec<u8> {
 /// Chaque octet de l'en-tête de `redb`, où se choisit la validation lue : `first` sur les 16
 /// premiers, `after` sur les suivants.
 fn damage_the_header(killed: bool, count: u64, first: &[u8], after: &[u8]) {
-    let scratch = in_memory();
+    let (scratch, sweep) = in_memory();
     let path = scratch.path();
     let (image, ops) = image(&path, killed, count);
     let mut tally = Tally::default();
-    for at in 0..320 {
-        for bit in if at < 16 { first } else { after } {
+    // L'échantillon : l'octet des drapeaux, celui d'une taille et le début d'un emplacement de
+    // validation, un bit chacun.
+    let (places, bits) = match sweep {
+        Sweep::Whole => ((0..320).collect(), usize::MAX),
+        Sweep::Sample => (vec![9, 16, 64], 1),
+    };
+    for at in places {
+        for bit in (if at < 16 { first } else { after }).iter().take(bits) {
             let what = format!("octet {at} ^ {bit}");
             let damaged = flipped(&image, at, *bit);
             refused_or_complete(&path, &damaged, &ops, &what, &mut tally);
@@ -164,17 +185,29 @@ fn damage_the_header(killed: bool, count: u64, first: &[u8], after: &[u8]) {
 
 /// Octets écrits des pages, pages entières à zéro et fichier tronqué.
 fn damage_the_pages(killed: bool) {
-    let scratch = in_memory();
+    let (scratch, sweep) = in_memory();
     let path = scratch.path();
     let (image, ops) = image(&path, killed, 8);
     let mut tally = Tally::default();
+    let (stride, pages, lengths) = match sweep {
+        Sweep::Whole => (
+            97,
+            (0..image.len()).step_by(4096).collect(),
+            (1..image.len())
+                .step_by(2999)
+                .chain([image.len() - 1])
+                .collect(),
+        ),
+        // L'en-tête et la page qui le suit.
+        Sweep::Sample => (4999, vec![0, 4096], vec![3000, image.len() - 1]),
+    };
     let written = (320..image.len()).filter(|at| image[*at] != 0);
-    for at in written.step_by(97) {
+    for at in written.step_by(stride) {
         let damaged = flipped(&image, at, 1);
         let what = format!("octet {at}");
         refused_or_complete(&path, &damaged, &ops, &what, &mut tally);
     }
-    for start in (0..image.len()).step_by(4096) {
+    for start in pages {
         let mut damaged = image.clone();
         let end = image.len().min(start + 4096);
         damaged[start..end].fill(0);
@@ -183,7 +216,7 @@ fn damage_the_pages(killed: bool) {
             refused_or_complete(&path, &damaged, &ops, &what, &mut tally);
         }
     }
-    for length in (1..image.len()).step_by(2999).chain([image.len() - 1]) {
+    for length in lengths {
         let what = format!("tronqué à {length}");
         refused_or_complete(&path, &image[..length], &ops, &what, &mut tally);
     }
@@ -256,7 +289,7 @@ fn a_killed_journal_opens_with_every_operation() {
 #[test]
 fn byte_16_of_a_larger_journal_can_be_reset() {
     for killed in [false, true] {
-        let scratch = in_memory();
+        let (scratch, _) = in_memory();
         let path = scratch.path();
         let (image, ops) = image(&path, killed, 60);
         let mut tally = Tally::default();
@@ -285,10 +318,16 @@ fn byte_16_of_a_larger_journal_can_be_reset() {
 
 #[test]
 fn a_journal_cut_short_is_damaged_and_can_be_reset() {
-    let scratch = in_memory();
+    let (scratch, sweep) = in_memory();
     let path = scratch.path();
     let (image, _) = image(&path, false, 8);
-    for length in 0..=400 {
+    // L'échantillon : les deux bords de chaque sorte d'erreur.
+    let lengths = match sweep {
+        Sweep::Whole => (0..=400).collect(),
+        Sweep::Sample => vec![0, 1, 8, 9, 319, 320, 400],
+    };
+    let mut sorts = BTreeSet::new();
+    for length in lengths {
         let what = format!("tronqué à {length}");
         std::fs::write(&path, &image[..length]).expect("écriture");
         let refused = try_open(&path).map(drop);
@@ -296,15 +335,28 @@ fn a_journal_cut_short_is_damaged_and_can_be_reset() {
             refused.as_ref().is_err_and(RedbOpenError::is_damaged),
             "{what} : {refused:?}"
         );
+        sorts.insert(match refused {
+            Err(RedbOpenError::Empty) => "Empty",
+            Err(RedbOpenError::NotRedb) => "NotRedb",
+            Err(RedbOpenError::Truncated) => "Truncated",
+            Err(RedbOpenError::Redb(error)) if matches!(*error, redb::Error::Corrupted(_)) => {
+                "Corrupted"
+            }
+            other => panic!("{what} : {other:?}"),
+        });
         reset_keeps(&path, &image[..length], &what);
     }
+    assert_eq!(
+        sorts.into_iter().collect::<Vec<_>>(),
+        ["Corrupted", "Empty", "NotRedb", "Truncated"]
+    );
 }
 
 /// Ces octets portent les types des tables : sans contrôle, l'identité ne se lit pas, et seule
 /// une ouverture avec contrôle dit le journal abîmé.
 #[test]
 fn an_identity_that_cannot_be_read_on_a_damaged_journal_can_be_reset() {
-    let scratch = in_memory();
+    let (scratch, sweep) = in_memory();
     let path = scratch.path();
     let ops: Vec<_> = (1..=8).map(|number| mixed(2 * number)).collect();
     let mut store = open(&path);
@@ -314,7 +366,11 @@ fn an_identity_that_cannot_be_read_on_a_damaged_journal_can_be_reset() {
     drop(store);
     let image = std::fs::read(&path).expect("lecture");
     let mut tally = Tally::default();
-    for at in 16_480..16_504 {
+    let places = match sweep {
+        Sweep::Whole => (16_480..16_504).collect(),
+        Sweep::Sample => vec![16_480, 16_492],
+    };
+    for at in places {
         let what = format!("octet {at}");
         let damaged = flipped(&image, at, 1);
         refused_or_complete(&path, &damaged, &ops, &what, &mut tally);
@@ -331,13 +387,29 @@ enum Misread {
     NotAJournal,
 }
 
-fn misread(copy: &Path, damaged: &[u8]) -> Option<Misread> {
+/// `redb` force le disque en ouvrant : l'échantillon cherche dans une copie en mémoire.
+fn opened(copy: &Path, damaged: &[u8], sweep: Sweep) -> Result<Database, DatabaseError> {
+    match sweep {
+        Sweep::Whole => {
+            std::fs::write(copy, damaged).expect("écriture");
+            Builder::new().open(copy)
+        }
+        Sweep::Sample => {
+            let memory = InMemoryBackend::new();
+            let length = u64::try_from(damaged.len()).expect("taille");
+            memory.set_len(length).expect("taille");
+            memory.write(0, damaged).expect("écriture");
+            Builder::new().create_with_backend(memory)
+        }
+    }
+}
+
+fn misread(copy: &Path, damaged: &[u8], sweep: Sweep) -> Option<Misread> {
     const METADATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mx_metadata");
-    std::fs::write(copy, damaged).expect("écriture");
     let mut found = None;
     // La base est lâchée pendant une panique, pour que `redb` n'y écrive pas en la fermant.
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let Ok(database) = Builder::new().open(copy) else {
+        let Ok(database) = opened(copy, damaged, sweep) else {
             return;
         };
         let read = database.begin_read().expect("lecture");
@@ -379,15 +451,39 @@ fn registry_image(path: &Path, count: u64) -> (Vec<u8>, Vec<VerifiedOp>, Vec<usi
     (image, ops, written)
 }
 
-/// Le bit 0 de chaque octet écrit : la part `part` sur `parts`.
+/// Le journal de `count` opérations de l'échantillon, écrit une seule fois pour tous ses tests.
+fn shared_image(path: &Path, count: u64) -> &'static (Vec<u8>, Vec<VerifiedOp>, Vec<usize>) {
+    static SMALL: OnceLock<(Vec<u8>, Vec<VerifiedOp>, Vec<usize>)> = OnceLock::new();
+    static LARGE: OnceLock<(Vec<u8>, Vec<VerifiedOp>, Vec<usize>)> = OnceLock::new();
+    let image = if count == 8 { &SMALL } else { &LARGE };
+    image.get_or_init(|| registry_image(path, count))
+}
+
+/// Le bit 0 de chaque octet écrit : la part `part` sur `parts`. L'échantillon s'arrête au premier
+/// dégât refusé, cherché à partir d'un endroit du fichier propre à la part.
 fn flip_written_bytes(count: u64, part: usize, parts: usize) {
-    let scratch = in_memory();
+    let (scratch, sweep) = in_memory();
     let path = scratch.path();
-    let (image, ops, written) = registry_image(&path, count);
+    let whole;
+    let (image, ops, written) = match sweep {
+        Sweep::Whole => {
+            whole = registry_image(&path, count);
+            &whole
+        }
+        Sweep::Sample => shared_image(&path, count),
+    };
     let mut tally = Tally::default();
-    for &at in written.iter().skip(part).step_by(parts) {
+    let places: Vec<_> = written.iter().skip(part).step_by(parts).copied().collect();
+    let start = match sweep {
+        Sweep::Whole => 0,
+        Sweep::Sample => places.len() * part / parts,
+    };
+    for &at in places.iter().cycle().skip(start).take(places.len()) {
         let what = format!("{count} opérations, octet {at}");
-        refused_or_complete(&path, &flipped(&image, at, 1), &ops, &what, &mut tally);
+        refused_or_complete(&path, &flipped(image, at, 1), ops, &what, &mut tally);
+        if sweep == Sweep::Sample && tally.refusals > 0 {
+            break;
+        }
     }
     tally.show(&format!("{count} opérations, part {part} sur {parts}"));
 }
@@ -395,14 +491,22 @@ fn flip_written_bytes(count: u64, part: usize, parts: usize) {
 /// Les octets dont le bit inversé fait lire, sans contrôle, l'identité d'un autre journal : chaque
 /// sorte doit être rencontrée, et chacun doit pouvoir être remis à zéro.
 fn reset_every_misread_identity(count: u64) {
-    let scratch = in_memory();
+    let (scratch, sweep) = in_memory();
     let (path, copy) = (scratch.path(), scratch.path());
     let (image, ops, written) = registry_image(&path, count);
     let mut tally = Tally::default();
     let mut sorts = BTreeMap::new();
     for at in written {
+        // L'échantillon cherche sans remettre à zéro, puis ne prend que le premier octet de
+        // chaque sorte.
+        if sweep == Sweep::Sample && sorts.len() == 4 {
+            break;
+        }
         let damaged = flipped(&image, at, 1);
-        if let Some(sort) = misread(&copy, &damaged) {
+        if let Some(sort) = misread(&copy, &damaged, sweep) {
+            if sweep == Sweep::Sample && sorts.contains_key(&sort) {
+                continue;
+            }
             *sorts.entry(sort).or_insert(0_u32) += 1;
             let what = format!("{count} opérations, octet {at}, {sort:?}");
             refused_or_complete(&path, &damaged, &ops, &what, &mut tally);
