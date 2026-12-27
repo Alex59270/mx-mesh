@@ -29,8 +29,9 @@ pub(crate) fn mutated() -> impl Iterator<Item = &'static str> {
 }
 
 /// Crates hors du cœur connus du workspace.
-pub(crate) const NON_CORE: [&str; 9] = [
+pub(crate) const NON_CORE: [&str; 10] = [
     "matrix",
+    "mx-adapter-cot",
     "mx-adapter-hydris",
     "mx-fec",
     "mx-sim",
