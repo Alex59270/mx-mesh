@@ -43,9 +43,14 @@ printf '%s\n' "${*%"$commande"}" >>"$ETAT/ssh"
 distant="$(cd "$ETAT/../bin" && pwd):$(dirname "$(command -v git)"):/usr/bin:/bin"
 while read -r _; do [ -e "$ETAT/coupure" ] || echo; done |
     HOME="$(cd "$ETAT/../home" && pwd)" PATH="$distant" bash -c "$commande"
-code=$?
-[ ! -e "$ETAT/session-pendue" ] || exec sleep 600
-exit "$code"
+"#;
+
+/// Supprime, puis ne rend jamais la main après un fichier `alive` : `cleanup` reste bloqué.
+const STUCK_RM: &str = r#"#!/usr/bin/env sh
+/bin/rm "$@" || exit
+case "$*" in
+*/alive) echo $$ >>"$ETAT/pids"; exec sleep 600 ;;
+esac
 "#;
 
 const FAKE_CARGO: &str = r#"#!/usr/bin/env sh
@@ -265,11 +270,24 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn wait_for(&self, what: &str, done: impl Fn() -> bool) {
-        assert!(
-            within(DEADLINE, done),
-            "attente dépassée : {what}\n{}",
+        self.wait_within(DEADLINE, what, done)
+            .unwrap_or_else(|report| panic!("{report}"));
+    }
+
+    fn wait_within(
+        &self,
+        limit: Duration,
+        what: &str,
+        done: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        if within(limit, done) {
+            return Ok(());
+        }
+        Err(format!(
+            "attente dépassée : {what}\n{}{}",
+            self.diagnosis(),
             self.output()
-        );
+        ))
     }
 
     fn output(&self) -> String {
@@ -304,11 +322,14 @@ impl Run<'_> {
         self.work_dirs().any(|work| work.join("alive").exists())
     }
 
-    /// Pourquoi le script n'a pas fini. L'état est relevé avant la liste des processus, plus lente.
+    /// Où en est le script quand une attente échoue. L'état est relevé avant la liste des processus, plus lente.
     fn diagnosis(&self) -> String {
         let root = &self.bench.0;
         let alive = self.heartbeats();
-        let case = if !self.bench.alive(&read(root, "etat/script")) {
+        let code = read(root, "etat/code");
+        let case = if code.ends_with('\n') {
+            &format!("script terminé, code {}", code.trim())
+        } else if !self.bench.alive(&read(root, "etat/script")) {
             "script mort sans `etat/code` : défaut du lanceur du test"
         } else if alive && self.int.is_none() {
             "script vivant et `alive` présent : aucun signal envoyé"
@@ -352,13 +373,9 @@ impl Run<'_> {
     }
 
     fn end_within(&mut self, limit: Duration) -> Result<(i32, String), String> {
-        if !within(limit, || read(&self.bench.0, "etat/code").ends_with('\n')) {
-            return Err(format!(
-                "attente dépassée : fin du script\n{}{}",
-                self.diagnosis(),
-                self.output()
-            ));
-        }
+        self.wait_within(limit, "fin du script", || {
+            read(&self.bench.0, "etat/code").ends_with('\n')
+        })?;
         let code = read(&self.bench.0, "etat/code");
         let code = code.trim().parse().expect("code");
         Ok((code, read(&self.bench.0, "etat/erreurs")))
@@ -722,7 +739,8 @@ fn ctrl_c_pendant_la_compilation_ne_laisse_ni_cargo_ni_son_fils() {
     run.wait_for("compilation", || {
         read(&bench.0, "etat/compilation").ends_with('\n')
     });
-    assert_eq!(run.stop().0, 130);
+    let (code, errors) = run.stop();
+    assert_eq!(code, 130, "{errors}{}", run.diagnosis());
     let pids = read(&bench.0, "etat/compilation");
     run.wait_for("arrêt de la compilation", || {
         pids.split_whitespace().all(|pid| !bench.alive(pid))
@@ -812,15 +830,15 @@ fn un_script_sourd_a_ctrl_c_est_dit_signal_non_traite() {
 #[test]
 fn un_arret_qui_ne_finit_pas_est_dit_defaut_de_console_sh() {
     let bench = Bench::new("diag-arret");
-    // La session ne finit pas : `cleanup` l'attend 15 s, `alive` déjà supprimé.
-    bench.flag("session-pendue");
+    write(&bench.0, "bin/rm", STUCK_RM);
+    assert!(shell(&bench.0, "chmod +x bin/rm"));
     let mut run = bench.start(&[], &[]);
     run.ready();
     run.interrupt();
     run.wait_for("suppression de alive", || !run.heartbeats());
     let report = run
         .end_within(Duration::from_secs(1))
-        .expect_err("script fini malgré la session pendue");
+        .expect_err("script fini malgré `rm` bloqué");
     for expected in [
         "cas reconnu : script vivant et `alive` absent : arrêt bloqué, défaut de console.sh\n",
         "kill -INT : code ",
@@ -843,7 +861,7 @@ fn un_script_mort_sans_code_est_dit_defaut_du_lanceur() {
     shell(&bench.0, "kill -KILL -- -$(cat etat/script)");
     run.wait_for("mort du script", || !bench.alive(&script));
     // D'autres membres du groupe peuvent finir après lui : viser un PID absent fait échouer `kill`.
-    write(&bench.0, "etat/script", "999999\n");
+    write(&bench.0, "etat/script", "99999999\n");
     run.interrupt();
     let report = run
         .end_within(Duration::from_secs(1))
@@ -887,6 +905,24 @@ fn sans_signal_envoye_le_diagnostic_n_en_dit_aucun_perdu() {
     for expected in [
         "cas reconnu : script vivant et `alive` présent : aucun signal envoyé\n",
         "kill -INT : non envoyé\n",
+    ] {
+        assert!(report.contains(expected), "{expected} : {report}");
+    }
+}
+
+#[test]
+fn une_attente_depassee_apres_la_fin_du_script_donne_son_code() {
+    let bench = Bench::new("diag-termine");
+    let mut run = bench.start(&[], &[]);
+    run.ready();
+    assert_eq!(run.stop().0, 130);
+    let report = run
+        .wait_within(Duration::from_secs(1), "arrêt de la compilation", || false)
+        .expect_err("attente sans fin réussie");
+    for expected in [
+        "attente dépassée : arrêt de la compilation\n",
+        "cas reconnu : script terminé, code 130\n",
+        "kill -INT : code ",
     ] {
         assert!(report.contains(expected), "{expected} : {report}");
     }
