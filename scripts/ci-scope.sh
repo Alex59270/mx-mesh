@@ -5,11 +5,12 @@
 #               `tools/mx-console` est touché.
 #   docs_only : tout est documentation (docs/, *.md, .claude/ hors scripts), sauf les documents
 #               que des tests lisent (docs/FORMAT.md, .claude/settings.json).
-#   zenoh     : `mx-transport-zenoh`, `mx-ports`, `mx-core`, `Cargo.lock` ou la CI est touché.
+#   zenoh     : `mx-transport-zenoh`, `mx-ports`, `mx-core`, le `Cargo.toml` racine, `Cargo.lock`,
+#               `clippy.toml` ou la CI est touché.
 # Une entrée vide donne rust=true, docs_only=false et zenoh=true : dans le doute, tout tourne.
 # Écrit aussi `taille=<bool>` : une crate liée dans le firmware de classe 0, ce qui le construit ou
 # la façon de le mesurer est touché (vrai aussi pour une entrée vide).
-# Usage : git diff --name-only <base>...HEAD | sh scripts/ci-scope.sh
+# Usage : git diff --no-renames --name-only <base>...HEAD | sh scripts/ci-scope.sh
 set -eu
 
 rust=false
@@ -22,7 +23,8 @@ while IFS= read -r path || [ -n "$path" ]; do
     [ -n "$path" ] || continue
     seen=true
     case "$path" in
-        crates/mx-transport-zenoh/* | crates/mx-ports/* | crates/mx-core/* | Cargo.lock | \
+        crates/mx-transport-zenoh/* | crates/mx-ports/* | crates/mx-core/* | \
+            Cargo.toml | Cargo.lock | clippy.toml | \
             .github/workflows/ci.yml | scripts/ci.sh | scripts/ci-scope.sh | scripts/ci-zenoh.sh)
             zenoh=true
             ;;
