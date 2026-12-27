@@ -4551,3 +4551,33 @@ Sans `MX_RENODE_BIN`, Renode tourne sous Docker. Une grille seule, sans séances
 `MX_CASES="8x20 12x20 16x14 20x12 24x10 32x7" MX_BUDGETS="1 2 4 8" MX_SEED="1 2 3" sh
 scripts/mesures-mcu.sh`. Une séance prend environ 40 minutes (33 s par point, construction
 comprise). Sorties archivées sous `target/mesures/409-seances/` (non versionné).
+
+## Tranche 9 : file des trames en attente d'un nom, 16 puis 64 places (#519)
+
+La façade `matrix` passe `unverified_wait_capacity` de 16 (défaut du moteur) à 64. Ce tableau donne
+le tas retenu par le récepteur quand la file est pleine de trames à la longueur du budget.
+
+| trames | 16 places (avant) | 64 places (après) | écart |
+|---|---:|---:|---:|
+| 200 o | 5 440 o | 21 760 o | +16 320 o |
+| 1 200 o | 21 440 o | 85 760 o | +64 320 o |
+
+Soit, par trame gardée, sa longueur plus 140 o.
+
+Méthode : mesure réelle d'allocation (allocateur de comptage de `tools/mesure-alloc`, hôte 64 bits).
+Un moteur écrit 100 objets `obs` aux noms de 20 caractères, au plus grand contenu qui part encore.
+Un second, qui n'en connaît aucun nom, reçoit les 100 trames ; ses demandes de noms restent sans
+réponse. On compte les octets vivants ajoutés entre la première et la dernière trame.
+
+Rejeu :
+`cargo test --locked --manifest-path tools/mesure-alloc/Cargo.toml -- --nocapture name_wait`.
+
+Limites :
+- Une puce 32 bits a un surcoût par trame différent ; non mesuré.
+- Le chiffre suppose des trames d'au plus `transport.frame_bytes` octets : la file garde la trame
+  reçue en entier.
+- Ici chaque trame attend un seul nom. Une trame qui en attend plusieurs garde une demande un peu
+  plus lourde.
+- Les fragments et l'en-tête propres à l'allocateur ne sont pas comptés.
+- La même capacité borne la file des trames en attente de vérification. La façade ne la remplit
+  pas : elle laisse `admission.max_verifs_per_tick` à `None` et n'a pas de clé pour ce plafond.

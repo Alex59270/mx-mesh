@@ -1,14 +1,19 @@
+use core::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use mx_engine::{EngineConfig, FrameBudget};
 use serde::Deserialize;
 
 const FRAME_BYTES: core::ops::RangeInclusive<usize> = 200..=65_535;
+const UNVERIFIED_WAIT_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 
 /// Configuration d'un nœud, lue depuis un fichier TOML.
 ///
 /// `node.identity` est obligatoire à l'assemblage ; `transport.frame_bytes` absent laisse le défaut
 /// du moteur. Une clé ou une table inconnue est une erreur.
+///
+/// Le nœud garde 64 trames reçues en attente d'un nom d'entité, tous voisins confondus. Au-delà,
+/// une trame est écartée sans signalement et son objet attend la réconciliation périodique.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeConfig {
@@ -58,6 +63,9 @@ impl NodeConfig {
         // Le port `Transport` ne signale jamais la fin d'une émission : un crédit ne serait
         // jamais rendu.
         engine.link_credit_frames = None;
+        // Une rafale d'objets nouveaux sur un lien étroit met une trame par nom inconnu en
+        // attente ; au-delà de la file, la plus ancienne ne revient qu'à la réconciliation.
+        engine.unverified_wait_capacity = UNVERIFIED_WAIT_FRAMES;
         if let Some(value) = self.transport.frame_bytes {
             engine.frame_budget = FrameBudget(value);
         }
