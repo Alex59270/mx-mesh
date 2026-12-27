@@ -153,6 +153,28 @@ fn a_file_that_redb_cannot_read_gives_nothing_back_and_says_so() {
 }
 
 #[test]
+fn an_empty_journal_is_reset_to_a_usable_one() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    std::fs::write(&path, []).expect("fichier vide");
+    let (mut store, report) = reset(&path).expect("remise à zéro");
+    assert_eq!(report.recovered, 0);
+    assert_eq!(report.preserved, preserved(&path, 1));
+    assert_eq!(bytes(&report.preserved), []);
+    assert_eq!(
+        report.to_string(),
+        format!(
+            "journal remis à zéro : AUCUNE opération _mx reprise, les révocations reçues sont \
+             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {}",
+            report.preserved.display()
+        )
+    );
+    assert_eq!(store.insert(state(1)), Ok(Inserted::New));
+    drop(store);
+    assert!(holds(&open(&path), &state(1)));
+}
+
+#[test]
 fn an_earlier_preserved_file_is_never_overwritten() {
     let scratch = Scratch::new();
     let path = scratch.path();

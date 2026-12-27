@@ -860,9 +860,9 @@ accepte ces opérations pendant ce temps. **Parades décidées** : le nœud list
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
 de joindre un voisin. **Livré pour le second cas** (`#543`) : `RedbStore::reset`. Il ne reprend
 aucune opération si `redb` n'ouvre pas le fichier, et manque celles situées entre la première et la
-dernière page illisible. Un journal supprimé ou vidé (longueur 0) repart de zéro sans erreur ni
-avertissement, comme un premier démarrage. **Statut (2026-12-27) : acceptée**, à livrer avec la
-tranche 7a.
+dernière page illisible. Seul un journal **supprimé** repart encore de zéro sans erreur ni
+avertissement, comme un premier démarrage ; un journal de 0 octet est refusé comme abîmé.
+**Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
 
 ---
 

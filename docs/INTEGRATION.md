@@ -776,6 +776,8 @@ restent `enabled: false` par défaut).
   `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
   théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal. Un fichier
   dont la marque `redb` est détruite ne se distingue pas d'un fichier étranger : compté abîmé.
+  Un fichier présent mais de 0 octet est abîmé aussi (`RedbOpenError::Empty`) : ne créez pas
+  d'avance un fichier vide à la place du journal.
   `open` ne remet jamais à zéro de lui-même.
 - **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
   l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
@@ -785,10 +787,11 @@ restent `enabled: false` par défaut).
   automatiquement après un échec d'`open`. Ne compilez pas avec `panic = "abort"` : `redb` peut
   paniquer en lisant le fichier abîmé, et la remise à zéro retient cette panique.
 - **Fichiers du journal** : `path`, `path.lock` (verrou) et, le temps d'une création ou d'une
-  remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent ou vide
-  donne un journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ».
+  remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
+  journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ».
 - **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
-  0,51 à 0,53 s ; écriture 5 ms en médiane au lieu de 2,7. Non mesuré sur carte SD.
+  0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
+  Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être (D-225).
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au

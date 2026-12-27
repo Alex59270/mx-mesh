@@ -9,6 +9,9 @@ use crate::{Arrival, SchemaVersion};
 pub enum RedbOpenError {
     #[error("journal déjà ouvert")]
     AlreadyOpen,
+    /// Le fichier est là mais ne contient rien : un journal créé ici n'est jamais vide.
+    #[error("le journal est vide (0 octet)")]
+    Empty,
     /// `redb` ne reconnaît pas le contenu du fichier.
     #[error("le fichier n'est pas un fichier redb")]
     NotRedb,
@@ -58,7 +61,8 @@ impl RedbOpenError {
     #[must_use]
     pub fn is_damaged(&self) -> bool {
         match self {
-            Self::NotRedb
+            Self::Empty
+            | Self::NotRedb
             | Self::Metadata
             | Self::Checksum { .. }
             | Self::Decode { .. }

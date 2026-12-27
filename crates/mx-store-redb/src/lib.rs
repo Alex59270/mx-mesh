@@ -55,17 +55,18 @@ pub struct RedbStore {
 }
 
 impl RedbStore {
-    /// Ouvre le journal de `node` dans `theatre`, ou le crée si le fichier est absent ou vide.
-    /// Les sommes de `redb` sont vérifiées sur tout le fichier, puis chaque ligne est contrôlée par
-    /// sa somme et décodée. Seules les signatures des opérations de la cellule `_mx` sont
-    /// revérifiées. Un journal refusé à la lecture garde ses octets : rien n'y est écrit avant
-    /// qu'il soit accepté. Un fichier `<path>.lock` est créé à côté.
+    /// Ouvre le journal de `node` dans `theatre`, ou le crée si le fichier est absent.
+    /// Un fichier présent mais vide (0 octet) est refusé comme abîmé : l'hôte ne doit pas le créer
+    /// d'avance. Les sommes de `redb` sont vérifiées sur tout le fichier, puis chaque ligne est
+    /// contrôlée par sa somme et décodée. Seules les signatures des opérations de la cellule `_mx`
+    /// sont revérifiées. Un journal refusé à la lecture garde ses octets : rien n'y est écrit
+    /// avant qu'il soit accepté. Un fichier `<path>.lock` est créé à côté.
     ///
     /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
     /// une ligne abîmée, pas une modification volontaire : qui écrit le fichier peut la
     /// recalculer, et une opération hors `_mx` est alors rendue telle qu'écrite, sans contrôle de
     /// sa signature. Ni une ligne retirée ni un fichier remplacé par une ancienne copie ne se
-    /// voient, et un journal supprimé ou vidé repart de zéro sans erreur.
+    /// voient, et un journal supprimé repart de zéro sans erreur.
     ///
     /// # Errors
     ///
@@ -80,7 +81,7 @@ impl RedbStore {
         let lock = files::lock(&path)?;
         match fs::metadata(&path) {
             Ok(held) if held.len() > 0 => {}
-            Ok(_) => create(&path, theatre, node)?,
+            Ok(_) => return Err(RedbOpenError::Empty),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 create(&path, theatre, node)?;
             }
@@ -98,9 +99,9 @@ impl RedbStore {
     /// équivoque chez les pairs. Rien n'est interdit ensuite.
     ///
     /// `Ok` ne dit pas que toutes les opérations `_mx` ont été reprises, ni que le journal était
-    /// abîmé : un journal sain est aussi remis à zéro. Si `redb` n'ouvre pas le fichier, aucune
-    /// n'est reprise. Si ses métadonnées sont illisibles, ni le théâtre ni le nœud ne sont
-    /// contrôlés.
+    /// abîmé : un journal sain est aussi remis à zéro. Si le fichier est vide ou que `redb` ne
+    /// l'ouvre pas, aucune n'est reprise. Si ses métadonnées sont illisibles, ni le théâtre ni le
+    /// nœud ne sont contrôlés.
     ///
     /// # Errors
     ///

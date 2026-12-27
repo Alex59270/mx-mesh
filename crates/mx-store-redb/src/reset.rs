@@ -49,7 +49,12 @@ impl fmt::Display for ResetReport {
 /// paniquer sur une page abîmée, à l'ouverture, à la lecture ou à la fermeture : la panique est
 /// retenue et la remise à zéro continue avec ce qui est déjà lu.
 fn salvage(path: &Path, theatre: &str, node: PublicKey) -> Result<Vec<VerifiedOp>, RedbOpenError> {
-    let gate = Gate::new(files::journal(path)?);
+    let file = files::journal(path)?;
+    // `redb` ferait d'un fichier vide une base neuve, refusée ensuite comme n'étant pas un journal.
+    if file.metadata().map_err(files::io_error)?.len() == 0 {
+        return Ok(Vec::new());
+    }
+    let gate = Gate::new(file);
     let opened = catch_unwind(AssertUnwindSafe(|| {
         let database = gate.database(false)?;
         match check_identity(&database, theatre, node) {
