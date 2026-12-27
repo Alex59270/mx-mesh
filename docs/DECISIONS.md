@@ -5406,7 +5406,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-216 : journal abîmé : refus de démarrer, remise à zéro sur ordre explicite
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complétée
-  par D-222
+  par D-222 et D-230
 - **Contexte** : repartir d'un journal vide fait oublier les révocations reçues : un nœud révoqué
   pourrait être de nouveau accepté.
 - **Décision** :
@@ -5491,7 +5491,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-222 : après une remise à zéro : tout est permis, avec un avertissement
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-216
+  D-216 ; complétée par D-230
 - **Contexte** : après l'ordre explicite de D-216, certaines révocations peuvent être
   irrécupérables. Un nœud qui écrit un `state` avant d'avoir rattrapé un voisin peut aussi
   déclencher à tort `Action::Equivocation` chez ses pairs (déduit du code, pas encore testé) ;
@@ -5562,3 +5562,28 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   testée, la garantie vient du contrat de `redb` ; `obs` gardées en mémoire, et non écrites en
   `Durability::None` ; horloge virtuelle, donc des p99 optimistes de 5 à 15 ms à faible débit ; ni
   moteur, ni signature, ni réseau ; `_mx` supposé traité comme `state`.
+
+## D-230 : remise à zéro : seulement un journal abîmé, et un avertissement qui survit à une coupure
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-216 et D-222
+- **Contexte** : une identité lue dans un journal abîmé peut être fausse : un seul bit suffit à
+  faire lire un autre nœud ou un autre théâtre, et refuser ce journal bloquerait l'opérateur. D-216
+  ne dit pas ce que devient un journal sain. Une coupure juste après la mise en place du journal
+  neuf ferait perdre l'avertissement de D-222.
+- **Décision** :
+  - la remise à zéro juge le fichier comme l'ouverture ;
+  - **journal abîmé** : acceptée, quelle que soit l'origine lue. L'ancien fichier est gardé entier ;
+    seules les opérations `_mx` du théâtre demandé, à la signature valide, sont reprises ;
+  - **journal sain** : refusée par une erreur claire, sans rien toucher. Un fichier sain d'un autre
+    nœud, d'un autre théâtre ou étranger reste refusé aussi ;
+  - **avertissement** : le journal neuf porte une trace du nombre d'opérations reprises et de
+    l'ancien fichier. Seule une confirmation de l'hôte l'efface ;
+  - l'hôte lit cette trace **à chaque démarrage**, transmet l'avertissement à l'opérateur, puis
+    confirme.
+- **Alternatives écartées** : refuser un journal abîmé qui semble venir d'ailleurs (un vrai journal
+  du nœud resterait bloqué) ; remettre à zéro un journal sain (un ordre donné par erreur ferait
+  repartir le nœud sans ses données) ; documenter seulement la perte de l'avertissement ; une trace
+  dans un fichier à part (une coupure pourrait laisser l'un sans l'autre).
+- **Conséquences** : l'hôte peut voir l'avertissement deux fois, si une coupure survient avant sa
+  confirmation, mais il ne le perd pas. Un hôte qui ne lit pas la trace ne le voit pas. Un chemin
+  donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
