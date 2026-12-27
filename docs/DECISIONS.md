@@ -5323,20 +5323,21 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   cette référence après un redémarrage.
 - **Décision** :
   - après un redémarrage, la référence d'un UID est le `time` CoT contenu dans l'observation mx de
-    l'objet, y compris quand un voisin renvoie cette observation. Aucun fichier de plus ;
-  - objet inconnu (aucune observation) : le premier événement non expiré est accepté et devient la
+    l'entité, y compris quand un voisin renvoie cette observation. Aucun fichier de plus ;
+  - entité inconnue (aucune observation) : le premier événement non expiré est accepté et devient la
     référence ;
-  - état perdu ou corrompu : même règle que l'objet inconnu.
+  - état perdu ou corrompu : même règle que l'entité inconnue.
 - **Alternatives écartées** : un fichier dédié (une écriture à chaque mise à jour, une corruption de
   plus à gérer) ; la remise à zéro (un événement ancien non expiré peut remplacer une position plus
   récente).
 - **Conséquences** :
-  - si l'objet est inconnu ou l'état perdu, une position ancienne mais non expirée peut passer un
-    court moment : jusqu'à un événement plus récent ou jusqu'à son expiration. Écrite avec une heure
-    mx plus récente, elle l'emporte d'ici là aussi chez les voisins ;
-  - le refus des événements anciens n'est garanti après un redémarrage que si l'observation de
-    l'objet est présente ;
-  - le contenu de l'observation garde le `time` CoT : l'heure mx de l'opération ne le remplace pas ;
+  - si l'entité est inconnue ou l'état perdu, une position ancienne mais non expirée peut passer un
+    court moment : jusqu'à un événement plus récent, au plus tard jusqu'à son expiration. Écrite
+    avec un HLC plus récent (si l'horloge du nœud n'a pas reculé), elle l'emporte d'ici là aussi chez
+    les voisins ;
+  - après un redémarrage, le refus ne porte que sur le `time` de l'observation présente, qui peut
+    être antérieur au dernier accepté avant l'arrêt ;
+  - le contenu de l'observation garde le `time` CoT : le HLC de l'opération ne le remplace pas ;
   - test de redémarrage à porter par `#182`, avec un événement de `time` T accepté avant l'arrêt et
     des événements non expirés, sauf mention contraire :
     1. redémarrage avec l'état conservé : `time` antérieur ou égal à T refusé, postérieur accepté ;
@@ -5344,4 +5345,5 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
        résultat ;
     3. état perdu, sans voisin : un événement expiré est refusé, le premier non expiré est accepté
        même s'il est antérieur à T, puis un événement antérieur ou égal à celui-ci est refusé ;
-    4. état corrompu : même résultat que le cas 3, sans panique.
+    4. contenu CoT de l'observation illisible : même résultat que le cas 3, sans panique. Un magasin
+       illisible, une fois remplacé par un magasin vide, relève des cas 2 et 3.
