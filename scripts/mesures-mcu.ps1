@@ -1,7 +1,12 @@
 ﻿# Rejoue la mesure du profil de classe 0 sur émulateur Cortex-M4F (Renode nRF52840, #324).
 # Hors scripts/ci.sh : requiert la cible Rust `thumbv7em-none-eabihf` et Docker (`antmicro/renode`).
 # Usage : powershell -File scripts/mesures-mcu.ps1 [dossier_sortie]
-# Variables : MX_CASES (ex. "8x20 12x20 64x1 64x20 256x20"), MX_SEED (1), MX_HEAP_BYTES (229376),
+# Grille du budget de recalcul (#409), puis `bash scripts/tableaux-mcu-409.sh <dossier>` :
+#   $env:MX_CASES="8x20 12x20 16x14 20x12 24x10 32x7"; $env:MX_BUDGETS="1 2 4 8"; $env:MX_SEED="1 2 3"
+# Variables : MX_CASES (ex. "8x20 12x20 64x1 64x20 256x20"), MX_SEED (1 ; ou une liste),
+#   MX_BUDGETS (vide : `max_recalc_per_tick` de `class_0()`, firmware inchangé ; sinon liste de
+#     budgets, un firmware par budget), MX_DETAIL (1 avec MX_BUDGETS, sinon 0 : une ligne EVENT par
+#     événement de la révocation, feature `detail`), MX_HEAP_BYTES (229376),
 #   MX_RENODE_IMAGE (antmicro/renode:latest),
 #   MX_SANS (vide ; ligne de base seulement : "sha2", "icf" ou "sha2,icf" retire ces réglages),
 #   CARGO_TARGET_DIR (dossier de construction de mcu-gen et du firmware).
@@ -17,7 +22,19 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 }
 
-$seed = if ($env:MX_SEED) { $env:MX_SEED } else { "1" }
+$seedsRaw = if ($env:MX_SEED) { $env:MX_SEED } else { "1" }
+$seeds = @($seedsRaw -split '\s+' | Where-Object { $_ -ne '' })
+$budgetsRaw = if ($env:MX_BUDGETS) { $env:MX_BUDGETS } else { "" }
+$budgets = @($budgetsRaw -split '\s+' | Where-Object { $_ -ne '' })
+foreach ($b in $budgets) {
+    if ($b -notmatch '^[1-9]\d*$') { throw "MX_BUDGETS : entier strictement positif attendu ($b)" }
+}
+$detail = if ($env:MX_DETAIL) { $env:MX_DETAIL } elseif ($budgets.Count) { "1" } else { "0" }
+$featureArgs = if ($detail -eq "1") { @("--features", "detail") } else { @() }
+$grid = $budgets.Count -or ($seeds.Count -gt 1)
+# Seul MX_BUDGETS fixe le budget : une valeur héritée de l'appelant changerait le firmware.
+Remove-Item -ErrorAction SilentlyContinue Env:MX_RECALC_BUDGET
+if (-not $budgets.Count) { $budgets = @("class_0") }
 $heapBytes = if ($env:MX_HEAP_BYTES) { $env:MX_HEAP_BYTES } else { "229376" }
 $renodeImage = if ($env:MX_RENODE_IMAGE) { $env:MX_RENODE_IMAGE } else { "antmicro/renode:latest" }
 $sans = if ($env:MX_SANS) { $env:MX_SANS } else { "" }
@@ -45,19 +62,26 @@ $mcuGen = Join-Path $hostTarget "release\mcu-gen.exe"
 
 $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add("## Mesure classe 0 sur émulateur Renode nRF52840 (Cortex-M4F, 1 Mo Flash, 256 Ko RAM)")
-$lines.Add("seed=$seed heap_bytes=$heapBytes image=$renodeImage sans=$sans")
+$lines.Add("seed=$seedsRaw budgets=$($budgets -join ' ') heap_bytes=$heapBytes image=$renodeImage sans=$sans detail=$detail")
 $lines.Add("")
 
+foreach ($seed in $seeds) {
 foreach ($caseSpec in $cases) {
+foreach ($budget in $budgets) {
     if ($caseSpec -notmatch '^(\d+)x(\d+)$') {
         throw "Cas invalide '$caseSpec' (attendu ExO, ex. 64x20)"
     }
     $entities = $Matches[1]
     $ops = $Matches[2]
     $caseDir = Join-Path $outAbs $caseSpec
+    $label = $caseSpec
+    if ($grid) {
+        $caseDir = Join-Path $outAbs "g$seed\$caseSpec\b$budget"
+        $label = "$caseSpec budget=$budget seed=$seed"
+    }
     New-Item -ItemType Directory -Force $caseDir | Out-Null
 
-    Write-Host "`n==> Cas $caseSpec (seed=$seed)"
+    Write-Host "`n==> Cas $caseSpec (seed=$seed, budget=$budget)"
     $corpusPath = Join-Path $caseDir "corpus.bin"
     $genOut = & $mcuGen gen-corpus --entities $entities --ops $ops --seed $seed --out $corpusPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -66,6 +90,7 @@ foreach ($caseSpec in $cases) {
 
     $env:MX_CORPUS_PATH = $corpusPath
     $env:MX_HEAP_BYTES = $heapBytes
+    if ($budget -ne "class_0") { $env:MX_RECALC_BUDGET = $budget }
     $buildLog = Join-Path $caseDir "build.log"
     $prevPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -74,13 +99,14 @@ foreach ($caseSpec in $cases) {
     # Un espace : PowerShell supprime une variable mise à vide.
     if (($sans -split ',') -contains 'sha2') { $env:RUSTFLAGS = " " }
     Push-Location (Join-Path $root "tools\mesure-mcu\firmware")
-    & cargo build --release --target thumbv7em-none-eabihf *> $buildLog
+    & cargo build --release --target thumbv7em-none-eabihf @featureArgs *> $buildLog
     $buildCode = $LASTEXITCODE
     Pop-Location
     $env:RUSTFLAGS = $prevFlags
+    Remove-Item -ErrorAction SilentlyContinue Env:MX_RECALC_BUDGET
     $ErrorActionPreference = $prevPref
 
-    $lines.Add("### $caseSpec")
+    $lines.Add("### $label")
     $lines.Add($genOut)
 
     if ($buildCode -ne 0) {
@@ -137,6 +163,8 @@ foreach ($caseSpec in $cases) {
         $lines.Add($ul)
     }
     $lines.Add("")
+}
+}
 }
 
 $lines.Add("fin : mesures mcu terminées")
