@@ -466,6 +466,8 @@ dependencies = [
  "mx-ports",
  "mx-registry",
  "mx-store-mem",
+ "proptest",
+ "thiserror",
 ]
 
 [[package]]

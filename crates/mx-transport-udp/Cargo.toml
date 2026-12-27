@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 mx-core.workspace = true
 mx-ports.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 mx-crypto.workspace = true
@@ -19,3 +20,4 @@ mx-custody.workspace = true
 mx-engine.workspace = true
 mx-registry.workspace = true
 mx-store-mem.workspace = true
+proptest.workspace = true
