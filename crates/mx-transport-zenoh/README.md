@@ -40,6 +40,8 @@ Le certificat doit porter l'adresse jointe (nom alternatif de type adresse IP) ;
 ce contrôle. `open` échoue si un fichier manque ou est illisible, s'il ne porte pas un bloc PEM du
 type attendu (certificat, ou clé privée en clair : PKCS #8, PKCS #1 ou SEC1), si l'une de ses lignes
 d'en-tête PEM n'est pas seule et complète, ou si son chemin porte `;` ou `?`, que Zenoh lirait mal.
+Sous Windows, un chemin rendu par `std::fs::canonicalize` commence par `\\?\` : il est donc refusé
+(déduit du code, non essayé).
 Zenoh relit ensuite ces fichiers, l'autorité à chaque tentative : un fichier modifié après `open`
 n'est plus contrôlé. Au niveau `DEBUG`, Zenoh journalise sa configuration, chemins compris. Un
 certificat refusé n'établit aucune session, **sans erreur ni compteur**. Renouveler un certificat
@@ -50,8 +52,11 @@ ouverte n'est pas coupée à son expiration (lu dans les sources).
   retirer : un certificat délivré par l'une d'elles pour cette adresse serait accepté aussi (lu dans
   les sources, non essayé).
 - Le bout qui écoute n'authentifie pas celui qui joint : `mx-crypto-link` reste conseillé par-dessus.
-- **IPv6** : une adresse à joindre avec zone (`fe80::1%2`) est refusée par `open`, Zenoh ne sachant
-  pas la vérifier.
+- **IPv6** : en QUIC, une adresse de lien local (`fe80::`) n'est joignable sous aucune forme. Avec
+  zone (`fe80::1%2`), `open` la refuse, Zenoh ne sachant pas la vérifier ; sans zone, le lien s'ouvre
+  et reste muet.
+- **IPv4 écrite en IPv6** (`::ffff:…`) : le certificat doit porter cette forme exacte, sinon le lien
+  s'ouvre et reste muet.
 - **MTU** : QUIC exige des datagrammes de 1 200 o au moins. Un MTU déclaré plus petit est accepté,
   mais sur un chemin réellement plus étroit le voisin n'est jamais joint. Sa découverte de MTU émet
   des sondes jusqu'à 1 452 o de charge, même si le MTU déclaré est plus petit. Une trame au budget

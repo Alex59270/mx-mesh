@@ -85,7 +85,7 @@ fn pem_label(mut line: &[u8]) -> Option<&[u8]> {
 }
 
 /// Réglages Zenoh, en JSON5, des fichiers que ce bout doit fournir ; chacun est lu une fois pour
-/// refuser tout de suite celui qui manque.
+/// refuser tout de suite celui qui manque ou que Zenoh lirait mal.
 pub(crate) fn settings(
     credentials: &QuicCredentials,
     endpoint: Endpoint,
@@ -146,8 +146,10 @@ fn json_string(text: &str) -> String {
     for character in text.chars() {
         match character {
             '"' | '\\' => quoted.extend(['\\', character]),
-            control if control.is_control() => {
-                quoted.push_str(&format!("\\u{:04x}", u32::from(control)));
+            // U+2028 et U+2029 ne sont pas des caractères de contrôle, mais Zenoh refuse le
+            // réglage s'ils sont écrits tels quels.
+            escaped if escaped.is_control() || matches!(escaped, '\u{2028}' | '\u{2029}') => {
+                quoted.push_str(&format!("\\u{:04x}", u32::from(escaped)));
             }
             other => quoted.push(other),
         }
@@ -194,5 +196,6 @@ mod tests {
     fn a_path_is_quoted_for_json() {
         assert_eq!(json_string("a/b c"), r#""a/b c""#);
         assert_eq!(json_string("a\"b\\c\nd"), r#""a\"b\\c\u000ad""#);
+        assert_eq!(json_string("\u{2028}\u{2029}"), r#""\u2028\u2029""#);
     }
 }

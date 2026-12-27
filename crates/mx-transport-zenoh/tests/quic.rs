@@ -410,6 +410,31 @@ fn paths_with_spaces_accents_and_other_marks_carry_a_frame() {
     exchange(&mut dialer, &mut listener, b"aller");
 }
 
+/// U+2028 et U+2029 sont admis dans un nom de fichier, mais doivent être échappés dans le réglage
+/// que lit Zenoh.
+#[test]
+fn a_path_with_a_line_or_paragraph_separator_carries_a_frame() {
+    let authority = Authority::new();
+    for separator in ["\u{2028}", "\u{2029}"] {
+        let address = free_address_for(Protocol::Quic);
+        let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
+        listening.credentials = authority.issue("127.0.0.1", 4000);
+        dialing.credentials = authority.trusted();
+        for (end, element) in FILES {
+            let link = if end == 0 {
+                &mut listening
+            } else {
+                &mut dialing
+            };
+            let path = path_of(&mut link.credentials, element);
+            *path = path.as_deref().map(|path| renamed(path, separator));
+        }
+        let mut listener = open(listening);
+        let mut dialer = open(dialing);
+        exchange(&mut dialer, &mut listener, b"aller");
+    }
+}
+
 /// Zenoh recopie dans son journal la ligne d'en-tête qu'il ne comprend pas, clé comprise : `open`
 /// refuse le fichier avant. Aucune assertion n'affiche la clé.
 #[test]
