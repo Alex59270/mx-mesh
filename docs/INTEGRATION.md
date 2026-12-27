@@ -476,6 +476,17 @@ Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écri
 d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
 aucun fil d'exécution en mode A.
 
+Après un changement des clés d'administration, le premier `step` signale aussi, à chaque démarrage,
+deux cas tirés du journal relu : `PromotedKeyOpIgnored` (ancien enrôlement ou ancien droit d'une clé
+devenue clé d'administration) et `RevocationLost` (clé visée par une révocation d'une clé retirée de
+l'ancre, et que les clés restantes ne révoquent pas : la révoquer de nouveau si c'est voulu). Une
+clé que les clés restantes avaient signée sans atteindre le seuil (nombre de signatures, horizon
+profond, quota) est signalée aussi. Elle peut n'avoir jamais été révoquée, si la signature retirée
+ne suffisait pas. Une clé encore révoquée n'est pas signalée, même à un horizon plus tardif
+qu'avant. Les autres opérations d'une clé retirée sont écartées sans signal. Toute opération de
+registre refusée parmi celles de l'ancre, hors ce premier cas, empêche le démarrage
+(`BuildError::Registry`, qui nomme l'opération).
+
 `shutdown` fait les écritures que l'adaptateur a en attente puis refuse tout appel. Il ne garantit
 pas leur arrivée : une écriture `Routine` reste dans la file d'émission.
 

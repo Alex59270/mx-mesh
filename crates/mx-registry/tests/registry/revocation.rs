@@ -1,5 +1,6 @@
 use super::support::{
-    authorized, enrolment, registry, revocation, ADMIN_A, ADMIN_B, NODE, OTHER_NODE,
+    acl_grant, acl_retraction, authorized, enrolment, name, registry, revocation, Draft, ADMIN_A,
+    ADMIN_B, ADMIN_C, NODE, OTHER_NODE,
 };
 
 #[test]
@@ -78,10 +79,7 @@ fn an_enrolment_received_after_the_revocation_does_not_lift_it() {
     assert!(!authorized(&registry, NODE, 501));
 }
 
-fn applied(
-    registry: &mut mx_registry::Registry,
-    draft: super::support::Draft,
-) -> mx_registry::RegistryChange {
+fn applied(registry: &mut mx_registry::Registry, draft: Draft) -> mx_registry::RegistryChange {
     let update = registry
         .validate(&draft.signed_by(ADMIN_A))
         .expect("opération valide");
@@ -151,4 +149,85 @@ fn revocation_horizon_and_revocations_expose_retained_horizons() {
     expected.sort_by_key(|(key, _)| *key);
     let actual: Vec<_> = registry.revocations().collect();
     assert_eq!(actual, expected);
+}
+
+/// `ADMIN_C` n'est pas dans l'ancre de [`registry`] : une clé d'administration retirée.
+#[test]
+fn a_revocation_signed_outside_the_anchor_is_lost() {
+    let registry = registry();
+    let op = revocation(NODE, 100).signed_by(ADMIN_C);
+    assert_eq!(registry.lost_revocation(&op), Some(NODE.public()));
+    let of_an_anchor_key = revocation(ADMIN_A, 100).signed_by(ADMIN_C);
+    assert_eq!(
+        registry.lost_revocation(&of_an_anchor_key),
+        Some(ADMIN_A.public())
+    );
+}
+
+#[test]
+fn a_revocation_signed_by_the_anchor_is_not_lost() {
+    let registry = registry();
+    let op = revocation(NODE, 100).signed_by(ADMIN_A);
+    assert_eq!(registry.lost_revocation(&op), None);
+}
+
+#[test]
+fn a_key_is_lost_only_if_the_admitted_votes_no_longer_revoke_it() {
+    use mx_core::Hlc;
+
+    let lost = revocation(NODE, 100).signed_by(ADMIN_C);
+
+    let mut later = registry();
+    later
+        .admit(&revocation(NODE, 900).signed_by(ADMIN_A))
+        .expect("révocation");
+    assert_eq!(later.lost_revocation(&lost), None);
+
+    let mut alone = two_admin_registry();
+    alone
+        .admit(
+            &revocation(NODE, 0)
+                .at_hlc(Hlc::from_raw(u64::MAX))
+                .signed_by(ADMIN_A),
+        )
+        .expect("révocation");
+    assert_eq!(alone.revocation_horizon(&NODE.public()), None);
+    assert_eq!(alone.lost_revocation(&lost), Some(NODE.public()));
+
+    let mut of_an_admin = two_admin_registry();
+    of_an_admin
+        .admit(&revocation(ADMIN_B, 100).signed_by(ADMIN_A))
+        .expect("révocation");
+    assert_eq!(
+        of_an_admin.lost_revocation(&revocation(ADMIN_B, 100).signed_by(ADMIN_C)),
+        Some(ADMIN_B.public())
+    );
+}
+
+/// Deux voix sur les deux de l'ancre sont nécessaires pour qu'un horizon profond compte.
+fn two_admin_registry() -> mx_registry::Registry {
+    let config = mx_registry::RegistryConfig::for_anchor(2).with_k_admin(2);
+    mx_registry::Registry::with_config("t1", [ADMIN_A.public(), ADMIN_B.public()], config)
+        .expect("registre")
+}
+
+#[test]
+fn only_a_well_formed_revocation_of_the_theatre_can_be_lost() {
+    let registry = registry();
+    let enrolment = enrolment(NODE).signed_by(ADMIN_C);
+    let grant = acl_grant(NODE, "").signed_by(ADMIN_C);
+    let retraction = acl_retraction(NODE, "", 100).signed_by(ADMIN_C);
+    let elsewhere = Draft {
+        name: name("t2", &NODE.public()),
+        ..revocation(NODE, 100)
+    }
+    .signed_by(ADMIN_C);
+    let unreadable = Draft {
+        payload: vec![0xff],
+        ..revocation(NODE, 100)
+    }
+    .signed_by(ADMIN_C);
+    for op in [enrolment, grant, retraction, elsewhere, unreadable] {
+        assert_eq!(registry.lost_revocation(&op), None, "{op:?}");
+    }
 }

@@ -1,4 +1,4 @@
-use mx_core::{NodeId, UnixMillis};
+use mx_core::{NodeId, OpId, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     Action, Engine, EngineError, Event, HostTime, LinkId, Output, DEFAULT_SYNC_PERIOD,
@@ -21,7 +21,8 @@ pub enum NodeError {
     Engine(#[from] EngineError),
 }
 
-/// Ce que le nœud n'a pas pu remettre à l'[`Adapter`] ou au [`Transport`].
+/// Ce que ni l'[`Adapter`] ni le [`Transport`] ne portent : ce que le nœud n'a pas pu leur
+/// remettre, et ce qu'il signale du journal relu au démarrage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Notice {
@@ -37,6 +38,16 @@ pub enum Notice {
     SendFailed { to: NodeId, error: TransportError },
     /// Trame écartée : son émetteur n'est pas un voisin déclaré.
     UnknownPeer(NodeId),
+    /// Opération de registre du journal ignorée au démarrage : un enrôlement, un octroi ou un
+    /// retrait de droit visant `key`, devenue clé d'administration.
+    PromotedKeyOpIgnored { key: PublicKey, op: OpId },
+    /// Clé visée par une révocation du journal signée hors de l'ancre, et que le registre rebâti
+    /// ne révoque pas, même si des clés de l'ancre l'avaient aussi signée sans suffire. La clé
+    /// peut n'avoir jamais été révoquée, si la signature retirée ne suffisait pas
+    /// ([`Registry::lost_revocation`]).
+    ///
+    /// [`Registry::lost_revocation`]: mx_registry::Registry::lost_revocation
+    RevocationLost(PublicKey),
 }
 
 /// Nœud assemblé par [`NodeBuilder`](crate::NodeBuilder), piloté par la boucle de l'hôte : aucun
@@ -62,6 +73,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         adapter: A,
         transport: T,
         neighbors: Vec<NodeId>,
+        notices: Vec<Notice>,
     ) -> Self {
         Self {
             engine,
@@ -72,13 +84,15 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             backlog: false,
             last: None,
             stopped: false,
-            notices: Vec::new(),
+            notices,
         }
     }
 
     /// Fait tout ce qui est prêt à `now` puis rend la main : au premier appel, ouvre un lien par
     /// voisin ; puis au plus 64 écritures de l'adaptateur, au plus 64 trames reçues, puis les
-    /// échéances. Les publications vont à l'adaptateur, les trames au transport.
+    /// échéances. Les publications vont à l'adaptateur, les trames au transport. Ce que
+    /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal est rendu une fois, en
+    /// tête, par le premier `step` réussi.
     ///
     /// Rend ce que ni l'un ni l'autre ne peut porter. `Ok` ne dit pas que les trames sont
     /// arrivées, ni que les écritures sont faites : voir [`Notice`]. Une opération reçue que le
