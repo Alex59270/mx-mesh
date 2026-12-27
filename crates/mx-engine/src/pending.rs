@@ -294,8 +294,8 @@ impl Pending {
         self.unverified.iter().map(|(digest, _)| *digest).collect()
     }
 
-    #[must_use]
     /// Trame, lien à interroger pour ce qui lui manque, et lien qui l'a apportée.
+    #[must_use]
     pub(crate) fn unverified_entry(
         &self,
         digest: &EnvelopeDigest,
@@ -773,6 +773,32 @@ mod tests {
         );
         assert_eq!(pending.evicted(), 1);
         assert_eq!(pending.unverified_digests(), vec![digest(2), digest(3)]);
+    }
+
+    #[test]
+    fn a_frame_keeps_its_sender_when_its_request_fails_over() {
+        let mut pending = Pending::new(
+            cap(4),
+            cap(4),
+            RetryLimit(8),
+            Millis(100),
+            0,
+            FailoverAfter(1),
+        );
+        pending.park_frame(
+            digest(1),
+            frame(10),
+            LINK_A,
+            Some(request(1)),
+            UnixMillis(1_000),
+        );
+
+        pending.tick(due(&pending), &OPEN);
+
+        assert_eq!(
+            pending.unverified_entry(&digest(1)),
+            Some((frame(10), LINK_B, LINK_A))
+        );
     }
 
     #[test]

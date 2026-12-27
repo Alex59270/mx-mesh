@@ -331,7 +331,8 @@ pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, bounded: boo
     }
 }
 
-/// `Tick` successifs tant que le moteur demande un `Tick` immédiat ; au plus `size + 1`.
+/// `Tick` successifs, à une seconde d'écart, tant que le moteur annonce une échéance ; au plus
+/// `size + 1`.
 fn drain(node: &mut Node, size: usize) {
     let mut turns = 0;
     while node.next_deadline().is_some() && turns <= size {

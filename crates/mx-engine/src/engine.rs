@@ -557,9 +557,10 @@ pub enum Ingestion {
         digest: EnvelopeDigest,
         missing: MissingData,
     },
-    /// Le plafond de vérifications du `Tick` courant est atteint : la trame, ou ce qui reste
-    /// d'une composite ou d'un accusé de garde à plusieurs clés candidates, attend un `Tick`
-    /// suivant. Ne garantit pas son traitement : la file est bornée et évince.
+    /// La part de vérifications du lien est vide, ou des trames de ce lien attendent déjà : la
+    /// trame, ou ce qui reste d'une composite ou d'un accusé de garde à plusieurs clés
+    /// candidates, attend un `Tick` suivant. Ne garantit pas son traitement : la file est bornée
+    /// et évince.
     Deferred,
     Refused(Refusal),
 }

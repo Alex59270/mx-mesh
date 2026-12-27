@@ -326,7 +326,8 @@ pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, bounded: boo
 }
 
 /// `Tick` successifs, à une seconde d'écart, tant que le moteur annonce une échéance (des trames
-/// attendent leur vérification) ; au plus `size + 1`, une trame par `Tick` au minimum. Rend la durée de chacun.
+/// attendent leur vérification) ; au plus `size + 1`, une trame par `Tick` au minimum. Rend la
+/// durée de chacun.
 fn drain_timed(node: &mut Node, size: usize) -> Vec<Duration> {
     let mut spent = Vec::new();
     while node.next_deadline().is_some() && spent.len() <= size {
