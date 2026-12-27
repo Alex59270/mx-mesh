@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use matrix::mx_core::{EntityName, Hlc, OpId, Priority, UnixMillis, VerifiedOp};
+use matrix::mx_core::{EntityName, Hlc, OpId, Operation, Priority, UnixMillis, VerifiedOp};
+use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
 use matrix::ports::{
     Frame, Inserted, Store, StoreError, SyncDigest, SyncKey, SyncRange, TransportError,
@@ -375,6 +376,55 @@ fn a_received_operation_the_journal_cannot_record_stops_the_node() {
     );
     assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
     assert!(net.host_a.published().is_empty(), "rien n'est publié");
+}
+
+/// Le journal porte une opération `state` au contenu illisible : la fusion d'une écriture du
+/// voisin sur la même entité la relit, et le moteur échoue sans que le stockage soit en cause.
+#[test]
+fn an_engine_failure_outside_the_storage_leaves_the_node_running() {
+    const STATE: &str = "/t1/c42/state/unit/a";
+    let unreadable = Operation::new(
+        STATE.parse().expect("nom"),
+        Vec::new(),
+        Hlc::from_raw(1_000),
+        key(1),
+        Priority::Routine,
+        vec![0xff],
+    )
+    .expect("opération");
+    let mut store = MemStore::new();
+    store
+        .insert(open(seal(&unreadable, &signer(1)).expect("scellement")).expect("ouverture"))
+        .expect("insertion");
+    let (wire_a, wire_b) = Wire::pair(1, 2);
+    let (host_a, host_b) = (Host::default(), Host::default());
+    let mut a = builder(1, &host_a, &wire_a)
+        .neighbor(neighbor(2))
+        .store(store)
+        .build()
+        .expect("a");
+    let mut b = builder(2, &host_b, &wire_b)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("b");
+    let now = run(&mut a, &mut b, 0, 5);
+    wire_a.inbox.borrow_mut().clear();
+    host_b.push(write(STATE, Priority::Flash, b""));
+    b.step(at(now)).expect("b");
+    let stranger = (neighbor(9), Frame { bytes: vec![1] });
+    wire_a.inbox.borrow_mut().push_front(stranger);
+
+    let failed = a.step(at(now));
+    assert!(
+        matches!(failed, Err(NodeError::Engine(EngineError::Mutation(_)))),
+        "{failed:?}"
+    );
+    host_a.push(write(OBS, Priority::Routine, b"ensuite"));
+    assert_eq!(
+        a.step(at(now + 100)),
+        Ok(vec![Notice::UnknownPeer(neighbor(9))])
+    );
+    assert_eq!(host_a.published(), [(OBS.to_owned(), b"ensuite".to_vec())]);
 }
 
 /// Sans trame ni écriture, seule l'échéance lit le journal : la réconciliation suivante.
