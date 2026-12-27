@@ -69,6 +69,8 @@ fn zenoh_job_scope_covers_the_crate_its_dependencies_the_lockfile_and_the_ci() {
         "crates/mx-ports/src/lib.rs",
         "crates/mx-core/src/value.rs",
         "Cargo.lock",
+        "Cargo.toml",
+        "clippy.toml",
         ".github/workflows/ci.yml",
         "scripts/ci.sh",
         "scripts/ci-scope.sh",
@@ -341,7 +343,8 @@ fn mutants_and_fuzz_build_need_a_pull_request_touching_rust() {
 fn scope_job_diffs_pull_requests_and_stays_empty_on_push() {
     let text = read(".github/workflows/ci.yml");
     let scope = job(&text, "scope");
-    assert!(scope.contains("git -c core.quotepath=false diff --name-only \"$BASE...HEAD\""));
+    assert!(scope
+        .contains("git -c core.quotepath=false diff --no-renames --name-only \"$BASE...HEAD\""));
     assert!(scope.contains("sh scripts/ci-scope.sh >> \"$GITHUB_OUTPUT\""));
     assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"));
     assert!(!scope.contains("run: ${{") && !scope.contains("${{ github.base_ref }}\"\n"));
@@ -608,6 +611,8 @@ fn local_ci_scripts_cover_the_whole_workspace_except_the_zenoh_adapter() {
 #[test]
 fn no_other_manifest_brings_the_zenoh_adapter_back_into_the_build() {
     let mut manifests = vec![
+        // La racine : un alias `[workspace.dependencies]` ramènerait le crate sans le nommer.
+        repository().join("Cargo.toml"),
         repository().join("xtask/Cargo.toml"),
         repository().join("fuzz/Cargo.toml"),
     ];
