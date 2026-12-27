@@ -842,6 +842,8 @@ fn un_script_mort_sans_code_est_dit_defaut_du_lanceur() {
     assert!(shell(&bench.0, "kill -KILL $(cat etat/lanceur)"));
     shell(&bench.0, "kill -KILL -- -$(cat etat/script)");
     run.wait_for("mort du script", || !bench.alive(&script));
+    // D'autres membres du groupe peuvent finir après lui : viser un PID absent fait échouer `kill`.
+    write(&bench.0, "etat/script", "999999\n");
     run.interrupt();
     let report = run
         .end_within(Duration::from_secs(1))
