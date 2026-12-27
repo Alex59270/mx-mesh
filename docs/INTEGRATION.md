@@ -321,11 +321,11 @@ refuse de démarrer sinon.
 ### Protocole d'un lien Zenoh : UDP, TCP ou QUIC
 
 L'adaptateur `mx-transport-zenoh` prend UDP sans réglage ; TCP et QUIC sont possibles (voir son
-`README.md`). Ils sont **déconseillés sur un lien dégradé** : sous mx, ils réémettent et livrent
-dans l'ordre, si bien qu'une perte retient les trames suivantes, `Flash` comprises. Ils coûtent
-aussi plus cher : par trame, 38 o en UDP, 64 o en TCP, 72 à 81 o en QUIC, accusés en sus
-(`docs/RESULTATS.md`, `#477`). QUIC exige un chemin qui porte des datagrammes de 1 200 o et ne joint
-pas une adresse IPv6.
+`README.md`). En QUIC, l'hôte fournit les certificats (D-232). TCP et QUIC sont **déconseillés sur
+un lien dégradé** : sous mx, ils réémettent et livrent dans l'ordre, si bien qu'une perte retient
+les trames suivantes, `Flash` comprises. Ils coûtent aussi plus cher : par trame, 38 o en UDP, 64 o
+en TCP, 72 à 81 o en QUIC, accusés en sus (`docs/RESULTATS.md`, `#477`). QUIC exige un chemin qui
+porte des datagrammes de 1 200 o et ne joint pas une adresse IPv6.
 
 ### Rafale d'objets nouveaux (façade `matrix`)
 
