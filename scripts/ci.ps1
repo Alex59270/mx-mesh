@@ -20,7 +20,7 @@ $env:RUSTDOCFLAGS = '-D warnings'
 Invoke-Step @('fmt', '--all', '--check')
 Invoke-Step @('fmt', '--manifest-path', 'fuzz/Cargo.toml', '--all', '--check')
 Invoke-Step @('clippy', '--workspace', '--exclude', 'mx-transport-zenoh', '--all-targets', '--all-features', '--', '-D', 'warnings')
-Invoke-Step @('check', '-p', 'mx-core', '-p', 'mx-ports', '-p', 'mx-crypto', '-p', 'mx-registry', '-p', 'mx-dag', '-p', 'mx-crdt', '-p', 'mx-metrics', '-p', 'mx-engine', '--no-default-features')
+Invoke-Step @('check', '-p', 'mx-core', '-p', 'mx-ports', '-p', 'mx-crypto', '-p', 'mx-registry', '-p', 'mx-dag', '-p', 'mx-crdt', '-p', 'mx-metrics', '-p', 'mx-engine', '-p', 'mx-crypto-link', '--no-default-features')
 Invoke-Step @('check', '--manifest-path', 'tools/mesure-alloc/Cargo.toml', '--locked')
 Invoke-Step @('test', '--manifest-path', 'tools/mesure-alloc/Cargo.toml', '--locked')
 # Les tests de la page lancent un Chrome ou un Edge sans fenêtre (tools/mx-console/README.md).

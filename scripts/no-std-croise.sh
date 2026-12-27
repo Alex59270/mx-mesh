@@ -6,7 +6,7 @@
 # Cibles : thumbv7em-none-eabihf (Cortex-M4F, CAS atomique) et thumbv6m-none-eabi (Cortex-M0,
 # sans CAS atomique : cas le plus étroit ; le cœur exige `alloc`, voir D-158 et L-18).
 # Le script lance `rustup target add` pour chaque cible.
-# Variables : MX_CIBLES (les deux ci-dessus), MX_CRATES (les 10 crates du cœur, CORE de
+# Variables : MX_CIBLES (les deux ci-dessus), MX_CRATES (les crates du cœur, CORE de
 # xtask/src/rules.rs). Hors scripts/ci.sh : la CI vérifie le cœur no_std sur l'hôte.
 # Usage : sh scripts/no-std-croise.sh
 set -eu
@@ -17,7 +17,7 @@ if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
 fi
 
 cibles="${MX_CIBLES:-thumbv7em-none-eabihf thumbv6m-none-eabi}"
-crates="${MX_CRATES:-mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync mx-metrics mx-engine}"
+crates="${MX_CRATES:-mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync mx-metrics mx-engine mx-crypto-link}"
 
 # shellcheck disable=SC2086
 rustup target add $cibles

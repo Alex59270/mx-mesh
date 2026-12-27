@@ -2947,7 +2947,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147, D-153, D-197 et D-198
+  complétée par D-145, D-147, D-153, D-197, D-198 et D-212
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -4953,7 +4953,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-197 : `mx-crypto-link` : sessions `Noise_XX`, nonces et rotation AEAD-PSK, coupure à la révocation
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-134 et D-147
+  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212
 - **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
   l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
   coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
@@ -5347,3 +5347,51 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
        même s'il est antérieur à T, puis un événement antérieur ou égal à celui-ci est refusé ;
     4. contenu CoT de l'observation illisible : même résultat que le cas 3, sans panique. Un magasin
        illisible, une fois remplacé par un magasin vide, relève des cas 2 et 3.
+
+## D-212 : trame, dérivation et anti-rejeu du mode AEAD-PSK AES-256-GCM
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#470`), sauf la section « Choix de
+  conception », qui n'a pas fait l'objet de cette validation ; complète D-134 et D-197
+- **Contexte** : D-197 fixe les sous-clés par émetteur, l'époque de nœud et le compteur, mais ni
+  le découpage de la trame, ni les largeurs, ni les entrées exactes de la dérivation. Deux nœuds
+  ne se comprennent que s'ils les lisent de la même façon.
+
+### Validé par l'utilisateur le 2026-12-27
+
+- **Trame** : identifiant de clé (1 o), époque (4 o), compteur (4 o), texte chiffré, sceau (16 o),
+  entiers en gros-boutiste ; surcoût de 25 o.
+- **Nonce** de 12 o : 4 o à zéro, époque, compteur.
+- **Identifiant de clé** : en poids fort, 4 bits pour la clé utilisée ; en poids faible, 4 bits
+  pour la plus récente que l'émetteur possède. Avec une seule clé, les deux valeurs sont égales ;
+  la rotation relève de `#471`.
+- **Sous-clé** : HKDF-SHA-256 d'une PSK de 32 o exactement, sans sel, avec
+  `info = "mx/v1/link-psk" | 1 o d'algorithme | NodeId de l'émetteur (32 o)` ; octet
+  d'algorithme `0x01` pour AES-256-GCM, `0x02` pour XChaCha20-Poly1305 (à venir).
+- **Données associées** : l'octet d'identifiant de clé puis le `NodeId` du destinataire (32 o).
+  Une trame n'est acceptée que par le nœud auquel l'émetteur la destinait.
+- **Fenêtre anti-rejeu** de 128 trames.
+- **`zeroize`** en dépendance directe, sans features par défaut, et feature `zeroize`
+  d'`aes-gcm`.
+- **Compteur** : de 0 à 2^32 - 1 inclus, puis le lien se ferme durablement (`Closed`), sans
+  reboucler ; l'hôte en rouvre un avec une nouvelle époque.
+- **Époque** : l'hôte l'augmente puis l'écrit. Une fois la dernière atteinte, l'ouverture est
+  refusée et la PSK doit changer.
+
+### Choix de conception
+
+- **Lien fermé** : la réception se ferme aussi, et ne rend plus rien.
+- **Effacement** : feature `zeroize` de `sha2`, permise à `mx-crypto-link` seul. Sans elle, le
+  tampon HMAC qui reçoit la PSK n'est pas effacé. Restent en mémoire : la clé pseudo-aléatoire
+  intermédiaire de HKDF, des copies de la sous-clé et des valeurs de calcul de SHA-256 sur la pile,
+  et les copies de la PSK que garde l'appelant.
+- **Numéro de clé** : de 0 à 15, donné par l'opérateur avec la PSK. L'octet d'algorithme `0x00`
+  reste inutilisé, pour qu'un octet non renseigné ne désigne aucun algorithme.
+
+### Alternatives écartées et conséquences
+
+- **Alternatives écartées** : reboucler le compteur (réutiliserait un nonce) ; identifiant de
+  lien dans la sous-clé (D-197) ; destinataire écrit dans la trame (32 o de plus sans protection
+  supplémentaire).
+- **Conséquences** : une sauvegarde restaurée fait reculer l'époque : l'hôte change de PSK avant
+  de rouvrir. La diffusion n'a pas de destinataire à authentifier : ce mode la refuse.
+  `external` et AEAD-PSK refusent tous deux un budget sous 200 o (D-198).

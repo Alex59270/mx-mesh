@@ -181,6 +181,7 @@ flowchart TB
   end
   subgraph Pures[Bibliothèques pures]
     CRY[mx-crypto]
+    LCR[mx-crypto-link : décorateur de Transport]
   end
   subgraph IO[Adaptateurs d'entrées-sorties]
     SM[mx-store-mem]
@@ -194,6 +195,7 @@ flowchart TB
   COT --> F
   F --> ENG
   F --> IO
+  F --> LCR
   SIM --> ENG
   SIM --> SM
   SIM --> TS
@@ -210,6 +212,7 @@ flowchart TB
   CUS -. implémente .-> P
   SYN -. implémente .-> P
   CRY -. implémente Signer .-> P
+  LCR -. décore Transport .-> P
   IO -. implémente .-> P
   P --> M
 ```
@@ -240,7 +243,7 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-crdt` en test seulement (D-149) ; `mx-crypto-link` à partir de la tranche 8 (D-196) ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
 | `mx-store-redb` | `Store` persistant avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`, `entities_by_author_page`) ; suppression pour la purge (D-051, D-054, D-129, D-133, D-168) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio`, une socket par lien (Palier 1 MVP, D-133, D-196) | `mx-core`, `mx-ports` ; `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test et exemple seulement | existe ; tranche 8 |
-| `mx-crypto-link` | décorateur de `Transport` : chiffrement de lien 3 modes opt-out (`Noise_XX`, `AEAD-PSK` 0-RTT, `External`, `#![no_std] + alloc`, D-134) | `mx-core`, `mx-ports`, `mx-crypto` (vérification de l'attestation), `snow`, `aes-gcm`, `chacha20poly1305`, `hkdf`, `sha2` (sans features par défaut, D-197) | prévu, tranche 8 |
+| `mx-crypto-link` | décorateur de `Transport` (`#![no_std] + alloc`, D-134) : `AEAD-PSK` AES-256-GCM à une clé et `External` livrés (D-212) ; `Noise_XX`, XChaCha20-Poly1305 et rotation des PSK à venir (D-197) | `mx-core`, `mx-ports`, `aes-gcm`, `hkdf`, `sha2`, `zeroize`, `thiserror` (sans features par défaut) ; `mx-crypto`, `snow` et `chacha20poly1305` viendront avec leurs tickets ; `mx-transport-udp`, `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test seulement | existe ; tranche 8 |
 | `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058), runtime interne (D-199) | `mx-core`, `mx-ports`, `zenoh`, `tokio` ; mêmes crates de test que `mx-transport-udp` | existe ; tranche 8 |
 | `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage (D-068) ; export JSON des métriques, Prometheus derrière la fonctionnalité `prometheus` (D-057) | toutes sauf `mx-sim` et les adaptateurs ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-udp`, `mx-crypto-link`, `mx-transport-zenoh` et `mx-fec` derrière fonctionnalités Cargo ; crates d'export à fixer au PRD de la tranche 9a | existe ; tranche 9a |
 | `mx-adapter-cot` | `Adapter` Cursor-on-Target : XML CoT et TAK Protobuf v2 (D-063, D-125, D-132, D-133) | `matrix`, analyseur XML / Protobuf | prévu, tranche 9a |
@@ -259,7 +262,7 @@ sous `crates/` (D-072).
 
 **Règle de dépendance** : aucune crate du cœur (`mx-core`, `mx-ports`, `mx-crypto`,
 `mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `mx-sync`, `mx-engine`,
-`mx-metrics`, `mx-link`) ne
+`mx-metrics`, `mx-crypto-link`, `mx-link`) ne
 dépend de Zenoh, d'HYDRIS, d'un stockage précis ni d'un runtime asynchrone. La règle est une
 **liste blanche de crates externes par crate du cœur** (D-017, D-035) : `minicbor` et
 `thiserror` pour `mx-core` ; `thiserror` pour `mx-ports` ; `mx-core`, `mx-ports`, `mx-crypto`
