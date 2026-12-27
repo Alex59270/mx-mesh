@@ -134,8 +134,8 @@ impl CotClientConfig {
         })
     }
 
-    /// Change le délai sans rien recevoir au bout duquel le client se reconnecte, 5 minutes par
-    /// défaut. Il ne se désactive pas.
+    /// Change le délai sans donnée déchiffrée au bout duquel le client se reconnecte, 5 minutes
+    /// par défaut. Il ne se désactive pas.
     ///
     /// # Errors
     ///

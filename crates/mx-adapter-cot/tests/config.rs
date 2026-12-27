@@ -185,3 +185,29 @@ fn a_zero_silence_limit_is_refused() {
     );
     assert!(build().with_silence_limit(Duration::from_nanos(1)).is_ok());
 }
+
+/// Une fonction publique de plus pourrait mener au TCP en clair : elle s'ajoute ici après
+/// examen. Les implémentations de traits ne sont pas vues.
+#[test]
+fn only_the_expected_functions_of_the_client_are_public() {
+    let sources = [
+        include_str!("../src/client.rs"),
+        include_str!("../src/client/config.rs"),
+        include_str!("../src/client/link.rs"),
+    ];
+    let public: Vec<&str> = sources
+        .iter()
+        .flat_map(|source| source.lines())
+        .filter_map(|line| {
+            let mut rest = line.trim_start().strip_prefix("pub ")?;
+            for modifier in ["const ", "async ", "unsafe "] {
+                rest = rest.strip_prefix(modifier).unwrap_or(rest);
+            }
+            rest.strip_prefix("fn ")?.split(['(', '<']).next()
+        })
+        .collect();
+    assert_eq!(
+        public,
+        ["start", "stop", "status", "new", "with_silence_limit"]
+    );
+}

@@ -1,6 +1,6 @@
 //! Les règles de réception, sans nœud : le test joue `poll_write` puis `publish`.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
@@ -502,4 +502,37 @@ impl Store for Broken {
 fn an_unreadable_journal_refuses_the_construction() {
     let built = CotAdapter::new(area(), || UnixMillis(NOW), CotLimits::default(), &Broken);
     assert_eq!(built.err(), Some(StoreError::Corrupted));
+}
+
+#[test]
+fn a_poll_judges_only_what_was_queued_when_it_began() {
+    let expired = || {
+        let mut event = event("a", NOW);
+        event.stale = UnixMillis(NOW);
+        event
+    };
+    // L'horloge, appelée hors du verrou, tient lieu d'hôte qui offre pendant l'appel.
+    let feeder: Rc<OnceCell<CotInput>> = Rc::default();
+    let offers = Rc::new(Cell::new(0));
+    let (input, made) = (Rc::clone(&feeder), Rc::clone(&offers));
+    let clock: Clock = Box::new(move || {
+        if let Some(input) = input.get() {
+            made.set(made.get() + 1);
+            assert!(made.get() <= 100, "poll_write ne rend pas la main");
+            input.offer(expired()).expect("file");
+        }
+        UnixMillis(NOW)
+    });
+    let mut adapter =
+        CotAdapter::new(area(), clock, CotLimits::default(), &MemStore::new()).expect("adaptateur");
+    let input = adapter.input();
+    for _ in 0..3 {
+        input.offer(expired()).expect("file");
+    }
+    feeder.set(input.clone()).expect("une fois");
+    // Trois jugées, et les trois arrivées pendant l'appel attendent le suivant.
+    assert_eq!(adapter.poll_write(), None);
+    assert_eq!((input.refusals().expired, offers.get()), (3, 3));
+    assert_eq!(adapter.poll_write(), None);
+    assert_eq!((input.refusals().expired, offers.get()), (6, 6));
 }

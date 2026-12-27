@@ -7,6 +7,7 @@ use quick_xml::events::attributes::AttrError;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
+use crate::content::{MAX_LATITUDE_E7, MAX_LONGITUDE_E7};
 use crate::{
     Altitude, ConnectionId, CotObservation, CotType, FieldError, Latitude, Longitude, Precision,
     Refusal, StreamError, Uid, MAX_EVENT_LEN,
@@ -213,8 +214,12 @@ impl Found {
             cot_type,
             time,
             stale,
-            lat: Latitude::from_e7(self.position(Attribute::Lat, 900_000_000)?)?,
-            lon: Longitude::from_e7(self.position(Attribute::Lon, 1_800_000_000)?)?,
+            lat: Latitude::from_e7(
+                self.position(Attribute::Lat, u64::from(MAX_LATITUDE_E7.unsigned_abs()))?,
+            )?,
+            lon: Longitude::from_e7(
+                self.position(Attribute::Lon, u64::from(MAX_LONGITUDE_E7.unsigned_abs()))?,
+            )?,
             hae: self.altitude()?,
             ce: self.precision(Attribute::Ce)?,
             le: self.precision(Attribute::Le)?,

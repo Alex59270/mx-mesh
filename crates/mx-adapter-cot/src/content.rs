@@ -11,8 +11,8 @@ const VERSION: u64 = 1;
 
 const MAX_CONNECTION_LEN: usize = 32;
 const MAX_TYPE_LEN: usize = 32;
-const MAX_LATITUDE_E7: i32 = 900_000_000;
-const MAX_LONGITUDE_E7: i32 = 1_800_000_000;
+pub(crate) const MAX_LATITUDE_E7: i32 = 900_000_000;
+pub(crate) const MAX_LONGITUDE_E7: i32 = 1_800_000_000;
 
 /// Champ du contenu d'une observation CoT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

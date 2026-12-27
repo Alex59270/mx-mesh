@@ -61,8 +61,8 @@ pub enum ClientFailure {
     /// Avec ou sans `close_notify`.
     #[error("connexion fermée par le serveur")]
     Closed,
-    /// Rien reçu pendant le délai de silence : le client a fermé la connexion.
-    #[error("rien reçu pendant le délai de silence")]
+    /// Aucune donnée déchiffrée pendant le délai de silence : le client a fermé la connexion.
+    #[error("aucune donnée pendant le délai de silence")]
     Silent,
     #[error("erreur réseau : {0:?}")]
     Io(io::ErrorKind),
@@ -99,7 +99,10 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// Au plus entre deux regards sur l'arrêt.
 const WAKE: Duration = Duration::from_millis(250);
 
-/// Rien de public ne mène au TCP en clair : seul [`CotClient::start`] crée le fil, avec TLS.
+/// Seul [`CotClient::start`] doit créer le fil, avec TLS. Le bloc ci-dessous montre seulement
+/// qu'on ne peut pas écrire cet appel d'ici : même `spawn` publique, il échouerait encore, faute
+/// de types inférables. La liste des fonctions publiques est surveillée par le test
+/// `only_the_expected_functions_of_the_client_are_public` de `tests/config.rs`.
 ///
 /// ```compile_fail
 /// let _ = mx_adapter_cot::CotClient::spawn::<std::net::TcpStream>;
@@ -323,8 +326,8 @@ fn wait(shared: &Shared, timer: &impl Timer, delay: Duration) {
     }
 }
 
-/// Lit une connexion jusqu'à sa fin, avec un [`CotStream`] neuf, `silence` au plus sans rien
-/// recevoir. `None` : arrêt demandé.
+/// Lit une connexion jusqu'à sa fin, avec un [`CotStream`] neuf, `silence` au plus sans donnée
+/// déchiffrée. `None` : arrêt demandé.
 fn read(
     shared: &Shared,
     mut link: impl Read,

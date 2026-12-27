@@ -15,9 +15,10 @@
 //! - mTLS facultatif, avec une clé non chiffrée.
 //! - Connexion TCP : 10 s au plus par adresse résolue. Négociation : 10 s au plus au total, à
 //!   une seconde près.
-//! - Une fois connecté, 5 minutes sans rien recevoir
+//! - Une fois connecté, 5 minutes sans donnée déchiffrée
 //!   ([`CotClientConfig::with_silence_limit`]) ferment la connexion : un serveur éteint ou un
-//!   réseau coupé sans fermeture du TCP ne se voient pas autrement. Un serveur en marche mais
+//!   réseau coupé sans fermeture du TCP ne se voient pas autrement. Seul le clair compte : un
+//!   enregistrement TLS incomplet ne repousse pas l'échéance. Un serveur en marche mais
 //!   calme subit donc une reconnexion périodique ; les événements qu'il renvoie sont écartés par
 //!   l'ordre des `time`.
 //! - Quand le client ferme (arrêt, flux refusé, silence), il tente une fois d'envoyer
@@ -28,6 +29,9 @@
 //!   le serveur renvoie sont écartés par l'ordre des `time` (voir « Réception »).
 //! - La file de [`CotInput`] est bornée : pleine, l'observation est perdue et comptée, et la
 //!   lecture continue.
+//! - Arrêter le client ([`CotClient::stop`]) avant `Node::shutdown` : celui-ci vide la file de
+//!   l'adaptateur jusqu'à ce que `poll_write` rende `None`, et demande que l'hôte ne produise
+//!   plus.
 //!
 //! # Flux
 //!
@@ -89,6 +93,9 @@
 //! - si `time` est antérieur ou égal à la référence, le `time` de l'observation présente. Une
 //!   référence à plus de 10 minutes dans le futur ne compte pas ;
 //! - si l'UID est nouveau et la borne d'UID atteinte sans référence expirée.
+//!
+//! Un appel de `poll_write` juge au plus les observations en file à son début : `None` peut
+//! vouloir dire que des observations arrivées pendant l'appel attendent encore.
 //!
 //! Une référence expire comme un événement, à son `stale`. Sous la borne, rien n'est oublié : elle
 //! continue de compter. À la borne, un nouvel UID, au `publish` (écrit ici ou venu d'un voisin)

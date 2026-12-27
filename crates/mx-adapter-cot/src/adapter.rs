@@ -104,7 +104,9 @@ impl CotInput {
 
 /// [`Adapter`] d'un flux CoT : règles en tête du crate.
 ///
-/// `clock` rend l'heure murale.
+/// `clock` rend l'heure murale. Un appel de `poll_write` juge au plus les observations en file
+/// à son début : `None` peut vouloir dire que des observations arrivées pendant l'appel
+/// attendent encore.
 pub struct CotAdapter<C> {
     clock: C,
     references: References,
@@ -208,7 +210,9 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
 
 impl<C: Fn() -> UnixMillis> Adapter for CotAdapter<C> {
     fn poll_write(&mut self) -> Option<LocalWrite> {
-        loop {
+        // Un producteur qui n'arrête pas retiendrait sinon l'appelant.
+        let waiting = self.input.lock().queue.len();
+        for _ in 0..waiting {
             // Le verrou est rendu avant d'appeler l'horloge, qui est du code de l'hôte.
             let observation = self.input.lock().queue.pop_front()?;
             let now = (self.clock)();
@@ -217,6 +221,7 @@ impl<C: Fn() -> UnixMillis> Adapter for CotAdapter<C> {
                 return write;
             }
         }
+        None
     }
 
     fn publish(&mut self, update: EntityUpdate) {
