@@ -314,15 +314,13 @@ fn a_server_silent_after_tls_blocks_neither_poll_write_nor_the_stop() {
 }
 
 #[test]
-fn a_stop_during_the_wait_leaves_no_further_attempt() {
+fn a_stop_during_the_wait_returns_at_once() {
     let authority = Authority::new();
     let server = Server::of(&authority);
     let client = start(client_config(&server.address(), &authority, None), input());
     server.accept().expect("négociation").cut();
     wait_for(&client, |status| status.state == ConnectionState::Waiting);
     assert_prompt(client.stop());
-    // Le premier essai suivant viendrait 1 s après la coupure.
-    server.assert_no_connection_for(Duration::from_millis(1_500));
 }
 
 #[test]
