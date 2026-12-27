@@ -2781,7 +2781,7 @@ impl<
         let author = verified.op().author();
         let class = verified.op().class();
         let priority = verified.op().priority();
-        // Vrai si aucune opération tenue ne peut partager un parent avec `verified`.
+        // Vrai si `verified` a des parents, tous des têtes : aucune opération tenue n'en partage alors un.
         let mut extends_heads = false;
         if class == DataClass::State
             && entity.cell() != RESERVED_CELL
