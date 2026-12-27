@@ -3,7 +3,7 @@
 use hkdf::Hkdf;
 use mx_core::NodeId;
 use sha2::Sha256;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Valeur de l'algorithme dans la dérivation : AES-256-GCM. `0x02` est réservé à
 /// XChaCha20-Poly1305, `0x00` reste inutilisé.
@@ -11,17 +11,18 @@ pub(crate) const ALGORITHM_AES_256_GCM: u8 = 0x01;
 
 const DERIVATION_CONTEXT: &[u8] = b"mx/v1/link-psk";
 
-/// Premier et dernier compteur d'une époque.
 pub(crate) const FIRST_COUNTER: u32 = 0;
 pub(crate) const LAST_COUNTER: u32 = u32::MAX;
 
-/// Clé partagée de 32 octets, effacée à la destruction.
+/// Clé partagée de 32 octets, effacée à la destruction. La copie de l'appelant ne l'est pas.
 pub struct Psk(Zeroizing<[u8; 32]>);
 
 impl Psk {
     #[must_use]
-    pub fn new(bytes: [u8; 32]) -> Self {
-        Self(Zeroizing::new(bytes))
+    pub fn new(mut bytes: [u8; 32]) -> Self {
+        let psk = Self(Zeroizing::new(bytes));
+        bytes.zeroize();
+        psk
     }
 }
 
@@ -133,6 +134,12 @@ mod tests {
     #[test]
     fn debug_shows_no_key_byte() {
         assert_eq!(format!("{:?}", Psk::new([7; 32])), "Psk(..)");
+    }
+
+    #[test]
+    fn the_hash_erases_its_state_when_dropped() {
+        fn erases<T: zeroize::ZeroizeOnDrop>() {}
+        erases::<Sha256>();
     }
 
     #[test]

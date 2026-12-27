@@ -26,7 +26,6 @@ pub const AEAD_OVERHEAD: Overhead = Overhead(25);
 /// retienne pas l'appelant.
 pub const MAX_DISCARDS_PER_POLL: usize = 64;
 
-/// Les deux extrémités d'un lien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkPeers {
     pub local: NodeId,
@@ -149,7 +148,6 @@ impl<T: Transport> AeadPskLink<T> {
         self.stats
     }
 
-    /// Le lien interne, en lecture.
     #[must_use]
     pub fn inner(&self) -> &T {
         &self.inner
@@ -183,7 +181,8 @@ impl<T: Transport> AeadPskLink<T> {
                 &associated_data(octet, self.peers.neighbor),
                 body.as_mut_slice().into(),
             )
-            // Refus réservé aux longueurs hors des bornes de GCM, loin au-delà du budget.
+            // GCM ne refuse qu'un clair d'environ 64 Gio ou plus, que `LinkBudget` n'interdit
+            // pas : le compteur est alors consommé.
             .map_err(|_| TransportError::FrameTooLarge { len, max })?;
         let mut frame = Vec::with_capacity(len.saturating_add(AEAD_OVERHEAD.0));
         frame.push(octet);
@@ -234,13 +233,11 @@ impl<T: Transport> AeadPskLink<T> {
     }
 }
 
-/// Compte une trame écartée.
 fn count(counter: &mut u64) -> Option<Vec<u8>> {
     *counter = counter.saturating_add(1);
     None
 }
 
-/// Époque puis compteur, tels qu'ils voyagent.
 fn position(epoch: Epoch, counter: u32) -> [u8; 8] {
     let [a, b, c, d] = epoch.0.to_be_bytes();
     let [e, f, g, h] = counter.to_be_bytes();

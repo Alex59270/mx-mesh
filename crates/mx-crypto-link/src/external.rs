@@ -63,7 +63,6 @@ impl<T: Transport> ExternalLink<T> {
         self.budget
     }
 
-    /// Le lien interne, en lecture.
     #[must_use]
     pub fn inner(&self) -> &T {
         &self.inner

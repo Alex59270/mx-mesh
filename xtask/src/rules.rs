@@ -102,6 +102,23 @@ const FEATURES: [(&str, &[&str]); 4] = [
     ("zeroize", &[]),
 ];
 
+/// Features fixées pour un seul crate, avec la même règle : la dépendance reste libre dans les
+/// autres crates.
+const CRATE_FEATURES: [(&str, &str, &[&str]); 1] = [("mx-crypto-link", "sha2", &["zeroize"])];
+
+fn allowed_features(krate: &str, dependency: &str) -> Option<&'static [&'static str]> {
+    CRATE_FEATURES
+        .iter()
+        .find(|(member, name, _)| *member == krate && *name == dependency)
+        .map(|(_, _, allowed)| *allowed)
+        .or_else(|| {
+            FEATURES
+                .iter()
+                .find(|(name, _)| *name == dependency)
+                .map(|(_, allowed)| *allowed)
+        })
+}
+
 fn whitelist(krate: &str) -> &'static [&'static str] {
     WHITELIST
         .iter()
@@ -268,7 +285,8 @@ fn check_udp(workspace: &Workspace, member: &Member, violations: &mut Vec<String
 /// Complément de la règle 1 de `docs/DECISIONS.md` : les features déclarées sur la
 /// dépendance et celles que la section `[features]` du crate lui ajoute.
 fn check_features(member: &Member, dependency: &Dependency, violations: &mut Vec<String>) {
-    let Some((name, allowed)) = FEATURES.iter().find(|(name, _)| *name == dependency.name) else {
+    let name = &dependency.name;
+    let Some(allowed) = allowed_features(&member.name, name) else {
         return;
     };
     let prefix = format!(
@@ -347,6 +365,15 @@ mod tests {
         assert_eq!(features("aes-gcm").as_deref(), Some("aes zeroize"));
         assert_eq!(features("hkdf").as_deref(), Some(""));
         assert_eq!(features("zeroize").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn the_hash_features_are_fixed_for_the_link_crate_alone() {
+        let allowed = |krate: &str| allowed_features(krate, "sha2").map(|list| list.join(" "));
+        assert_eq!(allowed("mx-crypto-link").as_deref(), Some("zeroize"));
+        for other in ["mx-crypto", "mx-sync"] {
+            assert_eq!(allowed(other), None, "{other}");
+        }
     }
 
     #[test]

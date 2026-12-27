@@ -181,6 +181,7 @@ flowchart TB
   end
   subgraph Pures[Bibliothèques pures]
     CRY[mx-crypto]
+    LCR[mx-crypto-link : décorateur de Transport]
   end
   subgraph IO[Adaptateurs d'entrées-sorties]
     SM[mx-store-mem]
@@ -194,6 +195,7 @@ flowchart TB
   COT --> F
   F --> ENG
   F --> IO
+  F --> LCR
   SIM --> ENG
   SIM --> SM
   SIM --> TS
@@ -210,6 +212,7 @@ flowchart TB
   CUS -. implémente .-> P
   SYN -. implémente .-> P
   CRY -. implémente Signer .-> P
+  LCR -. décore Transport .-> P
   IO -. implémente .-> P
   P --> M
 ```

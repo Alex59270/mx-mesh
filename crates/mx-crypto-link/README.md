@@ -1,16 +1,15 @@
 # mx-crypto-link
 
-Des décorateurs du port `Transport` pour le chiffrement de lien. `no_std` + `alloc`.
+Chiffrement de lien : des décorateurs du port `Transport` de `mx-ports`, entre le moteur et
+l'adaptateur de transport. `AeadPskLink` chiffre avec une clé partagée ; `ExternalLink` laisse
+passer les trames d'un lien protégé ailleurs.
 
-| Type | Effet | Surcoût par trame |
-|---|---|---|
-| `AeadPskLink` | chiffre et authentifie en AES-256-GCM avec une clé partagée | 25 o |
-| `ExternalLink` | laisse passer les trames ; une raison est obligatoire | 0 o |
+Sources : D-134, D-197 et D-212 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md), place du crate
+dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la rustdoc.
 
-## AES-256-GCM à clé partagée
+## Usage
 
-Le lien ne rend jamais son lien interne en écriture, pour qu'aucune trame ne le contourne.
-L'heure lui parvient par `PacedTransport`, que l'hôte implémente sur un type à lui :
+L'heure parvient au lien interne par `PacedTransport`, que l'hôte implémente sur un type à lui.
 
 ```rust
 struct Udp(UdpTransport);
@@ -46,38 +45,10 @@ engine.set_link_frame_budget(LINK, FrameBudget(link.budget().0));
 let released = link.release(now);
 ```
 
-### Ce que l'hôte doit garantir
+## À garantir par l'hôte
 
-- **L'époque.** `EpochStore::next_epoch` augmente, écrit durablement, puis rend la valeur. Un seul
-  compteur par nœud, partagé par tous les liens. Si l'écriture échoue, le lien ne s'ouvre pas.
-- **Sauvegarde restaurée.** Elle fait reculer l'époque : changer de PSK avant de rouvrir un lien.
-- **Époques épuisées** (`EpochError::Exhausted`) : changer de PSK.
-- **Compteur épuisé** (2^32 trames) : `send` rend `TransportError::Closed` et plus rien n'est
-  reçu. Rouvrir un lien, qui prend une nouvelle époque.
+**Une époque ne doit jamais se répéter sous la même PSK, sinon la confidentialité est perdue.**
+`EpochStore::next_epoch` l'augmente et l'écrit durablement avant de la rendre, pour tout le nœud.
+Après la restauration d'une sauvegarde, changer de PSK avant de rouvrir un lien.
 
-### Ce que le lien ne garantit pas
-
-- La diffusion est refusée : un lien ne sert qu'un voisin, et le destinataire est authentifié.
-- Un récepteur redémarré a oublié l'époque et les compteurs vus : une trame ancienne peut être
-  acceptée de nouveau. Les opérations restent signées.
-- Les longueurs, les instants d'envoi, l'époque et le compteur restent lisibles.
-- La PSK et les sous-clés gardées par le lien sont effacées à la destruction. Les copies
-  temporaires laissées par la dérivation et par l'appelant ne le sont pas.
-
-Les trames écartées sont comptées par motif dans `LinkStats`. Le format est décrit par D-212
-dans `docs/DECISIONS.md`.
-
-## Mode `external`
-
-Pour un lien déjà protégé (tunnel, radio chiffrée). `Reason::parse` refuse un texte vide ou fait
-d'espaces ; l'hôte relit la raison par `ExternalLink::reason`. Rien ne vérifie la protection
-annoncée.
-
-## Vecteurs de référence
-
-`vecteurs/aead_psk.py` calcule la sous-clé et les trames des tests avec la bibliothèque Python
-`cryptography`, sans le crate. Ni les tests ni la CI ne le lancent.
-
-```sh
-python crates/mx-crypto-link/vecteurs/aead_psk.py
-```
+Vecteurs de référence : `python crates/mx-crypto-link/vecteurs/aead_psk.py`.

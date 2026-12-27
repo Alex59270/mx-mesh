@@ -5350,8 +5350,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-212 : trame, dérivation et anti-rejeu du mode AEAD-PSK AES-256-GCM
 
-- **Statut** : acceptée pour la partie « validé par l'utilisateur » (2026-12-27, `#470`) ;
-  **proposée** pour la partie « à valider avant fusion » ; complète D-134 et D-197
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#470`), sauf la section « Choix de
+  conception », qui n'a pas fait l'objet de cette validation ; complète D-134 et D-197
 - **Contexte** : D-197 fixe les sous-clés par émetteur, l'époque de nœud et le compteur, mais ni
   le découpage de la trame, ni les largeurs, ni les entrées exactes de la dérivation. Deux nœuds
   ne se comprennent que s'ils les lisent de la même façon.
@@ -5361,28 +5361,33 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Trame** : identifiant de clé (1 o), époque (4 o), compteur (4 o), texte chiffré, sceau (16 o),
   entiers en gros-boutiste ; surcoût de 25 o.
 - **Nonce** de 12 o : 4 o à zéro, époque, compteur.
-- **Identifiant de clé** : 4 bits pour la clé utilisée, 4 bits pour la plus récente que
-  l'émetteur possède. Avec une seule clé, les deux valeurs sont égales ; la rotation relève de
-  `#471`.
+- **Identifiant de clé** : en poids fort, 4 bits pour la clé utilisée ; en poids faible, 4 bits
+  pour la plus récente que l'émetteur possède. Avec une seule clé, les deux valeurs sont égales ;
+  la rotation relève de `#471`.
 - **Sous-clé** : HKDF-SHA-256 d'une PSK de 32 o exactement, sans sel, avec
-  `info = "mx/v1/link-psk" | 1 o d'algorithme | NodeId de l'émetteur (32 o)`.
+  `info = "mx/v1/link-psk" | 1 o d'algorithme | NodeId de l'émetteur (32 o)` ; octet
+  d'algorithme `0x01` pour AES-256-GCM, `0x02` pour XChaCha20-Poly1305 (à venir).
 - **Données associées** : l'octet d'identifiant de clé puis le `NodeId` du destinataire (32 o).
   Une trame n'est acceptée que par le nœud auquel l'émetteur la destinait.
 - **Fenêtre anti-rejeu** de 128 trames.
 - **`zeroize`** en dépendance directe, sans features par défaut, et feature `zeroize`
   d'`aes-gcm`.
+- **Compteur** : de 0 à 2^32 - 1 inclus, puis le lien se ferme durablement (`Closed`), sans
+  reboucler ; l'hôte en rouvre un avec une nouvelle époque.
 - **Époque** : l'hôte l'augmente puis l'écrit. Une fois la dernière atteinte, l'ouverture est
   refusée et la PSK doit changer.
 
-### Proposé, à valider avant fusion
+### Choix de conception
 
-- **Octet d'algorithme** : `0x01` pour AES-256-GCM ; `0x02` réservé à XChaCha20-Poly1305 ;
-  `0x00` inutilisé, pour qu'un octet non renseigné ne désigne aucun algorithme.
-- **Ordre des demi-octets** : poids fort pour la clé utilisée, poids faible pour la plus
-  récente. Le numéro d'une clé, de 0 à 15, est donné par l'opérateur avec la PSK.
-- **Compteur** : de 0 à 2^32 - 1 inclus, puis le lien se ferme durablement ; l'hôte en rouvre un
-  avec une nouvelle époque.
-- **Lien fermé** : l'émission rend `Closed` et la réception ne rend plus rien.
+- **Lien fermé** : la réception se ferme aussi, et ne rend plus rien.
+- **Effacement** : feature `zeroize` de `sha2`, permise à `mx-crypto-link` seul. Sans elle, le
+  tampon HMAC qui reçoit la PSK n'est pas effacé. Restent en mémoire : la clé pseudo-aléatoire
+  intermédiaire de HKDF, des copies de la sous-clé et des valeurs de calcul de SHA-256 sur la pile,
+  et les copies de la PSK que garde l'appelant.
+- **Numéro de clé** : de 0 à 15, donné par l'opérateur avec la PSK. L'octet d'algorithme `0x00`
+  reste inutilisé, pour qu'un octet non renseigné ne désigne aucun algorithme.
+
+### Alternatives écartées et conséquences
 
 - **Alternatives écartées** : reboucler le compteur (réutiliserait un nonce) ; identifiant de
   lien dans la sous-clé (D-197) ; destinataire écrit dans la trame (32 o de plus sans protection

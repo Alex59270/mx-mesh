@@ -373,6 +373,28 @@ fn a_frame_of_an_earlier_epoch_is_dropped_and_counted() {
 }
 
 #[test]
+fn a_restarted_receiver_joins_mid_epoch_then_refuses_earlier_epochs() {
+    let epochs = &mut Epochs::default();
+    let (mut old, wire_old) = open(A, B, epochs);
+    let (mut a, wire_a) = open(A, B, epochs);
+    let late = sealed(&mut old, &wire_old, B, b"ancienne");
+    {
+        let (mut before, wire_before) = open(B, A, epochs);
+        for _ in 0..3 {
+            let frame = sealed(&mut a, &wire_a, B, b"avant");
+            assert!(received(&mut before, &wire_before, A, &frame).is_some());
+        }
+    }
+    let (mut b, wire_b) = open(B, A, epochs);
+    for value in [b"reprise", b"ensuite"] {
+        let frame = sealed(&mut a, &wire_a, B, value);
+        assert_eq!(received(&mut b, &wire_b, A, &frame), Some(value.to_vec()));
+    }
+    assert_eq!(received(&mut b, &wire_b, A, &late), None);
+    assert_eq!(b.stats(), stats(|s| s.old_epoch = 1));
+}
+
+#[test]
 fn another_key_or_another_key_number_is_dropped_and_counted() {
     let epochs = &mut Epochs::default();
     let (mut b, wire_b) = open(B, A, epochs);

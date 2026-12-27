@@ -14,7 +14,8 @@ aes-gcm.workspace = true
 hkdf.workspace = true
 mx-core.workspace = true
 mx-ports.workspace = true
-sha2.workspace = true
+# Sans elle, l'état de SHA-256 qui a vu la clé partagée ne serait pas effacé.
+sha2 = { workspace = true, features = ["zeroize"] }
 thiserror.workspace = true
 zeroize.workspace = true
 
