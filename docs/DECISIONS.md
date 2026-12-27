@@ -5355,14 +5355,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     l'entité, y compris quand un voisin renvoie cette observation. Aucun fichier de plus ;
   - entité inconnue (aucune observation) : le premier événement non expiré est accepté et devient la
     référence ;
-  - état perdu ou corrompu : même règle que l'entité inconnue ;
-  - complément du 2026-12-27 (choix de l'utilisateur) : une observation renvoyée par un voisin
-    avec un `time` à plus de 10 minutes dans le futur ne sert pas de référence ; l'UID est traité
-    comme inconnu tant que c'est le cas, jugé à chaque événement, et l'événement normal suivant
-    passe ;
-  - complément du 2026-12-27 (choix de l'utilisateur) : à la borne d'UID suivis, une observation
-    expirée (`stale` <= maintenant) n'occupe plus de place, à la relecture du magasin non plus.
-    Contrepartie : un événement plus ancien mais non expiré du même objet peut alors passer.
+  - état perdu ou corrompu : même règle que l'entité inconnue.
 - **Alternatives écartées** : un fichier dédié (une écriture à chaque mise à jour, une corruption de
   plus à gérer) ; la remise à zéro (un événement ancien non expiré peut remplacer une position plus
   récente).
@@ -5405,7 +5398,14 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     options par défaut ; `rcgen` en test seulement ;
   - un événement dont `time` dépasse de plus de 10 minutes l'heure de l'adaptateur est refusé ;
   - TLS est obligatoire hors tests ;
-  - le magasin est lu à la construction de l'adaptateur, avant de le confier au nœud.
+  - le magasin est lu à la construction de l'adaptateur, avant de le confier au nœud ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : une observation renvoyée par un voisin
+    avec un `time` à plus de 10 minutes dans le futur ne sert pas de référence ; l'UID est traité
+    comme inconnu tant que c'est le cas, jugé à chaque événement, et l'événement normal suivant
+    passe ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : à la borne d'UID suivis, une observation
+    expirée (`stale` <= maintenant) n'occupe plus de place, à la relecture du magasin non plus.
+    Contrepartie : un événement plus ancien mais non expiré du même objet peut alors passer.
 - **Alternatives écartées** : accepter un `time` lointain (il bloquerait l'UID jusqu'à cette
   date) ; faire republier par le nœud ses observations au premier pas, pour tous les hôtes (la
   façade ne change pas) ; TCP sans TLS hors des tests ; 999999 pour dire « absent » (5 octets, et
@@ -5415,9 +5415,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     `docs/FORMAT.md` : aucun octet du format mx ne change ;
   - le contenu le plus long fait 179 o. Avec un nom de 40 o, une trame de 200 o porte au plus 102 o
     de contenu, avec l'identifiant court du nom, et 69 o avec le nom complet (mesure :
-    `crates/mx-adapter-cot/tests/frame.rs`) ;
-  - les règles de réception (`time`, TLS, lecture du magasin) restent à écrire dans `#182`, et la
-    lecture de `9999999.0` dans `#529`.
+    `crates/mx-adapter-cot/tests/frame.rs`).
 
 ## D-214 : journal persistant : index en mémoire, rechargé au démarrage
 
