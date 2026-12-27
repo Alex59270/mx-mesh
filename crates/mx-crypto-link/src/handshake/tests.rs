@@ -19,6 +19,10 @@ const SEED_B: u8 = 0x22;
 #[derive(Debug, Clone, Copy)]
 struct Draws {
     next: u8,
+    /// Zéro dans les vecteurs ; sinon écrit dans le tirage, pour que deux instances d'un
+    /// simulateur ne tirent jamais la même chose. Pas dans les premiers octets : X25519 efface
+    /// des bits du premier.
+    stream: u64,
     failing: bool,
 }
 
@@ -28,7 +32,13 @@ impl Entropy for Draws {
             return Err(EntropyError);
         }
         dest.fill(self.next);
+        if self.stream != 0 {
+            dest[8..16].copy_from_slice(&self.stream.to_le_bytes());
+        }
         self.next = self.next.wrapping_add(1);
+        if self.next == 0 {
+            self.stream += 1 << 32;
+        }
         Ok(())
     }
 }
@@ -49,6 +59,7 @@ fn identity(seed: u8) -> NoiseIdentity {
 fn side(seed: u8, neighbor: u8) -> Handshake<Draws> {
     let draws = Draws {
         next: 0x40 + seed / 0x11,
+        stream: 0,
         failing: false,
     };
     Handshake::new(
@@ -121,12 +132,15 @@ fn the_three_messages_match_the_reference_vectors() {
     assert_eq!(b.unconfirmed(), None);
 
     assert_eq!(
-        a.peer_confirmed(),
+        a.peer_confirmed(Millis(4), FrameKind::Confirmation),
         Ok(Some(Action::Established(session_id())))
     );
     assert_eq!(a.session(), Some(session_id()));
     assert_eq!(a.unconfirmed(), None);
-    assert_eq!(a.peer_confirmed(), Ok(None));
+    assert_eq!(
+        a.peer_confirmed(Millis(5), FrameKind::Confirmation),
+        Ok(None)
+    );
 }
 
 #[test]
@@ -168,7 +182,7 @@ fn complete(a: &mut Handshake<Draws>, b: &mut Handshake<Draws>, now: Millis) {
 /// La première trame authentifiée sous les clés non confirmées de `node`.
 fn confirm(node: &mut Handshake<Draws>) {
     assert!(matches!(
-        node.peer_confirmed(),
+        node.peer_confirmed(Millis(0), FrameKind::Confirmation),
         Ok(Some(Action::Established(_)))
     ));
 }
@@ -737,6 +751,14 @@ fn an_unanswered_request_is_replaced_then_sent_only_every_30_s() {
     );
 }
 
+/// Une demande émise à l'instant `now` est renvoyée 500 ms après, et pas avant : l'attente de
+/// départ est revenue.
+fn assert_first_retry(node: &mut Handshake<Draws>, now: u64) {
+    let request = sent(node.unreadable_frame(Millis(now)).unwrap());
+    assert_eq!(node.poll(Millis(now + 499)).unwrap(), Vec::new());
+    assert_eq!(sent(node.poll(Millis(now + 500)).unwrap()), request);
+}
+
 #[test]
 fn a_session_brings_the_first_retry_back() {
     let (mut a, mut b, message1) = before_message(0);
@@ -747,8 +769,7 @@ fn a_session_brings_the_first_retry_back() {
     let message2 = sent(a.receive(Millis(EXPIRY), &request).unwrap());
     let message3 = sent(b.receive(Millis(EXPIRY), &message2).unwrap());
     a.receive(Millis(EXPIRY), &message3).unwrap();
-    assert!(!a.gave_up);
-    assert!(a.session().is_some());
+    assert_first_retry(&mut a, EXPIRY + 30_000);
 }
 
 #[test]
@@ -756,11 +777,11 @@ fn a_confirmed_session_brings_the_first_retry_back() {
     let (mut a, mut b, message1) = before_message(0);
     assert_resends(&mut a, 0, &message1);
     let fresh = sent(a.poll(Millis(EXPIRY)).unwrap());
-    assert!(a.gave_up);
     let message2 = sent(b.receive(Millis(EXPIRY), &fresh).unwrap());
     sent(a.receive(Millis(EXPIRY), &message2).unwrap());
-    confirm(&mut a);
-    assert!(!a.gave_up);
+    a.peer_confirmed(Millis(EXPIRY), FrameKind::Confirmation)
+        .unwrap();
+    assert_first_retry(&mut a, EXPIRY + 30_000);
 }
 
 #[test]
@@ -836,6 +857,7 @@ fn the_timing_of_the_host_is_followed() {
         first_retry: DelayMillis(7),
         max_retry: DelayMillis(20),
         attempts: NonZeroU8::new(4).unwrap(),
+        ..HandshakeTiming::default()
     };
     let mut a = side(SEED_A, SEED_B);
     a.timing = timing;
@@ -989,7 +1011,10 @@ fn without_entropy_a_confirmation_opens_nothing_and_the_next_frame_retries() {
     let message3 = sent(a.receive(Millis(0), &message2).unwrap());
     let kept = a.unconfirmed();
     a.entropy.failing = true;
-    assert_eq!(a.peer_confirmed(), Err(EntropyError));
+    assert_eq!(
+        a.peer_confirmed(Millis(0), FrameKind::Confirmation),
+        Err(EntropyError)
+    );
     assert_eq!((a.session(), a.unconfirmed()), (None, kept));
     // La poignée de main en attente est intacte.
     assert_eq!(sent(a.poll(Millis(500)).unwrap()), message3);
@@ -1039,7 +1064,7 @@ fn a_session_no_frame_proved_is_closed_when_our_request_is_given_up() {
 #[test]
 fn a_session_proved_by_a_frame_is_kept() {
     let (mut node, held) = doubtful();
-    node.session_proven();
+    node.session_proven(Millis(0), FrameKind::Confirmation);
     resend_until_expiry(&mut node);
     assert_eq!(node.poll(Millis(EXPIRY)).unwrap(), Vec::new());
     assert_eq!((node.session(), node.unconfirmed()), (Some(held), None));
@@ -1071,4 +1096,6 @@ fn the_closing_is_reported_even_without_entropy() {
     );
 }
 
+mod doubt;
 mod network;
+mod secret;

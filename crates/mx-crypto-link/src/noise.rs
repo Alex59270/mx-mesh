@@ -51,8 +51,8 @@ pub struct EntropyError;
 /// Clé privée X25519 de longue durée, dédiée aux liens.
 ///
 /// Cette valeur est effacée à la destruction, pas la copie de l'appelant ni celles que fait
-/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`], chaque état de poignée de main
-/// construit (demande, réponse, troisième message essayé) laisse en mémoire une copie de cette
+/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`] et chaque état de poignée de main
+/// construit (demande, réponse, troisième message essayé) laissent en mémoire une copie de cette
 /// clé.
 #[derive(Clone)]
 pub struct LinkKey(Zeroizing<[u8; 32]>);
@@ -112,7 +112,7 @@ impl NoiseIdentity {
     }
 
     /// L'état de départ d'une poignée de main entre `initiator` et `responder`, avec `ephemeral`
-    /// pour seul aléa.
+    /// pour seul aléa. `ephemeral` passe par la pile : des copies peuvent y rester.
     pub(crate) fn start(
         &self,
         initiator: NodeId,
@@ -141,7 +141,8 @@ impl NoiseIdentity {
     }
 }
 
-/// Les primitives de `snow`, sauf l'aléa : la seule clé éphémère tirée par l'hôte.
+/// Les primitives de `snow`, sauf l'aléa : la seule clé éphémère donnée à
+/// [`NoiseIdentity::start`], tirée par l'hôte pour une demande, dérivée pour une réponse.
 struct HostResolver(Zeroizing<[u8; 32]>);
 
 impl CryptoResolver for HostResolver {

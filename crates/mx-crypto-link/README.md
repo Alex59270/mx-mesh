@@ -4,8 +4,10 @@ Chiffrement de lien : des décorateurs du port `Transport` de `mx-ports`, entre 
 l'adaptateur de transport. `AeadPskLink` chiffre avec une clé partagée ; `ExternalLink` laisse
 passer les trames d'un lien protégé ailleurs. `Handshake` mène la poignée de main `Noise_XX` du
 mode `noise` avec un voisin, sans entrées-sorties : les trames de données et le décorateur de ce
-mode ne sont pas encore écrits (`#472`). Son répondeur ne garde aucun état par demande, et une
-session de lien qu'aucune trame n'a prouvée peut être fermée (`Action::Closed`).
+mode ne sont pas encore écrits (`#472`). Son répondeur ne garde aucun état par demande. Une
+session de lien qu'aucune trame n'a prouvée peut être fermée (`Action::Closed`) ; une trame
+illisible après un silence fait émettre une nouvelle demande ; la session remplacée reste lisible
+un temps borné. Ces deux dernières entrées attendent les trames de données.
 
 Sources : D-134, D-197, D-212, D-226 et D-228 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
 place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la

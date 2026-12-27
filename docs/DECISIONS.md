@@ -5617,7 +5617,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#472`) ; complète D-134, D-197 et
   D-198 ; modifiée le 2026-12-27, choix de l'utilisateur, `#472` ; amendée par D-228 (réponse
-  sans état, message 3, départ simultané, réglages)
+  sans état, message 3, départ simultané, réglages, règle du doute, ancienne session)
 - **Contexte** : D-134 et D-197 fixent `Noise_XX_25519_AESGCM_SHA256`, l'attestation de 96 o et le
   compteur explicite, mais ni l'en-tête des trames, ni le contenu exact de l'attestation, ni ce qui
   se passe quand les deux nœuds commencent ensemble ou qu'un message se perd.
@@ -5643,7 +5643,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Réglages** : hors format, propres à chaque nœud, modifiables après des essais radio. Renvoi
   après 500 ms, doublé jusqu'à 30 s ; abandon après 8 envois ; après un abandon et jusqu'à la
   session suivante, 30 s dès le premier renvoi ; une confirmation répétée au plus toutes les
-  500 ms.
+  500 ms. Les délais de la règle du doute et de l'ancienne session sont fixés par D-228.
 - **Alternatives écartées** : type non authentifié (un futur type sous les mêmes clés pourrait être
   confondu) ; signature seule, 64 o (amende D-134, diagnostic moins clair) ; identités hors de la
   poignée de main ; rôles fixes (un nœud redémarré attendrait l'autre) ; `LinkUp` dès le dernier
@@ -5682,25 +5682,63 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     accepte un message 3 ;
   - **session douteuse** : le plus petit qui abandonne sa demande sans avoir reçu aucune trame de
     la session acceptée entre-temps la ferme, le dit à l'appelant et recommence. Sans cette règle,
-    les deux nœuds pouvaient rester chacun sur sa session, sans rien émettre ;
+    les deux nœuds pouvaient rester chacun sur sa session, sans rien émettre. Elle ne règle pas
+    tout : après un message très retardé ou un redémarrage, les deux nœuds peuvent encore se
+    séparer sans que rien n'attende, d'où la règle du doute ;
   - **voisin absent** : après 8 envois sans réponse, une demande toutes les 30 s, jusqu'à la
-    session suivante.
+    session suivante ;
+  - **doute** : un nœud qui a une session de lien et aucune poignée de main en attente, qui reçoit
+    une trame de données qu'aucune de ses sessions n'authentifie et n'a reçu aucune trame valable
+    depuis 30 s, émet une nouvelle demande et garde sa session. Sans aléa : une erreur, et rien ne
+    change, l'écart non plus. Aucun octet du format ne change ;
+  - **écart entre deux doutes** : 30 s d'abord, doublé après chaque réouverture due au doute,
+    jusqu'à 1 h ; retour à 30 s après 2 h sans réouverture de ce genre ;
+  - **ancienne session** : au remplacement, dans les deux rôles, la session remplacée reste
+    lisible jusqu'à la première trame de données reçue sous la nouvelle (une confirmation vide ne
+    compte pas), 2 min au plus, une seule à la fois. Rien n'est émis sous elle ; une trame lue
+    sous elle ne prouve pas la nouvelle et ne compte pas comme trame valable. Une session fermée
+    (`Action::Closed`) ne devient pas une ancienne session, et celle qu'elle avait remplacée
+    n'est plus lue non plus.
 - **Écart à la règle de Noise** : Noise demande une clé éphémère neuve à chaque poignée de main.
   Ici la même clé est resservie, seulement pour la même demande et avec un message 2 identique.
   Plusieurs messages 3 peuvent être essayés contre elle, comme contre une clé X25519 fixe.
-- **Effet d'une fuite** : le secret ne permet pas d'ouvrir les sessions déjà établies (leur secret
-  a été remplacé) ; pour l'échange en cours, il faut en plus la clé X25519. Un message 3 capturé
-  et jamais reçu par le répondeur reste utilisable jusqu'à sa prochaine session ou son
-  redémarrage. `snow` n'efface pas ses copies de la clé dérivée.
+- **Réglages** : les quatre délais ci-dessus sont dans `HandshakeTiming`, hors format. La règle
+  du doute et la lecture de l'ancienne session sont des entrées internes, que les trames de
+  données appelleront. La partie de `#474` sur la lecture de l'ancienne session est ainsi avancée.
+- **Effet d'une fuite** : le secret ne livre pas les sessions déjà établies (leur secret a été
+  remplacé). Il permet en revanche, sans la clé X25519 du voisin, de se faire passer pour lui
+  auprès de ce nœud, jusqu'au remplacement du secret. Un message 3 capturé et jamais reçu par le
+  répondeur reste utilisable jusqu'à sa prochaine session ou son redémarrage. `snow` n'efface pas
+  ses copies de la clé dérivée, et des copies peuvent rester sur la pile.
 - **Prix** :
-  - si le voisin est resté muet, une session peut-être bonne est fermée puis rouverte ;
+  - si le voisin est resté muet, une session bonne est fermée puis rouverte ; les réouvertures
+    dues au doute y donnent lieu ;
   - le répondeur ne renvoyant plus sa réponse, l'ouverture peut être plus lente sous forte perte ;
   - le nœud qui n'a fait que répondre émet aussi sa propre demande ; une seconde session peut
-    s'ouvrir avant que les deux nœuds reviennent à une seule ;
-  - chaque demande et chaque message 3 reçus coûtent un calcul.
-- **Mesure** (simulateur du crate, 50 % de pertes, voisin muet, 2 000 graines par lien, rapide et
-  lent) : sans la règle de la session douteuse, 21 graines sur 4 000 laissent les deux nœuds sur
-  des sessions différentes ; avec elle, aucune.
+    s'ouvrir avant que les deux nœuds reviennent à une seule, et une trame émise entre-temps
+    peut être illisible ;
+  - chaque demande et chaque message 3 reçus coûtent un calcul ;
+  - un tiers sans clé peut faire émettre des demandes, au rythme de l'écart entre deux doutes ;
+  - les clés de l'ancienne session restent en mémoire jusqu'à 2 min de plus.
+- **Limites** : la règle du doute ne corrige rien sans trame reçue. Après une longue attaque, ou
+  une suite de réouvertures, une vraie séparation peut attendre jusqu'à 1 h.
+- **Mesures** (SIMULÉ : simulateur du crate, pertes et retards tirés au sort, fenêtre anti-rejeu
+  modélisée, ni radio ni trames chiffrées, temps d'antenne SF7 calculé) :
+  - session douteuse, 50 % de pertes, voisin muet, 2 000 graines par lien rapide et lent :
+    @MUET@ ;
+  - règle du doute, retards, pertes, rejeux et redémarrages puis réseau sain, 4 000 graines :
+    @CHAOS@ ;
+  - tiers sans clé signalant à chaque nœud une trame illisible par seconde, liens rapide, lent
+    (aller-retour 10 s) et type LoRa, 0 et 30 % de pertes, 20 graines de 4 h : au plus 4,5
+    réouvertures par heure et par lien ; par nœud et par heure, au plus 5 227 o et 8,8 s
+    d'antenne (2 102 o et 3,5 s sur le lien type LoRa) ; voisin éteint, 396 o et 0,9 s. Sur
+    946 071 trames de données lues, 3 illisibles ; 18 fermetures en 1 920 h, toutes d'une session
+    bonne ;
+  - durée de garde de l'ancienne session, mêmes séries avec trafic (1 440 h par durée), trames
+    illisibles : 1 129 sans garde, 123 à 10 s, 18 à 30 s, 3 à 60 s, 120 s, 240 s et 600 s. Les
+    2 min laissent une marge au-dessus des 91,5 s d'une poignée de main abandonnée. Des retards
+    de plus de quelques secondes ne sont pas mesurés.
 - **Alternatives écartées** : plusieurs poignées en attente (les places se remplissent aussi) ; un
-  plafond de réponses (il écarte la vraie demande avec les autres) ; un cookie (un échange de
-  plus, et sans effet contre qui entend le canal).
+  plafond de réponses (il écarte la vraie demande avec les autres) ; fermer la session au doute
+  (un tiers sans clé la couperait) ; un cookie (un échange de plus, et sans effet contre qui
+  entend le canal).

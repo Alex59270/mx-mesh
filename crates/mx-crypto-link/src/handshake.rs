@@ -36,11 +36,22 @@ pub struct HandshakeTiming {
     /// [`Handshake::poll`] renvoie, sauf après un abandon (voir `max_retry`).
     pub first_retry: DelayMillis,
     /// Attente la plus longue entre deux renvois. Après un abandon et jusqu'à la session de lien
-    /// suivante, c'est l'attente dès le premier renvoi.
+    /// suivante, c'est l'attente dès le premier renvoi. Très grande, elle retarde d'autant le
+    /// retour d'un voisin absent, l'abandon d'une demande et donc [`Action::Closed`].
     pub max_retry: DelayMillis,
     /// Envois d'un même message au plus, le premier compris : la poignée de main est ensuite
     /// abandonnée.
     pub attempts: NonZeroU8,
+    /// Temps sans trame authentifiée sous la session de lien établie avant qu'une trame illisible
+    /// fasse émettre une nouvelle demande, et écart de départ entre deux demandes de ce genre.
+    /// L'écart double à chacune.
+    pub doubt_wait: DelayMillis,
+    /// Écart le plus long entre deux demandes dues à des trames illisibles.
+    pub max_doubt_wait: DelayMillis,
+    /// Temps sans demande de ce genre après lequel l'écart revient à `doubt_wait`.
+    pub doubt_reset: DelayMillis,
+    /// Temps le plus long pendant lequel une session de lien remplacée reste lisible.
+    pub previous_kept: DelayMillis,
 }
 
 impl Default for HandshakeTiming {
@@ -49,6 +60,10 @@ impl Default for HandshakeTiming {
             first_retry: DelayMillis(500),
             max_retry: DelayMillis(30_000),
             attempts: NonZeroU8::MIN.saturating_add(7),
+            doubt_wait: DelayMillis(30_000),
+            max_doubt_wait: DelayMillis(3_600_000),
+            doubt_reset: DelayMillis(7_200_000),
+            previous_kept: DelayMillis(120_000),
         }
     }
 }
@@ -67,7 +82,8 @@ pub enum Action {
     Established(SessionId),
     /// Confirmer la session de lien au voisin par une trame de données vide.
     Confirm,
-    /// La session de lien est fermée : ne plus rien émettre ni accepter sous ses clés.
+    /// La session de lien est fermée : ne plus rien émettre ni accepter sous ses clés, ni sous
+    /// celles de la session qu'elle avait remplacée.
     ///
     /// Elle avait été ouverte à la demande du voisin pendant que notre propre demande attendait sa
     /// confirmation, et aucune trame n'y a été reçue avant l'abandon : le voisin est peut-être
@@ -96,6 +112,14 @@ pub enum HandshakeError {
     Internal,
 }
 
+/// Ce que porte une trame de données authentifiée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrameKind {
+    /// Trame vide : la confirmation du répondeur.
+    Confirmation,
+    Data,
+}
+
 struct Session {
     id: SessionId,
     #[cfg_attr(
@@ -111,6 +135,20 @@ struct Established {
     third: Option<(Vec<u8>, Millis)>,
     /// Ouverte pendant que notre demande attendait sa confirmation, et sans trame reçue depuis.
     unproven: bool,
+}
+
+/// La session de lien remplacée, encore lisible.
+struct Previous {
+    session: Session,
+    since: Millis,
+}
+
+/// La dernière demande émise à cause d'une trame illisible.
+#[derive(Debug, Clone, Copy)]
+struct Doubt {
+    at: Millis,
+    /// Écart à respecter avant la suivante.
+    wait: DelayMillis,
 }
 
 enum Step {
@@ -150,7 +188,12 @@ struct Sending {
 /// Elle ne garde rien d'une demande reçue : sa réponse se recalcule d'un secret local et de la
 /// demande. Ce secret ouvre au plus une session de lien, et il est remplacé avec elle. Une
 /// session de lien établie n'est remplacée que par une poignée de main menée à son terme, et
-/// n'est fermée que dans le cas de [`Action::Closed`].
+/// n'est fermée que dans le cas de [`Action::Closed`]. La session remplacée reste lisible un
+/// temps borné, jamais utilisée pour émettre.
+///
+/// Deux nœuds peuvent se retrouver sur des sessions de lien différentes, après un message très
+/// retardé ou un redémarrage : une trame de données illisible fait alors émettre une nouvelle
+/// demande. Sans trame reçue, rien ne le corrige.
 ///
 /// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée
 /// par une trame de données : les trames de données ne sont pas encore écrites (`#472`), donc ce
@@ -164,12 +207,18 @@ pub struct Handshake<E> {
     neighbor: NodeId,
     timing: HandshakeTiming,
     entropy: E,
-    /// D'où sont dérivées les clés des réponses, tiré à la première.
+    /// D'où sont dérivées les clés des réponses, tiré au plus tard à la première, puis remplacé à
+    /// chaque session de lien établie.
     reply_secret: Option<Draw>,
     /// Une poignée de main a été abandonnée et aucune session de lien établie depuis.
     gave_up: bool,
     pending: Option<Pending>,
     established: Option<Established>,
+    /// Instant de la dernière trame authentifiée sous la session de lien établie, ou de son
+    /// établissement.
+    heard: Millis,
+    doubt: Option<Doubt>,
+    previous: Option<Previous>,
 }
 
 impl<E> core::fmt::Debug for Handshake<E> {
@@ -225,6 +274,9 @@ impl<E: Entropy> Handshake<E> {
             gave_up: false,
             pending: None,
             established: None,
+            heard: Millis(0),
+            doubt: None,
+            previous: None,
         }
     }
 
@@ -268,7 +320,12 @@ impl<E: Entropy> Handshake<E> {
         not(test),
         expect(dead_code, reason = "appelée par le lien de données, `#472`")
     )]
-    pub(crate) fn peer_confirmed(&mut self) -> Result<Option<Action>, EntropyError> {
+    pub(crate) fn peer_confirmed(
+        &mut self,
+        now: Millis,
+        frame: FrameKind,
+    ) -> Result<Option<Action>, EntropyError> {
+        self.observe(now);
         if self.unconfirmed().is_none() {
             return Ok(None);
         }
@@ -282,6 +339,7 @@ impl<E: Entropy> Handshake<E> {
         };
         let id = session.id;
         self.establish(
+            now,
             secret,
             Established {
                 session,
@@ -289,6 +347,7 @@ impl<E: Entropy> Handshake<E> {
                 unproven: false,
             },
         );
+        self.drop_previous_on_data(frame);
         Ok(Some(Action::Established(id)))
     }
 
@@ -298,17 +357,108 @@ impl<E: Entropy> Handshake<E> {
         not(test),
         expect(dead_code, reason = "appelée par le lien de données, `#472`")
     )]
-    pub(crate) fn session_proven(&mut self) {
+    pub(crate) fn session_proven(&mut self, now: Millis, frame: FrameKind) {
+        self.observe(now);
+        self.heard = now;
+        self.drop_previous_on_data(frame);
         if let Some(held) = &mut self.established {
             held.unproven = false;
         }
     }
 
+    /// À appeler pour une trame de données qu'aucune session de lien tenue n'authentifie. Elle
+    /// émet une nouvelle demande, la session de lien restant en place, si aucune poignée de main
+    /// n'est en attente, si aucune trame n'a été authentifiée depuis
+    /// [`HandshakeTiming::doubt_wait`] et si la demande précédente de ce genre est assez ancienne.
+    ///
+    /// Une liste vide ne dit pas que les deux nœuds sont d'accord.
+    ///
+    /// # Errors
+    /// [`HandshakeError::Entropy`] si l'hôte ne donne pas d'aléa : aucune demande, et l'écart ne
+    /// change pas. [`HandshakeError::Internal`] ne se produit pas.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "appelée par le lien de données, `#472`")
+    )]
+    pub(crate) fn unreadable_frame(&mut self, now: Millis) -> Result<Vec<Action>, HandshakeError> {
+        self.observe(now);
+        if self.established.is_none()
+            || self.pending.is_some()
+            || within(now, self.heard, self.timing.doubt_wait)
+        {
+            return Ok(Vec::new());
+        }
+        let recent = self
+            .doubt
+            .filter(|doubt| within(now, doubt.at, self.timing.doubt_reset));
+        if recent.is_some_and(|doubt| within(now, doubt.at, doubt.wait)) {
+            return Ok(Vec::new());
+        }
+        let waited = recent.map_or(self.timing.doubt_wait, |doubt| doubt.wait);
+        let draw = self.draw()?;
+        let (step, message) = self.offer(draw)?;
+        let doubled = DelayMillis(waited.0.saturating_mul(2));
+        self.doubt = Some(Doubt {
+            at: now,
+            wait: doubled.min(self.timing.max_doubt_wait),
+        });
+        Ok(self.wait(now, step, message))
+    }
+
+    /// La session de lien remplacée, à n'utiliser que pour lire : une trame authentifiée sous ses
+    /// clés ne se signale à aucune autre entrée. `None` après
+    /// [`HandshakeTiming::previous_kept`], après une trame de données de la nouvelle, ou après
+    /// [`Action::Closed`].
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "appelée par le lien de données, `#472`")
+    )]
+    pub(crate) fn previous(&mut self, now: Millis) -> Option<SessionId> {
+        self.observe(now);
+        self.previous.as_ref().map(|held| held.session.id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn previous_transport(&mut self, now: Millis) -> Option<&StatelessTransportState> {
+        self.observe(now);
+        self.previous.as_ref().map(|held| &held.session.transport)
+    }
+
     /// La session de lien, et le secret qui remplace celui sous lequel elle a pu être ouverte.
-    fn establish(&mut self, secret: Draw, established: Established) {
+    fn establish(&mut self, now: Millis, secret: Draw, established: Established) {
+        self.heard = now;
+        if let Some(replaced) = self.established.take() {
+            self.previous = Some(Previous {
+                session: replaced.session,
+                since: now,
+            });
+        }
         self.reply_secret = Some(secret);
         self.gave_up = false;
         self.established = Some(established);
+    }
+
+    fn drop_previous_on_data(&mut self, frame: FrameKind) {
+        if frame == FrameKind::Data {
+            self.previous = None;
+        }
+    }
+
+    /// Ramène à `now` les instants gardés qui seraient après lui, sauf celui de la dernière
+    /// confirmation : une heure qui recule n'allonge aucune de leurs attentes au-delà de sa durée.
+    /// Efface ensuite l'ancienne session expirée.
+    fn observe(&mut self, now: Millis) {
+        self.previous = self.previous.take().and_then(|mut held| {
+            held.since = held.since.min(now);
+            within(now, held.since, self.timing.previous_kept).then_some(held)
+        });
+        self.heard = self.heard.min(now);
+        if let Some(pending) = &mut self.pending {
+            pending.sending.sent_at = pending.sending.sent_at.min(now);
+        }
+        if let Some(doubt) = &mut self.doubt {
+            doubt.at = doubt.at.min(now);
+        }
     }
 
     fn draw(&mut self) -> Result<Draw, EntropyError> {
@@ -362,6 +512,7 @@ impl<E: Entropy> Handshake<E> {
     /// poignée de main à bout d'envois est alors déjà abandonnée, et l'appel suivant réessaie.
     /// [`HandshakeError::Internal`] ne se produit pas.
     pub fn poll(&mut self, now: Millis) -> Result<Vec<Action>, HandshakeError> {
+        self.observe(now);
         if let Some(Pending { sending, .. }) = &mut self.pending {
             if within(now, sending.sent_at, sending.delay) {
                 return Ok(Vec::new());
@@ -376,6 +527,7 @@ impl<E: Entropy> Handshake<E> {
             self.pending = None;
             self.gave_up = true;
             if let Some(held) = self.established.take_if(|held| held.unproven) {
+                self.previous = None;
                 return Ok(vec![Action::Closed(held.session.id)]);
             }
         }
@@ -389,11 +541,11 @@ impl<E: Entropy> Handshake<E> {
 
     /// Traite un message reçu du voisin.
     ///
-    /// Une demande reçoit une réponse, la même octet pour octet tant qu'aucune session de lien
-    /// n'est établie. Une réponse déjà traitée reçoit le même troisième message, tant que la
-    /// session de lien n'est pas confirmée ; le dernier troisième message accepté est confirmé de
-    /// nouveau, au plus une fois par [`HandshakeTiming::first_retry`], et sinon rend une liste
-    /// vide.
+    /// Une demande reçoit une réponse, la même octet pour octet tant que le secret n'est pas
+    /// remplacé, c'est-à-dire tant qu'aucune session de lien n'est établie. Une réponse déjà
+    /// traitée reçoit le même troisième message, tant que la session de lien n'est pas confirmée ;
+    /// le troisième message de la session de lien encore établie est confirmé de nouveau, au plus
+    /// une fois par [`HandshakeTiming::first_retry`], et sinon rend une liste vide.
     ///
     /// # Errors
     /// Une erreur ne change ni la session de lien ni la poignée de main en attente.
@@ -561,6 +713,7 @@ impl<E: Entropy> Handshake<E> {
             self.pending = None;
         }
         self.establish(
+            now,
             secret,
             Established {
                 session,
