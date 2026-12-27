@@ -160,8 +160,8 @@ impl<T: Transport> AeadPskLink<T> {
 }
 
 impl<T: Transport> AeadPskLink<T> {
-    /// La trame à remettre au lien interne. Une trame refusée pour sa destination ou sa taille
-    /// ne consomme pas de compteur.
+    /// La trame à remettre au lien interne. Une trame refusée pour sa destination, ou parce
+    /// qu'elle dépasse le budget, ne consomme pas de compteur.
     fn seal(&mut self, to: &Destination, mut body: Vec<u8>) -> Result<Vec<u8>, TransportError> {
         let counter = self.next_counter.ok_or(TransportError::Closed)?;
         if *to != Destination::Peer(self.peers.neighbor) {
