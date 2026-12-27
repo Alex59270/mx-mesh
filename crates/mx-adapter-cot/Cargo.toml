@@ -17,7 +17,6 @@ matrix.workspace = true
 mx-crypto.workspace = true
 mx-custody.workspace = true
 mx-engine.workspace = true
-mx-ports.workspace = true
 mx-registry.workspace = true
 mx-store-mem.workspace = true
 proptest.workspace = true
