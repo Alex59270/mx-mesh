@@ -4128,7 +4128,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-178 : relecture croisée multi-modèles permanente et durcissement du parallélisme même-crate
 
 - **Statut** : acceptée (2026-12-22, clôture et `/retro` de la tranche 5b, choix de
-  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ; amendée par D-186
+  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ;
+  amendée par D-186 ; complétée par D-233
 - **Contexte** : l'essai de relecture croisée multi-modèles mené sur la tranche 5b (D-173) a
   couvert 11 PR (`#325`, `#334` à `#338`, `#341`, `#343` à `#346`) et a intercepté de vrais
   défauts critiques avant fusion sur 7 PR sur 11 (logique de protocole, recalcul après révocation
@@ -4416,7 +4417,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-186 : branche d'intégration par chaîne d'issues, relecture allégée, gabarit de PR réduit
 
 - **Statut** : acceptée (2026-12-23, choix de l'utilisateur, allègement de la méthode) ; amende
-  D-109 et D-178 sur le rythme de la relecture ; complète D-122
+  D-109 et D-178 sur le rythme de la relecture ; complète D-122 ; complétée par D-233
 - **Contexte** : une issue coûtait 8 à 10 étapes (annonce, PR, deux relectures, verdict détaillé,
   gabarit de six sections), répétées pour chaque issue d'une chaîne « blocked by ». L'essai D-178
   garde sa valeur : la relecture croisée interceptait de vrais défauts avant fusion.
@@ -5630,3 +5631,28 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : les autres clients du serveur peuvent recevoir ce nom ; l'effet sur un vrai
   ATAK n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur. L'envoi des
   objets de mx vers TAK reste à faire (D-125).
+
+## D-233 : un relecteur au moins aussi fort que l'auteur, qui essaie et qui prouve
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-178 et D-186
+- **Contexte** : D-178 demande un modèle distinct de l'auteur, sans dire lequel ; les fiches des
+  relecteurs indiquaient Sonnet, comme celle de `dev-tdd`. Une seconde relecture de `#562`, avec des
+  sondes exécutées, a trouvé deux défauts importants que la première n'avait pas vus (`#588`,
+  `#589`). Une étude publiée indique qu'un relecteur plus faible que l'auteur peut dégrader un code
+  juste ; elle porte sur un petit banc en Python (arXiv 2607.21656).
+- **Décision** :
+  1. **Modèle** : le relecteur est distinct de l'auteur et au moins aussi fort que lui. L'auteur
+     étant Sonnet, les fiches `relecteur-*` passent à Opus. Si l'auteur est lui-même un Opus,
+     l'orchestrateur choisit un autre modèle de force au moins égale ou remonte à l'utilisateur.
+  2. **Essai ciblé** : sur un sujet important (chaîne sensible, réseau, stockage, reprise après
+     panne), au moins un relecteur exécute un essai que les tests de la PR ne font pas, dans une
+     copie jetable. Ailleurs, l'essai est facultatif.
+  3. **Preuve** : tout bloquant ou important porte un essai, une commande ou un chemin exact dans
+     le code. Sans preuve, la remarque est notée « à vérifier » et reste mineure.
+  4. **Indépendance** : l'orchestrateur ne donne au relecteur ni avis ni résultat à croire.
+- **Alternatives écartées** : ajouter un relecteur de plus (plus cher, gain non mesuré) ; un essai
+  exécuté pour chaque PR, même simple ; faire relire Sonnet par Sonnet (lèverait D-178).
+- **Conséquences** : une relecture avec essai dure plus longtemps. Le gain est à mesurer après dix
+  PR relues ainsi : défauts trouvés par lecture et par essai, fausses alertes, tours de correction,
+  coût. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
+  cher trouve autant de défauts sur nos cas réels.

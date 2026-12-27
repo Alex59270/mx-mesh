@@ -35,7 +35,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    GLOSSARY) et Spec (les issues de la chaîne) ; les deux sous-agents `relecteur-standards` et
    `relecteur-spec`, de contexte neuf et rapportés séparément, restent pour une chaîne sensible
    (format, crypto, D-NNN, règles). Tout relecteur lance lui-même `check-hygiene` et `check-docs`
-   sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. L'axe Spec
+   sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. Il y demande aussi
+   un **essai ciblé** exécuté quand le sujet est important (chaîne sensible, réseau, stockage,
+   reprise après panne), et n'y donne ni avis ni « déjà vérifié » (D-233). L'axe Spec
    vérifie le tableau Tests de chaque PR de la chaîne
    (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
    le rouge n'est ni prouvé ni justifié est bloquant. Verdict : APPROUVÉ (aucun bloquant ni
@@ -116,7 +118,8 @@ L'orchestrateur contrôle en outre après chaque passage :
   chaque chaîne est faite par un fournisseur ou modèle distinct de celui qui a écrit la PR ;
   les deux axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) ne
   sont exigés que pour une chaîne sensible, un seul relecteur suffit sinon (D-109 et D-122
-  restent intacts). Ne change pas ce choix
+  restent intacts). Le relecteur est **au moins aussi fort** que l'auteur, et tout bloquant ou
+  important porte une preuve (D-233). Ne change pas ce choix
   sans l'accord de l'utilisateur.
 - Un agent bloqué (ambiguïté, choix imposé mauvais) remonte à l'orchestrateur ; il ne
   contourne pas.

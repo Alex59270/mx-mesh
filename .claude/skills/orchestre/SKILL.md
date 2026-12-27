@@ -9,7 +9,7 @@ suite). Relance-le après chaque étape. Un seul skill est chargé à la fois.
 | `suite` | Étape |
 |---|---|
 | `sh scripts/ci.sh` | La PR retourne à dev-tdd : la relecture vient après une CI verte, `mutants` compris (`sh scripts/attendre-ci.sh <PR> <sha>`). |
-| `stamp-review …` | Lance `code-review` avec `relecteur-standards` et `relecteur-spec` (sonnet). |
+| `stamp-review …` | Lance `code-review` avec `relecteur-standards` et `relecteur-spec`, selon D-233 : modèle au moins aussi fort que l'auteur, essai ciblé si le sujet est important. |
 | `gh pr ready` | Fin de relecture : annonce la PR prête à fusionner. |
 
 Remarques bloquantes ou importantes : retour à dev-tdd, puis reprise à la CI.
