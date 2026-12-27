@@ -1487,7 +1487,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-063 : adaptateur Cursor-on-Target `mx-adapter-cot` en tranche 9
 
-- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125
+- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125 et D-213
 - **Contexte** : le brief demande un adaptateur XML CoT → opérations `obs`, avec jeux de
   test. Un événement CoT fait souvent plusieurs centaines d'octets, son `uid` admet des
   caractères hors de `[a-z0-9_-]`, et sa péremption (`stale`) donne une date de fin.
@@ -2688,7 +2688,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
 
 - **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9) ;
-  complétée par D-211
+  complétée par D-211 et D-213
 - **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
   XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
   bidirectionnelle, mais le plugin natif mx ↔ HYDRIS reste à vérifier selon D-061 et Q-2b.
@@ -5317,7 +5317,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-211 : reprise de la dernière heure CoT après un redémarrage : relue dans l'observation mx
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#181`) ; complète D-125
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#181`) ; complète D-125 ;
+  complétée par D-213
 - **Contexte** : D-125 refuse un événement CoT dont `time` est antérieur ou égal au dernier connu
   pour le même UID, mais seulement pendant la vie du processus. Il restait à choisir d'où vient
   cette référence après un redémarrage.
@@ -5347,3 +5348,38 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
        même s'il est antérieur à T, puis un événement antérieur ou égal à celui-ci est refusé ;
     4. contenu CoT de l'observation illisible : même résultat que le cas 3, sans panique. Un magasin
        illisible, une fois remplacé par un magasin vide, relève des cas 2 et 3.
+
+## D-213 : adaptateur CoT : encodage du contenu, dépendances et garde-fous de la réception
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#528`) ; complète D-063, D-125 et
+  D-211
+- **Contexte** : D-063 et D-125 fixent les champs du contenu et le PRD `#179` sa borne de 196 o et
+  le nom, sans le détail de l'encodage. Avant de recevoir des événements (`#182`), il restait à
+  fixer les dépendances de l'adaptateur, le sort d'un `time` lointain, l'emploi de TLS et la
+  lecture de la référence de D-211.
+- **Décision** :
+  - **contenu** : tableau CBOR canonique, sans flottant, dans l'ordre version (1), UID (1 à 64
+    octets UTF-8), connexion (32 octets au plus), type (32 octets au plus), `time`, `stale`
+    (millisecondes Unix), latitude, longitude (×10⁷), `hae`, `ce`, `le` (centimètres ; absent =
+    `null` CBOR, choix de l'utilisateur du 2026-12-27, qui remplace la valeur 999999 fixée d'abord
+    par le PRD `#179`). `start` n'est pas conservé. 196 o au plus ; un contenu trop gros est
+    refusé, jamais coupé ;
+  - **« inconnu » de CoT** : pour `hae`, `ce` et `le`, la valeur CoT `9999999.0` se lit comme
+    absente, donc `null` (choix de l'utilisateur du 2026-12-27) ;
+  - **dépendances autorisées de l'adaptateur** : `quick-xml` ; `rustls` avec `ring`, sans les
+    options par défaut ; `rcgen` en test seulement ;
+  - un événement dont `time` dépasse de plus de 10 minutes l'heure de l'adaptateur est refusé ;
+  - TLS est obligatoire hors tests ;
+  - le magasin est lu à la construction de l'adaptateur, avant de le confier au nœud.
+- **Alternatives écartées** : accepter un `time` lointain (il bloquerait l'UID jusqu'à cette
+  date) ; faire republier par le nœud ses observations au premier pas, pour tous les hôtes (la
+  façade ne change pas) ; TCP sans TLS hors des tests ; 999999 pour dire « absent » (5 octets, et
+  une vraie valeur de 9999,99 m impossible à porter).
+- **Conséquences** :
+  - l'encodage est décrit dans la documentation du crate `mx-adapter-cot`, pas dans
+    `docs/FORMAT.md` : aucun octet du format mx ne change ;
+  - le contenu le plus long fait 179 o. Avec un nom de 40 o, une trame de 200 o porte au plus 102 o
+    de contenu, avec l'identifiant court du nom, et 69 o avec le nom complet (mesure :
+    `crates/mx-adapter-cot/tests/frame.rs`) ;
+  - les règles de réception (`time`, TLS, lecture du magasin) restent à écrire dans `#182`, et la
+    lecture de `9999999.0` dans `#529`.

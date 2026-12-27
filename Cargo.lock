@@ -296,6 +296,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7244eafd1e09e7c4e33043881997aa6ab6dffff3ed2cee3395a278980481d6e"
 
 [[package]]
+name = "mx-adapter-cot"
+version = "0.0.1"
+dependencies = [
+ "mx-core",
+ "mx-crypto",
+ "mx-custody",
+ "mx-engine",
+ "mx-ports",
+ "mx-registry",
+ "mx-store-mem",
+ "proptest",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "mx-adapter-hydris"
 version = "0.0.1"
 
