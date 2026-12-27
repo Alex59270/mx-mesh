@@ -574,7 +574,7 @@ fn zenoh_is_also_compiled_and_tested_on_windows_on_push_to_main_only() {
     assert!(text.contains("on:\n  push:\n    branches: [main]\n"));
     let body = job(&text, "zenoh-check-windows");
     for line in [
-        "if: github.event_name == 'push'",
+        "if: github.event_name == 'push' || github.event_name == 'pull_request'",
         "runs-on: windows-latest",
         "timeout-minutes: 45",
         "- run: cargo test --locked -p mx-transport-zenoh --all-features",
