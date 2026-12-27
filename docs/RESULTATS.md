@@ -4289,3 +4289,59 @@ capture ; pas de diffusion (D-206) ; ni accusé ni réémission de Meshtastic, n
 saut des messages directs, qui réduirait les répétitions ; aucun trafic propre à Meshtastic ; le
 micrologiciel recalcule son quota chaque minute, le simulateur à chaque paquet ; topologie à quatre
 nœuds où presque tous s'entendent.
+
+## S3 et S4 : compromission puis révocation, perte définitive d'un nœud (#486, D-151, D-054)
+
+Conditions : graines 1 à 30, cinq nœuds, liens à 2,4 kbit/s, file 4 096 o, latence 50 ms, perte
+indépendante 10 %, réconciliation par plages toutes les 30 s, 30 min simulées, rustc 1.101.0. Ces
+mesures sont des sorties du simulateur, les mêmes sur toute machine. Rejeu :
+`cargo run --release -p mx-sim --example mesures_s3_s4`.
+
+S3 (`S3-compromission-revocation`) : `c` écrit avant et après l'horizon de sa révocation, écrite
+à 200 s pour un horizon à 60 s. `b` est coupé de 70 à 300 s. Convergence jugée entre les quatre
+nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
+
+| médiane / p99 | S3 | sans l'écriture honnête posée sur une écriture retirée |
+|---|---:|---:|
+| graines convergées | **13/30** | 30/30 |
+| `t_converge` (s) | inf / inf | 1 / 61 |
+| octets émis | 80 677 / 86 265 | 76 759 / 86 142 |
+| écritures honnêtes absentes d'un nœud honnête, total des 30 graines | **17 sur 330** | 0 sur 300 |
+| dernier retrait après la révocation (s) | 1,3 / 71 | 1,3 / 161 |
+
+- Aucune graine ne publie, en fin de simulation, une écriture de `c` d'après l'horizon sur un nœud
+  honnête.
+- **Une écriture honnête peut être perdue.** À 130 s, `a` écrit par-dessus ce qu'il a reçu. Si
+  c'est une écriture retirée ensuite, `b`, qui ne la détenait pas, n'obtient jamais celle de `a` :
+  le parent n'est plus redonné ni admis (D-028, D-138). `b` publie la dernière valeur d'avant
+  l'horizon, sans accord jusqu'à la fin. Il apprend seulement qu'une trame attend des références.
+  Défaut connu : L-32 (`docs/LIMITES.md`), suivi par `#521`.
+- Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
+  graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
+  est couvert par `#521` (L-32).
+- Un nœud honnête publie les écritures d'après l'horizon tant que la révocation ne lui est pas
+  parvenue.
+
+S4 (`S4-perte-noeud-garde`) : `t` écrit, est coupé à 150 s, écrit encore, puis disparaît à 200 s.
+Gardiens `g1`, `g2`, `g3`. Les survivants sont déjà d'accord à la première sonde après la perte
+(`t_converge` 0 s aux 30 graines, avec et sans garde) : cette grandeur ne dit rien ici.
+
+| total des 30 graines, 26 écritures chacune | `k = 2` | sans garde |
+|---|---:|---:|
+| sécurisées à la perte | 600 | 0 |
+| sécurisées puis perdues | **0** | 0 |
+| non sécurisées et perdues | 150 | 150 |
+| non sécurisées mais détenues par un survivant | 30 | 630 |
+| octets émis, médiane / p99 par graine | 86 121 / 93 688 | 78 623 / 83 972 |
+
+- **Ce que l'hôte apprend d'une perte avant l'état « sécurisée »** : seulement, sur le nœud qui
+  écrit et tant qu'il vit, que `Action::Secured` n'est pas venu et que `is_secured` répond faux. Les
+  survivants n'apprennent rien d'une écriture qu'ils n'ont jamais reçue. L'absence de `Secured` ne
+  prouve pas la perte : l'écriture faite à 149 s est détenue par les survivants aux 30 graines.
+- La garde n'a sauvé ici aucune écriture que la réconciliation n'aurait pas répliquée ; elle donne
+  le signal `Secured`.
+
+Limites : perte indépendante et non en rafales ; une seule topologie et une seule chronologie par
+scénario ; les nœuds gardent leur état en mémoire, aucun redémarrage ; la disparition coupe les
+liens et jette les trames en vol, et les voisins en sont avertis (`LinkDown`), ce que mx ne sait pas
+détecter seul (L-20) ; l'équivoque n'est pas jouée.

@@ -179,4 +179,14 @@ pub(super) enum RawEvent {
         count: Option<u32>,
         every_ms: Option<u64>,
     },
+    Lose {
+        at_ms: u64,
+        node: String,
+    },
+    Revoke {
+        at_ms: u64,
+        node: String,
+        target: String,
+        horizon_ms: u64,
+    },
 }

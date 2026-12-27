@@ -64,6 +64,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | avant 7a (D-204, `#437`) |
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
+| L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -809,6 +810,19 @@ graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa 
 (`k > 0`) peut la rattraper. Sur un lien lent, le côté qui reçoit encore voit aussi un écart et
 renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut approcher un second registre.
 **Statut (2026-12-26) : acceptée (D-200).**
+
+## L-32 : après une révocation, une écriture honnête peut ne pas atteindre un nœud coupé (#486, #521)
+
+**Constat.** Un nœud écrit par-dessus une écriture que la révocation retire ensuite. Un nœud qui
+était coupé, et qui n'a jamais reçu l'écriture retirée, n'obtient jamais l'écriture honnête : son
+parent n'est plus redonné ni admis (D-028, D-138). **Conséquence.** Pour un opérateur : après une
+révocation, ce nœud peut garder une ancienne valeur alors que les autres en affichent une plus
+récente, sans alerte claire. Le nœud sait seulement qu'une trame attend des références. Simulé
+(S3, `docs/RESULTATS.md`, `#486`) : 13 graines sur 30 convergent ; 17 écritures honnêtes sur 330
+manquent sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
+Cas voisin : avec une observation du nœud révoqué datée d'avant l'horizon, 24 graines sur 30
+finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à la fin. **Statut
+(2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.**
 
 ---
 

@@ -55,10 +55,21 @@
 //! # la perte de Bernoulli du sens ; cross_traffic = { bytes_o, period_ms } charge la file.
 //!
 //! [[events]]
-//! kind = "cut"               # ou "restore", ou "write"
+//! kind = "cut"               # ou "restore", "write", "lose", "revoke"
 //! at_ms = 60_000
 //! link = "ab"
 //! ```
+//!
+//! `kind = "lose"` avec `node` : le nœud disparaît pour toujours. Ses liens actifs sont coupés,
+//! et plus aucun événement ne peut le faire écrire ni rétablir un de ses liens.
+//!
+//! `kind = "revoke"` avec `node` (un administrateur, qui écrit la révocation), `target` (un nœud
+//! sans ancre) et `horizon_ms` : les écritures de `target` datées jusqu'à `horizon_ms` compris
+//! restent valides.
+//!
+//! La convergence se juge entre les nœuds ni perdus ni révoqués. Leurs journaux sont comparés sans
+//! les opérations d'un nœud révoqué postérieures à son horizon : l'un peut les détenir sans
+//! qu'aucun les redonne aux autres.
 //!
 //! Une écriture (`kind = "write"`) porte `node`, `entity` (nom complet : sa classe, `obs` ou
 //! `state`, se lit dans le nom ; `order` est refusée), `priority` (`flash`, `immediate` ou
@@ -70,6 +81,7 @@ mod raw;
 mod run;
 pub mod trace;
 
+use std::collections::BTreeSet;
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use mx_core::{DataClass, EntityName, Millis, Priority, UnixMillis};
@@ -223,12 +235,26 @@ enum Event {
         count: u32,
         every: Millis,
     },
+    Lose {
+        at: Millis,
+        node: usize,
+    },
+    Revoke {
+        at: Millis,
+        writer: usize,
+        target: usize,
+        horizon: Millis,
+    },
 }
 
 impl Event {
     fn at(&self) -> Millis {
         match self {
-            Self::Cut { at, .. } | Self::Restore { at, .. } | Self::Write { at, .. } => *at,
+            Self::Cut { at, .. }
+            | Self::Restore { at, .. }
+            | Self::Write { at, .. }
+            | Self::Lose { at, .. }
+            | Self::Revoke { at, .. } => *at,
         }
     }
 }
@@ -655,23 +681,89 @@ fn event(
                 every,
             })
         }
+        RawEvent::Lose { at_ms, node } => Ok(Event::Lose {
+            at: within(*at_ms, duration, field("at_ms"))?,
+            node: node_index(nodes, node, field("node"))?,
+        }),
+        RawEvent::Revoke {
+            at_ms,
+            node,
+            target,
+            horizon_ms,
+        } => {
+            let at = within(*at_ms, duration, field("at_ms"))?;
+            let writer = node_index(nodes, node, field("node"))?;
+            if writer >= administrators {
+                return Err(ScenarioError::NotAdministrator {
+                    field: field("node"),
+                    name: Label::new(node),
+                });
+            }
+            let revoked = node_index(nodes, target, field("target"))?;
+            if revoked < administrators {
+                return Err(ScenarioError::AnchorTarget {
+                    field: field("target"),
+                    name: Label::new(target),
+                });
+            }
+            Ok(Event::Revoke {
+                at,
+                writer,
+                target: revoked,
+                horizon: within(*horizon_ms, duration, field("horizon_ms"))?,
+            })
+        }
     }
 }
 
-fn check_link_states(events: &[(usize, Event)], links: &[LinkSpec]) -> Result<(), ScenarioError> {
+/// Contrôle, dans l'ordre du temps, qu'un lien n'est coupé ou rétabli que dans l'état inverse et
+/// qu'un nœud perdu n'agit plus.
+fn check_states(
+    events: &[(usize, Event)],
+    nodes: &[NodeSpec],
+    links: &[LinkSpec],
+) -> Result<(), ScenarioError> {
     let mut cut = vec![false; links.len()];
+    let mut lost = BTreeSet::new();
     for (index, event) in events {
+        let field = |name| FieldPath::item("events", *index, name);
+        let alive = |node: usize, lost: &BTreeSet<usize>, name| match nodes.get(node) {
+            Some(spec) if lost.contains(&node) => Err(ScenarioError::NodeLost {
+                field: field(name),
+                name: spec.name.clone(),
+            }),
+            _ => Ok(()),
+        };
         let (link, now_cut) = match event {
             Event::Cut { link, .. } => (*link, true),
             Event::Restore { link, .. } => (*link, false),
-            Event::Write { .. } => continue,
+            Event::Write { node, .. } => {
+                alive(*node, &lost, "node")?;
+                continue;
+            }
+            Event::Revoke { writer, .. } => {
+                alive(*writer, &lost, "node")?;
+                continue;
+            }
+            Event::Lose { node, .. } => {
+                alive(*node, &lost, "node")?;
+                lost.insert(*node);
+                for (state, spec) in cut.iter_mut().zip(links) {
+                    *state |= spec.a == *node || spec.b == *node;
+                }
+                continue;
+            }
         };
-        let field = FieldPath::item("events", *index, "at_ms");
         let (Some(state), Some(spec)) = (cut.get_mut(link), links.get(link)) else {
             continue;
         };
+        if !now_cut {
+            alive(spec.a, &lost, "link")?;
+            alive(spec.b, &lost, "link")?;
+        }
         if *state == now_cut {
             let label = spec.name.clone();
+            let field = field("at_ms");
             return Err(if now_cut {
                 ScenarioError::AlreadyCut { field, link: label }
             } else {
@@ -693,7 +785,9 @@ impl Scenario {
     /// de sa limite (charge utile, écritures, sondes, charge concurrente, surcoût de chiffrement),
     /// graine ou nom en double, plus de 7 sauts, débit sur un lien radio, plafond de période
     /// inférieur à la période, nœud ou lien inconnu, lien d'un nœud à lui-même, coupure d'un lien
-    /// déjà coupé ou rétablissement d'un lien actif, événement hors de la durée, nom d'entité
+    /// déjà coupé ou rétablissement d'un lien actif, action d'un nœud perdu ou rétablissement
+    /// d'un de ses liens, révocation écrite par un nœud sans ancre ou visant un nœud qui la porte,
+    /// événement ou horizon hors de la durée, nom d'entité
     /// invalide ou de classe `order`, fenêtre ou charge concurrente invalide, horloge refusée.
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
         let raw: RawScenario = toml::from_str(text)?;
@@ -808,7 +902,7 @@ impl Scenario {
             })
             .collect::<Result<Vec<_>, ScenarioError>>()?;
         indexed.sort_by_key(|(_, event)| event.at());
-        check_link_states(&indexed, &links)?;
+        check_states(&indexed, &nodes, &links)?;
         let events = indexed.into_iter().map(|(_, event)| event).collect();
         Ok(Self {
             name: Label::new(&raw.name),
