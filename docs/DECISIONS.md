@@ -5327,7 +5327,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     l'entité, y compris quand un voisin renvoie cette observation. Aucun fichier de plus ;
   - entité inconnue (aucune observation) : le premier événement non expiré est accepté et devient la
     référence ;
-  - état perdu ou corrompu : même règle que l'entité inconnue.
+  - état perdu ou corrompu : même règle que l'entité inconnue ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : une observation renvoyée par un voisin
+    avec un `time` à plus de 10 minutes dans le futur ne sert pas de référence ; l'UID est traité
+    comme inconnu tant que c'est le cas, jugé à chaque événement, et l'événement normal suivant
+    passe.
 - **Alternatives écartées** : un fichier dédié (une écriture à chaque mise à jour, une corruption de
   plus à gérer) ; la remise à zéro (un événement ancien non expiré peut remplacer une position plus
   récente).

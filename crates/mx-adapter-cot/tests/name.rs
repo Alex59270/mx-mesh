@@ -1,7 +1,7 @@
 //! Nom d'entité tiré d'un UID CoT. Les identifiants attendus sont calculés hors du crate
 //! (`hashlib.sha256` puis `base64.b32encode` de Python).
 
-use mx_adapter_cot::{EntityArea, Field, FieldError, Uid};
+use mx_adapter_cot::{AreaError, EntityArea, Field, FieldError, Uid};
 use mx_core::NameError;
 
 fn uid(text: &str) -> Uid {
@@ -49,11 +49,11 @@ fn an_area_giving_a_40_byte_name_is_accepted_and_41_is_refused() {
     assert_eq!(longest.entity(&uid("a")).expect("nom").as_str().len(), 40);
     assert_eq!(
         EntityArea::new("t1", "c423"),
-        Err(NameError::TooLong { len: 41 })
+        Err(AreaError::Name(NameError::TooLong { len: 41 }))
     );
     assert_eq!(
         EntityArea::new("t12", "c42"),
-        Err(NameError::TooLong { len: 41 })
+        Err(AreaError::Name(NameError::TooLong { len: 41 }))
     );
 }
 
@@ -61,14 +61,28 @@ fn an_area_giving_a_40_byte_name_is_accepted_and_41_is_refused() {
 fn an_area_refuses_a_segment_that_is_not_one_name_segment() {
     assert_eq!(
         EntityArea::new("T1", "c"),
-        Err(NameError::InvalidCharacter {
+        Err(AreaError::Name(NameError::InvalidCharacter {
             index: 0,
             character: 'T'
-        })
+        }))
     );
     assert_eq!(
         EntityArea::new("t", ""),
-        Err(NameError::SegmentLength { index: 1, len: 0 })
+        Err(AreaError::Name(NameError::SegmentLength {
+            index: 1,
+            len: 0
+        }))
     );
-    assert_eq!(EntityArea::new("t/a", "c"), Err(NameError::SegmentCount(6)));
+    assert_eq!(
+        EntityArea::new("t/a", "c"),
+        Err(AreaError::Name(NameError::SegmentCount(6)))
+    );
+}
+
+#[test]
+fn an_area_refuses_the_registry_cell_and_no_other() {
+    assert_eq!(EntityArea::new("t1", "_mx"), Err(AreaError::ReservedCell));
+    assert!(EntityArea::new("t1", "_m").is_ok());
+    assert!(EntityArea::new("t1", "mx").is_ok());
+    assert!(EntityArea::new("_mx", "c").is_ok());
 }

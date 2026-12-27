@@ -10,6 +10,19 @@ const ID_BYTES: usize = 15;
 /// Longueur maximale d'un UID CoT, en octets UTF-8.
 const MAX_UID_LEN: usize = 64;
 
+/// Cellule des opérations de registre, où l'hôte n'écrit pas.
+const RESERVED_CELL: &str = "_mx";
+
+/// Théâtre et cellule refusés par [`EntityArea::new`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AreaError {
+    #[error("cellule `_mx` réservée au registre")]
+    ReservedCell,
+    #[error(transparent)]
+    Name(#[from] NameError),
+}
+
 /// UID d'un événement CoT : 1 à 64 octets UTF-8, sans autre restriction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Uid(String);
@@ -39,9 +52,13 @@ pub struct EntityArea {
 impl EntityArea {
     /// # Errors
     ///
-    /// La [`NameError`] du nom qu'ils donneraient : segment vide ou hors de `[a-z0-9_-]`, `/`
-    /// dans un segment, ou nom de plus de 40 octets.
-    pub fn new(theatre: &str, cell: &str) -> Result<Self, NameError> {
+    /// [`AreaError::ReservedCell`] pour la cellule `_mx` ; sinon [`AreaError::Name`] avec la
+    /// [`NameError`] du nom qu'ils donneraient : segment vide ou hors de `[a-z0-9_-]`, `/` dans
+    /// un segment, ou nom de plus de 40 octets.
+    pub fn new(theatre: &str, cell: &str) -> Result<Self, AreaError> {
+        if cell == RESERVED_CELL {
+            return Err(AreaError::ReservedCell);
+        }
         let area = Self {
             prefix: format!("/{theatre}/{cell}/obs/cot/"),
         };
