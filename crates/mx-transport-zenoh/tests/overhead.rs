@@ -41,11 +41,16 @@ fn receive(listener: &mut ZenohTransport, frame: &[u8]) {
     });
 }
 
-/// Plus petit, médian et plus grand.
-fn summary(mut added: Vec<usize>) -> (usize, usize, usize) {
+/// Plus petit, médian, 99e centile (rang le plus proche) et plus grand.
+fn summary(mut added: Vec<usize>) -> (usize, usize, usize, usize) {
     added.sort_unstable();
     let at = |i: usize| added.get(i).copied().expect("mesures");
-    (at(0), at(added.len() / 2), at(added.len() - 1))
+    (
+        at(0),
+        at(added.len() / 2),
+        at((added.len() * 99).div_ceil(100) - 1),
+        at(added.len() - 1),
+    )
 }
 
 /// Réserve du budget : ce que `open` retire d'un MTU de 1 500 o.
@@ -60,7 +65,7 @@ fn reserve(protocol: Protocol) -> usize {
 fn udp_messages(protocol: Protocol) -> Vec<usize> {
     let (mut listener, mut dialer, sizes) = through_udp(protocol);
     exchange(&mut dialer, &mut listener, b"pret");
-    let probes = largest_down_and_up(&sizes);
+    let probes = largest_up_and_down(&sizes);
     thread::sleep(Duration::from_millis(500));
     // Datagrammes qui ne portent pas de trame : accusés, entretien et sondes.
     let mut others: Vec<(relay::Way, usize)> = Vec::new();
@@ -99,7 +104,7 @@ fn udp_messages(protocol: Protocol) -> Vec<usize> {
     added
 }
 
-fn largest_down_and_up(sizes: &Sizes) -> (usize, usize) {
+fn largest_up_and_down(sizes: &Sizes) -> (usize, usize) {
     let sizes = sizes.lock().expect("journal");
     let largest = |way| {
         sizes
@@ -114,17 +119,17 @@ fn largest_down_and_up(sizes: &Sizes) -> (usize, usize) {
 
 #[test]
 fn udp_adds_no_more_than_the_budget_reserves() {
-    let (min, median, max) = summary(udp_messages(Protocol::Udp));
+    let (min, median, p99, max) = summary(udp_messages(Protocol::Udp));
     let reserve = reserve(Protocol::Udp);
-    println!("udp : {min} / {median} / {max}, réserve {reserve}");
+    println!("udp : {min} / {median} / {p99} / {max}, réserve {reserve}");
     assert!(min > IP_UDP && max <= reserve, "{min} {max} {reserve}");
 }
 
 #[test]
-fn quic_adds_no_more_than_the_budget_reserves() {
-    let (min, median, max) = summary(udp_messages(Protocol::Quic));
+fn quic_adds_a_median_within_the_budget_reserve() {
+    let (min, median, p99, max) = summary(udp_messages(Protocol::Quic));
     let reserve = reserve(Protocol::Quic);
-    println!("quic : {min} / {median} / {max}, réserve {reserve}");
+    println!("quic : {min} / {median} / {p99} / {max}, réserve {reserve}");
     // Un datagramme qui porte aussi un accusé dépasse la médiane.
     assert!(
         min > IP_UDP && median <= reserve,
@@ -135,7 +140,7 @@ fn quic_adds_no_more_than_the_budget_reserves() {
 /// Le relais TCP ne voit que des octets : on compte le total passé pour chaque trame, entretien
 /// compris quand il tombe dans le même intervalle.
 #[test]
-fn tcp_adds_no_more_than_the_budget_reserves() {
+fn tcp_adds_a_median_within_the_budget_reserve() {
     let address = free_address_for(Protocol::Tcp);
     let (front, flow) = relay::tcp(address);
     let [listening, dialing] = ends(Protocol::Tcp, address, front);
@@ -155,9 +160,9 @@ fn tcp_adds_no_more_than_the_budget_reserves() {
             usize::try_from(passed).expect("taille") - FRAME + IP_TCP
         })
         .collect();
-    let (min, median, max) = summary(added);
+    let (min, median, p99, max) = summary(added);
     let reserve = reserve(Protocol::Tcp);
-    println!("tcp : {min} / {median} / {max}, réserve {reserve}");
+    println!("tcp : {min} / {median} / {p99} / {max}, réserve {reserve}");
     assert!(
         min > IP_TCP && median <= reserve,
         "{min} {median} {reserve}"

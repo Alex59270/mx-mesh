@@ -29,9 +29,10 @@ const TCP_HEADER: u16 = 32;
 
 const UDP_HEADER: u16 = 8;
 
-/// Ce que QUIC ajoute au pire à un lot de Zenoh dans un datagramme : en-tête court 1,
+/// Ce que QUIC ajoute à un lot de Zenoh dans un datagramme, hors accusés joints : en-tête court 1,
 /// identifiant de connexion 8, numéro de paquet 4, étiquette d'authentification 16, trame de flux
-/// (type 1, identifiant 1, position 8, longueur 2). Les en-têtes IP et UDP viennent en plus.
+/// (type 1, identifiant 1, position 8, longueur 2). Les en-têtes IP et UDP viennent en plus. Sous
+/// pertes, un accusé joint peut faire dépasser cette réserve.
 const QUIC_HEADER: u16 = 41;
 
 /// Sur un flux, Zenoh fait précéder chaque lot de sa longueur.

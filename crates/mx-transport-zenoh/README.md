@@ -1,9 +1,9 @@
 # mx-transport-zenoh
 
 Le port `Transport` sur Zenoh, en UDP (sans réglage), TCP ou QUIC : une instance et une session
-Zenoh par lien, en mode pair, sans routeur ni découverte. `send` et `poll_recv` ne bloquent pas ; le runtime `tokio` est interne
-à l'adaptateur. Zenoh alourdit la compilation : `scripts/ci.sh` l'exclut, vérifier ce crate par
-`sh scripts/ci-zenoh.sh`.
+Zenoh par lien, en mode pair, sans routeur ni découverte. `send` et `poll_recv` ne bloquent pas ;
+le runtime `tokio` est interne à l'adaptateur. Zenoh alourdit la compilation : `scripts/ci.sh`
+l'exclut, vérifier ce crate par `sh scripts/ci-zenoh.sh`.
 
 ## Ouverture
 
@@ -37,8 +37,12 @@ config.credentials.authority = Some(authority_path);
 ```
 
 Le certificat doit porter l'adresse jointe (nom alternatif de type adresse IP) ; rien ne désactive
-ce contrôle. Un fichier manquant ou illisible fait échouer `open`. Un certificat refusé n'établit
-aucune session, **sans erreur ni compteur**. Renouveler un certificat est à la charge de l'hôte : le
+ce contrôle. `open` échoue si un fichier manque ou est illisible, s'il ne porte pas un bloc PEM du
+type attendu (certificat, ou clé privée en clair : PKCS #8, PKCS #1 ou SEC1), si l'une de ses lignes
+d'en-tête PEM n'est pas seule et complète, ou si son chemin porte `;` ou `?`, que Zenoh lirait mal.
+Zenoh relit ensuite ces fichiers, l'autorité à chaque tentative : un fichier modifié après `open`
+n'est plus contrôlé. Au niveau `DEBUG`, Zenoh journalise sa configuration, chemins compris. Un
+certificat refusé n'établit aucune session, **sans erreur ni compteur**. Renouveler un certificat est à la charge de l'hôte : le
 bout qui écoute le relit à l'ouverture seulement, et une session ouverte n'est pas coupée à son
 expiration (lu dans les sources).
 
@@ -46,13 +50,13 @@ expiration (lu dans les sources).
   retirer : un certificat délivré par l'une d'elles pour cette adresse serait accepté aussi (lu dans
   les sources, non essayé).
 - Le bout qui écoute n'authentifie pas celui qui joint : `mx-crypto-link` reste conseillé par-dessus.
-- **IPv6** : `open` refuse de joindre une adresse IPv6, que Zenoh ne sait pas vérifier. Un bout qui
-  écoute en IPv6 ouvre, mais ce crate ne peut pas le joindre.
+- **IPv6** : une adresse à joindre avec zone (`fe80::1%2`) est refusée par `open`, Zenoh ne sachant
+  pas la vérifier.
 - **MTU** : QUIC exige des datagrammes de 1 200 o au moins. Un MTU déclaré plus petit est accepté,
   mais sur un chemin réellement plus étroit le voisin n'est jamais joint. Sa découverte de MTU émet
-  des sondes jusqu'à 1 452 o, au-dessus du MTU déclaré. Une trame au budget peut prendre deux
-  datagrammes tant que cette découverte n'a pas abouti, ou avec un budget au-delà d'environ 1 390 o
-  (calculé).
+  des sondes jusqu'à 1 452 o de charge, même si le MTU déclaré est plus petit. Une trame au budget
+  peut prendre deux datagrammes tant que cette découverte n'a pas abouti, après des pertes, ou avec
+  un budget au-delà d'environ 1 390 o (calculé).
 - Les trames partent « au mieux » dans le flux fiable. Le réglage `mixed_rel` de Zenoh les enverrait
   en datagrammes (lu dans les sources) ; il n'est pas activé.
 

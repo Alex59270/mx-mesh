@@ -13,14 +13,11 @@
 //!
 //! # Déclaration perdue
 //!
-//! Chaque bout annonce son abonnement une fois, et Zenoh ne répète pas une annonce perdue. Le
-//! voisin peut alors ne plus rien envoyer vers ce bout tant que la session dure, sans erreur ni
-//! compteur.
+//! En UDP, chaque bout annonce son abonnement une fois, et Zenoh ne répète pas une annonce perdue.
+//! Le voisin peut alors ne plus rien envoyer vers ce bout tant que la session dure, sans erreur ni
+//! compteur. QUIC réémet l'annonce ; TCP n'a pas été essayé.
 //!
 //! # Threads
-//!
-//! En QUIC, Zenoh rend le port d'écoute un instant après la destruction : rouvrir aussitôt au même
-//! port rend [`OpenError::Session`].
 //!
 //! La destruction abandonne les trames encore en file, attend la publication en cours, que Zenoh
 //! abandonne faute de tampon libre au bout de 2 s, ferme la session, fermeture que Zenoh borne à
@@ -29,6 +26,9 @@
 //! Elle n'arrête **pas** ceux de Zenoh : ses sessions tournent sur un pool commun à
 //! tout le processus (6 threads de travail par défaut dans Zenoh 1.10.2), créé à la première
 //! session et gardé jusqu'à la fin du processus.
+//!
+//! En QUIC, Zenoh rend le port d'écoute un instant après la destruction : rouvrir aussitôt au même
+//! port rend [`OpenError::Session`].
 //!
 //! # Contre-pression
 //!
@@ -157,7 +157,8 @@ pub enum OpenError {
     /// Zenoh n'a pas répondu dans les 15 s.
     #[error("la session Zenoh n'a pas répondu à temps")]
     Timeout,
-    /// Zenoh a refusé la session, port d'écoute déjà pris compris. Aussi rendue, au lieu de
+    /// Zenoh a refusé la session : port d'écoute déjà pris, ou en QUIC un certificat et une clé
+    /// qu'il ne sait pas lire ou qui ne vont pas ensemble. Aussi rendue, au lieu de
     /// [`OpenError::Runtime`], si le système refuse son thread au runtime `tokio`.
     #[error("la session Zenoh n'a pas pu s'ouvrir")]
     Session,
