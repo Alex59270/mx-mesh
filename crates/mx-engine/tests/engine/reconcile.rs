@@ -2750,3 +2750,46 @@ fn a_repeated_message_gets_identifiers_requested_at_the_fixed_rate_over_a_minute
         .sum();
     assert_at_the_rate(requested, "identifiants demandés");
 }
+
+/// Au plus huit `Tick` au même instant : au-delà, le moteur annonce un travail qu'il ne fait pas,
+/// et un hôte qui suit `next_deadline` tourne sans avancer.
+fn assert_the_instant_is_left(engine: &mut Node<Spy>, now: UnixMillis) {
+    for _ in 0..8 {
+        if engine.next_deadline().is_none_or(|due| due > now) {
+            return;
+        }
+        tick(engine, now);
+    }
+    panic!(
+        "échéance toujours à l'instant courant : {:?}",
+        engine.next_deadline()
+    );
+}
+
+#[test]
+fn a_frame_budget_larger_than_the_byte_burst_does_not_hold_the_host_at_the_current_instant() {
+    let (reconciler, handles) = spy();
+    let mut engine = node(A_SEED, reconciler);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    engine.set_link_frame_budget(LINK, FrameBudget(usize::MAX));
+    script(&handles, Ok(ReconcileStep::default()));
+
+    receive(&mut engine, flash_message(), NOW).expect("ok");
+
+    assert_the_instant_is_left(&mut engine, NOW);
+    assert_eq!(handles.probe.borrow().handled.len(), 1);
+}
+
+#[test]
+fn an_urgent_message_with_the_routine_bytes_spent_does_not_hold_the_host_at_the_current_instant() {
+    let (mut engine, handles) = sender(2, 64);
+    let ids = routine_ops(&mut engine, 1..=3);
+    open_sender(&mut engine);
+    deliver_step(&mut engine, &handles, step(ids, Vec::new()));
+    let before = handles.probe.borrow().handled.len();
+
+    deliver_step(&mut engine, &handles, ReconcileStep::default());
+
+    assert_the_instant_is_left(&mut engine, NOW);
+    assert_eq!(handles.probe.borrow().handled.len(), before + 1);
+}
