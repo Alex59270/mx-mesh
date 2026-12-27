@@ -448,6 +448,52 @@ fn an_object_of_a_revoked_author_is_not_sent_to_a_new_nor_to_a_reconnected_clien
     assert_eq!(late.end(), [sent("w", 0)]);
 }
 
+/// Au retour d'une partition, le nœud qui publie reçoit la révocation de l'auteur de l'objet et
+/// sa nouvelle valeur dans le même pas.
+#[test]
+fn a_value_received_with_the_retraction_at_the_end_of_a_partition_is_sent_and_sent_again() {
+    let authority = Authority::new();
+    let mut mesh = Mesh::new(3);
+    let node = &mesh.nodes[0];
+    let mut link = Link::new(&authority, "tak-1", node.input.clone(), node.output.clone());
+    mesh.nodes[1]
+        .input
+        .offer(observation("u", 0))
+        .expect("file");
+    mesh.run(20);
+    link.published(1);
+    mesh.cut(0, 1);
+    mesh.cut(0, 2);
+    // Loin du serveur, l'auteur est révoqué puis un autre nœud réécrit l'objet.
+    let (entity, payload) =
+        mx_registry::revocation("t1", &signer(seed(1)).public_key(), Hlc::from_raw(0))
+            .expect("révocation");
+    let revocation = sealed(
+        &admin(),
+        entity,
+        Hlc::from_raw((mesh.now.get()) << 16),
+        Priority::Flash,
+        payload,
+    );
+    let mut journal = mesh.nodes[2].journal.clone();
+    journal.insert(revocation).expect("insertion");
+    mesh.restart(2, journal);
+    mesh.nodes[2]
+        .input
+        .offer(observation("u", 1))
+        .expect("file");
+    mesh.run_retracting(20, 0);
+    mesh.heal();
+    let retracted = mesh.run_retracting(400, 0);
+    let (author, held) = mesh.nodes[0].journal.present("u").expect("objet");
+    assert_eq!((author, held.time.0), (node_of(seed(2)), START + 1_000));
+    link.published(2);
+    link.reconnect(|| {});
+    link.published(3);
+    assert_eq!(link.end(), [sent("u", 1)]);
+    assert_eq!(retracted, []);
+}
+
 #[test]
 fn a_restarted_node_sends_what_it_kept_once_and_what_it_lost_after_the_resync() {
     let authority = Authority::new();

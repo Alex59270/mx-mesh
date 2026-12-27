@@ -87,6 +87,7 @@
 //! l'hôte par `Action::Retract`, pas à l'adaptateur : l'hôte qui publie **doit** appeler
 //! [`CotOutput::retract`] à chacun, y compris ceux que portent `NodeError::Storage` et
 //! `Node::shutdown`. Sans cet appel, l'objet est renvoyé à chaque connexion jusqu'à son `stale`.
+//! Le nœud ne rend un `Retract` que si le nom est encore sans valeur à la fin du pas.
 //!
 //! ```no_run
 //! use matrix::{Action, HostTime, Node, NodeError, Notice};
@@ -144,10 +145,9 @@
 //! objet supprimé dans TAK reste ailleurs de même. L'effet de ces cas sur un ATAK réel n'est pas
 //! connu.
 //!
-//! **Redémarrage après une révocation** (limite en attente de validation). La relecture du magasin
-//! reprend aussi l'observation d'un auteur révoqué, sans registre pour le savoir, et aucun
-//! `Action::Retract` ne précède sa publication : l'objet peut repartir vers le serveur jusqu'à son
-//! `stale`.
+//! **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
+//! #591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
+//! aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 //!
 //! # Serveurs
 //!

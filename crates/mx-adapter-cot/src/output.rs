@@ -201,9 +201,9 @@ impl CotOutput {
     /// ensuite repart normalement. La mémoire contre les boucles ne change pas.
     ///
     /// Ne rappelle rien : un événement déjà en cours d'écriture peut finir de partir sur la
-    /// connexion en cours, et le serveur garde un objet reçu jusqu'à son `stale`. Une valeur
-    /// publiée par le même `Node::step`, après le `Retract`, mais avant cet appel, est retirée
-    /// avec l'ancienne : elle ne part qu'à sa mise à jour suivante.
+    /// connexion en cours, et le serveur garde un objet reçu jusqu'à son `stale`. L'appel retire la
+    /// dernière valeur publiée : fait après un `Node::step` de plus, il retire aussi celle que ce
+    /// pas a publiée.
     pub fn retract(&self, entity: &EntityName) {
         let mut hub = self.lock();
         hub.objects.remove(entity);
