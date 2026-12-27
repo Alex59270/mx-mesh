@@ -4982,7 +4982,8 @@ done
 
 ## Seau de vérifications (#487, 2026-12-27)
 
-Avant : `1e6d146` ; après : `6158b32`, dans le même dossier de construction. Renode 1.17 hors Docker,
+Avant : `1e6d146` ; après : `6158b32`, dans le même dossier de construction. Renode 1.17 hors
+Docker,
 `thumbv7em-none-eabihf`, `rustc 1.101.0`, graine 1. **Chiffres d'émulateur, pas de carte.** Le
 harnais de mesure avance désormais son horloge d'une seconde à chaque `Tick` de vidage, sans quoi
 le seau ne se remplirait pas : les nombres d'instructions comparent deux déroulés différents.
