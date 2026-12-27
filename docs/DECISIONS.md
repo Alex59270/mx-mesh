@@ -5725,9 +5725,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Mesures** (SIMULÉ : simulateur du crate, pertes et retards tirés au sort, fenêtre anti-rejeu
   modélisée, ni radio ni trames chiffrées, temps d'antenne SF7 calculé) :
   - session douteuse, 50 % de pertes, voisin muet, 2 000 graines par lien rapide et lent :
-    @MUET@ ;
+    sans cette règle, 21 graines sur 4 000 laissent les deux nœuds sur des
+    sessions différentes ; avec elle, aucune ;
   - règle du doute, retards, pertes, rejeux et redémarrages puis réseau sain, 4 000 graines :
-    @CHAOS@ ;
+    sans cette règle, 14 graines ne reviennent pas à une session commune ;
+    avec elle, aucune ;
   - tiers sans clé signalant à chaque nœud une trame illisible par seconde, liens rapide, lent
     (aller-retour 10 s) et type LoRa, 0 et 30 % de pertes, 20 graines de 4 h : au plus 4,5
     réouvertures par heure et par lien ; par nœud et par heure, au plus 5 227 o et 8,8 s
