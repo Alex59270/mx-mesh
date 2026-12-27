@@ -26,7 +26,8 @@
 //!
 //! # Contre-pression
 //!
-//! Le lien ne rend aucun crédit (`Event::LinkReady`) : l'hôte met
+//! Avec un débit déclaré ([`LinkConfig::rate`]), [`ZenohTransport::release`] rend au moteur son
+//! crédit (`Event::LinkReady`) à ce rythme. Sans débit déclaré, il rend toujours zéro : l'hôte met
 //! `EngineConfig::link_credit_frames` à `None`.
 #![forbid(unsafe_code)]
 
@@ -37,14 +38,15 @@ mod worker;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 
-use mx_core::NodeId;
+use mx_core::{Millis, NodeId};
 use mx_ports::{Destination, Frame, Transport, TransportError};
+use mx_transport_udp::Bucket;
 
-pub use budget::{
-    BudgetTooSmall, LinkBudget, Mtu, UdpPayload, ZenohHeader, DEFAULT_PAYLOAD, MAX_PAYLOAD,
-    MIN_BUDGET,
-};
+pub use budget::{UdpPayload, DEFAULT_PAYLOAD, MAX_PAYLOAD};
 pub use key::{KeyError, LinkKey, MAX_KEY_LEN};
+pub use mx_transport_udp::{
+    BitsPerSecond, BudgetTooSmall, LinkBudget, Mtu, Overhead, ReleasedBytes, MIN_BUDGET,
+};
 
 /// Profondeur de chaque file sans réglage, en trames.
 pub const DEFAULT_QUEUE_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
@@ -72,6 +74,8 @@ pub struct LinkConfig {
     pub mtu: Option<Mtu>,
     /// Profondeur de chacune des deux files, en trames.
     pub queue_frames: NonZeroUsize,
+    /// Débit du lien : [`ZenohTransport::release`] rend alors les octets à ce rythme.
+    pub rate: Option<BitsPerSecond>,
 }
 
 impl LinkConfig {
@@ -83,6 +87,7 @@ impl LinkConfig {
             key,
             mtu: None,
             queue_frames: DEFAULT_QUEUE_FRAMES,
+            rate: None,
         }
     }
 }
@@ -114,7 +119,8 @@ pub enum OpenError {
     /// Zenoh n'a pas répondu dans les 15 s.
     #[error("la session Zenoh n'a pas répondu à temps")]
     Timeout,
-    /// Zenoh a refusé la session, port d'écoute déjà pris compris.
+    /// Zenoh a refusé la session, port d'écoute déjà pris compris. Aussi rendue, au lieu de
+    /// [`OpenError::Runtime`], si le système refuse son thread au runtime `tokio`.
     #[error("la session Zenoh n'a pas pu s'ouvrir")]
     Session,
 }
@@ -131,6 +137,7 @@ pub enum OpenError {
 pub struct ZenohTransport {
     neighbor: NodeId,
     budget: LinkBudget,
+    bucket: Option<Bucket>,
     worker: worker::Worker,
 }
 
@@ -138,7 +145,8 @@ impl ZenohTransport {
     /// Ouvre le lien et sa session. Ne demande pas que le voisin soit là.
     ///
     /// # Errors
-    /// [`OpenError::BudgetTooSmall`] si une trame de [`MIN_BUDGET`] serait fragmentée ;
+    /// [`OpenError::BudgetTooSmall`] si une trame de [`MIN_BUDGET`] serait fragmentée, ses
+    /// en-têtes de transport comptant IP, UDP et Zenoh ;
     /// [`OpenError::UnusableAddress`] pour un port nul, ou une adresse à joindre non spécifiée ;
     /// [`OpenError::Runtime`], [`OpenError::Session`] ou [`OpenError::Timeout`] si l'adaptateur
     /// ne démarre pas.
@@ -158,6 +166,7 @@ impl ZenohTransport {
         Ok(Self {
             neighbor: config.neighbor,
             budget: sizes.budget,
+            bucket: config.rate.map(Bucket::new),
             worker,
         })
     }
@@ -173,6 +182,24 @@ impl ZenohTransport {
         self.budget
     }
 
+    /// Octets de trames que le débit déclaré ([`LinkConfig::rate`]) a écoulés depuis l'appel
+    /// précédent, à passer au moteur par `Event::LinkReady` ; toujours zéro sans débit déclaré.
+    ///
+    /// Compte les octets des trames, sans l'en-tête Zenoh, de toute trame remise à
+    /// [`Transport::send`], refusée ou perdue comprise : ce n'est pas la preuve qu'elle est
+    /// partie. `now` est un temps monotone ; un temps antérieur au plus grand déjà reçu compte
+    /// comme lui.
+    ///
+    /// Appeler au début de chaque tour de boucle, avant tout envoi, file vide comprise, à période
+    /// courte et bornée : `Engine::next_deadline` n'annonce pas le retour du crédit. Appelé
+    /// seulement après les envois, le lien compte le silence qui les précède comme du temps
+    /// d'émission.
+    pub fn release(&mut self, now: Millis) -> ReleasedBytes {
+        self.bucket
+            .as_mut()
+            .map_or(ReleasedBytes(0), |bucket| bucket.drain(now))
+    }
+
     #[must_use]
     pub fn stats(&self) -> LinkStats {
         self.worker.stats()
@@ -181,6 +208,9 @@ impl ZenohTransport {
 
 impl Transport for ZenohTransport {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        if let Some(bucket) = &mut self.bucket {
+            bucket.fill(frame.bytes.len());
+        }
         if *to != Destination::Peer(self.neighbor) {
             return Err(TransportError::Unreachable);
         }

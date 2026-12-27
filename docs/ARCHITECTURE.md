@@ -199,6 +199,7 @@ flowchart TB
   SIM --> ENG
   SIM --> SM
   SIM --> TS
+  TZ --> TU
   ENG --> DAG
   ENG --> CRDT
   ENG --> CRY
@@ -244,7 +245,7 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-store-redb` | `Store` persistant : journal sur disque, index en mémoire rechargé au démarrage (D-214), signatures `_mx` revérifiées (D-217) ; suppression pour la purge après le MVP (D-051, D-054, D-221) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-store-mem`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio`, une socket par lien (Palier 1 MVP, D-133, D-196) | `mx-core`, `mx-ports` ; `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test et exemple seulement | existe ; tranche 8 |
 | `mx-crypto-link` | décorateur de `Transport` (`#![no_std] + alloc`, D-134) : `AEAD-PSK` AES-256-GCM à une clé et `External` livrés (D-212) ; `Noise_XX`, XChaCha20-Poly1305 et rotation des PSK à venir (D-197) | `mx-core`, `mx-ports`, `aes-gcm`, `hkdf`, `sha2`, `zeroize`, `thiserror` (sans features par défaut) ; `mx-crypto`, `snow` et `chacha20poly1305` viendront avec leurs tickets ; `mx-transport-udp`, `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test seulement | existe ; tranche 8 |
-| `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058), runtime interne (D-199) | `mx-core`, `mx-ports`, `zenoh`, `tokio` ; mêmes crates de test que `mx-transport-udp` | existe ; tranche 8 |
+| `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058), runtime interne (D-199) | `mx-core`, `mx-ports`, `mx-transport-udp` (budget et débit déclaré), `thiserror`, `zenoh`, `tokio` ; mêmes crates de test que `mx-transport-udp` | existe ; tranche 8 |
 | `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage (D-068) ; export JSON des métriques, Prometheus derrière la fonctionnalité `prometheus` (D-057) | toutes sauf `mx-sim` et les adaptateurs ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-udp`, `mx-crypto-link`, `mx-transport-zenoh` et `mx-fec` derrière fonctionnalités Cargo ; crates d'export à fixer au PRD de la tranche 9a | existe ; tranche 9a |
 | `mx-adapter-cot` | `Adapter` Cursor-on-Target : XML CoT et TAK Protobuf v2 (D-063, D-125, D-132, D-133) | `matrix`, analyseur XML / Protobuf | prévu, tranche 9a |
 | `mx-adapter-hydris` | `Adapter` optionnel vers HYDRIS (Q-2b fermée, point d'extension `engine/world.go`, D-061, D-132) | `matrix` | existe ; tranches 9b, 14 (optionnelle) |

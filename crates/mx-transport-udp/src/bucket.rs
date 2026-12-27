@@ -15,8 +15,10 @@ pub struct ReleasedBytes(pub usize);
 /// Un bit par seconde pendant une milliseconde vaut un 8 000e d'octet.
 const UNITS_PER_BYTE: u128 = 8_000;
 
+/// Seau d'un lien à débit déclaré : ce qui est mis par [`Bucket::fill`] ressort de
+/// [`Bucket::drain`] au rythme de ce débit.
 #[derive(Debug)]
-pub(crate) struct Bucket {
+pub struct Bucket {
     rate: BitsPerSecond,
     pending: usize,
     /// Fraction d'octet déjà écoulée, en 8 000es.
@@ -28,7 +30,8 @@ pub(crate) struct Bucket {
 }
 
 impl Bucket {
-    pub(crate) fn new(rate: BitsPerSecond) -> Self {
+    #[must_use]
+    pub fn new(rate: BitsPerSecond) -> Self {
         Self {
             rate,
             pending: 0,
@@ -38,11 +41,13 @@ impl Bucket {
         }
     }
 
-    pub(crate) fn fill(&mut self, bytes: usize) {
+    pub fn fill(&mut self, bytes: usize) {
         self.pending = self.pending.saturating_add(bytes);
     }
 
-    pub(crate) fn drain(&mut self, now: Millis) -> ReleasedBytes {
+    /// Octets écoulés depuis l'appel précédent. `now` est un temps monotone ; un temps antérieur
+    /// au plus grand déjà reçu compte comme lui.
+    pub fn drain(&mut self, now: Millis) -> ReleasedBytes {
         let now = now.max(self.latest);
         self.latest = now;
         if self.pending == 0 {

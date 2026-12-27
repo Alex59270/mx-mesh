@@ -1,25 +1,12 @@
-//! Place d'une trame mx dans un datagramme Zenoh. Calcul propre à ce crate, isolé ici.
+//! Place d'une trame mx dans un datagramme Zenoh : le calcul d'UDP, l'en-tête Zenoh en plus.
 
 use std::net::IpAddr;
 
-/// MTU d'un lien, en octets, en-têtes IP compris.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Mtu(pub u16);
-
-/// Taille maximale d'une trame mx sur un lien, en octets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct LinkBudget(pub usize);
-
-/// Budget sous lequel un lien ne s'ouvre pas.
-pub const MIN_BUDGET: LinkBudget = LinkBudget(200);
+use mx_transport_udp::{ip_udp_headers, mx_budget, BudgetTooSmall, LinkBudget, Mtu, Overhead};
 
 /// Taille d'un datagramme en octets, en-têtes IP et UDP non compris.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct UdpPayload(pub u16);
-
-/// En-tête que Zenoh ajoute à une trame, en octets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ZenohHeader(pub usize);
 
 /// Charge UDP d'un lien sans MTU déclaré : 1 280 o moins les en-têtes IPv6 et UDP.
 pub const DEFAULT_PAYLOAD: UdpPayload = UdpPayload(1_232);
@@ -27,20 +14,6 @@ pub const DEFAULT_PAYLOAD: UdpPayload = UdpPayload(1_232);
 /// Plus grande charge UDP demandée à Zenoh : la plus petite de ses limites selon le système
 /// (8 192 o hors Linux, macOS et Windows), au-delà de laquelle il fragmenterait.
 pub const MAX_PAYLOAD: UdpPayload = UdpPayload(8_192);
-
-/// Le MTU et l'en-tête Zenoh d'un lien dont le budget reste sous [`MIN_BUDGET`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "budget mx sous {min} o : charge UDP {payload} o, en-tête Zenoh {header} o",
-    min = MIN_BUDGET.0,
-    payload = .payload.0,
-    header = .header.0
-)]
-#[non_exhaustive]
-pub struct BudgetTooSmall {
-    pub payload: UdpPayload,
-    pub header: ZenohHeader,
-}
 
 /// En-tête Zenoh au pire cas, hors texte de la clé : trame 1, numéro de séquence 4, message 1,
 /// identifiant de clé 1, longueur de la clé 1 (clé de moins de 128 o), publication 1, longueur de
@@ -55,25 +28,19 @@ pub(crate) struct Sizes {
     pub(crate) budget: LinkBudget,
 }
 
+/// L'erreur porte le MTU déclaré, et pour en-têtes ceux d'IP, d'UDP et de Zenoh.
 pub(crate) fn sizes(mtu: Option<Mtu>, ip: IpAddr, key_len: usize) -> Result<Sizes, BudgetTooSmall> {
-    let payload = match mtu {
-        None => DEFAULT_PAYLOAD,
-        Some(Mtu(mtu)) => {
-            let headers = if ip.to_canonical().is_ipv4() { 28 } else { 48 };
-            UdpPayload(mtu.saturating_sub(headers).min(MAX_PAYLOAD.0))
-        }
-    };
-    let header = key_len.saturating_add(ZENOH_HEADER_BUT_KEY);
-    let budget = usize::from(payload.0).saturating_sub(header);
-    if budget < MIN_BUDGET.0 {
-        return Err(BudgetTooSmall {
-            payload,
-            header: ZenohHeader(header),
-        });
-    }
+    let ip_udp = ip_udp_headers(ip).0;
+    let mtu = mtu.unwrap_or(Mtu(DEFAULT_PAYLOAD.0.saturating_add(ip_udp)));
+    let zenoh = u16::try_from(key_len.saturating_add(ZENOH_HEADER_BUT_KEY)).unwrap_or(u16::MAX);
+    let budget = mx_budget(mtu, Overhead(ip_udp.saturating_add(zenoh)), Overhead(0))?;
     Ok(Sizes {
-        payload,
-        budget: LinkBudget(budget),
+        payload: UdpPayload(mtu.0.saturating_sub(ip_udp).min(MAX_PAYLOAD.0)),
+        budget: LinkBudget(
+            budget
+                .0
+                .min(usize::from(MAX_PAYLOAD.0.saturating_sub(zenoh))),
+        ),
     })
 }
 
@@ -85,10 +52,19 @@ mod tests {
     const V6: &str = "2001:db8::1";
     const MAPPED: &str = "::ffff:192.0.2.1";
 
+    /// Charge UDP et budget ; refusé : charge UDP et en-tête Zenoh, IP et UDP retirés des deux.
     fn of(mtu: Option<u16>, ip: &str, key_len: usize) -> Result<(u16, usize), (usize, usize)> {
-        sizes(mtu.map(Mtu), ip.parse().expect("adresse"), key_len)
+        let ip: IpAddr = ip.parse().expect("adresse");
+        let ip_udp = ip_udp_headers(ip).0;
+        sizes(mtu.map(Mtu), ip, key_len)
             .map(|s| (s.payload.0, s.budget.0))
-            .map_err(|e| (usize::from(e.payload.0), e.header.0))
+            .map_err(|e| {
+                assert_eq!(e.encryption_overhead, Overhead(0));
+                (
+                    usize::from(e.mtu.0.saturating_sub(ip_udp)),
+                    usize::from(e.transport_headers.0 - ip_udp),
+                )
+            })
     }
 
     #[test]
@@ -129,7 +105,7 @@ mod tests {
         ) {
             let ip = if v6 { V6 } else { V4 };
             if let Ok((payload, budget)) = of(Some(mtu), ip, key_len) {
-                proptest::prop_assert!(budget >= MIN_BUDGET.0);
+                proptest::prop_assert!(budget >= mx_transport_udp::MIN_BUDGET.0);
                 proptest::prop_assert_eq!(budget + 11 + key_len, usize::from(payload));
                 proptest::prop_assert!(payload < mtu);
             }

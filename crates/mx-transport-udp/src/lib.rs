@@ -11,7 +11,7 @@ use std::net::{SocketAddr, UdpSocket};
 use mx_core::{Millis, NodeId};
 use mx_ports::{Destination, Frame, Transport, TransportError};
 
-pub use bucket::{BitsPerSecond, ReleasedBytes};
+pub use bucket::{BitsPerSecond, Bucket, ReleasedBytes};
 pub use budget::{
     ip_udp_headers, mx_budget, BudgetTooSmall, LinkBudget, Mtu, Overhead, MIN_BUDGET,
 };
@@ -67,7 +67,7 @@ pub struct UdpTransport<S = UdpSocket> {
     neighbor: NodeId,
     buffer: Vec<u8>,
     budget: LinkBudget,
-    bucket: Option<bucket::Bucket>,
+    bucket: Option<Bucket>,
     stats: LinkStats,
 }
 
@@ -153,7 +153,7 @@ impl<S: Datagrams> UdpTransport<S> {
     /// à ce rythme. À appeler avant le premier envoi.
     #[must_use]
     pub fn with_rate(mut self, rate: BitsPerSecond) -> Self {
-        self.bucket = Some(bucket::Bucket::new(rate));
+        self.bucket = Some(Bucket::new(rate));
         self
     }
 
