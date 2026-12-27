@@ -132,15 +132,28 @@ impl ShareBucket {
 
     /// Vrai si la part de `member` contient un jeton ; `member` entre s'il n'y était pas.
     pub(crate) fn ready(&mut self, member: Member) -> bool {
-        self.join(member);
-        self.level(member).is_some_and(|level| level >= TOKEN)
+        self.available(member) > 0
     }
 
-    /// Retire un jeton à `member` ; la part ainsi ouverte reprend le reste.
+    /// Jetons entiers de la part de `member` ; `member` entre s'il n'y était pas.
+    pub(crate) fn available(&mut self, member: Member) -> u64 {
+        self.join(member);
+        self.level(member)
+            .and_then(|level| level.checked_div(TOKEN))
+            .unwrap_or(0)
+    }
+
     pub(crate) fn spend(&mut self, member: Member) {
+        self.spend_many(member, 1);
+    }
+
+    /// Retire `count` jetons à `member`, ou ce que sa part contient ; la part ainsi ouverte
+    /// reprend le reste.
+    pub(crate) fn spend_many(&mut self, member: Member, count: u64) {
+        let cost = count.saturating_mul(TOKEN);
         for (held, level) in &mut self.members {
             if *held == member {
-                *level = level.saturating_sub(TOKEN);
+                *level = level.saturating_sub(cost);
             }
         }
         self.share_out(0);
@@ -150,8 +163,15 @@ impl ShareBucket {
     /// jeton, si personne ne dépense d'ici là et si les membres ne changent pas. `member` entre
     /// s'il n'y était pas.
     pub(crate) fn wait(&mut self, member: Member) -> Millis {
+        self.wait_for(member, 1)
+    }
+
+    /// Comme [`Self::wait`], pour `count` jetons, au plus la contenance d'une part.
+    pub(crate) fn wait_for(&mut self, member: Member, count: u64) -> Millis {
         self.join(member);
-        let need = TOKEN.saturating_sub(self.level(member).unwrap_or(0));
+        let need = count
+            .saturating_mul(TOKEN)
+            .saturating_sub(self.level(member).unwrap_or(0));
         if need == 0 {
             return Millis(0);
         }

@@ -122,6 +122,10 @@ pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new
     None => NonZeroUsize::MIN,
 };
 
+/// Valeur de [`EngineConfig::sync_refill`] par défaut. Choisie sur simulation, non mesurée sur un
+/// transport réel.
+pub const DEFAULT_SYNC_REFILL: Millis = Millis(250);
+
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
 pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
 
@@ -363,6 +367,7 @@ pub struct EngineConfig {
     /// de `Tick`. Les suivants sont écartés et redemandés par la réconciliation suivante, dont la
     /// période n'est pas allongée.
     pub sync_requests_per_tick: NonZeroUsize,
+    pub sync_refill: Millis,
     /// Délai de regroupement avant l'envoi d'une écriture locale `Routine` :
     /// [`Engine::next_deadline`] annonce `now + routine_flush_delay` dès qu'une écriture `Routine`
     /// est mise en file sur au moins un lien prêt (hors amorçage) ; `Flash` et `Immediate`
@@ -404,6 +409,7 @@ impl Default for EngineConfig {
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
             sync_frames_per_tick: DEFAULT_SYNC_FRAMES_PER_TICK,
             sync_requests_per_tick: DEFAULT_SYNC_REQUESTS_PER_TICK,
+            sync_refill: DEFAULT_SYNC_REFILL,
             routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
             link_credit_frames: Some(DEFAULT_LINK_CREDIT_FRAMES),
         }
@@ -444,6 +450,7 @@ impl EngineConfig {
             sync_messages_per_tick: sized(4),
             sync_frames_per_tick: sized(16),
             sync_requests_per_tick: sized(16),
+            sync_refill: DEFAULT_SYNC_REFILL,
             routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
             link_credit_frames: Some(DEFAULT_LINK_CREDIT_FRAMES),
         }
@@ -973,6 +980,9 @@ impl<
     /// survit à `LinkDown` ; sans réglage, le lien suit [`EngineConfig::frame_budget`].
     pub fn set_link_frame_budget(&mut self, link: LinkId, budget: FrameBudget) {
         let old_max = self.max_link_credit(link);
+        if self.budget_of(link) != budget.0 {
+            self.syncs.drop_buckets(link);
+        }
         self.link_budgets.insert(link, budget);
         self.syncs.drop_oversized_awaiting(link, budget.0);
         if let (Some(old_max), Some(new_max)) = (old_max, self.max_link_credit(link)) {
@@ -1087,6 +1097,7 @@ impl<
             custody,
             self.custody.deferred_deadline(),
             self.syncs.next_resend(),
+            self.syncs.next_work(),
         ]
         .into_iter()
         .flatten()
@@ -1214,11 +1225,13 @@ impl<
         let now = event.dated_at();
         if let Some(now) = now {
             self.refill_verifs(now.monotonic);
+            self.syncs.refill(now.monotonic);
         }
         let dispatched = self.dispatch(event);
         // Aussi après une erreur : ce qui reste en file garde une échéance à venir.
         if let Some(now) = now {
             self.arm_verifs(now.unix);
+            self.arm_sync(now.unix);
         }
         let mut output = dispatched?;
         self.record_output(&output);
@@ -1909,7 +1922,7 @@ impl<
                 return Ok(output);
             }
             Ok(FrameBody::ParentsRequest(request)) => {
-                self.answer(from, &request)?;
+                self.on_parents_request(from, request)?;
                 let mut output = Output::default();
                 self.start_sync(from, now)?;
                 self.flush_link(from, now, &mut output);
@@ -2007,7 +2020,7 @@ impl<
             other => other,
         };
         if let FrameBody::ParentsRequest(request) = body {
-            self.answer(from, &request)?;
+            self.on_parents_request(from, request)?;
             return Ok(());
         }
         let opened = match self.open_body(body, from)? {
@@ -2121,11 +2134,11 @@ impl<
 
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
         self.answer_used.clear();
-        self.syncs.new_window();
+        self.syncs.forget_cut();
         let mut output = Output::default();
         self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
-        self.handle_deferred_sync(now, &mut output)?;
+        self.handle_deferred_work(now, &mut output)?;
         self.start_sync_all(now)?;
         self.resend_due(now)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
@@ -2452,7 +2465,6 @@ impl<
         });
         answers_waiting
             || !self.registry_syncs.is_empty()
-            || self.syncs.has_deferred()
             || self.merged.awaiting_len() > 0
             || acks_waiting
     }
