@@ -9,7 +9,7 @@ use quick_xml::{Reader, XmlVersion};
 
 use crate::{
     Altitude, ConnectionId, CotObservation, CotType, FieldError, Latitude, Longitude, Precision,
-    Refusal, StreamError, Uid,
+    Refusal, StreamError, Uid, MAX_EVENT_LEN,
 };
 
 /// Valeur CoT qui dit « inconnu » pour `hae`, `ce` et `le`.
@@ -34,6 +34,8 @@ pub enum Attribute {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum EventError {
+    #[error("événement de plus de {MAX_EVENT_LEN} octets")]
+    TooLarge,
     #[error("octets qui ne sont pas de l'UTF-8")]
     NotUtf8,
     #[error("XML mal formé")]

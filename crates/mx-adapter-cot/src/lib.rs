@@ -8,7 +8,9 @@
 //! [`Refusal::Stream`] tout ce qui suit.
 //!
 //! - Entre deux événements : blancs et déclaration `<?xml …?>` en UTF-8. Un événement et une
-//!   déclaration font [`MAX_EVENT_LEN`] octets au plus. Une DTD ferme le flux.
+//!   déclaration font [`MAX_EVENT_LEN`] octets au plus : un événement plus grand est sauté avec
+//!   un seul refus, sans que les noms de ses balises soient comparés, et une déclaration plus
+//!   grande ferme le flux. Une DTD ferme le flux.
 //! - Lus : `version` (`2.0`), `uid`, `type`, `time` et `stale` de `<event>`, et `lat`, `lon`,
 //!   `hae`, `ce`, `le` de son unique enfant `<point>`. Le reste, dont `<detail>`, est ignoré,
 //!   mais un défaut de forme y refuse aussi l'événement. Les valeurs suivent la normalisation

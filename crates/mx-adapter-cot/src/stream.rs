@@ -3,6 +3,10 @@
 //! Chaque octet est examiné une fois, à son arrivée. La fin d'une balise est celle
 //! qu'[`ElementParser`] de quick-xml lui donne, et la lecture de l'événement vérifie ensuite
 //! que quick-xml le voit finir au même endroit.
+//!
+//! Dès qu'un événement dépasse [`MAX_EVENT_LEN`] octets, la découpe continue de la même façon
+//! en n'en gardant que les derniers octets. Il n'est pas relu : les noms de ses balises ne sont
+//! pas comparés et quick-xml ne confirme pas sa fin.
 
 use quick_xml::events::Event;
 use quick_xml::parser::{ElementParser, Parser};
@@ -14,11 +18,16 @@ use crate::{ConnectionId, CotObservation, EventError};
 /// déclaration XML, en octets.
 pub const MAX_EVENT_LEN: usize = 16_384;
 
+/// Derniers octets gardés d'un événement sauté. La découpe ne regarde jamais plus loin :
+/// `<![CDATA[]]>`, le plus long des balisages dont elle mesure la longueur, en fait autant.
+const TAIL: usize = 12;
+
 /// Pourquoi la suite du flux ne peut plus être lue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum StreamError {
-    #[error("événement ou déclaration de plus de {MAX_EVENT_LEN} octets")]
+    /// Un événement trop grand ne ferme pas le flux : voir [`EventError::TooLarge`].
+    #[error("déclaration XML de plus de {MAX_EVENT_LEN} octets")]
     TooLarge,
     #[error("DTD")]
     Dtd,
@@ -67,8 +76,10 @@ enum State {
 pub struct CotStream {
     connection: ConnectionId,
     state: State,
-    /// L'événement ou la déclaration en cours.
+    /// L'événement ou la déclaration en cours, [`TAIL`] octets au plus si `skipping`.
     buffer: Vec<u8>,
+    /// L'événement en cours est trop grand : il est découpé sans être relu.
+    skipping: bool,
     /// Position dans `buffer` du `<` du balisage en cours.
     markup: usize,
     /// Éléments ouverts.
@@ -84,6 +95,7 @@ impl CotStream {
             connection,
             state: State::Head,
             buffer: Vec::new(),
+            skipping: false,
             markup: 0,
             depth: 0,
             closed: false,
@@ -95,19 +107,35 @@ impl CotStream {
     /// observation ou un refus. La coupure des octets entre les appels ne change rien. Après un
     /// [`Refusal::Stream`], toujours le dernier rendu, plus rien ne sort.
     ///
+    /// Un événement de plus de [`MAX_EVENT_LEN`] octets donne un seul [`Refusal::Event`], dès
+    /// l'octet en trop, puis il est sauté jusqu'à sa fin. Ses balises ne sont que comptées : des
+    /// noms mal appariés ne s'y voient pas. Une DTD ou un `<!` illisible y ferme encore le flux,
+    /// après ce premier refus.
+    ///
     /// Une observation dit seulement que l'événement est lisible et ses champs dans leurs
     /// bornes : ni qu'il n'est pas expiré, ni qu'il est plus récent que le précédent, ni qui l'a
     /// émis, ni que son XML est en tout point conforme : sont contrôlés l'imbrication, les
     /// attributs, les caractères, les références et les noms ASCII. Un événement dont la fin
-    /// n'est pas arrivée ne donne rien, sans refus, même si la connexion se ferme.
+    /// n'est pas arrivée ne donne rien, sans refus, même si la connexion se ferme, sauf le refus
+    /// déjà rendu s'il est trop grand.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Result<CotObservation, Refusal>> {
         let mut output = Vec::new();
         for &byte in bytes {
             if self.closed {
                 break;
             }
+            // Une déclaration trop grande, elle, ferme le flux : voir `step`.
+            if self.buffer.len() >= MAX_EVENT_LEN && !matches!(self.state, State::Declaration) {
+                self.skip();
+                output.push(Err(EventError::TooLarge.into()));
+            }
             let read = match self.step(byte) {
                 Ok(false) => continue,
+                Ok(true) if self.skipping => {
+                    self.skipping = false;
+                    self.buffer.clear();
+                    continue;
+                }
                 Ok(true) => {
                     self.count(self.buffer.len());
                     let read = crate::event::parse(&self.buffer, &self.connection);
@@ -131,15 +159,16 @@ impl CotStream {
         self.closed
     }
 
-    /// Octets gardés en attendant la suite, [`MAX_EVENT_LEN`] au plus.
+    /// Octets gardés en attendant la suite, [`MAX_EVENT_LEN`] au plus, et 12 au plus pendant le
+    /// saut d'un événement trop grand.
     #[must_use]
     pub fn buffered_len(&self) -> usize {
         self.buffer.len()
     }
 
     /// Octets examinés depuis la création : une fois par la découpe à leur arrivée, puis une
-    /// fois à la lecture de l'événement ou de la déclaration qu'ils complètent. Deux fois les
-    /// octets reçus au plus.
+    /// fois à la lecture de l'événement ou de la déclaration qu'ils complètent. Un événement
+    /// sauté n'est pas lu. Deux fois les octets reçus au plus.
     #[must_use]
     pub fn examined_bytes(&self) -> u64 {
         self.examined
@@ -150,7 +179,15 @@ impl CotStream {
         self.examined = self.examined.saturating_add(bytes);
     }
 
-    /// Avance d'un octet. `Ok(true)` : `buffer` est un événement complet.
+    /// Abandonne la lecture de l'événement en cours et libère son tampon.
+    fn skip(&mut self) {
+        let excess = self.buffer.len().saturating_sub(TAIL);
+        self.buffer = self.buffer.split_off(excess);
+        self.markup = self.markup.saturating_sub(excess);
+        self.skipping = true;
+    }
+
+    /// Avance d'un octet. `Ok(true)` : la racine vient de se fermer.
     fn step(&mut self, byte: u8) -> Result<bool, StreamError> {
         self.count(1);
         // Tampon vide : on est entre deux événements.
@@ -167,6 +204,10 @@ impl CotStream {
             return Err(StreamError::TooLarge);
         }
         self.buffer.push(byte);
+        if self.skipping && self.buffer.len() > TAIL {
+            self.buffer.remove(0);
+            self.markup = self.markup.saturating_sub(1);
+        }
         match self.state {
             State::Head => return self.head(byte),
             State::Declaration => {
