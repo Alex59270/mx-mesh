@@ -181,8 +181,14 @@ fn client(
 
 /// Le fil possède le connecteur : `alive` n'est rendu que quand il est fini.
 fn assert_stops_and_ends(client: CotClient, alive: &Arc<()>) {
+    let (done, stopped) = mpsc::channel();
     let started = Instant::now();
-    drop(client);
+    // Dans un fil à part : un arrêt cassé fait échouer le test au lieu de le figer.
+    thread::spawn(move || {
+        drop(client);
+        let _ = done.send(());
+    });
+    stopped.recv_timeout(LIMIT).expect("l'arrêt ne revient pas");
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(Arc::strong_count(alive), 1, "le fil tourne encore");
 }

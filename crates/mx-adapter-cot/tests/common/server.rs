@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -140,7 +140,9 @@ impl Session {
 
 pub(crate) fn wait_closed(socket: &mut TcpStream) {
     let mut buffer = [0_u8; 4096];
+    let deadline = Instant::now() + LIMIT;
     loop {
+        assert!(Instant::now() < deadline, "le client écrit sans fermer");
         match socket.read(&mut buffer) {
             Ok(0) => return,
             Ok(_) => {}
@@ -181,12 +183,57 @@ pub(crate) fn client_config(
     .expect("configuration")
 }
 
-pub(crate) fn start(config: CotClientConfig, input: CotInput) -> CotClient {
-    CotClient::start(config, input).expect("fil")
+/// Le client, dont aucun arrêt, explicite ou au `Drop`, ne peut figer un test.
+pub(crate) struct Client(Option<CotClient>);
+
+impl Client {
+    pub(crate) fn status(&self) -> ClientStatus {
+        self.0.as_ref().expect("client arrêté").status()
+    }
+
+    /// Arrête par [`CotClient::stop`] dans un fil à part et rend le temps pris.
+    pub(crate) fn stop(self) -> Duration {
+        self.end(CotClient::stop)
+    }
+
+    /// De même, par le `Drop`.
+    pub(crate) fn abandon(self) -> Duration {
+        self.end(drop)
+    }
+
+    fn end(mut self, end: fn(CotClient)) -> Duration {
+        let client = self.0.take().expect("client arrêté");
+        bounded(move || end(client)).expect("l'arrêt ne revient pas")
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        if let Some(client) = self.0.take() {
+            let stopped = bounded(move || drop(client));
+            if !thread::panicking() {
+                stopped.expect("l'arrêt ne revient pas");
+            }
+        }
+    }
+}
+
+fn bounded(stop: impl FnOnce() + Send + 'static) -> Option<Duration> {
+    let (done, stopped) = mpsc::channel();
+    let started = Instant::now();
+    thread::spawn(move || {
+        stop();
+        let _ = done.send(());
+    });
+    stopped.recv_timeout(LIMIT).ok().map(|()| started.elapsed())
+}
+
+pub(crate) fn start(config: CotClientConfig, input: CotInput) -> Client {
+    Client(Some(CotClient::start(config, input).expect("fil")))
 }
 
 /// Attend que l'état du client remplisse `done`.
-pub(crate) fn wait_for(client: &CotClient, done: impl Fn(&ClientStatus) -> bool) -> ClientStatus {
+pub(crate) fn wait_for(client: &Client, done: impl Fn(&ClientStatus) -> bool) -> ClientStatus {
     let deadline = Instant::now() + LIMIT;
     loop {
         let status = client.status();

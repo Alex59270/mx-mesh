@@ -57,7 +57,10 @@ fn advance<S: Read + Write>(tls: &mut ClientConnection, socket: &mut S) -> io::R
 
 fn flush<S: Read + Write>(tls: &mut ClientConnection, socket: &mut S) -> io::Result<()> {
     while tls.wants_write() {
-        tls.write_tls(socket)?;
+        // Une socket qui n'accepte rien ferait tourner la boucle sans fin.
+        if tls.write_tls(socket)? == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
     }
     Ok(())
 }

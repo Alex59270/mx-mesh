@@ -32,16 +32,30 @@ impl Timer for &FakeTimer {
     }
 }
 
+/// Au-delà de `calls` appels, la boucle qui les fait ne s'arrête pas : le test échoue au lieu de
+/// se figer, l'horloge factice n'avançant pas seule.
+fn bounded(calls: &mut usize) {
+    *calls += 1;
+    assert!(*calls <= 100, "boucle sans fin");
+}
+
 /// Socket en mémoire face à un vrai serveur TLS. `script` passe avant le serveur : des octets,
 /// ou `None` pour une lecture qui expire.
 struct Memory {
     server: ServerConnection,
     pending: VecDeque<u8>,
     script: VecDeque<Option<Vec<u8>>>,
+    reads: usize,
+    /// Le TCP est fermé, sans `close_notify`.
+    closed: bool,
 }
 
 impl Read for Memory {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        bounded(&mut self.reads);
+        if self.closed {
+            return Ok(0);
+        }
         match self.script.pop_front() {
             Some(None) => return Err(io::ErrorKind::WouldBlock.into()),
             Some(Some(bytes)) => self.pending.extend(bytes),
@@ -103,6 +117,8 @@ fn pair() -> (ClientConnection, Memory) {
         server: ServerConnection::new(Arc::new(server)).expect("serveur"),
         pending: VecDeque::new(),
         script: VecDeque::new(),
+        reads: 0,
+        closed: false,
     };
     (client, memory)
 }
@@ -200,10 +216,12 @@ fn a_stop_ends_a_handshake_still_being_fed() {
 }
 
 /// Un serveur qui ferme dès la première lecture.
-struct Hangup;
+#[derive(Default)]
+struct Hangup(usize);
 
 impl Read for Hangup {
     fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        bounded(&mut self.0);
         Ok(0)
     }
 }
@@ -221,6 +239,53 @@ impl Write for Hangup {
 #[test]
 fn a_connection_closed_during_the_handshake_is_not_waited_for() {
     let (mut tls, _) = pair();
-    let failure = negotiate(&mut tls, &mut Hangup, &&FakeTimer::default(), || false);
+    let failure = negotiate(
+        &mut tls,
+        &mut Hangup::default(),
+        &&FakeTimer::default(),
+        || false,
+    );
     assert_eq!(failure, Err(ClientFailure::Closed));
+}
+
+/// Une socket qui n'accepte plus rien.
+#[derive(Default)]
+struct Full(usize);
+
+impl Read for Full {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Write for Full {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        bounded(&mut self.0);
+        Ok(0)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_write_that_takes_nothing_ends_the_handshake() {
+    let (mut tls, _) = pair();
+    let failure = negotiate(
+        &mut tls,
+        &mut Full::default(),
+        &&FakeTimer::default(),
+        || false,
+    );
+    assert_eq!(failure, Err(ClientFailure::Io(io::ErrorKind::WriteZero)));
+}
+
+#[test]
+fn a_tcp_end_without_close_notify_ends_the_session() {
+    let mut link = negotiated();
+    link.socket.closed = true;
+    let mut buffer = [0_u8; 64];
+    let error = link.read(&mut buffer).expect_err("fin");
+    assert_eq!(failure(&error), ClientFailure::Closed);
 }
