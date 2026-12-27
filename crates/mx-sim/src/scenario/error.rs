@@ -165,6 +165,12 @@ pub enum ScenarioError {
     NotCut { field: FieldPath, link: Label },
     #[error("{field} : {source}")]
     Entity { field: FieldPath, source: NameError },
+    #[error("{field} : le nœud {name} est déjà perdu")]
+    NodeLost { field: FieldPath, name: Label },
+    #[error("{field} : {name} ne porte pas l'ancre du registre et ne peut pas révoquer")]
+    NotAdministrator { field: FieldPath, name: Label },
+    #[error("{field} : {name} porte l'ancre du registre, qu'un scénario ne révoque pas")]
+    AnchorTarget { field: FieldPath, name: Label },
     #[error("{field} : {name} porte l'ancre du registre et n'écrit aucune donnée")]
     AnchorWrite { field: FieldPath, name: Label },
     #[error("{field} : la classe `order` est rejetée")]
