@@ -284,7 +284,7 @@ fn s3_withdraws_every_write_beyond_the_horizon_on_30_seeds() {
 }
 
 /// Comportement actuel, pas celui attendu : `b` n'a pas l'écriture retirée qui sert de parent, et
-/// sans elle n'obtient jamais l'écriture honnête faite par-dessus.
+/// sans elle n'obtient jamais l'écriture honnête faite par-dessus (#521).
 #[test]
 fn s3_a_cut_off_node_never_gets_an_honest_write_made_on_top_of_a_withdrawn_one() {
     let on_top = thirty_runs(S3, |seed, run| {
@@ -316,10 +316,21 @@ fn s3_a_cut_off_node_never_gets_an_honest_write_made_on_top_of_a_withdrawn_one()
     assert!(on_top.contains(&false), "toutes les graines le montrent");
 }
 
+/// Défaut connu, suivi par #521. La liste est exacte : tout changement, dans un sens ou dans
+/// l'autre, rend ce test rouge.
 #[test]
-#[ignore = "critère non tenu : une écriture honnête posée sur une écriture retirée n'atteint pas tous les nœuds"]
-fn s3_converges_on_30_seeds() {
-    thirty_runs(S3, |seed, run| check_converged(seed, &run));
+fn s3_converges_on_only_13_of_30_seeds_until_521() {
+    let failing: Vec<u64> = thirty_runs(S3, |seed, run| (!run.outcome.converged()).then_some(seed))
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(
+        failing,
+        [1, 2, 4, 5, 6, 7, 8, 11, 13, 14, 19, 20, 23, 24, 25, 26, 30],
+        "graines de S3 sans convergence changées (#521). Défaut corrigé : exiger `check_converged` \
+         sur les 30 graines, puis mettre à jour L-32 et docs/RESULTATS.md. Sinon : expliquer \
+         l'écart avant de toucher à la liste."
+    );
 }
 
 #[test]
@@ -331,7 +342,7 @@ fn s3_converges_on_30_seeds_without_the_honest_write_on_top() {
 }
 
 /// Comportement actuel : `c` écrit en plus une observation avant l'horizon. Après la révocation,
-/// les uns la publient de nouveau, les autres non, selon les graines.
+/// les uns la publient de nouveau, les autres non, selon les graines. Cas couvert par #521.
 #[test]
 fn s3_an_older_valid_observation_can_leave_honest_nodes_disagreeing() {
     let text = format!(

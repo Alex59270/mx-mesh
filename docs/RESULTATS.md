@@ -4315,8 +4315,10 @@ nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
   c'est une écriture retirée ensuite, `b`, qui ne la détenait pas, n'obtient jamais celle de `a` :
   le parent n'est plus redonné ni admis (D-028, D-138). `b` publie la dernière valeur d'avant
   l'horizon, sans accord jusqu'à la fin. Il apprend seulement qu'une trame attend des références.
+  Défaut connu : L-32 (`docs/LIMITES.md`), suivi par `#521`.
 - Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
-  graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non.
+  graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
+  est couvert par `#521` (L-32).
 - Un nœud honnête publie les écritures d'après l'horizon tant que la révocation ne lui est pas
   parvenue.
 
