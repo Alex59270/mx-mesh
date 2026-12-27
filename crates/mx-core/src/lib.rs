@@ -360,10 +360,12 @@ pub enum Envelope {
     },
 }
 
-/// Opération dont l'attestation a été vérifiée et dont l'identifiant a été calculé.
+/// Opération accompagnée de son identifiant calculé et de son attestation.
 ///
-/// Seul ce type entre dans le `Store` : rien n'est stocké ni relayé sans vérification. Les
-/// champs sont privés : le seul constructeur est [`VerifiedOp::assume_verified`].
+/// Seul ce type entre dans le `Store`. L'attestation d'une opération reçue est vérifiée avant ;
+/// une écriture locale est signée par le nœud, sans revérification ; un journal persistant relu
+/// peut se fier à son fichier. Les champs sont privés : le seul constructeur est
+/// [`VerifiedOp::assume_verified`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedOp {
     id: OpId,
@@ -376,7 +378,9 @@ impl VerifiedOp {
     ///
     /// L'appelant s'engage sur deux points : `id` est l'identifiant calculé de `op`,
     /// et `attestation` a été vérifiée pour cet identifiant et pour l'auteur de
-    /// `op`. Réservé à `mx-crypto` et au code de test.
+    /// `op`, ou vient d'être produite par le signataire de cet auteur. Réservé à `mx-crypto`, au
+    /// code de test et à `mx-store-redb`, qui relit son journal : hors de la cellule `_mx`, il
+    /// n'y revérifie pas la signature et se fie au fichier.
     pub fn assume_verified(id: OpId, op: Operation, attestation: Attestation) -> Self {
         Self {
             id,
@@ -393,7 +397,7 @@ impl VerifiedOp {
         &self.op
     }
 
-    /// L'attestation vérifiée, conservée pour pouvoir relayer l'opération.
+    /// L'attestation, conservée pour pouvoir relayer l'opération.
     pub fn attestation(&self) -> &Attestation {
         &self.attestation
     }

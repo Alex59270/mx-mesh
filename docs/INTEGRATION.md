@@ -693,9 +693,10 @@ et un nœud capturé expose son journal ainsi que son état local (`docs/SECURIT
 
 ### Intégrité du support local (D-157, D-179)
 
-`mx` suppose le `Store` local non hostile. Au démarrage, il ne re-vérifie pas les signatures Ed25519
-du journal. Les CRC32/CRC64 décidés par D-179 ne sont pas encore livrés ; ils ne protégeront que
-contre la corruption matérielle, pas contre un attaquant qui écrit sur le support
+`mx` suppose le `Store` local non hostile. Au démarrage, `mx-store-redb` contrôle un CRC-32 par
+opération et ne revérifie que les signatures Ed25519 des opérations `_mx` (D-217). La somme détecte
+une ligne abîmée par le matériel, pas la main d'un attaquant qui écrit sur le support : une fausse
+valeur hors `_mx`, une suppression ou une ancienne copie du fichier ne sont pas détectées
 (`docs/SECURITE.md` M-2).
 
 - **Prérequis d'intégration** : l'hôte garantit que le support n'est modifiable que par le
