@@ -204,8 +204,8 @@ impl Network {
         self.forged.push((victim, Wire::Message(answer)));
     }
 
-    /// Les nœuds qui écartent la demande, la leur l'emportant ou la poignée en attente étant
-    /// récente, ne reçoivent pas de troisième message cette fois.
+    /// Un nœud qui écarte la demande, la sienne l'emportant, ne reçoit pas de troisième message
+    /// cette fois.
     fn refused_exchange(&mut self, node: usize) {
         let seeds = [SEED_A, SEED_B];
         let mut other = side(seeds[1 - node], seeds[node]);
