@@ -1,6 +1,7 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use mx_core::NodeId;
+use mx_core::{NodeId, OpId};
 use mx_custody::StaticPolicy;
 use mx_engine::Engine;
 use mx_ports::{Adapter, Destination, Frame, LocalWrite, Store, StoreError, Transport};
@@ -8,7 +9,7 @@ use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 use mx_store_mem::MemStore;
 
 use crate::identity;
-use crate::node::Node;
+use crate::node::{Node, Notice};
 use crate::NodeConfig;
 
 /// Place d'un composant obligatoire que [`NodeBuilder`] n'a pas encore reçu. Aucune valeur de ce
@@ -59,8 +60,12 @@ pub enum BuildError {
     DuplicateNeighbor(NodeId),
     #[error("journal illisible : {0}")]
     Store(#[from] StoreError),
-    #[error("opération de registre du journal refusée : {0}")]
-    Registry(#[from] RegistryError),
+    #[error("opération de registre {op:?} du journal refusée : {cause}")]
+    Registry {
+        op: OpId,
+        #[source]
+        cause: RegistryError,
+    },
 }
 
 /// Assemble un [`Node`].
@@ -127,7 +132,9 @@ impl<A, T, S> NodeBuilder<A, T, S> {
     }
 
     /// Journal à la place du journal en mémoire. [`build`](Self::build) rejoue dans le registre
-    /// les opérations `_mx` qu'il contient et que l'ancre a signées.
+    /// les opérations `_mx` qu'il contient et que l'ancre a signées, sauf l'enrôlement et les
+    /// droits d'une clé devenue clé d'administration. Celles qu'une autre clé a signées ne sont
+    /// pas appliquées.
     #[must_use]
     pub fn store<S2: Store>(self, store: S2) -> NodeBuilder<A, T, S2> {
         NodeBuilder {
@@ -160,7 +167,11 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
     /// Vérifie la configuration et assemble le nœud, sans rien émettre : le premier
     /// [`Node::step`] ouvre les liens. Le nœud ne demande aucune garde des écritures. `Ok` ne
     /// dit ni que la clé du nœud est enrôlée ou a un droit d'écriture, ni que les voisins sont
-    /// joignables.
+    /// joignables, ni que tout le journal a été appliqué. Le premier [`Node::step`] rend les
+    /// [`Notice::PromotedKeyOpIgnored`] et les [`Notice::RevocationIneffective`], avec son erreur
+    /// s'il échoue sur le stockage ; [`Node::shutdown`] les rend s'il est appelé avant tout
+    /// `step`. Les autres opérations `_mx` signées hors de l'ancre ne sont pas appliquées, et
+    /// seules les révocations sont signalées.
     ///
     /// # Errors
     ///
@@ -176,7 +187,7 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
                 return Err(BuildError::DuplicateNeighbor(*neighbor));
             }
         }
-        replay(&self.store, &mut registry)?;
+        let notices = replay(&self.store, &mut registry)?;
         let engine = Engine::new(
             self.store,
             signer,
@@ -184,23 +195,58 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
             self.config.engine(),
             StaticPolicy::unsecured(),
         );
-        Ok(Node::new(engine, adapter, transport, self.neighbors))
+        Ok(Node::new(
+            engine,
+            adapter,
+            transport,
+            self.neighbors,
+            notices,
+        ))
     }
 }
 
+const REPLAY_PAGE: usize = 256;
+
 /// Rend au registre ce que le journal a appris avant un redémarrage : sans cela, une révocation
-/// reçue du réseau serait oubliée.
-fn replay(store: &impl Store, registry: &mut Registry) -> Result<(), BuildError> {
-    let anchor: Vec<_> = registry.anchor().collect();
-    for admin in anchor {
-        let entities = store.entities_by_author(&admin)?;
-        for entity in entities.iter().filter(|e| e.cell() == RESERVED_CELL) {
-            for id in store.entity_ops(entity)? {
-                if let Some(op) = store.get(&id)?.filter(|op| op.op().author() == admin) {
-                    registry.admit(&op)?;
+/// reçue du réseau serait oubliée. Rend ce qui doit être dit à l'hôte : les opérations ignorées et
+/// les clés visées par une révocation qui ne compte pas.
+fn replay(store: &impl Store, registry: &mut Registry) -> Result<Vec<Notice>, BuildError> {
+    let mut promoted = BTreeSet::new();
+    let mut targets = BTreeSet::new();
+    let mut after = None;
+    loop {
+        let page = store.sync_keys(after.as_ref(), REPLAY_PAGE)?;
+        let Some(last) = page.last().copied() else {
+            break;
+        };
+        for key in page {
+            let Some(op) = store
+                .get(&key.id)?
+                .filter(|op| op.op().id().cell() == RESERVED_CELL)
+            else {
+                continue;
+            };
+            targets.extend(registry.revocation_target(&op));
+            if !registry.is_anchor(&op.op().author()) {
+                continue;
+            }
+            match registry.admit(&op) {
+                Ok(()) => {}
+                // L'enrôlement ou le droit d'une clé passée depuis dans l'ancre.
+                Err(RegistryError::AdministrationKey(target)) => {
+                    promoted.insert((target, op.id()));
                 }
+                Err(cause) => return Err(BuildError::Registry { op: op.id(), cause }),
             }
         }
+        after = Some(last);
     }
-    Ok(())
+    // Jugées une fois toutes les opérations de l'ancre admises.
+    targets.retain(|key| registry.revocation_horizon(key).is_none());
+    let promoted = promoted
+        .into_iter()
+        .map(|(key, op)| Notice::PromotedKeyOpIgnored { key, op });
+    Ok(promoted
+        .chain(targets.into_iter().map(Notice::RevocationIneffective))
+        .collect())
 }

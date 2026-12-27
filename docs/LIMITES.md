@@ -849,9 +849,12 @@ finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à
 
 ## L-33 : une clé révoquée peut être acceptée de nouveau (D-219, D-222)
 
-**Constat.** (1) Les révocations signées par une clé retirée de l'ancre ne comptent plus au
+**Constat.** (1) Les révocations signées par une clé retirée de l'ancre ne comptent pas au
 redémarrage : une clé qu'elle avait révoquée, mais qu'une autre clé d'administration avait enrôlée,
-redevient autorisée. (2) Après une remise à zéro ordonnée d'un journal abîmé, une révocation
+redevient autorisée. De même après l'ajout d'une clé à l'ancre : une révocation signée par une seule
+clé peut ne pas compter (dès 3 clés, le seuil par défaut passe de 1 à 2 signatures) si son horizon
+est profond, si elle dépasse le quota ou si elle vise une clé d'administration. (2) Après une remise
+à zéro ordonnée d'un journal abîmé, une révocation
 illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Conséquence.** Le nœud
 accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille

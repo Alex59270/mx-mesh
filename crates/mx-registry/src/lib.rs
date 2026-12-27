@@ -39,7 +39,7 @@ use core::cell::Cell;
 
 use mx_core::{
     AuthorFingerprint, CodecError, DataClass, EntityName, EntityPrefix, EntityPrefixError, Hlc,
-    Map, Millis, NameError, Priority, PublicKey, Value, VerifiedOp,
+    Map, Millis, NameError, Operation, Priority, PublicKey, Value, VerifiedOp,
 };
 use mx_crypto::{
     author_fingerprint, key_fingerprint, registry_fingerprint, KeyError, KeyFingerprint, UsableKey,
@@ -599,33 +599,12 @@ impl Registry {
     /// peut viser une clé d'administration).
     pub fn validate(&self, op: &VerifiedOp) -> Result<RegistryUpdate, RegistryError> {
         let op = op.op();
-        let name = op.id();
-        if name.theatre() != self.theatre {
-            return Err(RegistryError::ForeignTheatre {
-                expected: self.theatre.clone(),
-                found: name.theatre().to_owned(),
-            });
-        }
-        let (kind, fingerprint) =
-            name_fingerprint(name).ok_or_else(|| RegistryError::MalformedName(name.clone()))?;
-        if op.class() != DataClass::State {
-            return Err(RegistryError::WrongClass(op.class()));
-        }
-        if op.priority() != Priority::Flash {
-            return Err(RegistryError::WrongPriority(op.priority()));
-        }
+        let (kind, fingerprint) = self.check_header(op)?;
         if !self.anchor.contains(&op.author()) {
             return Err(RegistryError::AuthorOutsideAnchor(op.author()));
         }
-        let content = check_content(op.payload(), kind)?;
+        let content = check_target(op, kind, fingerprint)?;
         let target = content.key();
-        if key_fingerprint(&target) != fingerprint {
-            return Err(RegistryError::KeyMismatch {
-                name: name.clone(),
-                key: target,
-            });
-        }
-        check_usable(target)?;
         match content {
             Content::Enrolment(_, expires_at) => {
                 if self.anchor.contains(&target) {
@@ -667,6 +646,41 @@ impl Registry {
                     prefix,
                 }))
             }
+        }
+    }
+
+    /// Les contrôles d'entrée qui précèdent celui de l'auteur : théâtre, nom, classe, priorité.
+    fn check_header(&self, op: &Operation) -> Result<(EntityKind, KeyFingerprint), RegistryError> {
+        let name = op.id();
+        if name.theatre() != self.theatre {
+            return Err(RegistryError::ForeignTheatre {
+                expected: self.theatre.clone(),
+                found: name.theatre().to_owned(),
+            });
+        }
+        let header =
+            name_fingerprint(name).ok_or_else(|| RegistryError::MalformedName(name.clone()))?;
+        if op.class() != DataClass::State {
+            return Err(RegistryError::WrongClass(op.class()));
+        }
+        if op.priority() != Priority::Flash {
+            return Err(RegistryError::WrongPriority(op.priority()));
+        }
+        Ok(header)
+    }
+
+    /// Clé que `op` vise, si `op` est une révocation bien formée de ce théâtre, qu'une clé de
+    /// l'ancre l'ait signée ou non. `op` n'est pas admise.
+    ///
+    /// `Some` ne dit pas que la clé est révoquée : après admission des opérations de l'ancre,
+    /// [`revocation_horizon`](Self::revocation_horizon) le dit.
+    #[must_use]
+    pub fn revocation_target(&self, op: &VerifiedOp) -> Option<PublicKey> {
+        let op = op.op();
+        let (kind, fingerprint) = self.check_header(op).ok()?;
+        match check_target(op, kind, fingerprint).ok()? {
+            Content::Revocation(target, _) => Some(target),
+            _ => None,
         }
     }
 
@@ -1453,6 +1467,24 @@ fn acl_prefix(value: &Value, map: &Map) -> Result<EntityPrefix, RegistryError> {
     };
     text.parse::<EntityPrefix>()
         .map_err(RegistryError::InvalidPrefix)
+}
+
+/// Contenu de `op`, dont la clé visée a l'empreinte du nom et est utilisable.
+fn check_target(
+    op: &Operation,
+    kind: EntityKind,
+    fingerprint: KeyFingerprint,
+) -> Result<Content, RegistryError> {
+    let content = check_content(op.payload(), kind)?;
+    let target = content.key();
+    if key_fingerprint(&target) != fingerprint {
+        return Err(RegistryError::KeyMismatch {
+            name: op.id().clone(),
+            key: target,
+        });
+    }
+    check_usable(target)?;
+    Ok(content)
 }
 
 fn check_usable(key: PublicKey) -> Result<(), RegistryError> {
