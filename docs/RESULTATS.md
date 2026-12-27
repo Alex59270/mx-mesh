@@ -4967,6 +4967,10 @@ for sha in 1bf405d a9fe42f; do
 done
 ```
 
+La Flash d'un même commit change avec le dossier de construction : `1bf405d` donne ici 414 100 o
+contre 413 984 o dans la section précédente. Seuls des chiffres pris dans le même dossier se
+comparent.
+
 **Traces** : `empreinte_traces`, un SHA-256 par scénario, sur les 16 scénarios de
 `crates/mx-sim/scenarios/` (`revue-externe/` compris) : identiques à `1bf405d` et à `e2b636e`.
 
@@ -4974,4 +4978,27 @@ done
 for f in crates/mx-sim/scenarios/*.toml crates/mx-sim/scenarios/revue-externe/*.toml; do
   echo "$(cargo run -q --release -p mx-sim --example empreinte_traces -- $f | sha256sum) $f"
 done
+```
+
+## Seau de vérifications (#487, 2026-12-27)
+
+Avant : `1e6d146` ; après : `6158b32`, dans le même dossier de construction. Renode 1.17 hors Docker,
+`thumbv7em-none-eabihf`, `rustc 1.101.0`, graine 1. **Chiffres d'émulateur, pas de carte.** Le
+harnais de mesure avance désormais son horloge d'une seconde à chaque `Tick` de vidage, sans quoi
+le seau ne se remplirait pas : les nombres d'instructions comparent deux déroulés différents.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 415 100 | 418 176 | +3 076 |
+| pic de pile, `12×20` (o, plafond 24 Ko) | 20 700 | 21 028 | +328 |
+| pic de pile trame par trame, `8×1` (o) | 19 900 | 20 188 | +288 |
+| pic de tas, `12×20` (o) | 208 508 | 208 444 | −64 |
+| admission du corpus (M instr.) | 625,9 | 634,1 | +8,2 |
+| pire `Tick` (M instr.) | 2,67 | 2,80 | +0,14 |
+
+```sh
+# Dans un arbre extrait à chacun des deux commits, au même chemin :
+sh scripts/mesure-taille-classe0.sh
+MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
 ```
