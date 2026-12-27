@@ -235,7 +235,7 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » (T5) ; quotas et purge en T7a ; `ScoredPolicy` en T11 (D-054, D-133) | `mx-core`, `mx-ports`, `thiserror` | existe ; tranches 5, 7a, 11 |
 | `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (D-066) ; `NaiveHeads` et `NaiveIds`, lignes de base (D-056, D-188) | `mx-core`, `mx-ports`, `sha2` (D-183) ; `negentropy` et `mx-store-mem` en test seulement | existe ; tranche 6 |
 | `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) ; proxy énergétique à 4 compteurs (D-152) ; `no_std`, sans dépendance | aucune | existe ; tranche 6 |
-| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
+| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) ; canal partagé à l'alternat et préréglages LoRa de Meshtastic (D-205, D-206, D-210) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
 | `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-crdt` en test seulement (D-149) ; `mx-crypto-link` à partir de la tranche 8 (D-196) ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
 | `mx-store-redb` | `Store` persistant avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`, `entities_by_author_page`) ; suppression pour la purge (D-051, D-054, D-129, D-133, D-168) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio`, une socket par lien (Palier 1 MVP, D-133, D-196) | `mx-core`, `mx-ports` ; `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test et exemple seulement | prévu, tranche 8 |
@@ -523,9 +523,9 @@ hétérogènes (tranche 11) ; pertes et reconvergence HYDRIS seul contre HYDRIS 
 Les risques (R-1 à R-15), avec leur parade et leur tranche, sont suivis dans
 [PLAN.md §4](PLAN.md#4-risques). Questions ouvertes :
 
-- **Q-1** (EN PARTIE FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
-  (D-026 à D-029, registre en tranche 1) ; reste la politique d'accès par préfixe
-  (`AccessPolicy`, tranche 5b, D-161). Voir 3.5.
+- **Q-1** (FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
+  (D-026 à D-029, registre en tranche 1) ; la politique d'accès par préfixe
+  (`AccessPolicy`) est livrée en tranche 5b (D-161, D-174). Voir 3.5.
 - **Q-2a** (FERMÉE) : API publique d'HYDRIS. Protobuf sur gRPC (`projectqai/proto`) ;
   envoi d'entités via `WorldService.push` ; plugins TypeScript via `attach()` de
   `@projectqai/proto/device`. Sources : <https://projectqai.github.io/docs/developer> et

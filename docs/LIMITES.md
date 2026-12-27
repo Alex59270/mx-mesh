@@ -35,7 +35,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 |---|---|---|---|---|
 | L-1 | Budget de trame déjà presque plein (signature, parents, nom) | haute | connue (R-1) + nouveau ; **traitée** | 2 (gel du format) |
 | L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **parade lien T8** (D-134), E2E reporté T15 | 8, 15 |
-| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **cadrée T5b** (`#89`, `#90`, D-135, D-161, D-175, D-177) | 3, 5b |
+| L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **mise en œuvre en T5b** (`#89`, `#90`, D-135, D-161, D-175, D-177) | 3, 5b |
 | L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée, règle décidée** (D-137) | 2, 4 |
 | L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **mesurée en T4** (D-140), règle en T7a | 4, 7a |
 | L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
@@ -46,8 +46,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-11 | Un hook `PreToolUse` qui échoue laisse passer l'outil | faible | nouvelle | outillage |
 | L-12 | Le filet de `guard-hook` ne voit pas un mot de fusion reconstruit par le shell | faible | nouvelle | outillage |
 | L-13 | La réponse à une demande de parents n'est pas plafonnée par voisin | faible | nouvelle (#177) ; **traitée** (#289, D-163) | 5 |
-| L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **correctif pré-T4** (`D-129`, `#214`) | pré-T4 |
-| L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **correctif pré-T4** (`D-129`, `#213`) | pré-T4 |
+| L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **traitée** en pré-T4 (`D-129`, `#214`) | pré-T4 |
+| L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **traitée** en pré-T4 (`D-129`, `#213`) | pré-T4 |
 | L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
 | L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) | 7a |
 | L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
@@ -495,7 +495,7 @@ par des opérations de fusion à contenu vide, que `fold_heads` produit hors de
 pairs (contenu invalide), et l'opération d'administration finale y reste en attente de ses
 parents. **Conséquence.** Panne de vivacité, pas de sûreté : aucune opération non autorisée
 n'est admise, mais l'enrôlement ou la révocation visé n'arrive pas chez les pairs. Relevé à
-la relecture de #189. **Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (`_mx`
+la relecture de #189. **Statut (D-129, 2026-12-14) : traitée en pré-T4** (`#214` : `_mx`
 émis avec `parents = []`, clés d'ancre dans `author_candidates`).
 
 ---
@@ -508,9 +508,9 @@ lit chaque opération. Une demande peut porter jusqu'à `MAX_REQUEST_REFS` (8) n
 **Conséquence.** Un pair enrôlé mais hostile obtient une amplification : une petite trame de
 demande coûte à son voisin huit parcours complets du journal, répétés à volonté (voir
 L-13, qui ne plafonne pas non plus le nombre de demandes). Relevé à la relecture de #195.
-**Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (indexation `ops_by_prefix`,
+**Statut (D-129, 2026-12-14) : traitée en pré-T4** (`#213` : indexation `ops_by_prefix`,
 `entity_ops`, `entities_by_author` dans `mx-ports::Store` via D-051 ; plafond de réponses `L-13`
-reporté en T5 via `mx-sched`).
+livré en T5 via `mx-sched`, `#289`).
 
 ---
 

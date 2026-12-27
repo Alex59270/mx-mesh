@@ -4,6 +4,10 @@
 > `Node`). Les crates qui existent et la tranche de la façade sont dans
 > [ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-crates) ; les traits échangés, dont `Adapter`,
 > sont dans la rustdoc de `mx-ports`.
+>
+> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` fourni par l'hôte et le journal en
+> mémoire ou un `Store` fourni par lui. Le mode B, les fonctionnalités Cargo du §2 et les
+> transports de mx ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
