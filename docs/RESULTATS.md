@@ -4917,10 +4917,11 @@ done
 
 ### Verdict
 
-Par trame de 200 o, en-têtes IPv4 et de transport compris : **38 o en UDP, 64 o en TCP, 72 à 81 o en
-QUIC**, sans les accusés. Le budget du lien réserve un pire cas au-dessus de chaque mesure : 43, 69
-et 86 o avec la clé `mx/1`. TCP et QUIC réémettent et livrent dans l'ordre : une perte retient les
-trames qui suivent.
+Par trame de 200 o, en-têtes IPv4 et de transport compris : **38 o en UDP, 64 o en TCP, 78 à 81 o en
+QUIC**, sans les accusés envoyés seuls. Le budget du lien réserve 43, 69 et 86 o (clé `mx/1`),
+au-dessus de chaque mesure sans perte, et hors accusés joints pour QUIC, qui sous pertes dépasse
+cette réserve (voir « Perte »). TCP et QUIC réémettent et livrent dans l'ordre : une perte retient
+les trames qui suivent.
 
 ### Ligne de base
 
@@ -4932,7 +4933,8 @@ ajoutés par Zenoh avec la clé déclarée.
 Zenoh 1.10.2 par `mx-transport-zenoh`, deux sessions sur la boucle locale IPv4 à travers un relais,
 clé `mx/1`, trames de 200 o, 100 messages espacés d'au moins 30 ms (méthode de D-048). Une seule
 exécution, aucune graine : les tailles ne dépendent que du protocole (numéros de séquence, position
-dans le flux, accusés joints).
+dans le flux, accusés joints). Commit `3f35a4f`, profil de test, `rustc` 1.101.0, Linux 7.0, Intel
+Xeon E3-1505M v6 (8 fils). Le p99 est le 99e des 100 messages triés.
 
 - **UDP et QUIC** : charge du datagramme comptée par le relais, moins 200 o, plus 28 o d'IPv4 et
   d'UDP calculés.
@@ -4941,18 +4943,17 @@ dans le flux, accusés joints).
 
 ### Octets ajoutés par trame
 
-| Protocole | Minimum | Médiane | Maximum | Réserve du budget | Mesuré | Calculé |
-|---|---:|---:|---:|---:|---|---|
-| UDP | 38 | 38 | 38 | 43 | Zenoh 10 | IP et UDP 28 |
-| TCP | 64 | 64 | 64 | 69 | Zenoh 10, longueur du lot 2 | IP et TCP 52 |
-| QUIC | 72 | 79 | 81 | 86 | Zenoh et QUIC 44 à 53 | IP et UDP 28 |
+| Protocole | Minimum | Médiane | p99 | Maximum | Réserve du budget | Mesuré | Calculé |
+|---|---:|---:|---:|---:|---:|---|---|
+| UDP | 38 | 38 | 38 | 38 | 43 | Zenoh 10 | IP et UDP 28 |
+| TCP | 64 | 64 | 64 | 64 | 69 | Zenoh 10, longueur du lot 2 | IP et TCP 52 |
+| QUIC | 78 | 79 | 81 | 81 | 86 | Zenoh et QUIC 50 à 53 | IP et UDP 28 |
 
-En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré. QUIC ne joint pas une adresse
-IPv6 avec Zenoh 1.10.2.
+En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré.
 
 ### Hors des trames
 
-- **Accusés QUIC** : le destinataire a renvoyé 100 datagrammes pour 100 trames, de 59 à 69 o
+- **Accusés QUIC** : le destinataire a renvoyé 100 datagrammes pour 100 trames, de 60 à 68 o
   (médiane 61), IP et UDP compris. Une trame de 200 o coûte donc environ 140 o en plus sur le lien.
 - **Accusés TCP** : non mesurés ; un segment d'accusé seul fait 52 o (calculé).
 - **Sondes de MTU de QUIC** : à l'ouverture, des datagrammes de 1 452 o de charge, plus que le MTU
@@ -4966,6 +4967,21 @@ IPv6 avec Zenoh 1.10.2.
   les deux arrivent, dans l'ordre. Un seul flux porte les trames : une seule priorité Zenoh.
 - **TCP** : même effet par construction du protocole ; non essayé, un relais en espace utilisateur
   ne perd pas de segment.
+- **Réserve de QUIC sous pertes au hasard** (essai jetable, non commité) : les deux bouts émettent,
+  une trame en vol par sens, 1 000 tours par série ; après l'ouverture, le relais jette au hasard 10
+  ou 30 % des datagrammes des deux sens. « Ajoutés » : plus gros datagramme du tour dans un sens,
+  moins la trame, plus 28 o d'IPv4 et UDP. Même machine que ci-dessus. La graine fixe le tirage, pas
+  les instants : les chiffres varient d'un rejeu à l'autre.
+
+  | Trame | Perte | Séries | p99 | Maximum observé | Au-dessus des 86 o réservés |
+  |---:|---:|---:|---:|---:|---|
+  | 200 o | 10 % | 3 | 83 | 85 | aucun sur 6 000 mesures |
+  | 200 o | 30 % | 3 | 85 à 87 | **90** | 53 sur 6 000 mesures |
+  | 1 174 o (budget) | 10 % | 5 | 83 | **87** | 1 sur les trames parties en un datagramme |
+
+  Au budget et à 10 %, les 10 000 trames de 5 séries ont toutes été livrées, mais une partie en deux
+  datagrammes : de 3 à 946 mesures sur 2 000 selon la série. À 30 % avec une trame au budget, pas de
+  résultat : la série n'a pas fini dans les 100 s données.
 - **Déclaration perdue** (L-34) : en QUIC, perdre l'un des six premiers datagrammes chiffrés d'un
   sens ou de l'autre n'a rendu aucun sens sourd. Non essayé en TCP.
 
