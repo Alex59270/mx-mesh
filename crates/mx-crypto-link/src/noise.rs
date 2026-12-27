@@ -19,7 +19,7 @@ pub trait Entropy {
     /// Remplit `dest` d'aléa cryptographique.
     ///
     /// L'hôte garantit que cet aléa ne se répète jamais, redémarrage compris : le lien ne peut
-    /// pas le vérifier, et une répétition annule la protection des sessions.
+    /// pas le vérifier, et une répétition annule la protection des sessions de lien.
     ///
     /// # Errors
     /// [`EntropyError`] si l'aléa n'est pas disponible.
@@ -30,8 +30,11 @@ pub trait Entropy {
 #[error("aléa indisponible")]
 pub struct EntropyError;
 
-/// Clé privée X25519 dédiée aux liens, effacée à la destruction. La copie de l'appelant ne
-/// l'est pas.
+/// Clé privée X25519 de longue durée, dédiée aux liens.
+///
+/// Cette valeur est effacée à la destruction, pas la copie de l'appelant ni celles que fait
+/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`] et chaque poignée de main laissent en
+/// mémoire une copie de cette clé.
 #[derive(Clone)]
 pub struct LinkKey(Zeroizing<[u8; 32]>);
 

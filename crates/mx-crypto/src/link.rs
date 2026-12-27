@@ -8,14 +8,12 @@ use crate::unit::{KeyError, UsableKey};
 
 const LINK_KEY_CONTEXT: &[u8; 17] = b"mx/v1/link-x25519";
 
-/// Taille d'une attestation de clé de lien.
 pub const LINK_ATTESTATION_LEN: usize = 96;
 
 /// Clé publique X25519 dédiée au chiffrement d'un lien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkPublicKey(pub [u8; 32]);
 
-/// Refus d'une attestation de clé de lien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum LinkAttestationError {

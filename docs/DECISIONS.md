@@ -5626,8 +5626,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     données associées, alors que le transport Noise standard les laisse vides ;
   - **attestation** : clé Ed25519 (32 o) puis signature (64 o) de `"mx/v1/link-x25519" ‖ clé X25519
     (32 o)`. La clé doit être celle du voisin configuré ;
-  - **prologue** : `"mx/v1/link-noise" ‖ NodeId de l'initiateur ‖ NodeId du répondeur` : une session
-    ne vaut que pour ces deux nœuds, sans octet de plus sur le lien ;
+  - **prologue** : `"mx/v1/link-noise" ‖ NodeId de l'initiateur ‖ NodeId du répondeur` : une
+    session de lien ne vaut que pour ces deux nœuds, sans octet de plus sur le lien ;
   - **départ simultané** : si notre premier message attend sa réponse, la demande du plus petit
     `NodeId` l'emporte. Sinon, une demande nouvelle remplace la poignée en attente, une fois
     celle-ci assez ancienne. Une demande identique reçoit la même réponse. Toute poignée inachevée
@@ -5635,11 +5635,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **ouverture** : `LinkUp` seulement quand le voisin a prouvé qu'il a les clés. Le répondeur ouvre
     au troisième message valide et répond par une trame de données vide ; l'initiateur ouvre à la
     première trame authentifiée. Une trame vide n'est jamais remise au moteur.
+- **Réglages** : hors format, propres à chaque nœud, modifiables après des essais radio. Renvoi
+  après 500 ms, doublé jusqu'à 30 s ; abandon après 8 envois ; remplacement d'une demande en attente
+  après 2 s ; pause de 30 s chez l'initiateur seul, après un message 2 refusé ; une confirmation
+  répétée au plus toutes les 500 ms.
 - **Alternatives écartées** : type non authentifié (un futur type sous les mêmes clés pourrait être
   confondu) ; signature seule, 64 o (amende D-134, diagnostic moins clair) ; identités hors de la
   poignée de main ; rôles fixes (un nœud redémarré attendrait l'autre) ; `LinkUp` dès le dernier
   message envoyé (premières trames perdues s'il se perd).
 - **Conséquences** : l'attestation n'expire pas : une clé X25519 volée impose de révoquer
   l'identité. En `Noise_XX`, le répondeur envoie sa clé et son attestation avant d'avoir authentifié
-  l'initiateur. L'hôte fournit un aléa qui ne se répète jamais, redémarrage compris. `snow` n'efface
-  pas toutes ses clés de la mémoire.
+  l'initiateur. L'hôte fournit un aléa qui ne se répète jamais, redémarrage compris. `snow` 0.10.3
+  n'efface aucune des clés qu'il garde (clé X25519 de longue durée, clé éphémère, clé de chaînage,
+  clés de transport) : `NoiseIdentity::new` et chaque poignée de main laissent en mémoire une copie
+  de la clé X25519 de longue durée. La feature `zeroize` d'`aes-gcm` efface le programme de clés AES
+  et la clé GHASH reconstruits à chaque chiffrement ou déchiffrement, pas la clé de 32 o que `snow`
+  conserve.

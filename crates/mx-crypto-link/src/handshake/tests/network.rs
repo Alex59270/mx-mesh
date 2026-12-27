@@ -35,6 +35,10 @@ struct Network {
     sent: usize,
     delivered: usize,
     sessions: BTreeSet<[u8; 32]>,
+    /// Chaque nœud reçoit aussi, à intervalle régulier, une poignée de main dont l'attestation
+    /// est refusée au troisième message.
+    refused_exchanges: bool,
+    refusals: usize,
 }
 
 impl Network {
@@ -52,6 +56,8 @@ impl Network {
             sent: 0,
             delivered: 0,
             sessions: BTreeSet::new(),
+            refused_exchanges: false,
+            refusals: 0,
         }
     }
 
@@ -75,7 +81,31 @@ impl Network {
         }
     }
 
+    /// Les nœuds qui écartent la demande, la leur l'emportant ou la poignée en attente étant
+    /// récente, ne reçoivent pas de troisième message cette fois.
+    fn refused_exchange(&mut self, node: usize) {
+        let seeds = [SEED_A, SEED_B];
+        let mut other = side(seeds[1 - node], seeds[node]);
+        other.identity = faulty_identities(seeds[1 - node]).remove(0).0;
+        other.entropy.next = 0x90_u8.wrapping_add(u8::try_from(self.refusals % 64).unwrap());
+        let now = Millis(self.now);
+        let request = sent(other.poll(now).unwrap());
+        let Ok(answer) = self.nodes[node].receive(now, &request) else {
+            return;
+        };
+        let third = sent(other.receive(now, &sent(answer)).unwrap());
+        assert!(matches!(
+            self.nodes[node].receive(now, &third),
+            Err(HandshakeError::Attestation(_))
+        ));
+        self.refusals += 1;
+    }
+
     fn tick(&mut self, lost: &mut impl FnMut(usize) -> bool) {
+        if self.refused_exchanges && self.now % 5_000 == 0 {
+            self.refused_exchange(0);
+            self.refused_exchange(1);
+        }
         for (to, wire) in core::mem::take(&mut self.in_flight) {
             self.delivered += 1;
             self.awake[to] = true;
@@ -190,6 +220,16 @@ fn thirty_seeds_at_thirty_percent_loss_end_in_a_common_session() {
             // La perte dure : la session commune doit venir et rester malgré elle.
             network.settle(&mut lost);
         }
+    }
+}
+
+#[test]
+fn third_messages_refused_at_regular_intervals_leave_a_common_session() {
+    for start in STARTS {
+        let mut network = Network::new(start);
+        network.refused_exchanges = true;
+        network.settle(&mut |_| false);
+        assert!(network.refusals > 10, "{start:?} : {}", network.refusals);
     }
 }
 

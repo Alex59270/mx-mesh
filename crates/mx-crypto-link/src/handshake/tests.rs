@@ -377,8 +377,8 @@ fn an_initiator_with_a_refused_attestation_opens_nothing_then_a_true_one_succeed
             b.receive(Millis(11), &message3),
             Err(HandshakeError::Unexpected)
         );
-        assert_eq!(b.poll(Millis(30_009)).unwrap(), Vec::new());
-        assert_eq!(sent(b.poll(Millis(30_010)).unwrap())[0], 1);
+        // Aucune attente après un troisième message refusé.
+        assert_eq!(sent(b.poll(Millis(11)).unwrap())[0], 1);
 
         let mut a = side(SEED_A, SEED_B);
         let mut b = side(SEED_B, SEED_A);
