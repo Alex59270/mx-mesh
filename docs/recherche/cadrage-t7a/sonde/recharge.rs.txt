@@ -1,0 +1,11 @@
+use mx_core::*; use mx_crypto::*; use mx_ports::*; use mx_store_mem::MemStore; use std::time::Instant;
+fn rss()->usize{std::fs::read_to_string("/proc/self/statm").unwrap().split(' ').nth(1).unwrap().parse::<usize>().unwrap()*4096}
+fn main(){ let n:u64=std::env::args().nth(1).unwrap().parse().unwrap(); let s=Ed25519Signer::from_seed([7;32]);
+ let mut heads:Vec<Vec<OpId>>=vec![vec![];1000]; let mut raw=Vec::new();
+ for i in 0..n { let e=(i%1000) as usize; let op=Operation::new(format!("/t1/c42/state/track/{e:04}").parse().unwrap(),heads[e].clone(),Hlc::from_raw((1_767_225_600_000u64+i)<<16),s.public_key(),Priority::Routine,mx_crdt::Mutation::Set(vec![(i%251) as u8;32]).encode().unwrap()).unwrap();
+  heads[e]=vec![op_id(&op)]; raw.push(seal(&op,&s).unwrap().encode()); }
+ let disk:usize=raw.iter().map(Vec::len).sum();
+ let t=Instant::now(); let envs:Vec<Envelope>=raw.iter().map(|b|Envelope::decode(b).unwrap()).collect(); let dec=t.elapsed();
+ let ops:Vec<VerifiedOp>; let t=Instant::now(); ops=envs.into_iter().map(|e|open(e).unwrap()).collect(); let ver=t.elapsed();
+ let r0=rss(); let t=Instant::now(); let mut st=MemStore::new(); for o in &ops { st.insert(o.clone()).unwrap(); } let ins=t.elapsed(); let r1=rss();
+ println!("{n} op : disque {} o/op ; décodage {:?} ; vérification {:?} ; insertion {:?} ; RAM {} o/op", disk as u64/n,dec,ver,ins,(r1-r0) as u64/n); }

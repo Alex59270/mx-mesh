@@ -278,6 +278,12 @@ plus renvoyée (réponse à une demande de parents ou de noms). Les opérations 
 d'insérer ; un nœud feuille ne relaie rien (D-028, D-138, D-165, D-195).
 _À éviter_ : liste noire
 
+**Relais `Flash`** :
+Réglage par lien, coupé par défaut : une opération `Flash` hors `_mx`, reçue d'un autre lien et
+nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table ni choix de chemin
+(D-053, D-195).
+_À éviter_ : routage, inondation
+
 **Profil de classe 0** (`EngineConfig::class_0()`) :
 Réglages du moteur d'un nœud de classe matérielle 0 (microcontrôleur) : tampons réduits, peu
 de relances, vérifications par `Tick` et résolutions plafonnées. Les valeurs sont dans
@@ -730,7 +736,8 @@ gardien peut la rendre de nouveau non sécurisée. Seule une opération `state` 
 _À éviter_ : répliquée, persistée, validée
 
 **Quota** :
-Limite de stockage local d'un nœud ; la purge le fait respecter (D-054, tranche 7).
+Limite de stockage local d'un nœud ; la purge le fait respecter (D-054). Prévu avec elle après le
+MVP (D-221).
 
 **Purge** :
 Suppression locale d'opérations pour tenir un quota : d'abord les `obs` périmées, puis les
@@ -738,7 +745,7 @@ Suppression locale d'opérations pour tenir un quota : d'abord les `obs` périm�
 _À éviter_ : élagage, compaction, garbage collection, nettoyage
 
 **Horizon de purge** :
-Borne, fixée par le PRD de la tranche 7, en deçà de laquelle la réconciliation ne redemande
+Borne, à fixer avec la purge après le MVP (D-221), en deçà de laquelle la réconciliation ne redemande
 pas les opérations purgées (D-054).
 _À éviter_ : horizon seul (ambigu avec l'horizon de révocation)
 
@@ -943,9 +950,9 @@ Binaire construit sur la façade et un transport réel, qui joue un nœud dans l
 
 **Console d'observation** :
 Outil de développement local hors cœur (`tools/mx-console/`, workspace Cargo séparé, écoute
-`127.0.0.1`) qui visualise les traces d'observation, pilote interactivement `mx-sim` (Phase 1,
-T6) puis le banc Docker (Phase 2, T9a) et exporte les sessions en scénarios TOML rejouables
-(`#144`, D-136).
+`127.0.0.1`) qui visualise les traces d'observation. Cible de `#144` (D-136), pas encore livrée :
+piloter interactivement `mx-sim` (Phase 1, T6) puis le banc Docker (Phase 2, T9a) et exporter les
+sessions en scénarios TOML rejouables.
 _À éviter_ : dashboard, interface de contrôle
 
 **Trace d'observation** :

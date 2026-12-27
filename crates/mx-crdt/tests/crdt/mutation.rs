@@ -284,3 +284,16 @@ fn only_a_prefix_of_the_type_segment_makes_a_map() {
         Ok(())
     );
 }
+
+/// Une mutation est un tableau à un niveau : une valeur emboîtée en ouvre un second.
+#[test]
+fn a_mutation_is_one_level_deep() {
+    assert_eq!(
+        Mutation::decode(&[0x82, 0x00, 0x41, 0x07]),
+        Ok(Mutation::Set(vec![7]))
+    );
+    assert_eq!(
+        Mutation::decode(&[0x82, 0x00, 0x81, 0x07]),
+        Err(MutationError::Codec(mx_core::CodecError::TooDeep))
+    );
+}

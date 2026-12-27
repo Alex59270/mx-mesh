@@ -449,7 +449,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-025 : `VerifiedOp` construit par un constructeur explicite et surveillé
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans question)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08 ; questions/01, tranché sans
+  question) ; complétée par D-217
 - **Contexte** : seul `VerifiedOp` entre dans le `Store` (P-6). `mx-core` ne peut pas
   dépendre de `mx-crypto` (cycle) : il ne peut pas réserver la construction à la
   vérification par la visibilité Rust.
@@ -1152,7 +1153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184, D-188 et D-193
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193 et D-225
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -1268,7 +1269,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (questions/04, Q5, avec les points 1 à 3 comme recommandés ; la part
   prévue en « tranche 12 » va en tranche 7, D-052) ; amendée par D-133 (`ScoredPolicy` en T11) ;
-  complétée par D-152, D-159 et D-164
+  complétée par D-152, D-159 et D-164 ; amendée par D-221
 - **Contexte** : le brief demande un facteur k par classe, un score des gardiens, des
   accusés de garde, l'état « sécurisé », des quotas et une purge, et le test « perte
   définitive d'un nœud terrain après écriture → aucun `state` perdu ». Le dépôt n'a qu'une
@@ -2795,7 +2796,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-129 : 1ʳᵉ revue d'architecture post-T3 : maintien de D-017 et 6 approfondissements pré-T4
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, D-052) ; maintient D-017, amende
-  D-029, D-031, D-043, complète D-002, D-012, D-035, D-081 et D-085
+  D-029, D-031, D-043, complète D-002, D-012, D-035, D-081 et D-085 ; précisée par
+  D-214
 - **Contexte** : à l'issue des 3 premières tranches réalisées (D-052), la revue d'architecture a
   examiné les 8 crates implémentés (`mx-core` à `mx-sim`), le découpage de `mx-core` (mandat
   D-017), les limites L-14 et L-15 et le recul de débit `state` en lot de 50 relevé en fin de
@@ -3104,7 +3106,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-140 : preuves et mesures de la tranche 4
 
 - **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complète D-060 et D-131 ; complétée
-  par D-151
+  par D-151 ; amendée par D-221
 - **Contexte** : le plan de la tranche 4 ne mesure que la taille d'un delta comparée à l'état
   complet (1 000 entités) et le profil cible contraint. R-10 et L-5 (croissance de `state`)
   sont « à traiter en tranche 4 ». `MemStore::heads` parcourt tout l'historique d'une entité à
@@ -3422,7 +3424,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrages A4, A5 et A6 revus après
   relecture) ; complète D-026, D-028, D-051, D-130, D-133, D-134 et D-147 ; précisée par D-176
-  et D-196
+  et D-196 ; amendée par D-221
 - **Contexte** : trois pistes techniques issues de la veille (`notes/N1`, `notes/N3`, `notes/N4`)
   doivent nourrir les cadrages T5, T7a–T9a et T8 sans figer prématurément de signatures de ports
   (D-051) ni introduire de régression de convergence ou de vocabulaire (`GLOSSARY.md`).
@@ -3533,7 +3535,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-157 : chiffrement au repos : responsabilité de l'hôte, risque accepté en v1
 
 - **Statut** : acceptée (2026-12-18, choix de l'utilisateur, `#273`) ; complète D-093 ; complétée
-  par D-179
+  par D-179 et D-217
 - **Contexte** : le modèle de menaces inclut explicitement la capture physique de nœuds
   (`docs/ARCHITECTURE.md` §2, `docs/SECURITE.md` M-2, M-3 et M-10, `docs/LIMITES.md` §L-3, D-026,
   D-027 et D-093). Aucune décision ne couvrait le chiffrement au repos du journal `redb` : D-093
@@ -4160,7 +4162,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; amende D-130 ; complète D-143, D-147, D-157, D-158 et D-166 ;
-  amendée par D-201
+  amendée par D-201 et D-224 ;
+  précisée par D-217
 - **Contexte** : le 2026-12-22, trois entretiens civils distincts ont été menés et consignés dans
   `docs/recherche/p19-kit-2026-12-19/` (`entretien-01-drones-autonomes.md`, Fort / Intégrable ;
   `entretien-02-moyens-essai-drones.md`, Moyen / Intégrable sous réserve MTU LoRa ;
@@ -4258,7 +4261,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; complète D-051 et D-171 ; précise D-056 et D-066 ; précisée par D-183 ;
-  complétée par D-195 ; amendée par D-203
+  complétée par D-195 ; amendée par D-203 ; précisée par D-214
 - **Contexte** : `mx_ports::SyncKey` ne porte pas la priorité, `Store` n'expose pas de digest de
   plage (un répondeur stateless qui scanne `sync_keys` coûterait O(N) par message, créant un
   vecteur DoS CPU et faussant la grille 1M), `Outgoing` n'a pas de variante de synchronisation, et
@@ -4865,7 +4868,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; précisée
-  par D-207
+  par D-207 ; amendée par D-208
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
   l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
@@ -5185,7 +5188,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-204 : accusés de garde regroupés, attente et garde plus robustes, `mx-sched` sur preuve
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180
+  l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180 ; amendée par D-223
 - **Contexte** : un accusé de garde part dès sa première opération, donc rarement groupé : 13,2 %
   des octets émis en médiane, 15,7 % au plus, sur S2 avec garde (`#429`). À 9,6 kbit/s, une trame
   de 200 o prend environ 167 ms : une fenêtre de 50 à 150 ms ne regrouperait presque rien.
@@ -5278,11 +5281,36 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : un dépassement se voit (avertissement et résumé du job) sans arrêter la CI.
   Changer de version de `rustc` suit `docs/agents/rust.md` §6.
 
+## D-208 : données par lien du moteur en tables triées
+
+- **Statut** : proposée (2026-12-26, `#503`) ; amende D-194
+- **Contexte** : avec `#404` et `#455` réunies, la marge sous les 450 Ko de D-194 tombe à environ
+  1,1 Ko (émulateur, signature calculée). Chaque `BTreeMap<LinkId, _>` de `mx-engine` instancie
+  son propre code d'arbre. D-194 avait écarté les « tables plates hybrides », un lot plus large
+  (environ 600 lignes), gardé en réserve.
+- **Décision** : 16 tables indexées par lien de `mx-engine` sont des `LinkTable`, un tableau trié
+  par `LinkId` interne au crate, parcouru dans le même ordre qu'une `BTreeMap`. `peers` reste une
+  `BTreeMap` : non purgée à `LinkDown`, elle demanderait un bloc contigu qui grandit avec les
+  `LinkId` vus. `Engine::dispatch` porte `#[inline(never)]` : sans lui, le pic de pile du prototype
+  montait de 2 744 o. Les autres tables du moteur et des autres crates restent des arbres.
+- **Mesures** (émulateur, `12×20`, `docs/RESULTATS.md`, `#503`, commit `5fc360b`) : Flash hors
+  corpus avec signature calculée 446 280 → 407 944 o (−38 336) ; pic de pile 20 060 → 20 020 o ;
+  pic de tas et plus grand bloc demandé (2 696 o) inchangés ; instructions d'admission et du pire
+  `Tick` à moins de 0,1 %.
+- **Alternatives écartées** : retirer `ed25519/fast` (signer coûte plus cher et la pile monte,
+  D-194) ; convertir aussi les autres tables (certaines grandissent avec le journal, à décider table
+  par table) ; une seule table `LinkId → état` (refonte plus large, gain non mesuré) ; convertir
+  aussi `peers` (rend environ 1 Ko de plus, au prix du bloc contigu).
+- **Conséquences** : chacune des 16 tables tient en un bloc contigu, qui grandit avec le nombre de
+  liens et ne rétrécit pas ; sur PC, à 256 liens le plus grand bloc passe de 2 000 à 34 816 o.
+  `peers` n'est toujours ni purgée ni bornée : elle grandit comme avant, sans grand bloc contigu.
+  Un échec d'allocation arrête toujours le nœud, comme avant.
+
 ## D-209 : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite
 
 - **Statut** : acceptée pour l'ordre des cibles (2026-12-26 : proposition de la session de
-  direction, acceptée par l'utilisateur) ; complète D-131. Les profils et le point d'entrée unique
-  restent proposés.
+  direction, acceptée par l'utilisateur) ; complète D-131 ; complétée par D-224.
+  Les profils et le point d'entrée unique restent proposés.
 - **Contexte** : D-131 définit les classes matérielles sans dire laquelle passe d'abord. Un petit
   microcontrôleur (nRF52840) garde environ 240 opérations en mémoire (émulateur, journal en RAM,
   `docs/RESULTATS.md`, « Tranche 6 : profil classe 0 ») : capteur ou balise, pas relais. Un drone
@@ -5395,3 +5423,190 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : une sauvegarde restaurée fait reculer l'époque : l'hôte change de PSK avant
   de rouvrir. La diffusion n'a pas de destinataire à authentifier : ce mode la refuse.
   `external` et AEAD-PSK refusent tous deux un budget sous 200 o (D-198).
+
+## D-214 : journal persistant : index en mémoire, rechargé au démarrage
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; précise
+  D-129 et D-181
+- **Contexte** : D-181 prévoit que `mx-store-redb` fournisse lui-même les requêtes d'index. Des
+  index sur disque multiplient les écritures. Mesuré sur PC : 100 000 opérations `state` occupent
+  85 Mo de mémoire et se rechargent en 0,6 s sans revérifier les signatures
+  (`docs/recherche/cadrage-t7a/README.md`).
+- **Décision** : le journal est sur disque ; l'index reste en mémoire et se recharge au démarrage.
+- **Alternative écartée** : un index sur disque (permet de dépasser la mémoire de la machine, mais
+  plus long à écrire, avec plus d'écritures sur la carte SD).
+- **Conséquences** : la mémoire et la durée du démarrage grandissent avec le journal ; durée non
+  mesurée sur Raspberry Pi.
+
+## D-215 : au redémarrage, le nœud réaffiche tout à l'hôte
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur)
+- **Contexte** : après un redémarrage, le moteur ne rend rien à l'hôte avant une nouvelle écriture
+  ou une trame reçue, même si le journal est conservé.
+- **Décision** : au redémarrage, le moteur republie chaque valeur connue par `Action::Publish`,
+  avec sa date d'origine.
+- **Alternatives écartées** : attendre que l'hôte demande l'état (une fonction de plus, que chaque
+  hôte devrait penser à appeler) ; ne montrer que les nouveautés (un nœud isolé resterait aveugle
+  alors qu'il a l'information).
+- **Conséquences** : une rafale de `Publish` au démarrage, proportionnelle au nombre d'entités ;
+  l'hôte traite déjà `Publish` comme idempotente (`docs/INTEGRATION.md`).
+
+## D-216 : journal abîmé : refus de démarrer, remise à zéro sur ordre explicite
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complétée
+  par D-222
+- **Contexte** : repartir d'un journal vide fait oublier les révocations reçues : un nœud révoqué
+  pourrait être de nouveau accepté.
+- **Décision** :
+  - un nœud dont le journal est abîmé refuse de démarrer, avec un message clair, et garde le
+    fichier ;
+  - sur ordre explicite, il repart de zéro en récupérant les opérations `_mx` dont la signature se
+    vérifie.
+- **Alternatives écartées** : repartir de zéro automatiquement (révocations oubliées en silence) ;
+  démarrer en écoute seule (un mode de plus à écrire et à tester).
+- **Conséquences** : un nœud au journal abîmé reste hors service jusqu'à une intervention ; une
+  opération `_mx` illisible n'est pas récupérée.
+
+## D-217 : relecture du journal : signatures revérifiées pour les seules opérations `_mx`
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; précise
+  D-179 ; complète D-025 et D-157
+- **Contexte** : D-179 place le `Store` local dans la frontière de confiance, avec une somme de
+  contrôle. Mais au démarrage le registre se rebâtit depuis le journal : qui peut écrire le fichier
+  sans détenir de clé pourrait y inscrire un faux enrôlement.
+- **Décision** : à la relecture, les signatures des seules opérations `_mx` (enrôlements,
+  révocations, droits) sont revérifiées. Toutes les opérations ont une somme de contrôle.
+- **Alternatives écartées** : ne rien revérifier (un faux enrôlement passerait) ; tout revérifier
+  (environ 8 s pour 100 000 opérations sur PC, à chaque démarrage).
+- **Conséquences** : `mx-store-redb` rejoint les appelants autorisés de
+  `VerifiedOp::assume_verified` (D-025), pour les opérations hors `_mx`. Une fausse valeur écrite
+  dans le fichier s'affiche sur ce nœud ; ses pairs la rejettent. Ni une opération supprimée ni un
+  fichier remplacé par une ancienne copie ne sont détectés.
+
+## D-218 : registre impossible à rebâtir : refus de démarrer, sauf promotion
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur)
+- **Contexte** : la façade refuse déjà de démarrer si une opération `_mx` du journal est refusée,
+  sans nommer l'opération. Un journal sain peut être refusé : ajouter à l'ancre une clé déjà enrôlée
+  invalide son ancien enrôlement (lu dans le code, pas encore testé).
+- **Décision** :
+  - le nœud refuse de démarrer et nomme l'opération fautive ;
+  - seule exception : l'ancien enrôlement et les anciens droits d'une clé devenue clé
+    d'administration sont ignorés, avec un signalement.
+- **Alternatives écartées** : refuser aussi après une promotion (nœud bloqué par un changement
+  légitime) ; ignorer toute opération refusée (une révocation pourrait être perdue).
+- **Conséquences** : hors promotion, le nœud reste arrêté jusqu'à une intervention.
+
+## D-219 : clé retirée de l'ancre : démarrer et lister les révocations perdues
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur)
+- **Contexte** : au redémarrage, les révocations signées par une clé retirée de l'ancre ne comptent
+  plus, sans aucun signal. Ses enrôlements tombent aussi : le risque porte sur les clés qu'elle
+  avait révoquées et qu'une autre clé d'administration avait enrôlées.
+- **Décision** : le nœud démarre et liste les clés dont la révocation ne compte plus.
+- **Alternatives écartées** : refuser de démarrer (chaque retrait peut arrêter les nœuds) ; garder
+  ces révocations (une clé d'administration volée garderait son pouvoir de révoquer).
+- **Conséquences** : une telle clé peut être acceptée jusqu'à ce qu'une clé d'administration
+  restante la révoque de nouveau.
+
+## D-220 : écriture impossible sur le disque : le nœud s'arrête
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur)
+- **Contexte** : disque plein ou carte SD morte. Quand l'écriture échoue, l'état en mémoire peut
+  déjà être en avance sur le disque : cesser d'écrire ne suffit pas.
+- **Décision** : rien de ce qui n'a pas pu être écrit n'est envoyé ni confirmé ; le nœud s'arrête
+  avec un message clair.
+- **Alternatives écartées** : continuer les seules `obs` (un mode de plus dans le moteur) ;
+  continuer en mémoire avec une alerte (tout ce qui suit serait perdu à la coupure suivante, y
+  compris une révocation).
+- **Conséquences** : le nœud ne montre et ne relaie plus rien, `obs` comprises, tant que le support
+  n'est pas réparé.
+
+## D-221 : MVP livré sans purge, taille du journal visible
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; amende
+  D-054, D-140 et D-153
+- **Contexte** : D-054, D-140 et D-153 plaçaient la purge en tranche 7. Les `obs` ne s'accumulent
+  pas (D-007) ; les `state`, si : 20 nœuds écrivant un `state` par minute demandent environ 25 Mo de
+  mémoire par jour, 850 Mo après 35 jours (calculé).
+- **Décision** : la tranche 7a livre sans purge ; la taille du journal figure dans les métriques,
+  sans nouveau blocage. La purge est notée pour après le MVP.
+- **Alternative écartée** : la purge dans T7a (il faut d'abord décider qui déclare un nœud mort et
+  que faire d'une opération tardive, L-5).
+- **Conséquences** : un nœud bavard finit par manquer de mémoire après plusieurs semaines ; L-5
+  reste ouverte. Les quotas de D-054, que la purge fait respecter, attendent avec elle.
+
+## D-222 : après une remise à zéro : tout est permis, avec un avertissement
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
+  D-216
+- **Contexte** : après l'ordre explicite de D-216, certaines révocations peuvent être
+  irrécupérables. Un nœud qui écrit un `state` avant d'avoir rattrapé un voisin peut aussi
+  déclencher à tort `Action::Equivocation` chez ses pairs (déduit du code, pas encore testé) ;
+  cette alerte ne bannit personne (D-177).
+- **Décision** : le nœud repart aussitôt, sans restriction. Il avertit de joindre un voisin avant
+  d'écrire et donne le nombre d'opérations `_mx` récupérées.
+- **Alternatives écartées** : interdire les `state` avant un premier rattrapage (un nœud isolé ne
+  pourrait plus écrire) ; changer de clé (il faudrait joindre un administrateur).
+- **Conséquences** : une fausse alerte reste possible ; une clé dont la révocation est illisible
+  peut être acceptée jusqu'au rattrapage.
+
+## D-223 : persistance de la garde et `#437` reportées après le MVP
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; amende
+  D-204
+- **Contexte** : le nœud assemblé par la façade ne demande aucune garde (`k = 0`). D-204 plaçait
+  `#437` (L-30) avant T7a ; sa mesure est faite (`docs/recherche/cadrage-t7a/README.md`).
+- **Décision** :
+  - la persistance de la garde est reportée après le MVP, et la documentation dit qu'un redémarrage
+    l'oublie ;
+  - `#437` se traite avant d'enregistrer la garde sur disque, et non plus avant T7a.
+- **Alternatives écartées** : persister dès maintenant les accusés (un travail que le nœud livré
+  n'utilise pas) ; persister une simple marque « sécurisée » (fausse si un gardien est révoqué
+  ensuite) ; garder `#437` avant T7a.
+- **Conséquences** : un hôte qui active la garde perd l'état « sécurisée » au redémarrage ; les
+  opérations restent dans le journal et se propagent par la réconciliation. L-30 reste ouverte.
+
+## D-224 : stockage Flash de la classe 0 (`#342`) hors de T7a
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; amende
+  D-179 ; complète D-209
+- **Contexte** : D-179 rattachait `#342` à T7a ; D-209 place Linux avant les microcontrôleurs.
+- **Décision** : `#342` sort de T7a et se fait après le MVP, avant `#283`.
+- **Alternative écartée** : garder `#342` dans T7a (deux stockages différents dans une même
+  tranche).
+- **Conséquences** : T7a est terminée quand un nœud Linux retrouve son état ; un nœud de classe 0
+  perd encore son journal au redémarrage.
+
+## D-225 : `state` et `_mx` durables avant tout envoi, `obs` validées au plus tard à 30 s
+
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
+  D-051
+- **Contexte** : une validation par opération écrit environ 33 Ko sur disque pour 214 o utiles et
+  sature vers 330 op/s. Une étude jetable a comparé regroupement fixe, naturel et adaptatif avec
+  `redb` 5.0.1. À l'usage plausible (2 `obs` et 0,33 `state` par seconde), la règle retenue écrit
+  4,9 Ko par opération au lieu de 32,8, avec un délai p99 mesuré à 7,2 ms pour un `state` (horloge
+  virtuelle ; jusqu'à 22 ms en temps réel).
+- **Décision** :
+  - une opération `state` ou `_mx` est durable avant tout envoi ou accusé ;
+  - une validation au plus par tour de boucle, déclenchée par les seuls `state` et `_mx` ;
+  - les `obs` partent avec la validation suivante, au plus tard à 30 s ;
+  - ni curseur, ni délai adaptatif ;
+  - le port `Store` gagne de quoi demander cette validation (D-051), sans effet pour le journal en
+    mémoire ; la signature se fixe à l'implémentation.
+- **Alternatives écartées** : une validation par opération (usure et débit) ; des lots à délai fixe
+  de 50 ms ou 1 s (plus de délai pour un `state`, et plus d'écriture à l'usage plausible) ; un délai
+  adaptatif (aucun gain à l'usage plausible) ; `obs` au plus tard à 5 s (18 % d'écriture en plus).
+- **Conséquences** :
+  - une coupure perd au plus 30 s d'`obs` du journal local, dont certaines déjà envoyées, et les
+    opérations reçues mais pas encore validées, jamais accusées ;
+  - sans aucun `state`, les `obs` s'accumulent : 12 000 en une validation à 1 000 op/s dans l'étude.
+    L'étude n'a pas modélisé l'écrasement des `obs` par entité (D-007), qui doit réduire ces lots :
+    à vérifier par un test dans le ticket de la validation groupée ;
+  - à débit soutenu de `state`, le regroupement naturel ménage peu le disque (31 Ko par opération à
+    100 op/s). Piste notée pour après le MVP : une attente constante de 10 ms, non mesurée avec
+    cette règle.
+- **Limites de l'étude** : un seul SSD, ni carte SD ni Raspberry Pi ; aucune coupure de courant
+  testée, la garantie vient du contrat de `redb` ; `obs` gardées en mémoire, et non écrites en
+  `Durability::None` ; horloge virtuelle, donc des p99 optimistes de 5 à 15 ms à faible débit ; ni
+  moteur, ni signature, ni réseau ; `_mx` supposé traité comme `state`.
