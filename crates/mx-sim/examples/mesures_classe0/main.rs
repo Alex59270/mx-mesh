@@ -240,8 +240,10 @@ mod tests {
 
     #[test]
     fn without_a_cap_no_tick_is_needed() {
-        let (_, ticks, _, _) =
-            admission_once(&scenario::baseline_config(), work(4, 8, Order::RoundRobin, 1));
+        let (_, ticks, _, _) = admission_once(
+            &scenario::baseline_config(),
+            work(4, 8, Order::RoundRobin, 1),
+        );
         assert!(ticks.is_empty());
     }
 }
