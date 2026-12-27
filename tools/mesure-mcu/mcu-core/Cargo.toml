@@ -16,6 +16,8 @@ garde = ["dep:mx-crdt"]
 cle = []
 # Remplace la passe classe 0 par les trames les plus imbriquées, pile mesurée une à une (#455).
 profondeur = []
+# Lie la vraie signature Ed25519 au lieu du signataire factice, pour mesurer la taille.
+signature = []
 
 [dependencies]
 mx-core = { path = "../../../crates/mx-core", default-features = false }

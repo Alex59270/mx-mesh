@@ -39,21 +39,62 @@ fn scope_output(stdin: &str) -> String {
     String::from_utf8(output.stdout).expect("UTF-8")
 }
 
+fn flag(text: &str, name: &str) -> bool {
+    let wanted = format!("{name}=");
+    let line = text
+        .lines()
+        .find(|line| line.starts_with(&wanted))
+        .unwrap_or_else(|| panic!("{name} absent de {text:?}"));
+    match &line[wanted.len()..] {
+        "true" => true,
+        "false" => false,
+        other => panic!("{name} : {other}"),
+    }
+}
+
 fn scope(paths: &[&str]) -> (bool, bool) {
     let text = scope_output(&paths.join("\n"));
-    let flag = |name: &str| {
-        let wanted = format!("{name}=");
-        let line = text
-            .lines()
-            .find(|line| line.starts_with(&wanted))
-            .unwrap_or_else(|| panic!("{name} absent de {text:?}"));
-        match &line[wanted.len()..] {
-            "true" => true,
-            "false" => false,
-            other => panic!("{name} : {other}"),
-        }
-    };
-    (flag("rust"), flag("docs_only"))
+    (flag(&text, "rust"), flag(&text, "docs_only"))
+}
+
+fn zenoh_scope(paths: &[&str]) -> bool {
+    flag(&scope_output(&paths.join("\n")), "zenoh")
+}
+
+#[test]
+fn zenoh_job_scope_covers_the_crate_its_dependencies_the_lockfile_and_the_ci() {
+    for path in [
+        "crates/mx-transport-zenoh/src/lib.rs",
+        "crates/mx-transport-zenoh/Cargo.toml",
+        "crates/mx-ports/src/lib.rs",
+        "crates/mx-core/src/value.rs",
+        "Cargo.lock",
+        ".github/workflows/ci.yml",
+        "scripts/ci.sh",
+        "scripts/ci-scope.sh",
+        "scripts/ci-zenoh.sh",
+    ] {
+        assert!(zenoh_scope(&[path]), "{path}");
+        assert!(zenoh_scope(&[path, "docs/PLAN.md"]), "{path} en premier");
+        assert!(zenoh_scope(&["docs/PLAN.md", path]), "{path} en dernier");
+    }
+}
+
+#[test]
+fn zenoh_job_scope_ignores_every_other_path() {
+    for path in [
+        "crates/mx-engine/src/lib.rs",
+        "crates/mx-crypto/Cargo.toml",
+        "crates/mx-transport-sim/src/lib.rs",
+        "xtask/src/rules.rs",
+        "fuzz/Cargo.lock",
+        "tools/mx-console/Cargo.lock",
+        "docs/PLAN.md",
+        "scripts/attendre-ci.sh",
+        ".github/workflows/code-review.yml",
+    ] {
+        assert!(!zenoh_scope(&[path]), "{path}");
+    }
 }
 
 #[test]
@@ -113,6 +154,26 @@ fn documents_read_by_tests_are_code() {
 }
 
 #[test]
+fn a_change_to_the_console_page_alone_runs_its_check() {
+    for path in [
+        "tools/mx-console/web/page.js",
+        "tools/mx-console/web/style.css",
+    ] {
+        assert_eq!(scope(&[path]), (true, false), "{path}");
+    }
+    assert_eq!(scope(&["tools/mx-console/README.md"]), (false, true));
+    let body = job(&read(".github/workflows/ci.yml"), "mx-console-check");
+    for line in [
+        "needs: scope",
+        "if: github.event_name == 'pull_request' && needs.scope.outputs.rust == 'true'",
+        "- run: cargo clippy --manifest-path tools/mx-console/Cargo.toml --all-targets --locked -- -D warnings",
+        "- run: cargo test --manifest-path tools/mx-console/Cargo.toml --locked",
+    ] {
+        assert!(has_line(&body, line), "{line}");
+    }
+}
+
+#[test]
 fn no_changed_file_is_the_safe_default() {
     for input in ["", "\n"] {
         let text = scope_output(input);
@@ -121,6 +182,7 @@ fn no_changed_file_is_the_safe_default() {
             text.lines().any(|line| line == "docs_only=false"),
             "{text:?}"
         );
+        assert!(text.lines().any(|line| line == "zenoh=true"), "{text:?}");
     }
 }
 
@@ -290,7 +352,7 @@ fn rust_cache_is_pinned_to_a_commit_and_present_where_it_compiles() {
     for (file, cached) in [
         (
             ".github/workflows/ci.yml",
-            &["check", "docs-check", "fuzz-build"][..],
+            &["check", "docs-check", "fuzz-build", "zenoh-check"][..],
         ),
         (".github/workflows/code-review.yml", &["verdict"]),
     ] {
@@ -423,6 +485,9 @@ fn local_ci_scripts_check_the_same_crates_and_locked_out_of_workspace_manifests(
     for command in [
         "cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked",
         "cargo test --manifest-path tools/mesure-alloc/Cargo.toml --locked",
+        "cargo fmt --manifest-path tools/mx-console/Cargo.toml --check",
+        "cargo clippy --manifest-path tools/mx-console/Cargo.toml --all-targets --locked -- -D warnings",
+        "cargo test --manifest-path tools/mx-console/Cargo.toml --locked",
         "cargo check --manifest-path fuzz/Cargo.toml --bins --locked",
     ] {
         for (script, commands) in [("scripts/ci.sh", &sh), ("scripts/ci.ps1", &ps1)] {
@@ -458,9 +523,9 @@ fn local_ci_scripts_run_every_test_with_or_without_nextest() {
     for script in ["scripts/ci.sh", "scripts/ci.ps1"] {
         let commands = ci_commands(script);
         for command in [
-            "cargo nextest run --workspace --all-features --no-fail-fast",
-            "cargo test --workspace --all-features --doc",
-            "cargo test --workspace --all-features",
+            "cargo nextest run --workspace --exclude mx-transport-zenoh --all-features --no-fail-fast",
+            "cargo test --workspace --exclude mx-transport-zenoh --all-features --doc",
+            "cargo test --workspace --exclude mx-transport-zenoh --all-features",
         ] {
             assert!(
                 commands.iter().any(|candidate| candidate == command),
@@ -470,4 +535,119 @@ fn local_ci_scripts_run_every_test_with_or_without_nextest() {
     }
     let text = read(".github/workflows/ci.yml");
     assert!(job(&text, "check").contains("tool: cargo-nextest@"));
+}
+
+#[test]
+fn zenoh_job_runs_on_every_push_and_on_pull_requests_in_its_scope() {
+    let text = read(".github/workflows/ci.yml");
+    assert!(has_line(
+        &job(&text, "scope"),
+        "zenoh: ${{ steps.scope.outputs.zenoh }}"
+    ));
+    let body = job(&text, "zenoh-check");
+    for line in [
+        "needs: scope",
+        "if: github.event_name == 'push' || needs.scope.outputs.zenoh == 'true'",
+        "- run: sh scripts/ci-zenoh.sh",
+        "shared-key: zenoh",
+    ] {
+        assert!(has_line(&body, line), "{line}");
+    }
+    assert!(!body.contains("continue-on-error"), "{body}");
+    assert!(!body.contains("|| true"), "{body}");
+}
+
+#[test]
+fn zenoh_script_runs_clippy_tests_and_documentation_of_the_crate() {
+    assert_eq!(
+        ci_commands("scripts/ci-zenoh.sh"),
+        [
+            "cargo clippy -p mx-transport-zenoh --all-targets --all-features -- -D warnings",
+            "cargo test -p mx-transport-zenoh --all-features",
+            "cargo doc -p mx-transport-zenoh --no-deps --all-features",
+        ]
+    );
+    let script = read("scripts/ci-zenoh.sh");
+    assert!(has_line(&script, "set -eu"));
+    assert!(has_line(&script, "export RUSTDOCFLAGS=\"-D warnings\""));
+}
+
+#[test]
+fn local_ci_scripts_cover_the_whole_workspace_except_the_zenoh_adapter() {
+    for script in ["scripts/ci.sh", "scripts/ci.ps1"] {
+        let commands = ci_commands(script);
+        let mut covered = Vec::new();
+        for command in commands.iter().filter(|c| c.contains(" --workspace")) {
+            assert_eq!(
+                command.matches("--exclude").count(),
+                1,
+                "{script} : {command}"
+            );
+            assert!(
+                command.contains(" --workspace --exclude mx-transport-zenoh "),
+                "{script} : {command}"
+            );
+            covered.push(command.split(' ').nth(1).expect("sous-commande"));
+        }
+        assert_eq!(
+            covered,
+            ["clippy", "nextest", "test", "test", "doc"],
+            "{script}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.contains("mx-transport-zenoh")
+                    && !c.contains("--exclude mx-transport-zenoh")),
+            "{script}"
+        );
+    }
+}
+
+/// `--exclude` n'empêche pas de compiler un crate dont un autre dépend.
+#[test]
+fn no_other_manifest_brings_the_zenoh_adapter_back_into_the_build() {
+    let mut manifests = vec![
+        repository().join("xtask/Cargo.toml"),
+        repository().join("fuzz/Cargo.toml"),
+    ];
+    for dir in ["crates", "tools"] {
+        for entry in fs::read_dir(repository().join(dir)).expect(dir).flatten() {
+            let manifest = entry.path().join("Cargo.toml");
+            if manifest.is_file() && entry.file_name() != "mx-transport-zenoh" {
+                manifests.push(manifest);
+            }
+        }
+    }
+    assert!(manifests.len() > 20, "{manifests:?}");
+    for manifest in manifests {
+        let text = fs::read_to_string(&manifest).expect("manifeste");
+        assert!(
+            !text
+                .lines()
+                .any(|line| !line.trim_start().starts_with('#') && line.contains("zenoh")),
+            "{}",
+            manifest.display()
+        );
+    }
+}
+
+#[test]
+fn mutation_and_the_other_ci_jobs_never_compile_the_zenoh_adapter() {
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .arg("mutated-packages")
+        .current_dir(repository())
+        .output()
+        .expect("xtask");
+    assert!(output.status.success());
+    let packages = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(packages.contains("mx-core"), "{packages}");
+    assert!(!packages.contains("zenoh"), "{packages}");
+    for file in [
+        ".github/workflows/ci.yml",
+        "scripts/mutants-diff.sh",
+        "scripts/mutants-full.sh",
+    ] {
+        assert!(!read(file).contains("--workspace"), "{file}");
+    }
 }

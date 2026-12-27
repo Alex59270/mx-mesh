@@ -185,7 +185,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-014 : toolchain Rust stable, cible MSVC sous Windows
 
-- **Statut** : acceptée (validation a posteriori, 2026-12-08)
+- **Statut** : acceptée (validation a posteriori, 2026-12-08) ; amendée par D-207
 - **Décision** : `rust-toolchain.toml` sur `stable`, avec `clippy` et `rustfmt`. Édition
   2021 et lints dans le `Cargo.toml` du workspace (`unsafe_code = "forbid"`).
 - **Alternative écartée** : la cible GNU sous Windows, moins standard et fragile avec les
@@ -2863,7 +2863,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-131 : quatre classes matérielles de nœuds et budgets moteurs bornés
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 3) ; complétée par D-140 et
-  D-158 ; amendée par D-202 ; précisée par D-142, D-165 et D-194
+  D-158 ; amendée par D-202 ; précisée par D-142, D-165 et D-194 ; complétée par D-209
 - **Contexte** : les mesures T1–T3 n'ont tourné que sur un PC x86_64 28 threads ; les bornes par
   défaut du moteur (`NameDictionary = 1 024`, `MAX_RESOLUTION_TRIES = 16`, aucun plafond de
   vérifications Ed25519 par `Tick`) bloqueraient un microcontrôleur (3–15 ms/vérif, 128–512 Ko
@@ -4863,8 +4863,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
 
-- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; amendée par
-  D-208
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; précisée
+  par D-207 ; amendée par D-208
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
   l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
@@ -5211,7 +5211,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-205 : Meshtastic, première cible radio : profils simulés, réglages conseillés et prototype USB
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-148 ; complète D-144, D-152 et D-182
+  l'utilisateur) ; amende D-148 ; complète D-144, D-152 et D-182 ; complétée par D-210
 - **Contexte** : les premiers essais réels se feront sur des ESP32 LoRa, au-dessus de Meshtastic
   (233 o de charge utile). Documentation consultée le 2026-12-26 (`meshtastic.org/docs`, « Radio
   Settings », « LoRa », « Mesh Algorithm ») : en `EU_868`, 10 % d'émission par heure glissante,
@@ -5234,6 +5234,48 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   Le chiffrement mx laisse environ 204 o en Noise ou AES-GCM, mais 191 o en XChaCha20, que D-198
   refuse (calculé sur D-134). Le quota est appliqué par Meshtastic : pas de *duty-cycle* dans le
   cœur (D-163).
+
+## D-206 : canal radio partagé simulé : tourniquet par nœud, sans diffusion
+
+- **Statut** : acceptée (2026-12-26, question remontée par `#484`, choix de l'utilisateur) ; sur le
+  canal de D-205 ; complétée par D-210
+- **Contexte** : D-201 et D-205 demandent un canal à l'alternat sans dire qui émet quand il se
+  libère. Une file unique dans l'ordre de soumission et une alternance par trame donnent des
+  instants d'émission, donc des pertes en rafales et des mesures, différents.
+- **Décision** :
+  - **tourniquet par nœud**, une trame à la fois, arbitré à la libération du canal, sans aléa.
+    Le suivant est le nœud d'indice le plus petit au-dessus du dernier à avoir émis, sinon le
+    plus petit ; au départ, le plus petit. Un nœud à plusieurs liens a un seul tour et émet sa
+    trame soumise en premier ;
+  - **pas de diffusion** : une même information envoyée sur trois liens occupe trois fois le
+    canal ;
+  - file, pertes et fenêtres restent propres à chaque sens de lien, et la durée suit le débit du
+    sens. Une trame perdue occupe le canal. Un sens sans débit est refusé sur un canal ;
+  - un lien coupé abandonne ses trames en attente ; celle à l'antenne occupe le canal jusqu'à sa
+    fin.
+- **Alternatives écartées** : tirage à graine entre les nœuds en attente (résultats plus
+  dispersés, un générateur de plus) ; file unique dans l'ordre de soumission (la rafale d'un nœud
+  retarde le `Flash` d'un autre) ; collisions CSMA ; diffusion radio, à étudier avec les profils
+  Meshtastic (`#485`).
+- **Conséquences** : les mesures sur canal partagé sont pessimistes pour un nœud à plusieurs
+  voisins. La charge concurrente (`cross_traffic`) n'est pas simulée sur un canal : elle y est
+  refusée.
+
+## D-207 : `rustc` fixé à 1.101.0 ; taille Flash de la classe 0 mesurée en CI, à titre informatif
+
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur, `#502`) ; précise D-194 ; amende D-014
+- **Contexte** : la taille du moteur dépend de la version de `rustc`. Sur `3a1b02b`, avec la vraie
+  signature (Windows), elle est de 446 864 o en 1.101 et 451 832 o en 1.100.
+- **Décision** :
+  - **`rustc` 1.101.0**, pour le dépôt (`rust-toolchain.toml`) et la CI ;
+  - **mode de mesure** : firmware de `tools/mesure-mcu` avec la vraie signature Ed25519, taille
+    ELF, corpus `12x20` de graine 1, `MX_HEAP_BYTES=229376`, corpus retranché
+    (`sh scripts/mesure-taille-classe0.sh`, sans Renode) ;
+  - la taille est **informative** en CI : elle s'affiche avec le plafond, la marge et l'écart.
+    Le plafond de D-194 ne change pas, et la CI ne le fait pas respecter.
+- **Alternative écartée** : un job bloquant au plafond, avant le MVP.
+- **Conséquences** : un dépassement se voit (avertissement et résumé du job) sans arrêter la CI.
+  Changer de version de `rustc` suit `docs/agents/rust.md` §6.
 
 ## D-208 : données par lien du moteur en tables triées
 
@@ -5259,3 +5301,40 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   liens et ne rétrécit pas ; sur PC, à 256 liens le plus grand bloc passe de 2 000 à 34 816 o.
   `peers` n'est toujours ni purgée ni bornée : elle grandit comme avant, sans grand bloc contigu.
   Un échec d'allocation arrête toujours le nœud, comme avant.
+
+## D-209 : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite
+
+- **Statut** : acceptée pour l'ordre des cibles (2026-12-26 : proposition de la session de
+  direction, acceptée par l'utilisateur) ; complète D-131. Les profils et le point d'entrée unique
+  restent proposés.
+- **Contexte** : D-131 définit les classes matérielles sans dire laquelle passe d'abord. Un petit
+  microcontrôleur (nRF52840) garde environ 240 opérations en mémoire (émulateur, journal en RAM,
+  `docs/RESULTATS.md`, « Tranche 6 : profil classe 0 ») : capteur ou balise, pas relais. Un drone
+  avec un ordinateur Linux embarqué (Raspberry Pi, Jetson) peut être un nœud complet ; mx ne va pas
+  sur l'autopilote. LoRa et les petits microcontrôleurs restent visés.
+- **Décision** : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite, avec le même
+  format sur le fil.
+- **Proposé, à valider par l'utilisateur** : deux profils nommés plus tard (complet, capteur), sans
+  options libres ; d'ici là, un seul point d'entrée dans le moteur par module optionnel.
+- **Alternative écartée** : les microcontrôleurs d'abord, non retenus par la question posée ;
+  aucune autre alternative discutée.
+- **Conséquences** : même format pour les deux ; l'ordre des tranches de `docs/PLAN.md` ne change
+  pas ; le plafond de D-194 reste.
+
+## D-210 : rediffusion radio simulée : une répétition par saut ; LongFast sur une charge allégée
+
+- **Statut** : acceptée (2026-12-26 ; l'utilisateur a fusionné `#507` après avoir été prévenu que la
+  fusion valait accord sur cette règle ; à corriger par lui si ce n'est pas le cas) ; complète D-205
+  et D-206
+- **Contexte** : D-205 demande la rediffusion sans dire qui répète ni qui entend. S2 tel quel sature
+  LongFast.
+- **Décision** : deux nœuds s'entendent s'ils ont un lien déclaré sur le canal. À chaque saut, parmi
+  les voisins qui entendent la trame pour la première fois, hors destinataire, le premier à son tour
+  au tourniquet la répète, les autres s'abstiennent ; 3 sauts par défaut. La répétition a lieu que
+  le destinataire ait reçu la trame ou non, et compte au quota du répéteur. Pas de diffusion (D-206
+  inchangée). Le scénario LongFast porte 10 écritures au lieu de 82.
+- **Alternatives écartées** : facteur fixe d'occupation (ni seconde chance ni quota du voisin) ;
+  tous les voisins répètent (plus pessimiste que Meshtastic) ; vraie diffusion (touche le moteur).
+- **Conséquences** : plus proche de l'inondation que du routage par prochain saut des messages
+  directs (Meshtastic 2.6) : l'occupation est sans doute surestimée. Rien ne dit que mx tient S2 en
+  LongFast.

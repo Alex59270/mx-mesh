@@ -58,6 +58,7 @@ impl RangeReconciler {
             fp: message.fp,
             budget,
             work: self.config.work(),
+            max_listed: self.config.max_listed_ids(),
             paced: true,
         };
         let outcome = respond(store, &message.entries, &params).map_err(ReconcileError::Store)?;
@@ -126,6 +127,7 @@ impl RangeReconciler {
             session.fp,
             budget,
             self.config.work(),
+            self.config.max_listed_ids(),
         )?;
         Ok(Some(message))
     }
@@ -151,7 +153,15 @@ impl Reconciler for RangeReconciler {
         } else {
             FpLen::Long
         };
-        let message = opening(store, Pass::Flash, session, fp, budget, self.config.work())?;
+        let message = opening(
+            store,
+            Pass::Flash,
+            session,
+            fp,
+            budget,
+            self.config.work(),
+            self.config.max_listed_ids(),
+        )?;
         self.sessions.insert(
             (*peer, session),
             Session {
@@ -177,7 +187,14 @@ impl Reconciler for RangeReconciler {
         }
         let budget = effective_budget(budget_bytes);
         match message.role {
-            Role::Initiator => answer_initiator(store, &message, budget, self.config.work(), true),
+            Role::Initiator => answer_initiator(
+                store,
+                &message,
+                budget,
+                self.config.work(),
+                self.config.max_listed_ids(),
+                true,
+            ),
             Role::Responder => self.continue_session(store, peer, &message, budget),
         }
     }
