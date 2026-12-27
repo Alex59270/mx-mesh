@@ -37,7 +37,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-2 | Signé sans chiffrement : analyse de trafic | haute | nouvelle (angle) ; **parade lien T8** (D-134), E2E reporté T15 | 8, 15 |
 | L-3 | Clé capturée dans un réseau partitionné | haute | connue (D-027, D-028) ; **mise en œuvre en T5b** (`#89`, `#90`, D-135, D-161, D-175, D-177) | 3, 5b |
 | L-4 | Plafond de dérive HLC contre partitions longues | moyenne | connue (R-7) + nouveau ; **mesurée, règle décidée** (D-137) | 2, 4 |
-| L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **mesurée en T4** (D-140), règle en T7a | 4, 7a |
+| L-5 | Croissance des CRDT `state` | moyenne | connue (R-10) ; **mesurée en T4** (D-140), règle après le MVP (D-221) | 4, après MVP |
 | L-6 | Pas de voie post-quantique dans 200 o | moyenne | connue en partie ; **close** (D-095) | 2 |
 | L-7 | Réconciliation par plages : allers-retours sous forte latence | faible | nouvelle ; **reportée** (D-082) | 6 |
 | L-8 | Règle de vérification Ed25519 non spécifiée pour d'autres implémentations | faible | nouvelle ; **close** (D-083) | 2 |
@@ -48,8 +48,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-13 | La réponse à une demande de parents n'est pas plafonnée par voisin | faible | nouvelle (#177) ; **traitée** (#289, D-163) | 5 |
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **traitée** en pré-T4 (`D-129`, `#214`) | pré-T4 |
 | L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **traitée** en pré-T4 (`D-129`, `#213`) | pré-T4 |
-| L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, 7 |
-| L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) | 7a |
+| L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, après MVP |
+| L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) ; relecture précisée par D-217 | 7a |
 | L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
 | L-19 | Après une révocation, l'hôte peut afficher une valeur révoquée pendant au plus `ceil(N / budget)` `Tick` | faible | nouvelle (cadrage T5) ; **acceptée** (D-162), mesurée en T5 | 5 |
 | L-20 | Un gardien mort sans être révoqué compte encore pour `k` | moyenne | nouvelle (cadrage T5) ; **acceptée** jusqu'à `mx-link` (D-164) | 5, 11 |
@@ -60,11 +60,12 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; note de coût, puis décision avant `format-v1.0` (D-201) | 6b, 9a |
 | L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond de travail par unité de temps **décidé** (D-202), à livrer | 6b |
-| L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, 7a |
+| L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, après MVP |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
-| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | avant 7a (D-204, `#437`) |
+| L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
+| L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222) | 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -329,8 +330,8 @@ grandissent en général avec le nombre de répliques [CRDT-OVERVIEW].
 **Conséquence.** À 1 kbit/s, une retransmission d'état complet peut durer des heures.
 
 **Piste.** Décider **qui déclare un nœud mort** (décision de gouvernance, signée comme une
-opération de registre ?) pour débloquer la stabilité causale : renvoyé au cadrage de la tranche
-7a (voir ci-dessous).
+opération de registre ?) pour débloquer la stabilité causale : renvoyé après le MVP (voir
+ci-dessous).
 
 **Statut final (gel du format v1, 2026-12-08) : reportée** à la tranche 4 (D-082), sans effet sur
 le format.
@@ -338,7 +339,7 @@ le format.
 **Cadrage de la tranche 4 (2026-12-16, complété par D-153).** La tranche 4 mesure la croissance de
 l'état et du journal (D-140) sans rien purger. Qui déclare un nœud mort, l'horizon de purge qui
 borne la rétroactivité de D-028, la convergence face aux opérations tardives, l'index 16 o et le
-signal d'audit associé se tranchent au cadrage de la tranche 7a (D-153) ; piste candidate : une
+signal d'audit associé se tranchent après le MVP (D-153, amendée par D-221) ; piste candidate : une
 révocation à horizon vaut déclaration de mort.
 
 ## L-6 : pas de voie post-quantique dans 200 o
@@ -527,8 +528,9 @@ révoqué~~ : résolu par #239, `recompute` ne charge plus d'entité absente du 
 borné. (4) ~~L'éviction d'une `obs` perd les `obs` appliquées mais non stockées~~ : résolu par #239,
 le moteur retient, hors de la borne du cache, la dernière `obs` appliquée sans être stockée de
 chaque entité, et l'état rechargé en part. Ces entrées n'existent qu'après une révocation ; la
-purge de la tranche 7 (T7a) les supprimera. **Statut
-(D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` est en tranche 7.
+purge, après le MVP (D-221), les supprimera. **Statut
+(D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` viendra avec
+la purge.
 
 ---
 
@@ -543,7 +545,10 @@ de fichiers chiffré, FBE, LUKS, FileVault, trousseau OS) est un prérequis à l
 doit fournir une variante dédiée de `Store` (`mx-store-redb-encrypted`). **Statut (D-157,
 2026-12-18 ; complétée par D-179, 2026-12-22) : risque accepté en v1** (responsabilité de l'hôte).
 Le `Store` local est dans la frontière de confiance (CRC32/CRC64 contre la corruption matérielle
-seulement, sans re-vérification Ed25519 de tout le journal au démarrage sur MCU).
+seulement, sans re-vérification Ed25519 de tout le journal au démarrage sur MCU). **D-217
+(2026-12-27)** : les signatures `_mx` seront revérifiées à la relecture, contre un faux enrôlement
+écrit dans le fichier. Ne seront pas détectés : une fausse valeur hors `_mx` (affichée localement,
+rejetée par les pairs), une opération supprimée, un fichier remplacé par une ancienne copie.
 
 ---
 
@@ -698,10 +703,10 @@ d'octets écarté (D-202). **Pistes d'origine** : un seul réglage de débit en 
 jetons, en octets par seconde) qui remplacerait plusieurs plafonds ; plusieurs requêtes en vol ;
 réponse aux demandes de parents par lots ; fenêtre d'envoi réglée sur le lien au lieu d'être
 fixe ; listes d'identifiants (#404) et Rateless IBLT (D-062) ; point de contrôle signé pour les
-longues chaînes (T7a, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par lien,
-le nombre de renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et le
-petit matériel (D-190 à D-192). **Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur,
-à surveiller.**
+longues chaînes (après le MVP, L-5). **Ne pas sacrifier** : le travail par message, la mémoire par
+lien, le nombre de renvois et le plafond d'envoi par fenêtre protègent contre un pair hostile et le
+petit matériel (D-190 à D-192). **Statut (D-192, 2026-12-25) : acceptée en T6a par l'utilisateur, à
+surveiller.**
 
 ## L-26 : l'empreinte de plage est une somme (D-181)
 
@@ -837,6 +842,18 @@ manquent sur un nœud. Sans écriture posée sur une écriture retirée, les 30 
 Cas voisin : avec une observation du nœud révoqué datée d'avant l'horizon, 24 graines sur 30
 finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à la fin. **Statut
 (2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.**
+
+---
+
+## L-33 : une clé révoquée peut être acceptée de nouveau (D-219, D-222)
+
+**Constat.** (1) Les révocations signées par une clé retirée de l'ancre ne comptent plus au
+redémarrage : une clé qu'elle avait révoquée, mais qu'une autre clé d'administration avait enrôlée,
+redevient autorisée. (2) Après une remise à zéro ordonnée d'un journal abîmé, une révocation
+illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Conséquence.** Le nœud
+accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
+dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
+de joindre un voisin. **Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
 
 ---
 

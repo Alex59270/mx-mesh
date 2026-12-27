@@ -59,9 +59,10 @@ entrées-sorties, qui ne lit jamais l'horloge elle-même.
 bornes ou une fonctionnalité Cargo manquante (par exemple `backend = "redb"` sans la
 fonctionnalité `redb`) est une erreur au démarrage, jamais une valeur ignorée.
 
-**Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine
-Ed25519) et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la
-cible et est refusée. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
+**Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine Ed25519)
+et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la cible et
+est refusée. La section `[store]` arrive avec la tranche 9a ; d'ici là, le journal se choisit par
+`NodeBuilder::store(...)`. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
 l'intégrateur de les poser.
 
 ```toml
@@ -721,10 +722,12 @@ restent `enabled: false` par défaut).
 
 ## 10. Cycle de vie
 
-- **Démarrage** : `build()` ouvre le journal ; les opérations `state` encore sous garde
-  reprennent leur réémission. Au premier contact avec un voisin, mx réconcilie les
+- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`. L'état de
+  garde n'est pas conservé (D-223). Au premier contact avec un voisin, mx réconcilie les
   journaux.
-- **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, rien de ce qui
-  a été écrit dans le journal n'est perdu ; avec `memory`, tout est perdu.
-- **Coupure** : rien à faire. Les écritures continuent localement et sont rattrapées au
+- **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
+  propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
+- **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
+  jusqu'à 30 s d'`obs` peuvent l'être (D-225).
+- **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.
