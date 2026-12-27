@@ -2949,7 +2949,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147, D-153, D-197, D-198, D-212 et D-226
+  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226 et D-228
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -5616,7 +5616,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-226 : poignée de main et trame du mode `noise`
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#472`) ; complète D-134, D-197 et
-  D-198 ; modifiée le 2026-12-27, choix de l'utilisateur, `#472`
+  D-198 ; modifiée le 2026-12-27, choix de l'utilisateur, `#472` ; amendée par D-228 (réponse
+  sans état, message 3, départ simultané, réglages)
 - **Contexte** : D-134 et D-197 fixent `Noise_XX_25519_AESGCM_SHA256`, l'attestation de 96 o et le
   compteur explicite, mais ni l'en-tête des trames, ni le contenu exact de l'attestation, ni ce qui
   se passe quand les deux nœuds commencent ensemble ou qu'un message se perd.
@@ -5628,20 +5629,21 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     (32 o)`. La clé doit être celle du voisin configuré ;
   - **prologue** : `"mx/v1/link-noise" ‖ NodeId de l'initiateur ‖ NodeId du répondeur` : une
     session de lien ne vaut que pour ces deux nœuds, sans octet de plus sur le lien ;
+  - **tailles** : 33, 193 et 193 o, octet de type compris (D-228) ;
   - **départ simultané** : si notre premier message attend sa réponse, la demande du plus petit
-    `NodeId` l'emporte. Sinon, une demande nouvelle remplace la poignée en attente, une fois
-    celle-ci assez ancienne. Une demande identique reçoit la même réponse. Toute poignée inachevée
-    expire ;
+    `NodeId` l'emporte. Une demande identique reçoit la même réponse. Toute demande à nous restée
+    sans suite expire. Le reste est fixé par D-228 ;
   - **réponse refusée** : un message 2 à l'attestation refusée est ignoré, et la demande et ses
     renvois attendent toujours la vraie réponse : une pause après ce refus laissait un tiers
-    empêcher l'ouverture du lien. L'aléa de la demande est gardé jusqu'à la réponse valide,
-    l'abandon ou le remplacement ;
+    empêcher l'ouverture du lien. L'aléa de la demande est gardé jusqu'à la réponse valide ou
+    l'abandon ;
   - **ouverture** : `LinkUp` seulement quand le voisin a prouvé qu'il a les clés. Le répondeur ouvre
     au troisième message valide et répond par une trame de données vide ; l'initiateur ouvre à la
     première trame authentifiée. Une trame vide n'est jamais remise au moteur.
 - **Réglages** : hors format, propres à chaque nœud, modifiables après des essais radio. Renvoi
-  après 500 ms, doublé jusqu'à 30 s ; abandon après 8 envois ; remplacement d'une demande en attente
-  après 2 s ; une confirmation répétée au plus toutes les 500 ms.
+  après 500 ms, doublé jusqu'à 30 s ; abandon après 8 envois ; après un abandon et jusqu'à la
+  session suivante, 30 s dès le premier renvoi ; une confirmation répétée au plus toutes les
+  500 ms.
 - **Alternatives écartées** : type non authentifié (un futur type sous les mêmes clés pourrait être
   confondu) ; signature seule, 64 o (amende D-134, diagnostic moins clair) ; identités hors de la
   poignée de main ; rôles fixes (un nœud redémarré attendrait l'autre) ; `LinkUp` dès le dernier
@@ -5650,7 +5652,55 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   l'identité. En `Noise_XX`, le répondeur envoie sa clé et son attestation avant d'avoir authentifié
   l'initiateur. L'hôte fournit un aléa qui ne se répète jamais, redémarrage compris. `snow` 0.10.3
   n'efface aucune des clés qu'il garde (clé X25519 de longue durée, clé éphémère, clé de chaînage,
-  clés de transport) : `NoiseIdentity::new`, chaque poignée de main et chaque message 2 refusé
-  laissent en mémoire une copie de la clé X25519 de longue durée. La feature `zeroize` d'`aes-gcm`
-  efface le programme de clés AES et la clé GHASH reconstruits à chaque chiffrement ou
-  déchiffrement, pas la clé de 32 o que `snow` conserve.
+  clés de transport) : `NoiseIdentity::new` et chaque état de poignée de main construit (demande,
+  réponse, message 3 essayé) laissent en mémoire une copie de la clé X25519 de longue durée. La
+  feature `zeroize` d'`aes-gcm` efface le programme de clés AES et la clé GHASH reconstruits à
+  chaque chiffrement ou déchiffrement, pas la clé de 32 o que `snow` conserve.
+
+## D-228 : le répondeur de la poignée de main ne garde plus d'état
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#472`) ; amende D-226
+- **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
+  ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
+  prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
+- **Décision** :
+  - **réponse sans état** : la clé éphémère du répondeur est dérivée d'un secret local de 32 o et
+    de la demande reçue (HKDF-SHA-256, secret en clé d'entrée, `info` =
+    `"mx/v1/link-reply" ‖ demande de 33 o`). Même demande, même message 2, octet pour octet. Le
+    répondeur ne renvoie rien de lui-même : une demande, une réponse ;
+  - **message 3** : type (1 o) ‖ clé éphémère de l'initiateur recopiée (32 o) ‖ partie Noise
+    (160 o), soit 193 o. Le répondeur refait l'état puis vérifie. Un message 3 refusé,
+    attestation comprise, ne change rien ;
+  - **un secret, une session** : le secret ouvre au plus une session de lien. Il est tiré au plus
+    tard à la première réponse, et remplacé dans la même étape que toute session établie, dans les
+    deux rôles. Le nouveau secret est tiré avant d'établir : sans aléa, la session est refusée et
+    rien ne change, et un message ou une trame suivante permet de réessayer ;
+  - **les deux sens** : chaque nœud garde sa demande pendant qu'il répond. Tant qu'elle attend
+    une réponse, le plus petit `NodeId` écarte celle du voisin ; pendant qu'elle attend une
+    confirmation, il répond et accepte aussi l'autre sens, et revient à sa propre session si une
+    trame arrive sous ses clés. Le plus grand répond toujours, et abandonne sa demande quand il
+    accepte un message 3 ;
+  - **session douteuse** : le plus petit qui abandonne sa demande sans avoir reçu aucune trame de
+    la session acceptée entre-temps la ferme, le dit à l'appelant et recommence. Sans cette règle,
+    les deux nœuds pouvaient rester chacun sur sa session, sans rien émettre ;
+  - **voisin absent** : après 8 envois sans réponse, une demande toutes les 30 s, jusqu'à la
+    session suivante.
+- **Écart à la règle de Noise** : Noise demande une clé éphémère neuve à chaque poignée de main.
+  Ici la même clé est resservie, seulement pour la même demande et avec un message 2 identique.
+  Plusieurs messages 3 peuvent être essayés contre elle, comme contre une clé X25519 fixe.
+- **Effet d'une fuite** : le secret ne permet pas d'ouvrir les sessions déjà établies (leur secret
+  a été remplacé) ; pour l'échange en cours, il faut en plus la clé X25519. Un message 3 capturé
+  et jamais reçu par le répondeur reste utilisable jusqu'à sa prochaine session ou son
+  redémarrage. `snow` n'efface pas ses copies de la clé dérivée.
+- **Prix** :
+  - si le voisin est resté muet, une session peut-être bonne est fermée puis rouverte ;
+  - le répondeur ne renvoyant plus sa réponse, l'ouverture peut être plus lente sous forte perte ;
+  - le nœud qui n'a fait que répondre émet aussi sa propre demande ; une seconde session peut
+    s'ouvrir avant que les deux nœuds reviennent à une seule ;
+  - chaque demande et chaque message 3 reçus coûtent un calcul.
+- **Mesure** (simulateur du crate, 50 % de pertes, voisin muet, 2 000 graines par lien, rapide et
+  lent) : sans la règle de la session douteuse, 21 graines sur 4 000 laissent les deux nœuds sur
+  des sessions différentes ; avec elle, aucune.
+- **Alternatives écartées** : plusieurs poignées en attente (les places se remplissent aussi) ; un
+  plafond de réponses (il écarte la vraie demande avec les autres) ; un cookie (un échange de
+  plus, et sans effet contre qui entend le canal).

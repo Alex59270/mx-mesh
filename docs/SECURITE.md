@@ -199,3 +199,17 @@ que mx fait, ce qui est reporté.
   tranche 11).
 - **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
   la réception ; retrait après coup des accusés déjà comptés et `Action::Unsecured` livrés (#294).
+
+## M-14 : empêcher l'ouverture d'un lien chiffré, ou charger le nœud, sans clé (D-226, D-228)
+
+- **Menace.** Le premier message d'une poignée de main ne prouve rien : un tiers sans clé peut en
+  émettre, pour empêcher un lien de s'ouvrir ou faire calculer le nœud.
+- **Parade retenue.** Le répondeur ne garde aucun état par demande et n'émet qu'une réponse par
+  demande (D-228) : les demandes d'un tiers ne prennent pas la place de celle du voisin et ne
+  coupent pas une session établie. Un secret local n'ouvre qu'une session.
+- **Limites.** Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher
+  l'ouverture. Sur petite carte, chaque message de poignée de main reçu coûte de l'ordre de
+  100 ms de calcul (estimation, aucune carte mesurée), sans plafond par seconde. Un troisième
+  message capturé et jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
+- **Statut.** Poignée de main livrée (`#472`) ; trames de données à venir.
+

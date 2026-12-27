@@ -1,8 +1,8 @@
 //! Deux nœuds sur un lien simulé à temps virtuel, avec pertes et redémarrages.
 //!
-//! La confirmation du répondeur, une trame de données vide sur un vrai lien, est ici un message
-//! qui porte l'identifiant de session et se perd comme les autres. L'initiateur ne la prend en
-//! compte que pour la session qu'il attend, comme le ferait l'authentification de la trame.
+//! Une trame de données, dont la confirmation vide du répondeur, est ici un message qui porte
+//! l'identifiant de session et se perd comme les autres. Un nœud ne la prend en compte que pour la
+//! session qu'il tient ou attend, comme le ferait son authentification.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -11,13 +11,54 @@ use super::*;
 
 const TICK: u64 = 100;
 /// Au-delà, le lien est tenu pour bloqué.
-const LIMIT: u64 = 600_000;
+const LIMIT: u64 = 3_600_000;
 /// Durée pendant laquelle une session établie doit ensuite rester la même.
 const SETTLING: u64 = 200_000;
 
+/// Retard d'une transmission : `min`, plus un tirage d'au plus `jitter`.
+#[derive(Debug, Clone, Copy)]
+struct Link {
+    tick: u64,
+    min: u64,
+    jitter: u64,
+}
+
+/// Remise au tour suivant.
+const INSTANT: Link = Link {
+    tick: TICK,
+    min: 0,
+    jitter: 0,
+};
+/// 20 à 40 ms.
+const FAST: Link = Link {
+    tick: 10,
+    min: 20,
+    jitter: 20,
+};
+/// Aller-retour d'environ 10 s.
+const SLOW: Link = Link {
+    tick: TICK,
+    min: 4_500,
+    jitter: 1_000,
+};
+
+/// Générateur à graine des pertes, des retards et des instants de départ.
+#[derive(Debug, Clone, Copy)]
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) % (bound + 1)
+    }
+}
+
 enum Wire {
     Message(Vec<u8>),
-    Confirm(SessionId),
+    Frame(SessionId),
 }
 
 /// Réponses à attestation refusée adressées à un nœud qui demande.
@@ -40,11 +81,22 @@ enum Start {
 struct Network {
     nodes: [Handshake<Draws>; 2],
     awake: [bool; 2],
-    in_flight: Vec<(usize, Wire)>,
+    link: Link,
+    delays: Rng,
+    /// Nœud sollicité à partir de cet instant seulement, s'il n'a rien reçu avant.
+    wakes_at: Option<(usize, u64)>,
+    /// Instant d'arrivée, destinataire et contenu.
+    in_flight: Vec<(u64, usize, Wire)>,
     now: u64,
     sent: usize,
     delivered: usize,
     sessions: BTreeSet<[u8; 32]>,
+    closed: usize,
+    /// Chaque nœud qui tient une session de lien envoie une trame à cet intervalle, comme le
+    /// ferait le moteur. Ces trames ne comptent pas parmi les transmissions.
+    traffic_every: Option<u64>,
+    /// Instants des messages de poignée de main émis.
+    emitted: Vec<u64>,
     /// Chaque nœud reçoit aussi, à intervalle régulier, une poignée de main dont l'attestation
     /// est refusée au troisième message.
     refused_exchanges: bool,
@@ -53,6 +105,10 @@ struct Network {
     /// Les réponses refusées arrivent avant les vrais messages du même instant, ou après.
     forged_first: bool,
     forged: Vec<(usize, Wire)>,
+    /// Chaque nœud reçoit, à cet intervalle, une demande que son voisin n'attend pas : des
+    /// octets quelconques et une demande d'une ancienne instance du voisin, en alternance.
+    stray_every: Option<u64>,
+    strays: usize,
     /// Dernière demande émise par chaque nœud.
     requests: [Option<Vec<u8>>; 2],
     forgeries: [usize; 2],
@@ -68,16 +124,24 @@ impl Network {
         Self {
             nodes: [a, b],
             awake,
+            link: INSTANT,
+            delays: Rng(0),
+            wakes_at: None,
             in_flight: Vec::new(),
             now: 0,
             sent: 0,
             delivered: 0,
             sessions: BTreeSet::new(),
+            closed: 0,
+            traffic_every: None,
+            emitted: Vec::new(),
             refused_exchanges: false,
             refusals: 0,
             forging: Forging::Never,
             forged_first: false,
             forged: Vec::new(),
+            stray_every: None,
+            strays: 0,
             requests: [None, None],
             forgeries: [0, 0],
         }
@@ -89,19 +153,25 @@ impl Network {
         for action in actions {
             let wire = match action {
                 Action::Send(message) => Wire::Message(message),
-                Action::Confirm => Wire::Confirm(self.nodes[from].session().unwrap()),
+                Action::Confirm => Wire::Frame(self.nodes[from].session().unwrap()),
                 Action::Established(id) => {
                     self.sessions.insert(id.0);
                     continue;
                 }
+                Action::Closed(_) => {
+                    self.closed += 1;
+                    continue;
+                }
             };
             if let Wire::Message(message) = &wire {
+                self.emitted.push(self.now);
                 self.forge(from, message);
             }
             let rank = self.sent;
             self.sent += 1;
             if !lost(rank) {
-                self.in_flight.push((1 - from, wire));
+                let at = self.now + self.link.min + self.delays.below(self.link.jitter);
+                self.in_flight.push((at, 1 - from, wire));
             }
         }
     }
@@ -154,12 +224,43 @@ impl Network {
         self.refusals += 1;
     }
 
+    /// Une demande que le voisin de `node` n'attend pas.
+    fn stray(&mut self) -> Vec<(usize, Wire)> {
+        let Some(every) = self.stray_every else {
+            return Vec::new();
+        };
+        if !self.now.is_multiple_of(every) {
+            return Vec::new();
+        }
+        (0..2)
+            .map(|node| {
+                self.strays += 1;
+                let fill = u8::try_from(self.strays % 251).unwrap();
+                let request = if self.strays % 4 < 2 {
+                    other_request(fill)
+                } else {
+                    let seeds = [SEED_A, SEED_B];
+                    let mut old = side(seeds[1 - node], seeds[node]);
+                    old.entropy.next = 0xc0 + u8::try_from(self.strays % 5).unwrap();
+                    sent(old.poll(Millis(0)).unwrap())
+                };
+                (node, Wire::Message(request))
+            })
+            .collect()
+    }
+
     fn tick(&mut self, lost: &mut impl FnMut(usize) -> bool) {
         if self.refused_exchanges && self.now % 5_000 == 0 {
             self.refused_exchange(0);
             self.refused_exchange(1);
         }
-        let mut arriving = core::mem::take(&mut self.in_flight);
+        let now = self.now;
+        let (due, later): (Vec<_>, Vec<_>) = core::mem::take(&mut self.in_flight)
+            .into_iter()
+            .partition(|&(at, ..)| at <= now);
+        self.in_flight = later;
+        let mut arriving: Vec<_> = due.into_iter().map(|(_, to, wire)| (to, wire)).collect();
+        arriving.extend(self.stray());
         let forged = core::mem::take(&mut self.forged);
         let at = if self.forged_first { 0 } else { arriving.len() };
         arriving.splice(at..at, forged);
@@ -174,13 +275,18 @@ impl Network {
                     let actions = node.receive(Millis(self.now), &message).unwrap_or_default();
                     self.carry(to, actions, lost);
                 }
-                Wire::Confirm(id) => {
+                Wire::Frame(id) => {
                     if node.unconfirmed() == Some(id) {
-                        let actions = node.peer_confirmed().into_iter().collect();
+                        let actions = node.peer_confirmed().unwrap().into_iter().collect();
                         self.carry(to, actions, lost);
+                    } else if node.session() == Some(id) {
+                        node.session_proven();
                     }
                 }
             }
+        }
+        if let Some((node, at)) = self.wakes_at {
+            self.awake[node] |= self.now >= at;
         }
         for node in 0..2 {
             if self.awake[node] {
@@ -188,7 +294,21 @@ impl Network {
                 self.carry(node, actions, lost);
             }
         }
-        self.now += TICK;
+        if self
+            .traffic_every
+            .is_some_and(|every| self.now.is_multiple_of(every))
+        {
+            for node in 0..2 {
+                let Some(id) = self.nodes[node].session() else {
+                    continue;
+                };
+                if !lost(usize::MAX) {
+                    let at = self.now + self.link.min + self.delays.below(self.link.jitter);
+                    self.in_flight.push((at, 1 - node, Wire::Frame(id)));
+                }
+            }
+        }
+        self.now += self.link.tick;
     }
 
     fn agreed(&self) -> Option<SessionId> {
@@ -205,7 +325,7 @@ impl Network {
             self.tick(lost);
         }
         let agreed = self.agreed().unwrap();
-        for _ in 0..SETTLING / TICK {
+        for _ in 0..SETTLING / self.link.tick {
             self.tick(lost);
             assert_eq!(self.nodes[0].session(), Some(agreed));
             assert_eq!(self.nodes[1].session(), Some(agreed));
@@ -221,7 +341,7 @@ impl Network {
             }
             self.tick(lost);
         }
-        Some(self.now - TICK)
+        Some(self.now - self.link.tick)
     }
 
     fn restart(&mut self, node: usize, entropy: u8) {
@@ -234,36 +354,40 @@ impl Network {
 
 const STARTS: [Start; 3] = [Start::One(0), Start::One(1), Start::Both];
 
+/// Celui qui n'a pas commencé émet aussi sa demande : il ne garde rien de sa réponse.
 #[test]
-fn without_loss_four_transmissions_give_one_session() {
-    for start in STARTS {
+fn without_loss_one_session_comes_in_a_fixed_number_of_transmissions() {
+    for (start, sent) in STARTS.into_iter().zip([6, 6, 5]) {
         let mut network = Network::new(start);
         network.settle(&mut |_| false);
         assert_eq!(network.sessions.len(), 1, "{start:?}");
-        if start != Start::Both {
-            assert_eq!(network.sent, 4, "{start:?}");
-        }
+        assert_eq!(network.sent, sent, "{start:?}");
     }
 }
 
+/// La plus petite identité peut ouvrir la session de son voisin avant de revenir à la sienne :
+/// deux au plus.
 #[test]
-fn any_one_lost_transmission_still_gives_one_session() {
+fn any_one_lost_transmission_still_gives_a_common_session() {
     for start in STARTS {
         for lost_rank in 0..10 {
             let mut network = Network::new(start);
             network.settle(&mut |rank| rank == lost_rank);
-            assert_eq!(network.sessions.len(), 1, "{start:?}, rang {lost_rank}");
+            assert!(network.sessions.len() <= 2, "{start:?}, rang {lost_rank}");
         }
     }
 }
 
 #[test]
-fn every_combination_of_losses_among_the_first_eight_gives_one_session() {
+fn every_combination_of_losses_among_the_first_eight_gives_a_common_session() {
     for start in STARTS {
         for pattern in 0_u32..256 {
             let mut network = Network::new(start);
             network.settle(&mut |rank| rank < 8 && pattern & (1 << rank) != 0);
-            assert_eq!(network.sessions.len(), 1, "{start:?}, pertes {pattern:08b}");
+            assert!(
+                network.sessions.len() <= 2,
+                "{start:?}, pertes {pattern:08b}"
+            );
         }
     }
 }
@@ -276,18 +400,6 @@ fn thirty_percent(seed: u64) -> impl FnMut(usize) -> bool {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         (state >> 33) % 10 < 3
-    }
-}
-
-#[test]
-fn thirty_seeds_at_thirty_percent_loss_end_in_a_common_session() {
-    for seed in 0..30 {
-        for start in [Start::One(0), Start::Both] {
-            let mut network = Network::new(start);
-            let mut lost = thirty_percent(seed);
-            // La perte dure : la session commune doit venir et rester malgré elle.
-            network.settle(&mut lost);
-        }
     }
 }
 
@@ -323,12 +435,12 @@ fn a_neighbor_that_restarts_at_any_step_is_joined_again() {
 fn a_restart_while_the_third_message_is_unconfirmed_blocks_nothing() {
     for node in 0..2 {
         let mut network = Network::new(Start::One(0));
-        // La confirmation, quatrième transmission, est perdue.
-        let mut lost = |rank| rank == 3;
-        while network.sent < 4 && network.now < 5_000 {
+        // La confirmation, sixième transmission, est perdue.
+        let mut lost = |rank| rank == 5;
+        while network.sent < 6 && network.now < 5_000 {
             network.tick(&mut lost);
         }
-        assert_eq!(network.sent, 4);
+        assert_eq!(network.sent, 6);
         assert!(network.nodes[0].unconfirmed().is_some());
         network.restart(node, 0x80);
         network.settle(&mut lost);
@@ -404,4 +516,247 @@ fn refused_answers_at_thirty_percent_loss_change_nothing() {
             );
         }
     }
+}
+
+/// Perte de `percent` pour cent des transmissions, au choix d'un générateur à graine.
+fn losing(seed: u64, percent: u64) -> impl FnMut(usize) -> bool {
+    let mut draws = Rng(seed ^ 0x5151_5151);
+    move |_| draws.below(99) < percent
+}
+
+/// Sous des demandes inconnues ou anciennes toutes les 2 s vers les deux nœuds.
+fn assert_stray_requests_leave_a_common_session(link: Link) {
+    for seed in 0..30 {
+        let mut network = Network::new(Start::Both);
+        network.link = link;
+        network.delays = Rng(seed);
+        network.stray_every = Some(2_000);
+        let at = network.agreed_by(60_000, &mut |_| false);
+        assert!(at.is_some(), "graine {seed}");
+        assert!(network.strays > 0);
+    }
+}
+
+#[test]
+fn stray_requests_every_2_s_do_not_block_a_fast_link() {
+    assert_stray_requests_leave_a_common_session(FAST);
+}
+
+#[test]
+fn stray_requests_every_2_s_do_not_block_a_slow_link() {
+    assert_stray_requests_leave_a_common_session(SLOW);
+}
+
+/// Comment finit une graine de la série.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    /// Une session commune, qui a tenu.
+    Common,
+    /// Chacun sa session.
+    Split,
+    Other,
+}
+
+/// Deux nœuds qui commencent à 3 s d'écart au plus, la moitié des transmissions perdues et un
+/// voisin muet : aucune trame de données hors la confirmation.
+fn half_loss(link: Link, seed: u64) -> Outcome {
+    let mut network = Network::new(Start::Both);
+    network.link = link;
+    network.delays = Rng(seed);
+    let mut start = Rng(seed.wrapping_mul(977));
+    let late = usize::try_from(start.below(1)).unwrap();
+    network.awake[late] = false;
+    network.wakes_at = Some((late, start.below(3_000)));
+    let mut lost = losing(seed, 50);
+    let agreed = network.agreed_by(LIMIT, &mut lost);
+    if agreed.is_some() {
+        let held = network.agreed();
+        for _ in 0..30_000 / link.tick {
+            network.tick(&mut lost);
+        }
+        if network.agreed() == held {
+            return Outcome::Common;
+        }
+    }
+    let [a, b] = &network.nodes;
+    match (a.session(), b.session()) {
+        (Some(one), Some(other)) if one != other => Outcome::Split,
+        _ => Outcome::Other,
+    }
+}
+
+fn assert_every_seed_ends_in_a_common_session(link: Link, seeds: impl Iterator<Item = u64>) {
+    let failed: Vec<(u64, Outcome)> = seeds
+        .map(|seed| (seed, half_loss(link, seed)))
+        .filter(|&(_, outcome)| outcome != Outcome::Common)
+        .collect();
+    let split = failed.iter().filter(|(_, o)| *o == Outcome::Split).count();
+    assert!(
+        failed.is_empty(),
+        "{} échecs, dont {split} où chacun a sa session : {failed:?}",
+        failed.len()
+    );
+}
+
+/// Sans la fermeture de la session que rien n'a prouvée, chacune de ces graines laisse les deux
+/// nœuds sur des sessions différentes, muets.
+#[test]
+fn frozen_seeds_at_half_loss_on_a_fast_link_end_in_a_common_session() {
+    assert_every_seed_ends_in_a_common_session(FAST, [87, 179, 202, 309, 566, 1_058].into_iter());
+}
+
+#[test]
+fn frozen_seeds_at_half_loss_on_a_slow_link_end_in_a_common_session() {
+    assert_every_seed_ends_in_a_common_session(
+        SLOW,
+        [272, 309, 945, 1_362, 1_452, 1_731].into_iter(),
+    );
+}
+
+#[test]
+#[ignore = "série longue, à lancer en release"]
+fn two_thousand_seeds_at_half_loss_on_a_fast_link() {
+    assert_every_seed_ends_in_a_common_session(FAST, 0..2_000);
+}
+
+#[test]
+#[ignore = "série longue, à lancer en release"]
+fn two_thousand_seeds_at_half_loss_on_a_slow_link() {
+    assert_every_seed_ends_in_a_common_session(SLOW, 0..2_000);
+}
+
+/// Pertes de `percent` pour cent, les trois départs, trente graines.
+fn assert_thirty_seeds_end_in_a_common_session(percent: u64) {
+    for seed in 0..30 {
+        for start in STARTS {
+            let mut network = Network::new(start);
+            // La perte dure : la session commune doit venir et rester malgré elle.
+            network.settle(&mut losing(seed, percent));
+        }
+    }
+}
+
+#[test]
+fn thirty_seeds_without_loss_end_in_a_common_session() {
+    assert_thirty_seeds_end_in_a_common_session(0);
+}
+
+#[test]
+fn thirty_seeds_at_ten_percent_loss_end_in_a_common_session() {
+    assert_thirty_seeds_end_in_a_common_session(10);
+}
+
+#[test]
+fn thirty_seeds_at_thirty_percent_loss_end_in_a_common_session() {
+    assert_thirty_seeds_end_in_a_common_session(30);
+}
+
+#[test]
+fn thirty_seeds_at_fifty_percent_loss_end_in_a_common_session() {
+    assert_thirty_seeds_end_in_a_common_session(50);
+}
+
+/// La plus petite identité, d'indice 1, attend la confirmation, perdue, quand la plus grande
+/// redémarre. Rend le réseau et l'instant du redémarrage.
+fn larger_restarts_before_the_confirmation() -> (Network, u64) {
+    let mut network = Network::new(Start::One(1));
+    network.link = FAST;
+    let mut lost = |rank| rank == 5;
+    while network.sent < 6 && network.now < 5_000 {
+        network.tick(&mut lost);
+    }
+    assert!(network.nodes[1].unconfirmed().is_some());
+    network.restart(0, 0x80);
+    let at = network.now;
+    (network, at)
+}
+
+fn common(network: &Network) -> Option<SessionId> {
+    let [a, b] = &network.nodes;
+    a.session().filter(|id| b.session() == Some(*id))
+}
+
+#[test]
+fn a_larger_node_restarting_before_the_confirmation_is_joined_at_once() {
+    let (mut network, at) = larger_restarts_before_the_confirmation();
+    while common(&network).is_none() {
+        assert!(network.now < at + 500, "réouverture lente");
+        network.tick(&mut |_| false);
+    }
+}
+
+#[test]
+fn with_traffic_the_session_of_a_restarted_neighbor_is_kept() {
+    let (mut network, _) = larger_restarts_before_the_confirmation();
+    network.traffic_every = Some(5_000);
+    while common(&network).is_none() {
+        assert!(network.now < LIMIT, "aucune session commune");
+        network.tick(&mut |_| false);
+    }
+    let first = common(&network).unwrap();
+    for _ in 0..SETTLING / FAST.tick {
+        network.tick(&mut |_| false);
+        assert_eq!(common(&network), Some(first));
+    }
+    assert_eq!(network.closed, 0);
+}
+
+/// Le prix de la règle : le voisin resté muet, une session bonne est fermée puis rouverte.
+#[test]
+fn a_mute_neighbor_costs_one_closing_then_a_new_session() {
+    let (mut network, _) = larger_restarts_before_the_confirmation();
+    network.settle(&mut |_| false);
+    assert_eq!(network.closed, 1);
+}
+
+#[test]
+fn a_third_party_without_a_key_does_not_cut_an_established_session() {
+    let mut network = Network::new(Start::Both);
+    let session = network.settle(&mut |_| false);
+    network.stray_every = Some(1_000);
+    let now = Millis(network.now);
+    let (_, _, message2) = before_message(1);
+    let (_, _, message3) = before_message(2);
+    for _ in 0..SETTLING / TICK {
+        for node in &mut network.nodes {
+            for forged in [&message2, &message3] {
+                assert!(node.receive(now, forged).is_err());
+            }
+        }
+        network.tick(&mut |_| false);
+        assert_eq!(network.agreed(), Some(session));
+    }
+    assert!(network.strays > 100);
+    assert_eq!(network.closed, 0);
+}
+
+/// Un voisin absent une heure, puis présent : une demande toutes les 30 s après les huit envois,
+/// et la session s'ouvre dès la suivante au plus.
+fn assert_an_absent_neighbor_is_cheap_to_wait_for(absent: usize) {
+    const HOUR: u64 = 3_600_000;
+    let mut network = Network::new(Start::One(1 - absent));
+    while network.now < HOUR {
+        network.tick(&mut |_| true);
+    }
+    let abandoned = network.emitted.iter().filter(|&&at| at >= 91_500);
+    let late: Vec<u64> = abandoned.copied().collect();
+    assert_eq!(
+        late.len(),
+        1 + usize::try_from((HOUR - 1 - 91_500) / 30_000).unwrap()
+    );
+    assert!(late.windows(2).all(|pair| pair[1] - pair[0] == 30_000));
+
+    network.restart(absent, 0x80);
+    let at = network.agreed_by(HOUR + 30_500, &mut |_| false);
+    assert!(at.is_some(), "absent : {absent}");
+}
+
+#[test]
+fn an_absent_larger_node_is_asked_every_30_s_and_joined_within_30_s() {
+    assert_an_absent_neighbor_is_cheap_to_wait_for(0);
+}
+
+#[test]
+fn an_absent_smaller_node_is_asked_every_30_s_and_joined_within_30_s() {
+    assert_an_absent_neighbor_is_cheap_to_wait_for(1);
 }

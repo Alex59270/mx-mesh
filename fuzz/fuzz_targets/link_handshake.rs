@@ -10,11 +10,17 @@ use mx_crypto_link::{
 };
 use mx_ports::Signer;
 
-struct Counter(u8);
+/// Un aléa qui ne se répète pas, comme le doit celui de l'hôte.
+struct Counter(u64);
 
 impl Entropy for Counter {
     fn fill(&mut self, dest: &mut [u8]) -> Result<(), EntropyError> {
-        dest.fill(self.0);
+        for (slot, byte) in dest
+            .iter_mut()
+            .zip(self.0.to_le_bytes().into_iter().cycle())
+        {
+            *slot = byte;
+        }
         self.0 = self.0.wrapping_add(1);
         Ok(())
     }
@@ -42,19 +48,20 @@ fn node(seed: u8, neighbor: u8) -> Option<Handshake<Counter>> {
         identity,
         neighbor,
         HandshakeTiming::default(),
-        Counter(seed),
+        Counter(u64::from(seed) << 32),
     ))
 }
 
 // Chaque pas lit un octet de commande puis, au besoin, ses arguments : avancer l'heure et
 // sonder, remettre le dernier message émis (entier, tronqué ou altéré), ou remettre des octets
-// quelconques.
+// quelconques. Aucun nœud ne doit ouvrir deux fois la même session de lien.
 fuzz_target!(|data: &[u8]| {
     let (Some(a), Some(b)) = (node(1, 2), node(2, 1)) else {
         return;
     };
     let mut nodes = [a, b];
     let mut last = [Vec::new(), Vec::new()];
+    let mut opened = [Vec::new(), Vec::new()];
     let mut now = 0_u64;
     let mut input = data.iter().copied();
     while let Some(command) = input.next() {
@@ -81,8 +88,13 @@ fuzz_target!(|data: &[u8]| {
             }
         };
         for action in actions.into_iter().flatten() {
-            if let Action::Send(message) = action {
-                last[to] = message;
+            match action {
+                Action::Send(message) => last[to] = message,
+                Action::Established(id) => {
+                    assert!(!opened[to].contains(&id.0));
+                    opened[to].push(id.0);
+                }
+                _ => {}
             }
         }
     }
