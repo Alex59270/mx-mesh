@@ -7,9 +7,9 @@ use core::cmp::Ordering;
 use core::num::NonZeroUsize;
 
 use mx_core::{
-    CustodyAck, DataClass, EntityName, Envelope, EquivocationProof, Hlc, HlcError, Millis, NodeId,
-    OpId, OpMeta, Operation, OperationError, ParentPrefix, Priority, PublicKey, ShortNameId,
-    UnixMillis, VerifiedOp, WireEnvelope,
+    CustodyAck, DataClass, EntityName, Envelope, EquivocationProof, Hlc, HlcError, Millis, NameRef,
+    NodeId, OpId, OpMeta, Operation, OperationError, ParentPrefix, Priority, PublicKey,
+    ShortNameId, UnixMillis, VerifiedOp, WireEnvelope,
 };
 use mx_crdt::{validate_payload, MutationError, StateError};
 use mx_crypto::{
@@ -2538,13 +2538,14 @@ impl<
                 continue;
             };
             let decoded = decode_frame(&frame);
-            if self.verifs_exhausted()
-                && decoded
-                    .as_ref()
-                    .is_ok_and(|body| self.costs_verification(body))
-            {
-                self.reopen_blocked = true;
-                continue;
+            if self.verifs_exhausted() {
+                if let Ok(body) = decoded.as_ref() {
+                    if self.costs_verification(body) {
+                        // Sans référence, le `Tick` suivant n'aurait rien à en faire.
+                        self.reopen_blocked |= !self.lacks_reference(body)?;
+                        continue;
+                    }
+                }
             }
             let opened = match decoded {
                 Ok(body) => self.open_body(body)?,
@@ -2710,6 +2711,45 @@ impl<
             | FrameBody::Sync(_)
             | FrameBody::Composite(_) => false,
         }
+    }
+
+    /// Vrai si une forme compressée cite un auteur, un nom ou un parent sans candidat : l'ouvrir
+    /// ne vérifierait rien. Dans un lot, seuls les parents de la première entrée sont jugés, ceux
+    /// des suivantes pouvant désigner une entrée antérieure.
+    fn lacks_reference(&self, body: &FrameBody) -> Result<bool, StoreError> {
+        let (first, rest) = match body {
+            FrameBody::CompressedUnit(unit) => {
+                ((unit.author(), unit.name(), unit.parents()), [].as_slice())
+            }
+            FrameBody::CompressedProof(proof) => {
+                let entry = proof.entry();
+                (
+                    (entry.author(), entry.name(), entry.parents()),
+                    [].as_slice(),
+                )
+            }
+            FrameBody::CompressedBatch(batch) => {
+                let Some((entry, rest)) = batch.entries().split_first() else {
+                    return Ok(false);
+                };
+                ((entry.author(), entry.name(), entry.parents()), rest)
+            }
+            _ => return Ok(false),
+        };
+        let (author, name, parents) = first;
+        let unnamed = |name: &NameRef| matches!(name, NameRef::Short(short) if self.names.name_candidates(*short).is_empty());
+        if self.registry.author_candidates(author).is_empty()
+            || unnamed(name)
+            || rest.iter().any(|entry| unnamed(entry.name()))
+        {
+            return Ok(true);
+        }
+        for prefix in parents {
+            if self.store.ops_by_prefix(*prefix)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn ingest(
