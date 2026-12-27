@@ -3,8 +3,9 @@ use core::num::NonZeroUsize;
 use mx_core::{Millis, NodeId, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    decode_frame, encode_sync_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
-    LinkId, Output, ReleasedBytes, DEFAULT_LINK_CREDIT_FRAMES,
+    decode_frame, encode_parents_request_frame, encode_sync_frame, Action, Engine, EngineConfig,
+    Event, FrameBody, FrameBudget, Ingestion, LinkId, Output, ParentsRequest, ReleasedBytes,
+    DEFAULT_LINK_CREDIT_FRAMES,
 };
 use mx_ports::{AllowAll, LocalWrite, Reconciler, Signer};
 use mx_store_mem::MemStore;
@@ -567,4 +568,93 @@ fn set_link_credit_frames_updates_live_credit_on_an_already_open_link() {
         })
         .expect("Tick sans crédit");
     assert_eq!(sent_frames(&rest).len(), 2);
+}
+
+/// Un nœud qui a trois opérations, à une trame de crédit, dont le voisin demande les trois.
+fn engine_owing_answers() -> (TestEngine, Output) {
+    let mut config = EngineConfig::default();
+    config.link_credit_frames = NonZeroUsize::new(1);
+    config.reconcile = false;
+    let mut engine = make_engine(config);
+    let mut held = Vec::new();
+    for index in 0..3_u8 {
+        let written = engine
+            .handle(Event::LocalWrite {
+                write: LocalWrite {
+                    entity: name(&format!("/t1/c42/state/track/a{index}")),
+                    priority: Priority::Routine,
+                    payload: set(&[index; 40]),
+                },
+                now: host(NOW),
+            })
+            .expect("écriture");
+        held.extend(written.ingestions.iter().filter_map(|ingestion| match ingestion {
+            Ingestion::Inserted(id) => Some(id.prefix()),
+            _ => None,
+        }));
+    }
+    held.sort();
+    assert_eq!(held.len(), 3);
+    open_link_at(&mut engine, LINK, NodeId([0; 32]), NOW);
+    release(&mut engine, NOW);
+    let request = ParentsRequest::new(held, Vec::new()).expect("demande");
+    let first = engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(signer(PEER_SEED).public_key().0),
+            frame: encode_parents_request_frame(&request, 200).expect("tient"),
+            now: host(NOW),
+        })
+        .expect("demande");
+    (engine, first)
+}
+
+fn release(engine: &mut TestEngine, now: UnixMillis) -> Output {
+    engine
+        .handle(Event::LinkReady {
+            link: LINK,
+            bytes: ReleasedBytes(200),
+            now: host(now),
+        })
+        .expect("LinkReady")
+}
+
+#[test]
+fn queued_answers_without_credit_ask_for_no_immediate_tick() {
+    let (engine, first) = engine_owing_answers();
+    assert_eq!(sent_frames(&first).len(), 1, "une trame de crédit");
+
+    assert!(
+        engine.next_deadline().is_none_or(|due| due > NOW),
+        "{:?}",
+        engine.next_deadline()
+    );
+}
+
+#[test]
+fn queued_answers_leave_at_the_link_ready_without_a_tick() {
+    let (mut engine, _first) = engine_owing_answers();
+
+    let second = release(&mut engine, NOW);
+    let third = release(&mut engine, NOW);
+
+    assert_eq!(sent_frames(&second).len(), 1);
+    assert_eq!(sent_frames(&third).len(), 1);
+}
+
+#[test]
+fn a_link_up_announces_no_past_deadline() {
+    let mut engine = make_engine(EngineConfig::default());
+
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+
+    assert_eq!(
+        engine.next_deadline(),
+        Some(UnixMillis(NOW.0 + EngineConfig::default().parents_retry_delay.0))
+    );
 }

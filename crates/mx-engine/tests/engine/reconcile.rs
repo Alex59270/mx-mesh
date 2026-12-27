@@ -1922,9 +1922,7 @@ fn without_gap_or_loss_each_period_adds_only_one_fingerprint_per_direction() {
     assert_eq!(ids(&a), ids(&b));
     // 14 trames de réconciliation ; le reste porte des opérations et des demandes de parents : un
     // chaînon tiré après ses descendants les laisse en attente, et le moteur redemande les parents.
-    // Deux trames de plus qu'avec un seau de messages non limitant : les demandes de parents
-    // comptent, et celles qui attendent sont servies à part.
-    assert_eq!((gap.sync_frames, gap.delivered), (14, 66), "avec écart");
+    assert_eq!((gap.sync_frames, gap.delivered), (14, 61), "avec écart");
     // En plus de la réconciliation : une empreinte `05` par sens et par période.
     assert_eq!(equal, vec![(8, 10); 3], "sans écart, par période");
 }

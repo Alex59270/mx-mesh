@@ -3,7 +3,7 @@ use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_parents_request_frame, Action, Engine,
     EngineConfig, EngineError, Event, FrameBody, FrameBudget, FrameError, HostTime, Ingestion,
-    LinkId, Output, ParentsRequest, RetryLimit,
+    LinkId, Output, ParentsRequest, ReleasedBytes, RetryLimit,
 };
 use mx_ports::AllowAll;
 use mx_ports::{Frame, LocalWrite, Signer};
@@ -286,7 +286,7 @@ fn without_peer_fingerprint_the_link_retries_then_releases_the_held_traffic() {
         })
         .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
-    assert_eq!(engine.next_deadline(), Some(UnixMillis(0)));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 100)));
 
     let written = local_state_write(&mut engine, 7);
     assert!(send_frames(&written).is_empty());
@@ -447,7 +447,7 @@ fn a_parents_request_answered_while_bootstrapping_waits_for_the_fingerprint() {
         request_frame,
     );
     assert!(held.actions.is_empty(), "la réponse attend l'empreinte");
-    assert_eq!(engine.next_deadline(), Some(UnixMillis(0)));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1_000)));
 
     let released = deliver(
         &mut engine,
@@ -514,7 +514,7 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
         })
         .expect("LinkUp");
     let fingerprint = fingerprint_frame(&up, LINK);
-    assert_eq!(engine.next_deadline(), Some(UnixMillis(0)));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1_000)));
     engine
         .handle(Event::LinkDown { link: LINK })
         .expect("LinkDown");
@@ -527,7 +527,7 @@ fn link_down_forgets_the_pending_bootstrap_and_a_later_link_up_restarts_it() {
         })
         .expect("LinkUp");
     assert_eq!(fingerprint_frame(&up, LINK), fingerprint);
-    assert_eq!(engine.next_deadline(), Some(UnixMillis(0)));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1_000)));
     let released = deliver(
         &mut engine,
         LINK,
@@ -1539,4 +1539,66 @@ fn registry_sync_resumes_within_same_entity_and_cancels_on_link_down() {
         })
         .expect("tic après coupure");
     assert!(send_frames(&after_down).is_empty());
+}
+
+#[test]
+fn a_registry_sync_without_credit_waits_for_the_link_ready() {
+    let admin = signer(ADMIN_SEED);
+    let registry = mx_registry::Registry::new("t1", [admin.public_key()]).expect("registre valide");
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.parents_answer_capacity = core::num::NonZeroUsize::new(2).expect("non nul");
+    config.link_credit_frames = core::num::NonZeroUsize::new(1);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(ADMIN_SEED),
+        registry,
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    for byte in 0x10..0x15_u8 {
+        let key = signer([byte; 32]).public_key();
+        let op = enrolment_op(&key, 1_000 + u64::from(byte));
+        let frame = encode_envelope_frame(&sealed(&op, ADMIN_SEED), 400).expect("tient");
+        deliver(&mut engine, CLOSED, NodeId([0; 32]), frame);
+    }
+    let mut other = node(PEER_SEED, registry_enrolling(&[]));
+    let other_up = other
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    let other_fp = fingerprint_frame(&other_up, LINK);
+    engine
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    let ready = || Event::LinkReady {
+        link: LINK,
+        bytes: ReleasedBytes(400),
+        now: host(NOW),
+    };
+    engine.handle(ready()).expect("LinkReady");
+
+    let first = deliver(&mut engine, LINK, NodeId([0; 32]), other_fp);
+
+    assert_eq!(send_frames(&first).len(), 1, "une trame de crédit");
+    assert!(
+        engine.next_deadline().is_none_or(|due| due > NOW),
+        "{:?}",
+        engine.next_deadline()
+    );
+    let mut frames = 1;
+    for _ in 0..20 {
+        frames += send_frames(&engine.handle(ready()).expect("LinkReady")).len();
+        if engine.next_deadline() == Some(NOW) {
+            frames += send_frames(&tick(&mut engine, NOW.0)).len();
+        }
+    }
+    assert!(frames > 1, "le parcours reprend : {frames}");
+    assert!(engine.next_deadline().is_none_or(|due| due > NOW));
 }

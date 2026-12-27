@@ -1103,12 +1103,8 @@ impl<
         .flatten()
         .min();
         for bootstrap in self.bootstraps.values() {
-            if let Some(at) = bootstrap.next_deadline() {
-                deadline = Some(match deadline {
-                    Some(current) => UnixMillis(current.0.min(at.0)),
-                    None => at,
-                });
-            }
+            let at = bootstrap.next_deadline();
+            deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
         }
         deadline
     }
@@ -1471,6 +1467,7 @@ impl<
             LinkBootstrap::new(
                 self.config.parents_retry_limit,
                 self.config.parents_retry_delay,
+                now,
             ),
         );
         self.registry_syncs.remove(&link);
@@ -2186,6 +2183,7 @@ impl<
         self.flush_all(now, &mut output);
         // Après le vidage : les données en file se servent du crédit avant que la `05` le débite.
         self.announce_registry(now, &mut output.actions);
+        self.refresh_emit_due(now);
         Ok(output)
     }
 
@@ -2362,9 +2360,20 @@ impl<
                 |credit| *credit = credit.saturating_add(bytes).min(max),
             );
         }
+        // Le crédit rendu rouvre la part des réponses sans attendre un `Tick`.
+        if self.has_credit(link) {
+            self.answer_used.remove(&link);
+        }
         let mut output = Output::default();
         self.flush_link(link, now, &mut output);
         output
+    }
+
+    /// Vrai si `link` peut émettre une trame : sans crédit géré, ou avec au moins un budget de
+    /// trame de crédit.
+    fn has_credit(&self, link: LinkId) -> bool {
+        self.max_link_credit(link).is_none()
+            || self.link_credits.get(&link).copied().unwrap_or(0) >= self.budget_of(link)
     }
 
     fn drain_link(&mut self, link: LinkId, now: UnixMillis, output: &mut Output) {
@@ -2376,7 +2385,7 @@ impl<
         self.syncs.drop_oversized_awaiting(link, budget);
         let limited = self.max_link_credit(link).is_some();
         loop {
-            if limited && self.link_credits.get(&link).copied().unwrap_or(0) < budget {
+            if !self.has_credit(link) {
                 break;
             }
             // `next_frame` écarte ce que le budget ne porte plus : un corps écarté n'est plus
@@ -2459,12 +2468,13 @@ impl<
             self.schedulers.contains_key(link)
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
+                && self.has_credit(*link)
         });
         let acks_waiting = self.custody.pending_ack_links().any(|link| {
             self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
         });
         answers_waiting
-            || !self.registry_syncs.is_empty()
+            || self.registry_syncs.keys().any(|&link| self.has_credit(link))
             || self.merged.awaiting_len() > 0
             || acks_waiting
     }
