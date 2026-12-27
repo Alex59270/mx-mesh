@@ -26,7 +26,7 @@ Every `Send` carries a **link identifier**, even when there is a single link, so
 
 1. The HLC comes from the engine's own clock (`local_write`, chapter 2).
 2. The parents are the current **heads** of the entity (at most 3, chapter 6).
-3. The operation is signed, **re-opened** by the same code a receiver uses (so the engine never builds a `VerifiedOp` by hand), inserted in the log, then emitted.
+3. The operation is signed; `mx-crypto` returns the `VerifiedOp` without re-checking the signature it has just produced (so the engine never builds one by hand). It is inserted in the log, then emitted.
 4. **Form 3** (compressed) is the normal form to emit, even for the first write of an entity (chapter 5). Form 0 (canonical) is the fallback when compression is not possible: two parents whose prefixes collide, or a registry operation, whose author (an administration key) is not enrolled and so cannot be named by its fingerprint (`emission.rs`).
 
 ## The reception path
