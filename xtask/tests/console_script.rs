@@ -322,7 +322,8 @@ impl Run<'_> {
         self.work_dirs().any(|work| work.join("alive").exists())
     }
 
-    /// Où en est le script quand une attente échoue. L'état est relevé avant la liste des processus, plus lente.
+    /// Où en est le script quand une attente échoue. L'état est relevé avant la liste des
+    /// processus, plus lente.
     fn diagnosis(&self) -> String {
         let root = &self.bench.0;
         let alive = self.heartbeats();
