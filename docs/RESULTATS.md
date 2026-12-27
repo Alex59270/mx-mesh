@@ -3877,7 +3877,6 @@ for sha in 3f65b61 ed6bc15; do
 done
 ```
 
-
 ## Relais `Flash` à la réception, réglage éteint puis actif (#454, D-195, 2026-12-26)
 
 Temps simulé (`mx-sim`), donc reproductible par graine. Une opération `state` `Flash` de 32 octets
@@ -3982,6 +3981,53 @@ for sha in f01ca93 6f6cbfa; do
 done
 ```
 
+## Plafond de vérifications à chaque élément reçu (#456, 2026-12-26)
+
+Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
+d'émulateur, pas de carte.** Avant : `59ed8db` (`chaine/454` avec #503) ; après : `239ab37`.
+
+| classe 0 (o) | `59ed8db` | `239ab37` | écart |
+|---|---:|---:|---:|
+| Flash avec la vraie signature (`mesure-taille-classe0.sh`, D-207) | 410 792 | 414 348 | +3 556 |
+| marge sous le plafond de 450 000 o | 39 208 | 35 652 | −3 556 |
+| Flash `12×20`, corpus compris, `CountingSigner` | 422 292 | 426 284 | +3 992 |
+| pic de pile, passe `12×20` | 20 044 | 20 532 | +488 |
+| pic de pile, maximum des 160 cas `profondeur` | 19 388 | 19 716 | +328 |
+| pic de tas, passe `12×20` | 207 868 | 208 508 | +640 |
+| admission (M instr.) | 642,1 | 647,7 | +5,6 |
+| pire `Tick` (M instr.) | 2,61 | 2,67 | +0,05 |
+
+Les deux plafonds de D-194 (450 000 o de Flash, 24 Ko de pile) sont tenus, sans débordement.
+
+Vérifications de signature **comptées** entre deux `Tick` (avant : `09cd691`, après : `3b2254f`),
+plafond de 3 (hôte, moteur en mémoire ; le
+premier nombre couvre la réception, les suivants un `Tick` chacun) :
+
+| flot reçu avant le premier `Tick` | avant | après |
+|---|---|---|
+| composite de 8 signatures fausses d'un auteur connu | 8, puis 0 | 3, 3, 2 |
+| composite de 8 opérations d'un auteur inconnu | 8, puis 0 | 0 |
+| 30 trames d'un auteur inconnu | 3 par `Tick` sur 6 `Tick`, puis 1 | 0 |
+| 8 composites de 8, auteur inconnu | 8 par `Tick` sur 7 `Tick` | 0 |
+
+Une forme compressée compte pour une vérification même quand plusieurs candidats en font essayer
+davantage. Écart accepté pour le MVP : en classe 0, au pire 12 vérifications réelles par `Tick` au
+lieu de 3 (calculé : 3 × 4 essais).
+
+**Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus, 14 scénarios,
+`LC_ALL=C`) rend à `59ed8db` et à `239ab37` 818 085 831 o identiques, SHA-256 `60041b14…c415`.
+
+```sh
+for sha in 59ed8db 239ab37; do
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
+    sh scripts/mesures-mcu.sh target/mesures/m456c/$sha
+  MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
+    sh scripts/mesures-mcu.sh target/mesures/m456c/$sha-prof
+done
+# Dans un arbre extrait à chacun des deux commits :
+sh scripts/mesure-taille-classe0.sh
+```
+
 ## Tables triées pour les données par lien (#503, D-208, 2026-12-26)
 
 Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, tas 229 376 o. **Chiffres
@@ -4041,6 +4087,7 @@ banc n'est pas livré : non rejouable.**
 
 **Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus sur les 11 scénarios,
 `LC_ALL=C`) rend à `5fc360b` 111 431 041 o identiques octet pour octet, SHA-256 `fbac8cc9…8238`.
+Sur les 14 scénarios, la sortie est aussi identique à `d6f4e4b` et à `59ed8db`.
 
 **Sources des autres chiffres de D-208** (émulateur) :
 

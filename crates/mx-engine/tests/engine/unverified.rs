@@ -1,22 +1,24 @@
 use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
-use mx_core::{Millis, OpId, Operation, UnixMillis};
+use mx_core::{Envelope, Millis, OpId, Operation, Signature, UnixMillis};
 use mx_crypto::{
-    author_fingerprint, compress, compress_short, envelope_digest, op_id, Ed25519Signer,
-    ResolveError,
+    author_fingerprint, compress, compress_batch, compress_batch_short, compress_proof_short,
+    compress_short, envelope_digest, name_short_id, op_id, seal_batch, seal_batch_proof,
+    Ed25519Signer, OpenError, ResolveError,
 };
 use mx_engine::{
-    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
-    Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, HostTime, Ingestion, LinkId,
-    MissingData, NameHint, Output, ParentsRequest, Refusal, RetryLimit,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, encode_name_hint_frame,
+    encode_parents_request_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
+    HostTime, Ingestion, LinkId, MissingData, NameHint, Output, ParentsRequest, Refusal,
+    RetryLimit, VerifsPerTick,
 };
 use mx_ports::{EntityUpdate, Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, host, obs_at, open_link, registry_enrolling, sealed, set_value, signer, state_at,
-    stored, FlakyStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, enrolment_op_by, host, obs_at, open_link, registry_enrolling, sealed, set_value,
+    signer, state_at, stored, FlakyStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -257,7 +259,7 @@ fn a_resolved_entry_with_an_invalid_signature_is_refused_and_dropped() {
         &child,
         mx_core::NameRef::Full(child.id().clone()),
         author_fingerprint(&signer(REFERENCE_SEED).public_key()),
-        mx_core::Signature([0x5a; 64]),
+        Signature([0x5a; 64]),
     );
     let frame = encode_compressed_frame(&forged, 400).expect("tient");
     let waiting = deliver(&mut engine, frame);
@@ -407,8 +409,8 @@ fn a_batch_missing_more_references_than_a_request_holds_asks_for_the_first_eight
         .zip(0u64..)
         .map(|(name, offset)| obs_at(REFERENCE_SEED, name, REFERENCE_HLC + offset, vec![1]))
         .collect();
-    let batch = mx_crypto::seal_batch(&ops, &signer(REFERENCE_SEED)).expect("lot");
-    let compressed = mx_crypto::compress_batch_short(&batch).expect("compressible");
+    let batch = seal_batch(&ops, &signer(REFERENCE_SEED)).expect("lot");
+    let compressed = compress_batch_short(&batch).expect("compressible");
     let frame = Frame {
         bytes: [&[0x00][..], &compressed.encode()].concat(),
     };
@@ -432,7 +434,7 @@ fn a_short_name_unknown_is_asked_by_its_short_identifier() {
     let mut engine = node();
     let op = obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC, vec![1]);
     let output = deliver(&mut engine, short_form_3(&op));
-    let short = mx_crypto::name_short_id(op.id());
+    let short = name_short_id(op.id());
     let request = ParentsRequest::new(Vec::new(), vec![short]).expect("une référence");
     assert_eq!(
         output.actions,
@@ -463,7 +465,7 @@ fn holding(ops: &[Operation], frame_budget: usize) -> TestEngine {
 }
 
 fn name_request(entity: &str) -> Frame {
-    let short = mx_crypto::name_short_id(&crate::support::name(entity));
+    let short = name_short_id(&crate::support::name(entity));
     let request = ParentsRequest::new(Vec::new(), vec![short]).expect("une référence");
     encode_parents_request_frame(&request, 200).expect("tient")
 }
@@ -502,7 +504,7 @@ fn a_name_request_is_answered_with_one_name_hint_whatever_the_operations_of_the_
         };
         assert_eq!(*to, LinkId(3));
         let hint = NameHint::new(
-            mx_crypto::name_short_id(&crate::support::name(STATE)),
+            name_short_id(&crate::support::name(STATE)),
             crate::support::name(STATE),
         )
         .expect("indice cohérent");
@@ -561,7 +563,7 @@ fn a_request_for_a_prefix_and_for_the_name_of_the_same_root_gets_one_reply() {
     let mut neighbour = holding(&[parent.clone(), child], 400);
     let request = ParentsRequest::new(
         vec![op_id(&parent).prefix()],
-        vec![mx_crypto::name_short_id(parent.id())],
+        vec![name_short_id(parent.id())],
     )
     .expect("deux références");
     let frame = encode_parents_request_frame(&request, 200).expect("tient");
@@ -639,4 +641,308 @@ fn an_administration_key_writing_outside_the_reserved_cell_is_refused_not_awaite
 
 fn admin_obs() -> Operation {
     obs_at(ADMIN_SEED, OBS, REFERENCE_HLC, vec![1])
+}
+
+fn verifs(engine: &TestEngine) -> u64 {
+    engine.metrics().energy().verify_strict
+}
+
+fn batch_frame(ops: &[Operation], seed: [u8; 32]) -> Frame {
+    let envelope = seal_batch(ops, &signer(seed)).expect("lot d'un auteur");
+    encode_envelope_frame(&envelope, 600).expect("tient")
+}
+
+fn proof_frame(ops: &[Operation], seed: [u8; 32]) -> Frame {
+    let envelope = seal_batch_proof(ops, 0, &signer(seed)).expect("preuve du lot");
+    encode_envelope_frame(&envelope, 600).expect("tient")
+}
+
+fn stranger_batch() -> [Operation; 2] {
+    [
+        stranger_obs(),
+        obs_at(
+            STRANGER_SEED,
+            "/t1/c42/obs/track/0002",
+            REFERENCE_HLC,
+            vec![2],
+        ),
+    ]
+}
+
+#[test]
+fn a_canonical_op_of_an_unknown_author_is_verified_only_once_it_is_enrolled() {
+    let ops = stranger_batch();
+    let cases = [
+        ("unité", form_0(&stranger_obs(), STRANGER_SEED), 1),
+        ("lot", batch_frame(&ops, STRANGER_SEED), 2),
+        ("preuve", proof_frame(&ops, STRANGER_SEED), 1),
+    ];
+    for (form, frame, admitted) in cases {
+        let mut engine = node();
+        deliver(&mut engine, frame);
+        for offset in 1..=3 {
+            deliver(
+                &mut engine,
+                form_0(&state(offset, Vec::new()), REFERENCE_SEED),
+            );
+        }
+        assert_eq!(verifs(&engine), 3, "forme {form}");
+
+        let enrolment = enrolment_op(&stranger_key(), 1_000);
+        let output = deliver(&mut engine, form_0(&enrolment, ADMIN_SEED));
+
+        assert_eq!(verifs(&engine), 5, "forme {form}");
+        let inserted = output
+            .ingestions
+            .iter()
+            .filter(|ingestion| matches!(ingestion, Ingestion::Inserted(_)))
+            .count();
+        assert_eq!(inserted, 1 + admitted, "forme {form}");
+    }
+}
+
+#[test]
+fn a_batch_mixing_a_known_and_an_unknown_author_is_refused_at_once_without_verification() {
+    let known = (
+        obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC, vec![3]),
+        signer(REFERENCE_SEED).public_key(),
+    );
+    let unknown = (stranger_obs(), stranger_key());
+    for (first, other) in [(&known, &unknown), (&unknown, &known)] {
+        let envelope = Envelope::Batch {
+            ops: vec![first.0.clone(), other.0.clone()],
+            root_signature: Signature([0; 64]),
+        };
+        let mut engine = node();
+
+        let output = deliver(
+            &mut engine,
+            encode_envelope_frame(&envelope, 600).expect("tient"),
+        );
+
+        assert_eq!(
+            output.ingestions,
+            vec![Ingestion::Refused(Refusal::Unverified(
+                OpenError::MixedAuthors {
+                    first: first.1,
+                    other: other.1,
+                }
+            ))]
+        );
+        assert_eq!(verifs(&engine), 0);
+    }
+}
+
+#[test]
+fn a_registry_op_of_an_unknown_key_is_still_verified_and_refused_on_arrival() {
+    let mut engine = node();
+    let registry_op = enrolment_op_by(STRANGER_SEED, &stranger_key(), 1_000);
+
+    let output = deliver(&mut engine, form_0(&registry_op, STRANGER_SEED));
+
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Refused(_)]
+    ));
+    assert_eq!(verifs(&engine), 1);
+}
+
+#[test]
+fn a_forged_op_of_an_unknown_author_waits_unverified_and_is_refused_at_enrolment() {
+    let mut engine = node();
+    let envelope = Envelope::Unit {
+        op: stranger_obs(),
+        signature: Signature([0; 64]),
+    };
+    let frame = encode_envelope_frame(&envelope, 400).expect("tient");
+
+    let waiting = deliver(&mut engine, frame);
+    assert!(matches!(
+        waiting.ingestions.as_slice(),
+        [Ingestion::AwaitingReferences { .. }]
+    ));
+    assert_eq!(verifs(&engine), 0);
+
+    let enrolment = enrolment_op(&stranger_key(), 1_000);
+    let output = deliver(&mut engine, form_0(&enrolment, ADMIN_SEED));
+
+    assert_eq!(
+        output.ingestions,
+        vec![
+            Ingestion::Inserted(op_id(&enrolment)),
+            Ingestion::Refused(Refusal::Unverified(OpenError::InvalidSignature)),
+        ]
+    );
+    assert_eq!(stored(engine.store()), 1);
+}
+
+fn capped_at_one() -> TestEngine {
+    engine_with(|config| config.admission.max_verifs_per_tick = VerifsPerTick::new(1))
+}
+
+#[test]
+fn an_op_of_an_unknown_author_waits_for_enrolment_even_with_the_budget_spent() {
+    let mut engine = capped_at_one();
+    deliver(&mut engine, form_0(&state(1, Vec::new()), REFERENCE_SEED));
+
+    let output = deliver(&mut engine, form_0(&stranger_obs(), STRANGER_SEED));
+
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::AwaitingReferences { .. }]
+    ));
+    assert_eq!(engine.next_deadline().map(|at| at > NOW), Some(true));
+}
+
+#[test]
+fn an_enrolled_waiting_op_postponed_by_the_budget_asks_for_an_immediate_tick() {
+    let mut engine = capped_at_one();
+    deliver(&mut engine, form_0(&stranger_obs(), STRANGER_SEED));
+    let enrolment = enrolment_op(&stranger_key(), 1_000);
+
+    let output = deliver(&mut engine, form_0(&enrolment, ADMIN_SEED));
+    assert_eq!(
+        output.ingestions,
+        vec![Ingestion::Inserted(op_id(&enrolment))]
+    );
+    assert_eq!(engine.next_deadline(), Some(NOW));
+
+    let next = tick(&mut engine, NOW.0 + 1);
+    assert_eq!(
+        next.ingestions,
+        vec![Ingestion::Inserted(op_id(&stranger_obs()))]
+    );
+    assert_eq!(verifs(&engine), 2);
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn a_flood_of_unknown_authors_costs_nothing_and_stays_in_the_bounded_buffer() {
+    let mut engine = engine_with(|config| {
+        config.unverified_wait_capacity = NonZeroUsize::new(4).expect("non nul");
+    });
+    for offset in 0..50 {
+        let op = obs_at(STRANGER_SEED, OBS, REFERENCE_HLC + offset, vec![1]);
+        deliver(&mut engine, form_0(&op, STRANGER_SEED));
+    }
+
+    assert_eq!(verifs(&engine), 0);
+    assert_eq!(engine.evicted(), 46);
+}
+
+fn obs_named(entity: &str, offset: u64) -> Operation {
+    obs_at(REFERENCE_SEED, entity, REFERENCE_HLC + offset, vec![1])
+}
+
+fn raw_envelope(body: &[u8]) -> Frame {
+    Frame {
+        bytes: [&[0x00][..], body].concat(),
+    }
+}
+
+/// Forme 4 aux noms raccourcis d'un lot d'auteur de référence.
+fn short_batch(ops: &[Operation]) -> Frame {
+    let envelope = seal_batch(ops, &signer(REFERENCE_SEED)).expect("lot d'un auteur");
+    let batch = compress_batch_short(&envelope).expect("compressible");
+    raw_envelope(&batch.encode())
+}
+
+fn spend_the_budget(engine: &mut TestEngine) {
+    let other = obs_named("/t1/c42/obs/track/other", 9);
+    deliver(engine, form_0(&other, REFERENCE_SEED));
+}
+
+#[test]
+fn a_compressed_frame_still_lacking_a_reference_asks_for_no_immediate_tick() {
+    const UNHEARD: &str = "/t1/c42/obs/track/unheard";
+    const TAUGHT: &str = "/t1/c42/obs/track/taught";
+    let absent = state(1, Vec::new());
+    let child = state(2, vec![op_id(&absent)]);
+    let unheard = obs_named(UNHEARD, 1);
+    let proof = seal_batch_proof(core::slice::from_ref(&unheard), 0, &signer(REFERENCE_SEED))
+        .expect("preuve");
+    let stranger = compress(&sealed(&stranger_obs(), STRANGER_SEED)).expect("compressible");
+    let child_batch = seal_batch(core::slice::from_ref(&child), &signer(REFERENCE_SEED))
+        .expect("lot d'un auteur");
+    let cases = [
+        ("unité, parent", form_3(&child)),
+        ("unité, nom", short_form_3(&unheard)),
+        (
+            "unité, auteur",
+            encode_compressed_frame(&stranger, 400).expect("tient"),
+        ),
+        (
+            "preuve, nom",
+            raw_envelope(&compress_proof_short(&proof).expect("compressible").encode()),
+        ),
+        (
+            "lot, nom de la seconde entrée",
+            short_batch(&[obs_named(TAUGHT, 2), unheard.clone()]),
+        ),
+        (
+            "lot, parent de la première entrée",
+            raw_envelope(&compress_batch(&child_batch).expect("compressible").encode()),
+        ),
+    ];
+    for (case, frame) in cases {
+        let mut engine = capped_at_one();
+        deliver(&mut engine, form_0(&obs_named(TAUGHT, 1), REFERENCE_SEED));
+        tick(&mut engine, NOW.0);
+        let parked = deliver(&mut engine, frame);
+        assert!(
+            matches!(
+                parked.ingestions.as_slice(),
+                [Ingestion::AwaitingReferences { .. }]
+            ),
+            "{case}"
+        );
+
+        spend_the_budget(&mut engine);
+
+        assert_eq!(
+            engine.next_deadline().map(|at| at > NOW),
+            Some(true),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_compressed_frame_made_openable_with_the_budget_spent_asks_for_an_immediate_tick() {
+    let root = state(1, Vec::new());
+    let child = state(2, vec![op_id(&root)]);
+    let mut engine = capped_at_one();
+    deliver(&mut engine, form_3(&child));
+
+    deliver(&mut engine, form_0(&root, REFERENCE_SEED));
+
+    assert_eq!(engine.next_deadline(), Some(NOW));
+    let next = tick(&mut engine, NOW.0 + 1);
+    assert_eq!(next.ingestions, vec![Ingestion::Inserted(op_id(&child))]);
+}
+
+#[test]
+fn a_batch_whose_missing_parent_is_an_earlier_entry_asks_for_an_immediate_tick() {
+    let root = state(1, Vec::new());
+    let child = state(2, vec![op_id(&root)]);
+    let mut engine = capped_at_one();
+    deliver(&mut engine, short_batch(&[root.clone(), child.clone()]));
+    spend_the_budget(&mut engine);
+
+    let name: mx_core::EntityName = STATE.parse().expect("nom conforme");
+    let hint = NameHint::new(name_short_id(&name), name).expect("cohérent");
+    deliver(
+        &mut engine,
+        encode_name_hint_frame(&hint, 200).expect("tient"),
+    );
+
+    assert_eq!(engine.next_deadline(), Some(NOW));
+    let next = tick(&mut engine, NOW.0 + 1);
+    assert_eq!(
+        next.ingestions,
+        vec![
+            Ingestion::Inserted(op_id(&root)),
+            Ingestion::Inserted(op_id(&child)),
+        ]
+    );
 }
