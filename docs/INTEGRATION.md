@@ -358,9 +358,10 @@ refuse de démarrer sinon.
 
 Quand le nom complet d'une entité et le contenu ne tiennent pas dans la trame, celle-ci part avec
 l'identifiant court du nom. Un voisin qui ne connaît pas ce nom garde la trame et demande le nom.
-La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus. Le moteur seul en garde
-16 par défaut (`unverified_wait_capacity`), comme la classe 0. Ce n'est pas une clé TOML. La mémoire
-prise par cette file pleine est mesurée dans `docs/RESULTATS.md` (`#519`).
+La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus (une par voisin au-delà
+de 64 voisins). Le moteur seul en garde 16 par défaut (`unverified_wait_capacity`), comme la
+classe 0. Ce n'est pas une clé TOML. La mémoire prise par cette file pleine est mesurée dans
+`docs/RESULTATS.md` (`#519`).
 
 Cette limite porte sur les seuls noms inconnus. La borne de vérifications, elle, fait attendre
 les trames dans une file par voisin (§7).
@@ -526,24 +527,28 @@ crée aucun fil d'exécution en mode A.
 
 **Borne de vérifications : une file par voisin.** La façade garde le seau par défaut
 (`admission.verif_budget`, §4 : 256 d'avance, 10 000 par seconde, part égale par voisin ; pas de
-clé TOML). `step` lit le transport et range chaque trame dans la file de son voisin, puis donne
-les files au moteur à tour de rôle. Un voisin dont la part est vide attend seul : sa file se
-remplit, les autres continuent. Il reprend quand une échéance a traité toutes les trames
-différées ; `next_deadline` annonce l'instant. À prévoir côté hôte :
+clé TOML). `step` lit le transport, range chaque trame dans la file de son voisin, puis donne les
+files au moteur à tour de rôle. Un voisin dont la part est vide cesse d'être servi et sa file se
+remplit. Il ne reprend pas seul : les voisins à court de vérifications reprennent ensemble, quand
+une échéance a traité toutes les trames différées ; `next_deadline` annonce l'instant. Un voisin
+resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À prévoir côté hôte :
 
 - **Perte.** Une file garde au plus 1 000 trames et 1 000 × le budget de trame en octets (1,2 Mo
   avec 1 200 o). Au-delà, les plus anciennes du voisin qui l'a remplie sont jetées, **sans
   signalement** : elles ne reviennent qu'à la réconciliation. Plus grande rafale instantanée sans
   perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
   1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
-- **File du transport.** Elle doit tenir ce qui arrive entre deux `step` : au plus 1 024 trames
-  sont lues par appel.
-- **Rythme.** Au plus 64 trames vont au moteur par `step`, 256 quand une file pleine allait en
-  jeter. Rappelez `step` à l'instant annoncé : un pas fixe abaisse le débit (mesures :
-  `docs/RESULTATS.md`, `#572`).
+- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels,
+  elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
+- **Rythme.** Au plus 128 trames vont au moteur à tour de rôle par `step`, et 128 de plus quand
+  une file pleine en jetterait. À un pas fixe de 10 ms ou moins, c'est plus que le seau. À un pas
+  fixe `P` plus long, chacun des `n` voisins qui émettent ne dispose que de `128 / (n × P)` trames
+  par seconde : un voisin qui dépasse ce rythme prend du retard, puis perd des trames, même sous
+  sa part (25 voisins à 50 ms : 102 par seconde). Un pas long borne aussi chaque voisin à sa part
+  d'avance, `256 / n` vérifications par pas. Suivez `next_deadline`.
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
-  du même voisin : environ 75 ms derrière 1 000 trames quand il parle seul. Les autres voisins
-  ne l'attendent pas.
+  du même voisin : environ 75 ms derrière 1 000 trames s'il parle seul. Pour un voisin discret
+  pendant que les autres inondent, les pires cas essayés sont dans `docs/RESULTATS.md` (`#572`).
 - **Arrêt.** `shutdown` jette les trames en file.
 
 À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier

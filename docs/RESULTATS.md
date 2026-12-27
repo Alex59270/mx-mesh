@@ -5035,16 +5035,29 @@ perte au transport. Trames publiées en 500 ms, avance de 256 comprise :
 
 | voisins déclarés | à l'échéance | pas de 1 ms | pas de 10 ms |
 |---:|---:|---:|---:|
-| 1 | 5 246 | 5 246 | 4 904 |
+| 1 | 5 246 | 5 246 | 5 156 |
 | 10 (un seul parle) | 5 015 | 5 015 | 1 250 |
 
 À 10 ms et 10 voisins, la borne est la part d'avance du voisin (25 trames par pas), non la façade.
 Lecture : au plus 1 024 trames par `step`, soit 102 400 par seconde à 10 ms. Traitement : au plus
-64 trames par `step` (6 400 par seconde à 10 ms), 256 quand une file est pleine.
+128 trames à tour de rôle et 128 de plus pour les files pleines, soit 256 par `step`.
 
-**Durée du `step` le plus long**, rafale de 5 000 trames : 3,8 ms avant (`main`, 64 trames) ;
-10 à 13 ms après, sur le seul `step` qui donne jusqu'à 256 trames pour n'en pas jeter.
+**Durée du `step` le plus long** : rafale de 5 000 trames, 7 à 9 ms (`main` : 3,8 ms, 64 trames) ;
+rafale en trames composites, 13 ms (`main` : 12,5 ms).
 
-**Voisin discret** (`inondation.rs`, 3 graines, 500 ms à 20 000 trames par seconde d'un voisin,
-une trame `Flash` toutes les 10 ms d'un autre, transport de 1 000) : 0 perte sur 50 ; retard au
-plus 1 ms à l'échéance, 20 ms à pas de 10 ms.
+**Voisin discret pendant que d'autres inondent**, aucune trame perdue dans les cas ci-dessous
+(`famine.rs` et `inondation.rs`), pire retard :
+
+| hôte | cas essayés | pire retard |
+|---|---|---:|
+| à l'échéance | 2 à 70 voisins, trames simples ou composites de 8, discret sous sa part | 31 ms |
+| pas de 1 ms | 1 ou 9 inondeurs, 5 000 à 20 000 trames par seconde | moins de 1 ms |
+| pas de 10 ms | les mêmes ; 70 voisins à 100 000 trames par seconde | 10 ms |
+| pas de 50 ms | 1 ou 9 inondeurs, 5 000 à 20 000 trames par seconde | 49 ms |
+
+Les 31 ms viennent de 70 voisins quand le discret émet par 8 : il épuise sa part et attend la
+reprise commune.
+
+**Pas fixe long**, le discret au-delà de son tour (`128 / (n × P)` par seconde), 3 s, essai non
+versionné : 25 voisins à 50 ms, 120 par seconde, 257 ms et le retard grandit ; 70 voisins à
+50 ms, 40 par seconde, 349 ms de même. En deçà du tour, 49 ms.
