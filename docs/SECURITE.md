@@ -92,7 +92,7 @@ que mx fait, ce qui est reporté.
 - **Statut.** Règle HLC implémentée en tranche 4 (D-137) ; garde-fou d'horloge physique locale en
   mode diagnostic + *holdover* (`Action::ClockFault`, borne de boot `max_local_hlc` non
   empoisonnable, sauts bornés par `Tick` contre le temps monotone, quorum concordant sur échanges
-  frais) cadré pour T6a (D-182), avec risque résiduel d'horloge en retard inscrit en `L-22`.
+  frais) livré en T6a (D-182), avec risque résiduel d'horloge en retard inscrit en `L-22`.
 
 ## M-6 : absence de contrôle d'accès par préfixe (R-8 ; Q-1, D-026 à D-029, D-174)
 
@@ -103,8 +103,9 @@ que mx fait, ce qui est reporté.
   En T5b (D-174) : port `AccessPolicy` en écriture seule (`can_write`) avec règles par préfixe
   relatif propagées dans `_mx` en mode *fail-closed* par défaut, retrait définitif à horizon HLC
   déclenchant le recalcul étalé (D-162) et le filtre de relais (D-138), soumis aux verrous D-175.
-- **Reporté.** Implémentation du port et des règles `AccessPolicy` (tranche 5b, D-161, D-174).
-- **Statut.** Cadrée (D-174), implémentation en tranche 5b ; bloquant avant déploiement.
+- **Reporté.** Rien pour le port et les règles, livrés en tranche 5b (D-174).
+- **Statut.** Traitée en tranche 5b (`#327`, `#331`) ; configurer les droits reste obligatoire avant
+  déploiement.
 
 ## M-7 : signes de vie et sondes indirectes non authentifiés (R-14 ; D-053, D-064)
 
@@ -140,8 +141,8 @@ que mx fait, ce qui est reporté.
 - **Parade retenue.** Refactor pré-T4 (D-129) : émettre `_mx` avec `parents = []` (permis par
   `FORMAT §2.3`) et inclure les clés d'ancre dans `author_candidates` tout en maintenant
   `is_authorized == false` hors `_mx` (~174 o en forme 3, 0 attente de parent).
-- **Reporté.** Implémentation dans l'issue de refactor pré-T4 dédiée.
-- **Statut.** Non traitée dans le code ; correctif acté (D-129) et ouvert en pré-T4.
+- **Reporté.** Rien.
+- **Statut.** Traitée en pré-T4 (D-129, `#214`).
 
 ## M-10 : équivoque et bombe de branches concurrentes (L-3, L-21 ; `#89`, D-118, D-177)
 
@@ -153,8 +154,8 @@ que mx fait, ce qui est reporté.
   `(auteur, entité)` via `Action::Equivocation` (hors fil 200 o, sans bannissement automatique) et
   plafond `max_heads_per_author` (8 en classe 0, 16 hors classe 0) rejetant l'excédent par
   `Refusal::TooManyHeads` (compromis L-21).
-- **Reporté.** Implémentation de la preuve auto-portante et du plafond (tranche 5b, D-177).
-- **Statut.** Partiellement traitée (détection T3) ; cadrée pour T5b (D-161, D-177).
+- **Reporté.** Aucun bannissement automatique ; compromis du plafond suivi en `L-21`.
+- **Statut.** Détection (T3), preuve auto-portante et plafond (T5b, `#329`, `#330`) livrés.
 
 ## M-11 : contournement de `VerifiedOp::assume_verified` et limites des hooks d'outillage (L-10 à L-12 ; D-025)
 
@@ -195,7 +196,7 @@ que mx fait, ce qui est reporté.
   révocation déjà connu de son gardien, et un accusé dont l'HLC dépasse cet horizon ne compte
   pas (D-028, D-164).
 - **Reporté.** Le retrait après coup d'accusés déjà comptés, quand la révocation d'un gardien
-  arrive plus tard, et `Action::Unsecured` arrivent avec #294 ; la mort d'un gardien non
+  arrive plus tard, et `Action::Unsecured` sont livrés (#294) ; la mort d'un gardien non
   révoqué n'est pas détectée avant `mx-link` (L-20, tranche 11).
 - **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
-  la réception ; révocation après coup câblée avec #294.
+  la réception ; révocation après coup câblée (#294).

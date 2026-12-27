@@ -20,7 +20,7 @@ Chapters 2 to 6 gave us the pieces: a clock, signed operations, compression, a l
 | `Send` | emit this frame on this link |
 | `Publish` | tell the host: this entity has a new value |
 
-Every `Send` carries a **link identifier**, even when there is a single link, so that the interface does not change when multiple links arrive (D-051). The engine is **generic** over the `Store` and `Signer` ports. It does not relay frames and has no scheduler yet (D-114): one `Send` per operation and per link.
+Every `Send` carries a **link identifier**, even when there is a single link, so that the interface does not change when multiple links arrive (D-051). The engine is **generic** over the `Store` and `Signer` ports. In slice 3 it did not relay and had no scheduler (D-114). Since then it has one scheduler per link (chapter 9) and relays registry (`_mx`) operations to the other open links (D-195).
 
 ## The local write path
 
@@ -38,9 +38,9 @@ Every received frame goes through the same gates, in this order. Each gate has a
 3. **Strict signature check**, always on the canonical form.
 4. **Class**: `order` is refused (D-010, D-011). The reserved `_mx` cell only accepts valid registry operations (`docs/FORMAT.md` §9).
 5. **Registry**: an author that is **known but not authorised at the operation's HLC** is refused (revoked key, D-028). (An **unknown** author was already set aside at step 2: it waits, D-127.)
-6. **Clock**: an HLC more than 5 s ahead of "now" is refused (D-022), so a future timestamp cannot freeze an entity.
+6. **Clock**: an `obs` dated too far ahead of "now" is refused (10 minutes by default), so a future timestamp cannot freeze it; `state` and `_mx` have no drift ceiling (D-137, chapter 2).
 7. **Log**: the operation is inserted, or waits for its parents.
-8. **Publish**: the host is told. For a `state`, slice 3 publishes the content and the HLC of the operation just inserted; slice 4 will publish the merged state with the same `EntityUpdate` (D-114). For an `obs`, only the latest one is published.
+8. **Publish**: the host is told. For a `state`, the merged state is published (slice 4, chapter 8); slice 3 published the operation just inserted, with the same `EntityUpdate` (D-114). For an `obs`, only the latest one is published.
 
 Each frame returns a **list of ingestions**, one per operation: *inserted*, *already present*, *awaiting parents*, *awaiting references*, or *refused (reason)*. A host or a test can therefore see exactly what happened, without reading the engine's internals.
 
@@ -80,7 +80,7 @@ And to `mx-sim`:
 - **One clock per node**: an offset, a drift in ppm, jumps and sleeps. The wall clock suffers all of them; the monotonic time only drifts. The engine therefore sees what a real host would give it (`crates/mx-sim/src/clock.rs`, chapter 2).
 - **Scenarios in TOML**: one file describes nodes, links (one profile per direction), engine settings and dated events (cut, restore, writes). `Scenario::parse` reads it, `Scenario::run(seed)` runs it. Same file and same seed give the same trace.
 
-Two scenarios ship in `crates/mx-sim/scenarios/`, each over 12 seeds, with three nodes (a relay in the middle, `a` and `c` on each side):
+Slice 6a shipped two scenarios in `crates/mx-sim/scenarios/`, each over 12 seeds, with three nodes (a relay in the middle, `a` and `c` on each side):
 
 | File | What it plays |
 |---|---|
@@ -88,6 +88,8 @@ Two scenarios ship in `crates/mx-sim/scenarios/`, each over 12 seeds, with three
 | `S2-perte-30pct-burst.toml` | links at 9.6 kbit/s with 30 % average loss in bursts (good state 6 s at 10 %, bad state 2 s at 90 %), a 400 s partition |
 
 A third file, `reference-3-noeuds.toml`, is the reference for three nodes. These scenarios found real defects: before the fix of D-190, S1 converged on 0 seeds out of 12 and S2 on 3 out of 12 with the default settings (chapter 11).
+
+Slice 6b added a shared half-duplex radio channel (D-206), Meshtastic `ShortFast` and `LongFast` profiles, and `S3` (compromise then revocation) and `S4` (permanent node loss). `S3` does not converge on every seed (`L-32`, `docs/RESULTATS.md`).
 
 ## Counting what a node does: `mx-metrics`
 

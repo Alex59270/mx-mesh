@@ -24,7 +24,7 @@ technologies et un parcours de lecture.
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Journal des décisions d'architecture (`D-NNN`) |
 | [docs/PLAN.md](docs/PLAN.md) | Découpage par tranches, choix de crates et suivi des risques |
 | [GLOSSARY.md](GLOSSARY.md) | Vocabulaire exact du projet |
-| [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, Zenoh, étude HLC) |
+| [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, classe 0, rattrapage, scénarios simulés) |
 | [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
 | [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-32`), veille et audit |
 
@@ -34,6 +34,11 @@ technologies et un parcours de lecture.
 - [`mx-ports`](crates/mx-ports/README.md) : traits de l'architecture hexagonale (contrat figé).
 - [`mx-crypto`](crates/mx-crypto/README.md) : SHA-256, signature Ed25519 et vérification stricte, arbre de Merkle, formes compressées et `NameDictionary`.
 - [`mx-registry`](crates/mx-registry/README.md) : registre de clés par théâtre (enrôlements, révocations, horizon et empreintes).
+- `mx-sched` : ordonnanceur à priorité stricte, réserve `Routine` et trames composites.
+- `mx-custody` : garde des écritures `state` par des gardiens, accusés signés et réémission.
+- `mx-sync` : réconciliation par plages après une coupure.
+- `mx-metrics` : compteurs du nœud.
+- `matrix` : façade d'assemblage d'un nœud (partielle : boucle pilotée par l'hôte, transport fourni par lui).
 - `mx-dag` : journal d'opérations (insertion causale par entité, têtes, parents manquants).
 - `mx-crdt` : fusion convergente (dernière valeur pour `obs`, CRDT pour `state`).
 - `mx-engine` : moteur du nœud sans entrées-sorties, machine à états événements vers actions.
@@ -42,10 +47,15 @@ technologies et un parcours de lecture.
 - `mx-sim` : simulation déterministe à temps virtuel et graine unique (hors cœur).
 - [`xtask`](xtask/README.md) : outil de développement (règle de dépendance, lints du cœur, hygiène).
 
+Les autres répertoires de `crates/` sont encore des squelettes ([carte des crates](docs/course/README.md#crate-map)).
+Hors workspace : [`tools/mx-console`](tools/mx-console/README.md), console qui relit un scénario simulé
+dans un navigateur.
+
 ## CI locale
 
 CI locale (formatage, clippy, tests, documentation), la même que sur GitHub :
 
 ```sh
 sh scripts/ci.sh                  # ou, sous Windows : powershell -File scripts/ci.ps1
+sh scripts/ci-zenoh.sh            # mx-transport-zenoh, exclu de la commande ci-dessus
 ```

@@ -943,9 +943,9 @@ Binaire construit sur la façade et un transport réel, qui joue un nœud dans l
 
 **Console d'observation** :
 Outil de développement local hors cœur (`tools/mx-console/`, workspace Cargo séparé, écoute
-`127.0.0.1`) qui visualise les traces d'observation, pilote interactivement `mx-sim` (Phase 1,
-T6) puis le banc Docker (Phase 2, T9a) et exporte les sessions en scénarios TOML rejouables
-(`#144`, D-136).
+`127.0.0.1`) qui visualise les traces d'observation. Cible de `#144` (D-136), pas encore livrée :
+piloter interactivement `mx-sim` (Phase 1, T6) puis le banc Docker (Phase 2, T9a) et exporter les
+sessions en scénarios TOML rejouables.
 _À éviter_ : dashboard, interface de contrôle
 
 **Trace d'observation** :
