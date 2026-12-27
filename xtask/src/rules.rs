@@ -5,7 +5,7 @@ use crate::calls::{self, Finding};
 use crate::metadata::{Dependency, Kind, Member, Workspace};
 
 /// Crates du cœur (docs/ARCHITECTURE.md §4.1).
-pub(crate) const CORE: [&str; 11] = [
+pub(crate) const CORE: [&str; 12] = [
     "mx-core",
     "mx-ports",
     "mx-crypto",
@@ -17,6 +17,7 @@ pub(crate) const CORE: [&str; 11] = [
     "mx-sync",
     "mx-metrics",
     "mx-engine",
+    "mx-crypto-link",
 ];
 
 /// Crates hors du cœur que la mutation couvre en plus de `CORE` (#260) : ils ne sont pas
@@ -45,7 +46,7 @@ pub(crate) const NON_CORE: [&str; 10] = [
 /// Liste blanche des dépendances directes normales, internes et externes : exactement la
 /// liste blanche de `docs/DECISIONS.md`. Un crate du cœur absent d'ici n'a droit à aucune
 /// dépendance : il ajoute sa ligne quand il déclare la première.
-const WHITELIST: [(&str, &[&str]); 11] = [
+const WHITELIST: [(&str, &[&str]); 12] = [
     ("mx-core", &["minicbor", "thiserror"]),
     ("mx-ports", &["mx-core", "thiserror"]),
     (
@@ -78,11 +79,28 @@ const WHITELIST: [(&str, &[&str]); 11] = [
             "thiserror",
         ],
     ),
+    (
+        "mx-crypto-link",
+        &[
+            "mx-core",
+            "mx-ports",
+            "thiserror",
+            "aes-gcm",
+            "hkdf",
+            "sha2",
+            "zeroize",
+        ],
+    ),
 ];
 
 /// Dépendances dont la liste blanche fixe aussi les features : au plus celles-ci, et toujours
 /// `default-features = false`, pour que chaque feature soit nommée.
-const FEATURES: [(&str, &[&str]); 1] = [("ed25519-dalek", &["fast", "zeroize"])];
+const FEATURES: [(&str, &[&str]); 4] = [
+    ("ed25519-dalek", &["fast", "zeroize"]),
+    ("aes-gcm", &["aes", "zeroize"]),
+    ("hkdf", &[]),
+    ("zeroize", &[]),
+];
 
 fn whitelist(krate: &str) -> &'static [&'static str] {
     WHITELIST
@@ -92,13 +110,24 @@ fn whitelist(krate: &str) -> &'static [&'static str] {
 }
 
 /// Liste blanche de test : `proptest` partout, `criterion` dans `mx-crypto` seul,
-/// `mx-store-mem` dans `mx-engine`, `mx-dag` et `mx-sync` seuls, `negentropy` (l'oracle de la
-/// réconciliation) dans `mx-sync` seul.
+/// `mx-store-mem` dans `mx-engine`, `mx-dag`, `mx-sync` et `mx-crypto-link` seuls, `negentropy`
+/// (l'oracle de la réconciliation) dans `mx-sync` seul, et dans `mx-crypto-link` les crates
+/// qu'exige l'assemblage de deux moteurs sur UDP.
 fn allowed_in_tests(krate: &str, dependency: &str) -> bool {
     dependency == "proptest"
         || (krate == "mx-crypto" && dependency == "criterion")
         || (matches!(krate, "mx-engine" | "mx-dag" | "mx-sync") && dependency == "mx-store-mem")
         || (krate == "mx-sync" && dependency == "negentropy")
+        || (krate == "mx-crypto-link"
+            && matches!(
+                dependency,
+                "mx-crypto"
+                    | "mx-custody"
+                    | "mx-engine"
+                    | "mx-registry"
+                    | "mx-store-mem"
+                    | "mx-transport-udp"
+            ))
 }
 
 /// Liste noire, contrôlée sur l'arbre de construction complet : runtimes,
@@ -276,7 +305,7 @@ mod tests {
 
     #[test]
     fn whitelist_is_d035_plus_the_journal_merge_sync_and_engine_rows() {
-        let d035: [(&str, &str); 11] = [
+        let d035: [(&str, &str); 12] = [
             ("mx-core", "minicbor thiserror"),
             ("mx-ports", "mx-core thiserror"),
             ("mx-crypto", "mx-core mx-ports sha2 ed25519-dalek thiserror"),
@@ -291,6 +320,10 @@ mod tests {
                 "mx-engine",
                 "mx-core mx-ports mx-crypto mx-registry mx-dag mx-crdt mx-sched mx-custody mx-sync mx-metrics thiserror",
             ),
+            (
+                "mx-crypto-link",
+                "mx-core mx-ports thiserror aes-gcm hkdf sha2 zeroize",
+            ),
         ];
         let actual: Vec<(&str, String)> = WHITELIST
             .iter()
@@ -301,5 +334,37 @@ mod tests {
             .map(|(krate, allowed)| (*krate, (*allowed).to_owned()))
             .collect();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn link_encryption_dependencies_have_their_features_fixed() {
+        let features = |name: &str| {
+            FEATURES
+                .iter()
+                .find(|(dependency, _)| *dependency == name)
+                .map(|(_, allowed)| allowed.join(" "))
+        };
+        assert_eq!(features("aes-gcm").as_deref(), Some("aes zeroize"));
+        assert_eq!(features("hkdf").as_deref(), Some(""));
+        assert_eq!(features("zeroize").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn only_the_link_crate_tests_on_the_udp_transport() {
+        for dependency in [
+            "mx-crypto",
+            "mx-custody",
+            "mx-engine",
+            "mx-registry",
+            "mx-store-mem",
+            "mx-transport-udp",
+        ] {
+            assert!(
+                allowed_in_tests("mx-crypto-link", dependency),
+                "{dependency}"
+            );
+        }
+        assert!(!allowed_in_tests("mx-crypto-link", "mx-sync"));
+        assert!(!allowed_in_tests("mx-engine", "mx-transport-udp"));
     }
 }
