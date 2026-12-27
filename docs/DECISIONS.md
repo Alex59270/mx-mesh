@@ -5778,36 +5778,39 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     et 0,9 s par heure.
     En 2 400 h avec trafic ou silence : 3 trames illisibles sur 1 239 374 reçues, 139 non émises,
     26 fermetures, toutes d'une session que le voisin tenait, coupure maximum observée 212,1 s ;
-  - **coupure** (un nœud au moins sans session) sous ce tiers, sur 5 trafics et 3 liens. Maximums
-    observés, **jamais des bornes** ; elle s'allonge avec les pertes :
+  - **coupure** (un nœud au moins sans session) sous ce tiers, sur 3 liens et 5 trafics, sauf
+    indication. Maximums observés, **jamais des bornes** ; elle s'allonge avec les pertes :
 
     | Pertes | Maximum observé | Heures simulées | Depuis le dépôt |
     |---|---|---|---|
     | 30 % | 360,6 s | 6 000, silence et « le petit » seuls | 300,5 s (1 500 h, premières heures) |
-    | 50 % | 1 023,7 s | 6 000, silence et « le petit » seuls | 720,7 s (960 h, garde : 60 fermetures, dont 59 d'une session tenue par le voisin) |
+    | 50 % | 1 023,7 s | 6 000, silence et « le petit » seuls | 720,7 s (960 h, garde, 4 trafics sans le silence : 60 fermetures, dont 59 d'une session tenue par le voisin) |
     | 70 % | 2 551,1 s | 1 200 | aucune série |
 
   - coupure quand un tiers provoque les réouvertures et les pertes qu'il lui faut, sans autre
     perte : maximum observé 0,5 s (rapide), 2,1 s (LoRa), 21,1 s (lent), 12 essais par lien ;
     avec 30 % de pertes en plus, 361,8 s (200 essais par lien) ;
-  - séparation après une attente portée à 1 h, 12 graines par cas, maximum observé : 3 579 s sans
-    perte, 3 662 s à 30 % de pertes, 7 147 s à 50 % (le maximum dépend de l'instant de départ : un
-    second essai observe 3 588 s à 30 % et 3 631 s à 50 %). Sous un brouillage soutenu pendant les
-    tentatives, les nœuds sont encore séparés à la fin de l'unique essai de 48 h ;
+  - séparation après une attente portée à 1 h, 200 graines par cas, maximum observé : 3 515 s sans
+    perte, 7 114 s à 30 % de pertes, 14 412 s à 50 % : chaque tentative qui échoue ajoute environ
+    1 h. Un second essai observe 3 579 s sans perte (12 graines par lien). Sous un brouillage qui
+    fait échouer chaque tentative, les nœuds sont encore séparés après 48 h (108 essais sur 108) ;
+    avec 80 % de pertes au sort pendant les tentatives, ils se retrouvent toujours, en 57 à 659 min
+    (108 essais) ;
   - durée de garde de l'ancienne session, trames illisibles sur les séries avec trafic. À 0 et
     30 % de pertes (1 920 h par durée) : 1 867 sans garde, 186 à 10 s, 27 à 30 s, 3 de 60 s à
     10 min. À 50 % (960 h) : 7 228 sans garde, 5 344 à 60 s, 5 090 à 2 min, 4 634 à 4 min,
     4 420 à 5 min, 3 611 à 10 min ;
-  - demande faite après un abandon, confirmations perdues pendant 100 à 230 s, une trame toutes
-    les 5 s : tant qu'une confirmation arrive avant l'abandon ou que le voisin peut encore
-    douter, maximum observé par essai 26 trames illisibles avec 2 min de garde et 1 avec 5 min
-    (LoRa, 8 graines par cas) ; 4 avec 5 min sur le lien lent (1 essai par durée). Sinon la
-    séparation est réelle (maximum observé 3 210 s) et la garde n'y change presque rien ;
+  - demande faite après un abandon, pertes prolongées dans un sens, une trame toutes les 5 s :
+    tant qu'une réponse arrive avant l'abandon ou que le voisin peut encore douter, maximum observé
+    par essai 26 trames illisibles avec 2 min de garde et 1 avec 5 min (LoRa, 8 graines par cas) ;
+    4 avec 5 min sur le lien lent (1 essai par durée). Sinon la séparation est réelle
+    (maximum observé 3 210 s) et la garde n'y change presque rien ;
   - après un abandon puis des pertes au sort, 400 graines d'1 h par cas, une trame toutes les 5 s,
     trames illisibles à 2 min puis à 5 min. Tiers signalant au seul demandeur, LoRa, lui seul
-    émetteur : 25 et 11 à 30 % de pertes, 818 et 621 à 50 %, 7 455 et 7 980 à 70 %. Tiers signalant
-    aux deux, un seul émetteur, 3 liens, à 70 % : 16 à 17 % de moins avec 5 min ; sans tiers, une
-    baisse proche du bruit. À 70 %, l'effet dépend donc des conditions.
+    émetteur : 25 et 11 à 30 % de pertes, 818 et 621 à 50 % ; à 70 %, sur 1 600 graines, 32 228 et
+    26 436, soit 18 % de moins (sur les 400 premières, 7 455 et 7 980 : un écart dans le bruit).
+    Tiers signalant aux deux, un seul émetteur, 3 liens, à 70 % : 16 à 17 % de moins avec 5 min ;
+    sans tiers, une baisse proche du bruit.
 - **Alternatives écartées** : plusieurs poignées en attente (les places se remplissent aussi) ; un
   plafond de réponses (il écarte la vraie demande avec les autres) ; fermer la session au doute
   (une seule trame illisible aurait suffi à un tiers sans clé pour la couper ; avec la règle
