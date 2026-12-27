@@ -87,6 +87,16 @@ impl Server {
         }
     }
 
+    /// La seule attente fixe : prouver qu'il ne se passe rien.
+    pub(crate) fn assert_no_connection_for(&self, duration: Duration) {
+        thread::sleep(duration);
+        let pending = self.listener.accept().map(|(_, from)| from);
+        assert!(
+            matches!(&pending, Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+            "{pending:?}"
+        );
+    }
+
     /// Accepte et négocie.
     pub(crate) fn accept(&self) -> io::Result<Session> {
         let mut socket = self.accept_tcp();

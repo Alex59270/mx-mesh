@@ -16,14 +16,19 @@ pub(super) trait Timer {
     fn sleep(&self, duration: Duration);
 }
 
-/// Négocie, en [`HANDSHAKE`] au plus au total, à un délai de socket près.
+/// Négocie, en [`HANDSHAKE`] au plus au total et tant que `stopped` rend faux, à un délai de
+/// socket près.
 pub(super) fn negotiate<S: Read + Write>(
     tls: &mut ClientConnection,
     socket: &mut S,
     timer: &impl Timer,
+    stopped: impl Fn() -> bool,
 ) -> Result<(), ClientFailure> {
     let deadline = timer.now().saturating_add(HANDSHAKE);
     while tls.is_handshaking() {
+        if stopped() {
+            return Err(ClientFailure::Io(io::ErrorKind::Interrupted));
+        }
         if timer.now() >= deadline {
             return Err(ClientFailure::HandshakeTimeout);
         }

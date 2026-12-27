@@ -6,8 +6,9 @@ mod link;
 use std::io::{self, Read};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rustls::pki_types::ServerName;
@@ -111,6 +112,7 @@ impl Timer for SystemTimer {
 #[derive(Debug)]
 pub struct CotClient {
     shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl CotClient {
@@ -118,22 +120,46 @@ impl CotClient {
     ///
     /// Si le fil ne peut pas être créé.
     pub fn start(config: CotClientConfig, input: CotInput) -> io::Result<Self> {
+        let connector = tls_connector(config.address, config.server_name, config.tls);
+        let timer = SystemTimer(Instant::now());
+        Self::spawn(connector, config.connection, input, timer)
+    }
+
+    fn spawn<L: Read>(
+        connector: impl FnMut(&Shared) -> Result<L, ClientFailure> + Send + 'static,
+        connection: ConnectionId,
+        input: CotInput,
+        timer: impl Timer + Send + 'static,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let thread_shared = Arc::clone(&shared);
-        let connector = tls_connector(config.address, config.server_name, config.tls);
-        let connection = config.connection;
-        thread::Builder::new()
+        let thread = thread::Builder::new()
             .name("mx-cot-client".into())
-            .spawn(move || {
-                let timer = SystemTimer(Instant::now());
-                run(&thread_shared, connector, &connection, &input, &timer);
-            })?;
-        Ok(Self { shared })
+            .spawn(move || run(&thread_shared, connector, &connection, &input, &timer))?;
+        Ok(Self {
+            shared,
+            thread: Some(thread),
+        })
+    }
+
+    /// Arrête le client et attend la fin de son fil.
+    pub fn stop(self) {
+        drop(self);
     }
 
     #[must_use]
     pub fn status(&self) -> ClientStatus {
         *self.shared.status()
+    }
+}
+
+impl Drop for CotClient {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            // Le fil ne panique pas : rien à faire de son résultat.
+            let _ = thread.join();
+        }
     }
 }
 
@@ -143,13 +169,43 @@ fn tls_connector(
     config: Arc<ClientConfig>,
 ) -> impl FnMut(&Shared) -> Result<TlsLink<TcpStream>, ClientFailure> + Send + 'static {
     move |shared| {
-        let mut socket = connect(&address).map_err(|error| ClientFailure::Connect(error.kind()))?;
+        let target = address.clone();
+        let mut socket = interruptible(shared, move || connect(&target))
+            .and_then(|socket| {
+                socket.set_read_timeout(Some(WAKE))?;
+                socket.set_write_timeout(Some(WAKE))?;
+                Ok(socket)
+            })
+            .map_err(|error| ClientFailure::Connect(error.kind()))?;
         shared.status().state = ConnectionState::Negotiating;
         let mut tls = ClientConnection::new(Arc::clone(&config), server_name.clone())
             .map_err(|_| ClientFailure::Tls)?;
-        negotiate(&mut tls, &mut socket, &SystemTimer(Instant::now()))?;
+        let timer = SystemTimer(Instant::now());
+        negotiate(&mut tls, &mut socket, &timer, || shared.stopping())?;
         Ok(TlsLink { tls, socket })
     }
+}
+
+/// Fait `operation`, qui ne s'interrompt pas, sans que l'arrêt l'attende.
+fn interruptible<T: Send + 'static>(
+    shared: &Shared,
+    operation: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("mx-cot-connect".into())
+        .spawn(move || {
+            // Personne n'attend plus : le résultat, et sa connexion, sont fermés ici.
+            let _ = sender.send(operation());
+        })?;
+    while !shared.stopping() {
+        match receiver.recv_timeout(WAKE) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::Other.into()),
+        }
+    }
+    Err(io::ErrorKind::Interrupted.into())
 }
 
 /// La première adresse de `address` qui répond.

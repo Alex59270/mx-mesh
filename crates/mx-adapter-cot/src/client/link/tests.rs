@@ -109,7 +109,7 @@ fn pair() -> (ClientConnection, Memory) {
 
 fn negotiated() -> TlsLink<Memory> {
     let (mut tls, mut socket) = pair();
-    negotiate(&mut tls, &mut socket, &&FakeTimer::default()).expect("négociation");
+    negotiate(&mut tls, &mut socket, &&FakeTimer::default(), || false).expect("négociation");
     while socket.server.is_handshaking() {
         tls.write_tls(&mut socket).expect("fin de négociation");
     }
@@ -179,8 +179,22 @@ fn a_handshake_fed_one_byte_at_a_time_ends_after_10_s() {
         reads: 0,
     };
     assert_eq!(
-        negotiate(&mut tls, &mut socket, &&timer),
+        negotiate(&mut tls, &mut socket, &&timer, || false),
         Err(ClientFailure::HandshakeTimeout)
     );
     assert_eq!(socket.reads, 10);
+}
+
+#[test]
+fn a_stop_ends_a_handshake_still_being_fed() {
+    let timer = FakeTimer::default();
+    let (mut tls, _) = pair();
+    let mut socket = Trickle {
+        timer: &timer,
+        reads: 0,
+    };
+    // Le temps avance d'une seconde à chaque lecture.
+    let failure = negotiate(&mut tls, &mut socket, &&timer, || timer.0.get() >= 3);
+    assert_eq!(failure, Err(ClientFailure::Io(io::ErrorKind::Interrupted)));
+    assert_eq!(socket.reads, 3);
 }

@@ -2,8 +2,9 @@
 
 use std::cell::Cell;
 use std::io::{self, Cursor, Read};
-use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use mx_core::UnixMillis;
 use mx_store_mem::MemStore;
@@ -145,4 +146,93 @@ fn a_read_pause_keeps_the_connection_and_a_read_error_ends_it() {
         );
         assert_eq!(shared.status().events, events, "{kind:?}");
     }
+}
+
+/// Au-delà, le test échoue.
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// Horloge arrêtée qui dort vraiment : une attente n'y finit que par l'arrêt.
+struct FrozenTimer;
+
+impl Timer for FrozenTimer {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+fn wait_until(done: impl Fn() -> bool) {
+    let deadline = Instant::now() + LIMIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "état jamais atteint");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn client(
+    connector: impl FnMut(&Shared) -> Result<Cursor<Vec<u8>>, ClientFailure> + Send + 'static,
+) -> CotClient {
+    let connection = ConnectionId::new("tak").expect("connexion");
+    CotClient::spawn(connector, connection, input(), FrozenTimer).expect("fil")
+}
+
+/// Le fil possède le connecteur : `alive` n'est rendu que quand il est fini.
+fn assert_stops_and_ends(client: CotClient, alive: &Arc<()>) {
+    let started = Instant::now();
+    drop(client);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(Arc::strong_count(alive), 1, "le fil tourne encore");
+}
+
+#[test]
+fn a_stop_during_a_connection_attempt_does_not_wait_for_it() {
+    let alive = Arc::new(());
+    let held = Arc::clone(&alive);
+    let started = Arc::new(AtomicBool::new(false));
+    let entered = Arc::clone(&started);
+    let (release, blocked) = mpsc::channel::<()>();
+    let mut blocked = Some(blocked);
+    let client = client(move |shared| {
+        let _held = &held;
+        let entered = Arc::clone(&entered);
+        let blocked = blocked.take().expect("un seul essai");
+        interruptible(shared, move || {
+            entered.store(true, Ordering::SeqCst);
+            // Une connexion qui ne répond pas, bornée pour le test.
+            let _ = blocked.recv_timeout(LIMIT);
+            Err::<Cursor<Vec<u8>>, _>(io::ErrorKind::TimedOut.into())
+        })
+        .map_err(|error| ClientFailure::Connect(error.kind()))
+    });
+    wait_until(|| started.load(Ordering::SeqCst));
+    assert_stops_and_ends(client, &alive);
+    drop(release);
+}
+
+#[test]
+fn a_stop_during_the_wait_ends_the_thread() {
+    let alive = Arc::new(());
+    let held = Arc::clone(&alive);
+    let client = client(move |_| {
+        let _held = &held;
+        Err(ClientFailure::Connect(io::ErrorKind::ConnectionRefused))
+    });
+    wait_until(|| client.status().state == ConnectionState::Waiting);
+    assert_stops_and_ends(client, &alive);
+}
+
+#[test]
+fn what_the_blocking_operation_gives_is_returned() {
+    let shared = Shared::default();
+    assert_eq!(interruptible(&shared, || Ok(7)).ok(), Some(7));
+    let refused = interruptible(&shared, || {
+        Err::<u8, _>(io::ErrorKind::ConnectionRefused.into())
+    });
+    assert_eq!(
+        refused.expect_err("refus").kind(),
+        io::ErrorKind::ConnectionRefused
+    );
 }

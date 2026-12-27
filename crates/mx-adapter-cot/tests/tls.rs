@@ -10,6 +10,9 @@ mod pki;
 #[path = "common/server.rs"]
 mod server;
 
+use std::num::NonZeroUsize;
+use std::time::{Duration, Instant};
+
 use common::*;
 use mx_adapter_cot::{
     ClientFailure, ClientStatus, ConnectionId, ConnectionState, CotAdapter, CotInput, CotLimits,
@@ -17,6 +20,7 @@ use mx_adapter_cot::{
 };
 use mx_adapter_cot::{CotObservation, Uid};
 use mx_core::UnixMillis;
+use mx_ports::Adapter;
 use mx_store_mem::MemStore;
 use pki::{Authority, Leaf};
 use rustls::version::{TLS12, TLS13};
@@ -251,4 +255,85 @@ fn a_refused_stream_closes_the_connection_and_the_next_one_starts_afresh() {
     server.accept().expect("reconnexion").send(&xml("a", 0));
     let status = wait_for(&client, |status| status.events == 1);
     assert_eq!(status.rejected_events, 0);
+}
+
+/// Un arrêt borné : bien moins que les délais de connexion et de négociation, de 10 s.
+const PROMPT: Duration = Duration::from_secs(2);
+
+fn assert_prompt(stop: impl FnOnce()) {
+    let started = Instant::now();
+    stop();
+    assert!(started.elapsed() < PROMPT, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_server_silent_on_tcp_blocks_neither_poll_write_nor_the_stop() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let mut adapter = adapter();
+    let client = start(
+        client_config(&server.address(), &authority, None),
+        adapter.input(),
+    );
+    let mut socket = server.accept_tcp();
+    let status = wait_for(&client, |status| {
+        status.state == ConnectionState::Negotiating
+    });
+    assert_eq!((status.connections, status.failures), (0, 0));
+    assert_eq!(adapter.poll_write(), None);
+    assert_prompt(|| client.stop());
+    wait_closed(&mut socket);
+}
+
+#[test]
+fn a_server_silent_after_tls_blocks_neither_poll_write_nor_the_stop() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let mut adapter = adapter();
+    let client = start(
+        client_config(&server.address(), &authority, None),
+        adapter.input(),
+    );
+    let session = server.accept().expect("négociation");
+    wait_for(&client, |status| status.state == ConnectionState::Connected);
+    assert_eq!(adapter.poll_write(), None);
+    assert_prompt(|| drop(client));
+    session.wait_closed();
+}
+
+#[test]
+fn a_stop_during_the_wait_leaves_no_further_attempt() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let client = start(client_config(&server.address(), &authority, None), input());
+    server.accept().expect("négociation").cut();
+    wait_for(&client, |status| status.state == ConnectionState::Waiting);
+    assert_prompt(|| client.stop());
+    // Le premier essai suivant viendrait 1 s après la coupure.
+    server.assert_no_connection_for(Duration::from_millis(1_500));
+}
+
+#[test]
+fn a_flooding_server_leaves_the_queue_bounded_and_the_losses_counted() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let mut limits = CotLimits::default();
+    limits.queued = NonZeroUsize::new(4).expect("borne");
+    let area = EntityArea::new("t1", "c42").expect("espace");
+    let clock: Clock = || UnixMillis(START);
+    let mut adapter = CotAdapter::new(area, clock, limits, &MemStore::new()).expect("adaptateur");
+    let input = adapter.input();
+    let client = start(
+        client_config(&server.address(), &authority, None),
+        input.clone(),
+    );
+    let mut session = server.accept().expect("négociation");
+    let burst: Vec<u8> = (0..1_000).flat_map(|n| xml(&format!("u{n}"), 0)).collect();
+    session.send(&burst);
+    wait_for(&client, |status| status.events == 1_000);
+    assert_eq!(input.refusals().queue_full, 996);
+    let written = std::iter::from_fn(|| adapter.poll_write()).count();
+    assert_eq!(written, 4);
+    assert_prompt(|| client.stop());
+    session.wait_closed();
 }
