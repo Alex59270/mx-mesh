@@ -4915,7 +4915,9 @@ done
 
 ## Trois coûts retirés du chemin chaud (#457, 2026-12-27)
 
-Avant : `1bf405d` ; après : `a9fe42f`.
+Avant : `1bf405d` ; après : `e2b636e` pour la Flash, la passe `12×20` et les traces, `a9fe42f` pour
+les temps d'insertion et la pile trame par trame. Entre les deux, `mx-engine` ne change que la
+borne de la boucle qui découpe la trame émise.
 
 **Insertion au bout d'une chaîne.** Une chaîne `state` d'un seul auteur sur une entité ; médiane
 des 101 `handle` qui suivent la longueur donnée, signature vérifiée comprise. PC 64 bits,
@@ -4949,23 +4951,24 @@ déduit, avant et après dans le même dossier.
 
 | | avant | après | écart |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000) | 414 100 | 414 768 | +668 |
+| Flash du moteur (o, plafond 450 000) | 414 100 | 414 784 | +684 |
 | pic de pile, `12×20` (o, plafond 24 Ko) | 20 532 | 20 700 | +168 |
 | pic de pile trame par trame, `8×1` (o) | 19 716 | 19 900 | +184 |
 | pic de tas, `12×20` (o) | 208 508 | 208 508 | 0 |
-| admission du corpus (M instr.) | 648,1 | 625,6 | −22,5 |
+| admission du corpus (M instr.) | 648,1 | 626,0 | −22,1 |
 
 ```sh
-for sha in 1bf405d a9fe42f; do
+for sha in 1bf405d e2b636e; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/pr457/$sha
+done
+for sha in 1bf405d a9fe42f; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
     sh scripts/mesures-mcu.sh target/mesures/pr457/$sha-prof
 done
 ```
 
 **Traces** : `empreinte_traces`, un SHA-256 par scénario, sur les 16 scénarios de
-`crates/mx-sim/scenarios/` (`revue-externe/` compris) : identiques à `1bf405d` et `de4426e`, dont
-les sources de `mx-engine` sont celles d'`a9fe42f`.
+`crates/mx-sim/scenarios/` (`revue-externe/` compris) : identiques à `1bf405d` et à `e2b636e`.
 
 ```sh
 for f in crates/mx-sim/scenarios/*.toml crates/mx-sim/scenarios/revue-externe/*.toml; do
