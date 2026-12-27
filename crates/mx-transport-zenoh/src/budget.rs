@@ -24,9 +24,9 @@ pub struct ZenohHeader(pub usize);
 /// Charge UDP d'un lien sans MTU déclaré : 1 280 o moins les en-têtes IPv6 et UDP.
 pub const DEFAULT_PAYLOAD: UdpPayload = UdpPayload(1_232);
 
-/// Plus grande charge UDP demandée à Zenoh, qui plafonne lui-même les datagrammes selon le
-/// système (9 216 o sur macOS) : au-delà, une trame au budget serait fragmentée.
-pub const MAX_PAYLOAD: UdpPayload = UdpPayload(9_216);
+/// Plus grande charge UDP demandée à Zenoh : la plus petite de ses limites selon le système
+/// (8 192 o hors Linux, macOS et Windows), au-delà de laquelle il fragmenterait.
+pub const MAX_PAYLOAD: UdpPayload = UdpPayload(8_192);
 
 /// Le MTU et l'en-tête Zenoh d'un lien dont le budget reste sous [`MIN_BUDGET`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -116,8 +116,8 @@ mod tests {
 
     #[test]
     fn a_jumbo_mtu_is_capped_at_what_zenoh_sends_in_one_datagram() {
-        assert_eq!(of(Some(9_244), V4, 4), Ok((9_216, 9_201)));
-        assert_eq!(of(Some(u16::MAX), V4, 4), Ok((9_216, 9_201)));
+        assert_eq!(of(Some(8_220), V4, 4), Ok((8_192, 8_177)));
+        assert_eq!(of(Some(u16::MAX), V4, 4), Ok((8_192, 8_177)));
     }
 
     proptest::proptest! {

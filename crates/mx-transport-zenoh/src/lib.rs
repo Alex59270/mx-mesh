@@ -16,8 +16,9 @@
 //!
 //! # Threads
 //!
-//! La destruction arrête les threads de l'adaptateur et ferme la session, fermeture que Zenoh
-//! borne à 10 s. Elle n'arrête **pas** ceux de Zenoh : ses sessions tournent sur un pool commun à
+//! La destruction abandonne les trames encore en file, attend la publication en cours, que Zenoh
+//! abandonne faute de tampon libre au bout de 2 s, ferme la session, fermeture que Zenoh borne à 10 s, et arrête les threads de
+//! l'adaptateur. Elle n'arrête **pas** ceux de Zenoh : ses sessions tournent sur un pool commun à
 //! tout le processus (6 threads de travail par défaut dans Zenoh 1.10.2), créé à la première
 //! session et gardé jusqu'à la fin du processus.
 //!
@@ -84,8 +85,12 @@ impl LinkConfig {
     }
 }
 
-/// Compteurs depuis l'ouverture du lien. Une trame perdue sur le réseau, ou émise sans voisin
-/// joint, n'est comptée nulle part.
+/// Compteurs depuis l'ouverture du lien.
+///
+/// Ne sont comptées nulle part les trames : que Zenoh jette parce qu'aucun tampon ne s'est libéré
+/// en 2 s, puis sans attendre tant qu'aucun ne se libère (lien trop lent ou bloqué) ; dont le
+/// système refuse le datagramme ; perdues sur le réseau ; émises sans voisin joint ; encore en
+/// file à la destruction.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkStats {
@@ -104,7 +109,10 @@ pub enum OpenError {
     UnusableAddress(SocketAddr),
     #[error("le thread ou le runtime de l'adaptateur n'a pas démarré")]
     Runtime(#[source] std::io::Error),
-    /// Zenoh a refusé la session, port d'écoute déjà pris compris, ou n'a pas répondu à temps.
+    /// Zenoh n'a pas répondu dans les 15 s.
+    #[error("la session Zenoh n'a pas répondu à temps")]
+    Timeout,
+    /// Zenoh a refusé la session, port d'écoute déjà pris compris.
     #[error("la session Zenoh n'a pas pu s'ouvrir")]
     Session,
 }
@@ -130,7 +138,8 @@ impl ZenohTransport {
     /// # Errors
     /// [`OpenError::BudgetTooSmall`] si une trame de [`MIN_BUDGET`] serait fragmentée ;
     /// [`OpenError::UnusableAddress`] pour un port nul, ou une adresse à joindre non spécifiée ;
-    /// [`OpenError::Runtime`] ou [`OpenError::Session`] si l'adaptateur ne démarre pas.
+    /// [`OpenError::Runtime`], [`OpenError::Session`] ou [`OpenError::Timeout`] si l'adaptateur
+    /// ne démarre pas.
     pub fn open(config: LinkConfig) -> Result<Self, OpenError> {
         let (address, unusable) = match config.endpoint {
             Endpoint::Listen(local) => (local, local.port() == 0),
