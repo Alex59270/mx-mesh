@@ -4932,9 +4932,9 @@ ajoutés par Zenoh avec la clé déclarée.
 
 Zenoh 1.10.2 par `mx-transport-zenoh`, deux sessions sur la boucle locale IPv4 à travers un relais,
 clé `mx/1`, trames de 200 o, 100 messages espacés d'au moins 30 ms (méthode de D-048). 12
-exécutions, sans graine : les tailles d'UDP et de TCP sont les mêmes à chacune, celles de QUIC varient
-de quelques octets. Commit `c8d4218`, profil de test, `rustc` 1.101.0, Linux 7.0, Intel Xeon
-E3-1505M v6 (8 fils). Le p99 d'une exécution est le 99e des 100 messages triés ; pour QUIC, le
+exécutions, sans graine : les tailles d'UDP et de TCP sont les mêmes à chacune, celles de QUIC
+varient de quelques octets. Commit `c8d4218`, profil de test, `rustc` 1.101.0, Linux 7.0, Intel
+Xeon E3-1505M v6 (8 fils). Le p99 d'une exécution est le 99e des 100 messages triés ; pour QUIC, le
 tableau donne les valeurs extrêmes relevées sur les 12.
 
 - **UDP et QUIC** : charge du datagramme comptée par le relais, moins 200 o, plus 28 o d'IPv4 et
@@ -4957,7 +4957,8 @@ En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré.
 ### Hors des trames
 
 - **Accusés QUIC** : le destinataire a renvoyé 100 à 102 datagrammes pour 100 trames, de 59 à 69 o
-  (médiane 60 ou 61), IP et UDP compris. Une trame de 200 o coûte donc environ 140 o en plus sur le lien.
+  (médiane 60 ou 61), IP et UDP compris. Une trame de 200 o coûte donc environ 140 o en plus sur le
+  lien.
 - **Accusés TCP** : non mesurés ; un segment d'accusé seul fait 52 o (calculé).
 - **Sondes de MTU de QUIC** : à l'ouverture, des datagrammes de 1 452 o de charge, plus que le MTU
   retenu sans réglage (1 260 o en IPv4). Sur un chemin plus étroit ils se perdent (déduit, non
@@ -4974,8 +4975,8 @@ En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré.
   une trame en vol par sens, 1 000 tours par série ; après l'ouverture, le relais jette au hasard 10
   ou 30 % des datagrammes des deux sens. « Ajoutés » : plus gros datagramme du tour dans un sens,
   moins la trame, plus 28 o d'IPv4 et UDP. Même machine que ci-dessus. La graine fixe le tirage, pas
-  les instants : les chiffres varient d'un rejeu à l'autre, et le script de l'essai n'est pas dans le
-  dépôt.
+  les instants : les chiffres varient d'un rejeu à l'autre, et le script de l'essai n'est pas dans
+  le dépôt.
 
   | Trame | Perte | Graines | p99 | Maximum observé | Au-dessus des 86 o réservés |
   |---:|---:|---|---:|---:|---|
