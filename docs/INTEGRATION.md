@@ -221,9 +221,9 @@ rustflags = [
 | Profil (`AdmissionConfig`) | Rafale | Par seconde | Durée supposée d'une vérification |
 |---|---:|---:|---|
 | `class_0()` | 3 | 33 | 15 ms : **hypothèse**, à recalibrer sur carte |
-| `class_1()` | 32 | 1 000 | 0,5 ms : **hypothèse**, non mesurée |
+| `class_1()` | 32 | 1 000 | 0,5 ms : **hypothèse**, à mesurer |
 | `class_2()`, défaut | 256 | 10 000 | environ 47 µs, mesurée sur PC x86_64 (`docs/RESULTATS.md`, tranche 1) |
-| `class_3()` | 16 | 500 | 1 ms : **hypothèse**, non mesurée (WASM) |
+| `class_3()` | 16 | 500 | 1 ms : **hypothèse**, à mesurer (WASM) |
 
   Le débit vise au plus la moitié d'un processeur à la durée supposée. Une machine de classe 1, 2
   ou 3 plus lente doit abaisser `per_second`.

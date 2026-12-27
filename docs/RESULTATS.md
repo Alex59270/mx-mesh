@@ -5007,3 +5007,6 @@ MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mc
 **Traces** : `empreinte_traces` sur les 16 scénarios de `crates/mx-sim/scenarios/`
 (`revue-externe/` compris) : identiques avant et après. Aucun n'épuise le seau par défaut au point
 de changer ses traces (déduit de l'égalité, non instrumenté).
+
+**Débits non mesurés** : 1 000 vérifications par seconde (classe 1) et 500 (classe 3) sont des
+hypothèses, **à mesurer**. Les 33 de la classe 0 sont une hypothèse à recalibrer sur carte (#283).

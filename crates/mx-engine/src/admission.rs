@@ -131,7 +131,7 @@ impl AdmissionConfig {
     }
 
     /// Classe 1 (Linux embarqué, mobile) : rafale de 32, 1 000 vérifications par seconde. Le
-    /// débit est une **hypothèse** (0,5 ms par vérification), non mesurée sur ces matériels.
+    /// débit est une **hypothèse** (0,5 ms par vérification), à mesurer sur ces matériels.
     #[must_use]
     pub fn class_1() -> Self {
         Self::profile(CLASS_1_VERIFS, ResolutionTries(MAX_TRIES))
@@ -146,7 +146,7 @@ impl AdmissionConfig {
     }
 
     /// Classe 3 (WASM) : rafale de 16, 500 vérifications par seconde. Le débit est une
-    /// **hypothèse** (1 ms par vérification), non mesurée.
+    /// **hypothèse** (1 ms par vérification), à mesurer.
     #[must_use]
     pub fn class_3() -> Self {
         Self::profile(CLASS_3_VERIFS, ResolutionTries(MAX_TRIES))
