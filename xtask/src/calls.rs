@@ -1,5 +1,6 @@
 //! Appelants de `VerifiedOp::assume_verified` : permis dans `mx-crypto/src`, dans
-//! `mx-store-redb/src` (relecture du journal) et dans le code de test (`tests/`, `benches/`, éléments `#[cfg(test)]` et `#[test]`).
+//! `mx-store-redb/src` (relecture du journal) et dans le code de test (`tests/`, `benches/`,
+//! éléments `#[cfg(test)]` et `#[test]`).
 //!
 //! Dans les crates du cœur, tout ce qui peut compiler, hors du code de test, un fichier que
 //! ce contrôle ne lit pas (par exemple sous `tests/`) est de plus refusé : `#[path]`,
