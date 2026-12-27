@@ -771,11 +771,12 @@ nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
 **+5 584 o** de Flash (405 488 → 411 072 o hors corpus, émulateur, une graine ; `docs/RESULTATS.md`,
 #453).
 
-**Cible en vigueur (D-194, 2026-12-26).** Taille avec la vraie signature sous le contrat d'après le
-calcul, pas encore mesurée, la marge n'étant plus que de 476 o avec #456 ; pics de pile sous le
-contrat (émulateur ; `docs/RESULTATS.md`, #456) : 20 540 o sur la passe de classe 0, sans trame
-hostile ; 20 068 o au pire des trames hostiles, sur un moteur presque vide. Aucun banc ne réunit
-moteur chargé, signature réelle et trame hostile.
+**Cible en vigueur (D-194, 2026-12-26).** Avec la vraie signature, la taille du moteur est de
+414 348 o à `239ab37` (#456), soit 35 652 o sous les 450 000 o du contrat
+(`scripts/mesure-taille-classe0.sh`, D-207 ; `docs/RESULTATS.md`, #456). Pics de pile sous les
+24 Ko (émulateur) : 20 532 o sur la passe de classe 0, sans trame hostile ; 19 716 o au pire des
+trames hostiles, sur un moteur presque vide. Aucun banc livré ne réunit moteur chargé, signature
+réelle et trame hostile (les chiffres de #503 faits ainsi ne sont pas rejouables).
 
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 

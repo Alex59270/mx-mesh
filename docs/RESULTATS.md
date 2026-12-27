@@ -3877,7 +3877,6 @@ for sha in 3f65b61 ed6bc15; do
 done
 ```
 
-
 ## Relais `Flash` à la réception, réglage éteint puis actif (#454, D-195, 2026-12-26)
 
 Temps simulé (`mx-sim`), donc reproductible par graine. Une opération `state` `Flash` de 32 octets
@@ -3985,24 +3984,23 @@ done
 ## Plafond de vérifications à chaque élément reçu (#456, 2026-12-26)
 
 Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
-d'émulateur, pas de carte.** Avant : `09cd691` ; après : `3b2254f`, les deux construits par
-`scripts/mesures-mcu.sh` depuis le même dossier.
+d'émulateur, pas de carte.** Avant : `59ed8db` (`chaine/454` avec #503) ; après : `239ab37`.
 
-| classe 0 (o) | `09cd691` | `3b2254f` | écart |
+| classe 0 (o) | `59ed8db` | `239ab37` | écart |
 |---|---:|---:|---:|
-| Flash, corpus compris (`12×20`, rustc 1.101.0) | 458 340 | 461 584 | +3 244 |
-| hors corpus (48 060 o) | 410 280 | 413 524 | +3 244 |
-| hors corpus, avec signature (calculé, +36 000 o) | 446 280 | 449 524 | +3 244 |
-| marge sous le plafond de 450 000 o (calculé) | 3 720 | 476 | −3 244 |
-| marge avec `#404` en plus, +2 296 o (calculé) | 1 424 | −1 820 | −3 244 |
-| pic de pile, passe `12×20` | 20 060 | 20 540 | +480 |
-| pic de pile, maximum des 160 cas `profondeur` | 19 740 | 20 068 | +328 |
+| Flash avec la vraie signature (`mesure-taille-classe0.sh`, D-207) | 410 792 | 414 348 | +3 556 |
+| marge sous le plafond de 450 000 o | 39 208 | 35 652 | −3 556 |
+| Flash `12×20`, corpus compris, `CountingSigner` | 422 292 | 426 284 | +3 992 |
+| pic de pile, passe `12×20` | 20 044 | 20 532 | +488 |
+| pic de pile, maximum des 160 cas `profondeur` | 19 388 | 19 716 | +328 |
+| pic de tas, passe `12×20` | 207 868 | 208 508 | +640 |
+| admission (M instr.) | 642,1 | 647,7 | +5,6 |
+| pire `Tick` (M instr.) | 2,61 | 2,67 | +0,05 |
 
-La réunion réelle de `chaine/404`, `chaine/454` et `368f391` (tête antérieure à `3b2254f`), mesurée
-à part, fait 451 988 o avec signature (calculé), soit 1 988 o au-dessus du plafond ; 448 892 o sans
-#456.
+Les deux plafonds de D-194 (450 000 o de Flash, 24 Ko de pile) sont tenus, sans débordement.
 
-Vérifications de signature faites entre deux `Tick`, plafond de 3 (hôte, moteur en mémoire ; le
+Vérifications de signature **comptées** entre deux `Tick` (avant : `09cd691`, après : `3b2254f`),
+plafond de 3 (hôte, moteur en mémoire ; le
 premier nombre couvre la réception, les suivants un `Tick` chacun) :
 
 | flot reçu avant le premier `Tick` | avant | après |
@@ -4012,13 +4010,22 @@ premier nombre couvre la réception, les suivants un `Tick` chacun) :
 | 30 trames d'un auteur inconnu | 3 par `Tick` sur 6 `Tick`, puis 1 | 0 |
 | 8 composites de 8, auteur inconnu | 8 par `Tick` sur 7 `Tick` | 0 |
 
+Une forme compressée compte pour une vérification même quand plusieurs candidats en font essayer
+davantage. Écart accepté pour le MVP : en classe 0, au pire 12 vérifications réelles par `Tick` au
+lieu de 3 (calculé : 3 × 4 essais).
+
+**Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus, 14 scénarios,
+`LC_ALL=C`) rend à `59ed8db` et à `239ab37` 818 085 831 o identiques, SHA-256 `60041b14…c415`.
+
 ```sh
-for sha in 09cd691 3b2254f; do
+for sha in 59ed8db 239ab37; do
   MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 \
-    sh scripts/mesures-mcu.sh target/mesures/mcu456/$sha
+    sh scripts/mesures-mcu.sh target/mesures/m456c/$sha
   MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 \
-    sh scripts/mesures-mcu.sh target/mesures/mcu456/prof-$sha
+    sh scripts/mesures-mcu.sh target/mesures/m456c/$sha-prof
 done
+# Dans un arbre extrait à chacun des deux commits :
+sh scripts/mesure-taille-classe0.sh
 ```
 
 ## Tables triées pour les données par lien (#503, D-208, 2026-12-26)
@@ -4080,6 +4087,7 @@ banc n'est pas livré : non rejouable.**
 
 **Traces** : `empreinte_traces` (commande de la section `#454` ci-dessus sur les 11 scénarios,
 `LC_ALL=C`) rend à `5fc360b` 111 431 041 o identiques octet pour octet, SHA-256 `fbac8cc9…8238`.
+Sur les 14 scénarios, la sortie est aussi identique à `d6f4e4b` et à `59ed8db`.
 
 **Sources des autres chiffres de D-208** (émulateur) :
 
