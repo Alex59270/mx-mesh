@@ -5607,8 +5607,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-229 : adaptateur CoT : présentation facultative au serveur TAK
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213 ; complétée
-  par D-231
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213 ;
+  complétée par D-231
 - **Contexte** : l'adaptateur n'envoyait rien au serveur. OpenTAKServer 1.8.4 n'envoie ses objets à
   un client qu'après un premier événement qui porte un nom : mesuré, le client reste connecté sans
   rien recevoir. `taky` 0.10 n'en a pas besoin.

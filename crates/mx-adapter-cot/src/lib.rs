@@ -181,6 +181,7 @@ mod client;
 mod content;
 mod event;
 mod name;
+mod output;
 mod reference;
 mod stream;
 
@@ -195,4 +196,5 @@ pub use content::{
 };
 pub use event::{Attribute, EventError};
 pub use name::{AreaError, EntityArea, Uid};
+pub use output::{CotOutput, PublicationCounts};
 pub use stream::{CotStream, Refusal, StreamError, MAX_EVENT_LEN};
