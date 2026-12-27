@@ -28,6 +28,8 @@ donne ce fichier à lire dans chaque prompt de relecture.
   sans défaut trouvé.
 - **Copie jetable** : l'essai se fait dans un dossier neuf (`mktemp -d`), hors de l'arbre relu,
   rempli par `git -C <arbre relu> archive <sha> | tar -x -C <dossier>`. Rien n'y est commité ni poussé.
+  Elle a son propre `CARGO_TARGET_DIR`, neuf, jamais celui d'un autre arbre : Cargo peut reprendre un
+  `xtask` qui contrôle l'arbre compilé en premier, et rendre un faux « OK ».
   Supprime ce dossier à la fin, ou donne son chemin s'il sert de preuve.
 - **Preuve** : tout bloquant ou important porte l'une de ces preuves :
   - un essai ou une commande, avec son résultat ;
