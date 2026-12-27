@@ -410,7 +410,7 @@ fn a_batch_missing_more_references_than_a_request_holds_asks_for_the_first_eight
         .map(|(name, offset)| obs_at(REFERENCE_SEED, name, REFERENCE_HLC + offset, vec![1]))
         .collect();
     let batch = seal_batch(&ops, &signer(REFERENCE_SEED)).expect("lot");
-    let compressed = mx_crypto::compress_batch_short(&batch).expect("compressible");
+    let compressed = compress_batch_short(&batch).expect("compressible");
     let frame = Frame {
         bytes: [&[0x00][..], &compressed.encode()].concat(),
     };

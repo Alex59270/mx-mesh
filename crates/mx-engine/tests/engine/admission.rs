@@ -1,6 +1,8 @@
 use mx_ports::AllowAll;
 use proptest::prelude::*;
+use std::cell::Cell;
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
 use mx_core::{Millis, OpId, Operation, UnixMillis};
 use mx_crypto::{author_fingerprint, op_id, Ed25519Signer, ResolveError};
@@ -14,8 +16,8 @@ use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored, REFERENCE_HLC,
-    REFERENCE_SEED,
+    host, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored, FlakyStore,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -486,6 +488,61 @@ fn frames_arriving_while_a_composite_waits_are_processed_after_its_rest() {
     let mut expected: Vec<OpId> = ops.iter().map(op_id).collect();
     expected.extend([op_id(&late), op_id(&behind_hint)]);
     assert_eq!(admitted, expected);
+}
+
+#[test]
+fn a_composite_cut_after_a_failed_tick_queues_behind_the_frames_already_waiting() {
+    for (capacity, evictions, expected) in [(16, 0, vec![4, 5, 7]), (2, 1, vec![5, 7])] {
+        let fail = Rc::new(Cell::new(false));
+        let mut config = EngineConfig::default();
+        config.frame_budget = FrameBudget(400);
+        config.admission.max_verifs_per_tick = VerifsPerTick::new(2);
+        config.unverified_wait_capacity = NonZeroUsize::new(capacity).expect("non nul");
+        let mut engine = Engine::with_access(
+            FlakyStore::new(Rc::clone(&fail)),
+            signer([0x09; 32]),
+            registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
+            config,
+            mx_custody::StaticPolicy::unsecured(),
+            AllowAll,
+        );
+        open_link(&mut engine, LinkId(1));
+        let receive = |frame: Frame| Event::FrameReceived {
+            peer: mx_core::NodeId([0; 32]),
+            from: LinkId(1),
+            frame,
+            now: host(NOW),
+        };
+        let tick = |at: u64| Event::Tick {
+            now: HostTime::new(UnixMillis(at), Millis(at)),
+        };
+        for offset in 1..=5 {
+            engine
+                .handle(receive(obs_frame(offset)))
+                .expect("réception");
+        }
+        fail.set(true);
+        assert!(engine.handle(tick(NOW.0 + 1)).is_err());
+        fail.set(false);
+
+        engine
+            .handle(receive(composite(&[obs_frame(6), obs_frame(7)])))
+            .expect("réception");
+
+        assert_eq!(
+            engine.metrics().levels().deferred_frames,
+            expected.len() as u64,
+            "capacité {capacity}"
+        );
+        assert_eq!(engine.evicted(), evictions, "capacité {capacity}");
+        let mut admitted = inserted_ids(&engine.handle(tick(NOW.0 + 2)).expect("tic"));
+        admitted.extend(inserted_ids(&engine.handle(tick(NOW.0 + 3)).expect("tic")));
+        assert_eq!(
+            admitted,
+            expected.into_iter().map(obs_id).collect::<Vec<_>>(),
+            "capacité {capacity}"
+        );
+    }
 }
 
 #[test]

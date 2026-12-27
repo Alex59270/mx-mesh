@@ -1347,7 +1347,8 @@ impl<
             } => {
                 self.peers.insert(from, peer);
                 self.custody.sync_guardian_expiries(now.unix);
-                let output = self.receive(from, &frame, now.unix, Progress::default())?;
+                let first = self.pending.deferred_len() == 0;
+                let output = self.receive(from, &frame, now.unix, Progress::default(), first)?;
                 self.custody.sync_guardian_expiries(now.unix);
                 Ok(output)
             }
@@ -1848,6 +1849,8 @@ impl<
         frame: &Frame,
         now: UnixMillis,
         progress: Progress,
+        // Vrai si aucune trame en file ne précède celle-ci : file vide, ou trame qui en sort.
+        first: bool,
     ) -> Result<Output, EngineError> {
         let body = match decode_frame(frame) {
             Ok(FrameBody::RegistryFingerprint(fingerprint)) => {
@@ -1905,9 +1908,8 @@ impl<
                 done: at,
                 ack_after,
             };
-            // Budget disponible à l'arrivée : la file est vide, ou la trame en vient ; le reste
-            // garde sa place en tête.
-            if had_budget {
+            // Budget disponible à l'arrivée et personne devant : le reste garde sa place en tête.
+            if had_budget && first {
                 self.pending.defer_first(frame.clone(), from, now, rest);
             } else {
                 self.pending.defer(frame.clone(), from, now, rest);
@@ -2084,8 +2086,13 @@ impl<
             let Some(deferred) = self.pending.take_deferred() else {
                 break;
             };
-            let received =
-                self.receive(deferred.origin, &deferred.frame, now, deferred.progress)?;
+            let received = self.receive(
+                deferred.origin,
+                &deferred.frame,
+                now,
+                deferred.progress,
+                true,
+            )?;
             output.actions.extend(received.actions);
             output.ingestions.extend(received.ingestions);
         }
