@@ -1,7 +1,8 @@
 //! Décorateurs de [`Transport`](mx_ports::Transport) qui chiffrent un lien, ou déclarent qu'ils
 //! ne le font pas.
 //!
-//! [`AeadPskLink`] chiffre chaque trame en AES-256-GCM avec une clé partagée.
+//! [`AeadPskLink`] chiffre chaque trame en AES-256-GCM avec l'une de ses clés partagées, trois au
+//! plus.
 //! [`ExternalLink`] laisse passer les trames et garde la raison donnée par l'intégrateur.
 //! [`NoiseLink`] chiffre chaque trame sous les clés d'une session de lien ouverte par la poignée
 //! de main `Noise_XX` du mode `noise`, que [`Handshake`] mène sans entrées-sorties.
@@ -30,6 +31,7 @@ mod epoch;
 mod external;
 mod frame;
 mod handshake;
+mod keys;
 mod link;
 mod noise;
 mod noise_link;
@@ -41,6 +43,7 @@ pub use budget::{BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes, MIN_BUDGET
 pub use epoch::{Epoch, EpochError, EpochStore};
 pub use external::{BlankReason, ExternalLink, Reason};
 pub use handshake::{Action, DelayMillis, Handshake, HandshakeError, HandshakeTiming, SessionId};
+pub use keys::KeyError;
 pub use link::{
     AeadPskLink, LinkPeers, LinkStats, OpenError, AEAD_OVERHEAD, MAX_DISCARDS_PER_POLL,
 };

@@ -37,8 +37,12 @@ fn separator(byte: &u8) -> bool {
 }
 
 fuzz_target!(|data: &[u8]| {
+    // Le premier octet choisit deux ou trois clés ; les trames suivent.
+    let Some((&count, frames)) = data.split_first() else {
+        return;
+    };
     let Ok(key) = KeyId::try_from(0) else { return };
-    let feed = Feed(data.split(separator));
+    let feed = Feed(frames.split(separator));
     let peers = LinkPeers {
         local: LOCAL,
         neighbor: NEIGHBOR,
@@ -53,5 +57,11 @@ fuzz_target!(|data: &[u8]| {
     ) else {
         return;
     };
+    for number in 1..=1 + count % 2 {
+        let Ok(id) = KeyId::try_from(number) else { return };
+        if link.add_key(id, &Psk::new([number; 32])).is_err() {
+            return;
+        }
+    }
     while link.poll_recv().is_some() {}
 });
