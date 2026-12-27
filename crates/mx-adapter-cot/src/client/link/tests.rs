@@ -198,3 +198,29 @@ fn a_stop_ends_a_handshake_still_being_fed() {
     assert_eq!(failure, Err(ClientFailure::Io(io::ErrorKind::Interrupted)));
     assert_eq!(socket.reads, 3);
 }
+
+/// Un serveur qui ferme dès la première lecture.
+struct Hangup;
+
+impl Read for Hangup {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl Write for Hangup {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_connection_closed_during_the_handshake_is_not_waited_for() {
+    let (mut tls, _) = pair();
+    let failure = negotiate(&mut tls, &mut Hangup, &&FakeTimer::default(), || false);
+    assert_eq!(failure, Err(ClientFailure::Closed));
+}

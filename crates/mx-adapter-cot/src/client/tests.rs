@@ -160,7 +160,7 @@ impl Timer for FrozenTimer {
     }
 
     fn sleep(&self, duration: Duration) {
-        std::thread::sleep(duration);
+        thread::sleep(duration);
     }
 }
 
@@ -168,7 +168,7 @@ fn wait_until(done: impl Fn() -> bool) {
     let deadline = Instant::now() + LIMIT;
     while !done() {
         assert!(Instant::now() < deadline, "état jamais atteint");
-        std::thread::sleep(Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -235,4 +235,33 @@ fn what_the_blocking_operation_gives_is_returned() {
         refused.expect_err("refus").kind(),
         io::ErrorKind::ConnectionRefused
     );
+}
+
+/// Le même événement en boucle, jusqu'à la limite du test.
+struct Endless(usize, Instant);
+
+impl Read for Endless {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() >= self.1 {
+            return Ok(0);
+        }
+        let length = buffer.len().min(EVENT.len() - self.0);
+        buffer[..length].copy_from_slice(&EVENT[self.0..self.0 + length]);
+        self.0 = (self.0 + length) % EVENT.len();
+        Ok(length)
+    }
+}
+
+#[test]
+fn a_stop_ends_the_thread_while_the_server_keeps_sending() {
+    let alive = Arc::new(());
+    let held = Arc::clone(&alive);
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let connector = move |_: &Shared| {
+        let _held = &held;
+        Ok::<_, ClientFailure>(Endless(0, Instant::now() + LIMIT))
+    };
+    let client = CotClient::spawn(connector, connection, input(), FrozenTimer).expect("fil");
+    wait_until(|| client.status().events > 1_000);
+    assert_stops_and_ends(client, &alive);
 }

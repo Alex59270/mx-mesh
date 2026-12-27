@@ -78,9 +78,20 @@ fn an_event_received_over_tls_becomes_an_observation_at_a_second_node() {
 }
 
 /// Le client, qui ne croit que `trusted`, abandonne avant toute donnée. Rend son état.
-fn refused(server: &Server, trusted: &Authority, identity: Option<&Leaf>) -> ClientStatus {
+fn refused(
+    server: &Server,
+    trusted: &Authority,
+    identity: Option<&Leaf>,
+    expected: &str,
+) -> ClientStatus {
     let client = start(client_config(&server.address(), trusted, identity), input());
-    assert!(server.accept().is_err(), "le serveur a fini de négocier");
+    let error = server
+        .accept()
+        .err()
+        .expect("le serveur a fini de négocier");
+    // Le serveur sait pourquoi : le client lui répond, ou c'est lui qui refuse le client.
+    let reason = error.to_string();
+    assert!(reason.contains(expected), "{reason}");
     let status = wait_for(&client, |status| status.failures >= 1);
     assert_eq!((status.events, status.rejected_events), (0, 0));
     status
@@ -99,7 +110,7 @@ fn a_server_certificate_that_does_not_hold_is_refused_before_anything_is_read() 
         (authority.future_server(), ClientFailure::BadCertificate),
     ] {
         let server = Server::with(server_config(&certificate, None, &[&TLS13, &TLS12]));
-        let status = refused(&server, &authority, None);
+        let status = refused(&server, &authority, None, "received fatal alert");
         assert_eq!(status.last_failure, Some(failure));
         assert_eq!(status.connections, 0, "{failure:?}");
     }
@@ -139,9 +150,12 @@ fn mtls_is_refused_without_a_client_certificate_or_with_a_foreign_one() {
     let leaf = authority.server();
     let foreign = Authority::new().client();
     for versions in [&[&TLS12], &[&TLS13]] {
-        for identity in [None, Some(&foreign)] {
+        for (identity, expected) in [
+            (None, "peer sent no certificates"),
+            (Some(&foreign), "UnknownIssuer"),
+        ] {
             let server = Server::with(server_config(&leaf, Some(&clients), versions));
-            let status = refused(&server, &authority, identity);
+            let status = refused(&server, &authority, identity, expected);
             assert_eq!(status.last_failure, Some(ClientFailure::ServerAlert));
         }
     }
@@ -336,4 +350,20 @@ fn a_flooding_server_leaves_the_queue_bounded_and_the_losses_counted() {
     assert_eq!(written, 4);
     assert_prompt(|| client.stop());
     session.wait_closed();
+}
+
+#[test]
+fn an_absent_server_is_reported_and_waited_for() {
+    let authority = Authority::new();
+    let address = Server::of(&authority).address();
+    // Le serveur est fermé : plus rien n'écoute à cette adresse.
+    let client = start(client_config(&address, &authority, None), input());
+    let status = wait_for(&client, |status| status.failures >= 1);
+    assert_eq!(
+        status.last_failure,
+        Some(ClientFailure::Connect(
+            std::io::ErrorKind::ConnectionRefused
+        ))
+    );
+    assert_eq!(status.connections, 0);
 }

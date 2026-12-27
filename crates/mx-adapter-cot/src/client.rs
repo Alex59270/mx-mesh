@@ -79,6 +79,14 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// Au plus entre deux regards sur l'arrêt.
 const WAKE: Duration = Duration::from_millis(250);
 
+/// Rien de public ne mène au TCP en clair : seul [`CotClient::start`] crée le fil, avec TLS.
+///
+/// ```compile_fail
+/// let _ = mx_adapter_cot::CotClient::spawn::<std::net::TcpStream>;
+/// ```
+#[cfg(doctest)]
+struct NoPlaintext;
+
 /// Ce que le fil et son propriétaire se partagent.
 #[derive(Debug, Default)]
 struct Shared {

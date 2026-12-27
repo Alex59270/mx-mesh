@@ -1,5 +1,6 @@
 //! La configuration du client : tout ce qui est faux est refusé à la construction.
 
+#[expect(dead_code, reason = "certificats partagés avec `tls`")]
 #[path = "common/pki.rs"]
 mod pki;
 
@@ -161,5 +162,13 @@ fn no_error_and_no_debug_shows_a_key_or_a_certificate() {
     // Ni le texte PEM ni ses octets écrits en liste.
     for leak in ["SECRET", "BEGIN", "[45, 45"] {
         assert!(!debugged.contains(leak), "{leak} : {debugged}");
+    }
+}
+
+#[test]
+fn the_crate_has_no_cargo_option_a_user_could_turn_on() {
+    let manifest = include_str!("../Cargo.toml");
+    for way in ["[features", "optional"] {
+        assert!(!manifest.contains(way), "{way}");
     }
 }
