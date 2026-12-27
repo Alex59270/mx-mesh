@@ -28,10 +28,7 @@ fn through_udp(protocol: Protocol) -> (ZenohTransport, ZenohTransport, Sizes) {
     let sizes = Sizes::default();
     let record = Arc::clone(&sizes);
     let front = relay::udp(address, move |way, datagram| {
-        record
-            .lock()
-            .expect("journal")
-            .push((way, datagram.len()));
+        record.lock().expect("journal").push((way, datagram.len()));
         true
     });
     let [listening, dialing] = ends(protocol, address, front);
@@ -129,7 +126,10 @@ fn quic_adds_no_more_than_the_budget_reserves() {
     let reserve = reserve(Protocol::Quic);
     println!("quic : {min} / {median} / {max}, réserve {reserve}");
     // Un datagramme qui porte aussi un accusé dépasse la médiane.
-    assert!(min > IP_UDP && median <= reserve, "{min} {median} {reserve}");
+    assert!(
+        min > IP_UDP && median <= reserve,
+        "{min} {median} {reserve}"
+    );
 }
 
 /// Le relais TCP ne voit que des octets : on compte le total passé pour chaque trame, entretien
@@ -158,7 +158,10 @@ fn tcp_adds_no_more_than_the_budget_reserves() {
     let (min, median, max) = summary(added);
     let reserve = reserve(Protocol::Tcp);
     println!("tcp : {min} / {median} / {max}, réserve {reserve}");
-    assert!(min > IP_TCP && median <= reserve, "{min} {median} {reserve}");
+    assert!(
+        min > IP_TCP && median <= reserve,
+        "{min} {median} {reserve}"
+    );
 }
 
 /// Zenoh ne fragmente pas une trame au budget : elle coûte sur le flux au plus un lot.
@@ -171,13 +174,21 @@ fn a_tcp_frame_at_the_budget_is_not_fragmented_by_zenoh() {
     let mut dialer = open(dialing);
     exchange(&mut dialer, &mut listener, b"pret");
     thread::sleep(Duration::from_millis(500));
-    let frame = vec![0x55; dialer.budget().0];
-    let before = flow.up.load(Ordering::SeqCst);
-    send(&mut dialer, frame.clone());
-    receive(&mut listener, &frame);
-    let passed = usize::try_from(flow.up.load(Ordering::SeqCst) - before).expect("taille");
-    // 1 260 o de MTU sans réglage, moins les en-têtes ; 8 o d'entretien au plus.
-    assert!(passed <= 1_260 - IP_TCP + 8, "{passed}");
+    // Le plus petit de cinq envois : un message d'entretien peut tomber dans un intervalle.
+    let passed = (0..5)
+        .map(|i| {
+            let mut frame = vec![0x55; dialer.budget().0];
+            frame[0] = i;
+            let before = flow.up.load(Ordering::SeqCst);
+            send(&mut dialer, frame.clone());
+            receive(&mut listener, &frame);
+            thread::sleep(Duration::from_millis(30));
+            usize::try_from(flow.up.load(Ordering::SeqCst) - before).expect("taille")
+        })
+        .min()
+        .expect("cinq mesures");
+    // 1 260 o de MTU sans réglage, moins les en-têtes. Fragmentée, la trame dépasserait.
+    assert!(passed <= 1_260 - IP_TCP, "{passed}");
 }
 
 /// La découverte de MTU passée, une trame au budget part dans un seul datagramme.

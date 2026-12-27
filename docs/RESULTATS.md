@@ -4912,3 +4912,66 @@ for f in crates/mx-sim/scenarios/*.toml crates/mx-sim/scenarios/revue-externe/*.
   cargo run -q --release -p mx-sim --example empreinte_traces -- "$f" | sha256sum
 done
 ```
+
+## Zenoh en UDP, TCP et QUIC : octets ajoutés par trame (#477)
+
+### Verdict
+
+Par trame de 200 o, en-têtes IPv4 et de transport compris : **38 o en UDP, 64 o en TCP, 72 à 81 o en
+QUIC**, sans les accusés. Le budget du lien réserve un pire cas au-dessus de chaque mesure : 43, 69
+et 86 o avec la clé `mx/1`. TCP et QUIC réémettent et livrent dans l'ordre : une perte retient les
+trames qui suivent.
+
+### Ligne de base
+
+UDP, seul protocole avant `#477`. L'essai jetable de la tranche 2 (ci-dessus) donnait déjà 10 o
+ajoutés par Zenoh avec la clé déclarée.
+
+### Conditions
+
+Zenoh 1.10.2 par `mx-transport-zenoh`, deux sessions sur la boucle locale IPv4 à travers un relais,
+clé `mx/1`, trames de 200 o, 100 messages espacés d'au moins 30 ms (méthode de D-048). Une seule
+exécution, aucune graine : les tailles ne dépendent que du protocole (numéros de séquence, position
+dans le flux, accusés joints).
+
+- **UDP et QUIC** : charge du datagramme comptée par le relais, moins 200 o, plus 28 o d'IPv4 et
+  d'UDP calculés.
+- **TCP** : le relais voit un flux, pas des segments. Total des octets passés par trame, moins
+  200 o, plus 52 o **calculés** (IPv4 20, TCP avec horodatages 32).
+
+### Octets ajoutés par trame
+
+| Protocole | Minimum | Médiane | Maximum | Réserve du budget | Mesuré | Calculé |
+|---|---:|---:|---:|---:|---|---|
+| UDP | 38 | 38 | 38 | 43 | Zenoh 10 | IP et UDP 28 |
+| TCP | 64 | 64 | 64 | 69 | Zenoh 10, longueur du lot 2 | IP et TCP 52 |
+| QUIC | 72 | 79 | 81 | 86 | Zenoh et QUIC 44 à 53 | IP et UDP 28 |
+
+En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré. QUIC ne joint pas une adresse
+IPv6 avec Zenoh 1.10.2.
+
+### Hors des trames
+
+- **Accusés QUIC** : le destinataire a renvoyé 100 datagrammes pour 100 trames, de 59 à 69 o
+  (médiane 61), IP et UDP compris. Une trame de 200 o coûte donc environ 140 o en plus sur le lien.
+- **Accusés TCP** : non mesurés ; un segment d'accusé seul fait 52 o (calculé).
+- **Sondes de MTU de QUIC** : à l'ouverture, des datagrammes de 1 452 o de charge, plus que le MTU
+  retenu sans réglage (1 260 o en IPv4). Sur un chemin plus étroit ils se perdent (déduit, non
+  essayé).
+
+### Perte
+
+- **QUIC** (`tests/quic.rs`) : tant que le relais retient un datagramme de 900 o et ses réémissions,
+  une trame de 100 o émise ensuite, pourtant passée par le relais, n'est pas remise. La perte levée,
+  les deux arrivent, dans l'ordre. Un seul flux porte les trames : une seule priorité Zenoh.
+- **TCP** : même effet par construction du protocole ; non essayé, un relais en espace utilisateur
+  ne perd pas de segment.
+- **Déclaration perdue** (L-34) : en QUIC, perdre l'un des six premiers datagrammes chiffrés d'un
+  sens ou de l'autre n'a rendu aucun sens sourd. Non essayé en TCP.
+
+### Commandes de rejeu
+
+```sh
+cargo test --locked -p mx-transport-zenoh --test overhead -- --test-threads=1 --nocapture
+cargo test --locked -p mx-transport-zenoh --test quic
+```

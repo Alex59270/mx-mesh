@@ -14,7 +14,8 @@ pub struct UdpPayload(pub u16);
 pub const DEFAULT_PAYLOAD: UdpPayload = UdpPayload(1_232);
 
 /// Plus grande charge UDP demandée à Zenoh : la plus petite de ses limites selon le système
-/// (8 192 o hors Linux, macOS et Windows), au-delà de laquelle il fragmenterait.
+/// (8 192 o hors Linux, macOS et Windows), au-delà de laquelle il fragmenterait. Plafonne aussi le
+/// lot d'un lien TCP ou QUIC.
 pub const MAX_PAYLOAD: UdpPayload = UdpPayload(8_192);
 
 /// En-tête Zenoh au pire cas, hors texte de la clé : trame 1, numéro de séquence 4, message 1,
@@ -124,7 +125,7 @@ mod tests {
         assert_eq!(of(Some(0), V6, 4), Err((0, 15)));
     }
 
-    /// Taille de lot et budget d'un lien TCP ou QUIC ; refusé : en-têtes de Zenoh seuls.
+    /// Taille de lot et budget d'un lien TCP ou QUIC ; refusé : total des en-têtes, IP compris.
     fn stream(protocol: Protocol, mtu: Option<u16>, ip: &str) -> Result<(u16, usize), usize> {
         let ip: IpAddr = ip.parse().expect("adresse");
         sizes(protocol, mtu.map(Mtu), ip, 4)

@@ -1,7 +1,7 @@
 # mx-transport-zenoh
 
-Le port `Transport` sur Zenoh en UDP : une instance et une session Zenoh par lien, en mode pair,
-sans routeur ni découverte. `send` et `poll_recv` ne bloquent pas ; le runtime `tokio` est interne
+Le port `Transport` sur Zenoh, en UDP (sans réglage), TCP ou QUIC : une instance et une session
+Zenoh par lien, en mode pair, sans routeur ni découverte. `send` et `poll_recv` ne bloquent pas ; le runtime `tokio` est interne
 à l'adaptateur. Zenoh alourdit la compilation : `scripts/ci.sh` l'exclut, vérifier ce crate par
 `sh scripts/ci-zenoh.sh`.
 
@@ -20,6 +20,42 @@ La clé est lisible sur le fil : un nom neutre, ni entité ni identité de nœud
 générique. `ZenohTransport::open` bloque l'appelant et n'attend pas le voisin : le bout qui joint
 réessaie tant qu'il n'y est pas.
 
+## TCP et QUIC
+
+`config.protocol = Protocol::Tcp` ou `Protocol::Quic`, le même aux deux bouts. Tous deux réémettent
+et livrent dans l'ordre : une perte retient les trames suivantes. **Déconseillés sur un lien
+dégradé.**
+
+En QUIC, l'hôte fournit des fichiers PEM, et mx ne crée aucun certificat :
+
+```rust
+// Bout qui écoute.
+config.credentials.certificate = Some(certificate_path);
+config.credentials.private_key = Some(key_path);
+// Bout qui joint.
+config.credentials.authority = Some(authority_path);
+```
+
+Le certificat doit porter l'adresse jointe (nom alternatif de type adresse IP) ; rien ne désactive
+ce contrôle. Un fichier manquant ou illisible fait échouer `open`. Un certificat refusé n'établit
+aucune session, **sans erreur ni compteur**. Renouveler un certificat est à la charge de l'hôte : le
+bout qui écoute le relit à l'ouverture seulement, et une session ouverte n'est pas coupée à son
+expiration (lu dans les sources).
+
+- Zenoh 1.10.2 ajoute l'autorité fournie aux autorités publiques du web, sans réglage pour les
+  retirer : un certificat délivré par l'une d'elles pour cette adresse serait accepté aussi (lu dans
+  les sources, non essayé).
+- Le bout qui écoute n'authentifie pas celui qui joint : `mx-crypto-link` reste conseillé par-dessus.
+- **IPv6** : `open` refuse de joindre une adresse IPv6, que Zenoh ne sait pas vérifier. Un bout qui
+  écoute en IPv6 ouvre, mais ce crate ne peut pas le joindre.
+- **MTU** : QUIC exige des datagrammes de 1 200 o au moins. Un MTU déclaré plus petit est accepté,
+  mais sur un chemin réellement plus étroit le voisin n'est jamais joint. Sa découverte de MTU émet
+  des sondes jusqu'à 1 452 o, au-dessus du MTU déclaré. Une trame au budget peut prendre deux
+  datagrammes tant que cette découverte n'a pas abouti, ou avec un budget au-delà d'environ 1 390 o
+  (calculé).
+- Les trames partent « au mieux » dans le flux fiable. Le réglage `mixed_rel` de Zenoh les enverrait
+  en datagrammes (lu dans les sources) ; il n'est pas activé.
+
 ## MTU et débit déclarés
 
 ```rust
@@ -30,10 +66,17 @@ let mut link = ZenohTransport::open(config)?;
 engine.set_link_frame_budget(LINK, FrameBudget(link.budget().0));
 ```
 
-Le budget est le MTU déclaré moins les en-têtes IP et UDP (28 o en IPv4, 48 o en IPv6) et
-l'en-tête Zenoh (11 o plus la longueur de la clé) ; sous 200 o, `open` refuse le lien. La charge
-UDP est plafonnée à 8 192 o. Sans MTU déclaré, elle est de 1 232 o, soit un budget de 1 217 o
-avec la clé `mx/1`. Les deux bouts prennent le même MTU : Zenoh retient le plus petit des deux
+Le budget est le MTU déclaré moins les en-têtes du protocole et l'en-tête Zenoh (11 o plus la
+longueur de la clé) ; sous 200 o, `open` refuse le lien.
+
+| Protocole | En-têtes réservés, IPv4 / IPv6 | Budget sans MTU déclaré, clé `mx/1`, IPv4 / IPv6 |
+|---|---|---|
+| UDP | 28 / 48 o | 1 217 / 1 217 o |
+| TCP | 52 / 72 o, plus 2 o de longueur | 1 191 / 1 191 o |
+| QUIC | 69 / 89 o, plus 2 o de longueur | 1 174 / 1 174 o |
+
+La charge est plafonnée à 8 192 o. Sans MTU déclaré, le MTU retenu est de 1 260 o en IPv4 et de
+1 280 o en IPv6. Les deux bouts prennent le même MTU : Zenoh retient le plus petit des deux
 datagrammes, et un voisin réglé plus bas fragmente les grandes trames.
 
 Avec un débit déclaré, le crédit du moteur reste actif : un débit déclaré trop haut ne retient
@@ -61,11 +104,11 @@ compte le silence qui les précède comme du temps d'émission. Le lien ignore `
 
 ## Limites
 
-- **Un sens peut rester muet** (L-34, `docs/LIMITES.md`) : Zenoh annonce un abonnement une fois et
-  ne répète pas une annonce perdue. `send` rend `Ok`, aucun compteur ne bouge, et le voisin ne
-  reçoit rien tant que la session dure.
+- **Un sens peut rester muet en UDP** (L-34, `docs/LIMITES.md`) : Zenoh annonce un abonnement une
+  fois et ne répète pas une annonce perdue. `send` rend `Ok`, aucun compteur ne bouge, et le voisin
+  ne reçoit rien tant que la session dure.
 - **Le bout qui écoute n'authentifie pas la source** : le premier pair Zenoh arrivé prend le lien.
-  Ni chiffrement ni authentification : envelopper le lien par `mx-crypto-link`.
+  En UDP et TCP, ni chiffrement ni authentification : envelopper le lien par `mx-crypto-link`.
 - **Pertes non comptées** : une file pleine perd la trame et la compte (`stats`). Zenoh, lui,
   jette sans le dire une trame qu'aucun tampon n'accueille en 2 s, ce qui arrive sous environ
   5 kbit/s (calculé) ou sur un lien bloqué. Ne sont pas comptées non plus les trames dont le
@@ -74,3 +117,5 @@ compte le silence qui les précède comme du temps d'émission. Le lien ignore `
 - **Threads de Zenoh** : ses sessions tournent sur un pool commun au processus (6 threads de
   travail par défaut dans Zenoh 1.10.2), que la destruction du lien n'arrête pas. La destruction
   bloque l'appelant le temps de finir la publication en cours et de fermer la session.
+- **Port d'écoute en QUIC** : Zenoh le rend un instant après la destruction (environ 150 ms
+  observés) ; rouvrir aussitôt au même port rend `OpenError::Session`.

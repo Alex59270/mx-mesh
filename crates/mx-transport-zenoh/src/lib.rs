@@ -51,10 +51,10 @@ use mx_transport_udp::Bucket;
 
 pub use budget::{UdpPayload, DEFAULT_PAYLOAD, MAX_PAYLOAD};
 pub use key::{KeyError, LinkKey, MAX_KEY_LEN};
-pub use tls::{Credential, QuicCredentials};
 pub use mx_transport_udp::{
     BitsPerSecond, BudgetTooSmall, LinkBudget, Mtu, Overhead, ReleasedBytes, MIN_BUDGET,
 };
+pub use tls::{Credential, QuicCredentials};
 
 /// Profondeur de chaque file sans réglage, en trames.
 pub const DEFAULT_QUEUE_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
@@ -95,7 +95,8 @@ pub struct LinkConfig {
     pub credentials: QuicCredentials,
     pub neighbor: NodeId,
     pub key: LinkKey,
-    /// Sans MTU déclaré, la charge UDP est de [`DEFAULT_PAYLOAD`].
+    /// Sans MTU déclaré, la charge UDP est de [`DEFAULT_PAYLOAD`] ; TCP et QUIC retiennent le même
+    /// MTU qu'UDP.
     pub mtu: Option<Mtu>,
     /// Profondeur de chacune des deux files, en trames.
     pub queue_frames: NonZeroUsize,
