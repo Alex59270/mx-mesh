@@ -7,7 +7,7 @@ use crate::common::*;
 use crate::node::builder;
 use matrix::mx_core::{Hlc, Priority};
 use matrix::mx_registry;
-use matrix::{EngineError, Node, Notice};
+use matrix::{Action, EngineError, Node, Notice};
 use mx_store_redb::RedbStore;
 
 /// Dossier propre à un test, supprimé à la fin.
@@ -32,6 +32,11 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// Contenu canonique d'une écriture `state` « poser » d'un octet : `[0, h'xx']` en CBOR.
+fn set(value: u8) -> [u8; 4] {
+    [0x82, 0x00, 0x41, value]
 }
 
 fn refuses_its_own_writes(node: &mut Node<Host, Wire, RedbStore>, host: &Host, now: u64) -> bool {
@@ -92,4 +97,61 @@ fn a_revocation_received_before_a_restart_still_applies_after_it() {
         .build()
         .expect("nœud relancé");
     assert!(refuses_its_own_writes(&mut node, &host, 5_000));
+}
+
+#[test]
+fn a_state_written_again_after_starting_over_is_reported_as_an_equivocation_by_a_peer() {
+    let scratch = Scratch::new();
+    let (wire_peer, wire) = Wire::pair(2, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(2, &host_peer, &wire_peer)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("pair");
+    let mut now = 0;
+    {
+        let mut node = builder(1, &host, &wire)
+            .neighbor(neighbor(2))
+            .store(scratch.journal())
+            .build()
+            .expect("nœud");
+        for _ in 0..5 {
+            node.step(at(now)).expect("pas");
+            peer.step(at(now)).expect("pas");
+            now += 100;
+        }
+        host.push(write("/t1/c42/state/track/a", Priority::Routine, &set(b'a')));
+        for _ in 0..10 {
+            node.step(at(now)).expect("pas");
+            peer.step(at(now)).expect("pas");
+            now += 100;
+        }
+        assert_eq!(host_peer.published().len(), 1, "première écriture reçue");
+    }
+    std::fs::remove_file(scratch.0.join("journal.redb")).expect("retrait");
+
+    let mut node = builder(1, &host, &wire)
+        .neighbor(neighbor(2))
+        .store(scratch.journal())
+        .build()
+        .expect("nœud reparti de zéro");
+    // Écrite avant le premier pas, donc avant tout contact.
+    host.push(write("/t1/c42/state/track/a", Priority::Routine, &set(b'b')));
+    let mut equivocations = 0;
+    for _ in 0..20 {
+        let own = node.step(at(now)).expect("pas");
+        assert!(
+            !own.iter()
+                .any(|notice| matches!(notice, Notice::WriteRejected { .. })),
+            "{own:?}"
+        );
+        for notice in peer.step(at(now)).expect("pas") {
+            if let Notice::Action(Action::Equivocation(proof)) = notice {
+                assert_eq!(proof.op_a().author(), key(1));
+                equivocations += 1;
+            }
+        }
+        now += 100;
+    }
+    assert_eq!(equivocations, 1);
 }
