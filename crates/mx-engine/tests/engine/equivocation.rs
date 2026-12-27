@@ -3,7 +3,10 @@ use std::rc::Rc;
 
 use mx_core::{EquivocationProof, OpId, Operation, PublicKey, UnixMillis};
 use mx_crypto::{op_id, Ed25519Signer, VerifyEquivocation};
-use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId, Output};
+use mx_engine::{
+    encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId, MaxHeadsPerAuthor,
+    Output,
+};
 use mx_ports::AllowAll;
 use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
@@ -25,25 +28,25 @@ fn author(seed: [u8; 32]) -> PublicKey {
     signer(seed).public_key()
 }
 
-fn node_on<S: Store>(store: S) -> TestEngine<S> {
+fn node_with<S: Store>(store: S, config: EngineConfig) -> TestEngine<S> {
     Engine::with_access(
         store,
         signer([0x09; 32]),
         registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
-        EngineConfig::default(),
+        config,
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
 }
 
 fn node() -> TestEngine {
-    node_on(MemStore::new())
+    node_with(MemStore::new(), EngineConfig::default())
 }
 
 fn counting_node() -> (TestEngine<CountingStore>, Rc<Reads>) {
     let store = CountingStore::default();
     let reads = Rc::clone(&store.reads);
-    (node_on(store), reads)
+    (node_with(store, EngineConfig::default()), reads)
 }
 
 fn receive<S: Store>(engine: &mut TestEngine<S>, op: &Operation, seed: [u8; 32]) -> Output {
@@ -414,48 +417,61 @@ fn a_shared_parent_is_still_searched_when_only_one_of_the_parents_is_a_head() {
     assert_eq!(equivocation_proofs(&output).len(), 1);
 }
 
-/// Auteur de chaque opération et positions, parmi les précédentes, de ses parents.
+/// Auteur de chaque opération et positions, parmi les opérations tenues, de ses parents.
 fn histories() -> impl Strategy<Value = Vec<(bool, Vec<usize>)>> {
     prop::collection::vec(
         (any::<bool>(), prop::collection::vec(any::<usize>(), 0..=2)),
-        1..8,
+        1..16,
     )
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+/// Paire que rend la recherche dans tout le journal de l'entité : la première opération tenue du
+/// même auteur qui forme avec `op` deux racines ou partage un de ses parents.
+fn full_search(engine: &TestEngine, op: &Operation) -> Option<(OpId, OpId)> {
+    let store = engine.store();
+    let held = store.entity_ops(&name(STATE)).expect("journal");
+    let other_id = held.into_iter().find(|id| {
+        let other = store.get(id).expect("lecture").expect("tenue");
+        let other = other.op();
+        other.author() == op.author()
+            && ((op.parents().is_empty() && other.parents().is_empty())
+                || op.parents().iter().any(|p| other.parents().contains(p)))
+    })?;
+    let id = op_id(op);
+    Some((id.min(other_id), id.max(other_id)))
+}
 
-    /// Référence : deux opérations distinctes d'un auteur, deux racines ou un parent commun.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
     #[test]
-    fn an_author_is_reported_exactly_when_two_of_its_operations_fork(history in histories()) {
-        let mut engine = node();
-        let mut written: Vec<(bool, Vec<OpId>)> = Vec::new();
+    fn the_proofs_are_those_of_a_search_through_the_whole_journal(history in histories()) {
+        // Un plafond bas fait aussi passer par le refus, qui cherche l'équivoque de son côté.
+        let mut config = EngineConfig::default();
+        config.max_heads_per_author = MaxHeadsPerAuthor::try_new(2).expect("plafond non nul");
+        let mut engine = node_with(MemStore::new(), config);
+        let mut reported = BTreeSet::new();
         for (offset, (other, picks)) in history.into_iter().enumerate() {
             let seed = if other { OTHER_SEED } else { REFERENCE_SEED };
+            let held = engine.store().entity_ops(&name(STATE)).expect("journal");
             let parents: BTreeSet<OpId> = picks
                 .iter()
-                .filter_map(|pick| pick.checked_rem(written.len()))
-                .filter_map(|at| engine.store().entity_ops(&name(STATE)).ok()?.get(at).copied())
+                .filter_map(|pick| held.get(pick.checked_rem(held.len())?).copied())
                 .collect();
-            let parents: Vec<OpId> = parents.into_iter().collect();
             let hlc = REFERENCE_HLC + 1 + u64::try_from(offset).expect("petit");
-            let op = state_at(seed, STATE, hlc, parents.clone(), vec![1]);
-            inserted_id(&receive(&mut engine, &op, seed));
-            written.push((other, parents));
-        }
-        for (other, seed) in [(false, REFERENCE_SEED), (true, OTHER_SEED)] {
-            let own: Vec<&Vec<OpId>> = written
+            let op = state_at(seed, STATE, hlc, parents.into_iter().collect(), vec![1]);
+            let expected = full_search(&engine, &op).filter(|_| !reported.contains(&other));
+
+            let output = receive(&mut engine, &op, seed);
+
+            let emitted: Vec<(OpId, OpId)> = equivocation_proofs(&output)
                 .iter()
-                .filter(|(by, _)| *by == other)
-                .map(|(_, parents)| parents)
+                .map(|proof| (op_id(proof.op_a()), op_id(proof.op_b())))
                 .collect();
-            let forks = own.iter().enumerate().any(|(at, first)| {
-                own.iter().skip(at + 1).any(|second| {
-                    (first.is_empty() && second.is_empty())
-                        || first.iter().any(|parent| second.contains(parent))
-                })
-            });
-            prop_assert_eq!(engine.equivocations(&author(seed)), u64::from(forks));
+            prop_assert_eq!(&emitted, &expected.into_iter().collect::<Vec<_>>());
+            if expected.is_some() {
+                reported.insert(other);
+            }
         }
     }
 }
