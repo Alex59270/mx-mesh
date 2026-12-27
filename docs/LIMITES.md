@@ -548,9 +548,9 @@ doit fournir une variante dédiée de `Store` (`mx-store-redb-encrypted`). **Sta
 2026-12-18 ; complétée par D-179, 2026-12-22) : risque accepté en v1** (responsabilité de l'hôte).
 Le `Store` local est dans la frontière de confiance. `mx-store-redb` contrôle à l'ouverture un
 CRC-32 par ligne, contre la corruption matérielle seulement, et ne revérifie que les signatures des
-opérations `_mx` (D-217), contre un faux enrôlement écrit dans le fichier. Ne sont pas détectés : une
-fausse valeur hors `_mx` écrite avec une somme juste (affichée localement, rejetée par les pairs),
-une opération supprimée, un fichier remplacé par une ancienne copie.
+opérations `_mx` (D-217), contre un faux enrôlement écrit dans le fichier. Ne sont pas détectés :
+une fausse valeur hors `_mx` écrite avec une somme juste (affichée localement, rejetée par les
+pairs), une opération supprimée, un fichier remplacé par une ancienne copie.
 
 ---
 
