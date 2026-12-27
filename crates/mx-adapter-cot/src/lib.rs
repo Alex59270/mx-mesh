@@ -100,6 +100,7 @@
 )]
 
 mod adapter;
+mod backoff;
 mod content;
 mod event;
 mod name;
