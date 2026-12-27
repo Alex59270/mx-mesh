@@ -5575,7 +5575,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **journal abîmé** : acceptée, quelle que soit l'origine lue. L'ancien fichier est gardé entier ;
     seules les opérations `_mx` du théâtre demandé, à la signature valide, sont reprises ;
   - **journal sain** : refusée par une erreur claire, sans rien toucher. Un fichier sain d'un autre
-    nœud, d'un autre théâtre ou étranger reste refusé aussi ;
+    nœud ou d'un autre théâtre, ou une base `redb` qui n'est pas un journal, reste refusé aussi. Un
+    fichier que `redb` ne reconnaît pas est compté abîmé : il ne se distingue pas d'un journal à
+    l'en-tête détruit ;
   - **avertissement** : le journal neuf porte une trace du nombre d'opérations reprises et de
     l'ancien fichier. Seule une confirmation de l'hôte l'efface ;
   - l'hôte lit cette trace **à chaque démarrage**, transmet l'avertissement à l'opérateur, puis
@@ -5585,5 +5587,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   repartir le nœud sans ses données) ; documenter seulement la perte de l'avertissement ; une trace
   dans un fichier à part (une coupure pourrait laisser l'un sans l'autre).
 - **Conséquences** : l'hôte peut voir l'avertissement deux fois, si une coupure survient avant sa
-  confirmation, mais il ne le perd pas. Un hôte qui ne lit pas la trace ne le voit pas. Un chemin
-  donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
+  confirmation, mais il ne le perd pas. Une seconde remise à zéro avant la confirmation le remplace
+  par le sien ; les deux anciens fichiers restent. Un hôte qui ne lit pas la trace ne le voit pas.
+  Un chemin donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
