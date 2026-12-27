@@ -4,6 +4,7 @@ mod common;
 #[path = "common/relay.rs"]
 mod relay;
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -47,11 +48,25 @@ fn a_certificate_of_another_authority_opens_no_session() {
     nothing_crosses(&mut listener, &mut dialer);
 }
 
+#[test]
+fn a_certificate_of_another_authority_opens_no_session_on_ipv6() {
+    let address = free_address_v6();
+    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
+    listening.credentials = Authority::new().issue("::1", 4000);
+    dialing.credentials = Authority::new().trusted();
+    let mut listener = open(listening);
+    let mut dialer = open(dialing);
+    nothing_crosses(&mut listener, &mut dialer);
+}
+
 /// Le même bout qui joint passe dès que le voisin présente un bon certificat : seul le
 /// certificat le retenait.
 fn refused_then_accepted(bad_name: &str, bad_end: i32) {
+    refused_then_accepted_at(free_address_for(Protocol::Quic), bad_name, bad_end);
+}
+
+fn refused_then_accepted_at(address: SocketAddr, bad_name: &str, bad_end: i32) {
     let authority = Authority::new();
-    let address = free_address_for(Protocol::Quic);
     let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
     listening.credentials = authority.issue(bad_name, bad_end);
     dialing.credentials = authority.trusted();
@@ -59,7 +74,7 @@ fn refused_then_accepted(bad_name: &str, bad_end: i32) {
     let mut dialer = open(dialing);
     nothing_crosses(&mut listener, &mut dialer);
     drop(listener);
-    listening.credentials = authority.issue("127.0.0.1", 4000);
+    listening.credentials = authority.issue(&address.ip().to_string(), 4000);
     let mut listener = until("le port d'écoute rendu", || {
         ZenohTransport::open(listening.clone()).ok()
     });
@@ -74,6 +89,11 @@ fn a_certificate_for_another_address_opens_no_session() {
 #[test]
 fn a_certificate_for_a_name_but_not_the_joined_address_opens_no_session() {
     refused_then_accepted("localhost", 4000);
+}
+
+#[test]
+fn a_certificate_for_another_ipv6_address_opens_no_session() {
+    refused_then_accepted_at(free_address_v6(), "::2", 4000);
 }
 
 #[test]
@@ -274,17 +294,18 @@ fn quic_needs_datagrams_of_1200_bytes_whatever_the_declared_mtu() {
     assert!(dropped.load(Ordering::SeqCst) > 0);
 }
 
-/// Zenoh 1.10.2 donne l'adresse IPv6 avec ses crochets comme nom à vérifier, que TLS refuse : le
-/// lien ne joindrait jamais, sans le dire.
+/// Zenoh ne sait pas vérifier un nom suivi d'une zone : le lien ne joindrait jamais.
 #[test]
-fn an_ipv6_address_cannot_be_joined_over_quic_and_open_says_so() {
-    let address = "[::1]:9".parse().expect("adresse");
+fn a_zoned_ipv6_address_is_refused_over_quic_and_the_error_says_why() {
+    let address: SocketAddr = "[fe80::1%2]:9".parse().expect("adresse");
     let [_, dialing] = ends(Protocol::Quic, address, address);
     let refused = ZenohTransport::open(dialing);
     assert!(
-        matches!(refused, Err(OpenError::UnusableAddress(got)) if got == address),
+        matches!(refused, Err(OpenError::ZonedAddress(got)) if got == address),
         "{refused:?}"
     );
+    let shown = refused.expect_err("refus").to_string();
+    assert!(shown.contains("zone"), "{shown}");
 }
 
 #[cfg(unix)]

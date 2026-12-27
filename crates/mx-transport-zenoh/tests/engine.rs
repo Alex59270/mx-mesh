@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::net::SocketAddr;
 use std::num::NonZeroU64;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -167,7 +168,15 @@ fn nodes_over(
     mtu: Option<Mtu>,
     rate: Option<BitsPerSecond>,
 ) -> AppResult<(Node, Node)> {
-    let address = free_address_for(protocol);
+    nodes_at(protocol, free_address_for(protocol), mtu, rate)
+}
+
+fn nodes_at(
+    protocol: Protocol,
+    address: SocketAddr,
+    mtu: Option<Mtu>,
+    rate: Option<BitsPerSecond>,
+) -> AppResult<(Node, Node)> {
     let [a, b] = SEEDS;
     let [mut listening, mut dialing] = ends(protocol, address, address);
     for (end, neighbor) in [(&mut listening, b), (&mut dialing, a)] {
@@ -209,8 +218,7 @@ fn a_write_on_one_engine_is_published_by_the_other_both_ways() -> AppResult<()> 
     Ok(())
 }
 
-fn syncs_both_ways(protocol: Protocol) -> AppResult<()> {
-    let (mut a, mut b) = nodes_over(protocol, None, None)?;
+fn syncs_both_ways((mut a, mut b): (Node, Node)) -> AppResult<()> {
     assert!(publishes(&mut a, &mut b, "/t1/c42/obs/track/a", b"de a")?);
     assert!(publishes(&mut b, &mut a, "/t1/c42/obs/track/b", b"de b")?);
     Ok(())
@@ -218,12 +226,18 @@ fn syncs_both_ways(protocol: Protocol) -> AppResult<()> {
 
 #[test]
 fn two_engines_sync_over_tcp() -> AppResult<()> {
-    syncs_both_ways(Protocol::Tcp)
+    syncs_both_ways(nodes_over(Protocol::Tcp, None, None)?)
 }
 
 #[test]
 fn two_engines_sync_over_quic() -> AppResult<()> {
-    syncs_both_ways(Protocol::Quic)
+    syncs_both_ways(nodes_over(Protocol::Quic, None, None)?)
+}
+
+#[test]
+fn two_engines_sync_over_quic_on_ipv6() -> AppResult<()> {
+    let address = free_address_v6();
+    syncs_both_ways(nodes_at(Protocol::Quic, address, None, None)?)
 }
 
 /// Douze écritures d'un coup, plusieurs fois le crédit par défaut, arrivent toutes.

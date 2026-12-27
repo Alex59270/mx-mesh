@@ -26,6 +26,12 @@ pub(crate) fn free_address() -> SocketAddr {
     socket.local_addr().expect("adresse")
 }
 
+/// Port UDP libre de la boucle locale IPv6.
+pub(crate) fn free_address_v6() -> SocketAddr {
+    let socket = UdpSocket::bind("[::1]:0").expect("port libre");
+    socket.local_addr().expect("adresse")
+}
+
 /// Port libre du protocole de transport qui porte `protocol`.
 pub(crate) fn free_address_for(protocol: Protocol) -> SocketAddr {
     match protocol {

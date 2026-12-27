@@ -170,7 +170,15 @@ fn zenoh_config(
     };
     let (listen, connect) = match endpoint {
         Endpoint::Listen(local) => (format!(r#"["{scheme}/{local}"]"#), "[]".to_owned()),
-        Endpoint::Connect(remote) => ("[]".to_owned(), format!(r#"["{scheme}/{remote}"]"#)),
+        Endpoint::Connect(remote) => {
+            // En QUIC, Zenoh prend ce qui précède le dernier `:` pour nom à vérifier, crochets
+            // d'une adresse IPv6 compris : elle s'écrit sans.
+            let address = match protocol {
+                Protocol::Quic => format!("{}:{}", remote.ip(), remote.port()),
+                _ => remote.to_string(),
+            };
+            ("[]".to_owned(), format!(r#"["{scheme}/{address}"]"#))
+        }
     };
     let batch = batch.0.to_string();
     let max_message = MAX_MESSAGE.to_string();

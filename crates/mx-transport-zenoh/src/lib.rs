@@ -142,6 +142,8 @@ pub enum OpenError {
     BudgetTooSmall(#[from] BudgetTooSmall),
     #[error("adresse inutilisable : {0}")]
     UnusableAddress(SocketAddr),
+    #[error("adresse avec zone, que Zenoh ne sait pas vérifier en QUIC : {0}")]
+    ZonedAddress(SocketAddr),
     #[error("fichier QUIC non fourni : {0:?}")]
     MissingCredential(Credential),
     #[error("fichier QUIC inutilisable : {element:?}")]
@@ -186,8 +188,8 @@ impl ZenohTransport {
     /// # Errors
     /// [`OpenError::BudgetTooSmall`] si une trame de [`MIN_BUDGET`] serait fragmentée, ses
     /// en-têtes de transport comptant IP, ceux du protocole et ceux de Zenoh ;
-    /// [`OpenError::UnusableAddress`] pour un port nul, une adresse à joindre non spécifiée, ou une
-    /// adresse IPv6 à joindre en QUIC, que Zenoh ne sait pas vérifier ;
+    /// [`OpenError::UnusableAddress`] pour un port nul ou une adresse à joindre non spécifiée ;
+    /// [`OpenError::ZonedAddress`] pour une adresse IPv6 à joindre en QUIC avec une zone ;
     /// [`OpenError::MissingCredential`] ou [`OpenError::UnreadableCredential`] en QUIC, si un
     /// fichier de [`QuicCredentials`] que ce bout doit fournir manque, est illisible ou ne porte
     /// aucun bloc PEM ;
@@ -198,13 +200,18 @@ impl ZenohTransport {
             Endpoint::Listen(local) => (local, local.port() == 0),
             Endpoint::Connect(remote) => (
                 remote,
-                remote.port() == 0
-                    || remote.ip().to_canonical().is_unspecified()
-                    || (config.protocol == Protocol::Quic && remote.is_ipv6()),
+                remote.port() == 0 || remote.ip().to_canonical().is_unspecified(),
             ),
         };
         if unusable {
             return Err(OpenError::UnusableAddress(address));
+        }
+        if let (Protocol::Quic, Endpoint::Connect(SocketAddr::V6(remote))) =
+            (config.protocol, config.endpoint)
+        {
+            if remote.scope_id() != 0 {
+                return Err(OpenError::ZonedAddress(address));
+            }
         }
         let sizes = budget::sizes(
             config.protocol,
