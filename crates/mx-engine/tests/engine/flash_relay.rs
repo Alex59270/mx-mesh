@@ -475,3 +475,43 @@ fn a_failing_insertion_is_an_error_and_the_next_reception_publishes_and_relays()
         "rien de la réception en échec ne reste en file"
     );
 }
+
+/// Limite connue : la lecture échoue après la mise en file, donc le relais part plus tard alors
+/// que le `Publish` est perdu. Une correction doit changer ce test sciemment.
+#[test]
+fn known_limit_a_read_failing_after_the_queueing_loses_the_publish_but_still_relays() {
+    let (mut engine, _, fail_get) = flaky();
+    let waiting = Operation::new(
+        name(STATE),
+        vec![op_id(&written(STATE, Priority::Routine, REFERENCE_HLC))],
+        Hlc::from_raw(REFERENCE_HLC + 1),
+        signer(AUTHOR_SEED).public_key(),
+        Priority::Routine,
+        set(b"eteint"),
+    )
+    .expect("un parent");
+    let parked = try_receive(&mut engine, THIRD, &waiting, AUTHOR_SEED).expect("réception");
+    assert!(matches!(
+        parked.ingestions.as_slice(),
+        [Ingestion::AwaitingParents { .. }]
+    ));
+    let op = written(OBS, Priority::Flash, REFERENCE_HLC);
+
+    fail_get.set(true);
+    let failed = try_receive(&mut engine, FROM, &op, AUTHOR_SEED);
+    assert!(matches!(failed, Err(EngineError::Store(_))), "{failed:?}");
+    assert!(stored_in(&engine, &op));
+    fail_get.set(false);
+
+    let again = try_receive(&mut engine, THIRD, &op, AUTHOR_SEED).expect("réception");
+    assert!(matches!(
+        again.ingestions.as_slice(),
+        [Ingestion::AlreadyPresent(_)]
+    ));
+    assert_eq!(published(&again), 0);
+    assert!(carried_from(engine.store().inner(), &again, &op).is_empty());
+
+    let ticked = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
+    assert_eq!(published(&ticked), 0);
+    assert_eq!(carried_from(engine.store().inner(), &ticked, &op), [OTHER]);
+}
