@@ -39,6 +39,8 @@ minicbor = { version = "2.3", default-features = false, features = ["alloc"] }
 # Hachage (SHA-256, D-087) et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
 sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# XML des événements CoT, hors du cœur (D-063, D-213) : aucune option.
+quick-xml = { version = "0.43", default-features = false }
 # Lecture des scénarios de `mx-sim` (D-016) et de la configuration de `matrix` (D-068) seulement,
 # jamais le format sur le fil.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
