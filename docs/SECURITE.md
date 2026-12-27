@@ -212,4 +212,3 @@ que mx fait, ce qui est reporté.
   100 ms de calcul (estimation, aucune carte mesurée), sans plafond par seconde. Un troisième
   message capturé et jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
 - **Statut.** Poignée de main livrée (`#472`) ; trames de données à venir.
-

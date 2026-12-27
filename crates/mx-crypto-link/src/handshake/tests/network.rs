@@ -568,6 +568,9 @@ fn half_loss(link: Link, seed: u64) -> Outcome {
     network.awake[late] = false;
     network.wakes_at = Some((late, start.below(3_000)));
     let mut lost = losing(seed, 50);
+    // Sans demande au premier pas, rien ne s'ouvrira : inutile de simuler une heure.
+    network.tick(&mut lost);
+    assert!(network.sent > 0, "graine {seed} : aucune demande émise");
     let agreed = network.agreed_by(LIMIT, &mut lost);
     if agreed.is_some() {
         let held = network.agreed();
