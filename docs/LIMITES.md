@@ -872,9 +872,14 @@ déborde. L'événement émis ne porte ni indicatif ni détails de la source.
 
 **Conséquence.** Jamais de boucle sans fin, mais un doublon peut remplacer sur la carte
 l'indicatif et les détails par l'UID, jusqu'à l'événement suivant de la source. Un nœud resté
-coupé peut envoyer une position plus ancienne que celle du serveur. Un objet retiré de mx reste
-affiché jusqu'à son `stale`. Deux serveurs fédérés hors de mx donnent les mêmes effets. Effet sur
-un ATAK réel inconnu.
+coupé peut envoyer une position plus ancienne que celle du serveur. mx n'envoie pas de
+suppression : un objet retiré de mx reste affiché jusqu'à son `stale` sur le serveur qui l'a reçu.
+L'hôte doit le retirer de la sortie (`CotOutput::retract`) pour qu'il ne soit plus envoyé. Deux
+serveurs fédérés hors de mx donnent les mêmes effets. Effet sur un ATAK réel inconnu.
+
+**Redémarrage après une révocation (en attente de validation).** La relecture du magasin reprend
+l'observation d'un auteur révoqué sans registre pour le savoir : l'objet peut repartir vers le
+serveur jusqu'à son `stale`.
 
 **Pistes.** Transporter l'indicatif dans le contenu (décision et format à part) ; garder la
 mémoire sur disque (une écriture par envoi).

@@ -186,7 +186,7 @@ de provenance et ne constitue pas une identité authentifiée (D-125).
 
 **Présentation** (CoT) :
 Événement de service `t-x-takp-q` que l'adaptateur envoie, sur réglage, à chaque connexion, sous
-un nom choisi par l'opérateur ; sans position ni donnée de mx (D-229). La publication vers le
+un nom choisi par l'opérateur ; sans position réelle ni donnée de mx (D-229). La publication vers le
 serveur l'exige (D-231).
 _À éviter_ : annonce, salut, enregistrement
 

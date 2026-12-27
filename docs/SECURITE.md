@@ -211,4 +211,8 @@ que mx fait, ce qui est reporté.
   est authentifié par TLS avant tout envoi.
 - **Non traité.** Aucun filtre par objet ni par destinataire : activer la publication vers un
   serveur, c'est lui confier les positions et repères de tout l'espace.
-
+- **Révocation.** L'hôte retire l'objet de la sortie à chaque `Action::Retract`
+  (`CotOutput::retract`) ; sans cet appel, il est renvoyé à chaque connexion. Le serveur garde
+  affiché jusqu'au `stale` ce qu'il a déjà reçu : mx n'envoie pas de suppression. Après un
+  redémarrage, l'objet d'un auteur révoqué, relu du journal, peut repartir jusqu'à son `stale`
+  (limite en attente de validation).
