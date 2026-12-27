@@ -5643,16 +5643,22 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   1. **Modèle** : le relecteur est distinct de l'auteur et au moins aussi fort que lui. L'auteur
      étant Sonnet, les fiches `relecteur-*` passent à Opus. Si l'auteur est lui-même un Opus,
-     l'orchestrateur choisit un autre modèle de force au moins égale ou remonte à l'utilisateur.
-  2. **Essai ciblé** : sur un sujet important (chaîne sensible, réseau, stockage, reprise après
-     panne), au moins un relecteur exécute un essai que les tests de la PR ne font pas, dans une
-     copie jetable. Ailleurs, l'essai est facultatif.
-  3. **Preuve** : tout bloquant ou important porte un essai, une commande ou un chemin exact dans
-     le code. Sans preuve, la remarque est notée « à vérifier » et reste mineure.
+     l'orchestrateur choisit au lancement un autre modèle de force au moins égale, sinon il demande
+     à l'utilisateur : seule exception, avec un relecteur sans fiche, à l'interdiction de passer un
+     paramètre `model`.
+  2. **Essai ciblé** : sur un sujet important (chaîne sensible qui change du code, réseau, stockage,
+     reprise après panne), au moins un relecteur exécute un essai que les tests de la PR ne font
+     pas, dans une copie jetable. Ailleurs, l'essai est facultatif.
+  3. **Preuve** : tout bloquant ou important porte un essai, une commande, le chemin exact dans le
+     code, ou la règle ou le critère enfreint avec son emplacement. Sans preuve, la remarque est
+     notée « à vérifier » et reste mineure.
   4. **Indépendance** : l'orchestrateur ne donne au relecteur ni avis ni résultat à croire.
+  5. **Emplacement** : le détail est dans `docs/agents/relecture.md`, que tout relecteur lit.
 - **Alternatives écartées** : ajouter un relecteur de plus (plus cher, gain non mesuré) ; un essai
   exécuté pour chaque PR, même simple ; faire relire Sonnet par Sonnet (lèverait D-178).
-- **Conséquences** : une relecture avec essai dure plus longtemps. Le gain est à mesurer après dix
-  PR relues ainsi : défauts trouvés par lecture et par essai, fausses alertes, tours de correction,
-  coût. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
+- **Conséquences** : une relecture avec essai dure plus longtemps. L'orchestrateur mesure le gain
+  au `/retro` qui suit la dixième PR relue ainsi, depuis la ligne « relecture » de chaque verdict.
+  Point de départ, du 25 au 27 décembre 2026 : 107 verdicts sur 77 PR, 25 refus sur 23 PR, 9
+  bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
+  trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
   cher trouve autant de défauts sur nos cas réels.

@@ -35,9 +35,9 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    GLOSSARY) et Spec (les issues de la chaîne) ; les deux sous-agents `relecteur-standards` et
    `relecteur-spec`, de contexte neuf et rapportés séparément, restent pour une chaîne sensible
    (format, crypto, D-NNN, règles). Tout relecteur lance lui-même `check-hygiene` et `check-docs`
-   sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. Il y demande aussi
-   un **essai ciblé** exécuté quand le sujet est important (chaîne sensible, réseau, stockage,
-   reprise après panne), et n'y donne ni avis ni « déjà vérifié » (D-233). L'axe Spec
+   sur la tête relue, delta compris : l'orchestrateur le demande dans son prompt. Ce prompt,
+   avec ou sans fiche, donne aussi à lire `docs/agents/relecture.md` : force du modèle, essai ciblé,
+   preuve, suivi (D-233). L'axe Spec
    vérifie le tableau Tests de chaque PR de la chaîne
    (`.github/pull_request_template.md`) : un critère sans ligne, sans test réel ou dont
    le rouge n'est ni prouvé ni justifié est bloquant. Verdict : APPROUVÉ (aucun bloquant ni
@@ -114,6 +114,7 @@ L'orchestrateur contrôle en outre après chaque passage :
 ### Règles
 
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
+  Seule exception : le relecteur, dans les cas de `docs/agents/relecture.md` (D-233).
 - **Relecture croisée multi-modèles permanente (D-178, amendée par D-186)** : la relecture de
   chaque chaîne est faite par un fournisseur ou modèle distinct de celui qui a écrit la PR ;
   les deux axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) ne
