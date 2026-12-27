@@ -5002,3 +5002,7 @@ sh scripts/mesure-taille-classe0.sh
 MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
 MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
 ```
+
+**Traces** : `empreinte_traces` sur les 16 scénarios de `crates/mx-sim/scenarios/`
+(`revue-externe/` compris) : identiques avant et après. Aucun n'épuise le seau par défaut au point
+de changer ses traces (déduit de l'égalité, non instrumenté).
