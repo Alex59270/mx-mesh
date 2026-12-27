@@ -11,7 +11,7 @@ use mx_crypto::{
     compress, compress_batch, compress_proof, compress_short, name_short_id, seal, seal_batch,
     seal_batch_proof, seal_verified, sign_custody_ack, Ed25519Signer,
 };
-use mx_engine::{encode_frame_body, FrameBody, NameHint, ParentsRequest};
+use mx_engine::{decode_frame, encode_frame_body, FrameBody, NameHint, ParentsRequest};
 use mx_fuzz::{
     composite, run, Advance, Profile, Report, Script, ADMIN_SEED, PEER_SEEDS, START_UNIX,
 };
@@ -100,6 +100,24 @@ fn admitted(name: &str, script: Vec<u8>) -> [Report; 2] {
     })
 }
 
+/// Vrai si une trame émise porte `name` en clair.
+fn sends_name(report: &Report, name: &str) -> bool {
+    report.last_sent.iter().any(|frame| {
+        frame
+            .bytes
+            .windows(name.len())
+            .any(|w| w == name.as_bytes())
+    })
+}
+
+fn sync_messages_sent(report: &Report) -> usize {
+    report
+        .last_sent
+        .iter()
+        .filter(|frame| matches!(decode_frame(frame), Ok(FrameBody::Sync(_))))
+        .count()
+}
+
 fn main() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("seeds/engine");
     std::fs::create_dir_all(&dir).expect("dossier des graines");
@@ -108,10 +126,12 @@ fn main() {
     };
     let keep = |name: &str, script: Script, inserted: usize| {
         let script = script.finish();
-        for report in admitted(name, script.clone()) {
+        let reports = admitted(name, script.clone());
+        for report in &reports {
             assert_eq!(report.inserted.len(), inserted, "{name} : {report:?}");
         }
         write(name, script);
+        reports
     };
 
     let obs = op(OBS, 1, Vec::new());
@@ -133,16 +153,17 @@ fn main() {
         ))]),
         1,
     );
-    keep(
-        "compressed_short",
-        delivering(&[
-            hint.clone(),
-            bytes(FrameBody::CompressedUnit(
-                compress_short(&envelope).expect("compression"),
-            )),
-        ]),
-        1,
-    );
+    let short = bytes(FrameBody::CompressedUnit(
+        compress_short(&envelope).expect("compression"),
+    ));
+    // Sans l'indice de nom, la forme courte reste en attente.
+    for report in admitted(
+        "sans indice",
+        delivering(std::slice::from_ref(&short)).finish(),
+    ) {
+        assert!(report.inserted.is_empty(), "sans indice : {report:?}");
+    }
+    keep("compressed_short", delivering(&[hint.clone(), short]), 1);
     keep("name_hint", delivering(&[hint]), 0);
     keep(
         "batch",
@@ -195,7 +216,10 @@ fn main() {
         vec![name_short_id(parent.id())],
     )
     .expect("demande");
-    keep(
+    // La demande fait renvoyer le parent sur le lien qui l'a apporté. Visible sur le seul profil
+    // par défaut.
+    let [unasked, _] = admitted("sans demande", delivering(&[bytes(unit(&parent))]).finish());
+    let [asked, _] = keep(
         "parents_request",
         delivering(&[
             bytes(unit(&parent)),
@@ -203,6 +227,8 @@ fn main() {
         ]),
         1,
     );
+    assert!(!sends_name(&unasked, STATE), "{unasked:?}");
+    assert!(sends_name(&asked, STATE), "{asked:?}");
 
     let mut journal = MemStore::new();
     let verified: VerifiedOp = seal_verified(parent, &peer()).expect("signature").1;
@@ -210,7 +236,15 @@ fn main() {
     let sync = RangeReconciler::default()
         .initiate(&journal, &mx_core::NodeId([9; 32]), 200)
         .expect("ouverture");
-    keep("sync", delivering(&[bytes(FrameBody::Sync(sync))]), 0);
+    // Le moteur répond à l'ouverture par un message de plus. Visible sur le seul profil de
+    // classe 0.
+    let [_, silent] = admitted("sans ouverture", delivering(&[]).finish());
+    let [_, answered] = keep("sync", delivering(&[bytes(FrameBody::Sync(sync))]), 0);
+    assert_eq!(
+        sync_messages_sent(&answered),
+        sync_messages_sent(&silent) + 1,
+        "{answered:?}"
+    );
 
     // Écriture locale, puis les accusés de deux gardiens : elle devient sécurisée.
     let written = |script: &mut Script| {

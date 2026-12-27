@@ -26,8 +26,9 @@ pub use script::{Advance, Script};
 use frames::World;
 use script::Reader;
 
-/// Liens que le script peut ouvrir ; une trame peut aussi arriver d'un lien jamais ouvert.
-const LINKS: u32 = 4;
+/// Identifiants de lien que le script tire, à partir de 0 : chacun peut être ouvert, et une trame
+/// peut arriver d'un lien qui ne l'est pas.
+const LINK_IDS: u32 = 5;
 
 /// Trames remises au moteur par script, répétitions comprises.
 const MAX_DELIVERIES: u32 = 1_024;
@@ -66,10 +67,13 @@ pub struct Report {
     /// Opérations insérées, dans l'ordre.
     pub inserted: Vec<OpId>,
     pub refused: Vec<String>,
+    /// Erreurs des écritures locales ; celle d'un autre événement fait paniquer [`run`].
     pub errors: Vec<String>,
     pub secured: u64,
     pub published: u64,
     pub sent: u64,
+    /// Les dernières trames émises, `MAX_SENT_KEPT` au plus.
+    pub last_sent: Vec<Frame>,
     pub verifies: u64,
 }
 
@@ -88,8 +92,9 @@ impl Allowance {
     fn of(config: &EngineConfig) -> Option<Self> {
         let budget = config.admission.verif_budget?;
         let burst = u128::from(budget.burst.get());
-        // Chaque lien ouvert a une part, les liens non ouverts en partagent une.
-        let shares = u128::from(LINKS) + 1;
+        // À un remplissage, le moteur compte une part par lien ouvert, plus une pour les liens non
+        // ouverts seulement si l'un d'eux a un travail en file : jamais plus que d'identifiants.
+        let shares = u128::from(LINK_IDS);
         Some(Self {
             credit: burst * 1_000,
             cap: burst.max(shares) * 1_000,
@@ -126,7 +131,6 @@ struct Harness {
     unix: u64,
     monotonic: u64,
     open: BTreeSet<LinkId>,
-    sent: Vec<Frame>,
     allowance: Option<Allowance>,
     deliveries: u32,
     report: Report,
@@ -159,7 +163,6 @@ impl Harness {
             unix: START_UNIX.0,
             monotonic: START_MONOTONIC,
             open: BTreeSet::new(),
-            sent: Vec::new(),
             deliveries: 0,
             report: Report::default(),
         }
@@ -183,6 +186,7 @@ impl Harness {
         } else if let Some(allowance) = self.allowance.as_mut() {
             allowance.refill(self.monotonic);
         }
+        let local_write = matches!(event, Event::LocalWrite { .. });
         let before = self.node.metrics().energy().verify_strict;
         let outcome = self.node.handle(event);
         let verifies = self.node.metrics().energy().verify_strict - before;
@@ -192,7 +196,10 @@ impl Harness {
         }
         match outcome {
             Ok(output) => self.observe(output),
-            Err(error) => self.report.errors.push(error.to_string()),
+            Err(error) => {
+                assert!(local_write, "erreur hors d'une écriture locale : {error}");
+                self.report.errors.push(error.to_string());
+            }
         }
         self.check_queues();
     }
@@ -210,10 +217,10 @@ impl Harness {
                     );
                     assert!(decode_frame(&frame).is_ok(), "trame émise illisible");
                     self.report.sent += 1;
-                    if self.sent.len() == MAX_SENT_KEPT {
-                        self.sent.remove(0);
+                    if self.report.last_sent.len() == MAX_SENT_KEPT {
+                        self.report.last_sent.remove(0);
                     }
-                    self.sent.push(frame);
+                    self.report.last_sent.push(frame);
                 }
                 Action::Publish(_) => self.report.published += 1,
                 Action::Secured(_) => self.report.secured += 1,
@@ -356,7 +363,8 @@ impl Harness {
             _ => {
                 let (from, peer, times) = self.header(script)?;
                 let at = usize::from(script.u8()?);
-                if let Some(frame) = self.sent.get(at % self.sent.len().max(1)).cloned() {
+                let sent = &self.report.last_sent;
+                if let Some(frame) = sent.get(at % sent.len().max(1)).cloned() {
                     self.deliver(from, peer, &frame, times);
                 }
             }
@@ -386,7 +394,7 @@ impl Harness {
 }
 
 fn link(byte: u8) -> LinkId {
-    LinkId(u32::from(byte) % (LINKS + 1))
+    LinkId(u32::from(byte) % LINK_IDS)
 }
 
 /// `at` avancé, inchangé ou reculé de `delta << scale`, borné aux valeurs de `u64`. Les grandes
