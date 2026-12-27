@@ -232,12 +232,12 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-engine` | machine à états du nœud : événements en entrée, actions en sortie ; générique sur les ports (D-065). Les événements `LinkUp`, `LinkDown`, `FrameReceived` et l'action `Send` portent un identifiant de lien dès la tranche 3 (D-051). Depuis la tranche 4 : publication de l'état fusionné par `mx-crdt`, cache d'états borné à éviction LRU et reconstruction depuis le journal (D-142, D-160), recalcul immédiat après révocation à horizon et filtre de relais (D-138), action `Retract` (D-156) ; l'étalement du recalcul sur plusieurs `Tick` suit en tranche 5 (D-160). En tranche 5, l'émission passe par un `Scheduler` par lien (D-163, D-167), la garde par un `CustodyPolicy` : accusés de garde et `Action::Secured` (D-164) ; en tranche 5b, le port `AccessPolicy` contrôle les écritures, le relais et le recalcul en mode *fail-closed* par défaut via `Registry` (D-174) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-dag`, `mx-crdt`, `mx-sched`, `mx-custody`, `mx-sync`, `mx-metrics`, `thiserror` ; `mx-link` (11) | existe ; tranche 3, enrichi jusqu'à 11 |
 | `mx-crdt` | état fusionné d'une entité : dernière valeur pour `obs` ; pour `state`, registre LWW à valeur opaque, OR-set et OR-map (valeurs LWW ou OR-set) à ajout gagnant, type fixé par le préfixe du nom (D-139, D-150, D-155) ; mutations canoniques ; la relation causale lui est fournie par le trait `Causality`, il ne lit pas le journal ; `#![no_std]` + `alloc` (D-149, D-158) | `mx-core`, `thiserror` | existe ; tranche 4 |
 | `mx-sched` | `Scheduler` : files par priorité stricte, réserve `Routine` (D-013), budget d'octets, coalescence `obs`, trame composite ; en tranche 11, choix du lien par classe, fonction pure (D-053) | `mx-core`, `mx-ports`, `thiserror` ; le PRD de la tranche 11 fixe où vit le type « état des liens » (D-053) | existe ; tranches 5, 11 |
-| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » (T5) ; quotas et purge en T7a ; `ScoredPolicy` en T11 (D-054, D-133) | `mx-core`, `mx-ports`, `thiserror` | existe ; tranches 5, 7a, 11 |
+| `mx-custody` | `CustodyPolicy` : garde, acquittements, réémission ; garde par réplication : `StaticPolicy` (k fixe, gardiens déclarés), accusé de garde, état « sécurisé » (T5) ; quotas et purge après le MVP (D-221) ; `ScoredPolicy` en T11 (D-054, D-133) | `mx-core`, `mx-ports`, `thiserror` | existe ; tranches 5, 11 |
 | `mx-sync` | `Reconciler` : réconciliation par plages, messages bornés (D-066) ; `NaiveHeads` et `NaiveIds`, lignes de base (D-056, D-188) | `mx-core`, `mx-ports`, `sha2` (D-183) ; `negentropy` et `mx-store-mem` en test seulement | existe ; tranche 6 |
 | `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) ; proxy énergétique à 4 compteurs (D-152) ; `no_std`, sans dépendance | aucune | existe ; tranche 6 |
-| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
+| `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) ; canal partagé à l'alternat et préréglages LoRa de Meshtastic (D-205, D-206, D-210) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
 | `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-crdt` en test seulement (D-149) ; `mx-crypto-link` à partir de la tranche 8 (D-196) ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
-| `mx-store-redb` | `Store` persistant avec index disque natifs (`ops_by_prefix`, `entity_ops`, `entities_by_author`, `entities_by_author_page`) ; suppression pour la purge (D-051, D-054, D-129, D-133, D-168) | `mx-core`, `mx-ports`, `redb` | existe ; tranche 7a |
+| `mx-store-redb` | `Store` persistant : journal sur disque, index en mémoire rechargé au démarrage (D-214), signatures `_mx` revérifiées (D-217) ; suppression pour la purge après le MVP (D-051, D-054, D-221) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-store-mem`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio`, une socket par lien (Palier 1 MVP, D-133, D-196) | `mx-core`, `mx-ports` ; `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test et exemple seulement | prévu, tranche 8 |
 | `mx-crypto-link` | décorateur de `Transport` : chiffrement de lien 3 modes opt-out (`Noise_XX`, `AEAD-PSK` 0-RTT, `External`, `#![no_std] + alloc`, D-134) | `mx-core`, `mx-ports`, `mx-crypto` (vérification de l'attestation), `snow`, `aes-gcm`, `chacha20poly1305`, `hkdf`, `sha2` (sans features par défaut, D-197) | prévu, tranche 8 |
 | `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058), runtime interne (D-199) | `mx-core`, `mx-ports`, `zenoh`, `tokio` ; mêmes crates de test que `mx-transport-udp` | existe ; tranche 8 |
@@ -411,7 +411,7 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 Après le gel (D-051) : chaque ajout à un port passe par une décision, dans la tranche qui
 en a besoin (requête « l'opération est-elle sécurisée ? » de `CustodyPolicy`
 en tranche 5, livrée par D-167 ; `AccessPolicy` en tranche 5b, D-174 ;
-suppression dans `Store` en tranche 7). `Transport` ne change pas pour les multi-liens :
+suppression dans `Store` après le MVP, D-221). `Transport` ne change pas pour les multi-liens :
 une instance par lien, et c'est le moteur qui porte l'identifiant de lien dès la tranche 3.
 
 ## 5. Flux d'une opération
@@ -523,9 +523,9 @@ hétérogènes (tranche 11) ; pertes et reconvergence HYDRIS seul contre HYDRIS 
 Les risques (R-1 à R-15), avec leur parade et leur tranche, sont suivis dans
 [PLAN.md §4](PLAN.md#4-risques). Questions ouvertes :
 
-- **Q-1** (EN PARTIE FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
-  (D-026 à D-029, registre en tranche 1) ; reste la politique d'accès par préfixe
-  (`AccessPolicy`, tranche 5b, D-161). Voir 3.5.
+- **Q-1** (FERMÉE) : l'enrôlement et la révocation de clés sont tranchés
+  (D-026 à D-029, registre en tranche 1) ; la politique d'accès par préfixe
+  (`AccessPolicy`) est livrée en tranche 5b (D-161, D-174). Voir 3.5.
 - **Q-2a** (FERMÉE) : API publique d'HYDRIS. Protobuf sur gRPC (`projectqai/proto`) ;
   envoi d'entités via `WorldService.push` ; plugins TypeScript via `attach()` de
   `@projectqai/proto/device`. Sources : <https://projectqai.github.io/docs/developer> et

@@ -1,0 +1,54 @@
+// Sonde jetable (#437) : mémoire du suivi de garde et coût de révocation d'un gardien.
+use mx_core::*;
+use mx_custody::*;
+use mx_ports::*;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
+struct A;
+static VIF: AtomicUsize = AtomicUsize::new(0);
+static PIC: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for A {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { let v = VIF.fetch_add(l.size(), Relaxed) + l.size(); PIC.fetch_max(v, Relaxed); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { VIF.fetch_sub(l.size(), Relaxed); System.dealloc(p, l) }
+}
+#[global_allocator]
+static G: A = A;
+fn mix(s: &mut u64) -> u64 { *s = s.wrapping_add(0x9E3779B97F4A7C15); let mut z = *s; z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9); z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB); z ^ (z >> 31) }
+fn b32(s: &mut u64) -> [u8; 32] { let mut b = [0; 32]; for c in b.chunks_mut(8) { c.copy_from_slice(&mix(s).to_le_bytes()); } b }
+// `accuses` : gardiens qui accusent chaque opération ; `locale` : opérations du nœud lui-même.
+fn cas(n: usize, k: u32, accuses: usize, locale: bool, graine: u64) -> [f64; 5] {
+    let mut s = graine;
+    let moi = PublicKey(b32(&mut s)); let autre = PublicKey(b32(&mut s));
+    let gardiens: Vec<PublicKey> = (0..4).map(|_| PublicKey(b32(&mut s))).collect();
+    let ids: Vec<OpId> = (0..n).map(|_| OpId(b32(&mut s))).collect();
+    let mut p = StaticPolicy::with_factor(moi, gardiens.clone(), GuardFactor::new(k)).unwrap();
+    let mut signalees: BTreeSet<OpId> = BTreeSet::new();
+    let base = VIF.load(Relaxed);
+    for (i, id) in ids.iter().enumerate() {
+        let meta = OpMeta { id: *id, entity: "/t1/c42/state/track/a".parse().unwrap(), class: DataClass::State, priority: Priority::Routine, hlc: Hlc::from_raw(100), author: if locale { moi } else { autre }, encoded_len: 100 };
+        p.take_custody(&meta, &NodeId(autre.0), Millis(i as u64));
+    }
+    let actives = VIF.load(Relaxed) - base;
+    for id in &ids { for g in &gardiens[..accuses] { p.on_custody_ack(id, &NodeId(g.0), Hlc::from_raw(100)); } }
+    let suivi = VIF.load(Relaxed) - base;
+    for id in &ids { if p.is_secured(id) { signalees.insert(*id); } }
+    let total = VIF.load(Relaxed) - base;
+    PIC.store(VIF.load(Relaxed), Relaxed); let avant = VIF.load(Relaxed);
+    let t = Instant::now();
+    let repassees = p.on_guardian_revoked(&NodeId(gardiens[0].0), Hlc::from_raw(0));
+    let us = t.elapsed().as_secs_f64() * 1e6;
+    let pic = PIC.load(Relaxed) - avant;
+    assert_eq!(repassees.len(), if accuses == k as usize { n } else { 0 });
+    [actives as f64 / n as f64, suivi as f64 / n as f64, total as f64 / n as f64, us, pic as f64 / n as f64]
+}
+fn main() {
+    println!("k accuses auteur N | active o/op | sécurisée o/op | + signalée o/op | révocation us (méd. / max) | pic en plus o/op");
+    for k in 1..=3u32 { for (accuses, locale) in [(k as usize, true), (k as usize, false), (k as usize + 1, true)] { for n in [100, 1_000, 10_000] {
+        let mut v: Vec<[f64; 5]> = (0..15).map(|r| cas(n, k, accuses, locale, 1 + r)).collect();
+        let mut m = [0.0; 5]; let mut max = 0.0;
+        for c in 0..5 { v.sort_by(|a, b| a[c].total_cmp(&b[c])); m[c] = v[7][c]; if c == 3 { max = v[14][c]; } }
+        println!("{k} {accuses} {} {n} | {:.0} | {:.0} | {:.0} | {:.0} / {:.0} | {:.0}", if locale { "local" } else { "autre" }, m[0], m[1], m[2], m[3], max, m[4]);
+    } } }
+}

@@ -4,6 +4,10 @@
 > `Node`). Les crates qui existent et la tranche de la façade sont dans
 > [ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-crates) ; les traits échangés, dont `Adapter`,
 > sont dans la rustdoc de `mx-ports`.
+>
+> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` fourni par l'hôte et le journal en
+> mémoire ou un `Store` fourni par lui. Le mode B, les fonctionnalités Cargo du §2 et les
+> transports de mx ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
@@ -55,9 +59,10 @@ entrées-sorties, qui ne lit jamais l'horloge elle-même.
 bornes ou une fonctionnalité Cargo manquante (par exemple `backend = "redb"` sans la
 fonctionnalité `redb`) est une erreur au démarrage, jamais une valeur ignorée.
 
-**Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine
-Ed25519) et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la
-cible et est refusée. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
+**Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine Ed25519)
+et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la cible et
+est refusée. La section `[store]` arrive avec la tranche 9a ; d'ici là, le journal se choisit par
+`NodeBuilder::store(...)`. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
 l'intégrateur de les poser.
 
 ```toml
@@ -186,12 +191,20 @@ rustflags = [
   `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
   place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
-- `max_verifs_per_tick` borne les ouvertures de trame qui atteignent la vérification d'une
-  signature entre deux `Tick`. Une trame reçue au-delà est mise en attente
-  (`Ingestion::Deferred`) et traitée par les `Tick` suivants dans l'ordre d'arrivée, dans la
-  limite de `unverified_wait_capacity` (au-delà, les plus anciennes sont évincées) ;
-  `next_deadline` demande alors un `Tick` immédiat. Une trame qui reste sans résolution et une
-  demande de parents ne dépensent rien.
+- `max_verifs_per_tick` borne les vérifications de signature entre deux `Tick`, élément par
+  élément. Une trame reçue au-delà est mise en attente (`Ingestion::Deferred`) et traitée par les
+  `Tick` suivants dans l'ordre d'arrivée ; une trame composite coupée ne garde que ses éléments
+  non traités, et un accusé de garde à plusieurs clés candidates reprend à la suivante. La file
+  contient au plus `unverified_wait_capacity` trames (au-delà, les plus anciennes du voisin qui
+  en détient le plus sont évincées) ; `next_deadline` demande alors un `Tick` immédiat. Une
+  opération canonique d'un auteur inconnu (hors cellule réservée), une trame compressée non
+  résolue et une demande de parents ne dépensent rien. L'ouverture d'une forme compressée compte
+  pour une vérification, même si plusieurs candidats en font essayer davantage (au plus
+  `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0, au pire 12
+  vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
+- **Auteur inconnu** : sa trame attend dans le tampon des non vérifiées, sans aucune
+  vérification de signature ; une signature fausse n'est refusée qu'après l'enrôlement. Elle
+  expire ou est évincée comme les autres entrées du tampon.
 - **Propagation du registre (`_mx`)** : une opération `_mx` reçue et nouvelle est relayée sur les
   autres liens ouverts, dans la même sortie ; jamais vers son lien d'origine, jamais par un nœud
   feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` par
@@ -203,6 +216,24 @@ rustflags = [
   par `LinkReady`. Une `sync_period` nulle coupe l'empreinte périodique. Coûts et délais mesurés :
   `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de `reconcile`. Un
   lien dont le budget ne porte pas la trame est passé sans erreur.
+- **Relais `Flash`** : `Engine::set_link_flash_relay(link, true)` fait partir sur `link`, dès sa
+  réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
+  journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
+  `Routine` ne sont jamais relayées, et un nœud feuille ne relaie rien.
+  - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
+    reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
+    jusqu'à une `sync_period`.
+  - **Évitez-le** quand le voisin reçoit déjà l'opération autrement : transport qui route ou
+    diffuse lui-même (Meshtastic, MeshCore, Zenoh en mode routé), liens tous directs entre les
+    nœuds, plusieurs liens vers le même voisin. Sur un maillage cyclique, l'`OpId` arrête les
+    boucles, mais des copies en double sont émises et coûtent du débit.
+  - **Ce qu'il ne garantit pas** : une copie relayée n'est ni acquittée ni réémise ; une opération
+    que le budget du lien ne porte pas est passée sans erreur. Seule la réconciliation les
+    rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il les
+    obtienne. La file d'un lien n'est pas refiltrée : ce qui y attend (amorçage, crédit épuisé)
+    avant une révocation part ensuite, et le voisin le refuse ou le retire quand il applique la
+    révocation.
+  - Coûts et délais mesurés : `docs/RESULTATS.md` (`#454`).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -286,6 +317,22 @@ l'excédent est écarté et compté par `Engine::answers_dropped`. Pour un même
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus
 son propre en-tête sans la fragmenter ; l'adaptateur Zenoh le vérifie au démarrage et
 refuse de démarrer sinon.
+
+### Rafale d'objets nouveaux (façade `matrix`)
+
+Quand le nom complet d'une entité et le contenu ne tiennent pas dans la trame, celle-ci part avec
+l'identifiant court du nom. Un voisin qui ne connaît pas ce nom garde la trame et demande le nom.
+La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus. Le moteur seul en garde
+16 par défaut (`unverified_wait_capacity`), comme la classe 0. Ce n'est pas une clé TOML. La mémoire
+prise par cette file pleine est mesurée dans `docs/RESULTATS.md` (`#519`).
+
+**Limite.** Plus de 64 objets nouveaux d'un coup sur un lien à 200 o peuvent dépasser la file. La
+plus ancienne trame du voisin qui en détient le plus est alors écartée, **sans signalement**. Son
+objet n'arrive qu'à la réconciliation périodique suivante (toutes les 30 s), et une très grosse
+rafale peut finir après elle. Mesuré entre deux nœuds en mémoire, sans perte : 65 objets sont tous
+reçus après 26 s, 1 000 après 44 s (essai non versionné). Un `transport.frame_bytes` plus grand,
+si le transport le permet, évite le cas tant que le nom complet et le contenu tiennent dans la
+trame.
 
 ### Plafond de têtes par auteur (`max_heads_per_author`, L-21)
 
@@ -675,10 +722,12 @@ restent `enabled: false` par défaut).
 
 ## 10. Cycle de vie
 
-- **Démarrage** : `build()` ouvre le journal ; les opérations `state` encore sous garde
-  reprennent leur réémission. Au premier contact avec un voisin, mx réconcilie les
+- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`. L'état de
+  garde n'est pas conservé (D-223). Au premier contact avec un voisin, mx réconcilie les
   journaux.
-- **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, rien de ce qui
-  a été écrit dans le journal n'est perdu ; avec `memory`, tout est perdu.
-- **Coupure** : rien à faire. Les écritures continuent localement et sont rattrapées au
+- **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
+  propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
+- **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
+  jusqu'à 30 s d'`obs` peuvent l'être (D-225).
+- **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.

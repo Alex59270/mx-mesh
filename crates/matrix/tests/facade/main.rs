@@ -4,4 +4,5 @@ mod build;
 mod common;
 mod node;
 mod pas;
+mod rafale;
 mod shutdown;

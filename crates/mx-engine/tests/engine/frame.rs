@@ -1,4 +1,6 @@
-use mx_core::{AuthorFingerprint, CodecError, Envelope, Hlc, ParentPrefix, ShortNameId};
+use mx_core::{
+    AuthorFingerprint, CodecError, EntityName, Envelope, Hlc, ParentPrefix, ShortNameId,
+};
 use mx_crypto::{author_fingerprint, name_short_id, sign_custody_ack, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_custody_ack_frame, encode_envelope_frame,
@@ -820,4 +822,40 @@ fn a_reconciliation_frame_alone_or_in_a_composite_is_answered_and_stores_nothing
         assert!(output.ingestions.is_empty());
     }
     assert_eq!(crate::support::stored(engine.store()), 0);
+}
+
+/// Chaque corps a sa profondeur : la demande de parents 2, l'indice de nom 1, l'empreinte 0.
+/// Un conteneur de plus est refusé comme toute autre forme fausse.
+#[test]
+fn frame_bodies_accept_their_depth_and_refuse_one_more() {
+    let decode = |tag: u8, body: &[u8]| {
+        decode_frame(&Frame {
+            bytes: [&[tag][..], body].concat(),
+        })
+    };
+    let prefix = [&[0x50][..], &[1; 16]].concat();
+    let request = |item: &[u8]| [&[0x82, 0x81][..], item, &[0x80]].concat();
+    assert!(decode(0x01, &request(&prefix)).is_ok());
+    assert_eq!(
+        decode(0x01, &request(&[&[0x81][..], &prefix].concat())),
+        Err(FrameError::NonCanonicalRequest)
+    );
+
+    let fingerprint = [&[0x58, 0x20][..], &[2; 32]].concat();
+    assert!(decode(0x05, &fingerprint).is_ok());
+    assert_eq!(
+        decode(0x05, &[&[0x81][..], &fingerprint].concat()),
+        Err(FrameError::MalformedFingerprint)
+    );
+
+    let name: EntityName = "/t1/c1/state/track/a".parse().expect("nom");
+    let hint = NameHint::new(name_short_id(&name), name).expect("indice");
+    let body = hint.encode().expect("encodable");
+    assert!(decode(0x04, &body).is_ok());
+    let mut deeper = body.clone();
+    deeper.insert(1, 0x81);
+    assert_eq!(
+        decode(0x04, &deeper),
+        Err(FrameError::NameHint(NameHintError::Malformed))
+    );
 }
