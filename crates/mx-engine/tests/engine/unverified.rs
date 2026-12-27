@@ -1,5 +1,7 @@
 use mx_ports::AllowAll;
+use std::cell::Cell;
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
 use mx_core::{Envelope, Millis, OpId, Operation, Signature, UnixMillis};
 use mx_crypto::{
@@ -11,14 +13,15 @@ use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_name_hint_frame,
     encode_parents_request_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
     HostTime, Ingestion, LinkId, MissingData, NameHint, Output, ParentsRequest, Refusal,
-    RetryLimit, VerifsPerTick,
+    RetryLimit,
 };
 use mx_ports::{EntityUpdate, Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, enrolment_op_by, host, obs_at, open_link, registry_enrolling, sealed, set_value,
-    signer, state_at, stored, FlakyStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, enrolment_op_by, host, obs_at, open_link, refilled_each_ms, registry_enrolling,
+    sealed, set_value, signer, state_at, stored, FlakyStore, ADMIN_SEED, REFERENCE_HLC,
+    REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -584,8 +587,8 @@ fn a_request_for_a_prefix_and_for_the_name_of_the_same_root_gets_one_reply() {
 
 #[test]
 fn a_frame_that_inserts_nothing_does_not_reopen_the_waiting_frames() {
-    let store = FlakyStore::new(std::rc::Rc::new(std::cell::Cell::new(false)));
-    let scan_fails = std::rc::Rc::clone(&store.fail_scan);
+    let store = FlakyStore::new(Rc::new(Cell::new(false)));
+    let scan_fails = Rc::clone(&store.fail_scan);
     let mut engine = Engine::with_access(
         store,
         signer([0x09; 32]),
@@ -777,7 +780,7 @@ fn a_forged_op_of_an_unknown_author_waits_unverified_and_is_refused_at_enrolment
 }
 
 fn capped_at_one() -> TestEngine {
-    engine_with(|config| config.admission.max_verifs_per_tick = VerifsPerTick::new(1))
+    engine_with(|config| config.admission.verif_budget = refilled_each_ms(1))
 }
 
 #[test]
@@ -791,11 +794,14 @@ fn an_op_of_an_unknown_author_waits_for_enrolment_even_with_the_budget_spent() {
         output.ingestions.as_slice(),
         [Ingestion::AwaitingReferences { .. }]
     ));
-    assert_eq!(engine.next_deadline().map(|at| at > NOW), Some(true));
+    assert_eq!(
+        engine.next_deadline().map(|at| at.0 > NOW.0 + 1),
+        Some(true)
+    );
 }
 
 #[test]
-fn an_enrolled_waiting_op_postponed_by_the_budget_asks_for_an_immediate_tick() {
+fn an_enrolled_waiting_op_postponed_by_the_budget_asks_for_a_tick_at_the_next_token() {
     let mut engine = capped_at_one();
     deliver(&mut engine, form_0(&stranger_obs(), STRANGER_SEED));
     let enrolment = enrolment_op(&stranger_key(), 1_000);
@@ -805,7 +811,7 @@ fn an_enrolled_waiting_op_postponed_by_the_budget_asks_for_an_immediate_tick() {
         output.ingestions,
         vec![Ingestion::Inserted(op_id(&enrolment))]
     );
-    assert_eq!(engine.next_deadline(), Some(NOW));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1)));
 
     let next = tick(&mut engine, NOW.0 + 1);
     assert_eq!(
@@ -814,6 +820,51 @@ fn an_enrolled_waiting_op_postponed_by_the_budget_asks_for_an_immediate_tick() {
     );
     assert_eq!(verifs(&engine), 2);
     assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn a_tick_failing_on_a_blocked_reopening_keeps_the_others_to_reopen() {
+    let fail = Rc::new(Cell::new(false));
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.admission.verif_budget = refilled_each_ms(1);
+    let mut engine = Engine::with_access(
+        FlakyStore::new(Rc::clone(&fail)),
+        signer([0x09; 32]),
+        registry_enrolling(&[signer(REFERENCE_SEED).public_key()]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    open_link(&mut engine, ORIGIN);
+    let receive = |frame: Frame| Event::FrameReceived {
+        peer: mx_core::NodeId([0; 32]),
+        from: ORIGIN,
+        frame,
+        now: host(NOW),
+    };
+    let tick = |at: u64| Event::Tick {
+        now: HostTime::new(UnixMillis(at), Millis(at)),
+    };
+    for op in stranger_batch() {
+        engine
+            .handle(receive(form_0(&op, STRANGER_SEED)))
+            .expect("réception");
+    }
+    let enrolment = enrolment_op(&stranger_key(), 1_000);
+    engine
+        .handle(receive(form_0(&enrolment, ADMIN_SEED)))
+        .expect("réception");
+
+    fail.set(true);
+    assert!(engine.handle(tick(NOW.0 + 1)).is_err());
+    fail.set(false);
+
+    let healthy = engine.handle(tick(NOW.0 + 2)).expect("tic");
+    assert!(matches!(
+        healthy.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
 }
 
 #[test]
@@ -853,7 +904,7 @@ fn spend_the_budget(engine: &mut TestEngine) {
 }
 
 #[test]
-fn a_compressed_frame_still_lacking_a_reference_asks_for_no_immediate_tick() {
+fn a_compressed_frame_still_lacking_a_reference_asks_for_no_tick_at_the_next_token() {
     const UNHEARD: &str = "/t1/c42/obs/track/unheard";
     const TAUGHT: &str = "/t1/c42/obs/track/taught";
     let absent = state(1, Vec::new());
@@ -887,7 +938,7 @@ fn a_compressed_frame_still_lacking_a_reference_asks_for_no_immediate_tick() {
     for (case, frame) in cases {
         let mut engine = capped_at_one();
         deliver(&mut engine, form_0(&obs_named(TAUGHT, 1), REFERENCE_SEED));
-        tick(&mut engine, NOW.0);
+        tick(&mut engine, NOW.0 + 1);
         let parked = deliver(&mut engine, frame);
         assert!(
             matches!(
@@ -900,7 +951,8 @@ fn a_compressed_frame_still_lacking_a_reference_asks_for_no_immediate_tick() {
         spend_the_budget(&mut engine);
 
         assert_eq!(
-            engine.next_deadline().map(|at| at > NOW),
+            // Un jeton serait annoncé à `NOW + 1` ; seule la relance des parents reste.
+            engine.next_deadline().map(|at| at.0 > NOW.0 + 1),
             Some(true),
             "{case}"
         );
@@ -908,7 +960,7 @@ fn a_compressed_frame_still_lacking_a_reference_asks_for_no_immediate_tick() {
 }
 
 #[test]
-fn a_compressed_frame_made_openable_with_the_budget_spent_asks_for_an_immediate_tick() {
+fn a_compressed_frame_made_openable_with_the_budget_spent_asks_for_a_tick_at_the_next_token() {
     let root = state(1, Vec::new());
     let child = state(2, vec![op_id(&root)]);
     let mut engine = capped_at_one();
@@ -916,13 +968,13 @@ fn a_compressed_frame_made_openable_with_the_budget_spent_asks_for_an_immediate_
 
     deliver(&mut engine, form_0(&root, REFERENCE_SEED));
 
-    assert_eq!(engine.next_deadline(), Some(NOW));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1)));
     let next = tick(&mut engine, NOW.0 + 1);
     assert_eq!(next.ingestions, vec![Ingestion::Inserted(op_id(&child))]);
 }
 
 #[test]
-fn a_batch_whose_missing_parent_is_an_earlier_entry_asks_for_an_immediate_tick() {
+fn a_batch_whose_missing_parent_is_an_earlier_entry_asks_for_a_tick_at_the_next_token() {
     let root = state(1, Vec::new());
     let child = state(2, vec![op_id(&root)]);
     let mut engine = capped_at_one();
@@ -936,7 +988,7 @@ fn a_batch_whose_missing_parent_is_an_earlier_entry_asks_for_an_immediate_tick()
         encode_name_hint_frame(&hint, 200).expect("tient"),
     );
 
-    assert_eq!(engine.next_deadline(), Some(NOW));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1)));
     let next = tick(&mut engine, NOW.0 + 1);
     assert_eq!(
         next.ingestions,

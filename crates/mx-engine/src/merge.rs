@@ -379,7 +379,7 @@ impl Merged {
     }
 
     /// Ouvre le parcours des entités de `author` ; un retrait antérieur non achevé repart du début
-    /// du journal.
+    /// du journal. Sans rien à recalculer, aucun parcours n'est gardé.
     pub(crate) fn defer_recompute<S: Store>(
         &mut self,
         store: &S,
@@ -410,7 +410,9 @@ impl Merged {
                 remaining.saturating_add(page.iter().filter(|entity| is_merged(entity)).count());
             after = Some(last);
         }
-        if let Some(cursor) = self.awaiting.get_mut(author) {
+        if remaining == 0 {
+            self.awaiting.remove(author);
+        } else if let Some(cursor) = self.awaiting.get_mut(author) {
             cursor.remaining = remaining;
         }
         Ok(())

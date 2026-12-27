@@ -2887,6 +2887,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   figé pour tous les matériels.
 - **Conséquences** : justifie `#![no_std]` + `alloc` (D-129), l'indexation disque `redb` (T7a)
   et l'ajout d'une cible contrainte dans les futurs benchmarks (`docs/RESULTATS.md`).
+- **Précision (2026-12-27, choix de l'utilisateur, #487)** : chaque part du seau de vérifications
+  peut en contenir au moins une d'avance. La rafale totale du nœud peut donc dépasser celle de sa
+  classe : environ 11 en classe 0 avec 10 voisins (10 liens et la part des liens non ouverts).
 
 ## D-132 : audit `Q-2b` sur `projectqai/hydris@cf304aa` : HYDRIS optionnel (`T9b`/`T14`), CoT prioritaire (`T9a`)
 
@@ -5161,6 +5164,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   son lien retarderait les `Flash` des autres) ; plafond en classe 0 seulement.
 - **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) n'a pas de borne
   directe en octets. L'état ajouté compte dans les 450 Ko de D-194.
+- **Précision (2026-12-27, choix de l'utilisateur, #487)** : chaque part du seau de vérifications
+  peut en contenir au moins une d'avance. La rafale totale du nœud peut donc dépasser celle de sa
+  classe : environ 11 en classe 0 avec 10 voisins (10 liens et la part des liens non ouverts).
 
 ## D-203 : réglages de `mx-sync` livrés ensemble, puis comparaison d'un et de deux initiateurs
 
@@ -5284,7 +5290,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-208 : données par lien du moteur en tables triées
 
-- **Statut** : proposée (2026-12-26, `#503`) ; amende D-194
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#503`) ; amende D-194
 - **Contexte** : avec `#404` et `#455` réunies, la marge sous les 450 Ko de D-194 tombe à environ
   1,1 Ko (émulateur, signature calculée). Chaque `BTreeMap<LinkId, _>` de `mx-engine` instancie
   son propre code d'arbre. D-194 avait écarté les « tables plates hybrides », un lot plus large
