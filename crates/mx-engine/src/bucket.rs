@@ -136,12 +136,14 @@ impl ShareBucket {
         self.level(member).is_some_and(|level| level >= TOKEN)
     }
 
+    /// Retire un jeton à `member` ; la part ainsi ouverte reprend le reste.
     pub(crate) fn spend(&mut self, member: Member) {
         for (held, level) in &mut self.members {
             if *held == member {
                 *level = level.saturating_sub(TOKEN);
             }
         }
+        self.share_out(0);
     }
 
     /// Temps à écouler après le dernier remplissage pour que la part de `member` contienne un
@@ -258,6 +260,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_share_left_short_of_a_token_never_announces_a_zero_wait() {
+        // 129 parts de 1 984 millièmes sur 256 000 : 64 millièmes ne tiennent dans aucune.
+        let mut bucket = ShareBucket::new(256, 1_000);
+        for rank in 0..129 {
+            bucket.join(member(rank));
+        }
+        bucket.refill(Millis(0));
+        bucket.refill(Millis(1_000_000));
+        assert_eq!(drain(&mut bucket, A, 1), 1);
+
+        let wait = bucket.wait(A);
+
+        assert_eq!(wait == Millis(0), bucket.ready(A));
+    }
+
     #[derive(Debug, Clone, Copy)]
     enum Step {
         Join(u32),
@@ -266,11 +284,13 @@ mod tests {
         Elapse(u64),
     }
 
+    const MEMBERS: u32 = 140;
+
     fn step() -> impl Strategy<Value = Step> {
         prop_oneof![
-            (0..5_u32).prop_map(Step::Join),
-            (0..5_u32).prop_map(Step::Leave),
-            (0..5_u32).prop_map(Step::Spend),
+            (0..MEMBERS).prop_map(Step::Join),
+            (0..MEMBERS).prop_map(Step::Leave),
+            (0..MEMBERS).prop_map(Step::Spend),
             (0..2_000_u64).prop_map(Step::Elapse),
         ]
     }
@@ -282,14 +302,18 @@ mod tests {
     proptest! {
         #[test]
         fn the_bucket_never_creates_tokens_and_announces_each_wait_exactly(
-            burst in 1_u32..10,
+            burst in prop_oneof![1_u32..10, 250_u32..260],
             rate in 1_u32..2_000,
+            joined in prop_oneof![0..5_u32, 120..MEMBERS],
             steps in proptest::collection::vec(step(), 1..60),
-            asked in 0..5_u32,
+            asked in 0..MEMBERS,
         ) {
             let mut bucket = ShareBucket::new(burst, rate);
             let (mut millis, mut spent) = (0_u64, 0_u64);
             bucket.refill(Millis(0));
+            for rank in 0..joined {
+                bucket.join(member(rank));
+            }
             for step in steps {
                 match step {
                     Step::Join(rank) => bucket.join(member(rank)),
@@ -303,7 +327,7 @@ mod tests {
                     }
                 }
                 let held: u64 = bucket.members.iter().map(|(_, level)| level).sum();
-                let reserve = u64::from(burst.max(5)) * TOKEN;
+                let reserve = u64::from(burst.max(MEMBERS)) * TOKEN;
                 prop_assert!(held + bucket.spare <= bucket.total_cap());
                 prop_assert!(
                     spent * TOKEN + held + bucket.spare <= reserve + millis * u64::from(rate)
