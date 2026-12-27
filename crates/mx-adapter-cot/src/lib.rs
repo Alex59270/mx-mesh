@@ -51,9 +51,10 @@
 //!   S'il nous est renvoyé, l'adaptateur l'écarte comme tout message de service.
 //! - En TLS 1.3, un serveur peut refuser le certificat client après la négociation : la
 //!   présentation part quand même, vers un serveur authentifié.
-//! - La réception et l'arrêt n'attendent pas cet envoi. Envers un serveur qui ne lit pas,
-//!   l'événement est gardé et réessayé après chaque pause de la réception : tant que les données
-//!   arrivent sans pause, il attend. Rien ne dit à l'hôte qu'il est parti.
+//! - La réception et l'arrêt n'attendent pas que l'événement parte ; un essai d'écriture dure au
+//!   plus 250 ms. Envers un serveur qui ne lit pas, l'événement est gardé et réessayé après chaque
+//!   pause de la réception : tant que les données arrivent sans pause, il attend. Rien ne dit à
+//!   l'hôte qu'il est parti.
 //!
 //! # Serveurs
 //!

@@ -249,7 +249,7 @@ fn tls_connector(
         let timer = SystemTimer(Instant::now());
         negotiate(&mut tls, &mut socket, &timer, || shared.stopping())?;
         // Après la négociation, donc vers un serveur vérifié : mis dans le tampon TLS, que la
-        // liaison écrit sans jamais faire attendre la réception.
+        // liaison écrit sans que la réception attende son départ.
         if let Some(presentation) = &presentation {
             let event = presentation.event(wall_millis(SystemTime::now()));
             tls.writer()

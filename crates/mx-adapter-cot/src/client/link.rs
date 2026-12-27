@@ -117,8 +117,8 @@ impl<S: Read + Write> TlsLink<S> {
     }
 
     /// Lit une fois la socket, traite ce qui est arrivé, puis écrit ce qui attend. La lecture
-    /// passe devant : un serveur qui ne lit plus n'empêche pas de le lire, et ne coûte un délai
-    /// d'écriture qu'à chaque pause de lecture.
+    /// passe devant : un serveur qui ne lit plus n'empêche pas de le lire et, une fois une
+    /// écriture expirée, ne coûte plus un délai d'écriture qu'à chaque pause de lecture.
     fn exchange(&mut self) -> io::Result<()> {
         match self.tls.read_tls(&mut self.socket) {
             Err(error) if is_pause(&error) => {
