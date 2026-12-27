@@ -5,7 +5,7 @@ members = ["crates/*", "xtask"]
 # `fuzz/` exige la nightly : hors du workspace et de la CI. `tools/mesure-alloc` et
 # `tools/mesure-mcu` portent un `unsafe impl GlobalAlloc` (et du bare-metal Cortex-M), interdits
 # par `unsafe_code = "forbid"` ci-dessous (#241, #324).
-exclude = ["fuzz", "tools/mesure-alloc", "tools/mesure-mcu"]
+exclude = ["fuzz", "tools/mesure-alloc", "tools/mesure-mcu", "tools/mx-console"]
 
 [workspace.package]
 version = "0.0.1"
@@ -38,9 +38,12 @@ minicbor = { version = "2.3", default-features = false, features = ["alloc"] }
 # Hachage (SHA-256, D-087) et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
 sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
-# Lecture des scénarios de `mx-sim` seulement (D-016), jamais le format sur le fil.
+# Lecture des scénarios de `mx-sim` (D-016) et de la configuration de `matrix` (D-068) seulement,
+# jamais le format sur le fil.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# Écriture de la trace d'observation de `mx-sim`, jamais le format sur le fil.
+serde_json = "1"
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
 # Oracle de test de `mx-sync` : jamais une dépendance normale (D-066).

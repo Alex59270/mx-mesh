@@ -55,6 +55,11 @@ entrées-sorties, qui ne lit jamais l'horloge elle-même.
 bornes ou une fonctionnalité Cargo manquante (par exemple `backend = "redb"` sans la
 fonctionnalité `redb`) est une erreur au démarrage, jamais une valeur ignorée.
 
+**Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine
+Ed25519) et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la
+cible et est refusée. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
+l'intégrateur de les poser.
+
 ```toml
 # mx.toml
 
@@ -365,25 +370,28 @@ use matrix::{NodeBuilder, NodeConfig};
 
 let config = NodeConfig::from_file("mx.toml")?;
 let mut node = NodeBuilder::new(config)
-    .adapter(HostAdapter::new(writes_rx, updates_tx)) // obligatoire (§6)
-    .build()?;                                         // ouvre l'identité, le journal, le transport
+    .adapter(HostAdapter::new(writes_rx, updates_tx)) // §6
+    .transport(my_link)                               // votre `Transport`
+    .registry(registry)                               // théâtre, ancre, enrôlements et octrois
+    .neighbor(peer_id)                                // un appel par voisin
+    .build()?;
 ```
-
-`NodeBuilder` part de la configuration ; chaque méthode facultative remplace ce que le
-fichier aurait choisi :
 
 | Méthode | Obligatoire | Rôle |
 |---|---|---|
 | `new(config)` | oui | point de départ |
 | `adapter(impl Adapter)` | oui | lien avec votre système (§6) |
-| `transport(impl Transport)` | si `transport.backend = "custom"` | votre propre lien radio, série, etc. |
-| `store(impl Store)` | non | un autre journal que celui du fichier |
-| `signer(impl Signer)` | non | une clé tenue ailleurs que dans un fichier (module matériel, par exemple) |
-| `build()` | oui | vérifie la cohérence et rend un `Node`, ou une erreur |
+| `transport(impl Transport)` | oui | lien radio, série, etc. |
+| `registry(Registry)` | oui | `mx_registry::Registry` : ancre de confiance et opérations déjà provisionnées |
+| `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée |
+| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses opérations `_mx` sont rejouées dans le registre |
+| `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
 
-`build()` échoue, sans rien démarrer, si : l'adaptateur manque ; le transport est
-`custom` sans `transport(…)` ; la clé est illisible ou faible ; le journal ne s'ouvre pas ;
-le journal a été écrit par une autre identité.
+Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, aucune écriture. Le
+nœud ne demande aucune garde des écritures.
+`build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
+`node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
+est déclaré deux fois ; le journal ne se lit pas ou porte le registre d'un autre théâtre.
 
 ## 6. Implémenter `Adapter`
 
@@ -430,14 +438,24 @@ quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 �
 
 ```rust
 loop {
-    let now = Millis(monotonic_ms()); // temps local monotone, en millisecondes
-    node.step(now)?;                  // écritures, trames reçues, échéances, émissions, publications
-    wait_until(node.next_deadline()); // ou jusqu'à un événement de votre système
+    // Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
+    let now = HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
+    for notice in node.step(now)? {
+        handle(notice); // ce que l'adaptateur et le transport ne portent pas
+    }
+    wait_until(node.next_deadline()); // ou jusqu'à une trame ou une écriture
 }
+node.shutdown(now)?;
 ```
 
-`step` traite tout ce qui est prêt et rend la main ; `next_deadline` indique quand
-rappeler au plus tard. mx ne crée aucun fil d'exécution en mode A.
+Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
+64 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres que
+`Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises ou
+d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
+aucun fil d'exécution en mode A.
+
+`shutdown` fait les écritures que l'adaptateur a en attente puis refuse tout appel. Il ne garantit
+pas leur arrivée : une écriture `Routine` reste dans la file d'émission.
 
 **Mode B, la boucle de mx** (fonctionnalité `zenoh`) :
 

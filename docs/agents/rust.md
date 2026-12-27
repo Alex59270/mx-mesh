@@ -101,3 +101,22 @@ Fixés dans `[workspace.lints]` de `Cargo.toml` et `clippy.toml`, `-D warnings` 
   `--output` reprend après une coupure. Chaque mutant survivant devient une issue (test manquant) ou
   est justifié dans le résumé de tranche. Un dépassement de temps se justifie aussi : boucle sans fin
   créée par le mutant, ou test déjà en échec dans son journal.
+
+## 6. Version de `rustc` et taille en classe 0
+
+`rustc` est fixé à une version exacte : la taille Flash du moteur en dépend. Pour en changer :
+
+1. `channel` dans `rust-toolchain.toml` (les workspaces hors racine le suivent) ;
+2. chaque `dtolnay/rust-toolchain@<version>` de `.github/workflows/`
+   (`cargo test -p xtask --test ci_toolchain` échoue si l'un diffère) ;
+3. `sh scripts/ci.sh`, puis une nouvelle mesure de taille : `sh scripts/mesure-taille-classe0.sh`.
+   Reporter dans la PR la taille et la marge, avant et après, sur la même machine.
+
+La nightly de `scripts/fuzz.sh` n'est pas concernée.
+
+La mesure de taille (vraie signature, corpus `12x20` de graine 1, hors corpus) est informative :
+au-dessus du plafond écrit dans le script, le job `mesure-taille-classe0` avertit et reste vert.
+Jamais à cause de la taille, il échoue si les tests de `mcu-gen` échouent, si le firmware ne se
+construit pas, si l'ELF est illisible, ou si le corpus ou la signature y manque. La taille dépend
+aussi de la machine (chemins des sources dans le binaire) : comparer des mesures faites au même
+endroit.

@@ -23,6 +23,11 @@ impl Flow {
         self.bytes = self.bytes.saturating_add(wide(len));
     }
 
+    pub(crate) fn remove(&mut self, len: usize) {
+        self.frames = self.frames.saturating_sub(1);
+        self.bytes = self.bytes.saturating_sub(wide(len));
+    }
+
     fn sum(self, other: Self) -> Self {
         Self {
             frames: self.frames.saturating_add(other.frames),
@@ -53,7 +58,9 @@ pub enum Direction {
 pub struct WireCounts {
     /// Trames que le moteur a remises au fil, quelle qu'en soit l'issue.
     pub emitted: Flow,
-    /// Acceptées par la liaison, livrées ou non.
+    /// Acceptées par la liaison, livrées ou non. Sur un canal partagé, celles qui attendent
+    /// leur tour en font partie ; une perte du canal ne les passe dans `lost` qu'à leur émission,
+    /// ou, sur un canal radio, à la dernière répétition qui les manque.
     pub queued: Flow,
     pub delivered: Flow,
     /// Perdues par le canal.
@@ -62,7 +69,7 @@ pub struct WireCounts {
     pub dropped: Flow,
     /// Arrivées sur un nœud en veille.
     pub lost_asleep: Flow,
-    /// En vol au moment d'une coupure du lien.
+    /// En vol, ou en attente d'un canal, au moment d'une coupure du lien.
     pub discarded: Flow,
     /// Émises alors que le lien était déjà coupé.
     pub refused_cut: Flow,
@@ -154,8 +161,9 @@ impl Simulation {
 mod tests {
     use mx_core::{EntityName, Millis, Priority, UnixMillis};
     use mx_ports::{Frame, LocalWrite};
-    use mx_transport_sim::{LinkParams, Permille};
+    use mx_transport_sim::{LinkParams, LinkProfile, Permille};
     use proptest::prelude::*;
+    use std::num::NonZeroU64;
 
     use super::*;
     use crate::clock::NodeClock;
@@ -199,6 +207,7 @@ mod tests {
             seed in 0u64..1_000_000,
             loss in 0u16..600,
             sleep in (1u64..60, 1u64..80),
+            shared in any::<bool>(),
             steps in proptest::collection::vec((0u8..4, 0usize..2, 1u64..30), 1..14),
         ) {
             let clock = NodeClock::identity()
@@ -211,10 +220,16 @@ mod tests {
                 .with_fail_closed(false)
                 .with_node_clock(1, clock);
             let mut sim = Simulation::from_setup(setup).expect("simulation");
-            let ids = [
-                sim.connect(0, 1, params(loss)).expect("lien"),
-                sim.connect(0, 1, params(0)).expect("lien"),
-            ];
+            let channel = sim.add_channel();
+            let profile = || LinkProfile::default().rate_bps(NonZeroU64::new(80_000).expect("non nul"));
+            let ids = [params(loss), params(0)].map(|link| {
+                if shared {
+                    sim.connect_on_channel(channel, 0, 1, link, profile(), profile())
+                } else {
+                    sim.connect(0, 1, link)
+                }
+                .expect("lien")
+            });
             let mut payload = 0u8;
             for (op, which, wait) in steps {
                 let id = ids[which];
@@ -227,7 +242,12 @@ mod tests {
                         let _ = sim.disconnect_link(id);
                     }
                     _ => {
-                        let _ = sim.reconnect_link(id, params(loss));
+                        let _ = sim.reconnect_link_with_profiles(
+                            id,
+                            params(loss),
+                            profile(),
+                            profile(),
+                        );
                     }
                 }
                 sim.run_until(UnixMillis(sim.now().0 + wait)).expect("exécution");

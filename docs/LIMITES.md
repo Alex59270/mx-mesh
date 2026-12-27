@@ -644,8 +644,11 @@ nœuds, 9,6 kbit/s, file de 4 096 o, 2 000 opérations d'une seule entité écri
 une coupure, D-192) : 3 640 s, soit 11 fois le transport (333 s) ; avec 10 entités, 580 s. La
 cause est le trou créé par une trame refusée, pas la période. Dans un montage plus dur (#373 : trois
 nœuds, une écriture toutes les 100 ms au lieu de 6 s), la même chaîne prend 11 520 s (médiane de
-3 graines), soit environ 35 fois le transport d'un saut (`docs/RESULTATS.md`). **Statut (D-190,
-2026-12-24, corrigé par D-192, 2026-12-25) : acceptée.**
+3 graines), soit environ 35 fois le transport d'un saut (`docs/RESULTATS.md`). Depuis #404, une
+réponse de session plus courte laisse, dans la trame composite, la place d'une demande de
+parents : si cette trame est perdue, le renvoi ne répète pas la demande, et les opérations qu'elle
+**demandait**, comme celles qu'elle portait, peuvent attendre la session suivante. **Statut
+(D-190, 2026-12-24, corrigé par D-192, 2026-12-25, complété par #404, 2026-12-26) : acceptée.**
 
 ## L-25 : goulot possible, le rattrapage après une longue coupure (D-192)
 
@@ -759,6 +762,10 @@ passent par `mx_core::sort` (tri par tas), sur toutes les cibles : **−19 464 o
 émulateur (426 692 → 407 228 o hors corpus), pile et tas inchangés (`docs/RESULTATS.md`, #446). Il
 reste des tris de `core` dans l'image : le `due.sort()` de
 `mx-custody` (2 156 o) et ceux que les `collect()` vers `BTreeMap` ou `BTreeSet` instancient.
+
+**Tables triées par lien (#503, D-208).** 16 tables rendent **38 336 o** de Flash (émulateur,
+`docs/RESULTATS.md`, #503). En contrepartie, chacune tient en un bloc contigu qui grandit avec le
+nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
 
 **Propagation de `_mx` (#453, 2026-12-26).** Le relais et l'empreinte `05` périodique ajoutent
 **+5 584 o** de Flash (405 488 → 411 072 o hors corpus, émulateur, une graine ; `docs/RESULTATS.md`,
