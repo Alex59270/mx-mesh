@@ -20,7 +20,9 @@ pub(crate) fn pem(label: &str, der: &[u8]) -> Vec<u8> {
         for index in 0..4 {
             if index <= chunk.len() {
                 let value = (bits >> (18 - 6 * index)) & 63;
-                text.push(char::from(ALPHABET[usize::try_from(value).expect("6 bits")]));
+                text.push(char::from(
+                    ALPHABET[usize::try_from(value).expect("6 bits")],
+                ));
             } else {
                 text.push('=');
             }

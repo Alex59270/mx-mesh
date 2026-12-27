@@ -1,113 +1,19 @@
 //! L'adaptateur dans un vrai nœud, avec un voisin et un journal gardé d'un nœud à l'autre.
 
-use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
-use std::path::Path;
-use std::rc::Rc;
 
-use matrix::mx_core::{
-    EntityName, EntityPrefix, Hlc, Millis, NodeId, OpId, Operation, Priority, UnixMillis,
-    VerifiedOp,
-};
-use matrix::mx_crypto::{open, seal, Ed25519Signer};
-use matrix::mx_registry::{self, Registry};
-use matrix::ports::{
-    Adapter, Destination, EntityUpdate, Frame, Inserted, LocalWrite, Signer, Store, StoreError,
-    SyncKey, Transport, TransportError,
-};
-use matrix::{EngineError, HostTime, Node, NodeBuilder, NodeConfig, Notice};
+mod common;
+
+use common::*;
+use matrix::mx_core::{Hlc, Millis, NodeId, OpId, Priority, UnixMillis, VerifiedOp};
+use matrix::ports::{Frame, LocalWrite, Store};
+use matrix::{EngineError, HostTime, Notice};
 use mx_adapter_cot::{
-    ConnectionId, CotAdapter, CotInput, CotLimits, CotObservation, CotType, EntityArea, Latitude,
-    Longitude, Refusals, Uid,
+    ConnectionId, CotLimits, CotObservation, CotType, Latitude, Longitude, Refusals, Uid,
 };
-use mx_store_mem::MemStore;
 
-const START: u64 = 1_700_000_000_000;
 const MINUTES_10: u64 = 600_000;
-/// Graines des clés du nœud qui porte l'adaptateur et de son voisin.
-const COT: u8 = 1;
-const PEER: u8 = 2;
-
-fn signer(seed: u8) -> Ed25519Signer {
-    Ed25519Signer::from_seed([seed; 32])
-}
-
-fn node_of(seed: u8) -> NodeId {
-    NodeId(signer(seed).public_key().0)
-}
-
-fn admin() -> Ed25519Signer {
-    signer(0xad)
-}
-
-fn sealed(
-    author: &Ed25519Signer,
-    entity: EntityName,
-    hlc: Hlc,
-    priority: Priority,
-    payload: Vec<u8>,
-) -> VerifiedOp {
-    let op = Operation::new(
-        entity,
-        Vec::new(),
-        hlc,
-        author.public_key(),
-        priority,
-        payload,
-    )
-    .expect("opération");
-    open(seal(&op, author).expect("scellement")).expect("ouverture")
-}
-
-/// Enrôlement de la clé de `seed` et droit d'écrire tout le théâtre.
-fn provisioning(seed: u8) -> [VerifiedOp; 2] {
-    let target = signer(seed).public_key();
-    let everything: EntityPrefix = "".parse().expect("préfixe");
-    [
-        mx_registry::enrolment("t1", &target).expect("enrôlement"),
-        mx_registry::acl_grant("t1", &target, &everything).expect("octroi"),
-    ]
-    .map(|(entity, payload)| {
-        sealed(
-            &admin(),
-            entity,
-            Hlc::from_raw(1_000),
-            Priority::Flash,
-            payload,
-        )
-    })
-}
-
-fn registry(seeds: &[u8]) -> Registry {
-    let mut registry = Registry::new("t1", [admin().public_key()]).expect("registre");
-    for seed in seeds {
-        for op in provisioning(*seed) {
-            registry.admit(&op).expect("admission");
-        }
-    }
-    registry
-}
-
-fn config(seed: u8, frame_bytes: usize) -> NodeConfig {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let thread = std::thread::current().name().unwrap_or("test").to_owned();
-    let stem = format!("{}-{thread}-{seed}", std::process::id());
-    let key = dir.join(format!("{stem}.key"));
-    let toml = dir.join(format!("{stem}.toml"));
-    std::fs::write(&key, [seed; 32]).expect("identité");
-    let text = format!("[node]\nidentity = {key:?}\n[transport]\nframe_bytes = {frame_bytes}\n");
-    std::fs::write(&toml, text).expect("configuration");
-    NodeConfig::from_file(&toml).expect("configuration")
-}
-
-/// Journal dont le test garde une poignée, qui survit au nœud.
-#[derive(Clone, Default)]
-struct Journal {
-    store: Rc<RefCell<MemStore>>,
-    /// Identifiants passés à `insert`, retenus ou non.
-    seen: Rc<RefCell<Vec<OpId>>>,
-}
 
 impl Journal {
     fn holding(ops: impl IntoIterator<Item = VerifiedOp>) -> Self {
@@ -118,152 +24,12 @@ impl Journal {
         journal
     }
 
-    /// Auteur et contenu de l'observation présente sous le nom de `uid`.
-    fn present(&self, uid: &str) -> Option<(NodeId, CotObservation)> {
-        let op = self.latest_obs(&name(uid)).expect("journal")?;
-        let content = CotObservation::decode(op.op().payload()).ok()?;
-        Some((NodeId(op.op().author().0), content))
-    }
-
     fn time(&self, uid: &str) -> Option<u64> {
         self.present(uid).map(|(_, content)| content.time.0)
     }
 }
 
-impl Store for Journal {
-    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
-        self.seen.borrow_mut().push(op.id());
-        self.store.borrow_mut().insert(op)
-    }
-    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
-        self.store.borrow().get(id)
-    }
-    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
-        self.store.borrow().heads(entity)
-    }
-    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
-        self.store.borrow().latest_obs(entity)
-    }
-    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
-        self.store.borrow().missing_parents()
-    }
-    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
-        self.store.borrow().sync_keys(after, limit)
-    }
-}
-
-type Queue = Rc<RefCell<VecDeque<(NodeId, Frame)>>>;
-
-#[derive(Clone)]
-struct Wire {
-    me: NodeId,
-    inbox: Queue,
-    outbox: Queue,
-}
-
-fn wires() -> (Wire, Wire) {
-    let (to_cot, to_peer) = (Queue::default(), Queue::default());
-    let cot = Wire {
-        me: node_of(COT),
-        inbox: to_cot.clone(),
-        outbox: to_peer.clone(),
-    };
-    let peer = Wire {
-        me: node_of(PEER),
-        inbox: to_peer,
-        outbox: to_cot,
-    };
-    (cot, peer)
-}
-
-impl Transport for Wire {
-    fn send(&mut self, _to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        self.outbox.borrow_mut().push_back((self.me, frame));
-        Ok(())
-    }
-
-    fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
-        self.inbox.borrow_mut().pop_front()
-    }
-}
-
-/// Système hôte du voisin : il écrit ce que le test lui donne.
-#[derive(Clone, Default)]
-struct Writer(Rc<RefCell<VecDeque<LocalWrite>>>);
-
-impl Adapter for Writer {
-    fn poll_write(&mut self) -> Option<LocalWrite> {
-        self.0.borrow_mut().pop_front()
-    }
-
-    fn publish(&mut self, _update: EntityUpdate) {}
-}
-
-type Clock = Box<dyn Fn() -> UnixMillis>;
-
-/// Nœud qui porte l'adaptateur CoT, avec l'horloge que les deux partagent.
-struct Cot {
-    node: Node<CotAdapter<Clock>, Wire, Journal>,
-    input: CotInput,
-    journal: Journal,
-    now: Rc<Cell<u64>>,
-}
-
-struct Setup {
-    journal: Journal,
-    wire: Wire,
-    registry: Registry,
-    frame_bytes: usize,
-    limits: CotLimits,
-    /// Millisecondes après le départ.
-    at: u64,
-}
-
-impl Setup {
-    fn new(journal: &Journal) -> Self {
-        Self {
-            journal: journal.clone(),
-            wire: wires().0,
-            registry: registry(&[COT, PEER]),
-            frame_bytes: 1_200,
-            limits: CotLimits::default(),
-            at: 0,
-        }
-    }
-
-    fn start(self) -> Cot {
-        let now = Rc::new(Cell::new(START + self.at));
-        let read = Rc::clone(&now);
-        let clock: Clock = Box::new(move || UnixMillis(read.get()));
-        let area = EntityArea::new("t1", "c42").expect("espace");
-        let adapter = CotAdapter::new(area, clock, self.limits, &self.journal).expect("adaptateur");
-        let input = adapter.input();
-        let node = NodeBuilder::new(config(COT, self.frame_bytes))
-            .adapter(adapter)
-            .transport(self.wire)
-            .registry(self.registry)
-            .store(self.journal.clone())
-            .neighbor(node_of(PEER))
-            .build()
-            .expect("nœud");
-        Cot {
-            node,
-            input,
-            journal: self.journal,
-            now,
-        }
-    }
-}
-
 impl Cot {
-    fn step(&mut self) -> Vec<Notice> {
-        let ms = self.now.get() - START;
-        let host = HostTime::new(UnixMillis(self.now.get()), Millis(ms));
-        let notices = self.node.step(host).expect("pas");
-        self.now.set(self.now.get() + 100);
-        notices
-    }
-
     /// Offre `observation` et fait un pas. Vrai si le pas a inséré une opération et qu'elle est
     /// alors l'observation présente.
     fn accept(&mut self, observation: &CotObservation) -> bool {
@@ -273,39 +39,6 @@ impl Cot {
         let present = self.journal.present(observation.uid.as_str());
         self.journal.seen.borrow().len() > before
             && present.is_some_and(|(_, content)| content == *observation)
-    }
-}
-
-struct Peer {
-    node: Node<Writer, Wire, Journal>,
-    writer: Writer,
-    journal: Journal,
-}
-
-fn peer(journal: Journal, wire: Wire) -> Peer {
-    let writer = Writer::default();
-    let node = NodeBuilder::new(config(PEER, 1_200))
-        .adapter(writer.clone())
-        .transport(wire)
-        .registry(registry(&[COT, PEER]))
-        .store(journal.clone())
-        .neighbor(node_of(COT))
-        .build()
-        .expect("voisin");
-    Peer {
-        node,
-        writer,
-        journal,
-    }
-}
-
-/// Un pas chacun, sur la même horloge, pendant 20 tours.
-fn exchange(cot: &mut Cot, peer: &mut Peer) {
-    for _ in 0..20 {
-        let ms = cot.now.get() - START;
-        let host = HostTime::new(UnixMillis(cot.now.get()), Millis(ms));
-        peer.node.step(host).expect("pas du voisin");
-        cot.step();
     }
 }
 
@@ -322,13 +55,6 @@ fn event(uid: &str, time: u64) -> CotObservation {
         ce: None,
         le: None,
     }
-}
-
-fn name(uid: &str) -> EntityName {
-    EntityArea::new("t1", "c42")
-        .expect("espace")
-        .entity(&Uid::new(uid).expect("UID"))
-        .expect("nom")
 }
 
 /// Observation de `author` sous le nom de `uid`, au HLC de l'instant `ms` après le départ.

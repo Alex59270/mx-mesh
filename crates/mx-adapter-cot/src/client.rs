@@ -80,9 +80,9 @@ impl CotClientConfig {
         identity: Option<ClientIdentity<'_>>,
         connection: ConnectionId,
     ) -> Result<Self, ConfigError> {
-        let has_host_and_port = address.rsplit_once(':').is_some_and(|(host, port)| {
-            !host.is_empty() && port.parse::<NonZeroU16>().is_ok()
-        });
+        let has_host_and_port = address
+            .rsplit_once(':')
+            .is_some_and(|(host, port)| !host.is_empty() && port.parse::<NonZeroU16>().is_ok());
         if !has_host_and_port {
             return Err(ConfigError::Address);
         }
@@ -90,13 +90,15 @@ impl CotClientConfig {
             ServerName::try_from(server_name.to_owned()).map_err(|_| ConfigError::ServerName)?;
         let mut roots = RootCertStore::empty();
         for certificate in certificates(authorities).ok_or(ConfigError::Authority)? {
-            roots
-                .add(certificate)
-                .map_err(|_| ConfigError::Authority)?;
+            roots.add(certificate).map_err(|_| ConfigError::Authority)?;
         }
         if roots.is_empty() {
             return Err(ConfigError::NoAuthority);
         }
+        #[expect(
+            deprecated,
+            reason = "`ring` seul est admis ; rustls le déconseille faute d'échange post-quantique"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         // Ne peut échouer : `ring` offre des suites pour TLS 1.2 et 1.3.
         let builder = ClientConfig::builder_with_provider(provider)
@@ -125,7 +127,9 @@ impl CotClientConfig {
 
 /// Les certificats d'un texte PEM, `None` s'il est mal formé.
 fn certificates(pem: &[u8]) -> Option<Vec<CertificateDer<'static>>> {
-    CertificateDer::pem_slice_iter(pem).collect::<Result<_, _>>().ok()
+    CertificateDer::pem_slice_iter(pem)
+        .collect::<Result<_, _>>()
+        .ok()
 }
 
 fn private_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, ConfigError> {

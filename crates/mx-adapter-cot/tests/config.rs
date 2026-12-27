@@ -31,7 +31,11 @@ fn a_complete_configuration_is_accepted() {
     let authority = Authority::new();
     let authorities = authority.cert_pem();
     for address in ["tak.test:8089", "127.0.0.1:1", "[::1]:65535"] {
-        assert_eq!(refusal(address, SERVER_NAME, &authorities), None, "{address}");
+        assert_eq!(
+            refusal(address, SERVER_NAME, &authorities),
+            None,
+            "{address}"
+        );
     }
     let client = authority.client();
     let (certificates, key) = (client.cert_pem(), client.key_pem());
@@ -41,7 +45,14 @@ fn a_complete_configuration_is_accepted() {
 #[test]
 fn an_address_without_host_or_port_is_refused() {
     let authorities = Authority::new().cert_pem();
-    for address in ["", "tak.test", ":8089", "tak.test:", "tak.test:0", "tak.test:65536"] {
+    for address in [
+        "",
+        "tak.test",
+        ":8089",
+        "tak.test:",
+        "tak.test:0",
+        "tak.test:65536",
+    ] {
         assert_eq!(
             refusal(address, SERVER_NAME, &authorities),
             Some(ConfigError::Address),
@@ -137,8 +148,13 @@ fn no_error_and_no_debug_shows_a_key_or_a_certificate() {
     let error = identity_refusal(&certificates, secret).expect("refus");
     let debugged = format!(
         "{identity:?} {:?} {error:?} {error}",
-        config("tak.test:8089", SERVER_NAME, &authority.cert_pem(), Some(identity))
-            .expect("configuration")
+        config(
+            "tak.test:8089",
+            SERVER_NAME,
+            &authority.cert_pem(),
+            Some(identity)
+        )
+        .expect("configuration")
     );
     assert!(debugged.contains("tak.test:8089"), "{debugged}");
     assert!(debugged.len() < 300, "{debugged}");
