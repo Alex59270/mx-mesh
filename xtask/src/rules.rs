@@ -84,10 +84,12 @@ const WHITELIST: [(&str, &[&str]); 12] = [
         &[
             "mx-core",
             "mx-ports",
+            "mx-crypto",
             "thiserror",
             "aes-gcm",
             "hkdf",
             "sha2",
+            "snow",
             "zeroize",
         ],
     ),
@@ -95,10 +97,11 @@ const WHITELIST: [(&str, &[&str]); 12] = [
 
 /// Dépendances dont la liste blanche fixe aussi les features : au plus celles-ci, et toujours
 /// `default-features = false`, pour que chaque feature soit nommée.
-const FEATURES: [(&str, &[&str]); 4] = [
+const FEATURES: [(&str, &[&str]); 5] = [
     ("ed25519-dalek", &["fast", "zeroize"]),
     ("aes-gcm", &["aes", "zeroize"]),
     ("hkdf", &[]),
+    ("snow", &["use-aes-gcm", "use-curve25519", "use-sha2"]),
     ("zeroize", &[]),
 ];
 
@@ -138,12 +141,7 @@ fn allowed_in_tests(krate: &str, dependency: &str) -> bool {
         || (krate == "mx-crypto-link"
             && matches!(
                 dependency,
-                "mx-crypto"
-                    | "mx-custody"
-                    | "mx-engine"
-                    | "mx-registry"
-                    | "mx-store-mem"
-                    | "mx-transport-udp"
+                "mx-custody" | "mx-engine" | "mx-registry" | "mx-store-mem" | "mx-transport-udp"
             ))
 }
 
@@ -340,7 +338,7 @@ mod tests {
             ),
             (
                 "mx-crypto-link",
-                "mx-core mx-ports thiserror aes-gcm hkdf sha2 zeroize",
+                "mx-core mx-ports mx-crypto thiserror aes-gcm hkdf sha2 snow zeroize",
             ),
         ];
         let actual: Vec<(&str, String)> = WHITELIST
@@ -365,6 +363,10 @@ mod tests {
         assert_eq!(features("aes-gcm").as_deref(), Some("aes zeroize"));
         assert_eq!(features("hkdf").as_deref(), Some(""));
         assert_eq!(features("zeroize").as_deref(), Some(""));
+        assert_eq!(
+            features("snow").as_deref(),
+            Some("use-aes-gcm use-curve25519 use-sha2")
+        );
     }
 
     #[test]
@@ -379,7 +381,6 @@ mod tests {
     #[test]
     fn only_the_link_crate_tests_on_the_udp_transport() {
         for dependency in [
-            "mx-crypto",
             "mx-custody",
             "mx-engine",
             "mx-registry",
@@ -392,6 +393,7 @@ mod tests {
             );
         }
         assert!(!allowed_in_tests("mx-crypto-link", "mx-sync"));
+        assert!(!allowed_in_tests("mx-crypto-link", "mx-crypto"));
         assert!(!allowed_in_tests("mx-engine", "mx-transport-udp"));
     }
 }

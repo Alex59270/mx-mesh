@@ -328,8 +328,10 @@ dependencies = [
  "aes-gcm",
  "hkdf",
  "mx-core",
+ "mx-crypto",
  "mx-ports",
  "sha2",
+ "snow",
  "thiserror",
  "zeroize",
 ]
@@ -506,6 +508,19 @@ name = "signature"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
+
+[[package]]
+name = "snow"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cdc2f454d9ede9afabf52b058a4b871c856df58efb1ffa8ea1e67e32c40c42f"
+dependencies = [
+ "aes-gcm",
+ "curve25519-dalek",
+ "rustc_version",
+ "sha2",
+ "subtle",
+]
 
 [[package]]
 name = "subtle"
