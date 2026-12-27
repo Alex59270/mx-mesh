@@ -5747,7 +5747,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     sessions différentes ; avec elle, aucune des 4 000, suivies 1 h au plus ;
   - règle du doute, 10 min de retards, de pertes (30 %), de rejeux et de redémarrages, puis réseau
     sain, 4 000 graines : sans cette règle, 14 graines ne reviennent pas à une session commune ;
-    avec elle, toutes les 4 000 y reviennent, en 10 min au plus observé ;
+    avec elle, toutes les 4 000 y reviennent dans les 10 min que l'essai leur laisse ;
   - tiers sans clé signalant à chaque nœud une trame illisible par seconde, **première heure**,
     100 graines par cas, chaque valeur en médiane/maximum ; réouvertures pour les deux nœuds,
     octets et antenne par nœud. « Le grand » et « le petit » : seul ce `NodeId` émet des trames.
