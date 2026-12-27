@@ -220,4 +220,6 @@ classe 0 (`sh scripts/mesure-taille-classe0.sh`) ; un dépassement du plafond av
 `mx-transport-zenoh` n'est pas compilé par ces étapes (D-199, R-13). Pour le vérifier
 en local : `sh scripts/ci-zenoh.sh` (clippy, tests et documentation de ce seul crate). En CI, le
 job `zenoh-check`, avec son propre cache, lance ce script sur `main` et sur les pull requests qui
-touchent ce crate, `mx-ports`, `mx-core`, `Cargo.lock` ou la CI (`scripts/ci-scope.sh`).
+touchent ce crate, `mx-transport-udp`, `mx-ports`, `mx-core`, le `Cargo.toml` racine, `Cargo.lock`,
+`clippy.toml` ou la CI (`scripts/ci-scope.sh`). Sur `main` seulement, `zenoh-check-windows` compile
+et teste en plus le crate sous Windows.
