@@ -21,16 +21,16 @@ The core is a **state machine**: it receives an event ("frame received", "it is 
 
 ## Why it is central for mx
 
-1. **Deterministic simulation.** Since the core reads neither clock nor network, we can run 50 nodes in a single program, with virtual time and cut-offs drawn from a seed. Same seed, same run, byte for byte: a bug can be replayed at will (`mx-sim`, slice (tranche) 6).
+1. **Deterministic simulation.** Since the core reads neither clock nor network, we can run 50 nodes in a single program, with virtual time and cut-offs drawn from a seed. Same seed, same run, byte for byte: a bug can be replayed at will (`mx-sim`, since slice (tranche) 3).
 2. **Host independence.** The core imposes neither an async runtime nor a transport: an integrator plugs in their own.
 3. **Simple tests.** We test the core with port doubles, without a network.
 
 ## In the code
 
-- The ports: `crates/mx-ports/src/lib.rs` — `Signer`, `Store`, `Scheduler`, `CustodyPolicy`, `Reconciler`, `Transport`, `Adapter`, and `OrderHandler`, deliberately empty (the `order` class is rejected).
+- The ports: `crates/mx-ports/src/lib.rs` — `Signer`, `Store`, `Scheduler`, `CustodyPolicy`, `Reconciler`, `Transport`, `Adapter`, `AccessPolicy`, and `OrderHandler`, deliberately empty (the `order` class is rejected).
 - Not every trait in the core is a port: `Resolver` (`crates/mx-core/src/compressed.rs`) is a **pure trait** of `mx-core` rather than a port in `mx-ports` (D-103), just as CBOR encoding and cryptographic verification are pure functions rather than ports.
 - The port contract is frozen by tests: `crates/mx-ports/tests/`.
-- The only real implementation today: `Signer`, via `Ed25519Signer` (`crates/mx-crypto/src/signer.rs`). The others arrive with their slices.
+- Implementations today: `Signer` (`Ed25519Signer`, `mx-crypto`), `Store` (`mx-store-mem`), `Scheduler` (`mx-sched`), `CustodyPolicy` (`mx-custody`), `Reconciler` (`mx-sync`), `AccessPolicy` (`mx-registry`, `mx-ports`). `Adapter` is written by the host. No real `Transport` is in `main` yet; persistent storage arrives in slice 7a.
 - **The rule is verified, not just written**:
   - `cargo run -p xtask -- check-deps` refuses a core crate that depends on Zenoh, an async runtime, storage or a randomness source (`xtask/src/`);
   - `cargo run -p xtask -- check-core-lints` checks the no-panic lint block on every core crate, and `cargo run -p xtask -- check-hygiene` checks workspace hygiene;
