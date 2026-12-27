@@ -12,6 +12,7 @@ use matrix::ports::{
 use matrix::{Action, ClockFault, EngineError, HostTime, Node, NodeBuilder, NodeError, Notice};
 use mx_store_mem::MemStore;
 
+use crate::attente::{receiver, START_MS};
 use crate::common::*;
 use crate::node::{builder, connected, run, TestNode};
 
@@ -42,13 +43,13 @@ fn a_step_makes_64_writes_and_asks_to_be_called_again() {
 }
 
 #[test]
-fn a_step_reads_64_frames_and_asks_to_be_called_again() {
+fn a_step_reads_1024_frames_and_asks_to_be_called_again() {
     let wire = Wire::alone(1);
     let mut node = builder(1, &Host::default(), &wire)
         .neighbor(neighbor(2))
         .build()
         .expect("nœud");
-    for _ in 0..65 {
+    for _ in 0..1_025 {
         let stray = (neighbor(9), Frame { bytes: vec![1] });
         wire.inbox.borrow_mut().push_back(stray);
     }
@@ -58,10 +59,25 @@ fn a_step_reads_64_frames_and_asks_to_be_called_again() {
             .filter(|n| matches!(n, Notice::UnknownPeer(_)))
             .count()
     };
-    assert_eq!(dropped(node.step(at(0)).expect("pas")), 64);
+    assert_eq!(dropped(node.step(at(0)).expect("pas")), 1_024);
     assert_eq!(wire.inbox.borrow().len(), 1);
     assert_eq!(node.next_deadline(), immediately());
     assert_eq!(dropped(node.step(at(1)).expect("pas")), 1);
+}
+
+/// Les trames lues au-delà de la borne restent dans la file de leur voisin.
+#[test]
+fn a_step_gives_the_engine_64_frames_and_asks_to_be_called_again() {
+    let (host, wire) = (Host::default(), Wire::alone(2));
+    let (mut node, mut senders) = receiver(&host, &wire, &[1], &[1]);
+    senders[0].burst(65, "track");
+    node.step(at(START_MS)).expect("pas");
+    assert!(wire.inbox.borrow().is_empty());
+    assert_eq!(host.published().len(), 64);
+    assert_eq!(node.next_deadline(), immediately());
+    node.step(at(START_MS)).expect("pas");
+    assert_eq!(host.published().len(), 65);
+    assert_ne!(node.next_deadline(), immediately());
 }
 
 #[test]

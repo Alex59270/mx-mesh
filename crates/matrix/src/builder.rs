@@ -188,11 +188,14 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
             }
         }
         let notices = replay(&self.store, &mut registry)?;
+        let config = self.config.engine();
+        let frame_bytes = config.frame_budget.0;
+        let deferred_room = config.unverified_wait_capacity.get();
         let engine = Engine::new(
             self.store,
             signer,
             registry,
-            self.config.engine(),
+            config,
             StaticPolicy::unsecured(),
         );
         Ok(Node::new(
@@ -200,6 +203,8 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
             adapter,
             transport,
             self.neighbors,
+            frame_bytes,
+            deferred_room,
             notices,
         ))
     }
