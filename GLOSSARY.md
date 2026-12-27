@@ -482,6 +482,36 @@ Intervalle de temps, décrit dans un scénario `mx-sim`, pendant lequel un lien 
 (satellite défilant, créneau radio) est utilisable (D-055).
 _À éviter_ : créneau seul, coupure programmée (c'est l'inverse)
 
+**Canal partagé** :
+Support radio simulé à l'alternat : une seule émission à la fois entre tous les liens qui le
+nomment, chaque nœud à son tour (D-206). Une trame reste adressée à un lien.
+_À éviter_ : canal seul (le « channel » de Meshtastic est autre chose), lien partagé, diffusion
+
+**Tourniquet** :
+Ordre d'émission d'un canal partagé : à chaque libération, le nœud en attente d'indice le plus petit
+au-dessus du dernier à avoir émis, sinon le plus petit (D-206).
+_À éviter_ : file unique, tour de parole
+
+**Préréglage** (LoRa) :
+Jeu nommé de réglages radio de Meshtastic (`ShortFast`, `LongFast`) qui fixe le débit, donc la
+portée et le temps d'antenne. Tous les nœuds d'un même canal radio ont le même.
+_À éviter_ : profil seul (le profil de lien est la description simulée d'un sens), mode
+
+**Temps d'antenne** :
+Durée pendant laquelle un paquet occupe la radio de celui qui l'émet, préambule compris.
+_À éviter_ : latence, durée de transfert
+
+**Quota d'émission** :
+Temps d'antenne permis à un nœud sur une heure glissante, répétitions comprises : 10 % en `EU_868`,
+appliqué par Meshtastic et non par le cœur de mx (D-163).
+_À éviter_ : *duty-cycle* seul, débit
+
+**Rediffusion** :
+Réémission d'un paquet par un voisin qui l'a entendu. Une **répétition** est chacune de ces
+réémissions ; un **saut** en est une dans la chaîne, bornée par la limite de sauts.
+_À éviter_ : relais (nom d'un nœud des scénarios, et le relais de mx transporte des opérations),
+retransmission et réémission (par l'émetteur d'origine)
+
 **Trame** (`Frame`) :
 Bloc d'octets que mx remet au transport (`Transport::send`) ou reçoit de lui
 (`Transport::poll_recv`) ; sa taille ne dépasse jamais le budget de trame. Elle commence

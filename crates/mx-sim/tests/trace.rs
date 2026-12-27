@@ -6,6 +6,7 @@ use std::path::Path;
 use mx_ports::Store;
 use mx_sim::preload::{Gaps, Plan};
 use mx_sim::scenario::Scenario;
+use mx_sim::TraceEntry;
 use serde_json::{json, Value};
 
 const S1: &str = include_str!("../scenarios/S1-partition-10m-1kbps.toml");
@@ -291,13 +292,30 @@ readable! {
     l24_2000_is_readable => "L24-chaine-state-2000.toml",
     s1_is_readable => "S1-partition-10m-1kbps.toml",
     s2_guard_is_readable => "S2-garde-k2-9k6-burst.toml",
+    s2_guard_shared_channel_is_readable => "S2-garde-k2-9k6-burst-canal.toml",
     s2_loss_is_readable => "S2-perte-30pct-burst.toml",
+    meshtastic_longfast_is_readable => "meshtastic-longfast.toml",
+    meshtastic_shortfast_is_readable => "meshtastic-shortfast.toml",
     reference_is_readable => "reference-3-noeuds.toml",
     concurrent_writes_is_readable => "revue-externe/1-concurrent-writes.toml",
     flapping_is_readable => "revue-externe/2-flapping-asymmetric.toml",
     loop_star_is_readable => "revue-externe/3-loop-star-5nodes.toml",
     clock_jump_is_readable => "revue-externe/4-clock-jump-and-sleep.toml",
     fast_tick_is_readable => "revue-externe/5-fast-tick-host.toml",
+}
+
+#[test]
+fn the_repetitions_of_a_radio_channel_are_in_the_trace() {
+    let (bytes, run) = traced(include_str!("../scenarios/meshtastic-shortfast.toml"), 1);
+    let lines = lines(&bytes);
+    let repeated = run
+        .simulation
+        .trace()
+        .iter()
+        .filter(|entry| matches!(entry, TraceEntry::Repeated { .. }))
+        .count();
+    assert!(repeated > 0);
+    assert_eq!(of_type(&lines, "repeated").count(), repeated);
 }
 
 #[test]
