@@ -26,6 +26,10 @@ impl Timer for &FakeTimer {
     fn now(&self) -> Duration {
         Duration::from_secs(self.0.get())
     }
+
+    fn sleep(&self, _duration: Duration) {
+        panic!("la négociation ne dort pas");
+    }
 }
 
 /// Socket en mémoire face à un vrai serveur TLS. `script` passe avant le serveur : des octets,

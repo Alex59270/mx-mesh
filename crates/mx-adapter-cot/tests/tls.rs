@@ -13,7 +13,7 @@ mod server;
 use common::*;
 use mx_adapter_cot::{
     ClientFailure, ClientStatus, ConnectionId, ConnectionState, CotAdapter, CotInput, CotLimits,
-    CotType, EntityArea, Latitude, Longitude,
+    CotType, EntityArea, Latitude, Longitude, StreamError,
 };
 use mx_adapter_cot::{CotObservation, Uid};
 use mx_core::UnixMillis;
@@ -170,4 +170,85 @@ fn a_server_that_does_not_speak_tls_is_refused() {
     let status = wait_for(&client, |status| status.failures >= 1);
     assert_eq!(status.last_failure, Some(ClientFailure::Tls));
     assert_eq!((status.events, status.connections), (0, 0));
+}
+
+#[test]
+fn a_cut_in_the_middle_of_an_event_drops_the_piece_and_the_resent_events_are_written_once() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let mut cot = Setup::new(&Journal::default()).start();
+    let client = start(
+        client_config(&server.address(), &authority, None),
+        cot.input.clone(),
+    );
+    let (first, second) = (xml("a", 0), xml("a", 1));
+    let mut session = server.accept().expect("négociation");
+    session.send(&first);
+    session.send(&second[..second.len() / 2]);
+    session.cut();
+    let status = wait_for(&client, |status| status.failures == 1);
+    assert_eq!(status.last_failure, Some(ClientFailure::Closed));
+    for _ in 0..3 {
+        cot.step();
+    }
+    let mut session = server.accept().expect("reconnexion");
+    session.send(&first);
+    session.send(&second);
+    let status = wait_for(&client, |status| status.events == 3);
+    // Un morceau gardé gâterait l'événement renvoyé.
+    assert_eq!((status.rejected_events, status.connections), (0, 2));
+    for _ in 0..5 {
+        cot.step();
+    }
+    assert_eq!(cot.journal.seen.borrow().len(), 2);
+    assert_eq!(cot.input.refusals().not_newer, 1);
+}
+
+#[test]
+fn a_close_notify_from_the_server_ends_the_connection_and_the_client_comes_back() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let client = start(client_config(&server.address(), &authority, None), input());
+    let mut session = server.accept().expect("négociation");
+    session.close_notify();
+    let status = wait_for(&client, |status| status.failures == 1);
+    assert_eq!(status.last_failure, Some(ClientFailure::Closed));
+    assert_eq!(status.state, ConnectionState::Waiting);
+    server.accept().expect("reconnexion").send(&xml("a", 0));
+    wait_for(&client, |status| status.events == 1);
+}
+
+#[test]
+fn an_oversized_event_is_counted_and_the_connection_goes_on() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let client = start(client_config(&server.address(), &authority, None), input());
+    let mut session = server.accept().expect("négociation");
+    let mut big = xml("a", 0);
+    let detail = format!("<detail t=\"{}\"/></event>", "x".repeat(20_000));
+    big.truncate(big.len() - "</event>".len());
+    big.extend_from_slice(detail.as_bytes());
+    session.send(&big);
+    session.send(&xml("a", 1));
+    let status = wait_for(&client, |status| status.events == 1);
+    assert_eq!((status.rejected_events, status.failures), (1, 0));
+    assert_eq!(status.connections, 1);
+}
+
+#[test]
+fn a_refused_stream_closes_the_connection_and_the_next_one_starts_afresh() {
+    let authority = Authority::new();
+    let server = Server::of(&authority);
+    let client = start(client_config(&server.address(), &authority, None), input());
+    let mut session = server.accept().expect("négociation");
+    session.send(b"<!DOCTYPE x>");
+    let status = wait_for(&client, |status| status.failures == 1);
+    assert_eq!(
+        status.last_failure,
+        Some(ClientFailure::Stream(StreamError::Dtd))
+    );
+    session.wait_closed();
+    server.accept().expect("reconnexion").send(&xml("a", 0));
+    let status = wait_for(&client, |status| status.events == 1);
+    assert_eq!(status.rejected_events, 0);
 }

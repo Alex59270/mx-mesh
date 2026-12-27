@@ -13,6 +13,7 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// Horloge monotone, depuis une origine quelconque.
 pub(super) trait Timer {
     fn now(&self) -> Duration;
+    fn sleep(&self, duration: Duration);
 }
 
 /// Négocie, en [`HANDSHAKE`] au plus au total, à un délai de socket près.

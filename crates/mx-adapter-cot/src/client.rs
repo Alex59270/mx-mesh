@@ -5,6 +5,7 @@ mod link;
 
 use std::io::{self, Read};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,7 +16,8 @@ use rustls::{ClientConfig, ClientConnection};
 pub use config::{ClientIdentity, ConfigError, CotClientConfig};
 
 use self::link::{failure, is_pause, negotiate, Timer, TlsLink};
-use crate::{ConnectionId, CotInput, CotStream, StreamError};
+use crate::backoff::Backoff;
+use crate::{ConnectionId, CotInput, CotStream, Refusal, StreamError};
 
 /// Où en est la connexion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -73,16 +75,24 @@ const BUFFER: usize = 16 * 1024;
 /// Délai d'une connexion TCP, pour chaque adresse résolue.
 const CONNECT: Duration = Duration::from_secs(10);
 
+/// Au plus entre deux regards sur l'arrêt.
+const WAKE: Duration = Duration::from_millis(250);
+
 /// Ce que le fil et son propriétaire se partagent.
 #[derive(Debug, Default)]
 struct Shared {
     status: Mutex<ClientStatus>,
+    stop: AtomicBool,
 }
 
 impl Shared {
     fn status(&self) -> MutexGuard<'_, ClientStatus> {
         // Aucune section verrouillée n'appelle de code de l'hôte : l'état reste cohérent.
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
     }
 }
 
@@ -91,6 +101,10 @@ struct SystemTimer(Instant);
 impl Timer for SystemTimer {
     fn now(&self) -> Duration {
         self.0.elapsed()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        thread::sleep(duration);
     }
 }
 
@@ -110,7 +124,10 @@ impl CotClient {
         let connection = config.connection;
         thread::Builder::new()
             .name("mx-cot-client".into())
-            .spawn(move || run(&thread_shared, connector, &connection, &input))?;
+            .spawn(move || {
+                let timer = SystemTimer(Instant::now());
+                run(&thread_shared, connector, &connection, &input, &timer);
+            })?;
         Ok(Self { shared })
     }
 
@@ -147,51 +164,87 @@ fn connect(address: &str) -> io::Result<TcpStream> {
     Err(last)
 }
 
-/// Le fil : une connexion, puis sa lecture.
+/// Le fil : une connexion après l'autre, jusqu'à l'arrêt.
 fn run<L: Read>(
     shared: &Shared,
     mut connector: impl FnMut(&Shared) -> Result<L, ClientFailure>,
     connection: &ConnectionId,
     input: &CotInput,
+    timer: &impl Timer,
 ) {
-    let failure = match connector(shared) {
-        Ok(link) => {
-            let mut status = shared.status();
-            status.state = ConnectionState::Connected;
-            status.connections = status.connections.saturating_add(1);
-            drop(status);
-            read(shared, link, connection, input)
-        }
-        Err(failure) => failure,
-    };
-    let mut status = shared.status();
-    status.failures = status.failures.saturating_add(1);
-    status.last_failure = Some(failure);
+    let mut backoff = Backoff::new();
+    while !shared.stopping() {
+        shared.status().state = ConnectionState::Connecting;
+        let failure = match connector(shared) {
+            Ok(link) => {
+                let mut status = shared.status();
+                status.state = ConnectionState::Connected;
+                status.connections = status.connections.saturating_add(1);
+                drop(status);
+                read(shared, link, connection, input, &mut backoff)
+            }
+            Err(failure) => Some(failure),
+        };
+        let Some(failure) = failure.filter(|_| !shared.stopping()) else {
+            return;
+        };
+        let mut status = shared.status();
+        status.state = ConnectionState::Waiting;
+        status.failures = status.failures.saturating_add(1);
+        status.last_failure = Some(failure);
+        drop(status);
+        wait(shared, timer, backoff.delay());
+    }
 }
 
-/// Lit une connexion jusqu'à sa fin.
+/// Attend `delay`, en regardant l'arrêt toutes les [`WAKE`] au plus.
+fn wait(shared: &Shared, timer: &impl Timer, delay: Duration) {
+    let deadline = timer.now().saturating_add(delay);
+    while !shared.stopping() {
+        let left = deadline.saturating_sub(timer.now());
+        if left.is_zero() {
+            return;
+        }
+        timer.sleep(left.min(WAKE));
+    }
+}
+
+/// Lit une connexion jusqu'à sa fin, avec un [`CotStream`] neuf. `None` : arrêt demandé.
 fn read(
     shared: &Shared,
     mut link: impl Read,
     connection: &ConnectionId,
     input: &CotInput,
-) -> ClientFailure {
+    backoff: &mut Backoff,
+) -> Option<ClientFailure> {
     let mut stream = CotStream::new(connection.clone());
     let mut buffer = vec![0; BUFFER];
-    loop {
+    while !shared.stopping() {
         let bytes = match link.read(&mut buffer) {
-            Ok(0) => return ClientFailure::Closed,
+            Ok(0) => return Some(ClientFailure::Closed),
             Ok(read) => buffer.get(..read).unwrap_or_default(),
             Err(error) if is_pause(&error) => continue,
-            Err(error) => return failure(&error),
+            Err(error) => return Some(failure(&error)),
         };
         for item in stream.push(bytes) {
-            if let Ok(observation) = item {
-                // Une file pleine est comptée par `input`.
-                let _ = input.offer(observation);
-                let mut status = shared.status();
-                status.events = status.events.saturating_add(1);
+            match item {
+                Ok(observation) => {
+                    backoff.reset();
+                    // Une file pleine est comptée par `input`.
+                    let _ = input.offer(observation);
+                    let mut status = shared.status();
+                    status.events = status.events.saturating_add(1);
+                }
+                Err(Refusal::Event(_)) => {
+                    let mut status = shared.status();
+                    status.rejected_events = status.rejected_events.saturating_add(1);
+                }
+                Err(Refusal::Stream(error)) => return Some(ClientFailure::Stream(error)),
             }
         }
     }
+    None
 }
+
+#[cfg(test)]
+mod tests;

@@ -110,6 +110,13 @@ impl Session {
         stream.flush().expect("envoi");
     }
 
+    /// Ferme proprement la session TLS, puis le TCP.
+    pub(crate) fn close_notify(&mut self) {
+        self.tls.send_close_notify();
+        self.tls.complete_io(&mut self.socket).expect("fermeture");
+        self.socket.shutdown(Shutdown::Both).expect("coupure");
+    }
+
     /// Coupe le TCP sans `close_notify`.
     pub(crate) fn cut(self) {
         self.socket.shutdown(Shutdown::Both).expect("coupure");
