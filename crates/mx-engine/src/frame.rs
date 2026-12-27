@@ -396,11 +396,15 @@ pub fn encode_sync_frame(message: &SyncMessage, budget_bytes: usize) -> Result<F
 }
 
 fn decode_sync_body(body: &[u8]) -> Result<FrameBody, FrameError> {
+    Ok(FrameBody::Sync(sync_message(body)?))
+}
+
+pub(crate) fn sync_message(body: &[u8]) -> Result<SyncMessage, FrameError> {
     let message = SyncMessage {
         bytes: [&[TYPE_SYNC][..], body].concat(),
     };
     mx_sync::message_priority(&message).map_err(|_| FrameError::MalformedSync)?;
-    Ok(FrameBody::Sync(message))
+    Ok(message)
 }
 
 fn encode_fingerprint_body(fingerprint: &RegistryFingerprint) -> Result<Vec<u8>, FrameError> {
@@ -533,6 +537,18 @@ fn decode_envelope_body(body: &[u8]) -> Result<FrameBody, FrameError> {
     })
 }
 
+/// Premier élément d'un corps composite : type, corps non décodé, octets restants.
+pub(crate) fn split_composite_item(rest: &[u8]) -> Result<(u8, &[u8], &[u8]), FrameError> {
+    let [tag, high, low, after_len @ ..] = rest else {
+        return Err(FrameError::TruncatedComposite);
+    };
+    let len = usize::from(u16::from_be_bytes([*high, *low]));
+    let (item, remaining) = after_len
+        .split_at_checked(len)
+        .ok_or(FrameError::TruncatedComposite)?;
+    Ok((*tag, item, remaining))
+}
+
 fn decode_composite(body: &[u8]) -> Result<FrameBody, FrameError> {
     if body.is_empty() {
         return Err(FrameError::EmptyComposite);
@@ -545,16 +561,7 @@ fn decode_composite(body: &[u8]) -> Result<FrameBody, FrameError> {
                 items.len().saturating_add(1),
             ));
         }
-        let Some((&tag, after_tag)) = rest.split_first() else {
-            return Err(FrameError::TruncatedComposite);
-        };
-        let [high, low, after_len @ ..] = after_tag else {
-            return Err(FrameError::TruncatedComposite);
-        };
-        let len = usize::from(u16::from_be_bytes([*high, *low]));
-        let (item, remaining) = after_len
-            .split_at_checked(len)
-            .ok_or(FrameError::TruncatedComposite)?;
+        let (tag, item, remaining) = split_composite_item(rest)?;
         rest = remaining;
         if tag == TYPE_COMPOSITE {
             return Err(FrameError::NestedComposite);

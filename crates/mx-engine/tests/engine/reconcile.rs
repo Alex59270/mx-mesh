@@ -12,10 +12,10 @@ use mx_engine::{
     DEFAULT_SYNC_MESSAGES_PER_TICK, DEFAULT_SYNC_PERIOD, DEFAULT_SYNC_REQUESTS_PER_TICK,
 };
 use mx_ports::{
-    AllowAll, Frame, LocalWrite, ReconcileError, ReconcileStep, Reconciler, Signer, Store,
-    StoreError, SyncMessage,
+    AllowAll, Frame, LocalWrite, Outgoing, ReconcileError, ReconcileStep, Reconciler, Scheduler,
+    Signer, Store, StoreError, SyncMessage,
 };
-use mx_sched::LinkScheduler;
+use mx_sched::{LinkScheduler, TYPE_COMPOSITE, TYPE_ENVELOPE, TYPE_NAME_HINT, TYPE_SYNC};
 use mx_store_mem::MemStore;
 use mx_sync::{message_priority, NaiveHeads, NaiveIds, RangeReconciler};
 
@@ -2529,5 +2529,65 @@ fn a_child_with_a_smaller_hlc_than_its_parent_is_sent_after_it_and_grants_it_urg
         emitted,
         vec![Item::Op(30), Item::Op(31)],
         "le parent Routine hérite de l'urgence et part avant son enfant Flash malgré HLC(enfant) < HLC(parent)"
+    );
+}
+
+/// Ordonnanceur qui ajoute à chaque trame de réconciliation deux éléments au corps illisible :
+/// une enveloppe et un indice de nom.
+#[derive(Clone, Default)]
+struct AddsUnreadableItems(LinkScheduler);
+
+impl Scheduler for AddsUnreadableItems {
+    fn enqueue(&mut self, item: Outgoing) {
+        self.0.enqueue(item);
+    }
+
+    fn promote(&mut self, id: &OpId, to: Priority) {
+        self.0.promote(id, to);
+    }
+
+    fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame> {
+        let mut frame = self.0.next_frame(budget_bytes)?;
+        let body = match frame.bytes.split_first() {
+            Some((&TYPE_SYNC, body)) => body.to_vec(),
+            _ => return Some(frame),
+        };
+        let len = u16::try_from(body.len()).expect("courte").to_be_bytes();
+        frame.bytes = [TYPE_COMPOSITE, TYPE_SYNC].to_vec();
+        frame.bytes.extend(len);
+        frame.bytes.extend(body);
+        for tag in [TYPE_ENVELOPE, TYPE_NAME_HINT] {
+            frame.bytes.extend([tag, 0, 1, 0xff]);
+        }
+        Some(frame)
+    }
+}
+
+#[test]
+fn a_sent_frame_is_noted_without_decoding_the_bodies_of_its_other_items() {
+    let (reconciler, handles) = spy();
+    let mut engine = Engine::with_policies_and_access(
+        MemStore::new(),
+        signer(A_SEED),
+        registry_enrolling(&[key(A_SEED), key(B_SEED)]),
+        periodic(Millis(1_000)),
+        AddsUnreadableItems::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    )
+    .with_reconciler(reconciler);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    assert_eq!(initiated(&handles), 1);
+
+    engine
+        .handle(Event::Tick {
+            now: host(at(1_000)),
+        })
+        .expect("tick");
+
+    assert_eq!(
+        initiated(&handles),
+        2,
+        "une requête restée \"en file\" ne serait jamais rouverte"
     );
 }

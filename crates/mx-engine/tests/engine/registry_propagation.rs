@@ -13,7 +13,7 @@ use mx_engine::{
 };
 use mx_ports::{AllowAll, Frame, LocalWrite, Outgoing, Scheduler, Signer};
 use mx_registry::RegistryFingerprint;
-use mx_sched::LinkScheduler;
+use mx_sched::{LinkScheduler, TYPE_COMPOSITE, TYPE_NAME_HINT};
 use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
@@ -22,7 +22,7 @@ use crate::support::{
     signer, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
+type TestEngine<Q = LinkScheduler> = Engine<MemStore, Ed25519Signer, AllowAll, Q>;
 
 const NODE_SEED: [u8; 32] = [0x09; 32];
 const TARGET_SEED: [u8; 32] = [0x0b; 32];
@@ -37,6 +37,14 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
 }
 
 fn engine_signed_by(seed: [u8; 32], configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
+    engine_scheduled_by(LinkScheduler::default(), seed, configure)
+}
+
+fn engine_scheduled_by<Q: Scheduler + Clone>(
+    scheduler: Q,
+    seed: [u8; 32],
+    configure: impl FnOnce(&mut EngineConfig),
+) -> TestEngine<Q> {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
     config.reconcile = false;
@@ -45,11 +53,12 @@ fn engine_signed_by(seed: [u8; 32], configure: impl FnOnce(&mut EngineConfig)) -
     config.sync_period = Millis(PERIOD);
     config.sync_period_max = Millis(8 * PERIOD);
     configure(&mut config);
-    Engine::with_access(
+    Engine::with_policies_and_access(
         MemStore::new(),
         signer(seed),
         registry_enrolling(&[]),
         config,
+        scheduler,
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     )
@@ -59,7 +68,11 @@ fn enrolment() -> Operation {
     enrolment_op(&signer(TARGET_SEED).public_key(), 1_000)
 }
 
-fn receive(engine: &mut TestEngine, from: LinkId, op: &Operation) -> Output {
+fn receive<Q: Scheduler + Clone>(
+    engine: &mut TestEngine<Q>,
+    from: LinkId,
+    op: &Operation,
+) -> Output {
     let frame = encode_envelope_frame(&sealed(op, ADMIN_SEED), 400).expect("tient");
     engine
         .handle(Event::FrameReceived {
@@ -71,7 +84,11 @@ fn receive(engine: &mut TestEngine, from: LinkId, op: &Operation) -> Output {
         .expect("réception")
 }
 
-fn link_up(engine: &mut TestEngine, link: LinkId, at: UnixMillis) -> Frame {
+fn link_up<Q: Scheduler + Clone>(
+    engine: &mut TestEngine<Q>,
+    link: LinkId,
+    at: UnixMillis,
+) -> Frame {
     let output = engine
         .handle(Event::LinkUp {
             link,
@@ -84,7 +101,12 @@ fn link_up(engine: &mut TestEngine, link: LinkId, at: UnixMillis) -> Frame {
     frame.clone()
 }
 
-fn hear(engine: &mut TestEngine, from: LinkId, frame: &Frame, at: UnixMillis) -> Output {
+fn hear<Q: Scheduler + Clone>(
+    engine: &mut TestEngine<Q>,
+    from: LinkId,
+    frame: &Frame,
+    at: UnixMillis,
+) -> Output {
     engine
         .handle(Event::FrameReceived {
             from,
@@ -129,7 +151,11 @@ fn fingerprints_to(output: &Output) -> Vec<LinkId> {
 }
 
 /// Liens sur lesquels `output` porte l'opération `_mx` `op`.
-fn carried_to(engine: &TestEngine, output: &Output, op: &Operation) -> Vec<LinkId> {
+fn carried_to<Q: Scheduler + Clone>(
+    engine: &TestEngine<Q>,
+    output: &Output,
+    op: &Operation,
+) -> Vec<LinkId> {
     // Les clés et les noms des observations que `observe` écrit, et de l'opération attendue.
     let mut names =
         vec![mx_registry::key_entity_name("t1", &signer(TARGET_SEED).public_key()).expect("nom")];
@@ -300,7 +326,7 @@ fn a_link_narrowed_below_the_fingerprint_is_skipped_without_error() {
 }
 
 /// L'empreinte que le nœud annonce, qu'un voisin de même registre enverrait.
-fn own_fingerprint(engine: &mut TestEngine) -> Frame {
+fn own_fingerprint<Q: Scheduler + Clone>(engine: &mut TestEngine<Q>) -> Frame {
     let frame = link_up(engine, THIRD, NOW);
     // Resté en amorçage, ce lien enverrait `_mx` après ses relances.
     engine
@@ -722,7 +748,15 @@ proptest! {
 /// Nœud au crédit d'une seule trame qui tient l'opération avant l'ouverture de `FROM` : son envoi
 /// complet attend dans la file du lien, puisque la `05` d'ouverture a déjà pris du crédit.
 fn blocked_link_owing_the_registry() -> (TestEngine, Frame) {
-    let mut engine = engine_with(|config| config.link_credit_frames = NonZeroUsize::new(1));
+    blocked_link_owing_the_registry_on(LinkScheduler::default())
+}
+
+fn blocked_link_owing_the_registry_on<Q: Scheduler + Clone>(
+    scheduler: Q,
+) -> (TestEngine<Q>, Frame) {
+    let mut engine = engine_scheduled_by(scheduler, NODE_SEED, |config| {
+        config.link_credit_frames = NonZeroUsize::new(1);
+    });
     open_link(&mut engine, OTHER);
     receive(&mut engine, OTHER, &enrolment());
     let own = own_fingerprint(&mut engine);
@@ -732,7 +766,7 @@ fn blocked_link_owing_the_registry() -> (TestEngine, Frame) {
 }
 
 /// Acquitte `FROM` jusqu'à ce que sa file ne rende plus rien.
-fn drain(engine: &mut TestEngine, offset: u64) -> Vec<Output> {
+fn drain<Q: Scheduler + Clone>(engine: &mut TestEngine<Q>, offset: u64) -> Vec<Output> {
     let mut outputs = Vec::new();
     for _ in 0..64 {
         let output = release(engine, offset);
@@ -744,7 +778,7 @@ fn drain(engine: &mut TestEngine, offset: u64) -> Vec<Output> {
     panic!("la file de FROM ne se vide pas");
 }
 
-fn release(engine: &mut TestEngine, offset: u64) -> Output {
+fn release<Q: Scheduler + Clone>(engine: &mut TestEngine<Q>, offset: u64) -> Output {
     engine
         .handle(Event::LinkReady {
             link: FROM,
@@ -754,7 +788,7 @@ fn release(engine: &mut TestEngine, offset: u64) -> Output {
         .expect("LinkReady")
 }
 
-fn copies(engine: &TestEngine, outputs: &[Output]) -> usize {
+fn copies<Q: Scheduler + Clone>(engine: &TestEngine<Q>, outputs: &[Output]) -> usize {
     outputs
         .iter()
         .map(|output| carried_to(engine, output, &enrolment()).len())
@@ -766,7 +800,10 @@ fn observed_entity(index: u64) -> EntityName {
 }
 
 /// L'empreinte différente reçue à `offset`, puis les acquittements : tout ce qui part ensuite.
-fn disagree_then_drain(engine: &mut TestEngine, offset: u64) -> Vec<Output> {
+fn disagree_then_drain<Q: Scheduler + Clone>(
+    engine: &mut TestEngine<Q>,
+    offset: u64,
+) -> Vec<Output> {
     let heard = hear(engine, FROM, &foreign_fingerprint(1), at(offset));
     let mut outputs = drain(engine, offset);
     outputs.insert(0, heard);
@@ -774,7 +811,7 @@ fn disagree_then_drain(engine: &mut TestEngine, offset: u64) -> Vec<Output> {
 }
 
 /// Écrit une observation `Flash` sur une entité neuve ; rend la sortie de l'écriture.
-fn observe(engine: &mut TestEngine, index: u64, offset: u64) -> Output {
+fn observe<Q: Scheduler + Clone>(engine: &mut TestEngine<Q>, index: u64, offset: u64) -> Output {
     engine
         .handle(Event::LocalWrite {
             write: LocalWrite {
@@ -1081,4 +1118,57 @@ fn a_registry_operation_admitted_after_waiting_for_its_parent_is_relayed() {
     let output = receive(&mut engine, FROM, &parent);
 
     assert_eq!(carried_to(&engine, &output, &child), [OTHER]);
+}
+
+/// Ordonnanceur qui ajoute à la première trame qu'il rend un indice de nom illisible.
+#[derive(Clone, Default)]
+struct SpoilsFirstFrame {
+    inner: LinkScheduler,
+    spoiled: bool,
+}
+
+impl Scheduler for SpoilsFirstFrame {
+    fn enqueue(&mut self, item: Outgoing) {
+        self.inner.enqueue(item);
+    }
+
+    fn promote(&mut self, id: &OpId, to: Priority) {
+        self.inner.promote(id, to);
+    }
+
+    fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame> {
+        let mut frame = self.inner.next_frame(budget_bytes)?;
+        if !std::mem::replace(&mut self.spoiled, true) {
+            if let Some((&tag, body)) = frame.bytes.split_first() {
+                if tag != TYPE_COMPOSITE {
+                    let len = u16::try_from(body.len()).expect("courte").to_be_bytes();
+                    frame.bytes = [&[TYPE_COMPOSITE, tag][..], &len, body].concat();
+                }
+            }
+            frame.bytes.extend([TYPE_NAME_HINT, 0, 1, 0xff]);
+        }
+        Some(frame)
+    }
+}
+
+#[test]
+fn a_sent_frame_without_reconciliation_message_is_noted_without_being_decoded() {
+    let (mut engine, _) = blocked_link_owing_the_registry_on(SpoilsFirstFrame::default());
+    for index in 0..8 {
+        observe(&mut engine, index, 0);
+    }
+    // La copie sort en tête de file, avec l'élément illisible ; des observations restent derrière.
+    let first = release(&mut engine, 0);
+    let [Action::Send { frame, .. }] = first.actions.as_slice() else {
+        panic!("une trame attendue, obtenu {:?}", first.actions);
+    };
+    assert!(decode_frame(frame).is_err(), "la trame ne se décode pas");
+
+    let sent = disagree_then_drain(&mut engine, PERIOD);
+
+    assert_eq!(
+        copies(&engine, &sent),
+        1,
+        "la copie partie ne retient plus la suivante"
+    );
 }
