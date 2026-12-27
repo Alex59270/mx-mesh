@@ -1,6 +1,33 @@
-//! Adaptateur Cursor-on-Target : lecture d'un flux d'événements XML, nom d'entité tiré d'un UID,
-//! contenu des observations et réception par le nœud. Aucun réseau : l'hôte passe à [`CotInput`]
-//! les observations que [`CotStream`] lui rend.
+//! Adaptateur Cursor-on-Target : client TLS d'un serveur CoT, lecture d'un flux d'événements XML,
+//! nom d'entité tiré d'un UID, contenu des observations et réception par le nœud. Il reçoit
+//! seulement : rien n'est envoyé au serveur.
+//!
+//! # Client
+//!
+//! [`CotClient`] se connecte dans son propre fil, lit les événements et les offre à [`CotInput`].
+//! Un hôte qui a son propre transport passe à [`CotInput`] les observations que [`CotStream`]
+//! lui rend.
+//!
+//! - TLS 1.2 ou 1.3, avec `rustls` et `ring`. Aucune fonction ni option Cargo ne donne le TCP en
+//!   clair ni ne désactive la vérification.
+//! - Le serveur doit porter le nom donné à [`CotClientConfig::new`], sous une des autorités qui
+//!   y sont données, jamais celles du système. Aucune liste de révocation n'est consultée.
+//! - mTLS facultatif, avec une clé non chiffrée.
+//! - Connexion TCP : 10 s au plus par adresse résolue. Négociation : 10 s au plus au total, à
+//!   une seconde près.
+//! - Une fois connecté, 5 minutes sans rien recevoir
+//!   ([`CotClientConfig::with_silence_limit`]) ferment la connexion : un serveur éteint ou un
+//!   réseau coupé sans fermeture du TCP ne se voient pas autrement. Un serveur en marche mais
+//!   calme subit donc une reconnexion périodique ; les événements qu'il renvoie sont écartés par
+//!   l'ordre des `time`.
+//! - Quand le client ferme (arrêt, flux refusé, silence), il tente une fois d'envoyer
+//!   `close_notify`.
+//! - Après un essai raté ou une connexion finie, nouvel essai après 1 s, puis le double à chaque
+//!   fois, 60 s au plus. Seul un événement lisible ramène à 1 s, pas la connexion.
+//! - Chaque connexion a un [`CotStream`] neuf : un événement coupé est jeté. Les événements que
+//!   le serveur renvoie sont écartés par l'ordre des `time` (voir « Réception »).
+//! - La file de [`CotInput`] est bornée : pleine, l'observation est perdue et comptée, et la
+//!   lecture continue.
 //!
 //! # Flux
 //!
@@ -66,9 +93,9 @@
 //! Une référence expire comme un événement, à son `stale`. Sous la borne, rien n'est oublié : elle
 //! continue de compter. À la borne, un nouvel UID, au `publish` (écrit ici ou venu d'un voisin)
 //! comme à la relecture du magasin, prend la place de la référence expirée au `stale` le plus
-//! ancien, puis au premier nom. Une observation elle-même expirée ne prend la place de personne. L'UID qui a perdu
-//! sa place est traité comme inconnu : un de ses événements plus anciens mais non expiré passe, et
-//! le contrôle « autre UID » ne porte plus sur lui.
+//! ancien, puis au premier nom. Une observation elle-même expirée ne prend la place de personne.
+//! L'UID qui a perdu sa place est traité comme inconnu : un de ses événements plus anciens mais
+//! non expirés passe, et le contrôle « autre UID » ne porte plus sur lui.
 //!
 //! La référence ne change que par `publish` : une écriture que le moteur refuse ne la fait pas
 //! avancer. Une écriture faite mais supplantée par une observation au HLC plus récent ne publie
@@ -100,6 +127,8 @@
 )]
 
 mod adapter;
+mod backoff;
+mod client;
 mod content;
 mod event;
 mod name;
@@ -107,6 +136,10 @@ mod reference;
 mod stream;
 
 pub use adapter::{CotAdapter, CotInput, CotLimits, QueueFull, Refusals};
+pub use client::{
+    ClientFailure, ClientIdentity, ClientStatus, ConfigError, ConnectionState, CotClient,
+    CotClientConfig,
+};
 pub use content::{
     Altitude, ConnectionId, CotObservation, CotType, DecodeError, Field, FieldError, Latitude,
     Longitude, Precision, MAX_CONTENT_LEN,
