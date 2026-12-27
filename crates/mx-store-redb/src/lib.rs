@@ -1,2 +1,289 @@
 //! Implémentation persistante du port `Store` sur `redb`.
 #![forbid(unsafe_code)]
+
+mod error;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use mx_core::{
+    DataClass, EntityName, Envelope, Hlc, OpId, ParentPrefix, Priority, PublicKey, VerifiedOp,
+};
+use mx_ports::{Inserted, Store, StoreError, SyncDigest, SyncKey, SyncRange};
+use mx_store_mem::MemStore;
+use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition, TableError};
+
+pub use error::RedbOpenError;
+
+/// Numéro d'arrivée → enveloppe encodée par `mx`.
+const OPERATIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("mx_operations");
+const METADATA: TableDefinition<&[u8], &[u8]> = TableDefinition::new("mx_metadata");
+const SCHEMA_KEY: &[u8] = b"schema";
+const THEATRE_KEY: &[u8] = b"theatre";
+const NODE_KEY: &[u8] = b"node_key";
+
+/// Version de la disposition du fichier, écrite en 4 octets gros-boutistes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaVersion(pub u32);
+
+const SCHEMA: SchemaVersion = SchemaVersion(1);
+
+/// Rang d'une ligne du journal, dans l'ordre des insertions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrival(pub u64);
+
+/// Journal sur disque, index en mémoire : chaque lecture vient d'un [`MemStore`] rempli à
+/// l'ouverture.
+#[derive(Debug)]
+pub struct RedbStore {
+    database: Database,
+    memory: MemStore,
+    next: Arrival,
+    /// Ligne de l'`obs` retenue pour chaque entité, à retirer quand une autre la supplante.
+    observations: BTreeMap<EntityName, Arrival>,
+}
+
+impl RedbStore {
+    /// Ouvre le journal de `node` dans `theatre`, ou le crée si le fichier est absent ou vide.
+    /// Chaque ligne est décodée et sa signature vérifiée.
+    ///
+    /// `Ok` ne dit pas que le journal est complet : ni une ligne retirée ni un fichier remplacé
+    /// par une ancienne copie ne se voient.
+    ///
+    /// # Errors
+    ///
+    /// Une variante de [`RedbOpenError`].
+    pub fn open(
+        path: impl AsRef<Path>,
+        theatre: &str,
+        node: PublicKey,
+    ) -> Result<Self, RedbOpenError> {
+        let database = Database::create(path).map_err(redb::Error::from)?;
+        Self::load(database, theatre, node)
+    }
+
+    fn load(database: Database, theatre: &str, node: PublicKey) -> Result<Self, RedbOpenError> {
+        if is_blank(&database)? {
+            initialise(&database, theatre, node)?;
+        }
+        check_identity(&database, theatre, node)?;
+        let mut store = Self {
+            database,
+            memory: MemStore::new(),
+            next: Arrival(0),
+            observations: BTreeMap::new(),
+        };
+        store.reload()?;
+        Ok(store)
+    }
+
+    fn reload(&mut self) -> Result<(), RedbOpenError> {
+        let read = self.database.begin_read().map_err(redb::Error::from)?;
+        let table = read.open_table(OPERATIONS).map_err(redb::Error::from)?;
+        for row in table.iter().map_err(redb::Error::from)? {
+            let (number, bytes) = row.map_err(redb::Error::from)?;
+            let arrival = Arrival(number.value());
+            let op = verify(arrival, bytes.value())?;
+            let entity = op.op().id().clone();
+            let observation = op.op().class() == DataClass::Obs;
+            if self.memory.insert(op)? == Inserted::New && observation {
+                self.observations.insert(entity, arrival);
+            }
+            let next = number.value().checked_add(1);
+            self.next = Arrival(next.ok_or(RedbOpenError::ArrivalExhausted)?);
+        }
+        Ok(())
+    }
+
+    /// Écrit la ligne et retire `superseded` dans la même validation, durable au retour.
+    fn commit(
+        &self,
+        arrival: Arrival,
+        bytes: &[u8],
+        superseded: Option<Arrival>,
+    ) -> Result<(), redb::Error> {
+        let mut write = self.database.begin_write()?;
+        write.set_durability(Durability::Immediate)?;
+        {
+            let mut table = write.open_table(OPERATIONS)?;
+            table.insert(arrival.0, bytes)?;
+            if let Some(old) = superseded {
+                table.remove(old.0)?;
+            }
+        }
+        write.commit()?;
+        Ok(())
+    }
+}
+
+/// Vrai pour un fichier que `redb` vient de créer, ou dont la création de nos tables n'a pas été
+/// validée.
+fn is_blank(database: &Database) -> Result<bool, redb::Error> {
+    let read = database.begin_read()?;
+    Ok(read.list_tables()?.all(|_| false) && read.list_multimap_tables()?.all(|_| false))
+}
+
+fn initialise(database: &Database, theatre: &str, node: PublicKey) -> Result<(), redb::Error> {
+    let write = database.begin_write()?;
+    {
+        let mut metadata = write.open_table(METADATA)?;
+        metadata.insert(SCHEMA_KEY, SCHEMA.0.to_be_bytes().as_slice())?;
+        metadata.insert(THEATRE_KEY, theatre.as_bytes())?;
+        metadata.insert(NODE_KEY, node.0.as_slice())?;
+        write.open_table(OPERATIONS)?;
+    }
+    write.commit()?;
+    Ok(())
+}
+
+fn check_identity(
+    database: &Database,
+    theatre: &str,
+    node: PublicKey,
+) -> Result<(), RedbOpenError> {
+    let read = database.begin_read().map_err(redb::Error::from)?;
+    let metadata = match read.open_table(METADATA) {
+        Ok(table) => table,
+        Err(TableError::TableDoesNotExist(_)) => return Err(RedbOpenError::NotAJournal),
+        Err(error) => return Err(redb::Error::from(error).into()),
+    };
+    let entry = |key: &[u8]| -> Result<Vec<u8>, RedbOpenError> {
+        let value = metadata.get(key).map_err(redb::Error::from)?;
+        Ok(value.ok_or(RedbOpenError::Metadata)?.value().to_vec())
+    };
+    let schema = entry(SCHEMA_KEY)?
+        .try_into()
+        .map_err(|_| RedbOpenError::Metadata)?;
+    let found = SchemaVersion(u32::from_be_bytes(schema));
+    if found != SCHEMA {
+        return Err(RedbOpenError::UnsupportedSchema { found });
+    }
+    let found = entry(THEATRE_KEY)?;
+    if found != theatre.as_bytes() {
+        return Err(RedbOpenError::OtherTheatre { found });
+    }
+    let key = entry(NODE_KEY)?
+        .try_into()
+        .map_err(|_| RedbOpenError::Metadata)?;
+    let found = PublicKey(key);
+    if found != node {
+        return Err(RedbOpenError::OtherNode { found });
+    }
+    Ok(())
+}
+
+fn verify(arrival: Arrival, bytes: &[u8]) -> Result<VerifiedOp, RedbOpenError> {
+    let envelope =
+        Envelope::decode(bytes).map_err(|source| RedbOpenError::Decode { arrival, source })?;
+    let opened = match envelope {
+        proof @ Envelope::BatchProof { .. } => mx_crypto::open_proof(proof),
+        other => mx_crypto::open(other),
+    };
+    opened.map_err(|source| RedbOpenError::Verify { arrival, source })
+}
+
+/// Ordre de supplantation des `obs` du port.
+fn rank(op: &VerifiedOp) -> (Hlc, PublicKey, OpId) {
+    (op.op().hlc(), op.op().author(), op.id())
+}
+
+fn backend(error: impl std::fmt::Display) -> StoreError {
+    StoreError::Backend(error.to_string())
+}
+
+// Une méthode à défaut oubliée ici répondrait juste, mais en parcourant tout le journal.
+#[deny(clippy::missing_trait_methods)]
+impl Store for RedbStore {
+    /// L'opération est durable quand `Ok` revient. Sur une erreur, la mémoire est inchangée,
+    /// mais rien ne dit que le disque le soit : la réouverture tranche.
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        if self.memory.get(&op.id())?.is_some() {
+            return Ok(Inserted::AlreadyPresent);
+        }
+        let entity = op.op().id().clone();
+        let observation = op.op().class() == DataClass::Obs;
+        if observation
+            && self
+                .memory
+                .latest_obs(&entity)?
+                .is_some_and(|held| rank(&held) >= rank(&op))
+        {
+            return Ok(Inserted::AlreadyPresent);
+        }
+        let arrival = self.next;
+        let next = arrival
+            .0
+            .checked_add(1)
+            .ok_or_else(|| backend(RedbOpenError::ArrivalExhausted))?;
+        let superseded = self
+            .observations
+            .get(&entity)
+            .copied()
+            .filter(|_| observation);
+        self.commit(arrival, &op.to_envelope().encode(), superseded)
+            .map_err(backend)?;
+        self.next = Arrival(next);
+        if observation {
+            self.observations.insert(entity, arrival);
+        }
+        self.memory.insert(op)
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        self.memory.get(id)
+    }
+
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.memory.heads(entity)
+    }
+
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        self.memory.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        self.memory.missing_parents()
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.memory.sync_keys(after, limit)
+    }
+
+    fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+        self.memory.ops_by_prefix(prefix)
+    }
+
+    fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        self.memory.entity_ops(entity)
+    }
+
+    fn entities_by_author(&self, author: &PublicKey) -> Result<Vec<EntityName>, StoreError> {
+        self.memory.entities_by_author(author)
+    }
+
+    fn entities_by_author_page(
+        &self,
+        author: &PublicKey,
+        after: Option<&EntityName>,
+        limit: usize,
+    ) -> Result<Vec<EntityName>, StoreError> {
+        self.memory.entities_by_author_page(author, after, limit)
+    }
+
+    fn sync_keys_by_priority(
+        &self,
+        priority: Priority,
+        after: Option<&SyncKey>,
+        limit: usize,
+    ) -> Result<Vec<SyncKey>, StoreError> {
+        self.memory.sync_keys_by_priority(priority, after, limit)
+    }
+
+    fn sync_digest(&self, range: SyncRange, priority: Priority) -> Result<SyncDigest, StoreError> {
+        self.memory.sync_digest(range, priority)
+    }
+
+    fn max_local_hlc(&self, author: &PublicKey) -> Result<Option<Hlc>, StoreError> {
+        self.memory.max_local_hlc(author)
+    }
+}
