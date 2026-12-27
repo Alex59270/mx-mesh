@@ -56,18 +56,21 @@ pub struct RedbStore {
 
 impl RedbStore {
     /// Ouvre le journal de `node` dans `theatre`, ou le crée si le fichier est absent ou vide.
-    /// Chaque ligne est contrôlée par sa somme puis décodée. Seules les signatures des
-    /// opérations de la cellule `_mx` sont revérifiées.
+    /// Les sommes de `redb` sont vérifiées sur tout le fichier, puis chaque ligne est contrôlée par
+    /// sa somme et décodée. Seules les signatures des opérations de la cellule `_mx` sont
+    /// revérifiées. Un journal refusé à la lecture garde ses octets : rien n'y est écrit avant
+    /// qu'il soit accepté. Un fichier `<path>.lock` est créé à côté.
     ///
     /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
     /// une ligne abîmée, pas une modification volontaire : qui écrit le fichier peut la
     /// recalculer, et une opération hors `_mx` est alors rendue telle qu'écrite, sans contrôle de
     /// sa signature. Ni une ligne retirée ni un fichier remplacé par une ancienne copie ne se
-    /// voient.
+    /// voient, et un journal supprimé ou vidé repart de zéro sans erreur.
     ///
     /// # Errors
     ///
-    /// Une variante de [`RedbOpenError`].
+    /// Une variante de [`RedbOpenError`] ; [`RedbOpenError::is_damaged`] dit si le journal est
+    /// abîmé. Un dossier parent qui ne se force pas sur le disque est une erreur.
     pub fn open(
         path: impl AsRef<Path>,
         theatre: &str,
@@ -101,11 +104,11 @@ impl RedbStore {
     ///
     /// # Errors
     ///
-    /// Une variante de [`RedbOpenError`]. Le journal de `path` n'est remplacé pour aucune des
-    /// erreurs dont [`RedbOpenError::is_damaged`] est faux avant la remise à zéro : fichier
-    /// absent, déjà ouvert ou inaccessible, autre théâtre, autre nœud, version inconnue, ou base
-    /// qui n'est pas un journal. Une erreur de disque survenue pendant le remplacement laisse à
-    /// `path` l'ancien journal ou le neuf, complet ; l'ancien peut déjà être conservé à côté.
+    /// Une variante de [`RedbOpenError`]. Rien n'est remplacé si le fichier est absent, déjà
+    /// ouvert ou inaccessible, d'un autre théâtre ou d'un autre nœud, de version inconnue, ou si
+    /// c'est une base qui n'est pas un journal. Une erreur de disque pendant le remplacement
+    /// laisse à `path` l'ancien journal ou le neuf, complet ; l'ancien peut déjà être conservé à
+    /// côté.
     pub fn reset(
         path: impl AsRef<Path>,
         theatre: &str,

@@ -413,7 +413,8 @@ Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, 
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; le journal ne se lit pas ; une opération `_mx` signée par une clé de l'ancre
+est déclaré deux fois ; le journal ne se lit pas (un journal sur disque abîmé est refusé avant,
+par `RedbStore::open`, §10) ; une opération `_mx` signée par une clé de l'ancre
 est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
 droits d'une clé devenue clé d'administration (§7).
 
@@ -771,6 +772,23 @@ restent `enabled: false` par défaut).
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
   `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
   l'hôte au redémarrage.
+- **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
+  `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
+  théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal. Un fichier
+  dont la marque `redb` est détruite ne se distingue pas d'un fichier étranger : compté abîmé.
+  `open` ne remet jamais à zéro de lui-même.
+- **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
+  l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
+  à la signature valide, et un `ResetReport` dont l'affichage est l'avertissement à transmettre :
+  **joindre un voisin avant d'écrire**. Rien n'est interdit ensuite, mais une révocation non
+  reprise est oubliée jusqu'au rattrapage (`docs/LIMITES.md` L-33). Ne l'appelez pas
+  automatiquement après un échec d'`open`. Ne compilez pas avec `panic = "abort"` : `redb` peut
+  paniquer en lisant le fichier abîmé, et la remise à zéro retient cette panique.
+- **Fichiers du journal** : `path`, `path.lock` (verrou) et, le temps d'une création ou d'une
+  remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent ou vide
+  donne un journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ».
+- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
+  0,51 à 0,53 s ; écriture 5 ms en médiane au lieu de 2,7. Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être (D-225).
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au

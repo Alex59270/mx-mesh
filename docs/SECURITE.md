@@ -39,7 +39,9 @@ que mx fait, ce qui est reporté.
 - **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos et
   intégrité du `Store` local acceptés en v1 comme responsabilité de l'hôte (D-157, D-179, L-17 ;
   un pair distant re-vérifie toujours à la réception). `mx-store-redb` détecte une ligne abîmée par
-  son CRC-32 et revérifie à l'ouverture les seules signatures `_mx` (D-217). Restent non détectés
+  son CRC-32 et revérifie à l'ouverture les seules signatures `_mx` (D-217). Il vérifie aussi les
+  sommes de `redb` sur tout le fichier et refuse un journal abîmé sans le modifier ; ces sommes ne
+  sont pas cryptographiques. Restent non détectés
   une fausse valeur hors `_mx` écrite avec une somme juste, une suppression et une ancienne copie du
   fichier.
 

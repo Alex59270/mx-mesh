@@ -63,7 +63,8 @@ fn salvage(path: &Path, theatre: &str, node: PublicKey) -> Result<Vec<VerifiedOp
         Ok(Err(_)) | Err(_) => return Ok(Vec::new()),
     };
     let mut found = BTreeMap::new();
-    // Depuis le début puis depuis la fin : les lignes au-delà d'une page illisible sont prises.
+    // Depuis le début puis depuis la fin : les lignes qui suivent la dernière page illisible sont
+    // prises aussi.
     for backwards in [false, true] {
         // Une panique n'arrête que ce sens ; ce qui est déjà pris reste.
         let _ = catch_unwind(AssertUnwindSafe(|| {

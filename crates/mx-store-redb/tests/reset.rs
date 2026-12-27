@@ -89,7 +89,8 @@ fn only_registry_operations_with_a_valid_signature_are_taken_back() {
     };
     // Somme fausse : la première ligne illisible n'arrête pas les suivantes.
     put_row(&path, 2, &[&[0; 4][..], &forged.encode()].concat());
-    put_row(&path, 3, &[0; 9]);
+    // Plus courte que la somme de contrôle.
+    put_row(&path, 3, &[0; 2]);
     put_row(
         &path,
         4,
@@ -364,7 +365,8 @@ fn the_lock_beside_the_journal_keeps_opening_and_reset_out() {
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
     let lock = std::fs::File::open(name).expect("verrou");
-    lock.try_lock().expect("verrou libre une fois le journal fermé");
+    lock.try_lock()
+        .expect("verrou libre une fois le journal fermé");
     assert!(matches!(try_open(&path), Err(RedbOpenError::AlreadyOpen)));
     assert_refused(&path, |e| matches!(e, RedbOpenError::AlreadyOpen));
 }
