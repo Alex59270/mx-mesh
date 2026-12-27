@@ -67,16 +67,16 @@ fn a_step_reads_1024_frames_and_asks_to_be_called_again() {
 
 /// Les trames lues au-delà de la borne restent dans la file de leur voisin.
 #[test]
-fn a_step_gives_the_engine_64_frames_and_asks_to_be_called_again() {
+fn a_step_gives_the_engine_128_frames_and_asks_to_be_called_again() {
     let (host, wire) = (Host::default(), Wire::alone(2));
     let (mut node, mut senders) = receiver(&host, &wire, &[1], &[1]);
-    senders[0].burst(65, "track");
+    senders[0].burst(129, "track");
     node.step(at(START_MS)).expect("pas");
     assert!(wire.inbox.borrow().is_empty());
-    assert_eq!(host.published().len(), 64);
+    assert_eq!(host.published().len(), 128);
     assert_eq!(node.next_deadline(), immediately());
     node.step(at(START_MS)).expect("pas");
-    assert_eq!(host.published().len(), 65);
+    assert_eq!(host.published().len(), 129);
     assert_ne!(node.next_deadline(), immediately());
 }
 

@@ -121,8 +121,8 @@ fn announced(node: &TestNode, now: u64) -> u64 {
 const WINDOW_MS: u64 = 2_000;
 
 /// Appelle `step` à l'arrivée puis à chaque instant annoncé jusqu'à ce que `done`, et rend le
-/// temps écoulé. Jamais deux pas de suite sans lire une trame ni publier : celui qui rouvre la
-/// lecture peut ne rien faire d'autre.
+/// temps écoulé. Jamais deux pas de suite sans lire une trame ni publier : celui qui fait
+/// reprendre les voisins en attente peut ne rien faire d'autre.
 fn follow(node: &mut TestNode, host: &Host, wire: &Wire, done: impl Fn() -> bool) -> u64 {
     let mut now = START_MS;
     // `next_deadline` ne signale pas une arrivée.
@@ -156,7 +156,7 @@ fn burst_among(neighbors: u8, frames: usize) -> u64 {
 }
 
 /// Noms publiés sous `track`, dans l'ordre.
-fn published_under(host: &Host, track: &str) -> Vec<usize> {
+pub(crate) fn published_under(host: &Host, track: &str) -> Vec<usize> {
     let prefix = format!("/t1/c42/obs/{track}/");
     host.published()
         .iter()
@@ -366,7 +366,8 @@ fn a_flooding_neighbor_does_not_delay_the_frame_of_another() {
     }
 }
 
-/// Plus de voisins en attente que le moteur ne garde de trames : aucune n'est évincée.
+/// Plus de voisins en attente que les 64 trames différées gardées par défaut : aucune n'est
+/// évincée.
 #[test]
 fn seventy_neighbors_waiting_at_once_lose_nothing() {
     use std::collections::VecDeque;
@@ -412,7 +413,7 @@ fn items(frame: &Frame) -> Vec<Vec<u8>> {
 }
 
 /// Refait la file de réception du nœud en trames composites de 8 éléments.
-fn compose(wire: &Wire) {
+pub(crate) fn compose(wire: &Wire) {
     let singles: Vec<_> = wire.inbox.borrow_mut().drain(..).collect();
     let peer = singles.first().expect("trames").0;
     let all: Vec<_> = singles.iter().flat_map(|(_, frame)| items(frame)).collect();
