@@ -83,7 +83,7 @@ que mx fait, ce qui est reporté.
   `mx-crdt`. Plafond de dérive des `obs` de 10 min, configurable. Plafond de tirage de l'horloge
   locale (`max_clock_pull`, 5 s par défaut) contre la contagion, avec un compteur d'anomalie par
   auteur.
-- **Reporté.** Implémentation en tranche 4. Piste non décidée : un outil d'administration qui
+- **Reporté.** Piste non décidée : un outil d'administration qui
   propose l'horizon de révocation d'après le dernier HLC observé de la clé
   (`docs/recherche/reflexion-post-t3.md` §2B). Estimation relative d'horloge par médiane des
   voisins, en option en tranche 11 (`mx-link`). Risque résiduel accepté (D-137) : un nœud compromis
@@ -195,8 +195,7 @@ que mx fait, ce qui est reporté.
   s'applique à la réception : à l'arrivée d'un accusé, son HLC est confronté à l'horizon de
   révocation déjà connu de son gardien, et un accusé dont l'HLC dépasse cet horizon ne compte
   pas (D-028, D-164).
-- **Reporté.** Le retrait après coup d'accusés déjà comptés, quand la révocation d'un gardien
-  arrive plus tard, et `Action::Unsecured` sont livrés (#294) ; la mort d'un gardien non
-  révoqué n'est pas détectée avant `mx-link` (L-20, tranche 11).
+- **Reporté.** La mort d'un gardien non révoqué n'est pas détectée avant `mx-link` (L-20,
+  tranche 11).
 - **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
-  la réception ; révocation après coup câblée (#294).
+  la réception ; retrait après coup des accusés déjà comptés et `Action::Unsecured` livrés (#294).

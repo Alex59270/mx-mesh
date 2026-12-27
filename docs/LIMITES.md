@@ -495,7 +495,7 @@ par des opérations de fusion à contenu vide, que `fold_heads` produit hors de
 pairs (contenu invalide), et l'opération d'administration finale y reste en attente de ses
 parents. **Conséquence.** Panne de vivacité, pas de sûreté : aucune opération non autorisée
 n'est admise, mais l'enrôlement ou la révocation visé n'arrive pas chez les pairs. Relevé à
-la relecture de #189. **Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (`_mx`
+la relecture de #189. **Statut (D-129, 2026-12-14) : traitée en pré-T4** (`#214` : `_mx`
 émis avec `parents = []`, clés d'ancre dans `author_candidates`).
 
 ---
@@ -508,9 +508,9 @@ lit chaque opération. Une demande peut porter jusqu'à `MAX_REQUEST_REFS` (8) n
 **Conséquence.** Un pair enrôlé mais hostile obtient une amplification : une petite trame de
 demande coûte à son voisin huit parcours complets du journal, répétés à volonté (voir
 L-13, qui ne plafonne pas non plus le nombre de demandes). Relevé à la relecture de #195.
-**Statut (D-129, 2026-12-14) : correctif acté en refactor pré-T4** (indexation `ops_by_prefix`,
+**Statut (D-129, 2026-12-14) : traitée en pré-T4** (`#213` : indexation `ops_by_prefix`,
 `entity_ops`, `entities_by_author` dans `mx-ports::Store` via D-051 ; plafond de réponses `L-13`
-reporté en T5 via `mx-sched`).
+livré en T5 via `mx-sched`, `#289`).
 
 ---
 
