@@ -23,7 +23,7 @@ const FRAMES_PER_STEP: usize = 128;
 /// Trames données au moteur en plus, quand une file pleine en jetterait sinon. Avec les
 /// précédentes, l'avance de 256 vérifications du moteur.
 const OVERFLOW_PER_STEP: usize = 128;
-/// Premier octet d'une trame composite.
+/// Premier octet d'une trame composite (`mx_sched::TYPE_COMPOSITE`).
 const COMPOSITE: u8 = 0x02;
 /// Trames qu'un voisin peut avoir en attente.
 const QUEUE_FRAMES: usize = 1_000;
@@ -195,7 +195,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// Une file garde au plus 1 000 trames, et au plus 1 000 fois le budget de trame de la
     /// configuration en octets. Au-delà, ses plus anciennes trames vont au moteur s'il peut les
     /// recevoir, sinon elles sont jetées ; une trame plus grosse que le plafond d'octets l'est
-    /// seule. Rien ne signale une trame jetée.
+    /// seule. Rien ne signale une trame jetée. Les éléments d'une composite entamée, 7 au plus par
+    /// voisin, sont hors de ces plafonds.
     ///
     /// Les écritures et les échéances ne sont pas retenues. Ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal est rendu une fois, en
@@ -401,8 +402,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     }
 
     /// Retire la plus ancienne trame à donner au moteur. Une composite est découpée : le moteur ne
-    /// dit pas quel lien une échéance a débloqué, et une trame différée ne doit demander qu'une
-    /// vérification pour que les voisins en attente reprennent vite.
+    /// dit pas quel lien une échéance a débloqué, et les voisins en attente reprennent d'autant
+    /// plus vite qu'une trame différée demande peu de vérifications. Un élément en demande une,
+    /// sauf un accusé de garde dont l'empreinte désigne plusieurs clés.
     ///
     /// Le booléen dit qu'une trame reçue est entamée : les éléments suivants ne comptent pas.
     fn next_item(&mut self, at: usize) -> Option<(Frame, bool)> {
