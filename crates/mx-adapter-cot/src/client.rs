@@ -4,7 +4,7 @@ mod config;
 mod link;
 mod presentation;
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -17,10 +17,11 @@ use rustls::{ClientConfig, ClientConnection};
 
 pub use config::{ClientIdentity, ConfigError, CotClientConfig};
 
-use self::link::{failure, is_pause, negotiate, Timer, TlsLink};
+use self::link::{failure, is_pause, negotiate, Link, Timer, TlsLink};
 use self::presentation::{wall_millis, Presentation};
 use crate::backoff::Backoff;
-use crate::{ConnectionId, CotInput, CotStream, Refusal, StreamError};
+use crate::output::Subscription;
+use crate::{ConnectionId, CotInput, CotStream, PublicationCounts, Refusal, StreamError};
 
 /// Où en est la connexion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,6 +98,8 @@ pub struct ClientStatus {
     pub failures: u64,
     /// La dernière de ces fins, gardée après la reconnexion.
     pub last_failure: Option<ClientFailure>,
+    /// Ce que la publication a fait ; à zéro sans [`CotClientConfig::with_publication`].
+    pub publication: PublicationCounts,
 }
 
 /// Octets lus à la fois.
@@ -124,6 +127,7 @@ struct NoPlaintext;
 struct Shared {
     status: Mutex<ClientStatus>,
     stop: AtomicBool,
+    publication: Option<Subscription>,
 }
 
 impl Shared {
@@ -173,17 +177,51 @@ impl CotClient {
             config.presentation,
         );
         let timer = SystemTimer(Instant::now());
-        Self::spawn(connector, config.connection, input, timer, config.silence)
+        // Dès maintenant : ce qui est publié avant la première connexion l'attend.
+        let publication = config
+            .publication
+            .map(|output| output.subscribe(config.connection.clone()));
+        let shared = Shared {
+            publication,
+            ..Shared::default()
+        };
+        Self::spawn_shared(
+            shared,
+            connector,
+            config.connection,
+            input,
+            timer,
+            config.silence,
+        )
     }
 
-    fn spawn<L: Read>(
+    #[cfg(test)]
+    fn spawn<L: Link>(
         connector: impl FnMut(&Shared) -> Result<L, ClientFailure> + Send + 'static,
         connection: ConnectionId,
         input: CotInput,
         timer: impl Timer + Send + 'static,
         silence: Duration,
     ) -> io::Result<Self> {
-        let shared = Arc::new(Shared::default());
+        Self::spawn_shared(
+            Shared::default(),
+            connector,
+            connection,
+            input,
+            timer,
+            silence,
+        )
+    }
+
+    fn spawn_shared<L: Link>(
+        shared: Shared,
+        connector: impl FnMut(&Shared) -> Result<L, ClientFailure> + Send + 'static,
+        connection: ConnectionId,
+        input: CotInput,
+        timer: impl Timer + Send + 'static,
+        silence: Duration,
+    ) -> io::Result<Self> {
+        let shared = Arc::new(shared);
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("mx-cot-client".into())
@@ -215,7 +253,11 @@ impl CotClient {
 
     #[must_use]
     pub fn status(&self) -> ClientStatus {
-        *self.shared.status()
+        let mut status = *self.shared.status();
+        if let Some(publication) = &self.shared.publication {
+            status.publication = publication.counts();
+        }
+        status
     }
 }
 
@@ -296,7 +338,7 @@ fn connect(address: &str) -> io::Result<TcpStream> {
 }
 
 /// Le fil : une connexion après l'autre, jusqu'à l'arrêt.
-fn run<L: Read>(
+fn run<L: Link>(
     shared: &Shared,
     mut connector: impl FnMut(&Shared) -> Result<L, ClientFailure>,
     connection: &ConnectionId,
@@ -314,6 +356,9 @@ fn run<L: Read>(
                 status.events_since_connected = 0;
                 status.connections = status.connections.saturating_add(1);
                 drop(status);
+                if let Some(publication) = &shared.publication {
+                    publication.connected(timer.wall());
+                }
                 read(
                     shared,
                     link,
@@ -354,7 +399,7 @@ fn wait(shared: &Shared, timer: &impl Timer, delay: Duration) {
 /// déchiffrée. `None` : arrêt demandé.
 fn read(
     shared: &Shared,
-    mut link: impl Read,
+    mut link: impl Link,
     connection: &ConnectionId,
     input: &CotInput,
     backoff: &mut Backoff,
@@ -364,8 +409,29 @@ fn read(
     let mut stream = CotStream::new(connection.clone());
     let mut buffer = vec![0; BUFFER];
     let mut deadline = timer.now().saturating_add(silence);
+    // L'événement publié qui n'est pas encore parti en entier.
+    let mut writing = false;
     while !shared.stopping() {
-        let bytes = match link.read(&mut buffer) {
+        // Un événement à la fois : le suivant quand le précédent est parti.
+        if let Some(publication) = &shared.publication {
+            if !writing && link.is_idle() {
+                if let Some(event) = publication.next(timer.wall()) {
+                    if let Err(error) = link.queue(event.as_bytes()) {
+                        return Some(ClientFailure::Io(error.kind()));
+                    }
+                    writing = true;
+                }
+            }
+        }
+        link.at(timer.now());
+        let read = link.read(&mut buffer);
+        if let Some(publication) = &shared.publication {
+            if writing && link.is_idle() {
+                publication.sent();
+                writing = false;
+            }
+        }
+        let bytes = match read {
             Ok(0) => return Some(ClientFailure::Closed),
             Ok(read) => buffer.get(..read).unwrap_or_default(),
             // Une liaison morte ne se voit qu'ainsi : sans fin ni erreur, des pauses sans fin.
@@ -382,6 +448,10 @@ fn read(
             match item {
                 Ok(observation) => {
                     backoff.reset();
+                    // Avant la file : même refusé ou perdu, le serveur l'a.
+                    if let Some(publication) = &shared.publication {
+                        publication.received(&observation, timer.wall());
+                    }
                     // Une file pleine est comptée par `input`.
                     let _ = input.offer(observation);
                     let mut status = shared.status();

@@ -674,7 +674,10 @@ mod tests {
     /// L'événement écrit, relu comme le ferait un client : hors connexion, la même observation.
     fn read_back(event: &str) -> CotObservation {
         let connection = ConnectionId::new("tak").expect("connexion");
-        match crate::CotStream::new(connection).push(event.as_bytes()).as_slice() {
+        match crate::CotStream::new(connection)
+            .push(event.as_bytes())
+            .as_slice()
+        {
             [Ok(observation)] => observation.clone(),
             read => panic!("{read:?} : {event}"),
         }

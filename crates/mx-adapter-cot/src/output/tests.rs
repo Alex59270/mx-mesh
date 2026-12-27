@@ -9,9 +9,7 @@ use mx_ports::{Adapter, EntityUpdate, Store};
 use mx_store_mem::MemStore;
 
 use super::*;
-use crate::{
-    ConnectionId, CotAdapter, CotLimits, CotStream, CotType, Latitude, Longitude, Uid,
-};
+use crate::{ConnectionId, CotAdapter, CotLimits, CotStream, CotType, Latitude, Longitude, Uid};
 
 const NOW: u64 = 1_700_000_000_000;
 const MINUTES_10: u64 = 600_000;
@@ -28,8 +26,10 @@ fn host_with(tracked_uids: usize) -> Host {
     let now = Rc::new(Cell::new(NOW));
     let read = Rc::clone(&now);
     let clock: Clock = Box::new(move || UnixMillis(read.get()));
-    let mut limits = CotLimits::default();
-    limits.tracked_uids = NonZeroUsize::new(tracked_uids).expect("borne");
+    let limits = CotLimits {
+        tracked_uids: NonZeroUsize::new(tracked_uids).expect("borne"),
+        ..CotLimits::default()
+    };
     let area = EntityArea::new("t1", "c42").expect("espace");
     let adapter = CotAdapter::new(area, clock, limits, &MemStore::new()).expect("adaptateur");
     Host { adapter, now }
@@ -149,7 +149,9 @@ fn only_positions_and_markers_are_sent() {
     let mut host = host();
     let client = client(&host, "tak-b");
     let published = ["a-f-G-U-C", "a-", "b-m-p", "b-m-p-s-m"];
-    let others = ["a", "b-m-r", "b-m-px", "b-t-f", "t-x-c-t", "u-d-c-c", "b-m-"];
+    let others = [
+        "a", "b-m-r", "b-m-px", "b-t-f", "t-x-c-t", "u-d-c-c", "b-m-",
+    ];
     for cot_type in published.iter().chain(&others) {
         let mut observation = object(cot_type, NOW);
         observation.cot_type = CotType::new(cot_type).expect("type");
@@ -175,10 +177,7 @@ fn an_object_is_judged_expired_or_too_far_ahead_when_it_is_sent() {
     assert_eq!(drain(&client, NOW), []);
     publish(&mut host, &object("x", NOW + MINUTES_10));
     assert_eq!(drain(&client, NOW), [sent("x", NOW + MINUTES_10)]);
-    assert_eq!(
-        client.counts(),
-        counts(|c| (c.expired, c.future) = (2, 1))
-    );
+    assert_eq!(client.counts(), counts(|c| (c.expired, c.future) = (2, 1)));
 }
 
 #[test]
@@ -230,8 +229,16 @@ fn what_is_not_a_cot_object_of_the_area_under_its_name_is_not_sent() {
     publish_at(&mut host, name("texte"), b"pas du CoT".to_vec());
     let elsewhere = EntityArea::new("t1", "c43").expect("espace");
     let outside = elsewhere.entity(&Uid::new("u").expect("UID")).expect("nom");
-    publish_at(&mut host, outside, object("u", NOW).encode().expect("contenu"));
-    publish_at(&mut host, name("v"), object("u", NOW).encode().expect("contenu"));
+    publish_at(
+        &mut host,
+        outside,
+        object("u", NOW).encode().expect("contenu"),
+    );
+    publish_at(
+        &mut host,
+        name("v"),
+        object("u", NOW).encode().expect("contenu"),
+    );
     assert_eq!(drain(&client, NOW), []);
     assert_eq!(
         client.counts(),
@@ -241,7 +248,10 @@ fn what_is_not_a_cot_object_of_the_area_under_its_name_is_not_sent() {
 
 #[test]
 fn a_content_that_is_no_longer_cot_withdraws_the_object() {
-    for later in [b"pas du CoT".to_vec(), object("autre", NOW).encode().expect("contenu")] {
+    for later in [
+        b"pas du CoT".to_vec(),
+        object("autre", NOW).encode().expect("contenu"),
+    ] {
         let mut host = host();
         let early = client(&host, "tak-b");
         publish(&mut host, &object("u", NOW));
@@ -316,8 +326,7 @@ fn the_objects_of_the_store_are_sent_by_a_later_client() {
         .expect("insertion");
     let area = EntityArea::new("t1", "c42").expect("espace");
     let clock = || UnixMillis(NOW);
-    let adapter =
-        CotAdapter::new(area, clock, CotLimits::default(), &store).expect("adaptateur");
+    let adapter = CotAdapter::new(area, clock, CotLimits::default(), &store).expect("adaptateur");
     let client = adapter
         .output()
         .subscribe(ConnectionId::new("tak-b").expect("connexion"));

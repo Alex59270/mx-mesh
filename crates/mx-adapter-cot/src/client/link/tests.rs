@@ -325,6 +325,7 @@ struct Deaf {
     memory: Memory,
     room: usize,
     writes: usize,
+    waits: Vec<Duration>,
 }
 
 impl Read for Deaf {
@@ -360,6 +361,7 @@ fn deaf() -> TlsLink<Deaf> {
         memory,
         room: usize::MAX,
         writes: 0,
+        waits: Vec::new(),
     };
     negotiate(&mut tls, &mut socket, &&FakeTimer::default(), || false).expect("négociation");
     while socket.memory.server.is_handshaking() {
@@ -415,7 +417,8 @@ fn a_server_that_does_not_read_is_still_read_and_written_to_once_per_pause() {
     assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
     assert_eq!(received(&mut link.socket.memory.server), b"");
     link.socket.room = usize::MAX;
-    for _ in 0..3 {
+    // Une écriture de 7 octets par lecture : sept pour ce qui reste de l'enregistrement.
+    for _ in 0..7 {
         assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
     }
     assert_eq!(received(&mut link.socket.memory.server), PENDING);
@@ -426,7 +429,12 @@ fn a_server_that_does_not_read_is_still_read_and_written_to_once_per_pause() {
     // La socket n'est plus tenue pour bloquée : ce qui attend part sans attendre de pause.
     link.tls.writer().write_all(PENDING).expect("clair");
     burst(&mut link.socket.memory, 1);
+    let writes = link.socket.writes;
     assert_eq!(link.read(&mut buffer).expect("clair"), "<event0/>".len());
+    assert_eq!(link.socket.writes, writes + 1);
+    for _ in 0..7 {
+        assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+    }
     assert_eq!(received(&mut link.socket.memory.server), PENDING);
 }
 
@@ -544,4 +552,128 @@ fn a_client_whose_server_does_not_read_still_receives_and_stops_promptly() {
     stopped
         .recv_timeout(Duration::from_secs(2))
         .expect("l'arrêt ne revient pas");
+}
+
+impl Socket for Memory {}
+
+impl Socket for Counting {}
+
+impl Socket for Broken {}
+
+impl Socket for Deaf {
+    fn wait_at_most(&mut self, wait: Duration) {
+        self.waits.push(wait);
+    }
+}
+
+impl Link for Slow {}
+
+/// Une socket qui reçoit mais ne peut plus écrire.
+struct ReadOnly(Memory);
+
+impl Read for ReadOnly {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Write for ReadOnly {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Socket for ReadOnly {}
+
+#[test]
+fn a_write_that_fails_right_after_a_read_gives_what_was_read_first() {
+    for length in [1, 64] {
+        let (mut tls, mut memory) = pair();
+        negotiate(&mut tls, &mut memory, &&FakeTimer::default(), || false).expect("négociation");
+        burst(&mut memory, 1);
+        tls.writer().write_all(PENDING).expect("clair");
+        let mut link = TlsLink::new(tls, ReadOnly(memory));
+        let mut buffer = vec![0_u8; length];
+        let mut clear = Vec::new();
+        let error = loop {
+            match link.read(&mut buffer) {
+                Ok(read) => clear.extend_from_slice(&buffer[..read]),
+                Err(error) => break error,
+            }
+            assert!(clear.len() <= 64, "lecture sans fin");
+        };
+        assert_eq!(clear, b"<event0/>");
+        assert_eq!(
+            failure(&error),
+            ClientFailure::Io(io::ErrorKind::BrokenPipe)
+        );
+    }
+}
+
+/// Une socket qui prend 7 octets à la fois : une seule écriture par lecture de la socket, donc
+/// au plus un délai d'écriture.
+#[test]
+fn each_read_of_the_socket_writes_it_once_at_most() {
+    let mut link = deaf();
+    let mut buffer = [0_u8; 64];
+    link.socket.room = usize::MAX;
+    burst(&mut link.socket.memory, 1);
+    assert_eq!(link.read(&mut buffer).expect("clair"), "<event0/>".len());
+    assert_eq!(link.socket.writes, 1);
+    for writes in 2..=4 {
+        assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+        assert_eq!(link.socket.writes, writes);
+    }
+}
+
+#[test]
+fn a_stalled_write_is_tried_again_after_one_second_without_a_read_pause() {
+    let mut link = deaf();
+    let mut buffer = [0_u8; 64];
+    let mut read_at = |link: &mut TlsLink<Deaf>, millis: u64| {
+        link.at(Duration::from_millis(millis));
+        burst(&mut link.socket.memory, 1);
+        assert_eq!(link.read(&mut buffer).expect("clair"), "<event0/>".len());
+        link.socket.writes
+    };
+    assert_eq!(read_at(&mut link, 5_000), 1);
+    assert_eq!(read_at(&mut link, 5_999), 1);
+    assert_eq!(read_at(&mut link, 6_000), 2);
+    assert_eq!(read_at(&mut link, 6_999), 2);
+    assert_eq!(read_at(&mut link, 7_000), 3);
+}
+
+#[test]
+fn an_event_queued_is_written_and_the_link_says_when_it_is_gone() {
+    let mut link = negotiated();
+    let mut buffer = [0_u8; 64];
+    assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+    assert!(link.is_idle());
+    link.queue(PENDING).expect("file");
+    assert!(!link.is_idle());
+    assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+    assert!(link.is_idle());
+    assert_eq!(received(&mut link.socket.server), PENDING);
+}
+
+/// Tant qu'il reste à écrire à une socket qui prend, la lecture n'attend presque pas.
+#[test]
+fn the_socket_is_waited_on_briefly_while_something_can_be_written() {
+    const BRIEF: Duration = Duration::from_millis(1);
+    const WAKE: Duration = Duration::from_millis(250);
+    let mut link = deaf();
+    let mut buffer = [0_u8; 64];
+    let mut wait = |link: &mut TlsLink<Deaf>| {
+        link.socket.waits.clear();
+        assert_eq!(kind(link.read(&mut buffer)), io::ErrorKind::WouldBlock);
+        link.socket.waits.clone()
+    };
+    link.socket.room = usize::MAX;
+    assert_eq!(wait(&mut link), [BRIEF]);
+    // Écrit à moitié, par morceaux de 7 : la socket ne prend pas tout, elle n'est plus pressée.
+    assert_eq!(wait(&mut link), [WAKE]);
 }
