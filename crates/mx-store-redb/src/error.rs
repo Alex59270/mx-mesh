@@ -9,9 +9,18 @@ use crate::{Arrival, SchemaVersion};
 pub enum RedbOpenError {
     #[error("journal déjà ouvert")]
     AlreadyOpen,
+    /// [`RedbStore::reset`](crate::RedbStore::reset) seul la rend : le journal s'ouvre.
+    #[error("journal sain : rien à remettre à zéro")]
+    NotDamaged,
+    /// Le fichier est là mais ne contient rien : un journal créé ici n'est jamais vide.
+    #[error("le journal est vide (0 octet)")]
+    Empty,
     /// `redb` ne reconnaît pas le contenu du fichier.
     #[error("le fichier n'est pas un fichier redb")]
     NotRedb,
+    /// Le fichier finit avant ce que `redb` y cherche.
+    #[error("le fichier du journal est tronqué")]
+    Truncated,
     #[error("accès au fichier impossible : {0}")]
     Io(std::io::ErrorKind),
     #[error("redb : {0}")]
@@ -48,12 +57,52 @@ pub enum RedbOpenError {
     Index(#[from] StoreError),
 }
 
+impl RedbOpenError {
+    /// Vrai pour un journal abîmé, le seul que [`RedbStore::reset`](crate::RedbStore::reset)
+    /// peut remettre à zéro : la remise à zéro peut encore échouer sur le disque. Faux quand le
+    /// journal n'est pas en cause : sain, déjà ouvert, accès refusé, autre théâtre, autre nœud,
+    /// version inconnue, ou fichier `redb` qui n'est pas un journal.
+    ///
+    /// Un journal dont l'en-tête est détruit ne se distingue pas d'un fichier étranger : les deux
+    /// rendent [`NotRedb`](Self::NotRedb), compté ici comme abîmé.
+    #[must_use]
+    pub fn is_damaged(&self) -> bool {
+        match self {
+            Self::Empty
+            | Self::NotRedb
+            | Self::Truncated
+            | Self::Metadata
+            | Self::Checksum { .. }
+            | Self::Decode { .. }
+            | Self::Verify { .. }
+            | Self::ArrivalExhausted
+            | Self::Index(_) => true,
+            // Ce journal n'est écrit qu'au format courant : une version ancienne est un dégât.
+            Self::Redb(error) => matches!(
+                **error,
+                redb::Error::Corrupted(_) | redb::Error::UpgradeRequired(_)
+            ),
+            Self::AlreadyOpen
+            | Self::NotDamaged
+            | Self::Io(_)
+            | Self::NotAJournal
+            | Self::UnsupportedSchema { .. }
+            | Self::OtherTheatre { .. }
+            | Self::OtherNode { .. } => false,
+        }
+    }
+}
+
 impl From<redb::Error> for RedbOpenError {
     fn from(error: redb::Error) -> Self {
         match error {
             redb::Error::DatabaseAlreadyOpen => Self::AlreadyOpen,
             // `redb` rapporte ainsi un fichier dont l'en-tête n'est pas le sien.
             redb::Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidData => Self::NotRedb,
+            // Une fin de fichier prématurée vient du contenu, pas de l'accès.
+            redb::Error::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
+                Self::Truncated
+            }
             redb::Error::Io(io) => Self::Io(io.kind()),
             other => Self::Redb(Box::new(other)),
         }

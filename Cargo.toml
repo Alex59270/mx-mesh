@@ -86,6 +86,12 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Comme chez l'hôte : avec ses assertions de débogage, `redb` parcourt tout le fichier à
+# l'ouverture, et les dégâts qu'un profil optimisé rencontre à la lecture ne sont pas éprouvés.
+[profile.dev.package.redb]
+debug-assertions = false
+opt-level = 2
+
 # Crates qui calculent dans les tests. `mx-engine` reste à 0 : ses tests mettent des minutes à
 # compiler en optimisé, à payer pour chaque mutant. Les assertions de débogage restent actives.
 [profile.dev.package.minicbor]

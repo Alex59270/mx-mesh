@@ -413,7 +413,8 @@ Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, 
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; le journal ne se lit pas ; une opération `_mx` signée par une clé de l'ancre
+est déclaré deux fois ; le journal ne se lit pas (un journal sur disque abîmé est refusé avant,
+par `RedbStore::open`, §10) ; une opération `_mx` signée par une clé de l'ancre
 est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
 droits d'une clé devenue clé d'administration (§7).
 
@@ -771,6 +772,47 @@ restent `enabled: false` par défaut).
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
   `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
   l'hôte au redémarrage.
+- **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
+  `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
+  théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal.
+  `is_damaged()` vrai désigne le seul cas que la remise à zéro accepte. Un fichier dont la marque
+  `redb` est détruite ne se distingue pas d'un fichier étranger : compté abîmé.
+  Un fichier présent mais de 0 octet est abîmé aussi (`RedbOpenError::Empty`) : ne créez pas
+  d'avance un fichier vide à la place du journal.
+  `open` ne remet jamais à zéro de lui-même.
+- **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
+  l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
+  de `theatre` à la signature valide, et un `ResetReport`. Elle juge le fichier comme `open` : un
+  journal abîmé est accepté, quel que soit le nœud ou le théâtre qu'on croit y lire ; un journal
+  sain est refusé (`RedbOpenError::NotDamaged`) sans être touché, comme un fichier sain qui n'est
+  pas à ce nœud. Ne l'appelez pas automatiquement après un échec d'`open`. Ne compilez pas avec
+  `panic = "abort"` : `redb` peut paniquer en lisant le fichier abîmé, et la remise à zéro retient
+  cette panique. Une panique retenue passe quand même par le crochet de panique de l'hôte : avec
+  le crochet par défaut, son message s'affiche sur `stderr`. Le support doit porter des liens
+  physiques : sur FAT ou exFAT, la remise à zéro échoue sans rien remplacer.
+- **Avertissement après une remise à zéro** : **à chaque démarrage**, lisez la trace avant de
+  donner le journal au nœud, transmettez-la à l'opérateur (**joindre un voisin avant d'écrire**),
+  puis confirmez. Rien n'est interdit ensuite, mais une révocation non reprise est oubliée jusqu'au
+  rattrapage (`docs/LIMITES.md` L-33). Tant que la confirmation n'est pas faite, l'avertissement
+  revient : il peut être vu deux fois, il n'est pas perdu. Une seconde remise à zéro avant la
+  confirmation remplace l'avertissement par le sien ; les deux anciens fichiers restent.
+
+  ```rust,ignore
+  let mut journal = RedbStore::open(path, theatre, node)?;
+  if let Some(report) = journal.pending_reset() {
+      operator.warn(&report.to_string())?; // votre canal vers l'opérateur
+      journal.acknowledge_reset()?;
+  }
+  let node = builder.store(journal).build()?;
+  ```
+
+- **Fichiers du journal** : `path`, `path.lock` (verrou) et, le temps d'une création ou d'une
+  remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
+  journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ». Une base `redb` sans
+  aucune table est remplie par `open` de la même façon.
+- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
+  0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
+  Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être (D-225).
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au

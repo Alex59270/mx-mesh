@@ -1,0 +1,271 @@
+//! Support de `redb` qui retient les écritures : rien ne touche le fichier tant que le journal
+//! n'est pas accepté. `redb` écrit dès l'ouverture (en-tête, réparation) et à la fermeture, y
+//! compris pour un fichier qu'il ou nous refusons ensuite.
+
+use std::fs::File;
+use std::ops::Bound;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use redb::backends::FileBackend;
+use redb::{BackendError, Builder, Database, StorageBackend};
+
+/// Écriture retenue, dans l'ordre où `redb` l'a demandée.
+#[derive(Debug)]
+enum Change {
+    Write(u64, Vec<u8>),
+    Resize(u64),
+    Sync,
+}
+
+#[derive(Debug)]
+struct Shared {
+    file: Box<dyn StorageBackend>,
+    /// `None` une fois le fichier accepté : les appels vont droit au fichier.
+    held: Mutex<Option<Vec<Change>>>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Gate(Arc<Shared>);
+
+fn end(offset: u64, length: usize) -> Result<u64, BackendError> {
+    u64::try_from(length)
+        .ok()
+        .and_then(|length| offset.checked_add(length))
+        .ok_or_else(|| BackendError::Io(std::io::ErrorKind::InvalidInput.into()))
+}
+
+/// Copie dans `out`, lu à `offset`, la part de `data`, écrit à `at`, qui le recouvre.
+fn overlay(out: &mut [u8], offset: u64, data: &[u8], at: u64) {
+    let into = usize::try_from(at.saturating_sub(offset)).unwrap_or(usize::MAX);
+    let from = usize::try_from(offset.saturating_sub(at)).unwrap_or(usize::MAX);
+    if let (Some(out), Some(data)) = (out.get_mut(into..), data.get(from..)) {
+        for (byte, written) in out.iter_mut().zip(data) {
+            *byte = *written;
+        }
+    }
+}
+
+impl Gate {
+    pub(crate) fn new(file: File) -> Self {
+        Self::over(Box::new(FileBackend::new(file)))
+    }
+
+    fn over(file: Box<dyn StorageBackend>) -> Self {
+        Self(Arc::new(Shared {
+            file,
+            held: Mutex::new(Some(Vec::new())),
+        }))
+    }
+
+    /// Base ouverte avec ce support, fichier vérifié en entier si `check`.
+    pub(crate) fn database(&self, check: bool) -> Result<Database, redb::Error> {
+        let mut builder = Builder::new();
+        builder.set_check_integrity_on_open(check);
+        Ok(builder.create_with_backend(self.clone())?)
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<Vec<Change>>> {
+        self.0.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Rejoue sur le fichier les écritures retenues, synchronisations comprises, puis laisse
+    /// passer les suivantes. Sur une erreur, les suivantes restent retenues.
+    pub(crate) fn release(&self) -> Result<(), BackendError> {
+        let mut held = self.held();
+        for change in held.iter().flatten() {
+            match change {
+                Change::Write(offset, data) => self.0.file.write(*offset, data)?,
+                Change::Resize(length) => self.0.file.set_len(*length)?,
+                Change::Sync => self.0.file.sync_data()?,
+            }
+        }
+        *held = None;
+        Ok(())
+    }
+}
+
+impl StorageBackend for Gate {
+    fn len(&self) -> Result<u64, BackendError> {
+        let held = self.held();
+        let mut length = self.0.file.len()?;
+        for change in held.iter().flatten() {
+            match change {
+                Change::Write(offset, data) => length = length.max(end(*offset, data.len())?),
+                Change::Resize(resized) => length = *resized,
+                Change::Sync => {}
+            }
+        }
+        Ok(length)
+    }
+
+    fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+        if self.held().is_none() {
+            return self.0.file.read(offset, out);
+        }
+        if end(offset, out.len())? > self.len()? {
+            return Err(BackendError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        }
+        out.fill(0);
+        let on_disk = self.0.file.len()?.saturating_sub(offset);
+        let on_disk = usize::try_from(on_disk).map_or(out.len(), |n| n.min(out.len()));
+        if let Some(part) = out.get_mut(..on_disk) {
+            self.0.file.read(offset, part)?;
+        }
+        for change in self.held().iter().flatten() {
+            match change {
+                Change::Write(at, data) => overlay(out, offset, data, *at),
+                Change::Resize(length) => {
+                    let kept = usize::try_from(length.saturating_sub(offset)).ok();
+                    if let Some(cut) = kept.and_then(|kept| out.get_mut(kept..)) {
+                        cut.fill(0);
+                    }
+                }
+                Change::Sync => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn set_len(&self, len: u64) -> Result<(), BackendError> {
+        match self.held().as_mut() {
+            Some(changes) => changes.push(Change::Resize(len)),
+            None => return self.0.file.set_len(len),
+        }
+        Ok(())
+    }
+
+    fn sync_data(&self) -> Result<(), BackendError> {
+        match self.held().as_mut() {
+            Some(changes) => changes.push(Change::Sync),
+            None => return self.0.file.sync_data(),
+        }
+        Ok(())
+    }
+
+    fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+        match self.held().as_mut() {
+            Some(changes) => changes.push(Change::Write(offset, data.to_vec())),
+            None => return self.0.file.write(offset, data),
+        }
+        Ok(())
+    }
+
+    fn close(&self) -> Result<(), BackendError> {
+        self.0.file.close()
+    }
+
+    fn try_lock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<bool, BackendError> {
+        self.0.file.try_lock_range(start, end)
+    }
+
+    fn try_lock_shared_range(
+        &self,
+        start: Bound<u64>,
+        end: Bound<u64>,
+    ) -> Result<bool, BackendError> {
+        self.0.file.try_lock_shared_range(start, end)
+    }
+
+    fn lock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), BackendError> {
+        self.0.file.lock_range(start, end)
+    }
+
+    fn lock_shared_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), BackendError> {
+        self.0.file.lock_shared_range(start, end)
+    }
+
+    fn unlock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), BackendError> {
+        self.0.file.unlock_range(start, end)
+    }
+
+    fn query_lock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<bool, BackendError> {
+        self.0.file.query_lock_range(start, end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use redb::backends::InMemoryBackend;
+
+    use super::*;
+
+    /// Support qui compte les synchronisations reçues.
+    #[derive(Debug)]
+    struct Counting {
+        inner: InMemoryBackend,
+        syncs: Arc<AtomicUsize>,
+    }
+
+    impl StorageBackend for Counting {
+        fn len(&self) -> Result<u64, BackendError> {
+            self.inner.len()
+        }
+        fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+            self.inner.read(offset, out)
+        }
+        fn set_len(&self, len: u64) -> Result<(), BackendError> {
+            self.inner.set_len(len)
+        }
+        fn sync_data(&self) -> Result<(), BackendError> {
+            self.syncs.fetch_add(1, Ordering::Relaxed);
+            self.inner.sync_data()
+        }
+        fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+            self.inner.write(offset, data)
+        }
+    }
+
+    #[test]
+    fn every_held_sync_is_replayed_at_release() {
+        let syncs = Arc::new(AtomicUsize::new(0));
+        let gate = Gate::over(Box::new(Counting {
+            inner: InMemoryBackend::new(),
+            syncs: syncs.clone(),
+        }));
+        gate.set_len(1).expect("taille");
+        gate.sync_data().expect("synchronisation");
+        gate.write(0, &[1]).expect("écriture");
+        gate.sync_data().expect("synchronisation");
+        assert_eq!(syncs.load(Ordering::Relaxed), 0);
+        gate.release().expect("rejeu");
+        assert_eq!(syncs.load(Ordering::Relaxed), 2);
+    }
+
+    fn read(gate: &Gate, offset: u64, length: usize) -> Result<Vec<u8>, BackendError> {
+        let mut out = vec![0xEE; length];
+        gate.read(offset, &mut out)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn writes_are_seen_at_once_and_reach_the_file_only_once_released() {
+        let path = std::env::temp_dir().join(format!("mx-gate-{}", std::process::id()));
+        std::fs::write(&path, [1, 2, 3, 4, 5, 6]).expect("fichier");
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("fichier");
+        let gate = Gate::new(file);
+
+        gate.write(1, &[9, 9]).expect("écriture");
+        gate.set_len(2).expect("taille");
+        assert_eq!(gate.len().expect("taille"), 2);
+        gate.set_len(5).expect("taille");
+        gate.write(4, &[7, 8]).expect("écriture");
+        gate.sync_data().expect("synchronisation");
+        assert_eq!(gate.len().expect("taille"), 6);
+        assert_eq!(read(&gate, 0, 6).expect("lecture"), [1, 9, 0, 0, 7, 8]);
+        assert_eq!(read(&gate, 2, 3).expect("lecture"), [0, 0, 7]);
+        assert!(read(&gate, 5, 2).is_err());
+        assert_eq!(std::fs::read(&path).expect("lecture"), [1, 2, 3, 4, 5, 6]);
+
+        gate.release().expect("rejeu");
+        assert_eq!(std::fs::read(&path).expect("lecture"), [1, 9, 0, 0, 7, 8]);
+        gate.write(0, &[5]).expect("écriture");
+        assert_eq!(std::fs::read(&path).expect("lecture"), [5, 9, 0, 0, 7, 8]);
+        std::fs::remove_file(path).expect("retrait");
+    }
+}

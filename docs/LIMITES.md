@@ -858,7 +858,13 @@ est profond, si elle dépasse le quota ou si elle vise une clé d'administration
 illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Conséquence.** Le nœud
 accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
-de joindre un voisin. **Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
+de joindre un voisin, et cet avertissement survit à une coupure jusqu'à sa confirmation par
+l'hôte. **Livré pour le second cas** (`#543`) : `RedbStore::reset`. Il ne reprend
+aucune opération si `redb` n'ouvre pas le fichier, et manque celles situées entre la première et la
+dernière page illisible. Un journal **supprimé** repart encore de zéro sans erreur ni
+avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que
+`open` remplit ; un journal de 0 octet est refusé comme abîmé.
+**Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
 
 ---
 

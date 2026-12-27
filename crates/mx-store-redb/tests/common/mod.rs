@@ -17,10 +17,13 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     pub(crate) fn new() -> Self {
+        Self::under(Path::new(env!("CARGO_TARGET_TMPDIR")))
+    }
+
+    pub(crate) fn under(root: &Path) -> Self {
         static DIRECTORIES: AtomicUsize = AtomicUsize::new(0);
         let number = DIRECTORIES.fetch_add(1, Ordering::Relaxed);
-        let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("journal-{}-{number}", std::process::id()));
+        let directory = root.join(format!("mx-journal-{}-{number}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("dossier");
         Self {
             directory,
