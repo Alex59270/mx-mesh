@@ -5,6 +5,16 @@ use core::ops::Bound;
 use mx_core::{DataClass, EntityName, Hlc, OpId, ParentPrefix, PublicKey, VerifiedOp};
 use mx_ports::{Inserted, Store, StoreError, SyncKey};
 
+#[cfg(feature = "detail")]
+static REBUILDS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Appels à `entity_ops` depuis la dernière lecture, puis remise à zéro. Pendant un recalcul, le
+/// moteur en fait un par entité reconstruite.
+#[cfg(feature = "detail")]
+pub(crate) fn take_rebuilds() -> usize {
+    REBUILDS.swap(0, core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Store en mémoire `no_std + alloc` fondé sur `BTreeMap`/`BTreeSet`.
 ///
 /// Implémente nativement [`Store::ops_by_prefix`], [`Store::entity_ops`],
@@ -155,6 +165,8 @@ impl Store for BTreeStore {
     }
 
     fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        #[cfg(feature = "detail")]
+        REBUILDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         match entity.class() {
             DataClass::State => Ok(self
                 .state_ops

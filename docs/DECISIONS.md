@@ -2687,7 +2687,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
 
-- **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9)
+- **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9) ;
+  complétée par D-211
 - **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
   XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
   bidirectionnelle, mais le plugin natif mx ↔ HYDRIS reste à vérifier selon D-061 et Q-2b.
@@ -5313,3 +5314,36 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : plus proche de l'inondation que du routage par prochain saut des messages
   directs (Meshtastic 2.6) : l'occupation est sans doute surestimée. Rien ne dit que mx tient S2 en
   LongFast.
+
+## D-211 : reprise de la dernière heure CoT après un redémarrage : relue dans l'observation mx
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#181`) ; complète D-125
+- **Contexte** : D-125 refuse un événement CoT dont `time` est antérieur ou égal au dernier connu
+  pour le même UID, mais seulement pendant la vie du processus. Il restait à choisir d'où vient
+  cette référence après un redémarrage.
+- **Décision** :
+  - après un redémarrage, la référence d'un UID est le `time` CoT contenu dans l'observation mx de
+    l'entité, y compris quand un voisin renvoie cette observation. Aucun fichier de plus ;
+  - entité inconnue (aucune observation) : le premier événement non expiré est accepté et devient la
+    référence ;
+  - état perdu ou corrompu : même règle que l'entité inconnue.
+- **Alternatives écartées** : un fichier dédié (une écriture à chaque mise à jour, une corruption de
+  plus à gérer) ; la remise à zéro (un événement ancien non expiré peut remplacer une position plus
+  récente).
+- **Conséquences** :
+  - si l'entité est inconnue ou l'état perdu, une position ancienne mais non expirée peut passer
+    un court moment : jusqu'à un événement plus récent, au plus tard jusqu'à son expiration.
+    Écrite avec un HLC plus récent (si l'horloge du nœud n'a pas reculé), elle l'emporte d'ici là
+    aussi chez les voisins ;
+  - après un redémarrage, le refus ne porte que sur le `time` de l'observation présente, qui peut
+    être antérieur au dernier accepté avant l'arrêt ;
+  - le contenu de l'observation garde le `time` CoT : le HLC de l'opération ne le remplace pas ;
+  - test de redémarrage à porter par `#182`, avec un événement de `time` T accepté avant l'arrêt et
+    des événements non expirés, sauf mention contraire :
+    1. redémarrage avec l'état conservé : `time` antérieur ou égal à T refusé, postérieur accepté ;
+    2. état perdu, puis observation renvoyée par un voisin avant tout événement CoT : même
+       résultat ;
+    3. état perdu, sans voisin : un événement expiré est refusé, le premier non expiré est accepté
+       même s'il est antérieur à T, puis un événement antérieur ou égal à celui-ci est refusé ;
+    4. contenu CoT de l'observation illisible : même résultat que le cas 3, sans panique. Un magasin
+       illisible, une fois remplacé par un magasin vide, relève des cas 2 et 3.
