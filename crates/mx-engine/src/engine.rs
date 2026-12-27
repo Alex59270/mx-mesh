@@ -2957,7 +2957,9 @@ impl<
                 &entity,
             )?);
         }
-        let merged_op = merging.then(|| verified.clone());
+        // Fusion et relais prennent cette copie : relire le journal après l'insertion pourrait
+        // échouer et jeter la sortie, alors qu'une nouvelle réception ne publierait plus rien.
+        let copy = verified.clone();
         let custody_meta = (verified.op().class() == DataClass::State).then(|| {
             let encoded_len = verified.to_envelope().encode().len();
             op_meta(&verified, encoded_len)
@@ -3002,17 +3004,14 @@ impl<
         self.apply_registry(registry, actions)?;
         match inserted {
             Inserted::AlreadyPresent => {
-                let Some(op) = merged_op else {
-                    return Ok(Ingestion::AlreadyPresent(id));
-                };
-                if !self.outranked_only_by_revoked_obs(&op)? {
+                if !merging || !self.outranked_only_by_revoked_obs(&copy)? {
                     return Ok(Ingestion::AlreadyPresent(id));
                 }
-                let update = self
-                    .merged
-                    .fold(&self.store, &entity, core::slice::from_ref(&op))?;
+                let update =
+                    self.merged
+                        .fold(&self.store, &entity, core::slice::from_ref(&copy))?;
                 if update.is_some() {
-                    self.merged.keep_unstored(op);
+                    self.merged.keep_unstored(copy);
                 }
                 actions.extend(update.map(Action::Publish));
                 Ok(Ingestion::AppliedNotStored(id))
@@ -3026,8 +3025,10 @@ impl<
                 if class == DataClass::Obs {
                     self.merged.clear_unstored(&entity);
                 }
-                if let Some(op) = merged_op {
-                    let update = self.merged.fold(&self.store, &entity, &[op])?;
+                if merging {
+                    let update =
+                        self.merged
+                            .fold(&self.store, &entity, core::slice::from_ref(&copy))?;
                     actions.extend(update.map(Action::Publish));
                 }
                 if is_registry {
@@ -3035,9 +3036,7 @@ impl<
                 }
                 let urgent = priority == Priority::Flash && !self.flash_relays.is_empty();
                 if is_registry || urgent {
-                    if let Some(op) = self.store.get(&id)? {
-                        self.relay(&op, origin);
-                    }
+                    self.relay(&copy, origin);
                 }
                 Ok(Ingestion::Inserted(id))
             }

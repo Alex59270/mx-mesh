@@ -1,17 +1,20 @@
 //! Relais à la réception d'une opération `Flash` ordinaire, réglé lien par lien.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use mx_core::{Hlc, NodeId, Operation, Priority, UnixMillis};
 use mx_crypto::{op_id, Ed25519Signer};
 use mx_engine::{
-    decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBody,
-    FrameBudget, Ingestion, LinkId, Output,
+    decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event,
+    FrameBody, FrameBudget, Ingestion, LinkId, Output,
 };
-use mx_ports::{AllowAll, Frame, Signer};
+use mx_ports::{AllowAll, Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, name, open_link, read_sent_all, registry_enrolling, revocation_op, sealed, set, signer,
-    Observer, ADMIN_SEED, REFERENCE_HLC,
+    acl_grant_op, host, name, open_link, read_sent_all, registry_enrolling, revocation_op, sealed,
+    set, signer, FlakyStore, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -26,6 +29,13 @@ const STATE: &str = "/t1/c42/state/alert/1";
 const OBS: &str = "/t1/c42/obs/alert/1";
 
 fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
+    engine_on(MemStore::new(), configure)
+}
+
+fn engine_on<S: Store>(
+    store: S,
+    configure: impl FnOnce(&mut EngineConfig),
+) -> Engine<S, Ed25519Signer, AllowAll> {
     let mut config = EngineConfig::default();
     config.frame_budget = FrameBudget(400);
     config.reconcile = false;
@@ -33,7 +43,7 @@ fn engine_with(configure: impl FnOnce(&mut EngineConfig)) -> TestEngine {
     config.link_credit_frames = None;
     configure(&mut config);
     Engine::with_access(
-        MemStore::new(),
+        store,
         signer(NODE_SEED),
         registry_enrolling(&[signer(AUTHOR_SEED).public_key()]),
         config,
@@ -68,26 +78,37 @@ fn flash() -> Operation {
 }
 
 fn receive(engine: &mut TestEngine, from: LinkId, op: &Operation) -> Output {
-    let frame = encode_envelope_frame(&sealed(op, AUTHOR_SEED), 400).expect("tient");
-    engine
-        .handle(Event::FrameReceived {
-            from,
-            peer: NodeId([0; 32]),
-            frame,
-            now: host(NOW),
-        })
-        .expect("réception")
+    try_receive(engine, from, op, AUTHOR_SEED).expect("réception")
+}
+
+fn try_receive<S: Store>(
+    engine: &mut Engine<S, Ed25519Signer, AllowAll>,
+    from: LinkId,
+    op: &Operation,
+    seed: [u8; 32],
+) -> Result<Output, EngineError> {
+    let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+    engine.handle(Event::FrameReceived {
+        from,
+        peer: NodeId([0; 32]),
+        frame,
+        now: host(NOW),
+    })
 }
 
 /// Liens sur lesquels `output` porte l'opération `op`.
 fn carried_to(engine: &TestEngine, output: &Output, op: &Operation) -> Vec<LinkId> {
+    carried_from(engine.store(), output, op)
+}
+
+fn carried_from(store: &MemStore, output: &Output, op: &Operation) -> Vec<LinkId> {
     let observer = Observer {
         keys: vec![
             signer(ADMIN_SEED).public_key(),
             signer(AUTHOR_SEED).public_key(),
         ],
         names: vec![name(STATE), name(OBS)],
-        store: engine.store(),
+        store,
     };
     output
         .actions
@@ -353,4 +374,144 @@ fn a_flash_operation_admitted_after_waiting_for_its_parent_is_relayed() {
         "le lien d'origine de l'enfant est OTHER"
     );
     assert!(carried_to(&engine, &output, &parent).is_empty());
+}
+
+type FlakyEngine = Engine<FlakyStore, Ed25519Signer, AllowAll>;
+
+/// Trois liens ouverts sur un journal qu'on peut mettre en panne, `OTHER` relayant `Flash`.
+fn flaky() -> (FlakyEngine, Rc<Cell<bool>>, Rc<Cell<bool>>) {
+    let fail_insert = Rc::new(Cell::new(false));
+    let store = FlakyStore::new(Rc::clone(&fail_insert));
+    let fail_get = Rc::clone(&store.fail_get);
+    let mut engine = engine_on(store, |_| {});
+    for link in [FROM, OTHER, THIRD] {
+        open_link(&mut engine, link);
+    }
+    engine.set_link_flash_relay(OTHER, true);
+    (engine, fail_insert, fail_get)
+}
+
+fn published(output: &Output) -> usize {
+    output
+        .actions
+        .iter()
+        .filter(|action| matches!(action, Action::Publish(_)))
+        .count()
+}
+
+fn stored_in(engine: &FlakyEngine, op: &Operation) -> bool {
+    engine
+        .store()
+        .inner()
+        .get(&op_id(op))
+        .expect("lecture")
+        .is_some()
+}
+
+#[test]
+fn a_failing_read_after_the_insertion_loses_neither_the_update_nor_the_relay() {
+    let (mut engine, _, fail_get) = flaky();
+    let op = written(OBS, Priority::Flash, REFERENCE_HLC);
+
+    fail_get.set(true);
+    let first = try_receive(&mut engine, FROM, &op, AUTHOR_SEED).map(|output| {
+        (
+            inserted(&output),
+            published(&output),
+            carried_from(engine.store().inner(), &output, &op),
+        )
+    });
+    let stored = stored_in(&engine, &op);
+    fail_get.set(false);
+    let again = try_receive(&mut engine, THIRD, &op, AUTHOR_SEED).expect("réception");
+    let again = (
+        matches!(again.ingestions.as_slice(), [Ingestion::AlreadyPresent(_)]),
+        published(&again),
+    );
+
+    assert_eq!(
+        (format!("{first:?}"), stored, again),
+        (
+            format!("{:?}", Ok::<_, EngineError>((true, 1, vec![OTHER]))),
+            true,
+            (true, 0)
+        )
+    );
+}
+
+#[test]
+fn a_failing_read_does_not_stop_the_relay_of_a_registry_operation() {
+    let (mut engine, _, fail_get) = flaky();
+    // Sous `AllowAll`, un octroi n'entraîne aucun recalcul : seul le relais aurait à relire.
+    let op = acl_grant_op(&signer(AUTHOR_SEED).public_key(), "c42/obs", REFERENCE_HLC);
+
+    fail_get.set(true);
+    let output = try_receive(&mut engine, FROM, &op, ADMIN_SEED).expect("réception");
+
+    assert!(inserted(&output));
+    assert_eq!(
+        carried_from(engine.store().inner(), &output, &op),
+        [OTHER, THIRD]
+    );
+}
+
+#[test]
+fn a_failing_insertion_is_an_error_and_the_next_reception_publishes_and_relays() {
+    let (mut engine, fail_insert, _) = flaky();
+    let op = written(OBS, Priority::Flash, REFERENCE_HLC);
+
+    fail_insert.set(true);
+    let failed = try_receive(&mut engine, FROM, &op, AUTHOR_SEED);
+    assert!(matches!(failed, Err(EngineError::Store(_))), "{failed:?}");
+    assert!(!stored_in(&engine, &op));
+    fail_insert.set(false);
+    let output = try_receive(&mut engine, THIRD, &op, AUTHOR_SEED).expect("réception");
+
+    assert!(inserted(&output));
+    assert_eq!(published(&output), 1);
+    assert_eq!(
+        carried_from(engine.store().inner(), &output, &op),
+        [OTHER],
+        "rien de la réception en échec ne reste en file"
+    );
+}
+
+/// Limite connue : la lecture échoue après la mise en file, donc le relais part plus tard alors
+/// que le `Publish` est perdu. Une correction doit changer ce test sciemment.
+#[test]
+fn known_limit_a_read_failing_after_the_queueing_loses_the_publish_but_still_relays() {
+    let (mut engine, _, fail_get) = flaky();
+    let waiting = Operation::new(
+        name(STATE),
+        vec![op_id(&written(STATE, Priority::Routine, REFERENCE_HLC))],
+        Hlc::from_raw(REFERENCE_HLC + 1),
+        signer(AUTHOR_SEED).public_key(),
+        Priority::Routine,
+        set(b"eteint"),
+    )
+    .expect("un parent");
+    let parked = try_receive(&mut engine, THIRD, &waiting, AUTHOR_SEED).expect("réception");
+    assert!(matches!(
+        parked.ingestions.as_slice(),
+        [Ingestion::AwaitingParents { .. }]
+    ));
+    let op = written(OBS, Priority::Flash, REFERENCE_HLC);
+
+    fail_get.set(true);
+    let failed = try_receive(&mut engine, FROM, &op, AUTHOR_SEED);
+    assert!(matches!(failed, Err(EngineError::Store(_))), "{failed:?}");
+    assert!(stored_in(&engine, &op));
+    fail_get.set(false);
+
+    let again = try_receive(&mut engine, THIRD, &op, AUTHOR_SEED).expect("réception");
+    assert!(matches!(
+        again.ingestions.as_slice(),
+        [Ingestion::AlreadyPresent(_)]
+    ));
+    assert_eq!(published(&again), 0);
+    assert!(carried_from(engine.store().inner(), &again, &op).is_empty());
+
+    let ticked = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
+    assert_eq!(published(&ticked), 0);
+    assert_eq!(carried_from(engine.store().inner(), &ticked, &op), [OTHER]);
 }

@@ -358,12 +358,14 @@ pub(crate) fn stored<S: Store>(store: &S) -> usize {
     store.sync_keys(None, usize::MAX).expect("lecture").len()
 }
 
-/// `MemStore` dont l'insertion échoue tant que `fail` vaut vrai.
+/// `MemStore` dont l'insertion échoue tant que `fail` vaut vrai, la lecture d'une opération tant que
+/// `fail_get` vaut vrai.
 #[derive(Debug)]
 pub(crate) struct FlakyStore {
     inner: MemStore,
     pub(crate) fail: Rc<Cell<bool>>,
     pub(crate) fail_scan: Rc<Cell<bool>>,
+    pub(crate) fail_get: Rc<Cell<bool>>,
 }
 
 impl FlakyStore {
@@ -372,7 +374,13 @@ impl FlakyStore {
             inner: MemStore::new(),
             fail,
             fail_scan: Rc::new(Cell::new(false)),
+            fail_get: Rc::new(Cell::new(false)),
         }
+    }
+
+    /// Le journal, lisible même quand la lecture est en échec.
+    pub(crate) fn inner(&self) -> &MemStore {
+        &self.inner
     }
 }
 
@@ -385,6 +393,9 @@ impl Store for FlakyStore {
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        if self.fail_get.get() {
+            return Err(StoreError::Corrupted);
+        }
         self.inner.get(id)
     }
 
