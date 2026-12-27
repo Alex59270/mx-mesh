@@ -125,7 +125,9 @@ pour `Routine` (D-013).
 ### 3.5 Identité et confiance
 
 - Une paire Ed25519 par nœud ; `NodeId` = clé publique (32 octets).
-- Rien n'est stocké ni relayé sans vérification de signature.
+- Une opération reçue n'est ni stockée ni relayée avant vérification de sa signature ; une
+  écriture locale est signée par le nœud. À la relecture de son journal, `mx-store-redb` ne
+  revérifie que les signatures `_mx` (D-217).
 - **Registre de clés** (`mx-registry`, tranches 1 et 2, D-026 à D-029, D-074, D-085, D-098) :
   - l'**ancre de confiance** est une liste de clés d'administration fixée par la
     configuration ; chacune suffit seule pour enrôler ou révoquer (D-027) ; une clé
@@ -365,8 +367,9 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 
 Écarts par rapport à l'esquisse de la version précédente de ce document (P-6) :
 
-- `Store` reçoit et rend des `VerifiedOp` : le type porte l'invariant « rien n'est stocké
-  sans vérification ». `sync_keys` remplace « itération ordonnée pour la réconciliation ».
+- `Store` reçoit et rend des `VerifiedOp` : le type porte l'engagement « signature vérifiée à la
+  réception ou produite par le nœud » (§3.5). `sync_keys` remplace « itération ordonnée pour la
+  réconciliation ».
 - `Scheduler::promote` rend explicite l'héritage de priorité de D-013 ; une instance par
   lien.
 - `CustodyPolicy` prend `now: Millis`, du temps local monotone, et non un `Hlc` : une
