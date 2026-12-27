@@ -329,6 +329,24 @@ fn another_redb_database_is_refused() {
 }
 
 #[test]
+fn a_table_of_an_unexpected_type_is_reported_as_a_redb_error() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let database = Database::create(&path).expect("redb");
+    let write = database.begin_write().expect("écriture");
+    write
+        .open_table(TableDefinition::<u64, u64>::new("mx_metadata"))
+        .expect("table");
+    write.commit().expect("validation");
+    drop(database);
+    let refused = try_open(&path);
+    assert!(
+        matches!(refused, Err(RedbOpenError::Redb(_))),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_path_that_cannot_be_opened_reports_the_io_error() {
     let scratch = Scratch::new();
     let refused = try_open(&scratch.path().join("absent"));

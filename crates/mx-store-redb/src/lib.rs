@@ -191,7 +191,7 @@ fn backend(error: impl std::fmt::Display) -> StoreError {
     StoreError::Backend(error.to_string())
 }
 
-// Une méthode à défaut oubliée ici répondrait juste, mais en parcourant tout le journal.
+// Une méthode à défaut oubliée ici répondrait juste, mais par le parcours générique du port.
 #[deny(clippy::missing_trait_methods)]
 impl Store for RedbStore {
     /// Une opération rendue [`Inserted::New`] est durable. Sur une erreur, la mémoire est

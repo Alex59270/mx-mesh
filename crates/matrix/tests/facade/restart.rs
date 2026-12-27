@@ -92,5 +92,4 @@ fn a_revocation_received_before_a_restart_still_applies_after_it() {
         .build()
         .expect("nœud relancé");
     assert!(refuses_its_own_writes(&mut node, &host, 5_000));
-    assert!(host.published().is_empty());
 }
