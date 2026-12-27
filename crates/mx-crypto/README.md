@@ -4,7 +4,7 @@ Primitives cryptographiques pures du cœur de **mx** : hachage séparé par doma
 
 ## Place dans l'hexagone
 
-`mx-crypto` est une bibliothèque pure, sans entrées-sorties ni aléa système. Elle implémente le port `Signer` de `mx-ports` et c'est le seul code de production qui construit une `VerifiedOp`, seul type admis dans le `Store`.
+`mx-crypto` est une bibliothèque pure, sans entrées-sorties ni aléa système. Elle implémente le port `Signer` de `mx-ports` et construit les `VerifiedOp`, seul type admis dans le `Store` : après vérification d'une enveloppe reçue, ou en scellant une écriture locale. Le seul autre code de production qui en construit est `mx-store-redb`, à la relecture de son journal.
 
 ## Où est quoi
 

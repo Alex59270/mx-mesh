@@ -1,0 +1,416 @@
+//! La boucle du fil, avec un connecteur en clair et une horloge factice : rien n'attend.
+
+use std::cell::Cell;
+use std::io::{self, Cursor, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use mx_core::UnixMillis;
+use mx_store_mem::MemStore;
+
+use super::*;
+use crate::{CotAdapter, CotLimits, EntityArea};
+
+/// Horloge que seuls les sommeils avancent.
+#[derive(Default)]
+struct FakeTimer(Cell<Duration>);
+
+impl Timer for FakeTimer {
+    fn now(&self) -> Duration {
+        self.0.get()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        assert!(duration <= Duration::from_millis(250), "{duration:?}");
+        assert!(!duration.is_zero());
+        self.0.set(self.0.get() + duration);
+    }
+}
+
+fn input() -> CotInput {
+    let area = EntityArea::new("t1", "c42").expect("espace");
+    CotAdapter::new(
+        area,
+        || UnixMillis(0),
+        CotLimits::default(),
+        &MemStore::new(),
+    )
+    .expect("adaptateur")
+    .input()
+}
+
+const EVENT: &[u8] = b"<event version=\"2.0\" uid=\"a\" type=\"a-f\" \
+    time=\"2023-11-14T22:13:20Z\" stale=\"2023-11-14T23:13:20Z\">\
+    <point lat=\"45\" lon=\"5\"/></event>";
+
+/// Un délai de silence qu'aucun de ces tests n'atteint.
+const FAR: Duration = Duration::from_secs(3_600);
+
+/// Ce que donne un essai, en clair : ce chemin n'existe que dans les tests.
+enum Attempt {
+    Absent,
+    Sends(Vec<u8>),
+}
+
+/// Joue `attempts` puis arrête. Rend les secondes attendues avant chaque essai après le premier,
+/// et l'état final.
+fn play(attempts: Vec<Attempt>) -> (Vec<u64>, ClientStatus) {
+    let shared = Shared::default();
+    let timer = FakeTimer::default();
+    let mut starts = Vec::new();
+    let mut attempts = attempts.into_iter();
+    let connector = |shared: &Shared| {
+        starts.push(timer.now());
+        let attempt = attempts.next().expect("un essai de trop");
+        if attempts.len() == 0 {
+            shared.stop.store(true, Ordering::SeqCst);
+        }
+        match attempt {
+            Attempt::Absent => Err(ClientFailure::Connect(io::ErrorKind::ConnectionRefused)),
+            Attempt::Sends(bytes) => Ok(Cursor::new(bytes)),
+        }
+    };
+    let connection = ConnectionId::new("tak").expect("connexion");
+    run(&shared, connector, &connection, &input(), &timer, FAR);
+    let waits = starts
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).as_secs())
+        .collect();
+    let status = *shared.status();
+    (waits, status)
+}
+
+#[test]
+fn an_absent_server_is_tried_again_after_a_growing_and_capped_delay() {
+    let (waits, status) = play((0..10).map(|_| Attempt::Absent).collect());
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+    // Le dernier essai, interrompu par l'arrêt, n'est pas compté.
+    assert_eq!(status.failures, 9);
+    assert_eq!(
+        status.last_failure,
+        Some(ClientFailure::Connect(io::ErrorKind::ConnectionRefused))
+    );
+    assert_eq!(status.state, ConnectionState::Connecting);
+}
+
+#[test]
+fn only_a_valid_event_brings_the_delay_back_to_1_s() {
+    let (waits, status) = play(vec![
+        Attempt::Absent,
+        Attempt::Absent,
+        // Le serveur accepte puis coupe.
+        Attempt::Sends(Vec::new()),
+        // Un événement refusé ne prouve rien.
+        Attempt::Sends(b"<event/>".to_vec()),
+        Attempt::Sends(EVENT.to_vec()),
+        Attempt::Absent,
+        Attempt::Absent,
+    ]);
+    assert_eq!(waits, [1, 2, 4, 8, 1, 2]);
+    assert_eq!(
+        (status.connections, status.events, status.rejected_events),
+        (3, 1, 1)
+    );
+}
+
+#[test]
+fn what_was_received_on_the_current_connection_starts_again_at_each_one() {
+    // Un message de service prouve autant que la réception est ouverte.
+    let service = String::from_utf8_lossy(EVENT).replace("a-f", "t-x-c-t");
+    for (mut attempts, since) in [
+        (vec![Attempt::Sends(Vec::new())], 0),
+        // Un événement refusé à la lecture n'y compte pas.
+        (vec![Attempt::Sends(b"<event/>".to_vec())], 0),
+        (vec![Attempt::Sends(EVENT.repeat(2))], 2),
+        (vec![Attempt::Sends(service.into_bytes())], 1),
+        (
+            vec![Attempt::Sends(EVENT.to_vec()), Attempt::Sends(Vec::new())],
+            0,
+        ),
+        // Un essai raté n'est pas une connexion : la dernière garde son compte.
+        (vec![Attempt::Sends(EVENT.to_vec()), Attempt::Absent], 1),
+    ] {
+        // Le dernier essai demande l'arrêt : il n'est pas lu.
+        attempts.push(Attempt::Absent);
+        let (_, status) = play(attempts);
+        assert_eq!(status.events_since_connected, since);
+    }
+}
+
+/// Une lecture qui échoue une fois de `kind`, puis la suite.
+struct Faulty(Option<io::ErrorKind>, Cursor<&'static [u8]>);
+
+impl Read for Faulty {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self.0.take() {
+            Some(kind) => Err(kind.into()),
+            None => self.1.read(buffer),
+        }
+    }
+}
+
+#[test]
+fn a_read_pause_keeps_the_connection_and_a_read_error_ends_it() {
+    for (kind, events, failure) in [
+        (io::ErrorKind::WouldBlock, 1, ClientFailure::Closed),
+        (io::ErrorKind::TimedOut, 1, ClientFailure::Closed),
+        (io::ErrorKind::Interrupted, 1, ClientFailure::Closed),
+        (io::ErrorKind::UnexpectedEof, 0, ClientFailure::Closed),
+        (
+            io::ErrorKind::ConnectionReset,
+            0,
+            ClientFailure::Io(io::ErrorKind::ConnectionReset),
+        ),
+    ] {
+        let shared = Shared::default();
+        let connection = ConnectionId::new("tak").expect("connexion");
+        let link = Faulty(Some(kind), Cursor::new(EVENT));
+        assert_eq!(
+            read(
+                &shared,
+                link,
+                &connection,
+                &input(),
+                &mut Backoff::new(),
+                &FakeTimer::default(),
+                FAR
+            ),
+            Some(failure),
+            "{kind:?}"
+        );
+        assert_eq!(shared.status().events, events, "{kind:?}");
+    }
+}
+
+/// Au-delà, le test échoue.
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// Horloge arrêtée qui dort vraiment : une attente n'y finit que par l'arrêt.
+struct FrozenTimer;
+
+impl Timer for FrozenTimer {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn sleep(&self, duration: Duration) {
+        thread::sleep(duration);
+    }
+}
+
+fn wait_until(done: impl Fn() -> bool) {
+    let deadline = Instant::now() + LIMIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "état jamais atteint");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn client(
+    connector: impl FnMut(&Shared) -> Result<Cursor<Vec<u8>>, ClientFailure> + Send + 'static,
+) -> CotClient {
+    let connection = ConnectionId::new("tak").expect("connexion");
+    CotClient::spawn(connector, connection, input(), FrozenTimer, FAR).expect("fil")
+}
+
+/// Le fil possède le connecteur : `alive` n'est rendu que quand il est fini.
+fn assert_stops_and_ends(client: CotClient, alive: &Arc<()>) {
+    let (done, stopped) = mpsc::channel();
+    let started = Instant::now();
+    // Dans un fil à part : un arrêt cassé fait échouer le test au lieu de le figer.
+    thread::spawn(move || {
+        drop(client);
+        let _ = done.send(());
+    });
+    stopped.recv_timeout(LIMIT).expect("l'arrêt ne revient pas");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(Arc::strong_count(alive), 1, "le fil tourne encore");
+}
+
+#[test]
+fn a_stop_during_a_connection_attempt_does_not_wait_for_it() {
+    let alive = Arc::new(());
+    let held = Arc::clone(&alive);
+    let started = Arc::new(AtomicBool::new(false));
+    let entered = Arc::clone(&started);
+    let (release, blocked) = mpsc::channel::<()>();
+    let mut blocked = Some(blocked);
+    let client = client(move |shared| {
+        let _held = &held;
+        let entered = Arc::clone(&entered);
+        let blocked = blocked.take().expect("un seul essai");
+        interruptible(shared, move || {
+            entered.store(true, Ordering::SeqCst);
+            // Une connexion qui ne répond pas, bornée pour le test.
+            let _ = blocked.recv_timeout(LIMIT);
+            Err::<Cursor<Vec<u8>>, _>(io::ErrorKind::TimedOut.into())
+        })
+        .map_err(|error| ClientFailure::Connect(error.kind()))
+    });
+    wait_until(|| started.load(Ordering::SeqCst));
+    assert_stops_and_ends(client, &alive);
+    drop(release);
+}
+
+#[test]
+fn a_stop_during_the_wait_ends_the_thread() {
+    let alive = Arc::new(());
+    let held = Arc::clone(&alive);
+    let client = client(move |_| {
+        let _held = &held;
+        Err(ClientFailure::Connect(io::ErrorKind::ConnectionRefused))
+    });
+    wait_until(|| client.status().state == ConnectionState::Waiting);
+    assert_stops_and_ends(client, &alive);
+}
+
+#[test]
+fn what_the_blocking_operation_gives_is_returned() {
+    let shared = Shared::default();
+    assert_eq!(interruptible(&shared, || Ok(7)).ok(), Some(7));
+    let refused = interruptible(&shared, || {
+        Err::<u8, _>(io::ErrorKind::ConnectionRefused.into())
+    });
+    assert_eq!(
+        refused.expect_err("refus").kind(),
+        io::ErrorKind::ConnectionRefused
+    );
+}
+
+/// Le même événement en boucle, jusqu'à la limite du test.
+struct Endless(usize, Instant);
+
+impl Read for Endless {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() >= self.1 {
+            return Ok(0);
+        }
+        let length = buffer.len().min(EVENT.len() - self.0);
+        buffer[..length].copy_from_slice(&EVENT[self.0..self.0 + length]);
+        self.0 = (self.0 + length) % EVENT.len();
+        Ok(length)
+    }
+}
+
+#[test]
+fn a_stop_ends_the_thread_while_the_server_keeps_sending() {
+    let alive = Arc::new(());
+    let held = Arc::clone(&alive);
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let connector = move |_: &Shared| {
+        let _held = &held;
+        Ok::<_, ClientFailure>(Endless(0, Instant::now() + LIMIT))
+    };
+    let client = CotClient::spawn(connector, connection, input(), FrozenTimer, FAR).expect("fil");
+    wait_until(|| client.status().events > 1_000);
+    assert_stops_and_ends(client, &alive);
+}
+
+#[test]
+fn a_blocking_operation_that_dies_is_an_error_and_not_an_endless_wait() {
+    let (done, result) = mpsc::channel();
+    thread::spawn(move || {
+        let died = interruptible::<u8>(&Shared::default(), || panic!("panique voulue"));
+        let _ = done.send(died.map_err(|error| error.kind()));
+    });
+    assert_eq!(
+        result.recv_timeout(LIMIT).expect("attente sans fin"),
+        Err(io::ErrorKind::Other)
+    );
+}
+
+/// Une liaison dont chaque lecture dure une seconde et expire, sauf celle de rang `byte`, qui
+/// rend un octet.
+struct Quiet<'a> {
+    timer: &'a FakeTimer,
+    reads: &'a Cell<u64>,
+    byte: Option<u64>,
+}
+
+impl Read for Quiet<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.reads.set(self.reads.get() + 1);
+        assert!(
+            self.reads.get() <= 100,
+            "la liaison muette n'est pas fermée"
+        );
+        self.timer.sleep_read();
+        if self.byte == Some(self.reads.get()) {
+            // Un blanc : aucun événement.
+            buffer[0] = b' ';
+            return Ok(1);
+        }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl FakeTimer {
+    fn sleep_read(&self) {
+        self.0.set(self.0.get() + Duration::from_secs(1));
+    }
+}
+
+#[test]
+fn a_dead_link_ends_at_the_silence_limit_and_is_tried_again() {
+    for limit in [1, 10] {
+        let shared = Shared::default();
+        let timer = FakeTimer::default();
+        let reads = Cell::new(0);
+        let mut starts = Vec::new();
+        let connector = |shared: &Shared| {
+            starts.push(timer.now().as_secs());
+            if starts.len() == 2 {
+                shared.stop.store(true, Ordering::SeqCst);
+            }
+            assert!(starts.len() <= 2, "un essai de trop");
+            Ok(Quiet {
+                timer: &timer,
+                reads: &reads,
+                byte: None,
+            })
+        };
+        let connection = ConnectionId::new("tak").expect("connexion");
+        let silence = Duration::from_secs(limit);
+        run(&shared, connector, &connection, &input(), &timer, silence);
+        // Une lecture de moins et le délai n'est pas atteint ; puis 1 s d'attente.
+        assert_eq!((reads.get(), starts), (limit, vec![0, limit + 1]));
+        let status = *shared.status();
+        assert_eq!(status.failures, 1);
+        assert_eq!(status.last_failure, Some(ClientFailure::Silent));
+    }
+}
+
+#[test]
+fn a_byte_received_just_before_the_limit_starts_the_silence_again() {
+    let timer = FakeTimer::default();
+    let reads = Cell::new(0);
+    let link = Quiet {
+        timer: &timer,
+        reads: &reads,
+        byte: Some(9),
+    };
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let failure = read(
+        &Shared::default(),
+        link,
+        &connection,
+        &input(),
+        &mut Backoff::new(),
+        &timer,
+        Duration::from_secs(10),
+    );
+    assert_eq!(failure, Some(ClientFailure::Silent));
+    assert_eq!(reads.get(), 19);
+}
+
+#[test]
+fn the_silence_limit_is_5_minutes_unless_set() {
+    let authority = pki::Authority::new().cert_pem();
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let config = CotClientConfig::new("tak.test:1", "tak.test", &authority, None, connection)
+        .expect("configuration");
+    assert_eq!(config.silence, Duration::from_secs(300));
+    let set = config.with_silence_limit(Duration::from_nanos(1));
+    assert_eq!(set.expect("délai").silence, Duration::from_nanos(1));
+}

@@ -18,5 +18,8 @@ serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+mx-store-redb.workspace = true
+
 [lints]
 workspace = true

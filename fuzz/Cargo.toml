@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+mx-adapter-cot = { path = "../crates/mx-adapter-cot" }
 mx-core = { path = "../crates/mx-core" }
 mx-crdt = { path = "../crates/mx-crdt" }
 mx-crypto = { path = "../crates/mx-crypto" }
@@ -123,6 +124,20 @@ bench = false
 [[bin]]
 name = "engine_class0"
 path = "fuzz_targets/engine_class0.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cot_content"
+path = "fuzz_targets/cot_content.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cot_stream"
+path = "fuzz_targets/cot_stream.rs"
 test = false
 doc = false
 bench = false
