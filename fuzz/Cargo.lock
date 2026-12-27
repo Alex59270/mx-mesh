@@ -246,9 +246,11 @@ dependencies = [
  "mx-core",
  "mx-crdt",
  "mx-crypto",
+ "mx-custody",
  "mx-engine",
  "mx-ports",
  "mx-registry",
+ "mx-sched",
  "mx-store-mem",
  "mx-sync",
 ]

@@ -8,7 +8,9 @@
 #   sans cible : les cibles déclarées dans fuzz/Cargo.toml, 60 s chacune par défaut.
 # Le corpus de travail est fuzz/corpus/<cible> (ignoré par git). Les graines commitées de
 # fuzz/seeds/<cible> sont lues en corpus supplémentaire : libFuzzer n'écrit que dans le
-# premier dossier, donc fuzz/seeds n'est jamais modifié.
+# premier dossier, donc fuzz/seeds n'est jamais modifié. Les cibles engine_* partagent
+# fuzz/seeds/engine, produit par `cargo run --manifest-path fuzz/Cargo.toml --example
+# engine_seeds`.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -26,7 +28,10 @@ fi
 for target in $targets; do
     printf '\n==> fuzz %s (%s s)\n' "$target" "$seconds"
     corpus="fuzz/corpus/$target"
-    seeds="fuzz/seeds/$target"
+    case "$target" in
+        engine_*) seeds="fuzz/seeds/engine" ;;
+        *) seeds="fuzz/seeds/$target" ;;
+    esac
     mkdir -p "$corpus"
     if [ -d "$seeds" ]; then
         cargo +nightly fuzz run "$target" "$corpus" "$seeds" -- "-max_total_time=$seconds"
