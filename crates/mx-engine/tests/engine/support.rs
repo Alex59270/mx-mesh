@@ -405,6 +405,75 @@ impl Store for FlakyStore {
     }
 }
 
+/// Lectures servies par un [`CountingStore`].
+#[derive(Debug, Default)]
+pub(crate) struct Reads {
+    pub(crate) get: Cell<usize>,
+    pub(crate) heads: Cell<usize>,
+    pub(crate) entity_ops: Cell<usize>,
+}
+
+impl Reads {
+    pub(crate) fn reset(&self) {
+        self.get.set(0);
+        self.heads.set(0);
+        self.entity_ops.set(0);
+    }
+
+    /// `(get, heads, entity_ops)` depuis la dernière remise à zéro.
+    pub(crate) fn totals(&self) -> (usize, usize, usize) {
+        (self.get.get(), self.heads.get(), self.entity_ops.get())
+    }
+}
+
+fn count(counter: &Cell<usize>) {
+    counter.set(counter.get().saturating_add(1));
+}
+
+/// `MemStore` qui compte ses lectures d'opérations.
+#[derive(Debug, Default)]
+pub(crate) struct CountingStore {
+    inner: MemStore,
+    pub(crate) reads: Rc<Reads>,
+}
+
+impl Store for CountingStore {
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        self.inner.insert(op)
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        count(&self.reads.get);
+        self.inner.get(id)
+    }
+
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        count(&self.reads.heads);
+        self.inner.heads(entity)
+    }
+
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        self.inner.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        self.inner.missing_parents()
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.inner.sync_keys(after, limit)
+    }
+
+    fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+        self.inner.ops_by_prefix(prefix)
+    }
+
+    fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        count(&self.reads.entity_ops);
+        self.inner.entity_ops(entity)
+    }
+}
+
 /// Résolveur d'un observateur qui connaît `keys`, `names` et tout le journal de `store`.
 pub(crate) struct Observer<'a> {
     pub(crate) keys: Vec<PublicKey>,

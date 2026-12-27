@@ -1,16 +1,20 @@
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
 use mx_core::{EquivocationProof, OpId, Operation, PublicKey, UnixMillis};
 use mx_crypto::{op_id, Ed25519Signer, VerifyEquivocation};
 use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, Ingestion, LinkId, Output};
 use mx_ports::AllowAll;
 use mx_ports::{Signer, Store};
 use mx_store_mem::MemStore;
+use proptest::prelude::*;
 
 use crate::support::{
-    enrolment_op_by, host, name, registry_enrolling, sealed, signer, state_at, ADMIN_SEED,
-    REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op_by, host, name, registry_enrolling, sealed, signer, state_at, CountingStore,
+    Reads, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
+type TestEngine<S = MemStore> = Engine<S, Ed25519Signer, AllowAll>;
 
 const STATE: &str = "/t1/c42/state/track/7f3a";
 const OTHER_STATE: &str = "/t1/c42/state/track/9999";
@@ -21,9 +25,9 @@ fn author(seed: [u8; 32]) -> PublicKey {
     signer(seed).public_key()
 }
 
-fn node() -> TestEngine {
+fn node_on<S: Store>(store: S) -> TestEngine<S> {
     Engine::with_access(
-        MemStore::new(),
+        store,
         signer([0x09; 32]),
         registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
         EngineConfig::default(),
@@ -32,12 +36,22 @@ fn node() -> TestEngine {
     )
 }
 
-fn receive(engine: &mut TestEngine, op: &Operation, seed: [u8; 32]) -> Output {
+fn node() -> TestEngine {
+    node_on(MemStore::new())
+}
+
+fn counting_node() -> (TestEngine<CountingStore>, Rc<Reads>) {
+    let store = CountingStore::default();
+    let reads = Rc::clone(&store.reads);
+    (node_on(store), reads)
+}
+
+fn receive<S: Store>(engine: &mut TestEngine<S>, op: &Operation, seed: [u8; 32]) -> Output {
     engine
         .handle(Event::FrameReceived {
             peer: mx_core::NodeId([0; 32]),
             from: LinkId(7),
-            frame: encode_envelope_frame(&sealed(op, seed), 200).expect("tient"),
+            frame: encode_envelope_frame(&sealed(op, seed), 400).expect("tient"),
             now: host(NOW),
         })
         .expect("réception")
@@ -324,94 +338,124 @@ fn one_equivocation_per_author_and_entity_without_automatic_revocation() {
 
 #[test]
 fn duplicate_state_op_does_not_scan_entity_ops_for_equivocation() {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use mx_core::{EntityName, ParentPrefix, VerifiedOp};
-    use mx_ports::{Inserted, StoreError, SyncKey};
-
-    #[derive(Debug, Default)]
-    struct CountingStore {
-        inner: MemStore,
-        entity_ops_calls: Rc<Cell<usize>>,
-    }
-
-    impl Store for CountingStore {
-        fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
-            self.inner.insert(op)
-        }
-        fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
-            self.inner.get(id)
-        }
-        fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
-            self.inner.heads(entity)
-        }
-        fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
-            self.inner.latest_obs(entity)
-        }
-        fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
-            self.inner.missing_parents()
-        }
-        fn sync_keys(
-            &self,
-            after: Option<&SyncKey>,
-            limit: usize,
-        ) -> Result<Vec<SyncKey>, StoreError> {
-            self.inner.sync_keys(after, limit)
-        }
-        fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
-            self.inner.ops_by_prefix(prefix)
-        }
-        fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
-            self.entity_ops_calls
-                .set(self.entity_ops_calls.get().saturating_add(1));
-            self.inner.entity_ops(entity)
-        }
-    }
-
-    let calls = Rc::new(Cell::new(0));
-    let mut engine = Engine::with_access(
-        CountingStore {
-            inner: MemStore::new(),
-            entity_ops_calls: Rc::clone(&calls),
-        },
-        signer([0x09; 32]),
-        registry_enrolling(&[author(REFERENCE_SEED), author(OTHER_SEED)]),
-        EngineConfig::default(),
-        mx_custody::StaticPolicy::unsecured(),
-        AllowAll,
-    );
+    let (mut engine, reads) = counting_node();
     let op = root(REFERENCE_SEED, STATE, 1, 1);
-    let frame = encode_envelope_frame(&sealed(&op, REFERENCE_SEED), 200).expect("tient");
-    let first = engine
-        .handle(Event::FrameReceived {
-            peer: mx_core::NodeId([0; 32]),
-            from: LinkId(7),
-            frame: frame.clone(),
-            now: host(NOW),
-        })
-        .expect("réception 1");
+    let first = receive(&mut engine, &op, REFERENCE_SEED);
     assert!(matches!(
         first.ingestions.as_slice(),
         [Ingestion::Inserted(_)]
     ));
 
-    calls.set(0);
-    let dup = engine
-        .handle(Event::FrameReceived {
-            peer: mx_core::NodeId([0; 32]),
-            from: LinkId(7),
-            frame,
-            now: host(NOW),
-        })
-        .expect("réception doublon");
+    reads.reset();
+    let dup = receive(&mut engine, &op, REFERENCE_SEED);
     assert!(matches!(
         dup.ingestions.as_slice(),
         [Ingestion::AlreadyPresent(_)]
     ));
     assert_eq!(
-        calls.get(),
+        reads.entity_ops.get(),
         0,
         "un doublon AlreadyPresent ne doit pas scanner entity_ops pour note_equivocation"
     );
+}
+
+/// Lectures de la dernière insertion d'une chaîne `state` de `length` opérations.
+fn reads_of_the_last_insertion(length: u64) -> (usize, usize, usize) {
+    let (mut engine, reads) = counting_node();
+    let mut parents = Vec::new();
+    for offset in 1..=length {
+        let op = state_at(
+            REFERENCE_SEED,
+            STATE,
+            REFERENCE_HLC + offset,
+            parents,
+            vec![1],
+        );
+        reads.reset();
+        parents = vec![inserted_id(&receive(&mut engine, &op, REFERENCE_SEED))];
+    }
+    reads.totals()
+}
+
+#[test]
+fn a_successor_of_the_heads_is_inserted_with_as_many_reads_on_a_long_chain_as_on_a_short_one() {
+    let short = reads_of_the_last_insertion(10);
+    let long = reads_of_the_last_insertion(1_000);
+
+    assert_eq!(long, short, "(get, heads, entity_ops)");
+    assert_eq!(long.2, 0, "le journal de l'entité n'est pas parcouru");
+}
+
+#[test]
+fn a_shared_parent_is_still_searched_when_only_one_of_the_parents_is_a_head() {
+    let mut engine = node();
+    let parent = root(OTHER_SEED, STATE, 1, 5);
+    let parent_id = inserted_id(&receive(&mut engine, &parent, OTHER_SEED));
+    let first = state_at(
+        REFERENCE_SEED,
+        STATE,
+        REFERENCE_HLC + 2,
+        vec![parent_id],
+        vec![1],
+    );
+    receive(&mut engine, &first, REFERENCE_SEED);
+    let elsewhere = root(OTHER_SEED, STATE, 3, 6);
+    let elsewhere_id = inserted_id(&receive(&mut engine, &elsewhere, OTHER_SEED));
+
+    let second = state_at(
+        REFERENCE_SEED,
+        STATE,
+        REFERENCE_HLC + 4,
+        vec![parent_id, elsewhere_id],
+        vec![2],
+    );
+    let output = receive(&mut engine, &second, REFERENCE_SEED);
+
+    assert_eq!(equivocation_proofs(&output).len(), 1);
+}
+
+/// Auteur de chaque opération et positions, parmi les précédentes, de ses parents.
+fn histories() -> impl Strategy<Value = Vec<(bool, Vec<usize>)>> {
+    prop::collection::vec(
+        (any::<bool>(), prop::collection::vec(any::<usize>(), 0..=2)),
+        1..8,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Référence : deux opérations distinctes d'un auteur, deux racines ou un parent commun.
+    #[test]
+    fn an_author_is_reported_exactly_when_two_of_its_operations_fork(history in histories()) {
+        let mut engine = node();
+        let mut written: Vec<(bool, Vec<OpId>)> = Vec::new();
+        for (offset, (other, picks)) in history.into_iter().enumerate() {
+            let seed = if other { OTHER_SEED } else { REFERENCE_SEED };
+            let parents: BTreeSet<OpId> = picks
+                .iter()
+                .filter_map(|pick| pick.checked_rem(written.len()))
+                .filter_map(|at| engine.store().entity_ops(&name(STATE)).ok()?.get(at).copied())
+                .collect();
+            let parents: Vec<OpId> = parents.into_iter().collect();
+            let hlc = REFERENCE_HLC + 1 + u64::try_from(offset).expect("petit");
+            let op = state_at(seed, STATE, hlc, parents.clone(), vec![1]);
+            inserted_id(&receive(&mut engine, &op, seed));
+            written.push((other, parents));
+        }
+        for (other, seed) in [(false, REFERENCE_SEED), (true, OTHER_SEED)] {
+            let own: Vec<&Vec<OpId>> = written
+                .iter()
+                .filter(|(by, _)| *by == other)
+                .map(|(_, parents)| parents)
+                .collect();
+            let forks = own.iter().enumerate().any(|(at, first)| {
+                own.iter().skip(at + 1).any(|second| {
+                    (first.is_empty() && second.is_empty())
+                        || first.iter().any(|parent| second.contains(parent))
+                })
+            });
+            prop_assert_eq!(engine.equivocations(&author(seed)), u64::from(forks));
+        }
+    }
 }

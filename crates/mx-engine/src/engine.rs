@@ -25,7 +25,7 @@ use mx_ports::{
     ReconcileError, Reconciler, Scheduler, Signer, Store, StoreError,
 };
 use mx_registry::{Registry, RegistryError, RegistryUpdate, RESERVED_CELL};
-use mx_sched::{LinkScheduler, RoutineReserve};
+use mx_sched::{LinkScheduler, RoutineReserve, TYPE_COMPOSITE, TYPE_SYNC};
 use mx_sync::RangeReconciler;
 
 use crate::admission::AdmissionConfig;
@@ -35,8 +35,8 @@ use crate::custody::{CustodyState, DeferredSend};
 use crate::emission::{encode_link_body, encode_reply_body, ShortNameUse};
 use crate::frame::{
     decode_frame, encode_frame_body, encode_name_hint_body, encode_parents_request_body,
-    encode_registry_fingerprint_frame, FrameBody, FrameError, NameHint, ParentsRequest,
-    MAX_REQUEST_REFS,
+    encode_registry_fingerprint_frame, split_composite_item, sync_message, FrameBody, FrameError,
+    NameHint, ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::link_table::LinkTable;
 use crate::merge::{is_merged, Merged};
@@ -2335,30 +2335,31 @@ impl<
         }
     }
 
+    /// Ne lit que le découpage de la trame : seul un message de réconciliation est reconstruit.
     fn on_frame_sent(&mut self, link: LinkId, frame: &Frame, now: UnixMillis) {
-        match decode_frame(frame) {
-            Ok(FrameBody::Composite(items)) => {
-                for item in items {
-                    self.on_item_sent(link, &item, now);
+        match frame.bytes.split_first() {
+            Some((&TYPE_COMPOSITE, mut rest)) => {
+                while let Ok((tag, body, remaining)) = split_composite_item(rest) {
+                    self.on_item_sent(link, tag, body, now);
+                    rest = remaining;
                 }
             }
-            Ok(item) => self.on_item_sent(link, &item, now),
-            Err(_) => {}
+            Some((&tag, body)) => self.on_item_sent(link, tag, body, now),
+            None => {}
         }
     }
 
-    fn on_item_sent(&mut self, link: LinkId, item: &FrameBody, now: UnixMillis) {
-        if let FrameBody::Sync(message) = item {
-            self.syncs.on_sync_sent(link, message, now);
+    fn on_item_sent(&mut self, link: LinkId, tag: u8, body: &[u8], now: UnixMillis) {
+        if tag == TYPE_SYNC {
+            if let Ok(message) = sync_message(body) {
+                self.syncs.on_sync_sent(link, &message, now);
+            }
         } else if let Some(state) = self
             .registry_links
             .get_mut(&link)
             .filter(|state| state.holds_queued())
         {
-            // La trame seule est le type suivi du corps, tel qu'il a été mis en file.
-            if let Ok(single) = encode_frame_body(item, usize::MAX) {
-                state.note_sent(now, single.bytes.get(1..).unwrap_or_default());
-            }
+            state.note_sent(now, body);
         }
     }
 
@@ -2780,6 +2781,8 @@ impl<
         let author = verified.op().author();
         let class = verified.op().class();
         let priority = verified.op().priority();
+        // Vrai si aucune opération tenue ne peut partager un parent avec `verified`.
+        let mut extends_heads = false;
         if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
@@ -2795,10 +2798,16 @@ impl<
                     }));
                 }
                 None => {
-                    let heads = self.author_heads_after_insertion(&verified)?;
+                    let HeadsAfter {
+                        authored: heads,
+                        extends_heads: extends,
+                    } = self.heads_after_insertion(&verified)?;
+                    extends_heads = extends;
                     let max = self.config.max_heads_per_author;
                     if heads > max.get() {
-                        self.note_equivocation(&verified, &entity, author, actions)?;
+                        if !extends_heads {
+                            self.note_equivocation(&verified, &entity, author, actions)?;
+                        }
                         return Ok(Ingestion::Refused(Refusal::TooManyHeads {
                             author,
                             entity,
@@ -2853,7 +2862,8 @@ impl<
         }
         let inserted = insertion.inserted;
         let is_registry = registry.is_some();
-        if inserted == Inserted::New && class == DataClass::State && !is_registry {
+        if inserted == Inserted::New && class == DataClass::State && !is_registry && !extends_heads
+        {
             if let Some(held) = self.store.get(&id)? {
                 self.note_equivocation(&held, &entity, author, actions)?;
             }
@@ -2982,10 +2992,15 @@ impl<
         }
     }
 
-    fn author_heads_after_insertion(&self, verified: &VerifiedOp) -> Result<usize, EngineError> {
+    fn heads_after_insertion(&self, verified: &VerifiedOp) -> Result<HeadsAfter, EngineError> {
         let op = verified.op();
-        let mut heads = 1usize;
-        for head in self.store.heads(op.id())? {
+        let mut authored = 1usize;
+        let held = self.store.heads(op.id())?;
+        // Une tête n'a pas d'enfant : si tous les parents en sont, aucune opération tenue n'en
+        // partage un. Une seconde racine, sans parent, reste à chercher dans tout le journal.
+        let extends_heads =
+            !op.parents().is_empty() && op.parents().iter().all(|parent| held.contains(parent));
+        for head in held {
             if op.parents().contains(&head) {
                 continue;
             }
@@ -2994,10 +3009,13 @@ impl<
                 .get(&head)?
                 .is_some_and(|stored| stored.op().author() == op.author())
             {
-                heads = heads.saturating_add(1);
+                authored = authored.saturating_add(1);
             }
         }
-        Ok(heads)
+        Ok(HeadsAfter {
+            authored,
+            extends_heads,
+        })
     }
 
     fn admit(&self, verified: &VerifiedOp, now: UnixMillis) -> Result<Admitted, Refusal> {
@@ -3113,6 +3131,13 @@ struct Admitted {
     clock: Hlc,
     beyond_pull_cap: bool,
     registry: Option<RegistryUpdate>,
+}
+
+struct HeadsAfter {
+    /// Têtes de l'auteur sur l'entité, l'opération entrante comprise.
+    authored: usize,
+    /// Vrai si l'opération a des parents, tous têtes de l'entité.
+    extends_heads: bool,
 }
 
 enum ParentBlocker {
