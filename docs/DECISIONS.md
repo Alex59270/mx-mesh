@@ -1370,7 +1370,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-058 : Zenoh : fiabilité, contrôle de congestion, priorités et liens
 
 - **Statut** : acceptée (questions/04, Q9 ; donne une décision à R-6) ;
-  amendée par D-199
+  amendée par D-199 ; complétée par D-232
 - **Contexte** : le brief demande la correspondance classes et priorités vers les priorités
   et le contrôle de congestion de Zenoh (`drop` pour `obs`, `block` pour `state`), le test
   de TCP, UDP et QUIC, et l'option multilink. R-6 avait tranché la fiabilité (mode « au
@@ -5039,7 +5039,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-199 : Zenoh transporte des trames déjà chiffrées, à priorité unique, runtime interne et CI séparée
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; amende D-058 ; complète D-106
+  l'utilisateur) ; amende D-058 ; complète D-106 ; complétée par D-232
 - **Contexte** : D-058 donnait à une trame Zenoh la priorité la plus haute qu'elle contient. Or
   l'adaptateur reçoit des trames chiffrées et le port `Transport` ne transmet pas de priorité.
   Zenoh et `tokio` alourdiraient chaque build complet ; les jobs `mutants`, limités au cœur et à
@@ -5825,3 +5825,29 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   retenue, il faut aussi que les trames de la session acceptée manquent jusqu'à l'abandon :
   pertes, ou voisin muet sur un lien lent aux retards variables) ; un cookie (un échange de plus,
   et sans effet contre qui entend le canal).
+
+## D-232 : certificats d'un lien Zenoh en QUIC
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#477`) ; complète D-058 et D-199
+- **Contexte** : QUIC impose un certificat au bout qui écoute. D-058 demande d'essayer QUIC et D-199
+  permet `external` au-dessus de lui, mais aucune ne dit qui fournit les certificats ni qui est
+  vérifié.
+- **Décision** :
+  - **bout qui écoute** : l'hôte fournit son certificat et sa clé privée ;
+  - **bout qui joint** : l'hôte fournit l'autorité de confiance. Le certificat reçu doit porter le
+    nom ou l'adresse joints. Aucun réglage ne désactive ce contrôle ;
+  - **manque ou refus** : sans ces éléments, l'adaptateur refuse d'ouvrir le lien ; un certificat
+    refusé n'établit aucune session. mx ne crée pas de certificat et n'en fournit pas par défaut ;
+  - **chiffrement de lien** : `mx-crypto-link` reste conseillé par-dessus QUIC ;
+  - **dépendances** : features `transport_tcp` et `transport_quic` de Zenoh, et aucune autre en plus
+    de celles déjà employées ; `rcgen` pour les tests seulement, qui créent leurs certificats.
+- **Alternatives écartées** : certificats exigés des deux côtés (plus de fichiers à gérer sur chaque
+  nœud) ; un réglage qui coupe la vérification du nom (n'importe quel certificat de la même autorité
+  passerait) ; TCP seul (le critère QUIC de `#477` resterait ouvert).
+- **Conséquences** : le bout qui écoute ne sait pas qui le joint : le premier pair Zenoh arrivé
+  prend le lien, comme en UDP. QUIC seul n'authentifie donc pas le voisin ; `mx-crypto-link` le
+  fait. Renouveler un certificat est à la charge de l'hôte.
+- **Limite** (lu dans les sources de Zenoh 1.10.2, non essayé) : Zenoh ajoute l'autorité de l'hôte à
+  la liste des autorités publiques du web, sans réglage pour les retirer. Un certificat délivré par
+  l'une d'elles pour ce nom ou cette adresse serait donc accepté aussi. `mx-crypto-link` couvre ce
+  cas.

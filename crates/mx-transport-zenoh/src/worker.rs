@@ -14,7 +14,9 @@ use tokio::sync::Semaphore;
 use zenoh::qos::{CongestionControl, Priority, Reliability};
 use zenoh::sample::Locality;
 
-use crate::{Endpoint, LinkConfig, LinkStats, OpenError, UdpPayload};
+use crate::budget::BatchSize;
+use crate::tls;
+use crate::{Endpoint, LinkConfig, LinkStats, OpenError, Protocol};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -44,8 +46,12 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn start(config: &LinkConfig, payload: UdpPayload) -> Result<Self, OpenError> {
-        let zenoh = zenoh_config(config.endpoint, payload)?;
+    pub(crate) fn start(config: &LinkConfig, batch: BatchSize) -> Result<Self, OpenError> {
+        let tls = match config.protocol {
+            Protocol::Quic => tls::settings(&config.credentials, config.endpoint)?,
+            Protocol::Udp | Protocol::Tcp => Vec::new(),
+        };
+        let zenoh = zenoh_config(config.protocol, config.endpoint, batch, &tls)?;
         let key = config.key.as_str().to_owned();
         let depth = config.queue_frames.get().min(Semaphore::MAX_PERMITS);
         let (outbound, to_publish) = mpsc::channel(depth);
@@ -151,12 +157,30 @@ async fn publish_until<F: Future<Output = ()>>(
     }
 }
 
-fn zenoh_config(endpoint: Endpoint, payload: UdpPayload) -> Result<zenoh::Config, OpenError> {
-    let (listen, connect) = match endpoint {
-        Endpoint::Listen(local) => (format!(r#"["udp/{local}"]"#), "[]".to_owned()),
-        Endpoint::Connect(remote) => ("[]".to_owned(), format!(r#"["udp/{remote}"]"#)),
+fn zenoh_config(
+    protocol: Protocol,
+    endpoint: Endpoint,
+    batch: BatchSize,
+    tls: &[(&'static str, String)],
+) -> Result<zenoh::Config, OpenError> {
+    let scheme = match protocol {
+        Protocol::Udp => "udp",
+        Protocol::Tcp => "tcp",
+        Protocol::Quic => "quic",
     };
-    let payload = payload.0.to_string();
+    let (listen, connect) = match endpoint {
+        Endpoint::Listen(local) => (format!(r#"["{scheme}/{local}"]"#), "[]".to_owned()),
+        Endpoint::Connect(remote) => {
+            // En QUIC, Zenoh prend ce qui précède le dernier `:` pour nom à vérifier, crochets
+            // d'une adresse IPv6 compris : elle s'écrit sans.
+            let address = match protocol {
+                Protocol::Quic => format!("{}:{}", remote.ip(), remote.port()),
+                _ => remote.to_string(),
+            };
+            ("[]".to_owned(), format!(r#"["{scheme}/{address}"]"#))
+        }
+    };
+    let batch = batch.0.to_string();
     let max_message = MAX_MESSAGE.to_string();
     let wait = WAIT_BEFORE_DROP.as_micros().to_string();
     let mut config = zenoh::Config::default();
@@ -168,13 +192,18 @@ fn zenoh_config(endpoint: Endpoint, payload: UdpPayload) -> Result<zenoh::Config
         ("listen/endpoints", listen.as_str()),
         ("connect/endpoints", connect.as_str()),
         ("transport/unicast/max_sessions", "1"),
-        ("transport/link/tx/batch_size", payload.as_str()),
+        ("transport/link/tx/batch_size", batch.as_str()),
         ("transport/link/rx/max_message_size", max_message.as_str()),
         (
             "transport/link/tx/queue/congestion_control/drop/wait_before_drop",
             wait.as_str(),
         ),
     ] {
+        config
+            .insert_json5(key, value)
+            .map_err(|_| OpenError::Session)?;
+    }
+    for (key, value) in tls {
         config
             .insert_json5(key, value)
             .map_err(|_| OpenError::Session)?;
@@ -253,8 +282,13 @@ mod tests {
     #[test]
     fn the_session_is_a_lone_peer_that_looks_for_nobody() {
         let local = "127.0.0.1:7".parse().expect("adresse");
-        let config =
-            zenoh_config(Endpoint::Listen(local), crate::DEFAULT_PAYLOAD).expect("réglages");
+        let config = zenoh_config(
+            Protocol::Udp,
+            Endpoint::Listen(local),
+            BatchSize(crate::DEFAULT_PAYLOAD.0),
+            &[],
+        )
+        .expect("réglages");
         for (key, value) in [
             ("mode", r#""peer""#),
             ("scouting/multicast/enabled", "false"),
