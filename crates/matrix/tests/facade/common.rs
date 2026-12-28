@@ -2,9 +2,12 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use matrix::mx_core::{
     EntityPrefix, Hlc, Millis, NodeId, Operation, Priority, PublicKey, UnixMillis, VerifiedOp,
@@ -101,6 +104,40 @@ pub(crate) fn write(entity: &str, priority: Priority, payload: &[u8]) -> LocalWr
     }
 }
 
+/// Aucun `step` des tests n'approche cette durée.
+const STUCK_AFTER: Duration = Duration::from_secs(60);
+
+/// Compte les appels aux ports faits par le test du fil courant. S'il n'en fait plus aucun
+/// pendant [`STUCK_AFTER`], un `step` ne rend pas la main : rien ne peut l'interrompre, le
+/// processus est arrêté et le test échoue avec lui.
+fn watch() -> Arc<AtomicU64> {
+    let calls = Arc::new(AtomicU64::new(0));
+    let seen = Arc::clone(&calls);
+    let test = std::thread::current().name().unwrap_or("?").to_owned();
+    std::thread::spawn(move || {
+        let mut last = None;
+        // Le test fini, son fil rend sa poignée.
+        while Arc::strong_count(&seen) > 1 {
+            let now = seen.load(Ordering::Relaxed);
+            if last == Some(now) {
+                // `eprintln!` serait capturé par le harnais et perdu.
+                let _ = writeln!(std::io::stderr(), "{test} : `step` ne rend pas la main");
+                std::process::abort();
+            }
+            last = Some(now);
+            std::thread::sleep(STUCK_AFTER);
+        }
+    });
+    calls
+}
+
+fn port_called() {
+    thread_local! {
+        static CALLS: Arc<AtomicU64> = watch();
+    }
+    CALLS.with(|calls| calls.fetch_add(1, Ordering::Relaxed));
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct HostState {
     pub(crate) writes: VecDeque<LocalWrite>,
@@ -132,10 +169,12 @@ impl Host {
 
 impl Adapter for Host {
     fn poll_write(&mut self) -> Option<LocalWrite> {
+        port_called();
         self.0.borrow_mut().writes.pop_front()
     }
 
     fn publish(&mut self, update: EntityUpdate) {
+        port_called();
         self.0.borrow_mut().published.push(update);
     }
 }
@@ -174,6 +213,7 @@ impl Wire {
 
 impl Transport for Wire {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        port_called();
         if *self.broken.borrow() {
             return Err(TransportError::Unreachable);
         }
@@ -183,6 +223,7 @@ impl Transport for Wire {
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        port_called();
         self.inbox.borrow_mut().pop_front()
     }
 }

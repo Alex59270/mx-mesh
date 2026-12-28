@@ -2,7 +2,7 @@
 
 use matrix::mx_core::{Priority, UnixMillis};
 use matrix::ports::Frame;
-use matrix::{NodeBuilder, Notice};
+use matrix::{HostTime, NodeBuilder, Notice};
 
 use crate::common::*;
 use crate::node::{builder, TestNode};
@@ -119,6 +119,18 @@ fn open_links(node: &mut TestNode, wire: &Wire, sender: &mut Sender) {
     }
     node.step(at(START_MS)).expect("récepteur");
     assert!(wire.inbox.borrow().is_empty());
+}
+
+/// Appelle `step` à `now` tant que le nœud le réclame tout de suite, comme un hôte qui écoute
+/// `next_deadline`. Aucune rafale des tests ne demande 200 pas au même instant.
+pub(crate) fn step_until_idle(node: &mut TestNode, now: HostTime) {
+    for _ in 0..200 {
+        node.step(now).expect("pas");
+        if node.next_deadline().is_none_or(|d| d.0 > now.unix.0) {
+            return;
+        }
+    }
+    panic!("le nœud réclame un pas sans fin à {now:?}");
 }
 
 /// Instant annoncé par le nœud, au plus tôt `now`, en millisecondes après le départ.
