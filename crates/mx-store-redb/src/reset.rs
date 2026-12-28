@@ -279,18 +279,19 @@ mod tests {
     const NODE: PublicKey = PublicKey([7; 32]);
 
     /// Chemin d'un fichier abîmé, dans un dossier à soi.
-    fn damaged(name: &str) -> PathBuf {
+    fn damaged(name: &str) -> (Directory, PathBuf) {
         let directory =
             std::env::temp_dir().join(format!("mx-reset-{name}-{}", std::process::id()));
         fs::create_dir_all(&directory).expect("dossier");
         let path = directory.join("journal.redb");
+        let directory = Directory(directory);
         fs::write(&path, b"abime").expect("fichier");
-        path
+        (directory, path)
     }
 
     #[test]
     fn a_reset_cut_before_the_rename_leaves_a_damaged_journal_that_can_be_reset() {
-        let path = damaged("avant");
+        let (_directory, path) = damaged("avant");
         prepare(&path, "t1", NODE, &Gate::new).expect("préparation");
 
         assert_eq!(fs::read(&path).expect("lecture"), b"abime");
@@ -299,18 +300,16 @@ mod tests {
         let (store, report) = RedbStore::reset(&path, "t1", NODE).expect("remise à zéro");
         assert_eq!(report.preserved, kept(&path, 2));
         assert_eq!(store.pending_reset(), Some(&report));
-        fs::remove_dir_all(path.parent().expect("dossier")).expect("retrait");
     }
 
     #[test]
     fn a_reset_cut_just_after_the_rename_is_reported_by_the_next_opening() {
-        let path = damaged("apres");
+        let (_directory, path) = damaged("apres");
         let (new, report) = prepare(&path, "t1", NODE, &Gate::new).expect("préparation");
         install(&new, &path).expect("renommage");
 
         let store = RedbStore::open(&path, "t1", NODE).expect("journal");
         assert_eq!(store.pending_reset(), Some(&report));
-        fs::remove_dir_all(path.parent().expect("dossier")).expect("retrait");
     }
 
     /// Panne du support au `at`-ième accès en lecture, compté depuis zéro.

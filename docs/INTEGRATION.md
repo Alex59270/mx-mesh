@@ -881,9 +881,7 @@ restent `enabled: false` par défaut).
   `open` ne remet jamais à zéro de lui-même.
 - **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
   l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
-  de `theatre` à la signature valide, et un `ResetReport`. Dans nos essais (zones du fichier mises à
-  zéro), un journal abîmé laissé par un processus tué ne rend le plus souvent aucune révocation, et
-  un journal fermé proprement, souvent aucune. Elle juge le fichier comme `open` : un
+  de `theatre` à la signature valide, et un `ResetReport`. Elle juge le fichier comme `open` : un
   journal abîmé est accepté, quel que soit le nœud ou le théâtre qu'on croit y lire ; un journal
   sain est refusé (`RedbOpenError::NotDamaged`) sans être touché, comme un fichier sain qui n'est
   pas à ce nœud. Ne l'appelez pas automatiquement après un échec d'`open`. Ne compilez pas avec
@@ -894,7 +892,10 @@ restent `enabled: false` par défaut).
   des verrous de fichier : si le système ne sait pas prendre celui de `path.lock`, `open` et
   `reset` rendent `RedbOpenError::Io` sans lire le journal. Chez un hôte qui compile `redb` avec
   ses assertions de débogage, la remise à zéro peut reprendre moins d'opérations sur des pages
-  abîmées.
+  abîmées. Dans nos essais sous Linux (12 journaux de 1 à 300 opérations, des zones de 64 octets à
+  64 Kio mises à zéro), aucune opération `_mx` n'a été reprise d'un journal abîmé laissé par un
+  processus tué (2 212 copies sur 2 212), ni de 1 457 copies sur 2 503 d'un journal fermé
+  proprement.
 - **Erreur de lecture du support** : `open` et `reset` échouent par `RedbOpenError::Io`,
   `is_damaged()` faux. Tant que c'est le journal en place qui se lit mal, rien n'est remplacé. Si
   l'endroit reste illisible, chaque essai échoue de même. Dans l'ordre :
@@ -902,9 +903,7 @@ restent `enabled: false` par défaut).
   2. si la copie échoue aussi, une copie de secours qui met des zéros à la place des endroits
      illisibles donne un fichier qu'`open` juge abîmé, donc que `reset` accepte, ou qu'il ouvre si
      les zéros ne touchent rien qu'il lise. Des révocations peuvent manquer après la remise à zéro,
-     voire toutes : dans nos essais (zones du fichier mises à zéro), un journal abîmé laissé par un
-     processus tué ne rend le plus souvent aucune révocation, et un journal fermé proprement,
-     souvent aucune. Aucun outil de copie n'a été essayé ;
+     voire toutes (voir « Remise à zéro » ci-dessus). Aucun outil de copie n'a été essayé ;
   3. en dernier recours, gardez l'ancien support et repartez d'un journal neuf : les révocations
      reçues sont oubliées (`docs/LIMITES.md` L-33), joignez un voisin avant d'écrire.
 
@@ -915,12 +914,15 @@ restent `enabled: false` par défaut).
   reprises sont oubliées jusqu'au rattrapage : révocations, enrôlements et droits, y compris ceux de
   ce nœud. Deux cas :
   - l'application donne au `registry` de `NodeBuilder` l'enrôlement et les droits du nœud : il écrit
-    aussitôt. Mais si elle y met aussi ceux d'une clé révoquée depuis, cette clé est de nouveau
-    acceptée jusqu'au rattrapage (`docs/LIMITES.md` L-33) ;
+    aussitôt, sauf si sa propre révocation a été reprise. Mais si elle y met aussi ceux d'une clé
+    révoquée depuis, et que cette révocation n'a pas été reprise, cette clé est de nouveau acceptée
+    jusqu'au rattrapage (`docs/LIMITES.md` L-33) ;
   - sinon, et si la remise à zéro ne les a pas repris, chaque écriture hors `_mx` est refusée
-    (`WriteRejected`, `AccessDenied`) jusqu'à ce qu'un voisin les transmette. Ce voisin doit les
-    avoir dans son journal : il ne transmet pas ce que son application a seulement mis dans son
-    `registry`.
+    (`WriteRejected`, `AccessDenied`) jusqu'au rattrapage.
+
+  Dans les deux cas, le rattrapage demande un voisin qui a ces opérations dans son journal : il ne
+  transmet pas ce que son application a seulement mis dans son `registry`. Une valeur déjà donnée à
+  l'hôte mais perdue avec le journal ne produit aucun `Retract` si son auteur est révoqué ensuite.
 
   Tant que la confirmation n'est pas faite, l'avertissement revient : il peut être vu deux fois, il
   n'est pas perdu. Une seconde remise à zéro avant la confirmation remplace l'avertissement par le

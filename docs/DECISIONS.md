@@ -5540,15 +5540,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-222 : après une remise à zéro : tout est permis, avec un avertissement
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-216 ; complétée par D-230 ; précisée le 2026-12-28 (choix de l'utilisateur)
+  D-216 ; complétée par D-230 et D-239
 - **Contexte** : après l'ordre explicite de D-216, certaines révocations peuvent être
   irrécupérables. Un nœud qui écrit un `state` avant d'avoir rattrapé un voisin peut aussi
   déclencher à tort `Action::Equivocation` chez ses pairs (déduit du code, pas encore testé) ;
   cette alerte ne bannit personne (D-177).
-- **Décision** : le nœud repart aussitôt, et la remise à zéro n'ajoute aucune restriction. Il
-  avertit de joindre un voisin avant d'écrire et donne le nombre d'opérations `_mx` récupérées. Si
-  son enrôlement et ses droits n'ont été ni récupérés, ni fournis d'avance par l'application, il ne
-  peut écrire que sous `_mx` jusqu'à ce qu'un voisin qui les a dans son journal les lui transmette.
+- **Décision** : le nœud repart aussitôt, sans restriction. Il avertit de joindre un voisin avant
+  d'écrire et donne le nombre d'opérations `_mx` récupérées.
 - **Alternatives écartées** : interdire les `state` avant un premier rattrapage (un nœud isolé ne
   pourrait plus écrire) ; changer de clé (il faudrait joindre un administrateur).
 - **Conséquences** : une fausse alerte reste possible ; une clé dont la révocation est illisible
@@ -5747,3 +5745,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
   trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
   cher trouve autant de défauts sur nos cas réels.
+
+## D-239 : après une remise à zéro : aucune interdiction ajoutée, mais des droits parfois perdus
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-222
+- **Contexte** : le titre de D-222 dit « tout est permis ». Or une remise à zéro peut perdre
+  l'enrôlement et les droits du nœud. Si l'application ne les fournit pas, ses écritures hors `_mx`
+  sont alors refusées, comme celles de tout nœud sans droits.
+- **Décision** : la remise à zéro n'ajoute aucune interdiction. Si l'enrôlement ou les droits du
+  nœud n'ont été ni récupérés, ni fournis d'avance par l'application, ses écritures hors `_mx` sont
+  refusées jusqu'à ce qu'un voisin qui les a dans son journal les lui transmette.
+- **Alternatives écartées** : dispenser le nœud de ses droits jusqu'au rattrapage (il admettrait
+  chez lui des écritures que ses voisins refuseraient).
+- **Conséquences** : l'application qui veut écrire aussitôt fournit l'enrôlement et les droits au
+  `registry` de `NodeBuilder`. Si elle y met aussi ceux d'une clé révoquée depuis, dont la
+  révocation n'a pas été reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (L-33).

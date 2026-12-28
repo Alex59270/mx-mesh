@@ -111,8 +111,11 @@ impl RedbStore {
     ///
     /// **Joindre un voisin avant d'écrire.** Une révocation qui n'a pas pu être reprise est
     /// oubliée jusqu'au rattrapage, et une écriture `state` faite avant peut passer pour une
-    /// équivoque chez les pairs. Rien n'est interdit ensuite. Le journal neuf garde
-    /// l'avertissement jusqu'à [`acknowledge_reset`](Self::acknowledge_reset).
+    /// équivoque chez les pairs. La remise à zéro n'ajoute aucune interdiction, mais elle peut
+    /// perdre l'enrôlement et les droits du nœud : si l'application ne les fournit pas, ses
+    /// écritures hors `_mx` sont refusées jusqu'à ce qu'un voisin qui les a dans son journal les
+    /// transmette. Le journal neuf garde l'avertissement jusqu'à
+    /// [`acknowledge_reset`](Self::acknowledge_reset).
     ///
     /// `Ok` ne dit pas que toutes les opérations `_mx` ont été reprises, ni que le fichier abîmé
     /// était un journal de ce nœud. Seules les `_mx` dont le nom porte `theatre` sont reprises. Si
