@@ -263,7 +263,8 @@ pub struct EngineConfig {
     /// Capacité du tampon des trames non vérifiées, en attente d'une référence ou d'un auteur.
     pub unverified_wait_capacity: NonZeroUsize,
     /// Nombre de réponses à des demandes de parents en attente par lien ; au-delà, l'excédent
-    /// est écarté et compté par [`Engine::answers_dropped`].
+    /// est écarté et compté par [`Engine::answers_dropped`], même urgent : sur un lien sans
+    /// crédit, des réponses `Routine` retenues occupent ces places.
     pub parents_answer_capacity: NonZeroUsize,
     /// Relances d'une demande de parents sans réponse, avant l'abandon de l'opération.
     pub parents_retry_limit: RetryLimit,
@@ -984,6 +985,11 @@ impl<
         }
         self.link_budgets.insert(link, budget);
         self.syncs.drop_oversized_awaiting(link, budget.0);
+        // Une réponse qui ne tient plus resterait en tête et ferait annoncer un `Tick` sans fin.
+        if let Some(queue) = self.answer_queues.get_mut(&link) {
+            let dropped = u64::try_from(queue.drop_oversized(budget.0)).unwrap_or(u64::MAX);
+            self.answers_dropped = self.answers_dropped.saturating_add(dropped);
+        }
         if let (Some(old_max), Some(new_max)) = (old_max, self.max_link_credit(link)) {
             if let Some(credit) = self.link_credits.get_mut(&link) {
                 let in_flight = old_max.saturating_sub(*credit);
@@ -1122,8 +1128,8 @@ impl<
         self.pending.evicted()
     }
 
-    /// Réponses à des demandes de parents écartées faute de place dans la file d'un lien, depuis
-    /// la création.
+    /// Réponses à des demandes de parents écartées, depuis la création : faute de place dans la
+    /// file d'un lien, ou parce que le budget de trame du lien a baissé sous leur taille.
     #[must_use]
     pub fn answers_dropped(&self) -> u64 {
         self.answers_dropped
@@ -2331,12 +2337,14 @@ impl<
         if !self.schedulers.contains_key(&link) {
             return;
         }
+        // Sans crédit, la file d'envoi ne sort pas : seules les réponses urgentes y entrent.
+        let urgent_only = !self.has_credit(link);
         let used = self.answer_used.get(&link).copied().unwrap_or(0);
         let remaining = self.budget_of(link).saturating_sub(used);
         let Some(queue) = self.answer_queues.get_mut(&link) else {
             return;
         };
-        let (admitted, wire) = queue.admit(remaining);
+        let (admitted, wire) = queue.admit(remaining, urgent_only);
         if admitted.is_empty() {
             return;
         }
@@ -2467,7 +2475,7 @@ impl<
             self.schedulers.contains_key(link)
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
-                && self.has_credit(*link)
+                && (self.has_credit(*link) || queue.has_urgent())
         });
         let acks_waiting = self.custody.pending_ack_links().any(|link| {
             self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)

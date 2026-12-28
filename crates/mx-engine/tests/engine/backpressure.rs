@@ -665,3 +665,108 @@ fn a_link_up_announces_no_past_deadline() {
         ))
     );
 }
+
+/// Un nœud à une trame de crédit, épuisée, à qui son voisin demande les opérations qu'il a écrites
+/// aux priorités de `priorities`, une demande par opération.
+fn engine_asked_without_credit(priorities: &[Priority]) -> TestEngine {
+    let mut config = EngineConfig::default();
+    config.link_credit_frames = NonZeroUsize::new(1);
+    config.reconcile = false;
+    let mut engine = make_engine(config);
+    let mut held = Vec::new();
+    for (index, &priority) in priorities.iter().enumerate() {
+        let written = engine
+            .handle(Event::LocalWrite {
+                write: LocalWrite {
+                    entity: name(&format!("/t1/c42/state/track/b{index}")),
+                    priority,
+                    payload: set(&[u8::try_from(index).expect("peu"); 40]),
+                },
+                now: host(NOW),
+            })
+            .expect("écriture");
+        held.extend(written.ingestions.iter().filter_map(|i| match i {
+            Ingestion::Inserted(id) => Some(id.prefix()),
+            _ => None,
+        }));
+    }
+    // L'ouverture dépense l'unique trame de crédit.
+    open_link_at(&mut engine, LINK, NodeId([0; 32]), NOW);
+    for prefix in held {
+        let request = ParentsRequest::new(vec![prefix], Vec::new()).expect("demande");
+        engine
+            .handle(Event::FrameReceived {
+                from: LINK,
+                peer: NodeId(signer(PEER_SEED).public_key().0),
+                frame: encode_parents_request_frame(&request, 200).expect("tient"),
+                now: host(NOW),
+            })
+            .expect("demande");
+    }
+    for millis in 1..=4 {
+        engine
+            .handle(Event::Tick {
+                now: host(UnixMillis(NOW.0 + millis)),
+            })
+            .expect("Tick");
+    }
+    engine
+}
+
+/// Ce que la file d'envoi contient déjà : sans crédit géré, un `Tick` la vide en entier et n'y
+/// verse qu'une trame de réponses.
+fn drained_at_once(engine: &mut TestEngine) -> usize {
+    engine.set_link_credit_frames(LINK, None);
+    let output = engine
+        .handle(Event::Tick {
+            now: host(UnixMillis(NOW.0 + 10)),
+        })
+        .expect("Tick");
+    sent_frames(&output).len()
+}
+
+#[test]
+fn routine_answers_are_not_poured_into_the_queue_of_a_link_without_credit() {
+    let mut engine = engine_asked_without_credit(&[Priority::Routine; 3]);
+
+    assert_eq!(drained_at_once(&mut engine), 1);
+}
+
+#[test]
+fn flash_answers_enter_the_queue_of_a_link_without_credit_past_the_routine_ones() {
+    let mut engine =
+        engine_asked_without_credit(&[Priority::Routine, Priority::Flash, Priority::Flash]);
+
+    // Les deux `Flash` sont en file ; la `Routine` demandée avant elles n'y est pas.
+    assert_eq!(drained_at_once(&mut engine), 3);
+}
+
+#[test]
+fn a_flash_answer_leaves_first_when_the_credit_returns() {
+    let mut engine = engine_asked_without_credit(&[Priority::Routine, Priority::Flash]);
+
+    let output = release(&mut engine, UnixMillis(NOW.0 + 10));
+
+    let [frame] = sent_frames(&output).try_into().expect("une trame");
+    let Ok(FrameBody::CompressedUnit(unit)) = decode_frame(frame) else {
+        panic!("forme compressée attendue : {:?}", decode_frame(frame));
+    };
+    assert_eq!(unit.priority(), Priority::Flash);
+}
+
+#[test]
+fn an_answer_that_no_longer_fits_the_link_budget_does_not_hold_the_host_at_the_current_instant() {
+    let (mut engine, _first) = engine_owing_answers();
+    engine.set_link_credit_frames(LINK, None);
+    engine.set_link_frame_budget(LINK, FrameBudget(20));
+
+    for _ in 0..8 {
+        engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
+    }
+
+    assert!(
+        engine.next_deadline().is_none_or(|due| due > NOW),
+        "{:?}",
+        engine.next_deadline()
+    );
+}
