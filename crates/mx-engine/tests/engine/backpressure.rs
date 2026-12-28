@@ -669,6 +669,19 @@ fn a_link_up_announces_no_past_deadline() {
 /// Un nœud à une trame de crédit, épuisée, à qui son voisin demande les opérations qu'il a écrites
 /// aux priorités de `priorities`, une demande par opération.
 fn engine_asked_without_credit(priorities: &[Priority]) -> TestEngine {
+    let mut engine = engine_just_asked_without_credit(priorities);
+    for millis in 1..=4 {
+        engine
+            .handle(Event::Tick {
+                now: host(UnixMillis(NOW.0 + millis)),
+            })
+            .expect("Tick");
+    }
+    engine
+}
+
+/// Comme [`engine_asked_without_credit`], sans aucun `Tick` après les demandes.
+fn engine_just_asked_without_credit(priorities: &[Priority]) -> TestEngine {
     let mut config = EngineConfig::default();
     config.link_credit_frames = NonZeroUsize::new(1);
     config.reconcile = false;
@@ -702,13 +715,6 @@ fn engine_asked_without_credit(priorities: &[Priority]) -> TestEngine {
                 now: host(NOW),
             })
             .expect("demande");
-    }
-    for millis in 1..=4 {
-        engine
-            .handle(Event::Tick {
-                now: host(UnixMillis(NOW.0 + millis)),
-            })
-            .expect("Tick");
     }
     engine
 }
@@ -752,6 +758,115 @@ fn a_flash_answer_leaves_first_when_the_credit_returns() {
         panic!("forme compressée attendue : {:?}", decode_frame(frame));
     };
     assert_eq!(unit.priority(), Priority::Flash);
+}
+
+#[test]
+fn flash_answers_waiting_without_credit_ask_for_no_immediate_tick() {
+    let mut engine = engine_just_asked_without_credit(&[
+        Priority::Routine,
+        Priority::Flash,
+        Priority::Flash,
+        Priority::Flash,
+    ]);
+
+    assert!(
+        engine.next_deadline().is_none_or(|due| due > NOW),
+        "{:?}",
+        engine.next_deadline()
+    );
+    let left: Vec<usize> = (1..=4)
+        .map(|millis| flash_count(&release(&mut engine, UnixMillis(NOW.0 + millis))))
+        .collect();
+    // La deuxième trame est la part réservée aux `Routine` ; aucune alerte n'attend un `Tick`.
+    assert_eq!(left, [1, 0, 1, 1]);
+}
+
+#[test]
+fn flash_answers_left_behind_by_the_last_credit_ask_for_no_immediate_tick() {
+    let mut config = EngineConfig::default();
+    config.link_credit_frames = NonZeroUsize::new(1);
+    config.reconcile = false;
+    let mut engine = make_engine(config);
+    let held = write_at(&mut engine, &[Priority::Flash; 3]);
+    open_link_at(&mut engine, LINK, NodeId([0; 32]), NOW);
+    release(&mut engine, NOW);
+
+    let first = ask(&mut engine, held);
+
+    assert_eq!(flash_count(&first), 1, "une trame de crédit");
+    assert!(
+        engine.next_deadline().is_none_or(|due| due > NOW),
+        "{:?}",
+        engine.next_deadline()
+    );
+    for millis in 1..=2 {
+        let output = release(&mut engine, UnixMillis(NOW.0 + millis));
+        assert_eq!(flash_count(&output), 1);
+    }
+}
+
+#[test]
+fn flash_answers_past_the_frame_share_of_a_link_with_credit_wait_for_the_next_tick() {
+    let mut config = EngineConfig::default();
+    config.link_credit_frames = None;
+    config.reconcile = false;
+    let mut engine = make_engine(config);
+    let held = write_at(&mut engine, &[Priority::Flash; 2]);
+    open_link_at(&mut engine, LINK, NodeId([0; 32]), NOW);
+
+    let first = ask(&mut engine, held);
+
+    assert_eq!(flash_count(&first), 1, "une trame de réponses par Tick");
+    assert_eq!(engine.next_deadline(), Some(NOW));
+    let second = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
+    assert_eq!(flash_count(&second), 1);
+}
+
+fn flash_count(output: &Output) -> usize {
+    sent_frames(output)
+        .into_iter()
+        .filter(|frame| {
+            matches!(
+                decode_frame(frame),
+                Ok(FrameBody::CompressedUnit(unit)) if unit.priority() == Priority::Flash
+            )
+        })
+        .count()
+}
+
+/// Écrit une opération par priorité et rend les préfixes, triés.
+fn write_at(engine: &mut TestEngine, priorities: &[Priority]) -> Vec<mx_core::ParentPrefix> {
+    let mut held = Vec::new();
+    for (index, &priority) in priorities.iter().enumerate() {
+        let written = engine
+            .handle(Event::LocalWrite {
+                write: LocalWrite {
+                    entity: name(&format!("/t1/c42/state/track/c{index}")),
+                    priority,
+                    payload: set(&[u8::try_from(index).expect("peu"); 40]),
+                },
+                now: host(NOW),
+            })
+            .expect("écriture");
+        held.extend(written.ingestions.iter().filter_map(|i| match i {
+            Ingestion::Inserted(id) => Some(id.prefix()),
+            _ => None,
+        }));
+    }
+    held.sort();
+    held
+}
+
+fn ask(engine: &mut TestEngine, held: Vec<mx_core::ParentPrefix>) -> Output {
+    let request = ParentsRequest::new(held, Vec::new()).expect("demande");
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(signer(PEER_SEED).public_key().0),
+            frame: encode_parents_request_frame(&request, 200).expect("tient"),
+            now: host(NOW),
+        })
+        .expect("demande")
 }
 
 #[test]

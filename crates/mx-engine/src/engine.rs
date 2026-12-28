@@ -102,8 +102,9 @@ pub const DEFAULT_PARENTS_ANSWER_CAPACITY: NonZeroUsize = match NonZeroUsize::ne
     None => NonZeroUsize::MIN,
 };
 
-/// Messages de réconciliation qu'un lien peut faire traiter par `Tick` ; l'excédent attend dans
-/// une file de même taille, puis est écarté.
+/// Rafale des travaux de réconciliation d'un lien, messages reçus et demandes de parents, remplie
+/// en `sync_refill`. Sans jeton, un travail attend dans une file de ce même nombre de places ; les
+/// demandes de parents en attente y sont regroupées, et ce qui ne tient pas est écarté.
 pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(16) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
@@ -1065,13 +1066,16 @@ impl<
         }
     }
 
-    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
-    /// l'échéance de regroupement des écritures locales `Routine`, la prochaine échéance de
-    /// réémission de garde, le prochain renvoi d'une requête de réconciliation restée sans
-    /// réponse, l'instant courant quand des réponses d'un lien, des messages de réconciliation en
-    /// file, des réémissions de garde différées, des accusés de garde en attente ou des recalculs
-    /// différés attendent la fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore
-    /// l'empreinte du voisin pour armer ses relances. `None` quand rien n'attend.
+    /// Instant du prochain `Tick` utile, le plus proche de : la prochaine relance ou le prochain
+    /// abandon dû ; la relance de l'empreinte de registre d'un lien ouvert qui attend celle du
+    /// voisin ; l'échéance de regroupement des écritures locales `Routine` ; la prochaine échéance
+    /// de réémission de garde ; le prochain renvoi d'une requête de réconciliation restée sans
+    /// réponse ; le prochain jeton d'un message de réconciliation ou d'une demande de parents en
+    /// attente. Il vaut l'instant courant quand attendent la fenêtre de `Tick` suivante : des
+    /// réponses d'un lien qui a du crédit, la synchronisation de `_mx` sur un tel lien, des
+    /// réémissions de garde différées, des accusés de garde ou des recalculs. Les réponses d'un
+    /// lien sans crédit ne le rendent pas immédiat : elles partent quand un
+    /// [`Event::LinkReady`] rend le crédit. `None` quand rien n'attend.
     ///
     /// Quand des trames reçues, ou des trames à rouvrir, attendent une vérification
     /// ([`AdmissionConfig::verif_budget`]), l'instant annoncé pour elles est celui du prochain
@@ -2336,17 +2340,16 @@ impl<
     }
 
     fn admit_answers(&mut self, link: LinkId) {
-        if !self.schedulers.contains_key(&link) {
+        // Sans crédit, la file d'envoi ne sort pas : voir `queue_urgent_answers`.
+        if !self.schedulers.contains_key(&link) || !self.has_credit(link) {
             return;
         }
-        // Sans crédit, la file d'envoi ne sort pas : seules les réponses urgentes y entrent.
-        let urgent_only = !self.has_credit(link);
         let used = self.answer_used.get(&link).copied().unwrap_or(0);
         let remaining = self.budget_of(link).saturating_sub(used);
         let Some(queue) = self.answer_queues.get_mut(&link) else {
             return;
         };
-        let (admitted, wire) = queue.admit(remaining, urgent_only);
+        let (admitted, wire) = queue.admit(remaining, false);
         if admitted.is_empty() {
             return;
         }
@@ -2356,6 +2359,40 @@ impl<
             }
         }
         self.answer_used.insert(link, used.saturating_add(wire));
+    }
+
+    /// Verse dans la file d'envoi toutes les réponses urgentes d'un lien sans crédit, hors de la
+    /// part de la fenêtre : rien n'en sort avant le retour du crédit, et elles y passent alors
+    /// devant les `Routine`. Sans cela, leur tour demanderait un `Tick` immédiat.
+    fn queue_urgent_answers(&mut self) {
+        let urgent: Vec<LinkId> = self
+            .answer_queues
+            .iter()
+            .filter(|(_, queue)| queue.has_urgent())
+            .map(|(link, _)| *link)
+            .collect();
+        for link in urgent {
+            if self.has_credit(link) {
+                continue;
+            }
+            let budget = self.budget_of(link);
+            let (Some(queue), Some(scheduler)) = (
+                self.answer_queues.get_mut(&link),
+                self.schedulers.get_mut(&link),
+            ) else {
+                continue;
+            };
+            // Chaque tour retire au moins une réponse de la file.
+            loop {
+                let (admitted, _) = queue.admit(budget, true);
+                if admitted.is_empty() {
+                    break;
+                }
+                for item in admitted {
+                    scheduler.enqueue(item);
+                }
+            }
+        }
     }
 
     fn on_link_ready(&mut self, link: LinkId, bytes: usize, now: UnixMillis) -> Output {
@@ -2477,7 +2514,7 @@ impl<
             self.schedulers.contains_key(link)
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
-                && (self.has_credit(*link) || queue.has_urgent())
+                && self.has_credit(*link)
         });
         let acks_waiting = self.custody.pending_ack_links().any(|link| {
             self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
@@ -2492,6 +2529,7 @@ impl<
     }
 
     fn refresh_emit_due(&mut self, now: UnixMillis) {
+        self.queue_urgent_answers();
         self.emit_due = if self.has_immediate_work() {
             Some(now)
         } else {

@@ -356,8 +356,9 @@ l'excédent est écarté et compté par `Engine::answers_dropped`. Pour un même
 émises sont plafonnées à un budget de trame par `Tick` (un `LinkReady` qui rend du crédit rouvre
 cette part) ; les réponses en excès attendent le `Tick` suivant, que `next_deadline` annonce comme
 immédiat, et les autres liens restent servis (L-13). Sur un lien sans crédit, les réponses
-`Routine` restent dans cette file bornée et n'y sont pas versées à l'ordonnanceur ; les urgentes y
-passent, et `next_deadline` n'annonce rien pour ce qui ne peut pas sortir. La file d'envoi d'un
+`Routine` restent dans cette file bornée. Les urgentes passent aussitôt à l'ordonnanceur du lien,
+toutes, sans attendre la part d'un `Tick`, et partent quand le crédit revient ; `next_deadline`
+n'annonce rien pour ces réponses. La file d'envoi d'un
 lien n'a pas de capacité : une opération, une réponse ou une demande de mêmes octets n'y entre
 qu'une fois, mais des demandes ou des réponses de réconciliation différentes les unes des autres
 s'y accumulent tant que le crédit ne revient pas (L-27).
