@@ -1017,7 +1017,11 @@ fn the_same_bytes_in_another_kind_of_item_are_another_item() {
 
     assert_eq!(
         drain(&mut queue),
-        vec![(TYPE_PARENTS_REQUEST, 1), (TYPE_SYNC, 1), (TYPE_NAME_HINT, 1)]
+        vec![
+            (TYPE_PARENTS_REQUEST, 1),
+            (TYPE_SYNC, 1),
+            (TYPE_NAME_HINT, 1)
+        ]
     );
 }
 

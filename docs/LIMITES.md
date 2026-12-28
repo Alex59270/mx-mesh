@@ -840,8 +840,9 @@ différente reçue fait partir `_mx` en entier, dès que la file du lien est vid
 parent n'est plus redonné ni admis (D-028, D-138). **Conséquence.** Pour un opérateur : après une
 révocation, ce nœud peut garder une ancienne valeur alors que les autres en affichent une plus
 récente, sans alerte claire. Le nœud sait seulement qu'une trame attend des références. Simulé
-(S3, `docs/RESULTATS.md`, `#486`) : 13 graines sur 30 convergent ; 17 écritures honnêtes sur 330
-manquent sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
+(S3, `docs/RESULTATS.md`, `#486`) : 11 graines sur 30 convergent depuis `#488` (13 avant ; sur 300
+graines, 103 contre 109, écart compatible avec le hasard) ; avant `#488`, 17 écritures honnêtes sur
+330 manquaient sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
 Cas voisin : avec une observation du nœud révoqué datée d'avant l'horizon, 24 graines sur 30
 finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à la fin. **Statut
 (2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.**

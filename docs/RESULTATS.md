@@ -4846,6 +4846,12 @@ nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
   le parent n'est plus redonné ni admis (D-028, D-138). `b` publie la dernière valeur d'avant
   l'horizon, sans accord jusqu'à la fin. Il apprend seulement qu'une trame attend des références.
   Défaut connu : L-32 (`docs/LIMITES.md`), suivi par `#521`.
+- **Depuis `#488`** (le tableau ci-dessus date d'avant) : les réveils du moteur ne tombent plus aux
+  mêmes instants, ce qui change ce que `a` a reçu à 130 s. 11 graines sur 30 convergent. Sur les
+  graines 1 à 300 : 103 contre 109 avant `#488` ; 65 réussissent avant seulement, 59 après
+  seulement (test des signes, p = 0,65 : écart compatible avec le hasard). Des deux côtés, les
+  600 exécutions échouent si et seulement si `a` a écrit sur une écriture retirée. Les autres
+  lignes du tableau n'ont pas été remesurées.
 - Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
   graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
   est couvert par `#521` (L-32).
