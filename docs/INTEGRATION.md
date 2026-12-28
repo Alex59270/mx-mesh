@@ -681,7 +681,8 @@ M-1).
 - **Décorateur `mx-crypto-link` (tranche 8, D-134)** : actif par défaut (*secure by default,
   opt-out*) dans `[transport.encryption]` : `mode = "noise"` (`Noise_XX`, clé X25519 dédiée
   attestée par `Signer`, 25 o de plus par trame exactement, voir ci-dessous),
-  `mode = "aead_psk"` (0-RTT pour radio courte, broadcast, unidirectionnel ou MCU : AES-256-GCM +24 à +28 o ou XChaCha20 +42 o), ou
+  `mode = "aead_psk"` (0-RTT pour radio courte, broadcast, unidirectionnel ou MCU : AES-256-GCM
+  +24 à +28 o ou XChaCha20 +42 o), ou
   `mode = "external"` (opt-out explicite exigeant `reason` non vide si la radio/VPN chiffre déjà,
   tracé en `WARN`). Ces octets s'ajoutent à l'en-tête du transport hors `transport.frame_bytes`
   (D-046).
@@ -690,8 +691,8 @@ M-1).
 
 #### Mode `noise` : règle d'emploi (`NoiseLink`, D-226, D-228)
 
-**Deux manquements peuvent bloquer le lien sans erreur** : plus rien ne part, `send` peut rendre `Ok`,
-aucun événement ne le signale.
+**Deux manquements peuvent bloquer le lien sans erreur** : plus rien ne part, `send` peut rendre
+`Ok`, aucun événement ne le signale.
 
 1. **Relayer TOUT remplacement de session de lien au moteur en `LinkDown` puis `LinkUp`.** Au
    retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
