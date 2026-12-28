@@ -24,7 +24,7 @@
 //! sync_period_max_ms = 3_600_000
 //! sync_messages_per_tick = 16
 //! frame_budget_o = 200
-//! custody_ack_delay_ms = 1_000 # attente d'un accusé de garde, nulle permise (défaut 1 000)
+//! custody_ack_delay_ms = 1_000 # attente d'un accusé de garde, nulle permise (défaut 0)
 //!
 //! [[channels]]               # facultatif : fait d'un canal une radio LoRa Meshtastic
 //! name = "radio"             # nom que les liens citent

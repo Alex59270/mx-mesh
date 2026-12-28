@@ -178,7 +178,7 @@ rustflags = [
 | `sync_requests_per_tick` | 64 | 16 |
 | `sync_refill` | 100 ms | 100 ms |
 | `routine_flush_delay` | 100 ms | 100 ms |
-| `custody_ack_delay` | 1 s | 1 s |
+| `custody_ack_delay` | 0 | 0 |
 | `link_credit_frames` | `Some(4)` | `Some(4)` |
 
 - **Sortie d'écriture locale et contre-pression par crédit (`Event::LinkReady`, D-193)** :
@@ -426,12 +426,13 @@ compte pas dans cette vérification et n'est retenu ni pour les accusés ni pour
 (`Engine::new(..., custody)`) ; `StaticPolicy::unsecured()` écrit `k = 0`.
 
 Un gardien déclaré qui reçoit une `state` ou une opération `_mx` émet un accusé de garde signé
-et horodaté (`docs/FORMAT.md` §11). L'accusé n'est pas émis aussitôt : les préfixes d'un lien
-s'accumulent jusqu'à `custody_ack_delay` (1 s par défaut) après le premier, échéance que
-`Engine::next_deadline` annonce. Un lot plein (5 préfixes) ou un accusé `Flash` part sans
-attendre, donc aussi celui d'une opération `_mx`. Un lot en attente est perdu si son lien se ferme
-ou se rouvre : l'auteur réémet et le gardien accuse de nouveau. Quand `k` gardiens distincts de
-l'auteur ont accusé une
+et horodaté (`docs/FORMAT.md` §11). Les préfixes d'un lien s'accumulent jusqu'à
+`custody_ack_delay` après le premier, échéance que `Engine::next_deadline` annonce ; par défaut
+l'attente est nulle et le lot part au `Tick` suivant. Une attente non nulle regroupe davantage et
+retarde « sécurisé » (`docs/RESULTATS.md`, #490). Un lot plein (5 préfixes) ou un accusé `Flash`
+part sans attendre, donc aussi celui d'une opération `_mx`. Un lot en attente est perdu si son
+lien se ferme ou se rouvre : l'auteur réémet et le gardien accuse de nouveau. Quand `k` gardiens
+distincts de l'auteur ont accusé une
 opération, le moteur rend `Action::Secured(OpId)` une seule fois ; `Engine::is_secured(op)`
 répond à la même question tant que le moteur tourne. L'état de garde vit en mémoire seulement :
 `is_secured` n'est pas conservé après un redémarrage de l'hôte.
