@@ -158,6 +158,7 @@ fn every_crate_is_classified_for_windows() {
         "matrix",
         "mx-adapter-cot",
         "mx-adapter-hydris",
+        "mx-node",
         "mx-store-redb",
         "mx-transport-zenoh",
     ];

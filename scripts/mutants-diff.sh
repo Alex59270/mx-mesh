@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Mutation sur le diff d'une PR, limitée aux crates mutés (CORE et MUTATION_EXTRA de xtask/src/rules.rs).
-# Un mutant survivant fait échouer le script. Sans changement dans un crate muté, il ne teste rien, reste vert et, si du code
-# Rust change, l'annonce (avertissement GitHub sur la première part seulement).
+# Un mutant survivant fait échouer le script. Sans changement dans un crate muté, il ne teste rien
+# et reste vert ; si du code Rust change, il l'annonce (avertissement GitHub, première part seulement).
 # Usage : sh scripts/mutants-diff.sh [base] [k/n]   (base : origin/main par défaut ; k/n : la part k,
 # comptée depuis 0, des mutants découpés en n ; tous par défaut)
 set -eu

@@ -135,7 +135,12 @@ fn les_mutants_se_compilent_sans_informations_de_debogage() {
 
 fn git(directory: &Path, args: &[&str]) {
     let status = Command::new("git")
-        .args(["-c", "user.name=essai", "-c", "user.email=essai@exemple.test"])
+        .args([
+            "-c",
+            "user.name=essai",
+            "-c",
+            "user.email=essai@exemple.test",
+        ])
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(directory)
