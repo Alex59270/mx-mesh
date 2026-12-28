@@ -760,8 +760,8 @@ demandes de parents en 1 min et 3,4 Mo en 5 min ; en classe 0, 179 Ko puis 894 K
 **Ce que le seau d'octets ne borne pas** (accepté, D-241). Sur un lien sans débit déclaré (crédit
 désactivé), les réponses aux demandes de parents ne paient pas ce seau : un voisin fautif ou
 hostile qui redemande sans cesse d'anciennes écritures peut faire envoyer plus que le quota
-d'octets, dans les seules limites du nombre de travaux par `sync_refill`, des 8 références par
-demande et de la place de leur file.
+d'octets, dans les seules limites du nombre de travaux par `sync_refill` (débit arrondi au-dessus,
+voir `docs/INTEGRATION.md`), des 8 références par demande et de la place de leur file.
 
 **Aussi.** Les seaux et la dette d'un lien sont oubliés à sa fermeture : un lien rouvert repart
 avec des seaux pleins, et le débit n'est alors plus borné.
