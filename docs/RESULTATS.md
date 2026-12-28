@@ -5192,8 +5192,8 @@ une session ouverte sans rien à écrire, il attend désormais 20 ms. **Il conso
   déchiffrement par le serveur : ni le moteur avant `publish`, ni le réseau.
 - Passages de 60 s, base et méthode en alternance : 3 et 3 pour `latence` (un événement isolé,
   20 à 270 ms après le précédent), 2 et 2 pour `charge` (200 événements par seconde sur
-  64 entités) et `repos` (connecté, sans trafic). Il n'y a pas de graine au sens statistique pour
-  `charge` et `repos`.
+  64 entités) et `repos` (connecté, sans trafic). La graine des instants de `latence` est le numéro
+  du passage ; `charge` et `repos` ne tirent rien au hasard.
 - Processeur et réveils : ceux du seul fil `mx-cot-client` (`/proc`).
 - Un contrôle préalable, base contre elle-même (5 et 5 passages isolés), donne moins de 2 ms
   d'écart sur la médiane et 0,5 ms sur le p99.
