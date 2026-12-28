@@ -3934,6 +3934,32 @@ for sha in 3a1b02b 9394e3f; do
 done
 ```
 
+## Relais `Flash` réglé par la façade, trois nœuds en boucle (#565, 2026-12-28)
+
+Petit montage de test, pas une mesure de terrain : trois nœuds `matrix` en mémoire, reliés deux à
+deux, sans perte, sans délai ni chiffrement de lien, à heure fournie par le test. Le nœud 0 écrit
+une alerte `state` `Flash` de 6 octets utiles, une fois les liens ouverts. « Extinction » : plus
+aucune trame à heure fixe. « Sur 60 s » : un pas par seconde ensuite, réconciliation périodique
+comprise. Chaque case est en trames / octets de trame.
+
+| lien (émetteur → destinataire) | sans relais, extinction | avec relais, extinction | sans relais, 60 s | avec relais, 60 s |
+|---|---:|---:|---:|---:|
+| 0 → 1 | 1 / 120 | 1 / 120 | 11 / 310 | 11 / 310 |
+| 0 → 2 | 1 / 120 | 1 / 120 | 11 / 310 | 11 / 310 |
+| 1 → 0 | 0 / 0 | 0 / 0 | 10 / 190 | 10 / 190 |
+| 1 → 2 | 0 / 0 | 1 / 120 | 10 / 190 | 11 / 310 |
+| 2 → 0 | 0 / 0 | 0 / 0 | 10 / 190 | 10 / 190 |
+| 2 → 1 | 0 / 0 | 1 / 120 | 10 / 190 | 11 / 310 |
+| total | 2 / 240 | 4 / 480 | 62 / 1 380 | 64 / 1 620 |
+
+Dans ce montage, le relais ajoute une copie de 1 vers 2 et une de 2 vers 1 : 240 octets, soit le
+double des octets de l'écriture à l'extinction et 17 % sur 60 s. Chacun des trois hôtes reçoit
+l'alerte une fois, l'auteur compris.
+
+```sh
+cargo test -p matrix --test facade an_ip_loop -- --nocapture
+```
+
 ## Profondeur CBOR bornée par décodeur (#455, 2026-12-26)
 
 Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
@@ -5066,3 +5092,88 @@ seconde) : 70 voisins à 50 ms, 40 par seconde, 349 ms et le retard grandit ; 25
 grandir quand ils sont tirés au hasard. Au-delà de la part d'avance (`256 / d` par pas) : 25
 déclarés dont un seul parle, à 50 ms, le retard grandit dès 210 trames par seconde (essai de la
 relecture).
+
+## Zenoh en UDP, TCP et QUIC : octets ajoutés par trame (#477)
+
+### Verdict
+
+Par trame de 200 o, en-têtes IPv4 et de transport compris : **38 o en UDP, 64 o en TCP, 72 à 81 o en
+QUIC**, sans les accusés envoyés seuls. Le budget du lien réserve 43, 69 et 86 o (clé `mx/1`),
+au-dessus de chaque mesure sans perte, et hors accusés joints pour QUIC, qui sous pertes dépasse
+cette réserve (voir « Perte »). TCP et QUIC réémettent et livrent dans l'ordre : une perte retient
+les trames qui suivent.
+
+### Ligne de base
+
+UDP, seul protocole avant `#477`. L'essai jetable de la tranche 2 (ci-dessus) donnait déjà 10 o
+ajoutés par Zenoh avec la clé déclarée.
+
+### Conditions
+
+Zenoh 1.10.2 par `mx-transport-zenoh`, deux sessions sur la boucle locale IPv4 à travers un relais,
+clé `mx/1`, trames de 200 o, 100 messages espacés d'au moins 30 ms (méthode de D-048). 12
+exécutions, sans graine : les tailles d'UDP et de TCP sont les mêmes à chacune, celles de QUIC
+varient de quelques octets. Commit `c8d4218`, profil de test, `rustc` 1.101.0, Linux 7.0, Intel
+Xeon E3-1505M v6 (8 fils). Le p99 d'une exécution est le 99e des 100 messages triés ; pour QUIC, le
+tableau donne les valeurs extrêmes relevées sur les 12.
+
+- **UDP et QUIC** : charge du datagramme comptée par le relais, moins 200 o, plus 28 o d'IPv4 et
+  d'UDP calculés.
+- **TCP** : le relais voit un flux, pas des segments. Total des octets passés par trame, moins
+  200 o, plus 52 o **calculés** (IPv4 20, TCP avec horodatages 32).
+
+### Octets ajoutés par trame
+
+| Protocole | Minimum | Médiane | p99 | Maximum | Réserve du budget | Mesuré | Calculé |
+|---|---:|---:|---:|---:|---:|---|---|
+| UDP | 38 | 38 | 38 | 38 | 43 | Zenoh 10 | IP et UDP 28 |
+| TCP | 64 | 64 | 64 | 64 | 69 | Zenoh 10, longueur du lot 2 | IP et TCP 52 |
+| QUIC | 72 à 78 | 78 à 79 | 81 | 81 | 86 | Zenoh et QUIC 44 à 53 | IP et UDP 28 |
+
+En QUIC, le minimum a été de 72 o dans 9 exécutions et de 78 o dans 3.
+
+En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré.
+
+### Hors des trames
+
+- **Accusés QUIC** : le destinataire a renvoyé 100 à 102 datagrammes pour 100 trames, de 59 à 69 o
+  (médiane 60 ou 61), IP et UDP compris. Une trame de 200 o coûte donc environ 140 o en plus sur le
+  lien. 12 autres exécutions, faites en relecture, en ont donné de 100 à 106 ; leur taille et le
+  coût par trame ne changent pas.
+- **Accusés TCP** : non mesurés ; un segment d'accusé seul fait 52 o (calculé).
+- **Sondes de MTU de QUIC** : à l'ouverture, des datagrammes de 1 452 o de charge, plus que le MTU
+  retenu sans réglage (1 260 o en IPv4). Sur un chemin plus étroit ils se perdent (déduit, non
+  essayé).
+
+### Perte
+
+- **QUIC** (`tests/quic.rs`) : tant que le relais retient un datagramme de 900 o et ses réémissions,
+  une trame de 100 o émise ensuite, pourtant passée par le relais, n'est pas remise. La perte levée,
+  les deux arrivent, dans l'ordre. Un seul flux porte les trames : une seule priorité Zenoh.
+- **TCP** : même effet par construction du protocole ; non essayé, un relais en espace utilisateur
+  ne perd pas de segment.
+- **Réserve de QUIC sous pertes au hasard** (essai jetable, non commité) : les deux bouts émettent,
+  une trame en vol par sens, 1 000 tours par série ; après l'ouverture, le relais jette au hasard 10
+  ou 30 % des datagrammes des deux sens. « Ajoutés » : plus gros datagramme du tour dans un sens,
+  moins la trame, plus 28 o d'IPv4 et UDP. Même machine que ci-dessus. La graine fixe le tirage, pas
+  les instants : les chiffres varient d'un rejeu à l'autre, et le script de l'essai n'est pas dans
+  le dépôt.
+
+  | Trame | Perte | Graines | p99 | Maximum observé | Au-dessus des 86 o réservés |
+  |---:|---:|---|---:|---:|---|
+  | 200 o | 10 % | 1 à 3 | 83 | 85 | aucun sur 6 000 mesures |
+  | 200 o | 30 % | 1 à 3 | 85 à 87 | **90** | 53 sur 6 000 mesures |
+  | 1 174 o (budget) | 10 % | 1 à 5 | 83 | **87** | 1 sur 7 572 mesures (trames parties en un datagramme) |
+
+  Au budget et à 10 %, les 10 000 trames de 5 séries ont toutes été livrées, mais une partie en deux
+  datagrammes : de 3 à 946 mesures sur 2 000 selon la série. À 30 % avec une trame au budget (graine
+  1), pas de résultat : la série n'a pas fini dans les 100 s données.
+- **Déclaration perdue** (L-34) : en QUIC, perdre l'un des six premiers datagrammes chiffrés d'un
+  sens ou de l'autre n'a rendu aucun sens sourd. Non essayé en TCP.
+
+### Commandes de rejeu
+
+```sh
+cargo test --locked -p mx-transport-zenoh --test overhead -- --test-threads=1 --nocapture
+cargo test --locked -p mx-transport-zenoh --test quic
+```

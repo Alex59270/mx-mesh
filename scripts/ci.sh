@@ -20,7 +20,7 @@ export RUSTDOCFLAGS="-D warnings"
 step cargo fmt --all --check
 step cargo fmt --manifest-path fuzz/Cargo.toml --all --check
 step cargo clippy --workspace --exclude mx-transport-zenoh --all-targets --all-features -- -D warnings
-step cargo check -p mx-core -p mx-ports -p mx-crypto -p mx-registry -p mx-dag -p mx-crdt -p mx-metrics -p mx-engine --no-default-features
+step cargo check -p mx-core -p mx-ports -p mx-crypto -p mx-registry -p mx-dag -p mx-crdt -p mx-metrics -p mx-engine -p mx-crypto-link --no-default-features
 step cargo check --manifest-path tools/mesure-alloc/Cargo.toml --locked
 step cargo test --manifest-path tools/mesure-alloc/Cargo.toml --locked
 # Les tests de la page lancent un Chrome ou un Edge sans fenêtre (tools/mx-console/README.md).

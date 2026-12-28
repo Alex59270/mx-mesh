@@ -13,6 +13,7 @@ mx-adapter-cot = { path = "../crates/mx-adapter-cot" }
 mx-core = { path = "../crates/mx-core" }
 mx-crdt = { path = "../crates/mx-crdt" }
 mx-crypto = { path = "../crates/mx-crypto" }
+mx-crypto-link = { path = "../crates/mx-crypto-link" }
 mx-custody = { path = "../crates/mx-custody" }
 mx-engine = { path = "../crates/mx-engine" }
 mx-ports = { path = "../crates/mx-ports" }
@@ -115,8 +116,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "link_frame"
+path = "fuzz_targets/link_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "engine_default"
 path = "fuzz_targets/engine_default.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "link_handshake"
+path = "fuzz_targets/link_handshake.rs"
 test = false
 doc = false
 bench = false

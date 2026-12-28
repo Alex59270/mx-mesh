@@ -1,7 +1,7 @@
 //! Identité et intégrité : signataire Ed25519 (port `Signer`), `OpId` = SHA-256 séparé par
 //! domaine, [`key_fingerprint`], vérification stricte, arbre de Merkle RFC 9162 avec preuves,
 //! formes canoniques (unitaire, lot entier, lot avec preuve) et formes compressées sur le fil
-//! (3 à 5) avec [`NameDictionary`].
+//! (3 à 5) avec [`NameDictionary`], et attestation de la clé d'un lien chiffré.
 //!
 //! La vérification et le hachage sont des fonctions pures, appelées par le moteur ; ce ne sont
 //! pas des ports. Aucune entrée-sortie.
@@ -30,6 +30,7 @@ mod compressed_batch;
 mod custody;
 mod equivocation;
 mod hash;
+mod link;
 mod merkle;
 mod names;
 mod signer;
@@ -47,6 +48,10 @@ pub use custody::{custody_ack_message, sign_custody_ack, verify_custody_ack, Cus
 pub use equivocation::{verify_equivocation, EquivocationVerifyError, VerifyEquivocation};
 pub use hash::{
     envelope_digest, key_fingerprint, registry_fingerprint, EnvelopeDigest, KeyFingerprint,
+};
+pub use link::{
+    attest_link_key, verify_link_attestation, LinkAttestationError, LinkPublicKey,
+    LINK_ATTESTATION_LEN,
 };
 pub use names::{Learned, NameDictionary};
 pub use signer::Ed25519Signer;

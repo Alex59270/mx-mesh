@@ -68,7 +68,11 @@ fn zenoh_job_scope_covers_the_crate_its_dependencies_the_lockfile_and_the_ci() {
         "crates/mx-transport-zenoh/Cargo.toml",
         "crates/mx-ports/src/lib.rs",
         "crates/mx-core/src/value.rs",
+        "crates/mx-transport-udp/src/bucket.rs",
+        "crates/mx-transport-udp/Cargo.toml",
         "Cargo.lock",
+        "Cargo.toml",
+        "clippy.toml",
         ".github/workflows/ci.yml",
         "scripts/ci.sh",
         "scripts/ci-scope.sh",
@@ -106,6 +110,8 @@ fn windows_scope_covers_storage_files_network_and_what_builds_or_checks_them() {
     for path in [
         "crates/mx-store-redb/src/files.rs",
         "crates/mx-transport-udp/src/lib.rs",
+        "crates/mx-crypto-link/src/link.rs",
+        "crates/mx-crypto-link/tests/engine.rs",
         "crates/mx-transport-zenoh/Cargo.toml",
         "crates/mx-adapter-cot/tests/tls.rs",
         "crates/mx-adapter-hydris/src/lib.rs",
@@ -160,7 +166,7 @@ fn a_file_moved_out_of_a_concerned_crate_still_asks_for_windows() {
     let command = scope
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("git ") && line.contains("diff --name-only"))
+        .find(|line| line.starts_with("git ") && line.contains("--name-only"))
         .expect("commande du job scope");
     let root = std::env::temp_dir().join(format!("mx-scope-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -214,8 +220,10 @@ fn every_crate_is_classified_for_windows() {
         "matrix",
         "mx-adapter-cot",
         "mx-adapter-hydris",
+        "mx-crypto-link",
         "mx-node",
         "mx-store-redb",
+        "mx-transport-udp",
         "mx-transport-zenoh",
     ];
     let elsewhere = [
@@ -438,6 +446,10 @@ fn ci_cancels_stale_pull_request_runs_but_never_a_push_to_main() {
 
 const WINDOWS_MATRIX: &str = "os: ${{ fromJSON((github.event_name == 'push' || needs.scope.outputs.windows == 'true') && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}";
 
+/// Sur `main`, `zenoh-check-windows` teste déjà l'adaptateur : la jambe Windows de `zenoh-check`
+/// ne sert qu'aux pull requests.
+const ZENOH_MATRIX: &str = "os: ${{ fromJSON((github.event_name == 'pull_request' && needs.scope.outputs.windows == 'true') && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}";
+
 /// `check` exclut `mx-transport-zenoh` : son job a sa propre jambe Windows.
 #[test]
 fn windows_runs_on_push_and_on_concerned_pull_requests() {
@@ -446,12 +458,13 @@ fn windows_runs_on_push_and_on_concerned_pull_requests() {
         &job(&text, "scope"),
         "windows: ${{ steps.scope.outputs.windows }}"
     ));
-    for name in ["check", "zenoh-check"] {
+    for (name, matrix) in [("check", WINDOWS_MATRIX), ("zenoh-check", ZENOH_MATRIX)] {
         let body = job(&text, name);
-        assert!(has_line(&body, WINDOWS_MATRIX), "{name}");
+        assert!(has_line(&body, matrix), "{name}");
         assert!(has_line(&body, "runs-on: ${{ matrix.os }}"), "{name}");
         assert!(has_line(&body, "shell: bash"), "{name}");
     }
+    assert!(has_line(&job(&text, "zenoh-check"), "timeout-minutes: 45"));
 }
 
 #[test]
@@ -509,7 +522,7 @@ fn scope_job_diffs_pull_requests_and_stays_empty_on_push() {
     let text = read(".github/workflows/ci.yml");
     let scope = job(&text, "scope");
     assert!(scope
-        .contains("git -c core.quotepath=false diff --name-only --no-renames \"$BASE...HEAD\""));
+        .contains("git -c core.quotepath=false diff --no-renames --name-only \"$BASE...HEAD\""));
     assert!(scope.contains("sh scripts/ci-scope.sh >> \"$GITHUB_OUTPUT\""));
     assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"));
     assert!(!scope.contains("run: ${{") && !scope.contains("${{ github.base_ref }}\"\n"));
@@ -520,7 +533,13 @@ fn rust_cache_is_pinned_to_a_commit_and_present_where_it_compiles() {
     for (file, cached) in [
         (
             ".github/workflows/ci.yml",
-            &["check", "docs-check", "fuzz-build", "zenoh-check"][..],
+            &[
+                "check",
+                "docs-check",
+                "fuzz-build",
+                "zenoh-check",
+                "zenoh-check-windows",
+            ][..],
         ),
         (".github/workflows/code-review.yml", &["verdict"]),
     ] {
@@ -726,6 +745,23 @@ fn zenoh_job_runs_on_every_push_and_on_pull_requests_in_its_scope() {
 }
 
 #[test]
+fn zenoh_is_also_compiled_and_tested_on_windows_on_push_to_main_only() {
+    let text = read(".github/workflows/ci.yml");
+    assert!(text.contains("on:\n  push:\n    branches: [main]\n"));
+    let body = job(&text, "zenoh-check-windows");
+    for line in [
+        "if: github.event_name == 'push'",
+        "runs-on: windows-latest",
+        "timeout-minutes: 45",
+        "- run: cargo test --locked -p mx-transport-zenoh --all-features",
+    ] {
+        assert!(has_line(&body, line), "{line}");
+    }
+    assert!(!body.contains("continue-on-error"), "{body}");
+    assert!(!body.contains("|| true"), "{body}");
+}
+
+#[test]
 fn zenoh_script_runs_clippy_tests_and_documentation_of_the_crate() {
     assert_eq!(
         ci_commands("scripts/ci-zenoh.sh"),
@@ -776,6 +812,8 @@ fn local_ci_scripts_cover_the_whole_workspace_except_the_zenoh_adapter() {
 #[test]
 fn no_other_manifest_brings_the_zenoh_adapter_back_into_the_build() {
     let mut manifests = vec![
+        // La racine : un alias `[workspace.dependencies]` ramènerait le crate sans le nommer.
+        repository().join("Cargo.toml"),
         repository().join("xtask/Cargo.toml"),
         repository().join("fuzz/Cargo.toml"),
     ];

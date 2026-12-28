@@ -66,6 +66,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
+| L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -189,8 +190,9 @@ ouvert, hors format : le coût d'amorçage (premier message d'un auteur ou d'un 
 
 ## L-2 : signé n'est pas confidentiel, l'analyse de trafic reste possible
 
-**Constat.** Aucun chiffrement (phases suivantes, `ARCHITECTURE.md` §1). Sur le fil, chaque
-opération expose en clair : le nom (`/théâtre/cellule/classe/type/id`), la priorité, l'HLC et
+**Constat.** Aucun chiffrement d'enveloppe (phases suivantes, `ARCHITECTURE.md` §1). Sur un lien
+que l'hôte n'a pas chiffré, chaque opération expose en clair : le nom
+(`/théâtre/cellule/classe/type/id`), la priorité, l'HLC et
 la **clé publique de l'auteur**.
 
 **Conséquence.**
@@ -212,9 +214,10 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 3. Inscrire la menace dans `docs/SECURITE.md`.
 
 **Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
-`mx-crypto-link` (3 modes : `Noise_XX` par défaut, `AEAD-PSK` 0-RTT, `External` opt-out) couvre
-le chiffrement de lien dès la tranche 8 (`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le
-chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
+`mx-crypto-link` livre `AEAD-PSK` à une clé et `external`, que l'hôte branche lui-même ; le mode
+`noise` reste à terminer (`#472`) et aucun mode n'est choisi par défaut (D-240,
+`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le chiffrement E2E / d'en-tête v2 reste
+reporté à la tranche 15 (D-108).
 
 ## L-3 : clé capturée dans un réseau partitionné
 
@@ -856,7 +859,8 @@ redevient autorisée. De même après l'ajout d'une clé à l'ancre : une révoc
 clé peut ne pas compter (dès 3 clés, le seuil par défaut passe de 1 à 2 signatures) si son horizon
 est profond, si elle dépasse le quota ou si elle vise une clé d'administration. (2) Après une remise
 à zéro ordonnée d'un journal abîmé, une révocation
-illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Conséquence.** Le nœud
+illisible est oubliée jusqu'au rattrapage avec un voisin qui l'a dans son journal.
+**Conséquence.** Le nœud
 accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
 de joindre un voisin, et cet avertissement survit à une coupure jusqu'à sa confirmation par
@@ -902,6 +906,20 @@ mémoire sur disque (une écriture par envoi).
 
 **Statut.** Connue (D-231), acceptée (utilisateur, 2026-12-27) ; le redémarrage après une
 révocation ou un retrait du droit d'écriture est suivi par #591.
+
+---
+
+## L-34 : une déclaration Zenoh perdue peut rendre un sens du lien muet (#476, #550)
+
+**Constat.** Chaque bout d'un lien `mx-transport-zenoh` annonce son abonnement une seule fois, à
+l'ouverture de la session. Si ce datagramme se perd, Zenoh 1.10.2 ne le répète pas : le voisin peut
+ne plus rien envoyer vers ce bout tant que la session dure. Observé avec un seul datagramme perdu,
+pendant 25 s, durée de l'observation ; la même perte n'a parfois aucun effet. **Conséquence.** Un
+nœud peut ne plus rien recevoir d'un voisin qui se croit relié : `send` rend `Ok` et aucun compteur
+ne bouge. Le risque croît avec les pertes, donc sur les liens dégradés. Le transport UDP
+(`mx-transport-udp`) n'a pas cette déclaration. **Parade en attendant** : ne pas employer Zenoh sur
+un lien qui perd des datagrammes. **Statut (2026-12-27) : ouverte, suivie par `#550` ; remède à
+valider par l'utilisateur.**
 
 ---
 
@@ -954,22 +972,38 @@ Pistes **explicitement écartées du périmètre v1** (D-154) :
 
 ## Veille : projets concurrents
 
-Aucun projet ouvert trouvé ne réunit : signature par opération avec révocation hors ligne,
-opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de partition, mesures
-rejouables, licence permissive (Apache 2.0). C'est la niche de mx ; elle est fragile sur
-le budget (L-1) et sur le chiffrement (L-2).
+Dans les sources lues, aucun projet ouvert ne montre qu'il réunit : signature par opération avec
+révocation hors ligne, opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de
+partition, mesures rejouables, licence permissive (Apache 2.0). C'est la niche visée par mx ; elle
+est fragile sur le budget (L-1) et sur le chiffrement (L-2). Peat est à vérifier dans son code avant
+de s'appuyer sur ce constat.
+
+Les lignes datées « lu le 2026-12-28 » s'appuient sur les pages des éditeurs, sans essai ni lecture
+complète du code ; les autres lignes datent des veilles précédentes. « Non trouvé » veut dire non
+trouvé dans les pages lues.
 
 | Projet | Ce qu'il couvre | Écart avec mx |
 |---|---|---|
-| p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche ; pas stable, LoRa non livré |
+| p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche à la dernière comparaison ; pas stable, LoRa non livré |
+| Peat (Rust) | CRDT Automerge sur Iroh, Apache 2.0 ([peat-protocol](https://lib.rs/crates/peat-protocol), [peat-mesh](https://lib.rs/crates/peat-mesh), lus le 2026-12-28 ; la seconde page est marquée retirée) ; pont TAK : non vérifié | dépôts officiels illisibles (404, 2026-12-28) ; signature de chaque opération et révocation : non vérifié |
+| Adyton (défense, vise les États-Unis) | « Atlas » : infrastructure sans serveur, pair à pair, plusieurs transports, SDK embarquable, intégration annoncée avec Lattice et l'écosystème TAK ([page produit](https://www.adyton.com/products/atlas-platform)) ; synchronisation pair à pair, autorisation hors ligne, LoRa cité parmi les transports ([article Atlas](https://www.adyton.com/post/atlas)) ; lus le 2026-12-28 | technologie présentée comme propriétaire ; recalcul de l'état après révocation, comportement à très bas débit, prix, termes de la licence du SDK : non trouvé |
+| Adyton, plateforme AOK | stockage à base de CRDT, maillage pair à pair Bluetooth/Wi-Fi, règles de fusion par domaine, backend propriétaire ([article du 14/11/2025](https://www.adyton.com/post/the-adyton-solutions-platform), lu le 2026-12-28) ; l'article ne nomme pas Atlas pour ces points | propriétaire |
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
 | Meshtastic | diffusion LoRa signée, 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0, plafond 225 o ; médiane de 93 o citée par la note N1, non confirmée sur la page du SDK, 2026-12-16) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
 | Reticulum | maillage chiffré bas débit | « Reticulum License » à restrictions d'usage (pas d'usage nuisible, pas de jeux de données d'IA) ; `reticulum-rs` sous EPL-2.0 ou GPL-2.0+, interopérabilité non établie (vérifié le 2026-12-16) |
-| Ditto | CRDT pair à pair, chiffrement (sources commerciales) | fermé |
+| Ditto | CRDT pair à pair, chiffrement (sources commerciales) ; [révocation](https://docs.ditto.live/cloud/revocations) créée par l'API de son serveur, signée par lui, puis propagée de pair à pair ; connexions correspondantes refusées ou coupées (lu le 2026-12-28) | fermé ; un pair entièrement hors ligne ne reçoit la révocation qu'à sa reconnexion au maillage ; effet sur les données déjà synchronisées : non trouvé |
 | Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
+| MOCHA (KumarRobotics) | échange de données opportuniste entre robots, ROS 2, [BSD-3-Clause](https://github.com/KumarRobotics/MOCHA/blob/ros2/LICENSE) ([dépôt](https://github.com/KumarRobotics/MOCHA), lus le 2026-12-28) | authentification et chiffrement : non trouvé |
+| Beechat | radio maillée Kaonic 1S, chiffrement de bout en bout annoncé ([site](https://beechat.network/)) ; dépôt [Reticulum-rs](https://github.com/BeechatNetworkSystemsLtd/Reticulum-rs) sous MIT (lus le 2026-12-28 ; rapport avec le `reticulum-rs` de la ligne Reticulum : non vérifié) | transport et matériel ; état fusionné : non trouvé |
+| Green Communications | « Internet of Edges » : logiciel et boîtiers pour services locaux sans infrastructure existante ([site](https://www.green-communications.fr/), lu le 2026-12-28) | licence ouverte, signature par opération : non trouvé |
+| Kinnami | AmiShare : données chiffrées en fragments, répliquées en maillage pair à pair, usage déconnecté ([page produit](https://www.kinnami.com/product), lu le 2026-12-28) | offre commerciale ; signature par opération, révocation hors ligne : non trouvé |
+| Wayren (Estonie) | synchronisation décentralisée sur réseaux isolés, maillage hybride ([site](https://wayren.ee/), lu le 2026-12-28) | offre sous licences ; code ouvert, signature par opération : non trouvé |
+| Immersive Wisdom | plateforme de collaboration annoncée utilisable hors ligne et à très bas débit ([site](https://www.immersivewisdom.com/), lu le 2026-12-28) | méthode de synchronisation, code ouvert : non trouvé |
+| MAPS Messaging | serveur de messagerie multiprotocole (MQTT, AMQP, LoRa…), [Apache 2.0 avec Commons Clause](https://github.com/Maps-Messaging/mapsmessaging_server) (lu le 2026-12-28) | licence restreinte (Commons Clause) ; CRDT, signature des messages : non trouvé |
+| SMAESH (Allemagne) | maillage multiradio pour drones, robots et équipes au sol ([site](https://smaesh.com/), lu le 2026-12-28) | réseau et non état fusionné ; code ouvert : non trouvé |
 
 Positionnement suggéré : mx comme couche de confiance au-dessus de Zenoh, Meshtastic ou BPv7,
-pas comme concurrent de ces transports ; lire Meadowcap et p2panda-auth avant la tranche 3 ;
+pas comme concurrent de ces transports ;
 faire du surcoût par trame, comparé à Meshtastic signé et à iroh-docs, une mesure phare.
 
 ## Audit : questionnaire de Heilmeier (2026-11-30)

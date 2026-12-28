@@ -289,7 +289,7 @@ _À éviter_ : liste noire
 **Relais `Flash`** :
 Réglage par lien, coupé par défaut : une opération `Flash` hors `_mx`, reçue d'un autre lien et
 nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table ni choix de chemin
-(D-053, D-195).
+(D-053, D-195). La façade `matrix` l'allume sur un lien que l'hôte déclare IP.
 _À éviter_ : routage, inondation
 
 **Profil de classe 0** (`EngineConfig::class_0()`) :
@@ -568,6 +568,21 @@ _À éviter_ : débit estimé (mesuré par la supervision des liens, tranche 11)
 État de chiffrement partagé par les deux nœuds d'un lien après une poignée de main ; coupée à la
 révocation du voisin et renouvelée sans couper le lien (D-197).
 _À éviter_ : session seule (la réconciliation et Zenoh ont les leurs), connexion
+
+**Session de lien non prouvée** :
+Session de lien ouverte à la demande du voisin pendant que notre propre demande attendait sa
+confirmation, et où aucune trame n'a encore été reçue. Elle est fermée si notre demande est
+abandonnée avant (D-228).
+
+**Réouverture due au doute** :
+Nouvelle demande de poignée de main émise, la session de lien restant en place, parce qu'une
+trame de données est illisible alors qu'aucune trame valable n'est arrivée depuis un moment
+(D-228).
+_À éviter_ : renouvellement (celui de D-197 est prévu à l'avance), coupure
+
+**Ancienne session de lien** :
+Session de lien remplacée, gardée un temps borné pour lire seulement les trames encore en route ;
+rien n'est plus émis sous elle (D-228).
 
 **Attestation de lien** :
 Signature, par la clé d'un nœud, de la clé dédiée au chiffrement d'un lien ; elle prouve au voisin
