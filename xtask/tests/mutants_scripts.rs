@@ -38,7 +38,6 @@ fn names_of(constant: &str) -> Vec<String> {
     body.split('"')
         .skip(1)
         .step_by(2)
-        .filter(|name| name.starts_with("mx-"))
         .map(str::to_owned)
         .collect()
 }
@@ -88,10 +87,20 @@ fn mx_store_redb_est_mute_sans_entrer_dans_le_core() {
 }
 
 #[test]
+fn matrix_est_mute_sans_entrer_dans_le_core() {
+    assert!(mutated_packages().iter().any(|name| name == "matrix"));
+    assert!(!names_of("const CORE").iter().any(|name| name == "matrix"));
+}
+
+#[test]
 fn les_deux_scripts_lisent_la_liste_partagee_sans_la_recopier() {
     for script in ["scripts/mutants-diff.sh", "scripts/mutants-full.sh"] {
         let text = read(script);
         assert!(text.contains("mutated-packages"), "{script}");
+        for name in mutated_of_rules() {
+            let quoted = format!("\"{name}\"");
+            assert!(!text.contains(&quoted), "{script} recopie {name}");
+        }
         assert!(!text.contains("\"mx-"), "{script} recopie un crate");
     }
 }

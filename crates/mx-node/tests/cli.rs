@@ -488,6 +488,66 @@ fn a_linked_journal_and_a_file_read_twice_are_accepted() {
     }
 }
 
+/// Crée dans `dir` un dossier atteint par `s/s/s`, trois liens courts, dont le chemin réel
+/// dépasse les 4 096 octets que le système sait résoudre : on peut y créer, pas le résoudre. Les
+/// dossiers eux-mêmes sont ailleurs, hors de ce que [`contents`] parcourt.
+#[cfg(target_os = "linux")]
+fn unresolvable(dir: &Path) {
+    let chain: PathBuf = std::iter::repeat_n("x".repeat(200), 7).collect();
+    let outside = empty_dir();
+    std::fs::create_dir_all(outside.join(&chain)).expect("dossiers");
+    std::os::unix::fs::symlink(outside.join(&chain), dir.join("s")).expect("lien");
+    let mut at = dir.join("s");
+    for _ in 0..2 {
+        std::fs::create_dir_all(at.join(&chain)).expect("dossiers");
+        std::os::unix::fs::symlink(&chain, at.join("s")).expect("lien");
+        at.push("s");
+    }
+    assert!(at.is_dir() && std::fs::canonicalize(&at).is_err());
+}
+
+/// Le refus d'un chemin trop long, après le chemin lui-même.
+#[cfg(target_os = "linux")]
+const UNRESOLVED: &str = "le dossier de ce fichier est introuvable ou son chemin ne se résout \
+     pas (invalid filename), et le nœud y écrit : créer ce dossier ou corriger le chemin ; si le \
+     chemin réel est très long, en donner un plus court";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_written_file_whose_folder_cannot_be_resolved_is_refused() {
+    // Le journal et l'époque qui se rejoignent, puis chacun seul.
+    for (journal, epoch) in [
+        ("s/s/s/j", "s/s/s/j.new"),
+        ("s/s/s/j", "link.epoch"),
+        ("journal.redb", "s/s/s/e"),
+    ] {
+        let dir = node_without_journal(true);
+        unresolvable(&dir);
+        set(&dir, "journal", journal);
+        set(&dir, "epoch_file", epoch);
+        let file = dir.join("node.toml");
+        refused(&dir, &file, UNRESOLVED, journal);
+    }
+    // Le journal lié à un fichier qui ne se résout pas : ses compagnons sont à côté de lui.
+    let dir = node_without_journal(true);
+    unresolvable(&dir);
+    write(&dir.join("s/s/s/j"), b"journal");
+    std::os::unix::fs::symlink("s/s/s/j", dir.join("journal.redb")).expect("lien");
+    let file = dir.join("node.toml");
+    refused(&dir, &file, UNRESOLVED, "journal lié");
+}
+
+/// Un dossier absent, faute la plus courante, est jugé avant la résolution des chemins.
+#[test]
+fn a_written_file_in_a_missing_folder_is_refused() {
+    for (setting, path) in [("journal", "absent/j"), ("epoch_file", "absent/e")] {
+        let dir = node_without_journal(true);
+        set(&dir, setting, path);
+        let file = dir.join("node.toml");
+        refused(&dir, &file, "dans un dossier existant est attendu", setting);
+    }
+}
+
 #[test]
 fn the_configuration_of_a_new_trial_is_accepted() {
     let trial = trial();

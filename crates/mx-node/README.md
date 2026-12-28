@@ -55,9 +55,9 @@ clé que le groupe ou les autres peuvent lire ou modifier est refusée. Hors d'U
 d'accès ne sont pas contrôlés. Le contenu d'un fichier de clé n'est jamais affiché ; un chemin
 l'est, donc une clé collée à la place du chemin d'un fichier ressort dans le message.
 
-Sous Unix, ne laisser ni au groupe ni aux autres le droit de modifier `node.toml` et
-`rights.toml` (`chmod go-w`) : qui les écrit choisit les droits du nœud. `mx-node` ne le contrôle
-pas.
+Sous Unix, `node.toml` et `rights.toml` sont refusés si le groupe ou les autres peuvent les
+modifier (`chmod go-w`) : qui les écrit choisit les droits du nœud. Les dossiers qui les portent ne
+sont pas contrôlés.
 
 | Fichier | Format |
 |---|---|
@@ -182,7 +182,9 @@ Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun ave
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
 `check` et `reset-epoch` refusent qu'un de ces fichiers soit un autre d'entre eux ou un autre fichier
 désigné par la configuration (identité, clé partagée, droits, fichiers TAK, ou la configuration
-elle-même), et qu'un de ces fichiers soit un lien symbolique sans cible. Les chemins sont comparés
+elle-même), qu'un de ces fichiers soit un lien symbolique sans cible, et que son dossier soit
+introuvable, ou que ce dossier ou le fichier présent ne se résolve pas (chemin réel trop long pour le
+système, par exemple). Les chemins sont comparés
 une fois résolus (`..`, liens symboliques, et liens durs sous Unix seulement). Deux fichiers
 seulement lus peuvent être le même. **Ne sont pas vus** deux noms qui ne diffèrent que par la casse,
 pour un fichier pas encore créé, sur un système de fichiers qui l'ignore. Les autres fichiers de la

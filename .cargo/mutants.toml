@@ -4,4 +4,13 @@ exclude_re = [
     # `head` (CBOR) : `major` est un multiple de 32 et l'argument tient dans les 5 bits bas,
     # donc `major | x` et `major ^ x` donnent le même octet.
     'mx-core/src/value\.rs.*replace \| with \^ in head',
+    # `Missing` n'a aucune valeur : aucun `&mut self` ne peut exister, ces quatre corps ne
+    # s'exécutent jamais, quoi qu'ils rendent.
+    'matrix/src/builder\.rs.*replace <impl Adapter for Missing>::poll_write -> Option<LocalWrite> with None',
+    # Même raison.
+    'matrix/src/builder\.rs.*replace <impl Adapter for Missing>::publish with \(\)',
+    # Même raison.
+    'matrix/src/builder\.rs.*replace <impl Transport for Missing>::send -> Result<\(\), mx_ports::TransportError> with Ok\(\(\)\)',
+    # Même raison.
+    'matrix/src/builder\.rs.*replace <impl Transport for Missing>::poll_recv -> Option<\(NodeId, Frame\)> with None',
 ]
