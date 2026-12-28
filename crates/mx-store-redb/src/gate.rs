@@ -314,6 +314,106 @@ mod tests {
         Ok(out)
     }
 
+    /// Support qui note les appels de verrou et de fermeture, et répond `answer`.
+    #[derive(Debug)]
+    struct Locking {
+        calls: Arc<Mutex<Vec<&'static str>>>,
+        answer: bool,
+    }
+
+    impl Locking {
+        fn note(&self, call: &'static str) {
+            self.calls.lock().expect("verrou").push(call);
+        }
+    }
+
+    impl StorageBackend for Locking {
+        fn len(&self) -> Result<u64, BackendError> {
+            Ok(0)
+        }
+        fn read(&self, _: u64, _: &mut [u8]) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn set_len(&self, _: u64) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn sync_data(&self) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn write(&self, _: u64, _: &[u8]) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn close(&self) -> Result<(), BackendError> {
+            self.note("close");
+            Ok(())
+        }
+        fn try_lock_range(&self, _: Bound<u64>, _: Bound<u64>) -> Result<bool, BackendError> {
+            self.note("try_lock");
+            Ok(self.answer)
+        }
+        fn try_lock_shared_range(
+            &self,
+            _: Bound<u64>,
+            _: Bound<u64>,
+        ) -> Result<bool, BackendError> {
+            self.note("try_lock_shared");
+            Ok(self.answer)
+        }
+        fn lock_range(&self, _: Bound<u64>, _: Bound<u64>) -> Result<(), BackendError> {
+            self.note("lock");
+            Ok(())
+        }
+        fn lock_shared_range(&self, _: Bound<u64>, _: Bound<u64>) -> Result<(), BackendError> {
+            self.note("lock_shared");
+            Ok(())
+        }
+        fn unlock_range(&self, _: Bound<u64>, _: Bound<u64>) -> Result<(), BackendError> {
+            self.note("unlock");
+            Ok(())
+        }
+        fn query_lock_range(&self, _: Bound<u64>, _: Bound<u64>) -> Result<bool, BackendError> {
+            self.note("query");
+            Ok(self.answer)
+        }
+    }
+
+    #[test]
+    fn locks_and_close_reach_the_file() {
+        for answer in [false, true] {
+            let calls = Arc::default();
+            let gate = Gate::over(Box::new(Locking {
+                calls: Arc::clone(&calls),
+                answer,
+            }));
+            let all = (Bound::Unbounded, Bound::Unbounded);
+            assert_eq!(gate.try_lock_range(all.0, all.1).expect("essai"), answer);
+            assert_eq!(
+                gate.try_lock_shared_range(all.0, all.1).expect("essai"),
+                answer
+            );
+            gate.lock_range(all.0, all.1).expect("verrou");
+            gate.lock_shared_range(all.0, all.1).expect("verrou");
+            gate.unlock_range(all.0, all.1).expect("relâche");
+            assert_eq!(
+                gate.query_lock_range(all.0, all.1).expect("question"),
+                answer
+            );
+            gate.close().expect("fermeture");
+            assert_eq!(
+                *calls.lock().expect("verrou"),
+                [
+                    "try_lock",
+                    "try_lock_shared",
+                    "lock",
+                    "lock_shared",
+                    "unlock",
+                    "query",
+                    "close"
+                ]
+            );
+        }
+    }
+
     #[test]
     fn writes_are_seen_at_once_and_reach_the_file_only_once_released() {
         let path = std::env::temp_dir().join(format!("mx-gate-{}", std::process::id()));

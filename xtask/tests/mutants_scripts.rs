@@ -79,7 +79,9 @@ fn mx_store_mem_est_mute_sans_entrer_dans_le_core() {
 
 #[test]
 fn mx_store_redb_est_mute_sans_entrer_dans_le_core() {
-    assert!(mutated_packages().iter().any(|name| name == "mx-store-redb"));
+    assert!(mutated_packages()
+        .iter()
+        .any(|name| name == "mx-store-redb"));
     assert!(!names_of("const CORE")
         .iter()
         .any(|name| name == "mx-store-redb"));
