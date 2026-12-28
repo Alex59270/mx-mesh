@@ -1351,7 +1351,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-057 : métriques : crate du cœur `mx-metrics`, export JSON et Prometheus dans `matrix`
 
-- **Statut** : acceptée (questions/04, Q8) ; complétée par D-152
+- **Statut** : acceptée (questions/04, Q8) ; complétée par D-152 ; amendée par D-242
 - **Contexte** : le brief demande des compteurs et un export JSON, Prometheus en option.
   `mx-sim` doit collecter ses mesures dès la tranche 6.
 - **Décision** :
@@ -2927,7 +2927,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-133 : plan réordonné en deux paliers (MVP avant `mx-link` T11) et reconduction de l'esprit de D-110
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-052 ; complétée par
-  D-153 et D-196
+  D-153 et D-196 ; amendée par D-242
 - **Contexte** : dans l'ordre D-052 (`1..6 → 11 → (7 ∥ 8) → 9`), `mx-link` (T11) bloquait le
   stockage persistant (`redb`), les transports réels et la façade `matrix` jusqu'à la 10ᵉ tranche.
   De plus, le moratoire outillage D-110 était échu au gel v1 (#88), avec 7 nouvelles issues
@@ -3014,7 +3014,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-136 : scénarios pilotes civils (`D-124`) et alignement de la console d'observation (`#144`)
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 4) ; amende D-124 ;
-  complétée par D-144, D-146 et D-148
+  complétée par D-144, D-146 et D-148 ; amendée par D-242
 - **Contexte** : l'exemple « flottes de drones de spectacle » (D-124) ne justifiait ni le débit
   1 kbit/s, ni les coupures multi-jours, ni la perte physique ou le vol d'un terminal ; de plus,
   `ARCHITECTURE.md` §1 liait la brique en tête à HYDRIS seul. Par ailleurs, la console
@@ -3257,7 +3257,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-147 : calendrier des suites techniques de l'étude : lots en T6, contrôles du lien en T8, crates après T6, vecteurs en T9a
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-018, D-130,
-  D-134 et D-052 ; complétée par D-153, D-163, D-179, D-197 et D-198 ;
+  D-134 et D-052 ; complétée par D-153, D-163, D-179, D-197, D-198 et D-242 ;
   amendée par D-201
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P03, P06, P09, note N3) laisse
   quatre choix de calendrier sans réponse.
@@ -3428,7 +3428,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrages A4, A5 et A6 revus après
   relecture) ; complète D-026, D-028, D-051, D-130, D-133, D-134 et D-147 ; précisée par D-176
-  et D-196 ; amendée par D-221
+  et D-196 ; amendée par D-221 et D-242
 - **Contexte** : trois pistes techniques issues de la veille (`notes/N1`, `notes/N3`, `notes/N4`)
   doivent nourrir les cadrages T5, T7a–T9a et T8 sans figer prématurément de signatures de ports
   (D-051) ni introduire de régression de convergence ou de vocabulaire (`GLOSSARY.md`).
@@ -5808,3 +5808,32 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : l'application qui veut écrire aussitôt fournit l'enrôlement et les droits au
   `registry` de `NodeBuilder`. Si elle y met aussi ceux d'une clé révoquée depuis, dont la
   révocation n'a pas été reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (L-33).
+
+## D-242 : contenu du MVP resserré, démo Docker réduite et gel du format en dernier
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-057, D-133, D-136 et D-153 ;
+  complète D-147
+- **Contexte** : D-133 met dans la tranche 9a TAK Protobuf, la démo Docker et la phase 2 de la
+  console. Au 2026-12-28, aucun de ces points n'est commencé, et le PRD de l'adaptateur CoT (#179)
+  laisse Protobuf hors périmètre.
+- **Décision** :
+  - le MVP garde la démo Docker, l'export JSON des métriques (D-057) et le contrôle des vecteurs
+    contre `format-v1.0` (D-147) ;
+  - passent après le MVP : TAK Protobuf, Conflict Inbox, la suite de la console `#144`, phase 2
+    comprise, et l'option Prometheus de D-057. D'ici là, l'adaptateur CoT ne parle que le XML ;
+  - la démo Docker est réduite : cinq nœuds sous Linux, coupures par script. Le proxy pour Windows
+    et le pilotage par la console passent après le MVP. La comparaison de D-144, avec et sans mx
+    après une coupure, reste ;
+  - le tag `format-v1.0` est posé en dernier, après les mesures de #494 et #478 et la décision sur
+    L-26 (D-201, note #496), par l'utilisateur. Le contrôle des vecteurs contre ce tag s'active en
+    CI juste après.
+- **Alternatives écartées** : garder toute la tranche 9a de D-133 (2 à 7 jours de travail en plus
+  sur une place, estimés) ; poser le tag avant ces mesures et avant la décision sur L-26.
+- **Conséquences** : `docs/PLAN.md` (lignes 7a, 9a et 13, R-15), `docs/ARCHITECTURE.md`
+  (`mx-adapter-cot`), `GLOSSARY.md` (console et trace d'observation) et `UNDERSTANDING.md` (ligne
+  9a) sont alignés. Le plan garde une ligne « après le MVP » pour chaque point reporté. Une fois le
+  tag posé, tout octet changé dans l'enveloppe est une nouvelle version. Les trames
+  (`docs/FORMAT.md` §11) sont aujourd'hui hors du gel : les y faire entrer ou non se décide avec les
+  mesures, avant le tag.
+- **On y revient si** : un essai réel montre un appareil ou un serveur TAK qui n'accepte pas le
+  XML ; ou un utilisateur réel ne peut lancer la démo que sous Windows.
