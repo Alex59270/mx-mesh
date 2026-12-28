@@ -66,6 +66,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
+| L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -189,8 +190,9 @@ ouvert, hors format : le coût d'amorçage (premier message d'un auteur ou d'un 
 
 ## L-2 : signé n'est pas confidentiel, l'analyse de trafic reste possible
 
-**Constat.** Aucun chiffrement (phases suivantes, `ARCHITECTURE.md` §1). Sur le fil, chaque
-opération expose en clair : le nom (`/théâtre/cellule/classe/type/id`), la priorité, l'HLC et
+**Constat.** Aucun chiffrement d'enveloppe (phases suivantes, `ARCHITECTURE.md` §1). Sur un lien
+que l'hôte n'a pas chiffré, chaque opération expose en clair : le nom
+(`/théâtre/cellule/classe/type/id`), la priorité, l'HLC et
 la **clé publique de l'auteur**.
 
 **Conséquence.**
@@ -212,9 +214,10 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 3. Inscrire la menace dans `docs/SECURITE.md`.
 
 **Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
-`mx-crypto-link` (3 modes : `Noise_XX` par défaut, `AEAD-PSK` 0-RTT, `External` opt-out) couvre
-le chiffrement de lien dès la tranche 8 (`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le
-chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
+`mx-crypto-link` livre `AEAD-PSK` à une clé et `external`, que l'hôte branche lui-même ; le mode
+`noise` reste à terminer (`#472`) et aucun mode n'est choisi par défaut (D-240,
+`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le chiffrement E2E / d'en-tête v2 reste
+reporté à la tranche 15 (D-108).
 
 ## L-3 : clé capturée dans un réseau partitionné
 
@@ -903,6 +906,20 @@ mémoire sur disque (une écriture par envoi).
 
 **Statut.** Connue (D-231), acceptée (utilisateur, 2026-12-27) ; le redémarrage après une
 révocation ou un retrait du droit d'écriture est suivi par #591.
+
+---
+
+## L-34 : une déclaration Zenoh perdue peut rendre un sens du lien muet (#476, #550)
+
+**Constat.** Chaque bout d'un lien `mx-transport-zenoh` annonce son abonnement une seule fois, à
+l'ouverture de la session. Si ce datagramme se perd, Zenoh 1.10.2 ne le répète pas : le voisin peut
+ne plus rien envoyer vers ce bout tant que la session dure. Observé avec un seul datagramme perdu,
+pendant 25 s, durée de l'observation ; la même perte n'a parfois aucun effet. **Conséquence.** Un
+nœud peut ne plus rien recevoir d'un voisin qui se croit relié : `send` rend `Ok` et aucun compteur
+ne bouge. Le risque croît avec les pertes, donc sur les liens dégradés. Le transport UDP
+(`mx-transport-udp`) n'a pas cette déclaration. **Parade en attendant** : ne pas employer Zenoh sur
+un lien qui perd des datagrammes. **Statut (2026-12-27) : ouverte, suivie par `#550` ; remède à
+valider par l'utilisateur.**
 
 ---
 

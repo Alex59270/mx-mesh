@@ -68,7 +68,11 @@ fn zenoh_job_scope_covers_the_crate_its_dependencies_the_lockfile_and_the_ci() {
         "crates/mx-transport-zenoh/Cargo.toml",
         "crates/mx-ports/src/lib.rs",
         "crates/mx-core/src/value.rs",
+        "crates/mx-transport-udp/src/bucket.rs",
+        "crates/mx-transport-udp/Cargo.toml",
         "Cargo.lock",
+        "Cargo.toml",
+        "clippy.toml",
         ".github/workflows/ci.yml",
         "scripts/ci.sh",
         "scripts/ci-scope.sh",
@@ -341,7 +345,8 @@ fn mutants_and_fuzz_build_need_a_pull_request_touching_rust() {
 fn scope_job_diffs_pull_requests_and_stays_empty_on_push() {
     let text = read(".github/workflows/ci.yml");
     let scope = job(&text, "scope");
-    assert!(scope.contains("git -c core.quotepath=false diff --name-only \"$BASE...HEAD\""));
+    assert!(scope
+        .contains("git -c core.quotepath=false diff --no-renames --name-only \"$BASE...HEAD\""));
     assert!(scope.contains("sh scripts/ci-scope.sh >> \"$GITHUB_OUTPUT\""));
     assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"));
     assert!(!scope.contains("run: ${{") && !scope.contains("${{ github.base_ref }}\"\n"));
@@ -352,7 +357,13 @@ fn rust_cache_is_pinned_to_a_commit_and_present_where_it_compiles() {
     for (file, cached) in [
         (
             ".github/workflows/ci.yml",
-            &["check", "docs-check", "fuzz-build", "zenoh-check"][..],
+            &[
+                "check",
+                "docs-check",
+                "fuzz-build",
+                "zenoh-check",
+                "zenoh-check-windows",
+            ][..],
         ),
         (".github/workflows/code-review.yml", &["verdict"]),
     ] {
@@ -558,6 +569,23 @@ fn zenoh_job_runs_on_every_push_and_on_pull_requests_in_its_scope() {
 }
 
 #[test]
+fn zenoh_is_also_compiled_and_tested_on_windows_on_push_to_main_only() {
+    let text = read(".github/workflows/ci.yml");
+    assert!(text.contains("on:\n  push:\n    branches: [main]\n"));
+    let body = job(&text, "zenoh-check-windows");
+    for line in [
+        "if: github.event_name == 'push'",
+        "runs-on: windows-latest",
+        "timeout-minutes: 45",
+        "- run: cargo test --locked -p mx-transport-zenoh --all-features",
+    ] {
+        assert!(has_line(&body, line), "{line}");
+    }
+    assert!(!body.contains("continue-on-error"), "{body}");
+    assert!(!body.contains("|| true"), "{body}");
+}
+
+#[test]
 fn zenoh_script_runs_clippy_tests_and_documentation_of_the_crate() {
     assert_eq!(
         ci_commands("scripts/ci-zenoh.sh"),
@@ -608,6 +636,8 @@ fn local_ci_scripts_cover_the_whole_workspace_except_the_zenoh_adapter() {
 #[test]
 fn no_other_manifest_brings_the_zenoh_adapter_back_into_the_build() {
     let mut manifests = vec![
+        // La racine : un alias `[workspace.dependencies]` ramènerait le crate sans le nommer.
+        repository().join("Cargo.toml"),
         repository().join("xtask/Cargo.toml"),
         repository().join("fuzz/Cargo.toml"),
     ];

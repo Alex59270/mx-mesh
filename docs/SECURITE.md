@@ -14,14 +14,18 @@ que mx fait, ce qui est reporté.
   de l'entité, la priorité, l'HLC et l'empreinte d'auteur. Ces identifiants sont stables : il peut
   suivre un nœud et repérer un `Flash`. Chiffrer le seul contenu applicatif côté hôte sur un lien
   nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
-- **Parade retenue.** En tranche 8, `mx` fournit le décorateur de `Transport` `mx-crypto-link`
-  actif par défaut (*secure by default, opt-out*, D-134) : `Noise_XX` avec clé X25519 dédiée
-  attestée par `Signer` sur lien unicast, `AEAD-PSK` rotatif 0-RTT (AES-256-GCM / XChaCha20 sur
-  MCU) sur radio courte/broadcast/unidirectionnel, et `external` opt-out explicite avec `reason`
-  obligatoire si la radio/VPN chiffre déjà (`docs/INTEGRATION.md` §9).
+- **Parade retenue.** Le décorateur de `Transport` `mx-crypto-link`, que l'hôte branche lui-même
+  (D-134, D-240). Livrés : `AEAD-PSK` AES-256-GCM à une clé partagée, et `external` avec une raison
+  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Pas encore livré : le mode
+  `noise` (`#472`, poignée de main seule). Aucun mode n'est choisi par défaut : un hôte qui branche
+  son transport sans l'envelopper émet en clair, sans avertissement.
+- **Limites du mode à clé partagée.** Pas de rotation (`#471`) ni de fermeture du lien à la
+  révocation (`#473`) ; une ancienne trame peut être acceptée une seconde fois après un redémarrage
+  du récepteur ; l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9).
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
-- **Statut.** Parade conçue (D-134, implémentation T8) ; chiffrement E2E reporté (tranche 15).
+- **Statut.** Parade partielle en T8 : `AEAD-PSK` et `external` livrés, `noise` à terminer
+  (`#472`) ; chiffrement E2E reporté (tranche 15).
 
 ## M-2 : capture du dictionnaire de noms et de l'état local au repos (D-093, D-128, D-157)
 
@@ -117,10 +121,12 @@ que mx fait, ce qui est reporté.
   signés individuellement : un pair hostile peut masquer la perte d'un voisin ou fausser la
   mesure ETX/qualité d'un lien (`docs/PLAN.md` R-14).
 - **Parade retenue.** Risque accepté en v1 pour éviter 64 o de signature par signe de vie ;
-  atténué face aux observateurs et injecteurs externes dès la tranche 8 par le chiffrement
-  authentifié de lien `mx-crypto-link` (D-134).
+  atténué face aux observateurs et injecteurs externes, depuis la tranche 8, sur les seuls liens
+  que l'hôte enveloppe dans le chiffrement authentifié de `mx-crypto-link` (`AeadPskLink`, D-134).
+  Aucun mode n'est actif par défaut (D-240).
 - **Reporté.** Réévaluation complète en revue de sécurité de tranche 15 (D-064).
-- **Statut.** Risque accepté en v1 (atténué en externe dès T8 ; réévalué en T15).
+- **Statut.** Risque accepté en v1 (atténué en externe depuis T8 sur les seuls liens enveloppés par
+  l'hôte ; réévalué en T15).
 
 ## M-8 : déni de service par amplification de requêtes ou saturation CPU (L-13, L-15 ; D-129, D-131)
 
@@ -224,3 +230,39 @@ que mx fait, ce qui est reporté.
   publier. Limite acceptée pour le MVP (utilisateur, 2026-12-28) : si son auteur est ensuite
   révoqué, ou perd son droit d'écriture, tant que ce contenu couvre le nom, aucun `Retract` ne
   vient, et l'objet est encore envoyé jusqu'à son `stale`.
+
+## M-15 : empêcher l'ouverture d'un lien chiffré, ou charger le nœud, sans clé (D-226, D-228)
+
+- **Menace.** Le premier message d'une poignée de main et une trame de données illisible ne
+  prouvent rien : un tiers sans clé peut en émettre, pour empêcher un lien de s'ouvrir, faire
+  calculer le nœud ou le faire émettre.
+- **Parade retenue.** Le répondeur ne garde aucun état par demande et n'émet qu'une réponse par
+  demande (D-228) : les demandes d'un tiers ne prennent pas la place de celle du voisin et, à elles
+  seules, ne coupent pas une session établie. Un secret local n'ouvre qu'une session. Une
+  réouverture due à des trames illisibles part en gardant la session en place, et ces réouvertures
+  s'espacent jusqu'à une par heure et par nœud.
+- **Limites.** Une réouverture provoquée peut finir par la fermeture d'une session bonne, si les
+  trames de la session acceptée manquent jusqu'à l'abandon : pertes, ou voisin muet sur un lien lent
+  aux retards variables (sans aucune perte : 6 graines sur 600 d'1 h sur ce lien ; coupure maximum
+  observée sans perte : 21,1 s, sur 300 cas). Coupures en simulation sous un tiers qui émet à
+  chaque nœud une trame illisible par seconde, maximums observés et non des bornes, plus longues
+  avec les pertes : 360,6 s à 30 % (6 000 h simulées), 1 023,7 s à 50 % (6 000 h), 2 551,1 s à
+  70 % (1 200 h) ; les 6 000 h ne couvrent que le silence et les trames émises par le seul plus
+  petit `NodeId` (« le petit »). Quand le tiers provoque aussi les pertes, nœuds muets, sans autre
+  perte : 0,5 à 21,1 s selon le lien (12 essais par lien) ; avec 30 % de pertes en plus, 361,8 s
+  (200 essais par lien). Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher
+  l'ouverture.
+  Sur petite carte, chaque message de poignée de main qui
+  demande un calcul coûte de l'ordre de 100 ms (estimation, aucune carte mesurée), sans plafond par
+  seconde ; un message de taille ou de type faux, une demande écartée ou un message que rien
+  n'attend ne coûtent presque rien. Un tiers peut faire émettre des demandes, en nombre borné ;
+  après une longue attaque, deux tentatives de réouverture peuvent être espacées d'une heure. Ce
+  n'est pas la durée maximale d'une séparation : chaque tentative qui échoue ajoute environ 1 h.
+  Maximums observés en simulation : 3 579 s sans perte, 7 114 s à 30 % de pertes, 14 412 s à 50 %
+  (200 graines par cas, 12 pour 3 579 s) ; sous un brouillage qui fait échouer chaque tentative,
+  les nœuds sont encore séparés après 48 h (108 essais sur 108). Un troisième message capturé et
+  jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
+- **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
+  revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
+  remplacement du secret.
+- **Statut.** Poignée de main livrée (`#472`) ; trames de données à venir.
