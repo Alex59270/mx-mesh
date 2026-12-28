@@ -14,6 +14,10 @@ La règle d'emploi du mode `noise` est dans
 [`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) : ne pas la suivre peut bloquer le lien sans
 erreur.
 
+**Essayé** : en simulation à temps simulé, et entre deux moteurs sur des sockets UDP de la boucle
+locale. **Pas essayé** : une vraie radio, une petite carte. Aucun mode n'est donc choisi par défaut,
+`noise` compris (D-240, D-256).
+
 Sources : D-134, D-197, D-212, D-226, D-227, D-228 et D-247 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
 place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la
 rustdoc.
