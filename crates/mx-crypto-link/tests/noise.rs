@@ -300,6 +300,23 @@ fn in_flight_across_a_replacement() -> (Net, Vec<u8>) {
     (net, in_flight)
 }
 
+/// Lue, elle ne prouve pas la nouvelle : ni le silence exigé ne repart, ni l'ancienne n'est
+/// oubliée.
+#[test]
+fn a_data_frame_of_the_replaced_session_does_not_count_for_the_new_one() {
+    let mut net = Net::opened();
+    let in_flight = [net.sealed(1, b"one"), net.sealed(1, b"two")];
+    net.renew(0);
+    net.sleep(31_000);
+    net.receive(0, &in_flight[0]);
+    net.receive(0, &in_flight[1]);
+    assert_eq!(net.sides[0].frames, [b"one".to_vec(), b"two".to_vec()]);
+    assert_eq!(net.take(0), Vec::<Vec<u8>>::new());
+    net.sleep(31_000);
+    net.receive(0, &garbage(6));
+    assert_eq!(net.take(0).len(), 1);
+}
+
 #[test]
 fn the_replaced_session_is_read_until_a_data_frame_of_the_new_one() {
     let (mut net, in_flight) = in_flight_across_a_replacement();

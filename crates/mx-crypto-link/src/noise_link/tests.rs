@@ -86,10 +86,17 @@ fn the_last_counter_is_used_then_the_link_is_closed() {
     for _ in 0..3 {
         assert_eq!(a.send(&to, frame()), Err(TransportError::Closed));
     }
+    // Trame vide et autre destination comprises.
+    let empty = Frame { bytes: Vec::new() };
+    assert_eq!(a.send(&to, empty), Err(TransportError::Closed));
+    assert_eq!(
+        a.send(&Destination::Broadcast, frame()),
+        Err(TransportError::Closed)
+    );
     assert_eq!(a.inner.sent.len(), 1);
     assert_eq!(a.inner.sent[0][1..9], (u64::MAX - 1).to_be_bytes());
     // Ce que le lien interne n'a pas vu est rendu tout de suite.
-    assert_eq!(a.credit.release(0), 3 * 2);
+    assert_eq!(a.credit.release(0), 4 * 2);
 
     // Plus rien n'est lu ni émis.
     b.send(&Destination::Peer(id(1)), frame()).unwrap();
@@ -101,4 +108,27 @@ fn the_last_counter_is_used_then_the_link_is_closed() {
     a.poll(Millis(1_000_000)).unwrap();
     assert!(a.inner.sent.is_empty());
     assert_eq!(a.inner.incoming.len(), 1);
+}
+
+/// Une demande due au doute attend sa réponse quand les compteurs s'épuisent : elle n'est plus
+/// renvoyée.
+#[test]
+fn an_exhausted_link_resends_nothing() {
+    let [mut a, _] = opened();
+    a.poll(Millis(31_000)).unwrap();
+    let mut unreadable = alloc::vec![0x5a; 40];
+    unreadable[0] = 4;
+    a.inner.incoming.push_back((id(2), unreadable));
+    assert_eq!(a.poll_recv(), None);
+    assert_eq!(a.inner.sent.len(), 1, "pas de demande");
+    a.handshake.keys().unwrap().set_next_counter(u64::MAX);
+    let frame = Frame {
+        bytes: b"mx".to_vec(),
+    };
+    assert_eq!(
+        a.send(&Destination::Peer(id(2)), frame),
+        Err(TransportError::Closed)
+    );
+    a.poll(Millis(40_000)).unwrap();
+    assert_eq!(a.inner.sent.len(), 1);
 }
