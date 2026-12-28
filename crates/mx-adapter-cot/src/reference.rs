@@ -17,6 +17,26 @@ pub(crate) struct Reference {
     stale: UnixMillis,
 }
 
+/// Ce que [`References::follow`] a fait d'un contenu.
+#[derive(Debug)]
+pub(crate) enum Followed {
+    /// `observation` est la référence de l'entité ; `freed` lui a cédé sa place.
+    Held {
+        observation: CotObservation,
+        freed: Option<EntityName>,
+    },
+    /// Le contenu n'est pas une observation CoT lisible.
+    NotCot,
+    /// L'entité n'est pas de l'espace.
+    OutsideArea,
+    /// L'UID du contenu donne un autre nom que celui de l'entité.
+    OtherUid,
+    /// Expirée, pour une entité nouvelle quand la borne est atteinte.
+    Expired,
+    /// Non expirée, laissée de côté faute de place.
+    LeftOut,
+}
+
 pub(crate) fn expired(stale: UnixMillis, now: UnixMillis) -> bool {
     stale <= now
 }
@@ -63,45 +83,56 @@ impl References {
             .map(|(name, _)| name)
     }
 
-    /// `content` devient la référence de `entity`. Un contenu illisible, ou d'une entité hors de
-    /// l'espace, ne change rien. Une entité nouvelle, quand la borne est atteinte, prend la place
-    /// d'une référence expirée, sauf si `content` est lui-même expiré. Rend `false` si `content`,
-    /// non expiré, est laissé de côté faute de place.
-    pub(crate) fn follow(&mut self, entity: &EntityName, content: &[u8], now: UnixMillis) -> bool {
+    /// `content` devient la référence de `entity`. Un contenu illisible, d'une entité hors de
+    /// l'espace, ou dont l'UID ne donne pas le nom de l'entité ne change rien. Une entité
+    /// nouvelle, quand la borne est atteinte, prend la place d'une référence expirée, sauf si
+    /// `content` est lui-même expiré.
+    pub(crate) fn follow(
+        &mut self,
+        entity: &EntityName,
+        content: &[u8],
+        now: UnixMillis,
+    ) -> Followed {
         let Ok(observation) = CotObservation::decode(content) else {
-            return true;
+            return Followed::NotCot;
         };
-        let ours = self
+        let Some(named) = self
             .entity(&observation.uid)
-            .is_some_and(|model| parent(&model) == parent(entity));
-        if !ours {
-            return true;
+            .filter(|named| parent(named) == parent(entity))
+        else {
+            return Followed::OutsideArea;
+        };
+        if named != *entity {
+            return Followed::OtherUid;
         }
+        let mut freed = None;
         if !self.entries.contains_key(entity) && self.is_full() {
             if expired(observation.stale, now) {
-                return true;
+                return Followed::Expired;
             }
-            let Some(freed) = self.first_expired(now).cloned() else {
-                return false;
+            let Some(expired) = self.first_expired(now).cloned() else {
+                return Followed::LeftOut;
             };
-            self.entries.remove(&freed);
+            self.entries.remove(&expired);
+            freed = Some(expired);
         }
         let reference = Reference {
-            uid: observation.uid,
+            uid: observation.uid.clone(),
             time: observation.time,
             stale: observation.stale,
         };
         self.entries.insert(entity.clone(), reference);
-        true
+        Followed::Held { observation, freed }
     }
 
     /// Suit toutes les opérations du journal, de tous les auteurs, dans l'ordre des clés de
-    /// réconciliation. Rend le nombre d'observations non expirées à `now` laissées de côté faute
-    /// de place.
+    /// réconciliation, et passe à `followed` ce qu'il en a fait. Rend le nombre d'observations
+    /// non expirées à `now` laissées de côté faute de place.
     pub(crate) fn reload(
         &mut self,
         store: &impl Store,
         now: UnixMillis,
+        mut followed: impl FnMut(&EntityName, Followed),
     ) -> Result<u64, StoreError> {
         let mut left_out = 0_u64;
         let mut after = None;
@@ -112,13 +143,25 @@ impl References {
             };
             for key in &page {
                 if let Some(held) = store.get(&key.id)? {
-                    if !self.follow(held.op().id(), held.op().payload(), now) {
+                    let done = self.follow(held.op().id(), held.op().payload(), now);
+                    if matches!(done, Followed::LeftOut) {
                         left_out = left_out.saturating_add(1);
                     }
+                    followed(held.op().id(), done);
                 }
             }
             after = Some(last);
         }
+    }
+}
+
+#[cfg(test)]
+impl References {
+    /// Met `uid` sous `entity` sans passer par [`References::follow`] : deux UID de même nom ne
+    /// se fabriquent pas.
+    pub(crate) fn plant(&mut self, entity: EntityName, uid: Uid, time: UnixMillis) {
+        let stale = UnixMillis(u64::MAX);
+        self.entries.insert(entity, Reference { uid, time, stale });
     }
 }
 

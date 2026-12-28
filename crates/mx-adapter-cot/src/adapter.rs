@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use mx_core::{Priority, UnixMillis};
 use mx_ports::{Adapter, EntityUpdate, LocalWrite, Store, StoreError};
 
-use crate::reference::{expired, References};
-use crate::{CotObservation, EntityArea};
+use crate::reference::{expired, Followed, References};
+use crate::{CotObservation, CotOutput, EntityArea};
 
 /// Avance maximale d'un `time` sur l'horloge de l'adaptateur : 10 minutes.
 const MAX_AHEAD_MS: u64 = 10 * 60 * 1000;
@@ -36,8 +36,8 @@ impl Default for CotLimits {
     }
 }
 
-/// Observations refusées par l'adaptateur depuis sa construction, par motif. Les écritures que
-/// le moteur refuse n'y sont pas : le nœud les rend à son hôte.
+/// Observations refusées et contenus ignorés par l'adaptateur depuis sa construction, par motif.
+/// Les écritures que le moteur refuse n'y sont pas : le nœud les rend à son hôte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Refusals {
@@ -49,8 +49,12 @@ pub struct Refusals {
     pub future: u64,
     /// `time` antérieur ou égal à la référence.
     pub not_newer: u64,
-    /// L'observation présente sous ce nom porte un autre UID.
+    /// Contenu sous un nom que son UID ne donne pas, ignoré : publication du nœud ou opération
+    /// relue du journal, comptée à chaque fois. Ce n'est pas un événement offert.
     pub other_uid: u64,
+    /// Événement dont l'UID, différent de celui de la référence, donne le même nom : collision
+    /// d'empreinte.
+    pub uid_collision: u64,
     /// Nouvel UID alors que la borne est atteinte sans référence expirée ; à la relecture du
     /// magasin, observations non expirées laissées de côté.
     pub too_many_uids: u64,
@@ -111,6 +115,7 @@ pub struct CotAdapter<C> {
     clock: C,
     references: References,
     input: CotInput,
+    output: CotOutput,
 }
 
 impl<C> core::fmt::Debug for CotAdapter<C> {
@@ -139,12 +144,15 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
         limits: CotLimits,
         store: &impl Store,
     ) -> Result<Self, StoreError> {
+        let output = CotOutput::new(limits.tracked_uids.get());
         let mut references = References::new(area, limits.tracked_uids.get());
         let now = clock();
-        let refusals = Refusals {
-            too_many_uids: references.reload(store, now)?,
-            ..Refusals::default()
-        };
+        let mut refusals = Refusals::default();
+        let left_out = references.reload(store, now, |entity, done| {
+            count_ignored(&done, &mut refusals);
+            output.apply(entity, done);
+        })?;
+        refusals.too_many_uids = left_out;
         let inbox = Inbox {
             queue: VecDeque::new(),
             max: limits.queued.get(),
@@ -154,12 +162,19 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
             clock,
             references,
             input: CotInput(Arc::new(Mutex::new(inbox))),
+            output,
         })
     }
 
     #[must_use]
     pub fn input(&self) -> CotInput {
         self.input.clone()
+    }
+
+    /// Sortie vers TAK, à donner à `CotClientConfig::with_publication`.
+    #[must_use]
+    pub fn output(&self) -> CotOutput {
+        self.output.clone()
     }
 
     /// L'écriture que donne `observation` à `now`, ou le compteur de son refus.
@@ -186,7 +201,7 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
         let payload = observation.encode().ok()?;
         match self.references.get(&entity) {
             Some(held) if held.uid != observation.uid => {
-                count(&mut refusals.other_uid);
+                count(&mut refusals.uid_collision);
                 return None;
             }
             // Une référence trop en avance, venue d'un voisin, bloquerait l'UID jusqu'à sa date.
@@ -225,16 +240,70 @@ impl<C: Fn() -> UnixMillis> Adapter for CotAdapter<C> {
     }
 
     fn publish(&mut self, update: EntityUpdate) {
-        // Une entité laissée de côté faute de place n'est comptée qu'à son prochain événement.
+        // Dans `Refusals`, une entité laissée de côté faute de place n'est comptée qu'à son
+        // prochain événement ; la sortie la compte tout de suite.
         let now = (self.clock)();
-        self.references.follow(&update.entity, &update.value, now);
+        let done = self.references.follow(&update.entity, &update.value, now);
+        count_ignored(&done, &mut self.input.lock().refusals);
+        self.output.apply(&update.entity, done);
     }
 }
 
-fn too_far_ahead(time: UnixMillis, now: UnixMillis) -> bool {
+fn count_ignored(done: &Followed, refusals: &mut Refusals) {
+    if matches!(done, Followed::OtherUid) {
+        count(&mut refusals.other_uid);
+    }
+}
+
+pub(crate) fn too_far_ahead(time: UnixMillis, now: UnixMillis) -> bool {
     time.0 > now.0.saturating_add(MAX_AHEAD_MS)
 }
 
-fn count(counter: &mut u64) {
+pub(crate) fn count(counter: &mut u64) {
     *counter = counter.saturating_add(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use mx_store_mem::MemStore;
+
+    use super::*;
+    use crate::{ConnectionId, CotType, Latitude, Longitude, Uid};
+
+    #[test]
+    fn a_uid_sharing_the_name_of_the_reference_is_refused_as_a_collision() {
+        let area = EntityArea::new("t1", "c42").expect("espace");
+        let mut adapter = CotAdapter::new(
+            area.clone(),
+            || UnixMillis(1_000),
+            CotLimits::default(),
+            &MemStore::new(),
+        )
+        .expect("adaptateur");
+        let observation = CotObservation {
+            uid: Uid::new("a").expect("UID"),
+            connection: ConnectionId::new("tak").expect("connexion"),
+            cot_type: CotType::new("a-f-G").expect("type"),
+            time: UnixMillis(1_000),
+            stale: UnixMillis(2_000),
+            lat: Latitude::from_e7(0).expect("latitude"),
+            lon: Longitude::from_e7(0).expect("longitude"),
+            hae: None,
+            ce: None,
+            le: None,
+        };
+        let entity = area.entity(&observation.uid).expect("nom");
+        let other = Uid::new("b").expect("UID");
+        adapter.references.plant(entity, other, UnixMillis(0));
+        let input = adapter.input();
+        for _ in 0..2 {
+            input.offer(observation.clone()).expect("file");
+        }
+        assert_eq!(adapter.poll_write(), None);
+        let expected = Refusals {
+            uid_collision: 2,
+            ..Refusals::default()
+        };
+        assert_eq!(input.refusals(), expected);
+    }
 }

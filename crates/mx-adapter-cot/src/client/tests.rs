@@ -3,14 +3,20 @@
 use std::cell::Cell;
 use std::io::{self, Cursor, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mx_core::UnixMillis;
+use mx_ports::Adapter;
 use mx_store_mem::MemStore;
 
 use super::*;
 use crate::{CotAdapter, CotLimits, EntityArea};
+
+impl Link for Cursor<Vec<u8>> {}
+impl Link for Faulty {}
+impl Link for Endless {}
+impl Link for Quiet<'_> {}
 
 /// Horloge que seuls les sommeils avancent.
 #[derive(Default)]
@@ -50,7 +56,11 @@ const FAR: Duration = Duration::from_secs(3_600);
 /// Ce que donne un essai, en clair : ce chemin n'existe que dans les tests.
 enum Attempt {
     Absent,
+    Fails(ClientFailure),
+    /// Envoie puis ferme la connexion.
     Sends(Vec<u8>),
+    /// Établit la connexion puis se tait jusqu'au délai de silence.
+    Mute,
 }
 
 /// Joue `attempts` puis arrête. Rend les secondes attendues avant chaque essai après le premier,
@@ -68,11 +78,18 @@ fn play(attempts: Vec<Attempt>) -> (Vec<u64>, ClientStatus) {
         }
         match attempt {
             Attempt::Absent => Err(ClientFailure::Connect(io::ErrorKind::ConnectionRefused)),
-            Attempt::Sends(bytes) => Ok(Cursor::new(bytes)),
+            Attempt::Fails(failure) => Err(failure),
+            Attempt::Sends(bytes) => Ok(Faulty(None, Cursor::new(bytes))),
+            Attempt::Mute => Ok(Faulty(
+                Some(io::ErrorKind::WouldBlock),
+                Cursor::new(Vec::new()),
+            )),
         }
     };
     let connection = ConnectionId::new("tak").expect("connexion");
-    run(&shared, connector, &connection, &input(), &timer, FAR);
+    // Délai nul : la première pause le dépasse, sans que l'horloge avance.
+    let silence = Duration::ZERO;
+    run(&shared, connector, &connection, &input(), &timer, silence);
     let waits = starts
         .windows(2)
         .map(|pair| (pair[1] - pair[0]).as_secs())
@@ -115,6 +132,49 @@ fn only_a_valid_event_brings_the_delay_back_to_1_s() {
 }
 
 #[test]
+fn a_cut_by_silence_alone_is_tried_again_after_1_s_every_time() {
+    let (waits, status) = play((0..11).map(|_| Attempt::Mute).collect());
+    assert_eq!(waits, [1; 10]);
+    assert_eq!(status.failures, 10);
+    assert_eq!(status.last_failure, Some(ClientFailure::Silent));
+}
+
+#[test]
+fn an_unreachable_server_after_a_silence_is_waited_for_longer_each_time() {
+    let mut attempts = vec![Attempt::Mute];
+    attempts.extend((0..8).map(|_| Attempt::Absent));
+    let (waits, _) = play(attempts);
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+}
+
+#[test]
+fn a_silence_after_failures_brings_the_delay_back_to_1_s() {
+    let (waits, _) = play(vec![
+        Attempt::Absent,
+        Attempt::Absent,
+        Attempt::Absent,
+        Attempt::Mute,
+        Attempt::Absent,
+        Attempt::Absent,
+    ]);
+    assert_eq!(waits, [1, 2, 4, 1, 2]);
+}
+
+#[test]
+fn an_end_that_is_not_silence_and_read_no_event_is_waited_for_longer_each_time() {
+    let ends: [fn() -> Attempt; 3] = [
+        // Fermée par le serveur sans événement lu.
+        || Attempt::Sends(Vec::new()),
+        || Attempt::Fails(ClientFailure::HandshakeTimeout),
+        || Attempt::Fails(ClientFailure::UnknownAuthority),
+    ];
+    for end in ends {
+        let (waits, _) = play((0..9).map(|_| end()).collect());
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+    }
+}
+
+#[test]
 fn what_was_received_on_the_current_connection_starts_again_at_each_one() {
     // Un message de service prouve autant que la réception est ouverte.
     let service = String::from_utf8_lossy(EVENT).replace("a-f", "t-x-c-t");
@@ -139,7 +199,7 @@ fn what_was_received_on_the_current_connection_starts_again_at_each_one() {
 }
 
 /// Une lecture qui échoue une fois de `kind`, puis la suite.
-struct Faulty(Option<io::ErrorKind>, Cursor<&'static [u8]>);
+struct Faulty(Option<io::ErrorKind>, Cursor<Vec<u8>>);
 
 impl Read for Faulty {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
@@ -165,7 +225,7 @@ fn a_read_pause_keeps_the_connection_and_a_read_error_ends_it() {
     ] {
         let shared = Shared::default();
         let connection = ConnectionId::new("tak").expect("connexion");
-        let link = Faulty(Some(kind), Cursor::new(EVENT));
+        let link = Faulty(Some(kind), Cursor::new(EVENT.to_vec()));
         assert_eq!(
             read(
                 &shared,
@@ -413,4 +473,122 @@ fn the_silence_limit_is_5_minutes_unless_set() {
     assert_eq!(config.silence, Duration::from_secs(300));
     let set = config.with_silence_limit(Duration::from_nanos(1));
     assert_eq!(set.expect("délai").silence, Duration::from_nanos(1));
+}
+
+/// Une liaison muette qui met deux lectures à écrire un événement, ou refuse de le prendre.
+struct Slowly {
+    queued: Arc<Mutex<Vec<usize>>>,
+    /// Lectures avant que ce qui attend soit parti.
+    pending: usize,
+    refuses: bool,
+    reads: usize,
+    status: Arc<Shared>,
+    /// Compte « publiés » vu à chaque lecture.
+    published: Arc<Mutex<Vec<u64>>>,
+}
+
+impl Read for Slowly {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        let publication = self.status.publication.as_ref().expect("publication");
+        let published = publication.counts().published;
+        self.published.lock().expect("liste").push(published);
+        self.reads += 1;
+        self.pending = self.pending.saturating_sub(1);
+        if self.reads == 6 {
+            return Ok(0);
+        }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+}
+
+impl Link for Slowly {
+    fn is_idle(&self) -> bool {
+        self.pending == 0
+    }
+
+    fn queue(&mut self, event: &[u8]) -> io::Result<()> {
+        if self.refuses {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        assert_eq!(self.pending, 0, "deux événements à la fois");
+        self.queued.lock().expect("liste").push(event.len());
+        self.pending = 2;
+        Ok(())
+    }
+}
+
+/// Joue une connexion où deux objets attendent, et rend les événements mis en file et le compte
+/// « publiés » à chaque lecture.
+fn write_slowly(refuses: bool) -> (Option<ClientFailure>, usize, Vec<u64>) {
+    let area = EntityArea::new("t1", "c42").expect("espace");
+    let mut adapter = CotAdapter::new(
+        area.clone(),
+        || UnixMillis(0),
+        CotLimits::default(),
+        &MemStore::new(),
+    )
+    .expect("adaptateur");
+    let connection = ConnectionId::new("tak").expect("connexion");
+    let shared = Arc::new(Shared {
+        publication: Some(adapter.output().subscribe(connection.clone())),
+        ..Shared::default()
+    });
+    for uid in ["a", "b"] {
+        let event = String::from_utf8_lossy(EVENT)
+            .replace("uid=\"a\"", &format!("uid=\"{uid}\""))
+            .replace("2023-11-14T23:13:20Z", "2099-01-01T00:00:00Z");
+        let mut observation = CotStream::new(ConnectionId::new("autre").expect("connexion"))
+            .push(event.as_bytes())
+            .remove(0)
+            .expect("observation");
+        observation.cot_type = crate::CotType::new("a-f").expect("type");
+        adapter.publish(mx_ports::EntityUpdate {
+            entity: area.entity(&observation.uid).expect("nom"),
+            hlc: mx_core::Hlc::from_raw(1),
+            value: observation.encode().expect("contenu"),
+        });
+    }
+    shared
+        .publication
+        .as_ref()
+        .expect("publication")
+        .connected(wall_millis(SystemTime::now()));
+    let queued = Arc::new(Mutex::new(Vec::new()));
+    let published = Arc::new(Mutex::new(Vec::new()));
+    let link = Slowly {
+        queued: Arc::clone(&queued),
+        pending: 0,
+        refuses,
+        reads: 0,
+        status: Arc::clone(&shared),
+        published: Arc::clone(&published),
+    };
+    let failure = read(
+        &shared,
+        link,
+        &connection,
+        &input(),
+        &mut Backoff::new(),
+        &FakeTimer::default(),
+        FAR,
+    );
+    let queued = queued.lock().expect("liste").len();
+    let published = published.lock().expect("liste").clone();
+    (failure, queued, published)
+}
+
+#[test]
+fn one_event_is_written_at_a_time_and_counted_once_gone() {
+    let (failure, queued, published) = write_slowly(false);
+    assert_eq!(failure, Some(ClientFailure::Closed));
+    assert_eq!(queued, 2);
+    // Compté après la deuxième lecture de chacun, pas à la mise en file.
+    assert_eq!(published, [0, 0, 1, 1, 2, 2]);
+}
+
+#[test]
+fn an_event_the_link_cannot_take_ends_the_connection() {
+    let (failure, queued, published) = write_slowly(true);
+    assert_eq!(failure, Some(ClientFailure::Io(io::ErrorKind::WriteZero)));
+    assert_eq!((queued, published), (0, Vec::new()));
 }

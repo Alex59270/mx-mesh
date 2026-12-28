@@ -1,7 +1,6 @@
 //! Adaptateur Cursor-on-Target : client TLS d'un serveur CoT, lecture d'un flux d'événements XML,
-//! nom d'entité tiré d'un UID, contenu des observations et réception par le nœud. Il reçoit : les
-//! objets de mx ne sont pas envoyés au serveur, qui ne reçoit, sur réglage, qu'un événement de
-//! présentation (voir « Présentation »).
+//! nom d'entité tiré d'un UID, contenu des observations, réception par le nœud et, sur réglage,
+//! publication vers le serveur (voir « Publication »).
 //!
 //! # Client
 //!
@@ -22,10 +21,18 @@
 //!   enregistrement TLS incomplet ne repousse pas l'échéance. Un serveur en marche mais
 //!   calme subit donc une reconnexion périodique ; les événements qu'il renvoie sont écartés par
 //!   l'ordre des `time`.
+//! - Le silence ne regarde que ce qui est reçu : un client qui publie vers un serveur qui ne
+//!   renvoie rien se reconnecte aussi à chaque délai, et renvoie alors tous ses objets à publier
+//!   non expirés.
+//! - Pendant l'absence d'une telle coupure, un événement émis par le serveur est perdu s'il ne le
+//!   renvoie pas à la connexion. Côté publication, les valeurs intermédiaires et les objets qui
+//!   expirent pendant l'absence ne partent pas ; la dernière valeur des autres part au retour.
 //! - Quand le client ferme (arrêt, flux refusé, silence), il tente une fois d'envoyer
 //!   `close_notify`.
 //! - Après un essai raté ou une connexion finie, nouvel essai après 1 s, puis le double à chaque
-//!   fois, 60 s au plus. Seul un événement lisible ramène à 1 s, pas la connexion.
+//!   fois, 60 s au plus. Seuls ramènent à 1 s un événement lisible et une fin par silence
+//!   ([`ClientFailure::Silent`]), qui n'arrive qu'après la négociation ; la connexion seule n'y
+//!   suffit pas.
 //! - Chaque connexion a un [`CotStream`] neuf : un événement coupé est jeté. Les événements que
 //!   le serveur renvoie sont écartés par l'ordre des `time` (voir « Réception »).
 //! - La file de [`CotInput`] est bornée : pleine, l'observation est perdue et comptée, et la
@@ -54,8 +61,105 @@
 //!   présentation part quand même, vers un serveur authentifié.
 //! - La réception et l'arrêt n'attendent pas que l'événement parte, au plus l'essai d'écriture
 //!   en cours ; chaque écriture sur la socket expire après 250 ms. Envers un serveur qui ne lit
-//!   pas, l'événement est gardé et réessayé après chaque pause de la réception : tant que les
-//!   données arrivent sans pause, il attend. Rien ne dit à l'hôte qu'il est parti.
+//!   pas, l'événement est gardé et réessayé à la première pause de la réception, ou au bout d'une
+//!   seconde si les données arrivent sans pause. Rien ne dit à l'hôte qu'il est parti.
+//!
+//! # Publication
+//!
+//! Désactivée par défaut. Pour l'activer, la sortie de l'adaptateur se donne au client, après la
+//! présentation : `config.with_presentation(nom)?.with_publication(adapter.output())?`. Sans
+//! présentation, [`ConfigError::PublicationWithoutPresentation`]. Plusieurs clients peuvent
+//! prendre la sortie d'un même adaptateur : chacun garde son état d'envoi.
+//!
+//! **Identifiant de connexion.** Il désigne le serveur, et non le nœud : tous les nœuds reliés
+//! au même serveur lui donnent le même [`ConnectionId`], deux serveurs différents en ont deux
+//! différents. mx ne détecte pas une erreur de ce réglage : deux serveurs au même identifiant ne
+//! s'échangent rien, un serveur sous deux identifiants reçoit des doublons.
+//!
+//! **Ce qui part.** La dernière valeur de tout objet CoT lisible de l'espace, reçu par ce nœud
+//! ou par un autre, publié sous le nom de son UID, sauf :
+//!
+//! - l'objet laissé de côté à la borne d'UID suivis ([`CotLimits::tracked_uids`]) ;
+//! - l'objet retiré par [`CotOutput::retract`], jusqu'à sa valeur suivante ;
+//! - l'objet dont la connexion d'origine est celle du client ;
+//! - un type autre qu'une position ou un repère (`a-…`, `b-m-p`, `b-m-p-…`) ;
+//! - un `stale` atteint, ou un `time` à plus de 10 minutes dans le futur, jugés à l'envoi avec
+//!   l'heure du système, et non celle de l'adaptateur ;
+//! - un UID ou un type avec un caractère que XML interdit.
+//!
+//! Un objet écarté à l'envoi, par exemple pour un `time` trop en avance, n'est rejugé qu'à sa
+//! mise à jour suivante ou à la connexion suivante.
+//!
+//! **Contenu à l'UID d'un autre objet.** Un contenu publié sous un nom que son UID ne donne pas
+//! est ignoré : la dernière valeur à publier sous ce nom reste, et part encore à chaque connexion
+//! jusqu'à son `stale`. Elle reste même si son auteur est ensuite révoqué, ou perd son droit
+//! d'écriture, tant que le contenu ignoré couvre le nom : le nœud ne rend alors aucun `Retract`.
+//!
+//! **Retrait.** Après une révocation, un objet peut n'avoir plus de valeur. Le nœud le dit à
+//! l'hôte par `Action::Retract`, pas à l'adaptateur : l'hôte qui publie **doit** appeler
+//! [`CotOutput::retract`] à chacun, y compris ceux que portent `NodeError::Storage` et
+//! `Node::shutdown`. Sans cet appel, l'objet est renvoyé à chaque connexion jusqu'à son `stale`.
+//! Le nœud ne rend un `Retract` que si le nom est encore sans valeur à la fin du pas.
+//!
+//! ```no_run
+//! use matrix::{Action, HostTime, Node, NodeError, Notice};
+//! use matrix::ports::{Store, Transport};
+//! use mx_adapter_cot::{CotAdapter, CotOutput};
+//! # use matrix::mx_core::UnixMillis;
+//!
+//! fn step<T: Transport, S: Store>(
+//!     node: &mut Node<CotAdapter<fn() -> UnixMillis>, T, S>,
+//!     output: &CotOutput,
+//!     now: HostTime,
+//! ) -> Result<(), NodeError> {
+//!     for notice in node.step(now)? {
+//!         if let Notice::Action(Action::Retract(name)) = &notice {
+//!             output.retract(name);
+//!         }
+//!         // Le reste des avis, comme d'habitude.
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! **Boucles.** Pour chaque UID, le client retient le plus grand `time` reçu de son serveur, dès
+//! la lecture et même si l'observation est ensuite refusée ou perdue, ou envoyé à ce serveur, et
+//! ne publie qu'un `time` strictement plus grand. Un `time` reçu à plus de 10 minutes dans le
+//! futur ne compte pas. Cette mémoire vaut pour la connexion en cours ; elle retient au plus
+//! [`CotLimits::tracked_uids`] UID, et oublie à la borne celui dont le `stale` est le plus
+//! ancien.
+//!
+//! **Connexion.** La présentation part la première, puis la dernière valeur de chaque objet à
+//! publier non expiré, dans l'ordre des noms, puis les changements. Pendant une coupure, seule la
+//! dernière valeur de chaque objet est gardée. L'événement en cours à la coupure est perdu ; la
+//! connexion suivante renvoie la valeur alors présente.
+//!
+//! **Événement émis.** `version` 2.0, `uid`, `type`, `time` d'origine, repris dans `start`,
+//! `stale` d'origine, `how="h-g-i-g-o"`, `<point>` et `<contact callsign>` égal à l'UID. Les
+//! nombres sont écrits en décimal exact ; un `hae`, `ce` ou `le` absent vaut `9999999.0`, et la
+//! valeur égale à cette marque s'écrit `9999998.999`, relue exacte.
+//!
+//! **Écriture.** Un événement à la fois, et une écriture sur la socket par lecture au plus. Au
+//! calme, un objet publié part dans les 250 ms environ. Après une écriture qui n'a pas tout
+//! pris, la suivante attend une pause de la réception, ou une seconde. Un serveur qui ne lit pas
+//! ne retient ni la réception, ni le nœud ; l'arrêt attend au plus l'essai en cours, puis
+//! l'annonce de fermeture.
+//!
+//! **Compteurs.** [`ClientStatus::publication`] ([`PublicationCounts`]). « Publié » veut dire
+//! écrit sur la socket, pas reçu.
+//!
+//! **Limites.** Un doublon, même UID et même `time`, peut atteindre le serveur après un
+//! redémarrage, une reconnexion, une coupure du réseau mx, quand deux nœuds publient vers le
+//! même serveur, ou quand la mémoire déborde. Il peut remplacer sur la carte l'indicatif et les
+//! détails par l'UID, jusqu'à l'événement suivant de la source. Un nœud resté coupé peut envoyer
+//! une position plus ancienne que celle du serveur. mx n'envoie pas de suppression : un serveur
+//! qui a déjà reçu un objet, retiré ensuite de mx, le garde affiché jusqu'à son `stale`, et un
+//! objet supprimé dans TAK reste ailleurs de même. L'effet de ces cas sur un ATAK réel n'est pas
+//! connu.
+//!
+//! **Redémarrage après une révocation** (#591). La relecture du journal reprend l'observation
+//! d'un auteur révoqué, ou dont le droit d'écriture est retiré, et l'hôte ne reçoit aucun
+//! `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 //!
 //! # Serveurs
 //!
@@ -131,7 +235,8 @@
 //! - si son type commence par `t-x-` (message de service TAK), avant toute autre règle ;
 //! - si `stale` est antérieur ou égal à l'heure de l'adaptateur ;
 //! - si `time` la dépasse de plus de 10 minutes ;
-//! - si l'observation présente sous ce nom porte un autre UID ;
+//! - si la référence de ce nom porte un autre UID, ce qui demande deux UID de même empreinte
+//!   ([`Refusals::uid_collision`]) ;
 //! - si `time` est antérieur ou égal à la référence, le `time` de l'observation présente. Une
 //!   référence à plus de 10 minutes dans le futur ne compte pas ;
 //! - si l'UID est nouveau et la borne d'UID atteinte sans référence expirée.
@@ -139,12 +244,22 @@
 //! Un appel de `poll_write` juge au plus les observations en file à son début : `None` peut
 //! vouloir dire que des observations arrivées pendant l'appel attendent encore.
 //!
+//! Un contenu dont l'UID ne donne pas le nom sous lequel il est publié est ignoré : il ne devient
+//! pas la référence, n'efface pas celle qui est suivie, ne prend ni ne libère de place, et compte
+//! dans [`Refusals::other_uid`]. L'événement suivant de l'objet est accepté, et son écriture
+//! remplace ce contenu chez les voisins.
+//!
+//! Après un redémarrage, la référence d'avant ce contenu ne revient que si le journal garde
+//! encore son observation. `MemStore` et `redb` ne gardent que la dernière `obs` de chaque
+//! entité : quand ce contenu est la dernière, il n'y a plus de référence, le premier événement non
+//! expiré est accepté, même plus ancien, et rien n'est à publier sous ce nom jusque-là.
+//!
 //! Une référence expire comme un événement, à son `stale`. Sous la borne, rien n'est oublié : elle
 //! continue de compter. À la borne, un nouvel UID, au `publish` (écrit ici ou venu d'un voisin)
 //! comme à la relecture du magasin, prend la place de la référence expirée au `stale` le plus
 //! ancien, puis au premier nom. Une observation elle-même expirée ne prend la place de personne.
 //! L'UID qui a perdu sa place est traité comme inconnu : un de ses événements plus anciens mais
-//! non expirés passe, et le contrôle « autre UID » ne porte plus sur lui.
+//! non expirés passe.
 //!
 //! La référence ne change que par `publish` : une écriture que le moteur refuse ne la fait pas
 //! avancer. Une écriture faite mais supplantée par une observation au HLC plus récent ne publie
@@ -156,6 +271,7 @@
 //!
 //! La relecture du magasin ne consulte pas le registre, et le nœud ne prévient pas l'adaptateur
 //! d'un retrait après révocation : l'observation d'un auteur révoqué peut servir de référence.
+//! [`CotOutput::retract`] ne touche que la publication.
 //!
 //! Le moteur refuse un contenu de plus de 102 octets sur des trames de 200 octets avec un nom de
 //! 40 octets : le nœud le rend dans ses avis (`WriteRejected`).
@@ -181,6 +297,7 @@ mod client;
 mod content;
 mod event;
 mod name;
+mod output;
 mod reference;
 mod stream;
 
@@ -195,4 +312,5 @@ pub use content::{
 };
 pub use event::{Attribute, EventError};
 pub use name::{AreaError, EntityArea, Uid};
+pub use output::{CotOutput, PublicationCounts};
 pub use stream::{CotStream, Refusal, StreamError, MAX_EVENT_LEN};

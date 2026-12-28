@@ -347,12 +347,13 @@ pub trait Signer {
     /// Clé publique du signataire : l'auteur de ses opérations.
     fn public_key(&self) -> PublicKey;
 
-    /// Signe un message. Seuls trois messages sont signés, séparés par domaine :
+    /// Signe un message. Seuls quatre messages sont signés, séparés par domaine :
     ///
     /// - signature unitaire : `"mx/v1/sig-op" ‖ OpId` ;
     /// - racine d'un lot : `"mx/v1/sig-batch-root" ‖ N (u32 gros-boutiste) ‖ racine` ;
     /// - accusé de garde : `"mx/v1/sig-custody" ‖ empreinte (4 o) ‖ HLC (u64
-    ///   gros-boutiste) ‖ préfixes (16 o chacun)`.
+    ///   gros-boutiste) ‖ préfixes (16 o chacun)` ;
+    /// - attestation de la clé d'un lien chiffré : `"mx/v1/link-x25519" ‖ clé X25519 (32 o)`.
     fn sign(&self, msg: &[u8]) -> Signature;
 }
 

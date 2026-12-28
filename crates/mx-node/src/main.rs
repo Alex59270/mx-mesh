@@ -1,0 +1,102 @@
+//! `mx-node` : crée un essai à deux nœuds, affiche un fichier des droits, juge une
+//! configuration, reprend une époque perdue.
+#![forbid(unsafe_code)]
+
+use std::error::Error;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::Path;
+use std::process::ExitCode;
+
+use mx_node::{create, system_entropy, Config, Rights};
+
+const USAGE: &str = "usage :
+  mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
+  mx-node rights <fichier des droits>            affiche les droits en clair
+  mx-node check <configuration>                  juge la configuration, sans rien connecter
+  mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé";
+
+/// Ce que la reprise de l'époque demande, et que rien ne contrôle.
+const NEW_KEY: &str = "la clé partagée doit être neuve sur les deux nœuds : sous une clé déjà \
+     employée, la confidentialité est perdue. mx-node ne peut pas le vérifier.";
+
+/// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
+fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
+    Ok(match arguments {
+        [command, directory, theatre, cell] if command == "create" => {
+            let name = |argument: &OsString| {
+                argument
+                    .to_str()
+                    .map(str::to_owned)
+                    .ok_or("théâtre ou cellule qui n'est pas en UTF-8")
+            };
+            create(
+                Path::new(directory),
+                &name(theatre)?,
+                &name(cell)?,
+                system_entropy,
+            )?;
+            let key = |node| {
+                let file = Path::new(directory).join(node).join("node.toml");
+                Config::from_file(file).map(|config| config.public_key_text())
+            };
+            Some(format!(
+                "Essai créé sous {} : donner `a` et `b` chacun à une machine, garder `admin` \
+                 hors des deux.\nClés publiques :\na : {}\nb : {}",
+                Path::new(directory).display(),
+                key("a")?,
+                key("b")?
+            ))
+        }
+        [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
+        [command, file] if command == "check" => {
+            let config = Config::from_file(file)?;
+            Some(format!(
+                "Configuration acceptée. Clé publique : {}. Journal : {}, non ouvert. Serveur \
+                 TAK : {}. Lien : {}, non ouvert.",
+                config.public_key_text(),
+                config.journal().display(),
+                if config.has_tak() {
+                    "configuré"
+                } else {
+                    "aucun"
+                },
+                config.encryption(),
+            ))
+        }
+        [command, file] if command == "reset-epoch" => {
+            return Err(format!(
+                "rien n'est fait sans `--new-key` : {NEW_KEY} Après avoir changé de clé, \
+                 relancer `mx-node reset-epoch {} --new-key`.",
+                Path::new(file).display()
+            )
+            .into());
+        }
+        [command, file, confirmation]
+            if command == "reset-epoch" && confirmation == "--new-key" =>
+        {
+            Config::from_file(file)?.reset_epoch()?;
+            Some(format!("Fichier d'époque recréé. Rappel : {NEW_KEY}"))
+        }
+        _ => None,
+    })
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.
+    match run(&arguments) {
+        Ok(Some(text)) => match writeln!(std::io::stdout(), "{}", text.trim_end()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Ok(None) => {
+            let _ = writeln!(std::io::stderr(), "{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "mx-node : {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

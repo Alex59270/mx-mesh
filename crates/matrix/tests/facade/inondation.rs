@@ -79,14 +79,7 @@ fn quiet_delay(seed: u64, hosting: Hosting) -> u64 {
         }
         let now = at(START_MS + ms);
         match hosting {
-            Hosting::Deadline => {
-                for _ in 0..200 {
-                    node.step(now).expect("pas");
-                    if node.next_deadline().is_none_or(|d| d.0 > now.unix.0) {
-                        break;
-                    }
-                }
-            }
+            Hosting::Deadline => step_until_idle(&mut node, now),
             Hosting::Fixed if ms % WINDOW == WINDOW - 1 => {
                 node.step(now).expect("pas");
             }

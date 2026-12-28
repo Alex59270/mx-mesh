@@ -93,9 +93,11 @@ Fixés dans `[workspace.lints]` de `Cargo.toml` et `clippy.toml`, `-D warnings` 
   lots) a une cible `cargo-fuzz` (toolchain nightly à côté de la stable épinglée, pour le
   fuzzing seulement). Critère : aucune panique après une campagne courte en local.
 - **Mutation par PR** : le job `mutants` de la CI lance `cargo mutants --in-diff` sur le
-  diff de la PR, limité aux crates mutés (`sh scripts/mutants-diff.sh`, réparti sur 8 jobs) : `CORE` plus `mx-store-mem`, liste unique `cargo run -p xtask -- mutated-packages`. Un mutant
-  survivant fait échouer le job. Un mutant équivalent s'exclut par une entrée nommée et
-  commentée de `.cargo/mutants.toml`, relue en code-review.
+  diff de la PR, limité aux crates mutés (`sh scripts/mutants-diff.sh`, réparti sur 8 jobs) :
+  `CORE` plus `mx-store-mem`, `mx-store-redb` et `matrix`, liste unique
+  `cargo run -p xtask -- mutated-packages`. Un mutant survivant fait échouer le job. Un mutant
+  équivalent s'exclut par une entrée nommée et commentée de `.cargo/mutants.toml`, relue en
+  code-review.
 - **Mutation** : `cargo mutants` complet sur les crates mutés en fin de tranche
   (`sh scripts/mutants-full.sh [--jobs N] [--output DOSSIER]`, même liste que `mutants-diff.sh`,
   sorties sous `target/mutants-full-<date>/` par défaut). Un crate à la fois ; relancer avec le même

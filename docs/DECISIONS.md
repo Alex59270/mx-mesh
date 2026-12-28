@@ -1351,7 +1351,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-057 : métriques : crate du cœur `mx-metrics`, export JSON et Prometheus dans `matrix`
 
-- **Statut** : acceptée (questions/04, Q8) ; complétée par D-152
+- **Statut** : acceptée (questions/04, Q8) ; complétée par D-152 ; amendée par D-242
 - **Contexte** : le brief demande des compteurs et un export JSON, Prometheus en option.
   `mx-sim` doit collecter ses mesures dès la tranche 6.
 - **Décision** :
@@ -1370,7 +1370,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-058 : Zenoh : fiabilité, contrôle de congestion, priorités et liens
 
 - **Statut** : acceptée (questions/04, Q9 ; donne une décision à R-6) ;
-  amendée par D-199
+  amendée par D-199 ; complétée par D-232
 - **Contexte** : le brief demande la correspondance classes et priorités vers les priorités
   et le contrôle de congestion de Zenoh (`drop` pour `obs`, `block` pour `state`), le test
   de TCP, UDP et QUIC, et l'option multilink. R-6 avait tranché la fiabilité (mode « au
@@ -2441,7 +2441,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-112 : statut des décisions tenu à jour ; validation a posteriori des décisions proposées
 
-- **Statut** : acceptée (2026-12-08, cadrage de la documentation, chantier D)
+- **Statut** : acceptée (2026-12-08, cadrage de la documentation, chantier D) ; complétée par D-238
 - **Contexte** : audit de `docs/DECISIONS.md` : 23 décisions restées « proposées », dont 21
   appliquées dans le code (preuves vérifiées sur `main`) ; D-005, D-012, D-020 et D-039 ne
   disaient pas que D-087 les amende ; D-064 ne citait pas le chiffrement d'en-tête de D-089 et
@@ -2689,6 +2689,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
 
 - **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9) ;
+  amendée par D-231 ;
   complétée par D-211, D-213 et D-229
 - **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
   XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
@@ -2791,7 +2792,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : D-117 n'a d'effet observable qu'après un recul de l'horloge de l'hôte
   (par exemple une resynchronisation). À réexaminer quand l'usage d'un nom sera distinct de
   l'activité de son entité, ou quand la durée d'inactivité dépendra de l'entité.
-
 
 ## D-129 : 1ʳᵉ revue d'architecture post-T3 : maintien de D-017 et 6 approfondissements pré-T4
 
@@ -2926,7 +2926,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-133 : plan réordonné en deux paliers (MVP avant `mx-link` T11) et reconduction de l'esprit de D-110
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-052 ; complétée par
-  D-153 et D-196
+  D-153 et D-196 ; amendée par D-242 et D-243
 - **Contexte** : dans l'ordre D-052 (`1..6 → 11 → (7 ∥ 8) → 9`), `mx-link` (T11) bloquait le
   stockage persistant (`redb`), les transports réels et la façade `matrix` jusqu'à la 10ᵉ tranche.
   De plus, le moratoire outillage D-110 était échu au gel v1 (#88), avec 7 nouvelles issues
@@ -2952,7 +2952,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147, D-153, D-197 et D-198
+  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226, D-228 et D-240
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -3013,7 +3013,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-136 : scénarios pilotes civils (`D-124`) et alignement de la console d'observation (`#144`)
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 4) ; amende D-124 ;
-  complétée par D-144, D-146 et D-148
+  complétée par D-144, D-146 et D-148 ; amendée par D-242
 - **Contexte** : l'exemple « flottes de drones de spectacle » (D-124) ne justifiait ni le débit
   1 kbit/s, ni les coupures multi-jours, ni la perte physique ou le vol d'un terminal ; de plus,
   `ARCHITECTURE.md` §1 liait la brique en tête à HYDRIS seul. Par ailleurs, la console
@@ -3241,7 +3241,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-146 : page « Why mx » : seulement le livré et mesuré, mise à jour à chaque tranche
 
-- **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-111 et D-136
+- **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-111 et D-136 ;
+  complétée par D-246
 - **Contexte** : la synthèse externe proposait une page « Why mx » listant sept différenciateurs
   et l'affirmation « la seule bibliothèque… ». Une partie n'est pas livrée (CRDT, priorité,
   garde, recalcul de révocation). Les comparatifs de la synthèse ne sont pas sourcés, et p2panda
@@ -3256,7 +3257,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-147 : calendrier des suites techniques de l'étude : lots en T6, contrôles du lien en T8, crates après T6, vecteurs en T9a
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-018, D-130,
-  D-134 et D-052 ; complétée par D-153, D-163, D-179, D-197 et D-198 ;
+  D-134 et D-052 ; complétée par D-153, D-163, D-179, D-197, D-198 et D-242 ;
   amendée par D-201
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P03, P06, P09, note N3) laisse
   quatre choix de calendrier sans réponse.
@@ -3427,7 +3428,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrages A4, A5 et A6 revus après
   relecture) ; complète D-026, D-028, D-051, D-130, D-133, D-134 et D-147 ; précisée par D-176
-  et D-196 ; amendée par D-221
+  et D-196 ; amendée par D-221 et D-242
 - **Contexte** : trois pistes techniques issues de la veille (`notes/N1`, `notes/N3`, `notes/N4`)
   doivent nourrir les cadrages T5, T7a–T9a et T8 sans figer prématurément de signatures de ports
   (D-051) ni introduire de régression de convergence ou de vocabulaire (`GLOSSARY.md`).
@@ -3676,7 +3677,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-162 : étalement du recalcul de révocation : budget en entités par `Tick`, priorité à la demande
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; amende
-  D-138 ; précise D-160 ; précisée par D-168 ; complétée par D-174
+  D-138 ; précise D-160 ; précisée par D-168 ; complétée par D-174 et D-244
 - **Contexte** : en classe 0, le recalcul immédiat après révocation coûte 126 ms pour 1 000
   entités sur l'hôte, avec un pic de tas d'environ 2,2 Ko par entité (#241, `docs/RESULTATS.md`).
   #275 doit l'étaler. Pendant l'étalement, une entité pas encore recalculée garde un état publié
@@ -3794,7 +3795,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-166 : porte de la preuve du besoin : trois entretiens comptés avant le cadrage de la tranche 6
 
-- **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143 ; complétée par D-179
+- **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143 ; complétée par D-179 ;
+  amendée par D-238
 - **Contexte** : D-143 verse le résultat des entretiens au cadrage de la tranche 6 et, sans
   preuve, écrit que la suite reste justifiée par la recherche seule. Au 2026-12-20, aucun
   entretien n'est tenu ; le kit est prêt (`docs/recherche/p19-kit-2026-12-19/`). La tranche 5
@@ -4128,7 +4130,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-178 : relecture croisée multi-modèles permanente et durcissement du parallélisme même-crate
 
 - **Statut** : acceptée (2026-12-22, clôture et `/retro` de la tranche 5b, choix de
-  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ; amendée par D-186
+  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ;
+  amendée par D-186 ; complétée par D-233
 - **Contexte** : l'essai de relecture croisée multi-modèles mené sur la tranche 5b (D-173) a
   couvert 11 PR (`#325`, `#334` à `#338`, `#341`, `#343` à `#346`) et a intercepté de vrais
   défauts critiques avant fusion sur 7 PR sur 11 (logique de protocole, recalcul après révocation
@@ -4166,21 +4169,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; amende D-130 ; complète D-143, D-147, D-157, D-158 et D-166 ;
   amendée par D-201 et D-224 ;
-  précisée par D-217
-- **Contexte** : le 2026-12-22, trois entretiens civils distincts ont été menés et consignés dans
-  `docs/recherche/p19-kit-2026-12-19/` (`entretien-01-drones-autonomes.md`, Fort / Intégrable ;
-  `entretien-02-moyens-essai-drones.md`, Moyen / Intégrable sous réserve MTU LoRa ;
-  `entretien-03-veille-acoustique.md`, Faible / Intégrable ; `suivi.md` 3/3), franchissant la porte
-  D-166 sans outrepassement (d'autres entretiens se poursuivent en parallèle). En parallèle, la
-  ligne T6 du plan accumulait l'équivalent de deux tranches (`mx-sync`, `mx-metrics`, simulateur
-  étendu, lots, garde-fou horloge, benchmark taille/cargaison, évaluations IBLT/FEC, console
-  `#144` Phase 1 et stockage Flash MCU `#342`), au risque de diluer le chemin critique vers le MVP
-  (`T7a`/`T8`/`T9a`). Par ailleurs, l'audit interne a mis en évidence des coûts O(N) cachés dans
-  `stored_registry_operations` et `Registry::within_solo_quota` qui fausseraient les mesures T6.
+  précisée par D-217 et D-238
+- **Contexte** : au 2026-12-22, trois entretiens civils distincts menés, fiches conservées hors du
+  dépôt, franchissant la porte D-166 sans outrepassement (d'autres entretiens se poursuivent en
+  parallèle).
+  En parallèle, la ligne T6 du plan accumulait l'équivalent de deux tranches (`mx-sync`,
+  `mx-metrics`, simulateur étendu, lots, garde-fou horloge, benchmark taille/cargaison, évaluations
+  IBLT/FEC, console `#144` Phase 1 et stockage Flash MCU `#342`), au risque de diluer le chemin
+  critique vers le MVP (`T7a`/`T8`/`T9a`). Par ailleurs, l'audit interne a mis en évidence des coûts
+  O(N) cachés dans `stored_registry_operations` et `Registry::within_solo_quota` qui fausseraient
+  les mesures T6.
 - **Décision** :
   - **porte D-166 franchie** : aucune décision d'outrepassement n'est nécessaire ; les enseignements
-    terrain (flotte 2–10 drones MANET IP saturé 10 Hz + `Flash`, balises ESP32-S3 LoRa, stations
-    acoustiques sans GPS) guident les scénarios et la grille de mesure T6 ;
+    terrain (flotte 2–10 drones, lien IP saturé, 10 Hz + `Flash`, balises LoRa, environnement
+    sans GNSS) guident les scénarios et la grille de mesure T6 ;
   - **découpage en deux tranches séquencées `T6a` et `T6b`** :
     - **T6a (socle & chiffre clé n° 2)**, livrée dans l'ordre de fusion strict : **(0)** correctifs
       de performance préalables (`stored_registry_operations` sans scan complet du journal, cache
@@ -4200,11 +4202,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
       verdict du **critère FEC** (D-067) et **console d'observation `tools/mx-console/` Phase 1**
       (`#144`, D-136) ;
   - **stockage Flash classe 0 (`#342`) reporté en T7a** (avec les règles de quotas et de purge ; ou
-    prototype borné sans GC hors format de production si nécessaire pour l'essai ESP32-S3 `#2`,
-    sans bloquer T6a/T6b ni `#283`). La frontière de confiance du stockage local est précisée
-    (cohérente avec D-157 / L-17) : le `Store` local est supposé non hostile, protégé contre la
-    corruption matérielle par CRC32/CRC64 sans re-vérification Ed25519 de tout le journal au boot
-    (un relais ne dispense jamais un pair distant de vérifier à la réception).
+    prototype borné sans GC hors format de production si nécessaire pour un essai terrain sur
+    ESP32-S3, sans bloquer T6a/T6b ni `#283`). La frontière de confiance du stockage local est
+    précisée (cohérente avec D-157 / L-17) : le `Store` local est supposé non hostile, protégé
+    contre la corruption matérielle par CRC32/CRC64 sans re-vérification Ed25519 de tout le journal
+    au boot (un relais ne dispense jamais un pair distant de vérifier à la réception).
 - **Alternatives écartées** : conserver une unique tranche T6 monolithique incluant `#342` et
   `#144` ; re-vérifier les 1 280 signatures Ed25519 au démarrage sur MCU (plusieurs secondes de
   blocage).
@@ -4216,7 +4218,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; amende D-130 ; complète D-046, D-051, D-086, D-163 et D-174 ;
-  complétée par D-198 et D-204 ; amendée par D-201
+  complétée par D-198 et D-204 ; amendée par D-201 ; précisée par D-238
 - **Contexte** : la note de recherche `docs/recherche/tailles-trames-liens-2026-12-22.md` (PR
   `#352`) montre que les plafonds radio réels forment un continuum (`51, 115, 184, 233, 242, 255,
   256, 340, 383, 464, 500, 1 232, 1 472, 1 500 o`), que le moteur applique encore un unique
@@ -4258,7 +4260,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une fragmentation dans le cœur pour LoRaWAN `51/115 o` ; comprimer le nom sur tous les liens y
   compris `1 200 o`.
 - **Conséquences** : `GLOSSARY.md` ajoute *Budget par lien*, *Budget mx utile* et *Frontière de
-  Pareto* ; la mesure du MTU réel sur ESP32-S3 est un prérequis avant l'essai terrain `#2`.
+  Pareto* ; la mesure du MTU réel sur ESP32-S3 est un prérequis avant un essai terrain.
 
 ## D-181 : extension `mx-ports` (D-051) et protocole `mx-sync` (trame `06`) en tranche 6a
 
@@ -4297,14 +4299,14 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185 et D-187 ; complétée
-  par D-205
+  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185, D-187 et D-238 ;
+  complétée par D-205
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
-  rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
-  les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
-  reset RTC à 1970 ou un saut en cours d'exécution menace la monotonie HLC, tandis que le maximum
-  global des HLC du `Store` est empoisonnable par un pair compromis (`state` sans plafond de dérive,
-  D-137) et qu'une longue extinction légitime ne doit pas déclencher de faux positif.
+  rafales radio, le *bufferbloat* sous saturation concurrente et les biais de réémission. Par
+  ailleurs, en environnement GNSS-denied, un reset RTC à 1970 ou un saut en cours d'exécution menace
+  la monotonie HLC, tandis que le maximum global des HLC du `Store` est empoisonnable par un pair
+  compromis (`state` sans plafond de dérive, D-137) et qu'une longue extinction légitime ne doit pas
+  déclencher de faux positif.
 - **Décision** :
   - **`mx-transport-sim` / `mx-sim` (T6a)** : ajout du temps de sérialisation (`frame_bytes × 8 /
     débit`), d'une file de service bornée distinguant `Dropped` (file pleine) de `Lost` (canal),
@@ -4356,7 +4358,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une fonction pure, déjà admise par D-087).
 - **Conséquences** : la liste blanche de `xtask` et `docs/ARCHITECTURE.md` §4.1 portent `sha2` pour
   `mx-sync`.
-
 
 ## D-184 : câblage de `mx-sync` dans `mx-engine`, fermeture des sessions d'un pair et preuves du quorum d'horloge
 
@@ -4413,10 +4414,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `ClockGuardConfig` porte `late_threshold` (`None` : `max_clock_drift`),
   `late_concordance`, `early_threshold` et `early_concordance` ; `Engine` gagne
   `confirm_wall_clock`.
+
 ## D-186 : branche d'intégration par chaîne d'issues, relecture allégée, gabarit de PR réduit
 
 - **Statut** : acceptée (2026-12-23, choix de l'utilisateur, allègement de la méthode) ; amende
-  D-109 et D-178 sur le rythme de la relecture ; complète D-122
+  D-109 et D-178 sur le rythme de la relecture ; complète D-122 ; complétée par D-233
 - **Contexte** : une issue coûtait 8 à 10 étapes (annonce, PR, deux relectures, verdict détaillé,
   gabarit de six sections), répétées pour chaque issue d'une chaîne « blocked by ». L'essai D-178
   garde sa valeur : la relecture croisée interceptait de vrais défauts avant fusion.
@@ -4872,7 +4874,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; précisée
-  par D-207 ; amendée par D-208
+  par D-207 ; amendée par D-208 et D-250
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
   l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
@@ -4960,7 +4962,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-197 : `mx-crypto-link` : sessions `Noise_XX`, nonces et rotation AEAD-PSK, coupure à la révocation
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-134 et D-147
+  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212 et D-226
 - **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
   l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
   coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
@@ -5020,7 +5022,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-198 : budget mx utile calculé à l'ouverture du lien, refus sous 200 o, 1 232 o par défaut sur IP
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-046, D-134, D-147 et D-180
+  l'utilisateur) ; complète D-046, D-134, D-147 et D-180 ; complétée par D-226
 - **Contexte** : un accusé de garde plein (168 o) ou une trame de réconciliation pleine (160 o) est
   écarté sans erreur dès que le budget passe sous sa taille ; 200 o est le minimum de D-046. Sur
   IPv6 (MTU de 1 280 o), une trame de 1 200 o fragmente dès que s'ajoutent le chiffrement et
@@ -5043,7 +5045,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-199 : Zenoh transporte des trames déjà chiffrées, à priorité unique, runtime interne et CI séparée
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; amende D-058 ; complète D-106
+  l'utilisateur) ; amende D-058 ; complète D-106 ; complétée par D-232
 - **Contexte** : D-058 donnait à une trame Zenoh la priorité la plus haute qu'elle contient. Or
   l'adaptateur reçoit des trames chiffrées et le port `Transport` ne transmet pas de priorité.
   Zenoh et `tokio` alourdiraient chaque build complet ; les jobs `mutants`, limités au cœur et à
@@ -5318,7 +5320,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-209 : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite
 
 - **Statut** : acceptée pour l'ordre des cibles (2026-12-26 : proposition de la session de
-  direction, acceptée par l'utilisateur) ; complète D-131 ; complétée par D-224.
+  direction, acceptée par l'utilisateur) ; complète D-131 ; complétée par D-224
+  et D-245.
   Les profils et le point d'entrée unique restent proposés.
 - **Contexte** : D-131 définit les classes matérielles sans dire laquelle passe d'abord. Un petit
   microcontrôleur (nRF52840) garde environ 240 opérations en mémoire (émulateur, journal en RAM,
@@ -5386,10 +5389,60 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     4. contenu CoT de l'observation illisible : même résultat que le cas 3, sans panique. Un magasin
        illisible, une fois remplacé par un magasin vide, relève des cas 2 et 3.
 
+## D-212 : trame, dérivation et anti-rejeu du mode AEAD-PSK AES-256-GCM
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#470`), sauf la section « Choix de
+  conception », qui n'a pas fait l'objet de cette validation ; complète D-134 et D-197
+- **Contexte** : D-197 fixe les sous-clés par émetteur, l'époque de nœud et le compteur, mais ni
+  le découpage de la trame, ni les largeurs, ni les entrées exactes de la dérivation. Deux nœuds
+  ne se comprennent que s'ils les lisent de la même façon.
+
+### Validé par l'utilisateur le 2026-12-27
+
+- **Trame** : identifiant de clé (1 o), époque (4 o), compteur (4 o), texte chiffré, sceau (16 o),
+  entiers en gros-boutiste ; surcoût de 25 o.
+- **Nonce** de 12 o : 4 o à zéro, époque, compteur.
+- **Identifiant de clé** : en poids fort, 4 bits pour la clé utilisée ; en poids faible, 4 bits
+  pour la plus récente que l'émetteur possède. Avec une seule clé, les deux valeurs sont égales ;
+  la rotation relève de `#471`.
+- **Sous-clé** : HKDF-SHA-256 d'une PSK de 32 o exactement, sans sel, avec
+  `info = "mx/v1/link-psk" | 1 o d'algorithme | NodeId de l'émetteur (32 o)` ; octet
+  d'algorithme `0x01` pour AES-256-GCM, `0x02` pour XChaCha20-Poly1305 (à venir).
+- **Données associées** : l'octet d'identifiant de clé puis le `NodeId` du destinataire (32 o).
+  Une trame n'est acceptée que par le nœud auquel l'émetteur la destinait.
+- **Fenêtre anti-rejeu** de 128 trames.
+- **`zeroize`** en dépendance directe, sans features par défaut, et feature `zeroize`
+  d'`aes-gcm`.
+- **Compteur** : de 0 à 2^32 - 1 inclus, puis le lien se ferme durablement (`Closed`), sans
+  reboucler ; l'hôte en rouvre un avec une nouvelle époque. La réception se ferme aussi, et ne
+  rend plus rien.
+- **Effacement** : feature `zeroize` de `sha2`, fixée pour `mx-crypto-link` seul. Sans elle, le
+  tampon HMAC qui reçoit la PSK n'est pas effacé.
+- **Époque** : l'hôte l'augmente puis l'écrit. Une fois la dernière atteinte, l'ouverture est
+  refusée et la PSK doit changer.
+
+### Choix de conception
+
+- **Restes en mémoire** : la clé pseudo-aléatoire intermédiaire de HKDF et le bloc de clé HMAC
+  qui en est tiré ; sur la pile, des copies de la sous-clé, de la PSK (laissées par ses
+  déplacements) et des valeurs de calcul de SHA-256 ; les copies de la PSK que garde l'appelant.
+  Le programme de clés AES et la clé GHASH sont effacés.
+- **Numéro de clé** : de 0 à 15, donné par l'opérateur avec la PSK. L'octet d'algorithme `0x00`
+  reste inutilisé, pour qu'un octet non renseigné ne désigne aucun algorithme.
+
+### Alternatives écartées et conséquences
+
+- **Alternatives écartées** : reboucler le compteur (réutiliserait un nonce) ; identifiant de
+  lien dans la sous-clé (D-197) ; destinataire écrit dans la trame (32 o de plus sans protection
+  supplémentaire).
+- **Conséquences** : une sauvegarde restaurée fait reculer l'époque : l'hôte change de PSK avant
+  de rouvrir. La diffusion n'a pas de destinataire à authentifier : ce mode la refuse.
+  `external` et AEAD-PSK refusent tous deux un budget sous 200 o (D-198).
+
 ## D-213 : adaptateur CoT : encodage du contenu, dépendances et garde-fous de la réception
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#528`) ; complète D-063, D-125 et
-  D-211 ; complétée par D-229
+  D-211 ; complétée par D-229 et D-231
 - **Contexte** : D-063 et D-125 fixent les champs du contenu et le PRD `#179` sa borne de 196 o et
   le nom, sans le détail de l'encodage. Avant de recevoir des événements (`#182`), il restait à
   fixer les dépendances de l'adaptateur, le sort d'un `time` lointain, l'emploi de TLS et la
@@ -5456,7 +5509,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-216 : journal abîmé : refus de démarrer, remise à zéro sur ordre explicite
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complétée
-  par D-222
+  par D-222 et D-230
 - **Contexte** : repartir d'un journal vide fait oublier les révocations reçues : un nœud révoqué
   pourrait être de nouveau accepté.
 - **Décision** :
@@ -5541,7 +5594,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-222 : après une remise à zéro : tout est permis, avec un avertissement
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-216
+  D-216 ; complétée par D-230 et D-239
 - **Contexte** : après l'ordre explicite de D-216, certaines révocations peuvent être
   irrécupérables. Un nœud qui écrit un `state` avant d'avoir rattrapé un voisin peut aussi
   déclencher à tort `Action::Equivocation` chez ses pairs (déduit du code, pas encore testé) ;
@@ -5613,9 +5666,224 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `Durability::None` ; horloge virtuelle, donc des p99 optimistes de 5 à 15 ms à faible débit ; ni
   moteur, ni signature, ni réseau ; `_mx` supposé traité comme `state`.
 
+## D-226 : poignée de main et trame du mode `noise`
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#472`) ; complète D-134, D-197 et
+  D-198 ; modifiée le 2026-12-27, choix de l'utilisateur, `#472` ; amendée par D-228 (réponse
+  sans état, message 3, départ simultané, réglages, règle du doute, ancienne session)
+- **Contexte** : D-134 et D-197 fixent `Noise_XX_25519_AESGCM_SHA256`, l'attestation de 96 o et le
+  compteur explicite, mais ni l'en-tête des trames, ni le contenu exact de l'attestation, ni ce qui
+  se passe quand les deux nœuds commencent ensemble ou qu'un message se perd.
+- **Décision** :
+  - **trame** : type (1 o ; 1 à 3 poignée de main, 4 données). Données : type, compteur (8 o,
+    gros-boutiste), texte chiffré, sceau (16 o), soit 25 o de surcoût. Le type est authentifié en
+    données associées, alors que le transport Noise standard les laisse vides ;
+  - **attestation** : clé Ed25519 (32 o) puis signature (64 o) de `"mx/v1/link-x25519" ‖ clé X25519
+    (32 o)`. La clé doit être celle du voisin configuré ;
+  - **prologue** : `"mx/v1/link-noise" ‖ NodeId de l'initiateur ‖ NodeId du répondeur` : une
+    session de lien ne vaut que pour ces deux nœuds, sans octet de plus sur le lien ;
+  - **tailles** : 33, 193 et 193 o, octet de type compris (D-228) ;
+  - **départ simultané** : si notre premier message attend sa réponse, la demande du plus petit
+    `NodeId` l'emporte. Une demande identique reçoit la même réponse. Toute demande à nous restée
+    sans suite expire. Le reste est fixé par D-228 ;
+  - **réponse refusée** : un message 2 à l'attestation refusée est ignoré, et la demande et ses
+    renvois attendent toujours la vraie réponse : une pause après ce refus laissait un tiers
+    empêcher l'ouverture du lien. L'aléa de la demande est gardé jusqu'à la réponse valide ou
+    l'abandon ;
+  - **ouverture** : `LinkUp` seulement quand le voisin a prouvé qu'il a les clés. Le répondeur ouvre
+    au troisième message valide et répond par une trame de données vide ; l'initiateur ouvre à la
+    première trame authentifiée. Une trame vide n'est jamais remise au moteur.
+- **Réglages** : hors format, propres à chaque nœud, modifiables après des essais radio. Renvoi
+  après 500 ms, doublé jusqu'à 30 s ; abandon après 8 envois ; après un abandon et jusqu'à la
+  session suivante, 30 s dès le premier renvoi ; une confirmation répétée au plus toutes les
+  500 ms. Les délais de la règle du doute et de l'ancienne session sont fixés par D-228.
+- **Alternatives écartées** : type non authentifié (un futur type sous les mêmes clés pourrait être
+  confondu) ; signature seule, 64 o (amende D-134, diagnostic moins clair) ; identités hors de la
+  poignée de main ; rôles fixes (un nœud redémarré attendrait l'autre) ; `LinkUp` dès le dernier
+  message envoyé (premières trames perdues s'il se perd).
+- **Conséquences** : l'attestation n'expire pas : une clé X25519 volée impose de révoquer
+  l'identité. En `Noise_XX`, le répondeur envoie sa clé et son attestation avant d'avoir authentifié
+  l'initiateur. L'hôte fournit un aléa qui ne se répète jamais, redémarrage compris. `snow` 0.10.3
+  n'efface aucune des clés qu'il garde (clé X25519 de longue durée, clé éphémère, clé de chaînage,
+  clés de transport) : `NoiseIdentity::new` et chaque état de poignée de main construit (demande,
+  réponse, message 3 essayé) laissent en mémoire une copie de la clé X25519 de longue durée. La
+  feature `zeroize` d'`aes-gcm` efface le programme de clés AES et la clé GHASH reconstruits à
+  chaque chiffrement ou déchiffrement, pas la clé de 32 o que `snow` conserve.
+
+## D-228 : le répondeur de la poignée de main ne garde plus d'état
+
+- **Statut** : acceptée (2026-12-28, `#472`, choix de l'utilisateur) ; amende D-226
+- **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
+  ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
+  prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
+- **Décision** :
+  - **réponse sans état** : la clé éphémère du répondeur est dérivée d'un secret local de 32 o et
+    de la demande reçue (HKDF-SHA-256, secret en clé d'entrée, `info` =
+    `"mx/v1/link-reply" ‖ demande de 33 o`). Même demande, même message 2, octet pour octet. Le
+    répondeur ne renvoie rien de lui-même : une demande, une réponse ;
+  - **message 3** : type (1 o) ‖ clé éphémère de l'initiateur recopiée (32 o) ‖ partie Noise
+    (160 o), soit 193 o. Le répondeur refait l'état puis vérifie. Un message 3 refusé,
+    attestation comprise, ne change rien ;
+  - **un secret, une session** : le secret ouvre au plus une session de lien. Il est tiré au plus
+    tard à la première réponse, et remplacé dans la même étape que toute session établie, dans les
+    deux rôles. Le nouveau secret est tiré avant d'établir : sans aléa, la session est refusée et
+    rien ne change, et un message ou une trame suivante permet de réessayer ;
+  - **les deux sens** : chaque nœud garde sa demande pendant qu'il répond. Tant qu'elle attend
+    une réponse, le plus petit `NodeId` écarte celle du voisin ; pendant qu'elle attend une
+    confirmation, il répond et accepte aussi l'autre sens, et revient à sa propre session si une
+    trame arrive sous ses clés. Le plus grand répond toujours, et abandonne sa demande quand il
+    accepte un message 3 ;
+  - **session douteuse** : le plus petit qui abandonne sa demande sans avoir reçu aucune trame de
+    la session acceptée entre-temps la ferme, le dit à l'appelant et recommence. Sans cette règle,
+    les deux nœuds pouvaient rester chacun sur sa session, sans rien émettre. Elle ne règle pas
+    tout : après un message très retardé ou un redémarrage, les deux nœuds peuvent encore se
+    séparer sans que rien n'attende, d'où la règle du doute ;
+  - **voisin absent** : après 8 envois sans réponse, une demande toutes les 30 s, jusqu'à la
+    session suivante ;
+  - **doute** : un nœud qui a une session de lien et aucune poignée de main en attente, qui reçoit
+    une trame de données qu'aucune de ses sessions n'authentifie et n'a reçu aucune trame valable
+    depuis 30 s, émet une nouvelle demande et garde sa session. Sans aléa : une erreur, et rien ne
+    change, l'écart non plus. Une trame tronquée ou de type inconnu ne compte pas comme illisible :
+    seule compte une trame de données bien formée qu'aucune clé n'authentifie. Aucun octet du
+    format ne change ;
+  - **écart entre deux doutes** : un doute exige 30 s de silence ; l'écart jusqu'au suivant est de
+    60 s au moins, puis double après chaque réouverture due au doute, jusqu'à 1 h. Après 2 h sans
+    réouverture de ce genre, un doute ne redemande que les 30 s de silence, et le suivant attend de
+    nouveau 60 s ;
+  - **ancienne session** : au remplacement, dans les deux rôles, la session remplacée reste
+    lisible jusqu'à la première trame de données reçue sous la nouvelle (une confirmation vide ne
+    compte pas), 5 min au plus, une seule à la fois. Rien n'est émis sous elle ; une trame lue
+    sous elle ne prouve pas la nouvelle et ne compte pas comme trame valable. Une session fermée
+    (`Action::Closed`) ne devient pas une ancienne session, et celle qu'elle avait remplacée
+    n'est plus lue non plus. Les 5 min dépassent la durée d'une demande faite après un abandon,
+    240 s (8 envois à 30 s d'intervalle), contre 91,5 s pour une poignée de main ordinaire.
+- **Écart à la règle de Noise** : Noise demande une clé éphémère neuve à chaque poignée de main.
+  Ici la même clé est resservie, seulement pour la même demande et avec un message 2 identique.
+  Plusieurs messages 3 peuvent être essayés contre elle, comme contre une clé X25519 fixe.
+- **Réglages** : les quatre délais ci-dessus sont dans `HandshakeTiming`, hors format. La règle
+  du doute et la lecture de l'ancienne session sont des entrées internes, que les trames de
+  données appelleront. La partie de `#474` sur la lecture de l'ancienne session est ainsi avancée.
+- **Effet d'une fuite** : le secret ne livre pas les sessions déjà établies (leur secret a été
+  remplacé). Il permet en revanche, sans la clé X25519 du voisin, de se faire passer pour lui
+  auprès de ce nœud, jusqu'au remplacement du secret. Un message 3 capturé et jamais reçu par le
+  répondeur reste utilisable jusqu'à sa prochaine session ou son redémarrage. `snow` n'efface pas
+  ses copies de la clé dérivée, et des copies peuvent rester sur la pile.
+- **Prix** :
+  - si aucune trame de la session acceptée n'arrive avant l'abandon, parce que le voisin est muet
+    ou que ses trames se perdent, une session bonne est fermée puis rouverte. Des réouvertures
+    provoquées par un tiers sans clé peuvent y mener. Il y faut en général des pertes, pas
+    toujours : sur le lien lent, deux nœuds muets et sans aucune perte, un tiers signalant à des
+    instants au hasard ferme une session bonne sur 6 graines sur 600 d'1 h (0 sur 600 en rapide et
+    LoRa). Coupure maximum observée sans perte : 21,1 s (second essai, 300 cas sur le lien lent).
+    Les séries du dépôt signalent aux deux nœuds au même instant et ne voient pas ce cas ;
+  - le répondeur ne renvoyant plus sa réponse, l'ouverture peut être plus lente sous forte perte ;
+  - le nœud qui n'a fait que répondre émet aussi sa propre demande ; une seconde session peut
+    s'ouvrir avant que les deux nœuds reviennent à une seule, et une trame émise entre-temps
+    peut être illisible ;
+  - chaque demande et chaque message 3 reçus coûtent un calcul ;
+  - un tiers sans clé peut faire émettre des demandes, au rythme de l'écart entre deux doutes ;
+  - les clés de l'ancienne session restent en mémoire jusqu'à 5 min de plus.
+- **Limites** : la règle du doute ne corrige rien sans trame reçue. 1 h est l'écart maximal entre
+  deux tentatives de réouverture, pas la durée maximale d'une séparation : des pertes ou un
+  brouillage pendant les tentatives la prolongent. La garde ne règle pas une vraie séparation.
+- **Mesures** (SIMULÉ : simulateur du crate, pertes et retards tirés au sort, fenêtre anti-rejeu
+  modélisée, ni radio ni trames chiffrées, temps d'antenne SF7 calculé ; liens rapide, lent
+  (aller-retour 10 s) et type LoRa ; le rapide avance par pas de 100 ms chez le tiers sans clé,
+  de 10 ms pour la session douteuse. Se rejouent depuis le dépôt (`--ignored`) les séries à
+  2 000 et 4 000 graines avec la règle, la première heure, la moyenne sur 4 h et la garde ; le
+  reste, colonnes « sans cette règle » comprises, vient d'essais non commités) :
+  - session douteuse, 50 % de pertes, voisin muet, 2 000 graines par lien rapide et lent :
+    sans cette règle, 21 graines sur 4 000 laissent les deux nœuds sur des
+    sessions différentes ; avec elle, aucune des 4 000, suivies 1 h au plus ;
+  - règle du doute, 10 min de retards, de pertes (30 %), de rejeux et de redémarrages, puis réseau
+    sain, 4 000 graines : sans cette règle, 14 graines ne reviennent pas à une session commune ;
+    avec elle, toutes les 4 000 y reviennent dans les 10 min que l'essai leur laisse ;
+  - tiers sans clé signalant à chaque nœud une trame illisible par seconde, **première heure**,
+    100 graines par cas, chaque valeur en médiane/maximum ; réouvertures pour les deux nœuds,
+    octets et antenne par nœud. « Le grand » et « le petit » : seul ce `NodeId` émet des trames.
+
+    | Lien, trafic | Réouvertures, 0 % | 30 % | Octets par nœud, 0 % | 30 % | Antenne SF7 par nœud (s), 0 % | 30 % |
+    |---|---|---|---|---|---|---|
+    | rapide, silence | 12/12 | 12/12 | 1 506/1 506 | 2 736/7 769 | 2,6/2,6 | 4,7/12,8 |
+    | rapide, deux sens 5 s | 0/0 | 1/5 | 0/0 | 226/2 868 | 0,0/0,0 | 0,4/4,7 |
+    | rapide, un sens 5 s, le grand | 6/6 | 6/9 | 1 356/1 356 | 2 323/4 964 | 2,3/2,3 | 3,9/8,2 |
+    | rapide, un sens 5 s, le petit | 6/6 | 6/9 | 1 356/1 356 | 2 348/7 234 | 2,3/2,3 | 3,9/11,8 |
+    | rapide, deux sens 45 s | 12/12 | 12/12 | 2 446/2 664 | 4 095/7 191 | 4,1/4,5 | 7,0/11,9 |
+    | LoRa, silence | 12/12 | 12/12 | 4 281/5 078 | 3 710/8 776 | 7,1/8,4 | 6,4/14,4 |
+    | LoRa, deux sens 5 s | 0/0 | 1/5 | 0/0 | 436/2 646 | 0,0/0,0 | 0,7/4,4 |
+    | LoRa, un sens 5 s, le grand | 6/6 | 6/9 | 3 870/3 870 | 3 197/6 602 | 6,4/6,4 | 5,4/10,9 |
+    | LoRa, un sens 5 s, le petit | 6/6 | 6/9 | 3 870/3 870 | 3 197/8 422 | 6,4/6,4 | 5,4/13,9 |
+    | LoRa, deux sens 45 s | 12/12 | 12/12 | 5 882/6 486 | 5 253/8 765 | 9,8/10,8 | 8,8/14,5 |
+    | lent, silence | 12/12 | 12/12 | 12 570/13 728 | 8 903/13 900 | 20,6/22,5 | 14,8/23,2 |
+    | lent, deux sens 5 s | 0/0 | 1/5 | 0/0 | 704/5 595 | 0,0/0,0 | 1,2/9,4 |
+    | lent, un sens 5 s, le grand | 6/6 | 6/9 | 11 412/11 412 | 7 938/11 637 | 18,8/18,8 | 13,2/19,3 |
+    | lent, un sens 5 s, le petit | 6/6 | 6/9 | 11 412/11 412 | 7 997/13 782 | 18,8/18,8 | 13,4/22,9 |
+    | lent, deux sens 45 s | 12/12 | 12/12 | 13 149/17 448 | 10 526/14 010 | 22,1/29,1 | 17,8/23,3 |
+
+  - sur ces premières heures (3 000 h) : 34 trames de données illisibles sur 1 551 085 reçues, 257
+    non émises faute de session, 83 fermetures, toutes à 30 % de pertes (1 500 h), dont 82 d'une
+    session que le voisin tenait ;
+  - même tiers, **moyenne sur 4 h**, 20 graines par cas, 0 et 30 % de pertes, qui ne borne ni la
+    première heure ni une durée plus longue : 0 à 4,50 réouvertures par heure pour les deux nœuds ;
+    par nœud et par heure, 0 à 5 227 o et 0 à 8,8 s d'antenne ; voisin éteint (10 h, sans perte,
+    20 graines par cas), 1,50 réouverture par heure, 396 o et 0,9 s par heure.
+    En 2 400 h avec trafic ou silence : 3 trames illisibles sur 1 239 374 reçues, 139 non émises,
+    26 fermetures, toutes à 30 % de pertes et d'une session que le voisin tenait, coupure maximum
+    observée 212,1 s ;
+  - **coupure** (un nœud au moins sans session) sous ce tiers, sur 3 liens et 5 trafics, sauf
+    indication. Maximums observés, **jamais des bornes** ; elle s'allonge avec les pertes :
+
+    | Pertes | Maximum observé | Heures simulées | Depuis le dépôt |
+    |---|---|---|---|
+    | 30 % | 360,6 s | 6 000 (essais d'1 h), silence et « le petit » seuls | 300,5 s (1 500 h, premières heures) |
+    | 50 % | 1 023,7 s | 6 000 (essais d'1 h), silence et « le petit » seuls | 720,7 s (960 h, essais de 4 h, garde, 4 trafics sans le silence : 60 fermetures, dont 59 d'une session tenue par le voisin) |
+    | 70 % | 2 551,1 s | 1 200 (essais de 4 h) | aucune série |
+
+  - coupure quand un tiers provoque les réouvertures et les pertes qu'il lui faut, nœuds muets, sans
+    autre perte : maximum observé 0,5 s (rapide), 2,1 s (LoRa), 21,1 s (lent), 12 essais par lien ;
+    avec 30 % de pertes en plus, 361,8 s (200 essais par lien) ;
+  - séparation après une attente portée à 1 h, une trame toutes les 5 s dans un sens ou dans les
+    deux, 200 graines par cas, maximum observé : 3 515 s sans perte, 7 114 s à 30 % de pertes,
+    14 412 s à 50 % : chaque tentative qui échoue ajoute environ 1 h. Un second essai observe
+    3 579 s sans perte (12 graines par lien). Sous un brouillage qui
+    fait échouer chaque tentative, les nœuds sont encore séparés après 48 h (108 essais sur 108) ;
+    avec 80 % de pertes au sort pendant les tentatives, ils se sont retrouvés dans les 108 essais,
+    en 57 à 659 min ;
+  - durée de garde de l'ancienne session, trames illisibles sur les séries avec trafic (essais de
+    4 h, 20 graines par cas). À 0 et 30 % de pertes (1 920 h par durée) : 1 867 sans garde, 186 à
+    10 s, 27 à 30 s, 3 de 60 s à 10 min. À 50 % (960 h) : 7 228 sans garde, 5 344 à 60 s, 5 090 à
+    2 min, 4 634 à 4 min, 4 420 à 5 min, 3 611 à 10 min ;
+  - demande faite après un abandon, pertes dans un sens pendant 230 s au plus, une trame toutes les
+    5 s : tant qu'une trame du voisin arrive avant l'abandon ou que le voisin peut encore douter,
+    maximum observé par essai 26 trames illisibles avec 2 min de garde et 1 avec 5 min (LoRa, 8
+    graines par cas) ; 4 avec 5 min sur le lien lent (1 essai par durée).
+    Quand les pertes durent plus que la garde, les trames illisibles augmentent avec leur durée : si
+    le voisin peut encore douter, maximum observé avec 5 min de garde, 26 pour 400 s de pertes et 62
+    pour 600 s, contre 62 et 99 avec 2 min (LoRa, seul le demandeur émet, 60 graines par cas). Si
+    aucune trame du voisin n'arrive avant l'abandon et qu'il ne peut plus douter, la séparation est
+    réelle quand seul le demandeur émet (maximum observé 3 210 s), et la garde y change peu : 618
+    trames illisibles au plus par essai avec 2 min, 582 avec 5 min (LoRa, 60 graines par cas, 230 à
+    300 s de pertes). Quand les deux émettent, mêmes pertes, ils se sont retrouvés dans tous les
+    essais, en 306 s au maximum observé, avec 38 trames illisibles au plus avec 2 min et 2 avec
+    5 min ;
+  - après un abandon puis des pertes au sort, 400 graines d'1 h par cas, une trame toutes les 5 s,
+    trames illisibles à 2 min puis à 5 min. Tiers signalant au seul demandeur, LoRa, lui seul
+    émetteur : 25 et 11 à 30 % de pertes, 818 et 621 à 50 % ; à 70 %, sur 1 600 graines, 32 228 et
+    26 436, soit 18 % de moins (sur les 400 premières, 7 455 et 7 980 : un écart dans le bruit).
+    Même cas, les deux nœuds émetteurs, 400 graines : aucune trame illisible à 30 et 50 % ; à 70 %,
+    184 et 256, sur 4 graines touchées. Tiers signalant aux deux, un seul émetteur, 3 liens, à
+    70 % : 16 à 17 % de moins avec 5 min ; sans tiers, une baisse proche du bruit.
+- **Alternatives écartées** : plusieurs poignées en attente (les places se remplissent aussi) ; un
+  plafond de réponses (il écarte la vraie demande avec les autres) ; fermer la session au doute
+  (une seule trame illisible aurait suffi à un tiers sans clé pour la couper ; avec la règle
+  retenue, il faut aussi que les trames de la session acceptée manquent jusqu'à l'abandon :
+  pertes, ou voisin muet sur un lien lent aux retards variables) ; un cookie (un échange de plus,
+  et sans effet contre qui entend le canal).
+
 ## D-229 : adaptateur CoT : présentation facultative au serveur TAK
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213 ;
+  complétée par D-231
 - **Contexte** : l'adaptateur n'envoyait rien au serveur. OpenTAKServer 1.8.4 n'envoie ses objets à
   un client qu'après un premier événement qui porte un nom : mesuré, le client reste connecté sans
   rien recevoir. `taky` 0.10 n'en a pas besoin.
@@ -5633,6 +5901,222 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : les autres clients du serveur peuvent recevoir ce nom ; l'effet sur un vrai
   ATAK n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur. L'envoi des
   objets de mx vers TAK reste à faire (D-125).
+
+## D-230 : remise à zéro : seulement un journal abîmé, et un avertissement qui survit à une coupure
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-216 et D-222
+- **Contexte** : une identité lue dans un journal abîmé peut être fausse : un seul bit suffit à
+  faire lire un autre nœud ou un autre théâtre, et refuser ce journal bloquerait l'opérateur. D-216
+  ne dit pas ce que devient un journal sain. Une coupure juste après la mise en place du journal
+  neuf ferait perdre l'avertissement de D-222.
+- **Décision** :
+  - la remise à zéro juge le fichier comme l'ouverture ;
+  - **journal abîmé** : acceptée, quelle que soit l'origine lue. L'ancien fichier est gardé entier ;
+    seules les opérations `_mx` du théâtre demandé, à la signature valide, sont reprises ;
+  - **journal sain** : refusée par une erreur claire, sans rien toucher. Un fichier sain d'un autre
+    nœud ou d'un autre théâtre, ou une base `redb` qui n'est pas un journal, reste refusé aussi. Un
+    fichier que `redb` ne reconnaît pas est compté abîmé : il ne se distingue pas d'un journal à
+    l'en-tête détruit ;
+  - **avertissement** : le journal neuf porte une trace du nombre d'opérations reprises et de
+    l'ancien fichier. Seule une confirmation de l'hôte l'efface ;
+  - l'hôte lit cette trace **à chaque démarrage**, transmet l'avertissement à l'opérateur, puis
+    confirme.
+- **Alternatives écartées** : refuser un journal abîmé qui semble venir d'ailleurs (un vrai journal
+  du nœud resterait bloqué) ; remettre à zéro un journal sain (un ordre donné par erreur ferait
+  repartir le nœud sans ses données) ; documenter seulement la perte de l'avertissement ; une trace
+  dans un fichier à part (une coupure pourrait laisser l'un sans l'autre).
+- **Conséquences** : l'hôte peut voir l'avertissement deux fois, si une coupure survient avant sa
+  confirmation, mais il ne le perd pas. Une seconde remise à zéro avant la confirmation le remplace
+  par le sien ; les deux anciens fichiers restent. Un hôte qui ne lit pas la trace ne le voit pas.
+  Un chemin donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
+
+## D-231 : adaptateur CoT : publication vers TAK, sans boucle d'écho
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#183`) ; amende D-125 ; complète
+  D-213 et D-229
+- **Contexte** : D-125 limite la publication aux « entités CoT suivies par cette connexion » et
+  l'interdit vers la connexion d'origine. Lu à la lettre, rien ne partirait jamais. Le contenu ne
+  garde ni l'indicatif, ni les détails, ni `how`. Et l'origine seule ne coupe pas toutes les
+  boucles : après une coupure, un autre nœud peut réécrire le même objet avec une autre origine.
+- **Décision** :
+  - **objets** : un nœud publie vers son serveur tout objet CoT valide de l'espace configuré,
+    reçu par lui ou par un autre nœud, sauf si son origine est ce serveur. Ce qui n'est pas un
+    contenu CoT valide n'est jamais publié ;
+  - **identifiant de connexion** : il désigne le serveur, pas le nœud. Tous les nœuds reliés au
+    même serveur utilisent le même ; deux serveurs différents en ont deux différents ;
+  - **types** : positions et repères seulement (`a-…`, `b-m-p` et `b-m-p-…`) ;
+  - **jamais** : un objet expiré au moment de l'envoi, un `time` à plus de 10 minutes dans le
+    futur, un UID qui ne correspond pas au nom de l'entité ;
+  - **règle contre les boucles** : pour chaque connexion et chaque UID, le nœud retient le plus
+    grand `time` reçu de ce serveur ou envoyé à ce serveur, et ne publie qu'un `time` strictement
+    plus grand. Un événement reçu dont le `time` est à plus de 10 minutes dans le futur ne compte
+    pas. Un nœud envoie donc au plus une fois le même `time` d'un objet par connexion ;
+  - **après une reconnexion** : cette mémoire repart de zéro ; la présentation part la première,
+    puis la dernière valeur de chaque objet non expiré, puis les changements. Pendant une coupure,
+    seule la dernière valeur de chaque objet est gardée ;
+  - **contenu émis** : `time`, `stale`, type et position d'origine ; l'UID sert de nom affiché ;
+    `how` vaut toujours `h-g-i-g-o`, car la source est perdue et `m-g` annoncerait un GPS ;
+  - **réglage** : désactivée par défaut. L'activer sans la présentation de D-229 est une erreur de
+    configuration ;
+  - **précision de D-229** : la réception et l'arrêt n'attendent pas qu'un envoi soit parti, mais
+    peuvent attendre l'essai d'écriture en cours, 250 ms au plus. À l'arrêt, deux essais au plus :
+    celui en cours, puis l'annonce de fermeture TLS.
+- **Alternatives écartées** : choisir une liste de serveurs d'origine (un réglage de plus, facile à
+  oublier) ; un identifiant par nœud (deux nœuds d'un même serveur se renverraient ses objets) ; ne
+  renvoyer que les changements après reconnexion (un serveur redémarré resterait incomplet) ;
+  publier tous les types (sans détails, une discussion serait vide) ; transporter l'indicatif
+  (change le contenu : décision séparée) ; garder la mémoire anti-boucle sur disque (un doublon ne
+  justifie pas une écriture par envoi).
+- **Conséquences** :
+  - le serveur TAK, et ceux qui le lisent, voient tous les objets CoT publiés de l'espace ;
+  - **doublons possibles, jamais sans fin** : même UID et même `time`, une fois par nœud et par
+    connexion, après un redémarrage, une reconnexion, une coupure du réseau mx, si deux nœuds
+    publient en même temps vers un serveur, ou si la mémoire bornée déborde. La réception refuse
+    déjà un `time` égal (D-125) ;
+  - un tel doublon peut remplacer sur la carte l'indicatif et les détails par l'UID, jusqu'à
+    l'événement suivant de la source. Même risque si les deux serveurs sont déjà fédérés hors de
+    mx ;
+  - deux serveurs au même identifiant ne s'échangent rien ; un serveur sous deux identifiants
+    reçoit des doublons. mx ne le détecte pas, et l'origine n'est pas authentifiée ;
+  - un nœud resté coupé peut envoyer une position plus ancienne que celle du serveur, tant qu'il
+    n'a pas reçu la plus récente. Effet sur un ATAK réel inconnu ;
+  - un objet retiré de mx ou supprimé dans TAK reste affiché ailleurs jusqu'à son `stale`.
+
+## D-232 : certificats d'un lien Zenoh en QUIC
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#477`) ; complète D-058 et D-199
+- **Contexte** : QUIC impose un certificat au bout qui écoute. D-058 demande d'essayer QUIC et D-199
+  permet `external` au-dessus de lui, mais aucune ne dit qui fournit les certificats ni qui est
+  vérifié.
+- **Décision** :
+  - **bout qui écoute** : l'hôte fournit son certificat et sa clé privée ;
+  - **bout qui joint** : l'hôte fournit l'autorité de confiance. Le certificat reçu doit porter le
+    nom ou l'adresse joints. Aucun réglage ne désactive ce contrôle ;
+  - **manque ou refus** : sans ces éléments, l'adaptateur refuse d'ouvrir le lien ; un certificat
+    refusé n'établit aucune session. mx ne crée pas de certificat et n'en fournit pas par défaut ;
+  - **chiffrement de lien** : `mx-crypto-link` reste conseillé par-dessus QUIC ;
+  - **dépendances** : features `transport_tcp` et `transport_quic` de Zenoh, et aucune autre en plus
+    de celles déjà employées ; `rcgen` pour les tests seulement, qui créent leurs certificats.
+- **Alternatives écartées** : certificats exigés des deux côtés (plus de fichiers à gérer sur chaque
+  nœud) ; un réglage qui coupe la vérification du nom (n'importe quel certificat de la même autorité
+  passerait) ; TCP seul (le critère QUIC de `#477` resterait ouvert).
+- **Conséquences** : le bout qui écoute ne sait pas qui le joint : le premier pair Zenoh arrivé
+  prend le lien, comme en UDP. QUIC seul n'authentifie donc pas le voisin ; `mx-crypto-link` le
+  fait. Renouveler un certificat est à la charge de l'hôte.
+- **Limite** (lu dans les sources de Zenoh 1.10.2, non essayé) : Zenoh ajoute l'autorité de l'hôte à
+  la liste des autorités publiques du web, sans réglage pour les retirer. Un certificat délivré par
+  l'une d'elles pour ce nom ou cette adresse serait donc accepté aussi. `mx-crypto-link` couvre ce
+  cas.
+
+## D-233 : un relecteur au moins aussi fort que l'auteur, qui essaie et qui prouve
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-178 et D-186 ;
+  complétée par D-237
+- **Contexte** : D-178 demande un modèle distinct de l'auteur, sans dire lequel ; les fiches des
+  relecteurs indiquaient Sonnet, comme celle de `dev-tdd`. Une seconde relecture de `#562`, avec des
+  sondes exécutées, a trouvé deux défauts importants que la première n'avait pas vus (`#588`,
+  `#589`). Une étude publiée indique qu'un relecteur plus faible que l'auteur peut dégrader un code
+  juste ; elle porte sur un petit banc en Python (arXiv 2607.21656).
+- **Décision** :
+  1. **Modèle** : le relecteur est distinct de l'auteur et au moins aussi fort que lui. L'auteur
+     étant Sonnet, les fiches `relecteur-*` passent à Opus. Si l'auteur est lui-même un Opus,
+     l'orchestrateur choisit au lancement un autre modèle de force au moins égale, sinon il demande
+     à l'utilisateur : seule exception, avec un relecteur sans fiche, à l'interdiction de passer un
+     paramètre `model`.
+  2. **Essai ciblé** : sur un sujet important (chaîne sensible qui change du code, réseau, stockage,
+     reprise après panne), au moins un relecteur exécute un essai que les tests de la PR ne font
+     pas, dans une copie jetable. Ailleurs, l'essai est facultatif.
+  3. **Preuve** : tout bloquant ou important porte un essai, une commande, le chemin exact dans le
+     code avec ce qui le fait échouer, ou la règle ou le critère enfreint avec son emplacement.
+     Sans preuve, la remarque est notée « à vérifier » et reste mineure.
+  4. **Indépendance** : l'orchestrateur ne donne au relecteur ni avis ni résultat à croire.
+  5. **Emplacement** : le détail est dans `docs/agents/relecture.md`, que tout relecteur lit.
+- **Alternatives écartées** : ajouter un relecteur de plus (plus cher, gain non mesuré) ; un essai
+  exécuté pour chaque PR, même simple ; faire relire Sonnet par Sonnet (lèverait D-178).
+- **Conséquences** : une relecture avec essai dure plus longtemps. L'orchestrateur mesure le gain
+  au `/retro` qui suit la dixième PR relue ainsi, depuis la ligne « relecture » de chaque verdict :
+  défauts, fausses alertes, tours de correction et coût.
+  Point de départ, du 25 au 27 décembre 2026 : 107 verdicts sur 77 PR, 25 refus sur 23 PR, 9
+  bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
+  trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
+  cher trouve autant de défauts sur nos cas réels.
+
+## D-237 : méthode des agents, un essai mesuré et des critères de retour
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-233
+- **Contexte** : `dev-tdd` est en Sonnet pour son prix, sans comparaison sur nos tickets. Les
+  décisions disent rarement ce qui les ferait revoir. La skill `red-team-slice` ne prévoit que son
+  format complet, trop lourd pour une seule question. Les entretiens menés ne remplacent pas un
+  essai du produit par des utilisateurs de TAK.
+- **Décision** :
+  1. **Relecture** : aucune nouvelle règle avant le bilan de D-233 sur dix PR.
+  2. **Essai de codage**, après ce bilan : dix tickets comparables, cinq codés par Sonnet à
+     l'effort habituel, cinq par Opus à l'effort bas. Les tickets sont mis par paires (taille,
+     crate), puis tirés au sort avant le lancement. Ni chiffrement, ni format, ni règles. Le même
+     modèle de relecteur sert aux dix, distinct des deux auteurs et au moins aussi fort qu'eux. On
+     compare le coût, les défauts bloquants et importants, les tours de correction et la durée. Le
+     résultat est présenté à l'utilisateur, qui choisit ; d'ici là, la fiche `dev-tdd` ne change
+     pas.
+  3. **Critère de retour** : toute nouvelle décision finit par « On y revient si »
+     (`docs/agents/domain.md`).
+  4. **Red team** : le mode court devient le défaut de `red-team-slice` ; le mode complet reste
+     pour une tranche entière ou un gel de format.
+  5. **Utilisateurs de TAK** : deux ou trois essais du produit par des opérateurs civils (D-124),
+     selon `docs/recherche/essai-utilisateurs-tak.md`. L'utilisateur prend seul les contacts.
+- **Alternatives écartées** : passer `dev-tdd` à Opus sans mesure ; compléter toutes les anciennes
+  décisions (long, et beaucoup ne seront jamais rouvertes) ; supprimer la red team, qui a déjà
+  changé des choix.
+- **Conséquences** : cinq tickets par modèle ne montrent qu'un gros écart. Les relectures de
+  l'essai peuvent coûter plus cher que d'habitude.
+- **On y revient si** : à la moitié de l'essai, Opus coûte au moins 20 % de plus par ticket sans
+  réduire ni les tours ni les défauts (l'essai s'arrête) ; ou si deux red teams courtes manquent
+  un défaut grave trouvé ensuite.
+
+## D-238 : fiches d'entretien conservées hors du dépôt
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-166 ; complète D-112
+- **Contexte** : le dépôt est public, et des fiches d'entretien n'ont pas à y figurer. D-166 compte
+  un entretien si sa ligne de `suivi.md` est remplie, et D-112 interdit de réécrire le corps d'une
+  décision.
+- **Décision** :
+  - les fiches, leurs verdicts et le suivi détaillé sont conservés hors du dépôt. `suivi.md` ne
+    garde qu'une attestation : trois entretiens civils tenus le 2026-12-22 avec trois organisations
+    distinctes, comptés selon D-166, grilles remplies. La porte de D-166 reste franchie ;
+  - par exception à D-112, les détails d'entretien sont retirés du corps de D-179, D-180 et D-182,
+    sans changer aucun choix, seuil ni règle. Cette exception ne vaut que pour la confidentialité,
+    et chaque emploi demande l'accord de l'utilisateur.
+- **Alternatives écartées** : garder les fiches dans le dépôt.
+- **Conséquences** : les entretiens suivants suivent la même règle.
+
+## D-239 : après une remise à zéro : aucune interdiction ajoutée, mais des droits parfois perdus
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-222
+- **Contexte** : le titre de D-222 dit « tout est permis ». Or une remise à zéro peut perdre
+  l'enrôlement et les droits du nœud. Si l'application ne les fournit pas, ses écritures hors `_mx`
+  sont alors refusées, comme celles de tout nœud sans droits.
+- **Décision** : la remise à zéro n'ajoute aucune interdiction. Si l'enrôlement ou les droits du
+  nœud n'ont été ni récupérés, ni fournis d'avance par l'application, ses écritures hors `_mx` sont
+  refusées jusqu'à ce qu'un voisin qui les a dans son journal les lui transmette.
+- **Alternatives écartées** : dispenser le nœud de ses droits jusqu'au rattrapage (il admettrait
+  chez lui des écritures que ses voisins refuseraient).
+- **Conséquences** : l'application qui veut écrire aussitôt fournit l'enrôlement et les droits au
+  `registry` de `NodeBuilder`. Si elle y met aussi ceux d'une clé révoquée depuis, dont la
+  révocation n'a pas été reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (L-33).
+
+## D-240 : chiffrement de lien livré par étapes : aucun mode par défaut avant `noise`
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-134
+- **Contexte** : D-134 fait de `noise` le mode par défaut dès la tranche 8. Le mode à clé partagée
+  et `external` sont livrés avant lui.
+- **Décision** : tant que `noise` n'est pas complet (`#472`), aucun mode n'est choisi par défaut ;
+  l'hôte indique `aead_psk` ou `external`, et un programme du dépôt qui ouvre un lien refuse de
+  démarrer sans ce choix. `noise` redevient le défaut quand il est livré.
+- **Alternatives écartées** : attendre `noise` pour livrer les autres modes ; choisir `aead_psk`
+  par défaut (il faut une clé que seul l'hôte peut donner).
+- **Conséquences** : un hôte qui branche un transport sans l'envelopper émet en clair ;
+  `docs/INTEGRATION.md` §9 et `docs/SECURITE.md` M-1 le disent.
+- **On y revient si** : `noise` est livré et relu (`#472` fermée), ou si le premier essai réel
+  montre qu'un hôte a émis en clair faute d'avoir choisi un mode.
 
 ## D-241 : réconciliation : dette d'octets, demandes fusionnées, lien sans crédit et file d'envoi
 
@@ -5681,6 +6165,96 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   voisins suivent le protocole, sur une carte ou en simulation ; ou le rattrapage S2 devient plus
   lent de plus de 10 % en médiane qu'avant `#488`.
 
+## D-242 : contenu du MVP resserré, démo Docker réduite et gel du format en dernier
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-057, D-133, D-136 et D-153 ;
+  complète D-147
+- **Contexte** : D-133 met dans la tranche 9a TAK Protobuf, la démo Docker et la phase 2 de la
+  console. Au 2026-12-28, aucun de ces points n'est commencé, et le PRD de l'adaptateur CoT (#179)
+  laisse Protobuf hors périmètre.
+- **Décision** :
+  - le MVP garde la démo Docker, l'export JSON des métriques (D-057) et le contrôle des vecteurs
+    contre `format-v1.0` (D-147) ;
+  - passent après le MVP : TAK Protobuf, Conflict Inbox, la suite de la console `#144`, phase 2
+    comprise, et l'option Prometheus de D-057. D'ici là, l'adaptateur CoT ne parle que le XML ;
+  - la démo Docker est réduite : cinq nœuds sous Linux, coupures par script. Le proxy pour Windows
+    et le pilotage par la console passent après le MVP. La comparaison de D-144, avec et sans mx
+    après une coupure, reste ;
+  - le tag `format-v1.0` est posé en dernier, après les mesures de #494 et #478 et la décision sur
+    L-26 (D-201, note #496), par l'utilisateur. Le contrôle des vecteurs contre ce tag s'active en
+    CI juste après.
+- **Alternatives écartées** : garder toute la tranche 9a de D-133 (2 à 7 jours de travail en plus
+  sur une place, estimés) ; poser le tag avant ces mesures et avant la décision sur L-26.
+- **Conséquences** : `docs/PLAN.md` (lignes 7a, 9a et 13, R-15), `docs/ARCHITECTURE.md`
+  (`mx-adapter-cot`), `GLOSSARY.md` (console et trace d'observation) et `UNDERSTANDING.md` (ligne
+  9a) sont alignés. Le plan garde une ligne « après le MVP » pour chaque point reporté. Une fois le
+  tag posé, tout octet changé dans l'enveloppe est une nouvelle version. Les trames
+  (`docs/FORMAT.md` §11) sont aujourd'hui hors du gel : les y faire entrer ou non se décide avec les
+  mesures, avant le tag.
+- **On y revient si** : un essai réel montre un appareil ou un serveur TAK qui n'accepte pas le
+  XML ; ou un utilisateur réel ne peut lancer la démo que sous Windows.
+
+## D-243 : les tranches 6b, 7a, 8 et 9a sont conduites en parallèle
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-133
+- **Contexte** : D-133 et `docs/PLAN.md` §1 donnent l'ordre `6b → (7a ∥ 8) → 9a`. Dans les faits,
+  les quatre tranches avancent en même temps, chacune avec son PRD (`#483`, `#537`, `#467`,
+  `#179`), sans décision qui le dise.
+- **Décision** : les tranches 6b, 7a, 8 et 9a sont conduites en parallèle. La direction répartit
+  les lots, des orchestrateurs lancent les agents, l'utilisateur fusionne. Les conflits de crates
+  sont gérés selon D-178 : deux instances au maximum, sur des crates différentes ou des modules
+  distincts ; la seconde PR est rebasée et revérifiée.
+- **Alternative écartée** : revenir à l'ordre de D-133.
+- **Conséquences** : les relations « blocked by » entre tickets restent la règle d'ordre. Les
+  documents communs (`DECISIONS.md`, `RESULTATS.md`, `Cargo.lock`) sont le premier lieu de conflit.
+- **On y revient si** : deux PR de tranches différentes se bloquent plus de deux jours sur les
+  mêmes fichiers, ou la tranche 9a attend un livrable de 6b, 7a ou 8 sans autre ticket prêt.
+
+## D-244 : seuil de gel de la classe 0 à 100 ms par événement, provisoire
+
+- **Statut** : acceptée à titre provisoire (2026-12-28, validée par l'utilisateur le 2026-12-28) ;
+  complète D-162
+- **Contexte** : `docs/RESULTATS.md` juge le recalcul de la classe 0 contre un seuil de 100 ms,
+  choix de l'agent de mesure (commit `1be71a6`, 2026-12-18, `#241`) qu'aucune décision ne portait.
+- **Décision** : en classe 0, un événement ne dépasse pas 100 ms, facteur 100 entre l'hôte et le
+  microcontrôleur inclus. Ce seuil est la référence provisoire pour juger
+  `max_recalc_per_tick = 8` (D-162). Il est à confirmer sur carte nRF52840-DK (`#283`, fermée
+  faute de carte, à rouvrir quand une carte sera disponible) : si le pire événement mesuré dépasse
+  100 ms, le seuil est révisé ou le mécanisme change (budget, cache, algorithme).
+- **Alternative écartée** : attendre la carte sans écrire de seuil.
+- **Conséquences** : le facteur 100 reste une hypothèse. Une mesure sur carte se compare au seuil
+  sans ce facteur. Aucun seuil n'est fixé pour Linux ni pour les classes 1 à 3. Au
+  facteur 100 supposé, les médianes vont déjà de 81 à 139 ms (`docs/RESULTATS.md`) : le seuil n'est
+  pas tenu partout.
+- **On y revient si** : la mesure sur carte (`#283`) donne un pire événement au-dessus de 100 ms,
+  ou un facteur hôte vers microcontrôleur différent de 100.
+
+## D-245 : besoins des entretiens P19 d'abord, TAK à sa place en tranche 9a
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; complète D-209
+- **Contexte** : l'ordre des lots entre TAK et les autres besoins n'était écrit nulle part dans le
+  dépôt.
+- **Décision** : les besoins relevés dans les entretiens P19 sont prioritaires. TAK reste en
+  tranche 9a (PRD `#179`), pas devant. L'ordre « TAK avant les drones » n'est pas retenu.
+- **Alternative écartée** : TAK avant les drones.
+- **Conséquences** : le contenu de la tranche 9a ne change pas, et ses tickets en cours vont à leur
+  terme. L'ordre vaut pour les lots suivants.
+- **On y revient si** : un utilisateur prêt à essayer mx demande TAK, ou la tranche 9a est livrée.
+
+## D-246 : la révocation se présente « garantie hors partition simultanée » jusqu'à `#521`
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; complète D-146
+- **Contexte** : scénario S3 (`docs/RESULTATS.md`, `#486`, simulé) : un nœud compromis est révoqué
+  pendant qu'un autre est coupé, et une écriture honnête est posée sur une écriture révoquée.
+  17 graines sur 30 ne convergent pas (L-32). La révocation elle-même tient : à la fin, aucune
+  écriture d'après l'horizon n'est visible. Ce qui manque au nœud coupé est l'écriture honnête.
+- **Décision** : jusqu'à la correction de `#521`, toute présentation de mx dit « révocation garantie
+  hors partition simultanée », jamais « révocation garantie ». `#521` bloque la tranche 9a.
+- **Alternative écartée** : garder la formule sans réserve.
+- **Conséquences** : la réserve tombe quand S3 converge sur 30 graines (critère de `#521`).
+- **On y revient si** : S3 converge sur 30 graines après `#521`, ou une écriture d'après l'horizon
+  reste visible dans un scénario.
+
 ## D-249 : les accusés de garde ne sont plus retardés par défaut
 
 - **Statut** : acceptée (2026-12-28, `#490`, choix de l'utilisateur) ; amende D-204
@@ -5708,6 +6282,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : la même mesure, refaite après `#489`, prouve à 1 s une baisse des octets
   émis au total sans retarder l'état « sécurisé » ; ou un gardien réel sur petite carte montre que
   les signatures d'accusés pèsent sur son énergie ou son temps de calcul.
+
+## D-250 : la taille du moteur en classe 0 devient une alerte jusqu'à la mesure sur carte
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-194
+- **Contexte** : D-194 demande qu'un dépassement de 450 000 o de Flash soit compensé, et les
+  tickets du moteur en font un critère. Or Linux passe d'abord (D-209), et la taille n'est mesurée
+  que sur l'image du firmware. La CI l'affiche déjà sans bloquer (D-207).
+- **Décision** : jusqu'à `#283`, fermée faute de carte, à rouvrir quand une carte sera disponible,
+  dépasser 450 000 o n'empêche plus de fusionner : l'écart est mesuré et écrit dans la PR.
+  La limite de pile de 24 Ko reste bloquante.
+- **Alternative écartée** : garder le plafond bloquant.
+- **Conséquences** : une cure d'amaigrissement peut être nécessaire avant de viser la petite puce.
+- **On y revient si** : le moteur dépasse 480 000 o, ou un utilisateur demande la petite puce.
 
 ## D-251 : le port de garde dit si une opération est arrêtée
 

@@ -8,3 +8,20 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+mx-core.workspace = true
+mx-ports.workspace = true
+mx-transport-udp.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+zenoh = { version = "=1.10.2", default-features = false, features = ["transport_quic", "transport_tcp", "transport_udp", "unstable"] }
+
+[dev-dependencies]
+mx-crypto.workspace = true
+mx-custody.workspace = true
+mx-engine.workspace = true
+mx-registry.workspace = true
+mx-store-mem.workspace = true
+proptest.workspace = true
+rcgen = "0.14"

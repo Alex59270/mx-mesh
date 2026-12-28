@@ -68,7 +68,11 @@ fn zenoh_job_scope_covers_the_crate_its_dependencies_the_lockfile_and_the_ci() {
         "crates/mx-transport-zenoh/Cargo.toml",
         "crates/mx-ports/src/lib.rs",
         "crates/mx-core/src/value.rs",
+        "crates/mx-transport-udp/src/bucket.rs",
+        "crates/mx-transport-udp/Cargo.toml",
         "Cargo.lock",
+        "Cargo.toml",
+        "clippy.toml",
         ".github/workflows/ci.yml",
         "scripts/ci.sh",
         "scripts/ci-scope.sh",
@@ -95,6 +99,166 @@ fn zenoh_job_scope_ignores_every_other_path() {
     ] {
         assert!(!zenoh_scope(&[path]), "{path}");
     }
+}
+
+fn windows_scope(paths: &[&str]) -> bool {
+    flag(&scope_output(&paths.join("\n")), "windows")
+}
+
+#[test]
+fn windows_scope_covers_storage_files_network_and_what_builds_or_checks_them() {
+    for path in [
+        "crates/mx-store-redb/src/files.rs",
+        "crates/mx-transport-udp/src/lib.rs",
+        "crates/mx-crypto-link/src/link.rs",
+        "crates/mx-crypto-link/tests/engine.rs",
+        "crates/mx-transport-zenoh/Cargo.toml",
+        "crates/mx-adapter-cot/tests/tls.rs",
+        "crates/mx-adapter-hydris/src/lib.rs",
+        "crates/matrix/src/config.rs",
+        "crates/mx-node/src/main.rs",
+        "crates/mx-sim/src/main.rs",
+        "crates/mx-sim/tests/cli.rs",
+        "tools/mx-console/src/lib.rs",
+        "tools/mx-console/web/page.js",
+        "xtask/src/guard_hook.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        ".config/nextest.toml",
+        ".gitattributes",
+        ".github/workflows/ci.yml",
+        "scripts/ci.sh",
+        "scripts/ci-scope.sh",
+        "scripts/attendre-ci.sh",
+    ] {
+        assert!(windows_scope(&[path]), "{path}");
+        assert!(windows_scope(&[path, "docs/PLAN.md"]), "{path} en premier");
+        assert!(windows_scope(&["docs/PLAN.md", path]), "{path} en dernier");
+    }
+}
+
+#[test]
+fn windows_scope_ignores_in_memory_crates_documents_and_the_rest() {
+    for path in [
+        "crates/mx-core/src/value.rs",
+        "crates/mx-engine/Cargo.toml",
+        "crates/mx-store-mem/src/lib.rs",
+        "crates/mx-transport-sim/src/lib.rs",
+        "crates/mx-sim/src/lib.rs",
+        "crates/matrix/README.md",
+        "tools/mx-console/README.md",
+        "tools/mesure-mcu/Cargo.lock",
+        "fuzz/Cargo.lock",
+        "docs/PLAN.md",
+        ".github/workflows/code-review.yml",
+    ] {
+        assert!(!windows_scope(&[path]), "{path}");
+    }
+}
+
+/// Sans `--no-renames`, git ne nomme que l'arrivée d'un fichier déplacé.
+#[test]
+fn a_file_moved_out_of_a_concerned_crate_still_asks_for_windows() {
+    let text = read(".github/workflows/ci.yml");
+    let scope = job(&text, "scope");
+    let command = scope
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("git ") && line.contains("--name-only"))
+        .expect("commande du job scope");
+    let root = std::env::temp_dir().join(format!("mx-scope-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for dir in ["crates/matrix/src", "crates/mx-core/src"] {
+        fs::create_dir_all(root.join(dir)).expect("dossier");
+    }
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "user.name=essai",
+                "-c",
+                "user.email=essai@exemple.test",
+            ])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&root)
+            .status()
+            .expect("lancement de git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    fs::write(root.join("crates/matrix/src/files.rs"), "// essai\n").expect("fichier");
+    git(&["add", "crates"]);
+    git(&["commit", "-qm", "base"]);
+    git(&["tag", "base"]);
+    git(&[
+        "mv",
+        "crates/matrix/src/files.rs",
+        "crates/mx-core/src/files.rs",
+    ]);
+    git(&["commit", "-qm", "déplacement"]);
+
+    let output = Command::new("bash")
+        .args(["-c", command])
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("BASE", "base")
+        .current_dir(&root)
+        .output()
+        .expect("lancement de bash");
+    fs::remove_dir_all(&root).expect("retrait");
+    assert!(output.status.success());
+    let changed = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(flag(&scope_output(&changed), "windows"), "{changed}");
+}
+
+/// Un crate ajouté doit être rangé d'un côté ou de l'autre.
+#[test]
+fn every_crate_is_classified_for_windows() {
+    let concerned = [
+        "matrix",
+        "mx-adapter-cot",
+        "mx-adapter-hydris",
+        "mx-crypto-link",
+        "mx-node",
+        "mx-store-redb",
+        "mx-transport-udp",
+        "mx-transport-zenoh",
+    ];
+    let elsewhere = [
+        "mx-core",
+        "mx-crdt",
+        "mx-crypto",
+        "mx-custody",
+        "mx-dag",
+        "mx-engine",
+        "mx-fec",
+        "mx-metrics",
+        "mx-ports",
+        "mx-registry",
+        "mx-sched",
+        "mx-sim",
+        "mx-store-mem",
+        "mx-sync",
+        "mx-transport-sim",
+    ];
+    let mut read = 0;
+    for entry in fs::read_dir(repository().join("crates")).expect("crates") {
+        let name = entry.expect("entrée").file_name();
+        let name = name.to_str().expect("UTF-8");
+        assert!(
+            concerned.contains(&name) || elsewhere.contains(&name),
+            "{name} : Windows avant la fusion ou non ?"
+        );
+        assert_eq!(
+            windows_scope(&[&format!("crates/{name}/src/lib.rs")]),
+            concerned.contains(&name),
+            "{name}"
+        );
+        read += 1;
+    }
+    assert_eq!(read, concerned.len() + elsewhere.len());
 }
 
 #[test]
@@ -183,6 +347,7 @@ fn no_changed_file_is_the_safe_default() {
             "{text:?}"
         );
         assert!(text.lines().any(|line| line == "zenoh=true"), "{text:?}");
+        assert!(text.lines().any(|line| line == "windows=true"), "{text:?}");
     }
 }
 
@@ -279,12 +444,27 @@ fn ci_cancels_stale_pull_request_runs_but_never_a_push_to_main() {
     ));
 }
 
+const WINDOWS_MATRIX: &str = "os: ${{ fromJSON((github.event_name == 'push' || needs.scope.outputs.windows == 'true') && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}";
+
+/// Sur `main`, `zenoh-check-windows` teste déjà l'adaptateur : la jambe Windows de `zenoh-check`
+/// ne sert qu'aux pull requests.
+const ZENOH_MATRIX: &str = "os: ${{ fromJSON((github.event_name == 'pull_request' && needs.scope.outputs.windows == 'true') && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}";
+
+/// `check` exclut `mx-transport-zenoh` : son job a sa propre jambe Windows.
 #[test]
-fn windows_check_runs_only_on_push() {
+fn windows_runs_on_push_and_on_concerned_pull_requests() {
     let text = read(".github/workflows/ci.yml");
-    assert!(text.contains(
-        "os: ${{ fromJSON(github.event_name == 'push' && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}"
+    assert!(has_line(
+        &job(&text, "scope"),
+        "windows: ${{ steps.scope.outputs.windows }}"
     ));
+    for (name, matrix) in [("check", WINDOWS_MATRIX), ("zenoh-check", ZENOH_MATRIX)] {
+        let body = job(&text, name);
+        assert!(has_line(&body, matrix), "{name}");
+        assert!(has_line(&body, "runs-on: ${{ matrix.os }}"), "{name}");
+        assert!(has_line(&body, "shell: bash"), "{name}");
+    }
+    assert!(has_line(&job(&text, "zenoh-check"), "timeout-minutes: 45"));
 }
 
 #[test]
@@ -341,7 +521,8 @@ fn mutants_and_fuzz_build_need_a_pull_request_touching_rust() {
 fn scope_job_diffs_pull_requests_and_stays_empty_on_push() {
     let text = read(".github/workflows/ci.yml");
     let scope = job(&text, "scope");
-    assert!(scope.contains("git -c core.quotepath=false diff --name-only \"$BASE...HEAD\""));
+    assert!(scope
+        .contains("git -c core.quotepath=false diff --no-renames --name-only \"$BASE...HEAD\""));
     assert!(scope.contains("sh scripts/ci-scope.sh >> \"$GITHUB_OUTPUT\""));
     assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"));
     assert!(!scope.contains("run: ${{") && !scope.contains("${{ github.base_ref }}\"\n"));
@@ -352,7 +533,13 @@ fn rust_cache_is_pinned_to_a_commit_and_present_where_it_compiles() {
     for (file, cached) in [
         (
             ".github/workflows/ci.yml",
-            &["check", "docs-check", "fuzz-build", "zenoh-check"][..],
+            &[
+                "check",
+                "docs-check",
+                "fuzz-build",
+                "zenoh-check",
+                "zenoh-check-windows",
+            ][..],
         ),
         (".github/workflows/code-review.yml", &["verdict"]),
     ] {
@@ -558,6 +745,23 @@ fn zenoh_job_runs_on_every_push_and_on_pull_requests_in_its_scope() {
 }
 
 #[test]
+fn zenoh_is_also_compiled_and_tested_on_windows_on_push_to_main_only() {
+    let text = read(".github/workflows/ci.yml");
+    assert!(text.contains("on:\n  push:\n    branches: [main]\n"));
+    let body = job(&text, "zenoh-check-windows");
+    for line in [
+        "if: github.event_name == 'push'",
+        "runs-on: windows-latest",
+        "timeout-minutes: 45",
+        "- run: cargo test --locked -p mx-transport-zenoh --all-features",
+    ] {
+        assert!(has_line(&body, line), "{line}");
+    }
+    assert!(!body.contains("continue-on-error"), "{body}");
+    assert!(!body.contains("|| true"), "{body}");
+}
+
+#[test]
 fn zenoh_script_runs_clippy_tests_and_documentation_of_the_crate() {
     assert_eq!(
         ci_commands("scripts/ci-zenoh.sh"),
@@ -608,6 +812,8 @@ fn local_ci_scripts_cover_the_whole_workspace_except_the_zenoh_adapter() {
 #[test]
 fn no_other_manifest_brings_the_zenoh_adapter_back_into_the_build() {
     let mut manifests = vec![
+        // La racine : un alias `[workspace.dependencies]` ramènerait le crate sans le nommer.
+        repository().join("Cargo.toml"),
         repository().join("xtask/Cargo.toml"),
         repository().join("fuzz/Cargo.toml"),
     ];

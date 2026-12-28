@@ -13,8 +13,8 @@ terme = un sens.
 Unité du plan de travail (docs/PLAN.md) : un incrément vertical qui traverse toutes les
 couches concernées et se teste de bout en bout. Ce que l'utilisateur appelle « étape » est
 une tranche (D-034). Les numéros ne disent pas l'ordre d'exécution : Palier 1 MVP
-`1 → … → 6 → (7a ∥ 8) → 9a`, puis Palier 2 `11 → [10] → 13 → [9b / 14] → 15` ; le numéro 12 est
-inutilisé (D-052, D-133).
+`1 → … → 6a → (6b ∥ 7a ∥ 8 ∥ 9a)`, puis Palier 2 `11 → [10] → 13 → [9b / 14] → 15` ; le
+numéro 12 est inutilisé (D-052, D-133, D-243).
 _À éviter_ : étape, phase, sprint
 
 **Revue d'architecture** :
@@ -46,9 +46,9 @@ et niveau). Un nouveau commit le rend périmé (D-099).
 _À éviter_ : stamp, visa, attestation
 
 **Relecture croisée** :
-Règle permanente (D-178, issue de l'essai D-173) : sur chaque pull request, les deux axes de
-`code-review` (Standards et Spec) sont relus par un fournisseur ou modèle distinct de celui qui a
-écrit la pull request.
+Règle permanente (D-178, amendée par D-186, complétée par D-233) : les axes de `code-review`
+(Standards et Spec) sont relus par un fournisseur ou modèle distinct de celui qui a écrit la pull
+request, et au moins aussi fort que lui.
 _À éviter_ : double relecture (les deux axes étaient déjà séparés)
 
 **Point d'extension** :
@@ -180,8 +180,15 @@ des temps de validité et une position. TAK Protocol v1 peut représenter les m�
 en Protocol Buffers. CoT ne prouve pas l'identité de l'émetteur de l'événement (D-063, D-125).
 
 **Identifiant de connexion CoT** :
-Étiquette configurée pour une connexion TCP à un serveur CoT ; elle est conservée avec l'UID
-CoT à titre de provenance et ne constitue pas une identité authentifiée (D-125).
+Étiquette configurée qui désigne un serveur CoT, et non le nœud qui s'y relie : la même pour
+tous les nœuds d'un serveur, une par serveur (D-231). Elle est conservée avec l'UID CoT à titre
+de provenance et ne constitue pas une identité authentifiée (D-125).
+
+**Présentation** (CoT) :
+Événement de service `t-x-takp-q` que l'adaptateur envoie, sur réglage, à chaque connexion, sous
+un nom choisi par l'opérateur ; sans position réelle ni donnée de mx (D-229). La publication vers le
+serveur l'exige (D-231).
+_À éviter_ : annonce, salut, enregistrement
 
 **Provenance CoT** :
 UID de l'événement CoT et identifiant de la connexion configurée par laquelle il a été reçu.
@@ -282,7 +289,7 @@ _À éviter_ : liste noire
 **Relais `Flash`** :
 Réglage par lien, coupé par défaut : une opération `Flash` hors `_mx`, reçue d'un autre lien et
 nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table ni choix de chemin
-(D-053, D-195).
+(D-053, D-195). La façade `matrix` l'allume sur un lien que l'hôte déclare IP.
 _À éviter_ : routage, inondation
 
 **Profil de classe 0** (`EngineConfig::class_0()`) :
@@ -561,6 +568,21 @@ _À éviter_ : débit estimé (mesuré par la supervision des liens, tranche 11)
 État de chiffrement partagé par les deux nœuds d'un lien après une poignée de main ; coupée à la
 révocation du voisin et renouvelée sans couper le lien (D-197).
 _À éviter_ : session seule (la réconciliation et Zenoh ont les leurs), connexion
+
+**Session de lien non prouvée** :
+Session de lien ouverte à la demande du voisin pendant que notre propre demande attendait sa
+confirmation, et où aucune trame n'a encore été reçue. Elle est fermée si notre demande est
+abandonnée avant (D-228).
+
+**Réouverture due au doute** :
+Nouvelle demande de poignée de main émise, la session de lien restant en place, parce qu'une
+trame de données est illisible alors qu'aucune trame valable n'est arrivée depuis un moment
+(D-228).
+_À éviter_ : renouvellement (celui de D-197 est prévu à l'avance), coupure
+
+**Ancienne session de lien** :
+Session de lien remplacée, gardée un temps borné pour lire seulement les trames encore en route ;
+rien n'est plus émis sous elle (D-228).
 
 **Attestation de lien** :
 Signature, par la clé d'un nœud, de la clé dédiée au chiffrement d'un lien ; elle prouve au voisin
@@ -954,14 +976,14 @@ Binaire construit sur la façade et un transport réel, qui joue un nœud dans l
 
 **Console d'observation** :
 Outil de développement local hors cœur (`tools/mx-console/`, workspace Cargo séparé, écoute
-`127.0.0.1`) qui visualise les traces d'observation. Cible de `#144` (D-136), pas encore livrée :
-piloter interactivement `mx-sim` (Phase 1, T6) puis le banc Docker (Phase 2, T9a) et exporter les
-sessions en scénarios TOML rejouables.
+`127.0.0.1`) qui visualise les traces d'observation. Cible de `#144` (D-136), pas encore livrée et
+reportée après le MVP (D-242) : piloter interactivement `mx-sim` (Phase 1) puis le banc Docker
+(Phase 2) et exporter les sessions en scénarios TOML rejouables.
 _À éviter_ : dashboard, interface de contrôle
 
 **Trace d'observation** :
-Journal NDJSON versionné produit par `mx-sim --trace` ou par le banc Docker, en mode `détaillé`
-ou `métriques seules`, lu par la console d'observation (`#144`, D-136).
+Journal NDJSON versionné produit par `mx-sim --trace` (et par le banc Docker après le MVP, D-242),
+en mode `détaillé` ou `métriques seules`, lu par la console d'observation (`#144`, D-136).
 _À éviter_ : log, dump
 
 **Frontière de Pareto** (par profil) :

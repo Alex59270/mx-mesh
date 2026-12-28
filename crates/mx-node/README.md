@@ -1,0 +1,262 @@
+# mx-node
+
+Programme d'un nœud mx relié à un serveur TAK. Il lit un fichier de configuration, le juge avec
+les clés et les droits qu'il désigne, et crée les fichiers d'un essai à deux nœuds. Sa bibliothèque
+ouvre le lien vers le voisin et le journal, et assemble le nœud.
+
+**Ce qu'il ne fait pas encore.** Le programme ne lance aucun nœud : ni boucle, ni journal ouvert,
+ni lien ouvert, ni connexion au serveur TAK.
+
+## Commandes
+
+```text
+mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
+mx-node rights <fichier des droits>            affiche les droits en clair
+mx-node check <configuration>                  juge la configuration, sans rien connecter
+mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+```
+
+`check` lit la clé partagée, mais ne prend aucune époque et n'ouvre ni socket ni journal.
+
+Code de retour : 0 si tout va bien, 1 pour un refus (dit sur la sortie d'erreur), 2 pour une
+commande inconnue.
+
+## Créer les clés d'un essai
+
+Sous Linux ou un autre Unix (ailleurs, la commande refuse) :
+
+```sh
+mx-node create essai t1 c1
+```
+
+Théâtre et cellule : lettres minuscules, chiffres, `_` et `-`, 5 caractères au plus à eux deux.
+Le dossier doit être vide ou absent : rien n'est écrasé. Si la commande échoue en écrivant,
+supprimer le dossier et recommencer.
+
+```text
+essai/admin/anchor.key                          clé d'administration : à garder hors des nœuds
+essai/a/{node.toml, identity.key, rights.toml, link.key}  à donner à la première machine
+essai/b/{node.toml, identity.key, rights.toml, link.key}  à donner à la seconde
+```
+
+La commande affiche la clé publique de `a` et de `b`, et `check` celle du nœud jugé.
+`link.key` est la même dans les deux dossiers : c'est la clé partagée du lien. Les adresses créées
+sont en boucle locale (`a` écoute sur 7400, `b` sur 7401) : sur deux machines, remplacer
+`link.listen` et `link.remote`.
+
+Copier `a` et `b` en gardant les droits d'accès (`scp -rp`, `rsync -a`), sinon faire
+`chmod 600 identity.key link.key`. La clé d'administration signe les droits : qui la détient peut tout
+ouvrir. Aucun nœud ne la lit ; la ranger ailleurs, hors ligne.
+
+## Les fichiers
+
+Les clés ne doivent être lisibles que par leur propriétaire (mode 0600 ou 0400) : sous Unix, une
+clé que le groupe ou les autres peuvent lire ou modifier est refusée. Hors d'Unix, les droits
+d'accès ne sont pas contrôlés. Le contenu d'un fichier de clé n'est jamais affiché ; un chemin
+l'est, donc une clé collée à la place du chemin d'un fichier ressort dans le message.
+
+Sous Unix, `node.toml` et `rights.toml` sont refusés si le groupe ou les autres peuvent les
+modifier (`chmod go-w`) : qui les écrit choisit les droits du nœud. Les dossiers qui les portent ne
+sont pas contrôlés.
+
+| Fichier | Format |
+|---|---|
+| `identity.key` | 32 octets bruts : la graine Ed25519 du nœud |
+| `anchor.key` | 32 octets bruts : la graine Ed25519 d'administration |
+| `link.key` | 32 octets bruts : la clé partagée du lien |
+| `link.epoch` | une ligne, `mx-epoch 1 <n> <contrôle>` et une fin de ligne (ci-dessous) |
+| `rights.toml` | ancre et opérations signées, ci-dessous |
+
+### Droits
+
+```toml
+version = 1
+theatre = "t1"
+anchor = ["<64 chiffres hexadécimaux : clé publique d'administration>"]
+operations = [
+  "<hexadécimal d'une enveloppe canonique de forme 0 (docs/FORMAT.md)>",
+]
+```
+
+`anchor` est la liste des clés publiques d'administration. Les droits sont portés par les
+opérations : l'enrôlement de chaque clé de nœud, et son droit d'écrire sous un préfixe. Chaque
+opération est signée par une clé d'`anchor` et admise au registre dans l'ordre du fichier ; son
+contenu est celui de `docs/FORMAT.md` §9. L'hexadécimal est en minuscules.
+
+Le fichier est refusé en entier, avec le rang de l'opération fautive, pour : une clé ou une table
+inconnue, une `version` autre que 1, un théâtre ou une clé d'ancre inutilisables, une clé d'ancre
+en double, aucune opération, une opération illisible, mal signée ou refusée par le registre, plus
+de 1 Mio.
+
+`check` ne juge que le nœud de la configuration : un fichier sans l'enrôlement ou le droit de
+l'autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
+
+Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Les deux nœuds
+reçoivent le même fichier.
+
+## Configuration
+
+```toml
+journal = "journal.redb"
+rights = "rights.toml"
+
+[matrix.node]
+identity = "identity.key"
+
+[matrix.transport]
+frame_bytes = 1200
+
+[cot]
+cell = "c1"
+
+[transport.encryption]                 # obligatoire
+mode = "aead_psk"
+key_file = "link.key"
+key_id = 0
+epoch_file = "link.epoch"
+
+[link]                                 # obligatoire, un seul voisin
+neighbor = "<64 chiffres hexadécimaux : clé publique du voisin>"
+listen = "127.0.0.1:7400"
+remote = "127.0.0.1:7401"
+
+[tak]                                  # facultative
+connection = "tak-a"
+address = "tak.example:8089"
+server_name = "tak.example"
+authorities = "tak/ca.pem"
+certificate = "tak/client.pem"
+key = "tak/client.key"
+presentation = "mx-a"
+publish = true
+```
+
+Les chemins relatifs partent du dossier du fichier ; ils sont rendus absolus une fois, à la
+lecture : un changement de dossier courant ensuite est sans effet. Une clé ou une table inconnue est
+refusée.
+
+| Réglage | Sens |
+|---|---|
+| `journal` | fichier du journal, dans un dossier existant ; ni créé ni lu par `check`. Ne pas créer de fichier vide à sa place |
+| `rights` | fichier des droits ; le nœud doit y être enrôlé et pouvoir écrire sous `<cell>/obs/cot` |
+| `matrix.node.identity` | clé du nœud |
+| `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
+| `cot.cell` | cellule des objets CoT ; le théâtre vient du fichier des droits |
+| `transport.encryption.mode` | `aead_psk` ou `external`, sans défaut. `noise` est refusé tant qu'il n'est pas livré |
+| `transport.encryption.key_file` | `aead_psk` : la clé partagée, la même sur les deux nœuds |
+| `transport.encryption.key_id` | `aead_psk` : numéro de cette clé, de 0 à 15, le même sur les deux nœuds |
+| `transport.encryption.epoch_file` | `aead_psk` : fichier d'époque, propre à ce nœud, dans un dossier existant ; son nom ne sert à rien d'autre (ci-dessous) |
+| `transport.encryption.reason` | `external` : ce qui protège le lien, non vide |
+| `link.neighbor` | clé publique du voisin ; celle de ce nœud est refusée |
+| `link.listen` | adresse UDP `IP:port` où ce nœud reçoit |
+| `link.remote` | adresse UDP du voisin, même famille (IPv4 ou IPv6) ; les datagrammes d'une autre source sont écartés |
+| `tak.connection` | identifiant du serveur, 1 à 32 octets : le même pour tous les nœuds reliés à ce serveur, différent d'un serveur à l'autre (voir ci-dessous) |
+| `tak.address` | `hôte:port` |
+| `tak.server_name` | nom que porte le certificat du serveur |
+| `tak.authorities` | autorités de certification en PEM, les seules crues |
+| `tak.certificate`, `tak.key` | identité du client (mTLS), les deux ou aucun ; clé non chiffrée |
+| `tak.presentation` | nom envoyé au serveur à la connexion, facultatif |
+| `tak.publish` | envoie les objets de mx au serveur ; exige `presentation`. Faux par défaut |
+
+`[transport.encryption]` est une table de `mx-node`, distincte de `[matrix.transport]` : elle ne
+s'écrit pas sous `[matrix]`.
+
+## Chiffrement du lien
+
+**`aead_psk`** chiffre chaque trame avec la clé partagée (`mx-crypto-link`). **`external`** laisse
+passer les trames : `mx` ne chiffre rien, et un avertissement avec la raison sort sur la sortie
+d'erreur à chaque ouverture du lien. Ni métrique ni console ne le signalent encore.
+
+**Époque.** À chaque ouverture du lien, `aead_psk` augmente un numéro gardé dans `epoch_file`,
+l'écrit durablement, puis seulement émet. **Une époque répétée sous la même clé fait perdre la
+confidentialité.** Le premier démarrage crée le fichier. Ensuite, le démarrage est refusé si le
+fichier est abîmé, ou absent alors que le journal existe ; et si un autre lien le tient. Un journal
+qui est un lien symbolique sans cible est refusé à la lecture ; posé après, il compte comme existant.
+
+**Un seul `epoch_file` par identité et par clé partagée.** La clé de chiffrement d'un émetteur ne
+dépend que de la clé partagée et de son identité : un second fichier d'époque sous la même identité
+et la même clé (autre configuration, autre lien, même vers un autre voisin) répète les nonces, et la
+confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
+
+Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
+`.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
+`check` et `reset-epoch` refusent qu'un de ces fichiers soit un autre d'entre eux ou un autre fichier
+désigné par la configuration (identité, clé partagée, droits, fichiers TAK, ou la configuration
+elle-même), qu'un de ces fichiers soit un lien symbolique sans cible, et que son dossier soit
+introuvable, ou que ce dossier ou le fichier présent ne se résolve pas (chemin réel trop long pour le
+système, par exemple). Les chemins sont comparés
+une fois résolus (`..`, liens symboliques, et liens durs sous Unix seulement). Deux fichiers
+seulement lus peuvent être le même. **Ne sont pas vus** deux noms qui ne diffèrent que par la casse,
+pour un fichier pas encore créé, sur un système de fichiers qui l'ignore. Les autres fichiers de la
+machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
+
+Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
+que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
+dossier du fichier d'époque (`chmod go-w`) : qui l'écrit peut remplacer l'époque par une plus
+ancienne. `mx-node` ne le contrôle pas. Hors d'Unix, la durabilité du renommage du fichier n'est pas
+assurée : après une coupure de courant, une époque déjà employée peut revenir.
+
+**Passer d'`external` à `aead_psk`** alors que le journal existe, sans fichier d'époque : le
+démarrage est refusé. Avec une clé partagée neuve sur les deux nœuds, faire `reset-epoch`
+(ci-dessous).
+
+**Dernière époque** (4 294 967 295) : le démarrage est refusé (« époques épuisées »). Changer de clé
+partagée sur les deux nœuds, **puis** supprimer le fichier d'époque (et lui seul), que `reset-epoch`
+tient pour sain et ne réécrit pas. Ensuite, si le journal existe, faire `reset-epoch` ; sinon le
+démarrage crée le fichier.
+
+**Reprise.** Changer de clé partagée sur les deux nœuds, puis :
+
+```sh
+mx-node reset-epoch a/node.toml --new-key
+```
+
+`--new-key` confirme que la clé est neuve ; **mx-node ne peut pas le vérifier**. Rien n'est recréé
+sans cette commande, et un fichier sain n'est pas réécrit. Le journal n'est pas touché.
+
+Ce que `mx-node` **ne détecte pas** :
+
+- une sauvegarde ou un instantané de machine virtuelle restauré ;
+- le journal et le fichier d'époque effacés ou déplacés ensemble ;
+- un volume qui n'est pas monté, quand il porte le journal et le fichier d'époque ;
+- un second `epoch_file` sous la même identité et la même clé ;
+- un nœud copié sur une seconde machine (même identité, même clé) ;
+- un lien dur vers le fichier d'époque : il garde l'ancienne version dès l'écriture suivante, et un
+  second lien réglé sur lui prend son propre verrou et répète des époques.
+
+Dans tous ces cas, changer de clé partagée.
+
+Autres limites du mode à clé partagée :
+
+- pas de rotation de la clé ;
+- après un redémarrage du récepteur, une ancienne trame peut être acceptée une seconde fois ;
+- les copies de la clé faites par `mx-node` ne sont pas effacées de la mémoire ;
+- l'adresse source d'un datagramme n'est pas authentifiée ; le sceau, lui, l'est ;
+- **une mauvaise clé est silencieuse** : rien n'arrive, et seul le compteur `unauthenticated` du
+  lien monte.
+
+## Limites du journal
+
+- Il n'est pas purgé : les objets d'état et les opérations de la cellule `_mx` s'y accumulent, sur
+  disque et en mémoire, sans quota (L-35 de `docs/LIMITES.md`). Un disque plein arrête le nœud ;
+  surveiller la place libre et la mémoire.
+- Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au
+  démarrage (L-36) : une révocation peut être oubliée et des horodatages réutilisés. Protéger le
+  support.
+
+## Serveur TAK
+
+**`tak.connection`** dit de quel serveur vient un objet. Il est inscrit dans chaque observation
+reçue de ce serveur et voyage avec elle jusqu'aux autres nœuds. À la publication, un objet qui
+porte l'identifiant du serveur visé n'y est pas renvoyé, par ce nœud comme par un autre. D'où la
+règle : deux serveurs qui partagent un identifiant ne reçoivent pas les objets l'un de l'autre, et
+un serveur désigné par deux identifiants peut recevoir ses propres objets en double. Il
+n'authentifie rien, et mx ne détecte pas un mauvais réglage.
+
+`Config::from_toml` lit la même configuration depuis un texte, avec le dossier d'où partent les
+chemins relatifs. À la différence de `Config::from_file`, qu'emploient les commandes, elle ne compare
+aucun fichier au fichier de configuration : un `epoch_file` qui le désigne n'est pas refusé, et
+`reset_epoch` l'écraserait. La configuration désigne toujours les clés et les droits par des
+fichiers : les secrets restent hors d'elle.
+
+Sources TAK : section « Serveurs » de la documentation de `mx-adapter-cot`.

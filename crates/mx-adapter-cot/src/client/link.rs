@@ -1,11 +1,19 @@
 //! La session TLS sur une socket dont les lectures et les écritures expirent.
 
 use std::io::{self, Read, Write};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use mx_core::UnixMillis;
 use rustls::{CertificateError, ClientConnection};
 
+use super::presentation::wall_millis;
 use super::ClientFailure;
+
+/// Attente d'une lecture quand quelque chose peut être écrit.
+const BRIEF: Duration = Duration::from_millis(1);
+
+/// Une écriture qui n'a pas tout pris est retentée après ce délai, sans pause de lecture.
+const RETRY: Duration = Duration::from_secs(1);
 
 /// Durée totale d'une négociation TLS.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -14,6 +22,10 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 pub(super) trait Timer {
     fn now(&self) -> Duration;
     fn sleep(&self, duration: Duration);
+    /// L'heure murale, contre laquelle `stale` et `time` sont jugés.
+    fn wall(&self) -> UnixMillis {
+        wall_millis(SystemTime::now())
+    }
 }
 
 /// Négocie, en [`HANDSHAKE`] au plus au total et tant que `stopped` rend faux, à un délai de
@@ -97,29 +109,67 @@ pub(super) fn failure(error: &io::Error) -> ClientFailure {
     }
 }
 
-/// Lit le clair d'une session négociée. `Ok(0)` : le serveur l'a close.
-#[derive(Debug)]
-pub(super) struct TlsLink<S: Read + Write> {
-    pub(super) tls: ClientConnection,
-    pub(super) socket: S,
-    /// La dernière écriture a expiré : la suivante attend une pause de lecture.
-    stalled: bool,
+/// Ce que le fil du client fait d'une liaison, en plus de la lire.
+pub(super) trait Link: Read {
+    /// L'heure monotone, à donner avant chaque lecture.
+    fn at(&mut self, _now: Duration) {}
+
+    /// Plus rien n'attend d'être écrit.
+    fn is_idle(&self) -> bool {
+        true
+    }
+
+    /// Met `event` dans ce qui attend : la lecture le fait partir. À n'appeler que si la liaison
+    /// est [`Link::is_idle`].
+    fn queue(&mut self, _event: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
 }
 
-impl<S: Read + Write> TlsLink<S> {
+/// Une socket dont les lectures expirent.
+pub(super) trait Socket: Read + Write {
+    /// Borne l'attente des prochaines lectures.
+    fn wait_at_most(&mut self, _wait: Duration) {}
+}
+
+impl Socket for std::net::TcpStream {
+    fn wait_at_most(&mut self, wait: Duration) {
+        // Sans effet sur ce qui part ou arrive : en cas d'échec, l'attente précédente reste.
+        let _ = self.set_read_timeout(Some(wait));
+    }
+}
+
+/// Lit le clair d'une session négociée. `Ok(0)` : le serveur l'a close.
+#[derive(Debug)]
+pub(super) struct TlsLink<S: Socket> {
+    pub(super) tls: ClientConnection,
+    pub(super) socket: S,
+    now: Duration,
+    /// Depuis quand la dernière écriture n'a pas tout pris.
+    stalled: Option<Duration>,
+    /// Une écriture a échoué : à rendre quand le clair déjà lu l'aura été.
+    broken: Option<io::Error>,
+}
+
+impl<S: Socket> TlsLink<S> {
     /// `tls` a fini de négocier sur `socket`.
     pub(super) fn new(tls: ClientConnection, socket: S) -> Self {
         Self {
             tls,
             socket,
-            stalled: false,
+            now: Duration::ZERO,
+            stalled: None,
+            broken: None,
         }
     }
 
-    /// Lit une fois la socket, traite ce qui est arrivé, puis écrit ce qui attend. La lecture
-    /// passe devant : un serveur qui ne lit plus n'empêche pas de le lire et, une fois une
-    /// écriture expirée, ne coûte plus un délai d'écriture qu'à chaque pause de lecture.
+    /// Lit une fois la socket, traite ce qui est arrivé, puis écrit une fois au plus. La lecture
+    /// passe devant : après une écriture qui n'a pas tout pris, la suivante attend une pause de
+    /// lecture, ou [`RETRY`].
     fn exchange(&mut self) -> io::Result<()> {
+        let pressed = self.tls.wants_write() && self.stalled.is_none();
+        self.socket
+            .wait_at_most(if pressed { BRIEF } else { super::WAKE });
         match self.tls.read_tls(&mut self.socket) {
             Err(error) if is_pause(&error) => {
                 self.send()?;
@@ -129,47 +179,77 @@ impl<S: Read + Write> TlsLink<S> {
         };
         if let Err(error) = self.tls.process_new_packets() {
             // L'alerte dit au serveur pourquoi ; qu'elle parte ou non ne change rien ici.
-            let _ = flush(&mut self.tls, &mut self.socket);
+            let _ = self.tls.write_tls(&mut self.socket);
             return Err(io::Error::new(io::ErrorKind::InvalidData, error));
         }
-        if !self.stalled {
-            self.send()?;
+        let due = self
+            .stalled
+            .is_none_or(|since| self.now.saturating_sub(since) >= RETRY);
+        if due {
+            self.broken = self.send().err();
         }
         Ok(())
     }
 
-    /// Écrit ce qui attend. Une écriture qui expire n'est pas une erreur : le reste est gardé.
+    /// Écrit une fois ce qui attend. Une écriture qui expire n'est pas une erreur : le reste est
+    /// gardé.
     fn send(&mut self) -> io::Result<()> {
-        self.stalled = match flush(&mut self.tls, &mut self.socket) {
-            Err(error) if is_pause(&error) => true,
-            sent => {
-                sent?;
-                false
-            }
-        };
+        if !self.tls.wants_write() {
+            self.stalled = None;
+            return Ok(());
+        }
+        match self.tls.write_tls(&mut self.socket) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(_) => self.stalled = self.tls.wants_write().then_some(self.now),
+            Err(error) if is_pause(&error) => self.stalled = Some(self.now),
+            Err(error) => return Err(error),
+        }
         Ok(())
     }
 }
 
 /// Dit au serveur que la fin est voulue. Une seule écriture, bornée par le délai de la socket :
 /// l'arrêt ne l'attend pas davantage, et `close_notify` peut ne pas partir.
-impl<S: Read + Write> Drop for TlsLink<S> {
+impl<S: Socket> Drop for TlsLink<S> {
     fn drop(&mut self) {
         self.tls.send_close_notify();
         let _ = self.tls.write_tls(&mut self.socket);
     }
 }
 
-impl<S: Read + Write> Read for TlsLink<S> {
+impl<S: Socket> Read for TlsLink<S> {
     /// Au plus une lecture de la socket : [`io::ErrorKind::WouldBlock`] si elle ne complète
-    /// aucun enregistrement, dont le début reste gardé.
+    /// aucun enregistrement, dont le début reste gardé. Une écriture qui échoue après la lecture
+    /// n'est rendue qu'après le clair.
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         match self.tls.reader().read(buffer) {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             read => return read,
         }
+        if let Some(error) = self.broken.take() {
+            return Err(error);
+        }
         self.exchange()?;
-        self.tls.reader().read(buffer)
+        match self.tls.reader().read(buffer) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                Err(self.broken.take().unwrap_or(error))
+            }
+            read => read,
+        }
+    }
+}
+
+impl<S: Socket> Link for TlsLink<S> {
+    fn at(&mut self, now: Duration) {
+        self.now = now;
+    }
+
+    fn is_idle(&self) -> bool {
+        !self.tls.wants_write()
+    }
+
+    fn queue(&mut self, event: &[u8]) -> io::Result<()> {
+        self.tls.writer().write_all(event)
     }
 }
 

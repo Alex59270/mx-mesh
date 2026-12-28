@@ -261,6 +261,40 @@ fn rule_3_ignores_dev_dependencies_of_the_tree() {
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
+#[test]
+fn an_async_runtime_in_the_udp_transport_tree_fails() {
+    for banned in [
+        "tokio",
+        "async-std",
+        "async-io",
+        "smol",
+        "mio",
+        "embassy-executor",
+    ] {
+        let banned_dir = format!("ext/{banned}/Cargo.toml");
+        let banned_lib = format!("ext/{banned}/src/lib.rs");
+        let through = format!("[dependencies]\n{banned} = {{ path = \"../{banned}\" }}\n");
+        let manifest = fixture(
+            &format!("udp-{banned}"),
+            &[
+                (
+                    "crates/mx-transport-udp/Cargo.toml",
+                    &package(
+                        "mx-transport-udp",
+                        "[dependencies]\nsocket = { path = \"../../ext/socket\" }\n",
+                    ),
+                ),
+                ("crates/mx-transport-udp/src/lib.rs", ""),
+                ("ext/socket/Cargo.toml", &package("socket", &through)),
+                ("ext/socket/src/lib.rs", ""),
+                (&banned_dir, &package(banned, "")),
+                (&banned_lib, ""),
+            ],
+        );
+        assert_violation(&manifest, &["mx-transport-udp", "sans runtime", banned]);
+    }
+}
+
 /// La définition dans `mx-core` n'est pas un appel.
 const DEFINITION: &str = "
 pub struct VerifiedOp;
@@ -595,6 +629,44 @@ fn ed25519_dalek_feature_enabled_through_features_table_fails() {
         assert_violation(
             &manifest,
             &["mx-crypto", "règle 1", "ed25519-dalek", "hazmat"],
+        );
+    }
+}
+
+fn link_fixture(name: &str, dependency: &str, declaration: &str) -> String {
+    let manifest = format!("[dependencies]\n{declaration}\n");
+    let external = package(dependency, "[features]\nzeroize = []\nextra = []\n");
+    let external_manifest = format!("ext/{dependency}/Cargo.toml");
+    let external_library = format!("ext/{dependency}/src/lib.rs");
+    fixture(
+        name,
+        &[
+            (
+                "crates/mx-crypto-link/Cargo.toml",
+                &package("mx-crypto-link", &manifest),
+            ),
+            ("crates/mx-crypto-link/src/lib.rs", ""),
+            (&external_manifest, &external),
+            (&external_library, ""),
+        ],
+    )
+}
+
+/// Les features de `sha2` et de `snow` sont fixées : toute autre est refusée.
+#[test]
+fn a_link_dependency_with_another_feature_fails() {
+    for dependency in ["sha2", "snow"] {
+        let manifest = link_fixture(
+            &format!("link-{dependency}"),
+            dependency,
+            &format!(
+                "{dependency} = {{ path = \"../../ext/{dependency}\", default-features = false, \
+                 features = [\"extra\"] }}"
+            ),
+        );
+        assert_violation(
+            &manifest,
+            &["mx-crypto-link", "règle 1", dependency, "extra"],
         );
     }
 }

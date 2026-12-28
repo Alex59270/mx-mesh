@@ -1,0 +1,47 @@
+//! Décorateurs de [`Transport`](mx_ports::Transport) qui chiffrent un lien, ou déclarent qu'ils
+//! ne le font pas.
+//!
+//! [`AeadPskLink`] chiffre chaque trame en AES-256-GCM avec une clé partagée.
+//! [`ExternalLink`] laisse passer les trames et garde la raison donnée par l'intégrateur.
+//! [`Handshake`] mène la poignée de main `Noise_XX` du mode `noise`, dont le décorateur reste à
+//! écrire (`#472`).
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::as_conversions
+    )
+)]
+
+extern crate alloc;
+
+mod budget;
+mod credit;
+mod epoch;
+mod external;
+mod handshake;
+mod link;
+mod noise;
+mod pace;
+mod psk;
+mod window;
+
+pub use budget::{BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes, MIN_BUDGET};
+pub use epoch::{Epoch, EpochError, EpochStore};
+pub use external::{BlankReason, ExternalLink, Reason};
+pub use handshake::{Action, DelayMillis, Handshake, HandshakeError, HandshakeTiming, SessionId};
+pub use link::{
+    AeadPskLink, LinkPeers, LinkStats, OpenError, AEAD_OVERHEAD, MAX_DISCARDS_PER_POLL,
+};
+pub use noise::{Entropy, EntropyError, LinkKey, NoiseIdentity};
+pub use pace::PacedTransport;
+pub use psk::{KeyId, KeyIdOutOfRange, Psk};
