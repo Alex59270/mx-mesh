@@ -215,6 +215,8 @@ pub struct Rights {
 }
 
 impl Rights {
+    /// Sous Unix, un fichier que le groupe ou les autres peuvent modifier est refusé.
+    ///
     /// `Ok` ne dit pas qu'un nœud donné est enrôlé ni qu'il peut écrire, et ne juge aucune
     /// expiration.
     ///
@@ -223,7 +225,7 @@ impl Rights {
     /// Une variante de [`RightsError`] : le fichier est alors refusé en entier.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, RightsError> {
         let path = path.as_ref();
-        let bytes = files::read(path, TEXT_LIMIT)?;
+        let bytes = files::read_unshared(path, TEXT_LIMIT)?;
         let owned = || path.to_owned();
         let text = String::from_utf8(bytes).map_err(|_| RightsError::NotText { path: owned() })?;
         let file: RightsFile = toml::from_str(&text).map_err(|error| RightsError::Syntax {

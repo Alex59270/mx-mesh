@@ -164,14 +164,15 @@ pub(crate) enum Mode {
 
 impl Config {
     /// Comme [`Config::from_toml`], les chemins relatifs partant du dossier de `path`. Refuse
-    /// en plus un fichier écrit qui est `path` lui-même.
+    /// en plus un fichier écrit qui est `path` lui-même et, sous Unix, un `path` que le groupe ou
+    /// les autres peuvent modifier.
     ///
     /// # Errors
     ///
     /// Une variante de [`ConfigError`].
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
         let path = path.as_ref();
-        let bytes = files::read(path, TEXT_LIMIT)?;
+        let bytes = files::read_unshared(path, TEXT_LIMIT)?;
         let text = String::from_utf8(bytes).map_err(|_| ConfigError::NotText {
             path: path.to_owned(),
         })?;

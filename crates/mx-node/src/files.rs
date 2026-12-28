@@ -25,6 +25,8 @@ pub enum FileError {
          faire `chmod 600`"
     )]
     SharedSecret { path: PathBuf },
+    #[error("{path:?} est modifiable par le groupe ou les autres : faire `chmod go-w`")]
+    Writable { path: PathBuf },
 }
 
 /// Ouvre un fichier ordinaire : un tube nommé bloquerait à l'ouverture.
@@ -65,6 +67,28 @@ pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>, FileError> {
 /// Comme [`read`], et refuse sous Unix un fichier où le groupe ou les autres ont un droit. Hors
 /// d'Unix, les droits d'accès ne sont pas contrôlés.
 pub(crate) fn read_secret(path: &Path, limit: u64) -> Result<Vec<u8>, FileError> {
+    let shared = FileError::SharedSecret {
+        path: path.to_owned(),
+    };
+    read_without(path, limit, 0o077, shared)
+}
+
+/// Comme [`read_secret`], mais seule l'écriture est refusée : le fichier choisit ce que le nœud
+/// autorise, sa lecture par d'autres est sans effet.
+pub(crate) fn read_unshared(path: &Path, limit: u64) -> Result<Vec<u8>, FileError> {
+    let writable = FileError::Writable {
+        path: path.to_owned(),
+    };
+    read_without(path, limit, 0o022, writable)
+}
+
+/// [`read`], après avoir refusé sous Unix un fichier dont le mode a un bit de `forbidden`.
+fn read_without(
+    path: &Path,
+    limit: u64,
+    forbidden: u32,
+    refusal: FileError,
+) -> Result<Vec<u8>, FileError> {
     let file = open(path)?;
     #[cfg(unix)]
     {
@@ -74,12 +98,12 @@ pub(crate) fn read_secret(path: &Path, limit: u64) -> Result<Vec<u8>, FileError>
             kind: error.kind(),
         })?;
         // Jugé sur le fichier ouvert, et non sur le chemin.
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err(FileError::SharedSecret {
-                path: path.to_owned(),
-            });
+        if metadata.permissions().mode() & forbidden != 0 {
+            return Err(refusal);
         }
     }
+    #[cfg(not(unix))]
+    let _ = (forbidden, refusal);
     bounded(file, path, limit)
 }
 

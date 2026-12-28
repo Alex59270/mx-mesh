@@ -55,9 +55,9 @@ clé que le groupe ou les autres peuvent lire ou modifier est refusée. Hors d'U
 d'accès ne sont pas contrôlés. Le contenu d'un fichier de clé n'est jamais affiché ; un chemin
 l'est, donc une clé collée à la place du chemin d'un fichier ressort dans le message.
 
-Sous Unix, ne laisser ni au groupe ni aux autres le droit de modifier `node.toml` et
-`rights.toml` (`chmod go-w`) : qui les écrit choisit les droits du nœud. `mx-node` ne le contrôle
-pas.
+Sous Unix, `node.toml` et `rights.toml` sont refusés si le groupe ou les autres peuvent les
+modifier (`chmod go-w`) : qui les écrit choisit les droits du nœud. Les dossiers qui les portent ne
+sont pas contrôlés.
 
 | Fichier | Format |
 |---|---|
