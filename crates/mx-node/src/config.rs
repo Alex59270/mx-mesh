@@ -117,13 +117,12 @@ pub enum ConfigError {
     Connection(FieldError),
     #[error("`tak.certificate` et `tak.key` : les deux ou aucun")]
     HalfClientIdentity,
-    /// `config` est le fichier lu, `None` avec [`Config::from_toml`] ; `fix` est le réglage ou
-    /// le fichier à corriger.
+    /// `config` est le fichier lu, `None` avec [`Config::from_toml`].
     #[error("section [tak]{} : {error} ; corriger {fix}", of_file(.config.as_deref()))]
     Tak {
         config: Option<PathBuf>,
         error: mx_adapter_cot::ConfigError,
-        fix: String,
+        fix: TakFix,
     },
     #[error("droits : {0}")]
     Rights(#[from] RightsError),
@@ -146,6 +145,26 @@ pub enum ConfigError {
     /// Ne se produit pas : la cellule est jugée avant.
     #[error("préfixe refusé : {0}")]
     Prefix(#[from] EntityPrefixError),
+}
+
+/// Ce qu'un refus de la section `[tak]` demande de corriger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TakFix {
+    Setting(&'static str),
+    File(PathBuf),
+    /// Aucun réglage en particulier.
+    Section,
+}
+
+impl core::fmt::Display for TakFix {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Setting(name) => write!(f, "`{name}`"),
+            Self::File(path) => write!(f, "{path:?}"),
+            Self::Section => f.write_str("la section [tak]"),
+        }
+    }
 }
 
 /// ` de "<fichier>"`, ou rien sans fichier.
@@ -608,22 +627,24 @@ fn tak(
 ) -> Result<CotClientConfig, ConfigError> {
     use mx_adapter_cot::ConfigError as Cot;
     let refused = |error: Cot| {
-        let file = |name: Option<&PathBuf>| name.map(|name| format!("{:?}", directory.join(name)));
+        let file = |name: &PathBuf| TakFix::File(directory.join(name));
         let fix = match error {
-            Cot::Address => Some("`tak.address`".to_owned()),
-            Cot::ServerName => Some("`tak.server_name`".to_owned()),
-            Cot::PresentationName => Some("`tak.presentation`".to_owned()),
-            Cot::PublicationWithoutPresentation => Some("`tak.publish`".to_owned()),
-            Cot::NoAuthority | Cot::Authority => file(Some(&section.authorities)),
-            Cot::ClientCertificate => file(section.certificate.as_ref()),
-            Cot::EncryptedKey | Cot::ClientKey => file(section.key.as_ref()),
+            Cot::Address => TakFix::Setting("tak.address"),
+            Cot::ServerName => TakFix::Setting("tak.server_name"),
+            Cot::PresentationName => TakFix::Setting("tak.presentation"),
+            Cot::PublicationWithoutPresentation => TakFix::Setting("tak.publish"),
+            Cot::NoAuthority | Cot::Authority => file(&section.authorities),
+            Cot::ClientCertificate => section.certificate.as_ref().map_or(TakFix::Section, file),
+            Cot::EncryptedKey | Cot::ClientKey => {
+                section.key.as_ref().map_or(TakFix::Section, file)
+            }
             // Aucun réglage d'ici ne les provoque ; l'énumération peut grandir.
-            _ => None,
+            _ => TakFix::Section,
         };
         ConfigError::Tak {
             config: config.map(Path::to_owned),
             error,
-            fix: fix.unwrap_or_else(|| "la section [tak]".to_owned()),
+            fix,
         }
     };
     let connection = ConnectionId::new(&section.connection).map_err(ConfigError::Connection)?;

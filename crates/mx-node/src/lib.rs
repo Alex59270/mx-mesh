@@ -27,7 +27,7 @@ mod syntax;
 pub use cause::Cause;
 #[cfg(target_os = "linux")]
 pub use clock::{boot_time, wall_time};
-pub use config::{Config, ConfigError};
+pub use config::{Config, ConfigError, TakFix};
 pub use create::{create, system_entropy, CreateError};
 pub use epoch::EpochFileError;
 pub use files::FileError;
