@@ -4,6 +4,8 @@
 #
 # Usage : mesures-638.sh <référence> <méthode> [dossier] (défaut : target/mesures/638).
 # Le banc (`latence_sortie`) est celui de l'arbre de travail, copié dans les deux versions.
+# Chaque version a son dossier de compilation : partagé, cargo donne aux deux les mêmes noms et
+# garde le binaire de l'autre. Le script s'arrête si les deux binaires sont identiques.
 # `CONSTRUIRE_SEULEMENT=1` s'arrête après la compilation. Une référence égale à la méthode mesure
 # le bruit du banc. Réglages : PASSES (5), PASSES_REPOS (3), SECONDES (60), PERIODE_MS (5).
 set -euo pipefail
@@ -24,11 +26,15 @@ for sha in "$ref" "$method"; do
     mkdir -p "$work/src-$sha/crates/mx-adapter-cot/examples"
     cp -p crates/mx-adapter-cot/examples/latence_sortie.rs \
         "$work/src-$sha/crates/mx-adapter-cot/examples/"
-    CARGO_TARGET_DIR="$work/target" cargo build -q --release --locked \
+    CARGO_TARGET_DIR="$work/target-$sha" cargo build -q --release --locked \
         --manifest-path "$work/src-$sha/Cargo.toml" -p mx-adapter-cot --example latence_sortie
-    cp "$work/target/release/examples/latence_sortie" "$work/banc-$sha"
+    cp "$work/target-$sha/release/examples/latence_sortie" "$work/banc-$sha"
 done
 echo "md5 : $(cd "$work" && md5sum "banc-$ref" "banc-$method" | tr '\n' ' ')"
+if [ "$ref" != "$method" ] && cmp -s "$work/banc-$ref" "$work/banc-$method"; then
+    echo "binaires identiques pour deux commits différents" >&2
+    exit 1
+fi
 [ -z "${CONSTRUIRE_SEULEMENT:-}" ] || exit 0
 
 # Un passage : <étiquette> <version> <mode> <secondes> <dernier argument>
