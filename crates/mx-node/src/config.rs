@@ -95,11 +95,7 @@ pub enum ConfigError {
     )]
     DanglingLink { path: PathBuf },
     /// Sans le chemin réel d'un fichier écrit, rien ne dit qu'il n'en est pas un autre.
-    #[error(
-        "{path:?} : le dossier de ce fichier est introuvable ou son chemin ne se résout pas \
-         ({kind}), et le nœud y écrit : créer ce dossier ou corriger le chemin ; si le chemin réel \
-         est très long, en donner un plus court"
-    )]
+    #[error("{path:?} : {}", unresolved_advice(*.kind))]
     Unresolved { path: PathBuf, kind: io::ErrorKind },
     #[error("chemin {path:?} qui n'est pas en UTF-8")]
     Path { path: PathBuf },
@@ -144,6 +140,20 @@ pub enum ConfigError {
     /// Ne se produit pas : la cellule est jugée avant.
     #[error("préfixe refusé : {0}")]
     Prefix(#[from] EntityPrefixError),
+}
+
+/// Ce que dit un chemin écrit qui ne se résout pas, après le chemin.
+fn unresolved_advice(kind: io::ErrorKind) -> String {
+    if kind == io::ErrorKind::PermissionDenied {
+        return "accès refusé à ce chemin, et le nœud y écrit : donner à ce compte les droits sur \
+                ce dossier et ceux qui le contiennent"
+            .to_owned();
+    }
+    format!(
+        "le dossier de ce fichier est introuvable ou son chemin ne se résout pas ({kind}), et le \
+         nœud y écrit : créer ce dossier ou corriger le chemin ; si le chemin réel est très long, \
+         en donner un plus court"
+    )
 }
 
 /// Configuration d'un nœud, jugée avec les fichiers qu'elle désigne.
@@ -214,9 +224,10 @@ impl Config {
     /// seulement lu (identité, clé partagée, droits, fichiers TAK), chemins résolus et, sous Unix,
     /// liens durs compris ; l'un d'eux qui est un lien symbolique sans cible ; et l'un d'eux dont le
     /// dossier, ou lui-même s'il existe, ne se résout pas. Ne sont pas vus :
-    /// le fichier de configuration, qui n'est pas comparé ([`Config::from_file`] le compare) ; deux
-    /// noms qui ne diffèrent que par la casse, pour un fichier pas encore créé, sur un système de
-    /// fichiers qui l'ignore ; un lien créé après la lecture.
+    /// le fichier de configuration, qui n'est pas comparé ([`Config::from_file`] le compare), et qui,
+    /// nommé comme le `.new` du journal ou de l'époque, est effacé à l'ouverture ; pour un fichier
+    /// pas encore créé, deux noms qui ne diffèrent que par la casse sur un système de fichiers qui
+    /// l'ignore, et un même dossier monté à deux endroits ; un lien créé après la lecture.
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
     /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu. Il ne dit pas non plus
@@ -283,7 +294,11 @@ impl Config {
 
         let journal = directory.join(&file.journal);
         let in_a_directory = journal.parent().is_some_and(Path::is_dir);
-        if file.journal.as_os_str().is_empty() || journal.is_dir() || !in_a_directory {
+        if file.journal.as_os_str().is_empty()
+            || names_a_directory(&file.journal)
+            || journal.is_dir()
+            || !in_a_directory
+        {
             return Err(ConfigError::Journal { path: journal });
         }
         let mut read = vec![identity, directory.join(&file.rights)];
@@ -412,7 +427,11 @@ fn mode(choice: Choice, directory: &Path, node: PublicKey) -> Result<Mode, Confi
             let written = epoch_file;
             let epoch_file = directory.join(&written);
             let in_a_directory = epoch_file.parent().is_some_and(Path::is_dir);
-            if written.as_os_str().is_empty() || epoch_file.is_dir() || !in_a_directory {
+            if written.as_os_str().is_empty()
+                || names_a_directory(&written)
+                || epoch_file.is_dir()
+                || !in_a_directory
+            {
                 return Err(ConfigError::EpochFile { path: epoch_file });
             }
             Mode::AeadPsk {
@@ -422,6 +441,12 @@ fn mode(choice: Choice, directory: &Path, node: PublicKey) -> Result<Mode, Confi
             }
         }
     })
+}
+
+/// Vrai pour un nom écrit avec un séparateur à la fin, que les fonctions de `Path` ignorent.
+fn names_a_directory(path: &Path) -> bool {
+    let last = path.as_os_str().as_encoded_bytes().last();
+    last.is_some_and(|&byte| std::path::is_separator(char::from(byte)))
 }
 
 /// La clé partagée et les fichiers TAK, tels qu'écrits.

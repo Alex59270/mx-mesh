@@ -2,6 +2,7 @@
 //! lien vers le voisin (mode d'emploi dans le `README.md` du crate).
 #![forbid(unsafe_code)]
 
+mod cause;
 #[cfg(target_os = "linux")]
 mod clock;
 mod config;
@@ -23,6 +24,7 @@ mod start;
 mod status;
 mod syntax;
 
+pub use cause::Cause;
 #[cfg(target_os = "linux")]
 pub use clock::{boot_time, wall_time};
 pub use config::{Config, ConfigError};
@@ -38,7 +40,7 @@ pub use settings::LinkSettingError;
 #[cfg(target_os = "linux")]
 pub use signals::SystemHost;
 #[cfg(target_os = "linux")]
-pub use start::{start, Cause, StartError};
+pub use start::{start, StartError};
 #[cfg(target_os = "linux")]
 pub use status::{Counted, Sight, Status, Watched};
 pub use syntax::TomlFault;

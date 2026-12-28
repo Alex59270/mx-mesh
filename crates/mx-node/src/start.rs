@@ -2,7 +2,7 @@
 //! zéro, client TAK, boucle.
 
 use std::cell::RefCell;
-use std::io::{self, Write};
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -11,27 +11,11 @@ use matrix::ports::StoreError;
 use mx_adapter_cot::CotClient;
 use mx_store_redb::{RedbOpenError, ResetReport};
 
+use crate::cause::Cause;
 use crate::clock::wall_time;
 use crate::run::{run, Host, Paths, RunError};
 use crate::status::{Status, Watched};
 use crate::{AssembleError, Config, ConfigError, LinkError};
-
-/// La cause d'une erreur du système, en français.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cause(pub io::ErrorKind);
-
-impl core::fmt::Display for Cause {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.0 {
-            io::ErrorKind::PermissionDenied => f.write_str("accès refusé"),
-            io::ErrorKind::AddrInUse => f.write_str("adresse déjà employée"),
-            io::ErrorKind::AddrNotAvailable => {
-                f.write_str("adresse indisponible sur cette machine")
-            }
-            kind => write!(f, "erreur système ({kind})"),
-        }
-    }
-}
 
 /// Nœud non lancé, ou arrêté sur une panne.
 #[derive(Debug, thiserror::Error)]
@@ -133,6 +117,9 @@ pub fn start(
     let has_tak = settings.has_tak();
     let rights_file = settings.rights_file.clone();
 
+    // Jugé avant le lien, qui crée le fichier d'époque d'un premier démarrage.
+    let journal_lost = settings.lacks_its_journal();
+
     let link = settings.open_link(report).map_err(|error| match error {
         LinkError::Socket(kind) => StartError::Listen {
             listen,
@@ -141,6 +128,15 @@ pub fn start(
         },
         error => StartError::Link(error),
     })?;
+    if journal_lost {
+        // Une sortie fermée n'arrête pas le nœud.
+        let _ = writeln!(
+            report,
+            "ATTENTION mx-node : {journal:?} absent alors que le fichier d'époque existe : un \
+             journal neuf est créé ; si ce nœud a déjà tourné, ses objets et les révocations qu'il \
+             tenait sont oubliés"
+        );
+    }
     let mut store = settings
         .open_journal(&link)
         .map_err(|error| refused_journal(&journal, error))?;
@@ -210,6 +206,8 @@ fn refused_journal(journal: &Path, error: RedbOpenError) -> StartError {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use matrix::mx_core::PublicKey;
     use mx_store_redb::RedbStore;
 
@@ -283,20 +281,5 @@ mod tests {
              stockage : plein), mx-node ne démarre pas ; vérifier la place libre et les droits du \
              disque, puis relancer : l'avertissement sera redonné"
         );
-    }
-
-    #[test]
-    fn a_system_cause_is_said_in_french() {
-        for (kind, said) in [
-            (io::ErrorKind::PermissionDenied, "accès refusé"),
-            (io::ErrorKind::AddrInUse, "adresse déjà employée"),
-            (
-                io::ErrorKind::AddrNotAvailable,
-                "adresse indisponible sur cette machine",
-            ),
-            (io::ErrorKind::TimedOut, "erreur système (timed out)"),
-        ] {
-            assert_eq!(Cause(kind).to_string(), said);
-        }
     }
 }

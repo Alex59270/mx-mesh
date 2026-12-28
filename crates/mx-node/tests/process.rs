@@ -278,6 +278,24 @@ fn a_pending_reset_is_shown_then_acknowledged_before_the_node_gets_the_journal()
     assert!(!said.contains("ATTENTION"), "{said}");
 }
 
+#[test]
+fn a_journal_gone_while_the_epoch_file_stays_is_said_at_the_start() {
+    let (_, [file, _]) = essai();
+    let journal = file.with_file_name("journal.redb");
+    let warning = format!(
+        "ATTENTION mx-node : {journal:?} absent alors que le fichier d'époque existe : un journal \
+         neuf est créé ; si ce nœud a déjà tourné, ses objets et les révocations qu'il tenait \
+         sont oubliés\n"
+    );
+    let said = stopped(launched(&file));
+    assert!(!said.contains("ATTENTION"), "{said}");
+    std::fs::remove_file(&journal).expect("retrait");
+    let said = stopped(launched(&file));
+    assert!(said.starts_with(&warning), "{said}");
+    let said = stopped(launched(&file));
+    assert!(!said.contains("ATTENTION"), "{said}");
+}
+
 /// Le programme refuse de démarrer avec `message`, seul, et le code 1.
 fn refused(file: &Path, message: &str) {
     let ended = Program::run(file).end();

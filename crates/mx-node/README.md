@@ -50,11 +50,15 @@ Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 cours de route (le nœud s'arrête et dit quoi faire).
 
 **Au redémarrage**, le nœud retrouve son journal. Si un autre programme a remis le journal à zéro,
-une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire.
+une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire. Elle est tenue pour lue dès
+qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la verra.
 
 **Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
 invisible (#607).
+
+**Journal perdu** : s'il manque alors que le fichier d'époque est là (`aead_psk`), un journal neuf
+est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le voir.
 
 **Journal abîmé** : `mx-node` refuse de démarrer et n'y touche pas. Le copier à l'abri, puis voir
 `docs/INTEGRATION.md` §10. `mx-node` n'a pas de commande de remise à zéro.
@@ -157,7 +161,7 @@ sont en boucle locale (`a` écoute sur 7400, `b` sur 7401) : sur deux machines, 
 `link.listen` et `link.remote`.
 
 Copier `a` et `b` en gardant les droits d'accès (`scp -rp`, `rsync -a`), sinon faire
-`chmod 600 identity.key link.key`. La clé d'administration signe les droits : qui la détient peut tout
+`chmod 600 identity.key link.key` et `chmod go-w node.toml rights.toml`. La clé d'administration signe les droits : qui la détient peut tout
 ouvrir. Aucun nœud ne la lit ; la ranger ailleurs, hors ligne.
 
 ## Les fichiers
@@ -166,6 +170,13 @@ Les clés ne doivent être lisibles que par leur propriétaire (mode 0600 ou 040
 clé que le groupe ou les autres peuvent lire ou modifier est refusée. Hors d'Unix, les droits
 d'accès ne sont pas contrôlés. Le contenu d'un fichier de clé n'est jamais affiché ; un chemin
 l'est, donc une clé collée à la place du chemin d'un fichier ressort dans le message.
+
+Sont aussi refusés : une clé partagée de 32 octets identiques ; une clé partagée au même contenu que
+l'identité du nœud (en refaire une avec `head -c 32 /dev/urandom > link.key`, sur les deux) ; un
+`link.neighbor` tout à zéro ; un `link.remote` où rien ne peut être envoyé au voisin (égal à
+`link.listen`, adresse nulle, de diffusion ou de groupe, port 0). La boucle locale reste permise,
+pour un essai sur une seule machine. La diffusion d'un sous-réseau n'est pas reconnue. Au démarrage
+et pour `reset-epoch`, un `<epoch_file>.lock` qui n'est pas un fichier ordinaire est refusé.
 
 Sous Unix, `node.toml` et `rights.toml` sont refusés si le groupe ou les autres peuvent les
 modifier (`chmod go-w`) : qui les écrit choisit les droits du nœud. Les dossiers qui les portent ne
@@ -292,15 +303,19 @@ confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
 
 Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
-`check` et `reset-epoch` refusent qu'un de ces fichiers soit un autre d'entre eux ou un autre fichier
-désigné par la configuration (identité, clé partagée, droits, fichiers TAK, ou la configuration
-elle-même), qu'un de ces fichiers soit un lien symbolique sans cible, et que son dossier soit
-introuvable, ou que ce dossier ou le fichier présent ne se résolve pas (chemin réel trop long pour le
-système, par exemple). Les chemins sont comparés
-une fois résolus (`..`, liens symboliques, et liens durs sous Unix seulement). Deux fichiers
-seulement lus peuvent être le même. **Ne sont pas vus** deux noms qui ne diffèrent que par la casse,
-pour un fichier pas encore créé, sur un système de fichiers qui l'ignore. Les autres fichiers de la
-machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
+`check` et `reset-epoch` refusent qu'un de ces fichiers :
+
+- soit un autre d'entre eux, ou un autre fichier désigné par la configuration (identité, clé
+  partagée, droits, fichiers TAK, ou la configuration elle-même) ;
+- soit un lien symbolique sans cible ;
+- soit écrit avec une barre finale, ou dans un dossier introuvable ;
+- ne se résolve pas, lui ou son dossier (chemin réel trop long pour le système, accès refusé).
+
+Les chemins sont comparés une fois résolus (`..`, liens symboliques, et liens durs sous Unix
+seulement). Deux fichiers seulement lus peuvent être le même. **Ne sont pas vus**, pour un fichier
+pas encore créé, deux noms qui ne diffèrent que par la casse sur un système de fichiers qui
+l'ignore, et un même dossier monté à deux endroits ; ni un lien créé après la lecture. Les autres
+fichiers de la machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
 
 Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
 que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
@@ -368,7 +383,8 @@ n'authentifie rien, et mx ne détecte pas un mauvais réglage.
 `Config::from_toml` lit la même configuration depuis un texte, avec le dossier d'où partent les
 chemins relatifs. À la différence de `Config::from_file`, qu'emploient les commandes, elle ne compare
 aucun fichier au fichier de configuration : un `epoch_file` qui le désigne n'est pas refusé, et
-`reset_epoch` l'écraserait. La configuration désigne toujours les clés et les droits par des
+`reset_epoch` l'écraserait ; un fichier de configuration nommé comme le `.new` du journal ou de
+l'époque est effacé à l'ouverture. La configuration désigne toujours les clés et les droits par des
 fichiers : les secrets restent hors d'elle.
 
 Sources TAK : section « Serveurs » de la documentation de `mx-adapter-cot`.

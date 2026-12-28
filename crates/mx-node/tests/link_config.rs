@@ -403,3 +403,16 @@ fn a_shared_key_that_is_the_identity_of_the_node_is_refused() {
         );
     }
 }
+
+/// Un tel nom est accepté par le système de fichiers pour un dossier seulement : chaque
+/// démarrage échouerait ensuite.
+#[test]
+fn a_written_file_named_with_a_trailing_separator_is_refused() {
+    let (dir, text) = node_a();
+    let journal = changed(&text, "\"journal.redb\"", "\"journal.redb/\"");
+    let path = dir.join("journal.redb/");
+    assert_eq!(refusal(&dir, &journal), ConfigError::Journal { path });
+    let epoch = changed(&text, "\"link.epoch\"", "\"link.epoch/\"");
+    let path = dir.join("link.epoch/");
+    assert_eq!(refusal(&dir, &epoch), ConfigError::EpochFile { path });
+}
