@@ -944,11 +944,15 @@ une réponse de 193 o. Leur nombre n'est pas borné, elles ne comptent pas dans 
 passent par la même file que les trames mx. Ces demandes n'exigent aucune clé : un tiers qui peut
 faire passer ses trames pour celles du voisin peut les émettre. Sous des demandes répétées pendant
 60 s, 10 écritures `Flash` de 200 o arrivent en 21,1 s au lieu de 2,8 s (SIMULÉ, deux moteurs de
-classe 0, environ 10 kbit/s). Seuls des essais SIMULÉS, à file du fil sans borne, mesurent cette
-limite : ni socket ni radio. **Conséquence.** Le trafic, `Flash` compris, peut prendre du retard
-sans erreur ni événement. **Parade** pour l'hôte : surveiller `LinkStats::answered_requests`, qui
-monte aussi à une ouverture normale, et garder de la marge sur un lien lent. **Statut (2026-12-28) :
-acceptée pour le MVP** (choix de l'utilisateur) ; borne à étudier après le MVP (`#623`).
+classe 0, environ 10 kbit/s, file du fil sans borne). Seuls des essais SIMULÉS mesurent cette
+limite : ni socket ni radio. Si la file du fil est bornée et jette ce qui dépasse, elle peut jeter
+des trames `Flash` : le moteur les renvoie, le plus souvent après la fin des demandes. Délai médian
+de 45,2 s avec une file de 6 000 o, au lieu de 0,3 s sans demandes ; maximum 81,3 s ; toutes
+arrivent (SIMULÉ, 60 s de demandes ; 48 graines avec demandes, 12 sans). **Conséquence.** Le trafic,
+`Flash` compris, peut prendre du retard sans erreur ni événement. **Parade** pour l'hôte :
+surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et garder de la
+marge sur un lien lent. **Statut (2026-12-28) : acceptée pour le MVP** (choix de l'utilisateur) ;
+borne à étudier après le MVP (`#623`).
 
 ---
 
