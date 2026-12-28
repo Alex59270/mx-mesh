@@ -722,7 +722,7 @@ opérations à la réconciliation entre deux nœuds ; le coût exact n'a pas ét
 (2026-12-26, D-201) : une note chiffre
 le coût de l'attaque ; décision avant le gel `format-v1.0`.**
 
-## L-27 : les plafonds bornaient un `Tick`, pas un débit (D-190, D-191, D-202)
+## L-27 : les plafonds bornaient un `Tick`, pas un débit (D-190, D-191, D-202, D-241)
 
 **Constat (avant `#487` et `#488`).** Les plafonds de réconciliation étaient remis à zéro à chaque
 `Tick`, et un travail en attente demandait un `Tick` immédiat : ils bornaient la mémoire et le
@@ -732,8 +732,8 @@ le lien.
 **Traité.** Le crédit d'octets en vol borne ce qui est poussé vers le transport (D-193), un seau
 borne les vérifications de signature (`#487`), et des seaux par lien bornent par unité de temps les
 messages de réconciliation, les demandes de parents, les octets d'opérations (avec dette) et les
-identifiants demandés (`#488`, D-202). Le moteur n'annonce plus d'échéance immédiate pour ce que le
-crédit l'empêche d'émettre.
+identifiants demandés (`#488`, D-202, D-241). Le moteur n'annonce plus d'échéance immédiate pour ce
+que le crédit l'empêche d'émettre.
 
 **Ce qui est borné dans la file d'envoi d'un lien sans crédit.** Une opération n'y est qu'une fois.
 Une réponse ou une demande de mêmes octets aussi. Les réponses de parents `Routine` n'y entrent
