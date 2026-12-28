@@ -712,6 +712,38 @@ fn the_status_counts_the_unreadable_events_of_a_connected_server_as_refused() {
     );
 }
 
+/// L'arrêt vient 40 ms après la première ligne : retenu jusque-là, le changement serait perdu.
+#[test]
+fn a_change_just_before_the_stop_is_still_said() {
+    let current = Cell::new(tak(ConnectionState::Connecting));
+    let mut running = node_a(wire());
+    let mut host = Virtual::new(|waits: &[Duration]| {
+        current.set(tak(ConnectionState::Connected));
+        waits.len() == 2
+    });
+    let mut report = Vec::new();
+    run(
+        &mut running.node,
+        &running.output,
+        || {},
+        &paths(),
+        &mut host,
+        &mut Status::new(NodeId(key(NODE_B).0), Sight::default(), || {
+            Some(current.get())
+        }),
+        &mut report,
+    )
+    .expect("boucle");
+    let report = String::from_utf8(report).expect("UTF-8");
+    assert_eq!(
+        lines(&report, "serveur TAK"),
+        [
+            "serveur TAK : connexion ; reçus 0, publiés 0",
+            "serveur TAK : connecté ; reçus 0, publiés 0",
+        ]
+    );
+}
+
 #[test]
 fn the_status_says_when_the_object_limit_is_reached() {
     let full = |received, to_publish| {

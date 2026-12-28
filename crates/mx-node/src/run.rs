@@ -167,6 +167,7 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
             host.wait(duration);
         }
     }
+    status.flush(host.now().monotonic, report);
     say(report, "arrêt demandé : client TAK puis nœud");
     stop_client();
     let now = host.now();

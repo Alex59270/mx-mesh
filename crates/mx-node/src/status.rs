@@ -14,6 +14,8 @@ use crate::{hex, Link, LinkCounters};
 
 /// Intervalle entre deux lignes d'état sans changement.
 const PERIOD: Millis = Millis(10_000);
+/// Intervalle le plus court entre deux lignes quand l'état change.
+const FLOOR: Millis = Millis(1_000);
 /// Silence du voisin à partir duquel il est dit.
 const SILENT: Millis = Millis(90_000);
 
@@ -138,9 +140,18 @@ impl<'a> Status<'a> {
         }
     }
 
-    /// Écrit les lignes d'état si [`PERIOD`] est passée depuis les dernières, ou si l'état a
-    /// changé. `now` est le temps monotone.
+    /// Écrit les lignes d'état si [`PERIOD`] est passée depuis les dernières, ou [`FLOOR`] et que
+    /// l'état a changé : un état passé avant n'est pas dit. `now` est le temps monotone.
     pub(crate) fn say(&mut self, now: Millis, report: &mut dyn Write) {
+        self.say_after(now, PERIOD, FLOOR, report);
+    }
+
+    /// À l'arrêt : un changement que [`FLOOR`] retient est dit tout de suite, rien d'autre.
+    pub(crate) fn flush(&mut self, now: Millis, report: &mut dyn Write) {
+        self.say_after(now, Millis(u64::MAX), Millis(0), report);
+    }
+
+    fn say_after(&mut self, now: Millis, period: Millis, floor: Millis, report: &mut dyn Write) {
         let started = *self.started.get_or_insert(now);
         let seen = self.sight.0.get();
         if seen.frames != self.heard.map_or(0, |heard| heard.frames) {
@@ -158,10 +169,10 @@ impl<'a> Status<'a> {
             silent: age.0 >= SILENT.0,
             tak: tak.map(|(client, _)| client.state),
         };
-        if self
-            .said
-            .is_some_and(|(at, said)| said == state && now.0.saturating_sub(at.0) < PERIOD.0)
-        {
+        if self.said.is_some_and(|(at, said)| {
+            let wait = if said == state { period } else { floor };
+            now.0.saturating_sub(at.0) < wait.0
+        }) {
             return;
         }
         self.said = Some((now, state));
@@ -331,7 +342,7 @@ mod tests {
             line("rien reçu depuis le démarrage (10 s)")
         );
         assert_eq!(
-            said(&mut status, 94_999),
+            said(&mut status, 94_000),
             line("rien reçu depuis le démarrage (89 s)")
         );
         // Le changement d'état ne suit pas la période.
@@ -355,6 +366,25 @@ mod tests {
              inconnue 3, ancienne époque 4, rejouées 5, sceau faux 6, autre source 7, envois \
              perdus 8, erreurs de réception 9\n"
         );
+    }
+
+    #[test]
+    fn changes_are_said_at_most_once_in_1_000_ms_and_the_last_one_is_not_lost() {
+        let state = Cell::new(ConnectionState::Connecting);
+        let mut status = Status::new(NodeId([0xab; 32]), Sight::default(), || {
+            let mut client = ClientStatus::default();
+            client.state = state.get();
+            Some((client, Refusals::default()))
+        });
+        assert!(said(&mut status, 5_000).contains("TAK : connexion"));
+        state.set(ConnectionState::Waiting);
+        assert_eq!(said(&mut status, 5_001), "");
+        state.set(ConnectionState::Connected);
+        assert_eq!(said(&mut status, 5_999), "");
+        assert!(said(&mut status, 6_000).contains("TAK : connecté"));
+        state.set(ConnectionState::Waiting);
+        assert_eq!(said(&mut status, 6_999), "");
+        assert!(said(&mut status, 7_000).contains("TAK : attente"));
     }
 
     /// Seuls les refus postérieurs à la dernière trame disent qu'un voisin émet sans être entendu.

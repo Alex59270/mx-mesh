@@ -68,7 +68,8 @@ d'autres, et le journal porte les objets en clair : le garder dans un dossier en
 
 ## Lire l'état
 
-Toutes les 10 s, et dès que l'état change (voisin entendu ou silencieux, connexion au serveur) :
+Toutes les 10 s, et quand l'état change (voisin entendu ou silencieux, connexion au serveur), au
+plus une fois par seconde hors arrêt : un état qui dure moins d'une seconde peut ne pas paraître.
 
 ```text
 mx-node : voisin 4f1f2233 : reçu il y a 3 s
@@ -78,9 +79,9 @@ mx-node : serveur TAK : connecté ; reçus 12, publiés 4
 Le voisin est désigné par les 8 premiers chiffres de sa clé publique. Les compteurs partent de
 zéro à chaque lancement, et ne disent rien de ce que le voisin ou le serveur ont reçu.
 
-Cela fait environ 17 000 lignes par jour avec un serveur TAK, 8 600 sans, davantage quand l'état
-change souvent ou que la borne d'objets est atteinte. Si la sortie d'erreur va dans un fichier,
-prévoir sa rotation.
+Cela fait environ 17 000 lignes par jour avec un serveur TAK, 8 600 sans. Un état qui change sans
+cesse, ou la borne d'objets atteinte, en donne davantage, 260 000 au plus (trois par seconde). Si
+la sortie d'erreur va dans un fichier, prévoir sa rotation.
 
 **Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
 « silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. En
