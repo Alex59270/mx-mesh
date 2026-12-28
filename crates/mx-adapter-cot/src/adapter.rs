@@ -300,8 +300,10 @@ mod tests {
             input.offer(observation.clone()).expect("file");
         }
         assert_eq!(adapter.poll_write(), None);
-        let mut expected = Refusals::default();
-        expected.uid_collision = 2;
+        let expected = Refusals {
+            uid_collision: 2,
+            ..Refusals::default()
+        };
         assert_eq!(input.refusals(), expected);
     }
 }
