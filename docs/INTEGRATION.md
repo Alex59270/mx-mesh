@@ -529,6 +529,45 @@ L'hôte doit traiter `Action::Publish` et `Action::Retract` comme idempotentes. 
 jamais reçue : au premier recalcul après un redémarrage, ou, avec `state_cache_capacity` fixée,
 quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 × capacity`).
 
+### Relier un serveur TAK
+
+`mx-adapter-cot` est un `Adapter` prêt à l'emploi. Une démonstration joue la chaîne entière :
+serveur TAK 1, nœud A, mx, nœud B, serveur TAK 2, dans les deux sens, avec la provenance, les
+refus sur les temps et l'absence d'écho :
+
+```sh
+cargo test -p mx-adapter-cot --test demonstration
+```
+
+Elle tourne sans réseau externe : faux serveurs TLS sur `127.0.0.1`, certificats créés pendant le
+test, nœuds reliés en mémoire. Elle ne prouve rien d'un vrai serveur TAK ni d'un vrai lien radio.
+
+La **réception** est active dès que le client tourne. La **présentation**, que certains serveurs
+exigent avant d'envoyer quoi que ce soit, et la **publication** vers le serveur se règlent :
+
+```rust
+use mx_adapter_cot::{ConnectionId, CotAdapter, CotClient, CotClientConfig, CotLimits, EntityArea};
+
+let area = EntityArea::new("t1", "c42")?;
+let adapter = CotAdapter::new(area, unix_clock, CotLimits::default(), &store)?;
+let (input, output) = (adapter.input(), adapter.output()); // avant de le confier au nœud
+let config = CotClientConfig::new(
+    "tak.exemple:8089",
+    "tak.exemple",                // nom porté par le certificat du serveur
+    &authorities_pem,
+    None,                         // ou le certificat client, pour mTLS
+    ConnectionId::new("tak")?,    // désigne le serveur, le même sur tous ses nœuds
+)?
+.with_presentation("mx-poste-1")?
+.with_publication(output.clone())?; // exige la présentation
+let client = CotClient::start(config, input)?;
+```
+
+L'`adapter` se donne ensuite à `NodeBuilder` (§5) et le nœud se pilote comme au §7. Arrêtez le
+client avant `node.shutdown`, et passez chaque `Retract` à `output` (ci-dessus). La rustdoc du
+crate détaille le client, la réception et la publication ; les limites connues de la publication
+sont dans `docs/LIMITES.md` (« Publication vers TAK : doublons et position plus ancienne »).
+
 ## 7. Piloter le nœud
 
 **Mode A, votre boucle** :
