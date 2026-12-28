@@ -132,3 +132,111 @@ fn les_mutants_se_compilent_sans_informations_de_debogage() {
         assert!(launch.is_some_and(|at| export < at), "{script}");
     }
 }
+
+fn git(directory: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=essai", "-c", "user.email=essai@exemple.test"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(directory)
+        .status()
+        .expect("lancement de git");
+    assert!(status.success(), "git {args:?}");
+}
+
+/// `mutants-diff.sh` dans un dépôt d'essai dont le dernier commit change `changed`, avec un faux
+/// `cargo` : `mutants --list` y écrit `listed` puis sort avec `list_status`.
+fn diff_run(
+    name: &str,
+    changed: &str,
+    listed: &str,
+    list_status: u8,
+    shard: Option<&str>,
+) -> (bool, String, String) {
+    let root = std::env::temp_dir().join(format!("mx-mutants-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let fake = root.join("faux");
+    fs::create_dir_all(&fake).expect("dossier");
+    fs::create_dir_all(root.join("scripts")).expect("dossier");
+    let script = root.join("scripts/mutants-diff.sh");
+    fs::copy(repository().join("scripts/mutants-diff.sh"), script).expect("copie");
+    let cargo = format!(
+        "#!/usr/bin/env sh\n\
+         case \"$*\" in\n\
+         *mutated-packages*) echo mx-core ;;\n\
+         *--list*) printf '%s\\n' \"$*\" >>appels; printf '{listed}'; exit {list_status} ;;\n\
+         *) echo MUTATION ;;\n\
+         esac\n"
+    );
+    fs::write(fake.join("cargo"), cargo).expect("faux cargo");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(fake.join("cargo"), fs::Permissions::from_mode(0o755)).expect("droits");
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "scripts"]);
+    git(&root, &["commit", "-qm", "base"]);
+    git(&root, &["tag", "base"]);
+    fs::write(root.join(changed), "// essai\n").expect("changement");
+    git(&root, &["add", changed]);
+    git(&root, &["commit", "-qm", "changement"]);
+
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(fake).chain(std::env::split_paths(&path)))
+        .expect("PATH");
+    let output = Command::new("bash")
+        .args(["scripts/mutants-diff.sh", "base"])
+        .args(shard)
+        .env("PATH", path)
+        .current_dir(&root)
+        .output()
+        .expect("lancement de bash");
+    let calls = fs::read_to_string(root.join("appels")).unwrap_or_default();
+    fs::remove_dir_all(&root).expect("retrait");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8");
+    (output.status.success(), stdout, calls)
+}
+
+const NOTHING_TRIED: &str = "aucun mutant essayé alors que 1 fichier(s) Rust changent";
+const MUTANT: &str = "src/lib.rs:1:1: replace f with ()";
+
+#[test]
+fn a_rust_change_without_any_mutant_is_announced_as_a_warning() {
+    for (name, shard) in [("seul", None), ("premiere", Some("0/8"))] {
+        let (ok, stdout, calls) = diff_run(name, "a.rs", "", 0, shard);
+        assert!(ok, "{stdout}");
+        let warning = format!("::warning title=mutants::{NOTHING_TRIED}");
+        assert!(stdout.contains(&warning), "{shard:?} : {stdout}");
+        assert!(stdout.contains("MUTATION"), "{stdout}");
+        assert!(calls.contains("--in-diff"), "{calls}");
+        assert!(calls.contains("--package mx-core"), "{calls}");
+        assert!(!calls.contains("--shard"), "{calls}");
+    }
+}
+
+/// Une seule annotation pour les huit parts, mais chaque journal le dit.
+#[test]
+fn the_other_shards_say_it_without_a_second_warning() {
+    let (ok, stdout, _) = diff_run("autre", "a.rs", "", 0, Some("3/8"));
+    assert!(ok, "{stdout}");
+    assert!(stdout.contains(NOTHING_TRIED), "{stdout}");
+    assert!(!stdout.contains("::warning"), "{stdout}");
+}
+
+#[test]
+fn nothing_is_announced_when_a_mutant_exists_or_no_rust_file_changes() {
+    for (name, changed, listed) in [("mutant", "a.rs", MUTANT), ("sans-rust", "a.toml", "")] {
+        let (ok, stdout, _) = diff_run(name, changed, listed, 0, Some("0/8"));
+        assert!(ok, "{stdout}");
+        assert!(!stdout.contains("aucun mutant"), "{name} : {stdout}");
+        assert!(stdout.contains("MUTATION"), "{stdout}");
+    }
+}
+
+#[test]
+fn a_listing_that_fails_fails_the_job() {
+    let (ok, stdout, _) = diff_run("panne", "a.rs", "", 1, Some("0/8"));
+    assert!(!ok, "{stdout}");
+    assert!(!stdout.contains("MUTATION"), "{stdout}");
+}

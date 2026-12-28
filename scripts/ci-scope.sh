@@ -9,6 +9,9 @@
 # Une entrée vide donne rust=true, docs_only=false et zenoh=true : dans le doute, tout tourne.
 # Écrit aussi `taille=<bool>` : une crate liée dans le firmware de classe 0, ce qui le construit ou
 # la façon de le mesurer est touché (vrai aussi pour une entrée vide).
+# Écrit aussi `windows=<bool>` : la pull request doit passer sous Windows avant la fusion, car elle
+# touche du stockage, des fichiers ou du réseau, ou ce qui les compile et les vérifie (vrai aussi
+# pour une entrée vide).
 # Usage : git diff --name-only <base>...HEAD | sh scripts/ci-scope.sh
 set -eu
 
@@ -17,6 +20,7 @@ docs_only=true
 seen=false
 zenoh=false
 taille=false
+windows=false
 while IFS= read -r path || [ -n "$path" ]; do
     path=${path%"$(printf '\r')"}
     [ -n "$path" ] || continue
@@ -42,6 +46,16 @@ while IFS= read -r path || [ -n "$path" ]; do
             ;;
     esac
     case "$path" in
+        *.md | crates/mx-store-mem/* | crates/mx-transport-sim/*) ;;
+        crates/mx-store-*/* | crates/mx-transport-*/* | crates/mx-adapter-*/* | \
+            crates/matrix/* | crates/mx-node/* | crates/mx-sim/src/main.rs | \
+            crates/mx-sim/tests/cli.rs | tools/mx-console/* | xtask/* | \
+            Cargo.toml | Cargo.lock | rust-toolchain* | .cargo/* | .gitattributes | \
+            .github/workflows/ci.yml | scripts/*)
+            windows=true
+            ;;
+    esac
+    case "$path" in
         crates/mx-core/* | crates/mx-crdt/* | crates/mx-crypto/* | crates/mx-custody/* | \
             crates/mx-dag/* | crates/mx-engine/* | crates/mx-metrics/* | crates/mx-ports/* | \
             crates/mx-registry/* | crates/mx-sched/* | crates/mx-sync/*) taille=true ;;
@@ -57,5 +71,7 @@ if [ "$seen" = false ]; then
     docs_only=false
     zenoh=true
     taille=true
+    windows=true
 fi
-printf 'rust=%s\ndocs_only=%s\nzenoh=%s\ntaille=%s\n' "$rust" "$docs_only" "$zenoh" "$taille"
+printf 'rust=%s\ndocs_only=%s\nzenoh=%s\ntaille=%s\nwindows=%s\n' \
+    "$rust" "$docs_only" "$zenoh" "$taille" "$windows"

@@ -97,6 +97,105 @@ fn zenoh_job_scope_ignores_every_other_path() {
     }
 }
 
+fn windows_scope(paths: &[&str]) -> bool {
+    flag(&scope_output(&paths.join("\n")), "windows")
+}
+
+#[test]
+fn windows_scope_covers_storage_files_network_and_what_builds_or_checks_them() {
+    for path in [
+        "crates/mx-store-redb/src/files.rs",
+        "crates/mx-transport-udp/src/lib.rs",
+        "crates/mx-transport-zenoh/Cargo.toml",
+        "crates/mx-adapter-cot/tests/tls.rs",
+        "crates/mx-adapter-hydris/src/lib.rs",
+        "crates/matrix/src/config.rs",
+        "crates/mx-node/src/main.rs",
+        "crates/mx-sim/src/main.rs",
+        "crates/mx-sim/tests/cli.rs",
+        "tools/mx-console/src/lib.rs",
+        "tools/mx-console/web/page.js",
+        "xtask/src/guard_hook.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        ".gitattributes",
+        ".github/workflows/ci.yml",
+        "scripts/ci.sh",
+        "scripts/ci-scope.sh",
+        "scripts/attendre-ci.sh",
+    ] {
+        assert!(windows_scope(&[path]), "{path}");
+        assert!(windows_scope(&[path, "docs/PLAN.md"]), "{path} en premier");
+        assert!(windows_scope(&["docs/PLAN.md", path]), "{path} en dernier");
+    }
+}
+
+#[test]
+fn windows_scope_ignores_in_memory_crates_documents_and_the_rest() {
+    for path in [
+        "crates/mx-core/src/value.rs",
+        "crates/mx-engine/Cargo.toml",
+        "crates/mx-store-mem/src/lib.rs",
+        "crates/mx-transport-sim/src/lib.rs",
+        "crates/mx-sim/src/lib.rs",
+        "crates/matrix/README.md",
+        "tools/mx-console/README.md",
+        "tools/mesure-mcu/Cargo.lock",
+        "fuzz/Cargo.lock",
+        "docs/PLAN.md",
+        ".github/workflows/code-review.yml",
+    ] {
+        assert!(!windows_scope(&[path]), "{path}");
+    }
+}
+
+/// Un crate ajouté doit être rangé d'un côté ou de l'autre.
+#[test]
+fn every_crate_is_classified_for_windows() {
+    let concerned = [
+        "matrix",
+        "mx-adapter-cot",
+        "mx-adapter-hydris",
+        "mx-store-redb",
+        "mx-transport-zenoh",
+    ];
+    let elsewhere = [
+        "mx-core",
+        "mx-crdt",
+        "mx-crypto",
+        "mx-custody",
+        "mx-dag",
+        "mx-engine",
+        "mx-fec",
+        "mx-metrics",
+        "mx-ports",
+        "mx-registry",
+        "mx-sched",
+        "mx-sim",
+        "mx-store-mem",
+        "mx-sync",
+        "mx-transport-sim",
+    ];
+    let mut read = 0;
+    for entry in fs::read_dir(repository().join("crates")).expect("crates") {
+        let name = entry.expect("entrée").file_name();
+        let name = name.to_str().expect("UTF-8");
+        assert!(
+            concerned.contains(&name) || elsewhere.contains(&name),
+            "{name} : Windows avant la fusion ou non ?"
+        );
+        assert_eq!(
+            windows_scope(&[&format!("crates/{name}/src/lib.rs")]),
+            concerned.contains(&name),
+            "{name}"
+        );
+        read += 1;
+    }
+    assert_eq!(read, concerned.len() + elsewhere.len());
+}
+
 #[test]
 fn documentation_only_pull_request_skips_rust_and_full_check() {
     for paths in [
@@ -183,6 +282,7 @@ fn no_changed_file_is_the_safe_default() {
             "{text:?}"
         );
         assert!(text.lines().any(|line| line == "zenoh=true"), "{text:?}");
+        assert!(text.lines().any(|line| line == "windows=true"), "{text:?}");
     }
 }
 
@@ -279,12 +379,22 @@ fn ci_cancels_stale_pull_request_runs_but_never_a_push_to_main() {
     ));
 }
 
+const WINDOWS_MATRIX: &str = "os: ${{ fromJSON((github.event_name == 'push' || needs.scope.outputs.windows == 'true') && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}";
+
+/// `check` exclut `mx-transport-zenoh` : son job a sa propre jambe Windows.
 #[test]
-fn windows_check_runs_only_on_push() {
+fn windows_runs_on_push_and_on_concerned_pull_requests() {
     let text = read(".github/workflows/ci.yml");
-    assert!(text.contains(
-        "os: ${{ fromJSON(github.event_name == 'push' && '[\"ubuntu-latest\",\"windows-latest\"]' || '[\"ubuntu-latest\"]') }}"
+    assert!(has_line(
+        &job(&text, "scope"),
+        "windows: ${{ steps.scope.outputs.windows }}"
     ));
+    for name in ["check", "zenoh-check"] {
+        let body = job(&text, name);
+        assert!(has_line(&body, WINDOWS_MATRIX), "{name}");
+        assert!(has_line(&body, "runs-on: ${{ matrix.os }}"), "{name}");
+        assert!(has_line(&body, "shell: bash"), "{name}");
+    }
 }
 
 #[test]
