@@ -281,6 +281,28 @@ fn a_third_party_beside_a_switched_off_neighbor_costs_a_bounded_number_of_reques
     }
 }
 
+/// Ce que comptent les premières heures en silence de D-228, sur la graine 0. Sans trame de
+/// données, les deux nœuds doutent au même instant : leurs demandes se croisent, et douze doutes
+/// ne font que six sessions de lien. Sur le lien rapide, chacune coûte 477 o aux deux nœuds
+/// ensemble (33 × 2 + 193 × 2 + 25). Sur le lien `LoRa`, l'aller-retour, 600 à 1 000 ms, dépasse le
+/// premier renvoi, 500 ms : des messages de poignée de main partent deux fois.
+#[test]
+fn silent_nodes_doubt_together_and_a_slow_round_trip_adds_resends() {
+    for ((_, link), bytes) in LINKS.into_iter().zip([[1_506, 1_356], [2_987, 4_835]]) {
+        let case = Case {
+            link,
+            percent: 0,
+            traffic: TRAFFIC[0].1,
+            absent: None,
+            kept: default_kept(),
+            hours: 1,
+        };
+        let tally = measure(case, 0);
+        assert_eq!((tally.doubts, tally.sessions), (12, 6), "{tally:?}");
+        assert_eq!(tally.bytes, bytes, "{tally:?}");
+    }
+}
+
 /// Valeurs d'un nœud ou d'un essai, triées : la médiane (rang du milieu, le plus haut) et le
 /// maximum.
 fn median_and_most(mut values: Vec<u64>) -> (u64, u64) {
