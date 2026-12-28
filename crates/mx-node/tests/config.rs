@@ -526,3 +526,28 @@ fn a_node_given_the_identity_of_its_neighbor_is_refused() {
     let refused = Config::from_file(essai.join("a/node.toml")).expect_err("refus");
     assert_eq!(refused, ConfigError::Link(LinkSettingError::SelfNeighbor));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_configuration_or_rights_file_that_others_can_modify_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _) = node_a();
+    let file = dir.join("node.toml");
+    for name in ["node.toml", "rights.toml"] {
+        let path = dir.join(name);
+        let chmod = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("mode");
+        };
+        // Le groupe seul, les autres seuls, les deux.
+        for mode in [0o664, 0o646, 0o666] {
+            chmod(mode);
+            let refused = Config::from_file(&file).expect_err("refus").to_string();
+            assert!(
+                refused.contains("chmod go-w") && refused.contains(name),
+                "{refused}"
+            );
+        }
+        chmod(0o644);
+        Config::from_file(&file).expect("lisible par d'autres");
+    }
+}
