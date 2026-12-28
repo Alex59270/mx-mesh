@@ -448,6 +448,44 @@ fn an_object_of_a_revoked_author_is_not_sent_to_a_new_nor_to_a_reconnected_clien
     assert_eq!(late.end(), [sent("w", 0)]);
 }
 
+/// Un intrus écrit par le second nœud couvre l'objet du premier.
+#[test]
+fn an_object_covered_by_an_intruder_is_still_sent_even_once_its_author_is_revoked() {
+    let authority = Authority::new();
+    let mut mesh = Mesh::new(3);
+    let node = &mesh.nodes[0];
+    let mut link = Link::new(&authority, "tak-1", node.input.clone(), node.output.clone());
+    mesh.nodes[1]
+        .input
+        .offer(observation("u", 0))
+        .expect("file");
+    mesh.run(20);
+    link.published(1);
+    let intruder = observation("intrus", 0).encode().expect("contenu");
+    let hlc = Hlc::from_raw(mesh.now.get() << 16);
+    let intrusion = sealed(&signer(seed(2)), name("u"), hlc, Priority::Flash, intruder);
+    let mut journal = mesh.nodes[2].journal.clone();
+    journal.insert(intrusion).expect("insertion");
+    mesh.restart(2, journal);
+    mesh.run(100);
+    let (author, _) = mesh.nodes[0].journal.present("u").expect("intrus");
+    assert_eq!(author, node_of(seed(2)));
+    link.reconnect(|| {});
+    link.published(2);
+    let (entity, payload) =
+        mx_registry::revocation("t1", &signer(seed(1)).public_key(), Hlc::from_raw(0))
+            .expect("révocation");
+    let hlc = Hlc::from_raw(mesh.now.get() << 16);
+    let revocation = sealed(&admin(), entity, hlc, Priority::Flash, payload);
+    let mut journal = mesh.nodes[2].journal.clone();
+    journal.insert(revocation).expect("insertion");
+    mesh.restart(2, journal);
+    assert_eq!(mesh.run_retracting(100, 0), []);
+    link.reconnect(|| {});
+    link.published(3);
+    assert_eq!(link.end(), [sent("u", 0)]);
+}
+
 /// Au retour d'une partition, le nœud qui publie reçoit la révocation de l'auteur de l'objet et
 /// sa nouvelle valeur dans le même pas.
 #[test]
@@ -643,7 +681,14 @@ fn read_some(session: &mut Session, clear: &mut Vec<u8>) {
         Ok(_) => {
             session.tls.process_new_packets().expect("TLS");
         }
-        Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+        // Le délai de lecture expiré est `WouldBlock` sous Unix, `TimedOut` sous Windows.
+        Err(error) => assert!(
+            matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ),
+            "{error}"
+        ),
     }
     let _ = session.tls.reader().read_to_end(clear);
 }

@@ -526,8 +526,15 @@ Les notifications de `NodeError::Storage` et de `node.shutdown` se traitent de m
 serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas de suppression.
 
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
-aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
+d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
+le serveur jusqu'à son `stale`.
+
+**Contenu à l'UID d'un autre objet** : publié sous un nom que son UID ne donne pas, il est ignoré,
+et la dernière valeur valide reste à publier. Limite acceptée pour le MVP (utilisateur,
+2026-12-28) : si l'auteur de cette valeur est ensuite révoqué, ou perd son droit d'écriture, tant
+que ce contenu couvre le nom, aucun `Retract` ne vient, et l'objet est encore envoyé jusqu'à son
+`stale`.
 
 L'hôte doit traiter `Action::Publish` et `Action::Retract` comme idempotentes. Un recalcul
 (révocation, retrait ACL) peut republier une valeur inchangée, ou retirer une entité que l'hôte n'a

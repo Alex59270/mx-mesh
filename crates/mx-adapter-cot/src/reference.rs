@@ -29,6 +29,8 @@ pub(crate) enum Followed {
     NotCot,
     /// L'entité n'est pas de l'espace.
     OutsideArea,
+    /// L'UID du contenu donne un autre nom que celui de l'entité.
+    OtherUid,
     /// Expirée, pour une entité nouvelle quand la borne est atteinte.
     Expired,
     /// Non expirée, laissée de côté faute de place.
@@ -81,9 +83,10 @@ impl References {
             .map(|(name, _)| name)
     }
 
-    /// `content` devient la référence de `entity`. Un contenu illisible, ou d'une entité hors de
-    /// l'espace, ne change rien. Une entité nouvelle, quand la borne est atteinte, prend la place
-    /// d'une référence expirée, sauf si `content` est lui-même expiré.
+    /// `content` devient la référence de `entity`. Un contenu illisible, d'une entité hors de
+    /// l'espace, ou dont l'UID ne donne pas le nom de l'entité ne change rien. Une entité
+    /// nouvelle, quand la borne est atteinte, prend la place d'une référence expirée, sauf si
+    /// `content` est lui-même expiré.
     pub(crate) fn follow(
         &mut self,
         entity: &EntityName,
@@ -93,11 +96,14 @@ impl References {
         let Ok(observation) = CotObservation::decode(content) else {
             return Followed::NotCot;
         };
-        let ours = self
+        let Some(named) = self
             .entity(&observation.uid)
-            .is_some_and(|model| parent(&model) == parent(entity));
-        if !ours {
+            .filter(|named| parent(named) == parent(entity))
+        else {
             return Followed::OutsideArea;
+        };
+        if named != *entity {
+            return Followed::OtherUid;
         }
         let mut freed = None;
         if !self.entries.contains_key(entity) && self.is_full() {
@@ -146,6 +152,16 @@ impl References {
             }
             after = Some(last);
         }
+    }
+}
+
+#[cfg(test)]
+impl References {
+    /// Met `uid` sous `entity` sans passer par [`References::follow`] : deux UID de même nom ne
+    /// se fabriquent pas.
+    pub(crate) fn plant(&mut self, entity: EntityName, uid: Uid, time: UnixMillis) {
+        let stale = UnixMillis(u64::MAX);
+        self.entries.insert(entity, Reference { uid, time, stale });
     }
 }
 

@@ -381,6 +381,10 @@ fn run<L: Link>(
         status.failures = status.failures.saturating_add(1);
         status.last_failure = Some(failure);
         drop(status);
+        // Un serveur calme n'envoie rien : le silence seul ne justifie pas d'espacer les essais.
+        if failure == ClientFailure::Silent {
+            backoff.reset();
+        }
         wait(shared, timer, backoff.delay());
     }
 }

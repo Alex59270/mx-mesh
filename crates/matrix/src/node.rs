@@ -102,8 +102,9 @@ impl Notices {
     }
 
     /// `entity` a de nouveau une valeur : ses `Retract` en attente sont caducs. Rend le nombre
-    /// d'avis examinés : ces `Retract` seulement, quel que soit le nombre d'avis en attente.
-    fn published(&mut self, entity: &EntityName) -> usize {
+    /// d'avis examinés, ces `Retract` seulement. Il ne sert qu'au test, qui vérifie par lui que
+    /// le coût ne dépend pas du nombre d'avis en attente.
+    fn cancel_retracts(&mut self, entity: &EntityName) -> usize {
         let places = self.retracts.remove(entity).unwrap_or_default();
         for &at in &places {
             if let Some(slot) = self.held.get_mut(at) {
@@ -251,9 +252,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// les avis sont gardés, le rend caduc et il n'est pas rendu. Il en va de même pour
     /// [`shutdown`](Self::shutdown) et pour les avis de [`NodeError::Storage`].
     ///
-    /// Rend ce que ni l'un ni l'autre ne peut porter. `Ok` ne dit pas que les trames sont
-    /// arrivées, ni que les écritures sont faites : voir [`Notice`]. Une opération reçue que le
-    /// moteur refuse n'est pas signalée.
+    /// Rend ce que ni l'adaptateur ni le transport ne peut porter. `Ok` ne dit pas que les trames
+    /// sont arrivées, ni que les écritures sont faites : voir [`Notice`]. Une opération reçue que
+    /// le moteur refuse n'est pas signalée.
     ///
     /// # Errors
     ///
@@ -567,7 +568,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                     }
                 }
                 Action::Publish(update) => {
-                    self.notices.published(&update.entity);
+                    self.notices.cancel_retracts(&update.entity);
                     self.adapter.publish(update);
                 }
                 other => self.notices.push(Notice::Action(other)),
@@ -594,11 +595,15 @@ mod tests {
         notices.push(Notice::Action(Action::Retract(name(0))));
         let examined: usize = (0..2_000)
             .chain(0..2_000)
-            .map(|n| notices.published(&name(n)))
+            .map(|n| notices.cancel_retracts(&name(n)))
             .sum();
         assert_eq!(examined, 1_001);
         assert_eq!(notices.take(), vec![other; 1_000]);
-        assert_eq!(notices.published(&name(0)), 0, "rien ne reste après remise");
+        assert_eq!(
+            notices.cancel_retracts(&name(0)),
+            0,
+            "rien ne reste après remise"
+        );
         assert_eq!(notices.take(), []);
     }
 

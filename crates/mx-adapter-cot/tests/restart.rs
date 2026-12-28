@@ -6,11 +6,12 @@ use std::num::NonZeroUsize;
 mod common;
 
 use common::*;
-use matrix::mx_core::{Hlc, Millis, NodeId, OpId, Priority, UnixMillis, VerifiedOp};
-use matrix::ports::{Frame, LocalWrite, Store};
+use matrix::mx_core::{EntityName, Hlc, Millis, NodeId, OpId, Priority, UnixMillis, VerifiedOp};
+use matrix::ports::{Adapter, Frame, Inserted, LocalWrite, Store, StoreError, SyncKey};
 use matrix::{EngineError, HostTime, Notice};
 use mx_adapter_cot::{
-    ConnectionId, CotLimits, CotObservation, CotType, Latitude, Longitude, Refusals, Uid,
+    ConnectionId, CotAdapter, CotLimits, CotObservation, CotType, EntityArea, Latitude, Longitude,
+    Refusals, Uid,
 };
 
 const MINUTES_10: u64 = 600_000;
@@ -336,6 +337,116 @@ fn the_journal_is_read_back_past_its_first_page_of_256_keys() {
         let last = format!("u{}", count - 1);
         assert!(!cot.accept(&event(&last, START)), "{count}");
         assert_eq!(cot.input.refusals().not_newer, 1);
+    }
+}
+
+/// Contenu à l'UID `intrus`, daté de la fin des temps.
+fn intrusion() -> Vec<u8> {
+    content("intrus", u64::MAX)
+}
+
+#[test]
+fn a_neighbor_gets_the_real_object_back_after_an_intruder() {
+    let journal = Journal::default();
+    let (wire, peer_wire) = wires();
+    let mut setup = Setup::new(&journal);
+    setup.wire = wire;
+    let mut cot = setup.start();
+    let kept = Journal::default();
+    let mut peer = peer(kept.clone(), peer_wire);
+    exchange(&mut cot, &mut peer);
+    peer.writer.0.borrow_mut().push_back(LocalWrite {
+        entity: name("a"),
+        priority: Priority::Flash,
+        payload: intrusion(),
+    });
+    exchange(&mut cot, &mut peer);
+    assert_eq!(journal.time("a"), Some(u64::MAX));
+    let real = event("a", cot.now.get());
+    assert!(cot.accept(&real));
+    exchange(&mut cot, &mut peer);
+    assert_eq!(kept.present("a"), Some((node_of(COT), real)));
+    assert_eq!(cot.input.refusals().other_uid, 1);
+}
+
+/// Le journal ne garde que la dernière `obs` d'une entité : l'intrus rangé avant la référence
+/// valide en a disparu.
+#[test]
+fn after_a_restart_an_intruder_stored_before_the_valid_reference_is_gone() {
+    let journal = Journal::holding([
+        held(PEER, "a", 0, intrusion()),
+        held(COT, "a", 1, content("a", START)),
+    ]);
+    let mut setup = Setup::new(&journal);
+    setup.at = 1_000;
+    let mut cot = setup.start();
+    assert_eq!(cot.input.refusals().other_uid, 0);
+    refuses_up_to_and_accepts_after(&mut cot, START);
+}
+
+/// Rangé après, il a chassé la référence valide du journal : elle ne revient pas.
+#[test]
+fn after_a_restart_an_intruder_stored_after_the_valid_reference_leaves_no_reference() {
+    let journal = Journal::holding([
+        held(COT, "a", 0, content("a", START)),
+        held(PEER, "a", 1, intrusion()),
+    ]);
+    let mut setup = Setup::new(&journal);
+    setup.at = 1_000;
+    let mut cot = setup.start();
+    assert_eq!(cot.input.refusals().other_uid, 1);
+    assert!(cot.accept(&event("a", START - 500)));
+    assert_eq!(journal.time("a"), Some(START - 500));
+}
+
+/// Journal qui garde aussi les `obs` supplantées, rendues dans l'ordre donné.
+struct KeepsAll(Vec<VerifiedOp>);
+
+impl Store for KeepsAll {
+    fn insert(&mut self, _op: VerifiedOp) -> Result<Inserted, StoreError> {
+        Err(StoreError::Corrupted)
+    }
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        Ok(self.0.iter().find(|op| op.id() == *id).cloned())
+    }
+    fn heads(&self, _entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        Err(StoreError::Corrupted)
+    }
+    fn latest_obs(&self, _entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        Err(StoreError::Corrupted)
+    }
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        Err(StoreError::Corrupted)
+    }
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        let keys = self.0.iter().map(|op| SyncKey {
+            hlc: op.op().hlc(),
+            id: op.id(),
+        });
+        Ok(keys
+            .filter(|key| after.is_none_or(|after| key.hlc > after.hlc))
+            .take(limit)
+            .collect())
+    }
+}
+
+#[test]
+fn a_journal_that_still_holds_the_valid_observation_keeps_it_the_reference() {
+    // L'intrus avant, puis après, la référence valide.
+    for (first, second) in [
+        (intrusion(), content("a", START)),
+        (content("a", START), intrusion()),
+    ] {
+        let journal = KeepsAll(vec![held(PEER, "a", 0, first), held(PEER, "a", 1, second)]);
+        let clock = || UnixMillis(START);
+        let area = EntityArea::new("t1", "c42").expect("espace");
+        let mut adapter =
+            CotAdapter::new(area, clock, CotLimits::default(), &journal).expect("adaptateur");
+        let input = adapter.input();
+        input.offer(event("a", START)).expect("file");
+        assert_eq!(adapter.poll_write(), None);
+        assert_eq!(input.refusals().not_newer, 1);
+        assert_eq!(input.refusals().other_uid, 1);
     }
 }
 
