@@ -5097,6 +5097,10 @@ Graine par graine, S2 (deux formes) va de −24 % à +22 %.
 | pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 308 | +120 |
 | pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
 
+Les chiffres **simulés** de D-241 et de L-27 sur la file d'envoi d'un lien sans crédit et sur
+l'attente d'une demande de parents viennent de sondes non publiées : aucune commande du dépôt ne
+les rejoue.
+
 **Corrections de relecture** (avant `251b7d5`, après `8db2d76`, mêmes commandes, arbres extraits à
 des chemins de même longueur) : Flash du moteur 422 072 → 422 308 o (+236 ; la base diffère de
 424 o de la ligne ci-dessus, mesurée à un autre chemin), pic de pile `12×20` 21 428 → 21 420 o,
