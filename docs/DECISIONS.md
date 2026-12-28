@@ -4665,9 +4665,12 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     sinon un écart qui se referme attendrait jusqu'à une heure entre deux sessions ;
   - **doublons** : une opération déjà en file d'un lien n'y est pas remise, ni une réponse (de
     réconciliation ou de nom) ou une demande de parents de mêmes octets ; la priorité est relevée
-    si la nouvelle est plus haute, jamais abaissée. Limite : un voisin qui change de numéro de
-    session à chaque message, ou qui annonce d'autres identifiants, fait toujours grossir la file
-    d'un lien sans crédit ; une vraie limite de taille est reportée après le MVP ;
+    si la nouvelle est plus haute, jamais abaissée. Limite : des réponses ou des demandes qui
+    diffèrent les unes des autres s'accumulent toujours dans la file d'un lien sans crédit ;
+  - **limite acceptée pour le MVP** (choix de l'utilisateur, 2026-12-28, #488) : un voisin fautif
+    ou hostile qui annonce chaque fois des identifiants différents, pendant que notre lien ne peut
+    plus émettre, fait grossir la file (L-27 ; chiffres simulés). Une vraie limite de taille est
+    prévue après le MVP ; aucun seuil nouveau d'ici là ;
 - **Constantes** (mesurées, `mx-sim`, 12 graines, médiane de `t_converge` et octets émis ; référence
   S1 348 s et 193 387 o, S2 410 s et 451 388 o) : crête par fenêtre et par lien, sans plafond : S1
   10 opérations et 1 460 o (7 trames de 200 o), S2 51 opérations et 7 484 o (37 trames), deux nœuds

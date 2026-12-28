@@ -176,6 +176,7 @@ rustflags = [
 | `sync_messages_per_tick` | 16 | 4 |
 | `sync_frames_per_tick` | 64 | 16 |
 | `sync_requests_per_tick` | 64 | 16 |
+| `sync_refill` | 100 ms | 100 ms |
 | `routine_flush_delay` | 100 ms | 100 ms |
 | `link_credit_frames` | `Some(4)` | `Some(4)` |
 
@@ -279,15 +280,21 @@ rustflags = [
   octets × 8 / débit) : à 1 kbit/s et 1 024 o, soit 8 s, le rattrapage échoue avec 1 ou 2 s
   (`docs/LIMITES.md` L-25). Règle prudente, tirée d'essais jetables de `mx-sim`
   à 3 graines, non publiés.
-  `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
-  deux `Tick` : l'excédent attend dans une file du même nombre de messages par lien, que
-  `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de
+  Le travail qu'un voisin demande est borné par unité de temps, lien par lien, par trois seaux
+  qui se remplissent chacun en entier en `sync_refill` (100 ms par défaut, temps monotone).
+  `sync_messages_per_tick` est la rafale des travaux, messages de réconciliation et demandes de
+  parents : sans jeton, un travail attend dans une file du même nombre de places par lien, et
+  `next_deadline` annonce l'instant où il pourra être fait (file pleine, il est écarté). Des
+  demandes de parents en attente sont regroupées, jusqu'à 8 références par demande.
+  Une requête de
   session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
   `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
-  `sync_frames_per_tick` (trames du budget du lien, en octets de corps, par classe de priorité) et
-  `sync_requests_per_tick` (identifiants) bornent, par lien et par fenêtre de `Tick`, les opérations
-  que la réconciliation met en file d'envoi et les identifiants qu'elle demande ; le reste attend la
-  réconciliation suivante, dont la période revient à `sync_period` (D-191, D-192). Un message qui
+  `sync_frames_per_tick` (trames du budget du lien, en octets de corps d'opération) est la rafale
+  du seau d'octets. Un message part en entier et le seau peut finir endetté : le message de
+  réconciliation suivant du lien, et les demandes de parents arrivées après lui, attendent que la
+  dette soit payée et qu'une trame tienne de nouveau. `sync_requests_per_tick` est la rafale des
+  identifiants demandés ; le reste attend la réconciliation suivante, dont la période revient à
+  `sync_period` (D-191, D-192, D-202). Un message qui
   rend à envoyer au moins une fenêtre d'opérations (`mx_sync::send_window`) fait mettre sa requête
   suivante derrière elles. `RangeReconciler` borne ses sessions par pair, et numérote chaque
   étape : la réponse d'une étape franchie est ignorée (D-192).
@@ -345,9 +352,14 @@ et revient au premier quand tous les autres ont échoué ; sans autre voisin ouv
 sur le premier. Les demandes de parents et leurs réponses passent par l'ordonnanceur du lien.
 La file des réponses est bornée par lien (`parents_answer_capacity`) : quand elle est pleine,
 l'excédent est écarté et compté par `Engine::answers_dropped`. Pour un même lien, les réponses
-émises sont plafonnées à un budget de trame par `Tick` ; les réponses en excès attendent le
-`Tick` suivant, que `next_deadline` annonce comme immédiat, et les autres liens restent servis
-(L-13).
+émises sont plafonnées à un budget de trame par `Tick` (un `LinkReady` qui rend du crédit rouvre
+cette part) ; les réponses en excès attendent le `Tick` suivant, que `next_deadline` annonce comme
+immédiat, et les autres liens restent servis (L-13). Sur un lien sans crédit, les réponses
+`Routine` restent dans cette file bornée et n'y sont pas versées à l'ordonnanceur ; les urgentes y
+passent, et `next_deadline` n'annonce rien pour ce qui ne peut pas sortir. La file d'envoi d'un
+lien n'a pas de capacité : une opération, une réponse ou une demande de mêmes octets n'y entre
+qu'une fois, mais des demandes ou des réponses de réconciliation différentes les unes des autres
+s'y accumulent tant que le crédit ne revient pas (L-27).
 
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus

@@ -2606,7 +2606,7 @@ fn two_messages_a_second() -> EngineConfig {
     config
 }
 
-/// Un pair répète `frame` toutes les 10 ms pendant une minute, face à un hôte qui envoie un
+/// Un pair répète `frame` sans relâche pendant une minute, face à un hôte qui envoie un
 /// `Tick` dès que `next_deadline` est atteinte et rend aussitôt le crédit. Rend ce que le nœud a
 /// émis.
 fn repeat_for_a_minute<R: Reconciler>(engine: &mut Node<R>, frame: &Frame) -> Vec<Frame> {

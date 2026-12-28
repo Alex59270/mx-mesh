@@ -5072,3 +5072,37 @@ seconde) : 70 voisins à 50 ms, 40 par seconde, 349 ms et le retard grandit ; 25
 grandir quand ils sont tirés au hasard. Au-delà de la part d'avance (`256 / d` par pas) : 25
 déclarés dont un seul parle, à 50 ms, le retard grandit dès 210 trames par seconde (essai de la
 relecture).
+
+## Réconciliation bornée par unité de temps (#488, 2026-12-28)
+
+Avant : `6057b46` (`main`) ; après : `7d44726`. Même machine.
+
+**Rattrapage d'un écart de 2 000 opérations** (`mx-sim`, **temps simulé**, médiane des graines en
+secondes, formes `obs` / `state-10`) :
+
+| profil (graines) | avant | après |
+|---|---:|---:|
+| S1, 1 kbit/s, 200 o (5) | 4 507 / 5 527 | 4 510 / 5 038 |
+| S2, 9,6 kbit/s, pertes en rafales, 200 o (12) | 7 209 / 7 567 | 7 453 / 7 011 |
+| IP 10 Mbit/s, 200 o (5) | 10 / 10 | 10 / 10 |
+| IP 10 Mbit/s, 1 200 o (5) | 66 / 66 | 36 / 36 |
+
+Critère (au plus 10 % plus lent sur S1 et S2, en médiane) : tenu, au pire +3,4 % (S2, `obs`).
+Graine par graine, S2 (deux formes) va de −24 % à +22 %.
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 418 056 | 421 648 | +3 592 |
+| pic de pile, `12×20` (o, plafond 24 Ko) | 21 028 | 21 428 | +400 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 308 | +120 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+```sh
+# Rattrapage : à la base, l'exemple est copié dans un arbre extrait du commit.
+cargo run --release -p mx-sim --example mesures_ecart
+# Flash : dans deux arbres extraits aux deux commits, à des chemins de même longueur.
+sh scripts/mesure-taille-classe0.sh
+# Pile, pour chacun des deux commits :
+MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
+```

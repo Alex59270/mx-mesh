@@ -131,9 +131,15 @@ que mx fait, ce qui est reporté.
   `mx-ports::Store` (clôt L-15) ; **#289** : demandes et réponses `ParentsRequest` par
   `mx-sched`, file de réponses bornée par lien (capacité configurable, excédent écarté et
   compté) et budget de trame par lien et par `Tick` (L-13) ; **#487** : seau de vérifications en
-  temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert.
-- **Reporté.** Néant pour L-13 : file bornée et budget livrés par #289.
-- **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289.
+  temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert ; **#488** :
+  travail de réconciliation d'un lien borné par unité de temps (messages, demandes de parents,
+  octets d'opérations, identifiants ; D-202), et pas de doublon dans la file d'envoi.
+- **Reporté.** La file d'envoi d'un lien n'a pas de capacité : sur un lien sans crédit, les
+  demandes de parents et les réponses de réconciliation différentes les unes des autres s'y
+  accumulent sans borne, de quoi épuiser la mémoire d'un nœud de classe 0 (L-27). Accepté pour le
+  MVP (utilisateur, 2026-12-28) ; une vraie limite de taille est prévue après.
+- **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289 ; mémoire de la file d'envoi :
+  bornée en partie seulement (L-27).
 
 ## M-9 : blocage de la cellule d'administration `_mx` et révocation hors budget (L-14 ; D-129)
 

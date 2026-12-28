@@ -352,8 +352,10 @@ pub struct EngineConfig {
     /// Rafale des travaux de réconciliation d'un lien : messages reçus et demandes de parents.
     /// Elle se remplit en entier en `sync_refill`, en temps monotone. Un travail sans jeton attend,
     /// dans une file de ce même nombre de travaux par lien, et [`Engine::next_deadline`] annonce
-    /// l'instant où il pourra être fait. Un travail reçu file pleine est écarté, sans réponse ni
-    /// compteur. La file et les seaux du lien sont oubliés à sa fermeture et à sa réouverture.
+    /// l'instant où il pourra être fait. Une demande de parents rejoint d'abord les demandes en
+    /// attente qui ont de la place ; ce qui ne tient pas dans la file pleine est écarté, sans
+    /// réponse ni compteur. La file et les seaux du lien sont oubliés à sa fermeture et à sa
+    /// réouverture.
     pub sync_messages_per_tick: NonZeroUsize,
     /// Rafale du seau d'octets d'un lien : ce nombre de trames de son budget, en octets de corps
     /// d'opération que la réconciliation met en file d'envoi ; elle se remplit en entier en

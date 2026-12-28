@@ -426,7 +426,7 @@ la tranche 3 ; la forme visée est :
 | Événement (entrée) | Action (sortie) |
 |---|---|
 | `LocalWrite(write, now)` | `Publish(update)` ; mise en file dans le `Scheduler` du lien |
-| `FrameReceived { from, frame, now }` | `Publish(update)` |
+| `FrameReceived { from, frame, now }` | `Publish(update)` ; `Send { to, frame }` (relais, réponses) |
 | `Tick(now)` | `Send { to, frame }` |
 | `LinkUp(peer)`, `LinkDown(peer)` | `Send` de l'empreinte du registre au `LinkUp` ; le trafic attend l'empreinte du voisin |
 
