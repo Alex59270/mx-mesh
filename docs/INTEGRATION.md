@@ -519,8 +519,10 @@ d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'obj
 le serveur jusqu'à son `stale`.
 
 **Contenu à l'UID d'un autre objet** : publié sous un nom que son UID ne donne pas, il est ignoré,
-et la dernière valeur valide reste à publier. Si son auteur est ensuite révoqué, ou perd son droit
-d'écriture, tant que ce contenu couvre le nom, aucun `Retract` ne vient.
+et la dernière valeur valide reste à publier. Limite acceptée pour le MVP (utilisateur,
+2026-12-28) : si l'auteur de cette valeur est ensuite révoqué, ou perd son droit d'écriture, tant
+que ce contenu couvre le nom, aucun `Retract` ne vient, et l'objet est encore envoyé jusqu'à son
+`stale`.
 
 L'hôte doit traiter `Action::Publish` et `Action::Retract` comme idempotentes. Un recalcul
 (révocation, retrait ACL) peut republier une valeur inchangée, ou retirer une entité que l'hôte n'a

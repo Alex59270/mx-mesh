@@ -219,5 +219,6 @@ que mx fait, ce qui est reporté.
   d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir
   vers le serveur jusqu'à son `stale`.
 - **Contenu à l'UID d'un autre objet.** Il est ignoré, et la dernière valeur valide reste à
-  publier. Elle reste même si son auteur est ensuite révoqué tant que ce contenu couvre le nom :
-  aucun `Retract` ne vient.
+  publier. Limite acceptée pour le MVP (utilisateur, 2026-12-28) : si son auteur est ensuite
+  révoqué, ou perd son droit d'écriture, tant que ce contenu couvre le nom, aucun `Retract` ne
+  vient, et l'objet est encore envoyé jusqu'à son `stale`.
