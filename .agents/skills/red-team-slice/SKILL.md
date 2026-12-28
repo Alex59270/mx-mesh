@@ -26,7 +26,7 @@ Lire en parallèle :
 - les décisions `D-NNN` concernées dans `docs/DECISIONS.md` ;
 - les limites `L-NN` dans `docs/LIMITES.md` ;
 - les chiffres publiés dans `docs/RESULTATS.md` (**vérifier le commit mesuré vs `HEAD`** pour détecter les chiffres périmés ou régressions silencieuses) ;
-- les contraintes terrain et attentes du projet (`docs/ARCHITECTURE.md` §1–2, `docs/PLAN.md`, entretiens `docs/recherche/p19-kit-*/`).
+- les contraintes terrain et attentes du projet (`docs/ARCHITECTURE.md` §1–2, `docs/PLAN.md`, entretiens P19, fiches hors du dépôt ; kit `docs/recherche/p19-kit-*/`).
 
 Formuler **4 à 6 critiques franches** confrontant les décisions prises, les chiffres réels et les besoins terrain (inclure les décisions anciennes qui ne sont pas des sciences infuses).
 
