@@ -105,7 +105,8 @@ réception.
 « attente » entre deux essais. Hors de « connecté », « dernière fin » dit pourquoi l'essai ou la
 connexion précédente a pris fin ; `check` ne le voit pas, puisqu'il ne connecte rien. Un serveur
 calme est coupé au bout de 5 minutes de silence puis repris : ce n'est pas une panne. « refusés »
-compte ce que le nœud n'a pas pris du serveur, « non publiés » ce qu'il ne lui envoie pas, par
+compte ce que le nœud n'a pas pris du serveur (« autre UID » y compte aussi des publications du
+nœud ou des relectures du journal), « non publiés » ce qu'il ne lui envoie pas, par
 motif. « illisibles » (événement hors de la forme ou des bornes CoT, une latitude de 999 par
 exemple) laisse la connexion ouverte ; « service TAK » (messages `t-x-…`), « pas plus récents » et
 « venus de ce serveur » sont ordinaires. La ligne « refus d'objets neufs » dit que la borne de
