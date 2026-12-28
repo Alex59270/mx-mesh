@@ -492,6 +492,32 @@ Une révocation à horizon retire aussi ce qui a déjà été reçu : la valeur 
 disparaître (D-138). Le moteur le signale par `Action::Retract(entité)` ; le trait `Adapter` n'a pas
 encore de méthode correspondante (port gelé, D-051), l'appelant de `Engine::handle` traite l'action.
 
+Avec `matrix::Node`, l'hôte reçoit l'action dans les avis de `step`, et ne reçoit un `Retract` que
+si l'entité est encore sans valeur à la fin du pas : une publication du même nom rend caduc le
+`Retract` pas encore rendu, y compris celui qu'un pas en erreur a gardé. `shutdown` et les avis de
+`NodeError::Storage` suivent la même règle.
+
+Un hôte qui publie vers TAK avec `mx-adapter-cot` **doit** passer chaque retrait à la sortie de
+l'adaptateur, sans quoi l'objet retiré est renvoyé à chaque connexion jusqu'à son `stale` :
+
+```rust
+let output = adapter.output(); // avant de confier l'adaptateur au nœud
+// …
+for notice in node.step(clock())? {
+    if let Notice::Action(Action::Retract(name)) = &notice {
+        output.retract(name);
+    }
+    handle(notice);
+}
+```
+
+Les notifications de `NodeError::Storage` et de `node.shutdown` se traitent de même. Ce que le
+serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas de suppression.
+
+**Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
+#591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
+aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+
 L'hôte doit traiter `Action::Publish` et `Action::Retract` comme idempotentes. Un recalcul
 (révocation, retrait ACL) peut republier une valeur inchangée, ou retirer une entité que l'hôte n'a
 jamais reçue : au premier recalcul après un redémarrage, ou, avec `state_cache_capacity` fixée,

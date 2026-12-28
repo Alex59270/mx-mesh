@@ -9,4 +9,5 @@ mod node;
 mod pas;
 mod rafale;
 mod restart;
+mod retrait;
 mod shutdown;

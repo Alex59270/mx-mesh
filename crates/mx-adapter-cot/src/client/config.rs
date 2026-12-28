@@ -9,7 +9,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 
 use super::presentation::Presentation;
-use crate::ConnectionId;
+use crate::{ConnectionId, CotOutput};
 
 /// Délai de silence par défaut.
 const SILENCE: Duration = Duration::from_secs(5 * 60);
@@ -50,6 +50,8 @@ pub enum ConfigError {
     ZeroSilenceLimit,
     #[error("nom de présentation vide, blanc, de plus de 64 octets ou avec un caractère interdit")]
     PresentationName,
+    #[error("publication sans présentation au serveur")]
+    PublicationWithoutPresentation,
     #[error("le fournisseur cryptographique n'offre ni TLS 1.2 ni TLS 1.3")]
     Versions,
 }
@@ -63,6 +65,7 @@ pub struct CotClientConfig {
     pub(super) connection: ConnectionId,
     pub(super) silence: Duration,
     pub(super) presentation: Option<Presentation>,
+    pub(super) publication: Option<CotOutput>,
 }
 
 impl core::fmt::Debug for CotClientConfig {
@@ -136,7 +139,27 @@ impl CotClientConfig {
             connection,
             silence: SILENCE,
             presentation: None,
+            publication: None,
         })
+    }
+
+    /// Fait publier au serveur les objets de `output`, qui est celle de l'adaptateur (voir
+    /// « Publication » en tête du crate). Sans cet appel, aucun objet n'est envoyé. Un second
+    /// appel remplace la sortie. La présentation est à régler avant : sans elle, un serveur peut
+    /// prendre le client pour le premier objet publié.
+    ///
+    /// `Ok` ne dit pas que des objets partiront, ni que le serveur les acceptera.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::PublicationWithoutPresentation`] si
+    /// [`CotClientConfig::with_presentation`] n'a pas été appelée.
+    pub fn with_publication(mut self, output: CotOutput) -> Result<Self, ConfigError> {
+        if self.presentation.is_none() {
+            return Err(ConfigError::PublicationWithoutPresentation);
+        }
+        self.publication = Some(output);
+        Ok(self)
     }
 
     /// Change le délai sans donnée déchiffrée au bout duquel le client se reconnecte, 5 minutes

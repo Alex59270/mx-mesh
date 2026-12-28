@@ -203,3 +203,19 @@ que mx fait, ce qui est reporté.
   tranche 11).
 - **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
   la réception ; retrait après coup des accusés déjà comptés et `Action::Unsecured` livrés (#294).
+
+## M-14 : le serveur CoT voit les objets publiés (D-231)
+
+- **Menace.** Avec la publication activée, le serveur TAK, et tous ceux qui le lisent, reçoivent
+  la position de chaque objet CoT publié de l'espace, y compris ceux venus d'autres nœuds et
+  d'autres serveurs. L'origine d'un objet n'est pas authentifiée.
+- **Parade retenue.** La publication est désactivée par défaut et se règle par client. Le serveur
+  est authentifié par TLS avant tout envoi.
+- **Non traité.** Aucun filtre par objet ni par destinataire : activer la publication vers un
+  serveur, c'est lui confier les positions et repères de tout l'espace.
+- **Révocation.** L'hôte retire l'objet de la sortie à chaque `Action::Retract`
+  (`CotOutput::retract`) ; sans cet appel, il est renvoyé à chaque connexion. Le serveur garde
+  affiché jusqu'au `stale` ce qu'il a déjà reçu : mx n'envoie pas de suppression.
+- **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
+  #591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
+  aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.

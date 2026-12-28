@@ -2689,6 +2689,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
 
 - **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9) ;
+  amendée par D-231 ;
   complétée par D-211, D-213 et D-229
 - **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
   XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
@@ -5387,7 +5388,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-213 : adaptateur CoT : encodage du contenu, dépendances et garde-fous de la réception
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#528`) ; complète D-063, D-125 et
-  D-211 ; complétée par D-229
+  D-211 ; complétée par D-229 et D-231
 - **Contexte** : D-063 et D-125 fixent les champs du contenu et le PRD `#179` sa borne de 196 o et
   le nom, sans le détail de l'encodage. Avant de recevoir des événements (`#182`), il restait à
   fixer les dépendances de l'adaptateur, le sort d'un `time` lointain, l'emploi de TLS et la
@@ -5613,7 +5614,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-229 : adaptateur CoT : présentation facultative au serveur TAK
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213 ;
+  complétée par D-231
 - **Contexte** : l'adaptateur n'envoyait rien au serveur. OpenTAKServer 1.8.4 n'envoie ses objets à
   un client qu'après un premier événement qui porte un nom : mesuré, le client reste connecté sans
   rien recevoir. `taky` 0.10 n'en a pas besoin.
@@ -5659,6 +5661,58 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   confirmation, mais il ne le perd pas. Une seconde remise à zéro avant la confirmation le remplace
   par le sien ; les deux anciens fichiers restent. Un hôte qui ne lit pas la trace ne le voit pas.
   Un chemin donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
+
+## D-231 : adaptateur CoT : publication vers TAK, sans boucle d'écho
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#183`) ; amende D-125 ; complète
+  D-213 et D-229
+- **Contexte** : D-125 limite la publication aux « entités CoT suivies par cette connexion » et
+  l'interdit vers la connexion d'origine. Lu à la lettre, rien ne partirait jamais. Le contenu ne
+  garde ni l'indicatif, ni les détails, ni `how`. Et l'origine seule ne coupe pas toutes les
+  boucles : après une coupure, un autre nœud peut réécrire le même objet avec une autre origine.
+- **Décision** :
+  - **objets** : un nœud publie vers son serveur tout objet CoT valide de l'espace configuré,
+    reçu par lui ou par un autre nœud, sauf si son origine est ce serveur. Ce qui n'est pas un
+    contenu CoT valide n'est jamais publié ;
+  - **identifiant de connexion** : il désigne le serveur, pas le nœud. Tous les nœuds reliés au
+    même serveur utilisent le même ; deux serveurs différents en ont deux différents ;
+  - **types** : positions et repères seulement (`a-…`, `b-m-p` et `b-m-p-…`) ;
+  - **jamais** : un objet expiré au moment de l'envoi, un `time` à plus de 10 minutes dans le
+    futur, un UID qui ne correspond pas au nom de l'entité ;
+  - **règle contre les boucles** : pour chaque connexion et chaque UID, le nœud retient le plus
+    grand `time` reçu de ce serveur ou envoyé à ce serveur, et ne publie qu'un `time` strictement
+    plus grand. Un événement reçu dont le `time` est à plus de 10 minutes dans le futur ne compte
+    pas. Un nœud envoie donc au plus une fois le même `time` d'un objet par connexion ;
+  - **après une reconnexion** : cette mémoire repart de zéro ; la présentation part la première,
+    puis la dernière valeur de chaque objet non expiré, puis les changements. Pendant une coupure,
+    seule la dernière valeur de chaque objet est gardée ;
+  - **contenu émis** : `time`, `stale`, type et position d'origine ; l'UID sert de nom affiché ;
+    `how` vaut toujours `h-g-i-g-o`, car la source est perdue et `m-g` annoncerait un GPS ;
+  - **réglage** : désactivée par défaut. L'activer sans la présentation de D-229 est une erreur de
+    configuration ;
+  - **précision de D-229** : la réception et l'arrêt n'attendent pas qu'un envoi soit parti, mais
+    peuvent attendre l'essai d'écriture en cours, 250 ms au plus. À l'arrêt, deux essais au plus :
+    celui en cours, puis l'annonce de fermeture TLS.
+- **Alternatives écartées** : choisir une liste de serveurs d'origine (un réglage de plus, facile à
+  oublier) ; un identifiant par nœud (deux nœuds d'un même serveur se renverraient ses objets) ; ne
+  renvoyer que les changements après reconnexion (un serveur redémarré resterait incomplet) ;
+  publier tous les types (sans détails, une discussion serait vide) ; transporter l'indicatif
+  (change le contenu : décision séparée) ; garder la mémoire anti-boucle sur disque (un doublon ne
+  justifie pas une écriture par envoi).
+- **Conséquences** :
+  - le serveur TAK, et ceux qui le lisent, voient tous les objets CoT publiés de l'espace ;
+  - **doublons possibles, jamais sans fin** : même UID et même `time`, une fois par nœud et par
+    connexion, après un redémarrage, une reconnexion, une coupure du réseau mx, si deux nœuds
+    publient en même temps vers un serveur, ou si la mémoire bornée déborde. La réception refuse
+    déjà un `time` égal (D-125) ;
+  - un tel doublon peut remplacer sur la carte l'indicatif et les détails par l'UID, jusqu'à
+    l'événement suivant de la source. Même risque si les deux serveurs sont déjà fédérés hors de
+    mx ;
+  - deux serveurs au même identifiant ne s'échangent rien ; un serveur sous deux identifiants
+    reçoit des doublons. mx ne le détecte pas, et l'origine n'est pas authentifiée ;
+  - un nœud resté coupé peut envoyer une position plus ancienne que celle du serveur, tant qu'il
+    n'a pas reçu la plus récente. Effet sur un ATAK réel inconnu ;
+  - un objet retiré de mx ou supprimé dans TAK reste affiché ailleurs jusqu'à son `stale`.
 
 ## D-233 : un relecteur au moins aussi fort que l'auteur, qui essaie et qui prouve
 
