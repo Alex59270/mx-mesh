@@ -26,7 +26,7 @@ technologies et un parcours de lecture.
 | [GLOSSARY.md](GLOSSARY.md) | Vocabulaire exact du projet |
 | [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, classe 0, rattrapage, scénarios simulés) |
 | [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
-| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-34`), veille et audit |
+| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-38`), veille et audit |
 
 ## Crates implémentés
 
@@ -46,7 +46,7 @@ technologies et un parcours de lecture.
 - `mx-store-redb` : implémentation persistante du port `Store` sur `redb`.
 - [`mx-transport-udp`](crates/mx-transport-udp/README.md) : port `Transport` sur UDP, une socket par lien ; il ne chiffre pas.
 - [`mx-transport-zenoh`](crates/mx-transport-zenoh/README.md) : port `Transport` sur Zenoh en UDP, TCP ou QUIC, une session par lien.
-- [`mx-crypto-link`](crates/mx-crypto-link/README.md) : chiffrement de lien à clé partagée, ou protection déclarée assurée ailleurs ; aucun mode actif par défaut, `noise` n'est pas livré.
+- [`mx-crypto-link`](crates/mx-crypto-link/README.md) : chiffrement de lien à clé partagée, ou protection déclarée assurée ailleurs ; aucun mode actif par défaut ; `noise` (`NoiseLink`) est livré mais pas encore complet.
 - `mx-adapter-cot` : adaptateur Cursor-on-Target, client TLS d'un serveur TAK.
 - [`mx-node`](crates/mx-node/README.md) : programme d'un nœud relié à un serveur TAK ; pour l'instant configuration, clés et droits, sans lancer de nœud.
 - `mx-transport-sim` : liaison simulée à sens unique, latence et perte paramétrables.

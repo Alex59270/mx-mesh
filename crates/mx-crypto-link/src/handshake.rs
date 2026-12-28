@@ -9,9 +9,12 @@ use mx_core::{Millis, NodeId, PublicKey};
 use mx_crypto::{
     verify_link_attestation, LinkAttestationError, LinkPublicKey, LINK_ATTESTATION_LEN,
 };
-use snow::{HandshakeState, StatelessTransportState};
+use snow::HandshakeState;
+#[cfg(test)]
+use snow::StatelessTransportState;
 use zeroize::Zeroizing;
 
+use crate::frame::Keys;
 use crate::noise::{reply_key, Draw, Entropy, EntropyError, NoiseIdentity};
 
 const MESSAGE_1: u8 = 1;
@@ -86,7 +89,9 @@ pub struct SessionId(pub [u8; 32]);
 pub enum Action {
     /// Remettre ce message de poignée de main au voisin.
     Send(Vec<u8>),
-    /// La session de lien est établie : le voisin a prouvé qu'il a les clés.
+    /// La session de lien est établie : le voisin a prouvé qu'il a eu les clés. Chez le
+    /// répondeur, la preuve est le troisième message : retardé ou capturé en route, il peut
+    /// arriver après que le voisin a abandonné cette session de lien.
     Established(SessionId),
     /// Confirmer la session de lien au voisin par une trame de données vide.
     Confirm,
@@ -120,12 +125,18 @@ pub enum HandshakeError {
     Internal,
 }
 
+/// Vrai pour l'octet de type d'une demande.
+pub(crate) fn is_request(kind: u8) -> bool {
+    kind == MESSAGE_1
+}
+
+/// Vrai pour l'octet de type d'un message de poignée de main.
+pub(crate) fn is_message(kind: u8) -> bool {
+    matches!(kind, MESSAGE_1 | MESSAGE_2 | MESSAGE_3)
+}
+
 /// Ce que porte une trame de données authentifiée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "donné par le lien de données, `#472`")
-)]
 pub(crate) enum FrameKind {
     /// Trame vide : la confirmation du répondeur.
     Confirmation,
@@ -134,11 +145,7 @@ pub(crate) enum FrameKind {
 
 struct Session {
     id: SessionId,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "clés des trames de données, `#472`")
-    )]
-    transport: StatelessTransportState,
+    keys: Keys,
 }
 
 struct Established {
@@ -147,6 +154,8 @@ struct Established {
     third: Option<(Vec<u8>, Millis)>,
     /// Ouverte pendant que notre demande attendait sa confirmation, et sans trame reçue depuis.
     unproven: bool,
+    /// Instant de l'établissement : il n'avance avec aucune trame.
+    opened: Millis,
     /// Instant de la dernière trame authentifiée sous cette session de lien, ou de son
     /// établissement.
     heard: Millis,
@@ -209,14 +218,13 @@ struct Sending {
 /// temps borné, jamais utilisée pour émettre.
 ///
 /// Deux nœuds peuvent se retrouver sur des sessions de lien différentes, après un message très
-/// retardé ou un redémarrage : une trame de données illisible doit alors faire émettre une
-/// nouvelle demande, ce que les trames de données, pas encore écrites, déclencheront. Sans trame
-/// reçue, rien ne le corrige.
+/// retardé ou un redémarrage : une trame de données illisible fait alors émettre une nouvelle
+/// demande. Sans trame reçue, rien ne le corrige.
 ///
-/// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée
-/// par une trame de données : les trames de données ne sont pas encore écrites (`#472`), donc ce
-/// côté ne rend pour l'instant ni session de lien ni [`Action::Established`] ; il renvoie son
-/// troisième message, l'abandonne et recommence.
+/// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée par
+/// une trame de données : seul, il ne rend ni session de lien ni [`Action::Established`]. Les
+/// trames de données sont lues par [`NoiseLink`](crate::NoiseLink), qui conduit cette poignée de
+/// main.
 ///
 /// Un message remis à l'adaptateur n'est ni parti ni arrivé pour autant, et
 /// [`Action::Established`] ne dit pas que le voisin, lui, a ouvert la session de lien.
@@ -249,7 +257,7 @@ fn session(state: Box<HandshakeState>) -> Result<Session, HandshakeError> {
         .map_err(|_| HandshakeError::Internal)?;
     Ok(Session {
         id: SessionId(id),
-        transport,
+        keys: Keys::new(transport),
     })
 }
 
@@ -266,9 +274,13 @@ fn write(
     let start = message.len();
     message.resize(len, 0);
     let rest = message.get_mut(start..).ok_or(HandshakeError::Internal)?;
-    state
+    let written = state
         .write_message(payload, rest)
         .map_err(|_| HandshakeError::Internal)?;
+    // Les trois longueurs sont fixes : un écart ne laisserait pas partir un message mal rempli.
+    if written != rest.len() {
+        return Err(HandshakeError::Internal);
+    }
     Ok(message)
 }
 
@@ -319,7 +331,35 @@ impl<E: Entropy> Handshake<E> {
     pub(crate) fn transport(&self) -> Option<&StatelessTransportState> {
         self.established
             .as_ref()
-            .map(|held| &held.session.transport)
+            .map(|held| held.session.keys.transport())
+    }
+
+    /// Les clés de la session de lien établie.
+    pub(crate) fn keys(&mut self) -> Option<&mut Keys> {
+        self.established.as_mut().map(|held| &mut held.session.keys)
+    }
+
+    /// Les clés de la session de lien non confirmée.
+    pub(crate) fn unconfirmed_keys(&mut self) -> Option<&mut Keys> {
+        match &mut self.pending.as_mut()?.step {
+            Step::Completed { session, .. } => Some(&mut session.keys),
+            Step::Offered { .. } => None,
+        }
+    }
+
+    /// Les clés de la session de lien remplacée, tant que [`Handshake::previous`] la rend : à
+    /// n'utiliser que pour lire.
+    pub(crate) fn previous_keys(&mut self, now: Millis) -> Option<&mut Keys> {
+        self.previous(now)?;
+        let previous = self.established.as_mut()?.previous.as_mut();
+        previous.map(|held| &mut held.session.keys)
+    }
+
+    /// La session de lien établie et l'instant de son établissement.
+    pub(crate) fn opened_at(&self) -> Option<(SessionId, Millis)> {
+        self.established
+            .as_ref()
+            .map(|held| (held.session.id, held.opened))
     }
 
     /// À appeler pour une trame de données authentifiée sous les clés de la session de lien non
@@ -330,10 +370,6 @@ impl<E: Entropy> Handshake<E> {
     /// la session de lien reste non confirmée et une trame suivante permet de réessayer.
     /// L'appelant ne signale alors pas cette trame illisible et ne la compte pas comme reçue dans
     /// sa fenêtre anti-rejeu.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn peer_confirmed(
         &mut self,
         now: Millis,
@@ -360,10 +396,6 @@ impl<E: Entropy> Handshake<E> {
     /// À appeler pour une trame de données authentifiée sous les clés de la session de lien
     /// établie, et nouvelle pour la fenêtre anti-rejeu : le voisin a cette session, elle ne sera
     /// pas fermée par [`Action::Closed`]. Un doublon authentifié ne se signale à aucune entrée.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn session_proven(&mut self, now: Millis, frame: FrameKind) {
         self.observe(now);
         self.drop_previous_on_data(frame);
@@ -388,10 +420,6 @@ impl<E: Entropy> Handshake<E> {
     /// # Errors
     /// [`HandshakeError::Entropy`] si l'hôte ne donne pas d'aléa : aucune demande, et l'écart ne
     /// change pas. [`HandshakeError::Internal`] ne se produit pas.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn unreadable_frame(&mut self, now: Millis) -> Result<Vec<Action>, HandshakeError> {
         self.observe(now);
         let silent = self
@@ -422,10 +450,6 @@ impl<E: Entropy> Handshake<E> {
     /// clés ne se signale à aucune autre entrée. `None` après
     /// [`HandshakeTiming::previous_kept`], après une trame de données de la nouvelle, ou après
     /// [`Action::Closed`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn previous(&mut self, now: Millis) -> Option<SessionId> {
         self.observe(now);
         let previous = self.established.as_ref()?.previous.as_ref();
@@ -436,7 +460,7 @@ impl<E: Entropy> Handshake<E> {
     pub(crate) fn previous_transport(&mut self, now: Millis) -> Option<&StatelessTransportState> {
         self.observe(now);
         let previous = self.established.as_ref()?.previous.as_ref();
-        previous.map(|held| &held.session.transport)
+        previous.map(|held| held.session.keys.transport())
     }
 
     /// La session de lien, et le secret qui remplace celui sous lequel elle a pu être ouverte.
@@ -458,6 +482,7 @@ impl<E: Entropy> Handshake<E> {
             session,
             third,
             unproven,
+            opened: now,
             heard: now,
             previous,
         });
@@ -734,7 +759,9 @@ impl<E: Entropy> Handshake<E> {
         let session = session(state)?;
         let id = session.id;
         // La plus petite identité garde sa demande en attente de confirmation : son voisin a pu
-        // ouvrir cette session-là, et pas celle-ci.
+        // ouvrir cette session-là, et pas celle-ci. Une demande qui attend encore sa réponse est
+        // abandonnée : le voisin n'a ouvert aucune session avec elle, et sa réponse tardive sera
+        // refusée.
         let keeps_own = self.unconfirmed().is_some() && self.identity.node().0 <= self.neighbor.0;
         if !keeps_own {
             self.pending = None;

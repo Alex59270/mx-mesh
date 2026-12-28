@@ -32,22 +32,34 @@ pub struct LinkPeers {
     pub neighbor: NodeId,
 }
 
-/// Trames reçues et écartées depuis l'ouverture du lien.
+/// Compteurs d'un [`AeadPskLink`] ou d'un [`NoiseLink`](crate::NoiseLink) depuis son ouverture :
+/// trames reçues et écartées, et demandes de poignée de main répondues.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkStats {
-    /// Plus courtes que [`AEAD_OVERHEAD`].
+    /// Plus courtes que 25 o, surcoût des deux modes. En mode `noise` : aussi celles de type
+    /// inconnu, et les messages de poignée de main de mauvaise taille.
     pub malformed: u64,
     /// Annoncées par un autre pair que le voisin.
     pub foreign_peer: u64,
-    /// Octet d'identifiant de clé autre que celui du lien.
+    /// Octet d'identifiant de clé autre que celui du lien. Toujours nul en mode `noise`.
     pub unknown_key: u64,
-    /// D'une époque antérieure à la dernière authentifiée.
+    /// D'une époque antérieure à la dernière authentifiée. Toujours nul en mode `noise`.
     pub old_epoch: u64,
     /// Compteur déjà vu, ou trop ancien pour la fenêtre.
     pub replayed: u64,
-    /// Sceau faux : trame altérée, autre clé partagée ou autre destinataire.
+    /// Sceau faux : trame altérée, autre clé partagée ou autre destinataire. En mode `noise` :
+    /// trame qu'aucune session de lien tenue n'authentifie. Une telle trame peut faire émettre une
+    /// demande ; sans aléa pour celle-ci, rien ne le signale et la trame illisible suivante
+    /// réessaie.
     pub unauthenticated: u64,
+    /// Mode `noise` seulement : messages de poignée de main refusés, et trames de données
+    /// écartées faute d'aléa pour ouvrir leur session de lien.
+    pub refused_handshake: u64,
+    /// Mode `noise` seulement : demandes de poignée de main du voisin auxquelles le lien a répondu
+    /// par une réponse remise au lien interne, qu'il l'ait acceptée ou non. Monte aussi à une
+    /// ouverture normale.
+    pub answered_requests: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

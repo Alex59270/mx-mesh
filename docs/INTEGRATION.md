@@ -891,8 +891,9 @@ M-1).
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
   vérifiée, et la raison n'est ni journalisée ni comptée.
-- **Pas livré** : le mode `noise`. Seule sa poignée de main existe (`Handshake`), sans trames de
-  données ni décorateur ; il n'est ni actif ni sélectionnable (`#472`). La section
+- **Livré, pas encore complet** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o
+  exactement par trame de données et s'emploie selon la règle ci-dessous ; l'hôte le branche
+  lui-même. Ses essais passent par un fil simulé, ni socket ni radio (`#472`). La section
   `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
 - **Limites du mode à clé partagée** :
   - pas de rotation de la clé (`#471`) ;
@@ -904,6 +905,79 @@ M-1).
     clé avant de rouvrir un lien.
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
+
+#### Mode `noise` : règle d'emploi (`NoiseLink`, D-226, D-228)
+
+**Deux manquements peuvent bloquer le lien sans erreur** : plus rien ne part, `send` peut rendre
+`Ok`, aucun événement ne le signale.
+
+1. **Relayer TOUT remplacement de session de lien au moteur en `LinkDown` puis `LinkUp`.** Au
+   retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
+   par `release` : le moteur ne retrouve son crédit qu'au `LinkUp`.
+2. **Le lien interne compte aussi ce qu'il perd** dans `released`
+   (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
+
+À chaque tour de boucle :
+
+1. **au plus N lectures** (appels de `poll_recv`), les événements retirés au fur et à mesure ;
+   s'arrêter plus tôt quand rien ne vient et que `more_to_read` est faux ;
+2. puis `poll`, le tour du moteur (`Tick`) et, en dernier, `release`, dont les octets vont au
+   moteur en `LinkReady` : les trames que `send` a refusées pendant le tour sont ainsi rendues dans
+   le même tour. Le faire **même si `more_to_read` reste vrai** : la lecture reprend au tour
+   suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
+
+`Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
+
+```rust
+fn relay(event: LinkEvent) {
+    match event {
+        LinkEvent::Opened(_) => { /* LinkUp */ }
+        LinkEvent::Replaced { .. } => { /* LinkDown, puis LinkUp */ }
+        LinkEvent::Closed(_) => { /* LinkDown */ }
+        _ => {}
+    }
+}
+
+for _ in 0..READS_PER_TURN {
+    while let Some(event) = link.poll_event() {
+        relay(event);
+    }
+    if let Some((peer, frame)) = link.poll_recv() {
+        // FrameReceived
+    } else if let Some(event) = link.poll_event() {
+        relay(event);
+    } else if !link.more_to_read() {
+        break;
+    }
+}
+while let Some(event) = link.poll_event() {
+    relay(event);
+}
+link.poll(now)?;
+// Tick du moteur, puis les octets de `link.release(now)` en LinkReady.
+```
+
+- **Choix de N** : quelques dizaines, 32 dans les essais du dépôt. Un appel rend au plus une trame
+  `mx` et traite au plus un message de poignée de main : N doit dépasser ce que le lien apporte en
+  un tour. Un appel fait au plus 64 ouvertures, donc un tour au plus 64 × N (2 048 pour 32) et N
+  messages de poignée de main. Leur coût sur la cible n'est pas mesuré.
+- **Lire avant `poll`, sauf au premier tour**, avant lequel rien n'est lu : sinon une preuve déjà
+  reçue peut arriver après l'abandon de la session qu'elle prouvait. La borne laisse ce cas
+  possible sous un afflux : une preuve encore dans la file arrive après l'abandon, et la session se
+  ferme.
+- **Réponses de poignée de main** : elles ne sont pas bornées et peuvent retarder le trafic d'un
+  lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
+  garder de la marge (`docs/LIMITES.md` L-38).
+- **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
+  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 285 s et maximum 510 s
+  (SIMULÉ : deux moteurs de classe 0, environ 10 kbit/s sans perte, 12 graines).
+- **Surcoût** : 25 o par trame de données (type, compteur de 8 o, sceau de 16 o) ;
+  `NoiseLink::budget` le déduit.
+- **Heure** : `poll` reçoit un temps monotone ; les trames lues ensuite sont datées de ce dernier
+  appel.
+- **Aléa** : `Entropy` ne doit jamais se répéter, redémarrage compris.
+- **Réconciliation** : garder `reconcile = true`. Sans elle, `LinkDown` perd la file d'envoi à
+  chaque remplacement (`docs/LIMITES.md` L-37).
 
 ### Stockage au repos (D-157)
 

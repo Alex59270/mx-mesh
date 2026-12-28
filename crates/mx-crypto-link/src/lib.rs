@@ -3,8 +3,8 @@
 //!
 //! [`AeadPskLink`] chiffre chaque trame en AES-256-GCM avec une clé partagée.
 //! [`ExternalLink`] laisse passer les trames et garde la raison donnée par l'intégrateur.
-//! [`Handshake`] mène la poignée de main `Noise_XX` du mode `noise`, dont le décorateur reste à
-//! écrire (`#472`).
+//! [`NoiseLink`] chiffre chaque trame sous les clés d'une session de lien ouverte par la poignée
+//! de main `Noise_XX` du mode `noise`, que [`Handshake`] mène sans entrées-sorties.
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -28,9 +28,11 @@ mod budget;
 mod credit;
 mod epoch;
 mod external;
+mod frame;
 mod handshake;
 mod link;
 mod noise;
+mod noise_link;
 mod pace;
 mod psk;
 mod window;
@@ -43,5 +45,6 @@ pub use link::{
     AeadPskLink, LinkPeers, LinkStats, OpenError, AEAD_OVERHEAD, MAX_DISCARDS_PER_POLL,
 };
 pub use noise::{Entropy, EntropyError, LinkKey, NoiseIdentity};
+pub use noise_link::{LinkEvent, NoiseLink, MAX_OPENINGS_PER_POLL, NOISE_OVERHEAD};
 pub use pace::PacedTransport;
 pub use psk::{KeyId, KeyIdOutOfRange, Psk};

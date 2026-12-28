@@ -12,6 +12,8 @@ pub trait PacedTransport: Transport {
     /// `now` est un temps monotone.
     ///
     /// Toute trame remise à `send` doit finir par être comptée, refusée ou perdue comprise,
-    /// sinon le crédit du moteur ne revient pas.
+    /// sinon le crédit du moteur ne revient pas. Sous [`NoiseLink`](crate::NoiseLink), des octets
+    /// perdus et jamais comptés peuvent en outre bloquer le lien sans erreur après un
+    /// remplacement de session de lien.
     fn released(&mut self, now: Millis) -> ReleasedBytes;
 }

@@ -16,9 +16,10 @@ que mx fait, ce qui est reporté.
   nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
 - **Parade retenue.** Le décorateur de `Transport` `mx-crypto-link`, que l'hôte branche lui-même
   (D-134, D-240). Livrés : `AEAD-PSK` AES-256-GCM à une clé partagée, et `external` avec une raison
-  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Pas encore livré : le mode
-  `noise` (`#472`, poignée de main seule). Aucun mode n'est choisi par défaut : un hôte qui branche
-  son transport sans l'envelopper émet en clair, sans avertissement.
+  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Livré mais pas encore
+  complet : le mode `noise` (`NoiseLink`, `#472`), essayé sur un fil simulé seulement. Aucun mode
+  n'est choisi par défaut : un hôte qui branche son transport sans l'envelopper émet en clair, sans
+  avertissement.
 - **Limites du mode à clé partagée.** Pas de rotation (`#471`) ni de fermeture du lien à la
   révocation (`#473`) ; une ancienne trame peut être acceptée une seconde fois après un redémarrage
   du récepteur ; l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9).
