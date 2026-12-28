@@ -224,6 +224,11 @@ fixée dans `rust-toolchain.toml`. Le job `mesure-taille-classe0` mesure la Flas
 classe 0 (`sh scripts/mesure-taille-classe0.sh`) ; un dépassement du plafond avertit sans faire
 échouer la CI.
 
+Sur une pull request, `check` tourne sous Linux. Il tourne aussi sous Windows, comme sur `main`,
+quand elle touche le stockage, les fichiers ou le réseau, ou ce qui les compile et les vérifie ;
+sur une pull request seulement, `zenoh-check` a la même jambe. La liste est dans
+`scripts/ci-scope.sh`.
+
 `mx-transport-zenoh` n'est pas compilé par ces étapes (D-199, R-13). Pour le vérifier
 en local : `sh scripts/ci-zenoh.sh` (clippy, tests et documentation de ce seul crate). En CI, le
 job `zenoh-check`, avec son propre cache, lance ce script sur `main` et sur les pull requests qui
