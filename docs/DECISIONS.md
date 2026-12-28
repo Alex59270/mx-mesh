@@ -4961,7 +4961,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-197 : `mx-crypto-link` : sessions `Noise_XX`, nonces et rotation AEAD-PSK, coupure à la révocation
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212 et D-226 ; amendée par D-227
+  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212, D-226 et D-247 ; amendée par D-227
 - **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
   l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
   coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
@@ -5389,7 +5389,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#470`), sauf la section « Choix de
   conception », qui n'a pas fait l'objet de cette validation ; complète D-134 et D-197 ; complétée
-  par D-227
+  par D-227 et D-247
 - **Contexte** : D-197 fixe les sous-clés par émetteur, l'époque de nœud et le compteur, mais ni
   le découpage de la trame, ni les largeurs, ni les entrées exactes de la dérivation. Deux nœuds
   ne se comprennent que s'ils les lisent de la même façon.
@@ -6176,3 +6176,22 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `docs/INTEGRATION.md` §9 et `docs/SECURITE.md` M-1 le disent.
 - **On y revient si** : `noise` est livré et relu (`#472` fermée), ou si le premier essai réel
   montre qu'un hôte a émis en clair faute d'avoir choisi un mode.
+
+## D-247 : effacement des clés en XChaCha20-Poly1305
+
+- **Statut** : acceptée (2026-12-28, `#471`) ; complète D-197 et D-212
+- **Contexte** : D-197 accepte `chacha20poly1305` sans features par défaut. Sans sa feature
+  `zeroize`, la bibliothèque n'efface pas ses clés. `aes-gcm` a déjà la sienne (D-212).
+- **Décision** : activer la seule feature `zeroize` de `chacha20poly1305`, pour
+  `mx-crypto-link`, dans la liste blanche de `xtask`. Elle efface la sous-clé de l'émetteur gardée
+  par le chiffreur, l'état de ChaCha20 et la clé à usage unique donnée à Poly1305.
+- **Alternatives écartées** : ne rien activer (la sous-clé de l'émetteur resterait en mémoire après
+  le retrait d'une clé) ; activer aussi la feature `zeroize` de `poly1305` (une dépendance directe
+  de plus, pour des valeurs qui ne servent qu'à une trame).
+- **Conséquences** : lu dans les sources, non essayé, deux valeurs peuvent rester en mémoire après
+  chaque trame : l'état de Poly1305, propre à cette trame ; et, sur la pile, la clé que XChaCha20
+  dérive de la sous-clé et du préfixe, valable pour toutes les trames d'un émetteur pendant une
+  ouverture. Ni l'une ni l'autre ne donne la clé partagée. D-212 admet déjà pire en AES-256-GCM :
+  des copies de la sous-clé et de la clé partagée sur la pile.
+- **On y revient si** : la bibliothèque efface elle-même ces valeurs, ou si une cible exige qu'un
+  nœud capturé ne livre aucune clé de lien depuis sa mémoire vive.
