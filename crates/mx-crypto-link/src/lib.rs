@@ -32,6 +32,7 @@ mod frame;
 mod handshake;
 mod link;
 mod noise;
+mod noise_link;
 mod pace;
 mod psk;
 mod window;
@@ -44,5 +45,6 @@ pub use link::{
     AeadPskLink, LinkPeers, LinkStats, OpenError, AEAD_OVERHEAD, MAX_DISCARDS_PER_POLL,
 };
 pub use noise::{Entropy, EntropyError, LinkKey, NoiseIdentity};
+pub use noise_link::{LinkEvent, NoiseLink, MAX_OPENINGS_PER_POLL, NOISE_OVERHEAD};
 pub use pace::PacedTransport;
 pub use psk::{KeyId, KeyIdOutOfRange, Psk};

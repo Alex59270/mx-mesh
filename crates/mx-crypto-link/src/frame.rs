@@ -2,10 +2,6 @@
 //!
 //! Trame : type 4 (1 o), compteur (8 o, gros-boutiste), texte chiffré, sceau (16 o). Nonce de
 //! Noise : le compteur. Données associées : l'octet de type.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "appelé par le lien de données, `#472`")
-)]
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -18,6 +14,10 @@ const DATA: u8 = 4;
 const TYPE_LEN: usize = 1;
 const COUNTER_LEN: usize = 8;
 const TAG_LEN: usize = 16;
+/// Octets ajoutés à un clair.
+pub(crate) const OVERHEAD: usize = HEADER_LEN + TAG_LEN;
+/// Le clair le plus long : un message Noise tient en 65 535 o, sceau compris.
+pub(crate) const MAX_CLEAR: usize = 65_535 - TAG_LEN;
 const HEADER_LEN: usize = TYPE_LEN + COUNTER_LEN;
 /// `u64::MAX` est réservé par Noise.
 const LAST_COUNTER: u64 = u64::MAX - 1;

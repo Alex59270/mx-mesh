@@ -32,22 +32,28 @@ pub struct LinkPeers {
     pub neighbor: NodeId,
 }
 
-/// Trames reçues et écartées depuis l'ouverture du lien.
+/// Trames reçues et écartées depuis l'ouverture du lien, par [`AeadPskLink`] ou
+/// [`NoiseLink`](crate::NoiseLink).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkStats {
-    /// Plus courtes que [`AEAD_OVERHEAD`].
+    /// Plus courtes que 25 o, surcoût des deux modes. En mode `noise` : aussi celles de type
+    /// inconnu, et les messages de poignée de main de mauvaise taille.
     pub malformed: u64,
     /// Annoncées par un autre pair que le voisin.
     pub foreign_peer: u64,
-    /// Octet d'identifiant de clé autre que celui du lien.
+    /// Octet d'identifiant de clé autre que celui du lien. Toujours nul en mode `noise`.
     pub unknown_key: u64,
-    /// D'une époque antérieure à la dernière authentifiée.
+    /// D'une époque antérieure à la dernière authentifiée. Toujours nul en mode `noise`.
     pub old_epoch: u64,
     /// Compteur déjà vu, ou trop ancien pour la fenêtre.
     pub replayed: u64,
-    /// Sceau faux : trame altérée, autre clé partagée ou autre destinataire.
+    /// Sceau faux : trame altérée, autre clé partagée ou autre destinataire. En mode `noise` :
+    /// trame qu'aucune session de lien tenue n'authentifie.
     pub unauthenticated: u64,
+    /// Mode `noise` seulement : messages de poignée de main refusés, et trames de données
+    /// écartées faute d'aléa pour ouvrir leur session de lien.
+    pub refused_handshake: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

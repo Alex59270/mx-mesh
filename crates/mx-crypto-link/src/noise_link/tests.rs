@@ -1,0 +1,104 @@
+//! Ce qui demande la main sur les compteurs d'une session de lien.
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use mx_crypto::Ed25519Signer;
+use mx_ports::Signer;
+
+use super::*;
+use crate::noise::{EntropyError, LinkKey};
+
+#[derive(Default)]
+struct Pipe {
+    sent: Vec<Vec<u8>>,
+    incoming: VecDeque<(NodeId, Vec<u8>)>,
+}
+
+impl Transport for Pipe {
+    fn send(&mut self, _to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        self.sent.push(frame.bytes);
+        Ok(())
+    }
+
+    fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        let (from, bytes) = self.incoming.pop_front()?;
+        Some((from, Frame { bytes }))
+    }
+}
+
+struct Draws(u8);
+
+impl Entropy for Draws {
+    fn fill(&mut self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        dest.fill(self.0);
+        self.0 = self.0.wrapping_add(1);
+        Ok(())
+    }
+}
+
+fn signer(seed: u8) -> Ed25519Signer {
+    Ed25519Signer::from_seed([seed; 32])
+}
+
+fn id(seed: u8) -> NodeId {
+    NodeId(signer(seed).public_key().0)
+}
+
+fn link(seed: u8, neighbor: u8) -> NoiseLink<Pipe, Draws> {
+    let identity = NoiseIdentity::new(LinkKey::new([seed; 32]), &signer(seed)).unwrap();
+    NoiseLink::open(
+        Pipe::default(),
+        identity,
+        id(neighbor),
+        HandshakeTiming::default(),
+        Draws(seed * 40),
+        LinkBudget(1_232),
+    )
+    .unwrap()
+}
+
+/// Deux liens sur une même session, sans rien en vol ni événement gardé.
+fn opened() -> [NoiseLink<Pipe, Draws>; 2] {
+    let mut links = [link(1, 2), link(2, 1)];
+    for now in 0..20 {
+        for (from, seed) in [(0, 1), (1, 2)] {
+            while links[from].poll_event().is_some() || links[from].poll_recv().is_some() {}
+            links[from].poll(Millis(now * 100)).unwrap();
+            for bytes in core::mem::take(&mut links[from].inner.sent) {
+                links[1 - from].inner.incoming.push_back((id(seed), bytes));
+            }
+        }
+    }
+    assert!(links[0].session().is_some() && links[0].session() == links[1].session());
+    links
+}
+
+#[test]
+fn the_last_counter_is_used_then_the_link_is_closed() {
+    let [mut a, mut b] = opened();
+    a.handshake.keys().unwrap().set_next_counter(u64::MAX - 1);
+    let to = Destination::Peer(id(2));
+    let frame = || Frame {
+        bytes: b"mx".to_vec(),
+    };
+    assert_eq!(a.send(&to, frame()), Ok(()));
+    for _ in 0..3 {
+        assert_eq!(a.send(&to, frame()), Err(TransportError::Closed));
+    }
+    assert_eq!(a.inner.sent.len(), 1);
+    assert_eq!(a.inner.sent[0][1..9], (u64::MAX - 1).to_be_bytes());
+    // Ce que le lien interne n'a pas vu est rendu tout de suite.
+    assert_eq!(a.credit.release(0), 3 * 2);
+
+    // Plus rien n'est lu ni émis.
+    b.send(&Destination::Peer(id(1)), frame()).unwrap();
+    let sealed = b.inner.sent.pop().unwrap();
+    a.inner.incoming.push_back((id(2), sealed));
+    a.inner.sent.clear();
+    assert_eq!(a.poll_recv(), None);
+    assert!(!a.more_to_read());
+    a.poll(Millis(1_000_000)).unwrap();
+    assert!(a.inner.sent.is_empty());
+    assert_eq!(a.inner.incoming.len(), 1);
+}

@@ -123,12 +123,13 @@ pub enum HandshakeError {
     Internal,
 }
 
+/// Vrai pour l'octet de type d'un message de poignée de main.
+pub(crate) fn is_message(kind: u8) -> bool {
+    matches!(kind, MESSAGE_1 | MESSAGE_2 | MESSAGE_3)
+}
+
 /// Ce que porte une trame de données authentifiée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "donné par le lien de données, `#472`")
-)]
 pub(crate) enum FrameKind {
     /// Trame vide : la confirmation du répondeur.
     Confirmation,
@@ -137,10 +138,6 @@ pub(crate) enum FrameKind {
 
 struct Session {
     id: SessionId,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "lues par le lien de données, `#472`")
-    )]
     keys: Keys,
 }
 
@@ -150,6 +147,8 @@ struct Established {
     third: Option<(Vec<u8>, Millis)>,
     /// Ouverte pendant que notre demande attendait sa confirmation, et sans trame reçue depuis.
     unproven: bool,
+    /// Instant de l'établissement : il n'avance avec aucune trame.
+    opened: Millis,
     /// Instant de la dernière trame authentifiée sous cette session de lien, ou de son
     /// établissement.
     heard: Millis,
@@ -326,9 +325,31 @@ impl<E: Entropy> Handshake<E> {
     }
 
     /// Les clés de la session de lien établie.
-    #[cfg(test)]
     pub(crate) fn keys(&mut self) -> Option<&mut Keys> {
         self.established.as_mut().map(|held| &mut held.session.keys)
+    }
+
+    /// Les clés de la session de lien non confirmée.
+    pub(crate) fn unconfirmed_keys(&mut self) -> Option<&mut Keys> {
+        match &mut self.pending.as_mut()?.step {
+            Step::Completed { session, .. } => Some(&mut session.keys),
+            Step::Offered { .. } => None,
+        }
+    }
+
+    /// Les clés de la session de lien remplacée, tant que [`Handshake::previous`] la rend : à
+    /// n'utiliser que pour lire.
+    pub(crate) fn previous_keys(&mut self, now: Millis) -> Option<&mut Keys> {
+        self.previous(now)?;
+        let previous = self.established.as_mut()?.previous.as_mut();
+        previous.map(|held| &mut held.session.keys)
+    }
+
+    /// La session de lien établie et l'instant de son établissement.
+    pub(crate) fn opened_at(&self) -> Option<(SessionId, Millis)> {
+        self.established
+            .as_ref()
+            .map(|held| (held.session.id, held.opened))
     }
 
     /// À appeler pour une trame de données authentifiée sous les clés de la session de lien non
@@ -339,10 +360,6 @@ impl<E: Entropy> Handshake<E> {
     /// la session de lien reste non confirmée et une trame suivante permet de réessayer.
     /// L'appelant ne signale alors pas cette trame illisible et ne la compte pas comme reçue dans
     /// sa fenêtre anti-rejeu.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn peer_confirmed(
         &mut self,
         now: Millis,
@@ -369,10 +386,6 @@ impl<E: Entropy> Handshake<E> {
     /// À appeler pour une trame de données authentifiée sous les clés de la session de lien
     /// établie, et nouvelle pour la fenêtre anti-rejeu : le voisin a cette session, elle ne sera
     /// pas fermée par [`Action::Closed`]. Un doublon authentifié ne se signale à aucune entrée.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn session_proven(&mut self, now: Millis, frame: FrameKind) {
         self.observe(now);
         self.drop_previous_on_data(frame);
@@ -397,10 +410,6 @@ impl<E: Entropy> Handshake<E> {
     /// # Errors
     /// [`HandshakeError::Entropy`] si l'hôte ne donne pas d'aléa : aucune demande, et l'écart ne
     /// change pas. [`HandshakeError::Internal`] ne se produit pas.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn unreadable_frame(&mut self, now: Millis) -> Result<Vec<Action>, HandshakeError> {
         self.observe(now);
         let silent = self
@@ -431,10 +440,6 @@ impl<E: Entropy> Handshake<E> {
     /// clés ne se signale à aucune autre entrée. `None` après
     /// [`HandshakeTiming::previous_kept`], après une trame de données de la nouvelle, ou après
     /// [`Action::Closed`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "appelée par le lien de données, `#472`")
-    )]
     pub(crate) fn previous(&mut self, now: Millis) -> Option<SessionId> {
         self.observe(now);
         let previous = self.established.as_ref()?.previous.as_ref();
@@ -467,6 +472,7 @@ impl<E: Entropy> Handshake<E> {
             session,
             third,
             unproven,
+            opened: now,
             heard: now,
             previous,
         });
