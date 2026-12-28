@@ -2,9 +2,12 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use matrix::mx_core::{
     EntityPrefix, Hlc, Millis, NodeId, Operation, Priority, PublicKey, UnixMillis, VerifiedOp,
@@ -101,6 +104,47 @@ pub(crate) fn write(entity: &str, priority: Priority, payload: &[u8]) -> LocalWr
     }
 }
 
+/// Aucun `step` des tests n'approche cette durée.
+const WINDOW: Duration = Duration::from_secs(60);
+/// Aucun test n'en approche autant : la suite entière tient en moins que cela.
+const WINDOWS: u32 = 3;
+
+/// Surveille le test du fil courant par ses appels aux ports, et arrête le processus, donc le
+/// fait échouer, dans deux cas : plus aucun appel pendant une [`WINDOW`] (un `step` ne rend pas la
+/// main, rien d'autre ne peut l'interrompre) ou un test encore en cours après [`WINDOWS`].
+fn watch() -> Arc<AtomicU64> {
+    let calls = Arc::new(AtomicU64::new(0));
+    let seen = Arc::clone(&calls);
+    let test = std::thread::current().name().unwrap_or("?").to_owned();
+    std::thread::spawn(move || {
+        // `eprintln!` serait capturé par le harnais et perdu.
+        let give_up = |why: &str| {
+            let _ = writeln!(std::io::stderr(), "{test} : {why}");
+            std::process::abort();
+        };
+        for _ in 0..WINDOWS {
+            let before = seen.load(Ordering::Relaxed);
+            std::thread::sleep(WINDOW);
+            // Le test fini, son fil a rendu sa poignée.
+            if Arc::strong_count(&seen) == 1 {
+                return;
+            }
+            if seen.load(Ordering::Relaxed) == before {
+                give_up("`step` ne rend pas la main");
+            }
+        }
+        give_up("test trop long");
+    });
+    calls
+}
+
+fn port_called() {
+    thread_local! {
+        static CALLS: Arc<AtomicU64> = watch();
+    }
+    CALLS.with(|calls| calls.fetch_add(1, Ordering::Relaxed));
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct HostState {
     pub(crate) writes: VecDeque<LocalWrite>,
@@ -132,10 +176,12 @@ impl Host {
 
 impl Adapter for Host {
     fn poll_write(&mut self) -> Option<LocalWrite> {
+        port_called();
         self.0.borrow_mut().writes.pop_front()
     }
 
     fn publish(&mut self, update: EntityUpdate) {
+        port_called();
         self.0.borrow_mut().published.push(update);
     }
 }
@@ -174,6 +220,7 @@ impl Wire {
 
 impl Transport for Wire {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        port_called();
         if *self.broken.borrow() {
             return Err(TransportError::Unreachable);
         }
@@ -183,6 +230,7 @@ impl Transport for Wire {
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        port_called();
         self.inbox.borrow_mut().pop_front()
     }
 }

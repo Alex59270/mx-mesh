@@ -80,12 +80,7 @@ fn delays(case: &Case) -> (usize, usize) {
         }
         let now = at(START_MS + u64::try_from(ms).expect("instant"));
         if case.step == 0 {
-            for _ in 0..200 {
-                node.step(now).expect("pas");
-                if node.next_deadline().is_none_or(|d| d.0 > now.unix.0) {
-                    break;
-                }
-            }
+            step_until_idle(&mut node, now);
         } else if ms % case.step == case.step - 1 {
             node.step(now).expect("pas");
         } else {

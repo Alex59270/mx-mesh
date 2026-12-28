@@ -2,7 +2,7 @@
 
 use matrix::mx_core::{Priority, UnixMillis};
 use matrix::ports::Frame;
-use matrix::{NodeBuilder, Notice};
+use matrix::{HostTime, NodeBuilder, Notice};
 
 use crate::common::*;
 use crate::node::{builder, TestNode};
@@ -50,10 +50,20 @@ impl Sender {
             ));
         }
         let queued = self.queue.borrow().len();
-        while self.host.pending() > 0 {
+        self.flush();
+        assert_eq!(self.queue.borrow().len() - queued, frames, "trames en file");
+    }
+
+    /// Fait toutes les écritures en attente. 200 pas de 64 écritures dépassent la plus grande
+    /// rafale des tests : au-delà, le nœud ne les retire plus.
+    fn flush(&mut self) {
+        for _ in 0..200 {
+            if self.host.pending() == 0 {
+                return;
+            }
             self.node.step(at(START_MS)).expect("émission");
         }
-        assert_eq!(self.queue.borrow().len() - queued, frames, "trames en file");
+        panic!("{} écritures jamais faites", self.host.pending());
     }
 }
 
@@ -109,6 +119,18 @@ fn open_links(node: &mut TestNode, wire: &Wire, sender: &mut Sender) {
     }
     node.step(at(START_MS)).expect("récepteur");
     assert!(wire.inbox.borrow().is_empty());
+}
+
+/// Appelle `step` à `now` tant que le nœud le réclame tout de suite, comme un hôte qui écoute
+/// `next_deadline`. Aucune rafale des tests ne demande 200 pas au même instant.
+pub(crate) fn step_until_idle(node: &mut TestNode, now: HostTime) {
+    for _ in 0..200 {
+        node.step(now).expect("pas");
+        if node.next_deadline().is_none_or(|d| d.0 > now.unix.0) {
+            return;
+        }
+    }
+    panic!("le nœud réclame un pas sans fin à {now:?}");
 }
 
 /// Instant annoncé par le nœud, au plus tôt `now`, en millisecondes après le départ.
@@ -499,6 +521,83 @@ fn a_frame_larger_than_the_byte_cap_is_dropped_alone() {
     follow(&mut node, &host, &wire, || host.published().len() == 20);
 }
 
+/// Trames publiées quand une trame que le moteur refuserait arrive d'un voisin qui attend un jeton
+/// avec 343 trames en file. `size` en donne les octets d'après ceux de ces 343.
+fn published_after_a_frame_of(size: impl Fn(usize) -> usize) -> usize {
+    let (host, wire) = (Host::default(), Wire::alone(2));
+    let mut node = small_frames_receiver(&host, &wire);
+    let mut sender = Sender::new(1, &wire);
+    open_links(&mut node, &wire, &mut sender);
+    sender.burst(600, "track");
+    // Les 256 d'avance et la trame différée quittent la file.
+    let waiting = wire
+        .inbox
+        .borrow()
+        .iter()
+        .skip(257)
+        .map(|(_, frame)| frame.bytes.len())
+        .sum();
+    for _ in 0..5 {
+        node.step(at(START_MS)).expect("pas");
+    }
+    assert!(wire.inbox.borrow().is_empty());
+    let frame = Frame {
+        bytes: vec![0; size(waiting)],
+    };
+    wire.inbox.borrow_mut().push_back((neighbor(1), frame));
+    node.step(at(START_MS)).expect("pas");
+    for now in START_MS + 1..1_000 {
+        node.step(at(now)).expect("pas");
+    }
+    host.published().len()
+}
+
+/// Elle tient dans la file, mais seulement seule : les 343 en attente sont jetées. Restent les 256
+/// d'avance et la trame différée.
+#[test]
+fn a_frame_of_exactly_the_byte_cap_pushes_the_waiting_ones_out() {
+    assert_eq!(published_after_a_frame_of(|_| 1_000 * 200), 257);
+}
+
+#[test]
+fn a_frame_one_byte_over_the_cap_costs_none_of_the_waiting_ones() {
+    assert_eq!(published_after_a_frame_of(|_| 1_000 * 200 + 1), 600);
+}
+
+#[test]
+fn a_queue_filled_to_exactly_the_byte_cap_keeps_every_frame() {
+    let fill = |waiting| 1_000 * 200 - waiting;
+    assert_eq!(published_after_a_frame_of(fill), 600);
+}
+
+#[test]
+fn a_queue_one_byte_over_the_cap_drops_its_oldest_frame() {
+    let fill = |waiting| 1_000 * 200 - waiting + 1;
+    assert_eq!(published_after_a_frame_of(fill), 599);
+}
+
+/// Des trames illisibles, que le moteur refuse sans rien vérifier : la borne par pas s'observe
+/// sans que la part du voisin s'épuise. Le premier pas en lit 1 024 et en donne 152 ; au second, la
+/// file déborde de 896 trames, dont les 128 plus anciennes vont au moteur et les autres sont
+/// jetées : la 280e trame reçue est la dernière que ce débordement donne, la 281e la première jetée.
+#[test]
+fn a_full_queue_gives_the_engine_128_more_frames_then_drops() {
+    let (host, wire) = (Host::default(), Wire::alone(2));
+    let (mut node, mut senders) = receiver(&host, &wire, &[1], &[1]);
+    senders[0].burst(2, "track");
+    let real: Vec<_> = wire.inbox.borrow_mut().drain(..).collect();
+    let unreadable = (neighbor(1), Frame { bytes: vec![1] });
+    let mut flood = vec![unreadable; 2_048];
+    flood[279] = real[0].clone();
+    flood[280] = real[1].clone();
+    wire.inbox.borrow_mut().extend(flood);
+    for _ in 0..20 {
+        node.step(at(START_MS)).expect("pas");
+    }
+    assert!(wire.inbox.borrow().is_empty());
+    assert_eq!(published_under(&host, "track"), [0]);
+}
+
 /// La file d'attente des noms est pleine : le voisin n'attend pas pour autant, sinon l'indice de
 /// nom qui la débloque n'arriverait jamais.
 #[test]
@@ -530,9 +629,7 @@ fn long_names(sender: &mut Sender) {
         let entity = format!("/t1/c42/obs/named/{n:02}");
         sender.host.push(write(&entity, Priority::Flash, &[7; 100]));
     }
-    while sender.host.pending() > 0 {
-        sender.node.step(at(START_MS)).expect("émission");
-    }
+    sender.flush();
 }
 
 /// Échange les demandes et les réponses de nom jusqu'à ce que les 20 entités soient publiées.
@@ -572,9 +669,7 @@ fn updates(sender: &mut Sender, frames: usize) {
             .host
             .push(write("/t1/c42/obs/track/x", Priority::Flash, b"v"));
     }
-    while sender.host.pending() > 0 {
-        sender.node.step(at(START_MS)).expect("émission");
-    }
+    sender.flush();
 }
 
 /// La réponse au nom est jetée avec les plus anciennes trames d'une file pleine : la demande est
