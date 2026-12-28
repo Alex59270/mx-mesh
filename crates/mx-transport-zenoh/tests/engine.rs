@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::error::Error;
+use std::net::SocketAddr;
 use std::num::NonZeroU64;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -19,7 +20,7 @@ use mx_engine::{
 use mx_ports::{AllowAll, Destination, EntityUpdate, LocalWrite, Signer, Transport};
 use mx_registry::Registry;
 use mx_store_mem::MemStore;
-use mx_transport_zenoh::{BitsPerSecond, Endpoint, LinkConfig, Mtu, ZenohTransport};
+use mx_transport_zenoh::{BitsPerSecond, LinkConfig, Mtu, Protocol, ZenohTransport};
 
 type AppResult<T> = Result<T, Box<dyn Error>>;
 
@@ -159,18 +160,31 @@ impl Node {
 
 /// Le nœud qui écoute et celui qui le joint.
 fn nodes(mtu: Option<Mtu>, rate: Option<BitsPerSecond>) -> AppResult<(Node, Node)> {
-    let address = free_address();
+    nodes_over(Protocol::Udp, mtu, rate)
+}
+
+fn nodes_over(
+    protocol: Protocol,
+    mtu: Option<Mtu>,
+    rate: Option<BitsPerSecond>,
+) -> AppResult<(Node, Node)> {
+    nodes_at(protocol, free_address_for(protocol), mtu, rate)
+}
+
+fn nodes_at(
+    protocol: Protocol,
+    address: SocketAddr,
+    mtu: Option<Mtu>,
+    rate: Option<BitsPerSecond>,
+) -> AppResult<(Node, Node)> {
     let [a, b] = SEEDS;
-    let end = |endpoint, neighbor| {
-        let mut config = config(endpoint, identity(neighbor));
-        config.mtu = mtu;
-        config.rate = rate;
-        config
-    };
-    Ok((
-        Node::open(a, end(Endpoint::Listen(address), b))?,
-        Node::open(b, end(Endpoint::Connect(address), a))?,
-    ))
+    let [mut listening, mut dialing] = ends(protocol, address, address);
+    for (end, neighbor) in [(&mut listening, b), (&mut dialing, a)] {
+        end.neighbor = identity(neighbor);
+        end.mtu = mtu;
+        end.rate = rate;
+    }
+    Ok((Node::open(a, listening)?, Node::open(b, dialing)?))
 }
 
 /// Fait tourner les deux nœuds jusqu'à ce que `to` publie `value`, que `from` réécrit à
@@ -202,6 +216,28 @@ fn a_write_on_one_engine_is_published_by_the_other_both_ways() -> AppResult<()> 
     assert!(publishes(&mut a, &mut b, "/t1/c42/obs/track/a", b"de a")?);
     assert!(publishes(&mut b, &mut a, "/t1/c42/obs/track/b", b"de b")?);
     Ok(())
+}
+
+fn syncs_both_ways((mut a, mut b): (Node, Node)) -> AppResult<()> {
+    assert!(publishes(&mut a, &mut b, "/t1/c42/obs/track/a", b"de a")?);
+    assert!(publishes(&mut b, &mut a, "/t1/c42/obs/track/b", b"de b")?);
+    Ok(())
+}
+
+#[test]
+fn two_engines_sync_over_tcp() -> AppResult<()> {
+    syncs_both_ways(nodes_over(Protocol::Tcp, None, None)?)
+}
+
+#[test]
+fn two_engines_sync_over_quic() -> AppResult<()> {
+    syncs_both_ways(nodes_over(Protocol::Quic, None, None)?)
+}
+
+#[test]
+fn two_engines_sync_over_quic_on_ipv6() -> AppResult<()> {
+    let address = free_address_v6();
+    syncs_both_ways(nodes_at(Protocol::Quic, address, None, None)?)
 }
 
 /// Douze écritures d'un coup, plusieurs fois le crédit par défaut, arrivent toutes.

@@ -5,13 +5,15 @@
     reason = "chaque binaire de test n'emploie qu'une partie de ce module"
 )]
 
-use std::net::{SocketAddr, UdpSocket};
+pub(crate) mod certs;
+
+use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use mx_core::NodeId;
 use mx_ports::{Destination, Frame, Transport};
-use mx_transport_zenoh::{Endpoint, LinkConfig, LinkKey, ZenohTransport};
+use mx_transport_zenoh::{Endpoint, LinkConfig, LinkKey, Protocol, ZenohTransport};
 use zenoh::Wait;
 
 pub(crate) const A: NodeId = NodeId([0xaa; 32]);
@@ -24,8 +26,42 @@ pub(crate) fn free_address() -> SocketAddr {
     socket.local_addr().expect("adresse")
 }
 
+/// Port UDP libre de la boucle locale IPv6.
+pub(crate) fn free_address_v6() -> SocketAddr {
+    let socket = UdpSocket::bind("[::1]:0").expect("port libre");
+    socket.local_addr().expect("adresse")
+}
+
+/// Port libre du protocole de transport qui porte `protocol`.
+pub(crate) fn free_address_for(protocol: Protocol) -> SocketAddr {
+    match protocol {
+        Protocol::Tcp => TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("port libre"),
+        _ => free_address(),
+    }
+}
+
 pub(crate) fn config(endpoint: Endpoint, neighbor: NodeId) -> LinkConfig {
     LinkConfig::new(endpoint, neighbor, LinkKey::new(KEY).expect("clé"))
+}
+
+/// Réglages des deux bouts d'un lien de `protocol` : celui qui écoute en `address` (voisin `B`),
+/// puis celui qui joint `dial` (voisin `A`).
+pub(crate) fn ends(protocol: Protocol, address: SocketAddr, dial: SocketAddr) -> [LinkConfig; 2] {
+    let mut ends = [
+        config(Endpoint::Listen(address), B),
+        config(Endpoint::Connect(dial), A),
+    ];
+    if protocol == Protocol::Quic {
+        let (listener, dialer) = certs::Authority::new().ends(dial);
+        ends[0].credentials = listener;
+        ends[1].credentials = dialer;
+    }
+    for end in &mut ends {
+        end.protocol = protocol;
+    }
+    ends
 }
 
 pub(crate) fn open(config: LinkConfig) -> ZenohTransport {

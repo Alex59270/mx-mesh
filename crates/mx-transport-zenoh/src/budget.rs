@@ -1,8 +1,10 @@
-//! Place d'une trame mx dans un datagramme Zenoh : le calcul d'UDP, l'en-tête Zenoh en plus.
+//! Place d'une trame mx dans un paquet : les en-têtes du protocole de transport et de Zenoh.
 
 use std::net::IpAddr;
 
 use mx_transport_udp::{ip_udp_headers, mx_budget, BudgetTooSmall, LinkBudget, Mtu, Overhead};
+
+use crate::Protocol;
 
 /// Taille d'un datagramme en octets, en-têtes IP et UDP non compris.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,7 +14,8 @@ pub struct UdpPayload(pub u16);
 pub const DEFAULT_PAYLOAD: UdpPayload = UdpPayload(1_232);
 
 /// Plus grande charge UDP demandée à Zenoh : la plus petite de ses limites selon le système
-/// (8 192 o hors Linux, macOS et Windows), au-delà de laquelle il fragmenterait.
+/// (8 192 o hors Linux, macOS et Windows), au-delà de laquelle il fragmenterait. Plafonne aussi le
+/// lot d'un lien TCP ou QUIC.
 pub const MAX_PAYLOAD: UdpPayload = UdpPayload(8_192);
 
 /// En-tête Zenoh au pire cas, hors texte de la clé : trame 1, numéro de séquence 4, message 1,
@@ -21,21 +24,54 @@ pub const MAX_PAYLOAD: UdpPayload = UdpPayload(8_192);
 /// deux bouts de ce crate font partir un identifiant déclaré.
 const ZENOH_HEADER_BUT_KEY: usize = 11;
 
+/// En-tête TCP avec ses horodatages ; son en-tête IP vient en plus.
+const TCP_HEADER: u16 = 32;
+
+const UDP_HEADER: u16 = 8;
+
+/// Ce que QUIC ajoute à un lot de Zenoh dans un datagramme, hors accusés joints : en-tête court 1,
+/// identifiant de connexion 8, numéro de paquet 4, étiquette d'authentification 16, trame de flux
+/// (type 1, identifiant 1, position 8, longueur 2). Les en-têtes IP et UDP viennent en plus. Sous
+/// pertes, un accusé joint peut faire dépasser cette réserve.
+const QUIC_HEADER: u16 = 41;
+
+/// Sur un flux, Zenoh fait précéder chaque lot de sa longueur.
+const STREAM_PREFIX: u16 = 2;
+
+/// Plus grand lot émis par Zenoh, préfixe de longueur d'un flux compris. En UDP, c'est la charge
+/// du datagramme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BatchSize(pub(crate) u16);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sizes {
-    /// Plus grand datagramme émis.
-    pub(crate) payload: UdpPayload,
+    pub(crate) batch: BatchSize,
     pub(crate) budget: LinkBudget,
 }
 
-/// L'erreur porte le MTU déclaré, et pour en-têtes ceux d'IP, d'UDP et de Zenoh.
-pub(crate) fn sizes(mtu: Option<Mtu>, ip: IpAddr, key_len: usize) -> Result<Sizes, BudgetTooSmall> {
+/// L'erreur porte le MTU déclaré, et pour en-têtes ceux d'IP, du protocole et de Zenoh.
+pub(crate) fn sizes(
+    protocol: Protocol,
+    mtu: Option<Mtu>,
+    ip: IpAddr,
+    key_len: usize,
+) -> Result<Sizes, BudgetTooSmall> {
     let ip_udp = ip_udp_headers(ip).0;
     let mtu = mtu.unwrap_or(Mtu(DEFAULT_PAYLOAD.0.saturating_add(ip_udp)));
-    let zenoh = u16::try_from(key_len.saturating_add(ZENOH_HEADER_BUT_KEY)).unwrap_or(u16::MAX);
-    let budget = mx_budget(mtu, Overhead(ip_udp.saturating_add(zenoh)), Overhead(0))?;
+    let (transport, prefix) = match protocol {
+        Protocol::Udp => (ip_udp, 0),
+        Protocol::Tcp => (
+            ip_udp.saturating_sub(UDP_HEADER).saturating_add(TCP_HEADER),
+            STREAM_PREFIX,
+        ),
+        Protocol::Quic => (ip_udp.saturating_add(QUIC_HEADER), STREAM_PREFIX),
+    };
+    let zenoh = u16::try_from(key_len.saturating_add(ZENOH_HEADER_BUT_KEY))
+        .unwrap_or(u16::MAX)
+        .saturating_add(prefix);
+    let budget = mx_budget(mtu, Overhead(transport.saturating_add(zenoh)), Overhead(0))?;
     Ok(Sizes {
-        payload: UdpPayload(mtu.0.saturating_sub(ip_udp).min(MAX_PAYLOAD.0)),
+        batch: BatchSize(mtu.0.saturating_sub(transport).min(MAX_PAYLOAD.0)),
         budget: LinkBudget(
             budget
                 .0
@@ -56,8 +92,8 @@ mod tests {
     fn of(mtu: Option<u16>, ip: &str, key_len: usize) -> Result<(u16, usize), (usize, usize)> {
         let ip: IpAddr = ip.parse().expect("adresse");
         let ip_udp = ip_udp_headers(ip).0;
-        sizes(mtu.map(Mtu), ip, key_len)
-            .map(|s| (s.payload.0, s.budget.0))
+        sizes(Protocol::Udp, mtu.map(Mtu), ip, key_len)
+            .map(|s| (s.batch.0, s.budget.0))
             .map_err(|e| {
                 assert_eq!(e.encryption_overhead, Overhead(0));
                 (
@@ -88,6 +124,39 @@ mod tests {
         assert_eq!(of(Some(242), V4, 4), Err((214, 15)));
         assert_eq!(of(Some(243), V4, 5), Err((215, 16)));
         assert_eq!(of(Some(0), V6, 4), Err((0, 15)));
+    }
+
+    /// Taille de lot et budget d'un lien TCP ou QUIC ; refusé : total des en-têtes, IP compris.
+    fn stream(protocol: Protocol, mtu: Option<u16>, ip: &str) -> Result<(u16, usize), usize> {
+        let ip: IpAddr = ip.parse().expect("adresse");
+        sizes(protocol, mtu.map(Mtu), ip, 4)
+            .map(|s| (s.batch.0, s.budget.0))
+            .map_err(|e| usize::from(e.transport_headers.0))
+    }
+
+    #[test]
+    fn a_tcp_link_reserves_its_header_and_the_length_prefix() {
+        assert_eq!(stream(Protocol::Tcp, None, V4), Ok((1_208, 1_191)));
+        assert_eq!(stream(Protocol::Tcp, None, V6), Ok((1_208, 1_191)));
+        assert_eq!(stream(Protocol::Tcp, Some(1_500), V4), Ok((1_448, 1_431)));
+        assert_eq!(stream(Protocol::Tcp, Some(1_500), V6), Ok((1_428, 1_411)));
+        assert_eq!(stream(Protocol::Tcp, Some(268), V4), Err(69));
+    }
+
+    #[test]
+    fn a_quic_link_reserves_its_packet_and_the_length_prefix() {
+        assert_eq!(stream(Protocol::Quic, None, V4), Ok((1_191, 1_174)));
+        assert_eq!(stream(Protocol::Quic, None, V6), Ok((1_191, 1_174)));
+        assert_eq!(stream(Protocol::Quic, Some(1_500), V4), Ok((1_431, 1_414)));
+        assert_eq!(stream(Protocol::Quic, Some(1_500), V6), Ok((1_411, 1_394)));
+        assert_eq!(stream(Protocol::Quic, Some(285), V4), Err(86));
+    }
+
+    #[test]
+    fn a_jumbo_mtu_is_capped_on_a_stream_too() {
+        for protocol in [Protocol::Tcp, Protocol::Quic] {
+            assert_eq!(stream(protocol, Some(u16::MAX), V4), Ok((8_192, 8_175)));
+        }
     }
 
     #[test]

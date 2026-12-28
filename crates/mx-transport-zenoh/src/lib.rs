@@ -1,8 +1,11 @@
-//! [`Transport`] sur Zenoh en UDP : une instance et une session Zenoh par lien, en mode pair,
-//! sans routeur ni découverte.
+//! [`Transport`] sur Zenoh en UDP, TCP ou QUIC ([`Protocol`]) : une instance et une session Zenoh
+//! par lien, en mode pair, sans routeur ni découverte.
 //!
 //! Les trames partent « au mieux », en congestion `drop`, à une seule priorité, sans horodatage
-//! Zenoh, sous l'expression de clé exacte du lien ([`LinkKey`]). Le lien ne chiffre rien.
+//! Zenoh, sous l'expression de clé exacte du lien ([`LinkKey`]). En TCP et en QUIC, le protocole
+//! réémet quand même et retient les trames qui suivent une perte : à éviter sur un lien dégradé.
+//! En UDP et en TCP, le lien ne chiffre rien ; en QUIC, il chiffre sans authentifier le bout qui
+//! joint.
 //!
 //! Le runtime `tokio` est interne : [`Transport::send`] et [`Transport::poll_recv`] ne font que
 //! passer par deux files bornées, et s'appellent de n'importe où, runtime asynchrone compris.
@@ -10,9 +13,9 @@
 //!
 //! # Déclaration perdue
 //!
-//! Chaque bout annonce son abonnement une fois, et Zenoh ne répète pas une annonce perdue. Le
-//! voisin peut alors ne plus rien envoyer vers ce bout tant que la session dure, sans erreur ni
-//! compteur.
+//! En UDP, chaque bout annonce son abonnement une fois, et Zenoh ne répète pas une annonce perdue.
+//! Le voisin peut alors ne plus rien envoyer vers ce bout tant que la session dure, sans erreur ni
+//! compteur. QUIC réémet l'annonce ; TCP n'a pas été essayé.
 //!
 //! # Threads
 //!
@@ -24,6 +27,9 @@
 //! tout le processus (6 threads de travail par défaut dans Zenoh 1.10.2), créé à la première
 //! session et gardé jusqu'à la fin du processus.
 //!
+//! En QUIC, Zenoh rend le port d'écoute un instant après la destruction : rouvrir aussitôt au même
+//! port rend [`OpenError::Session`].
+//!
 //! # Contre-pression
 //!
 //! Avec un débit déclaré ([`LinkConfig::rate`]), [`ZenohTransport::release`] rend au moteur son
@@ -33,6 +39,7 @@
 
 mod budget;
 mod key;
+mod tls;
 mod worker;
 
 use std::net::SocketAddr;
@@ -47,9 +54,23 @@ pub use key::{KeyError, LinkKey, MAX_KEY_LEN};
 pub use mx_transport_udp::{
     BitsPerSecond, BudgetTooSmall, LinkBudget, Mtu, Overhead, ReleasedBytes, MIN_BUDGET,
 };
+pub use tls::{Credential, QuicCredentials};
 
 /// Profondeur de chaque file sans réglage, en trames.
 pub const DEFAULT_QUEUE_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
+
+/// Protocole qui porte le lien. Les deux bouts prennent le même.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Protocol {
+    #[default]
+    Udp,
+    /// Réémet et livre dans l'ordre : une perte retient les trames qui suivent.
+    Tcp,
+    /// Chiffré, avec les certificats de [`LinkConfig::credentials`]. Un seul flux porte les
+    /// trames : il réémet et livre dans l'ordre, comme TCP.
+    Quic,
+}
 
 /// Le bout du lien que tient ce nœud. Un bout écoute, l'autre le joint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,9 +89,14 @@ pub enum Endpoint {
 #[non_exhaustive]
 pub struct LinkConfig {
     pub endpoint: Endpoint,
+    /// [`Protocol::Udp`] sans réglage.
+    pub protocol: Protocol,
+    /// Lus en QUIC seulement.
+    pub credentials: QuicCredentials,
     pub neighbor: NodeId,
     pub key: LinkKey,
-    /// Sans MTU déclaré, la charge UDP est de [`DEFAULT_PAYLOAD`].
+    /// Sans MTU déclaré, la charge UDP est de [`DEFAULT_PAYLOAD`] ; TCP et QUIC retiennent le même
+    /// MTU qu'UDP.
     pub mtu: Option<Mtu>,
     /// Profondeur de chacune des deux files, en trames.
     pub queue_frames: NonZeroUsize,
@@ -83,6 +109,8 @@ impl LinkConfig {
     pub fn new(endpoint: Endpoint, neighbor: NodeId, key: LinkKey) -> Self {
         Self {
             endpoint,
+            protocol: Protocol::default(),
+            credentials: QuicCredentials::default(),
             neighbor,
             key,
             mtu: None,
@@ -96,8 +124,8 @@ impl LinkConfig {
 ///
 /// Ne sont comptées nulle part les trames : que Zenoh jette parce qu'aucun tampon ne s'est libéré
 /// en 2 s, puis sans attendre tant qu'aucun ne se libère (lien trop lent ou bloqué) ; dont le
-/// système refuse le datagramme ; perdues sur le réseau ; émises sans voisin joint ; encore en
-/// file à la destruction.
+/// système refuse le datagramme ; perdues sur le réseau, ou avec une connexion TCP ou QUIC qui se
+/// ferme ; émises sans voisin joint ; encore en file à la destruction.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkStats {
@@ -114,12 +142,23 @@ pub enum OpenError {
     BudgetTooSmall(#[from] BudgetTooSmall),
     #[error("adresse inutilisable : {0}")]
     UnusableAddress(SocketAddr),
+    #[error("adresse avec zone, que Zenoh ne sait pas vérifier en QUIC : {0}")]
+    ZonedAddress(SocketAddr),
+    #[error("fichier QUIC non fourni : {0:?}")]
+    MissingCredential(Credential),
+    #[error("fichier QUIC inutilisable : {element:?}")]
+    UnreadableCredential {
+        element: Credential,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("le thread ou le runtime de l'adaptateur n'a pas démarré")]
     Runtime(#[source] std::io::Error),
     /// Zenoh n'a pas répondu dans les 15 s.
     #[error("la session Zenoh n'a pas répondu à temps")]
     Timeout,
-    /// Zenoh a refusé la session, port d'écoute déjà pris compris. Aussi rendue, au lieu de
+    /// Zenoh a refusé la session : port d'écoute déjà pris, ou en QUIC un certificat et une clé
+    /// qu'il ne sait pas lire ou qui ne vont pas ensemble. Aussi rendue, au lieu de
     /// [`OpenError::Runtime`], si le système refuse son thread au runtime `tokio`.
     #[error("la session Zenoh n'a pas pu s'ouvrir")]
     Session,
@@ -144,10 +183,19 @@ pub struct ZenohTransport {
 impl ZenohTransport {
     /// Ouvre le lien et sa session. Ne demande pas que le voisin soit là.
     ///
+    /// `Ok` ne dit pas que le voisin sera joint : en QUIC, un certificat refusé n'établit aucune
+    /// session, sans erreur ni compteur. Une adresse de lien local (`fe80::`) n'y est joignable sous
+    /// aucune forme : avec zone elle est refusée, sans zone le lien s'ouvre et reste muet.
+    ///
     /// # Errors
     /// [`OpenError::BudgetTooSmall`] si une trame de [`MIN_BUDGET`] serait fragmentée, ses
-    /// en-têtes de transport comptant IP, UDP et Zenoh ;
-    /// [`OpenError::UnusableAddress`] pour un port nul, ou une adresse à joindre non spécifiée ;
+    /// en-têtes de transport comptant IP, ceux du protocole et ceux de Zenoh ;
+    /// [`OpenError::UnusableAddress`] pour un port nul ou une adresse à joindre non spécifiée ;
+    /// [`OpenError::ZonedAddress`] pour une adresse IPv6 à joindre en QUIC avec une zone ;
+    /// [`OpenError::MissingCredential`] ou [`OpenError::UnreadableCredential`] en QUIC, si un
+    /// fichier de [`QuicCredentials`] que ce bout doit fournir manque ou est illisible, si son
+    /// chemin n'est pas de l'UTF-8 ou porte `;` ou `?`, ou s'il ne porte pas un en-tête PEM du type
+    /// attendu, chaque en-tête seul et complet sur sa ligne ;
     /// [`OpenError::Runtime`], [`OpenError::Session`] ou [`OpenError::Timeout`] si l'adaptateur
     /// ne démarre pas.
     pub fn open(config: LinkConfig) -> Result<Self, OpenError> {
@@ -161,8 +209,20 @@ impl ZenohTransport {
         if unusable {
             return Err(OpenError::UnusableAddress(address));
         }
-        let sizes = budget::sizes(config.mtu, address.ip(), config.key.as_str().len())?;
-        let worker = worker::Worker::start(&config, sizes.payload)?;
+        if let (Protocol::Quic, Endpoint::Connect(SocketAddr::V6(remote))) =
+            (config.protocol, config.endpoint)
+        {
+            if remote.scope_id() != 0 {
+                return Err(OpenError::ZonedAddress(address));
+            }
+        }
+        let sizes = budget::sizes(
+            config.protocol,
+            config.mtu,
+            address.ip(),
+            config.key.as_str().len(),
+        )?;
+        let worker = worker::Worker::start(&config, sizes.batch)?;
         Ok(Self {
             neighbor: config.neighbor,
             budget: sizes.budget,
