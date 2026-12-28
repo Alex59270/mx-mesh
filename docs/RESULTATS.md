@@ -5220,5 +5220,5 @@ au repos : environ 178 ms avant, 6 à 10 ms après.
 la mémoire, un noyau à moins de 1 000 Hz (l'attente de 20 ms y est arrondie au pas supérieur).
 
 ```sh
-bash scripts/mesures-638.sh 0ffe545 7050000 target/mesures/638
+PASSES=3 PASSES_REPOS=2 bash scripts/mesures-638.sh 0ffe545 7050000 target/mesures/638
 ```
