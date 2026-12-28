@@ -521,20 +521,28 @@ fn a_frame_larger_than_the_byte_cap_is_dropped_alone() {
     follow(&mut node, &host, &wire, || host.published().len() == 20);
 }
 
-/// Trames publiées quand une trame de `bytes` octets, que le moteur refuserait, arrive d'un voisin
-/// qui attend un jeton avec 343 trames en file.
-fn published_after_a_frame_of(bytes: usize) -> usize {
+/// Trames publiées quand une trame que le moteur refuserait arrive d'un voisin qui attend un jeton
+/// avec 343 trames en file. `size` en donne les octets d'après ceux de ces 343.
+fn published_after_a_frame_of(size: impl Fn(usize) -> usize) -> usize {
     let (host, wire) = (Host::default(), Wire::alone(2));
     let mut node = small_frames_receiver(&host, &wire);
     let mut sender = Sender::new(1, &wire);
     open_links(&mut node, &wire, &mut sender);
     sender.burst(600, "track");
+    // Les 256 d'avance et la trame différée quittent la file.
+    let waiting = wire
+        .inbox
+        .borrow()
+        .iter()
+        .skip(257)
+        .map(|(_, frame)| frame.bytes.len())
+        .sum();
     for _ in 0..5 {
         node.step(at(START_MS)).expect("pas");
     }
     assert!(wire.inbox.borrow().is_empty());
     let frame = Frame {
-        bytes: vec![0; bytes],
+        bytes: vec![0; size(waiting)],
     };
     wire.inbox.borrow_mut().push_back((neighbor(1), frame));
     node.step(at(START_MS)).expect("pas");
@@ -548,12 +556,24 @@ fn published_after_a_frame_of(bytes: usize) -> usize {
 /// d'avance et la trame différée.
 #[test]
 fn a_frame_of_exactly_the_byte_cap_pushes_the_waiting_ones_out() {
-    assert_eq!(published_after_a_frame_of(1_000 * 200), 257);
+    assert_eq!(published_after_a_frame_of(|_| 1_000 * 200), 257);
 }
 
 #[test]
 fn a_frame_one_byte_over_the_cap_costs_none_of_the_waiting_ones() {
-    assert_eq!(published_after_a_frame_of(1_000 * 200 + 1), 600);
+    assert_eq!(published_after_a_frame_of(|_| 1_000 * 200 + 1), 600);
+}
+
+#[test]
+fn a_queue_filled_to_exactly_the_byte_cap_keeps_every_frame() {
+    let fill = |waiting| 1_000 * 200 - waiting;
+    assert_eq!(published_after_a_frame_of(fill), 600);
+}
+
+#[test]
+fn a_queue_one_byte_over_the_cap_drops_its_oldest_frame() {
+    let fill = |waiting| 1_000 * 200 - waiting + 1;
+    assert_eq!(published_after_a_frame_of(fill), 599);
 }
 
 /// Des trames illisibles, que le moteur refuse sans rien vérifier : la borne par pas s'observe
