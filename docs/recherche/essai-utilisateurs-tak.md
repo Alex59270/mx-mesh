@@ -35,7 +35,7 @@ L'observateur n'aide qu'après cinq minutes de blocage, et le note.
 
 ## Résultat
 
-- Une fiche anonyme par personne, sans nom, organisation ni lieu, publiée avec son accord seulement.
+- Une fiche anonyme par personne, sans nom, organisation ni lieu, conservée hors du dépôt (D-238).
 - L'essai est réussi si chaque personne finit les étapes 1 à 4 sans aide et ne perd aucun objet dont la
   durée de validité court encore.
 - Un blocage vu chez deux personnes devient un ticket. Une perte d'objet en devient un dès la première.
