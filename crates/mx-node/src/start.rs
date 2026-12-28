@@ -13,6 +13,7 @@ use mx_store_redb::{RedbOpenError, ResetReport};
 
 use crate::cause::Cause;
 use crate::clock::wall_time;
+use crate::report::Report;
 use crate::run::{run, Host, Paths, RunError};
 use crate::status::{Status, Watched};
 use crate::{AssembleError, Config, ConfigError, LinkError};
@@ -71,6 +72,8 @@ pub enum StartError {
     Assemble(#[from] AssembleError),
     #[error("client TAK impossible à lancer : {0}")]
     Client(Cause),
+    #[error("fil de la sortie d'erreur impossible à lancer : {0}")]
+    Report(Cause),
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -95,7 +98,9 @@ fn announce_reset(
 }
 
 /// Lance le nœud que décrit le fichier `config` et le fait tourner jusqu'à l'arrêt que demande
-/// `host`. Les avertissements et le déroulement sont écrits dans `report`.
+/// `host`. Les avertissements et le déroulement sont écrits dans `report`, en bloquant jusqu'à
+/// « nœud lancé » exclu ; à partir de cette ligne, `report` est détaché
+/// ([`Report::detach`]) et des lignes peuvent être perdues.
 ///
 /// `Ok` ne dit pas que le serveur TAK a été joint, ni que le voisin a reçu quoi que ce soit.
 ///
@@ -103,11 +108,7 @@ fn announce_reset(
 ///
 /// Une variante de [`StartError`]. Sauf [`StartError::Run`], le nœud n'a alors pas tourné ; une
 /// époque a pu être prise et le journal créé.
-pub fn start(
-    config: &Path,
-    host: &mut impl Host,
-    report: &mut dyn Write,
-) -> Result<(), StartError> {
+pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result<(), StartError> {
     let settings = Config::from_file(config)?;
     let journal = settings.journal().to_owned();
     let listen = settings.addresses.listen;
@@ -169,6 +170,9 @@ pub fn start(
             "mx-node : pas de section [tak] dans {config:?} : le nœud tourne sans serveur TAK"
         );
     }
+    report
+        .detach()
+        .map_err(|error| StartError::Report(Cause(error.kind())))?;
     let _ = writeln!(
         report,
         "mx-node : nœud lancé, clé {key}, {frame} o par trame"

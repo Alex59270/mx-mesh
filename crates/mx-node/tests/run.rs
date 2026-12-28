@@ -10,8 +10,12 @@ mod peer;
 mod wire;
 
 use std::cell::Cell;
+use std::io::{self, Write};
 use std::net::UdpSocket;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use common::{key, rights_text, signed, signer, trial, write, ADMIN, NODE_A, NODE_B};
@@ -24,7 +28,7 @@ use mx_adapter_cot::{
     Longitude, Refusals, Uid,
 };
 use mx_node::{
-    boot_time, run, Assembled, Config, Counted, Host, LinkCounters, Paths, Sight, Status,
+    boot_time, run, Assembled, Config, Counted, Host, LinkCounters, Paths, Report, Sight, Status,
     SystemHost, Watched,
 };
 use mx_store_mem::MemStore;
@@ -274,18 +278,18 @@ impl Transport for Deaf {
     }
 }
 
+/// Le nœud `a`, dont aucune trame ne part.
+fn deaf_a() -> Assembled<Deaf, MemStore, fn() -> UnixMillis> {
+    let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
+    config
+        .assemble(Deaf, MemStore::new(), NodeId(key(NODE_B).0), clock as _)
+        .expect("assemblage")
+}
+
 /// L'envoi refusé de la trame d'ouverture du lien est dit, et la boucle continue jusqu'à l'arrêt.
 #[test]
 fn a_failed_send_is_shown() {
-    let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
-    let mut running = config
-        .assemble(
-            Deaf,
-            MemStore::new(),
-            NodeId(key(NODE_B).0),
-            clock as fn() -> UnixMillis,
-        )
-        .expect("assemblage");
+    let mut running = deaf_a();
     let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 100);
     let mut report = Vec::new();
     run(
@@ -311,6 +315,134 @@ fn a_failed_send_is_shown() {
 }
 
 const STATE: &str = "/t1/c1/state/unit/a";
+
+/// Sortie dont chaque écriture attend que `full` soit libre : un tube plein que personne ne lit.
+#[derive(Clone, Default)]
+struct Pipe {
+    full: Arc<Mutex<()>>,
+    said: Arc<Mutex<Vec<u8>>>,
+    writes: Arc<AtomicUsize>,
+}
+
+impl Write for Pipe {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        let _read = self.full.lock().expect("tube");
+        self.said.lock().expect("lu").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_blocked_output_neither_stalls_the_loop_nor_the_stop() {
+    let pipe = Pipe::default();
+    let unread = Arc::clone(&pipe.full);
+    let _held = unread.lock().expect("tube");
+    let (end, ended) = mpsc::channel();
+    thread::spawn(move || {
+        let mut running = deaf_a();
+        let mut report = Report::new(pipe);
+        report.detach().expect("fil");
+        let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 2_000);
+        run(
+            &mut running.node,
+            &running.output,
+            || {},
+            &paths(),
+            &mut host,
+            &mut quiet_status(),
+            &mut report,
+        )
+        .expect("boucle");
+        report.finish();
+        end.send(host.waits.len()).expect("fin");
+    });
+    let waits = ended.recv_timeout(Duration::from_secs(10));
+    assert_eq!(waits, Ok(2_000), "boucle ou arrêt figé");
+}
+
+/// Sortie qui refuse tout.
+struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+/// Le démarrage en dépend : un avertissement n'est confirmé qu'une fois vraiment écrit.
+#[test]
+fn only_a_detached_report_hides_what_its_output_does() {
+    let pipe = Pipe::default();
+    let mut report = Report::new(pipe.clone());
+    writeln!(report, "direct").expect("ligne");
+    assert_eq!(*pipe.said.lock().expect("lu"), b"direct\n");
+    let mut report = Report::new(Closed);
+    assert!(writeln!(report, "perdue").is_err() && report.flush().is_err());
+    report.detach().expect("fil");
+    assert!(writeln!(report, "perdue").is_ok() && report.flush().is_ok());
+    report.finish();
+}
+
+#[test]
+fn the_end_waits_for_a_slow_output() {
+    let pipe = Pipe::default();
+    let full = Arc::clone(&pipe.full);
+    let (locked, wait) = mpsc::channel();
+    let slow = thread::spawn(move || {
+        let _held = full.lock().expect("tube");
+        locked.send(()).expect("pris");
+        thread::sleep(Duration::from_millis(300));
+    });
+    wait.recv().expect("pris");
+    let mut report = Report::new(pipe.clone());
+    report.detach().expect("fil");
+    writeln!(report, "dernière").expect("ligne");
+    report.finish();
+    assert_eq!(*pipe.said.lock().expect("lu"), "dernière\n".as_bytes());
+    slow.join().expect("fil");
+}
+
+#[test]
+fn lines_beyond_64_queued_are_lost_and_their_number_is_said_when_writing_resumes() {
+    for beyond in [0, 1, 3] {
+        let pipe = Pipe::default();
+        let mut report = Report::new(io::BufWriter::new(pipe.clone()));
+        report.detach().expect("fil");
+        let held = pipe.full.lock().expect("tube");
+        writeln!(report, "ligne 0").expect("ligne");
+        // Le fil tient la première : la file est vide.
+        for _ in 0..10_000 {
+            if pipe.writes.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        for line in 1..=64 + beyond {
+            writeln!(report, "ligne {line}").expect("ligne");
+        }
+        drop(held);
+        report.finish();
+        let mut expected = vec!["ligne 0".to_owned()];
+        if beyond > 0 {
+            expected.push(format!(
+                "mx-node : sortie d'erreur pleine, lignes perdues : {beyond}"
+            ));
+        }
+        expected.extend((1..=64).map(|line| format!("ligne {line}")));
+        let said = pipe.said.lock().expect("lu").clone();
+        let said = String::from_utf8(said).expect("UTF-8");
+        assert_eq!(said.lines().collect::<Vec<_>>(), expected, "{beyond}");
+    }
+}
 
 /// Le voisin écrit un `state` que le journal porte illisible : le moteur refuse le pas, que la
 /// boucle reprend après une attente.

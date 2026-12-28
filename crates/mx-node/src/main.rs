@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use mx_node::{create, system_entropy, Config, Rights};
 #[cfg(target_os = "linux")]
-use mx_node::{start, SystemHost};
+use mx_node::{start, Report, SystemHost};
 
 const USAGE: &str = "usage :
   mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
@@ -88,15 +88,18 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
 /// Les refus et le déroulement vont sur la sortie d'erreur.
 #[cfg(target_os = "linux")]
 fn launch(config: &Path) -> ExitCode {
-    let mut report = std::io::stderr();
+    let mut report = Report::new(std::io::stderr());
     let started = SystemHost::new().and_then(|mut host| start(config, &mut host, &mut report));
-    match started {
+    let code = match started {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            // Par `report` : après le lancement, le fil peut tenir la sortie d'erreur.
             let _ = writeln!(report, "mx-node : {error}");
             ExitCode::FAILURE
         }
-    }
+    };
+    report.finish();
+    code
 }
 
 #[cfg(not(target_os = "linux"))]
