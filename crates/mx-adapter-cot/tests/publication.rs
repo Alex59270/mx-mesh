@@ -681,7 +681,14 @@ fn read_some(session: &mut Session, clear: &mut Vec<u8>) {
         Ok(_) => {
             session.tls.process_new_packets().expect("TLS");
         }
-        Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+        // Le délai de lecture expiré est `WouldBlock` sous Unix, `TimedOut` sous Windows.
+        Err(error) => assert!(
+            matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ),
+            "{error}"
+        ),
     }
     let _ = session.tls.reader().read_to_end(clear);
 }
