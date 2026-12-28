@@ -2,14 +2,14 @@
 //! hôte et un transport, et pilote la boucle (écritures de l'hôte, trames, échéances).
 #![forbid(unsafe_code)]
 
-mod builder;
-mod config;
-mod identity;
-mod node;
+mod builder; // essai
+mod config; // essai
+mod identity; // essai
+mod node; // essai
 
-pub use builder::{BuildError, LinkKind, Missing, NodeBuilder};
-pub use config::{ConfigError, NodeConfig};
-pub use mx_engine::{Action, ClockFault, EngineError, FrameBudget, HostTime};
-pub use mx_ports as ports;
-pub use node::{Node, NodeError, Notice};
-pub use {mx_core, mx_crypto, mx_registry};
+pub use builder::{BuildError, LinkKind, Missing, NodeBuilder}; // essai
+pub use config::{ConfigError, NodeConfig}; // essai
+pub use mx_engine::{Action, ClockFault, EngineError, FrameBudget, HostTime}; // essai
+pub use mx_ports as ports; // essai
+pub use node::{Node, NodeError, Notice}; // essai
+pub use {mx_core, mx_crypto, mx_registry}; // essai
