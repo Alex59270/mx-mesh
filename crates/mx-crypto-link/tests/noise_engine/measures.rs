@@ -309,10 +309,10 @@ fn the_first_hour_under_a_third_party_replaces_a_bounded_number_of_times() -> Ap
     assert!((1..=14).contains(&replacements), "{replacements}");
     assert!(cost.handshake.0 <= 20_000, "{:?}", cost.handshake);
     assert!(cost.engine.0 <= 60_000, "{:?}", cost.engine);
-    // Plus que les 1 506 o par nœud de D-228 en silence sur son lien rapide. Deux moteurs ne se
-    // taisent pas : après chaque ouverture ils se synchronisent, la dernière trame arrive chez
-    // l'un un tour après l'autre, et ils doutent ensuite à tour de rôle. Chaque doute fait alors
-    // son propre remplacement, à une seule demande : 33 + 193 + 193 + 25 o.
+    // Plus que les 1 506 o par nœud de la poignée de main seule, en silence, sur un lien rapide.
+    // Deux moteurs ne se taisent pas : après chaque ouverture ils se synchronisent, la dernière
+    // trame arrive chez l'un un tour après l'autre, et ils doutent ensuite à tour de rôle. Chaque
+    // doute fait alors son propre remplacement, à une seule demande : 33 + 193 + 193 + 25 o.
     let (quiet, _) = first_hour(0, false, None)?;
     assert_eq!(quiet.handshake.0, 477);
     assert_eq!(replacements, 12);

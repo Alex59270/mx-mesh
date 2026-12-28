@@ -6203,17 +6203,17 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Contexte** : D-228 ne dit pas ce que le plus petit nœud fait de sa demande restée sans réponse
   quand il accepte un message 3. Et ses chiffres sur les pertes plus longues que la garde, quand les
   deux nœuds émettent, ne valent que pour LoRa, sans que le texte le dise.
-- **Décision** : quand il accepte un message 3, le plus petit nœud abandonne lui aussi sa demande, si
-  elle attend encore une réponse ; il la garde si elle attend une confirmation. Le code le fait déjà ;
-  aucune règle ne change.
+- **Décision** : quand il accepte un message 3, le plus petit nœud abandonne lui aussi sa demande,
+  si elle attend encore une réponse ; il la garde si elle attend une confirmation. Le code le fait
+  déjà ; aucune règle ne change.
 - **Mesures** (essais simulés, rejouables : séries `long_series_after_a_given_up_request_on_a_*` de
   `mx-crypto-link`) : demande faite après un abandon, 230 à 300 s de pertes, une trame toutes les
   5 s, voisin qui ne peut plus douter. Quand les deux émettent, ils se sont retrouvés dans tous les
   essais, en 306 s au maximum observé, avec 38 trames illisibles au plus avec 2 min de garde et 2
   avec 5 min (LoRa, 60 graines par cas) ; sur le lien lent, 331 s, 49 et 13 (60 graines par cas).
-- **Alternatives écartées** : laisser ces deux points dans le code et ses tests seulement (un lecteur
-  de D-228 croirait que le plus petit garde toujours sa demande, et que les chiffres valent pour tout
-  lien).
+- **Alternatives écartées** : laisser ces deux points dans le code et ses tests seulement (un
+  lecteur de D-228 croirait que le plus petit garde toujours sa demande, et que les chiffres valent
+  pour tout lien).
 
 ## D-256 : `noise` ne devient le mode par défaut qu'après un essai sur radio et sur petite carte
 

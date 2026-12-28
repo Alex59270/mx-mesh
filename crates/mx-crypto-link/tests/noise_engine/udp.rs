@@ -61,7 +61,12 @@ fn two_engines_over_udp_sockets_sync_in_noise_mode_with_no_link_up_before_a_sess
     ];
     let values = [b"du premier".to_vec(), b"du second".to_vec()];
     for (side, node) in nodes.iter_mut().enumerate() {
-        node.put(&format!("u{side}"), Priority::Flash, values[side].clone(), 0)?;
+        node.put(
+            &format!("u{side}"),
+            Priority::Flash,
+            values[side].clone(),
+            0,
+        )?;
     }
     // Le second ne tourne pas encore : 60 s simulées sans session, donc sans `LinkUp`.
     let mut now = 0;
@@ -73,8 +78,7 @@ fn two_engines_over_udp_sockets_sync_in_noise_mode_with_no_link_up_before_a_sess
     assert!(nodes[0].events.is_empty(), "{:?}", nodes[0].events);
 
     let synced = |nodes: &[Node<Udp>; 2]| {
-        nodes[0].published.contains_key(&values[1])
-            && nodes[1].published.contains_key(&values[0])
+        nodes[0].published.contains_key(&values[1]) && nodes[1].published.contains_key(&values[0])
     };
     for _ in 0..TURNS {
         if synced(&nodes) {
@@ -90,7 +94,10 @@ fn two_engines_over_udp_sockets_sync_in_noise_mode_with_no_link_up_before_a_sess
     assert!(synced(&nodes), "pas synchronisés à {now} ms simulées");
     for node in &nodes {
         assert!(node.up);
-        assert!(matches!(node.events.first(), Some((_, LinkEvent::Opened(_)))));
+        assert!(matches!(
+            node.events.first(),
+            Some((_, LinkEvent::Opened(_)))
+        ));
     }
     assert_eq!(nodes[0].link.session(), nodes[1].link.session());
     Ok(())

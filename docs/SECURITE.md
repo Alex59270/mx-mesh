@@ -15,13 +15,13 @@ que mx fait, ce qui est reporté.
   suivre un nœud et repérer un `Flash`. Chiffrer le seul contenu applicatif côté hôte sur un lien
   nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
 - **Parade retenue.** Le décorateur de `Transport` `mx-crypto-link`, que l'hôte branche lui-même
-  (D-134, D-240, D-256). Livrés : `AEAD-PSK` à clé partagée (AES-256-GCM ou XChaCha20-Poly1305, trois clés
-  au plus, rotation sans rouvrir le lien, D-227), et `external` avec une raison obligatoire, qui ne
-  chiffre rien et s'en remet à la radio ou au VPN. Le mode `noise` est livré aussi (`NoiseLink`,
-  `#472`), essayé en simulation et sur des sockets UDP locales, ni sur radio ni sur petite carte.
-  Aucun mode n'est choisi par défaut, `noise` compris : un hôte qui branche son transport sans
-  l'envelopper émet en clair, sans avertissement. En mode `noise` non plus, une révocation ne ferme
-  pas le lien (`#473`).
+  (D-134, D-240, D-256). Livrés : `AEAD-PSK` à clé partagée (AES-256-GCM ou XChaCha20-Poly1305,
+  trois clés au plus, rotation sans rouvrir le lien, D-227), et `external` avec une raison
+  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Le mode `noise` est livré
+  aussi (`NoiseLink`, `#472`), essayé en simulation et sur des sockets UDP locales, ni sur radio ni
+  sur petite carte. Aucun mode n'est choisi par défaut, `noise` compris : un hôte qui branche son
+  transport sans l'envelopper émet en clair, sans avertissement. En mode `noise` non plus, une
+  révocation ne ferme pas le lien (`#473`).
 - **Limites du mode à clé partagée.** Pas de fermeture du lien à la révocation (`#473`) ; une
   ancienne trame peut être acceptée une seconde fois après un redémarrage du récepteur ; en
   AES-256-GCM, l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9). Toute clé active peut

@@ -694,7 +694,11 @@ fn two_engines_hold_the_same_final_values_after_two_replacements_in_a_row() -> A
     assert_eq!(net.count(0, replaced), 2);
     for (side, node) in net.nodes.iter().enumerate() {
         for (entity, value) in &expected {
-            assert_eq!(node.latest.get(entity), Some(value), "nœud {side}, {entity}");
+            assert_eq!(
+                node.latest.get(entity),
+                Some(value),
+                "nœud {side}, {entity}"
+            );
         }
     }
     Ok(())
