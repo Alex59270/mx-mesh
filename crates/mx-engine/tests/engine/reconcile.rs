@@ -2908,3 +2908,33 @@ fn a_peer_asking_for_ever_different_operations_stays_at_the_rate_over_a_minute()
         "réponses : {count} sur {most} au plus"
     );
 }
+
+#[test]
+fn a_repeated_message_on_a_link_without_credit_queues_each_operation_once() {
+    let (mut engine, handles) = sender(2, 64);
+    let ids = routine_ops(&mut engine, 1..=5);
+    open_sender(&mut engine);
+    script(&handles, Ok(step(ids, Vec::new())));
+
+    let mut emitted = Vec::new();
+    for millis in (0..MINUTE).step_by(10) {
+        let now = at(millis);
+        if engine.next_deadline().is_some_and(|due| due <= now) {
+            emitted.extend(sends(&tick(&mut engine, now)));
+        }
+        emitted.extend(sends(
+            &receive(&mut engine, flash_message(), now).expect("ok"),
+        ));
+    }
+    let processed = handles.probe.borrow().handled.len();
+    engine.set_link_credit_frames(LINK, None);
+    emitted.extend(sends(&tick(&mut engine, at(MINUTE))));
+
+    assert!(processed > 100, "le message est bien rejoué : {processed}");
+    // Les quatre trames de crédit du départ, puis au plus une fois chacune des cinq opérations.
+    assert!(
+        operations_in(&emitted) <= 8 + 5,
+        "opérations : {}",
+        operations_in(&emitted)
+    );
+}
