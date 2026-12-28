@@ -240,11 +240,17 @@ fn an_epoch_that_cannot_be_written_names_the_file_and_the_cause() {
     std::fs::create_dir_all(dir.join("link.epoch.new/plein")).expect("dossier");
     let (refused, received) = refused_opening(&dir);
     let path = dir.join("link.epoch");
+    // Retirer un dossier comme un fichier : Windows répond « accès refusé ».
+    let cause = if cfg!(windows) {
+        "accès refusé"
+    } else {
+        "est un dossier"
+    };
     assert_eq!(
         refused.to_string(),
         format!(
-            "fichier d'époque {path:?} : écriture impossible (est un dossier), le lien ne s'ouvre \
-             pas ; vérifier la place libre et les droits du dossier"
+            "fichier d'époque {path:?} : écriture impossible ({cause}), le lien ne s'ouvre pas ; \
+             vérifier la place libre et les droits du dossier"
         )
     );
     assert_eq!(received, None);
