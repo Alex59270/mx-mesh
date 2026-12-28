@@ -331,10 +331,11 @@ pub trait CustodyPolicy {
     // plus proche échéance de réémission connue, ou `None`
     fn next_retransmit_deadline(&self) -> Option<Millis> { None }
     // réarme l'attente des opérations dont le voisin `neighbor` est un gardien déclaré non
-    // encore accusé, au minimum à partir de `now`
+    // encore accusé, au minimum à partir de `now`, sans repousser une échéance déjà fixée
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
     // vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde
     fn is_k_unreachable(&self) -> bool { false }
+    fn is_retransmit_stopped(&self, _op: &OpId) -> bool { false }
 }
 
 pub trait Reconciler {
@@ -402,9 +403,17 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   seuls liens ouverts vers un gardien déclaré qui ne l'a pas encore accusée, dans la limite
   du budget d'octets par fenêtre de `Tick` et par envoi ; l'attente exponentielle avec aléa
   de l'appelant est plafonnée aléa compris, sans limite d'essais, et repart du minimum au
-  `LinkUp` d'un lien vers un gardien non accusé. Un voisin inconnu au `LinkUp` n'appelle pas
+  `LinkUp` d'un lien vers un gardien non accusé, sans repousser une échéance déjà fixée : la plus
+  proche des deux dates est gardée (D-204). Un voisin inconnu au `LinkUp` n'appelle pas
   `on_link_up`. `next_deadline` annonce l'échéance de réémission et réveille pour un envoi
-  différé à la fenêtre suivante.
+  différé à la fenêtre suivante. `StaticPolicy` ne relance une opération que tant que ses accusés
+  comptés, plus les gardiens valides qui ne l'ont pas accusée, atteignent `k` : sinon elle n'a plus
+  d'échéance de réémission et son attente ne bouge pas, jusqu'à ce que la règle redevienne vraie
+  (renouvellement d'un gardien, accusé tardif). `is_retransmit_stopped` (faux par défaut) le dit
+  au moteur : un envoi différé d'une opération arrêtée attend sans échéance, les autres partent à
+  la fenêtre suivante (D-164), et celui d'une opération sécurisée ou inconnue, ou vers un gardien
+  qui n'est plus attendu, est jeté. Le moteur n'annonce pas d'échéance de réémission
+  antérieure au dernier événement daté.
 
 - `AccessPolicy` (D-174) : port d'écriture seule `can_write(author, entity, hlc)`. `AllowAll`
   autorise hors `_mx` et `order` ; `StaticAccessPolicy` est *fail-closed* par défaut avec des

@@ -158,7 +158,9 @@ impl Model {
         for op in self.ops.values_mut() {
             if let Some(schedule) = &mut op.schedule {
                 if !op.acks.contains_key(&neighbor) {
+                    let previous = schedule.due;
                     schedule.rearm(now);
+                    schedule.due = schedule.due.min(previous);
                 }
             }
         }
@@ -166,9 +168,10 @@ impl Model {
 
     fn due(&mut self, now: u64) -> Vec<OpId> {
         let mut due = Vec::new();
+        let reachable: BTreeSet<OpId> = self.reachable_ops();
         for (&id, op) in &mut self.ops {
             if let Some(schedule) = &mut op.schedule {
-                if schedule.due <= now {
+                if reachable.contains(&id) && schedule.due <= now {
                     schedule.next(now);
                     due.push(id);
                 }
@@ -177,10 +180,28 @@ impl Model {
         due
     }
 
-    fn next_deadline(&self) -> Option<Millis> {
+    /// Opérations que les accusés comptés et les gardiens valides qui ne les ont pas accusées
+    /// peuvent encore porter à `k` : les seules relancées.
+    fn reachable_ops(&self) -> BTreeSet<OpId> {
         self.ops
-            .values()
-            .filter_map(|op| op.schedule.as_ref().map(|s| Millis(s.due)))
+            .iter()
+            .filter(|(_, op)| {
+                let pending = DECLARED
+                    .into_iter()
+                    .filter(|&g| !op.acks.contains_key(&g) && self.usable(g))
+                    .count();
+                op.acks.len() + pending >= self.k
+            })
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    fn next_deadline(&self) -> Option<Millis> {
+        let reachable = self.reachable_ops();
+        self.ops
+            .iter()
+            .filter(|(id, _)| reachable.contains(id))
+            .filter_map(|(_, op)| op.schedule.as_ref().map(|s| Millis(s.due)))
             .min()
     }
 
@@ -311,6 +332,11 @@ proptest! {
                 let secured = model.ops.get(&id).is_some_and(|op| op.secured);
                 prop_assert_eq!(policy.is_secured(&id), secured);
                 prop_assert_eq!(policy.pending_guardians(&id), model.pending(id));
+                let scheduled = model.ops.get(&id).is_some_and(|op| op.schedule.is_some());
+                prop_assert_eq!(
+                    policy.is_retransmit_stopped(&id),
+                    scheduled && !model.reachable_ops().contains(&id)
+                );
             }
         }
     }

@@ -24,6 +24,8 @@ pub(crate) struct CustodyState<C> {
     pending: LinkTable<AckBatch>,
     deferred: VecDeque<DeferredSend>,
     deferred_at: Option<UnixMillis>,
+    /// Temps physique du dernier événement daté.
+    seen: UnixMillis,
     guardian_expiries: BTreeMap<PublicKey, Hlc>,
     skew: i128,
 }
@@ -32,6 +34,7 @@ pub(crate) struct CustodyState<C> {
 struct AckBatch {
     prefixes: BTreeSet<ParentPrefix>,
     priority: Priority,
+    due: UnixMillis,
 }
 
 impl<C: CustodyPolicy> CustodyState<C> {
@@ -42,6 +45,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
             pending: LinkTable::default(),
             deferred: VecDeque::new(),
             deferred_at: None,
+            seen: UnixMillis(0),
             guardian_expiries: BTreeMap::new(),
             skew: 0,
         }
@@ -54,10 +58,15 @@ impl<C: CustodyPolicy> CustodyState<C> {
     }
 
     /// Une correction de `shift` du temps physique : les échéances de la politique, que le moteur
-    /// ne voit pas, suivent par l'écart cumulé, et la réémission différée est déplacée.
+    /// ne voit pas, suivent par l'écart cumulé, et la réémission différée et les lots d'accusés
+    /// sont déplacés.
     pub(crate) fn shift(&mut self, shift: i128) {
         self.skew = self.skew.saturating_add(shift);
         self.deferred_at = self.deferred_at.map(|at| shifted(at, shift));
+        self.seen = shifted(self.seen, shift);
+        for batch in self.pending.values_mut() {
+            batch.due = shifted(batch.due, shift);
+        }
     }
 
     pub(crate) fn is_secured(&self, op: &OpId) -> bool {
@@ -85,6 +94,10 @@ impl<C: CustodyPolicy> CustodyState<C> {
         self.policy.is_k_unreachable()
     }
 
+    pub(crate) fn is_retransmit_stopped(&self, op: &OpId) -> bool {
+        self.policy.is_retransmit_stopped(op)
+    }
+
     pub(crate) fn set_guardian_expiry(&mut self, guardian: PublicKey, cutoff: Option<Hlc>) {
         match cutoff {
             Some(horizon) if horizon > Hlc::from_raw(0) => {
@@ -101,6 +114,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
     }
 
     pub(crate) fn sync_guardian_expiries(&mut self, now: UnixMillis) {
+        self.seen = now;
         if self.guardian_expiries.is_empty() {
             return;
         }
@@ -120,9 +134,11 @@ impl<C: CustodyPolicy> CustodyState<C> {
         self.policy.on_link_up(neighbor, self.steady(now));
     }
 
-    pub(crate) fn next_retransmit_deadline(&self) -> Option<Millis> {
+    /// Jamais avant le dernier événement daté : une opération que la politique remet à
+    /// l'échéancier garde sa date, qui a pu passer pendant l'arrêt.
+    pub(crate) fn next_retransmit_deadline(&self) -> Option<UnixMillis> {
         let deadline = self.policy.next_retransmit_deadline()?;
-        Some(Millis(shifted(UnixMillis(deadline.0), self.skew).0))
+        Some(shifted(UnixMillis(deadline.0), self.skew).max(self.seen))
     }
 
     pub(crate) fn due_ops(&mut self, now: Millis) -> Vec<OpId> {
@@ -149,12 +165,13 @@ impl<C: CustodyPolicy> CustodyState<C> {
         }
     }
 
+    /// `None` si aucun envoi différé n'attend, ou seulement ceux d'opérations arrêtées.
     pub(crate) fn deferred_deadline(&self) -> Option<UnixMillis> {
-        if self.deferred.is_empty() {
-            None
-        } else {
-            self.deferred_at
-        }
+        self.deferred
+            .iter()
+            .any(|send| !self.policy.is_retransmit_stopped(&send.op))
+            .then_some(self.deferred_at?)
+            .map(|at| at.max(self.seen))
     }
 
     pub(crate) fn drop_deferred_for_link(&mut self, link: LinkId) {
@@ -164,30 +181,31 @@ impl<C: CustodyPolicy> CustodyState<C> {
         }
     }
 
-    pub(crate) fn pending_ack_links(&self) -> impl Iterator<Item = LinkId> + '_ {
-        self.pending.keys().copied()
-    }
-
     pub(crate) fn drop_pending_acks_for_link(&mut self, link: LinkId) {
         self.pending.remove(&link);
     }
 
+    /// Met `prefix` dans le lot d'accusés de `link` ; `due` est l'échéance d'un lot créé par cet
+    /// appel, un lot déjà ouvert garde la sienne. Rend le lot, à émettre aussitôt, s'il est plein
+    /// ou `Flash`.
     pub(crate) fn queue_ack(
         &mut self,
         link: LinkId,
         prefix: ParentPrefix,
         priority: Priority,
+        due: UnixMillis,
     ) -> Option<(Vec<ParentPrefix>, Priority)> {
         let empty = || AckBatch {
             prefixes: BTreeSet::new(),
             priority,
+            due,
         };
-        let full = self.pending.update_or_insert_with(link, empty, |batch| {
+        let ready = self.pending.update_or_insert_with(link, empty, |batch| {
             batch.prefixes.insert(prefix);
             batch.priority = batch.priority.max(priority);
-            batch.prefixes.len() >= MAX_CUSTODY_PREFIXES
+            batch.prefixes.len() >= MAX_CUSTODY_PREFIXES || batch.priority == Priority::Flash
         });
-        if full {
+        if ready {
             let batch = self.pending.remove(&link)?;
             Some((batch.prefixes.into_iter().collect(), batch.priority))
         } else {
@@ -195,10 +213,26 @@ impl<C: CustodyPolicy> CustodyState<C> {
         }
     }
 
-    pub(crate) fn take_pending_acks(&mut self) -> Vec<(LinkId, Vec<ParentPrefix>, Priority)> {
-        core::mem::take(&mut self.pending)
-            .into_iter()
-            .map(|(link, batch)| (link, batch.prefixes.into_iter().collect(), batch.priority))
+    pub(crate) fn next_ack_deadline(&self) -> Option<UnixMillis> {
+        self.pending.values().map(|batch| batch.due).min()
+    }
+
+    /// Retire les lots échus à `now`.
+    pub(crate) fn take_due_acks(
+        &mut self,
+        now: UnixMillis,
+    ) -> Vec<(LinkId, Vec<ParentPrefix>, Priority)> {
+        let due: Vec<LinkId> = self
+            .pending
+            .iter()
+            .filter(|(_, batch)| batch.due <= now)
+            .map(|(&link, _)| link)
+            .collect();
+        due.into_iter()
+            .filter_map(|link| {
+                let batch = self.pending.remove(&link)?;
+                Some((link, batch.prefixes.into_iter().collect(), batch.priority))
+            })
             .collect()
     }
 }
@@ -211,32 +245,39 @@ mod tests {
 
     #[test]
     fn ack_batch_keeps_the_highest_priority_and_flushes_at_five_prefixes() {
+        const DUE: UnixMillis = UnixMillis(1_000);
         let link = LinkId(1);
         let mut state = CustodyState::new(StaticPolicy::unsecured());
-        assert_eq!(state.pending_ack_links().next(), None);
+        assert_eq!(state.pending.keys().next().copied(), None);
         assert_eq!(
-            state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine),
+            state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine, DUE),
             None
         );
-        assert_eq!(state.pending_ack_links().collect::<Vec<_>>(), vec![link]);
+        assert_eq!(
+            state.pending.keys().copied().collect::<Vec<_>>(),
+            vec![link]
+        );
         state.drop_pending_acks_for_link(LinkId(2));
-        assert_eq!(state.pending_ack_links().collect::<Vec<_>>(), vec![link]);
+        assert_eq!(
+            state.pending.keys().copied().collect::<Vec<_>>(),
+            vec![link]
+        );
         state.drop_pending_acks_for_link(link);
-        assert_eq!(state.pending_ack_links().next(), None);
+        assert_eq!(state.pending.keys().next().copied(), None);
         assert_eq!(
-            state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine),
+            state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine, DUE),
             None
         );
         assert_eq!(
-            state.queue_ack(link, ParentPrefix([2; 16]), Priority::Immediate),
+            state.queue_ack(link, ParentPrefix([2; 16]), Priority::Immediate, DUE),
             None
         );
         assert_eq!(
-            state.queue_ack(link, ParentPrefix([3; 16]), Priority::Routine),
+            state.queue_ack(link, ParentPrefix([3; 16]), Priority::Routine, DUE),
             None
         );
         assert_eq!(
-            state.take_pending_acks(),
+            state.take_due_acks(DUE),
             vec![(
                 link,
                 vec![
@@ -247,20 +288,58 @@ mod tests {
                 Priority::Immediate
             )]
         );
-        assert!(state.take_pending_acks().is_empty());
+        assert!(state.take_due_acks(DUE).is_empty());
 
         for byte in 0..4_u8 {
             assert_eq!(
-                state.queue_ack(link, ParentPrefix([byte; 16]), Priority::Routine),
+                state.queue_ack(link, ParentPrefix([byte; 16]), Priority::Routine, DUE),
                 None
             );
         }
         let (prefixes, priority) = state
-            .queue_ack(link, ParentPrefix([9; 16]), Priority::Flash)
+            .queue_ack(link, ParentPrefix([9; 16]), Priority::Flash, DUE)
             .expect("lot complet");
         assert_eq!(prefixes.len(), 5);
         assert_eq!(priority, Priority::Flash);
-        assert!(state.take_pending_acks().is_empty());
+        assert!(state.take_due_acks(DUE).is_empty());
+    }
+
+    #[test]
+    fn ack_batches_keep_their_first_date_and_are_taken_once_due() {
+        let mut state = CustodyState::new(StaticPolicy::unsecured());
+        assert_eq!(state.next_ack_deadline(), None);
+        let routine = |state: &mut CustodyState<StaticPolicy>, link, byte, due| {
+            assert_eq!(
+                state.queue_ack(
+                    LinkId(link),
+                    ParentPrefix([byte; 16]),
+                    Priority::Routine,
+                    UnixMillis(due)
+                ),
+                None
+            );
+        };
+        routine(&mut state, 1, 1, 500);
+        routine(&mut state, 2, 2, 300);
+        routine(&mut state, 2, 3, 900);
+        assert_eq!(state.next_ack_deadline(), Some(UnixMillis(300)));
+        assert!(state.take_due_acks(UnixMillis(299)).is_empty());
+        assert_eq!(
+            state.take_due_acks(UnixMillis(300)),
+            vec![(
+                LinkId(2),
+                vec![ParentPrefix([2; 16]), ParentPrefix([3; 16])],
+                Priority::Routine
+            )]
+        );
+        assert_eq!(state.next_ack_deadline(), Some(UnixMillis(500)));
+
+        state.shift(-100);
+        assert_eq!(state.next_ack_deadline(), Some(UnixMillis(400)));
+        state.shift(i128::MAX);
+        assert_eq!(state.next_ack_deadline(), Some(UnixMillis(u64::MAX)));
+        assert_eq!(state.take_due_acks(UnixMillis(u64::MAX)).len(), 1);
+        assert_eq!(state.next_ack_deadline(), None);
     }
 
     #[test]

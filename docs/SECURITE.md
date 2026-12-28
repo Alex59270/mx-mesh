@@ -133,7 +133,8 @@ que mx fait, ce qui est reporté.
   compté) et budget de trame par lien et par `Tick` (L-13) ; **#487** : seau de vérifications en
   temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert ; **#488** :
   travail de réconciliation d'un lien borné par unité de temps (messages, demandes de parents,
-  octets d'opérations, identifiants ; D-202, D-241), et pas de doublon dans la file d'envoi (D-241).
+  octets des opérations que la réconciliation envoie, identifiants ; D-202, D-241), et pas de
+  doublon dans la file d'envoi (D-241).
 - **Reporté.** La file d'envoi d'un lien n'a pas de capacité : sur un lien sans crédit, les
   demandes de parents et les réponses de réconciliation différentes les unes des autres s'y
   accumulent sans borne, de quoi épuiser la mémoire d'un nœud de classe 0 (L-27). Accepté pour le

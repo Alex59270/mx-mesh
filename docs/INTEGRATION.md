@@ -178,6 +178,7 @@ rustflags = [
 | `sync_requests_per_tick` | 64 | 16 |
 | `sync_refill` | 100 ms | 100 ms |
 | `routine_flush_delay` | 100 ms | 100 ms |
+| `custody_ack_delay` | 0 | 0 |
 | `link_credit_frames` | `Some(4)` | `Some(4)` |
 
 - **Sortie d'écriture locale et contre-pression par crédit (`Event::LinkReady`, D-193)** :
@@ -425,7 +426,13 @@ compte pas dans cette vérification et n'est retenu ni pour les accusés ni pour
 (`Engine::new(..., custody)`) ; `StaticPolicy::unsecured()` écrit `k = 0`.
 
 Un gardien déclaré qui reçoit une `state` ou une opération `_mx` émet un accusé de garde signé
-et horodaté (`docs/FORMAT.md` §11). Quand `k` gardiens distincts de l'auteur ont accusé une
+et horodaté (`docs/FORMAT.md` §11). Les préfixes d'un lien s'accumulent jusqu'à
+`custody_ack_delay` après le premier, échéance que `Engine::next_deadline` annonce ; par défaut
+l'attente est nulle et le lot part au `Tick` suivant. Une attente non nulle regroupe davantage et
+retarde « sécurisé » (`docs/RESULTATS.md`, #490). Un lot plein (5 préfixes) ou un accusé `Flash`
+part sans attendre, donc aussi celui d'une opération `_mx`. Un lot en attente est perdu si son
+lien se ferme ou se rouvre : l'auteur réémet et le gardien accuse de nouveau. Quand `k` gardiens
+distincts de l'auteur ont accusé une
 opération, le moteur rend `Action::Secured(OpId)` une seule fois ; `Engine::is_secured(op)`
 répond à la même question tant que le moteur tourne. L'état de garde vit en mémoire seulement :
 `is_secured` n'est pas conservé après un redémarrage de l'hôte.
@@ -435,7 +442,11 @@ ne comptent plus (les accusés antérieurs ou égaux à l'horizon restent valide
 totale à l'horizon 0). Toute opération qui repasse sous `k` redevient non sécurisée : le moteur
 rend `Action::Unsecured(OpId)` et l'auteur réémet vers les gardiens restants. S'il reste moins
 de `k` gardiens valides, `Engine::is_k_unreachable()` passe à `true` et le nœud continue sans
-s'arrêter. Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
+s'arrêter. Les relances cessent alors opération par opération, pas toutes ensemble : une opération
+reste relancée tant que ses accusés comptés, plus les gardiens valides qui ne l'ont pas accusée,
+atteignent `k`. Sinon elle n'a plus d'échéance, et la reprend dès que la règle redevient vraie
+(enrôlement renouvelé, accusé tardif).
+Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
 révoqué n'est pas détectée avant `mx-link` (tranche 11) ; ses accusés comptent encore tant que
 l'opérateur n'a pas révoqué la clé du gardien perdu.
 

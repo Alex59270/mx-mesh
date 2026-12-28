@@ -132,6 +132,9 @@ pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
 /// Délai par défaut avant l'envoi d'une écriture locale `Routine`, pour laisser le temps de
 /// regrouper plusieurs opérations ou coalescer les `obs` (100 ms).
 pub const DEFAULT_ROUTINE_FLUSH_DELAY: Millis = Millis(100);
+/// Attente maximale d'un accusé de garde par défaut ([`EngineConfig::custody_ack_delay`]) :
+/// nulle, les accusés ne se regroupent qu'entre deux `Tick`.
+pub const DEFAULT_CUSTODY_ACK_DELAY: Millis = Millis(0);
 
 /// Crédit d'octets en vol par défaut sur un lien, exprimé en nombre de trames du budget du
 /// lien : 4 trames (`4 × budget` octets).
@@ -304,6 +307,11 @@ pub struct EngineConfig {
     /// Budget d'octets des réémissions de garde par fenêtre de `Tick`, en octets encodés
     /// d'opération et par envoi vers un lien de destination ; `None` : sans budget.
     pub custody_retransmit_budget: Option<RetransmitBudget>,
+    /// Attente maximale d'un accusé de garde, à partir du premier préfixe de son lot ;
+    /// [`Engine::next_deadline`] l'annonce. Un lot plein ou qui porte un accusé `Flash` part sans
+    /// attendre. Nulle, le lot part au `Tick` suivant. Un lot en attente est perdu si son lien se
+    /// ferme ou se rouvre : il n'est accusé de nouveau que si l'auteur réémet.
+    pub custody_ack_delay: Millis,
     /// Mode feuille : le nœud n'émet ni accusé de garde ni réponse de relais (demandes de
     /// parents, demandes de noms, relais d'opérations des autres, envoi de `_mx` sur écart
     /// d'empreinte) pour les opérations des autres ; il continue d'émettre ses propres écritures,
@@ -403,6 +411,7 @@ impl Default for EngineConfig {
             parents_retry_seed: RetrySeed(0),
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: None,
+            custody_ack_delay: DEFAULT_CUSTODY_ACK_DELAY,
             leaf: false,
             max_heads_per_author: DEFAULT_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
@@ -444,6 +453,7 @@ impl EngineConfig {
             parents_retry_seed: RetrySeed(0),
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: Some(RetransmitBudget(DEFAULT_FRAME_BUDGET.0)),
+            custody_ack_delay: DEFAULT_CUSTODY_ACK_DELAY,
             leaf: true,
             max_heads_per_author: CLASS_0_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
@@ -1069,13 +1079,13 @@ impl<
     /// Instant du prochain `Tick` utile, le plus proche de : la prochaine relance ou le prochain
     /// abandon dû ; la relance de l'empreinte de registre d'un lien ouvert qui attend celle du
     /// voisin ; l'échéance de regroupement des écritures locales `Routine` ; la prochaine échéance
-    /// de réémission de garde ; le prochain renvoi d'une requête de réconciliation restée sans
-    /// réponse ; le prochain jeton d'un message de réconciliation ou d'une demande de parents en
-    /// attente. Il vaut l'instant courant quand attendent la fenêtre de `Tick` suivante : des
-    /// réponses d'un lien qui a du crédit, la synchronisation de `_mx` sur un tel lien, des
-    /// réémissions de garde différées, des accusés de garde ou des recalculs. Les réponses d'un
-    /// lien sans crédit ne le rendent pas immédiat : elles partent quand un
-    /// [`Event::LinkReady`] rend le crédit. `None` quand rien n'attend.
+    /// de réémission de garde ; l'échéance du plus ancien lot d'accusés de garde en attente ; le
+    /// prochain renvoi d'une requête de réconciliation restée sans réponse ; le prochain jeton d'un
+    /// message de réconciliation ou d'une demande de parents en attente. Il vaut l'instant courant
+    /// quand attendent la fenêtre de `Tick` suivante : des réponses d'un lien qui a du crédit, la
+    /// synchronisation de `_mx` sur un tel lien, des réémissions de garde différées ou des
+    /// recalculs. Les réponses d'un lien sans crédit ne le rendent pas immédiat : elles partent
+    /// quand un [`Event::LinkReady`] rend le crédit. `None` quand rien n'attend.
     ///
     /// Quand des trames reçues, ou des trames à rouvrir, attendent une vérification
     /// ([`AdmissionConfig::verif_budget`]), l'instant annoncé pour elles est celui du prochain
@@ -1096,17 +1106,14 @@ impl<
     }
 
     fn physical_deadline(&self) -> Option<UnixMillis> {
-        let custody = self
-            .custody
-            .next_retransmit_deadline()
-            .map(|deadline| UnixMillis(deadline.0));
         let mut deadline = [
             self.pending.next_deadline(),
             self.verif_due,
             self.emit_due,
             self.routine_flush_due,
-            custody,
+            self.custody.next_retransmit_deadline(),
             self.custody.deferred_deadline(),
+            self.custody.next_ack_deadline(),
             self.syncs.next_resend(),
             self.syncs.next_work(),
         ]
@@ -1423,6 +1430,7 @@ impl<
                 self.bring_up(link, now.unix)
             }
             Event::LinkReady { link, bytes, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
                 Ok(self.on_link_ready(link, bytes.0, now.unix))
             }
             Event::LinkDown { link } => {
@@ -2178,8 +2186,7 @@ impl<
             output.ingestions.extend(received.ingestions);
         }
         self.settle(now, false, &mut output)?;
-        let pending_acks = self.custody.take_pending_acks();
-        for (link, prefixes, priority) in pending_acks {
+        for (link, prefixes, priority) in self.custody.take_due_acks(now) {
             self.enqueue_ack(link, prefixes, priority);
         }
         if let Some(budget) = self.config.max_recalc_per_tick {
@@ -2201,6 +2208,7 @@ impl<
     fn retransmit(&mut self, now: UnixMillis) -> Result<(), EngineError> {
         let deferred = self.custody.take_deferred_sends();
         let due = self.custody.due_ops(Millis(now.0));
+        let mut postponed: Vec<DeferredSend> = Vec::new();
         let mut ids: BTreeSet<OpId> = BTreeSet::new();
         for send in &deferred {
             ids.insert(send.op);
@@ -2228,7 +2236,13 @@ impl<
             let Some(neighbor) = self.peers.get(&send.link) else {
                 continue;
             };
-            if entry.pending.contains(neighbor) {
+            if !entry.pending.contains(neighbor) {
+                continue;
+            }
+            // Arrêtée, elle attend ici sans consommer le budget.
+            if self.custody.is_retransmit_stopped(&send.op) {
+                postponed.push(send);
+            } else {
                 candidates.push(send);
             }
         }
@@ -2266,7 +2280,6 @@ impl<
         }
 
         let mut admitted: Vec<(DeferredSend, Vec<u8>)> = Vec::new();
-        let mut postponed: Vec<DeferredSend> = Vec::new();
         let mut remaining = self.config.custody_retransmit_budget.map(|budget| budget.0);
         let mut sent_any = false;
         for send in candidates {
@@ -2516,16 +2529,12 @@ impl<
                 && !queue.is_empty()
                 && self.has_credit(*link)
         });
-        let acks_waiting = self.custody.pending_ack_links().any(|link| {
-            self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
-        });
         answers_waiting
             || self
                 .registry_syncs
                 .keys()
                 .any(|&link| self.has_credit(link))
             || self.merged.awaiting_len() > 0
-            || acks_waiting
     }
 
     fn refresh_emit_due(&mut self, now: UnixMillis) {
@@ -3056,11 +3065,14 @@ impl<
                 && self.custody.take_custody(&meta, &from, Millis(now.0))
                 && foreign
             {
+                let due = UnixMillis(now.0.saturating_add(self.config.custody_ack_delay.0));
                 if let Some((prefixes, priority)) =
                     self.custody
-                        .queue_ack(origin, meta.id.prefix(), meta.priority)
+                        .queue_ack(origin, meta.id.prefix(), meta.priority, due)
                 {
                     self.enqueue_ack(origin, prefixes, priority);
+                    // La trame traitée peut venir d'un autre lien que `origin`.
+                    self.relayed.insert(origin);
                 }
             }
         }
