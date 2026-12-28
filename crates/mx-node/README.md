@@ -109,13 +109,20 @@ Les chemins relatifs partent du dossier du fichier. Une clé ou une table inconn
 | `matrix.node.identity` | clé du nœud |
 | `matrix.transport.frame_bytes` | octets par trame, de 200 à 65 535. **À donner** (1200) : sans lui le défaut est 200, trop peu pour des objets CoT |
 | `cot.cell` | cellule des objets CoT ; le théâtre vient du fichier des droits |
-| `tak.connection` | nom du serveur, 1 à 32 octets : le même pour tous les nœuds reliés à ce serveur, différent d'un serveur à l'autre |
+| `tak.connection` | identifiant du serveur, 1 à 32 octets : le même pour tous les nœuds reliés à ce serveur, différent d'un serveur à l'autre (voir ci-dessous) |
 | `tak.address` | `hôte:port` |
 | `tak.server_name` | nom que porte le certificat du serveur |
 | `tak.authorities` | autorités de certification en PEM, les seules crues |
 | `tak.certificate`, `tak.key` | identité du client (mTLS), les deux ou aucun ; clé non chiffrée |
 | `tak.presentation` | nom envoyé au serveur à la connexion, facultatif |
 | `tak.publish` | envoie les objets de mx au serveur ; exige `presentation`. Faux par défaut |
+
+**`tak.connection`** dit de quel serveur vient un objet. Il est inscrit dans chaque observation
+reçue de ce serveur et voyage avec elle jusqu'aux autres nœuds. À la publication, un objet qui
+porte l'identifiant du serveur visé n'y est pas renvoyé, par ce nœud comme par un autre. D'où la
+règle : deux serveurs qui partagent un identifiant ne reçoivent pas les objets l'un de l'autre, et
+un serveur désigné par deux identifiants peut recevoir ses propres objets en double. Il
+n'authentifie rien, et mx ne détecte pas un mauvais réglage.
 
 `Config::from_toml` lit la même configuration depuis un texte, avec le dossier d'où partent les
 chemins ; les contrôles et les erreurs sont les mêmes. Elle désigne toujours les clés et les
