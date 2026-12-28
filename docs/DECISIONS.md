@@ -2952,7 +2952,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226, D-228 et D-240
+  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226, D-227, D-228
+  et D-240
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -4960,7 +4961,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-197 : `mx-crypto-link` : sessions `Noise_XX`, nonces et rotation AEAD-PSK, coupure à la révocation
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212 et D-226
+  l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212 et D-226 ; amendée par D-227
 - **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
   l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
   coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
@@ -5387,7 +5388,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-212 : trame, dérivation et anti-rejeu du mode AEAD-PSK AES-256-GCM
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#470`), sauf la section « Choix de
-  conception », qui n'a pas fait l'objet de cette validation ; complète D-134 et D-197
+  conception », qui n'a pas fait l'objet de cette validation ; complète D-134 et D-197 ; complétée
+  par D-227
 - **Contexte** : D-197 fixe les sous-clés par émetteur, l'époque de nœud et le compteur, mais ni
   le découpage de la trame, ni les largeurs, ni les entrées exactes de la dérivation. Deux nœuds
   ne se comprennent que s'ils les lisent de la même façon.
@@ -5704,6 +5706,68 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   réponse, message 3 essayé) laissent en mémoire une copie de la clé X25519 de longue durée. La
   feature `zeroize` d'`aes-gcm` efface le programme de clés AES et la clé GHASH reconstruits à
   chaque chiffrement ou déchiffrement, pas la clé de 32 o que `snow` conserve.
+
+## D-227 : rotation des clés AEAD-PSK et trame XChaCha20-Poly1305
+
+- **Statut** : acceptée (2026-12-28, `#471`, choix de l'utilisateur) ; amende D-197, complète D-134
+  et D-212
+- **Contexte** : D-197 demande d'émettre avec la plus récente clé commune et interdit à l'annonce de
+  redescendre. Deux blocages en découlent. Un nœud qui retire sa clé la plus récente laisse son
+  voisin sur une clé disparue. Et si A possède les clés 1 et 2, B les clés 2 et 3, après un accord
+  sur la clé 1 que B a retirée, A émet avec la 1 et B avec la 3 : aucun ne lit l'autre, alors que
+  la 2 est commune.
+- **Décision, AES-256-GCM** :
+  - **clés actives** : de une à trois. Une quatrième est refusée, comme le retrait de la dernière.
+    « La plus récente » est la dernière ajoutée par l'opérateur, pas le plus grand numéro ;
+  - **annonce** : chaque trame annonce la clé la plus récente de son émetteur. Le nœud suit
+    l'annonce d'une trame authentifiée et non rejouée, qui avance la plus haute position (époque,
+    compteur) vue sous sa clé et n'est pas en retard, dans la même époque, sur la dernière annonce
+    suivie. L'annonce peut redescendre ;
+  - **anti-rejeu** : une fenêtre par clé. Une clé neuve est donc acceptée même si l'époque du voisin
+    repart plus bas ;
+  - **clé d'émission** : la clé annoncée par le voisin si elle est active ici ; sinon la dernière
+    clé sous laquelle une trame du voisin a avancé la position, si elle est encore active ; sinon la
+    plus récente d'ici ;
+  - **essai des autres clés** : après 16 trames émises sans en lire une du voisin, une trame sur 4
+    part avec une autre clé active, à tour de rôle. La première trame lue arrête les essais. Le
+    format, l'époque et le compteur ne changent pas.
+- **Décision, XChaCha20-Poly1305, à livrer** :
+  - **trame** : identifiant de clé (1 o), préfixe (16 o), compteur (8 o), texte chiffré, sceau
+    (16 o), soit 41 o de surcoût et non 42 (D-134). Données associées : celles de D-212 ;
+  - **anti-rejeu** : par clé, 4 fenêtres complètes et le plus haut compteur de 64 ouvertures
+    sorties. L'hôte fournit un préfixe qui ne se répète jamais, redémarrage compris.
+- **Réglages** : 16 trames et une sur 4 sont propres à chaque nœud, hors format. Ils viennent d'un
+  modèle, pas d'une radio : environ 3 500 états par cas, avec une clé commune, où seule la clé la
+  plus ancienne se retire. Tous se rétablissent. Trames émises par A avant lecture dans les deux
+  sens, 99ᵉ centile et maximum observé :
+
+  | B émet | Pertes | Retour | Trames arrivées puis refusées après le retour |
+  |---|---|---|---|
+  | autant que A | 0 % | 17 / 21 | 0 % |
+  | autant que A | 30 % | 20 / 31 | 0 % |
+  | 10 fois moins | 0 % | 20 / 30 | 0 % |
+  | 10 fois moins | 30 % | 50 / 100 | 1,91 % |
+
+- **Alternatives écartées** : garder la règle de D-197 et documenter le blocage ; essayer les autres
+  clés dès que le voisin n'annonce pas la nôtre (environ 13,6 % de trames refusées dans le même
+  modèle, tant que plusieurs clés sont actives) ; suivre la plus haute position toutes clés
+  confondues (l'annonce resterait figée après une époque repartie plus bas).
+- **Conséquences et limites** :
+  - **ancienne trame** : une trame d'une ouverture antérieure du voisin, jamais reçue, peut être
+    acceptée une fois, sous une clé qui n'a rien reçu depuis cette ouverture. Elle peut faire
+    redescendre l'annonce jusqu'à une prochaine trame du voisin. Retirer l'ancienne clé y met fin ;
+  - **sauvegarde restaurée** : si le voisin change de PSK mais reprend l'époque de la dernière
+    annonce suivie, ses annonces sont ignorées tant que son compteur n'a pas rejoint l'ancien. Il
+    peut alors refuser nos trames alors que nous lisons les siennes, donc sans essai d'une autre
+    clé. Retirer l'ancienne clé y met fin ;
+  - **sens unique** : un émetteur qui ne reçoit rien et possède plusieurs clés continue les essais.
+    Une trame sur 4 est refusée si le voisin n'a que la plus récente ;
+  - **clé commune** : si chacun possède une clé neuve que l'autre n'a pas, le lien peut rester sur
+    une clé commune plus ancienne que la plus récente commune, jusqu'à la rotation suivante ;
+  - **clé compromise** : toute clé active peut servir, et un tiers qui coupe la réception provoque
+    des essais. Seul le retrait d'une clé garantit qu'elle ne sert plus ;
+  - **interdit d'usage** : une PSK retirée ne se remet jamais, sous aucun numéro. Sa fenêtre serait
+    neuve et d'anciennes trames seraient acceptées une seconde fois.
 
 ## D-228 : le répondeur de la poignée de main ne garde plus d'état
 

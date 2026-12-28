@@ -1,8 +1,8 @@
 # mx-crypto-link
 
 Chiffrement de lien : des décorateurs du port `Transport` de `mx-ports`, entre le moteur et
-l'adaptateur de transport. `AeadPskLink` chiffre avec une clé partagée ; `ExternalLink` laisse
-passer les trames d'un lien protégé ailleurs. `NoiseLink` est le mode `noise` avec un voisin :
+l'adaptateur de transport. `AeadPskLink` chiffre avec des clés partagées, trois actives au plus ;
+`ExternalLink` laisse passer les trames d'un lien protégé ailleurs. `NoiseLink` est le mode `noise` avec un voisin :
 poignée de main `Noise_XX` (`Handshake`), trames de données de 25 o de surcoût, ouverture,
 remplacement et fermeture de la session de lien dits à l'hôte. Son répondeur ne garde aucun état
 par demande. Une session de lien qu'aucune trame n'a prouvée peut être fermée ; une trame
@@ -13,7 +13,7 @@ La règle d'emploi du mode `noise` est dans
 [`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) : ne pas la suivre peut bloquer le lien sans
 erreur.
 
-Sources : D-134, D-197, D-212, D-226 et D-228 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
+Sources : D-134, D-197, D-212, D-226, D-227 et D-228 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
 place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la
 rustdoc.
 
@@ -54,6 +54,25 @@ engine.set_link_frame_budget(LINK, FrameBudget(link.budget().0));
 // À chaque tour de boucle, avec un débit déclaré sur le lien interne.
 let released = link.release(now);
 ```
+
+## Rotation des clés partagées
+
+`add_key` et `remove_key` changent les clés d'un lien ouvert. La dernière ajoutée est la plus
+récente, quel que soit son numéro, et chaque trame l'annonce. Un nœud émet avec la clé annoncée
+par son voisin s'il l'a, sinon avec la dernière qu'il a lue, sinon avec la plus récente. Après 16
+trames sans en lire une, il essaie les autres clés, une trame sur 4.
+
+Limites :
+
+- **une PSK retirée ne se remet jamais**, sous aucun numéro : d'anciennes trames seraient acceptées
+  une seconde fois ;
+- chaque clé ayant sa fenêtre anti-rejeu, une trame jamais reçue d'une ouverture antérieure du
+  voisin peut être acceptée une fois. Retirer l'ancienne clé y met fin ;
+- après une sauvegarde restaurée chez le voisin, il peut refuser nos trames alors que nous lisons
+  les siennes. Retirer l'ancienne clé y met fin ;
+- sur un lien à sens unique, l'émetteur qui a plusieurs clés continue les essais : un voisin qui
+  n'a que la plus récente refuse une trame sur 4 ;
+- seul le retrait d'une clé garantit qu'elle ne sert plus.
 
 ## À garantir par l'hôte
 
