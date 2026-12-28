@@ -29,8 +29,8 @@ pub const XCHACHA_OVERHEAD: Overhead = Overhead(41);
 /// se lisent pas, même avec la même PSK.
 ///
 /// Pour chaque clé, l'anti-rejeu garde une fenêtre de 128 compteurs pour chacune des 4 ouvertures
-/// du voisin authentifiées le plus récemment, et le plus haut compteur de 64 autres : un voisin
-/// redémarré est accepté aussitôt.
+/// du voisin authentifiées le plus récemment, et le plus haut compteur de 64 autres, soit moins de
+/// 2 Ko de tas : un voisin redémarré est accepté aussitôt.
 ///
 /// **L'aléa donné à [`open`](Self::open) ne doit jamais se répéter sous la même PSK, redémarrage
 /// compris : un préfixe répété réemploie des nonces, et la confidentialité est perdue.**
@@ -100,6 +100,10 @@ impl<T: Transport> XChaChaPskLink<T> {
     ///
     /// Une PSK retirée de ce lien ne doit jamais y être remise, sous ce numéro ou un autre : sa
     /// mémoire anti-rejeu serait neuve et d'anciennes trames seraient acceptées une seconde fois.
+    ///
+    /// Ne redonner un numéro qu'une fois l'ancienne PSK retirée de tous les nœuds, sinon un sens du
+    /// lien peut rester muet, même avec une clé commune : le voisin, qui lit nos trames, n'en essaie
+    /// pas d'autre.
     ///
     /// # Errors
     /// [`KeyError::AlreadyActive`] si le numéro est actif, quelle que soit la PSK ;

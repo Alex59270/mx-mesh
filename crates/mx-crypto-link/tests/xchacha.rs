@@ -310,6 +310,32 @@ fn a_node_sends_with_the_announced_key_and_announces_its_own_latest() {
     assert_eq!(a.next_octet(), (2, 2));
 }
 
+/// B porte encore sous le numéro 2 une autre PSK que A.
+#[test]
+fn a_number_given_again_before_every_node_dropped_it_can_leave_one_direction_mute() {
+    let mut a = Node::open(A, 1, &[1, 2]);
+    let mut b = Node::open(B, 2, &[1]);
+    b.link.add_key(id(2), &psk(9)).expect("clé ajoutée");
+    let (mut to_b, mut to_a) = (0, 0);
+    for _ in 0..64 {
+        let frame = a.send();
+        to_b += u32::from(b.receive(&frame));
+        let frame = b.send();
+        to_a += u32::from(a.receive(&frame));
+    }
+    // B lit un essai de A toutes les quatre trames : il ne reste jamais assez longtemps sans lecture
+    // pour essayer une autre clé, et émet toujours avec la 2.
+    assert_eq!((to_b, to_a), (12, 0));
+    b.remove(2);
+    b.add(2);
+    for _ in 0..8 {
+        let frame = a.send();
+        assert!(b.receive(&frame));
+        let frame = b.send();
+        assert!(a.receive(&frame));
+    }
+}
+
 #[test]
 fn a_removed_key_is_refused_and_counted_at_once() {
     let mut a = Node::open(A, 1, &[1]);

@@ -157,6 +157,10 @@ impl<T: Transport> AeadPskLink<T> {
     /// Une PSK retirée de ce lien ne doit jamais y être remise, sous ce numéro ou un autre : sa
     /// fenêtre anti-rejeu serait neuve et d'anciennes trames seraient acceptées une seconde fois.
     ///
+    /// Ne redonner un numéro qu'une fois l'ancienne PSK retirée de tous les nœuds, sinon un sens du
+    /// lien peut rester muet, même avec une clé commune : le voisin, qui lit nos trames, n'en essaie
+    /// pas d'autre.
+    ///
     /// # Errors
     /// [`KeyError::AlreadyActive`] si le numéro est actif, quelle que soit la PSK ;
     /// [`KeyError::Full`] si trois clés le sont déjà ; [`KeyError::Derivation`] ne se produit
