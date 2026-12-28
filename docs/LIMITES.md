@@ -878,14 +878,15 @@ L'hôte doit le retirer de la sortie (`CotOutput::retract`) pour qu'il ne soit p
 serveurs fédérés hors de mx donnent les mêmes effets. Effet sur un ATAK réel inconnu.
 
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
-aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
+d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
+le serveur jusqu'à son `stale`.
 
 **Pistes.** Transporter l'indicatif dans le contenu (décision et format à part) ; garder la
 mémoire sur disque (une écriture par envoi).
 
 **Statut.** Connue (D-231), acceptée (utilisateur, 2026-12-27) ; le redémarrage après une
-révocation est suivi par #591.
+révocation ou un retrait du droit d'écriture est suivi par #591.
 
 ---
 

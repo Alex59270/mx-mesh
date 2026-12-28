@@ -70,7 +70,7 @@
 //! s'échangent rien, un serveur sous deux identifiants reçoit des doublons.
 //!
 //! **Ce qui part.** La dernière valeur de tout objet CoT lisible de l'espace, reçu par ce nœud
-//! ou par un autre, présent sous le nom de son UID, sauf :
+//! ou par un autre, publié sous le nom de son UID, sauf :
 //!
 //! - l'objet laissé de côté à la borne d'UID suivis ([`CotLimits::tracked_uids`]) ;
 //! - l'objet retiré par [`CotOutput::retract`], jusqu'à sa valeur suivante ;
@@ -82,6 +82,11 @@
 //!
 //! Un objet écarté à l'envoi, par exemple pour un `time` trop en avance, n'est rejugé qu'à sa
 //! mise à jour suivante ou à la connexion suivante.
+//!
+//! **Contenu à l'UID d'un autre objet.** Un contenu publié sous un nom que son UID ne donne pas
+//! est ignoré : la dernière valeur à publier sous ce nom reste, et part encore à chaque connexion
+//! jusqu'à son `stale`. Elle reste même si son auteur est ensuite révoqué, ou perd son droit
+//! d'écriture, tant que le contenu ignoré couvre le nom : le nœud ne rend alors aucun `Retract`.
 //!
 //! **Retrait.** Après une révocation, un objet peut n'avoir plus de valeur. Le nœud le dit à
 //! l'hôte par `Action::Retract`, pas à l'adaptateur : l'hôte qui publie **doit** appeler
@@ -145,9 +150,9 @@
 //! objet supprimé dans TAK reste ailleurs de même. L'effet de ces cas sur un ATAK réel n'est pas
 //! connu.
 //!
-//! **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-//! #591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
-//! aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+//! **Redémarrage après une révocation** (#591). La relecture du journal reprend l'observation
+//! d'un auteur révoqué, ou dont le droit d'écriture est retiré, et l'hôte ne reçoit aucun
+//! `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 //!
 //! # Serveurs
 //!
@@ -223,7 +228,8 @@
 //! - si son type commence par `t-x-` (message de service TAK), avant toute autre règle ;
 //! - si `stale` est antérieur ou égal à l'heure de l'adaptateur ;
 //! - si `time` la dépasse de plus de 10 minutes ;
-//! - si l'observation présente sous ce nom porte un autre UID ;
+//! - si la référence de ce nom porte un autre UID, ce qui demande deux UID de même empreinte
+//!   ([`Refusals::uid_collision`]) ;
 //! - si `time` est antérieur ou égal à la référence, le `time` de l'observation présente. Une
 //!   référence à plus de 10 minutes dans le futur ne compte pas ;
 //! - si l'UID est nouveau et la borne d'UID atteinte sans référence expirée.
@@ -231,12 +237,22 @@
 //! Un appel de `poll_write` juge au plus les observations en file à son début : `None` peut
 //! vouloir dire que des observations arrivées pendant l'appel attendent encore.
 //!
+//! Un contenu dont l'UID ne donne pas le nom sous lequel il est publié est ignoré : il ne devient
+//! pas la référence, n'efface pas celle qui est suivie, ne prend ni ne libère de place, et compte
+//! dans [`Refusals::other_uid`]. L'événement suivant de l'objet est accepté, et son écriture
+//! remplace ce contenu chez les voisins.
+//!
+//! Après un redémarrage, la référence d'avant ce contenu ne revient que si le journal garde
+//! encore son observation. `MemStore` et `redb` ne gardent que la dernière `obs` de chaque
+//! entité : quand ce contenu est la dernière, il n'y a plus de référence, le premier événement non
+//! expiré est accepté, même plus ancien, et rien n'est à publier sous ce nom jusque-là.
+//!
 //! Une référence expire comme un événement, à son `stale`. Sous la borne, rien n'est oublié : elle
 //! continue de compter. À la borne, un nouvel UID, au `publish` (écrit ici ou venu d'un voisin)
 //! comme à la relecture du magasin, prend la place de la référence expirée au `stale` le plus
 //! ancien, puis au premier nom. Une observation elle-même expirée ne prend la place de personne.
 //! L'UID qui a perdu sa place est traité comme inconnu : un de ses événements plus anciens mais
-//! non expirés passe, et le contrôle « autre UID » ne porte plus sur lui.
+//! non expirés passe.
 //!
 //! La référence ne change que par `publish` : une écriture que le moteur refuse ne la fait pas
 //! avancer. Une écriture faite mais supplantée par une observation au HLC plus récent ne publie

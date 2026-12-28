@@ -8,7 +8,7 @@ use mx_core::{EntityName, UnixMillis};
 use crate::adapter::{count, too_far_ahead};
 use crate::event::write;
 use crate::reference::{expired, Followed};
-use crate::{ConnectionId, CotObservation, EntityArea};
+use crate::{ConnectionId, CotObservation};
 
 /// Compteurs de publication d'un client, depuis son démarrage. Sont jugés à chaque mise à jour
 /// que le nœud publie, répétée ou non : `not_cot`, `outside_area`, `other_uid`, `other_type`,
@@ -27,7 +27,8 @@ pub struct PublicationCounts {
     pub not_cot: u64,
     /// Observation CoT d'une entité hors de l'espace.
     pub outside_area: u64,
-    /// UID qui n'est pas celui du nom de l'entité.
+    /// Contenu ignoré : son UID ne donne pas le nom de l'entité. La dernière valeur à publier
+    /// sous ce nom n'est pas retirée.
     pub other_uid: u64,
     /// Type qui n'est ni une position ni un repère.
     pub other_type: u64,
@@ -54,7 +55,6 @@ pub struct CotOutput(Arc<Mutex<Hub>>);
 
 #[derive(Debug)]
 struct Hub {
-    area: EntityArea,
     /// Borne des UID que chaque client retient de son serveur.
     max: usize,
     /// Ce qui peut être publié : borné par les références de l'adaptateur.
@@ -153,9 +153,8 @@ fn publishable(cot_type: &str) -> bool {
 }
 
 impl CotOutput {
-    pub(crate) fn new(area: EntityArea, max: usize) -> Self {
+    pub(crate) fn new(max: usize) -> Self {
         Self(Arc::new(Mutex::new(Hub {
-            area,
             max,
             objects: HashMap::new(),
             feeds: BTreeMap::new(),
@@ -163,7 +162,7 @@ impl CotOutput {
         })))
     }
 
-    /// Prend ce que les références ont fait du contenu présent de `entity`.
+    /// Prend ce que les références ont fait d'un contenu de `entity`.
     pub(crate) fn apply(&self, entity: &EntityName, done: Followed) {
         let mut hub = self.lock();
         match done {
@@ -176,9 +175,7 @@ impl CotOutput {
                         }
                     }
                 }
-                if hub.area.entity(&observation.uid).ok().as_ref() != Some(entity) {
-                    hub.refuse(entity, |counts| &mut counts.other_uid);
-                } else if !publishable(observation.cot_type.as_str()) {
+                if !publishable(observation.cot_type.as_str()) {
                     hub.refuse(entity, |counts| &mut counts.other_type);
                 } else {
                     let observation = Arc::new(observation);
@@ -192,6 +189,12 @@ impl CotOutput {
             Followed::OutsideArea => hub.refuse(entity, |counts| &mut counts.outside_area),
             Followed::Expired => hub.refuse(entity, |counts| &mut counts.expired),
             Followed::LeftOut => hub.refuse(entity, |counts| &mut counts.too_many_uids),
+            // Ignoré : ce qui est à publier sous ce nom le reste.
+            Followed::OtherUid => {
+                for feed in hub.feeds.values_mut() {
+                    count(&mut feed.counts.other_uid);
+                }
+            }
         }
     }
 
