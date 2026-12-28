@@ -5642,11 +5642,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   traitait pas les doublons. Le moteur ne vide plus l'ordonnanceur à chaque événement : il ne le
   vide que dans la limite du crédit du lien ; la file du transport lui reste invisible (D-190).
 - **Décision** :
-  - **seau d'octets** par lien, avec dette : les octets de corps des opérations à envoyer sont
-    payés à ce seau, de rafale `sync_frames_per_tick` fois le budget du lien, rempli en
-    `sync_refill`. Un message part en entier : aucune opération n'est écartée faute d'octets, et le
-    seau peut finir endetté. Le message de réconciliation suivant du lien n'est traité que quand la
-    dette est payée et qu'une trame tient de nouveau. Une demande de parents
+  - **seau d'octets** par lien, avec dette : les octets de corps des opérations que la
+    réconciliation envoie sont payés à ce seau, de rafale `sync_frames_per_tick` fois le budget du
+    lien, rempli en `sync_refill`. Un message part en entier : aucune opération n'est écartée faute
+    d'octets, et le seau peut finir endetté. Le message de réconciliation suivant du lien n'est
+    traité que quand la dette est payée et qu'une trame tient de nouveau. Une demande de parents
     arrivée après lui sur ce lien passe après lui, sauf si elle rejoint une demande plus ancienne ;
     elle n'attend pas la dette elle-même ;
   - **reprise** : une opération n'étant plus écartée faute d'octets, seul un identifiant non
@@ -5667,13 +5667,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : pas de seau d'octets, le crédit s'en chargeant (D-202) ; écarter,
   faute d'octets, les opérations et leurs descendants, avec un plafond par classe de priorité
   (D-191) ; laisser les doublons (D-191).
-- **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) est borné par le
-  seau d'octets seul. Une demande de parents, donc une alerte qui en dépend, peut attendre derrière
-  un message que la dette retient : mesuré en simulation au pire 0,18 s en rattrapage honnête à
-  1 200 o, et 2,8 s avec 16 messages rejoués d'affilée ; quand aucune demande en attente n'a plus de
-  place, elle est jetée et le voisin doit la refaire. Le code ajouté compte dans les 450 Ko de Flash
-  de D-194 (+3 592 o, mesuré sur émulateur).
+- **Conséquences** : sur un lien au crédit désactivé (UDP sans débit déclaré, D-196), le seau
+  d'octets borne les opérations que la réconciliation envoie ; les réponses aux demandes de parents
+  ne le paient pas : elles sont bornées par le nombre de travaux par `sync_refill` (8 références au
+  plus par demande) et par la place de leur file, sans limite d'octets. Une demande de parents, donc
+  une alerte qui en dépend, peut attendre derrière un message que la dette retient : mesuré en
+  simulation au pire 0,18 s en rattrapage honnête à 1 200 o, et 2,8 s avec 16 messages rejoués
+  d'affilée ; quand aucune demande en attente n'a plus de place et que la file du lien contient déjà
+  `sync_messages_per_tick` travaux, ce qui ne tient pas est jeté et le voisin doit le redemander. Le
+  code ajouté compte dans les 450 Ko de Flash de D-194 (+3 592 o, mesuré sur émulateur).
 - **On y revient si** : la file d'envoi d'un lien met à court de mémoire un nœud dont tous les
   voisins suivent le protocole, sur une carte ou en simulation ; ou le rattrapage S2 devient plus
   lent de plus de 10 % en médiane qu'avant `#488`.
-

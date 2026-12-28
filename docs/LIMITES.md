@@ -731,9 +731,9 @@ le lien.
 
 **Traité.** Le crédit d'octets en vol borne ce qui est poussé vers le transport (D-193), un seau
 borne les vérifications de signature (`#487`), et des seaux par lien bornent par unité de temps les
-messages de réconciliation, les demandes de parents, les octets d'opérations (avec dette) et les
-identifiants demandés (`#488`, D-202, D-241). Le moteur n'annonce plus d'échéance immédiate pour ce
-que le crédit l'empêche d'émettre.
+messages de réconciliation, les demandes de parents, les octets des opérations que la
+réconciliation envoie (avec dette) et les identifiants demandés (`#488`, D-202, D-241). Le moteur
+n'annonce plus d'échéance immédiate pour ce que le crédit l'empêche d'émettre.
 
 **Ce qui est borné dans la file d'envoi d'un lien sans crédit.** Une opération n'y est qu'une fois.
 Une réponse ou une demande de mêmes octets aussi. Les réponses de parents `Routine` n'y entrent
@@ -747,7 +747,14 @@ demandes de parents en 1 min et 3,4 Mo en 5 min ; en classe 0, 179 Ko puis 894 K
 512 Ko de RAM en tout (D-131) : la mémoire est pleine en moins de 5 min sur la cible mesurée
 (256 Ko). **Suite prévue** : une vraie limite de taille de la file, après le MVP.
 
-**Aussi.** Les seaux et la dette d'un lien sont oubliés à sa fermeture.
+**Ce que le seau d'octets ne borne pas** (accepté, D-241). Sur un lien sans débit déclaré (crédit
+désactivé), les réponses aux demandes de parents ne paient pas ce seau : un voisin fautif ou
+hostile qui redemande sans cesse d'anciennes écritures peut faire envoyer plus que le quota
+d'octets, dans les seules limites du nombre de travaux par `sync_refill`, des 8 références par
+demande et de la place de leur file.
+
+**Aussi.** Les seaux et la dette d'un lien sont oubliés à sa fermeture : un lien rouvert repart
+avec des seaux pleins, et le débit n'est alors plus borné.
 
 ## L-28 : dérive Flash et pile du monolithe classe 0 (#427)
 
