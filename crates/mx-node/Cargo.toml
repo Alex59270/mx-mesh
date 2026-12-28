@@ -24,5 +24,9 @@ rustix = { workspace = true, features = ["time"] }
 mx-store-mem.workspace = true
 rcgen.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Faux serveur TAK des tests.
+rustls.workspace = true
+
 [lints]
 workspace = true

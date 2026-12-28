@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use matrix::mx_core::{Millis, UnixMillis};
 use matrix::ports::{Adapter, Store, StoreError, Transport, TransportError};
-use matrix::{EngineError, HostTime, Node, NodeError, Notice};
+use matrix::{Action, EngineError, HostTime, Node, NodeError, Notice};
+use mx_adapter_cot::CotOutput;
 
 /// Attente la plus longue entre deux pas.
 pub const STEP_PERIOD: Millis = Millis(20);
@@ -91,11 +92,11 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 }
 
 /// Fait tourner `node` jusqu'à ce que `host` demande l'arrêt, puis appelle `stop_client` et
-/// arrête le nœud. Les trames non envoyées et les erreurs du moteur sont écrites dans `report`.
+/// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les trames non
+/// envoyées et les erreurs du moteur sont écrites dans `report`.
 ///
 /// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`Node::shutdown`]). Les
-/// autres avis du nœud, dont les écritures refusées et les [`matrix::Action::Retract`], sont
-/// ignorés.
+/// autres avis du nœud, dont les écritures refusées, sont ignorés.
 ///
 /// # Errors
 ///
@@ -103,6 +104,7 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 /// `stop_client` a alors été appelé.
 pub fn run<A: Adapter, T: Transport, S: Store>(
     node: &mut Node<A, T, S>,
+    output: &CotOutput,
     stop_client: impl FnOnce(),
     paths: &Paths<'_>,
     host: &mut impl Host,
@@ -112,13 +114,17 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
     let apply =
         |notices: Vec<Notice>, now: Millis, repeats: &mut Repeats, report: &mut dyn Write| {
             for notice in notices {
-                if let Notice::SendFailed { error, .. } = notice {
-                    let line = format!(
-                        "trame non envoyée au voisin : {error} ; vérifier `link.remote` dans \
-                         {:?} et le réseau",
-                        paths.config
-                    );
-                    repeats.say(report, Cause::Send(discriminant(&error)), now, &line);
+                match notice {
+                    Notice::Action(Action::Retract(entity)) => output.retract(&entity),
+                    Notice::SendFailed { error, .. } => {
+                        let line = format!(
+                            "trame non envoyée au voisin : {error} ; vérifier `link.remote` \
+                             dans {:?} et le réseau",
+                            paths.config
+                        );
+                        repeats.say(report, Cause::Send(discriminant(&error)), now, &line);
+                    }
+                    _ => {}
                 }
             }
         };
