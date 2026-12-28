@@ -67,6 +67,8 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
+| L-35 | MVP sans purge : le journal des `state` et `_mx` grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; **acceptée** jusqu'à la purge (D-221) | 7a, après MVP |
+| L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -847,7 +849,9 @@ récente, sans alerte claire. Le nœud sait seulement qu'une trame attend des r�
 manquent sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
 Cas voisin : avec une observation du nœud révoqué datée d'avant l'horizon, 24 graines sur 30
 finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à la fin. **Statut
-(2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.**
+(2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.** `#521`
+bloque la tranche 9a ; d'ici là, la révocation se présente « garantie hors partition simultanée »
+(D-246).
 
 ---
 
@@ -874,6 +878,37 @@ ou accepter de nouveau une clé révoquée que l'application a mise dans son `re
 avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que `open`
 remplit ; un journal de 0 octet est refusé comme abîmé.
 **Statut (2026-12-27) : acceptée** ; seul le premier cas reste à livrer avec la tranche 7a.
+
+---
+
+## L-35 : MVP sans purge du journal (D-221)
+
+**Constat.** Les `state` et `_mx` s'accumulent sur disque et en mémoire, sans quota. Les `obs` ne
+s'accumulent pas : seule la dernière de chaque entité est gardée (D-007). **Chiffres**, mesurés sur
+PC avec une sonde jetable, pas avec `mx-store-redb` (`docs/recherche/cadrage-t7a/README.md`,
+`#546`) : 357 o par opération sur disque, 854 à 1 019 o en mémoire. Calculé à partir de là, pour
+tout le réseau :
+
+| `state` et `_mx` par seconde | opérations par heure | disque par heure | mémoire par heure |
+|---|---:|---:|---:|
+| 1 | 3 600 | 1,3 Mo | 3,1 à 3,7 Mo |
+| 10 | 36 000 | 12,9 Mo | 31 à 37 Mo |
+
+**Conséquence.** Un disque plein arrête le nœud (D-220) ; la mémoire et le temps de démarrage
+croissent avec le journal (D-214). D'ici la purge, l'hôte surveille la place libre et la mémoire.
+**Statut (2026-12-28, validée par l'utilisateur) : acceptée** jusqu'à la purge, après le MVP (L-5).
+
+---
+
+## L-36 : un journal ancien ou amputé n'est pas détecté au démarrage (D-217)
+
+**Constat.** Au démarrage, seules les signatures `_mx` sont revérifiées ; toutes les opérations ont
+une somme de contrôle. Une opération supprimée, ou le fichier remplacé par une ancienne copie, ne
+sont pas détectés (déjà dit en L-17). **Conséquence.** Un nœud restauré depuis une vieille
+sauvegarde, ou capturé puis remis en service, peut repartir d'un état antérieur sans le signaler :
+révocation oubliée, horodatages réutilisés (`docs/INTEGRATION.md` §9). La réconciliation lui rend
+ce que ses voisins détiennent encore. **Parade** : l'hôte protège le support (D-157, D-179).
+**Statut (2026-12-28, validée par l'utilisateur) : acceptée.**
 
 ---
 

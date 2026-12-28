@@ -2926,7 +2926,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-133 : plan réordonné en deux paliers (MVP avant `mx-link` T11) et reconduction de l'esprit de D-110
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-052 ; complétée par
-  D-153 et D-196 ; amendée par D-242
+  D-153 et D-196 ; amendée par D-242 et D-243
 - **Contexte** : dans l'ordre D-052 (`1..6 → 11 → (7 ∥ 8) → 9`), `mx-link` (T11) bloquait le
   stockage persistant (`redb`), les transports réels et la façade `matrix` jusqu'à la 10ᵉ tranche.
   De plus, le moratoire outillage D-110 était échu au gel v1 (#88), avec 7 nouvelles issues
@@ -3241,7 +3241,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-146 : page « Why mx » : seulement le livré et mesuré, mise à jour à chaque tranche
 
-- **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-111 et D-136
+- **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-111 et D-136 ;
+  complétée par D-246
 - **Contexte** : la synthèse externe proposait une page « Why mx » listant sept différenciateurs
   et l'affirmation « la seule bibliothèque… ». Une partie n'est pas livrée (CRDT, priorité,
   garde, recalcul de révocation). Les comparatifs de la synthèse ne sont pas sourcés, et p2panda
@@ -3676,7 +3677,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-162 : étalement du recalcul de révocation : budget en entités par `Tick`, priorité à la demande
 
 - **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; amende
-  D-138 ; précise D-160 ; précisée par D-168 ; complétée par D-174
+  D-138 ; précise D-160 ; précisée par D-168 ; complétée par D-174 et D-244
 - **Contexte** : en classe 0, le recalcul immédiat après révocation coûte 126 ms pour 1 000
   entités sur l'hôte, avec un pic de tas d'environ 2,2 Ko par entité (#241, `docs/RESULTATS.md`).
   #275 doit l'étaler. Pendant l'étalement, une entité pas encore recalculée garde un état publié
@@ -4872,7 +4873,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-194 : contrat mémoire de la classe 0 : une copie en Flash interne, moteur ≤ 450 Ko, pic de pile ≤ 24 Ko
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; précise D-131 et D-158 ; précisée
-  par D-207 ; amendée par D-208
+  par D-207 ; amendée par D-208 et D-250
 - **Contexte** : L-28 visait ≤ 350 Ko de Flash et < 16 Ko de pile avant `#283` et `#342`. Aucune
   variante mesurée sur émulateur ne passe sous 16 Ko de pile, et 350 Ko exige les tables plates et
   l'abandon de `ed25519/fast`. Avec un seul tri compact, `#446` mesure 407 228 o hors corpus sans
@@ -5316,7 +5317,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-209 : drones et passerelles sous Linux d'abord, microcontrôleurs ensuite
 
 - **Statut** : acceptée pour l'ordre des cibles (2026-12-26 : proposition de la session de
-  direction, acceptée par l'utilisateur) ; complète D-131 ; complétée par D-224.
+  direction, acceptée par l'utilisateur) ; complète D-131 ; complétée par D-224
+  et D-245.
   Les profils et le point d'entrée unique restent proposés.
 - **Contexte** : D-131 définit les classes matérielles sans dire laquelle passe d'abord. Un petit
   microcontrôleur (nRF52840) garde environ 240 opérations en mémoire (émulateur, journal en RAM,
@@ -6141,3 +6143,74 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   mesures, avant le tag.
 - **On y revient si** : un essai réel montre un appareil ou un serveur TAK qui n'accepte pas le
   XML ; ou un utilisateur réel ne peut lancer la démo que sous Windows.
+
+## D-243 : les tranches 6b, 7a, 8 et 9a sont conduites en parallèle
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-133
+- **Contexte** : D-133 et `docs/PLAN.md` §1 donnent l'ordre `6b → (7a ∥ 8) → 9a`. Dans les faits,
+  les quatre tranches avancent en même temps, chacune avec son PRD (`#483`, `#537`, `#467`,
+  `#179`), sans décision qui le dise.
+- **Décision** : les tranches 6b, 7a, 8 et 9a sont conduites en parallèle. La direction répartit
+  les lots, des orchestrateurs lancent les agents, l'utilisateur fusionne. Les conflits de crates
+  sont gérés selon D-178 : deux instances au maximum, sur des crates différentes ou des modules
+  distincts ; la seconde PR est rebasée et revérifiée.
+- **Alternative écartée** : revenir à l'ordre de D-133.
+- **Conséquences** : les relations « blocked by » entre tickets restent la règle d'ordre. Les
+  documents communs (`DECISIONS.md`, `RESULTATS.md`, `Cargo.lock`) sont le premier lieu de conflit.
+- **On y revient si** : deux PR de tranches différentes se bloquent plus de deux jours sur les
+  mêmes fichiers, ou la tranche 9a attend un livrable de 6b, 7a ou 8 sans autre ticket prêt.
+
+## D-244 : seuil de gel de la classe 0 à 100 ms par événement, provisoire
+
+- **Statut** : acceptée à titre provisoire (2026-12-28, validée par l'utilisateur le 2026-12-28) ;
+  complète D-162
+- **Contexte** : `docs/RESULTATS.md` juge le recalcul de la classe 0 contre un seuil de 100 ms,
+  choix de l'agent de mesure (commit `1be71a6`, 2026-12-18, `#241`) qu'aucune décision ne portait.
+- **Décision** : en classe 0, un événement ne dépasse pas 100 ms, facteur 100 entre l'hôte et le
+  microcontrôleur inclus. Ce seuil est la référence provisoire pour juger
+  `max_recalc_per_tick = 8` (D-162). Il est à confirmer sur carte nRF52840-DK (`#283`) : si le pire
+  événement mesuré dépasse 100 ms, le seuil est révisé ou le mécanisme change (budget, cache,
+  algorithme).
+- **Alternative écartée** : attendre la carte sans écrire de seuil.
+- **Conséquences** : le facteur 100 reste une hypothèse. Une mesure sur carte se compare au seuil
+  sans ce facteur. Aucun seuil n'est fixé pour Linux ni pour les classes 1 à 3.
+- **On y revient si** : la mesure sur carte (`#283`) donne un pire événement au-dessus de 100 ms,
+  ou un facteur hôte vers microcontrôleur différent de 100.
+
+## D-245 : besoins des entretiens P19 d'abord, TAK à sa place en tranche 9a
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; complète D-209
+- **Contexte** : l'ordre des lots entre TAK et les autres besoins n'était écrit nulle part dans le
+  dépôt.
+- **Décision** : les besoins relevés dans les entretiens P19 sont prioritaires. TAK reste en
+  tranche 9a (PRD `#179`), pas devant. L'ordre « TAK avant les drones » n'est pas retenu.
+- **Alternative écartée** : TAK avant les drones.
+- **Conséquences** : le contenu de la tranche 9a ne change pas, et ses tickets en cours vont à leur
+  terme. L'ordre vaut pour les lots suivants.
+- **On y revient si** : un utilisateur prêt à essayer mx demande TAK, ou la tranche 9a est livrée.
+
+## D-246 : la révocation se présente « garantie hors partition simultanée » jusqu'à `#521`
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; complète D-146
+- **Contexte** : scénario S3 (`docs/RESULTATS.md`, `#486`, simulé) : un nœud compromis est révoqué
+  pendant qu'un autre est coupé, et une écriture honnête est posée sur une écriture révoquée.
+  17 graines sur 30 ne convergent pas (L-32). La révocation elle-même tient : à la fin, aucune
+  écriture d'après l'horizon n'est visible. Ce qui manque au nœud coupé est l'écriture honnête.
+- **Décision** : jusqu'à la correction de `#521`, toute présentation de mx dit « révocation garantie
+  hors partition simultanée », jamais « révocation garantie ». `#521` bloque la tranche 9a.
+- **Alternative écartée** : garder la formule sans réserve.
+- **Conséquences** : la réserve tombe quand S3 converge sur 30 graines (critère de `#521`).
+- **On y revient si** : S3 converge sur 30 graines après `#521`, ou une écriture d'après l'horizon
+  reste visible dans un scénario.
+
+## D-250 : la taille du moteur en classe 0 devient une alerte jusqu'à la mesure sur carte
+
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-194
+- **Contexte** : D-194 demande qu'un dépassement de 450 000 o de Flash soit compensé, et les
+  tickets du moteur en font un critère. Or Linux passe d'abord (D-209), et la taille n'est mesurée
+  que sur l'image du firmware. La CI l'affiche déjà sans bloquer (D-207).
+- **Décision** : jusqu'à `#283`, dépasser 450 000 o n'empêche plus de fusionner : l'écart est mesuré
+  et écrit dans la PR. La limite de pile de 24 Ko reste bloquante.
+- **Alternative écartée** : garder le plafond bloquant.
+- **Conséquences** : une cure d'amaigrissement peut être nécessaire avant de viser la petite puce.
+- **On y revient si** : le moteur dépasse 480 000 o, ou un utilisateur demande la petite puce.

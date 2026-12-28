@@ -1289,7 +1289,7 @@ par rafales de 16 (`unverified_wait_capacity` de la classe 0). Avec le plafond d
 les trames au-delà attendent, puis des `Tick` successifs les traitent jusqu'à ce que le moteur ne
 demande plus de `Tick` immédiat. `T_recalc` de la classe 0 est mesuré après un `Tick` à vide : sans
 lui, la révocation arrive plafond épuisé et attend le `Tick` suivant (voir « Ce que les chiffres
-disent d'inattendu »). Le seuil de gel est un choix de l'agent de mesure, à confirmer : un seul
+disent d'inattendu »). Le seuil de gel, provisoire (D-244) : un seul
 événement qui dépasse 100 ms une fois le facteur 100 hôte/microcontrôleur appliqué. Ce facteur
 n'est pas mesuré (D-142 : mesure d'hôte, non de carte) ; il est repris de la section précédente.
 
@@ -1434,8 +1434,8 @@ périmètre.
 
 - Mesure d'hôte, non de carte (D-142) : aucun facteur hôte/microcontrôleur mesuré, le facteur 100
   est
-  une hypothèse reprise de la section précédente ; le seuil de gel de 100 ms est un choix à
-  confirmer.
+  une hypothèse reprise de la section précédente ; le seuil de gel de 100 ms est
+  provisoire (D-244).
 - Le journal est un `MemStore` ; `redb` et le stockage flash ne sont pas mesurés. Un seul auteur
   révoqué,
   un seul lien, aucune perte : la tranche 6 ajoute la dimension réseau.
@@ -1709,7 +1709,7 @@ non tout à fait.** Avec `EngineConfig::class_0()` (`max_recalc_per_tick` = 8, c
 **0,81 / 1,39 / 0,86 ms** (médiane, séance 1) pour 64, 256 et 1 000 entités de 20 opérations,
 soit **0,81 à 1,20 / 0,83 à 1,39 / 0,84 à 0,99 ms** sur les 3 séances, contre 7,1 / 30,5 / 126 ms
 avant l'étalement (#241). Au facteur 100 supposé (non mesuré), 0,81 à 1,39 ms devient 81 à 139 ms,
-autour du seuil de gel de 100 ms retenu en #241 ; **la marge est mince** : le p99 (maximum des
+autour du seuil de gel de 100 ms (D-244) ; **la marge est mince** : le p99 (maximum des
 graines) atteint 2,15 ms en séance 2 pour 1 000 entités (215 ms au facteur 100), 2,07 ms en
 séance 3 pour 64 entités et 7,33 ms en séance 1 pour 256 entités (points hauts isolés : 0,86 ms de
 p99 en séance 2 à 256 entités, 0,84 ms en séance 3 à 1 000). Le budget de 8 est donc à confirmer
@@ -4771,7 +4771,7 @@ est optimiste ; les états d'attente Flash sont ignorés. **Calculé** à partir
 | pire `Tick`, budget 8 | 2,75 M | 43 ms | 86 ms |
 | trame de révocation | 2,68 M | 42 ms | 84 ms |
 
-Le seuil de gel de 100 ms retenu en #241 vaudrait 6,4 M d'instructions à IPC 1 et 3,2 M à IPC 0,5.
+Le seuil de gel de 100 ms (D-244) vaudrait 6,4 M d'instructions à IPC 1 et 3,2 M à IPC 0,5.
 
 ### `N_attente` et L-19
 
