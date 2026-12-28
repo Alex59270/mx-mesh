@@ -156,7 +156,7 @@ fn observation(uid: &str, time: u64) -> CotObservation {
     }
 }
 
-/// Une observation offerte avant le refus du client est écrite par l'arrêt du nœud : deux fois
+/// Une observation offerte à l'arrêt du client est écrite par l'arrêt du nœud : deux fois
 /// la même, la seconde est alors refusée.
 #[test]
 fn the_tak_client_stops_before_the_node() {
@@ -247,8 +247,7 @@ impl Transport for Deaf {
     }
 }
 
-/// Une trame à l'ouverture du lien puis une par période de 30 s : une ligne chacune, et le reste
-/// de la boucle continue.
+/// L'envoi refusé de la trame d'ouverture du lien est dit, et la boucle continue jusqu'à l'arrêt.
 #[test]
 fn a_failed_send_is_shown() {
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
