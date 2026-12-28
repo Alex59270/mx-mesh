@@ -5688,7 +5688,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-233 : un relecteur au moins aussi fort que l'auteur, qui essaie et qui prouve
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-178 et D-186
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-178 et D-186 ;
+  complétée par D-237
 - **Contexte** : D-178 demande un modèle distinct de l'auteur, sans dire lequel ; les fiches des
   relecteurs indiquaient Sonnet, comme celle de `dev-tdd`. Une seconde relecture de `#562`, avec des
   sondes exécutées, a trouvé deux défauts importants que la première n'avait pas vus (`#588`,
@@ -5717,3 +5718,34 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
   trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
   cher trouve autant de défauts sur nos cas réels.
+
+## D-237 : méthode des agents, un essai mesuré et des critères de retour
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-233
+- **Contexte** : `dev-tdd` est en Sonnet pour son prix, sans comparaison sur nos tickets. Les
+  décisions disent rarement ce qui les ferait revoir. La skill `red-team-slice` ne prévoit que son
+  format complet, trop lourd pour une seule question. Les entretiens menés ne remplacent pas un
+  essai du produit par des utilisateurs de TAK.
+- **Décision** :
+  1. **Relecture** : aucune nouvelle règle avant le bilan de D-233 sur dix PR.
+  2. **Essai de codage**, après ce bilan : dix tickets comparables, cinq codés par Sonnet à
+     l'effort habituel, cinq par Opus à l'effort bas. Les tickets sont mis par paires (taille,
+     crate), puis tirés au sort avant le lancement. Ni chiffrement, ni format, ni règles. Le même
+     modèle de relecteur sert aux dix, distinct des deux auteurs et au moins aussi fort qu'eux. On
+     compare le coût, les défauts bloquants et importants, les tours de correction et la durée. Le
+     résultat est présenté à l'utilisateur, qui choisit ; d'ici là, la fiche `dev-tdd` ne change
+     pas.
+  3. **Critère de retour** : toute nouvelle décision finit par « On y revient si »
+     (`docs/agents/domain.md`).
+  4. **Red team** : le mode court devient le défaut de `red-team-slice` ; le mode complet reste
+     pour une tranche entière ou un gel de format.
+  5. **Utilisateurs de TAK** : deux ou trois essais du produit par des opérateurs civils (D-124),
+     selon `docs/recherche/essai-utilisateurs-tak.md`. L'utilisateur prend seul les contacts.
+- **Alternatives écartées** : passer `dev-tdd` à Opus sans mesure ; compléter toutes les anciennes
+  décisions (long, et beaucoup ne seront jamais rouvertes) ; supprimer la red team, qui a déjà
+  changé des choix.
+- **Conséquences** : cinq tickets par modèle ne montrent qu'un gros écart. Les relectures de
+  l'essai peuvent coûter plus cher que d'habitude.
+- **On y revient si** : à la moitié de l'essai, Opus coûte au moins 20 % de plus par ticket sans
+  réduire ni les tours ni les défauts (l'essai s'arrête) ; ou si deux red teams courtes manquent
+  un défaut grave trouvé ensuite.
