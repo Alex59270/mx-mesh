@@ -86,8 +86,9 @@ pub enum ConfigError {
     DanglingLink { path: PathBuf },
     /// Sans le chemin réel d'un fichier écrit, rien ne dit qu'il n'en est pas un autre.
     #[error(
-        "{path:?} : ce chemin ne se résout pas ({kind}), et le nœud écrit ce fichier : donner un \
-         chemin plus court"
+        "{path:?} : le dossier de ce fichier est introuvable ou son chemin ne se résout pas \
+         ({kind}), et le nœud y écrit : créer ce dossier ou corriger le chemin ; si le chemin réel \
+         est très long, en donner un plus court"
     )]
     Unresolved { path: PathBuf, kind: io::ErrorKind },
     #[error("chemin {path:?} qui n'est pas en UTF-8")]

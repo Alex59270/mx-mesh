@@ -506,6 +506,12 @@ fn unresolvable(dir: &Path) {
     assert!(at.is_dir() && std::fs::canonicalize(&at).is_err());
 }
 
+/// Le refus d'un chemin trop long, après le chemin lui-même.
+#[cfg(target_os = "linux")]
+const UNRESOLVED: &str = "le dossier de ce fichier est introuvable ou son chemin ne se résout \
+     pas (invalid filename), et le nœud y écrit : créer ce dossier ou corriger le chemin ; si le \
+     chemin réel est très long, en donner un plus court";
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_written_file_whose_folder_cannot_be_resolved_is_refused() {
@@ -520,7 +526,7 @@ fn a_written_file_whose_folder_cannot_be_resolved_is_refused() {
         set(&dir, "journal", journal);
         set(&dir, "epoch_file", epoch);
         let file = dir.join("node.toml");
-        refused(&dir, &file, "ne se résout pas", journal);
+        refused(&dir, &file, UNRESOLVED, journal);
     }
     // Le journal lié à un fichier qui ne se résout pas : ses compagnons sont à côté de lui.
     let dir = node_without_journal(true);
@@ -528,7 +534,18 @@ fn a_written_file_whose_folder_cannot_be_resolved_is_refused() {
     write(&dir.join("s/s/s/j"), b"journal");
     std::os::unix::fs::symlink("s/s/s/j", dir.join("journal.redb")).expect("lien");
     let file = dir.join("node.toml");
-    refused(&dir, &file, "ne se résout pas", "journal lié");
+    refused(&dir, &file, UNRESOLVED, "journal lié");
+}
+
+/// Un dossier absent, faute la plus courante, est jugé avant la résolution des chemins.
+#[test]
+fn a_written_file_in_a_missing_folder_is_refused() {
+    for (setting, path) in [("journal", "absent/j"), ("epoch_file", "absent/e")] {
+        let dir = node_without_journal(true);
+        set(&dir, setting, path);
+        let file = dir.join("node.toml");
+        refused(&dir, &file, "dans un dossier existant est attendu", setting);
+    }
 }
 
 #[test]

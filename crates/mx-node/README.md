@@ -182,8 +182,9 @@ Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun ave
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
 `check` et `reset-epoch` refusent qu'un de ces fichiers soit un autre d'entre eux ou un autre fichier
 désigné par la configuration (identité, clé partagée, droits, fichiers TAK, ou la configuration
-elle-même), qu'un de ces fichiers soit un lien symbolique sans cible, et que son dossier, ou lui-même
-s'il existe, ne se résolve pas (chemin réel trop long pour le système, par exemple). Les chemins sont comparés
+elle-même), qu'un de ces fichiers soit un lien symbolique sans cible, et que son dossier soit
+introuvable, ou que ce dossier ou le fichier présent ne se résolve pas (chemin réel trop long pour le
+système, par exemple). Les chemins sont comparés
 une fois résolus (`..`, liens symboliques, et liens durs sous Unix seulement). Deux fichiers
 seulement lus peuvent être le même. **Ne sont pas vus** deux noms qui ne diffèrent que par la casse,
 pour un fichier pas encore créé, sur un système de fichiers qui l'ignore. Les autres fichiers de la
