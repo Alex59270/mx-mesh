@@ -68,8 +68,8 @@ pub(crate) fn prune_traces<C: Causality, A>(
 /// Éléments de `targets` qui sont dans `from` ou ancêtres de l'un d'eux. `from` liste les
 /// parents directs d'une opération ; un identifiant absent du journal n'a pas d'ancêtres.
 ///
-/// Aucun élément de `targets` n'est ancêtre d'un autre : le parcours ne descend pas sous une
-/// cible. Sinon, la cible du dessous peut manquer au résultat.
+/// L'appelant garantit qu'aucun élément de `targets` n'est ancêtre d'un autre : le parcours ne
+/// descend pas sous une cible. Sinon, la cible du dessous peut manquer au résultat.
 pub(crate) fn reached<C: Causality>(
     dag: &C,
     from: &[OpId],

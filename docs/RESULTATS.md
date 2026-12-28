@@ -5197,17 +5197,63 @@ intégrer les écritures du pair. Comptes déterministes, hors lectures du reste
 | un seul côté : ensemble, 10 000, 0, 2 000 | 3 000 | 1 000 |
 | un seul côté : dictionnaire, 10 000, 0, 2 000 | 2 000 | 0 |
 
-La première écriture du pair redescend toujours l'historique commun (environ N lectures), avec ou
-sans la borne.
+Quand les deux côtés ont écrit, la première écriture du pair redescend l'historique commun
+(environ N lectures), avec ou sans la borne. Quand un seul côté écrit, le pair émet 2 001
+écritures (ce que l'outil affiche) et le tableau en compte 2 000 : la première charge l'état, hors
+mesure.
 
 **Flash de classe 0** (`scripts/mesure-taille-classe0.sh`, D-207, Windows, `rustc 1.101.0`) :
 418 040 o avant et après, écart nul.
 
-**Pas encore mesurés** : le temps entre la remise des trames et la publication d'une alerte `Flash`
-placée derrière elles (plusieurs passages, machine au calme), et le pic de pile (Renode).
+La CI (Linux) donne 418 368 o sur `46b0373`, sur `main` `0ffe545` et sur `777253f` : écart nul
+aussi.
+
+**Temps** entre la remise de la première écriture mesurée du pair et la publication d'une alerte
+`Flash` placée derrière elles, moteur complet, **journaux `redb` en mémoire (`/dev/shm`)** : le coût
+des écritures disque est exclu. 2026-12-28, Dell (Linux, 8 cœurs), 5 passages, avant et après
+alternés, `nice 19`, charge de la machine (1 min) de 4,4 à 5,9, et de 6,5 à 8,2 sur 5 et 15 min.
+Machine partagée, pas au calme. Médiane (min à max), en ms. Pas de p99 sur 5 passages.
+
+| Type, N, m nœud, m pair | avant | après |
+|---|---:|---:|
+| registre, 1 000, 60, 60 | 28,3 (25,1 à 30,5) | 10,5 (8,6 à 12,1) |
+| registre, 10 000, 60, 60 | 289 (254 à 342) | 17,1 (14,9 à 28,3) |
+| registre, 10 000, 1 000, 1 000 | 5 171 (4 320 à 5 348) | 177 (151 à 187) |
+| ensemble, 10 000, 60, 60 | 166 (153 à 175) | 18,1 (16,7 à 18,3) |
+| dictionnaire, 10 000, 60, 60 | 302 (297 à 344) | 17,0 (14,9 à 18,0) |
+| un seul côté : registre, 10 000, 0, 2 000 | 327 (304 à 359) | 341 (281 à 422) |
+| un seul côté : ensemble, 10 000, 0, 2 000 | 320 (306 à 351) | 329 (320 à 430) |
+| un seul côté : dictionnaire, 10 000, 0, 2 000 | 356 (308 à 381) | 336 (315 à 342) |
+
+Deux côtés : les plages avant et après ne se recouvrent pas. Un seul côté : elles se recouvrent ;
+le rapport après sur avant, passage par passage, a une médiane de 0,96 à 1,00 et va de 0,87 à 1,40.
+Aucun ralentissement n'apparaît, mais cette dispersion ne permet pas d'en exclure un petit.
+
+Les binaires de ces temps ne vérifiaient pas que chaque écriture du pair était insérée ; l'outil le
+vérifie désormais, et un passage des mêmes cas avec la vérification s'est terminé sans écart.
+
+**Part du disque.** Un seul passage sur un PC Windows, journaux sur disque, après le changement
+seulement : ordre de grandeur, pas une mesure. « Insertions seules » : les mêmes écritures dans un
+journal identique, sans moteur.
+
+| Type, N, m nœud, m pair | Remise à alerte, ms | Insertions seules, ms |
+|---|---:|---:|
+| registre, 10 000, 1 000, 1 000 | 2 686 | 2 416 |
+| registre, 10 000, 60, 60 | 193 | 136 |
+| un seul côté : registre, 10 000, 0, 2 000 | 5 595 | 5 144 |
+
+Sur disque, les insertions font l'essentiel du temps : environ 2,4 ms par écriture ici. Les 57 à
+99 ms que #636 donne après remède pour (10 000, 1 000) viennent d'un essai non publié : son
+montage n'est pas connu et l'écart avec lui n'est pas expliqué.
+
+**Pas encore mesuré** : le pic de pile (Renode).
 
 ```sh
-# Lectures seules ; sans la variable, la même commande mesure aussi les temps sur un journal `redb`.
+# Lectures seules ; sans la variable, la même commande mesure aussi les temps, sur des journaux
+# `redb` dans `MX_DIR`. « Avant » : l'outil n'existe pas sur la base ; garder cet arbre et y
+# remettre le parcours d'origine, puis le rétablir.
+#   git show 46b0373:crates/mx-crdt/src/causal.rs > crates/mx-crdt/src/causal.rs
+#   git checkout crates/mx-crdt/src/causal.rs
 MX_LECTURES_SEULES=1 cargo run --release --locked --manifest-path tools/mesure-alloc/Cargo.toml \
   --bin mesure_coupure
 sh scripts/mesure-taille-classe0.sh

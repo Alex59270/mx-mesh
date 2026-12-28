@@ -1,6 +1,8 @@
 //! Rattrapage après une coupure sur une entité `state` (#636) : temps entre la remise au moteur
 //! des opérations de l'autre côté et la publication d'une alerte `Flash` placée derrière elles,
-//! journal `redb`, et lectures de parents que la fusion demande pendant cette remise.
+//! journal `redb`, et lectures de parents que la fusion demande pendant cette remise. La colonne
+//! `insertion` est le temps des seules insertions des mêmes opérations dans un journal `redb`
+//! identique, sans moteur.
 //!
 //! `cargo run --release --manifest-path tools/mesure-alloc/Cargo.toml --bin mesure_coupure`.
 //! Sortie : une ligne par cas. Variables : `MX_DIR`, dossier des journaux (temporaire sinon) ;
@@ -9,14 +11,16 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use mx_core::{EntityName, Hlc, Millis, NodeId, OpId, Operation, Priority, UnixMillis, VerifiedOp};
 use mx_crdt::{Causality, EntityState, Entry, Mutation};
 use mx_crypto::{seal_verified, Ed25519Signer};
 use mx_custody::StaticPolicy;
-use mx_engine::{encode_envelope_frame, Action, Engine, EngineConfig, Event, HostTime, LinkId};
+use mx_engine::{
+    encode_envelope_frame, Action, Engine, EngineConfig, Event, HostTime, Ingestion, LinkId,
+};
 use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
 use mx_registry::Registry;
 use mx_store_redb::RedbStore;
@@ -146,14 +150,40 @@ fn peer_ops(case: Case) -> Peer {
     (shared, theirs)
 }
 
-/// Millisecondes entre la remise de la première opération mesurée et l'alerte publiée.
-fn timed(case: Case, path: PathBuf, (shared, theirs): &Peer) -> f64 {
-    let _ = std::fs::remove_file(&path);
+/// Journal neuf qui détient `shared`.
+fn journal_of(path: &Path, shared: &[VerifiedOp]) -> RedbStore {
+    let _ = std::fs::remove_file(path);
     let node_key = Ed25519Signer::from_seed(NODE).public_key();
-    let mut store = RedbStore::open(&path, THEATRE, node_key).expect("journal");
+    let mut store = RedbStore::open(path, THEATRE, node_key).expect("journal");
     for op in shared {
         store.insert(op.clone()).expect("insertion");
     }
+    store
+}
+
+/// Millisecondes des seules insertions des opérations mesurées, sans moteur.
+fn inserted_alone(case: Case, path: &Path, (shared, theirs): &Peer) -> f64 {
+    let mut store = journal_of(path, shared);
+    let mut theirs = theirs.iter().map(|(_, op)| op.clone());
+    if case.mine == 0 {
+        store
+            .insert(theirs.next().expect("une opération"))
+            .expect("insertion");
+    }
+    let measured: Vec<VerifiedOp> = theirs.collect();
+    let started = Instant::now();
+    for op in measured {
+        store.insert(op).expect("insertion");
+    }
+    let millis = started.elapsed().as_secs_f64() * 1_000.0;
+    drop(store);
+    let _ = std::fs::remove_file(path);
+    millis
+}
+
+/// Millisecondes entre la remise de la première opération mesurée et l'alerte publiée.
+fn timed(case: Case, path: &Path, (shared, theirs): &Peer) -> f64 {
+    let store = journal_of(path, shared);
 
     // Toute la remise tombe au même instant : sans cela, les trames attendraient un jeton de
     // vérification et non la fusion.
@@ -196,19 +226,32 @@ fn timed(case: Case, path: PathBuf, (shared, theirs): &Peer) -> f64 {
         b"alerte".to_vec(),
     )
     .expect("alerte");
-    frames.push(encode_envelope_frame(&signed(PEER, alert).0, budget).expect("trame"));
+    let (alert, verified_alert) = signed(PEER, alert);
+    frames.push(encode_envelope_frame(&alert, budget).expect("trame"));
+    let sent: Vec<OpId> = theirs
+        .iter()
+        .map(|(_, op)| op.id())
+        .chain([verified_alert.id()])
+        .collect();
 
-    let mut deliver = |frame: Frame| {
-        engine
+    // Une trame refusée ou différée ne serait pas fusionnée : le temps ne mesurerait rien.
+    let mut deliver = |(id, frame): (OpId, Frame)| {
+        let output = engine
             .handle(Event::FrameReceived {
                 from: LinkId(1),
                 peer: NodeId(Ed25519Signer::from_seed(PEER).public_key().0),
                 frame,
                 now: host(now + case.mine),
             })
-            .expect("réception")
+            .expect("réception");
+        assert!(
+            matches!(output.ingestions.as_slice(), [Ingestion::Inserted(held)] if *held == id),
+            "opération non insérée : {:?}",
+            output.ingestions
+        );
+        output
     };
-    let mut frames = frames.into_iter();
+    let mut frames = sent.into_iter().zip(frames);
     // Sans écriture locale, la première réception charge l'état : hors du temps mesuré.
     if case.mine == 0 {
         deliver(frames.next().expect("une opération"));
@@ -225,7 +268,7 @@ fn timed(case: Case, path: PathBuf, (shared, theirs): &Peer) -> f64 {
     let millis = started.elapsed().as_secs_f64() * 1_000.0;
     assert!(published, "l'alerte doit être publiée");
     drop(engine);
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(path);
     millis
 }
 
@@ -289,16 +332,20 @@ fn main() {
         case(Flavor::Map, 10_000, 0, 2_001),
     ];
     let reads_only = std::env::var_os("MX_LECTURES_SEULES").is_some();
-    println!("registre N m_nœud m_pair lectures millisecondes");
+    println!("registre N m_nœud m_pair lectures millisecondes insertion");
     for case in cases {
         let ops = peer_ops(case);
-        let millis = if reads_only {
-            "-".to_owned()
+        let path = dir.join("mesure_coupure.redb");
+        let (millis, inserted) = if reads_only {
+            ("-".to_owned(), "-".to_owned())
         } else {
-            format!("{:.2}", timed(case, dir.join("mesure_coupure.redb"), &ops))
+            (
+                format!("{:.2}", timed(case, &path, &ops)),
+                format!("{:.2}", inserted_alone(case, &path, &ops)),
+            )
         };
         println!(
-            "{} {} {} {} {} {millis}",
+            "{} {} {} {} {} {millis} {inserted}",
             case.flavor.label(),
             case.common,
             case.mine,

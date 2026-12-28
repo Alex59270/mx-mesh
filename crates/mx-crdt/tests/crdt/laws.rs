@@ -43,23 +43,24 @@ impl History {
             .collect()
     }
 
+    fn entry<'a>(&'a self, index: usize, parents: &'a [OpId]) -> Entry<'a> {
+        let node = &self.nodes[index];
+        Entry {
+            id: node.id,
+            parents,
+            hlc: mx_core::Hlc::from_raw(node.hlc),
+            author: author(node.by),
+            payload: &node.payload,
+        }
+    }
+
     fn state_of(&self, order: &[usize]) -> EntityState {
         let dag = self.dag();
         let mut state = EntityState::new(&self.entity).expect("classe");
         for &index in order {
-            let node = &self.nodes[index];
-            let parents = self.parent_ids(node);
+            let parents = self.parent_ids(&self.nodes[index]);
             state
-                .apply(
-                    &Entry {
-                        id: node.id,
-                        parents: &parents,
-                        hlc: mx_core::Hlc::from_raw(node.hlc),
-                        author: author(node.by),
-                        payload: &node.payload,
-                    },
-                    &dag,
-                )
+                .apply(&self.entry(index, &parents), &dag)
                 .expect("mutation valide");
         }
         state
@@ -71,16 +72,10 @@ impl History {
             .iter()
             .map(|&i| self.parent_ids(&self.nodes[i]))
             .collect();
-        let entries = members.iter().zip(&parents).map(|(&i, parents)| {
-            let node = &self.nodes[i];
-            Entry {
-                id: node.id,
-                parents,
-                hlc: mx_core::Hlc::from_raw(node.hlc),
-                author: author(node.by),
-                payload: &node.payload,
-            }
-        });
+        let entries = members
+            .iter()
+            .zip(&parents)
+            .map(|(&i, parents)| self.entry(i, parents));
         EntityState::rebuild(&self.entity, entries, &dag).expect("mutations valides")
     }
 
@@ -604,16 +599,7 @@ impl History {
                 parents
             })
             .collect();
-        let entry = |i: usize| {
-            let node = &self.nodes[i];
-            Entry {
-                id: node.id,
-                parents: &parents[i],
-                hlc: mx_core::Hlc::from_raw(node.hlc),
-                author: author(node.by),
-                payload: &node.payload,
-            }
-        };
+        let entry = |i: usize| self.entry(i, &parents[i]);
         let rebuild = |members: &[usize]| {
             EntityState::rebuild(&self.entity, members.iter().map(|&i| entry(i)), &dag)
                 .expect("mutations valides")
