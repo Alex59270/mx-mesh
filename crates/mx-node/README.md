@@ -79,8 +79,9 @@ zéro à chaque lancement, et ne disent rien de ce que le
 voisin ou le serveur ont reçu.
 
 **Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
-« silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. Les
-compteurs du lien ne figurent que non nuls : mal formées, autre pair, clé inconnue (`key_id`
+« silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. En
+`external`, tout datagramme venu de `link.remote` compte comme reçu, sans preuve de son auteur.
+Les compteurs du lien ne figurent que non nuls : mal formées, autre pair, clé inconnue (`key_id`
 différent), ancienne époque, rejouées, sceau faux (clé partagée ou `link.neighbor` différents),
 autre source (datagramme d'une autre adresse que `link.remote`), envois perdus, erreurs de
 réception.
