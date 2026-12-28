@@ -16,6 +16,8 @@ mx-node check <configuration>                  juge la configuration, sans rien 
 mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
 ```
 
+`check` lit la clé partagée, mais ne prend aucune époque et n'ouvre ni socket ni journal.
+
 Code de retour : 0 si tout va bien, 1 pour un refus (dit sur la sortie d'erreur), 2 pour une
 commande inconnue.
 

@@ -229,6 +229,29 @@ fn the_files_written_are_for_their_owner_only() {
 }
 
 #[test]
+fn what_cannot_be_read_or_written_is_an_error_and_never_an_absent_file() {
+    let path = fresh();
+    fs::create_dir(&path).expect("dossier");
+    let refused = FileEpochStore::open(&path, false).expect_err("refus");
+    assert!(matches!(refused, EpochFileError::Io { .. }), "{refused:?}");
+
+    // Sans dossier parent, le verrou ne se crée pas.
+    let orphan = fresh().with_file_name("absent").join("link.epoch");
+    let refused = FileEpochStore::open(&orphan, false).expect_err("refus");
+    let kind = io::ErrorKind::NotFound;
+    assert_eq!(refused, EpochFileError::Io { path: orphan, kind });
+
+    let path = fresh();
+    fs::create_dir_all(path.with_file_name("link.epoch.new").join("plein")).expect("dossier");
+    let refused = reset(&path, true);
+    assert!(
+        matches!(refused, Err(EpochFileError::Io { .. })),
+        "{refused:?}"
+    );
+    assert!(!path.exists());
+}
+
+#[test]
 fn a_reset_recreates_only_a_missing_or_damaged_file() {
     let path = fresh();
     let nothing = EpochFileError::NothingToRecover { path: path.clone() };

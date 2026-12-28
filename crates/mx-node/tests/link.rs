@@ -363,7 +363,7 @@ fn send(link: &mut Link, length: usize) -> Result<(), TransportError> {
 }
 
 #[test]
-fn both_links_send_to_the_neighbor_and_account_what_they_refuse() {
+fn both_links_send_receive_and_count() {
     for (chooses_external, on_the_wire) in [(false, 125), (true, 100)] {
         let dir = trial().join("a");
         if chooses_external {
@@ -371,8 +371,10 @@ fn both_links_send_to_the_neighbor_and_account_what_they_refuse() {
         }
         let neighbor = socket();
         set(&dir, "remote", &format!("\"{}\"", address(&neighbor)));
+        let own = socket();
+        let listen = address(&own);
         let mut link = config(&dir)
-            .open_link_on(socket(), &mut io::sink())
+            .open_link_on(own, &mut io::sink())
             .expect("lien");
         send(&mut link, 100).expect("envoi");
         neighbor
@@ -383,23 +385,22 @@ fn both_links_send_to_the_neighbor_and_account_what_they_refuse() {
         // Sans débit déclaré, seule une trame refusée avant UDP est comptée.
         let expected = if chooses_external { 0 } else { 1_233 };
         assert_eq!(link.released(Millis(0)).0, expected);
-    }
-}
 
-#[test]
-fn a_datagram_from_elsewhere_is_counted_on_the_udp_side() {
-    let (essai, first, _second) = connected();
-    let listen = address(&first);
-    let mut link = config(&essai.join("a"))
-        .open_link_on(first, &mut io::sink())
-        .expect("lien");
-    socket().send_to(b"intrus", listen).expect("envoi");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while link.counters().udp.foreign_datagrams == 0 {
-        assert_eq!(link.poll_recv(), None);
-        assert!(Instant::now() < deadline, "jamais compté");
+        // Un intrus, puis une trame du voisin : en clair, écartée par le lien chiffré.
+        socket().send_to(b"intrus", listen).expect("envoi");
+        neighbor.send_to(&[0; 50], listen).expect("envoi");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let received = loop {
+            let received = link.poll_recv().map(|(_, frame)| frame.bytes.len());
+            let discarded = link.counters().encrypted.map_or(0, |c| c.unauthenticated);
+            if received.is_some() || discarded > 0 {
+                break received;
+            }
+            assert!(Instant::now() < deadline, "rien reçu");
+        };
+        assert_eq!(received, chooses_external.then_some(50));
+        assert_eq!(link.counters().udp.foreign_datagrams, 1);
     }
-    assert_eq!(link.counters().udp.foreign_datagrams, 1);
 }
 
 /// Toutes les écritures usuelles de `bytes`.
@@ -422,7 +423,11 @@ fn the_shared_key_is_in_no_debug_output_and_its_file_is_private() {
     let link = config
         .open_link_on(socket(), &mut io::sink())
         .expect("lien");
-    let shown = format!("{config:?} {link:?}");
+    // Une clé d'un octet de trop : le refus n'en montre rien.
+    let long = trial().join("a");
+    write(&long.join("link.key"), [&seed(PSK)[..], &[0]].concat());
+    let refused = Config::from_file(long.join("node.toml")).expect_err("refus");
+    let shown = format!("{config:?} {link:?} {refused} {refused:?}");
     for secret in spellings(&seed(PSK)) {
         assert!(!shown.contains(&secret), "{secret} : {shown}");
     }

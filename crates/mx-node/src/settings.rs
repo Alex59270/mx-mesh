@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use matrix::mx_core::NodeId;
-use mx_crypto_link::{KeyId, Reason, AEAD_OVERHEAD};
+use mx_crypto_link::{KeyId, LinkBudget, Reason, AEAD_OVERHEAD};
 use mx_transport_udp::DEFAULT_PAYLOAD;
 use serde::Deserialize;
 
@@ -66,8 +66,8 @@ pub enum LinkSettingError {
     Address(&'static str),
     #[error("`link.listen` et `link.remote` : deux adresses IPv4 ou deux adresses IPv6")]
     Families,
-    #[error("`matrix.transport.frame_bytes` dépasse le budget du lien, {budget} o")]
-    FrameBytes { budget: usize },
+    #[error("`matrix.transport.frame_bytes` dépasse le budget du lien, {} o", .budget.0)]
+    FrameBytes { budget: LinkBudget },
 }
 
 /// Mode de chiffrement choisi.

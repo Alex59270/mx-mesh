@@ -69,7 +69,8 @@ enum Kind {
 
 /// Lien vers le voisin, à donner à [`Config::assemble`], tel quel ou enveloppé.
 ///
-/// Rien ne le referme quand [`Transport::send`] rend `Closed` : l'hôte en ouvre un autre.
+/// Quand [`Transport::send`] rend `Closed`, rien ne le rouvre : l'hôte le détruit, avec le nœud
+/// qui le porte, avant d'en ouvrir un autre.
 #[derive(Debug)]
 pub struct Link(Kind);
 

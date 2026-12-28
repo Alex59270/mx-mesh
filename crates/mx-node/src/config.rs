@@ -4,13 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use matrix::mx_core::{EntityPrefix, Hlc, NodeId, PublicKey};
+use matrix::mx_core::{EntityPrefix, EntityPrefixError, Hlc, NodeId, PublicKey};
 use matrix::mx_crypto::Ed25519Signer;
 use matrix::ports::{AccessPolicy, Signer};
 use mx_adapter_cot::{
     AreaError, ClientIdentity, ConnectionId, CotClientConfig, EntityArea, FieldError, Uid,
 };
-use mx_crypto_link::{KeyId, Psk, Reason};
+use mx_crypto_link::{KeyId, LinkBudget, Psk, Reason};
 use serde::Deserialize;
 
 use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
@@ -108,6 +108,9 @@ pub enum ConfigError {
         key: PublicKey,
         prefix: EntityPrefix,
     },
+    /// Ne se produit pas : la cellule est jugée avant.
+    #[error("préfixe refusé : {0}")]
+    Prefix(#[from] EntityPrefixError),
 }
 
 /// Configuration d'un nœud, jugée avec les fichiers qu'elle désigne.
@@ -157,7 +160,9 @@ impl Config {
     /// nœud sont jugés à l'heure du système.
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
-    /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu.
+    /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu. Il ne dit pas non plus
+    /// que le voisin répond ou a la même clé partagée, ni que le fichier d'époque est sain : il
+    /// n'est pas lu.
     ///
     /// # Errors
     ///
@@ -197,6 +202,7 @@ impl Config {
             error => ConfigError::Matrix(Box::new(error)),
         })?;
         if written.is_some_and(|bytes| usize::try_from(bytes).is_ok_and(|bytes| bytes > budget)) {
+            let budget = LinkBudget(budget);
             return Err(LinkSettingError::FrameBytes { budget }.into());
         }
         let public_key = public_key(&identity.ok_or(ConfigError::MissingIdentity)?)?;
@@ -349,11 +355,8 @@ fn may_write(
         .and_then(|uid| area.entity(&uid).ok())
         .is_some_and(|entity| rights.registry().can_write(&key, &entity, now));
     if !writable {
-        // `area` a déjà jugé la cellule : le préfixe se lit toujours.
-        return Err(match format!("{cell}/obs/cot").parse() {
-            Ok(prefix) => ConfigError::NoWriteRight { key, prefix },
-            Err(_) => ConfigError::NotEnrolled { key },
-        });
+        let prefix = format!("{cell}/obs/cot").parse()?;
+        return Err(ConfigError::NoWriteRight { key, prefix });
     }
     Ok(())
 }

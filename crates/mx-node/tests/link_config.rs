@@ -6,6 +6,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{hex, key, seed, trial, write, NODE_A, NODE_B, PSK};
+use mx_crypto_link::LinkBudget;
 use mx_node::{Config, ConfigError, FileError, LinkSettingError};
 
 /// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
@@ -237,7 +238,9 @@ fn the_frame_size_cannot_exceed_the_link_budget() {
         Config::from_toml(&at(&text, budget), &dir).expect("au budget");
         assert_eq!(
             refused_setting(&dir, &at(&text, budget + 1)),
-            LinkSettingError::FrameBytes { budget }
+            LinkSettingError::FrameBytes {
+                budget: LinkBudget(budget),
+            }
         );
     }
 }
