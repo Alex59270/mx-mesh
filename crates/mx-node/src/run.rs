@@ -8,10 +8,9 @@ use std::time::Duration;
 
 use matrix::mx_core::{Millis, UnixMillis};
 use matrix::ports::{Adapter, Store, StoreError, Transport, TransportError};
-use matrix::{Action, ClockFault, EngineError, HostTime, Node, NodeError, Notice};
+use matrix::{Action, EngineError, HostTime, Node, NodeError, Notice};
 use mx_adapter_cot::CotOutput;
 
-use crate::hex::encode;
 use crate::status::Status;
 
 /// Attente la plus longue entre deux pas.
@@ -28,12 +27,11 @@ pub trait Host {
     fn wait(&mut self, duration: Duration);
 }
 
-/// Les fichiers que les messages de la boucle nomment.
+/// Les deux fichiers que les messages de la boucle nomment.
 #[derive(Debug, Clone, Copy)]
 pub struct Paths<'a> {
     pub config: &'a Path,
     pub journal: &'a Path,
-    pub rights: &'a Path,
 }
 
 /// Boucle arrêtée sur une panne.
@@ -51,77 +49,6 @@ pub enum RunError {
 enum Cause {
     Send(Discriminant<TransportError>),
     Engine(Discriminant<EngineError>),
-    Write(Discriminant<EngineError>),
-    Clock(Discriminant<ClockFault>),
-    UnknownPeer,
-}
-
-/// La ligne que dit un avis, et la cause sous laquelle la répéter au plus une fois par
-/// [`REPEAT`] ; sans cause, elle est toujours dite. `None` : rien à dire.
-fn notice_line(notice: &Notice, paths: &Paths<'_>) -> Option<(Option<Cause>, String)> {
-    Some(match notice {
-        Notice::SendFailed { error, .. } => (
-            Some(Cause::Send(discriminant(error))),
-            format!(
-                "trame non envoyée au voisin : {error} ; vérifier `link.remote` dans {:?} et le \
-                 réseau",
-                paths.config
-            ),
-        ),
-        Notice::WriteRejected { write, error } => (
-            Some(Cause::Write(discriminant(error))),
-            format!(
-                "écriture refusée ({}) : {error} ; comparer le fichier des droits des deux nœuds \
-                 (`sha256sum`), le théâtre et l'heure",
-                write.entity.as_str()
-            ),
-        ),
-        Notice::Action(Action::ClockFault(fault)) => (
-            Some(Cause::Clock(discriminant(fault))),
-            format!(
-                "horloge suspecte ({}) : corriger l'heure. Redémarrer mx-node ne suffit que si \
-                 elle était en RETARD (mode d'emploi, « Heure »)",
-                clock_sense(*fault)
-            ),
-        ),
-        Notice::UnknownPeer(_) => (
-            Some(Cause::UnknownPeer),
-            "trame d'un émetteur non déclaré écartée".to_owned(),
-        ),
-        Notice::RevocationIneffective(key) => (
-            None,
-            format!(
-                "révocation sans effet pour la clé {} : la faire signer par assez de clés \
-                 d'administration dans {:?}",
-                encode(&key.0),
-                paths.rights
-            ),
-        ),
-        Notice::PromotedKeyOpIgnored { key, .. } => (
-            None,
-            format!(
-                "opération de registre ignorée pour la clé d'administration {}",
-                encode(&key.0)
-            ),
-        ),
-        _ => return None,
-    })
-}
-
-/// En secondes entières, le sens écrit par l'écart.
-fn clock_sense(fault: ClockFault) -> String {
-    match fault {
-        ClockFault::BelowFloor { .. } => "sous le plancher".to_owned(),
-        ClockFault::Jump { deviation_ms } => format!("saut de {} s", deviation_ms / 1_000),
-        ClockFault::LocalLate { offset_ms } => {
-            format!("retard d'environ {} s", offset_ms / 1_000)
-        }
-        ClockFault::LocalEarly { offset_ms } => {
-            format!("avance d'environ {} s", offset_ms / 1_000)
-        }
-        // L'énumération peut grandir.
-        _ => "sens inconnu".to_owned(),
-    }
 }
 
 /// Lignes déjà dites : instant de la dernière, et occurrences tues depuis.
@@ -167,13 +94,11 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 }
 
 /// Fait tourner `node` jusqu'à ce que `host` demande l'arrêt, puis appelle `stop_client` et
-/// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les écritures
-/// refusées, les trames non envoyées ou d'un émetteur non déclaré, les horloges suspectes, les
-/// opérations de registre sans effet et les erreurs du moteur sont écrites dans `report`, avec les
-/// lignes de `status`.
+/// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les trames non
+/// envoyées et les erreurs du moteur sont écrites dans `report`, avec les lignes de `status`.
 ///
 /// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`Node::shutdown`]). Les
-/// autres avis du nœud sont ignorés, et un refus chez le voisin n'est pas connu ici.
+/// autres avis du nœud, dont les écritures refusées, sont ignorés.
 ///
 /// # Errors
 ///
@@ -192,13 +117,17 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
     let apply =
         |notices: Vec<Notice>, now: Millis, repeats: &mut Repeats, report: &mut dyn Write| {
             for notice in notices {
-                if let Notice::Action(Action::Retract(entity)) = &notice {
-                    output.retract(entity);
-                }
-                match notice_line(&notice, paths) {
-                    Some((Some(cause), line)) => repeats.say(report, cause, now, &line),
-                    Some((None, line)) => say(report, &line),
-                    None => {}
+                match notice {
+                    Notice::Action(Action::Retract(entity)) => output.retract(&entity),
+                    Notice::SendFailed { error, .. } => {
+                        let line = format!(
+                            "trame non envoyée au voisin : {error} ; vérifier `link.remote` \
+                             dans {:?} et le réseau",
+                            paths.config
+                        );
+                        repeats.say(report, Cause::Send(discriminant(&error)), now, &line);
+                    }
+                    _ => {}
                 }
             }
         };
@@ -260,8 +189,6 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
 
 #[cfg(test)]
 mod tests {
-    use matrix::mx_core::{NodeId, OpId, PublicKey};
-
     use super::*;
 
     #[test]
@@ -274,89 +201,6 @@ mod tests {
         }
         for (deadline, left) in [(1_001, 1), (1_019, 19), (1_020, 20), (1_021, 20)] {
             assert_eq!(pause_at(Some(UnixMillis(deadline))), millis(left));
-        }
-    }
-
-    fn key(byte: u8) -> PublicKey {
-        PublicKey([byte; 32])
-    }
-
-    #[test]
-    fn each_notice_of_the_node_has_its_line() {
-        let paths = Paths {
-            config: Path::new("c"),
-            journal: Path::new("j"),
-            rights: Path::new("r"),
-        };
-        let line = |notice| notice_line(&notice, &paths).map(|(_, line)| line);
-        assert_eq!(
-            line(Notice::RevocationIneffective(key(0xab))).as_deref(),
-            Some(
-                format!(
-                    "révocation sans effet pour la clé {} : la faire signer par assez de clés \
-                     d'administration dans \"r\"",
-                    "ab".repeat(32)
-                )
-                .as_str()
-            )
-        );
-        let ignored = Notice::PromotedKeyOpIgnored {
-            key: key(0xcd),
-            op: OpId([1; 32]),
-        };
-        assert_eq!(
-            line(ignored),
-            Some(format!(
-                "opération de registre ignorée pour la clé d'administration {}",
-                "cd".repeat(32)
-            ))
-        );
-        assert_eq!(
-            line(Notice::UnknownPeer(NodeId([9; 32]))).as_deref(),
-            Some("trame d'un émetteur non déclaré écartée")
-        );
-        assert_eq!(
-            line(Notice::Action(Action::ClockFault(ClockFault::Jump {
-                deviation_ms: -600_500
-            })))
-            .as_deref(),
-            Some(
-                "horloge suspecte (saut de -600 s) : corriger l'heure. Redémarrer mx-node ne \
-                 suffit que si elle était en RETARD (mode d'emploi, « Heure »)"
-            )
-        );
-        assert_eq!(
-            line(Notice::Action(Action::NoLinkFits(OpId([1; 32])))),
-            None
-        );
-    }
-
-    #[test]
-    fn each_clock_fault_says_its_direction() {
-        for (fault, sense) in [
-            (
-                ClockFault::BelowFloor {
-                    wall: UnixMillis(0),
-                    floor: UnixMillis(1),
-                },
-                "sous le plancher",
-            ),
-            (
-                ClockFault::Jump {
-                    deviation_ms: 2_000,
-                },
-                "saut de 2 s",
-            ),
-            (
-                ClockFault::LocalLate { offset_ms: 3_999 },
-                "retard d'environ 3 s",
-            ),
-            (
-                ClockFault::LocalEarly { offset_ms: 4_000 },
-                "avance d'environ 4 s",
-            ),
-        ] {
-            assert_eq!(clock_sense(fault), sense);
         }
     }
 

@@ -191,7 +191,6 @@ fn paths() -> Paths<'static> {
     Paths {
         config: std::path::Path::new("node.toml"),
         journal: std::path::Path::new("journal.redb"),
-        rights: std::path::Path::new("rights.toml"),
     }
 }
 

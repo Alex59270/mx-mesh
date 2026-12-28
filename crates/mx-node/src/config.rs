@@ -142,12 +142,6 @@ pub struct Config {
     pub(crate) node: matrix::NodeConfig,
     journal: PathBuf,
     pub(crate) rights: Rights,
-    /// Le fichier que [`Config::rights`] a lu, que les messages nomment.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "lu par `run` seulement")
-    )]
-    pub(crate) rights_file: PathBuf,
     pub(crate) area: EntityArea,
     public_key: PublicKey,
     pub(crate) tak: Option<CotClientConfig>,
@@ -286,8 +280,7 @@ impl Config {
         };
         keep_apart(&journal, epoch_file, &read)?;
 
-        let rights_file = directory.join(&file.rights);
-        let rights = Rights::from_file(&rights_file)?;
+        let rights = Rights::from_file(directory.join(&file.rights))?;
         let area = EntityArea::new(rights.theatre(), &file.cot.cell)?;
         may_write(&rights, &area, &file.cot.cell, public_key)?;
 
@@ -300,7 +293,6 @@ impl Config {
             node,
             journal,
             rights,
-            rights_file,
             area,
             public_key,
             tak,

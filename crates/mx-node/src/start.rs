@@ -131,7 +131,6 @@ pub fn start(
     let key = settings.public_key_text();
     let frame = settings.frame_bytes;
     let has_tak = settings.has_tak();
-    let rights_file = settings.rights_file.clone();
 
     let link = settings.open_link(report).map_err(|error| match error {
         LinkError::Socket(kind) => StartError::Listen {
@@ -180,7 +179,6 @@ pub fn start(
     let paths = Paths {
         config,
         journal: &journal,
-        rights: &rights_file,
     };
     let stop_client = || {
         if let Some(client) = client.borrow_mut().take() {

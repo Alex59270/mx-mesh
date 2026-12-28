@@ -8,8 +8,9 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
 
 - **mx ne transmet ni alerte, ni évacuation, ni dessin, ni itinéraire. Ne pas compter sur lui pour
   l'urgence.** Seuls passent les objets CoT de position.
-- **L'état ne dit pas tout.** Ce qu'un voisin refuse d'une écriture d'ici n'est pas connu ici
-  (#607), et à deux nœuds une heure fausse peut ne donner aucune alerte (voir « Heure »).
+- **L'état ne dit pas tout.** `mx-node` ne dit pas encore les écritures qu'il refuse, une horloge
+  suspecte, une révocation sans effet, une opération de registre ignorée ni une trame d'un émetteur
+  non déclaré. Ce qu'un voisin refuse d'une écriture d'ici n'est pas connu ici (#607).
 - **Heure.** Lancer le nœud seulement une fois l'heure synchronisée. À deux nœuds, une heure fausse
   peut ne donner aucune alerte : comparer `date -u` sur les deux machines. Redémarrer ne suffit que
   pour une heure qui était en retard. Après une avance de plus de 10 minutes, attendre que l'heure
@@ -39,8 +40,8 @@ target/release/mx-node run a/node.toml    # reste au premier plan
 
 Un chemin qui commence par `~` n'est pas développé dans la configuration. Tout est écrit sur la
 sortie d'erreur : « nœud lancé » donne la clé publique et la taille de trame ; sans section `[tak]`,
-le nœud le dit et tourne avec son seul voisin ; puis les lignes d'état et les avis du nœud (« Lire
-l'état »).
+le nœud le dit et tourne avec son seul voisin ; puis les lignes d'état (« Lire l'état »). Une
+trame que le système refuse d'envoyer et une erreur du moteur sont dites au plus une fois par 10 s.
 
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
 Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Un second
@@ -98,19 +99,6 @@ calme est coupé au bout de 5 minutes de silence puis repris : ce n'est pas une 
 compte ce que le nœud n'a pas pris du serveur, « non publiés » ce qu'il ne lui envoie pas, par
 motif ; « service TAK » (messages `t-x-…`), « pas plus récents » et « venus de ce serveur » sont
 ordinaires. La ligne « refus d'objets neufs » dit que la borne de 1 024 objets est atteinte (Limites).
-
-**Avis du nœud.** Ceux qui peuvent revenir à chaque pas sont dits au plus une fois par 10 s et par
-cause, avec le nombre de fois.
-
-| Ligne | Que faire |
-|---|---|
-| « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
-| « horloge suspecte » | corriger l'heure (« Heure ») |
-| « révocation sans effet » | la faire signer par assez de clés d'administration |
-| « opération de registre ignorée » | la clé visée est devenue clé d'administration |
-| « trame d'un émetteur non déclaré » | un autre que le voisin émet vers ce nœud |
-| « trame non envoyée » | vérifier `link.remote` et le réseau |
-| « erreur du moteur » | le nœud continue ; garder la ligne |
 
 ## Commandes
 
