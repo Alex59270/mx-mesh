@@ -217,9 +217,10 @@ que mx fait, ce qui est reporté.
   chaque nœud une trame illisible par seconde, maximums observés et non des bornes, plus longues
   avec les pertes : 360,6 s à 30 % (6 000 h simulées), 1 023,7 s à 50 % (6 000 h), 2 551,1 s à
   70 % (1 200 h) ; les 6 000 h ne couvrent que le silence et les trames émises par le seul plus
-  petit `NodeId` (« le petit »). Quand le tiers provoque aussi les pertes, sans autre perte : 0,5
-  à 21,1 s selon le lien (12 essais par lien) ; avec 30 % de pertes en plus, 361,8 s (200 essais
-  par lien). Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher l'ouverture.
+  petit `NodeId` (« le petit »). Quand le tiers provoque aussi les pertes, nœuds muets, sans autre
+  perte : 0,5 à 21,1 s selon le lien (12 essais par lien) ; avec 30 % de pertes en plus, 361,8 s
+  (200 essais par lien). Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher
+  l'ouverture.
   Sur petite carte, chaque message de poignée de main qui
   demande un calcul coûte de l'ordre de 100 ms (estimation, aucune carte mesurée), sans plafond par
   seconde ; un message de taille ou de type faux, une demande écartée ou un message que rien

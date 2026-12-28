@@ -5659,10 +5659,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-228 : le répondeur de la poignée de main ne garde plus d'état
 
-- **Statut** : proposée (2026-12-27, `#472`). Choix déjà faits par l'utilisateur : réponse sans
-  état, session douteuse, doute, ancienne session, garde de 5 min, fermetures provoquées
-  acceptées, écart d'1 h entre deux tentatives, trame tronquée ou inconnue non comptée.
-  Rédaction et mesures à valider. Amende D-226
+- **Statut** : acceptée (2026-12-28, `#472`, choix de l'utilisateur) ; amende D-226
 - **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
   ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
   prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
@@ -5789,8 +5786,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     | 50 % | 1 023,7 s | 6 000 (essais d'1 h), silence et « le petit » seuls | 720,7 s (960 h, essais de 4 h, garde, 4 trafics sans le silence : 60 fermetures, dont 59 d'une session tenue par le voisin) |
     | 70 % | 2 551,1 s | 1 200 (essais de 4 h) | aucune série |
 
-  - coupure quand un tiers provoque les réouvertures et les pertes qu'il lui faut, sans autre
-    perte : maximum observé 0,5 s (rapide), 2,1 s (LoRa), 21,1 s (lent), 12 essais par lien ;
+  - coupure quand un tiers provoque les réouvertures et les pertes qu'il lui faut, nœuds muets, sans
+    autre perte : maximum observé 0,5 s (rapide), 2,1 s (LoRa), 21,1 s (lent), 12 essais par lien ;
     avec 30 % de pertes en plus, 361,8 s (200 essais par lien) ;
   - séparation après une attente portée à 1 h, une trame toutes les 5 s dans un sens ou dans les
     deux, 200 graines par cas, maximum observé : 3 515 s sans perte, 7 114 s à 30 % de pertes,
@@ -5809,9 +5806,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     graines par cas) ; 4 avec 5 min sur le lien lent (1 essai par durée).
     Quand les pertes durent plus que la garde, les trames illisibles augmentent avec leur durée : si
     le voisin peut encore douter, maximum observé avec 5 min de garde, 26 pour 400 s de pertes et 62
-    pour 600 s, contre 62 et 99 avec 2 min (LoRa, 60 graines par cas). Sinon la séparation est
-    réelle (maximum observé 3 210 s) et la garde y change peu : 618 trames illisibles au plus par
-    essai avec 2 min, 582 avec 5 min (LoRa, 60 graines par cas, 230 à 300 s de pertes) ;
+    pour 600 s, contre 62 et 99 avec 2 min (LoRa, seul le demandeur émet, 60 graines par cas). Si
+    aucune trame du voisin n'arrive avant l'abandon et qu'il ne peut plus douter, la séparation est
+    réelle quand seul le demandeur émet (maximum observé 3 210 s), et la garde y change peu : 618
+    trames illisibles au plus par essai avec 2 min, 582 avec 5 min (LoRa, 60 graines par cas, 230 à
+    300 s de pertes). Quand les deux émettent, mêmes pertes, ils se sont retrouvés dans tous les
+    essais, en 306 s au maximum observé, avec 38 trames illisibles au plus avec 2 min et 2 avec
+    5 min ;
   - après un abandon puis des pertes au sort, 400 graines d'1 h par cas, une trame toutes les 5 s,
     trames illisibles à 2 min puis à 5 min. Tiers signalant au seul demandeur, LoRa, lui seul
     émetteur : 25 et 11 à 30 % de pertes, 818 et 621 à 50 % ; à 70 %, sur 1 600 graines, 32 228 et
