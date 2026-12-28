@@ -185,7 +185,12 @@ fuzz_target!(|data: &[u8]| {
             }
         };
         if let (Some(bytes), Some(peer)) = (delivered, peer) {
-            sides[to].pipe.0.borrow_mut().incoming.push_back((peer, bytes));
+            sides[to]
+                .pipe
+                .0
+                .borrow_mut()
+                .incoming
+                .push_back((peer, bytes));
             sides[to].read_all();
         }
     }
