@@ -8,7 +8,7 @@ use mx_transport_udp::{BitsPerSecond, UdpTransport};
 
 use super::*;
 
-/// Tours au plus par phase : la boucle finit même si aucun datagramme ne passe.
+/// Tours au plus pour se synchroniser : la boucle finit même si aucun datagramme ne passe.
 const TURNS: usize = 2_000;
 
 struct Udp(UdpTransport);
