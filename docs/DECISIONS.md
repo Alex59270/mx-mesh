@@ -4169,20 +4169,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   l'utilisateur) ; amende D-130 ; complète D-143, D-147, D-157, D-158 et D-166 ;
   amendée par D-201 et D-224 ;
   précisée par D-217
-- **Contexte** : le 2026-12-22, trois entretiens civils distincts ont été menés et consignés dans
-  `docs/recherche/p19-kit-2026-12-19/` (`entretien-01-drones-autonomes.md`, Fort / Intégrable ;
-  `entretien-02-moyens-essai-drones.md`, Moyen / Intégrable sous réserve MTU LoRa ;
-  `entretien-03-veille-acoustique.md`, Faible / Intégrable ; `suivi.md` 3/3), franchissant la porte
-  D-166 sans outrepassement (d'autres entretiens se poursuivent en parallèle). En parallèle, la
-  ligne T6 du plan accumulait l'équivalent de deux tranches (`mx-sync`, `mx-metrics`, simulateur
-  étendu, lots, garde-fou horloge, benchmark taille/cargaison, évaluations IBLT/FEC, console
-  `#144` Phase 1 et stockage Flash MCU `#342`), au risque de diluer le chemin critique vers le MVP
-  (`T7a`/`T8`/`T9a`). Par ailleurs, l'audit interne a mis en évidence des coûts O(N) cachés dans
-  `stored_registry_operations` et `Registry::within_solo_quota` qui fausseraient les mesures T6.
+- **Contexte** : au 2026-12-22, trois entretiens civils menés, fiches conservées hors du dépôt,
+  franchissant la porte D-166 sans outrepassement (d'autres entretiens se poursuivent en parallèle).
+  En parallèle, la ligne T6 du plan accumulait l'équivalent de deux tranches (`mx-sync`,
+  `mx-metrics`, simulateur étendu, lots, garde-fou horloge, benchmark taille/cargaison, évaluations
+  IBLT/FEC, console `#144` Phase 1 et stockage Flash MCU `#342`), au risque de diluer le chemin
+  critique vers le MVP (`T7a`/`T8`/`T9a`). Par ailleurs, l'audit interne a mis en évidence des coûts
+  O(N) cachés dans `stored_registry_operations` et `Registry::within_solo_quota` qui fausseraient
+  les mesures T6.
 - **Décision** :
   - **porte D-166 franchie** : aucune décision d'outrepassement n'est nécessaire ; les enseignements
-    terrain (flotte 2–10 drones MANET IP saturé 10 Hz + `Flash`, balises ESP32-S3 LoRa, stations
-    acoustiques sans GPS) guident les scénarios et la grille de mesure T6 ;
+    terrain (flotte 2–10 drones, lien IP saturé, 10 Hz + `Flash`, balises LoRa, environnement
+    sans GNSS) guident les scénarios et la grille de mesure T6 ;
   - **découpage en deux tranches séquencées `T6a` et `T6b`** :
     - **T6a (socle & chiffre clé n° 2)**, livrée dans l'ordre de fusion strict : **(0)** correctifs
       de performance préalables (`stored_registry_operations` sans scan complet du journal, cache
@@ -4202,11 +4200,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
       verdict du **critère FEC** (D-067) et **console d'observation `tools/mx-console/` Phase 1**
       (`#144`, D-136) ;
   - **stockage Flash classe 0 (`#342`) reporté en T7a** (avec les règles de quotas et de purge ; ou
-    prototype borné sans GC hors format de production si nécessaire pour l'essai ESP32-S3 `#2`,
-    sans bloquer T6a/T6b ni `#283`). La frontière de confiance du stockage local est précisée
-    (cohérente avec D-157 / L-17) : le `Store` local est supposé non hostile, protégé contre la
-    corruption matérielle par CRC32/CRC64 sans re-vérification Ed25519 de tout le journal au boot
-    (un relais ne dispense jamais un pair distant de vérifier à la réception).
+    prototype borné sans GC hors format de production si nécessaire pour un essai terrain sur
+    ESP32-S3, sans bloquer T6a/T6b ni `#283`). La frontière de confiance du stockage local est
+    précisée (cohérente avec D-157 / L-17) : le `Store` local est supposé non hostile, protégé
+    contre la corruption matérielle par CRC32/CRC64 sans re-vérification Ed25519 de tout le journal
+    au boot (un relais ne dispense jamais un pair distant de vérifier à la réception).
 - **Alternatives écartées** : conserver une unique tranche T6 monolithique incluant `#342` et
   `#144` ; re-vérifier les 1 280 signatures Ed25519 au démarrage sur MCU (plusieurs secondes de
   blocage).
@@ -4260,7 +4258,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une fragmentation dans le cœur pour LoRaWAN `51/115 o` ; comprimer le nom sur tous les liens y
   compris `1 200 o`.
 - **Conséquences** : `GLOSSARY.md` ajoute *Budget par lien*, *Budget mx utile* et *Frontière de
-  Pareto* ; la mesure du MTU réel sur ESP32-S3 est un prérequis avant l'essai terrain `#2`.
+  Pareto* ; la mesure du MTU réel sur ESP32-S3 est un prérequis avant un essai terrain.
 
 ## D-181 : extension `mx-ports` (D-051) et protocole `mx-sync` (trame `06`) en tranche 6a
 
@@ -4302,11 +4300,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185 et D-187 ; complétée
   par D-205
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
-  rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
-  les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
-  reset RTC à 1970 ou un saut en cours d'exécution menace la monotonie HLC, tandis que le maximum
-  global des HLC du `Store` est empoisonnable par un pair compromis (`state` sans plafond de dérive,
-  D-137) et qu'une longue extinction légitime ne doit pas déclencher de faux positif.
+  rafales radio, le *bufferbloat* sous saturation concurrente et les biais de réémission. Par
+  ailleurs, en environnement GNSS-denied, un reset RTC à 1970 ou un saut en cours d'exécution menace
+  la monotonie HLC, tandis que le maximum global des HLC du `Store` est empoisonnable par un pair
+  compromis (`state` sans plafond de dérive, D-137) et qu'une longue extinction légitime ne doit pas
+  déclencher de faux positif.
 - **Décision** :
   - **`mx-transport-sim` / `mx-sim` (T6a)** : ajout du temps de sérialisation (`frame_bytes × 8 /
     débit`), d'une file de service bornée distinguant `Dropped` (file pleine) de `Lost` (canal),
