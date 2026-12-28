@@ -12,7 +12,7 @@
 # Écrit aussi `windows=<bool>` : la pull request doit passer sous Windows avant la fusion, car elle
 # touche du stockage, des fichiers ou du réseau, ou ce qui les compile et les vérifie (vrai aussi
 # pour une entrée vide).
-# Usage : git diff --name-only <base>...HEAD | sh scripts/ci-scope.sh
+# Usage : git diff --name-only --no-renames <base>...HEAD | sh scripts/ci-scope.sh
 set -eu
 
 rust=false
@@ -50,7 +50,7 @@ while IFS= read -r path || [ -n "$path" ]; do
         crates/mx-store-*/* | crates/mx-transport-*/* | crates/mx-adapter-*/* | \
             crates/matrix/* | crates/mx-node/* | crates/mx-sim/src/main.rs | \
             crates/mx-sim/tests/cli.rs | tools/mx-console/* | xtask/* | \
-            Cargo.toml | Cargo.lock | rust-toolchain* | .cargo/* | .gitattributes | \
+            Cargo.toml | Cargo.lock | rust-toolchain* | .cargo/* | .config/* | .gitattributes | \
             .github/workflows/ci.yml | scripts/*)
             windows=true
             ;;

@@ -120,6 +120,7 @@ fn windows_scope_covers_storage_files_network_and_what_builds_or_checks_them() {
         "Cargo.lock",
         "rust-toolchain.toml",
         ".cargo/config.toml",
+        ".config/nextest.toml",
         ".gitattributes",
         ".github/workflows/ci.yml",
         "scripts/ci.sh",
@@ -149,6 +150,61 @@ fn windows_scope_ignores_in_memory_crates_documents_and_the_rest() {
     ] {
         assert!(!windows_scope(&[path]), "{path}");
     }
+}
+
+/// Sans `--no-renames`, git ne nomme que l'arrivée d'un fichier déplacé.
+#[test]
+fn a_file_moved_out_of_a_concerned_crate_still_asks_for_windows() {
+    let text = read(".github/workflows/ci.yml");
+    let scope = job(&text, "scope");
+    let command = scope
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("git ") && line.contains("diff --name-only"))
+        .expect("commande du job scope");
+    let root = std::env::temp_dir().join(format!("mx-scope-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for dir in ["crates/matrix/src", "crates/mx-core/src"] {
+        fs::create_dir_all(root.join(dir)).expect("dossier");
+    }
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "user.name=essai",
+                "-c",
+                "user.email=essai@exemple.test",
+            ])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&root)
+            .status()
+            .expect("lancement de git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    fs::write(root.join("crates/matrix/src/files.rs"), "// essai\n").expect("fichier");
+    git(&["add", "crates"]);
+    git(&["commit", "-qm", "base"]);
+    git(&["tag", "base"]);
+    git(&[
+        "mv",
+        "crates/matrix/src/files.rs",
+        "crates/mx-core/src/files.rs",
+    ]);
+    git(&["commit", "-qm", "déplacement"]);
+
+    let output = Command::new("bash")
+        .args(["-c", command])
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("BASE", "base")
+        .current_dir(&root)
+        .output()
+        .expect("lancement de bash");
+    fs::remove_dir_all(&root).expect("retrait");
+    assert!(output.status.success());
+    let changed = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(flag(&scope_output(&changed), "windows"), "{changed}");
 }
 
 /// Un crate ajouté doit être rangé d'un côté ou de l'autre.
@@ -452,7 +508,8 @@ fn mutants_and_fuzz_build_need_a_pull_request_touching_rust() {
 fn scope_job_diffs_pull_requests_and_stays_empty_on_push() {
     let text = read(".github/workflows/ci.yml");
     let scope = job(&text, "scope");
-    assert!(scope.contains("git -c core.quotepath=false diff --name-only \"$BASE...HEAD\""));
+    assert!(scope
+        .contains("git -c core.quotepath=false diff --name-only --no-renames \"$BASE...HEAD\""));
     assert!(scope.contains("sh scripts/ci-scope.sh >> \"$GITHUB_OUTPUT\""));
     assert!(scope.contains("if [ \"$EVENT\" = pull_request ]; then"));
     assert!(!scope.contains("run: ${{") && !scope.contains("${{ github.base_ref }}\"\n"));
