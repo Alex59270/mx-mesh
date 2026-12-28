@@ -190,8 +190,9 @@ ouvert, hors format : le coût d'amorçage (premier message d'un auteur ou d'un 
 
 ## L-2 : signé n'est pas confidentiel, l'analyse de trafic reste possible
 
-**Constat.** Aucun chiffrement (phases suivantes, `ARCHITECTURE.md` §1). Sur le fil, chaque
-opération expose en clair : le nom (`/théâtre/cellule/classe/type/id`), la priorité, l'HLC et
+**Constat.** Aucun chiffrement d'enveloppe (phases suivantes, `ARCHITECTURE.md` §1). Sur un lien
+que l'hôte n'a pas chiffré, chaque opération expose en clair : le nom
+(`/théâtre/cellule/classe/type/id`), la priorité, l'HLC et
 la **clé publique de l'auteur**.
 
 **Conséquence.**
@@ -213,9 +214,10 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 3. Inscrire la menace dans `docs/SECURITE.md`.
 
 **Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
-`mx-crypto-link` (3 modes : `Noise_XX` par défaut, `AEAD-PSK` 0-RTT, `External` opt-out) couvre
-le chiffrement de lien dès la tranche 8 (`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le
-chiffrement E2E / d'en-tête v2 reste reporté à la tranche 15 (D-108).
+`mx-crypto-link` livre `AEAD-PSK` à une clé et `external`, que l'hôte branche lui-même ; le mode
+`noise` reste à terminer (`#472`) et aucun mode n'est choisi par défaut (D-240,
+`docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le chiffrement E2E / d'en-tête v2 reste
+reporté à la tranche 15 (D-108).
 
 ## L-3 : clé capturée dans un réseau partitionné
 

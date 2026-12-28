@@ -807,7 +807,7 @@ distincts. Le moteur recalcule les entités affectées (immédiat hors classe 0,
 `max_recalc_per_tick` en classe 0), met à jour la garde (`Action::Unsecured` si un gardien perd
 son autorisation) et son filtre de relais dès que le seuil est franchi.
 
-### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)
+### Chiffrement par lien : à choisir par l'hôte (`mx-crypto-link`, D-089, D-134, D-240)
 
 Le format d'enveloppe v1 **ne chiffre pas** le contenu ni les en-têtes. Sur un lien nu, un
 observateur lit en clair l'identifiant court (ou le nom complet), la priorité (`Flash`), l'HLC
@@ -818,13 +818,27 @@ M-1).
   application hôte sur un lien nu **ne protège pas** contre M-1 (les en-têtes `mx` restent
   lisibles). Seul un chiffrement de **lien** (radio MANET AES-256, WireGuard, IPsec, TLS/QUIC,
   ou `mx-crypto-link`) masque les métadonnées sur le fil.
-- **Décorateur `mx-crypto-link` (tranche 8, D-134)** : actif par défaut (*secure by default,
-  opt-out*) dans `[transport.encryption]` : `mode = "noise"` (`Noise_XX`, clé X25519 dédiée
-  attestée par `Signer`, +25 à +29 o/trame), `mode = "aead_psk"` (0-RTT pour radio courte,
-  broadcast, unidirectionnel ou MCU : AES-256-GCM +24 à +28 o ou XChaCha20 +42 o), ou
-  `mode = "external"` (opt-out explicite exigeant `reason` non vide si la radio/VPN chiffre déjà,
-  tracé en `WARN`). Ces octets s'ajoutent à l'en-tête du transport hors `transport.frame_bytes`
-  (D-046).
+- **Aucun mode par défaut (D-240)** : `mx` ne chiffre un lien que si l'hôte enveloppe lui-même
+  son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à la
+  façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
+- **Livré, à clé partagée** : `AeadPskLink`, AES-256-GCM avec une clé de 32 o que l'hôte fournit,
+  vers un seul voisin (la diffusion est refusée), 25 o ajoutés par trame. Le moteur doit recevoir
+  `link.budget()`, qui les retire déjà (`Engine::set_link_frame_budget` ; avec la façade,
+  `transport.frame_bytes` au plus égal à ce budget).
+- **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
+  et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
+  vérifiée, et la raison n'est ni journalisée ni comptée.
+- **Pas livré** : le mode `noise`. Seule sa poignée de main existe (`Handshake`), sans trames de
+  données ni décorateur ; il n'est ni actif ni sélectionnable (`#472`). La section
+  `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
+- **Limites du mode à clé partagée** :
+  - pas de rotation de la clé (`#471`) ;
+  - la révocation d'un voisin ne ferme pas son lien (`#473`) ;
+  - après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame peut
+    être acceptée une seconde fois ;
+  - l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se répéter sous la même
+    clé, sinon la confidentialité est perdue. Après la restauration d'une sauvegarde, changer de
+    clé avant de rouvrir un lien.
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
 

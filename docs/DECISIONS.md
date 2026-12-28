@@ -2952,7 +2952,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226 et D-228
+  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226, D-228 et D-240
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -6036,3 +6036,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
   trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
   cher trouve autant de défauts sur nos cas réels.
+
+## D-240 : chiffrement de lien livré par étapes : aucun mode par défaut avant `noise`
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-134
+- **Contexte** : D-134 fait de `noise` le mode par défaut dès la tranche 8. Le mode à clé partagée
+  et `external` sont livrés avant lui.
+- **Décision** : tant que `noise` n'est pas complet (`#472`), aucun mode n'est choisi par défaut ;
+  l'hôte indique `aead_psk` ou `external`, et un programme du dépôt qui ouvre un lien refuse de
+  démarrer sans ce choix. `noise` redevient le défaut quand il est livré.
+- **Alternatives écartées** : attendre `noise` pour livrer les autres modes ; choisir `aead_psk`
+  par défaut (il faut une clé que seul l'hôte peut donner).
+- **Conséquences** : un hôte qui branche un transport sans l'envelopper émet en clair ;
+  `docs/INTEGRATION.md` §9 et `docs/SECURITE.md` M-1 le disent.
+- **On y revient si** : `noise` est livré et relu (`#472` fermée), ou si le premier essai réel
+  montre qu'un hôte a émis en clair faute d'avoir choisi un mode.

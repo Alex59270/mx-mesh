@@ -14,14 +14,18 @@ que mx fait, ce qui est reporté.
   de l'entité, la priorité, l'HLC et l'empreinte d'auteur. Ces identifiants sont stables : il peut
   suivre un nœud et repérer un `Flash`. Chiffrer le seul contenu applicatif côté hôte sur un lien
   nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
-- **Parade retenue.** En tranche 8, `mx` fournit le décorateur de `Transport` `mx-crypto-link`
-  actif par défaut (*secure by default, opt-out*, D-134) : `Noise_XX` avec clé X25519 dédiée
-  attestée par `Signer` sur lien unicast, `AEAD-PSK` rotatif 0-RTT (AES-256-GCM / XChaCha20 sur
-  MCU) sur radio courte/broadcast/unidirectionnel, et `external` opt-out explicite avec `reason`
-  obligatoire si la radio/VPN chiffre déjà (`docs/INTEGRATION.md` §9).
+- **Parade retenue.** Le décorateur de `Transport` `mx-crypto-link`, que l'hôte branche lui-même
+  (D-134, D-240). Livrés : `AEAD-PSK` AES-256-GCM à une clé partagée, et `external` avec une raison
+  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Pas encore livré : le mode
+  `noise` (`#472`, poignée de main seule). Aucun mode n'est choisi par défaut : un hôte qui branche
+  son transport sans l'envelopper émet en clair, sans avertissement.
+- **Limites du mode à clé partagée.** Pas de rotation (`#471`) ni de fermeture du lien à la
+  révocation (`#473`) ; une ancienne trame peut être acceptée une seconde fois après un redémarrage
+  du récepteur ; l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9).
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
-- **Statut.** Parade conçue (D-134, implémentation T8) ; chiffrement E2E reporté (tranche 15).
+- **Statut.** Parade partielle en T8 : `AEAD-PSK` et `external` livrés, `noise` à terminer
+  (`#472`) ; chiffrement E2E reporté (tranche 15).
 
 ## M-2 : capture du dictionnaire de noms et de l'état local au repos (D-093, D-128, D-157)
 
