@@ -92,7 +92,8 @@ impl NodeConfig {
 
     /// Lit et valide une configuration déjà en mémoire, avec les contrôles de
     /// [`NodeConfig::from_file`]. `Ok` ne dit rien du fichier d'identité, dont le chemin relatif
-    /// part du dossier courant du processus.
+    /// part du dossier courant du processus. L'affichage d'une [`ConfigError::Toml`] recopie la
+    /// ligne fautive : un hôte qui peut y trouver un secret ne l'affiche pas telle quelle.
     ///
     /// ```
     /// use matrix::{ConfigError, NodeConfig};

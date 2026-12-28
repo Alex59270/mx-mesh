@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 /// Taille maximale d'un fichier texte lu : configuration, droits, certificats et clé TAK.
 pub(crate) const TEXT_LIMIT: u64 = 1 << 20;
 
+/// Longueur d'une graine Ed25519, et donc d'un fichier de clé.
+pub(crate) const SEED_BYTES: usize = 32;
+
 /// Fichier refusé à la lecture.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -80,13 +83,13 @@ pub(crate) fn read_secret(path: &Path, limit: u64) -> Result<Vec<u8>, FileError>
     bounded(file, path, limit)
 }
 
-/// Crée `path`, qui ne doit pas exister.
+/// Crée `path`, qui ne doit pas exister. Sous Unix, seul son propriétaire peut le modifier.
 pub(crate) fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    write_with(
-        OpenOptions::new().write(true).create_new(true),
-        path,
-        content,
-    )
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    write_with(&options, path, content)
 }
 
 /// Comme [`write_new`], lisible par son seul propriétaire sous Unix.
@@ -113,4 +116,21 @@ pub(crate) fn private_directory(path: &Path) -> io::Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_existing_file_is_never_overwritten() {
+        let path = std::env::temp_dir().join(format!("mx-node-{}", std::process::id()));
+        std::fs::write(&path, b"ancien").expect("écriture");
+        for write in [write_new, write_new_secret] {
+            let refused = write(&path, b"neuf").expect_err("refus");
+            assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(std::fs::read(&path).expect("lecture"), b"ancien");
+        std::fs::remove_file(&path).expect("suppression");
+    }
 }

@@ -11,11 +11,9 @@ use matrix::mx_registry::{self, RegistryError};
 use matrix::ports::Signer;
 use mx_adapter_cot::{AreaError, EntityArea};
 
-use crate::files;
+use crate::files::{self, SEED_BYTES};
 use crate::hex;
 use crate::rights::{RightsFile, VERSION};
-
-const SEED_BYTES: usize = 32;
 
 /// Essai non créé.
 #[derive(Debug, thiserror::Error)]
@@ -164,7 +162,7 @@ fn rights(
     })?)
 }
 
-/// L'opération de registre `content`, signée par `admin`, en hexadécimal.
+/// L'opération de registre sur `entity`, signée par `admin`, en hexadécimal.
 fn signed(
     (entity, payload): (EntityName, Vec<u8>),
     admin: &Ed25519Signer,

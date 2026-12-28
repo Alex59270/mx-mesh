@@ -62,7 +62,8 @@ operations = [
 ]
 ```
 
-L'ancre porte l'enrôlement de chaque clé de nœud et son droit d'écrire sous un préfixe. Chaque
+`anchor` est la liste des clés publiques d'administration. Les droits sont portés par les
+opérations : l'enrôlement de chaque clé de nœud, et son droit d'écrire sous un préfixe. Chaque
 opération est signée par une clé d'`anchor` et admise au registre dans l'ordre du fichier ; son
 contenu est celui de `docs/FORMAT.md` §9. L'hexadécimal est en minuscules.
 
@@ -70,6 +71,9 @@ Le fichier est refusé en entier, avec le rang de l'opération fautive, pour : u
 inconnue, une `version` autre que 1, un théâtre ou une clé d'ancre inutilisables, une clé d'ancre
 en double, aucune opération, une opération illisible, mal signée ou refusée par le registre, plus
 de 1 Mio.
+
+`check` ne juge que le nœud de la configuration : un fichier sans l'enrôlement ou le droit de
+l'autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
 
 Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Les deux nœuds
 reçoivent le même fichier.

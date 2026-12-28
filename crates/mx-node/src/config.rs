@@ -12,11 +12,9 @@ use mx_adapter_cot::{
 };
 use serde::Deserialize;
 
-use crate::files::{self, FileError, TEXT_LIMIT};
+use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
 use crate::rights::{Rights, RightsError};
 use crate::syntax::TomlFault;
-
-const SEED_BYTES: usize = 32;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,8 +64,10 @@ pub enum ConfigError {
     LinkNotSupported,
     #[error("chemin {path:?} qui n'est pas en UTF-8")]
     Path { path: PathBuf },
-    #[error("section [matrix] (lignes comptées dans la seule section) : {0}")]
+    #[error("section [matrix] : {0}")]
     Matrix(Box<matrix::ConfigError>),
+    #[error("section [matrix] refusée (lignes comptées dans la seule section réécrite), {0}")]
+    MatrixSyntax(TomlFault),
     #[error("section [matrix] impossible à réécrire : {0}")]
     Rewrite(#[from] toml::ser::Error),
     #[error("identité manquante : `matrix.node.identity`")]
@@ -123,8 +123,8 @@ impl Config {
     }
 
     /// Lit une configuration déjà en mémoire et les fichiers qu'elle désigne, les chemins
-    /// relatifs partant de `directory` (vide : le dossier courant). L'enrôlement et le droit du nœud sont jugés à l'heure du
-    /// système.
+    /// relatifs partant de `directory` (vide : le dossier courant). L'enrôlement et le droit du
+    /// nœud sont jugés à l'heure du système.
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
     /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu.
@@ -158,8 +158,13 @@ impl Config {
             identity = Some(path);
         }
         let block = toml::to_string(&file.matrix)?;
-        let node = matrix::NodeConfig::from_toml(&block)
-            .map_err(|error| ConfigError::Matrix(Box::new(error)))?;
+        // L'erreur TOML de `matrix` recopie la ligne fautive : elle est refaite sans.
+        let node = matrix::NodeConfig::from_toml(&block).map_err(|error| match error {
+            matrix::ConfigError::Toml(error) => {
+                ConfigError::MatrixSyntax(TomlFault::new(&block, error))
+            }
+            error => ConfigError::Matrix(Box::new(error)),
+        })?;
         let public_key = public_key(&identity.ok_or(ConfigError::MissingIdentity)?)?;
 
         let journal = directory.join(&file.journal);
@@ -204,7 +209,6 @@ impl Config {
         &self.rights
     }
 
-    /// Vrai si un serveur TAK est configuré.
     #[must_use]
     pub fn has_tak(&self) -> bool {
         self.tak.is_some()

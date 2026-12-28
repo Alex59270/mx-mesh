@@ -59,7 +59,10 @@ fn an_unknown_key_or_table_is_named() {
         assert!(refused.to_string().contains("surplus"), "{refused}");
     }
     let refused = refusal(&dir, &changed(&text, "frame_bytes", "surplus"));
-    assert!(matches!(refused, ConfigError::Matrix(_)), "{refused:?}");
+    assert!(
+        matches!(refused, ConfigError::MatrixSyntax(_)),
+        "{refused:?}"
+    );
     assert!(refused.to_string().contains("surplus"), "{refused}");
 }
 
@@ -424,4 +427,76 @@ fn an_empty_directory_means_the_current_one() {
     let text = changed(&text, "\"rights.toml\"", &absolute("rights.toml"));
     let config = Config::from_toml(&text, "").expect("configuration");
     assert_eq!(config.journal(), Path::new("./journal.redb"));
+}
+
+const PLANTED: &str = "SECRET-DEADBEEF";
+
+/// Ni l'affichage ni `Debug` de `refused` ne recopient [`PLANTED`], et la clé fautive est nommée.
+fn hides_the_value(refused: &dyn std::error::Error, key: &str) {
+    for shown in [refused.to_string(), format!("{refused:?}")] {
+        assert!(!shown.contains(PLANTED), "{shown}");
+        assert!(!shown.contains("424242"), "{shown}");
+    }
+    assert!(refused.to_string().contains(key), "{refused}");
+}
+
+#[test]
+fn a_fault_in_the_matrix_section_does_not_copy_its_line() {
+    let (dir, text) = node_a();
+    let added = format!("[matrix.node]\npsk = \"{PLANTED}\"");
+    let refused = refusal(&dir, &changed(&text, "[matrix.node]", &added));
+    hides_the_value(&refused, "psk");
+
+    // Une valeur mal écrite, ou une clé donnée deux fois, dans ou hors de `[matrix]`.
+    for added in [
+        format!("[matrix.node]\npsk = {PLANTED}"),
+        format!("[matrix.node]\nidentity = \"{PLANTED}\""),
+        format!("[cot]\ncell = \"{PLANTED}"),
+    ] {
+        let table = added.lines().next().expect("table");
+        let refused = refusal(&dir, &changed(&text, table, &added));
+        assert!(matches!(refused, ConfigError::Syntax(_)), "{refused:?}");
+        for shown in [refused.to_string(), format!("{refused:?}")] {
+            assert!(!shown.contains(PLANTED), "{shown}");
+        }
+    }
+}
+
+/// Le refus de la configuration créée où `from` devient `to` ne montre pas la valeur écrite.
+fn hidden_in_the_configuration(from: &str, to: &str, key: &str) {
+    let (dir, text) = node_a();
+    hides_the_value(&refusal(&dir, &changed(&text, from, to)), key);
+}
+
+#[test]
+fn a_string_for_a_number_under_matrix_is_not_copied() {
+    hidden_in_the_configuration("1200", &format!("\"{PLANTED}\""), "frame_bytes");
+}
+
+#[test]
+fn a_number_out_of_its_domain_under_matrix_is_not_copied() {
+    hidden_in_the_configuration("1200", "-424242", "frame_bytes");
+}
+
+#[test]
+fn a_number_for_a_string_in_the_configuration_is_not_copied() {
+    hidden_in_the_configuration("\"c1\"", "424242", "cell");
+}
+
+#[test]
+fn a_string_for_publish_is_not_copied() {
+    let added = format!("publish = \"{PLANTED}\"\n");
+    let (dir, text) = node_a();
+    let tak = changed(TAK, "publish = true\n", &added);
+    hides_the_value(&refusal(&dir, &format!("{text}{tak}")), "publish");
+}
+
+#[test]
+fn a_string_for_the_version_of_the_rights_is_not_copied() {
+    let (dir, text) = node_a();
+    write(
+        &dir.join("rights.toml"),
+        format!("version = \"{PLANTED}\"\n"),
+    );
+    hides_the_value(&refusal(&dir, &text), "version");
 }

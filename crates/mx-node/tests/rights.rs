@@ -190,6 +190,9 @@ fn keys_and_directories_are_for_their_owner_alone() {
     for secret in ["admin/anchor.key", "a/identity.key", "b/identity.key"] {
         assert_eq!(mode(secret), 0o600, "{secret}");
     }
+    for public in ["a/node.toml", "a/rights.toml"] {
+        assert_eq!(mode(public) & 0o022, 0, "{public}");
+    }
     for directory in ["", "admin", "a", "b"] {
         assert_eq!(mode(directory), 0o700, "{directory}");
     }
