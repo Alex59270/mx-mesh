@@ -181,8 +181,16 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     }
 
     /// Le plus ancien événement pas encore retiré.
+    ///
+    /// **L'hôte relaie TOUT remplacement à son moteur en `LinkDown` puis `LinkUp`, sinon le lien
+    /// peut se bloquer sans erreur** : au retrait d'un événement, les octets mx remis ou refusés
+    /// jusque-là ne seront plus rendus par [`release`](Self::release), le crédit du moteur
+    /// repartant au maximum à `LinkUp`. Pour la même raison le lien interne compte aussi ce qu'il
+    /// perd, comme le demande [`PacedTransport::released`].
     pub fn poll_event(&mut self) -> Option<LinkEvent> {
-        self.events.pop_front()
+        let event = self.events.pop_front()?;
+        self.credit.forget();
+        Some(event)
     }
 
     /// Mène la poignée de main : renvois, abandons et nouvelles demandes. `now` est un temps
@@ -356,7 +364,8 @@ fn count(counter: &mut u64) {
 
 impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
     /// Octets de trames mx à passer au moteur : ceux que le lien interne a écoulés, surcoûts,
-    /// messages de poignée de main et trames vides retirés. À appeler à chaque tour de boucle.
+    /// messages de poignée de main et trames vides retirés, et sans ceux remis avant le dernier
+    /// événement retiré ([`poll_event`](Self::poll_event)). À appeler à chaque tour de boucle.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
         let drained = self.inner.released(now);
         ReleasedBytes(self.credit.release(drained.0))

@@ -14,6 +14,14 @@ impl Credit {
         self.payload = self.payload.saturating_add(len);
     }
 
+    /// Le crédit du moteur repart au maximum : les octets mx remis ou refusés jusqu'ici ne lui
+    /// seront plus rendus.
+    pub(crate) fn forget(&mut self) {
+        let due = core::mem::take(&mut self.payload);
+        self.overhead = self.overhead.saturating_add(due);
+        self.refused = 0;
+    }
+
     /// Une trame de `len` octets mx a été refusée avant le lien interne.
     pub(crate) fn refused(&mut self, len: usize) {
         self.refused = self.refused.saturating_add(len);
@@ -75,6 +83,49 @@ mod tests {
         assert_eq!(credit.release(1_000), 10);
         credit.handed(10, 25);
         assert_eq!(credit.release(34), 9);
+    }
+
+    #[test]
+    fn what_was_handed_over_before_a_forget_is_written_off_as_it_drains() {
+        let mut credit = Credit::default();
+        credit.handed(100, 25);
+        credit.forget();
+        credit.handed(10, 25);
+        assert_eq!(credit.release(125), 0, "octets d'avant rendus");
+        assert_eq!(credit.release(25), 0);
+        assert_eq!(credit.release(1_000), 10);
+    }
+
+    #[test]
+    fn a_refusal_before_a_forget_is_not_rendered() {
+        let mut credit = Credit::default();
+        credit.refused(7);
+        credit.forget();
+        assert_eq!(credit.release(0), 0);
+        credit.refused(2);
+        assert_eq!(credit.release(0), 2);
+    }
+
+    #[test]
+    fn a_second_forget_adds_what_was_handed_over_in_between() {
+        let mut credit = Credit::default();
+        credit.handed(100, 25);
+        credit.forget();
+        credit.handed(50, 25);
+        credit.forget();
+        credit.handed(3, 25);
+        assert_eq!(credit.release(225), 0);
+        assert_eq!(credit.release(1_000), 3);
+    }
+
+    #[test]
+    fn a_forget_saturates() {
+        let mut credit = Credit::default();
+        credit.handed(usize::MAX, 2);
+        credit.forget();
+        credit.handed(2, 0);
+        assert_eq!(credit.release(usize::MAX), 0);
+        assert_eq!(credit.release(2), 2);
     }
 
     #[test]

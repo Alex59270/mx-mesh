@@ -602,6 +602,28 @@ fn the_bytes_of_the_mx_frames_are_rendered_after_the_link_overheads() {
     }
 }
 
+/// L'ouverture ou le remplacement retiré, le moteur repart d'un crédit plein.
+#[test]
+fn taking_an_event_stops_rendering_what_was_handed_over_before_it() {
+    let mut net = Net::opened();
+    net.send(0, VALUE).unwrap();
+    net.renew(0);
+    net.sides[0].pipe.0.borrow_mut().drained = usize::MAX;
+    assert_eq!(net.sides[0].link.release(Millis(net.now)), ReleasedBytes(0));
+}
+
+#[test]
+fn asking_for_an_event_when_there_is_none_keeps_the_bytes_due() {
+    let mut net = Net::opened();
+    net.send(0, VALUE).unwrap();
+    assert_eq!(net.sides[0].link.poll_event(), None);
+    net.sides[0].pipe.0.borrow_mut().drained = usize::MAX;
+    assert_eq!(
+        net.sides[0].link.release(Millis(net.now)),
+        ReleasedBytes(VALUE.len())
+    );
+}
+
 /// L'hôte ne retire rien : le lien cesse de lire, et la file tient l'ouverture et la fermeture.
 #[test]
 fn the_event_queue_stays_bounded_when_the_host_never_takes_from_it() {
