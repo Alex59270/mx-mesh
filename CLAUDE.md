@@ -113,7 +113,8 @@ L'orchestrateur contrôle en outre après chaque passage :
 ### Règles
 
 - Ne passe jamais de paramètre `model` en lançant un agent : utilise celui de son fichier.
-  Seule exception : le relecteur, dans les cas de `docs/agents/relecture.md` (D-233).
+  Deux exceptions : le relecteur, dans les cas de `docs/agents/relecture.md` (D-233), et
+  `dev-tdd` pendant l'essai de D-237, sur les seuls tickets tirés au sort pour Opus.
 - **Relecture croisée multi-modèles permanente (D-178, amendée par D-186)** : la relecture de
   chaque chaîne est faite par un fournisseur ou modèle distinct de celui qui a écrit la PR ;
   les deux axes indépendants de `code-review` (`relecteur-standards` et `relecteur-spec`) ne

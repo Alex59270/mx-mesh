@@ -1644,6 +1644,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mx-node"
+version = "0.0.1"
+dependencies = [
+ "matrix",
+ "mx-adapter-cot",
+ "mx-store-mem",
+ "rcgen",
+ "serde",
+ "thiserror",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "mx-ports"
 version = "0.0.1"
 dependencies = [
