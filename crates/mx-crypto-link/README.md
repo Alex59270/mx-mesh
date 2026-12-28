@@ -2,7 +2,8 @@
 
 Chiffrement de lien : des décorateurs du port `Transport` de `mx-ports`, entre le moteur et
 l'adaptateur de transport. `AeadPskLink` chiffre avec des clés partagées, trois actives au plus ;
-`ExternalLink` laisse passer les trames d'un lien protégé ailleurs. `NoiseLink` est le mode `noise` avec un voisin :
+`XChaChaPskLink` fait de même pour un nœud sans stockage fiable ; `ExternalLink` laisse passer les
+trames d'un lien protégé ailleurs. `NoiseLink` est le mode `noise` avec un voisin :
 poignée de main `Noise_XX` (`Handshake`), trames de données de 25 o de surcoût, ouverture,
 remplacement et fermeture de la session de lien dits à l'hôte. Son répondeur ne garde aucun état
 par demande. Une session de lien qu'aucune trame n'a prouvée peut être fermée ; une trame
@@ -13,7 +14,7 @@ La règle d'emploi du mode `noise` est dans
 [`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) : ne pas la suivre peut bloquer le lien sans
 erreur.
 
-Sources : D-134, D-197, D-212, D-226, D-227 et D-228 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
+Sources : D-134, D-197, D-212, D-226, D-227, D-228 et D-247 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
 place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la
 rustdoc.
 
@@ -74,6 +75,26 @@ Limites :
   n'a que la plus récente refuse une trame sur 4 ;
 - seul le retrait d'une clé garantit qu'elle ne sert plus.
 
+## XChaCha20-Poly1305, sans stockage fiable
+
+`XChaChaPskLink::open` prend un `Entropy` à la place de l'`EpochStore` : il en tire un préfixe de
+16 o, une fois par ouverture, et compte les trames sur 8 o. Une trame porte l'octet de clé, le
+préfixe, le compteur et le sceau, soit 41 o de plus que la trame mx. Un voisin redémarré est accepté
+aussitôt. Les clés, leur rotation et la clé d'émission suivent les mêmes règles qu'en AES-256-GCM ;
+les deux modes ne se lisent pas.
+
+Limites :
+
+- **au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être
+  acceptées de nouveau, et plus d'une fois**, celles de l'ouverture en cours comprises. Les trames
+  neuves restent lues. Pour y mettre fin, changer de clé : ajouter la neuve sur chaque nœud, puis
+  **retirer** l'ancienne. Le récepteur garde pour chaque clé la fenêtre de 4 ouvertures et le plus
+  haut compteur de 64 autres, moins de 2 Ko ;
+- après le redémarrage du récepteur, une ancienne trame peut être acceptée une seconde fois ;
+- la feature `zeroize` de `chacha20poly1305` efface la sous-clé gardée par le chiffreur, l'état de
+  ChaCha20 et la clé à usage unique donnée à Poly1305. Peuvent rester, après chaque trame, l'état de
+  Poly1305 et, sur la pile, la clé que XChaCha20 dérive de la sous-clé et du préfixe.
+
 ## À garantir par l'hôte
 
 **Une époque ne doit jamais se répéter sous la même PSK, sinon la confidentialité est perdue.**
@@ -82,6 +103,9 @@ Après la restauration d'une sauvegarde, changer de PSK avant de rouvrir un lien
 
 Après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame d'un lien à
 clé partagée peut être acceptée une seconde fois.
+
+**En XChaCha20-Poly1305, l'aléa fourni par `Entropy` ne doit jamais se répéter sous la même PSK,
+redémarrage compris : un préfixe répété réemploie des nonces, et la confidentialité est perdue.**
 
 Pour la poignée de main, l'aléa fourni par `Entropy` ne doit jamais se répéter, redémarrage
 compris. La clé X25519 du lien est attestée par la clé du nœud, sans expiration : si elle est

@@ -30,20 +30,21 @@ pub struct LinkPeers {
     pub neighbor: NodeId,
 }
 
-/// Compteurs d'un [`AeadPskLink`] ou d'un [`NoiseLink`](crate::NoiseLink) depuis son ouverture :
-/// trames reçues et écartées, et demandes de poignée de main répondues.
+/// Compteurs d'un [`AeadPskLink`], d'un [`XChaChaPskLink`](crate::XChaChaPskLink) ou d'un
+/// [`NoiseLink`](crate::NoiseLink) depuis son ouverture : trames reçues et écartées, et demandes de
+/// poignée de main répondues.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkStats {
-    /// Plus courtes que 25 o, surcoût des deux modes. En mode `noise` : aussi celles de type
-    /// inconnu, et les messages de poignée de main de mauvaise taille.
+    /// Plus courtes que le surcoût du mode : 25 o, 41 o en XChaCha20-Poly1305. En mode `noise` :
+    /// aussi celles de type inconnu, et les messages de poignée de main de mauvaise taille.
     pub malformed: u64,
     /// Annoncées par un autre pair que le voisin.
     pub foreign_peer: u64,
     /// La clé utilisée n'est pas active sur ce lien. Toujours nul en mode `noise`.
     pub unknown_key: u64,
     /// D'une époque antérieure à la dernière authentifiée sous la même clé. Toujours nul en mode
-    /// `noise`.
+    /// `noise` et en XChaCha20-Poly1305.
     pub old_epoch: u64,
     /// Compteur déjà vu sous la même clé, ou trop ancien pour sa fenêtre.
     pub replayed: u64,

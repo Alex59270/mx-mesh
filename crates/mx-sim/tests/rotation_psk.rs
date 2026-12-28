@@ -1,4 +1,4 @@
-//! Rotation des clés partagées entre deux moteurs, à travers des liaisons simulées à graine fixe.
+//! Liens à clés partagées entre deux moteurs, à travers des liaisons simulées à graine fixe.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -7,7 +7,8 @@ use std::rc::Rc;
 use mx_core::{Hlc, Millis, NodeId, Operation, Priority, UnixMillis};
 use mx_crypto::{open, seal, Ed25519Signer};
 use mx_crypto_link::{
-    AeadPskLink, Epoch, EpochError, EpochStore, KeyId, LinkBudget, LinkPeers, LinkStats, Psk,
+    AeadPskLink, Entropy, EntropyError, Epoch, EpochError, EpochStore, KeyId, LinkBudget,
+    LinkPeers, LinkStats, Psk, XChaChaPskLink,
 };
 use mx_custody::StaticPolicy;
 use mx_engine::{Action, Engine, EngineConfig, Event, FrameBudget, HostTime, LinkId, Output};
@@ -58,6 +59,81 @@ impl EpochStore for Once {
     }
 }
 
+/// Aléa d'essai : le préfixe répète le numéro de l'ouverture.
+struct Opening(u8);
+
+impl Entropy for Opening {
+    fn fill(&mut self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        dest.fill(self.0);
+        Ok(())
+    }
+}
+
+/// Ce que les scénarios demandent à un lien, dans l'un ou l'autre mode.
+trait Psks: Transport + Sized {
+    /// Ouvre avec la clé 1. `opening` distingue les préfixes ; l'époque AES-GCM reste 1.
+    fn start(port: Port, peers: LinkPeers, opening: u8) -> Self;
+    fn add(&mut self, number: u8);
+    fn remove(&mut self, number: u8);
+    fn counts(&self) -> LinkStats;
+    fn frame_budget(&self) -> usize;
+}
+
+macro_rules! psks {
+    ($link:ty, $open:expr) => {
+        impl Psks for $link {
+            fn start(port: Port, peers: LinkPeers, opening: u8) -> Self {
+                let open: fn(Port, LinkPeers, u8) -> Self = $open;
+                open(port, peers, opening)
+            }
+
+            fn add(&mut self, number: u8) {
+                self.add_key(id(number), &Psk::new([number; 32]))
+                    .expect("clé ajoutée");
+            }
+
+            fn remove(&mut self, number: u8) {
+                self.remove_key(id(number)).expect("clé retirée");
+            }
+
+            fn counts(&self) -> LinkStats {
+                self.stats()
+            }
+
+            fn frame_budget(&self) -> usize {
+                self.budget().0
+            }
+        }
+    };
+}
+
+psks!(AeadPskLink<Port>, |port, peers, _| {
+    AeadPskLink::open(
+        port,
+        peers,
+        id(1),
+        &Psk::new([1; 32]),
+        LinkBudget(1_232),
+        &mut Once,
+    )
+    .expect("lien ouvert")
+});
+
+psks!(XChaChaPskLink<Port>, |port, peers, opening| {
+    XChaChaPskLink::open(
+        port,
+        peers,
+        id(1),
+        &Psk::new([1; 32]),
+        LinkBudget(1_232),
+        &mut Opening(opening),
+    )
+    .expect("lien ouvert")
+});
+
+type AesGcm = AeadPskLink<Port>;
+type XChaCha = XChaChaPskLink<Port>;
+
 fn node_id(seed: [u8; 32]) -> NodeId {
     NodeId(Ed25519Signer::from_seed(seed).public_key().0)
 }
@@ -88,9 +164,9 @@ fn id(number: u8) -> KeyId {
     KeyId::try_from(number).expect("numéro de clé")
 }
 
-struct Node {
+struct Node<L> {
     engine: Engine<MemStore, Ed25519Signer, AllowAll>,
-    link: AeadPskLink<Port>,
+    link: L,
     buffers: Rc<RefCell<Buffers>>,
     neighbor: NodeId,
     /// Valeurs publiées, dans l'ordre.
@@ -98,26 +174,27 @@ struct Node {
     /// Clé utilisée par chaque trame émise.
     used: Vec<u8>,
     /// Trames que la radio lui a livrées.
-    received: u64,
+    delivered: Vec<Vec<u8>>,
+    /// Longueurs des trames mx remises au lien, puis des trames émises.
+    plain: Vec<usize>,
+    sealed: Vec<usize>,
 }
 
-impl Node {
+/// Le lien neuf du nœud `side`, et ses tampons.
+fn link<L: Psks>(side: usize, opening: u8) -> (L, Rc<RefCell<Buffers>>) {
+    let (local, neighbor) = (node_id(SEEDS[side]), node_id(SEEDS[1 - side]));
+    let buffers = Rc::new(RefCell::new(Buffers::default()));
+    let port = Port {
+        buffers: Rc::clone(&buffers),
+        neighbor,
+    };
+    let link = L::start(port, LinkPeers { local, neighbor }, opening);
+    (link, buffers)
+}
+
+impl<L: Psks> Node<L> {
     fn open(side: usize) -> Self {
-        let (local, neighbor) = (node_id(SEEDS[side]), node_id(SEEDS[1 - side]));
-        let buffers = Rc::new(RefCell::new(Buffers::default()));
-        let port = Port {
-            buffers: Rc::clone(&buffers),
-            neighbor,
-        };
-        let link = AeadPskLink::open(
-            port,
-            LinkPeers { local, neighbor },
-            id(1),
-            &Psk::new([1; 32]),
-            LinkBudget(1_232),
-            &mut Once,
-        )
-        .expect("lien ouvert");
+        let (link, buffers) = link::<L>(side, u8::from(side == 1));
         let mut config = EngineConfig::default();
         config.link_credit_frames = None;
         let mut engine = Engine::with_access(
@@ -128,15 +205,17 @@ impl Node {
             StaticPolicy::unsecured(),
             AllowAll,
         );
-        engine.set_link_frame_budget(LINK, FrameBudget(link.budget().0));
+        engine.set_link_frame_budget(LINK, FrameBudget(link.frame_budget()));
         let mut node = Self {
             engine,
             link,
             buffers,
-            neighbor,
+            neighbor: node_id(SEEDS[1 - side]),
             published: Vec::new(),
             used: Vec::new(),
-            received: 0,
+            delivered: Vec::new(),
+            plain: Vec::new(),
+            sealed: Vec::new(),
         };
         node.handle(Event::LinkUp {
             link: LINK,
@@ -146,23 +225,23 @@ impl Node {
     }
 
     fn add(&mut self, number: u8) {
-        self.link
-            .add_key(id(number), &Psk::new([number; 32]))
-            .expect("clé ajoutée");
+        self.link.add(number);
     }
 
     fn remove(&mut self, number: u8) {
-        self.link.remove_key(id(number)).expect("clé retirée");
+        self.link.remove(number);
     }
 
     fn handle(&mut self, event: Event) {
         let Output { actions, .. } = self.engine.handle(event).expect("événement traité");
         for action in actions {
             match action {
-                Action::Send { frame, .. } => self
-                    .link
-                    .send(&Destination::Peer(self.neighbor), frame)
-                    .expect("émise"),
+                Action::Send { frame, .. } => {
+                    self.plain.push(frame.bytes.len());
+                    self.link
+                        .send(&Destination::Peer(self.neighbor), frame)
+                        .expect("émise");
+                }
                 Action::Publish(update) => self.published.push(update.value),
                 _ => {}
             }
@@ -205,8 +284,8 @@ fn value(side: usize, phase: u8) -> Vec<u8> {
     vec![u8::from(side == 1), phase]
 }
 
-struct Pair {
-    nodes: [Node; 2],
+struct Pair<L> {
+    nodes: [Node<L>; 2],
     /// La liaison qui part de chaque nœud.
     radio: [SimLink; 2],
     rng: SplitMix64,
@@ -223,7 +302,7 @@ fn radio(loss: u16) -> SimLink {
     })
 }
 
-impl Pair {
+impl<L: Psks> Pair<L> {
     fn new(seed: u64, loss: u16) -> Self {
         Self {
             nodes: [Node::open(0), Node::open(1)],
@@ -240,7 +319,7 @@ impl Pair {
         for side in 0..2 {
             let node = &mut self.nodes[side];
             for frame in self.radio[1 - side].deliver_due(Millis(self.now)) {
-                node.received += 1;
+                node.delivered.push(frame.bytes.clone());
                 node.buffers.borrow_mut().incoming.push_back(frame.bytes);
             }
             let write = (self.now / STEP)
@@ -250,6 +329,7 @@ impl Pair {
             let outgoing = std::mem::take(&mut node.buffers.borrow_mut().outgoing);
             for bytes in outgoing {
                 node.used.push(bytes[0] >> 4);
+                node.sealed.push(bytes.len());
                 if self.linked {
                     self.radio[side].send(Millis(self.now), Frame { bytes }, &mut self.rng);
                 }
@@ -281,10 +361,9 @@ impl Pair {
     }
 }
 
-#[test]
-fn a_node_that_missed_two_rotations_resynchronises_then_moves_to_the_latest_key() {
+fn missing_two_rotations_then_moving_to_the_latest_key<L: Psks>() {
     for seed in LOSS_SEEDS {
-        let mut pair = Pair::new(seed, 50);
+        let mut pair = Pair::<L>::new(seed, 50);
         assert!(pair.converges(), "graine {seed} : avant la coupure");
         pair.linked = false;
         pair.nodes[1].add(2);
@@ -312,10 +391,9 @@ fn a_node_that_missed_two_rotations_resynchronises_then_moves_to_the_latest_key(
     }
 }
 
-#[test]
-fn a_node_that_missed_three_rotations_reads_nothing_once_the_key_is_removed() {
+fn missing_three_rotations_and_a_removed_key_reads_nothing<L: Psks>() {
     for seed in LOSS_SEEDS {
-        let mut pair = Pair::new(seed, 50);
+        let mut pair = Pair::<L>::new(seed, 50);
         assert!(pair.converges(), "graine {seed} : avant la coupure");
         pair.linked = false;
         // Ce qui est en route arrive avant la rotation.
@@ -325,17 +403,19 @@ fn a_node_that_missed_three_rotations_reads_nothing_once_the_key_is_removed() {
         pair.nodes[1].remove(1);
         pair.nodes[1].add(4);
         pair.linked = true;
-        let before: [(u64, LinkStats); 2] =
-            [0, 1].map(|side| (pair.nodes[side].received, pair.nodes[side].link.stats()));
+        let before: [(usize, LinkStats); 2] = [0, 1].map(|side| {
+            let node = &pair.nodes[side];
+            (node.delivered.len(), node.link.counts())
+        });
         assert!(!pair.converges(), "graine {seed}");
         for (side, (received, stats)) in before.into_iter().enumerate() {
             let node = &pair.nodes[side];
-            let delivered = node.received - received;
+            let delivered = node.delivered.len() - received;
             assert!(delivered > 0, "graine {seed}, nœud {side}");
             // Toutes les trames livrées sont refusées pour leur clé, et pour rien d'autre.
             let mut expected = stats;
-            expected.unknown_key += delivered;
-            assert_eq!(node.link.stats(), expected, "graine {seed}, nœud {side}");
+            expected.unknown_key += u64::try_from(delivered).expect("peu de trames");
+            assert_eq!(node.link.counts(), expected, "graine {seed}, nœud {side}");
             assert!(!pair.heard(side, pair.phase), "graine {seed}, nœud {side}");
         }
     }
@@ -345,7 +425,7 @@ fn a_node_that_missed_three_rotations_reads_nothing_once_the_key_is_removed() {
 #[test]
 fn two_nodes_sharing_only_a_key_neither_uses_find_it_despite_losses() {
     for seed in LOSS_SEEDS {
-        let mut pair = Pair::new(seed, 300);
+        let mut pair = Pair::<AesGcm>::new(seed, 300);
         assert!(pair.converges(), "graine {seed} : avant la coupure");
         pair.linked = false;
         pair.run(5);
@@ -356,8 +436,81 @@ fn two_nodes_sharing_only_a_key_neither_uses_find_it_despite_losses() {
         pair.linked = true;
         assert!(pair.converges(), "graine {seed}");
         for (side, node) in pair.nodes.iter().enumerate() {
-            assert!(node.link.stats().unknown_key > 0, "graine {seed}, {side}");
+            assert!(node.link.counts().unknown_key > 0, "graine {seed}, {side}");
             assert!(node.used.contains(&2), "graine {seed}, nœud {side}");
+        }
+    }
+}
+
+#[test]
+fn a_node_that_missed_two_rotations_resynchronises_then_moves_to_the_latest_key() {
+    missing_two_rotations_then_moving_to_the_latest_key::<AesGcm>();
+}
+
+#[test]
+fn in_xchacha20_a_node_that_missed_two_rotations_moves_to_the_latest_key() {
+    missing_two_rotations_then_moving_to_the_latest_key::<XChaCha>();
+}
+
+#[test]
+fn a_node_that_missed_three_rotations_reads_nothing_once_the_key_is_removed() {
+    missing_three_rotations_and_a_removed_key_reads_nothing::<AesGcm>();
+}
+
+#[test]
+fn in_xchacha20_a_node_that_missed_three_rotations_reads_nothing_once_the_key_is_removed() {
+    missing_three_rotations_and_a_removed_key_reads_nothing::<XChaCha>();
+}
+
+#[test]
+fn in_xchacha20_two_engines_synchronise_with_41_bytes_added_to_each_frame() {
+    for seed in LOSS_SEEDS {
+        let mut pair = Pair::<XChaCha>::new(seed, 50);
+        assert!(pair.converges(), "graine {seed}");
+        for (side, node) in pair.nodes.iter().enumerate() {
+            assert_eq!(node.link.frame_budget(), 1_191);
+            let expected: Vec<usize> = node.plain.iter().map(|len| len + 41).collect();
+            assert!(!expected.is_empty(), "graine {seed}, nœud {side}");
+            assert_eq!(node.sealed, expected, "graine {seed}, nœud {side}");
+        }
+    }
+}
+
+#[test]
+fn in_xchacha20_a_restarted_node_is_accepted_at_once_by_a_neighbor_left_running() {
+    for seed in LOSS_SEEDS {
+        // Sans perte : la première trame après le redémarrage est la première livrée.
+        let mut pair = Pair::<XChaCha>::new(seed, 0);
+        assert!(pair.converges(), "graine {seed} : avant le redémarrage");
+        pair.run(5);
+        let (link, buffers) = link::<XChaCha>(1, 2);
+        pair.nodes[1].link = link;
+        pair.nodes[1].buffers = buffers;
+        let before = pair.nodes[0].link.counts();
+        let delivered = pair.nodes[0].delivered.len();
+        assert!(pair.converges(), "graine {seed} : après le redémarrage");
+        assert!(pair.nodes[0].delivered.len() > delivered, "graine {seed}");
+        assert_eq!(pair.nodes[0].link.counts(), before, "graine {seed}");
+    }
+}
+
+#[test]
+fn in_xchacha20_every_frame_replayed_in_the_same_run_is_refused() {
+    for seed in LOSS_SEEDS {
+        let mut pair = Pair::<XChaCha>::new(seed, 50);
+        assert!(pair.converges(), "graine {seed}");
+        pair.run(5);
+        for node in &mut pair.nodes {
+            let mut expected = node.link.counts();
+            let replayed = node.delivered.clone();
+            assert!(!replayed.is_empty(), "graine {seed}");
+            expected.replayed += u64::try_from(replayed.len()).expect("peu de trames");
+            node.buffers.borrow_mut().incoming.extend(replayed);
+            // Au plus 64 trames écartées par appel.
+            for _ in 0..=expected.replayed / 64 {
+                assert!(node.link.poll_recv().is_none(), "graine {seed}");
+            }
+            assert_eq!(node.link.counts(), expected, "graine {seed}");
         }
     }
 }

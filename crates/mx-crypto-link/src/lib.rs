@@ -3,6 +3,8 @@
 //!
 //! [`AeadPskLink`] chiffre chaque trame en AES-256-GCM avec l'une de ses clés partagées, trois au
 //! plus.
+//! [`XChaChaPskLink`] fait de même en XChaCha20-Poly1305, sans compteur à conserver d'un démarrage
+//! à l'autre.
 //! [`ExternalLink`] laisse passer les trames et garde la raison donnée par l'intégrateur.
 //! [`NoiseLink`] chiffre chaque trame sous les clés d'une session de lien ouverte par la poignée
 //! de main `Noise_XX` du mode `noise`, que [`Handshake`] mène sans entrées-sorties.

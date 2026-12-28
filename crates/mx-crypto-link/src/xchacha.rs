@@ -24,7 +24,7 @@ pub const XCHACHA_OVERHEAD: Overhead = Overhead(41);
 /// Lien chiffré vers un seul voisin, pour un nœud sans stockage fiable : un préfixe tiré au
 /// hasard à l'ouverture tient la place de l'époque d'[`AeadPskLink`](crate::AeadPskLink).
 ///
-/// Les clés, leur rotation, la clé d'émission, l'annonce, les essais et leurs limites sont ceux
+/// Les clés, leur rotation, la clé d'émission, l'annonce et les essais suivent les règles
 /// d'[`AeadPskLink`](crate::AeadPskLink) ; une « ouverture » est ici un préfixe. Les deux modes ne
 /// se lisent pas, même avec la même PSK.
 ///
@@ -42,6 +42,16 @@ pub const XCHACHA_OVERHEAD: Overhead = Overhead(41);
 ///   ajouter la neuve sur chaque nœud, puis **retirer** l'ancienne ;
 /// - le récepteur ne garde rien d'un démarrage à l'autre : après le sien, une ancienne trame peut
 ///   être acceptée une seconde fois ;
+/// - les préfixes n'ayant pas d'ordre, une trame jamais reçue d'une ouverture antérieure du voisin
+///   est acceptée, et peut faire redescendre l'annonce jusqu'à sa trame suivante. Retirer
+///   l'ancienne clé y met fin ;
+/// - sur un lien à sens unique, l'émetteur qui a plusieurs clés continue les essais : un voisin qui
+///   n'a que la plus récente refuse une trame sur 4 ;
+/// - si chacun a une clé neuve que l'autre n'a pas, le lien peut rester sur une clé commune plus
+///   ancienne que la plus récente commune, jusqu'à la rotation suivante ;
+/// - toute clé active peut servir, et un tiers qui coupe la réception provoque des essais : seul
+///   le retrait d'une clé garantit qu'elle ne sert plus ;
+/// - une PSK retirée ne doit jamais être remise sur le lien, sous ce numéro ou un autre ;
 /// - en mémoire peuvent rester, après chaque trame, l'état de Poly1305 et, sur la pile, la clé que
 ///   XChaCha20 dérive de la sous-clé et du préfixe, en plus des copies de la sous-clé et de la PSK
 ///   que laisse aussi le mode AES-256-GCM.
@@ -367,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cipher_erases_its_key_and_the_stream_cipher_its_state() {
+    fn the_cipher_erases_its_key_when_dropped() {
         fn erases<T: zeroize::ZeroizeOnDrop>() {}
         erases::<XChaCha20Poly1305>();
     }
