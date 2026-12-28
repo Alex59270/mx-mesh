@@ -5239,7 +5239,8 @@ ce cas n'est pas ralenti. Un passage précédent sous charge donnait des plages 
 le dire ; ses chiffres à un seul côté ne sont pas retenus.
 
 Les binaires des temps à deux côtés ne vérifiaient pas que chaque écriture du pair était
-insérée ; l'outil le vérifie désormais, et le passage sur PC ci-dessous, avec la vérification, est allé au bout.
+insérée ; l'outil le vérifie désormais, et le passage sur PC ci-dessous, avec la vérification,
+est allé au bout.
 
 **Part du disque.** Un seul passage sur un PC Windows, journaux sur disque, après le changement
 seulement : ordre de grandeur, pas une mesure. « Insertions seules » : les mêmes écritures dans un
