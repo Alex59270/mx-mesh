@@ -5220,7 +5220,7 @@ Machine partagée, pas au calme. Médiane (min à max), en ms. Pas de p99 sur 5 
 | registre, 10 000, 60, 60 | 289 (254 à 342) | 17,1 (14,9 à 28,3) |
 | registre, 10 000, 1 000, 1 000 | 5 171 (4 320 à 5 348) | 177 (151 à 187) |
 | ensemble, 10 000, 60, 60 | 166 (153 à 175) | 18,1 (16,7 à 18,3) |
-| dictionnaire, 10 000, 60, 60 | 302 (297 à 344) | 17,0 (14,9 à 18,0) |
+| dictionnaire, 10 000, 60, 60 | 302 (297 à 344) | 17,0 (14,9 à 17,9) |
 | un seul côté : registre, 10 000, 0, 2 000 | 327 (304 à 359) | 341 (281 à 422) |
 | un seul côté : ensemble, 10 000, 0, 2 000 | 320 (306 à 351) | 329 (320 à 430) |
 | un seul côté : dictionnaire, 10 000, 0, 2 000 | 356 (308 à 381) | 336 (315 à 342) |
@@ -5230,7 +5230,7 @@ le rapport après sur avant, passage par passage, a une médiane de 0,96 à 1,00
 Aucun ralentissement n'apparaît, mais cette dispersion ne permet pas d'en exclure un petit.
 
 Les binaires de ces temps ne vérifiaient pas que chaque écriture du pair était insérée ; l'outil le
-vérifie désormais, et un passage des mêmes cas avec la vérification s'est terminé sans écart.
+vérifie désormais, et le passage sur PC ci-dessous, avec la vérification, est allé au bout.
 
 **Part du disque.** Un seul passage sur un PC Windows, journaux sur disque, après le changement
 seulement : ordre de grandeur, pas une mesure. « Insertions seules » : les mêmes écritures dans un
