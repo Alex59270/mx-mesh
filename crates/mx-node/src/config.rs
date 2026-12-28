@@ -70,6 +70,16 @@ pub enum ConfigError {
     Link(#[from] LinkSettingError),
     #[error("la clé partagée {path:?} ne fait pas 32 octets")]
     KeyLength { path: PathBuf },
+    #[error(
+        "{path:?} : 32 octets identiques, ce n'est pas une clé tirée au hasard ; en faire une \
+         avec « head -c 32 /dev/urandom »"
+    )]
+    WeakKey { path: PathBuf },
+    #[error(
+        "{path:?} a le même contenu que l'identité du nœud : en faire une neuve avec « head -c \
+         32 /dev/urandom » et la copier sur les deux nœuds"
+    )]
+    KeyIsIdentity { path: PathBuf },
     #[error("fichier d'époque {path:?} : un fichier dans un dossier existant est attendu")]
     EpochFile { path: PathBuf },
     /// `path`, que le nœud ou son journal écrit ou efface, est aussi `other`.
@@ -279,7 +289,7 @@ impl Config {
         let mut read = vec![identity, directory.join(&file.rights)];
         read.extend(itself.map(|name| directory.join(name)));
         read.extend(cited(&choice, file.tak.as_ref()).map(|path| directory.join(path)));
-        let mode = mode(choice, directory)?;
+        let mode = mode(choice, directory, public_key)?;
         let epoch_file = match &mode {
             Mode::AeadPsk { epoch_file, .. } => Some(epoch_file.as_path()),
             Mode::External { .. } => None,
@@ -379,7 +389,7 @@ fn frame_bytes(matrix: &mut toml::Table, budget: usize) -> Option<i64> {
 }
 
 /// Lit la clé partagée et juge l'emplacement du fichier d'époque, sans le lire.
-fn mode(choice: Choice, directory: &Path) -> Result<Mode, ConfigError> {
+fn mode(choice: Choice, directory: &Path, node: PublicKey) -> Result<Mode, ConfigError> {
     Ok(match choice {
         Choice::External { reason } => Mode::External { reason },
         Choice::AeadPsk {
@@ -389,8 +399,16 @@ fn mode(choice: Choice, directory: &Path) -> Result<Mode, ConfigError> {
         } => {
             let path = directory.join(key_file);
             let bytes = files::read_secret(&path, TEXT_LIMIT)?;
-            let key =
-                <[u8; SEED_BYTES]>::try_from(bytes).map_err(|_| ConfigError::KeyLength { path })?;
+            let key = <[u8; SEED_BYTES]>::try_from(bytes)
+                .map_err(|_| ConfigError::KeyLength { path: path.clone() })?;
+            if key.iter().all(|byte| Some(byte) == key.first()) {
+                return Err(ConfigError::WeakKey { path });
+            }
+            // La clé publique que donnerait la clé partagée : le contenu est comparé sans garder
+            // la graine du nœud.
+            if Ed25519Signer::from_seed(key).public_key() == node {
+                return Err(ConfigError::KeyIsIdentity { path });
+            }
             let written = epoch_file;
             let epoch_file = directory.join(&written);
             let in_a_directory = epoch_file.parent().is_some_and(Path::is_dir);

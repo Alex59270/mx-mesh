@@ -533,7 +533,7 @@ fn over_udp(other_key: bool) -> String {
         );
     }
     if other_key {
-        write(&dir.join("b/link.key"), [7; 32]);
+        write(&dir.join("b/link.key"), common::seed(7));
     }
     let open = |node: &str, socket| {
         let config = Config::from_file(dir.join(node).join("node.toml")).expect("configuration");
