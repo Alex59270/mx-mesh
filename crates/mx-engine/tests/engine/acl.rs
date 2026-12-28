@@ -365,7 +365,9 @@ fn a_guardian_without_write_right_can_ack_custody_and_be_secured() {
         [Ingestion::Inserted(_)]
     ));
     let tick = guardian_engine
-        .handle(Event::Tick { now: host(NOW) })
+        .handle(Event::Tick {
+            now: host(UnixMillis(NOW.0 + 1_000)),
+        })
         .expect("tick du gardien");
     let ack_frame = tick
         .actions

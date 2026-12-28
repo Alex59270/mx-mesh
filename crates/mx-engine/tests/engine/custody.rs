@@ -311,6 +311,9 @@ fn tick_at(engine: &mut TestEngine, at: UnixMillis) -> Output {
     engine.handle(Event::Tick { now: host(at) }).expect("Tick")
 }
 
+/// Instant où un accusé mis en attente à `NOW` est dû avec le réglage par défaut.
+const ACK_DUE: UnixMillis = UnixMillis(NOW.0 + 1_000);
+
 fn sent_acks(output: &Output) -> Vec<CustodyAck> {
     output
         .actions
@@ -590,7 +593,7 @@ fn a_declared_guardian_acks_a_received_state_and_registry_op_but_not_an_obs() {
         Some(Ingestion::Inserted(_))
     ));
     assert!(sent_acks(&received).is_empty());
-    let output = tick(&mut guardian);
+    let output = tick_at(&mut guardian, ACK_DUE);
     let acks = sent_acks(&output);
     let [ack] = acks.as_slice() else {
         panic!("un accusé attendu, obtenu {}", acks.len());
@@ -606,20 +609,22 @@ fn a_declared_guardian_acks_a_received_state_and_registry_op_but_not_an_obs() {
         REFERENCE_HLC,
         vec![0x22; 32],
     );
-    receive_op(&mut guardian, &obs, AUTHOR_SEED, NOW);
+    receive_op(&mut guardian, &obs, AUTHOR_SEED, ACK_DUE);
+    let later = UnixMillis(ACK_DUE.0 + 1_000);
     assert!(
-        sent_acks(&tick(&mut guardian)).is_empty(),
+        sent_acks(&tick_at(&mut guardian, later)).is_empty(),
         "aucun accusé pour une obs"
     );
 
     let target = key(G4_SEED);
     let registry_op = enrolment_op(&target, 1_000);
-    let registered = receive_op(&mut guardian, &registry_op, ADMIN_SEED, NOW);
+    let registered = receive_op(&mut guardian, &registry_op, ADMIN_SEED, later);
     assert!(matches!(
         registered.ingestions.first(),
         Some(Ingestion::Inserted(_))
     ));
-    let acks = sent_acks(&tick(&mut guardian));
+    // Une opération `_mx` est `Flash` : son accusé part avec la réception.
+    let acks = sent_acks(&registered);
     let [ack] = acks.as_slice() else {
         panic!("un accusé attendu pour l'opération _mx");
     };
@@ -651,7 +656,7 @@ fn a_non_guardian_emits_no_custody_ack() {
     let mut plain = guardian_engine(G3_SEED, policy(G3_SEED, &[G1_SEED, G2_SEED], 2));
     let state = state_at(AUTHOR_SEED, STATE, REFERENCE_HLC, Vec::new(), vec![1; 8]);
     receive_op(&mut plain, &state, AUTHOR_SEED, NOW);
-    assert!(sent_acks(&tick(&mut plain)).is_empty());
+    assert!(sent_acks(&tick_at(&mut plain, ACK_DUE)).is_empty());
 }
 
 #[test]
@@ -678,7 +683,7 @@ fn a_guardian_batches_up_to_five_prefixes_in_one_ack() {
             }
         }
     }
-    let output = tick(&mut guardian);
+    let output = tick_at(&mut guardian, ACK_DUE);
     acks.extend(sent_acks(&output));
     for action in &output.actions {
         if let Action::Send { frame, .. } = action {
@@ -774,7 +779,7 @@ fn an_author_receiving_its_own_operation_back_emits_no_ack() {
         received.ingestions.first(),
         Some(Ingestion::Inserted(_))
     ));
-    assert!(sent_acks(&tick(&mut engine)).is_empty());
+    assert!(sent_acks(&tick_at(&mut engine, ACK_DUE)).is_empty());
 }
 
 #[test]
@@ -1053,7 +1058,7 @@ fn a_guardian_never_retransmits_operations_it_guards() {
         received.ingestions.first(),
         Some(Ingestion::Inserted(_))
     ));
-    let acks = sent_acks(&tick(&mut guardian));
+    let acks = sent_acks(&tick_at(&mut guardian, ACK_DUE));
     assert_eq!(acks.len(), 1, "le gardien accuse la réception");
     for delta in [1_500_u64, 3_000, 10_000, 60_000] {
         let output = tick_at(&mut guardian, UnixMillis(NOW.0 + delta));
@@ -1724,13 +1729,13 @@ fn next_deadline_is_some_while_pending_custody_acks_wait_for_tick() {
     let output = receive_op(&mut engine, &op, AUTHOR_SEED, NOW);
     assert!(
         sent_acks(&output).is_empty(),
-        "un seul préfixe attend le Tick ou 5 préfixes"
+        "un seul préfixe attend son échéance ou 5 préfixes"
     );
-    assert_eq!(engine.next_deadline(), Some(NOW));
+    assert_eq!(engine.next_deadline(), Some(ACK_DUE));
 
-    let flushed = tick(&mut engine);
+    let flushed = tick_at(&mut engine, ACK_DUE);
     assert_eq!(sent_acks(&flushed).len(), 1);
-    assert_ne!(engine.next_deadline(), Some(NOW));
+    assert_ne!(engine.next_deadline(), Some(ACK_DUE));
 }
 
 #[test]
@@ -1947,5 +1952,241 @@ fn a_composite_cut_inside_an_ack_resumes_at_the_next_key_without_redoing_the_fir
             .filter(|ingestion| !matches!(ingestion, Ingestion::Deferred))
             .count();
         assert_eq!(inserted, 1, "budget {budget}");
+    }
+}
+
+/// Opération `state` de `AUTHOR_SEED` sur une entité propre à `index`.
+fn nth_state(index: u8, priority: Priority, parents: Vec<OpId>) -> Operation {
+    Operation::new(
+        name(&format!("/t1/c42/state/track/n{index:03}")),
+        parents,
+        Hlc::from_raw(REFERENCE_HLC + u64::from(index)),
+        key(AUTHOR_SEED),
+        priority,
+        set(&[index; 4]),
+    )
+    .expect("state d'au plus 3 parents")
+}
+
+fn receive_on(engine: &mut TestEngine, link: LinkId, op: &Operation, now: UnixMillis) -> Output {
+    let frame = encode_envelope_frame(&sealed(op, AUTHOR_SEED), 400).expect("tient");
+    engine
+        .handle(Event::FrameReceived {
+            peer: NodeId([0; 32]),
+            from: link,
+            frame,
+            now: host(now),
+        })
+        .expect("réception d'opération")
+}
+
+/// Préfixes des accusés émis sur `link`, un lot par accusé.
+fn acked_on(output: &Output, link: LinkId) -> Vec<Vec<ParentPrefix>> {
+    sends_by_link(output)
+        .into_iter()
+        .filter(|(to, _)| *to == link)
+        .flat_map(|(_, frame)| match decode_frame(&frame) {
+            Ok(FrameBody::Composite(items)) => items,
+            Ok(body) => vec![body],
+            other => panic!("trame valide attendue, obtenu {other:?}"),
+        })
+        .filter_map(|body| match body {
+            FrameBody::CustodyAck(ack) => Some(ack.prefixes().to_vec()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn prefixes_of(ops: &[Operation]) -> Vec<ParentPrefix> {
+    let mut prefixes: Vec<ParentPrefix> =
+        ops.iter().map(|op| mx_crypto::op_id(op).prefix()).collect();
+    prefixes.sort_unstable();
+    prefixes
+}
+
+fn custody_guardian() -> TestEngine {
+    guardian_engine(G1_SEED, policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2))
+}
+
+#[test]
+fn five_operations_within_a_second_give_one_ack_despite_the_ticks_between_them() {
+    let mut guardian = custody_guardian();
+    let ops: Vec<Operation> = (0..5)
+        .map(|index| nth_state(index, Priority::Routine, Vec::new()))
+        .collect();
+    let mut acks = Vec::new();
+    for (op, step) in ops.iter().zip(0_u64..) {
+        let at = UnixMillis(NOW.0 + 150 * step);
+        acks.extend(acked_on(&receive_on(&mut guardian, LINK, op, at), LINK));
+        acks.extend(acked_on(
+            &tick_at(&mut guardian, UnixMillis(at.0 + 50)),
+            LINK,
+        ));
+    }
+    assert_eq!(acks, vec![prefixes_of(&ops)]);
+}
+
+#[test]
+fn an_ack_batch_is_due_one_second_after_its_first_prefix() {
+    let mut guardian = custody_guardian();
+    let ops = [
+        nth_state(0, Priority::Routine, Vec::new()),
+        nth_state(1, Priority::Routine, Vec::new()),
+    ];
+    assert!(acked_on(&receive_on(&mut guardian, LINK, &ops[0], NOW), LINK).is_empty());
+    let later = UnixMillis(NOW.0 + 400);
+    assert!(acked_on(&receive_on(&mut guardian, LINK, &ops[1], later), LINK).is_empty());
+    assert_eq!(guardian.next_deadline(), Some(ACK_DUE));
+
+    let early = tick_at(&mut guardian, UnixMillis(ACK_DUE.0 - 1));
+    assert!(acked_on(&early, LINK).is_empty());
+    assert_eq!(guardian.next_deadline(), Some(ACK_DUE));
+
+    let due = tick_at(&mut guardian, ACK_DUE);
+    assert_eq!(acked_on(&due, LINK), vec![prefixes_of(&ops)]);
+    assert!(guardian.next_deadline().is_none_or(|next| next > ACK_DUE));
+}
+
+#[test]
+fn a_flash_ack_leaves_at_once_with_the_batch_of_its_link() {
+    let mut guardian = custody_guardian();
+    let alone = nth_state(0, Priority::Flash, Vec::new());
+    let output = receive_on(&mut guardian, LINK, &alone, NOW);
+    assert_eq!(
+        acked_on(&output, LINK),
+        vec![prefixes_of(std::slice::from_ref(&alone))]
+    );
+
+    let ops = [
+        nth_state(1, Priority::Routine, Vec::new()),
+        nth_state(2, Priority::Routine, Vec::new()),
+        nth_state(3, Priority::Flash, Vec::new()),
+    ];
+    assert!(acked_on(&receive_on(&mut guardian, LINK, &ops[0], NOW), LINK).is_empty());
+    assert!(acked_on(&receive_on(&mut guardian, LINK, &ops[1], NOW), LINK).is_empty());
+    let output = receive_on(&mut guardian, LINK, &ops[2], NOW);
+    assert_eq!(acked_on(&output, LINK), vec![prefixes_of(&ops)]);
+}
+
+#[test]
+fn a_flash_ack_of_an_operation_released_by_another_link_leaves_on_its_own_link() {
+    let mut guardian = custody_guardian();
+    open_link(&mut guardian, LINK2);
+    let parent = nth_state(0, Priority::Routine, Vec::new());
+    let child = Operation::new(
+        name("/t1/c42/state/track/n000"),
+        vec![mx_crypto::op_id(&parent)],
+        Hlc::from_raw(REFERENCE_HLC + 10),
+        key(AUTHOR_SEED),
+        Priority::Flash,
+        set(&[9; 4]),
+    )
+    .expect("un parent");
+
+    let waiting = receive_on(&mut guardian, LINK, &child, NOW);
+    assert!(acked_on(&waiting, LINK).is_empty(), "le parent manque");
+
+    let released = receive_on(&mut guardian, LINK2, &parent, NOW);
+    assert_eq!(
+        acked_on(&released, LINK),
+        vec![prefixes_of(std::slice::from_ref(&child))]
+    );
+}
+
+#[test]
+fn an_ack_batch_lost_with_its_link_is_acked_again_when_the_operation_comes_back() {
+    let mut guardian = custody_guardian();
+    let op = nth_state(0, Priority::Routine, Vec::new());
+    receive_on(&mut guardian, LINK, &op, NOW);
+    guardian
+        .handle(Event::LinkDown { link: LINK })
+        .expect("LinkDown");
+    assert!(guardian.next_deadline().is_none_or(|next| next != ACK_DUE));
+    open_link_at(&mut guardian, LINK, NodeId([0; 32]), NOW);
+    assert!(acked_on(&tick_at(&mut guardian, ACK_DUE), LINK).is_empty());
+
+    let again = UnixMillis(NOW.0 + 2_000);
+    receive_on(&mut guardian, LINK, &op, again);
+    let due = tick_at(&mut guardian, UnixMillis(again.0 + 1_000));
+    assert_eq!(
+        acked_on(&due, LINK),
+        vec![prefixes_of(std::slice::from_ref(&op))]
+    );
+}
+
+#[test]
+fn a_due_ack_batch_is_taken_even_while_its_link_is_still_bootstrapping() {
+    let mut guardian = make_engine(
+        G1_SEED,
+        policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
+    );
+    guardian
+        .handle(Event::LinkUp {
+            link: LINK,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    let op = nth_state(0, Priority::Routine, Vec::new());
+    receive_on(&mut guardian, LINK, &op, NOW);
+
+    tick_at(&mut guardian, ACK_DUE);
+
+    assert!(guardian.next_deadline().is_none_or(|next| next > ACK_DUE));
+}
+
+/// Temps monotone auquel l'accusé part, quand l'horloge murale saute de `delta` pendant son
+/// attente.
+fn ack_served_at(delta: i64) -> Option<u64> {
+    let mut guardian = custody_guardian();
+    receive_on(
+        &mut guardian,
+        LINK,
+        &nth_state(0, Priority::Routine, Vec::new()),
+        NOW,
+    );
+    let mut host = SkewedHost::starting_at(NOW.0);
+    host.tick(&mut guardian);
+    host.jump(delta);
+    host.tick(&mut guardian);
+    host.serve(&mut guardian, 4, |_, output| {
+        !acked_on(output, LINK).is_empty()
+    })
+}
+
+#[test]
+fn an_ack_batch_is_served_at_the_same_monotonic_time_after_a_jump_either_way() {
+    for delta in [0, 3_600_000, -3_600_000] {
+        assert_eq!(ack_served_at(delta), Some(NOW.0 + 1_000), "{delta}");
+    }
+}
+
+#[test]
+fn the_ack_delay_is_one_second_by_default_in_both_profiles() {
+    assert_eq!(EngineConfig::default().custody_ack_delay, Millis(1_000));
+    assert_eq!(EngineConfig::class_0().custody_ack_delay, Millis(1_000));
+}
+
+#[test]
+fn the_ack_delay_is_the_configured_one() {
+    for delay in [0_u64, 250, 5_000] {
+        let mut config = EngineConfig::default();
+        config.custody_ack_delay = Millis(delay);
+        let mut guardian = make_engine_with_config(
+            G1_SEED,
+            policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2),
+            registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
+            config,
+        );
+        open_link(&mut guardian, LINK);
+        let op = nth_state(0, Priority::Routine, Vec::new());
+        receive_on(&mut guardian, LINK, &op, NOW);
+        let due = UnixMillis(NOW.0 + delay);
+        assert_eq!(guardian.next_deadline(), Some(due), "{delay}");
+        assert_eq!(
+            acked_on(&tick_at(&mut guardian, due), LINK).len(),
+            1,
+            "{delay}"
+        );
     }
 }

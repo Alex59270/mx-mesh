@@ -267,7 +267,7 @@ fn a_guardian_signs_its_ack_and_sends_it_in_its_own_category() {
             now: host(NOW),
         })
         .expect("réception");
-    let output = tick(&mut guardian, NOW.0);
+    let output = tick(&mut guardian, NOW.0 + 1_000);
     let snapshot = guardian.metrics();
     assert_eq!(snapshot.energy().ed25519_signs, 1);
     assert_eq!(snapshot.node().items(Category::CustodyAck), 1);
