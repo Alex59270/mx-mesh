@@ -2819,6 +2819,37 @@ fn an_urgent_message_waits_for_the_bytes_the_previous_urgent_one_still_owes() {
 }
 
 #[test]
+fn a_parents_request_does_not_wait_for_the_bytes_a_message_still_owes() {
+    let (mut engine, handles) = sender(2, 64);
+    let ids = routine_ops(&mut engine, 1..=5);
+    open_sender(&mut engine);
+    deliver_step(&mut engine, &handles, step(ids.clone(), Vec::new()));
+
+    let output = receive(&mut engine, parents_frame(ids[0]), NOW).expect("ok");
+
+    assert_eq!(operations_in(&sends(&output)), 1);
+}
+
+#[test]
+fn a_new_frame_budget_forgets_the_bytes_owed_and_the_same_one_keeps_them() {
+    let (mut engine, handles) = sender(2, 64);
+    let ids = routine_ops(&mut engine, 1..=5);
+    open_sender(&mut engine);
+    deliver_step(&mut engine, &handles, step(ids, Vec::new()));
+    let handled = || handles.probe.borrow().handled.len();
+    let before = handled();
+
+    engine.set_link_frame_budget(LINK, FrameBudget(2 * op_body_len()));
+    deliver_step(&mut engine, &handles, ReconcileStep::default());
+    assert_eq!(handled(), before, "même budget : la dette reste due");
+
+    engine.set_link_frame_budget(LINK, FrameBudget(3 * op_body_len()));
+    deliver_step(&mut engine, &handles, ReconcileStep::default());
+    tick(&mut engine, NOW);
+    assert!(handled() > before, "seaux repartis pleins");
+}
+
+#[test]
 fn a_message_over_the_byte_burst_is_not_truncated_routine_operations_included() {
     let (mut engine, handles) = sender(2, 64);
     let chain: Vec<OpId> = (1..=5)
