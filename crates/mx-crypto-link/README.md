@@ -4,9 +4,12 @@ Chiffrement de lien : des décorateurs du port `Transport` de `mx-ports`, entre 
 l'adaptateur de transport. `AeadPskLink` chiffre avec une clé partagée ; `ExternalLink` laisse
 passer les trames d'un lien protégé ailleurs. `Handshake` mène la poignée de main `Noise_XX` du
 mode `noise` avec un voisin, sans entrées-sorties : les trames de données et le décorateur de ce
-mode ne sont pas encore écrits (`#472`).
+mode ne sont pas encore écrits (`#472`). Son répondeur ne garde aucun état par demande. Une
+session de lien qu'aucune trame n'a prouvée peut être fermée (`Action::Closed`) ; une trame
+illisible après un silence fait émettre une nouvelle demande ; la session remplacée reste lisible
+un temps borné. Ces deux dernières entrées attendent les trames de données.
 
-Sources : D-134, D-197, D-212 et D-226 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
+Sources : D-134, D-197, D-212, D-226 et D-228 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
 place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la
 rustdoc.
 
@@ -62,10 +65,11 @@ compris. La clé X25519 du lien est attestée par la clé du nœud, sans expirat
 volée, l'identité est à révoquer.
 
 `snow` 0.10.3 n'efface aucune des clés qu'il garde : clé X25519 de longue durée, clé éphémère,
-clé de chaînage, clés de transport. `NoiseIdentity::new`, chaque poignée de main et chaque réponse
-dont l'attestation est refusée laissent en mémoire une copie de la clé X25519 de longue durée. La
-feature `zeroize` d'`aes-gcm` efface le programme de clés AES et la clé GHASH que `snow` fait
-reconstruire à chaque chiffrement ou déchiffrement, pas la clé de 32 o qu'il conserve.
+clé de chaînage, clés de transport. `NoiseIdentity::new` et chaque état de poignée de main
+construit (demande, réponse, troisième message essayé) laissent en mémoire une copie de la clé
+X25519 de longue durée. La feature `zeroize` d'`aes-gcm` efface le programme de clés AES et la clé
+GHASH que `snow` fait reconstruire à chaque chiffrement ou déchiffrement, pas la clé de 32 o qu'il
+conserve.
 
 Vecteurs de référence : `python crates/mx-crypto-link/vecteurs/aead_psk.py` et
 `python crates/mx-crypto-link/vecteurs/noise_xx.py`.

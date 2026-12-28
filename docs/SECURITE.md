@@ -199,3 +199,39 @@ que mx fait, ce qui est reporté.
   tranche 11).
 - **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
   la réception ; retrait après coup des accusés déjà comptés et `Action::Unsecured` livrés (#294).
+
+## M-14 : empêcher l'ouverture d'un lien chiffré, ou charger le nœud, sans clé (D-226, D-228)
+
+- **Menace.** Le premier message d'une poignée de main et une trame de données illisible ne
+  prouvent rien : un tiers sans clé peut en émettre, pour empêcher un lien de s'ouvrir, faire
+  calculer le nœud ou le faire émettre.
+- **Parade retenue.** Le répondeur ne garde aucun état par demande et n'émet qu'une réponse par
+  demande (D-228) : les demandes d'un tiers ne prennent pas la place de celle du voisin et, à elles
+  seules, ne coupent pas une session établie. Un secret local n'ouvre qu'une session. Une
+  réouverture due à des trames illisibles part en gardant la session en place, et ces réouvertures
+  s'espacent jusqu'à une par heure et par nœud.
+- **Limites.** Une réouverture provoquée peut finir par la fermeture d'une session bonne, si les
+  trames de la session acceptée manquent jusqu'à l'abandon : pertes, ou voisin muet sur un lien lent
+  aux retards variables (sans aucune perte : 6 graines sur 600 d'1 h sur ce lien ; coupure maximum
+  observée sans perte : 21,1 s, sur 300 cas). Coupures en simulation sous un tiers qui émet à
+  chaque nœud une trame illisible par seconde, maximums observés et non des bornes, plus longues
+  avec les pertes : 360,6 s à 30 % (6 000 h simulées), 1 023,7 s à 50 % (6 000 h), 2 551,1 s à
+  70 % (1 200 h) ; les 6 000 h ne couvrent que le silence et les trames émises par le seul plus
+  petit `NodeId` (« le petit »). Quand le tiers provoque aussi les pertes, nœuds muets, sans autre
+  perte : 0,5 à 21,1 s selon le lien (12 essais par lien) ; avec 30 % de pertes en plus, 361,8 s
+  (200 essais par lien). Sur LoRa, un émetteur hostile proche peut saturer le canal et empêcher
+  l'ouverture.
+  Sur petite carte, chaque message de poignée de main qui
+  demande un calcul coûte de l'ordre de 100 ms (estimation, aucune carte mesurée), sans plafond par
+  seconde ; un message de taille ou de type faux, une demande écartée ou un message que rien
+  n'attend ne coûtent presque rien. Un tiers peut faire émettre des demandes, en nombre borné ;
+  après une longue attaque, deux tentatives de réouverture peuvent être espacées d'une heure. Ce
+  n'est pas la durée maximale d'une séparation : chaque tentative qui échoue ajoute environ 1 h.
+  Maximums observés en simulation : 3 579 s sans perte, 7 114 s à 30 % de pertes, 14 412 s à 50 %
+  (200 graines par cas, 12 pour 3 579 s) ; sous un brouillage qui fait échouer chaque tentative,
+  les nœuds sont encore séparés après 48 h (108 essais sur 108). Un troisième message capturé et
+  jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
+- **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
+  revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
+  remplacement du secret.
+- **Statut.** Poignée de main livrée (`#472`) ; trames de données à venir.

@@ -4958,7 +4958,8 @@ En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré.
 
 - **Accusés QUIC** : le destinataire a renvoyé 100 à 102 datagrammes pour 100 trames, de 59 à 69 o
   (médiane 60 ou 61), IP et UDP compris. Une trame de 200 o coûte donc environ 140 o en plus sur le
-  lien.
+  lien. 12 autres exécutions, faites en relecture, en ont donné de 100 à 106 ; leur taille et le
+  coût par trame ne changent pas.
 - **Accusés TCP** : non mesurés ; un segment d'accusé seul fait 52 o (calculé).
 - **Sondes de MTU de QUIC** : à l'ouverture, des datagrammes de 1 452 o de charge, plus que le MTU
   retenu sans réglage (1 260 o en IPv4). Sur un chemin plus étroit ils se perdent (déduit, non

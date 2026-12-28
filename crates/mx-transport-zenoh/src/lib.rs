@@ -184,8 +184,10 @@ impl ZenohTransport {
     /// Ouvre le lien et sa session. Ne demande pas que le voisin soit là.
     ///
     /// `Ok` ne dit pas que le voisin sera joint : en QUIC, un certificat refusé n'établit aucune
-    /// session, sans erreur ni compteur. Une adresse de lien local (`fe80::`) n'y est joignable sous
-    /// aucune forme : avec zone elle est refusée, sans zone le lien s'ouvre et reste muet.
+    /// session, sans erreur ni compteur. Une adresse de lien local (`fe80::`) n'y est joignable
+    /// sous aucune forme : avec zone elle est refusée, sans zone le lien s'ouvre et reste muet. En
+    /// UDP et en TCP, une adresse `fe80::` se joint avec sa zone ; sans zone, le lien s'ouvre et
+    /// reste muet.
     ///
     /// # Errors
     /// [`OpenError::BudgetTooSmall`] si une trame de [`MIN_BUDGET`] serait fragmentée, ses

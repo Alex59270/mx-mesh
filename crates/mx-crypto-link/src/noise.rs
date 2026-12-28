@@ -2,9 +2,11 @@
 
 use alloc::boxed::Box;
 
+use hkdf::Hkdf;
 use mx_core::NodeId;
 use mx_crypto::{attest_link_key, LinkPublicKey, LINK_ATTESTATION_LEN};
 use mx_ports::Signer;
+use sha2::Sha256;
 use snow::params::{CipherChoice, DHChoice, HashChoice, NoiseParams};
 use snow::resolvers::{CryptoResolver, DefaultResolver};
 use snow::types::{Cipher, Dh, Hash, Random};
@@ -13,8 +15,24 @@ use zeroize::{Zeroize, Zeroizing};
 
 const PROTOCOL: &str = "Noise_XX_25519_AESGCM_SHA256";
 const PROLOGUE_CONTEXT: &[u8; 16] = b"mx/v1/link-noise";
+const REPLY_CONTEXT: &[u8] = b"mx/v1/link-reply";
 
-/// Aléa fourni par l'hôte : chaque poignée de main en tire une clé éphémère de 32 octets.
+/// Les 32 octets d'un secret de poignée de main, sur le tas : le déplacer ne les copie pas.
+pub(crate) type Draw = Box<Zeroizing<[u8; 32]>>;
+
+/// La clé éphémère de la réponse à `request` sous `secret` : la même demande et le même secret
+/// rendent la même clé. `None` si HKDF refuse la longueur demandée, ce qu'il ne fait pas pour
+/// 32 octets.
+pub(crate) fn reply_key(secret: &Draw, request: &[u8]) -> Option<Draw> {
+    let mut key: Draw = Box::new(Zeroizing::new([0; 32]));
+    Hkdf::<Sha256>::new(None, secret.as_slice())
+        .expand_multi_info(&[REPLY_CONTEXT, request], key.as_mut_slice())
+        .ok()?;
+    Some(key)
+}
+
+/// Aléa fourni par l'hôte, par tirages de 32 octets : la clé éphémère d'une demande, ou le
+/// secret d'où sont dérivées celles des réponses.
 pub trait Entropy {
     /// Remplit `dest` d'aléa cryptographique.
     ///
@@ -33,8 +51,9 @@ pub struct EntropyError;
 /// Clé privée X25519 de longue durée, dédiée aux liens.
 ///
 /// Cette valeur est effacée à la destruction, pas la copie de l'appelant ni celles que fait
-/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`], chaque poignée de main et chaque
-/// réponse dont l'attestation est refusée laissent en mémoire une copie de cette clé.
+/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`] et chaque état de poignée de main
+/// construit (demande, réponse, troisième message essayé) laissent en mémoire une copie de cette
+/// clé.
 #[derive(Clone)]
 pub struct LinkKey(Zeroizing<[u8; 32]>);
 
@@ -93,7 +112,7 @@ impl NoiseIdentity {
     }
 
     /// L'état de départ d'une poignée de main entre `initiator` et `responder`, avec `ephemeral`
-    /// pour seul aléa.
+    /// pour seul aléa. `ephemeral` passe par la pile : des copies peuvent y rester.
     pub(crate) fn start(
         &self,
         initiator: NodeId,
@@ -122,7 +141,8 @@ impl NoiseIdentity {
     }
 }
 
-/// Les primitives de `snow`, sauf l'aléa : la seule clé éphémère tirée par l'hôte.
+/// Les primitives de `snow`, sauf l'aléa : la seule clé éphémère donnée à
+/// [`NoiseIdentity::start`], tirée par l'hôte pour une demande, dérivée pour une réponse.
 struct HostResolver(Zeroizing<[u8; 32]>);
 
 impl CryptoResolver for HostResolver {
