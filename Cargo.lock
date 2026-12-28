@@ -1692,6 +1692,7 @@ dependencies = [
  "mx-core",
  "mx-crdt",
  "mx-crypto",
+ "mx-crypto-link",
  "mx-custody",
  "mx-engine",
  "mx-metrics",

@@ -29,6 +29,7 @@ mx-dag = { path = "crates/mx-dag" }
 mx-crdt = { path = "crates/mx-crdt" }
 mx-sched = { path = "crates/mx-sched" }
 mx-custody = { path = "crates/mx-custody" }
+mx-crypto-link = { path = "crates/mx-crypto-link" }
 mx-sync = { path = "crates/mx-sync" }
 mx-engine = { path = "crates/mx-engine" }
 mx-metrics = { path = "crates/mx-metrics" }
