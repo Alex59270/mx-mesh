@@ -87,7 +87,7 @@ enum Next {
 /// poignée de main. Au remplacement, des trames en route sous la session remplacée peuvent être
 /// perdues : le moteur les rattrape avec sa réconciliation.
 ///
-/// **Deux manquements bloquent le lien sans erreur** (`docs/INTEGRATION.md`) : ne pas relayer un
+/// **Deux manquements peuvent bloquer le lien sans erreur** (`docs/INTEGRATION.md`) : ne pas relayer un
 /// [`LinkEvent::Replaced`] en `LinkDown` puis `LinkUp`, et un lien interne qui ne compte pas ce
 /// qu'il perd dans [`PacedTransport::released`].
 ///
