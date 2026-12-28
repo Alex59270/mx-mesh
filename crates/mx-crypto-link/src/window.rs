@@ -24,6 +24,19 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    /// Comme si tous les compteurs jusqu'à `highest` compris avaient été vus.
+    pub(crate) fn seen_up_to(highest: u64) -> Self {
+        Self {
+            highest: Some(highest),
+            seen: u128::MAX,
+        }
+    }
+
+    /// Plus grand compteur vu ; `None` avant le premier.
+    pub(crate) fn highest(&self) -> Option<u64> {
+        self.highest
+    }
+
     /// Faux pour un compteur déjà vu, ou trop loin derrière le plus grand pour qu'on le sache.
     pub(crate) fn admits(&self, counter: u64) -> bool {
         let behind = self

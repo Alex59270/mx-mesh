@@ -879,15 +879,22 @@ M-1).
 - **Aucun mode par défaut (D-240)** : `mx` ne chiffre un lien que si l'hôte enveloppe lui-même
   son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à la
   façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
-- **Livré, à clé partagée** : `AeadPskLink`, AES-256-GCM avec une clé de 32 o que l'hôte fournit,
-  vers un seul voisin (la diffusion est refusée), 25 o ajoutés par trame. Le moteur doit recevoir
-  `link.budget()`, qui les retire déjà (`Engine::set_link_frame_budget` ; avec la façade,
-  `transport.frame_bytes` au plus égal à ce budget).
+- **Livré, à clé partagée** : `AeadPskLink` (AES-256-GCM, 25 o ajoutés par trame) ou
+  `XChaChaPskLink` (XChaCha20-Poly1305, 41 o, pour un nœud sans stockage fiable), avec des clés de
+  32 o que l'hôte fournit, vers un seul voisin (la diffusion est refusée). Les deux ne se lisent
+  pas entre eux. Le moteur doit recevoir `link.budget()`, qui retire déjà le surcoût
+  (`Engine::set_link_frame_budget` ; avec la façade, `transport.frame_bytes` au plus égal à ce
+  budget).
+- **Rotation de la clé partagée (D-227)** : en mode `aead_psk`, trois clés au plus sont actives.
+  L'opérateur ajoute la neuve sur chaque nœud (`add_key`), puis retire l'ancienne (`remove_key`)
+  quand tous l'ont reçue, sans rouvrir le lien. Une PSK retirée ne se remet jamais. Un numéro ne
+  se redonne qu'une fois l'ancienne PSK retirée de tous les nœuds, sinon un sens du lien peut
+  rester muet, même avec une clé commune : le voisin, qui lit nos trames, n'en essaie pas d'autre.
 - **Clé différente aux deux bouts** : aucune erreur, le lien reste muet. `send` n'échoue pas pour
   autant, et les trames reçues sont écartées en silence ; à identifiant de clé égal, seul
   `LinkStats::unauthenticated` monte. La façade prend le transport et ne le rend pas : pour lire
-  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un `AeadPskLink`
-  partagé (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
+  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un lien à clé
+  partagée (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
   vérifiée, et la raison n'est ni journalisée ni comptée.
@@ -896,13 +903,15 @@ M-1).
   lui-même. Ses essais passent par un fil simulé, ni socket ni radio (`#472`). La section
   `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
 - **Limites du mode à clé partagée** :
-  - pas de rotation de la clé (`#471`) ;
   - la révocation d'un voisin ne ferme pas son lien (`#473`) ;
   - après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame peut
     être acceptée une seconde fois ;
-  - l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se répéter sous la même
-    clé, sinon la confidentialité est perdue. Après la restauration d'une sauvegarde, changer de
-    clé avant de rouvrir un lien.
+  - en AES-256-GCM, l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se
+    répéter sous la même clé, sinon la confidentialité est perdue. Après la restauration d'une
+    sauvegarde, changer de clé avant de rouvrir un lien ;
+  - en XChaCha20-Poly1305, l'hôte fournit un aléa (`Entropy`) qui ne se répète jamais, redémarrage
+    compris, sinon la confidentialité est perdue. Au-delà de 68 ouvertures du voisin sous une même
+    clé, des trames enregistrées peuvent être acceptées de nouveau : changer de clé avant.
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
 

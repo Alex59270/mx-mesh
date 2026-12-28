@@ -69,6 +69,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 | L-37 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
 | L-38 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** pour le MVP, borne suivie par `#623` | 8 |
+| L-39 | En XChaCha20-Poly1305, au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être acceptées de nouveau | moyenne | nouvelle (`#471`, 2026-12-28) ; **acceptée** (D-227) | 8 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -216,8 +217,8 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 3. Inscrire la menace dans `docs/SECURITE.md`.
 
 **Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
-`mx-crypto-link` livre `AEAD-PSK` à une clé et `external`, que l'hôte branche lui-même ; le mode
-`noise` reste à terminer (`#472`) et aucun mode n'est choisi par défaut (D-240,
+`mx-crypto-link` livre `AEAD-PSK` à clé partagée et `external`, que l'hôte branche lui-même ; le
+mode `noise` reste à terminer (`#472`) et aucun mode n'est choisi par défaut (D-240,
 `docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le chiffrement E2E / d'en-tête v2 reste
 reporté à la tranche 15 (D-108).
 
@@ -953,6 +954,20 @@ arrivent (SIMULÉ, 60 s de demandes ; 48 graines avec demandes, 12 sans). **Cons
 surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et garder de la
 marge sur un lien lent. **Statut (2026-12-28) : acceptée pour le MVP** (choix de l'utilisateur) ;
 borne à étudier après le MVP (`#623`).
+
+## L-39 : la mémoire anti-rejeu XChaCha20 est bornée à 68 ouvertures par clé (D-227, #471)
+
+- **Constat** : par clé, le récepteur garde la fenêtre de 4 ouvertures du voisin et le plus haut
+  compteur de 64 autres. Les préfixes, tirés au hasard, n'ont pas d'ordre entre eux : il ne peut
+  pas reconnaître une ouverture qu'il a oubliée.
+- **Conséquence** : une fois que le voisin a dépassé 68 ouvertures sous une même clé, ses trames
+  enregistrées peuvent être acceptées de nouveau, et plus d'une fois, celles de l'ouverture en
+  cours comprises. Ses trames neuves restent lues. Les opérations et les accusés de garde restent
+  signés ; une trame de réconciliation rejouée peut provoquer des échanges inutiles (D-197).
+- **Parade** : changer de clé avant d'en arriver là, ou dès qu'on le soupçonne : ajouter la clé
+  neuve sur chaque nœud, puis **retirer** l'ancienne.
+- **Écarté** : refuser les préfixes inconnus une fois la mémoire pleine, qui peut bloquer
+  l'ouverture en cours après un redémarrage du récepteur.
 
 ---
 

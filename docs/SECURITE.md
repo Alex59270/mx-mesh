@@ -15,14 +15,17 @@ que mx fait, ce qui est reporté.
   suivre un nœud et repérer un `Flash`. Chiffrer le seul contenu applicatif côté hôte sur un lien
   nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
 - **Parade retenue.** Le décorateur de `Transport` `mx-crypto-link`, que l'hôte branche lui-même
-  (D-134, D-240). Livrés : `AEAD-PSK` AES-256-GCM à une clé partagée, et `external` avec une raison
-  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Livré mais pas encore
-  complet : le mode `noise` (`NoiseLink`, `#472`), essayé sur un fil simulé seulement. Aucun mode
-  n'est choisi par défaut : un hôte qui branche son transport sans l'envelopper émet en clair, sans
-  avertissement.
-- **Limites du mode à clé partagée.** Pas de rotation (`#471`) ni de fermeture du lien à la
-  révocation (`#473`) ; une ancienne trame peut être acceptée une seconde fois après un redémarrage
-  du récepteur ; l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9).
+  (D-134, D-240). Livrés : `AEAD-PSK` à clé partagée (AES-256-GCM ou XChaCha20-Poly1305, trois clés
+  au plus, rotation sans rouvrir le lien, D-227), et `external` avec une raison obligatoire, qui ne
+  chiffre rien et s'en remet à la radio ou au VPN. Livré mais pas encore complet : le mode `noise`
+  (`NoiseLink`, `#472`), essayé sur un fil simulé seulement. Aucun mode n'est choisi par défaut : un
+  hôte qui branche son transport sans l'envelopper émet en clair, sans avertissement.
+- **Limites du mode à clé partagée.** Pas de fermeture du lien à la révocation (`#473`) ; une
+  ancienne trame peut être acceptée une seconde fois après un redémarrage du récepteur ; en
+  AES-256-GCM, l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9). Toute clé active peut
+  servir à l'émission, et un tiers qui coupe la réception provoque des essais. Seul le retrait d'une
+  clé garantit qu'elle ne sert plus. En XChaCha20-Poly1305, au-delà de 68 ouvertures sous une même
+  clé, des trames enregistrées peuvent être acceptées de nouveau.
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
 - **Statut.** Parade partielle en T8 : `AEAD-PSK` et `external` livrés, `noise` à terminer
