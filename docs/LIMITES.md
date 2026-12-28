@@ -848,7 +848,7 @@ finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à
 
 ---
 
-## L-33 : une clé révoquée peut être acceptée de nouveau (D-219, D-222)
+## L-33 : une clé révoquée peut être acceptée de nouveau (D-219, D-222, D-230)
 
 **Constat.** (1) Les révocations signées par une clé retirée de l'ancre ne comptent pas au
 redémarrage : une clé qu'elle avait révoquée, mais qu'une autre clé d'administration avait enrôlée,
@@ -862,9 +862,14 @@ dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` ré
 de joindre un voisin, et cet avertissement survit à une coupure jusqu'à sa confirmation par
 l'hôte. **Livré pour le second cas** (`#543`) : `RedbStore::reset`. Il ne reprend
 aucune opération si `redb` n'ouvre pas le fichier, et manque celles situées entre la première et la
-dernière page illisible. Un journal **supprimé** repart encore de zéro sans erreur ni
-avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que
-`open` remplit ; un journal de 0 octet est refusé comme abîmé.
+dernière page illisible. Dans nos essais (zones du fichier mises à zéro), un journal abîmé laissé
+par un processus tué ne rend le plus souvent aucune révocation, et un journal fermé proprement,
+souvent aucune. La remise à zéro n'ajoute aucune interdiction, mais les opérations `_mx` non
+reprises, enrôlements et droits compris, sont oubliées jusqu'au rattrapage : le nœud peut ne plus
+pouvoir écrire hors `_mx`, ou accepter de nouveau une clé révoquée que l'application a mise dans son
+`registry` (`docs/INTEGRATION.md` §10). Un journal **supprimé** repart encore de zéro sans erreur ni
+avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que `open`
+remplit ; un journal de 0 octet est refusé comme abîmé.
 **Statut (2026-12-27) : acceptée** ; seul le premier cas reste à livrer avec la tranche 7a.
 
 ---

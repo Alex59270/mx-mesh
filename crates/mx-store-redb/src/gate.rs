@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(syncs.load(Ordering::Relaxed), 2);
     }
 
-    /// Support qui rend l'une après l'autre les erreurs `0`, puis réussit.
+    /// Support qui rend les erreurs `0` une à une, en partant de la dernière, puis réussit.
     #[derive(Debug)]
     struct Erring(Mutex<Vec<ErrorKind>>);
 

@@ -5540,13 +5540,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-222 : après une remise à zéro : tout est permis, avec un avertissement
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-216 ; complétée par D-230
+  D-216 ; complétée par D-230 ; précisée le 2026-12-28 (choix de l'utilisateur)
 - **Contexte** : après l'ordre explicite de D-216, certaines révocations peuvent être
   irrécupérables. Un nœud qui écrit un `state` avant d'avoir rattrapé un voisin peut aussi
   déclencher à tort `Action::Equivocation` chez ses pairs (déduit du code, pas encore testé) ;
   cette alerte ne bannit personne (D-177).
-- **Décision** : le nœud repart aussitôt, sans restriction. Il avertit de joindre un voisin avant
-  d'écrire et donne le nombre d'opérations `_mx` récupérées.
+- **Décision** : le nœud repart aussitôt, et la remise à zéro n'ajoute aucune restriction. Il
+  avertit de joindre un voisin avant d'écrire et donne le nombre d'opérations `_mx` récupérées. Si
+  son enrôlement et ses droits n'ont été ni récupérés, ni fournis d'avance par l'application, il ne
+  peut écrire que sous `_mx` jusqu'à ce qu'un voisin qui les a dans son journal les lui transmette.
 - **Alternatives écartées** : interdire les `state` avant un premier rattrapage (un nœud isolé ne
   pourrait plus écrire) ; changer de clé (il faudrait joindre un administrateur).
 - **Conséquences** : une fausse alerte reste possible ; une clé dont la révocation est illisible

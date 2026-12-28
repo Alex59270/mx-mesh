@@ -881,7 +881,9 @@ restent `enabled: false` par défaut).
   `open` ne remet jamais à zéro de lui-même.
 - **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
   l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
-  de `theatre` à la signature valide, et un `ResetReport`. Elle juge le fichier comme `open` : un
+  de `theatre` à la signature valide, et un `ResetReport`. Dans nos essais (zones du fichier mises à
+  zéro), un journal abîmé laissé par un processus tué ne rend le plus souvent aucune révocation, et
+  un journal fermé proprement, souvent aucune. Elle juge le fichier comme `open` : un
   journal abîmé est accepté, quel que soit le nœud ou le théâtre qu'on croit y lire ; un journal
   sain est refusé (`RedbOpenError::NotDamaged`) sans être touché, comme un fichier sain qui n'est
   pas à ce nœud. Ne l'appelez pas automatiquement après un échec d'`open`. Ne compilez pas avec
@@ -900,17 +902,29 @@ restent `enabled: false` par défaut).
   2. si la copie échoue aussi, une copie de secours qui met des zéros à la place des endroits
      illisibles donne un fichier qu'`open` juge abîmé, donc que `reset` accepte, ou qu'il ouvre si
      les zéros ne touchent rien qu'il lise. Des révocations peuvent manquer après la remise à zéro,
-     voire toutes (marque du fichier effacée, par exemple). Aucun outil de copie n'a été essayé ;
+     voire toutes : dans nos essais (zones du fichier mises à zéro), un journal abîmé laissé par un
+     processus tué ne rend le plus souvent aucune révocation, et un journal fermé proprement,
+     souvent aucune. Aucun outil de copie n'a été essayé ;
   3. en dernier recours, gardez l'ancien support et repartez d'un journal neuf : les révocations
      reçues sont oubliées (`docs/LIMITES.md` L-33), joignez un voisin avant d'écrire.
 
   Aucune de ces étapes ne garantit de récupérer le journal.
 - **Avertissement après une remise à zéro** : **à chaque démarrage**, lisez la trace avant de
   donner le journal au nœud, transmettez-la à l'opérateur (**joindre un voisin avant d'écrire**),
-  puis confirmez. Rien n'est interdit ensuite, mais une révocation non reprise est oubliée jusqu'au
-  rattrapage (`docs/LIMITES.md` L-33). Tant que la confirmation n'est pas faite, l'avertissement
-  revient : il peut être vu deux fois, il n'est pas perdu. Une seconde remise à zéro avant la
-  confirmation remplace l'avertissement par le sien ; les deux anciens fichiers restent.
+  puis confirmez. La remise à zéro n'ajoute aucune interdiction, mais les opérations `_mx` non
+  reprises sont oubliées jusqu'au rattrapage : révocations, enrôlements et droits, y compris ceux de
+  ce nœud. Deux cas :
+  - l'application donne au `registry` de `NodeBuilder` l'enrôlement et les droits du nœud : il écrit
+    aussitôt. Mais si elle y met aussi ceux d'une clé révoquée depuis, cette clé est de nouveau
+    acceptée jusqu'au rattrapage (`docs/LIMITES.md` L-33) ;
+  - sinon, et si la remise à zéro ne les a pas repris, chaque écriture hors `_mx` est refusée
+    (`WriteRejected`, `AccessDenied`) jusqu'à ce qu'un voisin les transmette. Ce voisin doit les
+    avoir dans son journal : il ne transmet pas ce que son application a seulement mis dans son
+    `registry`.
+
+  Tant que la confirmation n'est pas faite, l'avertissement revient : il peut être vu deux fois, il
+  n'est pas perdu. Une seconde remise à zéro avant la confirmation remplace l'avertissement par le
+  sien ; les deux anciens fichiers restent.
 
   ```rust,ignore
   let mut journal = RedbStore::open(path, theatre, node)?;

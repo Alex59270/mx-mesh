@@ -387,9 +387,19 @@ mod tests {
 
     const REGISTRY: usize = 50;
 
+    /// Retire le dossier `0` avec tout son contenu, test échoué compris.
+    struct Directory(PathBuf);
+
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            // Sans vérifier : paniquer pendant l'échec d'un test arrêterait le processus.
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// Journal de 100 opérations, dont `REGISTRY` de `_mx`, écrit en une seule validation, dans un
     /// dossier à soi, en mémoire là où `/dev/shm` existe.
-    fn journal(name: &str) -> PathBuf {
+    fn journal(name: &str) -> (Directory, PathBuf) {
         let memory = Path::new("/dev/shm");
         let root = if memory.is_dir() {
             memory.to_path_buf()
@@ -399,6 +409,7 @@ mod tests {
         let directory = root.join(format!("mx-fault-{name}-{}", std::process::id()));
         fs::create_dir_all(&directory).expect("dossier");
         let path = directory.join("journal.redb");
+        let directory = Directory(directory);
         let database = Database::create(&path).expect("redb");
         initialise(&database, "t1", NODE).expect("tables");
         let signer = Ed25519Signer::from_seed([1; 32]);
@@ -429,7 +440,7 @@ mod tests {
         }
         write.commit().expect("validation");
         drop(database);
-        path
+        (directory, path)
     }
 
     fn damage_the_schema(path: &Path) {
@@ -456,10 +467,6 @@ mod tests {
         let page = pages[pages.len() / 2] * 4096;
         image[page..page + 4096].fill(0);
         fs::write(path, image).expect("écriture");
-    }
-
-    fn remove(path: &Path) {
-        fs::remove_dir_all(path.parent().expect("dossier")).expect("retrait");
     }
 
     /// Fait tomber en panne chaque accès en lecture de la remise à zéro de `path`, tour à tour :
@@ -508,37 +515,34 @@ mod tests {
 
     #[test]
     fn a_read_error_during_a_reset_replaces_nothing() {
-        let path = journal("lecture");
+        let (_directory, path) = journal("lecture");
         damage_the_schema(&path);
         fail_every_read_of_a_reset(&path, REGISTRY, false);
-        remove(&path);
     }
 
     /// Les deux sens de la reprise s'arrêtent à la page abîmée, et une panne s'y ajoute.
     #[test]
     fn a_read_error_on_a_journal_with_a_damaged_page_replaces_nothing() {
-        let path = journal("page");
+        let (_directory, path) = journal("page");
         damage_the_schema(&path);
         damage_a_page(&path);
         let readable = salvage(&path, "t1", &Gate::new).expect("reprise").len();
         assert!((1..REGISTRY).contains(&readable), "{readable}");
         fail_every_read_of_a_reset(&path, readable, false);
-        remove(&path);
     }
 
     #[test]
     fn a_read_error_followed_by_panics_replaces_nothing() {
-        let path = journal("panique");
+        let (_directory, path) = journal("panique");
         damage_the_schema(&path);
         fail_every_read_of_a_reset(&path, REGISTRY, true);
-        remove(&path);
     }
 
     /// Une panne prise pour un dégât ferait dire abîmé un journal sain, ou d'un format inconnu.
     #[test]
     fn a_read_error_during_an_opening_is_an_access_error() {
         for damaged in [false, true] {
-            let path = journal(if damaged { "ouvre-abime" } else { "ouvre-sain" });
+            let (_directory, path) = journal(if damaged { "ouvre-abime" } else { "ouvre-sain" });
             if damaged {
                 damage_the_schema(&path);
             }
@@ -576,7 +580,6 @@ mod tests {
                 "abîmé {damaged}, {} cas sur {total} accès : {wrong:?}",
                 wrong.len()
             );
-            remove(&path);
         }
     }
 }

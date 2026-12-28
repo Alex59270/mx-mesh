@@ -30,7 +30,7 @@ enum Sweep {
 
 /// Dossier en mémoire et série complète là où `/dev/shm` existe, sinon dossier sur disque et
 /// échantillon.
-fn in_memory() -> (Scratch, Sweep) {
+fn scratch_and_sweep() -> (Scratch, Sweep) {
     let memory = Path::new("/dev/shm");
     if memory.is_dir() {
         (Scratch::under(memory), Sweep::Whole)
@@ -160,7 +160,7 @@ fn flipped(image: &[u8], at: usize, bit: u8) -> Vec<u8> {
 /// Les octets de l'en-tête de `redb`, où se choisit la validation lue : les bits `first` sur les
 /// 16 premiers, `after` sur les suivants.
 fn damage_the_header(killed: bool, count: u64, first: &[u8], after: &[u8]) {
-    let (scratch, sweep) = in_memory();
+    let (scratch, sweep) = scratch_and_sweep();
     let path = scratch.path();
     let (image, ops) = image(&path, killed, count);
     let mut tally = Tally::default();
@@ -184,7 +184,7 @@ fn damage_the_header(killed: bool, count: u64, first: &[u8], after: &[u8]) {
 
 /// Octets écrits des pages, pages entières à zéro et fichier tronqué.
 fn damage_the_pages(killed: bool) {
-    let (scratch, sweep) = in_memory();
+    let (scratch, sweep) = scratch_and_sweep();
     let path = scratch.path();
     let (image, ops) = image(&path, killed, 8);
     let mut tally = Tally::default();
@@ -288,7 +288,7 @@ fn a_killed_journal_opens_with_every_operation() {
 #[test]
 fn byte_16_of_a_larger_journal_can_be_reset() {
     for killed in [false, true] {
-        let (scratch, _) = in_memory();
+        let (scratch, _) = scratch_and_sweep();
         let path = scratch.path();
         let (image, ops) = image(&path, killed, 60);
         let mut tally = Tally::default();
@@ -317,7 +317,7 @@ fn byte_16_of_a_larger_journal_can_be_reset() {
 
 #[test]
 fn a_journal_cut_short_is_damaged_and_can_be_reset() {
-    let (scratch, sweep) = in_memory();
+    let (scratch, sweep) = scratch_and_sweep();
     let path = scratch.path();
     let (image, _) = image(&path, false, 8);
     // L'échantillon : les deux bords de chaque sorte d'erreur.
@@ -355,7 +355,7 @@ fn a_journal_cut_short_is_damaged_and_can_be_reset() {
 /// une ouverture avec contrôle dit le journal abîmé.
 #[test]
 fn an_identity_that_cannot_be_read_on_a_damaged_journal_can_be_reset() {
-    let (scratch, sweep) = in_memory();
+    let (scratch, sweep) = scratch_and_sweep();
     let path = scratch.path();
     let ops: Vec<_> = (1..=8).map(|number| mixed(2 * number)).collect();
     let mut store = open(&path);
@@ -491,7 +491,7 @@ fn sample_image(path: &Path, count: u64) -> (Vec<u8>, Vec<VerifiedOp>, Vec<usize
 /// Le bit 0 des octets écrits : la part `part` sur `parts`. L'échantillon s'arrête au premier
 /// dégât refusé, cherché à partir d'un endroit du fichier propre à la part.
 fn flip_written_bytes(count: u64, part: usize, parts: usize) {
-    let (scratch, sweep) = in_memory();
+    let (scratch, sweep) = scratch_and_sweep();
     let path = scratch.path();
     let (image, ops, written) = match sweep {
         Sweep::Whole => registry_image(&path, count),
@@ -519,7 +519,7 @@ fn flip_written_bytes(count: u64, part: usize, parts: usize) {
 /// Les octets dont le bit inversé fait lire, sans contrôle, l'identité d'un autre journal : chaque
 /// sorte doit être rencontrée, et chacun doit pouvoir être remis à zéro.
 fn reset_every_misread_identity(count: u64) {
-    let (scratch, sweep) = in_memory();
+    let (scratch, sweep) = scratch_and_sweep();
     let (path, copy) = (scratch.path(), scratch.path());
     let (image, ops, written) = registry_image(&path, count);
     let mut tally = Tally::default();
