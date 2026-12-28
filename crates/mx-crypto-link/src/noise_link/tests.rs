@@ -132,3 +132,14 @@ fn an_exhausted_link_resends_nothing() {
     a.poll(Millis(40_000)).unwrap();
     assert_eq!(a.inner.sent.len(), 1);
 }
+
+#[test]
+fn debug_names_the_link_and_shows_no_key() {
+    let shown = alloc::format!("{:?}", link(1, 2));
+    assert!(shown.starts_with("NoiseLink"), "{shown}");
+    assert!(
+        shown.contains("neighbor") && shown.contains("stats"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Handshake"), "{shown}");
+}
