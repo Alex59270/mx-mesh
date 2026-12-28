@@ -7,7 +7,7 @@ use std::rc::Rc;
 use mx_core::{
     EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, UnixMillis, VerifiedOp,
 };
-use mx_crypto::Ed25519Signer;
+use mx_crypto::{op_id, Ed25519Signer};
 use mx_engine::{
     encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, EngineError,
     Event, Ingestion, LinkId, Output, ParentsRequest,
@@ -16,8 +16,8 @@ use mx_ports::{EntityUpdate, Inserted, LocalWrite, Signer, Store, StoreError, Sy
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer, state_at,
-    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    enrolment_op, host, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer,
+    state_at, CountingStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -858,4 +858,35 @@ fn deferred_recalc_respects_budget_across_multiple_unstored_obs() {
     assert_eq!(second.actions, vec![Action::Retract(name(OBS2))]);
     assert_eq!(engine.awaiting_recalc(), 0);
     assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn an_enrolment_of_a_key_without_operations_leaves_no_recalculation_to_look_for() {
+    let store = CountingStore::default();
+    let reads = Rc::clone(&store.reads);
+    let mut engine = budgeted_with(store, Some(1));
+    let first = state_at(REFERENCE_SEED, REGISTER, BASE + 1, Vec::new(), set(b"a"));
+    receive(&mut engine, &first, REFERENCE_SEED);
+    let newcomer = signer([0x0e; 32]).public_key();
+    let enrolled = receive(&mut engine, &enrolment_op(&newcomer, BASE + 2), ADMIN_SEED);
+    assert!(matches!(
+        enrolled.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    reads.reset();
+    let next = state_at(
+        REFERENCE_SEED,
+        REGISTER,
+        BASE + 3,
+        vec![op_id(&first)],
+        set(b"b"),
+    );
+    let output = receive(&mut engine, &next, REFERENCE_SEED);
+    assert!(matches!(
+        output.ingestions.as_slice(),
+        [Ingestion::Inserted(_)]
+    ));
+
+    assert_eq!(reads.entity_ops.get(), 0);
 }

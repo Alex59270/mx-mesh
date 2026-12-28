@@ -30,8 +30,9 @@ pub(crate) fn mutated() -> impl Iterator<Item = &'static str> {
 }
 
 /// Crates hors du cœur connus du workspace.
-pub(crate) const NON_CORE: [&str; 10] = [
+pub(crate) const NON_CORE: [&str; 11] = [
     "matrix",
+    "mx-adapter-cot",
     "mx-adapter-hydris",
     "mx-fec",
     "mx-sim",
@@ -204,7 +205,7 @@ pub(crate) fn check(workspace: &Workspace, require_core: bool) -> Result<Vec<Str
         }
         for (finding, place) in calls::forbidden(krate, &member.root, &member.sources, core)? {
             let what = match finding {
-                Finding::Call => "appel hors de `mx-crypto` et du code de test",
+                Finding::Call => "appel hors de `mx-crypto`, `mx-store-redb` et du code de test",
                 Finding::PathAttribute => "`#[path]` hors du code de test",
                 Finding::IncludeMacro => "`include!` hors du code de test",
                 Finding::UncheckedTarget => "source de cible hors des fichiers contrôlés :",

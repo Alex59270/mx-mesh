@@ -31,7 +31,7 @@ fn ticks_f64(ticks: usize) -> f64 {
 fn recalc_once(config: &EngineConfig, workload: Workload) -> (f64, usize, usize) {
     let mut generator = scenario::Generator::new(workload);
     let mut node = scenario::node(*config, &generator);
-    scenario::admit_all(&mut node, &mut generator, scenario::verifs_per_tick(config));
+    scenario::admit_all(&mut node, &mut generator, scenario::bounds_verifs(config));
     let frames = generator.trigger_frames();
     let revocation = scenario::revoke_timed(&mut node, frames);
     assert_eq!(

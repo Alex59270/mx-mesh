@@ -38,8 +38,12 @@ que mx fait, ce qui est reporté.
   défaut si un intégrateur l'exige (D-157).
 - **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos et
   intégrité du `Store` local acceptés en v1 comme responsabilité de l'hôte (D-157, D-179, L-17 ;
-  CRC32/CRC64 contre la corruption matérielle seulement, sans re-vérification Ed25519 au démarrage
-  sur MCU ; un pair distant re-vérifie toujours à la réception).
+  un pair distant re-vérifie toujours à la réception). `mx-store-redb` détecte une ligne abîmée par
+  son CRC-32 et revérifie à l'ouverture les seules signatures `_mx` (D-217). Il vérifie aussi les
+  sommes de `redb` sur tout le fichier et refuse un journal abîmé sans le modifier ; ces sommes ne
+  sont pas cryptographiques. Restent non détectés
+  une fausse valeur hors `_mx` écrite avec une somme juste, une suppression et une ancienne copie du
+  fichier.
 
 ## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135, D-175)
 
@@ -128,8 +132,8 @@ que mx fait, ce qui est reporté.
   taille de trame bornée en T2–T3 ; **pré-T4 (D-129)** : indexation $O(\log N)$ dans
   `mx-ports::Store` (clôt L-15) ; **#289** : demandes et réponses `ParentsRequest` par
   `mx-sched`, file de réponses bornée par lien (capacité configurable, excédent écarté et
-  compté) et budget de trame par lien et par `Tick` (L-13) ; le plafond `max_verifs_per_tick`
-  par classe matérielle (D-131) est hors du périmètre de cette PR.
+  compté) et budget de trame par lien et par `Tick` (L-13) ; **#487** : seau de vérifications en
+  temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert.
 - **Reporté.** Néant pour L-13 : file bornée et budget livrés par #289.
 - **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289.
 
@@ -164,8 +168,8 @@ que mx fait, ce qui est reporté.
   vérifier la signature (L-10). Côté processus, un hook `PreToolUse` en échec ou un mot
   reconstruit par le shell échappe au filet brut de `guard-hook` (L-11, L-12).
 - **Parade retenue.** Dans ce dépôt, `xtask check-deps` interdit mécaniquement tout appel à
-  `assume_verified` hors `mx-crypto` et tests (D-025, D-035) ; côté GitHub, la protection de
-  branche et la porte `code-review` (D-122) doublent les hooks locaux.
+  `assume_verified` hors `mx-crypto`, `mx-store-redb` et tests (D-025, D-035, D-217) ; côté GitHub,
+  la protection de branche et la porte `code-review` (D-122) doublent les hooks locaux.
 - **Reporté.** Documenter la restriction dans `mx-core` rustdoc / réexaminer le scellement si
   `mx-core` est publié séparément sur crates.io (tranche 15).
 - **Statut.** Atténuée mécaniquement dans le dépôt ; vigilance maintenue pour usage externe.
@@ -200,7 +204,23 @@ que mx fait, ce qui est reporté.
 - **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
   la réception ; retrait après coup des accusés déjà comptés et `Action::Unsecured` livrés (#294).
 
-## M-14 : empêcher l'ouverture d'un lien chiffré, ou charger le nœud, sans clé (D-226, D-228)
+## M-14 : le serveur CoT voit les objets publiés (D-231)
+
+- **Menace.** Avec la publication activée, le serveur TAK, et tous ceux qui le lisent, reçoivent
+  la position de chaque objet CoT publié de l'espace, y compris ceux venus d'autres nœuds et
+  d'autres serveurs. L'origine d'un objet n'est pas authentifiée.
+- **Parade retenue.** La publication est désactivée par défaut et se règle par client. Le serveur
+  est authentifié par TLS avant tout envoi.
+- **Non traité.** Aucun filtre par objet ni par destinataire : activer la publication vers un
+  serveur, c'est lui confier les positions et repères de tout l'espace.
+- **Révocation.** L'hôte retire l'objet de la sortie à chaque `Action::Retract`
+  (`CotOutput::retract`) ; sans cet appel, il est renvoyé à chaque connexion. Le serveur garde
+  affiché jusqu'au `stale` ce qu'il a déjà reçu : mx n'envoie pas de suppression.
+- **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
+  #591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
+  aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+
+## M-15 : empêcher l'ouverture d'un lien chiffré, ou charger le nœud, sans clé (D-226, D-228)
 
 - **Menace.** Le premier message d'une poignée de main et une trame de données illisible ne
   prouvent rien : un tiers sans clé peut en émettre, pour empêcher un lien de s'ouvrir, faire

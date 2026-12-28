@@ -7,7 +7,7 @@ use mx_crypto::{compress, op_id};
 use mx_engine::{
     decode_frame, encode_compressed_frame, encode_envelope_frame, encode_parents_request_frame,
     encode_sync_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget, LinkId, Output,
-    ParentsRequest, VerifsPerTick, DEFAULT_CLOCK_JUMP_TOLERANCE,
+    ParentsRequest, DEFAULT_CLOCK_JUMP_TOLERANCE,
 };
 use mx_ports::{AllowAll, Frame, Reconciler, Signer};
 use mx_store_mem::MemStore;
@@ -16,8 +16,8 @@ use proptest::prelude::*;
 
 use crate::skewed_host::{SimEngine, SkewedHost};
 use crate::support::{
-    obs_at, open_link, open_link_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC,
-    REFERENCE_SEED,
+    obs_at, open_link, open_link_at, refilled_each_ms, registry_enrolling, sealed, signer,
+    state_at, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
@@ -125,7 +125,7 @@ fn awaiting_references() -> Armed {
 
 fn deferred_frames() -> Armed {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(1);
+        config.admission.verif_budget = refilled_each_ms(1);
     });
     let host = SkewedHost::starting_at(NOW.0);
     for offset in 0..4_u8 {

@@ -19,6 +19,7 @@ rust-version = "1.90"
 # n'est ajoutée ici que lorsqu'un crate s'en sert (Cargo signale les entrées inutilisées).
 # Le graphe autorisé est décrit dans docs/ARCHITECTURE.md §4.1.
 [workspace.dependencies]
+matrix = { path = "crates/matrix" }
 mx-core = { path = "crates/mx-core" }
 mx-ports = { path = "crates/mx-ports" }
 mx-crypto = { path = "crates/mx-crypto" }
@@ -31,6 +32,7 @@ mx-sync = { path = "crates/mx-sync" }
 mx-engine = { path = "crates/mx-engine" }
 mx-metrics = { path = "crates/mx-metrics" }
 mx-store-mem = { path = "crates/mx-store-mem" }
+mx-store-redb = { path = "crates/mx-store-redb" }
 mx-transport-sim = { path = "crates/mx-transport-sim" }
 mx-transport-udp = { path = "crates/mx-transport-udp" }
 thiserror = { version = "2", default-features = false }
@@ -44,12 +46,22 @@ aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zero
 hkdf = { version = "0.13", default-features = false }
 snow = { version = "0.10.3", default-features = false, features = ["use-aes-gcm", "use-curve25519", "use-sha2"] }
 zeroize = { version = "1", default-features = false }
+# XML des événements CoT, hors du cœur (D-063, D-213) : aucune option.
+quick-xml = { version = "0.43", default-features = false }
+# TLS du client CoT (D-213) : `ring` seul, aucune option par défaut.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Certificats des tests, créés à l'exécution : jamais une dépendance normale.
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 # Lecture des scénarios de `mx-sim` (D-016) et de la configuration de `matrix` (D-068) seulement,
 # jamais le format sur le fil.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 # Écriture de la trace d'observation de `mx-sim`, jamais le format sur le fil.
 serde_json = "1"
+# Journal persistant de `mx-store-redb` seulement. Ne pas descendre sous 4.6.0 : 4.2.0 a corrigé une
+# perte de transactions durables après deux arrêts brutaux, 4.6.0 une réparation qui pouvait ouvrir
+# vide une base abîmée. 5.0.1 est la version retenue ; son CHANGELOG n'ajoute rien sur ce point.
+redb = "5.0.1"
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
 # Oracle de test de `mx-sync` : jamais une dépendance normale (D-066).
@@ -86,6 +98,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Comme chez l'hôte : avec ses assertions de débogage, `redb` parcourt tout le fichier à
+# l'ouverture, et les dégâts qu'un profil optimisé rencontre à la lecture ne sont pas éprouvés.
+[profile.dev.package.redb]
+debug-assertions = false
+opt-level = 2
 
 # Crates qui calculent dans les tests. `mx-engine` reste à 0 : ses tests mettent des minutes à
 # compiler en optimisé, à payer pour chaque mutant. Les assertions de débogage restent actives.
