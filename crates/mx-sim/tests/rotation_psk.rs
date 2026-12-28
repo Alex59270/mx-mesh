@@ -134,7 +134,7 @@ psks!(XChaChaPskLink<Port>, |port, peers, opening| {
 type AesGcm = AeadPskLink<Port>;
 type XChaCha = XChaChaPskLink<Port>;
 
-fn node_id(seed: [u8; 32]) -> NodeId {
+fn id_of(seed: [u8; 32]) -> NodeId {
     NodeId(Ed25519Signer::from_seed(seed).public_key().0)
 }
 
@@ -182,7 +182,7 @@ struct Node<L> {
 
 /// Le lien neuf du nœud `side`, et ses tampons.
 fn link<L: Psks>(side: usize, opening: u8) -> (L, Rc<RefCell<Buffers>>) {
-    let (local, neighbor) = (node_id(SEEDS[side]), node_id(SEEDS[1 - side]));
+    let (local, neighbor) = (id_of(SEEDS[side]), id_of(SEEDS[1 - side]));
     let buffers = Rc::new(RefCell::new(Buffers::default()));
     let port = Port {
         buffers: Rc::clone(&buffers),
@@ -210,7 +210,7 @@ impl<L: Psks> Node<L> {
             engine,
             link,
             buffers,
-            neighbor: node_id(SEEDS[1 - side]),
+            neighbor: id_of(SEEDS[1 - side]),
             published: Vec::new(),
             used: Vec::new(),
             delivered: Vec::new(),
