@@ -8,7 +8,7 @@ use mx_core::{Priority, UnixMillis};
 use mx_ports::{Adapter, EntityUpdate, LocalWrite, Store, StoreError};
 
 use crate::reference::{expired, References};
-use crate::{CotObservation, EntityArea};
+use crate::{CotObservation, CotOutput, EntityArea};
 
 /// Avance maximale d'un `time` sur l'horloge de l'adaptateur : 10 minutes.
 const MAX_AHEAD_MS: u64 = 10 * 60 * 1000;
@@ -111,6 +111,7 @@ pub struct CotAdapter<C> {
     clock: C,
     references: References,
     input: CotInput,
+    output: CotOutput,
 }
 
 impl<C> core::fmt::Debug for CotAdapter<C> {
@@ -139,10 +140,12 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
         limits: CotLimits,
         store: &impl Store,
     ) -> Result<Self, StoreError> {
+        let output = CotOutput::new(area.clone(), limits.tracked_uids.get());
         let mut references = References::new(area, limits.tracked_uids.get());
         let now = clock();
         let refusals = Refusals {
-            too_many_uids: references.reload(store, now)?,
+            too_many_uids: references
+                .reload(store, now, |entity, done| output.apply(entity, done))?,
             ..Refusals::default()
         };
         let inbox = Inbox {
@@ -154,12 +157,19 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
             clock,
             references,
             input: CotInput(Arc::new(Mutex::new(inbox))),
+            output,
         })
     }
 
     #[must_use]
     pub fn input(&self) -> CotInput {
         self.input.clone()
+    }
+
+    /// Sortie vers TAK, à donner à `CotClientConfig::with_publication`.
+    #[must_use]
+    pub fn output(&self) -> CotOutput {
+        self.output.clone()
     }
 
     /// L'écriture que donne `observation` à `now`, ou le compteur de son refus.
@@ -225,16 +235,18 @@ impl<C: Fn() -> UnixMillis> Adapter for CotAdapter<C> {
     }
 
     fn publish(&mut self, update: EntityUpdate) {
-        // Une entité laissée de côté faute de place n'est comptée qu'à son prochain événement.
+        // Dans `Refusals`, une entité laissée de côté faute de place n'est comptée qu'à son
+        // prochain événement ; la sortie la compte tout de suite.
         let now = (self.clock)();
-        self.references.follow(&update.entity, &update.value, now);
+        let done = self.references.follow(&update.entity, &update.value, now);
+        self.output.apply(&update.entity, done);
     }
 }
 
-fn too_far_ahead(time: UnixMillis, now: UnixMillis) -> bool {
+pub(crate) fn too_far_ahead(time: UnixMillis, now: UnixMillis) -> bool {
     time.0 > now.0.saturating_add(MAX_AHEAD_MS)
 }
 
-fn count(counter: &mut u64) {
+pub(crate) fn count(counter: &mut u64) {
     *counter = counter.saturating_add(1);
 }

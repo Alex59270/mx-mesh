@@ -6,7 +6,11 @@ mod pki;
 
 use std::time::Duration;
 
-use mx_adapter_cot::{ClientIdentity, ConfigError, ConnectionId, CotClientConfig};
+use mx_adapter_cot::{
+    ClientIdentity, ConfigError, ConnectionId, CotAdapter, CotClientConfig, CotLimits, EntityArea,
+};
+use mx_core::UnixMillis;
+use mx_store_mem::MemStore;
 use pki::{pem, Authority, SERVER_NAME};
 
 fn config(
@@ -227,6 +231,22 @@ fn an_invalid_presentation_name_is_refused_with_its_own_error() {
     }
 }
 
+#[test]
+fn a_publication_without_a_presentation_is_a_configuration_error() {
+    let authorities = Authority::new().cert_pem();
+    let build = || config("tak.test:8089", SERVER_NAME, &authorities, None).expect("base");
+    let area = EntityArea::new("t1", "c42").expect("espace");
+    let clock = || UnixMillis(0);
+    let adapter =
+        CotAdapter::new(area, clock, CotLimits::default(), &MemStore::new()).expect("adaptateur");
+    assert_eq!(
+        build().with_publication(adapter.output()).err(),
+        Some(ConfigError::PublicationWithoutPresentation)
+    );
+    let presented = build().with_presentation("mx-1").expect("nom");
+    assert!(presented.with_publication(adapter.output()).is_ok());
+}
+
 /// Une fonction publique de plus pourrait mener au TCP en clair : elle s'ajoute ici après
 /// examen. Les implémentations de traits ne sont pas vues.
 #[test]
@@ -255,6 +275,7 @@ fn only_the_expected_functions_of_the_client_are_public() {
             "stop",
             "status",
             "new",
+            "with_publication",
             "with_silence_limit",
             "with_presentation"
         ]

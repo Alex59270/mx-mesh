@@ -560,8 +560,75 @@ fn is_known_reference(reference: &BytesRef<'_>) -> bool {
     }
 }
 
+/// L'événement CoT de `observation`, `None` si l'UID ou le type porte un caractère que XML
+/// interdit. `start` reprend `time`, `how` vaut `h-g-i-g-o` et l'UID sert de `callsign` ; la
+/// connexion n'est pas écrite. Une date après 9999 est écrite comme sa dernière milliseconde.
+pub(crate) fn write(observation: &CotObservation) -> Option<String> {
+    let uid = attribute(observation.uid.as_str())?;
+    let cot_type = attribute(observation.cot_type.as_str())?;
+    let time = date_time(observation.time.0);
+    let stale = date_time(observation.stale.0);
+    let lat = fixed(i64::from(observation.lat.e7()), 7);
+    let lon = fixed(i64::from(observation.lon.e7()), 7);
+    let hae = centimetres(observation.hae.map(|hae| i64::from(hae.cm())));
+    let ce = centimetres(observation.ce.map(|ce| i64::from(ce.cm())));
+    let le = centimetres(observation.le.map(|le| i64::from(le.cm())));
+    Some(format!(
+        "<event version=\"2.0\" uid=\"{uid}\" type=\"{cot_type}\" time=\"{time}\" \
+         start=\"{time}\" stale=\"{stale}\" how=\"h-g-i-g-o\">\
+         <point lat=\"{lat}\" lon=\"{lon}\" hae=\"{hae}\" ce=\"{ce}\" le=\"{le}\"/>\
+         <detail><contact callsign=\"{uid}\"/></detail></event>"
+    ))
+}
+
+/// `text` pour une valeur d'attribut entre guillemets. La tabulation et les fins de ligne
+/// s'écrivent en référence : telles quelles, elles seraient relues comme des blancs.
+fn attribute(text: &str) -> Option<String> {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\t' => escaped.push_str("&#9;"),
+            '\n' => escaped.push_str("&#10;"),
+            '\r' => escaped.push_str("&#13;"),
+            c if is_xml_char(c) => escaped.push(c),
+            _ => return None,
+        }
+    }
+    Some(escaped)
+}
+
+/// `value` ×10^-`decimals` en décimal, sans flottant.
+fn fixed(value: i64, decimals: u32) -> String {
+    let sign = if value < 0 { "-" } else { "" };
+    let scale = 10_u64.saturating_pow(decimals);
+    let magnitude = value.unsigned_abs();
+    let whole = magnitude.checked_div(scale).unwrap_or_default();
+    let fraction = magnitude.checked_rem(scale).unwrap_or_default();
+    let width = usize::try_from(decimals).unwrap_or_default();
+    format!("{sign}{whole}.{fraction:0width$}")
+}
+
+/// Une valeur en mètres, ou [`UNKNOWN`] si elle est absente. La valeur égale à [`UNKNOWN`]
+/// s'écrit un millimètre en dessous, qui s'arrondit à elle à la lecture : écrite telle quelle,
+/// elle serait relue comme absente.
+fn centimetres(value: Option<i64>) -> String {
+    match value {
+        None => format!("{UNKNOWN}.0"),
+        Some(cm) if u64::try_from(cm) == Ok(UNKNOWN.saturating_mul(100)) => {
+            format!("{}.999", UNKNOWN.saturating_sub(1))
+        }
+        Some(cm) => fixed(cm, 2),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -586,6 +653,123 @@ mod tests {
         }
         for millis in [253_402_300_800_000, u64::MAX] {
             assert_eq!(date_time(millis), "9999-12-31T23:59:59.999Z");
+        }
+    }
+
+    fn observation() -> CotObservation {
+        CotObservation {
+            uid: Uid::new("ANDROID-1").expect("UID"),
+            connection: ConnectionId::new("tak").expect("connexion"),
+            cot_type: CotType::new("a-f-G-U-C").expect("type"),
+            time: UnixMillis(1_700_000_000_123),
+            stale: UnixMillis(1_700_000_060_123),
+            lat: Latitude::from_e7(488_566_000).expect("latitude"),
+            lon: Longitude::from_e7(-5).expect("longitude"),
+            hae: Some(Altitude::from_cm(-5)),
+            ce: Some(Precision::from_cm(1_250)),
+            le: None,
+        }
+    }
+
+    /// L'événement écrit, relu comme le ferait un client : hors connexion, la même observation.
+    fn read_back(event: &str) -> CotObservation {
+        let connection = ConnectionId::new("tak").expect("connexion");
+        match crate::CotStream::new(connection)
+            .push(event.as_bytes())
+            .as_slice()
+        {
+            [Ok(observation)] => observation.clone(),
+            read => panic!("{read:?} : {event}"),
+        }
+    }
+
+    #[test]
+    fn an_event_carries_the_original_times_the_position_and_the_uid_as_name() {
+        assert_eq!(
+            write(&observation()).as_deref(),
+            Some(
+                "<event version=\"2.0\" uid=\"ANDROID-1\" type=\"a-f-G-U-C\" \
+                 time=\"2023-11-14T22:13:20.123Z\" start=\"2023-11-14T22:13:20.123Z\" \
+                 stale=\"2023-11-14T22:14:20.123Z\" how=\"h-g-i-g-o\">\
+                 <point lat=\"48.8566000\" lon=\"-0.0000005\" hae=\"-0.05\" ce=\"12.50\" \
+                 le=\"9999999.0\"/><detail><contact callsign=\"ANDROID-1\"/></detail></event>"
+            )
+        );
+    }
+
+    /// 999 999 900 cm s'écrirait comme « inconnu » : écrit autrement, il est relu exact.
+    #[test]
+    fn a_value_equal_to_the_unknown_marker_is_read_back_as_itself() {
+        let mut observation = observation();
+        observation.hae = Some(Altitude::from_cm(999_999_900));
+        observation.ce = Some(Precision::from_cm(999_999_900));
+        observation.le = Some(Precision::from_cm(999_999_900));
+        let event = write(&observation).expect("événement");
+        assert_eq!(read_back(&event), observation);
+    }
+
+    #[test]
+    fn markup_and_blank_characters_of_the_uid_and_type_are_read_back() {
+        let mut observation = observation();
+        observation.uid = Uid::new("a<b>&\"'\tc\nd\re").expect("UID");
+        observation.cot_type = CotType::new("a-<&\">\t").expect("type");
+        let event = write(&observation).expect("événement");
+        assert!(!event.contains(['\t', '\n', '\r']), "{event:?}");
+        assert_eq!(read_back(&event), observation);
+    }
+
+    #[test]
+    fn a_character_that_xml_forbids_gives_no_event() {
+        for forbidden in ["\0", "\u{1}", "\u{1f}", "\u{fffe}", "\u{ffff}"] {
+            let mut uid = observation();
+            uid.uid = Uid::new(forbidden).expect("UID");
+            assert_eq!(write(&uid), None, "{forbidden:?}");
+            let mut cot_type = observation();
+            cot_type.cot_type = CotType::new(forbidden).expect("type");
+            assert_eq!(write(&cot_type), None, "{forbidden:?}");
+        }
+    }
+
+    /// Les textes les plus longs, de caractères qui s'écrivent le plus long.
+    #[test]
+    fn the_longest_event_stays_far_under_the_limit_of_an_event() {
+        let mut observation = observation();
+        observation.uid = Uid::new(&"\"".repeat(64)).expect("UID");
+        observation.cot_type = CotType::new(&"\"".repeat(32)).expect("type");
+        let event = write(&observation).expect("événement");
+        assert!(event.len() < MAX_EVENT_LEN / 8, "{}", event.len());
+    }
+
+    fn extreme<T>(low: T, high: T, any: impl Strategy<Value = T>) -> impl Strategy<Value = T>
+    where
+        T: Clone + core::fmt::Debug + 'static,
+    {
+        prop_oneof![Just(low), Just(high), any]
+    }
+
+    proptest! {
+        #[test]
+        fn any_writable_observation_is_read_back(
+            uid in "[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\u{fffe}\u{ffff}]{1,16}",
+            time in extreme(0, 253_402_300_799_999, 0..=253_402_300_799_999_u64),
+            stale in extreme(0, 253_402_300_799_999, 0..=253_402_300_799_999_u64),
+            lat in extreme(-MAX_LATITUDE_E7, MAX_LATITUDE_E7, -MAX_LATITUDE_E7..=MAX_LATITUDE_E7),
+            lon in extreme(-MAX_LONGITUDE_E7, MAX_LONGITUDE_E7, -MAX_LONGITUDE_E7..=MAX_LONGITUDE_E7),
+            hae in proptest::option::of(extreme(i32::MIN, i32::MAX, any::<i32>())),
+            ce in proptest::option::of(extreme(0, u32::MAX, any::<u32>())),
+            le in proptest::option::of(extreme(999_999_899, 999_999_901, any::<u32>())),
+        ) {
+            prop_assume!(uid.len() <= 64);
+            let mut observation = observation();
+            observation.uid = Uid::new(&uid).expect("UID");
+            observation.time = UnixMillis(time);
+            observation.stale = UnixMillis(stale);
+            observation.lat = Latitude::from_e7(lat).expect("latitude");
+            observation.lon = Longitude::from_e7(lon).expect("longitude");
+            observation.hae = hae.map(Altitude::from_cm);
+            observation.ce = ce.map(Precision::from_cm);
+            observation.le = le.map(Precision::from_cm);
+            prop_assert_eq!(read_back(&write(&observation).expect("événement")), observation);
         }
     }
 

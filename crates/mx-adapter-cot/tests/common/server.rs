@@ -100,7 +100,7 @@ impl Server {
 
 pub(crate) struct Session {
     pub(crate) tls: ServerConnection,
-    socket: TcpStream,
+    pub(crate) socket: TcpStream,
 }
 
 impl Session {

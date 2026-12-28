@@ -1,6 +1,6 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use mx_core::{NodeId, OpId, PublicKey, UnixMillis};
+use mx_core::{EntityName, NodeId, OpId, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, HostTime,
@@ -83,6 +83,42 @@ pub enum Notice {
     RevocationIneffective(PublicKey),
 }
 
+/// Avis pas encore rendus à l'hôte.
+#[derive(Debug, Default)]
+struct Notices {
+    /// Dans l'ordre d'arrivée ; `None` à la place d'un `Retract` devenu caduc.
+    held: Vec<Option<Notice>>,
+    /// Places dans `held` des `Retract` de chaque entité.
+    retracts: HashMap<EntityName, Vec<usize>>,
+}
+
+impl Notices {
+    fn push(&mut self, notice: Notice) {
+        if let Notice::Action(Action::Retract(entity)) = &notice {
+            let places = self.retracts.entry(entity.clone()).or_default();
+            places.push(self.held.len());
+        }
+        self.held.push(Some(notice));
+    }
+
+    /// `entity` a de nouveau une valeur : ses `Retract` en attente sont caducs. Rend le nombre
+    /// d'avis examinés : ces `Retract` seulement, quel que soit le nombre d'avis en attente.
+    fn published(&mut self, entity: &EntityName) -> usize {
+        let places = self.retracts.remove(entity).unwrap_or_default();
+        for &at in &places {
+            if let Some(slot) = self.held.get_mut(at) {
+                *slot = None;
+            }
+        }
+        places.len()
+    }
+
+    fn take(&mut self) -> Vec<Notice> {
+        let taken = core::mem::take(self);
+        taken.held.into_iter().flatten().collect()
+    }
+}
+
 /// Voisin déclaré et les trames reçues de lui que le moteur n'a pas encore.
 #[derive(Debug)]
 struct Neighbor {
@@ -116,7 +152,7 @@ pub struct Node<A, T, S = MemStore> {
     /// Heure murale du dernier appel daté.
     last: Option<UnixMillis>,
     stopped: Option<Stop>,
-    notices: Vec<Notice>,
+    notices: Notices,
 }
 
 fn storage_failure(error: &EngineError) -> Option<&StoreError> {
@@ -165,6 +201,10 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                 waiting: false,
             })
             .collect();
+        let mut held = Notices::default();
+        for notice in notices {
+            held.push(notice);
+        }
         Self {
             engine,
             adapter,
@@ -176,7 +216,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             queue_bytes: frame_bytes.saturating_mul(QUEUE_FRAMES),
             last: None,
             stopped: None,
-            notices,
+            notices: held,
         }
     }
 
@@ -202,6 +242,11 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal est rendu une fois, en
     /// tête, par le premier `step` réussi, par [`shutdown`](Self::shutdown) s'il est appelé avant
     /// tout `step`, ou dans [`NodeError::Storage`] si le stockage échoue avant.
+    ///
+    /// Un [`Action::Retract`] n'est rendu que si l'entité est encore sans valeur quand l'avis est
+    /// remis à l'hôte : une publication du même nom, dans ce pas ou depuis un pas en erreur dont
+    /// les avis sont gardés, le rend caduc et il n'est pas rendu. Il en va de même pour
+    /// [`shutdown`](Self::shutdown) et pour les avis de [`NodeError::Storage`].
     ///
     /// Rend ce que ni l'un ni l'autre ne peut porter. `Ok` ne dit pas que les trames sont
     /// arrivées, ni que les écritures sont faites : voir [`Notice`]. Une opération reçue que le
@@ -253,7 +298,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         self.serve(&mut served, now)?;
         self.backlog =
             writes == WRITES_PER_STEP || reads == READS_PER_STEP || self.ready().is_some();
-        Ok(core::mem::take(&mut self.notices))
+        Ok(self.notices.take())
     }
 
     /// Arrête le nœud : fait les écritures que l'adaptateur a en attente, jusqu'à ce que
@@ -278,7 +323,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             self.local_write(write, now)?;
         }
         self.stopped = Some(Stop::Shutdown);
-        Ok(core::mem::take(&mut self.notices))
+        Ok(self.notices.take())
     }
 
     /// L'hôte confirme le temps Unix de `now`, après une correction NTP ou GPS
@@ -338,7 +383,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         self.stopped = Some(Stop::Storage(error.clone()));
         NodeError::Storage {
             error,
-            notices: core::mem::take(&mut self.notices),
+            notices: self.notices.take(),
         }
     }
 
@@ -518,7 +563,10 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                         self.notices.push(Notice::SendFailed { to, error });
                     }
                 }
-                Action::Publish(update) => self.adapter.publish(update),
+                Action::Publish(update) => {
+                    self.notices.published(&update.entity);
+                    self.adapter.publish(update);
+                }
                 other => self.notices.push(Notice::Action(other)),
             }
         }
@@ -528,6 +576,28 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publications_examine_no_more_notices_than_the_retractions_they_cancel() {
+        let name =
+            |n: usize| -> EntityName { format!("/t1/c42/obs/track/{n}").parse().expect("nom") };
+        let other = Notice::UnknownPeer(NodeId([9; 32]));
+        let mut notices = Notices::default();
+        for n in 0..1_000 {
+            notices.push(other.clone());
+            notices.push(Notice::Action(Action::Retract(name(n))));
+        }
+        // Deux retraits du même nom, puis des publications sans retrait et les mêmes reprises.
+        notices.push(Notice::Action(Action::Retract(name(0))));
+        let examined: usize = (0..2_000)
+            .chain(0..2_000)
+            .map(|n| notices.published(&name(n)))
+            .sum();
+        assert_eq!(examined, 1_001);
+        assert_eq!(notices.take(), vec![other; 1_000]);
+        assert_eq!(notices.published(&name(0)), 0, "rien ne reste après remise");
+        assert_eq!(notices.take(), []);
+    }
 
     #[test]
     fn a_storage_failure_is_recognised_in_both_its_forms() {

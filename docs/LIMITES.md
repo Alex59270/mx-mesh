@@ -863,6 +863,32 @@ de joindre un voisin. **Statut (2026-12-27) : acceptée**, à livrer avec la tra
 
 ---
 
+## Publication vers TAK : doublons et position plus ancienne (D-231, #183)
+
+**Constat.** La mémoire contre les boucles est par client, par connexion, bornée et non gardée.
+Le même UID au même `time` peut atteindre un serveur plusieurs fois : après un redémarrage, une
+reconnexion, une coupure du réseau mx, quand deux nœuds publient vers lui, ou quand la mémoire
+déborde. L'événement émis ne porte ni indicatif ni détails de la source.
+
+**Conséquence.** Jamais de boucle sans fin, mais un doublon peut remplacer sur la carte
+l'indicatif et les détails par l'UID, jusqu'à l'événement suivant de la source. Un nœud resté
+coupé peut envoyer une position plus ancienne que celle du serveur. mx n'envoie pas de
+suppression : un objet retiré de mx reste affiché jusqu'à son `stale` sur le serveur qui l'a reçu.
+L'hôte doit le retirer de la sortie (`CotOutput::retract`) pour qu'il ne soit plus envoyé. Deux
+serveurs fédérés hors de mx donnent les mêmes effets. Effet sur un ATAK réel inconnu.
+
+**Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
+#591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
+aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+
+**Pistes.** Transporter l'indicatif dans le contenu (décision et format à part) ; garder la
+mémoire sur disque (une écriture par envoi).
+
+**Statut.** Connue (D-231), acceptée (utilisateur, 2026-12-27) ; le redémarrage après une
+révocation est suivi par #591.
+
+---
+
 ## Ce qui résiste
 
 - Pas d'attaque Sybil : il faut un enrôlement signé par l'ancre.
