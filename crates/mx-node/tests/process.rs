@@ -190,6 +190,7 @@ fn two_processes_and_two_fake_servers_exchange_both_ways() {
     let said = exchange(&files, &taks);
     assert!(!said.contains("pas de section [tak]"), "{said}");
     assert!(said.contains("mx-node : serveur TAK : connecté ; reçus "), "{said}");
+    assert!(said.contains(" : reçu il y a "), "{said}");
 }
 
 /// Ni les graines, ni la clé partagée, ni la clé d'un client TAK ne sortent : en hexadécimal, en

@@ -8,9 +8,8 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
 
 - **mx ne transmet ni alerte, ni évacuation, ni dessin, ni itinéraire. Ne pas compter sur lui pour
   l'urgence.** Seuls passent les objets CoT de position.
-- **Aucune ligne d'état.** `mx-node` ne dit pas encore si le voisin ou le serveur TAK répondent, ni
-  ce qui est refusé : une mauvaise clé, un voisin absent, un serveur injoignable ou une horloge
-  fausse ne se voient pas.
+- **L'état ne dit pas tout.** Ce qu'un voisin refuse d'une écriture d'ici n'est pas connu ici
+  (#607), et à deux nœuds une heure fausse peut ne donner aucune alerte (voir « Heure »).
 - **Heure.** Lancer le nœud seulement une fois l'heure synchronisée. À deux nœuds, une heure fausse
   peut ne donner aucune alerte : comparer `date -u` sur les deux machines. Redémarrer ne suffit que
   pour une heure qui était en retard. Après une avance de plus de 10 minutes, attendre que l'heure
@@ -40,8 +39,8 @@ target/release/mx-node run a/node.toml    # reste au premier plan
 
 Un chemin qui commence par `~` n'est pas développé dans la configuration. Tout est écrit sur la
 sortie d'erreur : « nœud lancé » donne la clé publique et la taille de trame ; sans section `[tak]`,
-le nœud le dit et tourne avec son seul voisin ; une trame que le système refuse d'envoyer et une
-erreur du moteur sont dites au plus une fois par 10 s.
+le nœud le dit et tourne avec son seul voisin ; puis les lignes d'état et les avis du nœud (« Lire
+l'état »).
 
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
 Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Un second
@@ -52,6 +51,51 @@ cours de route (le nœud s'arrête et dit quoi faire).
 
 **Au redémarrage**, le nœud retrouve son journal. Si un autre programme a remis le journal à zéro,
 une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire.
+
+## Lire l'état
+
+Toutes les 10 s, et dès que l'état change (voisin entendu ou silencieux, connexion au serveur) :
+
+```text
+mx-node : voisin 4f1f2233 : reçu il y a 3 s
+mx-node : serveur TAK : connecté ; reçus 12, publiés 4
+```
+
+Le voisin est désigné par les 8 premiers chiffres de sa clé publique. Les compteurs partent de
+zéro à chaque lancement, et ne disent rien de ce que le
+voisin ou le serveur ont reçu.
+
+**Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
+« silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. Les
+compteurs du lien ne figurent que non nuls : mal formées, autre pair, clé inconnue (`key_id`
+différent), ancienne époque, rejouées, sceau faux (clé partagée ou `link.neighbor` différents),
+autre source (datagramme d'une autre adresse que `link.remote`), envois perdus, erreurs de
+réception.
+
+- **Voisin absent** ou injoignable : « silencieux », sans « sceau faux » ni « clé inconnue » neufs.
+  Vérifier qu'il tourne, `link.listen`, `link.remote` et le pare-feu.
+- **Mauvaise clé** : « silencieux » et « sceau faux » (ou « clé inconnue ») en hausse, puis
+  « le voisin émet : comparer link.key, key_id et link.neighbor des deux nœuds ».
+
+**Serveur TAK** (avec une section `[tak]`). État : « connexion », « négociation TLS », « connecté »,
+« attente » entre deux essais. Hors de « connecté », « dernière fin » dit pourquoi l'essai ou la
+connexion précédente a pris fin ; `check` ne le voit pas, puisqu'il ne connecte rien. Un serveur
+calme est coupé au bout de 5 minutes de silence puis repris : ce n'est pas une panne. « refusés »
+compte ce que le nœud n'a pas pris du serveur, « non publiés » ce qu'il ne lui envoie pas, par
+motif ; « service TAK » (messages `t-x-…`), « pas plus récents » et « venus de ce serveur » sont
+ordinaires. La ligne « refus d'objets neufs » dit que la borne de 1 024 objets est atteinte (Limites).
+
+**Avis du nœud.** Au plus une ligne par cause toutes les 10 s, avec le nombre de fois :
+
+| Ligne | Que faire |
+|---|---|
+| « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
+| « horloge suspecte » | corriger l'heure (« Heure ») |
+| « révocation sans effet » | la faire signer par assez de clés d'administration |
+| « opération de registre ignorée » | la clé visée est devenue clé d'administration |
+| « trame d'un émetteur non déclaré » | un autre que le voisin émet vers ce nœud |
+| « trame non envoyée » | vérifier `link.remote` et le réseau |
+| « erreur du moteur » | le nœud continue ; garder la ligne |
 
 **Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
@@ -292,8 +336,8 @@ Autres limites du mode à clé partagée :
 - après un redémarrage du récepteur, une ancienne trame peut être acceptée une seconde fois ;
 - les copies de la clé faites par `mx-node` ne sont pas effacées de la mémoire ;
 - l'adresse source d'un datagramme n'est pas authentifiée ; le sceau, lui, l'est ;
-- **une mauvaise clé est silencieuse** : rien n'arrive, et seul le compteur `unauthenticated` du
-  lien monte.
+- **une mauvaise clé ne donne aucune erreur** : rien n'arrive, et seules les lignes d'état le
+  montrent (« sceau faux »).
 
 ## Limites du journal
 
