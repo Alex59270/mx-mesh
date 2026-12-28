@@ -27,6 +27,8 @@ const LINK: LinkId = LinkId(0);
 const SEEDS: [[u8; 32]; 2] = [[0x0a; 32], [0x0b; 32]];
 /// Temps simulé d'un tour.
 const STEP: u64 = 100;
+/// Appels de `poll_recv` par tour.
+const READS_PER_TURN: usize = 32;
 /// Charge utile d'un datagramme UDP qui passe sans fragmentation.
 const INNER_BUDGET: usize = 1_232;
 
@@ -200,13 +202,19 @@ impl Node {
         }
     }
 
+    fn relay_events(&mut self, now: u64) -> AppResult<()> {
+        while let Some(event) = self.link.poll_event() {
+            self.relay(event, now)?;
+        }
+        Ok(())
+    }
+
     /// Lire, sonder, rendre le crédit.
     fn turn(&mut self, now: u64) -> AppResult<()> {
         self.now = now;
-        for _ in 0..10_000 {
-            if let Some(event) = self.link.poll_event() {
-                self.relay(event, now)?;
-            } else if let Some((peer, frame)) = self.link.poll_recv() {
+        for _ in 0..READS_PER_TURN {
+            self.relay_events(now)?;
+            if let Some((peer, frame)) = self.link.poll_recv() {
                 self.handle(Event::FrameReceived {
                     from: LINK,
                     peer,
@@ -219,6 +227,7 @@ impl Node {
                 break;
             }
         }
+        self.relay_events(now)?;
         self.link.poll(Millis(now))?;
         self.handle(Event::Tick { now: host(now) })?;
         let bytes = self.link.release(Millis(now));
@@ -590,9 +599,12 @@ fn a_cut_after_a_replacement_left_uncounted_blocks_the_link() -> AppResult<()> {
 /// Un lien saturé, et une trame illisible toutes les 5 s chez l'émetteur, qui rouvre quand la
 /// règle du doute le permet.
 ///
-/// Ce que le lien interne peut avoir en attente : ce que le moteur avait en vol au remplacement,
-/// au plus quatre trames du budget, puis autant après le `LinkUp`. Les premières ne lui sont plus
-/// rendues : rien ne s'ajoute d'un remplacement à l'autre.
+/// Ce que le lien interne peut avoir en attente en trames mx : ce que le moteur avait en vol au
+/// remplacement, au plus quatre trames du budget, puis autant après le `LinkUp`. Les premières ne
+/// lui sont plus rendues : rien ne s'ajoute d'un remplacement à l'autre. Les messages de poignée
+/// de main, hors crédit, s'y ajoutent : la borne vérifiée ici vaut pour ces réglages seulement. À
+/// environ 480 bit/s sur un lien de 255 o, un essai a relevé 2 101 o, pour deux crédits de
+/// 2 040 o.
 #[test]
 fn relayed_replacements_do_not_pile_up_bytes_in_a_saturated_link() -> AppResult<()> {
     let config = EngineConfig::class_0();

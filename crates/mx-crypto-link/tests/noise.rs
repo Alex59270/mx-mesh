@@ -6,7 +6,10 @@ mod common;
 mod harness;
 
 use common::Pipe;
-use harness::{garbage, id, identity, smaller, Draws, Net, Side, MESSAGE_1_LEN, MESSAGE_LEN, STEP};
+use harness::{
+    garbage, id, identity, smaller, Draws, Net, Side, MESSAGE_1_LEN, MESSAGE_LEN, READS_PER_TURN,
+    STEP,
+};
 use mx_core::Millis;
 use mx_crypto_link::{
     BudgetTooSmall, DelayMillis, HandshakeTiming, LinkBudget, LinkEvent, NoiseLink, ReleasedBytes,
@@ -214,7 +217,7 @@ fn losses_and_disorder_keep_the_other_frames_and_a_replay_is_dropped() {
     let sealed: Vec<Vec<u8>> = (0..130u8).map(|n| net.sealed(1, &[n])).collect();
     // La plus récente d'abord, puis le reste à l'envers : les deux plus anciennes sortent de la
     // fenêtre, la 2 est à 127 derrière.
-    for bytes in sealed.iter().rev().step_by(1) {
+    for bytes in sealed.iter().rev() {
         net.receive(0, bytes);
     }
     let read: Vec<u8> = net.sides[0].frames.iter().map(|frame| frame[0]).collect();
@@ -739,4 +742,55 @@ proptest! {
             prop_assert_eq!(read.len(), total);
         }
     }
+}
+
+#[test]
+fn every_request_answered_is_counted_those_of_a_normal_opening_included() {
+    let mut net = Net::new();
+    net.run(20);
+    // Les deux ont demandé à la fois : seul le plus grand a répondu.
+    let answered = |net: &Net, side: usize| net.sides[side].link.stats().answered_requests;
+    let (small, large) = (smaller(), 1 - smaller());
+    assert_eq!((answered(&net, small), answered(&net, large)), (0, 1));
+    for side in &mut net.sides {
+        side.wire.clear();
+    }
+    let mut other = Net::new();
+    other.sides[small].link.poll(Millis(0)).unwrap();
+    let request = other.take(small).remove(0);
+    for count in 2..=4 {
+        net.receive(large, &request);
+        let sent = net.take(large);
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0][0], sent[0].len()), (2, MESSAGE_LEN));
+        assert_eq!(answered(&net, large), count);
+    }
+    // Une demande de mauvaise taille et une réponse non attendue ne sont pas répondues.
+    net.receive(large, &request[..MESSAGE_1_LEN - 1]);
+    let mut unexpected = [0; MESSAGE_LEN];
+    unexpected[0] = 2;
+    net.receive(large, &unexpected);
+    assert_eq!(net.take(large), Vec::<Vec<u8>>::new());
+    assert_eq!(answered(&net, large), 4);
+}
+
+/// Chaque demande arrête son appel de `poll_recv` avec `more_to_read` vrai : sans borne, l'hôte
+/// ne sortirait de sa lecture qu'une fois l'afflux fini.
+#[test]
+fn a_turn_ends_while_frames_still_wait_and_the_link_is_still_polled() {
+    let mut net = Net::opened();
+    let large = 1 - smaller();
+    let mut other = Net::new();
+    other.sides[smaller()].link.poll(Millis(0)).unwrap();
+    let request = other.take(smaller()).remove(0);
+    for _ in 0..100 {
+        net.deliver(large, &request);
+    }
+    net.turn(|_, _| false);
+    let waiting = net.sides[large].pipe.0.borrow().incoming.len();
+    assert_eq!(waiting, 100 - READS_PER_TURN);
+    assert!(net.sides[large].link.more_to_read());
+    // Et celle de l'ouverture.
+    let answered = net.sides[large].link.stats().answered_requests;
+    assert_eq!(answered, 1 + READS_PER_TURN as u64);
 }

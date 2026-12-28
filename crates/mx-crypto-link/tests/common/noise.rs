@@ -15,6 +15,8 @@ use crate::common::Pipe;
 
 /// Temps simulé d'un tour.
 pub(crate) const STEP: u64 = 100;
+/// Appels de `poll_recv` par tour.
+pub(crate) const READS_PER_TURN: usize = 32;
 /// Longueur d'un message 1, et d'un message 3.
 pub(crate) const MESSAGE_1_LEN: usize = 33;
 pub(crate) const MESSAGE_LEN: usize = 193;
@@ -105,20 +107,26 @@ impl Side {
         }
     }
 
-    /// Lit tout ce qui attend, et retire les événements au fur et à mesure.
+    /// La lecture d'un tour : [`READS_PER_TURN`] appels de `poll_recv` au plus, les événements
+    /// étant retirés au fur et à mesure.
     pub(crate) fn read(&mut self) {
-        for _ in 0..10_000 {
-            if let Some(event) = self.link.poll_event() {
-                self.events.push(event);
-            } else if let Some((_, frame)) = self.link.poll_recv() {
+        for _ in 0..READS_PER_TURN {
+            self.take_events();
+            if let Some((_, frame)) = self.link.poll_recv() {
                 self.frames.push(frame.bytes);
             } else if let Some(event) = self.link.poll_event() {
                 self.events.push(event);
             } else if !self.link.more_to_read() {
-                return;
+                break;
             }
         }
-        panic!("la lecture ne finit pas");
+        self.take_events();
+    }
+
+    fn take_events(&mut self) {
+        while let Some(event) = self.link.poll_event() {
+            self.events.push(event);
+        }
     }
 
     pub(crate) fn session(&self) -> Option<SessionId> {

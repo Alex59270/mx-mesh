@@ -134,6 +134,26 @@ fn an_exhausted_link_resends_nothing() {
 }
 
 #[test]
+fn an_exhausted_link_has_nothing_more_to_read() {
+    let [mut a, _] = opened();
+    // Plus de trames écartées qu'un appel n'en lit.
+    for _ in 0..=MAX_DISCARDS_PER_POLL {
+        a.inner.incoming.push_back((id(2), alloc::vec![0; 1]));
+    }
+    assert_eq!(a.poll_recv(), None);
+    assert!(a.more_to_read());
+    a.handshake.keys().unwrap().set_next_counter(u64::MAX);
+    let frame = Frame {
+        bytes: b"mx".to_vec(),
+    };
+    assert_eq!(
+        a.send(&Destination::Peer(id(2)), frame),
+        Err(TransportError::Closed)
+    );
+    assert!(!a.more_to_read());
+}
+
+#[test]
 fn debug_names_the_link_and_shows_no_key() {
     let shown = alloc::format!("{:?}", link(1, 2));
     assert!(shown.starts_with("NoiseLink"), "{shown}");

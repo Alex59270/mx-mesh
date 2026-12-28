@@ -11,8 +11,8 @@ use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead, ReleasedByt
 use crate::credit::Credit;
 use crate::frame::{DataFrame, Keys, Opened, MAX_CLEAR, OVERHEAD};
 use crate::handshake::{
-    is_message, Action, DelayMillis, FrameKind, Handshake, HandshakeError, HandshakeTiming,
-    SessionId,
+    is_message, is_request, Action, DelayMillis, FrameKind, Handshake, HandshakeError,
+    HandshakeTiming, SessionId,
 };
 use crate::link::{LinkStats, MAX_DISCARDS_PER_POLL};
 use crate::noise::{Entropy, NoiseIdentity};
@@ -74,22 +74,27 @@ enum Next {
 ///
 /// Il ne lit ni n'émet rien tant que l'hôte ne le pilote pas. À chaque tour de boucle :
 ///
-/// 1. lire : retirer les événements ([`poll_event`](Self::poll_event)) et les trames
-///    ([`Transport::poll_recv`]) tant qu'il en vient ou que [`more_to_read`](Self::more_to_read)
-///    est vrai ;
-/// 2. appeler [`poll`](Self::poll) avec une heure monotone ;
-/// 3. rendre au moteur les octets de [`release`](Self::release).
+/// 1. lire : au plus N appels de [`Transport::poll_recv`], les événements
+///    ([`poll_event`](Self::poll_event)) étant retirés au fur et à mesure ; s'arrêter plus tôt
+///    quand rien ne vient et que [`more_to_read`](Self::more_to_read) est faux ;
+/// 2. appeler [`poll`](Self::poll) avec une heure monotone, même si `more_to_read` reste vrai ;
+/// 3. rendre au moteur les octets de [`release`](Self::release) et faire son tour.
+///
+/// N borne le tour sous un afflux : quelques dizaines, choisies par l'hôte
+/// (`docs/INTEGRATION.md`). Un appel fait au plus [`MAX_OPENINGS_PER_POLL`] ouvertures et traite
+/// au plus un message de poignée de main.
 ///
 /// Lire d'abord, sauf au tout premier tour : sinon une preuve déjà reçue peut arriver après
-/// l'abandon de la session de lien qu'elle prouvait.
+/// l'abandon de la session de lien qu'elle prouvait. La borne laisse ce cas possible sous un
+/// afflux, la preuve attendant encore dans la file.
 ///
 /// Les trames ne partent que sous la session de lien établie, qui sert aussi pendant une nouvelle
 /// poignée de main. Au remplacement, des trames en route sous la session remplacée peuvent être
 /// perdues : le moteur les rattrape avec sa réconciliation.
 ///
-/// **Deux manquements peuvent bloquer le lien sans erreur** (`docs/INTEGRATION.md`) : ne pas relayer un
-/// [`LinkEvent::Replaced`] en `LinkDown` puis `LinkUp`, et un lien interne qui ne compte pas ce
-/// qu'il perd dans [`PacedTransport::released`].
+/// **Deux manquements peuvent bloquer le lien sans erreur** (`docs/INTEGRATION.md`) : ne pas
+/// relayer un [`LinkEvent::Replaced`] en `LinkDown` puis `LinkUp`, et un lien interne qui ne
+/// compte pas ce qu'il perd dans [`PacedTransport::released`].
 ///
 /// L'aléa d'[`Entropy`] ne doit jamais se répéter, redémarrage compris.
 ///
@@ -180,10 +185,11 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     }
 
     /// Vrai quand le dernier appel de `poll_recv` s'est arrêté à une de ses bornes et que des
-    /// trames attendent peut-être encore. Faux tant qu'un événement n'est pas retiré.
+    /// trames attendent peut-être encore. Faux tant qu'un événement n'est pas retiré, et sur un
+    /// lien épuisé.
     #[must_use]
     pub fn more_to_read(&self) -> bool {
-        self.more && self.events.is_empty()
+        self.more && !self.exhausted && self.events.is_empty()
     }
 
     /// Le plus ancien événement pas encore retiré.
@@ -278,6 +284,10 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
                 Next::Stop
             }
             Ok(actions) => {
+                // Une demande acceptée rend toujours sa réponse.
+                if bytes.first().is_some_and(|&kind| is_request(kind)) {
+                    count(&mut self.stats.answered_requests);
+                }
                 self.act(now, replaced, actions);
                 Next::Stop
             }
@@ -371,7 +381,9 @@ fn count(counter: &mut u64) {
 impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
     /// Octets de trames mx à passer au moteur : ceux que le lien interne a écoulés, surcoûts,
     /// messages de poignée de main et trames vides retirés, et sans ceux remis avant le dernier
-    /// événement retiré ([`poll_event`](Self::poll_event)). À appeler à chaque tour de boucle.
+    /// événement retiré ([`poll_event`](Self::poll_event)). Ceux des trames que `send` a refusées
+    /// sans les remettre au lien interne sont rendus aussi, sauf refus antérieur au dernier
+    /// événement retiré. À appeler à chaque tour de boucle.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
         let drained = self.inner.released(now);
         ReleasedBytes(self.credit.release(drained.0))

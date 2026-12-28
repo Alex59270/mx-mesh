@@ -49,11 +49,17 @@ pub struct LinkStats {
     /// Compteur déjà vu, ou trop ancien pour la fenêtre.
     pub replayed: u64,
     /// Sceau faux : trame altérée, autre clé partagée ou autre destinataire. En mode `noise` :
-    /// trame qu'aucune session de lien tenue n'authentifie.
+    /// trame qu'aucune session de lien tenue n'authentifie. Une telle trame peut faire émettre une
+    /// demande ; sans aléa pour celle-ci, rien ne le signale et la trame illisible suivante
+    /// réessaie.
     pub unauthenticated: u64,
     /// Mode `noise` seulement : messages de poignée de main refusés, et trames de données
     /// écartées faute d'aléa pour ouvrir leur session de lien.
     pub refused_handshake: u64,
+    /// Mode `noise` seulement : demandes de poignée de main du voisin auxquelles le lien a répondu
+    /// par une réponse remise au lien interne, qu'il l'ait acceptée ou non. Monte aussi à une
+    /// ouverture normale.
+    pub answered_requests: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

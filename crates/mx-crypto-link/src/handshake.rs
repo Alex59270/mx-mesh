@@ -125,6 +125,11 @@ pub enum HandshakeError {
     Internal,
 }
 
+/// Vrai pour l'octet de type d'une demande.
+pub(crate) fn is_request(kind: u8) -> bool {
+    kind == MESSAGE_1
+}
+
 /// Vrai pour l'octet de type d'un message de poignée de main.
 pub(crate) fn is_message(kind: u8) -> bool {
     matches!(kind, MESSAGE_1 | MESSAGE_2 | MESSAGE_3)

@@ -118,6 +118,49 @@ fn long_series_of_a_big_queue_across_a_relayed_replacement() -> AppResult<()> {
     Ok(())
 }
 
+/// Délai jusqu'à la dernière de 10 écritures de 200 o, en millisecondes, et les demandes
+/// auxquelles leur émetteur a répondu. `requests` : pendant 60 s, il reçoit à chaque tour une
+/// demande de son voisin. Les écritures sont faites à la moitié de ce temps, demandes ou non.
+fn writes_beside_requests(requests: bool) -> AppResult<(u64, u64)> {
+    let mut net = Net::new(&EngineConfig::class_0(), Some(SLOW), true)?;
+    net.run(35_000)?;
+    let other = Air::default();
+    link(1, &other, 9, INNER_BUDGET)?.poll(Millis(0))?;
+    let request = other.0.borrow_mut().queued.pop_front().ok_or("rien")?;
+    let before = net.nodes[0].link.stats().answered_requests;
+    let start = net.now;
+    let mut values = Vec::new();
+    while values.is_empty() || net.arrived(&values) < values.len() || net.now - start < 60_000 {
+        let elapsed = net.now - start;
+        assert!(elapsed < 600_000, "{}", net.arrived(&values));
+        if requests && elapsed < 60_000 {
+            let mut wire = net.nodes[0].air.0.borrow_mut();
+            wire.incoming.push_back((id(1), request.clone()));
+        }
+        if elapsed == 30_000 {
+            for n in 0..10 {
+                values.push(net.write(0, &format!("d{n}"), Priority::Flash, 200)?);
+            }
+        }
+        net.turn(&mut |_, _| false)?;
+    }
+    assert_eq!((net.count(0, replaced), net.count(0, closed)), (0, 0));
+    let published = &net.nodes[1].published;
+    let last = values.iter().map(|value| published[value]).max();
+    let answered = net.nodes[0].link.stats().answered_requests - before;
+    Ok((last.ok_or("rien")? - start - 30_000, answered))
+}
+
+#[test]
+fn answers_to_repeated_requests_delay_the_writes_and_are_counted() -> AppResult<()> {
+    let (without, none) = writes_beside_requests(false)?;
+    let (with, answered) = writes_beside_requests(true)?;
+    eprintln!("10 × 200 o : {without} ms sans demande, {with} ms avec");
+    assert_eq!((none, answered), (0, 600));
+    assert!(with > 2 * without, "{without} {with}");
+    Ok(())
+}
+
 /// Ce que deux moteurs au repos, qui tiennent 20 états, remettent au fil autour d'un
 /// remplacement relayé, jusqu'à 20 s après lui : sans lui puis avec lui, sur la même durée.
 fn one_replacement(seed: u64, inner: usize) -> AppResult<[Cost; 2]> {
