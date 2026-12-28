@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use common::{key, rights_text, seed, signed, signer, trial, write, ADMIN, NODE_A, NODE_B};
 use matrix::mx_core::{EntityPrefix, Hlc};
 use matrix::mx_registry;
-use mx_node::{Config, ConfigError, FileError, OperationFault, RightsError};
+use mx_node::{Config, ConfigError, FileError, LinkSettingError, OperationFault, RightsError};
 
 /// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
 fn node_a() -> (PathBuf, String) {
@@ -246,10 +246,9 @@ fn a_node_that_the_rights_do_not_enrol_is_refused() {
             .expect("enrôlement");
     for contents in [vec![grant("c1/obs")], vec![expired, grant("c1/obs")]] {
         rights_of(&dir, contents, ADMIN);
-        assert_eq!(
-            refusal(&dir, &text),
-            ConfigError::NotEnrolled { key: key(NODE_A) }
-        );
+        let refused = refusal(&dir, &text);
+        assert_eq!(refused, ConfigError::NotEnrolled { key: key(NODE_A) });
+        assert!(refused.to_string().contains(&common::hex(&key(NODE_A).0)));
     }
 }
 
@@ -262,10 +261,18 @@ fn a_node_that_cannot_write_its_cot_space_is_refused() {
         vec![enrolment(), grant("c2/obs")],
     ] {
         rights_of(&dir, contents, ADMIN);
+        let refused = refusal(&dir, &text);
+        let prefix: EntityPrefix = "c1/obs/cot".parse().expect("préfixe");
         assert_eq!(
-            refusal(&dir, &text),
-            ConfigError::NoWriteRight { key: key(NODE_A) }
+            refused,
+            ConfigError::NoWriteRight {
+                key: key(NODE_A),
+                prefix
+            }
         );
+        let shown = refused.to_string();
+        assert!(shown.contains(&common::hex(&key(NODE_A).0)), "{shown}");
+        assert!(shown.contains("c1/obs/cot"), "{shown}");
     }
 }
 
@@ -509,4 +516,12 @@ fn a_string_for_the_version_of_the_rights_is_not_copied() {
         format!("version = \"{PLANTED}\"\n"),
     );
     hides_the_value(&refusal(&dir, &text), "version");
+}
+
+#[test]
+fn a_node_given_the_identity_of_its_neighbor_is_refused() {
+    let essai = trial();
+    std::fs::copy(essai.join("b/identity.key"), essai.join("a/identity.key")).expect("copie");
+    let refused = Config::from_file(essai.join("a/node.toml")).expect_err("refus");
+    assert_eq!(refused, ConfigError::Link(LinkSettingError::SelfNeighbor));
 }

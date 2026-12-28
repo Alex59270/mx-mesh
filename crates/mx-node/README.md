@@ -37,11 +37,12 @@ essai/a/{node.toml, identity.key, rights.toml, link.key}  à donner à la premi�
 essai/b/{node.toml, identity.key, rights.toml, link.key}  à donner à la seconde
 ```
 
+La commande affiche la clé publique de `a` et de `b`, et `check` celle du nœud jugé.
 `link.key` est la même dans les deux dossiers : c'est la clé partagée du lien. Les adresses créées
 sont en boucle locale (`a` écoute sur 7400, `b` sur 7401) : sur deux machines, remplacer
 `link.listen` et `link.remote`.
 
-Copier `a` et `b` en gardant les droits d'accès (`scp -p`, `rsync -a`), sinon faire
+Copier `a` et `b` en gardant les droits d'accès (`scp -rp`, `rsync -a`), sinon faire
 `chmod 600 identity.key link.key`. La clé d'administration signe les droits : qui la détient peut tout
 ouvrir. Aucun nœud ne la lit ; la ranger ailleurs, hors ligne.
 
@@ -51,6 +52,10 @@ Les clés ne doivent être lisibles que par leur propriétaire (mode 0600 ou 040
 clé que le groupe ou les autres peuvent lire ou modifier est refusée. Hors d'Unix, les droits
 d'accès ne sont pas contrôlés. Le contenu d'un fichier de clé n'est jamais affiché ; un chemin
 l'est, donc une clé collée à la place du chemin d'un fichier ressort dans le message.
+
+Sous Unix, ne laisser ni au groupe ni aux autres le droit de modifier `node.toml` et
+`rights.toml` (`chmod go-w`) : qui les écrit choisit les droits du nœud. `mx-node` ne le contrôle
+pas.
 
 | Fichier | Format |
 |---|---|

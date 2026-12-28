@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use matrix::mx_core::{Hlc, NodeId, PublicKey};
+use matrix::mx_core::{EntityPrefix, Hlc, NodeId, PublicKey};
 use matrix::mx_crypto::Ed25519Signer;
 use matrix::ports::{AccessPolicy, Signer};
 use mx_adapter_cot::{
@@ -14,6 +14,7 @@ use mx_crypto_link::{KeyId, Psk, Reason};
 use serde::Deserialize;
 
 use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
+use crate::hex;
 use crate::rights::{Rights, RightsError};
 use crate::settings::{self, Addresses, Choice, LinkSection, LinkSettingError, TransportSection};
 use crate::syntax::TomlFault;
@@ -92,12 +93,21 @@ pub enum ConfigError {
     #[error("droits : {0}")]
     Rights(#[from] RightsError),
     #[error(
-        "la clé publique du nœud, {key:?}, n'est pas enrôlée dans les droits, ou est révoquée ou \
-         expirée"
+        "la clé publique du nœud, {}, n'est pas enrôlée dans les droits, ou est révoquée ou \
+         expirée",
+        hex::encode(&.key.0)
     )]
     NotEnrolled { key: PublicKey },
-    #[error("la clé publique du nœud, {key:?}, n'a pas le droit d'écrire ses objets CoT")]
-    NoWriteRight { key: PublicKey },
+    #[error(
+        "la clé publique du nœud, {}, n'a pas le droit d'écrire ses objets CoT, sous `{}` de la \
+         cellule `cot.cell`",
+        hex::encode(&.key.0),
+        .prefix.as_str()
+    )]
+    NoWriteRight {
+        key: PublicKey,
+        prefix: EntityPrefix,
+    },
 }
 
 /// Configuration d'un nœud, jugée avec les fichiers qu'elle désigne.
@@ -203,7 +213,7 @@ impl Config {
 
         let rights = Rights::from_file(directory.join(&file.rights))?;
         let area = EntityArea::new(rights.theatre(), &file.cot.cell)?;
-        may_write(&rights, &area, public_key)?;
+        may_write(&rights, &area, &file.cot.cell, public_key)?;
 
         let publish = file.tak.as_ref().is_some_and(|tak| tak.publish);
         let tak = file
@@ -247,6 +257,12 @@ impl Config {
     #[must_use]
     pub fn public_key(&self) -> PublicKey {
         self.public_key
+    }
+
+    /// La clé publique du nœud en hexadécimal, forme à donner en `link.neighbor`.
+    #[must_use]
+    pub fn public_key_text(&self) -> String {
+        hex::encode(&self.public_key.0)
     }
 
     #[must_use]
@@ -313,7 +329,12 @@ fn mode(choice: Choice, directory: &Path) -> Result<Mode, ConfigError> {
 }
 
 /// Refuse un nœud que les droits n'enrôlent pas ou qui ne peut pas écrire dans `area`.
-fn may_write(rights: &Rights, area: &EntityArea, key: PublicKey) -> Result<(), ConfigError> {
+fn may_write(
+    rights: &Rights,
+    area: &EntityArea,
+    cell: &str,
+    key: PublicKey,
+) -> Result<(), ConfigError> {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis());
@@ -328,7 +349,11 @@ fn may_write(rights: &Rights, area: &EntityArea, key: PublicKey) -> Result<(), C
         .and_then(|uid| area.entity(&uid).ok())
         .is_some_and(|entity| rights.registry().can_write(&key, &entity, now));
     if !writable {
-        return Err(ConfigError::NoWriteRight { key });
+        // `area` a déjà jugé la cellule : le préfixe se lit toujours.
+        return Err(match format!("{cell}/obs/cot").parse() {
+            Ok(prefix) => ConfigError::NoWriteRight { key, prefix },
+            Err(_) => ConfigError::NotEnrolled { key },
+        });
     }
     Ok(())
 }

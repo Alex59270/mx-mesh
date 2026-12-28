@@ -36,18 +36,25 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 &name(cell)?,
                 system_entropy,
             )?;
+            let key = |node| {
+                let file = Path::new(directory).join(node).join("node.toml");
+                Config::from_file(file).map(|config| config.public_key_text())
+            };
             Some(format!(
                 "Essai créé sous {} : donner `a` et `b` chacun à une machine, garder `admin` \
-                 hors des deux.",
-                Path::new(directory).display()
+                 hors des deux.\nClés publiques :\na : {}\nb : {}",
+                Path::new(directory).display(),
+                key("a")?,
+                key("b")?
             ))
         }
         [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
         [command, file] if command == "check" => {
             let config = Config::from_file(file)?;
             Some(format!(
-                "Configuration acceptée. Journal : {}, non ouvert. Serveur TAK : {}. Lien : {}, \
-                 non ouvert.",
+                "Configuration acceptée. Clé publique : {}. Journal : {}, non ouvert. Serveur \
+                 TAK : {}. Lien : {}, non ouvert.",
+                config.public_key_text(),
                 config.journal().display(),
                 if config.has_tak() {
                     "configuré"

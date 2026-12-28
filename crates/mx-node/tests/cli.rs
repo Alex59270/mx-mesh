@@ -6,6 +6,8 @@ mod common;
 use std::process::{Command, Output};
 
 use common::{empty_dir, hex, key, seed, trial, write, ADMIN, NODE_A, PSK};
+use matrix::mx_crypto::Ed25519Signer;
+use matrix::ports::Signer;
 
 fn mx_node(arguments: &[&std::ffi::OsStr]) -> (Output, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_mx-node"))
@@ -29,9 +31,15 @@ fn create_then_check_accepts_both_nodes_and_shows_no_secret() {
     ]);
     assert!(created.status.success());
     for node in ["a", "b"] {
+        // La clé publique est celle que `rights` affiche, à côté du nom de son dossier.
+        let identity = std::fs::read(dir.join(node).join("identity.key")).expect("clé");
+        let signer = Ed25519Signer::from_seed(identity.try_into().expect("32 octets"));
+        let public = hex(&signer.public_key().0);
+        assert!(stdout.contains(&format!("{node} : {public}")), "{stdout}");
         let file = dir.join(node).join("node.toml");
         let (checked, said, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
         assert!(checked.status.success(), "{stderr}");
+        assert!(said.contains(&public), "{said}");
         for secret in [
             "admin/anchor.key",
             "a/identity.key",
