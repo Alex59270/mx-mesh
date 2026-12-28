@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
+use std::ops::Deref;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,8 +8,34 @@ use super::*;
 
 const STEPS: [&str; 4] = ["write", "sync", "rename", "syncdir"];
 
+/// Chemin d'un fichier d'époque dans un dossier à lui, supprimé avec la valeur, échec compris.
+struct Scratch(PathBuf);
+
+impl Deref for Scratch {
+    type Target = PathBuf;
+
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.parent() {
+            // Un échec ici ne doit pas masquer celui du test.
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
 /// Fichier d'époque d'un dossier neuf.
-fn fresh() -> PathBuf {
+fn fresh() -> Scratch {
     static DIRS: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "mx-node-epoch-{}-{}",
@@ -17,7 +44,7 @@ fn fresh() -> PathBuf {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("dossier");
-    dir.join("link.epoch")
+    Scratch(dir.join("link.epoch"))
 }
 
 fn open(path: &Path, journal_exists: bool) -> FileEpochStore {
@@ -297,7 +324,7 @@ fn a_killed_process_never_leads_to_a_repeated_epoch() {
         let mut child = Command::new(std::env::current_exe().expect("binaire de test"))
             .args(["--exact", "epoch::tests::child_takes_epochs"])
             .args(["--ignored", "--nocapture"])
-            .env(CHILD, &path)
+            .env(CHILD, path.as_os_str())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -310,6 +337,7 @@ fn a_killed_process_never_leads_to_a_repeated_epoch() {
         let taken: Vec<u32> = epochs.by_ref().take(1 + round % 7).collect();
         child.kill().expect("arrêt");
         seen.extend(taken.iter().copied().chain(epochs));
+        // Attendu avant l'assertion : le dossier n'est supprimé qu'une fois le fils fini.
         child.wait().expect("fin");
         assert!(
             !taken.is_empty(),
