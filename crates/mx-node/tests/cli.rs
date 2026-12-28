@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use common::{certificate, empty_dir, hex, key, seed, trial, write, ADMIN, NODE_A, PSK};
-use matrix::mx_crypto::Ed25519Signer;
-use matrix::ports::Signer;
 
 fn mx_node(arguments: &[&std::ffi::OsStr]) -> (Output, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_mx-node"))
@@ -24,6 +22,9 @@ fn mx_node(arguments: &[&std::ffi::OsStr]) -> (Output, String, String) {
 #[cfg(unix)]
 #[test]
 fn create_then_check_accepts_both_nodes_and_shows_no_secret() {
+    use matrix::mx_crypto::Ed25519Signer;
+    use matrix::ports::Signer;
+
     let dir = empty_dir().join("essai");
     let (created, stdout, _) = mx_node(&[
         "create".as_ref(),
