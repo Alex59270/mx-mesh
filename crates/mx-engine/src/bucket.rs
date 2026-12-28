@@ -23,6 +23,8 @@ pub(crate) struct ShareBucket {
     per_second: u64,
     /// Ce qu'aucune part ne contient.
     spare: u64,
+    /// Ce que [`Self::spend_owing`] a pris au-delà d'une part, à rembourser avant tout remplissage.
+    owed: u64,
     members: Vec<(Member, u64)>,
     refilled_at: Option<Millis>,
 }
@@ -36,6 +38,7 @@ impl ShareBucket {
             burst,
             per_second: u64::from(per_second),
             spare: burst,
+            owed: 0,
             members: Vec::new(),
             refilled_at: None,
         }
@@ -97,7 +100,10 @@ impl ShareBucket {
     pub(crate) fn refill(&mut self, now: Millis) {
         let since = self.refilled_at.map_or(0, |at| now.0.saturating_sub(at.0));
         self.refilled_at = Some(self.refilled_at.map_or(now, |at| at.max(now)));
-        self.share_out(since.saturating_mul(self.per_second));
+        let gain = since.saturating_mul(self.per_second);
+        let paid = gain.min(self.owed);
+        self.owed = self.owed.saturating_sub(paid);
+        self.share_out(gain.saturating_sub(paid));
     }
 
     fn share_out(&mut self, gain: u64) {
@@ -159,6 +165,17 @@ impl ShareBucket {
         self.share_out(0);
     }
 
+    /// Retire `count` jetons à `member` ; ce que sa part ne contient pas est dû, et les
+    /// remplissages le paient avant de rendre un jeton. La dette est celle du seau entier : n'a de
+    /// sens qu'avec un seul membre.
+    pub(crate) fn spend_owing(&mut self, member: Member, count: u64) {
+        self.join(member);
+        let cost = count.saturating_mul(TOKEN);
+        let held = self.level(member).unwrap_or(0);
+        self.owed = self.owed.saturating_add(cost.saturating_sub(held));
+        self.spend_many(member, count);
+    }
+
     /// Temps à écouler après le dernier remplissage pour que la part de `member` contienne un
     /// jeton, si personne ne dépense d'ici là et si les membres ne changent pas. `member` entre
     /// s'il n'y était pas.
@@ -183,6 +200,7 @@ impl ShareBucket {
         });
         Millis(
             required
+                .saturating_add(self.owed)
                 .saturating_sub(self.spare)
                 .div_ceil(self.per_second.max(1)),
         )
@@ -236,6 +254,25 @@ mod tests {
         assert_eq!(drain(&mut bucket, A, 5), 0);
         bucket.refill(Millis(11));
         assert_eq!(drain(&mut bucket, A, 5), 1);
+    }
+
+    #[test]
+    fn what_is_taken_beyond_a_share_is_repaid_before_a_token_comes_back() {
+        // Un jeton par milliseconde, deux d'avance.
+        let mut bucket = ShareBucket::new(2, 1_000);
+        bucket.join(A);
+        bucket.refill(Millis(0));
+
+        bucket.spend_owing(A, 2);
+        assert_eq!(bucket.wait(A), Millis(1), "la part suffit : rien n'est dû");
+
+        bucket.spend_owing(A, 3);
+        assert_eq!(bucket.wait(A), Millis(4));
+        assert_eq!(bucket.wait_for(A, 2), Millis(5));
+        bucket.refill(Millis(3));
+        assert!(!bucket.ready(A));
+        bucket.refill(Millis(4));
+        assert!(bucket.ready(A));
     }
 
     #[test]
@@ -320,6 +357,38 @@ mod tests {
     }
 
     proptest! {
+        /// Une dette ne se prend qu'à un seau d'un seul membre.
+        #[test]
+        fn a_debt_is_repaid_in_full_and_its_wait_is_exact(
+            burst in 1_u32..10,
+            rate in 1_u32..2_000,
+            steps in proptest::collection::vec((0_u64..30, 0_u64..2_000), 1..40),
+        ) {
+            let mut bucket = ShareBucket::new(burst, rate);
+            bucket.join(A);
+            bucket.refill(Millis(0));
+            let (mut millis, mut spent) = (0_u64, 0_u64);
+            for (cost, time) in steps {
+                millis += time;
+                bucket.refill(Millis(millis));
+                if bucket.ready(A) {
+                    bucket.spend_owing(A, cost);
+                    spent += cost;
+                }
+                prop_assert!(
+                    spent * TOKEN + bucket.available(A) * TOKEN
+                        <= u64::from(burst) * TOKEN + millis * u64::from(rate) + bucket.owed
+                );
+            }
+            let wait = bucket.wait(A).0;
+            if wait > 0 {
+                bucket.refill(Millis(millis + wait - 1));
+                prop_assert!(!bucket.ready(A));
+            }
+            bucket.refill(Millis(millis + wait));
+            prop_assert!(bucket.ready(A));
+        }
+
         #[test]
         fn the_bucket_never_creates_tokens_and_announces_each_wait_exactly(
             burst in prop_oneof![1_u32..10, 250_u32..260],

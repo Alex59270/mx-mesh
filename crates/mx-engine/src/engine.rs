@@ -109,14 +109,13 @@ pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new
     None => NonZeroUsize::MIN,
 };
 
-/// Trames de budget de lien dont les opérations de réconciliation peuvent être mises en file
-/// d'envoi par lien et par fenêtre de `Tick`, par classe de priorité.
+/// Rafale du seau d'octets de réconciliation d'un lien, en trames de son budget.
 pub const DEFAULT_SYNC_FRAMES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
 };
 
-/// Identifiants que la réconciliation peut demander à un pair par lien et par fenêtre de `Tick`.
+/// Rafale des identifiants que la réconciliation peut demander à un pair sur un lien.
 pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
@@ -124,7 +123,7 @@ pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new
 
 /// Valeur de [`EngineConfig::sync_refill`] par défaut. Choisie sur simulation, non mesurée sur un
 /// transport réel.
-pub const DEFAULT_SYNC_REFILL: Millis = Millis(250);
+pub const DEFAULT_SYNC_REFILL: Millis = Millis(100);
 
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
 pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
@@ -349,24 +348,24 @@ pub struct EngineConfig {
     /// égale ou à l'insertion d'une opération `_mx` nouvelle. Un envoi perdu peut donc, après
     /// trois pertes, n'être repris qu'après cette borne.
     pub sync_period_max: Millis,
-    /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
-    /// reçus qui sont traités entre deux `Tick`. L'excédent attend, dans une file de ce même
-    /// nombre de messages par lien ; [`Engine::next_deadline`] demande alors un `Tick` immédiat.
-    /// Un message reçu file pleine est écarté, sans réponse ni compteur. La file est vidée à la
-    /// fermeture et à la réouverture du lien.
+    /// Rafale des travaux de réconciliation d'un lien : messages reçus et demandes de parents.
+    /// Elle se remplit en entier en `sync_refill`, en temps monotone. Un travail sans jeton attend,
+    /// dans une file de ce même nombre de travaux par lien, et [`Engine::next_deadline`] annonce
+    /// l'instant où il pourra être fait. Un travail reçu file pleine est écarté, sans réponse ni
+    /// compteur. La file et les seaux du lien sont oubliés à sa fermeture et à sa réouverture.
     pub sync_messages_per_tick: NonZeroUsize,
-    /// Plafond des opérations que la réconciliation met en file d'envoi sur un lien dans une
-    /// fenêtre de `Tick` : ce nombre de trames du budget du lien, en octets de corps, pour les
-    /// priorités `Flash` et `Immediate` d'une part, `Routine` de l'autre (une opération
-    /// `Routine` ancêtre d'une opération prioritaire du même message compte avec elle). Une opération qui
-    /// ne tient plus est écartée, ainsi que ses descendants ; elle repart à la réconciliation
-    /// suivante, dont la période n'est pas allongée. La fenêtre est remise à zéro à chaque
-    /// `Tick`, à la fermeture et à la réouverture du lien.
+    /// Rafale du seau d'octets d'un lien : ce nombre de trames de son budget, en octets de corps
+    /// d'opération que la réconciliation met en file d'envoi ; elle se remplit en entier en
+    /// `sync_refill`. Un message part en entier, et le seau peut finir endetté : le message de
+    /// réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une trame
+    /// tient de nouveau. Une opération trop grande pour le budget n'est pas envoyée, ni ses
+    /// descendants.
     pub sync_frames_per_tick: NonZeroUsize,
-    /// Plafond des identifiants que la réconciliation demande à un pair, par lien et par fenêtre
-    /// de `Tick`. Les suivants sont écartés et redemandés par la réconciliation suivante, dont la
-    /// période n'est pas allongée.
+    /// Rafale des identifiants que la réconciliation demande à un pair sur un lien, remplie en
+    /// `sync_refill`. Les suivants ne sont pas demandés ; la réconciliation suivante les
+    /// redemande, et la période n'est pas allongée.
     pub sync_requests_per_tick: NonZeroUsize,
+    /// Durée dans laquelle chacun des trois seaux d'un lien se remplit entièrement.
     pub sync_refill: Millis,
     /// Délai de regroupement avant l'envoi d'une écriture locale `Routine` :
     /// [`Engine::next_deadline`] annonce `now + routine_flush_delay` dès qu'une écriture `Routine`

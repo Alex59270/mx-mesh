@@ -82,10 +82,8 @@ pub(super) struct Pace {
 #[derive(Debug)]
 struct Buckets {
     messages: ShareBucket,
-    /// En octets de corps d'opération, `Flash` et `Immediate`.
-    high: ShareBucket,
-    /// Comme `high`, pour `Routine`.
-    routine: ShareBucket,
+    /// En octets de corps d'opération ; peut finir endetté.
+    bytes: ShareBucket,
     requests: ShareBucket,
     frame: u64,
 }
@@ -102,11 +100,9 @@ impl Buckets {
             bucket.refill(monotonic);
             bucket
         };
-        let bytes = pace.frames.saturating_mul(pace.frame);
         Self {
             messages: bucket(pace.messages),
-            high: bucket(bytes),
-            routine: bucket(bytes),
+            bytes: bucket(pace.frames.saturating_mul(pace.frame)),
             requests: bucket(pace.requests),
             // La rafale d'un seau tient dans un `u32` : une trame plus grande ne serait jamais admise.
             frame: u64::try_from(pace.frame)
@@ -115,23 +111,12 @@ impl Buckets {
         }
     }
 
-    fn operations(&mut self, urgent: bool) -> &mut ShareBucket {
-        if urgent {
-            &mut self.high
-        } else {
-            &mut self.routine
-        }
-    }
-
-    /// Prend le jeton d'un travail, s'il peut être fait en entier : un message de réconciliation
-    /// n'est traité qu'avec de quoi envoyer une trame d'opérations de sa classe et demander un
-    /// identifiant.
+    /// Prend le jeton d'un travail. Un message de réconciliation n'est traité qu'avec la dette
+    /// d'octets payée, de quoi envoyer une trame d'opérations et demander un identifiant.
     fn admit(&mut self, work: &Work) -> bool {
-        let frame = self.frame;
         let ready = self.messages.ready(None)
-            && work.urgency().is_none_or(|urgent| {
-                self.operations(urgent).available(None) >= frame && self.requests.ready(None)
-            });
+            && (!work.is_sync()
+                || (self.bytes.available(None) >= self.frame && self.requests.ready(None)));
         if ready {
             self.messages.spend(None);
         }
@@ -140,10 +125,9 @@ impl Buckets {
 
     fn wait(&mut self, work: &Work) -> Millis {
         let mut wait = self.messages.wait(None);
-        if let Some(urgent) = work.urgency() {
-            let frame = self.frame;
+        if work.is_sync() {
             wait = wait
-                .max(self.operations(urgent).wait_for(None, frame))
+                .max(self.bytes.wait_for(None, self.frame))
                 .max(self.requests.wait(None));
         }
         wait
@@ -158,15 +142,8 @@ pub(super) enum Work {
 }
 
 impl Work {
-    /// `None` pour une demande de parents ; sinon, vrai si le message de réconciliation porte une
-    /// priorité au-dessus de `Routine`.
-    fn urgency(&self) -> Option<bool> {
-        match self {
-            Self::Sync(message) => {
-                Some(message_priority(message).is_ok_and(|priority| priority != Priority::Routine))
-            }
-            Self::Parents(_) => None,
-        }
+    fn is_sync(&self) -> bool {
+        matches!(self, Self::Sync(_))
     }
 }
 
@@ -419,8 +396,7 @@ impl SyncSchedule {
         for buckets in self.buckets.values_mut() {
             for bucket in [
                 &mut buckets.messages,
-                &mut buckets.high,
-                &mut buckets.routine,
+                &mut buckets.bytes,
                 &mut buckets.requests,
             ] {
                 bucket.refill(monotonic);
@@ -428,20 +404,16 @@ impl SyncSchedule {
         }
     }
 
-    fn admit_operation(&mut self, link: LinkId, urgent: bool, bytes: usize, pace: Pace) -> bool {
+    /// Compte les octets d'une opération qui part ; le seau peut finir endetté.
+    fn charge_operation(&mut self, link: LinkId, bytes: usize, pace: Pace) {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
         self.buckets(link, pace, |buckets| {
-            let bucket = buckets.operations(urgent);
-            let fits = bucket.available(None) >= bytes;
-            if fits {
-                bucket.spend_many(None, bytes);
-            }
-            fits
-        })
+            buckets.bytes.spend_owing(None, bytes);
+        });
     }
 
-    /// Les opérations de ce lien que la fenêtre a écartées : leurs descendants ne partent pas seuls
-    /// dans un message suivant de la même fenêtre.
+    /// Les opérations de ce lien écartées faute de tenir dans son budget de trame, ou dont un parent
+    /// l'est : leurs descendants ne partent pas seuls dans un message suivant de la même fenêtre.
     fn take_cut(&mut self, link: LinkId) -> BTreeSet<OpId> {
         self.cut.remove(&link).unwrap_or_default()
     }
@@ -452,8 +424,8 @@ impl SyncSchedule {
         self.cut.insert(link, kept);
     }
 
-    /// Une opération a été écartée : la session reste utile, et la reprise attend la période de
-    /// base, pas celle qu'une suite de sessions vaines a pu allonger.
+    /// Un identifiant n'a pas été demandé : la session reste utile, et la reprise attend la période
+    /// de base, pas celle qu'une suite de sessions vaines a pu allonger.
     fn note_cut(&mut self, link: LinkId, base: Millis) {
         if let Some(sync) = self.links.get_mut(&link) {
             sync.session.useful = true;
@@ -749,17 +721,9 @@ impl<
             }
         }
         let held = topo_sort_ops(held);
-        let mut urgent = BTreeSet::new();
-        for op in held.iter().rev() {
-            if op.op().priority() != Priority::Routine || urgent.contains(&op.id()) {
-                urgent.insert(op.id());
-                urgent.extend(op.op().parents().iter().copied());
-            }
-        }
         let pace = self.pace(link);
         let mut skipped = self.syncs.take_cut(link);
         let mut lowest: Option<Priority> = None;
-        let mut cut = false;
         for op in held {
             let body = if self.parent_skipped(&op, &skipped, budget)? {
                 None
@@ -770,22 +734,14 @@ impl<
                 skipped.insert(op.id());
                 continue;
             };
-            if !self
-                .syncs
-                .admit_operation(link, urgent.contains(&op.id()), body.len(), pace)
-            {
-                skipped.insert(op.id());
-                cut = true;
-                continue;
-            }
+            // Le message part en entier : couper ici laisserait un trou causal chez le voisin.
+            self.syncs.charge_operation(link, body.len(), pace);
             let item = operation_item(&op_meta(&op, body.len()), body);
             self.queue(link, item, op.op().parents());
             lowest = Some(lowest.map_or(op.op().priority(), |low| low.min(op.op().priority())));
         }
         self.syncs.keep_cut(link, skipped);
-        if cut {
-            self.syncs.note_cut(link, self.config.sync_period);
-        } else if lowest.is_some() {
+        if lowest.is_some() {
             self.syncs.note_useful(link);
         }
         Ok(lowest)
