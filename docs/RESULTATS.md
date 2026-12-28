@@ -5115,3 +5115,56 @@ sh scripts/mesure-taille-classe0.sh
 MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
 MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
 ```
+
+## Attente des accusés de garde : S2 avec garde `k = 2` (#490, D-204, 2026-12-28)
+
+**Tout est simulé** (`mx-sim`, `S2-garde-k2-9k6-burst`). Code mesuré : `d5f0c1c`. À refaire après
+#489, qui change les demandes de parents.
+
+**Verdict.** Le défaut de 1 s n'est **pas** confirmé sans réserve : la décision revient à
+l'utilisateur. Contre une attente nulle, sur 30 graines et jusqu'à l'horizon du scénario, 1 s
+retire 25 % des signatures d'accusés et 19 % de leurs octets (30 graines sur 30), mais le délai
+médian avant `Secured` monte : écart apparié médian de +2,2 s, 22 graines sur 30, test des signes
+p = 0,016. D-204 attendait au plus 1 s. Les octets totaux (−1,8 %, p = 0,10) et le pire délai
+(p = 0,59) ne sont pas tranchés. 100 ms ne regroupe rien ; 500 ms regroupe moins et retarde
+autant ou plus (écart apparié +4,1 s).
+
+Chaque case : médiane / pire des graines. Délais : médiane et pire par opération, chez l'auteur,
+de l'écriture au premier `Secured`. Un accusé émis porte une signature.
+
+30 graines (1 à 30), jusqu'à l'horizon (30 min) :
+
+| attente | octets émis | octets d'accusés | signatures d'accusés | délai médian (s) | pire délai (s) | réémissions |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 ms | 149 310 / 162 148 | 17 048 / 20 819 | 166 / 206 | 21,2 / 61,7 | 340 / 814 | 126 / 210 |
+| 100 ms | 151 493 / 187 721 | 17 227 / 21 153 | 168 / 208 | 21,3 / 104,7 | 358 / 658 | 130 / 215 |
+| 500 ms | 149 453 / 182 704 | 15 073 / 17 279 | 143 / 162 | 35,8 / 78,3 | 409 / 621 | 143 / 193 |
+| 1 000 ms | 147 242 / 165 609 | 13 744 / 16 142 | 125 / 150 | 30,5 / 80,6 | 329 / 579 | 139 / 198 |
+
+Les 62 écritures `state` finissent toutes `Secured`, à chaque graine et à chaque attente.
+
+5 graines du scénario (1 à 5), jusqu'à l'horizon :
+
+| attente | octets émis | octets d'accusés | signatures d'accusés | délai médian (s) | pire délai (s) | réémissions |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 ms | 149 371 / 154 290 | 16 930 / 19 122 | 165 / 188 | 20,0 / 33,5 | 319 / 658 | 127 / 137 |
+| 100 ms | 147 987 / 187 721 | 16 718 / 17 609 | 162 / 171 | 19,6 / 47,7 | 366 / 399 | 116 / 146 |
+| 500 ms | 143 223 / 148 517 | 15 177 / 17 279 | 143 / 162 | 40,1 / 43,5 | 447 / 621 | 134 / 146 |
+| 1 000 ms | 146 027 / 148 567 | 15 064 / 15 350 | 139 / 142 | 42,4 / 72,9 | 303 / 562 | 136 / 163 |
+
+Arrêtée 10 s après la convergence, la même simulation censure les délais (60 opérations sur 62
+sécurisées en médiane à 1 000 ms contre 61 à 0 ms, non tranché) ; sur 30 graines, les signatures
+d'accusés y baissent de 24 % et le délai médian apparié monte de 1,4 s (p = 0,043).
+
+La mesure 38 (`mesures_custody`) avance désormais son horloge de 100 ms par tour, sans perte ni
+délai de lien (30 graines) : 75,10 o d'accusés par opération sécurisée en groupes de 5, 73,19 o
+en rafale ; tout est sécurisé en 2,9 s et en 1,0 s en médiane. Les 67,84 o de la tranche 5
+viennent d'un harnais à horloge arrêtée, et sa remarque « un accusé par opération si le gardien
+reçoit un `Tick` après chacune » ne vaut plus depuis #490.
+
+```sh
+cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture
+MX_SEEDS=30 cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored \
+  --nocapture
+sh scripts/mesures-custody.sh
+```
