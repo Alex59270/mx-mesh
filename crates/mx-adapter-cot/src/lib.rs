@@ -140,10 +140,11 @@
 //! valeur égale à cette marque s'écrit `9999998.999`, relue exacte.
 //!
 //! **Écriture.** Un événement à la fois, et une écriture sur la socket par lecture au plus. Au
-//! calme, un objet publié part dans les 250 ms environ. Après une écriture qui n'a pas tout
-//! pris, la suivante attend une pause de la réception, ou une seconde. Un serveur qui ne lit pas
-//! ne retient ni la réception, ni le nœud ; l'arrêt attend au plus l'essai en cours, puis
-//! l'annonce de fermeture.
+//! calme, un objet publié part dans les 20 ms environ : sur une session ouverte sans rien à
+//! écrire, le fil d'un client qui publie se réveille toutes les 20 ms, et non toutes les 250 ms.
+//! Après une écriture qui n'a pas tout pris, la suivante attend une pause de la réception, ou
+//! une seconde. Un serveur qui ne lit pas ne retient ni la réception, ni le nœud ; l'arrêt
+//! attend au plus l'essai en cours, puis l'annonce de fermeture.
 //!
 //! **Compteurs.** [`ClientStatus::publication`] ([`PublicationCounts`]). « Publié » veut dire
 //! écrit sur la socket, pas reçu.

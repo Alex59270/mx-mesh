@@ -1,7 +1,8 @@
 //! La boucle du fil, avec un connecteur en clair et une horloge factice : rien n'attend.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Cursor, Read};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,7 +10,10 @@ use std::time::{Duration, Instant};
 use mx_core::UnixMillis;
 use mx_ports::Adapter;
 use mx_store_mem::MemStore;
+use rustls::ServerConnection;
 
+use super::link::TlsLink;
+use super::pki::SERVER_NAME;
 use super::*;
 use crate::{CotAdapter, CotLimits, EntityArea};
 
@@ -591,4 +595,133 @@ fn an_event_the_link_cannot_take_ends_the_connection() {
     let (failure, queued, published) = write_slowly(true);
     assert_eq!(failure, Some(ClientFailure::Io(io::ErrorKind::WriteZero)));
     assert_eq!((queued, published), (0, Vec::new()));
+}
+
+/// Un client qui publie vers un serveur que rien ne désigne.
+fn publishing() -> Shared {
+    let area = EntityArea::new("t1", "c42").expect("espace");
+    let clock = || UnixMillis(0);
+    let adapter =
+        CotAdapter::new(area, clock, CotLimits::default(), &MemStore::new()).expect("adaptateur");
+    let connection = ConnectionId::new("tak").expect("connexion");
+    Shared {
+        publication: Some(adapter.output().subscribe(connection)),
+        ..Shared::default()
+    }
+}
+
+/// La liaison que le connecteur du client rend face à un serveur local, et la session du serveur,
+/// à garder ouverte.
+fn connected(shared: &Shared) -> (TlsLink<TcpStream>, ServerConnection, TcpStream) {
+    let authority = pki::Authority::new();
+    let leaf = authority.server();
+    #[expect(deprecated, reason = "`ring` seul est admis")]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let server = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![leaf.der.clone()], leaf.key())
+        .expect("certificat");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("écoute");
+    let config = CotClientConfig::new(
+        &listener.local_addr().expect("adresse").to_string(),
+        SERVER_NAME,
+        &authority.cert_pem(),
+        None,
+        ConnectionId::new("tak").expect("connexion"),
+    )
+    .expect("configuration");
+    let accepted = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connexion");
+        socket.set_read_timeout(Some(LIMIT)).expect("borne");
+        let mut tls = ServerConnection::new(Arc::new(server)).expect("serveur");
+        while tls.is_handshaking() {
+            tls.complete_io(&mut socket).expect("négociation");
+        }
+        (tls, socket)
+    });
+    let mut connector = tls_connector(
+        config.address,
+        config.server_name,
+        config.tls,
+        config.presentation,
+    );
+    let link = connector(shared).expect("liaison");
+    let (tls, socket) = accepted.join().expect("serveur");
+    (link, tls, socket)
+}
+
+/// Vrai si le noyau a arrondi `wait` en `set`, au plus d'un de ses pas.
+fn set_to(set: Option<Duration>, wait: u64) -> bool {
+    let wait = Duration::from_millis(wait);
+    set.is_some_and(|set| set >= wait && set < wait + Duration::from_millis(10))
+}
+
+/// Seule la lecture d'une session ouverte, au repos et avec publication, attend moins : la
+/// négociation et le délai d'écriture gardent 250 ms.
+#[test]
+fn only_the_read_of_an_open_publishing_session_is_shortened() {
+    for (shared, at_rest) in [(publishing(), 20), (Shared::default(), 250)] {
+        let (mut link, _tls, _socket) = connected(&shared);
+        // La négociation s'est faite avec ce délai de lecture.
+        let read = link.socket.read_timeout().expect("délai");
+        assert!(set_to(read, 250), "{read:?}");
+        for _ in 0..3 {
+            let pause = link.read(&mut [0_u8; 64]).expect_err("rien à lire");
+            assert!(is_pause(&pause), "{pause}");
+        }
+        let read = link.socket.read_timeout().expect("délai");
+        assert!(set_to(read, at_rest), "{at_rest} : {read:?}");
+        let write = link.socket.write_timeout().expect("délai");
+        assert!(set_to(write, 250), "{write:?}");
+    }
+}
+
+/// Horloge qui note ses sommeils.
+#[derive(Default)]
+struct Sleeps(Cell<Duration>, RefCell<Vec<Duration>>);
+
+impl Timer for Sleeps {
+    fn now(&self) -> Duration {
+        self.0.get()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        self.0.set(self.0.get() + duration);
+        self.1.borrow_mut().push(duration);
+    }
+}
+
+#[test]
+fn a_publishing_client_wakes_every_250_ms_between_two_attempts() {
+    let timer = Sleeps::default();
+    wait(&publishing(), &timer, Duration::from_secs(1));
+    assert_eq!(timer.1.into_inner(), [Duration::from_millis(250); 4]);
+}
+
+/// Les mises en sommeil du fil appelant, comptées par le noyau.
+#[cfg(target_os = "linux")]
+fn sleeps_of_this_thread() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/status")
+        .expect("état du fil")
+        .lines()
+        .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))
+        .and_then(|count| count.trim().parse().ok())
+        .expect("compteur")
+}
+
+/// En une seconde de connexion sans réponse : 4 réveils à 250 ms, 50 à 20 ms.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_publishing_client_does_not_wake_more_often_while_connecting() {
+    let shared = publishing();
+    let before = sleeps_of_this_thread();
+    interruptible(&shared, || {
+        thread::sleep(Duration::from_secs(1));
+        Ok(())
+    })
+    .expect("opération");
+    let woken = sleeps_of_this_thread() - before;
+    assert!(woken < 15, "{woken}");
 }

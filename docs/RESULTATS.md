@@ -5277,3 +5277,49 @@ MX_LECTURES_SEULES=1 cargo run --release --locked --manifest-path tools/mesure-a
 sh scripts/mesure-taille-classe0.sh
 MX_SHA=<sha> MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/mcu636/<sha>
 ```
+
+## Sortie vers TAK : attente du fil avant d'écrire (#638, 2026-12-28)
+
+Un client qui publie attendait jusqu'à 250 ms sur la lecture avant de prendre un objet à écrire. Sur
+une session ouverte sans rien à écrire, il attend désormais 20 ms. **Il consomme plus au repos.**
+
+### Conditions
+
+- Ligne de base `0ffe545`, méthode `7050000`. Linux 7.0, Intel Xeon E3-1505M v6 (8 fils), rustc
+  1.101.0, profil `release`, `nice 19`. Portable de développement, charge non isolée : moyenne sur
+  1 min de 0,2 à 3,9 selon le passage (détail dans la synthèse du script).
+- Vrai client, serveur TLS sur la boucle locale. Le chronomètre va de `Adapter::publish` au
+  déchiffrement par le serveur : ni le moteur avant `publish`, ni le réseau.
+- Passages de 60 s, base et méthode en alternance : 3 et 3 pour `latence` (un événement isolé,
+  20 à 270 ms après le précédent), 2 et 2 pour `charge` (200 événements par seconde sur
+  64 entités) et `repos` (connecté, sans trafic). La graine des instants de `latence` est le numéro
+  du passage ; `charge` et `repos` ne tirent rien au hasard.
+- Processeur et réveils : ceux du seul fil `mx-cot-client` (`/proc`).
+- Un contrôle préalable, base contre elle-même (5 et 5 passages isolés), donne moins de 2 ms
+  d'écart sur la médiane et 0,5 ms sur le p99.
+
+### Résultats
+
+| série | version | n | médiane (ms) | p99 (ms) | max (ms) | processeur du fil (ms/s) | réveils/s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| isolé | base | 659 | 121,11 | 256,51 | 257,77 | 0,61 à 1,02 | 7,5 |
+| isolé | méthode | 1 135 | 12,54 | 22,98 | 24,17 | 2,60 à 4,25 | 53 |
+| charge | base | 24 000 | 129,65 | 254,45 | 260,56 | 33,0 à 36,3 | 202 |
+| charge | méthode | 24 000 | 12,48 | 23,13 | 25,10 | 37,7 | 228 |
+| repos, publication | base | | | | | 0,21 à 0,24 | 3,9 |
+| repos, publication | méthode | | | | | 1,41 à 2,32 | 47 |
+| repos, sans publication | base | | | | | 0,13 à 0,19 | 3,9 |
+| repos, sans publication | méthode | | | | | 0,13 à 0,20 | 3,9 |
+
+Médiane divisée par environ 10. Au repos, un client qui publie passe d'environ 0,23 à 1,4 à 2,3 ms
+de processeur par seconde (0,14 à 0,23 % d'un cœur) et de 4 à 47 réveils. En charge, le surcoût de
+processeur est de l'ordre de la dispersion entre passages. Arrêt d'un client qui publie, au repos :
+177 ms dans les 2 passages de la base, 6 et 10 ms avec la méthode ; l'arrêt tombe toujours au même
+moment du cycle, ce n'est donc pas une valeur typique.
+
+**Non mesuré** : Raspberry Pi et appareils sur batterie (à revoir), Windows, un vrai serveur TAK,
+la mémoire, un noyau à moins de 1 000 Hz (l'attente de 20 ms y est arrondie au pas supérieur).
+
+```sh
+PASSES=3 PASSES_REPOS=2 bash scripts/mesures-638.sh 0ffe545 7050000 target/mesures/638
+```
