@@ -1,4 +1,3 @@
-
 use mx_core::OpId;
 use mx_crdt::{Causality, EntityState, Entry, Mutation, StateError};
 

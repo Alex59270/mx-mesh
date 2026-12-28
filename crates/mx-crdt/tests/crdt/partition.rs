@@ -67,8 +67,7 @@ fn element() -> Vec<u8> {
 
 #[test]
 fn a_register_stops_reading_at_the_heads_it_holds() {
-    let reads =
-        reads_of_the_other_side(STATE, |index| Mutation::Set(index.to_be_bytes().to_vec()));
+    let reads = reads_of_the_other_side(STATE, |index| Mutation::Set(index.to_be_bytes().to_vec()));
     assert_only_the_first_reads(&reads);
 }
 
