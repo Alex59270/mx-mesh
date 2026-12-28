@@ -1654,6 +1654,7 @@ dependencies = [
  "mx-store-redb",
  "mx-transport-udp",
  "rcgen",
+ "rustix",
  "serde",
  "thiserror",
  "toml 1.2.3+spec-1.1.0",
