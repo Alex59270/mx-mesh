@@ -46,7 +46,8 @@ pub struct LinkStats {
     /// D'une époque antérieure à la dernière authentifiée sous la même clé. Toujours nul en mode
     /// `noise` et en XChaCha20-Poly1305.
     pub old_epoch: u64,
-    /// Compteur déjà vu sous la même clé, ou trop ancien pour sa fenêtre.
+    /// Compteur déjà vu sous la même clé (en XChaCha20-Poly1305, sous le même préfixe), ou trop
+    /// ancien pour sa fenêtre.
     pub replayed: u64,
     /// Sceau faux : trame altérée, autre PSK sous le même numéro, ou autre destinataire. En mode
     /// `noise` : trame qu'aucune session de lien tenue n'authentifie. Une telle trame peut faire
