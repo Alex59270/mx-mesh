@@ -967,7 +967,7 @@ link.poll(now)?;
   ferme.
 - **Réponses de poignée de main** : elles ne sont pas bornées et peuvent retarder le trafic d'un
   lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
-  garder de la marge (`docs/LIMITES.md` L-36).
+  garder de la marge (`docs/LIMITES.md` L-38).
 - **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
   délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 285 s et maximum 510 s
   (SIMULÉ : deux moteurs de classe 0, environ 10 kbit/s sans perte, 12 graines).
@@ -977,7 +977,7 @@ link.poll(now)?;
   appel.
 - **Aléa** : `Entropy` ne doit jamais se répéter, redémarrage compris.
 - **Réconciliation** : garder `reconcile = true`. Sans elle, `LinkDown` perd la file d'envoi à
-  chaque remplacement (`docs/LIMITES.md` L-35).
+  chaque remplacement (`docs/LIMITES.md` L-37).
 
 ### Stockage au repos (D-157)
 
