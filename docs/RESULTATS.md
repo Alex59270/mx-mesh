@@ -5221,16 +5221,25 @@ Machine partagée, pas au calme. Médiane (min à max), en ms. Pas de p99 sur 5 
 | registre, 10 000, 1 000, 1 000 | 5 171 (4 320 à 5 348) | 177 (151 à 187) |
 | ensemble, 10 000, 60, 60 | 166 (153 à 175) | 18,1 (16,7 à 18,3) |
 | dictionnaire, 10 000, 60, 60 | 302 (297 à 344) | 17,0 (14,9 à 17,9) |
-| un seul côté : registre, 10 000, 0, 2 000 | 327 (304 à 359) | 341 (281 à 422) |
-| un seul côté : ensemble, 10 000, 0, 2 000 | 320 (306 à 351) | 329 (320 à 430) |
-| un seul côté : dictionnaire, 10 000, 0, 2 000 | 356 (308 à 381) | 336 (315 à 342) |
 
-Deux côtés : les plages avant et après ne se recouvrent pas. Un seul côté : elles se recouvrent ;
-le rapport après sur avant, passage par passage, a une médiane de 0,96 à 1,00 et va de 0,87 à 1,40.
-Aucun ralentissement n'apparaît, mais cette dispersion ne permet pas d'en exclure un petit.
+Deux côtés : les plages avant et après ne se recouvrent pas.
 
-Les binaires de ces temps ne vérifiaient pas que chaque écriture du pair était insérée ; l'outil le
-vérifie désormais, et le passage sur PC ci-dessous, avec la vérification, est allé au bout.
+**Un seul côté qui écrit, machine au calme.** Même jour, même Dell, 21:30 à 21:32, 5 passages
+alternés, `nice 19`, charge (1 min) de 0,85 à 0,96, binaires construits sur `178a9ca` avec la
+vérification d'insertion, journaux en mémoire. Médiane (min à max), en ms.
+
+| Type, N, m nœud, m pair | avant | après |
+|---|---:|---:|
+| registre, 10 000, 0, 2 000 | 280 (276 à 288) | 275 (274 à 277) |
+| ensemble, 10 000, 0, 2 000 | 286 (282 à 299) | 278 (275 à 281) |
+| dictionnaire, 10 000, 0, 2 000 | 289 (278 à 297) | 281 (278 à 283) |
+
+Le rapport après sur avant, passage par passage, a une médiane de 0,97 à 0,98 et va de 0,94 à 1,02 :
+ce cas n'est pas ralenti. Un passage précédent sous charge donnait des plages trop dispersées pour
+le dire ; ses chiffres à un seul côté ne sont pas retenus.
+
+Les binaires des temps à deux côtés ne vérifiaient pas que chaque écriture du pair était
+insérée ; l'outil le vérifie désormais, et le passage sur PC ci-dessous, avec la vérification, est allé au bout.
 
 **Part du disque.** Un seul passage sur un PC Windows, journaux sur disque, après le changement
 seulement : ordre de grandeur, pas une mesure. « Insertions seules » : les mêmes écritures dans un
@@ -5246,7 +5255,15 @@ Sur disque, les insertions font l'essentiel du temps : environ 2,4 ms par écrit
 99 ms que #636 donne après remède pour (10 000, 1 000) viennent d'un essai non publié : son
 montage n'est pas connu et l'écart avec lui n'est pas expliqué.
 
-**Pas encore mesuré** : le pic de pile (Renode).
+**Pile et Flash sur Renode** (`scripts/mesures-mcu.sh`, `12x20`, graine 1, `CountingSigner`,
+nRF52840 émulé, Dell) :
+
+| classe 0 (o) | `46b0373` | `178a9ca` | écart |
+|---|---:|---:|---:|
+| pic de pile, plafond 24 576 | 21 028 | 21 028 | 0 |
+| Flash, corpus compris | 430 072 | 429 960 | −112 |
+
+Le banc `MX_FEATURES=profondeur` (pic trame par trame) n'a pas été rejoué.
 
 ```sh
 # Lectures seules ; sans la variable, la même commande mesure aussi les temps, sur des journaux
@@ -5257,4 +5274,5 @@ montage n'est pas connu et l'écart avec lui n'est pas expliqué.
 MX_LECTURES_SEULES=1 cargo run --release --locked --manifest-path tools/mesure-alloc/Cargo.toml \
   --bin mesure_coupure
 sh scripts/mesure-taille-classe0.sh
+MX_SHA=<sha> MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/mcu636/<sha>
 ```
