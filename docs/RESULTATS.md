@@ -5097,6 +5097,11 @@ Graine par graine, S2 (deux formes) va de −24 % à +22 %.
 | pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 308 | +120 |
 | pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
 
+**Corrections de relecture** (avant `251b7d5`, après `8db2d76`, mêmes commandes, arbres extraits à
+des chemins de même longueur) : Flash du moteur 422 072 → 422 308 o (+236 ; la base diffère de
+424 o de la ligne ci-dessus, mesurée à un autre chemin), pic de pile `12×20` 21 428 → 21 420 o,
+trame par trame 20 308 o et pic de tas 208 444 o inchangés. Le rattrapage n'a pas été remesuré.
+
 ```sh
 # Rattrapage : à la base, l'exemple est copié dans un arbre extrait du commit.
 cargo run --release -p mx-sim --example mesures_ecart
