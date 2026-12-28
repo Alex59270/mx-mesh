@@ -4641,7 +4641,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
 
 - **Statut** : acceptée (utilisateur, #387) pour le principe ; constantes mesurées ; précise D-181,
-  D-189 et D-190 ; corrigée et complétée par D-192 ; amendée par D-202
+  D-189 et D-190 ; corrigée et complétée par D-192 ; amendée par D-202 ;
+  **amendée le 2026-12-28 (#488, choix de l'utilisateur)** (dette d'octets, doublons en file)
 - **Contexte** : le travail d'un lien était borné en messages reçus par fenêtre de `Tick`
   (`sync_messages_per_tick`), pas en ce que ces messages font émettre : un pair qui enchaîne des
   messages obtient, par message, autant d'opérations à envoyer et d'identifiants à demander que le
@@ -4649,29 +4650,24 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** :
   - **où borner** : un compteur par lien dans la fenêtre de `Tick` de `sync_messages_per_tick`
     (remis à zéro au `Tick`, à `LinkDown` et à `LinkUp`), pas l'occupation de l'ordonnanceur. Le
-    port `Scheduler` ne l'expose pas (gel de D-051) et le moteur vide l'ordonnanceur à chaque
-    événement, sauf pendant l'amorçage `_mx` d'un lien, où il garde les éléments dans l'amorçage :
-    ce qu'il y verrait est vide ou sans rapport avec le transport ; la file du transport lui est
-    invisible (D-190). Le compteur borne ce que le moteur remet au transport ;
-  - **opérations à envoyer** : octets de corps mis en file d'envoi, au plus `sync_frames_per_tick`
-    fois le budget du lien, séparément pour `Flash` et `Immediate` d'une part,
-    `Routine` de l'autre :
-    `Routine` n'évince donc jamais une priorité haute. Une opération `Routine` qui est ancêtre
-    d'une opération prioritaire du même message compte dans la classe prioritaire. Dans un message,
-    les opérations sont prises parents avant enfants (tri de l'amendement #428 de D-192, l'HLC
-    seul ne le garantit pas) ; une
-    opération qui ne tient plus est écartée avec ses descendants, comme `parent_skipped` ; les
-    opérations qui tiennent encore sont envoyées ;
+    port `Scheduler` ne l'expose pas (gel de D-051) et le moteur ne vide l'ordonnanceur que dans
+    la limite du crédit du lien ; la file du transport lui est invisible (D-190). Le compteur borne
+    ce que le moteur remet au transport ;
+  - **opérations à envoyer** : les octets de corps sont payés à un seau par lien, de rafale
+    `sync_frames_per_tick` fois le budget du lien, rempli en `sync_refill`. Un message part en
+    entier : aucune opération n'est écartée faute d'octets, et le seau peut finir endetté. Le
+    message de réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une
+    trame tient de nouveau. Les demandes de parents en attente sur ce lien passent après lui ;
   - **identifiants demandés** : au plus `sync_requests_per_tick` par lien et par fenêtre, dans
     l'ordre du réconciliateur ; les suivants ne sont pas demandés ;
-  - **reprise** : ce qui est écarté n'est pas gardé, la réconciliation suivante le recalcule. Une
-    opération ou un identifiant écarté rend la session utile (D-189) : la période ne double pas,
+  - **reprise** : ce qui est écarté n'est pas gardé, la réconciliation suivante le recalcule. Un
+    identifiant écarté rend la session utile (D-189) : la période ne double pas,
     sinon un écart qui se referme attendrait jusqu'à une heure entre deux sessions ;
-  - **doublons** : non traités. Une opération déjà en file pour ce lien ne peut pas être détectée
-    sans état par lien au-delà de la fenêtre (hors amorçage, le moteur vide l'ordonnanceur) ;
-    dans la fenêtre,
-    mesuré : 240 envois en double sur 4 462 (S1, 24 séries) et 144 sur 10 204 (S2), soit au plus
-    0,6 % des octets émis ; non retenu.
+  - **doublons** : une opération déjà en file d'un lien n'y est pas remise, ni une réponse (de
+    réconciliation ou de nom) ou une demande de parents de mêmes octets ; la priorité est relevée
+    si la nouvelle est plus haute, jamais abaissée. Limite : un voisin qui change de numéro de
+    session à chaque message, ou qui annonce d'autres identifiants, fait toujours grossir la file
+    d'un lien sans crédit ; une vraie limite de taille est reportée après le MVP ;
 - **Constantes** (mesurées, `mx-sim`, 12 graines, médiane de `t_converge` et octets émis ; référence
   S1 348 s et 193 387 o, S2 410 s et 451 388 o) : crête par fenêtre et par lien, sans plafond : S1
   10 opérations et 1 460 o (7 trames de 200 o), S2 51 opérations et 7 484 o (37 trames), deux nœuds
@@ -4689,7 +4685,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Attente du reste** : une opération ou un identifiant écarté n'est pas gardé ; il attend la
   prochaine session de réconciliation du lien, pas le prochain `Tick`. Cette attente est la période
   courante du lien, que des sessions vaines ont pu doubler jusqu'à `sync_period_max` ; D-192 la
-  ramène à `sync_period` quand une opération est écartée.
+  ramène à `sync_period` quand un identifiant est écarté.
 - **Alternatives écartées** : lire l'occupation par un nouvel accesseur de `Scheduler` (changement
   de `mx-ports`, D-051) ; un compteur de messages seul (déjà là, il ne borne pas ce que chaque
   message fait émettre) ; garder les écartés dans une file de reprise (mémoire de plus, la
@@ -5142,7 +5138,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-202 : le travail du moteur est borné par unité de temps (L-27)
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-131, D-190 et D-191 ; complète D-193
+  l'utilisateur) ; amende D-131, D-190 et D-191 ; complète D-193 ;
+  **amendée le 2026-12-28 (#488, choix de l'utilisateur)** (seau d'octets, demandes fusionnées,
+  lien sans crédit)
 - **Contexte** : les plafonds sont remis à zéro à chaque `Tick`, et un travail en attente demande
   un `Tick` immédiat : ils ne bornent aucun débit. Sur un lien sans crédit, une réponse en file
   fait tourner le moteur à vide. Hors classe 0, le nombre de vérifications n'a aucun plafond,
@@ -5151,18 +5149,25 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **seau de vérifications** Ed25519 pour le nœud, en temps monotone. Chaque lien actif garde une
     part égale. La rafale reprend la valeur de D-131 pour chaque classe ; le remplissage vise au
     plus la moitié du processeur, valeurs calibrées par mesure ;
-  - **seau de travail de réconciliation** par lien ;
+  - **seau de travail de réconciliation** par lien ; des demandes de parents qui attendent sur
+    un même lien sont fusionnées, jusqu'à 8 références par demande ;
   - **seau vide** : l'élément attend dans une file bornée ; l'échéance annoncée est celle du
     prochain jeton, jamais l'instant courant ;
-  - **pas de seau d'octets** : le crédit s'en charge, et un message ne fait envoyer que deux
-    fenêtres au plus (D-192) ;
+  - **seau d'octets** par lien, avec dette : un message fait envoyer au plus deux fenêtres
+    (D-192), mais le crédit ne borne pas la file d'un lien qui en reçoit plus qu'il n'en sort, et
+    un lien sans crédit (D-193) n'a aucune autre borne ;
   - **réveils** : aucune échéance immédiate pour un travail que le crédit du lien empêche
-    d'émettre.
-- **Alternatives écartées** : seau d'octets en plus (double emploi, un débit de plus à régler) ;
-  vérifications seules (la lecture du journal resterait ouverte) ; seau unique (un pair qui inonde
+    d'émettre ;
+  - **lien sans crédit** : les réponses de parents `Routine` ne sont plus versées dans la file
+    d'envoi ; la réconciliation continue, et rien de ce qui est déjà en file n'y est remis
+    (D-191).
+- **Alternatives écartées** : vérifications seules (la lecture du journal resterait ouverte) ; seau unique (un pair qui inonde
   son lien retarderait les `Flash` des autres) ; plafond en classe 0 seulement.
-- **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) n'a pas de borne
-  directe en octets. L'état ajouté compte dans les 450 Ko de D-194.
+- **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) est borné par le
+  seau d'octets seul. Une demande de parents, donc une alerte qui en dépend, attend la dette :
+  mesuré en simulation au pire 0,18 s en rattrapage honnête à 1 200 o, et 2,8 s avec 16 messages
+  rejoués d'affilée ; quand aucune demande en attente n'a plus de place, elle est jetée et le
+  voisin doit la refaire. L'état ajouté compte dans les 450 Ko de D-194.
 - **Précision (2026-12-27, choix de l'utilisateur, #487)** : chaque part du seau de vérifications
   peut en contenir au moins une d'avance. La rafale totale du nœud peut donc dépasser celle de sa
   classe : environ 11 en classe 0 avec 10 voisins (10 liens et la part des liens non ouverts).
