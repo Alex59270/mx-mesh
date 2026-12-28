@@ -9,6 +9,7 @@ use crate::Config;
 
 /// Nœud assemblé et ce que l'hôte en garde.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Assembled<T, S, C> {
     pub node: Node<CotAdapter<C>, T, S>,
     /// Où offrir les observations reçues du serveur TAK.
@@ -32,6 +33,9 @@ pub enum AssembleError {
 impl Config {
     /// Assemble le nœud avec `transport`, le journal `store` et un voisin, sans rien émettre.
     /// `clock` rend l'heure murale. Le journal de [`Config::journal`] n'est pas ouvert ici.
+    ///
+    /// Le fichier d'identité est relu ici, sans que son mode d'accès ni son enrôlement soient
+    /// jugés de nouveau : ne pas le remplacer entre la lecture de la configuration et cet appel.
     ///
     /// `Ok` ne dit pas que le voisin est enrôlé dans les droits, ni qu'il est joignable.
     ///

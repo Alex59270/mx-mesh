@@ -119,24 +119,24 @@ impl Config {
         let text = String::from_utf8(bytes).map_err(|_| ConfigError::NotText {
             path: path.to_owned(),
         })?;
-        let directory = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty());
-        Self::from_toml(&text, directory.unwrap_or(Path::new(".")))
+        Self::from_toml(&text, path.parent().unwrap_or(Path::new("")))
     }
 
     /// Lit une configuration déjà en mémoire et les fichiers qu'elle désigne, les chemins
-    /// relatifs partant de `directory`. L'enrôlement et le droit du nœud sont jugés à l'heure du
+    /// relatifs partant de `directory` (vide : le dossier courant). L'enrôlement et le droit du nœud sont jugés à l'heure du
     /// système.
     ///
-    /// `Ok` ne dit ni que le serveur TAK répond ou acceptera le certificat, ni que le journal
-    /// s'ouvrira : il n'est pas lu.
+    /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
+    /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu.
     ///
     /// # Errors
     ///
     /// Une variante de [`ConfigError`].
     pub fn from_toml(text: &str, directory: impl AsRef<Path>) -> Result<Self, ConfigError> {
-        let directory = directory.as_ref();
+        let mut directory = directory.as_ref();
+        if directory.as_os_str().is_empty() {
+            directory = Path::new(".");
+        }
         let mut file: NodeFile = toml::from_str(text)
             .map_err(|error| ConfigError::Syntax(TomlFault::new(text, error)))?;
         if file.link.is_some() {

@@ -415,3 +415,13 @@ fn a_directory_name_that_is_not_utf8_is_refused() {
     let refused = Config::from_toml(&text, odd).expect_err("refus");
     assert!(matches!(refused, ConfigError::Path { .. }), "{refused:?}");
 }
+
+#[test]
+fn an_empty_directory_means_the_current_one() {
+    let (dir, text) = node_a();
+    let absolute = |name: &str| format!("{:?}", dir.join(name));
+    let text = changed(&text, "\"identity.key\"", &absolute("identity.key"));
+    let text = changed(&text, "\"rights.toml\"", &absolute("rights.toml"));
+    let config = Config::from_toml(&text, "").expect("configuration");
+    assert_eq!(config.journal(), Path::new("./journal.redb"));
+}
