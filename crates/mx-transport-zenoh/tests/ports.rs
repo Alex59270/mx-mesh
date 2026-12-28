@@ -119,9 +119,11 @@ fn the_port_stays_held_until_the_preparation_is_done() {
                     "{protocol:?} : port lâché trop tôt"
                 );
             },
+            // Lâché, il peut être pris par un autre : l'aide en essaie alors un autre.
             |address, ()| {
-                bind(protocol, address).expect("port lâché");
-                Ok(())
+                bind(protocol, address)
+                    .map(drop)
+                    .map_err(|error| format!("{protocol:?} : {error}"))
             },
         );
     }
