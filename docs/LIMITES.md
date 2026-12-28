@@ -859,7 +859,8 @@ redevient autorisée. De même après l'ajout d'une clé à l'ancre : une révoc
 clé peut ne pas compter (dès 3 clés, le seuil par défaut passe de 1 à 2 signatures) si son horizon
 est profond, si elle dépasse le quota ou si elle vise une clé d'administration. (2) Après une remise
 à zéro ordonnée d'un journal abîmé, une révocation
-illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Conséquence.** Le nœud
+illisible est oubliée jusqu'au rattrapage avec un voisin qui l'a dans son journal.
+**Conséquence.** Le nœud
 accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
 de joindre un voisin, et cet avertissement survit à une coupure jusqu'à sa confirmation par
@@ -971,22 +972,38 @@ Pistes **explicitement écartées du périmètre v1** (D-154) :
 
 ## Veille : projets concurrents
 
-Aucun projet ouvert trouvé ne réunit : signature par opération avec révocation hors ligne,
-opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de partition, mesures
-rejouables, licence permissive (Apache 2.0). C'est la niche de mx ; elle est fragile sur
-le budget (L-1) et sur le chiffrement (L-2).
+Dans les sources lues, aucun projet ouvert ne montre qu'il réunit : signature par opération avec
+révocation hors ligne, opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de
+partition, mesures rejouables, licence permissive (Apache 2.0). C'est la niche visée par mx ; elle
+est fragile sur le budget (L-1) et sur le chiffrement (L-2). Peat est à vérifier dans son code avant
+de s'appuyer sur ce constat.
+
+Les lignes datées « lu le 2026-12-28 » s'appuient sur les pages des éditeurs, sans essai ni lecture
+complète du code ; les autres lignes datent des veilles précédentes. « Non trouvé » veut dire non
+trouvé dans les pages lues.
 
 | Projet | Ce qu'il couvre | Écart avec mx |
 |---|---|---|
-| p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche ; pas stable, LoRa non livré |
+| p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche à la dernière comparaison ; pas stable, LoRa non livré |
+| Peat (Rust) | CRDT Automerge sur Iroh, Apache 2.0 ([peat-protocol](https://lib.rs/crates/peat-protocol), [peat-mesh](https://lib.rs/crates/peat-mesh), lus le 2026-12-28 ; la seconde page est marquée retirée) ; pont TAK : non vérifié | dépôts officiels illisibles (404, 2026-12-28) ; signature de chaque opération et révocation : non vérifié |
+| Adyton (défense, vise les États-Unis) | « Atlas » : infrastructure sans serveur, pair à pair, plusieurs transports, SDK embarquable, intégration annoncée avec Lattice et l'écosystème TAK ([page produit](https://www.adyton.com/products/atlas-platform)) ; synchronisation pair à pair, autorisation hors ligne, LoRa cité parmi les transports ([article Atlas](https://www.adyton.com/post/atlas)) ; lus le 2026-12-28 | technologie présentée comme propriétaire ; recalcul de l'état après révocation, comportement à très bas débit, prix, termes de la licence du SDK : non trouvé |
+| Adyton, plateforme AOK | stockage à base de CRDT, maillage pair à pair Bluetooth/Wi-Fi, règles de fusion par domaine, backend propriétaire ([article du 14/11/2025](https://www.adyton.com/post/the-adyton-solutions-platform), lu le 2026-12-28) ; l'article ne nomme pas Atlas pour ces points | propriétaire |
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
 | Meshtastic | diffusion LoRa signée, 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0, plafond 225 o ; médiane de 93 o citée par la note N1, non confirmée sur la page du SDK, 2026-12-16) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
 | Reticulum | maillage chiffré bas débit | « Reticulum License » à restrictions d'usage (pas d'usage nuisible, pas de jeux de données d'IA) ; `reticulum-rs` sous EPL-2.0 ou GPL-2.0+, interopérabilité non établie (vérifié le 2026-12-16) |
-| Ditto | CRDT pair à pair, chiffrement (sources commerciales) | fermé |
+| Ditto | CRDT pair à pair, chiffrement (sources commerciales) ; [révocation](https://docs.ditto.live/cloud/revocations) créée par l'API de son serveur, signée par lui, puis propagée de pair à pair ; connexions correspondantes refusées ou coupées (lu le 2026-12-28) | fermé ; un pair entièrement hors ligne ne reçoit la révocation qu'à sa reconnexion au maillage ; effet sur les données déjà synchronisées : non trouvé |
 | Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
+| MOCHA (KumarRobotics) | échange de données opportuniste entre robots, ROS 2, [BSD-3-Clause](https://github.com/KumarRobotics/MOCHA/blob/ros2/LICENSE) ([dépôt](https://github.com/KumarRobotics/MOCHA), lus le 2026-12-28) | authentification et chiffrement : non trouvé |
+| Beechat | radio maillée Kaonic 1S, chiffrement de bout en bout annoncé ([site](https://beechat.network/)) ; dépôt [Reticulum-rs](https://github.com/BeechatNetworkSystemsLtd/Reticulum-rs) sous MIT (lus le 2026-12-28 ; rapport avec le `reticulum-rs` de la ligne Reticulum : non vérifié) | transport et matériel ; état fusionné : non trouvé |
+| Green Communications | « Internet of Edges » : logiciel et boîtiers pour services locaux sans infrastructure existante ([site](https://www.green-communications.fr/), lu le 2026-12-28) | licence ouverte, signature par opération : non trouvé |
+| Kinnami | AmiShare : données chiffrées en fragments, répliquées en maillage pair à pair, usage déconnecté ([page produit](https://www.kinnami.com/product), lu le 2026-12-28) | offre commerciale ; signature par opération, révocation hors ligne : non trouvé |
+| Wayren (Estonie) | synchronisation décentralisée sur réseaux isolés, maillage hybride ([site](https://wayren.ee/), lu le 2026-12-28) | offre sous licences ; code ouvert, signature par opération : non trouvé |
+| Immersive Wisdom | plateforme de collaboration annoncée utilisable hors ligne et à très bas débit ([site](https://www.immersivewisdom.com/), lu le 2026-12-28) | méthode de synchronisation, code ouvert : non trouvé |
+| MAPS Messaging | serveur de messagerie multiprotocole (MQTT, AMQP, LoRa…), [Apache 2.0 avec Commons Clause](https://github.com/Maps-Messaging/mapsmessaging_server) (lu le 2026-12-28) | licence restreinte (Commons Clause) ; CRDT, signature des messages : non trouvé |
+| SMAESH (Allemagne) | maillage multiradio pour drones, robots et équipes au sol ([site](https://smaesh.com/), lu le 2026-12-28) | réseau et non état fusionné ; code ouvert : non trouvé |
 
 Positionnement suggéré : mx comme couche de confiance au-dessus de Zenoh, Meshtastic ou BPv7,
-pas comme concurrent de ces transports ; lire Meadowcap et p2panda-auth avant la tranche 3 ;
+pas comme concurrent de ces transports ;
 faire du surcoût par trame, comparé à Meshtastic signé et à iroh-docs, une mesure phare.
 
 ## Audit : questionnaire de Heilmeier (2026-11-30)

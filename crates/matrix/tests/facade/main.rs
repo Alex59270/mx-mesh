@@ -4,6 +4,7 @@ mod attente;
 mod build;
 mod common;
 mod famine;
+mod flash_relay;
 mod inondation;
 mod node;
 mod pas;

@@ -289,7 +289,7 @@ _À éviter_ : liste noire
 **Relais `Flash`** :
 Réglage par lien, coupé par défaut : une opération `Flash` hors `_mx`, reçue d'un autre lien et
 nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table ni choix de chemin
-(D-053, D-195).
+(D-053, D-195). La façade `matrix` l'allume sur un lien que l'hôte déclare IP.
 _À éviter_ : routage, inondation
 
 **Profil de classe 0** (`EngineConfig::class_0()`) :

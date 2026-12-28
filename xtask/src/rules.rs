@@ -22,7 +22,7 @@ pub(crate) const CORE: [&str; 12] = [
 
 /// Crates hors du cœur que la mutation couvre en plus de `CORE` (#260) : ils ne sont pas
 /// `no_std` et restent classés dans `NON_CORE`, seules les listes de mutation les lisent.
-pub(crate) const MUTATION_EXTRA: [&str; 1] = ["mx-store-mem"];
+pub(crate) const MUTATION_EXTRA: [&str; 2] = ["mx-store-mem", "mx-store-redb"];
 
 /// Crates que `cargo mutants` mute : `CORE` puis `MUTATION_EXTRA`, source unique (D-111).
 pub(crate) fn mutated() -> impl Iterator<Item = &'static str> {

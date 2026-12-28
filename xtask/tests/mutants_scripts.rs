@@ -78,6 +78,16 @@ fn mx_store_mem_est_mute_sans_entrer_dans_le_core() {
 }
 
 #[test]
+fn mx_store_redb_est_mute_sans_entrer_dans_le_core() {
+    assert!(mutated_packages()
+        .iter()
+        .any(|name| name == "mx-store-redb"));
+    assert!(!names_of("const CORE")
+        .iter()
+        .any(|name| name == "mx-store-redb"));
+}
+
+#[test]
 fn les_deux_scripts_lisent_la_liste_partagee_sans_la_recopier() {
     for script in ["scripts/mutants-diff.sh", "scripts/mutants-full.sh"] {
         let text = read(script);

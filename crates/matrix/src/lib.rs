@@ -7,7 +7,7 @@ mod config;
 mod identity;
 mod node;
 
-pub use builder::{BuildError, Missing, NodeBuilder};
+pub use builder::{BuildError, LinkKind, Missing, NodeBuilder};
 pub use config::{ConfigError, NodeConfig};
 pub use mx_engine::{Action, ClockFault, EngineError, FrameBudget, HostTime};
 pub use mx_ports as ports;
