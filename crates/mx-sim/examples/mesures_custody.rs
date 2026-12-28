@@ -11,10 +11,8 @@ use std::collections::{BTreeSet, VecDeque};
 use mx_core::{EntityName, Hlc, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crypto::{open, seal, Ed25519Signer};
 use mx_custody::{GuardFactor, StaticPolicy};
-use mx_engine::{
-    decode_frame, Action, Engine, EngineConfig, Event, FrameBody, HostTime, Ingestion, LinkId,
-    ReleasedBytes,
-};
+use mx_engine::{Action, Engine, EngineConfig, Event, HostTime, Ingestion, LinkId, ReleasedBytes};
+use mx_metrics::Category;
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_registry::Registry;
 use mx_sched::LinkScheduler;
@@ -109,10 +107,17 @@ struct Network {
     wire: VecDeque<(usize, LinkId, Frame)>,
     now: UnixMillis,
     secured: BTreeSet<OpId>,
-    ack_bytes: usize,
 }
 
 impl Network {
+    /// Octets d'accusés émis par les gardiens, en trame propre ou dans une composite.
+    fn ack_bytes(&self) -> u64 {
+        self.nodes[1..]
+            .iter()
+            .map(|node| node.metrics().node().bytes(Category::CustodyAck))
+            .sum()
+    }
+
     fn apply(&mut self, node: usize, event: Event) -> Vec<Ingestion> {
         let output = self.nodes[node].handle(event).expect("événement");
         for action in output.actions {
@@ -136,21 +141,6 @@ impl Network {
                 (0, LinkId(u32::try_from(from).expect("petit")))
             };
             let bytes = frame.bytes.len();
-            if from != 0 {
-                match decode_frame(&frame).expect("trame valide") {
-                    FrameBody::CustodyAck(_) => {
-                        self.ack_bytes = self.ack_bytes.saturating_add(bytes);
-                    }
-                    // Un accusé rangé dans une composite ne serait pas compté.
-                    FrameBody::Composite(items) => assert!(
-                        !items
-                            .iter()
-                            .any(|item| matches!(item, FrameBody::CustodyAck(_))),
-                        "accusé dans une trame composite"
-                    ),
-                    _ => {}
-                }
-            }
             let now = host(self.now);
             self.apply(
                 to,
@@ -193,7 +183,7 @@ impl Network {
 }
 
 struct Measure {
-    ack_bytes: usize,
+    ack_bytes: u64,
     operations: usize,
     /// Temps simulé jusqu'à la sécurisation de la dernière opération.
     elapsed_ms: u64,
@@ -214,7 +204,6 @@ fn measure_seed(seed: u64, group: Option<usize>) -> Measure {
         wire: VecDeque::new(),
         now: NOW,
         secured: BTreeSet::new(),
-        ack_bytes: 0,
     };
 
     let extra = usize::try_from(seed % 5).expect("petit");
@@ -235,7 +224,7 @@ fn measure_seed(seed: u64, group: Option<usize>) -> Measure {
         network.deliver_all();
         if written == operations && network.secured == expected {
             return Measure {
-                ack_bytes: network.ack_bytes,
+                ack_bytes: network.ack_bytes(),
                 operations,
                 elapsed_ms: network.now.0 - NOW.0,
             };
