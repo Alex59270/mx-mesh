@@ -53,7 +53,11 @@ pub(crate) fn create_private(path: &Path) -> Result<File, RedbOpenError> {
 /// Verrou exclusif du journal, tenu tant que le fichier rendu vit. Il porte sur un fichier à
 /// part : le journal, lui, peut être remplacé.
 pub(crate) fn lock(path: &Path) -> Result<File, RedbOpenError> {
-    let file = open_lock(&beside(path, ".lock"))?;
+    let path = beside(path, ".lock");
+    #[cfg(unix)]
+    let file = open_lock(&path)?;
+    #[cfg(not(unix))]
+    let file = lock_options().open(&path).map_err(io_error)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(RedbOpenError::AlreadyOpen),
@@ -65,11 +69,6 @@ fn lock_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(false);
     options
-}
-
-#[cfg(not(unix))]
-fn open_lock(path: &Path) -> Result<File, RedbOpenError> {
-    lock_options().open(path).map_err(io_error)
 }
 
 /// Ouvert aussi en lecture : un tube nommé, ouvert en écriture seule, attendrait un lecteur. Le
