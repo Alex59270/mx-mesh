@@ -24,7 +24,8 @@ use mx_adapter_cot::{
     Longitude, Refusals, Uid,
 };
 use mx_node::{
-    boot_time, run, Assembled, Config, Counted, Host, LinkCounters, Paths, Sight, Status, Watched,
+    boot_time, run, Assembled, Config, Counted, Host, LinkCounters, Paths, Sight, Status,
+    SystemHost, Watched,
 };
 use mx_store_mem::MemStore;
 use peer::{peer, Failing};
@@ -402,6 +403,17 @@ fn the_monotonic_time_is_the_boot_time_clock() {
     assert!(
         (before.saturating_sub(10)..=after + 10).contains(&read),
         "{before} {read} {after}"
+    );
+}
+
+#[test]
+fn the_system_host_gives_the_boot_time_clock() {
+    let mut host = SystemHost::new().expect("signaux");
+    let before = boot_time();
+    let read = host.now().monotonic;
+    assert!(
+        (before..=boot_time()).contains(&read),
+        "{before:?} {read:?}"
     );
 }
 

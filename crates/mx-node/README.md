@@ -27,7 +27,9 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
   (#473). Effacer ou restaurer un nœud impose de changer la clé sur les deux (ci-dessous).
 - La boucle se réveille toutes les 20 ms : consommation au repos à revoir avant les appareils sur
   batterie.
-- Après l'arrêt d'un nœud, reposer les repères : OpenTAKServer ne les renvoie pas, `taky` si.
+- Après l'arrêt d'un nœud, reposer les repères : un serveur ne renvoie pas forcément à `mx-node`
+  ceux posés pendant l'arrêt. `taky` les renvoie ; OpenTAKServer a rendu un objet après 5 s et 40 s
+  d'arrêt, mais pas avant la première connexion ; un arrêt long n'a pas été essayé.
 
 ## Lancer et arrêter
 
@@ -120,6 +122,7 @@ cause, avec le nombre de fois.
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |
 | « trame d'un émetteur non déclaré » | un autre que le voisin émet vers ce nœud |
 | « trame non envoyée » | vérifier `link.remote` et le réseau |
+| « lien fermé » | relancer `mx-node` |
 | « erreur du moteur » | le nœud continue ; garder la ligne |
 
 ## Commandes
@@ -364,7 +367,8 @@ Autres limites du mode à clé partagée :
 
 ## Limites du journal
 
-- Il n'est pas purgé : les objets d'état et les opérations de la cellule `_mx` s'y accumulent, sur
+- Il n'est pas purgé : les objets d'état, les opérations de la cellule `_mx` et les observations
+  dont le nom est toujours neuf (seule la dernière de chaque nom est gardée) s'y accumulent, sur
   disque et en mémoire, sans quota (L-35 de `docs/LIMITES.md`). Un disque plein arrête le nœud ;
   surveiller la place libre et la mémoire.
 - Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au

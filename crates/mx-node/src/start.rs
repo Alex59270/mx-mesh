@@ -49,8 +49,8 @@ pub enum StartError {
     },
     #[error(
         "journal {journal:?} refusé : {error} ; mx-node ne démarre pas et n'y a pas touché. \
-         Vérifier que ce dossier est bien celui de ce nœud (identité, théâtre) et les droits du \
-         fichier"
+         Vérifier que ce dossier est bien celui de ce nœud (identité, théâtre), les droits du \
+         fichier, la place libre et le disque"
     )]
     JournalRefused {
         journal: PathBuf,
