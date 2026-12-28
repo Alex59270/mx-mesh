@@ -335,6 +335,7 @@ pub trait CustodyPolicy {
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
     // vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde
     fn is_k_unreachable(&self) -> bool { false }
+    fn is_retransmit_stopped(&self, _op: &OpId) -> bool { false }
 }
 
 pub trait Reconciler {
@@ -408,8 +409,10 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   différé à la fenêtre suivante. `StaticPolicy` ne relance une opération que tant que ses accusés
   comptés, plus les gardiens valides qui ne l'ont pas accusée, atteignent `k` : sinon elle n'a plus
   d'échéance de réémission et son attente ne bouge pas, jusqu'à ce que la règle redevienne vraie
-  (renouvellement d'un gardien, accusé tardif). Tant que `k` est inatteignable, un envoi différé
-  ne part qu'avec une échéance de son opération. Le moteur n'annonce pas d'échéance de réémission
+  (renouvellement d'un gardien, accusé tardif). `is_retransmit_stopped` (faux par défaut) le dit
+  au moteur : un envoi différé d'une opération arrêtée attend sans échéance, les autres partent à
+  la fenêtre suivante (D-164), et celui d'une opération sécurisée ou inconnue, ou vers un gardien
+  qui n'est plus attendu, est jeté. Le moteur n'annonce pas d'échéance de réémission
   antérieure au dernier événement daté.
 
 - `AccessPolicy` (D-174) : port d'écriture seule `can_write(author, entity, hlc)`. `AllowAll`

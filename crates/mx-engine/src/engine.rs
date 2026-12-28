@@ -1106,19 +1106,13 @@ impl<
     }
 
     fn physical_deadline(&self) -> Option<UnixMillis> {
-        // Sous `k` inatteignable, un envoi différé n'a pas de date propre : voir `retransmit`.
-        let deferred = if self.custody.is_k_unreachable() {
-            None
-        } else {
-            self.custody.deferred_deadline()
-        };
         let mut deadline = [
             self.pending.next_deadline(),
             self.verif_due,
             self.emit_due,
             self.routine_flush_due,
             self.custody.next_retransmit_deadline(),
-            deferred,
+            self.custody.deferred_deadline(),
             self.custody.next_ack_deadline(),
             self.syncs.next_resend(),
             self.syncs.next_work(),
@@ -2212,17 +2206,9 @@ impl<
     }
 
     fn retransmit(&mut self, now: UnixMillis) -> Result<(), EngineError> {
-        let mut deferred = self.custody.take_deferred_sends();
+        let deferred = self.custody.take_deferred_sends();
         let due = self.custody.due_ops(Millis(now.0));
-        // Sous `k` inatteignable, le port ne dit pas quelle opération est arrêtée : un envoi différé
-        // ne part qu'avec une échéance de son opération, et attend sinon.
         let mut postponed: Vec<DeferredSend> = Vec::new();
-        if self.custody.is_k_unreachable() {
-            let due: BTreeSet<OpId> = due.iter().copied().collect();
-            (deferred, postponed) = deferred
-                .into_iter()
-                .partition(|send| due.contains(&send.op));
-        }
         let mut ids: BTreeSet<OpId> = BTreeSet::new();
         for send in &deferred {
             ids.insert(send.op);
@@ -2250,7 +2236,13 @@ impl<
             let Some(neighbor) = self.peers.get(&send.link) else {
                 continue;
             };
-            if entry.pending.contains(neighbor) {
+            if !entry.pending.contains(neighbor) {
+                continue;
+            }
+            // Arrêtée, elle attend ici sans consommer le budget.
+            if self.custody.is_retransmit_stopped(&send.op) {
+                postponed.push(send);
+            } else {
                 candidates.push(send);
             }
         }

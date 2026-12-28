@@ -2280,6 +2280,176 @@ fn deferred_retransmissions_wait_while_k_is_unreachable_and_leave_at_the_renewal
     assert_eq!(sent_operations(&engine, &resumed, &[STATE]).len(), 1);
 }
 
+/// `k = 2`, G1 a tout accusé puis expire à 10 s ; le lien de G2, coupé avant le premier `Tick`,
+/// revient à 60 s. Budget de réémission de 200 o, réémission 5 s / 300 s, un `Tick` par seconde,
+/// l'hôte rend le crédit de chaque trame. Si `g2_acks`, G2 accuse aussitôt ce qu'il reçoit, et le
+/// banc s'arrête à la seconde, rendue, où les `count` opérations sont sécurisées (900 s au plus) ;
+/// sinon il court 3 600 s. Rend aussi le nombre d'opérations envoyées à G2 après la 60e seconde.
+/// Aucune date passée n'est annoncée en chemin.
+fn postponed_sends_case(count: usize, g2_acks: bool) -> (Option<u64>, usize) {
+    let expiry_ms = NOW.0 + 10_000;
+    let mut registry = registry_enrolling_seeds(&[AUTHOR_SEED, G2_SEED]);
+    let g1_enrol = crate::support::enrolment_op_with_expiry(&key(G1_SEED), 1_000, expiry_ms << 16);
+    registry
+        .admit(&open(seal(&g1_enrol, &signer(ADMIN_SEED)).expect("scellée")).expect("ouverte"))
+        .expect("enrôlement expirant admis");
+    let mut config = EngineConfig::default();
+    config.custody_retransmit_budget = Some(RetransmitBudget(200));
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 5_000, 300_000, 7),
+        registry,
+        config,
+    );
+    for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED)] {
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
+        register_peer(&mut engine, link, seed);
+    }
+    engine
+        .handle(Event::LinkDown { link: LINK2 })
+        .expect("LinkDown");
+    let entities: Vec<String> = (0..count)
+        .map(|index| format!("/t1/c42/state/track/{index:04}"))
+        .collect();
+    let names: Vec<&str> = entities.iter().map(String::as_str).collect();
+    let ids: Vec<OpId> = names
+        .iter()
+        .map(|entity| write_state(&mut engine, entity, 1))
+        .collect();
+    let _ = tick_at(&mut engine, NOW);
+    for id in &ids {
+        let _ = feed_ack_from(&mut engine, LINK, G1_SEED, &ack(G1_SEED, vec![id.prefix()]));
+    }
+
+    let mut sends = 0;
+    for second in 1..=if g2_acks { 900_u64 } else { 3_600 } {
+        let at = UnixMillis(NOW.0 + 1_000 * second);
+        if second == 60 {
+            open_link_at(&mut engine, LINK2, NodeId(key(G2_SEED).0), at);
+        }
+        let out = tick_at(&mut engine, at);
+        assert!(
+            engine.next_deadline().is_none_or(|next| next >= at),
+            "date passée à la seconde {second}"
+        );
+        for action in &out.actions {
+            let Action::Send { to, frame } = action else {
+                continue;
+            };
+            engine
+                .handle(Event::LinkReady {
+                    link: *to,
+                    bytes: ReleasedBytes(frame.bytes.len()),
+                    now: host(at),
+                })
+                .expect("LinkReady");
+        }
+        for (link, id, _) in sent_operations(&engine, &out, &names) {
+            sends += usize::from(link == LINK2 && second > 60);
+            if link == LINK2 && g2_acks {
+                let _ = engine
+                    .handle(Event::FrameReceived {
+                        from: LINK2,
+                        peer: NodeId(key(G2_SEED).0),
+                        frame: ack_frame(&ack(G2_SEED, vec![id.prefix()])),
+                        now: host(at),
+                    })
+                    .expect("accusé de G2");
+            }
+        }
+        if ids.iter().all(|id| engine.is_secured(id)) {
+            return (Some(second), sends);
+        }
+    }
+    (None, sends)
+}
+
+#[test]
+#[ignore = "mesure : --ignored --nocapture"]
+fn measure_postponed_sends() {
+    for count in [20, 60] {
+        let (secured_at, _) = postponed_sends_case(count, true);
+        let (_, sends) = postponed_sends_case(count, false);
+        println!("{count} opérations : sécurisées à {secured_at:?} s, {sends} envois à G2 muet");
+    }
+}
+// Fin du banc des envois reportés.
+
+/// Les bornes sont les valeurs mesurées sur la base de `#490`, sans arrêt par opération.
+#[test]
+fn a_reachable_operation_postponed_by_the_budget_leaves_at_the_next_window() {
+    for (count, base_second) in [(20, 85), (60, 125)] {
+        let (secured_at, _) = postponed_sends_case(count, true);
+        assert!(
+            secured_at.is_some_and(|second| second <= base_second),
+            "{count} opérations : {secured_at:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stopped_operation_emits_nothing_and_keeps_its_postponed_send() {
+    let expiry_ms = NOW.0 + 100_000;
+    let mut registry = registry_enrolling_seeds(&[AUTHOR_SEED, G2_SEED]);
+    let g1_enrol = crate::support::enrolment_op_with_expiry(&key(G1_SEED), 1_000, expiry_ms << 16);
+    registry
+        .admit(&open(seal(&g1_enrol, &signer(ADMIN_SEED)).expect("scellée")).expect("ouverte"))
+        .expect("enrôlement expirant admis");
+    let mut config = EngineConfig::default();
+    config.custody_retransmit_budget = Some(RetransmitBudget(1));
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 60_000, 300_000, 7),
+        registry,
+        config,
+    );
+    for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED)] {
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
+        register_peer(&mut engine, link, seed);
+        engine.set_link_credit_frames(link, None);
+    }
+    let reachable = write_state_with_priority(&mut engine, STATE, 1, Priority::Flash);
+    let stopped = write_state(&mut engine, OTHER_STATE, 2);
+    let _ = tick_at(&mut engine, NOW);
+    let _ = feed_ack_from(
+        &mut engine,
+        LINK,
+        G1_SEED,
+        &ack(G1_SEED, vec![reachable.prefix()]),
+    );
+    let ops = |engine: &TestEngine, out: &Output| -> Vec<(LinkId, OpId)> {
+        sent_operations(engine, out, &[STATE, OTHER_STATE])
+            .into_iter()
+            .map(|(link, id, _)| (link, id))
+            .collect()
+    };
+    let first = tick_at(&mut engine, UnixMillis(NOW.0 + 90_000));
+    assert_eq!(ops(&engine, &first), vec![(LINK2, reachable)]);
+
+    // G1 expiré : la seconde opération ne peut plus atteindre `k`.
+    let at = UnixMillis(expiry_ms + 1_000);
+    let expired = tick_at(&mut engine, at);
+    assert!(ops(&engine, &expired).is_empty());
+    assert!(
+        engine.next_deadline().is_some_and(|next| next > at),
+        "seule reste la date de réémission de l'opération encore atteignable"
+    );
+    let _ = feed_ack_from(
+        &mut engine,
+        LINK2,
+        G2_SEED,
+        &ack(G2_SEED, vec![reachable.prefix()]),
+    );
+    assert!(engine.is_secured(&reachable));
+    assert_eq!(engine.next_deadline(), None);
+
+    let renewed = UnixMillis(expiry_ms + 2_000);
+    renew_g1(&mut engine, renewed);
+    assert_eq!(engine.next_deadline(), Some(renewed));
+    let resumed = tick_at(&mut engine, renewed);
+    assert_eq!(ops(&engine, &resumed), vec![(LINK2, stopped)]);
+}
+
 #[test]
 fn a_link_flapping_every_two_seconds_still_lets_the_retransmission_leave() {
     let mut engine = make_engine_with_config(
@@ -2485,7 +2655,7 @@ fn the_retransmission_resumes_at_the_renewal_without_announcing_a_past_date() {
 }
 
 #[test]
-fn under_k_unreachable_a_postponed_send_leaves_with_the_next_date_of_its_operation() {
+fn under_k_unreachable_a_postponed_send_of_a_reachable_operation_leaves_at_the_next_tick() {
     let expiry_ms = NOW.0 + 10_000;
     let mut registry = registry_enrolling_seeds(&[AUTHOR_SEED, G2_SEED, G3_SEED]);
     let g1_enrol = crate::support::enrolment_op_with_expiry(&key(G1_SEED), 1_000, expiry_ms << 16);
@@ -2510,25 +2680,34 @@ fn under_k_unreachable_a_postponed_send_leaves_with_the_next_date_of_its_operati
     for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED), (LINK3, G3_SEED)] {
         open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
         register_peer(&mut engine, link, seed);
+        engine.set_link_credit_frames(link, None);
     }
     let id = write_state(&mut engine, STATE, 1);
     let _ = tick_at(&mut engine, NOW);
     let _ = feed_ack_from(&mut engine, LINK, G1_SEED, &ack(G1_SEED, vec![id.prefix()]));
 
     let mut sent = Vec::new();
-    for second in 1..=60_u64 {
+    for second in 1..=50_u64 {
         let at = UnixMillis(expiry_ms + 1_000 * second);
         let out = tick_at(&mut engine, at);
         for (link, _, _) in sent_operations(&engine, &out, &[STATE]) {
-            assert!(engine.next_deadline().is_some_and(|next| next > at));
+            // Le premier envoi d'une paire en laisse un reporté, annoncé tout de suite.
+            if sent.len() % 2 == 0 {
+                assert_eq!(engine.next_deadline(), Some(at), "seconde {second}");
+            } else {
+                assert!(engine.next_deadline().is_some_and(|next| next > at));
+            }
             sent.push((second, link));
         }
     }
     assert!(engine.is_k_unreachable());
-    let links: Vec<LinkId> = sent.iter().map(|&(_, link)| link).take(4).collect();
-    assert_eq!(links, vec![LINK2, LINK3, LINK2, LINK3], "{sent:?}");
+    assert_eq!(sent.len(), 20, "dix paires : {sent:?}");
+    for pair in sent.chunks(2) {
+        assert_eq!((pair[0].1, pair[1].1), (LINK2, LINK3), "{sent:?}");
+        assert_eq!(pair[1].0, pair[0].0 + 1, "{sent:?}");
+    }
     assert!(
-        sent.windows(2).all(|pair| pair[1].0 >= pair[0].0 + 5),
+        sent.windows(3).all(|three| three[2].0 >= three[0].0 + 5),
         "{sent:?}"
     );
 }

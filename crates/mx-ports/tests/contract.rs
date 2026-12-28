@@ -639,6 +639,7 @@ fn custody_policy_exposes_secured_ack_and_revocation_as_an_object() {
     assert_eq!(policy.pending_guardians(&op), Vec::<NodeId>::new());
     assert_eq!(policy.next_retransmit_deadline(), None);
     assert!(!policy.is_k_unreachable());
+    assert!(!policy.is_retransmit_stopped(&op));
     policy.on_link_up(&NodeId([3; 32]), Millis(0));
 }
 

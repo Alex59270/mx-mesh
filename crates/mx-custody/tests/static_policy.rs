@@ -885,6 +885,22 @@ fn multiple_revocations_index_every_operation_that_can_still_reach_k() {
 }
 
 #[test]
+fn an_operation_is_stopped_only_while_k_is_out_of_its_reach() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, 9));
+    let op = meta(1, DataClass::State, ME);
+    assert!(!policy.is_retransmit_stopped(&op.id), "inconnue");
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    assert!(!policy.is_retransmit_stopped(&op.id));
+    policy.set_guardian_expired(&node(G1), true);
+    assert!(policy.is_retransmit_stopped(&op.id));
+    policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(50));
+    assert!(!policy.is_retransmit_stopped(&op.id));
+    policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(50));
+    assert!(policy.is_secured(&op.id));
+    assert!(!policy.is_retransmit_stopped(&op.id), "sécurisée");
+}
+
+#[test]
 fn a_late_ack_of_an_expired_guardian_resumes_a_stopped_operation() {
     let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, 9));
     let op = meta(1, DataClass::State, ME);

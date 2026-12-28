@@ -332,6 +332,11 @@ proptest! {
                 let secured = model.ops.get(&id).is_some_and(|op| op.secured);
                 prop_assert_eq!(policy.is_secured(&id), secured);
                 prop_assert_eq!(policy.pending_guardians(&id), model.pending(id));
+                let scheduled = model.ops.get(&id).is_some_and(|op| op.schedule.is_some());
+                prop_assert_eq!(
+                    policy.is_retransmit_stopped(&id),
+                    scheduled && !model.reachable_ops().contains(&id)
+                );
             }
         }
     }

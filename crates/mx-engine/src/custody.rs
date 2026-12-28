@@ -94,6 +94,10 @@ impl<C: CustodyPolicy> CustodyState<C> {
         self.policy.is_k_unreachable()
     }
 
+    pub(crate) fn is_retransmit_stopped(&self, op: &OpId) -> bool {
+        self.policy.is_retransmit_stopped(op)
+    }
+
     pub(crate) fn set_guardian_expiry(&mut self, guardian: PublicKey, cutoff: Option<Hlc>) {
         match cutoff {
             Some(horizon) if horizon > Hlc::from_raw(0) => {
@@ -161,12 +165,13 @@ impl<C: CustodyPolicy> CustodyState<C> {
         }
     }
 
+    /// `None` si aucun envoi différé n'attend, ou seulement ceux d'opérations arrêtées.
     pub(crate) fn deferred_deadline(&self) -> Option<UnixMillis> {
-        if self.deferred.is_empty() {
-            None
-        } else {
-            self.deferred_at.map(|at| at.max(self.seen))
-        }
+        self.deferred
+            .iter()
+            .any(|send| !self.policy.is_retransmit_stopped(&send.op))
+            .then_some(self.deferred_at?)
+            .map(|at| at.max(self.seen))
     }
 
     pub(crate) fn drop_deferred_for_link(&mut self, link: LinkId) {

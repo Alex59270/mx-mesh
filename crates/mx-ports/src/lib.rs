@@ -701,6 +701,14 @@ pub trait CustodyPolicy {
         false
     }
 
+    /// Vrai si la réémission de `op` est arrêtée : la politique ne la date plus, et un envoi déjà
+    /// différé attend qu'elle reprenne. Faux pour une opération inconnue ou sécurisée ; faux par
+    /// défaut.
+    #[must_use]
+    fn is_retransmit_stopped(&self, _op: &OpId) -> bool {
+        false
+    }
+
     /// Signale si `guardian` est expiré (au-delà de son `expires_at`) ou redevenu valide
     /// (renouvellement d'enrôlement) : un gardien expiré est exclu de [`Self::pending_guardians`]
     /// et ne compte plus pour l'atteignabilité de `k`, sans invalider ses accusés antérieurs.
