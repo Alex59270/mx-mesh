@@ -150,11 +150,15 @@ fn run(case: Case, path: PathBuf) -> Run {
         theirs.push((envelope, op));
     }
 
+    // Toute la remise tombe au même instant : sans cela, les trames attendraient un jeton de
+    // vérification et non la fusion.
+    let mut config = EngineConfig::default();
+    config.admission.verif_budget = None;
     let mut engine = Engine::with_access(
         store,
         Ed25519Signer::from_seed(NODE),
         registry(),
-        EngineConfig::default(),
+        config,
         StaticPolicy::unsecured(),
         AllowAll,
     );
