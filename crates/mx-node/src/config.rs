@@ -3,6 +3,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -83,6 +84,12 @@ pub enum ConfigError {
          fichier lui-même"
     )]
     DanglingLink { path: PathBuf },
+    /// Sans le chemin réel d'un fichier écrit, rien ne dit qu'il n'en est pas un autre.
+    #[error(
+        "{path:?} : ce chemin ne se résout pas ({kind}), et le nœud écrit ce fichier : donner un \
+         chemin plus court"
+    )]
+    Unresolved { path: PathBuf, kind: io::ErrorKind },
     #[error("chemin {path:?} qui n'est pas en UTF-8")]
     Path { path: PathBuf },
     #[error("section [matrix] : {0}")]
@@ -181,7 +188,8 @@ impl Config {
     /// `.new` et son `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa
     /// cible. Sont refusés : un de ces fichiers qui est un autre d'entre eux ou un fichier
     /// seulement lu (identité, clé partagée, droits, fichiers TAK), chemins résolus et, sous Unix,
-    /// liens durs compris ; et l'un d'eux qui est un lien symbolique sans cible. Ne sont pas vus :
+    /// liens durs compris ; l'un d'eux qui est un lien symbolique sans cible ; et l'un d'eux dont le
+    /// dossier, ou lui-même s'il existe, ne se résout pas. Ne sont pas vus :
     /// le fichier de configuration, qui n'est pas comparé ([`Config::from_file`] le compare) ; deux
     /// noms qui ne diffèrent que par la casse, pour un fichier pas encore créé, sur un système de
     /// fichiers qui l'ignore ; un lien créé après la lecture.
@@ -399,8 +407,8 @@ fn cited<'a>(choice: &'a Choice, tak: Option<&'a TakSection>) -> impl Iterator<I
 }
 
 /// Refuse qu'un fichier écrit ou effacé, par le nœud ou par son journal, soit aussi un autre
-/// fichier du nœud, ou un lien symbolique sans cible. Deux fichiers de `read`, seulement lus,
-/// peuvent être le même.
+/// fichier du nœud, un lien symbolique sans cible, ou un chemin qui ne se résout pas. Deux
+/// fichiers de `read`, seulement lus, peuvent être le même.
 fn keep_apart(
     journal: &Path,
     epoch_file: Option<&Path>,
@@ -409,6 +417,12 @@ fn keep_apart(
     let written = written(journal, epoch_file);
     if let Some(path) = written.iter().flatten().find(|path| dangling(path)) {
         return Err(ConfigError::DanglingLink { path: path.clone() });
+    }
+    for path in written.iter().flatten() {
+        if let Some(error) = unresolved(path) {
+            let (path, kind) = (path.clone(), error.kind());
+            return Err(ConfigError::Unresolved { path, kind });
+        }
     }
     for (rank, names) in written.iter().enumerate() {
         for path in names {
@@ -443,6 +457,17 @@ fn written(journal: &Path, epoch_file: Option<&Path>) -> Vec<Vec<PathBuf>> {
 /// Vrai pour un lien symbolique dont la cible manque ou ne s'atteint pas.
 fn dangling(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|it| it.is_symlink()) && fs::metadata(path).is_err()
+}
+
+/// L'échec à résoudre le dossier de `path`, ou `path` lui-même quand il existe : la comparaison
+/// des fichiers le tiendrait à tort pour différent de tous.
+fn unresolved(path: &Path) -> Option<io::Error> {
+    let parent = path.parent().map_or(Ok(PathBuf::new()), fs::canonicalize);
+    let itself = || fs::metadata(path).and_then(|_| fs::canonicalize(path));
+    parent.err().or_else(|| match itself() {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Some(error),
+        _ => None,
+    })
 }
 
 /// Vrai si les deux chemins absolus mènent au même fichier, présent ou à créer, aux limites dites
