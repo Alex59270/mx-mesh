@@ -704,8 +704,10 @@ M-1).
 
 1. **au plus N lectures** (appels de `poll_recv`), les événements retirés au fur et à mesure ;
    s'arrêter plus tôt quand rien ne vient et que `more_to_read` est faux ;
-2. puis `poll`, `release` et le tour du moteur, **même si `more_to_read` reste vrai** : la lecture
-   reprend au tour suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
+2. puis `poll`, le tour du moteur (`Tick`) et, en dernier, `release`, dont les octets vont au
+   moteur en `LinkReady` : les trames que `send` a refusées pendant le tour sont ainsi rendues dans
+   le même tour. Le faire **même si `more_to_read` reste vrai** : la lecture reprend au tour
+   suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
 
 `Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
 
@@ -750,7 +752,7 @@ link.poll(now)?;
   lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
   garder de la marge (`docs/LIMITES.md` L-36).
 - **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
-  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 286 s et maximum 510 s
+  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 285 s et maximum 510 s
   (SIMULÉ : deux moteurs de classe 0, environ 10 kbit/s sans perte, 12 graines).
 - **Surcoût** : 25 o par trame de données (type, compteur de 8 o, sceau de 16 o) ;
   `NoiseLink::budget` le déduit.

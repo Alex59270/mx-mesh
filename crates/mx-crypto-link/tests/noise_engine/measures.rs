@@ -118,15 +118,58 @@ fn long_series_of_a_big_queue_across_a_relayed_replacement() -> AppResult<()> {
     Ok(())
 }
 
+/// Une demande de poignée de main du second nœud, tirée d'un autre lien que le sien.
+fn a_request() -> AppResult<Vec<u8>> {
+    let other = Air::default();
+    link(1, &other, 9, INNER_BUDGET)?.poll(Millis(0))?;
+    let request = other.0.borrow_mut().queued.pop_front().ok_or("rien")?;
+    Ok(request)
+}
+
+/// Débit d'environ 1 Mbit/s.
+const FAST: usize = 12_500;
+
+/// Sous 20 demandes par tour, chaque réponse étant remise au fil après les trames mx en attente.
+#[test]
+fn answers_to_repeated_requests_do_not_starve_the_engine_on_a_fast_link() -> AppResult<()> {
+    let mut net = Net::new(&EngineConfig::class_0(), Some(FAST), true)?;
+    net.run(35_000)?;
+    let request = a_request()?;
+    let start = net.now;
+    let mut values = Vec::new();
+    while net.now - start < 60_000 {
+        {
+            let mut wire = net.nodes[0].air.0.borrow_mut();
+            for _ in 0..20 {
+                wire.incoming.push_back((id(1), request.clone()));
+            }
+        }
+        let elapsed = net.now - start;
+        if elapsed % 2_000 == 0 {
+            let name = format!("f{elapsed}");
+            values.push((elapsed, net.write(0, &name, Priority::Flash, 200)?));
+        }
+        net.turn(&mut |_, _| false)?;
+    }
+    net.run(5_000)?;
+    for (at, value) in &values {
+        let published = net.nodes[1].published.get(value);
+        let delay = published.map(|published| published - start - at);
+        assert!(
+            delay.is_some_and(|delay| delay <= 1_000),
+            "écriture à {at} ms : {delay:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Délai jusqu'à la dernière de 10 écritures de 200 o, en millisecondes, et les demandes
 /// auxquelles leur émetteur a répondu. `requests` : pendant 60 s, il reçoit à chaque tour une
 /// demande de son voisin. Les écritures sont faites à la moitié de ce temps, demandes ou non.
 fn writes_beside_requests(requests: bool) -> AppResult<(u64, u64)> {
     let mut net = Net::new(&EngineConfig::class_0(), Some(SLOW), true)?;
     net.run(35_000)?;
-    let other = Air::default();
-    link(1, &other, 9, INNER_BUDGET)?.poll(Millis(0))?;
-    let request = other.0.borrow_mut().queued.pop_front().ok_or("rien")?;
+    let request = a_request()?;
     let before = net.nodes[0].link.stats().answered_requests;
     let start = net.now;
     let mut values = Vec::new();

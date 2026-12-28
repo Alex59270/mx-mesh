@@ -1,5 +1,7 @@
 //! Ce qui demande la main sur les compteurs d'une session de lien.
 
+extern crate std;
+
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
@@ -7,6 +9,7 @@ use mx_crypto::Ed25519Signer;
 use mx_ports::Signer;
 
 use super::*;
+use crate::credit::ENTRY_SIZE;
 use crate::noise::{EntropyError, LinkKey};
 
 #[derive(Default)]
@@ -151,6 +154,68 @@ fn an_exhausted_link_has_nothing_more_to_read() {
         Err(TransportError::Closed)
     );
     assert!(!a.more_to_read());
+}
+
+/// La file du crédit sous une demande par tour pendant 60 s, sur un lien qui écoule 120 o par tour,
+/// avec un appelant à crédit de 4 budgets qui émet des trames de `len` octets mx.
+fn credit_queue_under_requests(len: usize) -> [usize; 4] {
+    let [mut a, _] = opened();
+    a.credit = Credit::default();
+    let mut other = link(2, 1);
+    other.poll(Millis(0)).unwrap();
+    let request = other.inner.sent.remove(0);
+    let to = Destination::Peer(id(2));
+    let before = a.stats().answered_requests;
+    let mut credit = 4 * a.budget().0;
+    let (mut handed, mut drained) = (0, 0);
+    // Fin de chaque trame mx dans ce qui a été remis.
+    let mut ends = VecDeque::new();
+    let mut most = [0; 4];
+    for turn in 0..600 {
+        a.inner.incoming.push_back((id(2), request.clone()));
+        assert_eq!(a.poll_recv(), None);
+        a.poll(Millis(10_000 + turn * 100)).unwrap();
+        handed += a.inner.sent.drain(..).map(|sent| sent.len()).sum::<usize>();
+        while credit >= len {
+            let frame = Frame {
+                bytes: alloc::vec![0; len],
+            };
+            a.send(&to, frame).unwrap();
+            credit -= len;
+            handed += a.inner.sent.pop().unwrap().len();
+            ends.push_back(handed);
+        }
+        let step = (handed - drained).min(120);
+        drained += step;
+        credit += a.credit.release(step);
+        while ends.front().is_some_and(|&end| end <= drained) {
+            ends.pop_front();
+        }
+        let (entries, bytes) = a.credit.pending();
+        assert_eq!(bytes, handed - drained);
+        assert!(entries <= ends.len() + 1, "{entries} {}", ends.len());
+        for (most, now) in most
+            .iter_mut()
+            .zip([entries, entries * ENTRY_SIZE, bytes, ends.len()])
+        {
+            *most = now.max(*most);
+        }
+    }
+    assert_eq!(a.stats().answered_requests - before, 600);
+    most
+}
+
+#[test]
+fn the_credit_queue_grows_with_the_pending_frames_not_with_the_answers() {
+    for len in [40, 200] {
+        let [entries, memory, bytes, frames] = credit_queue_under_requests(len);
+        std::eprintln!(
+            "trames de {len} o : au plus {entries} entrées ({memory} o), {bytes} o attendus du lien, {frames} trames mx en attente"
+        );
+        assert!(entries <= frames + 1);
+        // Les réponses s'accumulent dans le lien interne, pas dans la file.
+        assert!(bytes > 40_000, "{bytes}");
+    }
 }
 
 #[test]

@@ -32,8 +32,8 @@ pub struct LinkPeers {
     pub neighbor: NodeId,
 }
 
-/// Trames reçues et écartées depuis l'ouverture du lien, par [`AeadPskLink`] ou
-/// [`NoiseLink`](crate::NoiseLink).
+/// Compteurs d'un [`AeadPskLink`] ou d'un [`NoiseLink`](crate::NoiseLink) depuis son ouverture :
+/// trames reçues et écartées, et demandes de poignée de main répondues.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkStats {

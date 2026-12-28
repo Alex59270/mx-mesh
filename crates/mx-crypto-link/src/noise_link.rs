@@ -78,7 +78,8 @@ enum Next {
 ///    ([`poll_event`](Self::poll_event)) étant retirés au fur et à mesure ; s'arrêter plus tôt
 ///    quand rien ne vient et que [`more_to_read`](Self::more_to_read) est faux ;
 /// 2. appeler [`poll`](Self::poll) avec une heure monotone, même si `more_to_read` reste vrai ;
-/// 3. rendre au moteur les octets de [`release`](Self::release) et faire son tour.
+/// 3. faire le tour du moteur puis, en dernier, lui rendre les octets de
+///    [`release`](Self::release), ceux des trames refusées pendant ce tour compris.
 ///
 /// N borne le tour sous un afflux : quelques dizaines, choisies par l'hôte
 /// (`docs/INTEGRATION.md`). Un appel fait au plus [`MAX_OPENINGS_PER_POLL`] ouvertures et traite

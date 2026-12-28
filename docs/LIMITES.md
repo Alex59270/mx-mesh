@@ -889,14 +889,15 @@ l'utilisateur).
 ## L-36 : sur un lien lent, les réponses de poignée de main peuvent retarder le trafic (#472)
 
 **Constat.** En mode `noise`, sur un lien établi, chaque demande de poignée de main acceptée reçoit
-une réponse de 193 o. Leur nombre n'est pas borné, elles ne comptent pas dans le crédit du moteur
-et passent par la même file que les trames mx. Sous des demandes répétées pendant 60 s, 10
-écritures `Flash` de 200 o arrivent en 21,1 s au lieu de 2,8 s (SIMULÉ, deux moteurs de classe 0,
-environ 10 kbit/s). Seuls des essais SIMULÉS, à file du fil sans borne, mesurent cette limite : ni
-socket ni radio. **Conséquence.** Le trafic, `Flash` compris, peut prendre du retard sans erreur ni
-événement. **Parade** pour l'hôte : surveiller `LinkStats::answered_requests`, qui monte aussi à une
-ouverture normale, et garder de la marge sur un lien lent. **Statut (2026-12-28) : acceptée pour le
-MVP** (choix de l'utilisateur) ; borne à étudier après le MVP (`#623`).
+une réponse de 193 o. Leur nombre n'est pas borné, elles ne comptent pas dans le crédit du moteur et
+passent par la même file que les trames mx. Ces demandes n'exigent aucune clé : un tiers qui peut
+faire passer ses trames pour celles du voisin peut les émettre. Sous des demandes répétées pendant
+60 s, 10 écritures `Flash` de 200 o arrivent en 21,1 s au lieu de 2,8 s (SIMULÉ, deux moteurs de
+classe 0, environ 10 kbit/s). Seuls des essais SIMULÉS, à file du fil sans borne, mesurent cette
+limite : ni socket ni radio. **Conséquence.** Le trafic, `Flash` compris, peut prendre du retard
+sans erreur ni événement. **Parade** pour l'hôte : surveiller `LinkStats::answered_requests`, qui
+monte aussi à une ouverture normale, et garder de la marge sur un lien lent. **Statut (2026-12-28) :
+acceptée pour le MVP** (choix de l'utilisateur) ; borne à étudier après le MVP (`#623`).
 
 ---
 

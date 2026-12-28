@@ -602,9 +602,7 @@ fn a_cut_after_a_replacement_left_uncounted_blocks_the_link() -> AppResult<()> {
 /// Ce que le lien interne peut avoir en attente en trames mx : ce que le moteur avait en vol au
 /// remplacement, au plus quatre trames du budget, puis autant après le `LinkUp`. Les premières ne
 /// lui sont plus rendues : rien ne s'ajoute d'un remplacement à l'autre. Les messages de poignée
-/// de main, hors crédit, s'y ajoutent : la borne vérifiée ici vaut pour ces réglages seulement. À
-/// environ 480 bit/s sur un lien de 255 o, un essai a relevé 2 101 o, pour deux crédits de
-/// 2 040 o.
+/// de main, hors crédit, s'y ajoutent : la borne vérifiée ici vaut pour ces réglages seulement.
 #[test]
 fn relayed_replacements_do_not_pile_up_bytes_in_a_saturated_link() -> AppResult<()> {
     let config = EngineConfig::class_0();
