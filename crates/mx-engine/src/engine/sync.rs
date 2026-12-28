@@ -67,7 +67,8 @@ struct LinkSync {
     echo: Option<Echo>,
 }
 
-/// Les débits de réconciliation d'un lien : chaque rafale se remplit entièrement en `refill`.
+/// Les débits de réconciliation d'un lien : chaque rafale se remplit entièrement en `refill` au plus,
+/// plus vite quand joue l'arrondi au nombre entier de jetons par seconde supérieur (au moins un).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Pace {
     pub(super) messages: usize,

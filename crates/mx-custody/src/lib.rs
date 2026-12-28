@@ -321,8 +321,9 @@ impl Deadlines {
 /// Politique statique : gardiens déclarés par configuration, facteur `k` fixe.
 ///
 /// Une opération active n'a d'échéance de réémission que tant que ses accusés comptés, plus les
-/// gardiens valides qui ne l'ont pas accusée, atteignent `k`. Sinon elle est arrêtée : son attente
-/// ne bouge pas, et son échéance revient, peut-être déjà passée, dès que la règle redevient vraie.
+/// gardiens valides qui ne l'ont pas accusée, atteignent `k`. Sinon elle est arrêtée : seul le
+/// `LinkUp` d'un gardien qui ne l'a pas accusée rapproche son attente, et son échéance revient,
+/// peut-être déjà passée, dès que la règle redevient vraie.
 /// [`CustodyPolicy::pending_guardians`] ne tient pas compte de cet arrêt, que dit
 /// [`CustodyPolicy::is_retransmit_stopped`].
 #[derive(Debug, Clone)]

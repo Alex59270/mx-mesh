@@ -291,7 +291,11 @@ rustflags = [
   (`docs/LIMITES.md` L-25). Règle prudente, tirée d'essais jetables de `mx-sim`
   à 3 graines, non publiés.
   Le travail qu'un voisin demande est borné par unité de temps, lien par lien, par trois seaux
-  qui se remplissent chacun en entier en `sync_refill` (100 ms par défaut, temps monotone).
+  qui se remplissent chacun en entier en `sync_refill` au plus (100 ms par défaut, temps monotone).
+  Chaque seau reçoit un nombre entier de jetons par seconde, arrondi au-dessus, donc au moins un :
+  il se remplit plus vite que réglé quand l'arrondi joue, ce qui n'arrive pas à 100 ms. **Évitez
+  une valeur au-delà d'une seconde avec une petite rafale** : avec une rafale de 4 et 60 s, 63
+  messages sont traités en une minute au lieu de 8 (essai de relecture, non publié).
   `sync_messages_per_tick` est la rafale des travaux, messages de réconciliation et demandes de
   parents : sans jeton, un travail attend dans une file du même nombre de places par lien, et
   `next_deadline` annonce l'instant où il pourra être fait (file pleine, il est écarté). Des

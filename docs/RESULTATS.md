@@ -5306,3 +5306,14 @@ sh scripts/mesure-taille-classe0.sh
 MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
 MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
 ```
+
+### Flash et pile de classe 0 de la chaîne (#488 et #490, avant `0ffe545`, après `63d6a63`)
+
+Avant : `main` ; après : la chaîne avec `main` reprise, code de D-251 compris. Mêmes commandes.
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 418 440 | 423 692 | +5 252 |
+| pic de pile, `12×20` (o, plafond 24 576) | 21 028 | 21 572 | +544 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 372 | +184 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |

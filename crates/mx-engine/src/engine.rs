@@ -103,8 +103,9 @@ pub const DEFAULT_PARENTS_ANSWER_CAPACITY: NonZeroUsize = match NonZeroUsize::ne
 };
 
 /// Rafale des travaux de réconciliation d'un lien, messages reçus et demandes de parents, remplie
-/// en `sync_refill`. Sans jeton, un travail attend dans une file de ce même nombre de places ; les
-/// demandes de parents en attente y sont regroupées, et ce qui ne tient pas est écarté.
+/// en [`EngineConfig::sync_refill`] au plus. Sans jeton, un travail attend dans une file de ce même
+/// nombre de places ; les demandes de parents en attente y sont regroupées, et ce qui ne tient pas
+/// est écarté.
 pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(16) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
@@ -123,7 +124,7 @@ pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new
 };
 
 /// Valeur de [`EngineConfig::sync_refill`] par défaut. Choisie sur simulation, non mesurée sur un
-/// transport réel.
+/// transport réel. À cette valeur, l'arrondi du débit ne joue pas.
 pub const DEFAULT_SYNC_REFILL: Millis = Millis(100);
 
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
@@ -359,25 +360,29 @@ pub struct EngineConfig {
     /// trois pertes, n'être repris qu'après cette borne.
     pub sync_period_max: Millis,
     /// Rafale des travaux de réconciliation d'un lien : messages reçus et demandes de parents.
-    /// Elle se remplit en entier en `sync_refill`, en temps monotone. Un travail sans jeton attend,
-    /// dans une file de ce même nombre de travaux par lien, et [`Engine::next_deadline`] annonce
-    /// l'instant où il pourra être fait. Une demande de parents rejoint d'abord les demandes en
-    /// attente qui ont de la place ; ce qui ne tient pas dans la file pleine est écarté, sans
-    /// réponse ni compteur. La file et les seaux du lien sont oubliés à sa fermeture et à sa
-    /// réouverture.
+    /// Elle se remplit en entier en [`Self::sync_refill`] au plus, en temps monotone. Un travail sans
+    /// jeton attend, dans une file de ce même nombre de travaux par lien, et
+    /// [`Engine::next_deadline`] annonce l'instant où il pourra être fait. Une demande de parents
+    /// rejoint d'abord les demandes en attente qui ont de la place ; ce qui ne tient pas dans la
+    /// file pleine est écarté, sans réponse ni compteur. La file et les seaux du lien sont oubliés à
+    /// sa fermeture et à sa réouverture.
     pub sync_messages_per_tick: NonZeroUsize,
     /// Rafale du seau d'octets d'un lien : ce nombre de trames de son budget, en octets de corps
     /// d'opération que la réconciliation met en file d'envoi ; elle se remplit en entier en
-    /// `sync_refill`. Un message part en entier, et le seau peut finir endetté : le message de
-    /// réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une trame
-    /// tient de nouveau. Une opération trop grande pour le budget n'est pas envoyée, ni ses
+    /// [`Self::sync_refill`] au plus. Un message part en entier, et le seau peut finir endetté : le
+    /// message de réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une
+    /// trame tient de nouveau. Une opération trop grande pour le budget n'est pas envoyée, ni ses
     /// descendants.
     pub sync_frames_per_tick: NonZeroUsize,
     /// Rafale des identifiants que la réconciliation demande à un pair sur un lien, remplie en
-    /// `sync_refill`. Les suivants ne sont pas demandés ; la réconciliation suivante les
-    /// redemande, et la période n'est pas allongée.
+    /// [`Self::sync_refill`] au plus. Les suivants ne sont pas demandés ; la réconciliation suivante
+    /// les redemande, et la période n'est pas allongée.
     pub sync_requests_per_tick: NonZeroUsize,
-    /// Durée dans laquelle chacun des trois seaux d'un lien se remplit entièrement.
+    /// Durée maximale dans laquelle chacun des trois seaux d'un lien se remplit entièrement. Chaque
+    /// seau reçoit un nombre entier de jetons par seconde, arrondi au-dessus, donc au moins un : il
+    /// se remplit plus vite que réglé quand l'arrondi joue. À éviter au-delà d'une seconde pour une
+    /// petite rafale : avec une rafale de 4 et 60 s, 63 messages sont traités en une minute au lieu
+    /// de 8.
     pub sync_refill: Millis,
     /// Délai de regroupement avant l'envoi d'une écriture locale `Routine` :
     /// [`Engine::next_deadline`] annonce `now + routine_flush_delay` dès qu'une écriture `Routine`
