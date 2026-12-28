@@ -3,42 +3,21 @@
 
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
+#[path = "common/wire.rs"]
+mod wire;
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::path::Path;
-use std::rc::Rc;
 
 use common::{key, trial, write, NODE_A, NODE_B};
 use matrix::mx_core::{Millis, NodeId, UnixMillis};
-use matrix::ports::{Destination, Frame, Transport, TransportError};
 use matrix::{HostTime, Notice};
 use mx_adapter_cot::{ConnectionId, CotClient, CotObservation, CotStream};
 use mx_node::{Assembled, Config};
 use mx_store_mem::MemStore;
+use wire::{Queue, Wire};
 
 /// 2023-11-14T22:13:20Z.
 const START: u64 = 1_700_000_000_000;
-
-type Queue = Rc<RefCell<VecDeque<(NodeId, Frame)>>>;
-
-#[derive(Debug)]
-struct Wire {
-    me: NodeId,
-    inbox: Queue,
-    outbox: Queue,
-}
-
-impl Transport for Wire {
-    fn send(&mut self, _to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        self.outbox.borrow_mut().push_back((self.me, frame));
-        Ok(())
-    }
-
-    fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
-        self.inbox.borrow_mut().pop_front()
-    }
-}
 
 type Running = Assembled<Wire, MemStore, fn() -> UnixMillis>;
 

@@ -17,6 +17,9 @@ serde.workspace = true
 toml = { workspace = true, features = ["display"] }
 thiserror.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["time"] }
+
 [dev-dependencies]
 mx-store-mem.workspace = true
 rcgen.workspace = true

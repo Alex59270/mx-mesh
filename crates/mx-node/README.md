@@ -2,7 +2,8 @@
 
 Programme d'un nœud mx relié à un serveur TAK. Il lit un fichier de configuration, le juge avec
 les clés et les droits qu'il désigne, et crée les fichiers d'un essai à deux nœuds. Sa bibliothèque
-ouvre le lien vers le voisin et le journal, et assemble le nœud.
+ouvre le lien vers le voisin et le journal, assemble le nœud et, sous Linux, le fait tourner jusqu'à
+un arrêt demandé.
 
 **Ce qu'il ne fait pas encore.** Le programme ne lance aucun nœud : ni boucle, ni journal ouvert,
 ni lien ouvert, ni connexion au serveur TAK.
