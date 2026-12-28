@@ -20,12 +20,19 @@
 //!   réseau coupé sans fermeture du TCP ne se voient pas autrement. Seul le clair compte : un
 //!   enregistrement TLS incomplet ne repousse pas l'échéance. Un serveur en marche mais
 //!   calme subit donc une reconnexion périodique ; les événements qu'il renvoie sont écartés par
-//!   l'ordre des `time`. Ce que le client écrit ne repousse pas l'échéance : avec la publication,
-//!   chacune de ces reconnexions renvoie tous les objets à publier non expirés.
+//!   l'ordre des `time`.
+//! - Le silence ne regarde que ce qui est reçu : un client qui publie vers un serveur qui ne
+//!   renvoie rien se reconnecte aussi à chaque délai, et renvoie alors tous ses objets à publier
+//!   non expirés.
+//! - Pendant l'absence d'une telle coupure, un événement émis par le serveur est perdu s'il ne le
+//!   renvoie pas à la connexion. Côté publication, les valeurs intermédiaires et les objets qui
+//!   expirent pendant l'absence ne partent pas ; la dernière valeur des autres part au retour.
 //! - Quand le client ferme (arrêt, flux refusé, silence), il tente une fois d'envoyer
 //!   `close_notify`.
 //! - Après un essai raté ou une connexion finie, nouvel essai après 1 s, puis le double à chaque
-//!   fois, 60 s au plus. Seul un événement lisible ramène à 1 s, pas la connexion.
+//!   fois, 60 s au plus. Seuls ramènent à 1 s un événement lisible et une fin par silence
+//!   ([`ClientFailure::Silent`]), qui n'arrive qu'après la négociation ; la connexion seule n'y
+//!   suffit pas.
 //! - Chaque connexion a un [`CotStream`] neuf : un événement coupé est jeté. Les événements que
 //!   le serveur renvoie sont écartés par l'ordre des `time` (voir « Réception »).
 //! - La file de [`CotInput`] est bornée : pleine, l'observation est perdue et comptée, et la
