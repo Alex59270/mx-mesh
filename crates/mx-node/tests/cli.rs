@@ -5,7 +5,7 @@ mod common;
 
 use std::process::{Command, Output};
 
-use common::{empty_dir, hex, key, seed, trial, ADMIN, NODE_A};
+use common::{empty_dir, hex, key, seed, trial, write, ADMIN, NODE_A, PSK};
 
 fn mx_node(arguments: &[&std::ffi::OsStr]) -> (Output, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_mx-node"))
@@ -32,7 +32,12 @@ fn create_then_check_accepts_both_nodes_and_shows_no_secret() {
         let file = dir.join(node).join("node.toml");
         let (checked, said, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
         assert!(checked.status.success(), "{stderr}");
-        for secret in ["admin/anchor.key", "a/identity.key", "b/identity.key"] {
+        for secret in [
+            "admin/anchor.key",
+            "a/identity.key",
+            "b/identity.key",
+            "a/link.key",
+        ] {
             let secret = hex(&std::fs::read(dir.join(secret)).expect("clé"));
             assert!(!format!("{stdout}{said}{stderr}").contains(&secret));
         }
@@ -73,7 +78,49 @@ fn check_says_what_it_did_not_do() {
     let (output, stdout, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
     assert!(output.status.success(), "{stderr}");
     assert!(stdout.contains("non ouvert"), "{stdout}");
+    assert!(stdout.contains("aead_psk"), "{stdout}");
     assert!(stdout.contains("Serveur TAK : aucun"), "{stdout}");
+    // Ni époque prise, ni verrou, ni journal.
+    for name in ["link.epoch", "link.epoch.lock", "journal.redb"] {
+        assert!(!file.with_file_name(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_lost_epoch_file_is_recreated_only_with_the_confirmation() {
+    let dir = trial().join("a");
+    let (file, epoch) = (dir.join("node.toml"), dir.join("link.epoch"));
+    write(&dir.join("journal.redb"), b"journal");
+    let reset = |more: &[&str]| {
+        let mut arguments: Vec<&std::ffi::OsStr> = vec!["reset-epoch".as_ref(), file.as_ref()];
+        arguments.extend(more.iter().map(std::ffi::OsStr::new));
+        mx_node(&arguments)
+    };
+
+    let (refused, stdout, stderr) = reset(&[]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(stdout.is_empty() && !epoch.exists());
+    for said in ["--new-key", "clé partagée", "ne peut pas le vérifier"] {
+        assert!(stderr.contains(said), "{said} : {stderr}");
+    }
+    assert_eq!(reset(&["--yes"]).0.status.code(), Some(2));
+    assert!(!epoch.exists());
+
+    let (done, stdout, stderr) = reset(&["--new-key"]);
+    assert!(done.status.success(), "{stderr}");
+    assert!(stdout.contains("ne peut pas le vérifier"), "{stdout}");
+    assert!(epoch.exists());
+    assert_eq!(
+        std::fs::read(dir.join("journal.redb")).expect("journal"),
+        b"journal"
+    );
+    assert!(!format!("{stdout}{stderr}").contains(&hex(&seed(PSK))));
+
+    let written = std::fs::read(&epoch).expect("époque");
+    let (healthy, _, stderr) = reset(&["--new-key"]);
+    assert_eq!(healthy.status.code(), Some(1));
+    assert!(stderr.contains("sain"), "{stderr}");
+    assert_eq!(std::fs::read(&epoch).expect("époque"), written);
 }
 
 #[test]

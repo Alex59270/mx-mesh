@@ -77,12 +77,21 @@ fn the_line_of_a_syntax_fault_is_given() {
 }
 
 #[test]
-fn a_link_setting_is_refused_by_name_and_never_ignored() {
+fn a_link_setting_is_read_and_never_ignored() {
     let (dir, text) = node_a();
-    for link in ["[link]\n", "[link]\nlisten = \"0.0.0.0:7400\"\n"] {
-        let refused = refusal(&dir, &format!("{text}\n{link}"));
-        assert_eq!(refused, ConfigError::LinkNotSupported);
-        assert!(refused.to_string().contains("[link]"));
+    let listen = changed(&text, "127.0.0.1:7400", "0.0.0.0:7400");
+    let config = Config::from_toml(&listen, &dir).expect("accepté");
+    assert_eq!(config.neighbor().0, key(NODE_B).0);
+    for (from, to) in [
+        ("[link]", "[link]\nsurplus = 1"),
+        (
+            "[transport.encryption]",
+            "[transport]\nsurplus = 1\n\n[transport.encryption]",
+        ),
+        ("key_id = 0", "key_id = 0\nsurplus = 1"),
+    ] {
+        let refused = refusal(&dir, &changed(&text, from, to));
+        assert!(refused.to_string().contains("surplus"), "{refused}");
     }
     let refused = refusal(&dir, &format!("{text}\n[matrix.link]\n"));
     assert!(refused.to_string().contains("link"), "{refused}");
@@ -425,6 +434,7 @@ fn an_empty_directory_means_the_current_one() {
     let absolute = |name: &str| format!("{:?}", dir.join(name));
     let text = changed(&text, "\"identity.key\"", &absolute("identity.key"));
     let text = changed(&text, "\"rights.toml\"", &absolute("rights.toml"));
+    let text = changed(&text, "\"link.key\"", &absolute("link.key"));
     let config = Config::from_toml(&text, "").expect("configuration");
     assert_eq!(config.journal(), Path::new("./journal.redb"));
 }

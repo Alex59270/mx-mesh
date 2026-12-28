@@ -890,7 +890,8 @@ M-1).
   partagé (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
-  vérifiée, et la raison n'est ni journalisée ni comptée.
+  vérifiée, et la bibliothèque ne journalise ni ne compte la raison ; le programme `mx-node`
+  l'écrit sur la sortie d'erreur à chaque ouverture du lien.
 - **Pas livré** : le mode `noise`. Seule sa poignée de main existe (`Handshake`), sans trames de
   données ni décorateur ; il n'est ni actif ni sélectionnable (`#472`). La section
   `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
@@ -901,7 +902,8 @@ M-1).
     être acceptée une seconde fois ;
   - l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se répéter sous la même
     clé, sinon la confidentialité est perdue. Après la restauration d'une sauvegarde, changer de
-    clé avant de rouvrir un lien.
+    clé avant de rouvrir un lien. `mx-node` en fournit un, gardé dans un fichier (mode d'emploi
+    dans `crates/mx-node/README.md`).
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
 

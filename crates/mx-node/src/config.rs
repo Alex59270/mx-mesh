@@ -4,16 +4,18 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use matrix::mx_core::{Hlc, PublicKey};
+use matrix::mx_core::{Hlc, NodeId, PublicKey};
 use matrix::mx_crypto::Ed25519Signer;
 use matrix::ports::{AccessPolicy, Signer};
 use mx_adapter_cot::{
     AreaError, ClientIdentity, ConnectionId, CotClientConfig, EntityArea, FieldError, Uid,
 };
+use mx_crypto_link::{KeyId, Psk, Reason};
 use serde::Deserialize;
 
 use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
 use crate::rights::{Rights, RightsError};
+use crate::settings::{self, Addresses, Choice, LinkSection, LinkSettingError, TransportSection};
 use crate::syntax::TomlFault;
 
 #[derive(Deserialize)]
@@ -24,8 +26,9 @@ struct NodeFile {
     matrix: toml::Table,
     cot: CotSection,
     tak: Option<TakSection>,
-    /// Lu pour être refusé par son nom.
-    link: Option<toml::Value>,
+    #[serde(default)]
+    transport: TransportSection,
+    link: Option<LinkSection>,
 }
 
 #[derive(Deserialize)]
@@ -58,10 +61,12 @@ pub enum ConfigError {
     NotText { path: PathBuf },
     #[error("configuration refusée, {0}")]
     Syntax(TomlFault),
-    #[error(
-        "section [link] : le lien entre nœuds n'est pas encore pris en charge, retirer la section"
-    )]
-    LinkNotSupported,
+    #[error(transparent)]
+    Link(#[from] LinkSettingError),
+    #[error("la clé partagée {path:?} ne fait pas 32 octets")]
+    KeyLength { path: PathBuf },
+    #[error("fichier d'époque {path:?} : un fichier dans un dossier existant est attendu")]
+    EpochFile { path: PathBuf },
     #[error("chemin {path:?} qui n'est pas en UTF-8")]
     Path { path: PathBuf },
     #[error("section [matrix] : {0}")]
@@ -105,6 +110,21 @@ pub struct Config {
     public_key: PublicKey,
     pub(crate) tak: Option<CotClientConfig>,
     pub(crate) publish: bool,
+    pub(crate) mode: Mode,
+    pub(crate) addresses: Addresses,
+}
+
+/// Mode de chiffrement, sa clé lue.
+#[derive(Debug)]
+pub(crate) enum Mode {
+    AeadPsk {
+        psk: Psk,
+        key_id: KeyId,
+        epoch_file: PathBuf,
+    },
+    External {
+        reason: Reason,
+    },
 }
 
 impl Config {
@@ -139,9 +159,8 @@ impl Config {
         }
         let mut file: NodeFile = toml::from_str(text)
             .map_err(|error| ConfigError::Syntax(TomlFault::new(text, error)))?;
-        if file.link.is_some() {
-            return Err(ConfigError::LinkNotSupported);
-        }
+        let choice = settings::choice(file.transport)?;
+        let addresses = settings::addresses(file.link)?;
 
         // `matrix` ouvre l'identité depuis le dossier courant : le chemin est complété ici.
         let mut identity = None;
@@ -157,6 +176,8 @@ impl Config {
                 .to_owned();
             identity = Some(path);
         }
+        let budget = choice.budget();
+        let written = frame_bytes(&mut file.matrix, budget);
         let block = toml::to_string(&file.matrix)?;
         // L'erreur TOML de `matrix` recopie la ligne fautive : elle est refaite sans.
         let node = matrix::NodeConfig::from_toml(&block).map_err(|error| match error {
@@ -165,13 +186,20 @@ impl Config {
             }
             error => ConfigError::Matrix(Box::new(error)),
         })?;
+        if written.is_some_and(|bytes| usize::try_from(bytes).is_ok_and(|bytes| bytes > budget)) {
+            return Err(LinkSettingError::FrameBytes { budget }.into());
+        }
         let public_key = public_key(&identity.ok_or(ConfigError::MissingIdentity)?)?;
+        if addresses.neighbor.0 == public_key.0 {
+            return Err(LinkSettingError::SelfNeighbor.into());
+        }
 
         let journal = directory.join(&file.journal);
         let in_a_directory = journal.parent().is_some_and(Path::is_dir);
         if file.journal.as_os_str().is_empty() || journal.is_dir() || !in_a_directory {
             return Err(ConfigError::Journal { path: journal });
         }
+        let mode = mode(choice, directory)?;
 
         let rights = Rights::from_file(directory.join(&file.rights))?;
         let area = EntityArea::new(rights.theatre(), &file.cot.cell)?;
@@ -190,7 +218,24 @@ impl Config {
             public_key,
             tak,
             publish,
+            mode,
+            addresses,
         })
+    }
+
+    /// Mode de chiffrement choisi, tel qu'il s'écrit : `aead_psk` ou `external`.
+    #[must_use]
+    pub fn encryption(&self) -> &'static str {
+        match self.mode {
+            Mode::AeadPsk { .. } => "aead_psk",
+            Mode::External { .. } => "external",
+        }
+    }
+
+    /// Voisin du lien, à donner à [`Config::assemble`].
+    #[must_use]
+    pub fn neighbor(&self) -> NodeId {
+        self.addresses.neighbor
     }
 
     /// Chemin du journal, complété par le dossier de la configuration.
@@ -223,6 +268,48 @@ fn public_key(path: &Path) -> Result<PublicKey, ConfigError> {
     let bytes = files::read_secret(path, TEXT_LIMIT)?;
     let seed = <[u8; SEED_BYTES]>::try_from(bytes).map_err(|_| wrong_length())?;
     Ok(Ed25519Signer::from_seed(seed).public_key())
+}
+
+/// Valeur de `transport.frame_bytes` écrite dans `matrix` ; absente, `budget` y est mis.
+fn frame_bytes(matrix: &mut toml::Table, budget: usize) -> Option<i64> {
+    let transport = matrix
+        .entry("transport")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        .as_table_mut()?;
+    if let Some(written) = transport.get("frame_bytes") {
+        return written.as_integer();
+    }
+    let budget = i64::try_from(budget).unwrap_or(i64::MAX);
+    transport.insert("frame_bytes".to_owned(), toml::Value::Integer(budget));
+    None
+}
+
+/// Lit la clé partagée et juge l'emplacement du fichier d'époque, sans le lire.
+fn mode(choice: Choice, directory: &Path) -> Result<Mode, ConfigError> {
+    Ok(match choice {
+        Choice::External { reason } => Mode::External { reason },
+        Choice::AeadPsk {
+            key_file,
+            key_id,
+            epoch_file,
+        } => {
+            let path = directory.join(key_file);
+            let bytes = files::read_secret(&path, TEXT_LIMIT)?;
+            let key =
+                <[u8; SEED_BYTES]>::try_from(bytes).map_err(|_| ConfigError::KeyLength { path })?;
+            let written = epoch_file;
+            let epoch_file = directory.join(&written);
+            let in_a_directory = epoch_file.parent().is_some_and(Path::is_dir);
+            if written.as_os_str().is_empty() || epoch_file.is_dir() || !in_a_directory {
+                return Err(ConfigError::EpochFile { path: epoch_file });
+            }
+            Mode::AeadPsk {
+                psk: Psk::new(key),
+                key_id,
+                epoch_file,
+            }
+        }
+    })
 }
 
 /// Refuse un nœud que les droits n'enrôlent pas ou qui ne peut pas écrire dans `area`.
