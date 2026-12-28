@@ -3737,9 +3737,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
-- **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170 et D-172 ;
-  amendée par D-204
+- **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme et
+  précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170 et D-172 ; amendée par
+  D-204 ; complétée par D-251
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -5196,8 +5196,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-204 : accusés de garde regroupés, attente et garde plus robustes, `mx-sched` sur preuve
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180 ; amendée par D-223
-  et D-249
+  l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180 ; amendée par D-223 et
+  D-249 ; complétée par D-251
 - **Contexte** : un accusé de garde part dès sa première opération, donc rarement groupé : 13,2 %
   des octets émis en médiane, 15,7 % au plus, sur S2 avec garde (`#429`). À 9,6 kbit/s, une trame
   de 200 o prend environ 167 ms : une fenêtre de 50 à 150 ms ne regrouperait presque rien.
@@ -5708,3 +5708,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : la même mesure, refaite après `#489`, prouve à 1 s une baisse des octets
   émis au total sans retarder l'état « sécurisé » ; ou un gardien réel sur petite carte montre que
   les signatures d'accusés pèsent sur son énergie ou son temps de calcul.
+
+## D-251 : le port de garde dit si une opération est arrêtée
+
+- **Statut** : acceptée (2026-12-28, `#490`, choix de l'utilisateur) ; complète D-164 et D-204
+- **Contexte** : D-204 interdit de réémettre à vide quand `k` est inatteignable. D-164 veut qu'un
+  envoi au-delà du budget attende la fenêtre suivante. Quand il reste moins de `k` gardiens valides,
+  certaines opérations peuvent encore atteindre `k` grâce à leurs accusés déjà comptés, d'autres non
+  ; le moteur ne pouvait pas les distinguer.
+- **Décision** : `CustodyPolicy` gagne `is_retransmit_stopped(op)`, faux par défaut, vrai quand `op`
+  ne peut plus atteindre `k`. Une opération arrêtée n'est pas réémise, envois déjà différés compris,
+  tant qu'elle le reste ; les autres gardent la fenêtre suivante de D-164.
+- **Alternatives écartées** : laisser partir les envois déjà différés (réémission à vide) ; les
+  faire tous attendre leur échéance (simulé, un cas : 153 s au lieu de 47 s pour 20 opérations, 624
+  s au lieu de 81 s pour 60).
+- **Conséquences** : une politique existante reste valable sans changement ; aucun octet du format
+  ne change.
