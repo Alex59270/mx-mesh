@@ -1,8 +1,6 @@
 # Versions de mx pour microcontrôleurs : ce qu'elles coûtent, ce qu'elles perdent
 
-Étude jetable, ne décide rien ; archivée le 2026-12-28
-
-Étude jetable du 2026-12-27, base `59ed8db`. Elle ne décide rien.
+Étude jetable du 2026-12-27, base `59ed8db`, archivée le 2026-12-28. Elle ne décide rien.
 **[M]** mesuré (Renode nRF52840 ou taille d'image), **[C]** calculé, **[S]** supposé, **[L]** lu
 (constructeur).
 Émulateur, jamais de carte. Instructions, pas cycles. Cible unique : `thumbv7em-none-eabihf`,
@@ -38,7 +36,8 @@
   sur le banc de référence (+120 o, chemins différents [S]).
 - ¹ 64 entités de 16 o, 32 émetteurs. ≈ 200 o par entité [C] ; registre ≈ 710 o par clé enrôlée [C].
 - ² 240 opérations reçues et gardées au journal (magasin mémoire du banc), sans lien ouvert.
-- ³ Le cadrage cite 20 044 o ; le banc rejoué ici donne 20 536 à 20 552 o. Écart non expliqué.
+- ³ `docs/RESULTATS.md` (#453, D-195) donne 20 044 o ; le banc rejoué ici, 20 536 à 20 552 o. Écart
+  non expliqué.
 - ⁴ Trame canonique (158 o) / compressée (127 o). Flash d'alerte et `obs` de routine coûtent pareil.
 - ⁵ Une réception plus un `Tick`, journal presque vide. Moyenne sur 240 admissions : 2,67 M.
 - À 64 MHz et 1 à 1,5 cycle par instruction [S] : envoi 12 à 17 ms, réception 32 à 50 ms. Sans
@@ -158,7 +157,8 @@ moteur de recherche, pages non ouvertes).
   répliquer, avec ses vecteurs, son fuzzing et sa relecture.
 - **Chiffrement (T8)** : sur un lien chiffré, une balise doit sceller aussi. Noise impose de
   recevoir (poignée de main), donc V0 n'existe plus ; en PSK il lui faut un compteur ou une clé de
-  session durable. Coût non mesuré ici (l'étude chiffrement l'évalue pour le moteur).
+  session durable. Coût non mesuré ici (une autre étude jetable, hors du dépôt, l'évalue
+  pour le moteur).
 - **Sécurité** : une liste de clés par nœud est une seconde source d'autorité, à côté du registre
   signé.
 - **D-209** propose deux profils « sans options libres » : V2 à options va contre.

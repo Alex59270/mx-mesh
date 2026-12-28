@@ -6168,12 +6168,14 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   choix de l'agent de mesure (commit `1be71a6`, 2026-12-18, `#241`) qu'aucune décision ne portait.
 - **Décision** : en classe 0, un événement ne dépasse pas 100 ms, facteur 100 entre l'hôte et le
   microcontrôleur inclus. Ce seuil est la référence provisoire pour juger
-  `max_recalc_per_tick = 8` (D-162). Il est à confirmer sur carte nRF52840-DK (`#283`) : si le pire
-  événement mesuré dépasse 100 ms, le seuil est révisé ou le mécanisme change (budget, cache,
-  algorithme).
+  `max_recalc_per_tick = 8` (D-162). Il est à confirmer sur carte nRF52840-DK (`#283`, fermée
+  faute de carte, à rouvrir quand une carte sera disponible) : si le pire événement mesuré dépasse
+  100 ms, le seuil est révisé ou le mécanisme change (budget, cache, algorithme).
 - **Alternative écartée** : attendre la carte sans écrire de seuil.
 - **Conséquences** : le facteur 100 reste une hypothèse. Une mesure sur carte se compare au seuil
-  sans ce facteur. Aucun seuil n'est fixé pour Linux ni pour les classes 1 à 3.
+  sans ce facteur. Aucun seuil n'est fixé pour Linux ni pour les classes 1 à 3. Au
+  facteur 100 supposé, les médianes vont déjà de 81 à 139 ms (`docs/RESULTATS.md`) : le seuil n'est
+  pas tenu partout.
 - **On y revient si** : la mesure sur carte (`#283`) donne un pire événement au-dessus de 100 ms,
   ou un facteur hôte vers microcontrôleur différent de 100.
 
@@ -6209,8 +6211,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Contexte** : D-194 demande qu'un dépassement de 450 000 o de Flash soit compensé, et les
   tickets du moteur en font un critère. Or Linux passe d'abord (D-209), et la taille n'est mesurée
   que sur l'image du firmware. La CI l'affiche déjà sans bloquer (D-207).
-- **Décision** : jusqu'à `#283`, dépasser 450 000 o n'empêche plus de fusionner : l'écart est mesuré
-  et écrit dans la PR. La limite de pile de 24 Ko reste bloquante.
+- **Décision** : jusqu'à `#283`, fermée faute de carte, à rouvrir quand une carte sera disponible,
+  dépasser 450 000 o n'empêche plus de fusionner : l'écart est mesuré et écrit dans la PR.
+  La limite de pile de 24 Ko reste bloquante.
 - **Alternative écartée** : garder le plafond bloquant.
 - **Conséquences** : une cure d'amaigrissement peut être nécessaire avant de viser la petite puce.
 - **On y revient si** : le moteur dépasse 480 000 o, ou un utilisateur demande la petite puce.

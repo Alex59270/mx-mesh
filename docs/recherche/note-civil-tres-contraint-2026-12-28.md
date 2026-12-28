@@ -15,7 +15,7 @@ Aucun chiffre ne vient d'une carte.
 | Révocation hors ligne | une clé capturée peut signer des écritures antidatées, sans serveur à interroger | horizon de révocation commutatif (D-028), recalcul et aucun relais d'écriture révoquée (D-138) | livré, avec la réserve ci-dessous |
 | Auditabilité, licence | un intégrateur doit pouvoir lire, vérifier et réutiliser le code | code public sous Apache 2.0 (`LICENSE`, `Cargo.toml`, `docs/brief/brief-v2.md`) ; **aucune D-NNN ne la fixe** (D-001 la mentionne seulement) | livré |
 | Souveraineté : pas de dépendance extraterritoriale | ne pas dépendre d'un tiers pour faire fonctionner le réseau | aucune D-NNN dédiée ; voir « Ce qui est prouvé » | partiel |
-| Petites puces | peu de RAM et de Flash | classes matérielles (D-131) ; `no_std` + `alloc` (D-158) ; Flash ≤ 450 Ko et pile ≤ 24 Ko (D-194) | livré sur émulateur ; carte en attente |
+| Petites puces | peu de RAM et de Flash | classes matérielles (D-131) ; `no_std` + `alloc` (D-158) ; pile ≤ 24 Ko, et Flash de 450 Ko en seuil d'alerte (D-194, D-250) | livré sur émulateur ; carte en attente |
 | Petites puces sans tas | systèmes statiques sans allocateur | hors périmètre v1 (D-158) | non prévu en v1 |
 | Chiffrement de lien | la signature authentifie mais ne cache rien | `mx-crypto-link`, 3 modes (D-134, D-197) ; mode à choisir, aucun par défaut avant `noise` (D-240) | livré en partie : clé partagée (`aead_psk`) et `external` livrés, `noise` à venir (#472) |
 

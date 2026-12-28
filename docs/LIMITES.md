@@ -786,8 +786,9 @@ nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
 #453).
 
 **Cible en vigueur (D-194, 2026-12-26).** Avec la vraie signature, la taille du moteur est de
-413 984 o à `1bf405d` (chaîne #454), soit 36 016 o sous les 450 000 o du contrat
-(`scripts/mesure-taille-classe0.sh`, D-207 ; `docs/RESULTATS.md`, chaîne moteur). Pics de pile sous
+413 984 o à `1bf405d` (chaîne #454), soit 36 016 o sous les 450 000 o du contrat,
+seuil d'alerte et non plus plafond bloquant (D-250) (`scripts/mesure-taille-classe0.sh`, D-207 ;
+`docs/RESULTATS.md`, chaîne moteur). Pics de pile sous
 les 24 Ko (émulateur) : 20 532 o sur la passe de classe 0, sans trame hostile ; 19 716 o au pire
 des trames hostiles, sur un moteur presque vide. Aucun banc livré ne réunit moteur chargé,
 signature réelle et trame hostile (les chiffres de #503 faits ainsi ne sont pas rejouables).

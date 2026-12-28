@@ -1289,7 +1289,7 @@ par rafales de 16 (`unverified_wait_capacity` de la classe 0). Avec le plafond d
 les trames au-delà attendent, puis des `Tick` successifs les traitent jusqu'à ce que le moteur ne
 demande plus de `Tick` immédiat. `T_recalc` de la classe 0 est mesuré après un `Tick` à vide : sans
 lui, la révocation arrive plafond épuisé et attend le `Tick` suivant (voir « Ce que les chiffres
-disent d'inattendu »). Le seuil de gel, provisoire (D-244) : un seul
+disent d'inattendu »). Le seuil de gel est provisoire (D-244) : un gel est un seul
 événement qui dépasse 100 ms une fois le facteur 100 hôte/microcontrôleur appliqué. Ce facteur
 n'est pas mesuré (D-142 : mesure d'hôte, non de carte) ; il est repris de la section précédente.
 
