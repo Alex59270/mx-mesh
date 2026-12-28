@@ -41,6 +41,7 @@ Wherever a skill says "write an ADR", append a new entry to `docs/DECISIONS.md` 
 From D-237 on, every new entry ends with **On y revient si**: one or two observable facts (a measurement,
 a number of cases, a delivered slice) that would reopen the choice, never « if needed ». An amending entry
 says it for what it amends; older entries are not rewritten.
+D-238 and D-239, accepted before this rule reached `main`, are exempt.
 
 A superseded entry stays in place. In the same commit as the new decision, update only the old entry's status line: **remplacée par D-xxx**, **amendée par D-xxx** or **complétée par D-xxx**; never rewrite its body (D-112). Every entry from D-079 on carries a date in its status line.
 
