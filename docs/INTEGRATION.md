@@ -247,6 +247,12 @@ rustflags = [
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
   `Routine` ne sont jamais relayées, et un nœud feuille ne relaie rien.
+  - **Façade `matrix`** (§5) : le `Transport` ne dit pas la nature d'un lien, c'est à vous de la
+    déclarer. `neighbor_over(id, LinkKind::Ip)` allume le relais vers ce voisin,
+    `neighbor_over(id, LinkKind::Radio)` et `neighbor(id)` le laissent éteint.
+    `flash_relay(id, true)` ou `flash_relay(id, false)` impose le réglage. C'est le réglage du
+    lien de sortie : sur une chaîne A, B, C, c'est B qui règle son lien vers C. Le réglage est
+    fixé à l'assemblage ; il n'a pas de clé TOML.
   - **Stockage en panne** : le relais, comme celui de `_mx`, part de l'opération reçue, sans la
     relire dans le journal. Si l'insertion échoue, `handle` rend une erreur, sans relais ni
     `Publish`, et une nouvelle réception traite l'opération comme neuve. Après l'insertion,
@@ -263,7 +269,9 @@ rustflags = [
   - **Évitez-le** quand le voisin reçoit déjà l'opération autrement : transport qui route ou
     diffuse lui-même (Meshtastic, MeshCore, Zenoh en mode routé), liens tous directs entre les
     nœuds, plusieurs liens vers le même voisin. Sur un maillage cyclique, l'`OpId` arrête les
-    boucles, mais des copies en double sont émises et coûtent du débit.
+    boucles, mais des copies en double sont émises et coûtent du débit. Avec la façade, déclarez
+    Meshtastic ou MeshCore `Radio` ; pour un lien IP dans un de ces cas, ajoutez
+    `flash_relay(id, false)`. Coût mesuré : `docs/RESULTATS.md` (`#454`, `#565`).
   - **Ce qu'il ne garantit pas** : une copie relayée n'est ni acquittée ni réémise ; une opération
     que le budget du lien ne porte pas est passée sans erreur. Seule la réconciliation les
     rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il les
@@ -429,14 +437,14 @@ l'opérateur n'a pas révoqué la clé du gardien perdu.
 ## 5. Assembler un nœud : `NodeBuilder`
 
 ```rust
-use matrix::{NodeBuilder, NodeConfig};
+use matrix::{LinkKind, NodeBuilder, NodeConfig};
 
 let config = NodeConfig::from_file("mx.toml")?;
 let mut node = NodeBuilder::new(config)
     .adapter(HostAdapter::new(writes_rx, updates_tx)) // §6
     .transport(my_link)                               // votre `Transport`
     .registry(registry)                               // théâtre, ancre, enrôlements et octrois
-    .neighbor(peer_id)                                // un appel par voisin
+    .neighbor_over(peer_id, LinkKind::Ip)             // un appel par voisin
     .build()?;
 ```
 
@@ -446,7 +454,9 @@ let mut node = NodeBuilder::new(config)
 | `adapter(impl Adapter)` | oui | lien avec votre système (§6) |
 | `transport(impl Transport)` | oui | lien radio, série, etc. |
 | `registry(Registry)` | oui | `mx_registry::Registry` : ancre de confiance et opérations déjà provisionnées |
-| `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée |
+| `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée ; relais `Flash` éteint (§4) |
+| `neighbor_over(NodeId, LinkKind)` | non | même déclaration, avec la nature du lien : `Ip` allume le relais `Flash`, `Radio` non |
+| `flash_relay(NodeId, bool)` | non | impose le relais `Flash` vers un voisin déclaré, avant ou après sa déclaration ; le dernier appel l'emporte |
 | `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
 | `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
 
@@ -454,8 +464,9 @@ Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, 
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; le journal ne se lit pas (un journal sur disque abîmé est refusé avant,
-par `RedbStore::open`, §10) ; une opération `_mx` signée par une clé de l'ancre
+est déclaré deux fois ; `flash_relay` vise un voisin jamais déclaré ; le journal ne se lit pas (un
+journal sur disque abîmé est refusé avant, par `RedbStore::open`, §10) ; une opération `_mx` signée
+par une clé de l'ancre
 est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
 droits d'une clé devenue clé d'administration (§7).
 
@@ -900,11 +911,10 @@ restent `enabled: false` par défaut).
   des verrous de fichier : si le système ne sait pas prendre celui de `path.lock`, `open` et
   `reset` rendent `RedbOpenError::Io` sans lire le journal. Chez un hôte qui compile `redb` avec
   ses assertions de débogage, la remise à zéro peut reprendre moins d'opérations sur des pages
-  abîmées. Dans nos essais, simulés sur PC sous Linux (12 journaux de
-  1 à 300 insertions, copies où des zones de 64 octets à 64 Kio sont mises à zéro), parmi les
-  copies refusées d'un journal qui contenait des opérations `_mx`, la remise à zéro n'en a repris
-  aucune pour 2 212 copies sur 2 212 (processus tué) et pour 1 457 sur 2 503 (journal fermé
-  proprement).
+  abîmées. Dans nos essais, simulés sur PC sous Linux (12 journaux de 1 à 300 insertions, copies où
+  des zones de 64 octets à 64 Kio sont mises à zéro), parmi les copies refusées d'un journal qui
+  contenait des opérations `_mx`, la remise à zéro n'en a repris aucune pour 2 212 copies sur 2 212
+  (processus tué) et pour 1 457 sur 2 503 (journal fermé proprement).
 - **Erreur de lecture du support** : `open` et `reset` échouent par `RedbOpenError::Io`,
   `is_damaged()` faux. Tant que c'est le journal en place qui se lit mal, rien n'est remplacé. Si
   l'endroit reste illisible, chaque essai échoue de même. Dans l'ordre :
@@ -923,16 +933,19 @@ restent `enabled: false` par défaut).
   reprises sont oubliées jusqu'au rattrapage : révocations, enrôlements et droits, y compris ceux de
   ce nœud. Deux cas :
   - l'application donne au `registry` de `NodeBuilder` l'enrôlement et les droits du nœud : il écrit
-    aussitôt, sauf si sa propre révocation a été reprise. Un retrait d'un de ses droits, s'il a été
-    repris, s'applique aussi : il n'écrit pas ce que seul ce droit couvrait. Mais si l'application
-    met aussi au `registry` ceux d'une clé révoquée depuis, et que cette révocation n'a pas été
-    reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (`docs/LIMITES.md` L-33) ;
+    aussitôt, sauf si a été reprise sa propre révocation, ou celle de l'administrateur qui a signé
+    son enrôlement ou ses droits, à un horizon antérieur à cette signature. Un retrait d'un de ses
+    droits, s'il a été repris, s'applique aussi : il n'écrit pas ce que seul ce droit couvrait. Mais
+    si l'application met aussi au `registry` ceux d'une clé révoquée depuis, et que cette révocation
+    n'a pas été reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (`docs/LIMITES.md`
+    L-33) ;
   - sinon, et si la remise à zéro ne les a pas repris, chaque écriture hors `_mx` est refusée
     (`WriteRejected`, `AccessDenied`) jusqu'au rattrapage.
 
   Dans les deux cas, le rattrapage demande un voisin qui a ces opérations dans son journal : il ne
   transmet pas ce que son application a seulement mis dans son `registry`. Une valeur déjà donnée à
-  l'hôte mais perdue avec le journal ne produit aucun `Retract` si son auteur est révoqué ensuite.
+  l'hôte, perdue avec le journal et non rattrapée, ne produit aucun `Retract` si son auteur est
+  révoqué ensuite.
 
   Tant que la confirmation n'est pas faite, l'avertissement revient : il peut être vu deux fois, il
   n'est pas perdu. Une seconde remise à zéro avant la confirmation remplace l'avertissement par le

@@ -183,23 +183,26 @@ fn split(frame: &Frame) -> VecDeque<Frame> {
 
 impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     pub(crate) fn new(
-        engine: NodeEngine<S>,
+        mut engine: NodeEngine<S>,
         adapter: A,
         transport: T,
-        neighbors: Vec<NodeId>,
+        neighbors: Vec<(NodeId, bool)>,
         frame_bytes: usize,
         notices: Vec<Notice>,
     ) -> Self {
         let neighbors = (0..)
             .map(LinkId)
             .zip(neighbors)
-            .map(|(link, id)| Neighbor {
-                link,
-                id,
-                queue: VecDeque::new(),
-                bytes: 0,
-                parts: VecDeque::new(),
-                waiting: false,
+            .map(|(link, (id, relay))| {
+                engine.set_link_flash_relay(link, relay);
+                Neighbor {
+                    link,
+                    id,
+                    queue: VecDeque::new(),
+                    bytes: 0,
+                    parts: VecDeque::new(),
+                    waiting: false,
+                }
             })
             .collect();
         let mut held = Notices::default();
