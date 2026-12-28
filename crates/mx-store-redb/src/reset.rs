@@ -289,6 +289,20 @@ mod tests {
         (directory, path)
     }
 
+    /// Sans source, le lien échoue d'une erreur qu'aucun autre nom ne lèverait.
+    #[test]
+    fn a_link_that_fails_for_another_reason_than_a_taken_name_stops_at_once() {
+        let (_directory, path) = damaged("lien");
+        fs::remove_file(&path).expect("retrait");
+
+        let refused = preserve(&path);
+
+        assert!(
+            matches!(refused, Err(RedbOpenError::Io(ErrorKind::NotFound))),
+            "{refused:?}"
+        );
+    }
+
     #[test]
     fn a_reset_cut_before_the_rename_leaves_a_damaged_journal_that_can_be_reset() {
         let (_directory, path) = damaged("avant");
