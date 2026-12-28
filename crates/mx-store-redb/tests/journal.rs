@@ -208,13 +208,21 @@ fn an_operation_received_in_a_batch_is_read_back() {
 }
 
 #[test]
-fn an_empty_file_becomes_a_journal() {
+fn an_empty_file_is_refused_as_a_damaged_journal_and_left_empty() {
     let scratch = Scratch::new();
     let path = scratch.path();
     std::fs::write(&path, []).expect("fichier vide");
-    let op = verified(STATE, 1);
-    written(&path, &[&op]);
-    assert_eq!(open(&path).get(&op.id()), Ok(Some(op)));
+    let refused = try_open(&path);
+    assert!(
+        matches!(&refused, Err(error @ RedbOpenError::Empty) if error.is_damaged()),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::metadata(&path).expect("journal").len(), 0);
+    for suffix in [".damaged-1", ".new"] {
+        let mut beside = path.as_os_str().to_owned();
+        beside.push(suffix);
+        assert!(!Path::new(&beside).exists(), "{suffix}");
+    }
 }
 
 #[test]
