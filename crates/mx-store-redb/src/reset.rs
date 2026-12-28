@@ -171,18 +171,20 @@ fn kept(path: &Path, number: u16) -> PathBuf {
 /// Garde l'ancien fichier sous un nom libre, dont le numéro est rendu. Il reste aussi à sa place :
 /// aucun instant sans journal.
 fn preserve(path: &Path) -> Result<u16, RedbOpenError> {
-    for number in 1..=u16::MAX {
-        match fs::hard_link(path, kept(path, number)) {
-            Ok(()) => {
-                files::sync_parent(path)?;
-                return Ok(number);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(files::io_error(error)),
-        }
-    }
-    Err(RedbOpenError::Io(std::io::ErrorKind::AlreadyExists))
-}
+    for number in 1..=u16::MAX
+    /* essai */
+    {
+        match fs::hard_link(path, kept(path, number)) /* essai */ {
+            Ok(()) => /* essai */ {
+                files::sync_parent(path)?; // essai
+                return Ok(number); // essai
+            } // essai
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {} // essai
+            Err(error) => return Err(files::io_error(error)), // essai
+        } // essai
+    } // essai
+    Err(RedbOpenError::Io(std::io::ErrorKind::AlreadyExists)) // essai
+} // essai
 
 /// Trace d'une remise à zéro : numéro du fichier conservé en 2 octets puis nombre repris en
 /// 8 octets, gros-boutistes.

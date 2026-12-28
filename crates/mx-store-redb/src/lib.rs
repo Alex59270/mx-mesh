@@ -235,23 +235,27 @@ impl RedbStore {
         Ok(store)
     }
 
-    fn reload(&mut self) -> Result<(), RedbOpenError> {
-        let read = self.database.begin_read().map_err(redb::Error::from)?;
-        let table = read.open_table(OPERATIONS).map_err(redb::Error::from)?;
-        for row in table.iter().map_err(redb::Error::from)? {
-            let (number, bytes) = row.map_err(redb::Error::from)?;
-            let arrival = Arrival(number.value());
-            let op = verify(arrival, bytes.value())?;
-            let entity = op.op().id().clone();
-            let observation = op.op().class() == DataClass::Obs;
-            if self.memory.insert(op)? == Inserted::New && observation {
-                self.observations.insert(entity, arrival);
-            }
-            let next = number.value().checked_add(1);
-            self.next = Arrival(next.ok_or(RedbOpenError::ArrivalExhausted)?);
-        }
-        Ok(())
-    }
+    fn reload(&mut self) -> Result<(), RedbOpenError> /* essai */ {
+        let read = self.database.begin_read().map_err(redb::Error::from)?; // essai
+        let table = read.open_table(OPERATIONS).map_err(redb::Error::from)?; // essai
+        for row in table.iter().map_err(redb::Error::from)?
+        /* essai */
+        {
+            let (number, bytes) = row.map_err(redb::Error::from)?; // essai
+            let arrival = Arrival(number.value()); // essai
+            let op = verify(arrival, bytes.value())?; // essai
+            let entity = op.op().id().clone(); // essai
+            let observation = op.op().class() == DataClass::Obs; // essai
+            if self.memory.insert(op)? == Inserted::New && observation
+            /* essai */
+            {
+                self.observations.insert(entity, arrival); // essai
+            } // essai
+            let next = number.value().checked_add(1); // essai
+            self.next = Arrival(next.ok_or(RedbOpenError::ArrivalExhausted)?); // essai
+        } // essai
+        Ok(()) // essai
+    } // essai
 
     /// Écrit la ligne et retire `superseded` dans la même validation, durable au retour.
     fn commit(
@@ -312,17 +316,17 @@ fn blank_beside(
     theatre: &str,
     node: PublicKey,
 ) -> Result<(PathBuf, Database), RedbOpenError> {
-    let new = files::beside(path, ".new");
-    files::discard(&new)?;
-    let database = Database::create(&new).map_err(redb::Error::from)?;
-    initialise(&database, theatre, node)?;
-    Ok((new, database))
-}
+    let new = files::beside(path, ".new"); // essai
+    files::discard(&new)?; // essai
+    let database = Database::create(&new).map_err(redb::Error::from)?; // essai
+    initialise(&database, theatre, node)?; // essai
+    Ok((new, database)) // essai
+} // essai
 
 /// Met `new` à la place de `path`, avec les droits du fichier remplacé.
-fn install(new: &Path, path: &Path) -> Result<(), RedbOpenError> {
-    let permissions = match fs::metadata(path) {
-        Ok(replaced) => Some(replaced.permissions()),
+fn install(new: &Path, path: &Path) -> Result<(), RedbOpenError> /* essai */ {
+    let permissions = match fs::metadata(path) /* essai */ {
+        Ok(replaced) => Some(replaced.permissions()), // essai
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(files::io_error(error)),
     };

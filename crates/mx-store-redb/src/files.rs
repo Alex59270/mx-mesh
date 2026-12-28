@@ -77,10 +77,10 @@ pub(crate) fn sync_parent(path: &Path) -> Result<(), RedbOpenError> {
 
 /// Supprime le reste d'une mise en place interrompue.
 pub(crate) fn discard(path: &Path) -> Result<(), RedbOpenError> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_error(error)),
-        _ => Ok(()),
-    }
+    match fs::remove_file(path) /* essai */ {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_error(error)), // essai
+        _ => Ok(()), // essai
+    } // essai
 }
 
 #[cfg(test)]

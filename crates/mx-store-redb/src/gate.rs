@@ -75,11 +75,15 @@ impl Gate {
 
     /// Retient la première erreur de lecture du fichier. Une fin de fichier prématurée n'en est
     /// pas une : elle vient du contenu.
-    fn noted<T>(&self, done: Result<T, BackendError>) -> Result<T, BackendError> {
-        if let Err(BackendError::Io(error)) = &done {
-            if error.kind() != ErrorKind::UnexpectedEof {
+    fn noted<T>(&self, done: Result<T, BackendError>) -> Result<T, BackendError> /* essai */ {
+        if let Err(BackendError::Io(error)) = &done
+        /* essai */
+        {
+            if error.kind() != ErrorKind::UnexpectedEof
+            /* essai */
+            {
                 // Déjà retenue : la première reste.
-                let _ = self.0.failure.set(error.kind());
+                let _ = self.0.failure.set(error.kind()); // essai
             }
         }
         done

@@ -98,11 +98,13 @@ impl From<redb::Error> for RedbOpenError {
         match error {
             redb::Error::DatabaseAlreadyOpen => Self::AlreadyOpen,
             // `redb` rapporte ainsi un fichier dont l'en-tête n'est pas le sien.
-            redb::Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidData => Self::NotRedb,
+            redb::Error::Io(io) if io.kind() == std::io::ErrorKind::InvalidData => Self::NotRedb, // essai
             // Une fin de fichier prématurée vient du contenu, pas de l'accès.
-            redb::Error::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
-                Self::Truncated
-            }
+            redb::Error::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof =>
+            /* essai */
+            {
+                Self::Truncated // essai
+            } // essai
             redb::Error::Io(io) => Self::Io(io.kind()),
             other => Self::Redb(Box::new(other)),
         }
