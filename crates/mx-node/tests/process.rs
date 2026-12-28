@@ -189,7 +189,10 @@ fn two_processes_and_two_fake_servers_exchange_both_ways() {
     let taks = [tak(&files[0], "tak-a"), tak(&files[1], "tak-b")];
     let said = exchange(&files, &taks);
     assert!(!said.contains("pas de section [tak]"), "{said}");
-    assert!(said.contains("mx-node : serveur TAK : connecté ; reçus "), "{said}");
+    assert!(
+        said.contains("mx-node : serveur TAK : connecté ; reçus "),
+        "{said}"
+    );
     assert!(said.contains(" : reçu il y a "), "{said}");
 }
 

@@ -325,7 +325,10 @@ mod tests {
                  suffit que si elle était en RETARD (mode d'emploi, « Heure »)"
             )
         );
-        assert_eq!(line(Notice::Action(Action::NoLinkFits(OpId([1; 32])))), None);
+        assert_eq!(
+            line(Notice::Action(Action::NoLinkFits(OpId([1; 32])))),
+            None
+        );
     }
 
     #[test]
@@ -338,7 +341,12 @@ mod tests {
                 },
                 "sous le plancher",
             ),
-            (ClockFault::Jump { deviation_ms: 2_000 }, "saut de 2 s"),
+            (
+                ClockFault::Jump {
+                    deviation_ms: 2_000,
+                },
+                "saut de 2 s",
+            ),
             (
                 ClockFault::LocalLate { offset_ms: 3_999 },
                 "retard d'environ 3 s",

@@ -527,16 +527,17 @@ fn over_udp(other_key: bool) -> String {
         let text = std::fs::read_to_string(&file).expect("configuration");
         let line = format!("remote = \"127.0.0.1:{default}\"");
         assert!(text.contains(&line));
-        write(&file, text.replace(&line, &format!("remote = \"{remote}\"")));
+        write(
+            &file,
+            text.replace(&line, &format!("remote = \"{remote}\"")),
+        );
     }
     if other_key {
         write(&dir.join("b/link.key"), [7; 32]);
     }
     let open = |node: &str, socket| {
         let config = Config::from_file(dir.join(node).join("node.toml")).expect("configuration");
-        let link = config
-            .open_link_on(socket, &mut Vec::new())
-            .expect("lien");
+        let link = config.open_link_on(socket, &mut Vec::new()).expect("lien");
         (config, link)
     };
     let [socket_a, socket_b] = sockets;
@@ -601,12 +602,17 @@ fn a_wrong_key_is_told_apart_from_an_absent_neighbor() {
     let said = lines(&wrong, "voisin");
     let last = said.last().expect("ligne");
     assert!(
-        last.starts_with(&format!("voisin {b} : silencieux depuis 100 s ; sceau faux ")),
+        last.starts_with(&format!(
+            "voisin {b} : silencieux depuis 100 s ; sceau faux "
+        )),
         "{wrong}"
     );
     assert!(last.ends_with(hint), "{wrong}");
     // Avant 90 s, les refus se voient sans la conclusion.
-    let early = said.iter().find(|line| line.contains("(80 s)")).expect("80 s");
+    let early = said
+        .iter()
+        .find(|line| line.contains("(80 s)"))
+        .expect("80 s");
     assert!(early.contains(" ; sceau faux "), "{wrong}");
     assert!(!early.contains(hint), "{wrong}");
 }
@@ -711,7 +717,7 @@ fn the_status_says_when_the_object_limit_is_reached() {
         )
     };
     let connected = "serveur TAK : connecté ; reçus 0, publiés 0".to_owned();
-    assert_eq!(tak_lines(&[full(0, 0)]), [connected.clone()]);
+    assert_eq!(tak_lines(&[full(0, 0)]), std::slice::from_ref(&connected));
     for (received, to_publish, count) in [(2, 0, 2), (0, 3, 3), (2, 3, 5)] {
         assert_eq!(
             tak_lines(&[full(received, to_publish)]),

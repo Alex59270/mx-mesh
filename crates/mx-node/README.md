@@ -52,6 +52,19 @@ cours de route (le nœud s'arrête et dit quoi faire).
 **Au redémarrage**, le nœud retrouve son journal. Si un autre programme a remis le journal à zéro,
 une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire.
 
+**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
+théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
+invisible (#607).
+
+**Journal abîmé** : `mx-node` refuse de démarrer et n'y touche pas. Le copier à l'abri, puis voir
+`docs/INTEGRATION.md` §10. `mx-node` n'a pas de commande de remise à zéro.
+
+**Changer la clé partagée** : sur une machine, `head -c 32 /dev/urandom > link.key`, copier ce
+fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
+
+Le journal et son `.lock` sont créés avec les droits par défaut du système, souvent lisibles par
+d'autres, et le journal porte les objets en clair : le garder dans un dossier en mode 0700.
+
 ## Lire l'état
 
 Toutes les 10 s, et dès que l'état change (voisin entendu ou silencieux, connexion au serveur) :
@@ -85,7 +98,8 @@ compte ce que le nœud n'a pas pris du serveur, « non publiés » ce qu'il ne l
 motif ; « service TAK » (messages `t-x-…`), « pas plus récents » et « venus de ce serveur » sont
 ordinaires. La ligne « refus d'objets neufs » dit que la borne de 1 024 objets est atteinte (Limites).
 
-**Avis du nœud.** Au plus une ligne par cause toutes les 10 s, avec le nombre de fois :
+**Avis du nœud.** Ceux qui peuvent revenir à chaque pas sont dits au plus une fois par 10 s et par
+cause, avec le nombre de fois.
 
 | Ligne | Que faire |
 |---|---|
@@ -96,19 +110,6 @@ ordinaires. La ligne « refus d'objets neufs » dit que la borne de 1 024 objets
 | « trame d'un émetteur non déclaré » | un autre que le voisin émet vers ce nœud |
 | « trame non envoyée » | vérifier `link.remote` et le réseau |
 | « erreur du moteur » | le nœud continue ; garder la ligne |
-
-**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
-théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
-invisible (#607).
-
-**Journal abîmé** : `mx-node` refuse de démarrer et n'y touche pas. Le copier à l'abri, puis voir
-`docs/INTEGRATION.md` §10. `mx-node` n'a pas de commande de remise à zéro.
-
-**Changer la clé partagée** : sur une machine, `head -c 32 /dev/urandom > link.key`, copier ce
-fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
-
-Le journal et son `.lock` sont créés avec les droits par défaut du système, souvent lisibles par
-d'autres, et le journal porte les objets en clair : le garder dans un dossier en mode 0700.
 
 ## Commandes
 
