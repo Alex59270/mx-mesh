@@ -2,7 +2,7 @@
 
 use alloc::collections::VecDeque;
 
-/// Entrées en attente au plus : très au-delà de ce qu'un moteur à crédit a en vol.
+/// Entrées en attente au plus. Un lien à grand budget ou à grand crédit peut l'atteindre.
 const MAX_PENDING: usize = 256;
 
 /// Ce qui reste à écouler d'un bout de la file du lien interne : un surcoût, puis des octets mx.
