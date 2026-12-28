@@ -37,6 +37,7 @@ mod noise;
 mod noise_link;
 mod pace;
 mod psk;
+mod psk_link;
 mod window;
 
 pub use budget::{BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes, MIN_BUDGET};

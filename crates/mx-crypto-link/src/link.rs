@@ -4,19 +4,17 @@
 //! entiers en gros-boutiste. Nonce : 4 o à zéro, époque, compteur. Données associées : l'octet
 //! d'identifiant de clé puis le `NodeId` du destinataire.
 
-use alloc::vec::Vec;
-
-use aes_gcm::AeadInOut;
+use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit};
 use mx_core::{Millis, NodeId};
 use mx_ports::{Destination, Frame, Transport, TransportError};
 
 use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes};
-use crate::credit::Credit;
 use crate::epoch::{Epoch, EpochError, EpochStore};
-use crate::keys::{KeyError, KeyRing};
+use crate::keys::KeyError;
 use crate::pace::PacedTransport;
-use crate::psk::{decode_key_octet, encode_key_octet, KeyId, Psk, FIRST_COUNTER, LAST_COUNTER};
-use crate::window::Stale;
+use crate::psk::{KeyId, Psk, ALGORITHM_AES_256_GCM, FIRST_COUNTER, LAST_COUNTER};
+use crate::psk_link::{PskLink, Suite, TAG};
+use crate::window::{Replay, Stale};
 
 /// Identifiant de clé, époque, compteur et sceau.
 pub const AEAD_OVERHEAD: Overhead = Overhead(25);
@@ -113,26 +111,15 @@ pub enum OpenError {
 /// l'arrivée de la trame, ni que le voisin possède la clé utilisée. Une trame reçue et refusée est
 /// écartée sans erreur, et comptée dans [`LinkStats`].
 pub struct AeadPskLink<T> {
-    inner: T,
-    peers: LinkPeers,
-    keys: KeyRing,
-    epoch: Epoch,
-    /// `None` : compteurs épuisés, lien fermé.
-    next_counter: Option<u32>,
-    budget: LinkBudget,
-    credit: Credit,
-    stats: LinkStats,
+    core: PskLink<T, AesGcm>,
 }
 
 impl<T> core::fmt::Debug for AeadPskLink<T> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("AeadPskLink")
-            .field("peers", &self.peers)
-            .field("keys", &KeyIds(&self.keys))
-            .field("epoch", &self.epoch)
-            .field("budget", &self.budget)
-            .field("stats", &self.stats)
-            .finish_non_exhaustive()
+        let mut shown = f.debug_struct("AeadPskLink");
+        shown.field("epoch", &self.core.opening);
+        self.core.fields(&mut shown);
+        shown.finish_non_exhaustive()
     }
 }
 
@@ -154,17 +141,9 @@ impl<T: Transport> AeadPskLink<T> {
     ) -> Result<Self, OpenError> {
         let budget = mx_budget(inner_budget, AEAD_OVERHEAD)?;
         let epoch = epochs.next_epoch()?;
-        let keys = KeyRing::new(peers, key_id, psk).ok_or(OpenError::Derivation)?;
-        Ok(Self {
-            inner,
-            peers,
-            keys,
-            epoch,
-            next_counter: Some(FIRST_COUNTER),
-            budget,
-            credit: Credit::default(),
-            stats: LinkStats::default(),
-        })
+        let core =
+            PskLink::new(inner, peers, key_id, psk, budget, epoch).ok_or(OpenError::Derivation)?;
+        Ok(Self { core })
     }
 
     /// Ajoute une clé, qui devient la plus récente. L'époque et le compteur ne changent pas.
@@ -177,7 +156,7 @@ impl<T: Transport> AeadPskLink<T> {
     /// [`KeyError::Full`] si trois clés le sont déjà ; [`KeyError::Derivation`] ne se produit
     /// pas. Le jeu est alors inchangé.
     pub fn add_key(&mut self, id: KeyId, psk: &Psk) -> Result<(), KeyError> {
-        self.keys.add(self.peers, id, psk)
+        self.core.add_key(id, psk)
     }
 
     /// Retire et efface une clé : ses trames, y compris déjà en route, sont refusées dès l'appel.
@@ -186,170 +165,34 @@ impl<T: Transport> AeadPskLink<T> {
     /// [`KeyError::Unknown`] si le numéro n'est pas actif, [`KeyError::LastKey`] si c'est la
     /// seule clé. Le jeu est alors inchangé.
     pub fn remove_key(&mut self, id: KeyId) -> Result<(), KeyError> {
-        self.keys.remove(id)
+        self.core.remove_key(id)
     }
 
     /// Les numéros actifs, du premier ajouté au plus récent.
     pub fn key_ids(&self) -> impl Iterator<Item = KeyId> + '_ {
-        self.keys.ids()
+        self.core.key_ids()
     }
 
     #[must_use]
     pub fn epoch(&self) -> Epoch {
-        self.epoch
+        self.core.opening
     }
 
     /// Taille maximale d'une trame mx sur ce lien, à passer au moteur.
     #[must_use]
     pub fn budget(&self) -> LinkBudget {
-        self.budget
+        self.core.budget()
     }
 
     #[must_use]
     pub fn stats(&self) -> LinkStats {
-        self.stats
+        self.core.stats()
     }
 
     #[must_use]
     pub fn inner(&self) -> &T {
-        &self.inner
+        &self.core.inner
     }
-
-    #[cfg(test)]
-    fn set_next_counter(&mut self, counter: u32) {
-        self.next_counter = Some(counter);
-    }
-}
-
-impl<T: Transport> AeadPskLink<T> {
-    /// La trame à remettre au lien interne. Une trame refusée pour sa destination, ou parce
-    /// qu'elle dépasse le budget, ne consomme pas de compteur.
-    fn seal(&mut self, to: &Destination, mut body: Vec<u8>) -> Result<Vec<u8>, TransportError> {
-        let counter = self.next_counter.ok_or(TransportError::Closed)?;
-        if *to != Destination::Peer(self.peers.neighbor) {
-            return Err(TransportError::Unreachable);
-        }
-        let (len, max) = (body.len(), self.budget.0);
-        if len > max {
-            return Err(TransportError::FrameTooLarge { len, max });
-        }
-        self.next_counter = (counter < LAST_COUNTER).then(|| counter.saturating_add(1));
-        let latest = self.keys.latest();
-        let key = self.keys.key_to_send(counter);
-        let octet = encode_key_octet(key.id, latest);
-        let position = position(self.epoch, counter);
-        let tag = key
-            .sealing()
-            .encrypt_inout_detached(
-                &nonce(position).into(),
-                &associated_data(octet, self.peers.neighbor),
-                body.as_mut_slice().into(),
-            )
-            // GCM ne refuse qu'un clair d'environ 64 Gio ou plus, que `LinkBudget` n'interdit
-            // pas : le compteur est alors consommé.
-            .map_err(|_| TransportError::FrameTooLarge { len, max })?;
-        let mut frame = Vec::with_capacity(len.saturating_add(AEAD_OVERHEAD.0));
-        frame.push(octet);
-        frame.extend_from_slice(&position);
-        frame.append(&mut body);
-        frame.extend_from_slice(&tag);
-        Ok(frame)
-    }
-
-    /// Le clair d'une trame reçue, ou `None` après l'avoir comptée. La fenêtre n'avance
-    /// qu'après authentification.
-    fn accept(&mut self, peer: NodeId, bytes: &[u8]) -> Option<Vec<u8>> {
-        if peer != self.peers.neighbor {
-            return count(&mut self.stats.foreign_peer);
-        }
-        let Some(Parts {
-            key_octet: octet,
-            position,
-            sealed,
-            tag,
-        }) = split(bytes)
-        else {
-            return count(&mut self.stats.malformed);
-        };
-        let (used, latest) = decode_key_octet(octet);
-        let Some(key) = self.keys.get_mut(used) else {
-            return count(&mut self.stats.unknown_key);
-        };
-        let [e0, e1, e2, e3, c0, c1, c2, c3] = position;
-        let epoch = Epoch(u32::from_be_bytes([e0, e1, e2, e3]));
-        let counter = u32::from_be_bytes([c0, c1, c2, c3]);
-        match key.check(epoch, counter) {
-            Ok(()) => {}
-            Err(Stale::OldEpoch) => return count(&mut self.stats.old_epoch),
-            Err(Stale::Replayed) => return count(&mut self.stats.replayed),
-        }
-        let mut body = sealed.to_vec();
-        let opened = key.opening().decrypt_inout_detached(
-            &nonce(position).into(),
-            &associated_data(octet, self.peers.local),
-            body.as_mut_slice().into(),
-            &tag.into(),
-        );
-        if opened.is_err() {
-            return count(&mut self.stats.unauthenticated);
-        }
-        if key.record(epoch, counter) {
-            self.keys.advanced(used, latest, epoch, counter);
-        }
-        self.keys.heard();
-        Some(body)
-    }
-}
-
-struct KeyIds<'a>(&'a KeyRing);
-
-impl core::fmt::Debug for KeyIds<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_list().entries(self.0.ids()).finish()
-    }
-}
-
-fn count(counter: &mut u64) -> Option<Vec<u8>> {
-    *counter = counter.saturating_add(1);
-    None
-}
-
-fn position(epoch: Epoch, counter: u32) -> [u8; 8] {
-    let [a, b, c, d] = epoch.0.to_be_bytes();
-    let [e, f, g, h] = counter.to_be_bytes();
-    [a, b, c, d, e, f, g, h]
-}
-
-fn nonce(position: [u8; 8]) -> [u8; 12] {
-    let [a, b, c, d, e, f, g, h] = position;
-    [0, 0, 0, 0, a, b, c, d, e, f, g, h]
-}
-
-fn associated_data(key_octet: u8, recipient: NodeId) -> Vec<u8> {
-    let mut data = Vec::with_capacity(33);
-    data.push(key_octet);
-    data.extend_from_slice(&recipient.0);
-    data
-}
-
-struct Parts<'a> {
-    key_octet: u8,
-    position: [u8; 8],
-    sealed: &'a [u8],
-    tag: [u8; 16],
-}
-
-/// `None` sous 25 octets.
-fn split(bytes: &[u8]) -> Option<Parts<'_>> {
-    let (&[key_octet], rest) = bytes.split_first_chunk()?;
-    let (&position, rest) = rest.split_first_chunk()?;
-    let (sealed, &tag) = rest.split_last_chunk()?;
-    Some(Parts {
-        key_octet,
-        position,
-        sealed,
-        tag,
-    })
 }
 
 impl<T: PacedTransport> AeadPskLink<T> {
@@ -357,8 +200,7 @@ impl<T: PacedTransport> AeadPskLink<T> {
     /// retirés. À appeler à chaque tour de boucle : les trames refusées avant le lien interne
     /// sont comptées ici, même quand il n'a rien écoulé.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
-        let drained = self.inner.released(now);
-        ReleasedBytes(self.credit.release(drained.0))
+        self.core.release(now)
     }
 }
 
@@ -367,37 +209,104 @@ impl<T: Transport> Transport for AeadPskLink<T> {
     /// l'hôte rouvre un lien, qui prend une autre époque. Si le lien interne échoue, le compteur
     /// est consommé quand même.
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        let len = frame.bytes.len();
-        match self.seal(to, frame.bytes) {
-            Ok(bytes) => {
-                self.credit.handed(len, AEAD_OVERHEAD.0);
-                self.inner.send(to, Frame { bytes })
-            }
-            Err(error) => {
-                self.credit.refused(len);
-                Err(error)
-            }
-        }
+        self.core.send(to, frame)
     }
 
     /// `None` : rien à rendre maintenant. Le lien interne est vide, ou
     /// [`MAX_DISCARDS_PER_POLL`] trames ont été écartées et d'autres peuvent attendre, ou le
     /// lien est fermé.
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
-        self.next_counter?;
-        for _ in 0..MAX_DISCARDS_PER_POLL {
-            let (peer, frame) = self.inner.poll_recv()?;
-            if let Some(bytes) = self.accept(peer, &frame.bytes) {
-                return Some((peer, Frame { bytes }));
-            }
-        }
-        None
+        self.core.poll_recv()
+    }
+}
+
+/// Fenêtre du mode AES-256-GCM, et plus haute position authentifiée sous la clé.
+#[derive(Default)]
+pub(crate) struct AesWindow {
+    replay: Replay,
+    highest: Option<(Epoch, u32)>,
+}
+
+/// AES-256-GCM : en tête, époque et compteur sur 4 o chacun.
+pub(crate) struct AesGcm;
+
+impl Suite for AesGcm {
+    const ALGORITHM: u8 = ALGORITHM_AES_256_GCM;
+    const OVERHEAD: Overhead = AEAD_OVERHEAD;
+    const FIRST: u32 = FIRST_COUNTER;
+
+    type Opening = Epoch;
+    type Counter = u32;
+    type Head = [u8; 8];
+    type Cipher = Aes256Gcm;
+    type Window = AesWindow;
+
+    fn next(counter: u32) -> Option<u32> {
+        (counter < LAST_COUNTER).then(|| counter.saturating_add(1))
+    }
+
+    fn cipher(key: &[u8; 32]) -> Aes256Gcm {
+        Aes256Gcm::new(key.into())
+    }
+
+    fn head(epoch: Epoch, counter: u32) -> [u8; 8] {
+        let [a, b, c, d] = epoch.0.to_be_bytes();
+        let [e, f, g, h] = counter.to_be_bytes();
+        [a, b, c, d, e, f, g, h]
+    }
+
+    fn parse([e0, e1, e2, e3, c0, c1, c2, c3]: [u8; 8]) -> (Epoch, u32) {
+        let epoch = Epoch(u32::from_be_bytes([e0, e1, e2, e3]));
+        (epoch, u32::from_be_bytes([c0, c1, c2, c3]))
+    }
+
+    fn seal(cipher: &Aes256Gcm, head: [u8; 8], aad: &[u8], body: &mut [u8]) -> Option<[u8; TAG]> {
+        cipher
+            .encrypt_inout_detached(&nonce(head).into(), aad, body.into())
+            .ok()
+            .map(Into::into)
+    }
+
+    fn open(
+        cipher: &Aes256Gcm,
+        head: [u8; 8],
+        aad: &[u8],
+        body: &mut [u8],
+        tag: [u8; TAG],
+    ) -> bool {
+        cipher
+            .decrypt_inout_detached(&nonce(head).into(), aad, body.into(), &tag.into())
+            .is_ok()
+    }
+
+    fn check(window: &AesWindow, epoch: Epoch, counter: u32) -> Result<(), Stale> {
+        window.replay.check(epoch, counter)
+    }
+
+    fn record(window: &mut AesWindow, epoch: Epoch, counter: u32) -> bool {
+        window.replay.record(epoch, counter);
+        let previous = window.highest;
+        window.highest = previous.max(Some((epoch, counter)));
+        window.highest != previous
+    }
+}
+
+fn nonce(head: [u8; 8]) -> [u8; 12] {
+    let [a, b, c, d, e, f, g, h] = head;
+    [0, 0, 0, 0, a, b, c, d, e, f, g, h]
+}
+
+#[cfg(test)]
+impl<T> AeadPskLink<T> {
+    fn set_next_counter(&mut self, counter: u32) {
+        self.core.next_counter = Some(counter);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use alloc::collections::VecDeque;
+    use alloc::vec::Vec;
 
     use super::*;
 
@@ -477,7 +386,7 @@ mod tests {
         let mut a = link(A, B);
         a.set_next_counter(0x0506_0708);
         send(&mut a).unwrap();
-        assert_eq!(a.inner.sent, [AT_05060708.to_vec()]);
+        assert_eq!(a.core.inner.sent, [AT_05060708.to_vec()]);
     }
 
     #[test]
@@ -488,7 +397,7 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(send(&mut a), Err(TransportError::Closed));
         }
-        assert_eq!(a.inner.sent, [AT_LAST_COUNTER.to_vec()]);
+        assert_eq!(a.core.inner.sent, [AT_LAST_COUNTER.to_vec()]);
         assert_eq!(a.release(Millis(48)), ReleasedBytes(23 + 3 * 23));
     }
 
@@ -500,7 +409,7 @@ mod tests {
         b.set_next_counter(LAST_COUNTER);
         b.send(&Destination::Peer(A), Frame { bytes: Vec::new() })
             .unwrap();
-        b.inner.incoming.extend(a.inner.sent.clone());
+        b.core.inner.incoming.extend(a.core.inner.sent.clone());
         assert_eq!(b.poll_recv(), None);
     }
 }

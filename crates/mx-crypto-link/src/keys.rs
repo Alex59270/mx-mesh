@@ -3,12 +3,10 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use aes_gcm::{Aes256Gcm, KeyInit};
-
-use crate::epoch::Epoch;
 use crate::link::LinkPeers;
-use crate::psk::{subkey, KeyId, Psk};
-use crate::window::{Replay, Stale};
+use crate::psk::{subkey_for, KeyId, Psk};
+use crate::psk_link::Suite;
+use crate::window::Stale;
 
 /// Clés actives en plus de la plus récente.
 const OLDER_KEYS: usize = 2;
@@ -35,82 +33,81 @@ pub enum KeyError {
     Derivation,
 }
 
-/// Époque puis compteur d'une trame.
-type Position = (Epoch, u32);
-
 /// La dernière annonce du voisin qui a été suivie, et la position de la trame qui la portait.
-#[derive(Clone, Copy)]
-struct Announced {
+struct Announced<S: Suite> {
     key: KeyId,
-    position: Position,
+    opening: S::Opening,
+    counter: S::Counter,
 }
+
+impl<S: Suite> Clone for Announced<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S: Suite> Copy for Announced<S> {}
 
 /// Les deux sens d'une clé, à part sur le tas : déplacer ou retirer une clé ne recopie pas le
 /// programme de clés, effacé là où il est à la destruction.
-struct Ciphers {
-    sealing: Aes256Gcm,
-    opening: Aes256Gcm,
+struct Ciphers<S: Suite> {
+    sealing: S::Cipher,
+    opening: S::Cipher,
 }
 
-pub(crate) struct Key {
+pub(crate) struct Key<S: Suite> {
     pub(crate) id: KeyId,
-    ciphers: Box<Ciphers>,
-    replay: Replay,
-    /// Plus haute position authentifiée sous cette clé.
-    highest: Option<Position>,
+    ciphers: Box<Ciphers<S>>,
+    window: S::Window,
 }
 
-impl Key {
+impl<S: Suite> Key<S> {
     /// `None` si la dérivation est refusée.
     fn new(peers: LinkPeers, id: KeyId, psk: &Psk) -> Option<Self> {
-        let cipher = |sender| Some(Aes256Gcm::new((&*subkey(psk, sender)?).into()));
+        let cipher = |sender| Some(S::cipher(&*subkey_for(S::ALGORITHM, psk, sender)?));
         Some(Self {
             id,
             ciphers: Box::new(Ciphers {
                 sealing: cipher(peers.local)?,
                 opening: cipher(peers.neighbor)?,
             }),
-            replay: Replay::default(),
-            highest: None,
+            window: S::Window::default(),
         })
     }
 
-    pub(crate) fn sealing(&self) -> &Aes256Gcm {
+    pub(crate) fn sealing(&self) -> &S::Cipher {
         &self.ciphers.sealing
     }
 
-    pub(crate) fn opening(&self) -> &Aes256Gcm {
+    pub(crate) fn opening(&self) -> &S::Cipher {
         &self.ciphers.opening
     }
 
-    /// Ne modifie rien, comme [`Replay::check`] sur la fenêtre de cette clé.
-    pub(crate) fn check(&self, epoch: Epoch, counter: u32) -> Result<(), Stale> {
-        self.replay.check(epoch, counter)
+    /// Ne modifie rien, comme [`Suite::check`] sur la fenêtre de cette clé.
+    pub(crate) fn check(&self, opening: S::Opening, counter: S::Counter) -> Result<(), Stale> {
+        S::check(&self.window, opening, counter)
     }
 
     /// Retient une trame authentifiée que [`Key::check`] a admise. Vrai si elle avance la plus
-    /// haute position vue sous cette clé.
-    pub(crate) fn record(&mut self, epoch: Epoch, counter: u32) -> bool {
-        self.replay.record(epoch, counter);
-        let previous = self.highest;
-        self.highest = previous.max(Some((epoch, counter)));
-        self.highest != previous
+    /// haute position que [`Suite::record`] suit pour cette clé.
+    pub(crate) fn record(&mut self, opening: S::Opening, counter: S::Counter) -> bool {
+        S::record(&mut self.window, opening, counter)
     }
 }
 
 /// Une à trois clés, dans l'ordre d'ajout.
-pub(crate) struct KeyRing {
-    older: Vec<Key>,
-    latest: Key,
+pub(crate) struct KeyRing<S: Suite> {
+    older: Vec<Key<S>>,
+    latest: Key<S>,
     /// Une seule pour tout le lien.
-    announced: Option<Announced>,
+    announced: Option<Announced<S>>,
     /// Clé de la dernière trame authentifiée qui a avancé la position de sa clé.
     last_read: Option<KeyId>,
     /// Trames scellées depuis la dernière trame rendue.
     silence: u32,
 }
 
-impl KeyRing {
+impl<S: Suite> KeyRing<S> {
     /// `None` si la dérivation est refusée.
     pub(crate) fn new(peers: LinkPeers, id: KeyId, psk: &Psk) -> Option<Self> {
         Some(Self {
@@ -151,14 +148,14 @@ impl KeyRing {
         self.older.iter().chain([&self.latest]).map(|key| key.id)
     }
 
-    pub(crate) fn get(&self, id: KeyId) -> Option<&Key> {
+    pub(crate) fn get(&self, id: KeyId) -> Option<&Key<S>> {
         self.older
             .iter()
             .chain([&self.latest])
             .find(|key| key.id == id)
     }
 
-    pub(crate) fn get_mut(&mut self, id: KeyId) -> Option<&mut Key> {
+    pub(crate) fn get_mut(&mut self, id: KeyId) -> Option<&mut Key<S>> {
         self.older
             .iter_mut()
             .chain([&mut self.latest])
@@ -175,22 +172,28 @@ impl KeyRing {
     }
 
     /// Retient la clé et l'annonce d'une trame qui a avancé la position de sa clé.
-    pub(crate) fn advanced(&mut self, used: KeyId, latest: KeyId, epoch: Epoch, counter: u32) {
+    pub(crate) fn advanced(
+        &mut self,
+        used: KeyId,
+        latest: KeyId,
+        opening: S::Opening,
+        counter: S::Counter,
+    ) {
         self.last_read = Some(used);
-        self.follow(latest, epoch, counter);
+        self.follow(latest, opening, counter);
     }
 
     /// Suit l'annonce d'une trame qui a avancé la position de sa clé, sauf si elle est en
-    /// retard, dans la même époque, sur la trame de la dernière annonce suivie.
-    fn follow(&mut self, latest: KeyId, epoch: Epoch, counter: u32) {
-        let late = self.announced.is_some_and(|announced| {
-            let (followed_epoch, followed_counter) = announced.position;
-            followed_epoch == epoch && counter < followed_counter
-        });
+    /// retard, dans la même ouverture, sur la trame de la dernière annonce suivie.
+    fn follow(&mut self, latest: KeyId, opening: S::Opening, counter: S::Counter) {
+        let late = self
+            .announced
+            .is_some_and(|announced| announced.opening == opening && counter < announced.counter);
         if !late {
             self.announced = Some(Announced {
                 key: latest,
-                position: (epoch, counter),
+                opening,
+                counter,
             });
         }
     }
@@ -201,7 +204,7 @@ impl KeyRing {
     /// lue si elle l'est encore, sinon la plus récente d'ici. Après [`SILENT_FRAMES`] trames sans
     /// lecture, une sur [`TRY_EVERY`], la première comprise, prend une autre clé active. Le
     /// compteur choisit laquelle, pour qu'une lecture ne ramène pas le tour à son début.
-    pub(crate) fn key_to_send(&mut self, counter: u32) -> &Key {
+    pub(crate) fn key_to_send(&mut self, counter: u64) -> &Key<S> {
         let silence = self.silence;
         self.silence = silence.saturating_add(1);
         let base = self
@@ -212,14 +215,15 @@ impl KeyRing {
         silence
             .checked_sub(SILENT_FRAMES)
             .filter(|past| past.is_multiple_of(TRY_EVERY))
-            .and_then(|_| self.other_than(base.id, counter / TRY_EVERY))
+            .and_then(|_| self.other_than(base.id, counter / u64::from(TRY_EVERY)))
             .unwrap_or(base)
     }
 
     /// Une des autres clés actives, `turn` les parcourant ; `None` s'il n'y en a pas.
-    fn other_than(&self, base: KeyId, turn: u32) -> Option<&Key> {
+    fn other_than(&self, base: KeyId, turn: u64) -> Option<&Key<S>> {
         // Les clés autres que `base` sont aussi nombreuses que les anciennes.
-        let at = usize::try_from(turn).ok()?.checked_rem(self.older.len())?;
+        let count = u64::try_from(self.older.len()).ok()?;
+        let at = usize::try_from(turn.checked_rem(count)?).ok()?;
         self.older
             .iter()
             .chain([&self.latest])
