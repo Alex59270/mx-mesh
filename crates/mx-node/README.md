@@ -43,6 +43,11 @@ sortie d'erreur : « nœud lancé » donne la clé publique et la taille de tram
 le nœud le dit et tourne avec son seul voisin ; une trame que le système refuse d'envoyer et une
 erreur du moteur sont dites au plus une fois par 10 s.
 
+Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
+lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Un tube
+déjà plein au démarrage, lui, bloque encore le nœud, et `SIGTERM` reste alors sans effet : lire la
+sortie, ou `kill -9`.
+
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
 Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Un second
 Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.

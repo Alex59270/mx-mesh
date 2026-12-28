@@ -62,6 +62,22 @@ impl Program {
         }
     }
 
+    /// Lance avec la sortie d'erreur `errors`, que [`Program::said`] ne voit pas.
+    pub(crate) fn with_errors_to(configuration: &Path, errors: impl Into<Stdio>) -> Self {
+        let child = Command::new(env!("CARGO_BIN_EXE_mx-node"))
+            .arg("run")
+            .arg(configuration)
+            .stdout(Stdio::null())
+            .stderr(errors)
+            .spawn()
+            .expect("lancement");
+        Self {
+            child,
+            said: Arc::default(),
+            readers: Vec::new(),
+        }
+    }
+
     pub(crate) fn said(&self) -> String {
         self.said.lock().expect("sortie").clone()
     }
