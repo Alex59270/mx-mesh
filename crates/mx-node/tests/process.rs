@@ -13,7 +13,7 @@ mod program;
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie du banc TAK")]
 mod server;
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::UdpSocket;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -102,27 +102,39 @@ fn sigterm_stops_the_node_with_code_0() {
     stops_with_code_0(Signal::TERM);
 }
 
-/// Le tube se remplit une fois la boucle lancée : le démarrage, lui, écrit en bloquant.
+/// Le tube se remplit une fois la boucle lancée : le démarrage, lui, écrit en bloquant. Jamais
+/// lu, il ne retient pas l'arrêt ; relu à temps, il reçoit les dernières lignes.
 #[test]
 fn sigterm_ends_a_node_whose_error_pipe_is_full() {
-    let (_, [a, _]) = essai();
-    let text = std::fs::read_to_string(&a).expect("configuration");
-    let remote = text.lines().find_map(|line| line.strip_prefix("remote = "));
-    let neighbor = UdpSocket::bind(remote.expect("remote").trim_matches('"')).expect("port");
-    let patience = Some(Duration::from_secs(10));
-    neighbor.set_read_timeout(patience).expect("délai");
+    for read_again in [false, true] {
+        let (_, [a, _]) = essai();
+        let text = std::fs::read_to_string(&a).expect("configuration");
+        let remote = text.lines().find_map(|line| line.strip_prefix("remote = "));
+        let neighbor = UdpSocket::bind(remote.expect("remote").trim_matches('"')).expect("port");
+        let patience = Some(Duration::from_secs(10));
+        neighbor.set_read_timeout(patience).expect("délai");
 
-    let (unread, mut writer) = io::pipe().expect("tube");
-    let program = Program::with_errors_to(&a, writer.try_clone().expect("tube"));
-    neighbor.recv(&mut [0; 2048]).expect("la boucle émet");
-    let filler = thread::spawn(move || writer.write_all(&vec![b'x'; 1 << 20]));
-    thread::sleep(Duration::from_millis(200));
-    assert!(!filler.is_finished(), "tube non plein");
-    let ended = program.stop(Signal::TERM);
-    assert_eq!(ended.code, Some(0));
-    assert!(ended.took < Duration::from_secs(2), "{:?}", ended.took);
-    eprintln!("tube plein : arrêt en {:?}", ended.took);
-    drop(unread);
+        let (mut unread, mut writer) = io::pipe().expect("tube");
+        let program = Program::with_errors_to(&a, writer.try_clone().expect("tube"));
+        neighbor.recv(&mut [0; 2048]).expect("la boucle émet");
+        let filler = thread::spawn(move || writer.write_all(&vec![b'x'; 1 << 20]));
+        thread::sleep(Duration::from_millis(200));
+        assert!(!filler.is_finished(), "tube non plein");
+        let reader = thread::spawn(move || {
+            let mut said = String::new();
+            if read_again {
+                thread::sleep(Duration::from_millis(300));
+                unread.read_to_string(&mut said).expect("lecture");
+            }
+            (said, unread)
+        });
+        let ended = program.stop(Signal::TERM);
+        assert_eq!(ended.code, Some(0));
+        assert!(ended.took < Duration::from_secs(2), "{:?}", ended.took);
+        eprintln!("tube plein, relu {read_again} : arrêt en {:?}", ended.took);
+        let (said, _unread) = reader.join().expect("lecteur");
+        assert_eq!(said.contains("mx-node : arrêté\n"), read_again);
+    }
 }
 
 /// Un faux serveur TAK et la configuration qui le désigne.

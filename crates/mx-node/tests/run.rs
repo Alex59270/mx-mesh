@@ -324,7 +324,7 @@ fn a_blocked_output_neither_stalls_the_loop_nor_the_stop() {
     thread::spawn(move || {
         let mut running = deaf_a();
         let mut report = Report::new(pipe);
-        report.detach();
+        report.detach().expect("fil");
         let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 2_000);
         run(
             &mut running.node,
@@ -364,7 +364,7 @@ fn only_a_detached_report_hides_what_its_output_does() {
     assert_eq!(*pipe.said.lock().expect("lu"), b"direct\n");
     let mut report = Report::new(Closed);
     assert!(writeln!(report, "perdue").is_err() && report.flush().is_err());
-    report.detach();
+    report.detach().expect("fil");
     assert!(writeln!(report, "perdue").is_ok() && report.flush().is_ok());
     report.finish();
 }
@@ -381,7 +381,7 @@ fn the_end_waits_for_a_slow_output() {
     });
     wait.recv().expect("pris");
     let mut report = Report::new(pipe.clone());
-    report.detach();
+    report.detach().expect("fil");
     writeln!(report, "dernière").expect("ligne");
     report.finish();
     assert_eq!(*pipe.said.lock().expect("lu"), "dernière\n".as_bytes());
@@ -392,8 +392,8 @@ fn the_end_waits_for_a_slow_output() {
 fn lines_beyond_64_queued_are_lost_and_their_number_is_said_when_writing_resumes() {
     for beyond in [0, 1, 3] {
         let pipe = Pipe::default();
-        let mut report = Report::new(pipe.clone());
-        report.detach();
+        let mut report = Report::new(io::BufWriter::new(pipe.clone()));
+        report.detach().expect("fil");
         let held = pipe.full.lock().expect("tube");
         writeln!(report, "ligne 0").expect("ligne");
         // Le fil tient la première : la file est vide.

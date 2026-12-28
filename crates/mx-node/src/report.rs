@@ -49,14 +49,17 @@ impl Report {
     /// sortie refuse (tube fermé) est perdue sans être comptée ; une ligne sans fin de ligne
     /// n'est pas écrite.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Si le système refuse de lancer le fil.
-    pub fn detach(&mut self) {
+    /// Si le système refuse le fil : la sortie reste alors directe.
+    pub fn detach(&mut self) -> io::Result<()> {
         if let Way::Direct(out) = &mut self.0 {
-            let out = mem::replace(out, Box::new(io::sink()));
-            self.0 = Way::Detached(Relay::start(out));
+            let (relay, hand) = Relay::start()?;
+            // Le fil attend ce seul envoi.
+            let _ = hand.send(mem::replace(out, Box::new(io::sink())));
+            self.0 = Way::Detached(relay);
         }
+        Ok(())
     }
 
     /// Attend au plus une seconde que le fil ait écrit ce qui reste.
@@ -69,12 +72,15 @@ impl Report {
 }
 
 impl Relay {
-    fn start(mut out: Box<dyn Write + Send>) -> Self {
+    /// Lance le fil, qui attend la sortie sur le canal rendu.
+    fn start() -> io::Result<(Self, Sender<Box<dyn Write + Send>>)> {
+        let (hand, handed) = channel::<Box<dyn Write + Send>>();
         let (lines, queued) = sync_channel::<Vec<u8>>(QUEUE);
         let (ended, done): (Sender<()>, _) = channel();
         let lost = Arc::new(AtomicU64::new(0));
         let unsaid = Arc::clone(&lost);
-        thread::spawn(move || {
+        thread::Builder::new().spawn(move || {
+            let Ok(mut out) = handed.recv() else { return };
             for line in queued {
                 put(&mut out, &line);
                 let lost = unsaid.swap(0, Ordering::SeqCst);
@@ -85,13 +91,14 @@ impl Relay {
                 }
             }
             drop(ended);
-        });
-        Self {
+        })?;
+        let relay = Self {
             partial: Vec::new(),
             lines,
             lost,
             done,
-        }
+        };
+        Ok((relay, hand))
     }
 }
 

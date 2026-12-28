@@ -86,6 +86,8 @@ pub enum StartError {
     Assemble(#[from] AssembleError),
     #[error("client TAK impossible à lancer : {0}")]
     Client(Cause),
+    #[error("fil de la sortie d'erreur impossible à lancer : {0}")]
+    Report(Cause),
     #[error(transparent)]
     Run(#[from] RunError),
 }
@@ -159,7 +161,9 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
             "mx-node : pas de section [tak] dans {config:?} : le nœud tourne sans serveur TAK"
         );
     }
-    report.detach();
+    report
+        .detach()
+        .map_err(|error| StartError::Report(Cause(error.kind())))?;
     let _ = writeln!(
         report,
         "mx-node : nœud lancé, clé {key}, {frame} o par trame"
