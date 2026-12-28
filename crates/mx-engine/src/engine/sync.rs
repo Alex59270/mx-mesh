@@ -147,6 +147,20 @@ impl Work {
     }
 }
 
+/// Range une demande de parents dans celles qui attendent ; rend le travail qui reste à mettre en
+/// file.
+fn join_waiting(queue: &mut VecDeque<Work>, work: Work) -> Option<Work> {
+    let Work::Parents(mut request) = work else {
+        return Some(work);
+    };
+    for held in queue.iter_mut() {
+        if let Work::Parents(held) = held {
+            request = held.absorb(request)?;
+        }
+    }
+    Some(Work::Parents(request))
+}
+
 #[derive(Debug, Default)]
 pub(super) struct SyncSchedule {
     links: LinkTable<LinkSync>,
@@ -445,8 +459,9 @@ impl SyncSchedule {
     }
 
     /// Vrai si `work` est à faire maintenant ; sinon il attend son tour, derrière ceux qui
-    /// attendent déjà sur ce lien, et il est écarté si la file contient déjà `pace.messages`
-    /// travaux.
+    /// attendent déjà sur ce lien. Une demande de parents rejoint d'abord les demandes en attente
+    /// qui ont de la place ; ce qui n'y tient pas, comme un message de réconciliation, est écarté
+    /// si la file contient déjà `pace.messages` travaux.
     fn admit_or_defer(&mut self, link: LinkId, work: &Work, pace: Pace) -> bool {
         let behind = self
             .deferred
@@ -457,8 +472,11 @@ impl SyncSchedule {
         }
         self.deferred
             .update_or_insert_with(link, VecDeque::new, |queue| {
+                let Some(work) = join_waiting(queue, work.clone()) else {
+                    return;
+                };
                 if queue.len() < pace.messages {
-                    queue.push_back(work.clone());
+                    queue.push_back(work);
                 }
             });
         false
@@ -1023,6 +1041,61 @@ mod tests {
         let mut sent = ids_of(&topo_sort_ops(ops));
         sent.sort_unstable();
         assert_eq!(sent, alloc::vec![1, 2, 3, 4, 5]);
+    }
+
+    /// Demande d'au plus huit références distinctes, préfixes puis noms.
+    fn request() -> impl proptest::strategy::Strategy<Value = ParentsRequest> {
+        use proptest::strategy::Strategy;
+        (
+            proptest::collection::btree_set(0_u8..24, 0..=4),
+            proptest::collection::btree_set(0_u8..24, 1..=4),
+        )
+            .prop_filter_map("au plus huit", |(prefixes, names)| {
+                ParentsRequest::new(
+                    prefixes
+                        .into_iter()
+                        .map(|b| mx_core::ParentPrefix([b; 16]))
+                        .collect(),
+                    names
+                        .into_iter()
+                        .map(|b| mx_core::ShortNameId([b; 8]))
+                        .collect(),
+                )
+                .ok()
+            })
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn joining_waiting_requests_loses_no_reference_while_one_has_room(
+            requests in proptest::collection::vec(request(), 1..24),
+        ) {
+            let mut queue = VecDeque::new();
+            let (mut prefixes, mut names) = (BTreeSet::new(), BTreeSet::new());
+            for request in requests {
+                prefixes.extend(request.prefixes().iter().copied());
+                names.extend(request.names().iter().copied());
+                if let Some(work) = join_waiting(&mut queue, Work::Parents(request)) {
+                    queue.push_back(work);
+                }
+            }
+            let (mut held_prefixes, mut held_names) = (BTreeSet::new(), BTreeSet::new());
+            let mut open = 0;
+            for work in &queue {
+                let Work::Parents(held) = work else { continue };
+                let size = held.prefixes().len() + held.names().len();
+                proptest::prop_assert!((1..=MAX_REQUEST_REFS).contains(&size));
+                proptest::prop_assert!(held.prefixes().windows(2).all(|w| w[0] < w[1]));
+                proptest::prop_assert!(held.names().windows(2).all(|w| w[0] < w[1]));
+                open += usize::from(size < MAX_REQUEST_REFS);
+                held_prefixes.extend(held.prefixes().iter().copied());
+                held_names.extend(held.names().iter().copied());
+            }
+            // Une demande n'est ouverte que si ce qui l'a suivie tenait dans elle ou était déjà là.
+            proptest::prop_assert!(open <= 1);
+            proptest::prop_assert_eq!(held_prefixes, prefixes);
+            proptest::prop_assert_eq!(held_names, names);
+        }
     }
 
     /// Un `HLC` par opération et un masque de ses parents parmi les précédentes.

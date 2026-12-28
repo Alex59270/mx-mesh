@@ -2609,15 +2609,20 @@ fn two_messages_a_second() -> EngineConfig {
 /// `Tick` dès que `next_deadline` est atteinte et rend aussitôt le crédit. Rend ce que le nœud a
 /// émis.
 fn repeat_for_a_minute<R: Reconciler>(engine: &mut Node<R>, frame: &Frame) -> Vec<Frame> {
+    cycle_for_a_minute(engine, std::slice::from_ref(frame))
+}
+
+/// Comme [`repeat_for_a_minute`], avec les trames de `frames` à tour de rôle.
+fn cycle_for_a_minute<R: Reconciler>(engine: &mut Node<R>, frames: &[Frame]) -> Vec<Frame> {
+    let mut frames = frames.iter().cycle();
     let mut emitted = Vec::new();
     for millis in (0..MINUTE).step_by(10) {
         let now = at(millis);
         if engine.next_deadline().is_some_and(|due| due <= now) {
             emitted.extend(sends(&tick(engine, now)));
         }
-        emitted.extend(sends(
-            &receive(engine, frame.clone(), now).expect("réception"),
-        ));
+        let frame = frames.next().expect("une trame au moins").clone();
+        emitted.extend(sends(&receive(engine, frame, now).expect("réception")));
         // Le transport a tout émis : le crédit revient.
         let ready = engine.handle(Event::LinkReady {
             link: LINK,
@@ -2842,5 +2847,63 @@ fn the_bytes_taken_beyond_the_burst_are_repaid_before_the_next_message() {
     assert!(
         (expected..=expected + 10).contains(&count),
         "opérations : {count}, attendu {expected}"
+    );
+}
+
+/// Un nœud qui tient `count` opérations, chacune sur son entité, et la demande de chacune.
+fn holding(count: u8) -> (Node<RangeReconciler>, Vec<Frame>) {
+    let mut engine = node_with(A_SEED, RangeReconciler::default(), two_messages_a_second());
+    let requests = (0..count)
+        .map(|index| {
+            parents_frame(written_id(&write(
+                &mut engine,
+                &entity_of(index),
+                Priority::Flash,
+                index,
+                NOW,
+            )))
+        })
+        .collect();
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    (engine, requests)
+}
+
+#[test]
+fn a_request_that_must_wait_joins_a_waiting_one_instead_of_being_dropped() {
+    let (mut engine, requests) = holding(18);
+
+    let mut emitted = Vec::new();
+    for request in requests {
+        emitted.extend(sends(&receive(&mut engine, request, NOW).expect("ok")));
+    }
+    // Les réponses partent une trame par `Tick`.
+    for millis in (0..8_000).step_by(10) {
+        if engine.next_deadline().is_some_and(|due| due <= at(millis)) {
+            emitted.extend(sends(&tick(&mut engine, at(millis))));
+        }
+        let ready = engine.handle(Event::LinkReady {
+            link: LINK,
+            bytes: ReleasedBytes(1_000_000),
+            now: host(at(millis)),
+        });
+        emitted.extend(sends(&ready.expect("LinkReady")));
+    }
+
+    // Deux demandes servies sur-le-champ, puis deux demandes en attente de huit références.
+    assert_eq!(operations_in(&emitted), 18);
+}
+
+#[test]
+fn a_peer_asking_for_ever_different_operations_stays_at_the_rate_over_a_minute() {
+    let (mut engine, requests) = holding(64);
+
+    let emitted = cycle_for_a_minute(&mut engine, &requests);
+
+    // Deux d'avance puis deux demandes par seconde, de huit références au plus.
+    let count = operations_in(&emitted);
+    let most = (2 + 2 * MINUTE / 1_000) * 8;
+    assert!(
+        (most / 2..=most).contains(&count),
+        "réponses : {count} sur {most} au plus"
     );
 }
