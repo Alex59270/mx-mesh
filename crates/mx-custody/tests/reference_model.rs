@@ -158,7 +158,9 @@ impl Model {
         for op in self.ops.values_mut() {
             if let Some(schedule) = &mut op.schedule {
                 if !op.acks.contains_key(&neighbor) {
+                    let previous = schedule.due;
                     schedule.rearm(now);
+                    schedule.due = schedule.due.min(previous);
                 }
             }
         }

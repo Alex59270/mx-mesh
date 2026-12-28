@@ -279,10 +279,13 @@ impl Retransmit {
         self.schedule(config, now);
     }
 
+    /// L'attente repart du minimum ; l'échéance ne peut que se rapprocher.
     fn rearm(&mut self, config: RetransmitConfig, now: Millis) {
+        let previous = self.due;
         self.delay = config.after;
         self.stream = self.initial_stream;
         self.schedule(config, now);
+        self.due = self.due.min(previous);
     }
 }
 

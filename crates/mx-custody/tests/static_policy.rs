@@ -344,19 +344,20 @@ fn pending_guardians_lists_declared_guardians_without_ack_and_link_up_rearms_the
     policy.on_link_up(&node(G2), Millis(4_000));
     let second = (4_001..=6_000)
         .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
-        .expect("échéance réarmée");
+        .expect("échéance conservée");
     assert!(
-        (5_000..=5_500).contains(&second),
-        "l'attente repart du minimum : {second}"
+        second <= (first + 3_000).max(4_001),
+        "le lien ne repousse pas l'échéance : {second}"
     );
 
-    policy.on_link_up(&node(G1), Millis(20_000));
-    let third = (second + 1..=9_000)
+    // L'attente en cours vaut 4 s : un réarmement l'avancerait à 1,5 s au plus.
+    policy.on_link_up(&node(G1), Millis(second + 1));
+    let third = (second + 2..=second + 4_000)
         .find(|&t| policy.due_for_retransmit(Millis(t)) == vec![op.id])
-        .expect("un gardien déjà accusé ne réarme pas");
+        .expect("prochaine échéance");
     assert!(
-        third <= 8_500,
-        "l'échéance ne doit pas être repoussée à 21 s : {third}"
+        third >= second + 2_000,
+        "un gardien déjà accusé ne réarme pas : {third}"
     );
 
     policy.on_custody_ack(&op.id, &node(G2), Hlc::from_raw(11));
@@ -857,4 +858,65 @@ fn due_for_retransmit_with_zero_delay_terminates_without_looping() {
     assert_eq!(policy.next_retransmit_deadline(), Some(Millis(0)));
     assert_eq!(policy.due_for_retransmit(Millis(0)), vec![op.id]);
     assert_eq!(policy.next_retransmit_deadline(), Some(Millis(0)));
+}
+
+/// Instants de réémission de la seule opération de `policy` entre `from` et `to`, à la
+/// milliseconde.
+fn next_due(policy: &mut StaticPolicy, from: u64, to: u64) -> u64 {
+    (from..=to)
+        .find(|&t| !policy.due_for_retransmit(Millis(t)).is_empty())
+        .expect("échéance")
+}
+
+#[test]
+fn a_link_up_brings_a_far_date_closer_and_restarts_the_wait_from_the_minimum() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 60_000, 7));
+    assert!(policy.take_custody(&meta(1, DataClass::State, ME), &node(ME), Millis(0)));
+    let mut last = 0;
+    for _ in 0..5 {
+        last = next_due(&mut policy, last + 1, 200_000);
+    }
+
+    policy.on_link_up(&node(G1), Millis(last + 1));
+    let due = next_due(&mut policy, last + 2, last + 100_000);
+    assert!(due <= last + 1_501, "échéance rapprochée : {due}");
+    let next = next_due(&mut policy, due + 1, due + 100_000);
+    assert!(next <= due + 3_000, "attente repartie du minimum : {next}");
+}
+
+#[test]
+fn a_link_up_keeps_a_nearer_date_and_restarts_the_wait_from_the_minimum() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 60_000, 7));
+    assert!(policy.take_custody(&meta(1, DataClass::State, ME), &node(ME), Millis(0)));
+    let mut last = 0;
+    for _ in 0..5 {
+        last = next_due(&mut policy, last + 1, 200_000);
+    }
+    let kept = policy.next_retransmit_deadline().expect("échéance");
+
+    policy.on_link_up(&node(G1), Millis(kept.0 - 100));
+    assert_eq!(policy.next_retransmit_deadline(), Some(kept));
+    assert_eq!(next_due(&mut policy, kept.0 - 99, kept.0 + 100_000), kept.0);
+    let next = next_due(&mut policy, kept.0 + 1, kept.0 + 100_000);
+    assert!(
+        next <= kept.0 + 3_000,
+        "attente repartie du minimum : {next}"
+    );
+}
+
+#[test]
+fn a_link_flapping_every_two_seconds_does_not_postpone_the_retransmission_forever() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(5_000, 60_000, 7));
+    assert!(policy.take_custody(&meta(1, DataClass::State, ME), &node(ME), Millis(0)));
+    let mut sent_at = None;
+    for t in 1..=20_000 {
+        if t % 2_000 == 0 {
+            policy.on_link_up(&node(G1), Millis(t));
+        }
+        if !policy.due_for_retransmit(Millis(t)).is_empty() {
+            sent_at = Some(t);
+            break;
+        }
+    }
+    assert!(sent_at.is_some_and(|t| t <= 7_500), "{sent_at:?}");
 }

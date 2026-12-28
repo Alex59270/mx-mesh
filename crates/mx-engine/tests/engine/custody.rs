@@ -892,7 +892,7 @@ fn retransmission_keeps_the_operations_own_priority() {
 }
 
 #[test]
-fn retransmission_is_suspended_without_an_open_link_and_restarts_at_minimum_on_link_up() {
+fn retransmission_is_suspended_without_an_open_link_and_resumes_an_overdue_one_on_link_up() {
     let mut engine = make_engine_with_config(
         AUTHOR_SEED,
         policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 1_000, 4_000, 7),
@@ -918,18 +918,19 @@ fn retransmission_is_suspended_without_an_open_link_and_restarts_at_minimum_on_l
     let reopen = UnixMillis(down.0 + 5_000);
     open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), reopen);
     let just_up = tick_at(&mut engine, reopen);
-    assert!(
-        sends_by_link(&just_up).is_empty(),
-        "l'attente repart du minimum"
+    assert_eq!(
+        sent_operations(&engine, &just_up, &[STATE]),
+        vec![(LINK, id, Priority::Routine)],
+        "l'échéance passée n'est pas repoussée par le lien"
     );
     let before_due = tick_at(&mut engine, UnixMillis(reopen.0 + 999));
     assert!(sends_by_link(&before_due).is_empty());
-    let due = tick_at(&mut engine, UnixMillis(reopen.0 + 1_500));
+    let due = tick_at(&mut engine, UnixMillis(reopen.0 + 3_000));
     let sent = sent_operations(&engine, &due, &[STATE]);
     assert_eq!(
         sent,
         vec![(LINK, id, Priority::Routine)],
-        "réémission après le minimum"
+        "l'attente est repartie du minimum"
     );
 }
 
@@ -1796,7 +1797,11 @@ fn expired_guardian_is_excluded_from_retransmissions_and_updates_k_unreachable()
         !links_after.contains(&LINK),
         "G1 expiré ne doit plus recevoir de réémissions"
     );
-    assert!(links_after.contains(&LINK2), "G2 reçoit toujours");
+    assert!(
+        !links_after.contains(&LINK2),
+        "k inatteignable : G2 n'est plus relancé non plus"
+    );
+    assert_eq!(engine.next_deadline(), None, "aucune échéance de garde");
 
     // Renouvellement de G1 sans expiration : k redevient atteignable et G1 est réinclus.
     let renew = enrolment_op(&key(G1_SEED), (expiry_ms + 5_001) << 16);
@@ -2189,4 +2194,86 @@ fn the_ack_delay_is_the_configured_one() {
             "{delay}"
         );
     }
+}
+
+#[test]
+fn deferred_retransmissions_wait_while_k_is_unreachable_and_leave_at_the_renewal() {
+    let expiry_ms = NOW.0 + 10_000;
+    let mut registry = registry_enrolling_seeds(&[AUTHOR_SEED, G2_SEED]);
+    let g1_enrol = crate::support::enrolment_op_with_expiry(&key(G1_SEED), 1_000, expiry_ms << 16);
+    registry
+        .admit(&open(seal(&g1_enrol, &signer(ADMIN_SEED)).expect("scellée")).expect("ouverte"))
+        .expect("enrôlement expirant admis");
+    let mut config = EngineConfig::default();
+    config.custody_retransmit_budget = Some(RetransmitBudget(1));
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 1_000, 60_000, 7),
+        registry,
+        config,
+    );
+    for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED)] {
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
+        register_peer(&mut engine, link, seed);
+    }
+    write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+    let first = tick_at(&mut engine, UnixMillis(NOW.0 + 2_000));
+    assert_eq!(
+        sent_operations(&engine, &first, &[STATE]).len(),
+        1,
+        "budget : un envoi part, l'autre est différé"
+    );
+
+    let after = tick_at(&mut engine, UnixMillis(expiry_ms + 1));
+    assert!(sent_operations(&engine, &after, &[STATE]).is_empty());
+    assert_eq!(engine.next_deadline(), None);
+
+    let renewed = UnixMillis(expiry_ms + 2);
+    let renew = enrolment_op(&key(G1_SEED), renewed.0 << 16);
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(key(G1_SEED).0),
+            frame: encode_envelope_frame(&sealed(&renew, ADMIN_SEED), 400).expect("tient"),
+            now: host(renewed),
+        })
+        .expect("renouvellement");
+    assert!(engine.next_deadline().is_some_and(|at| at <= renewed));
+    let resumed = tick_at(&mut engine, renewed);
+    assert_eq!(sent_operations(&engine, &resumed, &[STATE]).len(), 1);
+}
+
+#[test]
+fn a_link_flapping_every_two_seconds_still_lets_the_retransmission_leave() {
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED], 1, 5_000, 60_000, 7),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED]),
+        EngineConfig::default(),
+    );
+    open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), NOW);
+    register_peer(&mut engine, LINK, G1_SEED);
+    let id = write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+
+    let mut sent_after = None;
+    for step in 1..=200_u64 {
+        let at = UnixMillis(NOW.0 + 100 * step);
+        if step % 20 == 0 {
+            engine
+                .handle(Event::LinkDown { link: LINK })
+                .expect("LinkDown");
+            open_link_at(&mut engine, LINK, NodeId(key(G1_SEED).0), at);
+        }
+        let output = tick_at(&mut engine, at);
+        if sent_operations(&engine, &output, &[STATE])
+            .iter()
+            .any(|(_, op, _)| *op == id)
+        {
+            sent_after = Some(100 * step);
+            break;
+        }
+    }
+    assert!(sent_after.is_some_and(|ms| ms <= 7_600), "{sent_after:?}");
 }

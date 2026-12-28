@@ -1105,17 +1105,23 @@ impl<
     }
 
     fn physical_deadline(&self) -> Option<UnixMillis> {
-        let custody = self
-            .custody
-            .next_retransmit_deadline()
-            .map(|deadline| UnixMillis(deadline.0));
+        let (custody, deferred) = if self.custody_suspended() {
+            (None, None)
+        } else {
+            (
+                self.custody
+                    .next_retransmit_deadline()
+                    .map(|deadline| UnixMillis(deadline.0)),
+                self.custody.deferred_deadline(),
+            )
+        };
         let mut deadline = [
             self.pending.next_deadline(),
             self.verif_due,
             self.emit_due,
             self.routine_flush_due,
             custody,
-            self.custody.deferred_deadline(),
+            deferred,
             self.custody.next_ack_deadline(),
             self.syncs.next_resend(),
             self.syncs.next_work(),
@@ -2207,7 +2213,16 @@ impl<
         Ok(output)
     }
 
+    /// Vrai tant qu'aucune réémission de garde ne doit partir : la politique n'est alors pas
+    /// interrogée, son attente ne double pas, et aucune échéance de garde n'est annoncée.
+    fn custody_suspended(&self) -> bool {
+        self.custody.is_k_unreachable()
+    }
+
     fn retransmit(&mut self, now: UnixMillis) -> Result<(), EngineError> {
+        if self.custody_suspended() {
+            return Ok(());
+        }
         let deferred = self.custody.take_deferred_sends();
         let due = self.custody.due_ops(Millis(now.0));
         let mut ids: BTreeSet<OpId> = BTreeSet::new();

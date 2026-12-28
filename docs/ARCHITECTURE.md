@@ -331,7 +331,7 @@ pub trait CustodyPolicy {
     // plus proche échéance de réémission connue, ou `None`
     fn next_retransmit_deadline(&self) -> Option<Millis> { None }
     // réarme l'attente des opérations dont le voisin `neighbor` est un gardien déclaré non
-    // encore accusé, au minimum à partir de `now`
+    // encore accusé, au minimum à partir de `now`, sans repousser une échéance déjà fixée
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
     // vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde
     fn is_k_unreachable(&self) -> bool { false }
@@ -402,9 +402,12 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   seuls liens ouverts vers un gardien déclaré qui ne l'a pas encore accusée, dans la limite
   du budget d'octets par fenêtre de `Tick` et par envoi ; l'attente exponentielle avec aléa
   de l'appelant est plafonnée aléa compris, sans limite d'essais, et repart du minimum au
-  `LinkUp` d'un lien vers un gardien non accusé. Un voisin inconnu au `LinkUp` n'appelle pas
+  `LinkUp` d'un lien vers un gardien non accusé, sans repousser une échéance déjà fixée : la plus
+  proche des deux dates est gardée (D-204). Un voisin inconnu au `LinkUp` n'appelle pas
   `on_link_up`. `next_deadline` annonce l'échéance de réémission et réveille pour un envoi
-  différé à la fenêtre suivante.
+  différé à la fenêtre suivante. Tant que `k` est inatteignable, le moteur n'appelle pas
+  `due_for_retransmit`, retient les envois différés et n'annonce aucune échéance de garde ; les
+  gardiens encore valides ne sont plus relancés non plus, jusqu'au renouvellement d'un gardien.
 
 - `AccessPolicy` (D-174) : port d'écriture seule `can_write(author, entity, hlc)`. `AllowAll`
   autorise hors `_mx` et `order` ; `StaticAccessPolicy` est *fail-closed* par défaut avec des

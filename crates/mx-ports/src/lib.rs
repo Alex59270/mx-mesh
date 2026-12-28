@@ -690,7 +690,8 @@ pub trait CustodyPolicy {
     }
 
     /// Réarme l'attente de réémission des opérations dont le voisin `neighbor` est un gardien
-    /// déclaré non encore accusé : l'attente repart du minimum à `now`.
+    /// déclaré non encore accusé : l'attente repart du minimum à `now`, sans repousser une
+    /// échéance déjà fixée.
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
 
     /// Vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde ;
