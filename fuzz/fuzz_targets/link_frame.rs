@@ -3,7 +3,8 @@
 use libfuzzer_sys::fuzz_target;
 use mx_core::NodeId;
 use mx_crypto_link::{
-    AeadPskLink, Epoch, EpochError, EpochStore, KeyId, LinkBudget, LinkPeers, Psk,
+    AeadPskLink, Entropy, EntropyError, Epoch, EpochError, EpochStore, KeyId, LinkBudget,
+    LinkPeers, Psk, XChaChaPskLink,
 };
 use mx_ports::{Destination, Frame, Transport, TransportError};
 
@@ -32,13 +33,22 @@ impl EpochStore for First {
     }
 }
 
+struct Zeros;
+
+impl Entropy for Zeros {
+    fn fill(&mut self, dest: &mut [u8]) -> Result<(), EntropyError> {
+        dest.fill(0);
+        Ok(())
+    }
+}
+
 fn separator(byte: &u8) -> bool {
     *byte == 0xfe
 }
 
 fuzz_target!(|data: &[u8]| {
-    // Le premier octet choisit deux ou trois clés ; les trames suivent.
-    let Some((&count, frames)) = data.split_first() else {
+    // Le premier octet choisit le mode et deux ou trois clés ; les trames suivent.
+    let Some((&choice, frames)) = data.split_first() else {
         return;
     };
     let Ok(key) = KeyId::try_from(0) else { return };
@@ -47,21 +57,33 @@ fuzz_target!(|data: &[u8]| {
         local: LOCAL,
         neighbor: NEIGHBOR,
     };
-    let Ok(mut link) = AeadPskLink::open(
-        feed,
-        peers,
-        key,
-        &Psk::new([0; 32]),
-        LinkBudget(1_232),
-        &mut First,
-    ) else {
-        return;
-    };
-    for number in 1..=1 + count % 2 {
-        let Ok(id) = KeyId::try_from(number) else { return };
-        if link.add_key(id, &Psk::new([number; 32])).is_err() {
+    let (psk, budget) = (Psk::new([0; 32]), LinkBudget(1_232));
+    let more = 1 + choice % 2;
+    if choice & 2 == 0 {
+        let Ok(mut link) = AeadPskLink::open(feed, peers, key, &psk, budget, &mut First) else {
             return;
+        };
+        for number in 1..=more {
+            let Ok(id) = KeyId::try_from(number) else {
+                return;
+            };
+            if link.add_key(id, &Psk::new([number; 32])).is_err() {
+                return;
+            }
         }
+        while link.poll_recv().is_some() {}
+    } else {
+        let Ok(mut link) = XChaChaPskLink::open(feed, peers, key, &psk, budget, &mut Zeros) else {
+            return;
+        };
+        for number in 1..=more {
+            let Ok(id) = KeyId::try_from(number) else {
+                return;
+            };
+            if link.add_key(id, &Psk::new([number; 32])).is_err() {
+                return;
+            }
+        }
+        while link.poll_recv().is_some() {}
     }
-    while link.poll_recv().is_some() {}
 });
