@@ -876,9 +876,9 @@ M-1).
   application hôte sur un lien nu **ne protège pas** contre M-1 (les en-têtes `mx` restent
   lisibles). Seul un chiffrement de **lien** (radio MANET AES-256, WireGuard, IPsec, TLS/QUIC,
   ou `mx-crypto-link`) masque les métadonnées sur le fil.
-- **Aucun mode par défaut (D-240)** : `mx` ne chiffre un lien que si l'hôte enveloppe lui-même
-  son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à la
-  façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
+- **Aucun mode par défaut (D-240, D-256)** : `mx` ne chiffre un lien que si l'hôte enveloppe
+  lui-même son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à
+  la façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
 - **Livré, à clé partagée** : `AeadPskLink` (AES-256-GCM, 25 o ajoutés par trame) ou
   `XChaChaPskLink` (XChaCha20-Poly1305, 41 o, pour un nœud sans stockage fiable), avec des clés de
   32 o que l'hôte fournit, vers un seul voisin (la diffusion est refusée). Les deux ne se lisent
@@ -898,10 +898,12 @@ M-1).
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
   vérifiée, et la raison n'est ni journalisée ni comptée.
-- **Livré, pas encore complet** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o
-  exactement par trame de données et s'emploie selon la règle ci-dessous ; l'hôte le branche
-  lui-même. Ses essais passent par un fil simulé, ni socket ni radio (`#472`). La section
-  `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
+- **Livré** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o exactement par trame de
+  données et s'emploie selon la règle ci-dessous ; l'hôte le branche lui-même. Il est essayé en
+  simulation et sur des sockets UDP locales, **ni sur radio ni sur petite carte** : il n'est donc
+  pas choisi par défaut (D-256). Une révocation ne ferme pas non plus un lien `noise` (`#473`). La
+  section `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé
+  inconnue.
 - **Limites du mode à clé partagée** :
   - la révocation d'un voisin ne ferme pas son lien (`#473`) ;
   - après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame peut

@@ -39,7 +39,7 @@ code n'est écrit pour eux.
 
 | Extension | Point d'accroche | Contrainte connue |
 |---|---|---|
-| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | pas de chiffrement d'enveloppe v1 (D-089) : le chiffrement de lien est fourni par `mx-crypto-link`, que l'hôte branche lui-même, sans mode par défaut tant que `noise` n'est pas complet (D-134, D-240, [INTEGRATION.md §9](INTEGRATION.md), [SECURITE.md](SECURITE.md) M-1) ; en bout en bout (T15, D-108), un relais stocke et relaie sans lire mais ne peut plus fusionner le CRDT, et le surcoût entre dans le budget de trame |
+| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | pas de chiffrement d'enveloppe v1 (D-089) : le chiffrement de lien est fourni par `mx-crypto-link`, que l'hôte branche lui-même, sans mode par défaut tant que `noise` n'est pas essayé sur radio et sur petite carte (D-134, D-240, D-256, [INTEGRATION.md §9](INTEGRATION.md), [SECURITE.md](SECURITE.md) M-1) ; en bout en bout (T15, D-108), un relais stocke et relaie sans lire mais ne peut plus fusionner le CRDT, et le surcoût entre dans le budget de trame |
 | Bundle Protocol, mules de données | un `Transport` de plus ; la mule est un gardien (D-054) | aucune |
 | valeur de l'information | fonction d'ordre de `mx-sched`, priorité sur le fil inchangée | à concilier avec D-013 |
 | cryptographie post-quantique hybride | nouvelle forme de signature, version d'enveloppe (D-019) | hors budget de trame : ML-DSA-44 = 2 420 o (FIPS 204), FN-DSA-512 = 666 o de signature et 897 o de clé publique (L-6) ; v1 n'y évolue pas par simple changement de `version`, mais par changement de modèle (racines de lots + fragmentation, D-095, [FORMAT.md](FORMAT.md)) |

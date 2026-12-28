@@ -217,8 +217,8 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 3. Inscrire la menace dans `docs/SECURITE.md`.
 
 **Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
-`mx-crypto-link` livre `AEAD-PSK` à clé partagée et `external`, que l'hôte branche lui-même ; le
-mode `noise` reste à terminer (`#472`) et aucun mode n'est choisi par défaut (D-240,
+`mx-crypto-link` livre `AEAD-PSK` à clé partagée, `external` et `noise` (sans essai sur radio ni
+petite carte), que l'hôte branche lui-même ; aucun mode n'est choisi par défaut (D-240, D-256,
 `docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le chiffrement E2E / d'en-tête v2 reste
 reporté à la tranche 15 (D-108).
 
@@ -949,7 +949,9 @@ classe 0, environ 10 kbit/s, file du fil sans borne). Seuls des essais SIMULÉS 
 limite : ni socket ni radio. Si la file du fil est bornée et jette ce qui dépasse, elle peut jeter
 des trames `Flash` : le moteur les renvoie, le plus souvent après la fin des demandes. Délai médian
 de 45,2 s avec une file de 6 000 o, au lieu de 0,3 s sans demandes ; maximum 81,3 s ; toutes
-arrivent (SIMULÉ, 60 s de demandes ; 48 graines avec demandes, 12 sans). **Conséquence.** Le trafic,
+arrivent (SIMULÉ, 60 s de demandes ; 48 graines avec demandes, 12 sans). Les deux mesures n'ont pas
+le même protocole : la première écrit 10 `Flash` d'un coup, la seconde en étale 30 par graine.
+**Conséquence.** Le trafic,
 `Flash` compris, peut prendre du retard sans erreur ni événement. **Parade** pour l'hôte :
 surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et garder de la
 marge sur un lien lent. **Statut (2026-12-28) : acceptée pour le MVP** (choix de l'utilisateur) ;

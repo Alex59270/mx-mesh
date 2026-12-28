@@ -54,9 +54,10 @@ ouverte n'est pas coupée à son expiration (lu dans les sources).
 - Le bout qui écoute n'authentifie pas celui qui joint : `mx-crypto-link` reste conseillé
   par-dessus.
 - **IPv6** : en QUIC, une adresse de lien local (`fe80::`) n'est joignable sous aucune forme. Avec
-  zone (`fe80::1%2`), `open` la refuse, Zenoh ne sachant pas la vérifier ; sans zone, le lien
-  s'ouvre et reste muet. En UDP et en TCP, une adresse `fe80::` se joint avec sa zone ; sans zone,
-  le lien s'ouvre et reste muet.
+  zone (`fe80::1%2`), `open` la refuse, Zenoh ne sachant pas la vérifier ; à joindre sans zone, le
+  lien s'ouvre et reste muet. En UDP et en TCP, une adresse `fe80::` se joint avec sa zone ; à
+  joindre sans zone, le lien s'ouvre et reste muet ; à écouter sans zone, `open` échoue (essai sous
+  Linux).
 - **IPv4 écrite en IPv6** (`::ffff:…`) : le certificat doit porter cette forme exacte, sinon le lien
   s'ouvre et reste muet.
 - **MTU** : QUIC exige des datagrammes de 1 200 o au moins. Un MTU déclaré plus petit est accepté,

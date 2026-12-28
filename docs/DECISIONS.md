@@ -5771,7 +5771,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-228 : le répondeur de la poignée de main ne garde plus d'état
 
-- **Statut** : acceptée (2026-12-28, `#472`, choix de l'utilisateur) ; amende D-226
+- **Statut** : acceptée (2026-12-28, `#472`, choix de l'utilisateur) ; amende D-226 ; complétée
+  par D-255
 - **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
   ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
   prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
@@ -6164,7 +6165,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-240 : chiffrement de lien livré par étapes : aucun mode par défaut avant `noise`
 
-- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-134
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-134 ; amendée par D-256
 - **Contexte** : D-134 fait de `noise` le mode par défaut dès la tranche 8. Le mode à clé partagée
   et `external` sont livrés avant lui.
 - **Décision** : tant que `noise` n'est pas complet (`#472`), aucun mode n'est choisi par défaut ;
@@ -6195,3 +6196,36 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   des copies de la sous-clé et de la clé partagée sur la pile.
 - **On y revient si** : la bibliothèque efface elle-même ces valeurs, ou si une cible exige qu'un
   nœud capturé ne livre aucune clé de lien depuis sa mémoire vive.
+
+## D-255 : ouverture `noise` : demande abandonnée par le plus petit nœud, pertes plus longues que la garde
+
+- **Statut** : acceptée (2026-12-28, `#472`, choix de l'utilisateur) ; complète D-228
+- **Contexte** : D-228 ne dit pas ce que le plus petit nœud fait de sa demande restée sans réponse
+  quand il accepte un message 3. Et ses chiffres sur les pertes plus longues que la garde, quand les
+  deux nœuds émettent, ne valent que pour LoRa, sans que le texte le dise.
+- **Décision** : quand il accepte un message 3, le plus petit nœud abandonne lui aussi sa demande,
+  si elle attend encore une réponse ; il la garde si elle attend une confirmation. Le code le fait
+  déjà ; aucune règle ne change.
+- **Mesures** (essais simulés, rejouables : séries `long_series_after_a_given_up_request_on_a_*` de
+  `mx-crypto-link`) : demande faite après un abandon, 230 à 300 s de pertes, une trame toutes les
+  5 s, voisin qui ne peut plus douter. Quand les deux émettent, ils se sont retrouvés dans tous les
+  essais, en 306 s au maximum observé, avec 38 trames illisibles au plus avec 2 min de garde et 2
+  avec 5 min (LoRa, 60 graines par cas) ; sur le lien lent, 331 s, 49 et 13 (60 graines par cas).
+- **Alternatives écartées** : laisser ces deux points dans le code et ses tests seulement (un
+  lecteur de D-228 croirait que le plus petit garde toujours sa demande, et que les chiffres valent
+  pour tout lien).
+
+## D-256 : `noise` ne devient le mode par défaut qu'après un essai sur radio et sur petite carte
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-240
+- **Contexte** : D-240 fait de `noise` le défaut dès sa livraison. Il est livré sans essai sur une
+  vraie radio ni sur une petite carte.
+- **Décision** : aucun mode n'est choisi par défaut tant que `noise` n'a pas ouvert un lien et
+  synchronisé deux nœuds sur une vraie radio, et tourné sur une petite carte. L'hôte indique
+  `noise`, `aead_psk` ou `external`, et un programme du dépôt qui ouvre un lien refuse toujours de
+  démarrer sans ce choix.
+- **Alternatives écartées** : `noise` par défaut dès la fermeture de `#472` (un mode jamais essayé
+  sur le matériel visé s'imposerait à qui n'a rien choisi).
+- **Conséquences** : inchangées depuis D-240 : un hôte qui branche un transport sans l'envelopper
+  émet en clair.
+- **On y revient si** : les deux essais sont faits.
