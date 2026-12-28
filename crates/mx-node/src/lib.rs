@@ -19,6 +19,8 @@ mod settings;
 mod signals;
 #[cfg(target_os = "linux")]
 mod start;
+#[cfg(target_os = "linux")]
+mod status;
 mod syntax;
 
 #[cfg(target_os = "linux")]
@@ -37,4 +39,6 @@ pub use settings::LinkSettingError;
 pub use signals::SystemHost;
 #[cfg(target_os = "linux")]
 pub use start::{start, Cause, StartError};
+#[cfg(target_os = "linux")]
+pub use status::{Counted, Sight, Status, Watched};
 pub use syntax::TomlFault;

@@ -17,7 +17,7 @@ use crate::epoch::{self, EpochFileError, FileEpochStore};
 use crate::Config;
 
 /// Compteurs d'un lien depuis son ouverture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkCounters {
     /// `None` sur un lien `external`.

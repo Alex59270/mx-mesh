@@ -31,7 +31,7 @@ use mx_adapter_cot::{
     ConnectionId, CotClient, CotObservation, CotOutput, CotType, EntityArea, Latitude, Longitude,
     Uid,
 };
-use mx_node::{boot_time, run, wall_time, Assembled, Config, Host, Paths};
+use mx_node::{boot_time, run, wall_time, Assembled, Config, Host, Paths, Sight, Status};
 use mx_store_mem::MemStore;
 use peer::{peer, Failing, Writes};
 use pki::Authority;
@@ -191,6 +191,7 @@ fn paths() -> Paths<'static> {
     Paths {
         config: std::path::Path::new("node.toml"),
         journal: std::path::Path::new("journal.redb"),
+        rights: std::path::Path::new("rights.toml"),
     }
 }
 
@@ -270,6 +271,7 @@ fn after_publication(
         || {},
         &paths(),
         &mut host,
+        &mut Status::new(NodeId(key(ADMIN).0), Sight::default(), || None),
         &mut Vec::new(),
     )
     .is_ok()

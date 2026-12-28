@@ -1,6 +1,7 @@
 //! Du fichier de configuration au nœud qui tourne : lien, journal, avertissement de remise à
 //! zéro, client TAK, boucle.
 
+use std::cell::RefCell;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use mx_store_redb::{RedbOpenError, ResetReport};
 
 use crate::clock::wall_time;
 use crate::run::{run, Host, Paths, RunError};
+use crate::status::{Status, Watched};
 use crate::{AssembleError, Config, ConfigError, LinkError};
 
 /// La cause d'une erreur du système, en français.
@@ -129,6 +131,7 @@ pub fn start(
     let key = settings.public_key_text();
     let frame = settings.frame_bytes;
     let has_tak = settings.has_tak();
+    let rights_file = settings.rights_file.clone();
 
     let link = settings.open_link(report).map_err(|error| match error {
         LinkError::Socket(kind) => StartError::Listen {
@@ -144,6 +147,7 @@ pub fn start(
     if let Some(pending) = store.pending_reset().cloned() {
         announce_reset(&journal, &pending, || store.acknowledge_reset(), report)?;
     }
+    let (link, sight) = Watched::new(link);
     let mut assembled =
         settings.assemble(link, store, neighbor, wall_time as fn() -> UnixMillis)?;
     let client = assembled
@@ -152,6 +156,15 @@ pub fn start(
         .map(|tak| CotClient::start(tak, assembled.input.clone()))
         .transpose()
         .map_err(|error| StartError::Client(Cause(error.kind())))?;
+    // Lu par les lignes d'état pendant la boucle, puis retiré par l'arrêt.
+    let client = RefCell::new(client);
+    let input = assembled.input.clone();
+    let mut status = Status::new(neighbor, sight, || {
+        client
+            .borrow()
+            .as_ref()
+            .map(|client| (client.status(), input.refusals()))
+    });
 
     // Une sortie fermée n'arrête pas le nœud.
     if !has_tak {
@@ -167,9 +180,10 @@ pub fn start(
     let paths = Paths {
         config,
         journal: &journal,
+        rights: &rights_file,
     };
     let stop_client = || {
-        if let Some(client) = client {
+        if let Some(client) = client.borrow_mut().take() {
             client.stop();
         }
     };
@@ -179,6 +193,7 @@ pub fn start(
         stop_client,
         &paths,
         host,
+        &mut status,
         report,
     )?;
     Ok(())

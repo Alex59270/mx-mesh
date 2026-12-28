@@ -76,8 +76,10 @@ fn stops_with_code_0(signal: Signal) {
         format!(
             "mx-node : pas de section [tak] dans {a:?} : le nœud tourne sans serveur TAK\n\
              mx-node : nœud lancé, clé {}, 1200 o par trame\n\
+             mx-node : voisin {} : rien reçu depuis le démarrage (0 s)\n\
              mx-node : arrêt demandé : client TAK puis nœud\nmx-node : arrêté\n",
-            hex(&key(NODE_A).0)
+            hex(&key(NODE_A).0),
+            &hex(&key(NODE_B).0)[..8]
         )
     );
 }
@@ -187,6 +189,7 @@ fn two_processes_and_two_fake_servers_exchange_both_ways() {
     let taks = [tak(&files[0], "tak-a"), tak(&files[1], "tak-b")];
     let said = exchange(&files, &taks);
     assert!(!said.contains("pas de section [tak]"), "{said}");
+    assert!(said.contains("mx-node : serveur TAK : connecté ; reçus "), "{said}");
 }
 
 /// Ni les graines, ni la clé partagée, ni la clé d'un client TAK ne sortent : en hexadécimal, en
@@ -213,6 +216,10 @@ fn no_secret_is_printed() {
         secrets.push(hex(&bytes));
         secrets.extend(body(&pem("X", &bytes)));
         secrets.push(format!("{:?}", &bytes[..8]).replace(['[', ']'], ""));
+    }
+    // Les lignes d'état sont dans ce qui est relu.
+    for line in ["mx-node : voisin ", "mx-node : serveur TAK : connecté"] {
+        assert!(said.contains(line), "{said}");
     }
     for secret in secrets {
         assert!(!said.contains(&secret), "{secret} dans : {said}");
