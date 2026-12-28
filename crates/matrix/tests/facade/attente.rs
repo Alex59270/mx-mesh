@@ -579,7 +579,7 @@ fn a_queue_one_byte_over_the_cap_drops_its_oldest_frame() {
 /// Des trames illisibles, que le moteur refuse sans rien vérifier : la borne par pas s'observe
 /// sans que la part du voisin s'épuise. Le premier pas en lit 1 024 et en donne 152 ; au second, la
 /// file déborde de 896 trames, dont les 128 plus anciennes vont au moteur et les autres sont
-/// jetées. La 280e de la file de départ est la dernière donnée.
+/// jetées : la 280e trame reçue est la dernière que ce débordement donne, la 281e la première jetée.
 #[test]
 fn a_full_queue_gives_the_engine_128_more_frames_then_drops() {
     let (host, wire) = (Host::default(), Wire::alone(2));
