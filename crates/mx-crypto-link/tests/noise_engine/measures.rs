@@ -234,7 +234,8 @@ fn long_series_of_the_first_hour_of_two_engines_under_a_third_party() -> AppResu
             let all = (0..10)
                 .map(|seed| first_hour(seed, third_party, every))
                 .collect::<AppResult<Vec<_>>>()?;
-            let pick = |of: fn(&(Cost, usize)) -> u64| median_and_most(all.iter().map(of).collect());
+            let pick =
+                |of: fn(&(Cost, usize)) -> u64| median_and_most(all.iter().map(of).collect());
             println!(
                 "{name}, tiers {third_party} : remplacements {:?} ; deux nœuds : poignée de main {:?} o {:?} µs ; moteur {:?} o {:?} µs",
                 pick(|r| r.1 as u64),

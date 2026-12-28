@@ -27,7 +27,7 @@ const LINK: LinkId = LinkId(0);
 const SEEDS: [[u8; 32]; 2] = [[0x0a; 32], [0x0b; 32]];
 /// Temps simulé d'un tour.
 const STEP: u64 = 100;
-/// Charge UDP de D-198.
+/// Charge utile d'un datagramme UDP qui passe sans fragmentation.
 const INNER_BUDGET: usize = 1_232;
 
 /// Le fil d'un sens : ce qui attend d'être écoulé, puis ce qui est arrivé chez le voisin.
@@ -108,12 +108,7 @@ fn smaller() -> usize {
     usize::from(id(1).0 < id(0).0)
 }
 
-fn link(
-    side: usize,
-    air: &Air,
-    instance: u64,
-    inner: usize,
-) -> AppResult<NoiseLink<Air, Draws>> {
+fn link(side: usize, air: &Air, instance: u64, inner: usize) -> AppResult<NoiseLink<Air, Draws>> {
     let signer = Ed25519Signer::from_seed(SEEDS[side]);
     let identity = NoiseIdentity::new(LinkKey::new([0x40 + SEEDS[side][0]; 32]), &signer)
         .ok_or("identité refusée")?;
@@ -512,7 +507,10 @@ fn without_reconciliation_a_relayed_replacement_loses_the_send_queue() -> AppRes
         let (mut net, values, _) = queued_at_replacement(&config, relays)?;
         net.run(600_000)?;
         let missing = values.len() - net.arrived(&values);
-        eprintln!("sans réconciliation, relais {relays} : {missing}/{} perdues", values.len());
+        eprintln!(
+            "sans réconciliation, relais {relays} : {missing}/{} perdues",
+            values.len()
+        );
         assert!(missing > values.len() / 2, "relais {relays} : {missing}");
     }
     Ok(())
@@ -545,8 +543,11 @@ fn a_host_that_does_not_relay_a_replacement_is_left_with_a_blocked_link() -> App
     Ok(())
 }
 
+/// Le réseau, les valeurs écrites avant la coupure et celles écrites après.
+type Cut = (Net, Vec<Vec<u8>>, Vec<Vec<u8>>);
+
 /// Juste après un remplacement, le lien interne du premier nœud perd sa file.
-fn cut_after_a_replacement(counted: bool) -> AppResult<(Net, Vec<Vec<u8>>, Vec<Vec<u8>>)> {
+fn cut_after_a_replacement(counted: bool) -> AppResult<Cut> {
     let (mut net, values, _) = queued_at_replacement(&EngineConfig::class_0(), true)?;
     let lost = net.nodes[0].air.0.borrow_mut().lose_queue(counted);
     assert!(lost > INNER_BUDGET, "rien de perdu : {lost}");
