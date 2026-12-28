@@ -14,54 +14,74 @@ pub(crate) enum Stale {
     Replayed,
 }
 
+/// La fenêtre des compteurs d'une même clé.
 #[derive(Debug, Default)]
-pub(crate) struct Replay {
-    /// Époque retenue et plus grand compteur vu ; `None` avant la première trame.
-    latest: Option<(Epoch, u32)>,
+pub(crate) struct Window {
+    /// Plus grand compteur vu ; `None` avant le premier.
+    highest: Option<u64>,
     /// Bit `n` : le compteur `plus grand - n` a été vu.
     seen: u128,
+}
+
+impl Window {
+    /// Faux pour un compteur déjà vu, ou trop loin derrière le plus grand pour qu'on le sache.
+    pub(crate) fn admits(&self, counter: u64) -> bool {
+        let behind = self
+            .highest
+            .and_then(|highest| highest.checked_sub(counter));
+        behind.is_none_or(|behind| behind < u64::from(WINDOW) && self.seen & bit(behind) == 0)
+    }
+
+    /// Retient le compteur d'une trame authentifiée que [`Window::admits`] a admis.
+    pub(crate) fn record(&mut self, counter: u64) {
+        let highest = self.highest.unwrap_or(counter);
+        match counter.checked_sub(highest) {
+            Some(ahead) => {
+                let kept = u32::try_from(ahead)
+                    .ok()
+                    .and_then(|ahead| self.seen.checked_shl(ahead));
+                self.seen = kept.unwrap_or(0) | bit(0);
+                self.highest = Some(counter);
+            }
+            None => self.seen |= bit(highest.saturating_sub(counter)),
+        }
+    }
+}
+
+/// La fenêtre du mode `aead_psk` : une époque postérieure repart d'une fenêtre vide.
+#[derive(Debug, Default)]
+pub(crate) struct Replay {
+    /// Époque retenue ; `None` avant la première trame.
+    epoch: Option<Epoch>,
+    window: Window,
 }
 
 impl Replay {
     /// Ne modifie rien : une trame n'avance la fenêtre que par [`Replay::record`].
     pub(crate) fn check(&self, epoch: Epoch, counter: u32) -> Result<(), Stale> {
-        let Some((retained, highest)) = self.latest else {
-            return Ok(());
-        };
-        match epoch.cmp(&retained) {
-            Ordering::Less => return Err(Stale::OldEpoch),
-            Ordering::Greater => return Ok(()),
-            Ordering::Equal => {}
-        }
-        match highest.checked_sub(counter) {
-            Some(behind) if behind >= WINDOW || self.seen & bit(behind) != 0 => {
-                Err(Stale::Replayed)
-            }
+        match self.epoch.map(|retained| epoch.cmp(&retained)) {
+            Some(Ordering::Less) => Err(Stale::OldEpoch),
+            Some(Ordering::Equal) if !self.window.admits(counter.into()) => Err(Stale::Replayed),
             _ => Ok(()),
         }
     }
 
     /// Retient une trame authentifiée que [`Replay::check`] a admise.
     pub(crate) fn record(&mut self, epoch: Epoch, counter: u32) {
-        match self.latest {
-            Some((retained, highest)) if retained == epoch => match counter.checked_sub(highest) {
-                Some(ahead) => {
-                    self.seen = self.seen.checked_shl(ahead).unwrap_or(0) | bit(0);
-                    self.latest = Some((epoch, counter));
-                }
-                None => self.seen |= bit(highest.saturating_sub(counter)),
-            },
-            _ => {
-                self.seen = bit(0);
-                self.latest = Some((epoch, counter));
-            }
+        if self.epoch != Some(epoch) {
+            self.epoch = Some(epoch);
+            self.window = Window::default();
         }
+        self.window.record(counter.into());
     }
 }
 
 /// Le bit du compteur situé `behind` rangs derrière le plus grand ; aucun au-delà de la fenêtre.
-fn bit(behind: u32) -> u128 {
-    1u128.checked_shl(behind).unwrap_or(0)
+fn bit(behind: u64) -> u128 {
+    u32::try_from(behind)
+        .ok()
+        .and_then(|behind| 1u128.checked_shl(behind))
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -132,6 +152,34 @@ mod tests {
         assert_eq!(replay.check(Epoch(5), 2), Ok(()));
     }
 
+    #[test]
+    fn a_jump_of_about_two_to_the_32_marks_no_counter_that_was_not_seen() {
+        for jump in [(1_u64 << 32) - 1, 1 << 32, (1 << 32) + 1, u64::MAX - 500] {
+            let mut window = Window::default();
+            for counter in [497, 499, 500, 500 + jump] {
+                window.record(counter);
+            }
+            assert!(!window.admits(500), "{jump}");
+            assert!(!window.admits(500 + jump), "{jump}");
+            for behind in [1, 2, 3, 127] {
+                assert!(window.admits(500 + jump - behind), "{jump} {behind}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_u64_window_admits_a_gap_of_127_and_refuses_a_gap_of_128() {
+        let highest = u64::MAX - 1;
+        let mut window = Window::default();
+        assert!(window.admits(highest));
+        window.record(highest);
+        assert!(window.admits(highest - 127));
+        assert!(!window.admits(highest - 128));
+        window.record(highest - 127);
+        assert!(!window.admits(highest - 127));
+        assert!(window.admits(highest - 126));
+    }
+
     proptest! {
         /// Comparée à un modèle qui garde tous les compteurs vus.
         #[test]
@@ -148,6 +196,27 @@ mod tests {
                 prop_assert_eq!(replay.check(Epoch(1), counter).is_ok(), expected);
                 if expected {
                     replay.record(Epoch(1), counter);
+                    model.insert(counter);
+                }
+            }
+        }
+
+        /// De même sur 64 bits, avec des sauts qu'une conversion sur 32 bits confondrait.
+        #[test]
+        fn a_u64_counter_is_admitted_once_and_only_inside_the_window(
+            counters in prop::collection::vec((0u64..4, 0u64..300), 0..200),
+        ) {
+            let mut window = Window::default();
+            let mut model = BTreeSet::new();
+            for (turns, low) in counters {
+                let counter = (turns << 32) + low;
+                let inside = model
+                    .last()
+                    .is_none_or(|&highest: &u64| highest.saturating_sub(counter) < 128);
+                let expected = inside && !model.contains(&counter);
+                prop_assert_eq!(window.admits(counter), expected);
+                if expected {
+                    window.record(counter);
                     model.insert(counter);
                 }
             }

@@ -28,6 +28,7 @@ mod budget;
 mod credit;
 mod epoch;
 mod external;
+mod frame;
 mod handshake;
 mod link;
 mod noise;

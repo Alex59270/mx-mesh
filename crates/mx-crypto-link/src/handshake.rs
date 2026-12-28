@@ -9,9 +9,12 @@ use mx_core::{Millis, NodeId, PublicKey};
 use mx_crypto::{
     verify_link_attestation, LinkAttestationError, LinkPublicKey, LINK_ATTESTATION_LEN,
 };
-use snow::{HandshakeState, StatelessTransportState};
+use snow::HandshakeState;
+#[cfg(test)]
+use snow::StatelessTransportState;
 use zeroize::Zeroizing;
 
+use crate::frame::Keys;
 use crate::noise::{reply_key, Draw, Entropy, EntropyError, NoiseIdentity};
 
 const MESSAGE_1: u8 = 1;
@@ -136,9 +139,9 @@ struct Session {
     id: SessionId,
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "clés des trames de données, `#472`")
+        expect(dead_code, reason = "lues par le lien de données, `#472`")
     )]
-    transport: StatelessTransportState,
+    keys: Keys,
 }
 
 struct Established {
@@ -249,7 +252,7 @@ fn session(state: Box<HandshakeState>) -> Result<Session, HandshakeError> {
         .map_err(|_| HandshakeError::Internal)?;
     Ok(Session {
         id: SessionId(id),
-        transport,
+        keys: Keys::new(transport),
     })
 }
 
@@ -319,7 +322,13 @@ impl<E: Entropy> Handshake<E> {
     pub(crate) fn transport(&self) -> Option<&StatelessTransportState> {
         self.established
             .as_ref()
-            .map(|held| &held.session.transport)
+            .map(|held| held.session.keys.transport())
+    }
+
+    /// Les clés de la session de lien établie.
+    #[cfg(test)]
+    pub(crate) fn keys(&mut self) -> Option<&mut Keys> {
+        self.established.as_mut().map(|held| &mut held.session.keys)
     }
 
     /// À appeler pour une trame de données authentifiée sous les clés de la session de lien non
@@ -436,7 +445,7 @@ impl<E: Entropy> Handshake<E> {
     pub(crate) fn previous_transport(&mut self, now: Millis) -> Option<&StatelessTransportState> {
         self.observe(now);
         let previous = self.established.as_ref()?.previous.as_ref();
-        previous.map(|held| &held.session.transport)
+        previous.map(|held| held.session.keys.transport())
     }
 
     /// La session de lien, et le secret qui remplace celui sous lequel elle a pu être ouverte.

@@ -1097,5 +1097,6 @@ fn the_closing_is_reported_even_without_entropy() {
 }
 
 mod doubt;
+mod frames;
 mod network;
 mod secret;
