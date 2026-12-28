@@ -6165,7 +6165,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-240 : chiffrement de lien livré par étapes : aucun mode par défaut avant `noise`
 
-- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-134
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-134 ; amendée par D-256
 - **Contexte** : D-134 fait de `noise` le mode par défaut dès la tranche 8. Le mode à clé partagée
   et `external` sont livrés avant lui.
 - **Décision** : tant que `noise` n'est pas complet (`#472`), aucun mode n'est choisi par défaut ;
@@ -6214,3 +6214,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : laisser ces deux points dans le code et ses tests seulement (un lecteur
   de D-228 croirait que le plus petit garde toujours sa demande, et que les chiffres valent pour tout
   lien).
+
+## D-256 : `noise` ne devient le mode par défaut qu'après un essai sur radio et sur petite carte
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-240
+- **Contexte** : D-240 fait de `noise` le défaut dès sa livraison. Il est livré sans essai sur une
+  vraie radio ni sur une petite carte.
+- **Décision** : aucun mode n'est choisi par défaut tant que `noise` n'a pas ouvert un lien et
+  synchronisé deux nœuds sur une vraie radio, et tourné sur une petite carte. L'hôte indique
+  `noise`, `aead_psk` ou `external`, et un programme du dépôt qui ouvre un lien refuse toujours de
+  démarrer sans ce choix.
+- **Alternatives écartées** : `noise` par défaut dès la fermeture de `#472` (un mode jamais essayé
+  sur le matériel visé s'imposerait à qui n'a rien choisi).
+- **Conséquences** : inchangées depuis D-240 : un hôte qui branche un transport sans l'envelopper
+  émet en clair.
+- **On y revient si** : les deux essais sont faits.
