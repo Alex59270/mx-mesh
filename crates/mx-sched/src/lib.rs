@@ -146,8 +146,9 @@ fn fits_budget(item: &Outgoing, budget_bytes: usize) -> bool {
 }
 
 /// Ordonnanceur d'un lien : une file par priorité, priorité stricte, réserve `Routine`,
-/// héritage de priorité et coalescence des `obs`. Une opération déjà en file n'y entre pas une
-/// seconde fois ; les autres éléments ne sont pas dédoublonnés, et la file n'a pas de capacité.
+/// héritage de priorité et coalescence des `obs`. Une opération déjà en file, ou une réponse ou
+/// une demande de mêmes octets, n'y entre pas une seconde fois ; des réponses ou des demandes qui
+/// diffèrent d'un octet s'y accumulent, et la file n'a pas de capacité.
 #[derive(Debug, Clone)]
 pub struct LinkScheduler {
     reserve: RoutineReserve,
@@ -227,8 +228,9 @@ impl LinkScheduler {
     /// faut, et elle prend les octets les plus récents, encodés pour le budget actuel. Rend
     /// `item` s'il reste à mettre en file.
     fn merge_with_queued(&mut self, priority: Priority, item: Outgoing) -> Option<Outgoing> {
-        let Outgoing::Operation { meta, bytes } = item else {
-            return Some(item);
+        let (meta, bytes) = match item {
+            Outgoing::Operation { meta, bytes } => (meta, bytes),
+            other => return self.merge_identical(priority, other),
         };
         let Some(from) = self.find_priority(&meta.id) else {
             return Some(Outgoing::Operation { meta, bytes });
@@ -240,6 +242,35 @@ impl LinkScheduler {
             .find(|held| is_operation_id(held, &meta.id));
         if let Some(Outgoing::Operation { bytes: held, .. }) = held {
             *held = bytes;
+        }
+        None
+    }
+
+    /// Une réponse ou une demande de mêmes octets qu'une autre en file n'y entre pas : la plus
+    /// haute priorité des deux l'emporte, à la fin de sa file si elle monte. Les accusés de garde
+    /// ne sont pas concernés.
+    fn merge_identical(&mut self, priority: Priority, item: Outgoing) -> Option<Outgoing> {
+        if !matches!(
+            item,
+            Outgoing::Sync { .. } | Outgoing::ParentRequest { .. } | Outgoing::NameHint { .. }
+        ) {
+            return Some(item);
+        }
+        let same = |held: &Outgoing| {
+            item_tag(held) == item_tag(&item) && item_body(held) == item_body(&item)
+        };
+        let found = [Priority::Flash, Priority::Immediate, Priority::Routine]
+            .into_iter()
+            .find_map(|from| {
+                let at = self.queue(from).iter().position(same)?;
+                Some((from, at))
+            });
+        let Some((from, at)) = found else {
+            return Some(item);
+        };
+        if from < priority {
+            self.queue_mut(from).remove(at);
+            self.queue_mut(priority).push_back(item);
         }
         None
     }

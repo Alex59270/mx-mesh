@@ -960,3 +960,87 @@ fn an_operation_queued_again_at_a_higher_priority_is_raised_and_never_lowered() 
     assert_eq!(bodies(&frame), vec![2, 1]);
     assert!(queue.next_frame(200).is_none());
 }
+
+fn request(priority: Priority, byte: u8) -> Outgoing {
+    Outgoing::ParentRequest {
+        priority,
+        bytes: vec![byte; 8],
+    }
+}
+
+fn sync(priority: Priority, byte: u8) -> Outgoing {
+    Outgoing::Sync {
+        priority,
+        bytes: vec![byte; 8],
+    }
+}
+
+fn hint(priority: Priority, byte: u8) -> Outgoing {
+    Outgoing::NameHint {
+        priority,
+        bytes: vec![byte; 8],
+    }
+}
+
+/// Tout ce que la file rend, dans l'ordre : le type et le premier octet de chaque élément.
+fn drain(sched: &mut LinkScheduler) -> Vec<(u8, u8)> {
+    let mut out = Vec::new();
+    for _ in 0..64 {
+        let Some(frame) = sched.next_frame(200) else {
+            break;
+        };
+        out.extend(items(&frame).into_iter().map(|(tag, body)| (tag, body[0])));
+    }
+    out
+}
+
+#[test]
+fn an_identical_reply_or_request_already_queued_is_not_queued_again() {
+    for make in [request, sync, hint] {
+        let mut queue = scheduler(0);
+        for byte in [1, 2, 1, 2, 1] {
+            queue.enqueue(make(Priority::Routine, byte));
+        }
+
+        let sent: Vec<u8> = drain(&mut queue).into_iter().map(|(_, b)| b).collect();
+
+        assert_eq!(sent, vec![1, 2]);
+    }
+}
+
+#[test]
+fn the_same_bytes_in_another_kind_of_item_are_another_item() {
+    let mut queue = scheduler(0);
+    queue.enqueue(request(Priority::Routine, 1));
+    queue.enqueue(sync(Priority::Routine, 1));
+    queue.enqueue(hint(Priority::Routine, 1));
+
+    assert_eq!(
+        drain(&mut queue),
+        vec![(TYPE_PARENTS_REQUEST, 1), (TYPE_SYNC, 1), (TYPE_NAME_HINT, 1)]
+    );
+}
+
+#[test]
+fn an_identical_item_of_an_alert_raises_the_queued_one_and_is_never_lost_or_lowered() {
+    for make in [request, sync, hint] {
+        let mut queue = scheduler(0);
+        for id in 0..20_u8 {
+            queue.enqueue(filler(
+                Priority::Routine,
+                &format!("/t1/c42/state/track/r{id}"),
+                100,
+                150,
+            ));
+        }
+        queue.enqueue(make(Priority::Routine, 7));
+        queue.enqueue(make(Priority::Flash, 7));
+        queue.enqueue(make(Priority::Routine, 7));
+
+        let sent = drain(&mut queue);
+
+        assert_eq!(sent.first().map(|&(_, b)| b), Some(7), "devant les Routine");
+        assert_eq!(sent.iter().filter(|&&(_, b)| b == 7).count(), 1);
+        assert_eq!(sent.len(), 21);
+    }
+}

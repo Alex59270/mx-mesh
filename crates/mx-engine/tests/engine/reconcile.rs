@@ -2938,3 +2938,41 @@ fn a_repeated_message_on_a_link_without_credit_queues_each_operation_once() {
         operations_in(&emitted)
     );
 }
+
+#[test]
+fn a_repeated_message_on_a_link_without_credit_queues_each_reply_and_request_once() {
+    let (reconciler, handles) = spy();
+    let mut engine = node(A_SEED, reconciler);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    script(
+        &handles,
+        Ok(ReconcileStep {
+            reply: Some(peer_message(Priority::Immediate)),
+            to_send: Vec::new(),
+            to_request: missing(1..9),
+        }),
+    );
+
+    let mut emitted = Vec::new();
+    for millis in (0..MINUTE).step_by(10) {
+        let now = at(millis);
+        if engine.next_deadline().is_some_and(|due| due <= now) {
+            emitted.extend(sends(&tick(&mut engine, now)));
+        }
+        emitted.extend(sends(
+            &receive(&mut engine, flash_message(), now).expect("ok"),
+        ));
+    }
+    let processed = handles.probe.borrow().handled.len();
+    engine.set_link_credit_frames(LINK, None);
+    emitted.extend(sends(&tick(&mut engine, at(MINUTE))));
+
+    assert!(processed > 100, "le message est bien rejoué : {processed}");
+    let queued = emitted
+        .iter()
+        .flat_map(items)
+        .filter(|item| matches!(item, FrameBody::Sync(_) | FrameBody::ParentsRequest(_)))
+        .count();
+    // Les trames de crédit du départ, puis une réponse et les quelques découpes des demandes.
+    assert!(queued <= 30, "réponses et demandes : {queued}");
+}
