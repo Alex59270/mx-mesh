@@ -12,6 +12,10 @@ use super::ClientFailure;
 /// Attente d'une lecture quand quelque chose peut être écrit.
 const BRIEF: Duration = Duration::from_millis(1);
 
+/// Attente d'une lecture au repos quand le client publie : la cadence visée pour le pas du nœud,
+/// au lieu de laisser un objet publié patienter jusqu'à [`super::WAKE`].
+const PUBLISH_WAIT: Duration = Duration::from_millis(20);
+
 /// Une écriture qui n'a pas tout pris est retentée après ce délai, sans pause de lecture.
 const RETRY: Duration = Duration::from_secs(1);
 
@@ -149,6 +153,8 @@ pub(super) struct TlsLink<S: Socket> {
     stalled: Option<Duration>,
     /// Une écriture a échoué : à rendre quand le clair déjà lu l'aura été.
     broken: Option<io::Error>,
+    /// Un objet à publier peut arriver à tout moment : l'attente au repos est [`PUBLISH_WAIT`].
+    publishes: bool,
 }
 
 impl<S: Socket> TlsLink<S> {
@@ -160,16 +166,26 @@ impl<S: Socket> TlsLink<S> {
             now: Duration::ZERO,
             stalled: None,
             broken: None,
+            publishes: false,
         }
+    }
+
+    /// La même liaison, pour un client qui publie.
+    pub(super) fn publishing(mut self) -> Self {
+        self.publishes = true;
+        self
     }
 
     /// Lit une fois la socket, traite ce qui est arrivé, puis écrit une fois au plus. La lecture
     /// passe devant : après une écriture qui n'a pas tout pris, la suivante attend une pause de
     /// lecture, ou [`RETRY`].
     fn exchange(&mut self) -> io::Result<()> {
-        let pressed = self.tls.wants_write() && self.stalled.is_none();
-        self.socket
-            .wait_at_most(if pressed { BRIEF } else { super::WAKE });
+        let wait = match (self.tls.wants_write(), self.stalled) {
+            (true, None) => BRIEF,
+            (false, _) if self.publishes => PUBLISH_WAIT,
+            _ => super::WAKE,
+        };
+        self.socket.wait_at_most(wait);
         match self.tls.read_tls(&mut self.socket) {
             Err(error) if is_pause(&error) => {
                 self.send()?;

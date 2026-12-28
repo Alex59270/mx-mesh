@@ -678,6 +678,47 @@ fn the_socket_is_waited_on_briefly_while_something_can_be_written() {
     assert_eq!(wait(&mut link), [WAKE]);
 }
 
+/// Les attentes de lecture que `link` demande à sa socket en une lecture sans rien à recevoir.
+fn waits(link: &mut TlsLink<Deaf>) -> Vec<Duration> {
+    link.socket.waits.clear();
+    assert_eq!(kind(link.read(&mut [0_u8; 64])), io::ErrorKind::WouldBlock);
+    link.socket.waits.clone()
+}
+
+/// Laisse partir ce qui attend, par écritures de 7 octets.
+fn drain(link: &mut TlsLink<Deaf>) {
+    link.socket.room = usize::MAX;
+    for _ in 0..20 {
+        if link.is_idle() {
+            return;
+        }
+        waits(link);
+    }
+    panic!("rien ne part");
+}
+
+#[test]
+fn a_publishing_link_waits_20_ms_only_when_nothing_is_to_be_written() {
+    let mut link = deaf().publishing();
+    // La socket prend : une écriture est possible.
+    link.socket.room = usize::MAX;
+    assert_eq!(waits(&mut link), [Duration::from_millis(1)]);
+    // Elle n'a pas tout pris : l'attente reste celle d'un client qui ne publie pas, et la cadence
+    // des essais vers un serveur qui ne lit pas avec elle.
+    assert_eq!(waits(&mut link), [Duration::from_millis(250)]);
+    link.socket.room = 0;
+    assert_eq!(waits(&mut link), [Duration::from_millis(250)]);
+    drain(&mut link);
+    assert_eq!(waits(&mut link), [Duration::from_millis(20)]);
+}
+
+#[test]
+fn a_link_without_publication_still_waits_250_ms_at_rest() {
+    let mut link = deaf();
+    drain(&mut link);
+    assert_eq!(waits(&mut link), [Duration::from_millis(250)]);
+}
+
 #[test]
 fn a_write_that_takes_nothing_after_the_handshake_ends_the_session() {
     let (mut tls, mut memory) = pair();
