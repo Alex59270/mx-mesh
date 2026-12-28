@@ -146,7 +146,8 @@ fn fits_budget(item: &Outgoing, budget_bytes: usize) -> bool {
 }
 
 /// Ordonnanceur d'un lien : une file par priorité, priorité stricte, réserve `Routine`,
-/// héritage de priorité et coalescence des `obs`.
+/// héritage de priorité et coalescence des `obs`. Une opération déjà en file n'y entre pas une
+/// seconde fois ; les autres éléments ne sont pas dédoublonnés, et la file n'a pas de capacité.
 #[derive(Debug, Clone)]
 pub struct LinkScheduler {
     reserve: RoutineReserve,
@@ -220,6 +221,27 @@ impl LinkScheduler {
             return None;
         }
         Some(item)
+    }
+
+    /// Une opération déjà en file n'y entre pas une seconde fois : sa priorité monte s'il le
+    /// faut, et elle prend les octets les plus récents, encodés pour le budget actuel. Rend
+    /// `item` s'il reste à mettre en file.
+    fn merge_with_queued(&mut self, priority: Priority, item: Outgoing) -> Option<Outgoing> {
+        let Outgoing::Operation { meta, bytes } = item else {
+            return Some(item);
+        };
+        let Some(from) = self.find_priority(&meta.id) else {
+            return Some(Outgoing::Operation { meta, bytes });
+        };
+        self.promote(&meta.id, priority);
+        let held = self
+            .queue_mut(from.max(priority))
+            .iter_mut()
+            .find(|held| is_operation_id(held, &meta.id));
+        if let Some(Outgoing::Operation { bytes: held, .. }) = held {
+            *held = bytes;
+        }
+        None
     }
 
     fn find_priority(&self, id: &OpId) -> Option<Priority> {
@@ -407,6 +429,9 @@ impl Scheduler for LinkScheduler {
             return;
         }
         let priority = item.priority();
+        let Some(item) = self.merge_with_queued(priority, item) else {
+            return;
+        };
         let item = if let Some(entity) = obs_entity(&item).cloned() {
             let Some(item) = self.replace_obs_in_place(priority, &entity, item) else {
                 return;

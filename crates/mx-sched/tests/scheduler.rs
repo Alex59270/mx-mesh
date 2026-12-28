@@ -27,6 +27,18 @@ fn operation(priority: Priority, entity_text: &str, id_byte: u8, body_len: usize
     }
 }
 
+/// Comme [`operation`], avec un identifiant tiré de l'entité : deux opérations de même marque
+/// restent deux opérations.
+fn filler(priority: Priority, entity_text: &str, marker: u8, body_len: usize) -> Outgoing {
+    let mut item = operation(priority, entity_text, marker, body_len);
+    if let Outgoing::Operation { meta, .. } = &mut item {
+        for (byte, text) in meta.id.0.iter_mut().zip(entity_text.bytes()) {
+            *byte = text;
+        }
+    }
+    item
+}
+
 fn obs(priority: Priority, entity_text: &str, id_byte: u8, body_len: usize) -> Outgoing {
     let item = operation(priority, entity_text, id_byte, body_len);
     match &item {
@@ -159,13 +171,13 @@ fn routine_reserve_keeps_a_five_percent_share_under_high_priority_saturation() {
     let mut sched = scheduler(5);
     for id in 0..3_000_u32 {
         let byte = u8::try_from(id % 200).expect("petit");
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Flash,
             &format!("/t1/c42/state/track/a{id}"),
             240,
             160,
         ));
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Routine,
             &format!("/t1/c42/state/track/b{id}"),
             byte,
@@ -198,7 +210,7 @@ fn routine_reserve_keeps_a_five_percent_share_under_high_priority_saturation() {
 fn routine_reserve_can_be_set_to_zero_and_then_routine_waits_for_high_priority_to_drain() {
     let mut sched = scheduler(0);
     for id in 0..100_u8 {
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Routine,
             &format!("/t1/c42/state/track/r{id}"),
             id,
@@ -206,7 +218,7 @@ fn routine_reserve_can_be_set_to_zero_and_then_routine_waits_for_high_priority_t
         ));
     }
     for id in 0..100_u8 {
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Flash,
             &format!("/t1/c42/state/track/f{id}"),
             200,
@@ -226,13 +238,13 @@ fn routine_reserve_of_twenty_five_percent_serves_routine_every_four_frames_at_le
     let mut sched = scheduler(25);
     for id in 0..2_000_u32 {
         let byte = u8::try_from(id % 100).expect("petit");
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Flash,
             &format!("/t1/c42/state/track/a{id}"),
             240,
             160,
         ));
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Routine,
             &format!("/t1/c42/state/track/b{id}"),
             byte,
@@ -570,13 +582,13 @@ fn routine_reserve_applies_under_immediate_saturation_too() {
     let mut sched = scheduler(25);
     for id in 0..1_500_u32 {
         let byte = u8::try_from(id % 100).expect("petit");
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Immediate,
             &format!("/t1/c42/state/track/i{id}"),
             240,
             160,
         ));
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Routine,
             &format!("/t1/c42/state/track/r{id}"),
             byte,
@@ -597,22 +609,12 @@ fn routine_reserve_applies_under_immediate_saturation_too() {
 #[test]
 fn routine_reserve_debt_resets_when_the_high_priority_queue_drains() {
     let mut sched = scheduler(25);
-    sched.enqueue(operation(
-        Priority::Flash,
-        "/t1/c42/state/track/f0",
-        240,
-        160,
-    ));
-    sched.enqueue(operation(
-        Priority::Routine,
-        "/t1/c42/state/track/r0",
-        1,
-        160,
-    ));
+    sched.enqueue(filler(Priority::Flash, "/t1/c42/state/track/f0", 240, 160));
+    sched.enqueue(filler(Priority::Routine, "/t1/c42/state/track/r0", 1, 160));
     assert_eq!(first_marker(&sched.next_frame(200).expect("trame 1")), 240);
     assert_eq!(first_marker(&sched.next_frame(200).expect("trame 2")), 1);
     for id in 0..10_u8 {
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Flash,
             &format!("/t1/c42/state/track/f{id}"),
             240,
@@ -620,7 +622,7 @@ fn routine_reserve_debt_resets_when_the_high_priority_queue_drains() {
         ));
     }
     for id in 0..5_u8 {
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Routine,
             &format!("/t1/c42/state/track/r{id}"),
             50 + id,
@@ -637,29 +639,19 @@ fn routine_reserve_debt_resets_when_the_high_priority_queue_drains() {
 fn routine_reserve_debt_resets_when_the_routine_queue_drains() {
     let mut sched = scheduler(25);
     for id in 0..10_u8 {
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Flash,
             &format!("/t1/c42/state/track/f{id}"),
             240,
             160,
         ));
     }
-    sched.enqueue(operation(
-        Priority::Routine,
-        "/t1/c42/state/track/r0",
-        1,
-        160,
-    ));
+    sched.enqueue(filler(Priority::Routine, "/t1/c42/state/track/r0", 1, 160));
     let markers: Vec<u8> = (0..3)
         .map(|_| first_marker(&sched.next_frame(200).expect("trame")))
         .collect();
     assert_eq!(markers, vec![240, 1, 240]);
-    sched.enqueue(operation(
-        Priority::Routine,
-        "/t1/c42/state/track/r1",
-        50,
-        160,
-    ));
+    sched.enqueue(filler(Priority::Routine, "/t1/c42/state/track/r1", 50, 160));
     let after: Vec<u8> = (0..2)
         .map(|_| first_marker(&sched.next_frame(200).expect("trame")))
         .collect();
@@ -747,7 +739,7 @@ fn routine_reserve_share_holds_on_actual_wire_bytes_with_composite_frames() {
     for percent in [5_u8, 25, 50] {
         let mut sched = scheduler(percent);
         for id in 0..16_000_u32 {
-            sched.enqueue(operation(
+            sched.enqueue(filler(
                 Priority::Flash,
                 &format!("/t1/c42/state/track/h{id}"),
                 240,
@@ -755,7 +747,7 @@ fn routine_reserve_share_holds_on_actual_wire_bytes_with_composite_frames() {
             ));
         }
         for id in 0..600_u32 {
-            sched.enqueue(operation(
+            sched.enqueue(filler(
                 Priority::Routine,
                 &format!("/t1/c42/state/track/r{id}"),
                 1,
@@ -804,13 +796,13 @@ fn an_oversized_head_does_not_block_the_following_items() {
 fn single_routine_frames_are_accounted_with_their_actual_wire_bytes() {
     let mut sched = scheduler(25);
     for id in 0..20_u32 {
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Flash,
             &format!("/t1/c42/state/track/f{id}"),
             240,
             147,
         ));
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Routine,
             &format!("/t1/c42/state/track/r{id}"),
             1,
@@ -827,13 +819,13 @@ fn single_routine_frames_are_accounted_with_their_actual_wire_bytes() {
 fn composite_frames_are_accounted_with_their_actual_wire_bytes() {
     let mut sched = scheduler(5);
     for id in 0..400_u32 {
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Flash,
             &format!("/t1/c42/state/track/f{id}"),
             240,
             15,
         ));
-        sched.enqueue(operation(
+        sched.enqueue(filler(
             Priority::Routine,
             &format!("/t1/c42/state/track/r{id}"),
             1,
@@ -934,4 +926,37 @@ proptest! {
         emitted.sort_unstable();
         prop_assert_eq!(emitted, (0..specs.len()).collect::<Vec<_>>());
     }
+}
+
+#[test]
+fn an_operation_already_queued_is_not_queued_again_and_keeps_the_latest_bytes() {
+    let mut queue = scheduler(0);
+    let first = operation(Priority::Routine, "/t1/c42/state/track/a", 7, 8);
+    let mut again = operation(Priority::Routine, "/t1/c42/state/track/a", 7, 8);
+    if let Outgoing::Operation { bytes, .. } = &mut again {
+        bytes[0] = 99;
+    }
+    queue.enqueue(first);
+    queue.enqueue(operation(Priority::Routine, "/t1/c42/state/track/b", 8, 8));
+    queue.enqueue(again);
+
+    let frame = queue.next_frame(200).expect("trame");
+
+    assert_eq!(bodies(&frame), vec![99, 8], "à sa place, une seule fois");
+    assert!(queue.next_frame(200).is_none());
+}
+
+#[test]
+fn an_operation_queued_again_at_a_higher_priority_is_raised_and_never_lowered() {
+    let mut queue = scheduler(0);
+    for (priority, id) in [(Priority::Routine, 1), (Priority::Routine, 2)] {
+        queue.enqueue(operation(priority, "/t1/c42/state/track/a", id, 8));
+    }
+    queue.enqueue(operation(Priority::Flash, "/t1/c42/state/track/a", 2, 8));
+    queue.enqueue(operation(Priority::Routine, "/t1/c42/state/track/a", 2, 8));
+
+    let frame = queue.next_frame(200).expect("trame");
+
+    assert_eq!(bodies(&frame), vec![2, 1]);
+    assert!(queue.next_frame(200).is_none());
 }
