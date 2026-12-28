@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use mx_core::{CodecError, PublicKey};
 use mx_ports::StoreError;
 
@@ -9,6 +11,10 @@ use crate::{Arrival, SchemaVersion};
 pub enum RedbOpenError {
     #[error("journal déjà ouvert")]
     AlreadyOpen,
+    /// Sous Unix seulement : le verrou `<journal>.lock` est un dossier, un tube ou un autre objet
+    /// qu'un fichier ordinaire. Hors d'Unix, ce cas rend [`Io`](Self::Io).
+    #[error("le verrou {path:?} n'est pas un fichier ordinaire")]
+    LockNotAFile { path: PathBuf },
     /// [`RedbStore::reset`](crate::RedbStore::reset) seul la rend : le journal s'ouvre.
     #[error("journal sain : rien à remettre à zéro")]
     NotDamaged,
@@ -61,7 +67,8 @@ impl RedbOpenError {
     /// Vrai pour un journal abîmé, le seul que [`RedbStore::reset`](crate::RedbStore::reset)
     /// peut remettre à zéro : la remise à zéro peut encore échouer sur le disque. Faux quand le
     /// journal n'est pas en cause : sain, déjà ouvert, accès refusé, autre théâtre, autre nœud,
-    /// version inconnue, ou fichier `redb` qui n'est pas un journal.
+    /// version inconnue, fichier `redb` qui n'est pas un journal, ou verrou qui n'est pas un
+    /// fichier ordinaire.
     ///
     /// Un journal dont l'en-tête est détruit ne se distingue pas d'un fichier étranger : les deux
     /// rendent [`NotRedb`](Self::NotRedb), compté ici comme abîmé.
@@ -83,6 +90,7 @@ impl RedbOpenError {
                 redb::Error::Corrupted(_) | redb::Error::UpgradeRequired(_)
             ),
             Self::AlreadyOpen
+            | Self::LockNotAFile { .. }
             | Self::NotDamaged
             | Self::Io(_)
             | Self::NotAJournal
