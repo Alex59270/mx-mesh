@@ -683,6 +683,11 @@ fn a_guardian_batches_up_to_five_prefixes_in_one_ack() {
             }
         }
     }
+    assert_eq!(
+        acks.len(),
+        1,
+        "le lot plein part sans attendre son échéance"
+    );
     let output = tick_at(&mut guardian, ACK_DUE);
     acks.extend(sent_acks(&output));
     for action in &output.actions {

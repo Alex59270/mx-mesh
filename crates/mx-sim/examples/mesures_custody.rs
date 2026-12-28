@@ -1,17 +1,19 @@
-//! Mesure 38 : octets d'accusé de garde par opération sécurisée, `k = 2`.
+//! Mesure 38 : octets d'accusé de garde par opération sécurisée, `k = 2`. L'horloge avance de
+//! `STEP` à chaque tour, les trames sont remises sans délai ni perte (simulé). Deux charges :
+//! `groupes` écrit 5 opérations par tour, `rafale` les écrit toutes au premier.
 //!
 //! `cargo run --release -p mx-sim --example mesures_custody` (voir
 //! `scripts/mesures-custody.sh`). Variables : `MX_SEEDS` (30).
 
 use mx_ports::AllowAll;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use mx_core::{EntityName, Hlc, NodeId, OpId, Operation, Priority, PublicKey, UnixMillis};
 use mx_crypto::{open, seal, Ed25519Signer};
 use mx_custody::{GuardFactor, StaticPolicy};
 use mx_engine::{
     decode_frame, Action, Engine, EngineConfig, Event, FrameBody, HostTime, Ingestion, LinkId,
-    Output,
+    ReleasedBytes,
 };
 use mx_ports::{Frame, LocalWrite, Signer};
 use mx_registry::Registry;
@@ -23,6 +25,10 @@ fn host(now: UnixMillis) -> HostTime {
 }
 
 const BUDGET: usize = 200;
+/// Avance de l'horloge entre deux tours, en millisecondes.
+const STEP: u64 = 100;
+/// Tours au plus avant d'abandonner : 10 minutes simulées.
+const MAX_ROUNDS: u64 = 6_000;
 const BASE_HLC: u64 = 0x019b_76da_a800_0000;
 const NOW: UnixMillis = UnixMillis(BASE_HLC >> 16);
 const THEATRE: &str = "t1";
@@ -94,163 +100,152 @@ fn entity(seed: u64, index: usize) -> EntityName {
         .expect("nom conforme")
 }
 
-fn write_state(engine: &mut Node, seed: u64, index: usize) -> OpId {
-    let output = engine
-        .handle(Event::LocalWrite {
-            write: LocalWrite {
-                entity: entity(seed, index),
-                priority: Priority::Routine,
-                payload: Vec::new(),
+/// Les trois moteurs : l'auteur (indice 0) est relié au gardien `i` par son lien `LinkId(i)`,
+/// chaque gardien à l'auteur par `LinkId(1)`.
+struct Network {
+    nodes: [Node; 3],
+    keys: [PublicKey; 3],
+    /// Trames en transit : émetteur, lien d'émission, trame.
+    wire: VecDeque<(usize, LinkId, Frame)>,
+    now: UnixMillis,
+    secured: BTreeSet<OpId>,
+    ack_bytes: usize,
+}
+
+impl Network {
+    fn apply(&mut self, node: usize, event: Event) -> Vec<Ingestion> {
+        let output = self.nodes[node].handle(event).expect("événement");
+        for action in output.actions {
+            match action {
+                Action::Send { to, frame } => self.wire.push_back((node, to, frame)),
+                Action::Secured(id) if node == 0 => {
+                    self.secured.insert(id);
+                }
+                _ => {}
+            }
+        }
+        output.ingestions
+    }
+
+    fn deliver_all(&mut self) {
+        while let Some((from, link, frame)) = self.wire.pop_front() {
+            let (to, to_link) = if from == 0 {
+                let guardian = usize::try_from(link.0).expect("petit");
+                (guardian, LinkId(1))
+            } else {
+                (0, LinkId(u32::try_from(from).expect("petit")))
+            };
+            let bytes = frame.bytes.len();
+            if from != 0 {
+                match decode_frame(&frame).expect("trame valide") {
+                    FrameBody::CustodyAck(_) => {
+                        self.ack_bytes = self.ack_bytes.saturating_add(bytes);
+                    }
+                    // Un accusé rangé dans une composite ne serait pas compté.
+                    FrameBody::Composite(items) => assert!(
+                        !items
+                            .iter()
+                            .any(|item| matches!(item, FrameBody::CustodyAck(_))),
+                        "accusé dans une trame composite"
+                    ),
+                    _ => {}
+                }
+            }
+            let now = host(self.now);
+            self.apply(
+                to,
+                Event::FrameReceived {
+                    from: to_link,
+                    peer: NodeId(self.keys[from].0),
+                    frame,
+                    now,
+                },
+            );
+            self.apply(
+                from,
+                Event::LinkReady {
+                    link,
+                    bytes: ReleasedBytes(bytes),
+                    now,
+                },
+            );
+        }
+    }
+
+    fn write_state(&mut self, seed: u64, index: usize) -> OpId {
+        let now = host(self.now);
+        let ingestions = self.apply(
+            0,
+            Event::LocalWrite {
+                write: LocalWrite {
+                    entity: entity(seed, index),
+                    priority: Priority::Routine,
+                    payload: Vec::new(),
+                },
+                now,
             },
-            now: host(NOW),
-        })
-        .expect("écriture locale");
-    match output.ingestions.as_slice() {
-        [Ingestion::Inserted(id)] => *id,
-        other => panic!("insertion attendue, obtenu {other:?}"),
-    }
-}
-
-fn deliver(
-    engine: &mut Node,
-    from: LinkId,
-    peer: NodeId,
-    frame: Frame,
-    secured: &mut BTreeSet<OpId>,
-) {
-    let output = engine
-        .handle(Event::FrameReceived {
-            from,
-            peer,
-            frame,
-            now: host(NOW),
-        })
-        .expect("réception");
-    for action in output.actions {
-        if let Action::Secured(id) = action {
-            secured.insert(id);
+        );
+        match ingestions.as_slice() {
+            [Ingestion::Inserted(id)] => *id,
+            other => panic!("insertion attendue, obtenu {other:?}"),
         }
     }
 }
 
-fn tick_guardian(
-    guardian: &mut Node,
-    guardian_key: PublicKey,
-    author: &mut Node,
-    author_link: LinkId,
-    secured: &mut BTreeSet<OpId>,
-) -> usize {
-    let output = guardian
-        .handle(Event::Tick { now: host(NOW) })
-        .expect("Tick");
-    collect_guardian_acks(output, author, author_link, guardian_key, secured)
+struct Measure {
+    ack_bytes: usize,
+    operations: usize,
+    /// Temps simulé jusqu'à la sécurisation de la dernière opération.
+    elapsed_ms: u64,
 }
 
-fn collect_guardian_acks(
-    output: Output,
-    author: &mut Node,
-    author_link: LinkId,
-    guardian_key: PublicKey,
-    secured: &mut BTreeSet<OpId>,
-) -> usize {
-    let mut ack_bytes = 0_usize;
-    for action in output.actions {
-        let Action::Send { frame, .. } = action else {
-            continue;
-        };
-        match decode_frame(&frame) {
-            Ok(FrameBody::CustodyAck(_)) => {}
-            other => panic!("accusé de garde attendu, obtenu {other:?}"),
-        }
-        ack_bytes = ack_bytes.saturating_add(frame.bytes.len());
-        deliver(author, author_link, NodeId(guardian_key.0), frame, secured);
-    }
-    ack_bytes
-}
-
-fn measure_seed(seed: u64) -> (usize, usize) {
+fn measure_seed(seed: u64, group: Option<usize>) -> Measure {
     let registry = registry();
     let guardians = [node_key(AUTHOR_SEED), node_key(G1_SEED), node_key(G2_SEED)];
     let link1 = LinkId(1);
     let link2 = LinkId(2);
-    let author_key = node_key(AUTHOR_SEED);
-    let g1_key = node_key(G1_SEED);
-    let g2_key = node_key(G2_SEED);
-    let mut author = node(AUTHOR_SEED, &guardians, registry.clone(), &[link1, link2]);
-    let mut g1 = node(G1_SEED, &guardians, registry.clone(), &[link1]);
-    let mut g2 = node(G2_SEED, &guardians, registry, &[link1]);
+    let mut network = Network {
+        nodes: [
+            node(AUTHOR_SEED, &guardians, registry.clone(), &[link1, link2]),
+            node(G1_SEED, &guardians, registry.clone(), &[link1]),
+            node(G2_SEED, &guardians, registry, &[link1]),
+        ],
+        keys: guardians,
+        wire: VecDeque::new(),
+        now: NOW,
+        secured: BTreeSet::new(),
+        ack_bytes: 0,
+    };
 
     let extra = usize::try_from(seed % 5).expect("petit");
     let operations = 100_usize.saturating_add(extra);
+    let group = group.unwrap_or(operations);
     let mut expected = BTreeSet::new();
-    let mut secured = BTreeSet::new();
-    let mut ack_bytes = 0_usize;
     let mut written = 0_usize;
-    while written < operations {
-        let group_end = written.saturating_add(5).min(operations);
+    for _ in 0..MAX_ROUNDS {
+        let group_end = written.saturating_add(group).min(operations);
         while written < group_end {
-            expected.insert(write_state(&mut author, seed, written));
+            expected.insert(network.write_state(seed, written));
             written += 1;
         }
-        let output = author.handle(Event::Tick { now: host(NOW) }).expect("Tick");
-        for action in output.actions {
-            let Action::Send { to, frame } = action else {
-                continue;
-            };
-            if to == link1 {
-                let got = g1
-                    .handle(Event::FrameReceived {
-                        from: link1,
-                        peer: NodeId(author_key.0),
-                        frame: frame.clone(),
-                        now: host(NOW),
-                    })
-                    .expect("réception G1");
-                ack_bytes = ack_bytes.saturating_add(collect_guardian_acks(
-                    got,
-                    &mut author,
-                    link1,
-                    g1_key,
-                    &mut secured,
-                ));
-            } else if to == link2 {
-                let got = g2
-                    .handle(Event::FrameReceived {
-                        from: link1,
-                        peer: NodeId(author_key.0),
-                        frame,
-                        now: host(NOW),
-                    })
-                    .expect("réception G2");
-                ack_bytes = ack_bytes.saturating_add(collect_guardian_acks(
-                    got,
-                    &mut author,
-                    link2,
-                    g2_key,
-                    &mut secured,
-                ));
-            }
+        for index in 0..3 {
+            let now = host(network.now);
+            network.apply(index, Event::Tick { now });
         }
-        ack_bytes = ack_bytes.saturating_add(tick_guardian(
-            &mut g1,
-            g1_key,
-            &mut author,
-            link1,
-            &mut secured,
-        ));
-        ack_bytes = ack_bytes.saturating_add(tick_guardian(
-            &mut g2,
-            g2_key,
-            &mut author,
-            link2,
-            &mut secured,
-        ));
+        network.deliver_all();
+        if written == operations && network.secured == expected {
+            return Measure {
+                ack_bytes: network.ack_bytes,
+                operations,
+                elapsed_ms: network.now.0 - NOW.0,
+            };
+        }
+        network.now = UnixMillis(network.now.0 + STEP);
     }
-    assert_eq!(
-        secured, expected,
-        "toutes les opérations doivent être sécurisées"
+    panic!(
+        "{} opérations sécurisées sur {operations} après {MAX_ROUNDS} tours",
+        network.secured.len()
     );
-    (ack_bytes, operations)
 }
 
 fn median(values: &[f64]) -> f64 {
@@ -276,21 +271,28 @@ fn main() {
         .ok()
         .and_then(|text| text.parse().ok())
         .unwrap_or(30);
-    let mut per_seed = Vec::new();
-    let mut per_operation = Vec::new();
-    for seed in 1..=seeds {
-        let (ack_bytes, operations) = measure_seed(seed);
-        let ratio = f64::from(u32::try_from(ack_bytes).expect("petit")) / operations as f64;
-        per_seed.push(format!("{seed}:{ratio:.2}"));
-        per_operation.push(ratio);
-    }
     println!("mesure38 graines={seeds} k=2 budget={BUDGET} operations=100..104");
-    println!(
-        "mesure38 octets_par_operation_secured mediane={:.2} p99={:.2}",
-        median(&per_operation),
-        p99(&per_operation)
-    );
+    for (load, group) in [("groupes", Some(5)), ("rafale", None)] {
+        let mut per_seed = Vec::new();
+        let mut per_operation = Vec::new();
+        let mut elapsed = Vec::new();
+        for seed in 1..=seeds {
+            let measure = measure_seed(seed, group);
+            let ratio = f64::from(u32::try_from(measure.ack_bytes).expect("petit"))
+                / measure.operations as f64;
+            per_seed.push(format!("{seed}:{ratio:.2}"));
+            per_operation.push(ratio);
+            elapsed.push(f64::from(u32::try_from(measure.elapsed_ms).expect("petit")));
+        }
+        println!(
+            "mesure38 charge={load} octets_par_operation_secured mediane={:.2} p99={:.2} tout_securise_ms mediane={:.0} p99={:.0}",
+            median(&per_operation),
+            p99(&per_operation),
+            median(&elapsed),
+            p99(&elapsed)
+        );
+        println!("mesure38 charge={load} par_graine={}", per_seed.join(","));
+    }
     println!("mesure38 taille_accuse_par_prefixes=1:100,2:117,3:134,4:151,5:168");
-    println!("mesure38 par_graine={}", per_seed.join(","));
     println!("fin : mesures_custody");
 }

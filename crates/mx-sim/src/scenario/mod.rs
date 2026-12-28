@@ -24,6 +24,7 @@
 //! sync_period_max_ms = 3_600_000
 //! sync_messages_per_tick = 16
 //! frame_budget_o = 200
+//! custody_ack_delay_ms = 1_000 # attente d'un accusé de garde, nulle permise (défaut 1 000)
 //!
 //! [[channels]]               # facultatif : fait d'un canal une radio LoRa Meshtastic
 //! name = "radio"             # nom que les liens citent
@@ -145,6 +146,7 @@ struct EngineSettings {
     sync_period_max: Option<Millis>,
     sync_messages_per_tick: Option<NonZeroUsize>,
     frame_budget: Option<FrameBudget>,
+    custody_ack_delay: Option<Millis>,
 }
 
 impl EngineSettings {
@@ -163,6 +165,9 @@ impl EngineSettings {
         }
         if let Some(budget) = self.frame_budget {
             config.frame_budget = budget;
+        }
+        if let Some(delay) = self.custody_ack_delay {
+            config.custody_ack_delay = delay;
         }
     }
 }
@@ -309,6 +314,7 @@ fn engine_settings(raw: &RawEngine, section: FieldPath) -> Result<EngineSettings
                 Ok(FrameBudget(budget))
             })
             .transpose()?,
+        custody_ack_delay: raw.custody_ack_delay_ms.map(Millis),
     })
 }
 
