@@ -56,44 +56,13 @@ engine.set_link_frame_budget(LINK, FrameBudget(link.budget().0));
 let released = link.release(now);
 ```
 
-## Rotation des clés partagées
+## Clé partagée : quel type
 
-`add_key` et `remove_key` changent les clés d'un lien ouvert. La dernière ajoutée est la plus
-récente, quel que soit son numéro, et chaque trame l'annonce. Un nœud émet avec la clé annoncée
-par son voisin s'il l'a, sinon avec la dernière qu'il a lue, sinon avec la plus récente. Après 16
-trames sans en lire une, il essaie les autres clés, une trame sur 4.
-
-Limites :
-
-- **une PSK retirée ne se remet jamais**, sous aucun numéro : d'anciennes trames seraient acceptées
-  une seconde fois ;
-- chaque clé ayant sa fenêtre anti-rejeu, une trame jamais reçue d'une ouverture antérieure du
-  voisin peut être acceptée une fois. Retirer l'ancienne clé y met fin ;
-- après une sauvegarde restaurée chez le voisin, il peut refuser nos trames alors que nous lisons
-  les siennes. Retirer l'ancienne clé y met fin ;
-- sur un lien à sens unique, l'émetteur qui a plusieurs clés continue les essais : un voisin qui
-  n'a que la plus récente refuse une trame sur 4 ;
-- seul le retrait d'une clé garantit qu'elle ne sert plus.
-
-## XChaCha20-Poly1305, sans stockage fiable
-
-`XChaChaPskLink::open` prend un `Entropy` à la place de l'`EpochStore` : il en tire un préfixe de
-16 o, une fois par ouverture, et compte les trames sur 8 o. Une trame porte l'octet de clé, le
-préfixe, le compteur et le sceau, soit 41 o de plus que la trame mx. Un voisin redémarré est accepté
-aussitôt. Les clés, leur rotation et la clé d'émission suivent les mêmes règles qu'en AES-256-GCM ;
-les deux modes ne se lisent pas.
-
-Limites :
-
-- **au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être
-  acceptées de nouveau, et plus d'une fois**, celles de l'ouverture en cours comprises. Les trames
-  neuves restent lues. Pour y mettre fin, changer de clé : ajouter la neuve sur chaque nœud, puis
-  **retirer** l'ancienne. Le récepteur garde pour chaque clé la fenêtre de 4 ouvertures et le plus
-  haut compteur de 64 autres, moins de 2 Ko ;
-- après le redémarrage du récepteur, une ancienne trame peut être acceptée une seconde fois ;
-- la feature `zeroize` de `chacha20poly1305` efface la sous-clé gardée par le chiffreur, l'état de
-  ChaCha20 et la clé à usage unique donnée à Poly1305. Peuvent rester, après chaque trame, l'état de
-  Poly1305 et, sur la pile, la clé que XChaCha20 dérive de la sous-clé et du préfixe.
+`AeadPskLink` pour un nœud qui conserve ses époques d'un démarrage à l'autre, `XChaChaPskLink` pour
+un nœud sans stockage fiable ; les deux ne se lisent pas. Rotation et limites : la rustdoc de ces
+types, [`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) §9, D-227 et D-247 dans
+[`docs/DECISIONS.md`](../../docs/DECISIONS.md), L-39 dans
+[`docs/LIMITES.md`](../../docs/LIMITES.md).
 
 ## À garantir par l'hôte
 

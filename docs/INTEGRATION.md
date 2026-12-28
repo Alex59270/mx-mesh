@@ -887,7 +887,9 @@ M-1).
   budget).
 - **Rotation de la clé partagée (D-227)** : en mode `aead_psk`, trois clés au plus sont actives.
   L'opérateur ajoute la neuve sur chaque nœud (`add_key`), puis retire l'ancienne (`remove_key`)
-  quand tous l'ont reçue, sans rouvrir le lien. Une PSK retirée ne se remet jamais.
+  quand tous l'ont reçue, sans rouvrir le lien. Une PSK retirée ne se remet jamais. Un numéro ne
+  se redonne qu'une fois l'ancienne PSK retirée de tous les nœuds, sinon un sens du lien peut
+  rester muet, même avec une clé commune : le voisin, qui lit nos trames, n'en essaie pas d'autre.
 - **Clé différente aux deux bouts** : aucune erreur, le lien reste muet. `send` n'échoue pas pour
   autant, et les trames reçues sont écartées en silence ; à identifiant de clé égal, seul
   `LinkStats::unauthenticated` monte. La façade prend le transport et ne le rend pas : pour lire
