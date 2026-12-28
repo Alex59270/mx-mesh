@@ -180,6 +180,50 @@ fn a_file_damaged_or_removed_after_the_opening_returns_no_epoch() {
 }
 
 #[test]
+fn a_file_removed_before_the_first_epoch_is_not_recreated() {
+    let path = fresh();
+    fs::write(&path, encode(Epoch(3))).expect("écriture");
+    let mut store = open(&path, true);
+    fs::remove_file(&path).expect("retrait");
+    assert_eq!(store.next_epoch(), Err(EpochError::NotWritten));
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_parent_that_cannot_be_opened_is_not_reported_synced() {
+    let path = fresh().with_file_name("absent").join("link.epoch");
+    let refused = SystemDisk.sync_parent(&path).expect_err("refus");
+    assert_eq!(refused.kind(), io::ErrorKind::NotFound);
+}
+
+// Linux refuse `fsync` sur `/dev/null` : un échec que le disque réel ne provoque pas à la demande.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_refused_sync_is_reported() {
+    let file = File::options()
+        .write(true)
+        .open("/dev/null")
+        .expect("/dev/null");
+    let refused = SystemDisk.sync(&file).expect_err("refus");
+    assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+}
+
+// Unix seulement : ailleurs, un chemin sous un fichier peut être rendu comme absent.
+#[cfg(unix)]
+#[test]
+fn a_path_that_cannot_be_examined_is_not_an_absent_file() {
+    let parent = fresh();
+    fs::write(&parent, "fichier").expect("écriture");
+    let path = parent.join("link.epoch");
+    let Err(refused) = stored(&path) else {
+        panic!("refus");
+    };
+    let kind = io::ErrorKind::NotADirectory;
+    assert_eq!(refused, EpochFileError::Io { path, kind });
+}
+
+#[test]
 fn an_absent_file_is_created_only_without_a_journal() {
     let path = fresh();
     let refused = FileEpochStore::open(&path, true).expect_err("refus");
