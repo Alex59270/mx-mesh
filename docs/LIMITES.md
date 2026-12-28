@@ -67,7 +67,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
-| L-35 | MVP sans purge : le journal des `state` et `_mx` grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; **acceptée** jusqu'à la purge (D-221) | 7a, après MVP |
+| L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
 | L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
@@ -884,20 +884,32 @@ remplit ; un journal de 0 octet est refusé comme abîmé.
 
 ## L-35 : MVP sans purge du journal (D-221)
 
-**Constat.** Les `state` et `_mx` s'accumulent sur disque et en mémoire, sans quota. Les `obs` ne
-s'accumulent pas : seule la dernière de chaque entité est gardée (D-007). **Chiffres**, mesurés sur
-PC avec une sonde jetable, pas avec `mx-store-redb` (`docs/recherche/cadrage-t7a/README.md`,
-`#546`) : 357 o par opération sur disque, 854 à 1 019 o en mémoire. Calculé à partir de là, pour
-tout le réseau :
+**Constat.** Les `state` et `_mx` s'accumulent sur disque et en mémoire, sans quota. Des `obs`,
+seule la dernière de chaque entité est gardée (D-007), même une fois son `stale` passé : celles
+d'entités déjà connues ne font pas grandir le journal, celles de noms toujours neufs s'accumulent
+aussi (`#583`). D-221, qui dit que les `obs` ne s'accumulent pas, ne vaut que pour les premières.
+**Mesuré** (essai jetable sur `main` à `f52237d`, `#583`) : 6 tours de 1 000 UID TAK à `stale` court
+laissent 6 000 opérations dans le journal des deux nœuds, sans refus. Un serveur TAK autorisé peut
+donc remplir le journal sans clé mx.
+
+**Chiffres** par opération, mesurés sur PC avec une sonde jetable, pas avec `mx-store-redb`
+(`docs/recherche/cadrage-t7a/README.md`, `#546`) : 357 o par opération sur disque, 854 à 1 019 o
+en mémoire. Calculé à partir de là, pour tout le réseau :
 
 | `state` et `_mx` par seconde | opérations par heure | disque par heure | mémoire par heure |
 |---|---:|---:|---:|
 | 1 | 3 600 | 1,3 Mo | 3,1 à 3,7 Mo |
 | 10 | 36 000 | 12,9 Mo | 31 à 37 Mo |
 
+Pour les `obs`, **calculé, pas mesuré** (`#583`) : 100 noms neufs par seconde donneraient environ
+130 Mo de disque et 310 à 370 Mo de mémoire par heure. **Supposé** : une `obs` occupe autant que les
+opérations de la sonde ci-dessus.
+
 **Conséquence.** Un disque plein arrête le nœud (D-220) ; la mémoire et le temps de démarrage
 croissent avec le journal (D-214). D'ici la purge, l'hôte surveille la place libre et la mémoire.
-**Statut (2026-12-28, validée par l'utilisateur) : acceptée** jusqu'à la purge, après le MVP (L-5).
+**Statut (2026-12-28, validée par l'utilisateur) : acceptée** pour les `state` et `_mx` jusqu'à la
+purge, après le MVP (L-5). La part des `obs` de noms neufs est **ouverte, suivie par `#583`** :
+remèdes à comparer (limite de noms neufs par unité de temps, purge des `obs` CoT expirées).
 
 ---
 
