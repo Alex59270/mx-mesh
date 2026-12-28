@@ -289,12 +289,13 @@ rustflags = [
   Une requête de
   session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
   `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
-  `sync_frames_per_tick` (trames du budget du lien, en octets de corps d'opération) est la rafale
-  du seau d'octets. Un message part en entier et le seau peut finir endetté : le message de
-  réconciliation suivant du lien, et les demandes de parents arrivées après lui, attendent que la
-  dette soit payée et qu'une trame tienne de nouveau. `sync_requests_per_tick` est la rafale des
-  identifiants demandés ; le reste attend la réconciliation suivante, dont la période revient à
-  `sync_period` (D-191, D-192, D-202, D-241). Un message qui
+  `sync_frames_per_tick` (trames du budget du lien, en octets de corps d'opération) est la rafale du
+  seau d'octets. Un message part en entier et le seau peut finir endetté : le message de
+  réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une trame tient de
+  nouveau. Une demande de parents arrivée après lui passe après lui, sauf si elle rejoint une
+  demande plus ancienne ; elle n'attend pas la dette elle-même. `sync_requests_per_tick` est la
+  rafale des identifiants demandés ; le reste attend la réconciliation suivante, dont la période
+  revient à `sync_period` (D-191, D-192, D-202, D-241). Un message qui
   rend à envoyer au moins une fenêtre d'opérations (`mx_sync::send_window`) fait mettre sa requête
   suivante derrière elles. `RangeReconciler` borne ses sessions par pair, et numérote chaque
   étape : la réponse d'une étape franchie est ignorée (D-192).
