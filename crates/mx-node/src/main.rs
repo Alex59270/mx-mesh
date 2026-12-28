@@ -1,0 +1,75 @@
+//! `mx-node` : crée un essai à deux nœuds, affiche un fichier des droits, juge une
+//! configuration.
+#![forbid(unsafe_code)]
+
+use std::error::Error;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::Path;
+use std::process::ExitCode;
+
+use mx_node::{create, system_entropy, Config, Rights};
+
+const USAGE: &str = "usage :
+  mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
+  mx-node rights <fichier des droits>            affiche les droits en clair
+  mx-node check <configuration>                  juge la configuration, sans rien connecter";
+
+/// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
+fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
+    Ok(match arguments {
+        [command, directory, theatre, cell] if command == "create" => {
+            let name = |argument: &OsString| {
+                argument
+                    .to_str()
+                    .map(str::to_owned)
+                    .ok_or("théâtre ou cellule qui n'est pas en UTF-8")
+            };
+            create(
+                Path::new(directory),
+                &name(theatre)?,
+                &name(cell)?,
+                system_entropy,
+            )?;
+            Some(format!(
+                "Essai créé sous {} : donner `a` et `b` chacun à une machine, garder `admin` \
+                 hors des deux.",
+                Path::new(directory).display()
+            ))
+        }
+        [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
+        [command, file] if command == "check" => {
+            let config = Config::from_file(file)?;
+            Some(format!(
+                "Configuration acceptée. Journal : {}, non ouvert. Serveur TAK : {}. Le lien \
+                 entre nœuds n'est pas encore pris en charge.",
+                config.journal().display(),
+                if config.has_tak() {
+                    "configuré"
+                } else {
+                    "aucun"
+                }
+            ))
+        }
+        _ => None,
+    })
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.
+    match run(&arguments) {
+        Ok(Some(text)) => match writeln!(std::io::stdout(), "{}", text.trim_end()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Ok(None) => {
+            let _ = writeln!(std::io::stderr(), "{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "mx-node : {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
