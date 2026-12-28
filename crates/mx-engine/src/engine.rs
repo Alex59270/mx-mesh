@@ -132,8 +132,9 @@ pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
 /// Délai par défaut avant l'envoi d'une écriture locale `Routine`, pour laisser le temps de
 /// regrouper plusieurs opérations ou coalescer les `obs` (100 ms).
 pub const DEFAULT_ROUTINE_FLUSH_DELAY: Millis = Millis(100);
-/// Attente maximale d'un accusé de garde par défaut ([`EngineConfig::custody_ack_delay`]).
-pub const DEFAULT_CUSTODY_ACK_DELAY: Millis = Millis(1_000);
+/// Attente maximale d'un accusé de garde par défaut ([`EngineConfig::custody_ack_delay`]) :
+/// nulle, les accusés ne se regroupent qu'entre deux `Tick`.
+pub const DEFAULT_CUSTODY_ACK_DELAY: Millis = Millis(0);
 
 /// Crédit d'octets en vol par défaut sur un lien, exprimé en nombre de trames du budget du
 /// lien : 4 trames (`4 × budget` octets).

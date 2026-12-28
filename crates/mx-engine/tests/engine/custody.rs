@@ -311,8 +311,16 @@ fn tick_at(engine: &mut TestEngine, at: UnixMillis) -> Output {
     engine.handle(Event::Tick { now: host(at) }).expect("Tick")
 }
 
-/// Instant où un accusé mis en attente à `NOW` est dû avec le réglage par défaut.
-const ACK_DUE: UnixMillis = UnixMillis(NOW.0 + 1_000);
+/// Attente d'accusé que posent les tests du regroupement.
+const ACK_DELAY: Millis = Millis(1_000);
+/// Instant où un accusé mis en attente à `NOW` est dû avec cette attente.
+const ACK_DUE: UnixMillis = UnixMillis(NOW.0 + ACK_DELAY.0);
+
+fn grouping_config() -> EngineConfig {
+    let mut config = EngineConfig::default();
+    config.custody_ack_delay = ACK_DELAY;
+    config
+}
 
 fn sent_acks(output: &Output) -> Vec<CustodyAck> {
     output
@@ -336,10 +344,11 @@ fn sent_acks(output: &Output) -> Vec<CustodyAck> {
 }
 
 fn guardian_engine(seed: [u8; 32], policy: StaticPolicy) -> TestEngine {
-    let mut engine = make_engine(
+    let mut engine = make_engine_with_config(
         seed,
         policy,
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
+        grouping_config(),
     );
     open_link(&mut engine, LINK);
     engine
@@ -2126,10 +2135,11 @@ fn an_ack_batch_lost_with_its_link_is_acked_again_when_the_operation_comes_back(
 
 #[test]
 fn a_due_ack_batch_is_taken_even_while_its_link_is_still_bootstrapping() {
-    let mut guardian = make_engine(
+    let mut guardian = make_engine_with_config(
         G1_SEED,
         policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2),
         registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
+        grouping_config(),
     );
     guardian
         .handle(Event::LinkUp {
@@ -2172,9 +2182,29 @@ fn an_ack_batch_is_served_at_the_same_monotonic_time_after_a_jump_either_way() {
 }
 
 #[test]
-fn the_ack_delay_is_one_second_by_default_in_both_profiles() {
-    assert_eq!(EngineConfig::default().custody_ack_delay, Millis(1_000));
-    assert_eq!(EngineConfig::class_0().custody_ack_delay, Millis(1_000));
+fn the_ack_delay_is_zero_by_default_in_both_profiles() {
+    assert_eq!(EngineConfig::default().custody_ack_delay, Millis(0));
+    assert_eq!(EngineConfig::class_0().custody_ack_delay, Millis(0));
+}
+
+#[test]
+fn by_default_an_ack_leaves_at_the_next_tick_and_no_date_stays_in_the_past() {
+    let mut guardian = make_engine(
+        G1_SEED,
+        policy(G1_SEED, &[G1_SEED, G2_SEED, G3_SEED], 2),
+        registry_enrolling_seeds(&[AUTHOR_SEED, G1_SEED, G2_SEED, G3_SEED]),
+    );
+    open_link(&mut guardian, LINK);
+    let op = nth_state(0, Priority::Routine, Vec::new());
+    receive_on(&mut guardian, LINK, &op, NOW);
+    assert_eq!(guardian.next_deadline(), Some(NOW), "dû sans attendre");
+
+    let output = tick_at(&mut guardian, NOW);
+    assert_eq!(
+        acked_on(&output, LINK),
+        vec![prefixes_of(std::slice::from_ref(&op))]
+    );
+    assert!(guardian.next_deadline().is_none_or(|next| next > NOW));
 }
 
 #[test]
