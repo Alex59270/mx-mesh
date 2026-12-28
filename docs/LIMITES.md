@@ -68,7 +68,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 | L-35 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
-| L-36 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) | 8 |
+| L-36 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** pour le MVP, borne suivie par `#623` | 8 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -895,7 +895,8 @@ et passent par la même file que les trames mx. Sous des demandes répétées pe
 environ 10 kbit/s). Seuls des essais SIMULÉS, à file du fil sans borne, mesurent cette limite : ni
 socket ni radio. **Conséquence.** Le trafic, `Flash` compris, peut prendre du retard sans erreur ni
 événement. **Parade** pour l'hôte : surveiller `LinkStats::answered_requests`, qui monte aussi à une
-ouverture normale, et garder de la marge sur un lien lent. **Statut (2026-12-28) : nouvelle.**
+ouverture normale, et garder de la marge sur un lien lent. **Statut (2026-12-28) : acceptée pour le
+MVP** (choix de l'utilisateur) ; borne à étudier après le MVP (`#623`).
 
 ---
 
