@@ -3,7 +3,8 @@
 //! journal `redb`, et lectures de parents que la fusion demande pendant cette remise.
 //!
 //! `cargo run --release --manifest-path tools/mesure-alloc/Cargo.toml --bin mesure_coupure`.
-//! Sortie : une ligne par cas. Variable : `MX_DIR`, dossier des journaux (temporaire sinon).
+//! Sortie : une ligne par cas. Variables : `MX_DIR`, dossier des journaux (temporaire sinon) ;
+//! `MX_LECTURES_SEULES`, qui ne compte que les lectures, sans moteur, journal ni temps.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -125,29 +126,33 @@ fn host(ms: u64) -> HostTime {
     HostTime::new(UnixMillis(ms), Millis(ms))
 }
 
-struct Run {
-    millis: f64,
-    reads: usize,
-}
+/// Les `common` opérations partagées, puis les `theirs` du pair.
+type Peer = (Vec<VerifiedOp>, Vec<(mx_core::Envelope, VerifiedOp)>);
 
-fn run(case: Case, path: PathBuf) -> Run {
-    let _ = std::fs::remove_file(&path);
-    let node_key = Ed25519Signer::from_seed(NODE).public_key();
-    let mut store = RedbStore::open(&path, THEATRE, node_key).expect("journal");
+fn peer_ops(case: Case) -> Peer {
     let mut parents = Vec::new();
     let mut shared = Vec::new();
     for index in 0..case.common {
         let (_, op) = chain_op(PEER, case.flavor, index, parents);
         parents = vec![op.id()];
-        shared.push(op.clone());
-        store.insert(op).expect("insertion");
+        shared.push(op);
     }
     let mut theirs = Vec::new();
-    let mut tip = parents;
     for index in 0..case.theirs {
-        let (envelope, op) = chain_op(PEER, case.flavor, case.common + index, tip);
-        tip = vec![op.id()];
+        let (envelope, op) = chain_op(PEER, case.flavor, case.common + index, parents);
+        parents = vec![op.id()];
         theirs.push((envelope, op));
+    }
+    (shared, theirs)
+}
+
+/// Millisecondes entre la remise de la première opération mesurée et l'alerte publiée.
+fn timed(case: Case, path: PathBuf, (shared, theirs): &Peer) -> f64 {
+    let _ = std::fs::remove_file(&path);
+    let node_key = Ed25519Signer::from_seed(NODE).public_key();
+    let mut store = RedbStore::open(&path, THEATRE, node_key).expect("journal");
+    for op in shared {
+        store.insert(op.clone()).expect("insertion");
     }
 
     // Toute la remise tombe au même instant : sans cela, les trames attendraient un jeton de
@@ -221,11 +226,7 @@ fn run(case: Case, path: PathBuf) -> Run {
     assert!(published, "l'alerte doit être publiée");
     drop(engine);
     let _ = std::fs::remove_file(&path);
-
-    Run {
-        millis,
-        reads: reads(case, &shared, &theirs),
-    }
+    millis
 }
 
 /// Journal en mémoire qui compte les lectures de parents.
@@ -287,18 +288,22 @@ fn main() {
         case(Flavor::Set, 10_000, 0, 2_001),
         case(Flavor::Map, 10_000, 0, 2_001),
     ];
+    let reads_only = std::env::var_os("MX_LECTURES_SEULES").is_some();
     println!("registre N m_nœud m_pair lectures millisecondes");
     for case in cases {
-        let path = dir.join("mesure_coupure.redb");
-        let result = run(case, path);
+        let ops = peer_ops(case);
+        let millis = if reads_only {
+            "-".to_owned()
+        } else {
+            format!("{:.2}", timed(case, dir.join("mesure_coupure.redb"), &ops))
+        };
         println!(
-            "{} {} {} {} {} {:.2}",
+            "{} {} {} {} {} {millis}",
             case.flavor.label(),
             case.common,
             case.mine,
             case.theirs,
-            result.reads,
-            result.millis
+            reads(case, &ops.0, &ops.1),
         );
     }
 }
