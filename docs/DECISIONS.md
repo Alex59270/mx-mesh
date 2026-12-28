@@ -4641,7 +4641,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
 
 - **Statut** : acceptée (utilisateur, #387) pour le principe ; constantes mesurées ; précise D-181,
-  D-189 et D-190 ; corrigée et complétée par D-192 ; amendée par D-202
+  D-189 et D-190 ; corrigée et complétée par D-192 ; amendée par D-202 ;
+  amendée par D-241
 - **Contexte** : le travail d'un lien était borné en messages reçus par fenêtre de `Tick`
   (`sync_messages_per_tick`), pas en ce que ces messages font émettre : un pair qui enchaîne des
   messages obtient, par message, autant d'opérations à envoyer et d'identifiants à demander que le
@@ -5142,7 +5143,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-202 : le travail du moteur est borné par unité de temps (L-27)
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-131, D-190 et D-191 ; complète D-193
+  l'utilisateur) ; amende D-131, D-190 et D-191 ; complète D-193 ;
+  amendée par D-241
 - **Contexte** : les plafonds sont remis à zéro à chaque `Tick`, et un travail en attente demande
   un `Tick` immédiat : ils ne bornent aucun débit. Sur un lien sans crédit, une réponse en file
   fait tourner le moteur à vide. Hors classe 0, le nombre de vérifications n'a aucun plafond,
@@ -5630,3 +5632,50 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : les autres clients du serveur peuvent recevoir ce nom ; l'effet sur un vrai
   ATAK n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur. L'envoi des
   objets de mx vers TAK reste à faire (D-125).
+
+## D-241 : réconciliation : dette d'octets, demandes fusionnées, lien sans crédit et file d'envoi
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur, #488) ; amende D-191 et D-202
+- **Contexte** : les plafonds de D-191 bornaient un `Tick`, pas un débit (L-27). D-202 écartait le
+  seau d'octets, le crédit s'en chargeant ; mais le crédit ne borne pas la file d'un lien qui en
+  reçoit plus qu'il n'en sort, et un lien sans crédit (D-193) n'a aucune autre borne. D-191 ne
+  traitait pas les doublons. Le moteur ne vide plus l'ordonnanceur à chaque événement : il ne le
+  vide que dans la limite du crédit du lien ; la file du transport lui reste invisible (D-190).
+- **Décision** :
+  - **seau d'octets** par lien, avec dette : les octets de corps des opérations que la
+    réconciliation envoie sont payés à ce seau, de rafale `sync_frames_per_tick` fois le budget du
+    lien, rempli en `sync_refill`. Un message part en entier : aucune opération n'est écartée faute
+    d'octets, et le seau peut finir endetté. Le message de réconciliation suivant du lien n'est
+    traité que quand la dette est payée et qu'une trame tient de nouveau. Une demande de parents
+    arrivée après lui sur ce lien passe après lui, sauf si elle rejoint une demande plus ancienne ;
+    elle n'attend pas la dette elle-même ;
+  - **reprise** : une opération n'étant plus écartée faute d'octets, seul un identifiant non
+    demandé, parmi ce qui est écarté, garde la session utile (D-189) et ramène la période à
+    `sync_period` (D-192) ;
+  - **demandes de parents** : celles qui attendent sur un même lien sont fusionnées, jusqu'à 8
+    références par demande ;
+  - **doublons** : une opération déjà en file d'un lien n'y est pas remise, ni une réponse (de
+    réconciliation ou de nom) ou une demande de parents de mêmes octets ; la priorité est relevée si
+    la nouvelle est plus haute, jamais abaissée. Limite : des réponses ou des demandes qui diffèrent
+    les unes des autres s'accumulent toujours dans la file d'un lien sans crédit ;
+  - **lien sans crédit** : les réponses de parents `Routine` ne sont plus versées dans la file
+    d'envoi ; la réconciliation continue, et rien de ce qui est déjà en file n'y est remis ;
+  - **limite acceptée pour le MVP** (choix de l'utilisateur, 2026-12-28, #488) : un voisin fautif
+    ou hostile qui annonce chaque fois des identifiants différents, pendant que notre lien ne peut
+    plus émettre, fait grossir la file (L-27 ; chiffres simulés). Une vraie limite de taille est
+    prévue après le MVP ; aucun seuil nouveau d'ici là.
+- **Alternatives écartées** : pas de seau d'octets, le crédit s'en chargeant (D-202) ; écarter,
+  faute d'octets, les opérations et leurs descendants, avec un plafond par classe de priorité
+  (D-191) ; laisser les doublons (D-191).
+- **Conséquences** : sur un lien au crédit désactivé (UDP sans débit déclaré, D-196), le seau
+  d'octets borne les opérations que la réconciliation envoie ; les réponses aux demandes de parents
+  ne le paient pas : elles sont bornées par le nombre de travaux par `sync_refill` (8 références au
+  plus par demande) et par la place de leur file, sans limite d'octets. Une demande de parents, donc
+  une alerte qui en dépend, peut attendre derrière un message que la dette retient : mesuré en
+  simulation au pire 0,18 s en rattrapage honnête à 1 200 o, et 2,8 s avec 16 messages rejoués
+  d'affilée ; quand aucune demande en attente n'a plus de place et que la file du lien contient déjà
+  `sync_messages_per_tick` travaux, ce qui ne tient pas est jeté et le voisin doit le redemander. Le
+  code ajouté compte dans les 450 Ko de Flash de D-194 (+3 592 o, mesuré sur émulateur).
+- **On y revient si** : la file d'envoi d'un lien met à court de mémoire un nœud dont tous les
+  voisins suivent le protocole, sur une carte ou en simulation ; ou le rattrapage S2 devient plus
+  lent de plus de 10 % en médiane qu'avant `#488`.

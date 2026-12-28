@@ -59,6 +59,39 @@ impl ParentsRequest {
         }
     }
 
+    fn len(&self) -> usize {
+        self.prefixes.len().saturating_add(self.names.len())
+    }
+
+    /// Prend de `other` les références que `self` ne porte pas, tant qu'il lui reste de la place,
+    /// et rend celles qui ne tiennent pas.
+    #[must_use]
+    pub(crate) fn absorb(&mut self, other: Self) -> Option<Self> {
+        let mut left = Self {
+            prefixes: Vec::new(),
+            names: Vec::new(),
+        };
+        for prefix in other.prefixes {
+            if let Err(at) = self.prefixes.binary_search(&prefix) {
+                if self.len() < MAX_REQUEST_REFS {
+                    self.prefixes.insert(at, prefix);
+                } else {
+                    left.prefixes.push(prefix);
+                }
+            }
+        }
+        for name in other.names {
+            if let Err(at) = self.names.binary_search(&name) {
+                if self.len() < MAX_REQUEST_REFS {
+                    self.names.insert(at, name);
+                } else {
+                    left.names.push(name);
+                }
+            }
+        }
+        (left.len() > 0).then_some(left)
+    }
+
     #[must_use]
     pub fn prefixes(&self) -> &[ParentPrefix] {
         &self.prefixes

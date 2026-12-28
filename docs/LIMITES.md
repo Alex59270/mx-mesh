@@ -722,21 +722,39 @@ opérations à la réconciliation entre deux nœuds ; le coût exact n'a pas ét
 (2026-12-26, D-201) : une note chiffre
 le coût de l'attaque ; décision avant le gel `format-v1.0`.**
 
-## L-27 : les plafonds bornent un `Tick`, pas un débit (D-190, D-191)
+## L-27 : les plafonds bornaient un `Tick`, pas un débit (D-190, D-191, D-202, D-241)
 
-**Constat.** `sync_messages_per_tick`, `sync_frames_per_tick` et `sync_requests_per_tick` sont remis
-à zéro à chaque `Tick`. Dès qu'un message attend, `next_deadline` demande un `Tick` immédiat : un
-hôte qui le suit rouvre aussitôt la fenêtre. Les plafonds bornent donc la mémoire et le travail d'un
-`Tick`, pas les octets par seconde. **Risque.** Une requête de quelques octets d'un pair capturé
-fait lire le journal et renvoyer des opérations, dans la limite de 64 trames par fenêtre et par lien
-(D-191) ; répétée, elle occupe le processeur et le lien de ce pair (une revue externe compte, à 10
-000 opérations, environ 150 lectures d'empreinte et 6 opérations renvoyées à 200 o, 64 à 1 200 o,
-par requête ; chiffres non rejoués). Les autres liens gardent leurs propres fenêtres, mais partagent
-le processeur et, en radio, le canal. **Statut (2026-12-25) : la contre-pression par crédit
-d'octets en vol (`Event::LinkReady`, D-193) borne désormais les octets poussés vers la file du
-transport (0 drop sur S1, S2 et les 5 scénarios `revue-externe`, dont `break-5`). Les
-vérifications de signature sont bornées par un seau en temps monotone avec une part par lien
-(#487) ; le travail de réconciliation par unité de temps reste à livrer (#488, D-202).**
+**Constat (avant `#487` et `#488`).** Les plafonds de réconciliation étaient remis à zéro à chaque
+`Tick`, et un travail en attente demandait un `Tick` immédiat : ils bornaient la mémoire et le
+travail d'un `Tick`, pas un débit, et un voisin qui répétait ses requêtes occupait le processeur et
+le lien.
+
+**Traité.** Le crédit d'octets en vol borne ce qui est poussé vers le transport (D-193), un seau
+borne les vérifications de signature (`#487`), et des seaux par lien bornent par unité de temps les
+messages de réconciliation, les demandes de parents, les octets des opérations que la
+réconciliation envoie (avec dette) et les identifiants demandés (`#488`, D-202, D-241). Le moteur
+n'annonce plus d'échéance immédiate pour ce que le crédit l'empêche d'émettre.
+
+**Ce qui est borné dans la file d'envoi d'un lien sans crédit.** Une opération n'y est qu'une fois.
+Une réponse ou une demande de mêmes octets aussi. Les réponses de parents `Routine` n'y entrent
+pas : elles attendent dans leur file bornée (`parents_answer_capacity`).
+
+**Ce qui ne l'est pas, accepté pour le MVP** (choix de l'utilisateur, 2026-12-28). La file d'envoi
+n'a pas de capacité. Un voisin fautif ou hostile qui annonce chaque fois des identifiants
+différents, pendant que notre lien ne peut plus émettre, la fait grossir ; des réponses de
+réconciliation différentes les unes des autres s'y accumulent aussi. **Simulé** : 677 Ko de
+demandes de parents en 1 min et 3,4 Mo en 5 min ; en classe 0, 179 Ko puis 894 Ko, pour 128 à
+512 Ko de RAM en tout (D-131) : la mémoire est pleine en moins de 5 min sur la cible mesurée
+(256 Ko). **Suite prévue** : une vraie limite de taille de la file, après le MVP.
+
+**Ce que le seau d'octets ne borne pas** (accepté, D-241). Sur un lien sans débit déclaré (crédit
+désactivé), les réponses aux demandes de parents ne paient pas ce seau : un voisin fautif ou
+hostile qui redemande sans cesse d'anciennes écritures peut faire envoyer plus que le quota
+d'octets, dans les seules limites du nombre de travaux par `sync_refill`, des 8 références par
+demande et de la place de leur file.
+
+**Aussi.** Les seaux et la dette d'un lien sont oubliés à sa fermeture : un lien rouvert repart
+avec des seaux pleins, et le débit n'est alors plus borné.
 
 ## L-28 : dérive Flash et pile du monolithe classe 0 (#427)
 
@@ -786,6 +804,10 @@ nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
 les 24 Ko (émulateur) : 20 532 o sur la passe de classe 0, sans trame hostile ; 19 716 o au pire
 des trames hostiles, sur un moteur presque vide. Aucun banc livré ne réunit moteur chargé,
 signature réelle et trame hostile (les chiffres de #503 faits ainsi ne sont pas rejouables).
+
+**Réconciliation bornée par lien (#488, 2026-12-28).** **+3 592 o** de Flash avec la vraie
+signature (418 056 → 421 648 o, marge 28 352 o) ; pic de pile 21 428 o sur la passe de classe 0 et
+20 308 o au pire des trames hostiles (émulateur ; `docs/RESULTATS.md`, #488).
 
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 
@@ -840,8 +862,9 @@ différente reçue fait partir `_mx` en entier, dès que la file du lien est vid
 parent n'est plus redonné ni admis (D-028, D-138). **Conséquence.** Pour un opérateur : après une
 révocation, ce nœud peut garder une ancienne valeur alors que les autres en affichent une plus
 récente, sans alerte claire. Le nœud sait seulement qu'une trame attend des références. Simulé
-(S3, `docs/RESULTATS.md`, `#486`) : 13 graines sur 30 convergent ; 17 écritures honnêtes sur 330
-manquent sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
+(S3, `docs/RESULTATS.md`, `#486`) : 11 graines sur 30 convergent depuis `#488` (13 avant ; sur 300
+graines, 103 contre 109, écart compatible avec le hasard) ; avant `#488`, 17 écritures honnêtes sur
+330 manquaient sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
 Cas voisin : avec une observation du nœud révoqué datée d'avant l'horizon, 24 graines sur 30
 finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à la fin. **Statut
 (2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.**

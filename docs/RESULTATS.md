@@ -4846,6 +4846,12 @@ nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
   le parent n'est plus redonné ni admis (D-028, D-138). `b` publie la dernière valeur d'avant
   l'horizon, sans accord jusqu'à la fin. Il apprend seulement qu'une trame attend des références.
   Défaut connu : L-32 (`docs/LIMITES.md`), suivi par `#521`.
+- **Depuis `#488`** (le tableau ci-dessus date d'avant) : les réveils du moteur ne tombent plus aux
+  mêmes instants, ce qui change ce que `a` a reçu à 130 s. 11 graines sur 30 convergent. Sur les
+  graines 1 à 300 : 103 contre 109 avant `#488` ; 65 réussissent avant seulement, 59 après
+  seulement (test des signes, p = 0,65 : écart compatible avec le hasard). Des deux côtés, les
+  600 exécutions échouent si et seulement si `a` a écrit sur une écriture retirée. Les autres
+  lignes du tableau n'ont pas été remesurées.
 - Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
   graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
   est couvert par `#521` (L-32).
@@ -5066,3 +5072,42 @@ seconde) : 70 voisins à 50 ms, 40 par seconde, 349 ms et le retard grandit ; 25
 grandir quand ils sont tirés au hasard. Au-delà de la part d'avance (`256 / d` par pas) : 25
 déclarés dont un seul parle, à 50 ms, le retard grandit dès 210 trames par seconde (essai de la
 relecture).
+
+## Réconciliation bornée par unité de temps (#488, 2026-12-28)
+
+Avant : `6057b46` (`main`) ; après : `7d44726`. Même machine.
+
+**Rattrapage d'un écart de 2 000 opérations** (`mx-sim`, **temps simulé**, médiane des graines en
+secondes, formes `obs` / `state-10`) :
+
+| profil (graines) | avant | après |
+|---|---:|---:|
+| S1, 1 kbit/s, 200 o (5) | 4 507 / 5 527 | 4 510 / 5 038 |
+| S2, 9,6 kbit/s, pertes en rafales, 200 o (12) | 7 209 / 7 567 | 7 453 / 7 011 |
+| IP 10 Mbit/s, 200 o (5) | 10 / 10 | 10 / 10 |
+| IP 10 Mbit/s, 1 200 o (5) | 66 / 66 | 36 / 36 |
+
+Critère (au plus 10 % plus lent sur S1 et S2, en médiane) : tenu, au pire +3,4 % (S2, `obs`).
+Graine par graine, S2 (deux formes) va de −24 % à +22 %.
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 418 056 | 421 648 | +3 592 |
+| pic de pile, `12×20` (o, plafond 24 Ko) | 21 028 | 21 428 | +400 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 308 | +120 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+**Corrections de relecture** (avant `251b7d5`, après `8db2d76`, mêmes commandes, arbres extraits à
+des chemins de même longueur) : Flash du moteur 422 072 → 422 308 o (+236 ; la base diffère de
+424 o de la ligne ci-dessus, mesurée à un autre chemin), pic de pile `12×20` 21 428 → 21 420 o,
+trame par trame 20 308 o et pic de tas 208 444 o inchangés. Le rattrapage n'a pas été remesuré.
+
+```sh
+# Rattrapage : à la base, l'exemple est copié dans un arbre extrait du commit.
+cargo run --release -p mx-sim --example mesures_ecart
+# Flash : dans deux arbres extraits aux deux commits, à des chemins de même longueur.
+sh scripts/mesure-taille-classe0.sh
+# Pile, pour chacun des deux commits :
+MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
+```
