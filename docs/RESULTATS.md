@@ -5163,14 +5163,32 @@ sécurisées en médiane à 1 000 ms contre 61 à 0 ms, non tranché) ; sur 30 g
 d'accusés y baissent de 24 % et le délai médian apparié monte de 1,4 s (p = 0,043).
 
 La mesure 38 (`mesures_custody`) avance désormais son horloge de 100 ms par tour, sans perte ni
-délai de lien (30 graines) : 75,10 o d'accusés par opération sécurisée en groupes de 5, 73,19 o
-en rafale ; tout est sécurisé en 2,9 s et en 1,0 s en médiane. Les 67,84 o de la tranche 5
-viennent d'un harnais à horloge arrêtée, et sa remarque « un accusé par opération si le gardien
-reçoit un `Tick` après chacune » ne vaut plus depuis #490.
+délai de lien (30 graines, défaut 0) : 75,84 o d'accusés par opération sécurisée en groupes de 5,
+72,75 o en rafale ; tout est sécurisé en 2,1 s et en 1,0 s en médiane. Elle compte les octets
+d'accusés des métriques du moteur, qu'ils partent seuls ou dans une composite, sans l'en-tête de
+trame : ces valeurs ne se comparent pas octet pour octet aux 67,84 o de la tranche 5, qui viennent
+de trames entières et d'un harnais à horloge arrêtée.
 
 ```sh
 cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture
 MX_SEEDS=30 cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored \
   --nocapture
 sh scripts/mesures-custody.sh
+```
+
+### Flash et pile de classe 0 (#490, avant `d5947f5`, après `484e183`)
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 422 456 | 422 480 | +24 |
+| pic de pile, `12×20` (o, plafond 24 576) | 21 420 | 21 484 | +64 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 308 | 20 316 | +8 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+```sh
+# Flash : dans deux arbres extraits aux deux commits, à des chemins de même longueur.
+sh scripts/mesure-taille-classe0.sh
+# Pile, dans chacun des deux arbres :
+MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
 ```
