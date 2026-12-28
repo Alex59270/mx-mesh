@@ -109,6 +109,7 @@ fn paths() -> Paths<'static> {
     Paths {
         config: Path::new("node.toml"),
         journal: Path::new("journal.redb"),
+        rights: Path::new("rights.toml"),
     }
 }
 
@@ -766,4 +767,62 @@ fn the_status_says_when_the_object_limit_is_reached() {
             [connected.clone(), limit(count)]
         );
     }
+}
+
+/// Le journal porte la révocation du nœud `a` : son écriture est refusée. La trame d'ouverture
+/// ne part pas.
+#[test]
+fn a_rejected_write_and_a_failed_send_are_shown() {
+    let horizon = Hlc::from_raw((START - 60_000) << 16);
+    let (entity, payload) =
+        matrix::mx_registry::revocation("t1", &key(NODE_A), horizon).expect("révocation");
+    let revocation = Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw((START - 1_000) << 16),
+        key(ADMIN),
+        Priority::Flash,
+        payload,
+    )
+    .expect("opération");
+    let mut store = MemStore::new();
+    let sealed = seal(&revocation, &signer(ADMIN)).expect("scellement");
+    store
+        .insert(open(sealed).expect("ouverture"))
+        .expect("insertion");
+    let mut running = Config::from_file(trial().join("a/node.toml"))
+        .expect("configuration")
+        .assemble(
+            Deaf,
+            store,
+            NodeId(key(NODE_B).0),
+            clock as fn() -> UnixMillis,
+        )
+        .expect("assemblage");
+    running
+        .input
+        .offer(observation("refuse", START))
+        .expect("file");
+    let mut host = Virtual::new(|_: &[Duration]| true);
+    let mut report = Vec::new();
+    run(
+        &mut running.node,
+        &running.output,
+        || {},
+        &paths(),
+        &mut host,
+        &mut quiet_status(),
+        &mut report,
+    )
+    .expect("boucle");
+    let report = String::from_utf8(report).expect("UTF-8");
+    let rejected = lines(&report, "écriture refusée (/t1/c1/obs/cot/");
+    assert_eq!(rejected.len(), 1, "{report}");
+    assert!(
+        rejected[0].ends_with(
+            " ; comparer le fichier des droits des deux nœuds (`sha256sum`), le théâtre et l'heure"
+        ),
+        "{report}"
+    );
+    assert_eq!(lines(&report, "trame non envoyée").len(), 1, "{report}");
 }
