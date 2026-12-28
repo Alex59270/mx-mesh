@@ -2019,10 +2019,15 @@ fn op_body_len() -> usize {
 /// Nœud dont la fenêtre d'envoi de réconciliation tient exactement `ops` opérations de la taille
 /// de [`op_body_len`] ; `requests` identifiants demandés par fenêtre.
 fn sender(ops: usize, requests: usize) -> (Node<Spy>, Handles) {
-    let (reconciler, handles) = spy();
     let mut config = EngineConfig::default();
     config.sync_frames_per_tick = NonZeroUsize::MIN;
     config.sync_requests_per_tick = NonZeroUsize::new(requests).expect("non nul");
+    sender_in(config, ops)
+}
+
+/// Nœud réglé par `config`, dont une trame du lien tient `ops` opérations.
+fn sender_in(config: EngineConfig, ops: usize) -> (Node<Spy>, Handles) {
+    let (reconciler, handles) = spy();
     let mut engine = node_with(A_SEED, reconciler, config);
     engine.set_link_frame_budget(LINK, FrameBudget(ops * op_body_len()));
     (engine, handles)
@@ -2942,7 +2947,17 @@ fn a_peer_asking_for_ever_different_operations_stays_at_the_rate_over_a_minute()
 
 #[test]
 fn a_repeated_message_on_a_link_without_credit_queues_each_operation_once() {
-    let (mut engine, handles) = sender(2, 64);
+    assert_each_operation_is_queued_once(sender(2, 64));
+}
+
+#[test]
+fn a_repeated_message_on_a_class_0_link_without_credit_queues_each_operation_once() {
+    assert_each_operation_is_queued_once(sender_in(EngineConfig::class_0(), 2));
+}
+
+/// Le nœud, dont une trame tient deux opérations, reçoit une minute le même message sans que le
+/// crédit revienne.
+fn assert_each_operation_is_queued_once((mut engine, handles): (Node<Spy>, Handles)) {
     let ids = routine_ops(&mut engine, 1..=5);
     open_sender(&mut engine);
     script(&handles, Ok(step(ids, Vec::new())));
@@ -2972,8 +2987,17 @@ fn a_repeated_message_on_a_link_without_credit_queues_each_operation_once() {
 
 #[test]
 fn a_repeated_message_on_a_link_without_credit_queues_each_reply_and_request_once() {
+    assert_each_reply_and_request_is_queued_once(EngineConfig::default());
+}
+
+#[test]
+fn a_repeated_message_on_a_class_0_link_without_credit_queues_each_reply_and_request_once() {
+    assert_each_reply_and_request_is_queued_once(EngineConfig::class_0());
+}
+
+fn assert_each_reply_and_request_is_queued_once(config: EngineConfig) {
     let (reconciler, handles) = spy();
-    let mut engine = node(A_SEED, reconciler);
+    let mut engine = node_with(A_SEED, reconciler, config);
     open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
     script(
         &handles,
