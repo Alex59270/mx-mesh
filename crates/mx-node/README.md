@@ -118,7 +118,7 @@ cause, avec le nombre de fois.
 |---|---|
 | « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
 | « horloge suspecte » | corriger l'heure (« Heure ») |
-| « révocation sans effet » | la faire signer par assez de clés d'administration |
+| « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |
 | « trame d'un émetteur non déclaré » | un autre que le voisin émet vers ce nœud |
 | « trame non envoyée » | vérifier `link.remote` et le réseau |
@@ -164,8 +164,9 @@ sont en boucle locale (`a` écoute sur 7400, `b` sur 7401) : sur deux machines, 
 `link.listen` et `link.remote`.
 
 Copier `a` et `b` en gardant les droits d'accès (`scp -rp`, `rsync -a`), sinon faire
-`chmod 600 identity.key link.key` et `chmod go-w node.toml rights.toml`. La clé d'administration signe les droits : qui la détient peut tout
-ouvrir. Aucun nœud ne la lit ; la ranger ailleurs, hors ligne.
+`chmod 600 identity.key link.key` et `chmod go-w node.toml rights.toml`.
+La clé d'administration signe les droits : qui la détient peut tout ouvrir. Aucun nœud ne la lit ;
+la ranger ailleurs, hors ligne.
 
 ## Les fichiers
 

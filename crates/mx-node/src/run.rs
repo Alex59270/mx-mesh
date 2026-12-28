@@ -96,8 +96,9 @@ fn notice_line(notice: &Notice, paths: &Paths<'_>) -> Option<(Option<Topic>, Str
         Notice::RevocationIneffective(key) => (
             None,
             format!(
-                "révocation sans effet pour la clé {} : la faire signer par assez de clés \
-                 d'administration dans {:?}",
+                "révocation sans effet : la clé {} n'est PAS révoquée par cette opération ; la \
+                 faire signer par assez de clés d'administration déclarées dans {:?}, ou le quota \
+                 de révocations est dépassé",
                 encode(&key.0),
                 paths.rights
             ),
@@ -301,8 +302,9 @@ mod tests {
             line(Notice::RevocationIneffective(key(0xab))).as_deref(),
             Some(
                 format!(
-                    "révocation sans effet pour la clé {} : la faire signer par assez de clés \
-                     d'administration dans \"r\"",
+                    "révocation sans effet : la clé {} n'est PAS révoquée par cette opération ; la \
+                     faire signer par assez de clés d'administration déclarées dans \"r\", ou le \
+                     quota de révocations est dépassé",
                     "ab".repeat(32)
                 )
                 .as_str()
