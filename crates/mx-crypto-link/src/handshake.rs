@@ -89,7 +89,9 @@ pub struct SessionId(pub [u8; 32]);
 pub enum Action {
     /// Remettre ce message de poignée de main au voisin.
     Send(Vec<u8>),
-    /// La session de lien est établie : le voisin a prouvé qu'il a les clés.
+    /// La session de lien est établie : le voisin a prouvé qu'il a eu les clés. Chez le
+    /// répondeur, la preuve est le troisième message : retardé ou capturé en route, il peut
+    /// arriver après que le voisin a abandonné cette session de lien.
     Established(SessionId),
     /// Confirmer la session de lien au voisin par une trame de données vide.
     Confirm,
@@ -268,9 +270,13 @@ fn write(
     let start = message.len();
     message.resize(len, 0);
     let rest = message.get_mut(start..).ok_or(HandshakeError::Internal)?;
-    state
+    let written = state
         .write_message(payload, rest)
         .map_err(|_| HandshakeError::Internal)?;
+    // Les trois longueurs sont fixes : un écart ne laisserait pas partir un message mal rempli.
+    if written != rest.len() {
+        return Err(HandshakeError::Internal);
+    }
     Ok(message)
 }
 
@@ -749,7 +755,9 @@ impl<E: Entropy> Handshake<E> {
         let session = session(state)?;
         let id = session.id;
         // La plus petite identité garde sa demande en attente de confirmation : son voisin a pu
-        // ouvrir cette session-là, et pas celle-ci.
+        // ouvrir cette session-là, et pas celle-ci. Une demande qui attend encore sa réponse est
+        // abandonnée : le voisin n'a ouvert aucune session avec elle, et sa réponse tardive sera
+        // refusée.
         let keeps_own = self.unconfirmed().is_some() && self.identity.node().0 <= self.neighbor.0;
         if !keeps_own {
             self.pending = None;

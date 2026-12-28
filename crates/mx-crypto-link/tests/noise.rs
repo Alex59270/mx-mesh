@@ -240,6 +240,22 @@ fn a_silent_link_asks_again_only_for_a_well_formed_frame_it_cannot_read() {
     assert_eq!(net.sides[0].link.stats().unauthenticated, 1);
 }
 
+/// Un type inconnu n'entre pas dans la règle du doute, même sur une trame par ailleurs bien
+/// formée et après le silence exigé.
+#[test]
+fn a_frame_of_unknown_type_is_counted_malformed_and_asks_nothing() {
+    let mut net = Net::opened();
+    net.sleep(31_000);
+    for kind in [0, 5, 0xff] {
+        let mut unknown = garbage(1);
+        unknown[0] = kind;
+        net.receive(0, &unknown);
+    }
+    assert_eq!(net.take(0), Vec::<Vec<u8>>::new());
+    let stats = net.sides[0].link.stats();
+    assert_eq!((stats.malformed, stats.unauthenticated), (3, 0));
+}
+
 #[test]
 fn a_replaced_session_has_a_new_window_and_counter_and_its_age_is_told() {
     let mut net = Net::opened();

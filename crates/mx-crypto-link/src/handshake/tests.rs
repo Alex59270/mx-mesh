@@ -604,6 +604,29 @@ fn when_both_offer_at_once_the_smaller_node_id_leads() {
     }
 }
 
+/// Le plus petit a répondu au plus grand, puis émis sa propre demande, qui attend sa réponse
+/// quand le troisième message arrive.
+#[test]
+fn a_third_message_accepted_while_our_request_awaits_an_answer_abandons_it() {
+    let (mut big, mut small) = pair();
+    let request = sent(big.poll(Millis(0)).unwrap());
+    let answer = sent(small.receive(Millis(0), &request).unwrap());
+    let ours = sent(small.poll(Millis(0)).unwrap());
+    let third = sent(big.receive(Millis(1), &answer).unwrap());
+    small.receive(Millis(1), &third).unwrap();
+    let session = small.session();
+    assert!(session.is_some());
+    assert_eq!((small.unconfirmed(), small.kept_draw()), (None, None));
+    let late = sent(big.receive(Millis(2), &ours).unwrap());
+    assert_eq!(
+        small.receive(Millis(2), &late),
+        Err(HandshakeError::Unexpected)
+    );
+    assert_eq!((small.session(), small.unconfirmed()), (session, None));
+    confirm(&mut big, Millis(2));
+    assert_eq!(big.session(), session);
+}
+
 #[test]
 fn a_node_set_as_its_own_neighbor_does_not_answer_its_own_request() {
     let mut a = side(SEED_A, SEED_A);
