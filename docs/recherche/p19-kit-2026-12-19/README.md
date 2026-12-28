@@ -17,7 +17,7 @@ entretien n'est tracé dans le dépôt.
 | [`questionnaire-technique.md`](questionnaire-technique.md) | entretien de 45 min, grille T1 à T6 |
 | [`questionnaire-marche.md`](questionnaire-marche.md) | les 5 critères de preuve de D-143 et les critères d'adoption |
 | [`grille-verdict.md`](grille-verdict.md) | verdict par entretien : Fort / Moyen / Faible et Intégrable / Non intégrable |
-| [`suivi.md`](suivi.md) | registre des contacts (à remplir par l'utilisateur) |
+| [`suivi.md`](suivi.md) | attestation des entretiens comptés ; suivi détaillé hors du dépôt (D-238) |
 
 ## Cibles (choix de l'utilisateur, 2026-12-19)
 

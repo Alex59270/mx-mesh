@@ -65,7 +65,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
-| L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222) | 7a |
+| L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -848,7 +848,7 @@ finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à
 
 ---
 
-## L-33 : une clé révoquée peut être acceptée de nouveau (D-219, D-222)
+## L-33 : une clé révoquée peut être acceptée de nouveau (D-219, D-222, D-230, D-239)
 
 **Constat.** (1) Les révocations signées par une clé retirée de l'ancre ne comptent pas au
 redémarrage : une clé qu'elle avait révoquée, mais qu'une autre clé d'administration avait enrôlée,
@@ -859,7 +859,17 @@ est profond, si elle dépasse le quota ou si elle vise une clé d'administration
 illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Conséquence.** Le nœud
 accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
-de joindre un voisin. **Statut (2026-12-27) : acceptée**, à livrer avec la tranche 7a.
+de joindre un voisin, et cet avertissement survit à une coupure jusqu'à sa confirmation par
+l'hôte. **Livré pour le second cas** (`#543`) : `RedbStore::reset`. Il ne reprend
+aucune opération si `redb` n'ouvre pas le fichier, et manque celles situées entre la première et la
+dernière page illisible. Elle peut aussi n'en reprendre aucune (`docs/INTEGRATION.md` §10). La
+remise à zéro n'ajoute aucune interdiction, mais les opérations `_mx` non reprises, enrôlements et
+droits compris, sont oubliées jusqu'au rattrapage : le nœud peut ne plus pouvoir écrire hors `_mx`,
+ou accepter de nouveau une clé révoquée que l'application a mise dans son `registry`
+(`docs/INTEGRATION.md` §10). Un journal **supprimé** repart encore de zéro sans erreur ni
+avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que `open`
+remplit ; un journal de 0 octet est refusé comme abîmé.
+**Statut (2026-12-27) : acceptée** ; seul le premier cas reste à livrer avec la tranche 7a.
 
 ---
 

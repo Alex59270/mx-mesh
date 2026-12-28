@@ -20,6 +20,7 @@ rust-version = "1.90"
 # Le graphe autorisé est décrit dans docs/ARCHITECTURE.md §4.1.
 [workspace.dependencies]
 matrix = { path = "crates/matrix" }
+mx-adapter-cot = { path = "crates/mx-adapter-cot" }
 mx-core = { path = "crates/mx-core" }
 mx-ports = { path = "crates/mx-ports" }
 mx-crypto = { path = "crates/mx-crypto" }
@@ -92,6 +93,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Comme chez l'hôte : avec ses assertions de débogage, `redb` parcourt tout le fichier à
+# l'ouverture, et les dégâts qu'un profil optimisé rencontre à la lecture ne sont pas éprouvés.
+[profile.dev.package.redb]
+debug-assertions = false
+opt-level = 2
 
 # Crates qui calculent dans les tests. `mx-engine` reste à 0 : ses tests mettent des minutes à
 # compiler en optimisé, à payer pour chaque mutant. Les assertions de débogage restent actives.

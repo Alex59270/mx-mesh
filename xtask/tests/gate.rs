@@ -226,39 +226,46 @@ fn env_chdir_points_the_gate_at_the_designated_repository() {
     }
 }
 
-#[test]
-fn create_label_must_be_exactly_the_required_risk_in_every_form() {
-    let dir = with_ci("create-labels");
-    for label in [
-        "--label risk:med",
-        "-l risk:med",
-        "--label=risk:med",
-        "-lrisk:med",
-        "-l=risk:med",
-        "--label \"bug,risk:med\"",
-        "--label bug --label risk:med",
-        "-l bug --label=risk:med,docs",
-    ] {
+// Les longues listes de commandes sont réparties en plusieurs tests : sous Windows, chaque appel
+// au binaire coûte cher (il lance lui-même `git`), et nextest ne parallélise qu'entre tests.
+
+fn accepted_labels(name: &str, labels: &[&str]) {
+    let dir = with_ci(name);
+    for label in labels {
         allowed(&format!("gh pr create --draft --title t {label}"), &dir);
     }
+}
+
+#[test]
+fn create_accepts_the_required_risk_label_in_every_flag_form() {
+    accepted_labels(
+        "create-labels-flags",
+        &[
+            "--label risk:med",
+            "-l risk:med",
+            "--label=risk:med",
+            "-lrisk:med",
+        ],
+    );
+}
+
+#[test]
+fn create_accepts_the_required_risk_label_among_other_labels() {
+    accepted_labels(
+        "create-labels-among",
+        &[
+            "-l=risk:med",
+            "--label \"bug,risk:med\"",
+            "--label bug --label risk:med",
+            "-l bug --label=risk:med,docs",
+        ],
+    );
+}
+
+fn refused_labels(name: &str, labels: &[&str]) {
+    let dir = with_ci(name);
     let fix = "gh pr create --draft --label risk:med";
-    for label in [
-        "",
-        "--label bug",
-        "--label risk:low",
-        "--label risk:high",
-        "--label=risk:low",
-        "-l risk:high",
-        "--label \"bug,risk:high\"",
-        "--label risk:low --label risk:med",
-        "--label risk:low,risk:high",
-        "--label risk:med,risk:high",
-        "--label risk:med --label risk:med",
-        "--label Risk:Med",
-        "--label risk:",
-        "--title risk:med",
-        "--body \"--label risk:med\"",
-    ] {
+    for label in labels {
         let reason = refused(
             &format!("gh pr create --draft --title t {label}"),
             &dir,
@@ -266,6 +273,48 @@ fn create_label_must_be_exactly_the_required_risk_in_every_form() {
         );
         assert!(reason.contains("risk:med"), "{reason}");
     }
+}
+
+#[test]
+fn create_refuses_a_missing_or_wrong_risk_label() {
+    refused_labels(
+        "create-labels-wrong",
+        &[
+            "",
+            "--label bug",
+            "--label risk:low",
+            "--label risk:high",
+            "--label=risk:low",
+        ],
+    );
+}
+
+#[test]
+fn create_refuses_a_misspelled_or_misplaced_risk_label() {
+    refused_labels(
+        "create-labels-misspelled",
+        &[
+            "-l risk:high",
+            "--label \"bug,risk:high\"",
+            "--label Risk:Med",
+            "--label risk:",
+            "--title risk:med",
+        ],
+    );
+}
+
+#[test]
+fn create_refuses_several_or_quoted_risk_labels() {
+    refused_labels(
+        "create-labels-several",
+        &[
+            "--label risk:low --label risk:med",
+            "--label risk:low,risk:high",
+            "--label risk:med,risk:high",
+            "--label risk:med --label risk:med",
+            "--body \"--label risk:med\"",
+        ],
+    );
 }
 
 const OPEN: &str = "gh pr create --draft --title t --label risk:med";
@@ -281,9 +330,16 @@ fn create_needs_the_ci_stamp() {
     let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
     allowed(&format!("cd {} && {OPEN}", quoted(&dir)), elsewhere);
     allowed(&format!("sh -c 'cd {} && {OPEN}'", quoted(&dir)), elsewhere);
+}
+
+#[test]
+fn create_refuses_a_ci_stamp_made_stale_by_a_commit() {
+    let dir = with_ci("create-stale-commit");
+    allowed(OPEN, &dir);
 
     commit_file(&dir, "scripts/b.sh", "y\n");
     refused(OPEN, &dir, RUN_CI);
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
     refused(&format!("cd {} && {OPEN}", quoted(&dir)), elsewhere, RUN_CI);
 }
 
@@ -326,35 +382,59 @@ fn create_from_another_head_is_refused() {
 const READY: &str = "gh pr ready";
 const STAMP_REVIEW: &str = "stamp-review --author <modèle> --reviewer <modèle> --tier med";
 
-#[test]
-fn ready_needs_the_review_stamp_through_every_wrapper_and_format() {
-    let dir = with_ci("ready-absent");
-    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let cd = format!("cd {} && {READY}", quoted(&dir));
-    for cmd in [
-        READY,
-        "gh -R o/r pr ready",
-        "gh --repo=o/r pr ready",
-        "gh pr ready -R o/r",
-        "gh pr ready --repo=o/r",
-        "env X=1 gh pr ready",
-        "sh -c 'gh pr ready'",
-        "echo hi && gh pr ready",
-    ] {
+fn refused_without_review(name: &str, commands: &[&str]) {
+    let dir = with_ci(name);
+    for cmd in commands {
         refused(cmd, &dir, STAMP_REVIEW);
     }
-    refused(&cd, elsewhere, STAMP_REVIEW);
-
-    review(&dir);
-    for cmd in [READY, "gh -R o/r pr ready", "env X=1 gh pr ready"] {
-        allowed(cmd, &dir);
-    }
-    allowed(&cd, elsewhere);
 }
 
 #[test]
-fn ready_refuses_a_stale_review_stamp() {
-    let dir = with_review("ready-stale");
+fn ready_needs_the_review_stamp_with_every_repo_flag_and_format() {
+    refused_without_review(
+        "ready-absent-flags",
+        &[
+            READY,
+            "gh -R o/r pr ready",
+            "gh --repo=o/r pr ready",
+            "gh pr ready -R o/r",
+            "gh pr ready --repo=o/r",
+        ],
+    );
+}
+
+#[test]
+fn ready_needs_the_review_stamp_through_every_wrapper_and_format() {
+    refused_without_review(
+        "ready-absent-wrappers",
+        &[
+            "env X=1 gh pr ready",
+            "sh -c 'gh pr ready'",
+            "echo hi && gh pr ready",
+        ],
+    );
+    let dir = with_ci("ready-absent-cd");
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    refused(
+        &format!("cd {} && {READY}", quoted(&dir)),
+        elsewhere,
+        STAMP_REVIEW,
+    );
+}
+
+#[test]
+fn ready_is_allowed_with_the_review_stamp_through_every_wrapper_and_format() {
+    let dir = with_review("ready-present");
+    for cmd in [READY, "gh -R o/r pr ready", "env X=1 gh pr ready"] {
+        allowed(cmd, &dir);
+    }
+    let elsewhere = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    allowed(&format!("cd {} && {READY}", quoted(&dir)), elsewhere);
+}
+
+#[test]
+fn ready_refuses_a_review_stamp_made_stale_by_a_commit() {
+    let dir = with_review("ready-stale-commit");
     allowed(READY, &dir);
 
     commit_file(&dir, "scripts/b.sh", "y\n");
@@ -363,6 +443,12 @@ fn ready_refuses_a_stale_review_stamp() {
     refused(READY, &dir, STAMP_REVIEW);
 
     review(&dir);
+    allowed(READY, &dir);
+}
+
+#[test]
+fn ready_refuses_a_review_stamp_made_stale_by_the_working_tree() {
+    let dir = with_review("ready-stale-tree");
     write(&dir, "scripts/a.sh", "changed\n");
     refused(READY, &dir, RUN_CI);
     git(&dir, &["checkout", "--", "scripts/a.sh"]);
@@ -372,14 +458,18 @@ fn ready_refuses_a_stale_review_stamp() {
     refused(READY, &dir, RUN_CI);
     fs::remove_file(dir.join("scripts/new.sh")).expect("suppression");
     allowed(READY, &dir);
+}
 
+#[test]
+fn ready_refuses_a_review_stamp_of_a_lower_tier_than_set_tier() {
+    let dir = with_review("ready-stale-tier");
     xtask_ok(&dir, &["set-tier", "high"]);
     let reason = refused(READY, &dir, "stamp-review --author <modèle>");
     assert!(reason.contains("--tier high"), "{reason}");
 }
 
 #[test]
-fn ready_refuses_the_same_model_from_med_up_but_not_in_low() {
+fn ready_refuses_the_same_model_from_med_up() {
     let dir = with_review("ready-same-model");
     let stamp = |author: &str, reviewer: &str, tier: &str| {
         let sha = Command::new("git")
@@ -400,7 +490,10 @@ fn ready_refuses_the_same_model_from_med_up_but_not_in_low() {
     refused(READY, &dir, "reviewer");
     stamp("", "claude-opus-4", "med");
     refused(READY, &dir, "reviewer");
+}
 
+#[test]
+fn ready_accepts_the_same_model_in_low() {
     let low = repo("ready-low");
     commit_file(&low, "docs/x.md", "doc\n");
     git(&low, &["rm", "-q", "scripts/a.sh"]);
@@ -457,31 +550,61 @@ fn ready_with_an_explicit_target_is_refused() {
 
 const CREATE_VIA_CLI: &str = "gh pr create --draft --label risk:med";
 
-#[test]
-fn api_cannot_create_a_pull_request_by_rest() {
-    let dir = repo("api-rest");
-    for cmd in [
-        "gh api repos/o/r/pulls -X POST -f title=t",
-        "gh api repos/o/r/pulls --method POST",
-        "gh api repos/o/r/pulls --method=POST",
-        "gh api repos/o/r/pulls -XPOST",
-        "gh api -X post repos/o/r/pulls",
-        "gh api /repos/{owner}/{repo}/pulls -f title=t -f head=x -f base=main",
-        "gh api repos/o/r/pulls -F draft=false",
-        "gh api repos/o/r/pulls -fhead=x",
-        "gh api repos/o/r/pulls --field head=x",
-        "gh api repos/o/r/pulls --raw-field=head=x",
-        "gh api repos/o/r/pulls --input body.json",
-        "gh api repos/o/r/pulls/ -X POST",
-        "gh api repos/o/r/pulls?per_page=1 -f head=x",
-        "gh api https://api.github.com/repos/o/r/pulls -X POST",
-        "gh api repos/o/r/pulls -X GET -X POST",
-        "env X=1 gh api repos/o/r/pulls -f head=x",
-        "sh -c 'gh api repos/o/r/pulls -f head=x'",
-        "echo hi && gh api repos/o/r/pulls -f head=x",
-    ] {
+fn refused_rest(name: &str, commands: &[&str]) {
+    let dir = repo(name);
+    for cmd in commands {
         refused(cmd, &dir, CREATE_VIA_CLI);
     }
+}
+
+#[test]
+fn api_cannot_create_a_pull_request_by_rest_with_a_method() {
+    refused_rest(
+        "api-rest-method",
+        &[
+            "gh api repos/o/r/pulls -X POST -f title=t",
+            "gh api repos/o/r/pulls --method POST",
+            "gh api repos/o/r/pulls --method=POST",
+            "gh api repos/o/r/pulls -XPOST",
+            "gh api -X post repos/o/r/pulls",
+            "gh api repos/o/r/pulls -X GET -X POST",
+        ],
+    );
+}
+
+#[test]
+fn api_cannot_create_a_pull_request_by_rest_with_fields() {
+    refused_rest(
+        "api-rest-fields",
+        &[
+            "gh api /repos/{owner}/{repo}/pulls -f title=t -f head=x -f base=main",
+            "gh api repos/o/r/pulls -F draft=false",
+            "gh api repos/o/r/pulls -fhead=x",
+            "gh api repos/o/r/pulls --field head=x",
+            "gh api repos/o/r/pulls --raw-field=head=x",
+            "gh api repos/o/r/pulls --input body.json",
+        ],
+    );
+}
+
+#[test]
+fn api_cannot_create_a_pull_request_by_rest_through_url_forms_and_wrappers() {
+    refused_rest(
+        "api-rest-wrappers",
+        &[
+            "gh api repos/o/r/pulls/ -X POST",
+            "gh api repos/o/r/pulls?per_page=1 -f head=x",
+            "gh api https://api.github.com/repos/o/r/pulls -X POST",
+            "env X=1 gh api repos/o/r/pulls -f head=x",
+            "sh -c 'gh api repos/o/r/pulls -f head=x'",
+            "echo hi && gh api repos/o/r/pulls -f head=x",
+        ],
+    );
+}
+
+#[test]
+fn api_reads_and_other_endpoints_are_allowed() {
+    let dir = repo("api-rest-allowed");
     for cmd in [
         "gh api repos/o/r/pulls",
         "gh api repos/o/r/pulls -X GET -f state=open",
@@ -497,6 +620,26 @@ fn api_cannot_create_a_pull_request_by_rest() {
 #[test]
 fn api_cannot_create_or_ready_a_pull_request_by_graphql() {
     let dir = repo("api-graphql");
+    for cmd in [
+        "gh api graphql -f query='mutation { createPullRequest(input: {}) { id } }'",
+        "gh api graphql -F query='mutation { markPullRequestReadyForReview(input: {}) { id } }'",
+        "gh api graphql --raw-field=query='mutation{createPullRequest(input:{}){id}}'",
+        "gh api graphql -f query='mutation { CREATEPULLREQUEST(input: {}) { id } }'",
+        "gh api /graphql -f query='mutation{createPullRequest(input:{}){id}}'",
+    ] {
+        refused(cmd, &dir, CREATE_VIA_CLI);
+    }
+    for cmd in [
+        "gh api graphql -f query='{ viewer { login } }'",
+        "gh api graphql -f query='query { repository(owner:\"o\", name:\"r\") { pullRequests(first:1) { nodes { id } } } }'",
+    ] {
+        allowed(cmd, &dir);
+    }
+}
+
+#[test]
+fn api_graphql_reads_the_query_from_a_file_or_refuses() {
+    let dir = repo("api-graphql-file");
     write(
         &dir,
         "q.graphql",
@@ -509,25 +652,14 @@ fn api_cannot_create_or_ready_a_pull_request_by_graphql() {
     );
     write(&dir, "ok.graphql", "{ viewer { login } }");
     for cmd in [
-        "gh api graphql -f query='mutation { createPullRequest(input: {}) { id } }'",
-        "gh api graphql -F query='mutation { markPullRequestReadyForReview(input: {}) { id } }'",
-        "gh api graphql --raw-field=query='mutation{createPullRequest(input:{}){id}}'",
-        "gh api graphql -f query='mutation { CREATEPULLREQUEST(input: {}) { id } }'",
         "gh api graphql -F query=@q.graphql",
         "gh api graphql --input r.json",
         "gh api graphql -F query=@missing.graphql",
         "gh api graphql -F query=@-",
-        "gh api /graphql -f query='mutation{createPullRequest(input:{}){id}}'",
     ] {
         refused(cmd, &dir, CREATE_VIA_CLI);
     }
-    for cmd in [
-        "gh api graphql -f query='{ viewer { login } }'",
-        "gh api graphql -F query=@ok.graphql",
-        "gh api graphql -f query='query { repository(owner:\"o\", name:\"r\") { pullRequests(first:1) { nodes { id } } } }'",
-    ] {
-        allowed(cmd, &dir);
-    }
+    allowed("gh api graphql -F query=@ok.graphql", &dir);
 }
 
 #[test]
