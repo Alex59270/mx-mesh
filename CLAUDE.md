@@ -25,7 +25,8 @@ Elle ne code pas les issues elle-même et ne fusionne jamais. Les règles du dé
    uniquement si elles touchent des modules distincts **et** qu'aucune ne modifie un constructeur,
    une signature ou un défaut partagé (la seconde PR est rebasée et revérifiée en CI après la
    fusion de la première, D-178). Au maximum 3 instances sur la machine de calcul et 2 sur le
-   poste de travail, et une seule vérification lourde à la fois (D-NNN).
+   poste de travail, et une seule vérification lourde (ci.sh complet, mutation, mesure) à la fois
+   sur chaque machine (D-257).
 4. **simulation** : scénarios `mx-sim` de la tranche ; tout bug = nouvelle issue avec sa
    graine.
 5. **Relecture** : l'orchestrateur, qui n'a pas codé la chaîne, lance la skill `code-review`

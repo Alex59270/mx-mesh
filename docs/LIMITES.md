@@ -67,7 +67,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
-| L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; **acceptée** jusqu'à la purge (D-221) | 7a, après MVP |
+| L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
 | L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
@@ -907,9 +907,9 @@ opérations de la sonde ci-dessus.
 
 **Conséquence.** Un disque plein arrête le nœud (D-220) ; la mémoire et le temps de démarrage
 croissent avec le journal (D-214). D'ici la purge, l'hôte surveille la place libre et la mémoire.
-**Statut (2026-12-28, validée par l'utilisateur) : acceptée** jusqu'à la purge, après le MVP (L-5).
-Cette validation précède le constat sur les noms neufs ; les remèdes (limite de noms neufs par unité
-de temps, purge des `obs` CoT expirées) restent à comparer (`#583`).
+**Statut (2026-12-28, validée par l'utilisateur) : acceptée** pour les `state` et `_mx` jusqu'à la
+purge, après le MVP (L-5). La part des `obs` de noms neufs est **ouverte, suivie par `#583`** :
+remèdes à comparer (limite de noms neufs par unité de temps, purge des `obs` CoT expirées).
 
 ---
 
