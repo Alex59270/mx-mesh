@@ -24,6 +24,7 @@ mx-adapter-cot = { path = "crates/mx-adapter-cot" }
 mx-core = { path = "crates/mx-core" }
 mx-ports = { path = "crates/mx-ports" }
 mx-crypto = { path = "crates/mx-crypto" }
+mx-crypto-link = { path = "crates/mx-crypto-link" }
 mx-registry = { path = "crates/mx-registry" }
 mx-dag = { path = "crates/mx-dag" }
 mx-crdt = { path = "crates/mx-crdt" }

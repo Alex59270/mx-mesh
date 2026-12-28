@@ -9,6 +9,9 @@ rust-version.workspace = true
 [dependencies]
 matrix.workspace = true
 mx-adapter-cot.workspace = true
+mx-crypto-link.workspace = true
+mx-store-redb.workspace = true
+mx-transport-udp.workspace = true
 serde.workspace = true
 # `display` : le bloc `[matrix]` est réécrit en texte pour `matrix`.
 toml = { workspace = true, features = ["display"] }

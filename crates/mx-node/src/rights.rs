@@ -66,7 +66,7 @@ pub enum RightsError {
          hexadécimaux en minuscules"
     )]
     Anchor { path: PathBuf },
-    #[error("{path:?} : la clé {key:?} est deux fois dans `anchor`")]
+    #[error("{path:?} : la clé {} est deux fois dans `anchor`", hex::encode(&.key.0))]
     DuplicateAnchor { path: PathBuf, key: PublicKey },
     #[error("{path:?} : `operations` est vide")]
     NoOperation { path: PathBuf },

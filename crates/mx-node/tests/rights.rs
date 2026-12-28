@@ -108,7 +108,7 @@ fn the_administration_key_is_in_no_file_of_a_node() {
         .into_iter()
         .flat_map(|node| files_under(&dir.join(node)))
         .collect();
-    assert_eq!(files.len(), 6);
+    assert_eq!(files.len(), 8);
     for file in files {
         let bytes = std::fs::read(&file).expect("lecture");
         assert!(!bytes.windows(32).any(|w| w == secret), "{file:?}");
@@ -153,7 +153,7 @@ fn a_rights_file_that_is_not_text_is_refused() {
 fn an_empty_directory_is_accepted() {
     let dir = empty_dir();
     mx_node::create(&dir, "t1", "c1", entropy()).expect("création");
-    assert_eq!(files_under(&dir).len(), 7);
+    assert_eq!(files_under(&dir).len(), 9);
 }
 
 #[test]
@@ -179,7 +179,15 @@ fn a_failing_entropy_source_creates_nothing() {
 #[test]
 fn keys_and_directories_are_for_their_owner_alone() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = trial();
+    // Le programme est lancé sous `umask 000` : les modes sont ceux qu'il demande lui-même.
+    let dir = empty_dir().join("essai");
+    let created = std::process::Command::new("sh")
+        .args(["-c", "umask 000; exec \"$0\" create \"$1\" t1 c1"])
+        .arg(env!("CARGO_BIN_EXE_mx-node"))
+        .arg(&dir)
+        .output()
+        .expect("lancement");
+    assert!(created.status.success(), "{created:?}");
     let mode = |path: &str| {
         std::fs::metadata(dir.join(path))
             .expect("métadonnées")
@@ -187,7 +195,13 @@ fn keys_and_directories_are_for_their_owner_alone() {
             .mode()
             & 0o777
     };
-    for secret in ["admin/anchor.key", "a/identity.key", "b/identity.key"] {
+    for secret in [
+        "admin/anchor.key",
+        "a/identity.key",
+        "b/identity.key",
+        "a/link.key",
+        "b/link.key",
+    ] {
         assert_eq!(mode(secret), 0o600, "{secret}");
     }
     for public in ["a/node.toml", "a/rights.toml"] {

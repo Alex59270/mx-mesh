@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use common::{key, rights_text, seed, signed, signer, trial, write, ADMIN, NODE_A, NODE_B};
 use matrix::mx_core::{EntityPrefix, Hlc};
 use matrix::mx_registry;
-use mx_node::{Config, ConfigError, FileError, OperationFault, RightsError};
+use mx_node::{Config, ConfigError, FileError, LinkSettingError, OperationFault, RightsError};
 
 /// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
 fn node_a() -> (PathBuf, String) {
@@ -77,12 +77,21 @@ fn the_line_of_a_syntax_fault_is_given() {
 }
 
 #[test]
-fn a_link_setting_is_refused_by_name_and_never_ignored() {
+fn a_link_setting_is_read_and_never_ignored() {
     let (dir, text) = node_a();
-    for link in ["[link]\n", "[link]\nlisten = \"0.0.0.0:7400\"\n"] {
-        let refused = refusal(&dir, &format!("{text}\n{link}"));
-        assert_eq!(refused, ConfigError::LinkNotSupported);
-        assert!(refused.to_string().contains("[link]"));
+    let listen = changed(&text, "127.0.0.1:7400", "0.0.0.0:7400");
+    let config = Config::from_toml(&listen, &dir).expect("accepté");
+    assert_eq!(config.neighbor().0, key(NODE_B).0);
+    for (from, to) in [
+        ("[link]", "[link]\nsurplus = 1"),
+        (
+            "[transport.encryption]",
+            "[transport]\nsurplus = 1\n\n[transport.encryption]",
+        ),
+        ("key_id = 0", "key_id = 0\nsurplus = 1"),
+    ] {
+        let refused = refusal(&dir, &changed(&text, from, to));
+        assert!(refused.to_string().contains("surplus"), "{refused}");
     }
     let refused = refusal(&dir, &format!("{text}\n[matrix.link]\n"));
     assert!(refused.to_string().contains("link"), "{refused}");
@@ -237,10 +246,9 @@ fn a_node_that_the_rights_do_not_enrol_is_refused() {
             .expect("enrôlement");
     for contents in [vec![grant("c1/obs")], vec![expired, grant("c1/obs")]] {
         rights_of(&dir, contents, ADMIN);
-        assert_eq!(
-            refusal(&dir, &text),
-            ConfigError::NotEnrolled { key: key(NODE_A) }
-        );
+        let refused = refusal(&dir, &text);
+        assert_eq!(refused, ConfigError::NotEnrolled { key: key(NODE_A) });
+        assert!(refused.to_string().contains(&common::hex(&key(NODE_A).0)));
     }
 }
 
@@ -253,10 +261,18 @@ fn a_node_that_cannot_write_its_cot_space_is_refused() {
         vec![enrolment(), grant("c2/obs")],
     ] {
         rights_of(&dir, contents, ADMIN);
+        let refused = refusal(&dir, &text);
+        let prefix: EntityPrefix = "c1/obs/cot".parse().expect("préfixe");
         assert_eq!(
-            refusal(&dir, &text),
-            ConfigError::NoWriteRight { key: key(NODE_A) }
+            refused,
+            ConfigError::NoWriteRight {
+                key: key(NODE_A),
+                prefix
+            }
         );
+        let shown = refused.to_string();
+        assert!(shown.contains(&common::hex(&key(NODE_A).0)), "{shown}");
+        assert!(shown.contains("c1/obs/cot"), "{shown}");
     }
 }
 
@@ -425,8 +441,10 @@ fn an_empty_directory_means_the_current_one() {
     let absolute = |name: &str| format!("{:?}", dir.join(name));
     let text = changed(&text, "\"identity.key\"", &absolute("identity.key"));
     let text = changed(&text, "\"rights.toml\"", &absolute("rights.toml"));
+    let text = changed(&text, "\"link.key\"", &absolute("link.key"));
     let config = Config::from_toml(&text, "").expect("configuration");
-    assert_eq!(config.journal(), Path::new("./journal.redb"));
+    let current = std::env::current_dir().expect("dossier courant");
+    assert_eq!(config.journal(), current.join("journal.redb"));
 }
 
 const PLANTED: &str = "SECRET-DEADBEEF";
@@ -499,4 +517,12 @@ fn a_string_for_the_version_of_the_rights_is_not_copied() {
         format!("version = \"{PLANTED}\"\n"),
     );
     hides_the_value(&refusal(&dir, &text), "version");
+}
+
+#[test]
+fn a_node_given_the_identity_of_its_neighbor_is_refused() {
+    let essai = trial();
+    std::fs::copy(essai.join("b/identity.key"), essai.join("a/identity.key")).expect("copie");
+    let refused = Config::from_file(essai.join("a/node.toml")).expect_err("refus");
+    assert_eq!(refused, ConfigError::Link(LinkSettingError::SelfNeighbor));
 }

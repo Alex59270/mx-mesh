@@ -1649,7 +1649,10 @@ version = "0.0.1"
 dependencies = [
  "matrix",
  "mx-adapter-cot",
+ "mx-crypto-link",
  "mx-store-mem",
+ "mx-store-redb",
+ "mx-transport-udp",
  "rcgen",
  "serde",
  "thiserror",
