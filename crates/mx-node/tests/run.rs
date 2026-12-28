@@ -701,6 +701,17 @@ fn the_status_shows_connection_received_published_and_refusals_by_reason() {
     );
 }
 
+/// Tous les événements refusés à la lecture : sans ce motif, le serveur passerait pour calme.
+#[test]
+fn the_status_counts_the_unreadable_events_of_a_connected_server_as_refused() {
+    let mut unreadable = tak(ConnectionState::Connected);
+    unreadable.0.rejected_events = 3;
+    assert_eq!(
+        tak_lines(&[unreadable]),
+        ["serveur TAK : connecté ; reçus 0, publiés 0 ; refusés : illisibles 3"]
+    );
+}
+
 #[test]
 fn the_status_says_when_the_object_limit_is_reached() {
     let full = |received, to_publish| {

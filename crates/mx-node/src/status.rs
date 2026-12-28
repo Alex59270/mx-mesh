@@ -257,7 +257,9 @@ fn tak_line(client: &ClientStatus, refusals: &Refusals) -> String {
     {
         line = format!("{line} ; dernière fin : {failure}");
     }
+    // Un événement illisible n'est pas offert à l'adaptateur : `refusals` ne le compte pas.
     let refused = named(&[
+        ("illisibles", client.rejected_events),
         ("service TAK", refusals.service),
         ("périmés", refusals.expired),
         ("datés dans le futur", refusals.future),
