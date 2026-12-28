@@ -1924,6 +1924,9 @@ par opération sécurisée à `k = 2`.
   `cargo run --release -p mx-sim --example mesures_custody`, `MX_SEEDS=30` par défaut ;
   sortie `target/mesures/custody/resultats.txt`). Les mesures comptent des octets, pas une
   horloge : elles sont déterministes par graine, seul le binaire change avec le commit.
+  Depuis #490, l'exemple compte les octets d'accusés par les métriques du moteur, composites
+  comprises et sans l'en-tête de trame : son rejeu ne redonne plus ces valeurs (voir « Attente des
+  accusés de garde », #490).
 - Scénario : trois moteurs (`A` auteur, `G1` et `G2` gardiens) munis de `StaticPolicy`
   (`k = 2`, gardiens déclarés `[G1, G2]` pour l'auteur, `[G1, G2]` pour chaque gardien),
   registre du théâtre `t1` enrôlant les trois clés ; `A` écrit `100 + (graine mod 5)`

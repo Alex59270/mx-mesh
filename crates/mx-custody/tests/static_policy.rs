@@ -9,6 +9,7 @@ const AUTHOR: PublicKey = PublicKey([2; 32]);
 const G1: PublicKey = PublicKey([3; 32]);
 const G2: PublicKey = PublicKey([4; 32]);
 const G3: PublicKey = PublicKey([5; 32]);
+const G4: PublicKey = PublicKey([7; 32]);
 const OUTSIDER: PublicKey = PublicKey([6; 32]);
 
 fn node(key: PublicKey) -> NodeId {
@@ -847,7 +848,70 @@ fn deadline_index_and_compacted_secured_handle_k_zero_one_two_and_multiple_revoc
     assert!(two.is_k_unreachable());
     assert_eq!(two.pending_guardians(&a.id), Vec::<NodeId>::new());
     assert_eq!(two.pending_guardians(&b.id), vec![node(G3)]);
+    assert_eq!(two.due_for_retransmit(Millis(0)), Vec::<OpId>::new());
+    assert_eq!(two.next_retransmit_deadline(), None);
+}
+
+#[test]
+fn multiple_revocations_index_every_operation_that_can_still_reach_k() {
+    let mut two =
+        make_retransmit_policy(ME, &[G1, G2, G3, G4], 2, retransmit_config(1_000, 4_000, 9));
+    let a = meta(10, DataClass::State, ME);
+    let b = meta(20, DataClass::State, ME);
+    assert!(two.take_custody(&a, &node(ME), Millis(0)));
+    assert!(two.take_custody(&b, &node(ME), Millis(10_000)));
+    for (op, guardian, hlc) in [
+        (&a, G1, 200),
+        (&a, G2, 200),
+        (&a, G3, 200),
+        (&a, G3, 150),
+        (&b, G1, 200),
+        (&b, G2, 200),
+    ] {
+        two.on_custody_ack(&op.id, &node(guardian), Hlc::from_raw(hlc));
+    }
+    assert_eq!(two.next_retransmit_deadline(), None);
+
+    assert_eq!(
+        two.on_guardian_revoked(&node(G1), Hlc::from_raw(100)),
+        vec![b.id]
+    );
+    assert_eq!(
+        two.on_guardian_revoked(&node(G2), Hlc::from_raw(100)),
+        vec![a.id]
+    );
+    assert!(!two.is_k_unreachable());
     assert_eq!(two.due_for_retransmit(Millis(0)), vec![a.id, b.id]);
+}
+
+#[test]
+fn a_late_ack_of_an_expired_guardian_resumes_a_stopped_operation() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 4_000, 9));
+    let op = meta(1, DataClass::State, ME);
+    policy.set_guardian_expired(&node(G1), true);
+    assert!(policy.take_custody(&op, &node(ME), Millis(0)));
+    assert_eq!(policy.next_retransmit_deadline(), None);
+
+    policy.on_custody_ack(&op.id, &node(G1), Hlc::from_raw(50));
+    assert!(policy.next_retransmit_deadline().is_some());
+    assert_eq!(policy.due_for_retransmit(Millis(2_000)), vec![op.id]);
+}
+
+#[test]
+fn a_link_up_brings_the_date_of_a_stopped_operation_closer() {
+    let mut policy = make_retransmit_policy(ME, &[G1, G2], 2, retransmit_config(1_000, 60_000, 7));
+    assert!(policy.take_custody(&meta(1, DataClass::State, ME), &node(ME), Millis(0)));
+    let mut last = 0;
+    for _ in 0..5 {
+        last = next_due(&mut policy, last + 1, 200_000);
+    }
+    policy.set_guardian_expired(&node(G1), true);
+
+    policy.on_link_up(&node(G2), Millis(last + 1));
+    assert_eq!(policy.next_retransmit_deadline(), None);
+    policy.set_guardian_expired(&node(G1), false);
+    let resumed = policy.next_retransmit_deadline().expect("reprise");
+    assert!(resumed.0 <= last + 1 + 1_500, "{resumed:?}");
 }
 
 #[test]
@@ -860,8 +924,7 @@ fn due_for_retransmit_with_zero_delay_terminates_without_looping() {
     assert_eq!(policy.next_retransmit_deadline(), Some(Millis(0)));
 }
 
-/// Instants de réémission de la seule opération de `policy` entre `from` et `to`, à la
-/// milliseconde.
+/// Premier instant de réémission de `policy` entre `from` et `to`, à la milliseconde.
 fn next_due(policy: &mut StaticPolicy, from: u64, to: u64) -> u64 {
     (from..=to)
         .find(|&t| !policy.due_for_retransmit(Millis(t)).is_empty())

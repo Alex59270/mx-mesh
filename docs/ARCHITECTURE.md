@@ -405,9 +405,12 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   `LinkUp` d'un lien vers un gardien non accusé, sans repousser une échéance déjà fixée : la plus
   proche des deux dates est gardée (D-204). Un voisin inconnu au `LinkUp` n'appelle pas
   `on_link_up`. `next_deadline` annonce l'échéance de réémission et réveille pour un envoi
-  différé à la fenêtre suivante. Tant que `k` est inatteignable, le moteur n'appelle pas
-  `due_for_retransmit`, retient les envois différés et n'annonce aucune échéance de garde ; les
-  gardiens encore valides ne sont plus relancés non plus, jusqu'au renouvellement d'un gardien.
+  différé à la fenêtre suivante. `StaticPolicy` ne relance une opération que tant que ses accusés
+  comptés, plus les gardiens valides qui ne l'ont pas accusée, atteignent `k` : sinon elle n'a plus
+  d'échéance de réémission et son attente ne bouge pas, jusqu'à ce que la règle redevienne vraie
+  (renouvellement d'un gardien, accusé tardif). Tant que `k` est inatteignable, un envoi différé
+  ne part qu'avec une échéance de son opération. Le moteur n'annonce pas d'échéance de réémission
+  antérieure au dernier événement daté.
 
 - `AccessPolicy` (D-174) : port d'écriture seule `can_write(author, entity, hlc)`. `AllowAll`
   autorise hors `_mx` et `order` ; `StaticAccessPolicy` est *fail-closed* par défaut avec des

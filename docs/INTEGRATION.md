@@ -442,7 +442,10 @@ ne comptent plus (les accusés antérieurs ou égaux à l'horizon restent valide
 totale à l'horizon 0). Toute opération qui repasse sous `k` redevient non sécurisée : le moteur
 rend `Action::Unsecured(OpId)` et l'auteur réémet vers les gardiens restants. S'il reste moins
 de `k` gardiens valides, `Engine::is_k_unreachable()` passe à `true` et le nœud continue sans
-s'arrêter. Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
+s'arrêter. Les relances cessent alors opération par opération, pas toutes ensemble : une opération
+reste relancée tant que ses accusés comptés, plus les gardiens valides qui ne l'ont pas accusée,
+atteignent `k`. Sinon elle n'a plus d'échéance, et la reprend dès que la règle redevient vraie
+(enrôlement renouvelé, accusé tardif). Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
 révoqué n'est pas détectée avant `mx-link` (tranche 11) ; ses accusés comptent encore tant que
 l'opérateur n'a pas révoqué la clé du gardien perdu.
 

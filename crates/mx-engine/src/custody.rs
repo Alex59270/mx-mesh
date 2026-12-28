@@ -24,6 +24,8 @@ pub(crate) struct CustodyState<C> {
     pending: LinkTable<AckBatch>,
     deferred: VecDeque<DeferredSend>,
     deferred_at: Option<UnixMillis>,
+    /// Temps physique du dernier événement daté.
+    seen: UnixMillis,
     guardian_expiries: BTreeMap<PublicKey, Hlc>,
     skew: i128,
 }
@@ -43,6 +45,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
             pending: LinkTable::default(),
             deferred: VecDeque::new(),
             deferred_at: None,
+            seen: UnixMillis(0),
             guardian_expiries: BTreeMap::new(),
             skew: 0,
         }
@@ -60,6 +63,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
     pub(crate) fn shift(&mut self, shift: i128) {
         self.skew = self.skew.saturating_add(shift);
         self.deferred_at = self.deferred_at.map(|at| shifted(at, shift));
+        self.seen = shifted(self.seen, shift);
         for batch in self.pending.values_mut() {
             batch.due = shifted(batch.due, shift);
         }
@@ -106,6 +110,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
     }
 
     pub(crate) fn sync_guardian_expiries(&mut self, now: UnixMillis) {
+        self.seen = now;
         if self.guardian_expiries.is_empty() {
             return;
         }
@@ -125,9 +130,11 @@ impl<C: CustodyPolicy> CustodyState<C> {
         self.policy.on_link_up(neighbor, self.steady(now));
     }
 
-    pub(crate) fn next_retransmit_deadline(&self) -> Option<Millis> {
+    /// Jamais avant le dernier événement daté : une opération que la politique remet à
+    /// l'échéancier garde sa date, qui a pu passer pendant l'arrêt.
+    pub(crate) fn next_retransmit_deadline(&self) -> Option<UnixMillis> {
         let deadline = self.policy.next_retransmit_deadline()?;
-        Some(Millis(shifted(UnixMillis(deadline.0), self.skew).0))
+        Some(shifted(UnixMillis(deadline.0), self.skew).max(self.seen))
     }
 
     pub(crate) fn due_ops(&mut self, now: Millis) -> Vec<OpId> {
@@ -158,7 +165,7 @@ impl<C: CustodyPolicy> CustodyState<C> {
         if self.deferred.is_empty() {
             None
         } else {
-            self.deferred_at
+            self.deferred_at.map(|at| at.max(self.seen))
         }
     }
 
@@ -167,11 +174,6 @@ impl<C: CustodyPolicy> CustodyState<C> {
         if self.deferred.is_empty() {
             self.deferred_at = None;
         }
-    }
-
-    #[cfg(test)]
-    fn pending_ack_links(&self) -> impl Iterator<Item = LinkId> + '_ {
-        self.pending.keys().copied()
     }
 
     pub(crate) fn drop_pending_acks_for_link(&mut self, link: LinkId) {
@@ -241,16 +243,22 @@ mod tests {
         const DUE: UnixMillis = UnixMillis(1_000);
         let link = LinkId(1);
         let mut state = CustodyState::new(StaticPolicy::unsecured());
-        assert_eq!(state.pending_ack_links().next(), None);
+        assert_eq!(state.pending.keys().next().copied(), None);
         assert_eq!(
             state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine, DUE),
             None
         );
-        assert_eq!(state.pending_ack_links().collect::<Vec<_>>(), vec![link]);
+        assert_eq!(
+            state.pending.keys().copied().collect::<Vec<_>>(),
+            vec![link]
+        );
         state.drop_pending_acks_for_link(LinkId(2));
-        assert_eq!(state.pending_ack_links().collect::<Vec<_>>(), vec![link]);
+        assert_eq!(
+            state.pending.keys().copied().collect::<Vec<_>>(),
+            vec![link]
+        );
         state.drop_pending_acks_for_link(link);
-        assert_eq!(state.pending_ack_links().next(), None);
+        assert_eq!(state.pending.keys().next().copied(), None);
         assert_eq!(
             state.queue_ack(link, ParentPrefix([1; 16]), Priority::Routine, DUE),
             None

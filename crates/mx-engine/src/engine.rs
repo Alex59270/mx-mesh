@@ -1106,22 +1106,18 @@ impl<
     }
 
     fn physical_deadline(&self) -> Option<UnixMillis> {
-        let (custody, deferred) = if self.custody_suspended() {
-            (None, None)
+        // Sous `k` inatteignable, un envoi différé n'a pas de date propre : voir `retransmit`.
+        let deferred = if self.custody.is_k_unreachable() {
+            None
         } else {
-            (
-                self.custody
-                    .next_retransmit_deadline()
-                    .map(|deadline| UnixMillis(deadline.0)),
-                self.custody.deferred_deadline(),
-            )
+            self.custody.deferred_deadline()
         };
         let mut deadline = [
             self.pending.next_deadline(),
             self.verif_due,
             self.emit_due,
             self.routine_flush_due,
-            custody,
+            self.custody.next_retransmit_deadline(),
             deferred,
             self.custody.next_ack_deadline(),
             self.syncs.next_resend(),
@@ -2214,18 +2210,18 @@ impl<
         Ok(output)
     }
 
-    /// Vrai tant qu'aucune réémission de garde ne doit partir : la politique n'est alors pas
-    /// interrogée, son attente ne double pas, et aucune échéance de garde n'est annoncée.
-    fn custody_suspended(&self) -> bool {
-        self.custody.is_k_unreachable()
-    }
-
     fn retransmit(&mut self, now: UnixMillis) -> Result<(), EngineError> {
-        if self.custody_suspended() {
-            return Ok(());
-        }
-        let deferred = self.custody.take_deferred_sends();
+        let mut deferred = self.custody.take_deferred_sends();
         let due = self.custody.due_ops(Millis(now.0));
+        // Sous `k` inatteignable, le port ne dit pas quelle opération est arrêtée : un envoi différé
+        // ne part qu'avec une échéance de son opération, et attend sinon.
+        let mut postponed: Vec<DeferredSend> = Vec::new();
+        if self.custody.is_k_unreachable() {
+            let due: BTreeSet<OpId> = due.iter().copied().collect();
+            (deferred, postponed) = deferred
+                .into_iter()
+                .partition(|send| due.contains(&send.op));
+        }
         let mut ids: BTreeSet<OpId> = BTreeSet::new();
         for send in &deferred {
             ids.insert(send.op);
@@ -2291,7 +2287,6 @@ impl<
         }
 
         let mut admitted: Vec<(DeferredSend, Vec<u8>)> = Vec::new();
-        let mut postponed: Vec<DeferredSend> = Vec::new();
         let mut remaining = self.config.custody_retransmit_budget.map(|budget| budget.0);
         let mut sent_any = false;
         for send in candidates {

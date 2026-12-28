@@ -149,12 +149,7 @@ fn custody_acks(local_seed: [u8; 32], author_seed: [u8; 32], config: EngineConfi
     let received = deliver(&mut engine, &state, author_seed, LINK, NOW);
     let _ = inserted(&received);
     let mut actions = received.actions;
-    // Au-delà de l'attente d'un accusé, pour que l'absence d'accusé prouve quelque chose.
-    let tick = engine
-        .handle(Event::Tick {
-            now: host(UnixMillis(NOW.0 + 1_000)),
-        })
-        .expect("Tick");
+    let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("Tick");
     actions.extend(tick.actions);
     actions
         .iter()

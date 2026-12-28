@@ -1,5 +1,6 @@
 use mx_ports::AllowAll;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use mx_core::{
@@ -563,7 +564,7 @@ fn an_ack_grouping_several_prefixes_secures_each_listed_operation() {
     let output = feed_ack(&mut engine, &ack(G1_SEED, prefixes.clone()));
     assert!(secured(&output).is_empty());
     let output = feed_ack(&mut engine, &ack(G2_SEED, prefixes));
-    let ids: std::collections::BTreeSet<OpId> = secured(&output).into_iter().collect();
+    let ids: BTreeSet<OpId> = secured(&output).into_iter().collect();
     assert_eq!(ids, [first, second].into_iter().collect());
     assert!(engine.is_secured(&first));
     assert!(engine.is_secured(&second));
@@ -889,7 +890,7 @@ fn retransmission_keeps_the_operations_own_priority() {
     let output = tick_at(&mut engine, at);
     let sends = sends_by_link(&output);
     assert!(!sends.is_empty(), "réémission attendue");
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for (_, frame) in &sends {
         let ops = frame_operations(&engine, frame, &[STATE, OTHER_STATE]);
         let priorities: Vec<Priority> = ops.iter().map(|(_, priority)| *priority).collect();
@@ -2311,4 +2312,200 @@ fn a_link_flapping_every_two_seconds_still_lets_the_retransmission_leave() {
         }
     }
     assert!(sent_after.is_some_and(|ms| ms <= 7_600), "{sent_after:?}");
+}
+
+/// Engin auteur avec `k = 2`, G1 qui expire à `NOW + 10 s` et G2, tous deux reliés.
+fn engine_with_expiring_g1(config: EngineConfig) -> (TestEngine, u64) {
+    let expiry_ms = NOW.0 + 10_000;
+    let mut registry = registry_enrolling_seeds(&[AUTHOR_SEED, G2_SEED]);
+    let g1_enrol = crate::support::enrolment_op_with_expiry(&key(G1_SEED), 1_000, expiry_ms << 16);
+    registry
+        .admit(&open(seal(&g1_enrol, &signer(ADMIN_SEED)).expect("scellée")).expect("ouverte"))
+        .expect("enrôlement expirant admis");
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(AUTHOR_SEED, &[G1_SEED, G2_SEED], 2, 5_000, 60_000, 7),
+        registry,
+        config,
+    );
+    for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED)] {
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
+        register_peer(&mut engine, link, seed);
+    }
+    (engine, expiry_ms)
+}
+
+fn revoke_at(engine: &mut TestEngine, target: [u8; 32], horizon: u64, at: UnixMillis) {
+    let op = revocation_op(&key(target), horizon, at.0 << 16, Vec::new());
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK2,
+            peer: NodeId(key(G2_SEED).0),
+            frame: encode_envelope_frame(&sealed(&op, ADMIN_SEED), 400).expect("tient"),
+            now: host(at),
+        })
+        .expect("révocation");
+}
+
+fn renew_g1(engine: &mut TestEngine, at: UnixMillis) {
+    let renew = enrolment_op(&key(G1_SEED), at.0 << 16);
+    engine
+        .handle(Event::FrameReceived {
+            from: LINK,
+            peer: NodeId(key(G1_SEED).0),
+            frame: encode_envelope_frame(&sealed(&renew, ADMIN_SEED), 400).expect("tient"),
+            now: host(at),
+        })
+        .expect("renouvellement");
+}
+
+/// Envois de `id` par lien, sur un `Tick` par seconde de `from` à `from + 600 s`.
+fn retransmissions_of(engine: &mut TestEngine, id: OpId, from: u64) -> Vec<LinkId> {
+    let mut links = Vec::new();
+    for second in 1..=600_u64 {
+        let out = tick_at(engine, UnixMillis(from + 1_000 * second));
+        links.extend(
+            sent_operations(engine, &out, &[STATE])
+                .into_iter()
+                .filter(|(_, op, _)| *op == id)
+                .map(|(link, _, _)| link),
+        );
+    }
+    links
+}
+
+#[test]
+fn an_ack_counted_before_the_guardian_expired_or_was_revoked_keeps_the_other_one_relaunched() {
+    for revoke in [false, true] {
+        let (mut engine, expiry_ms) = engine_with_expiring_g1(EngineConfig::default());
+        let id = write_state(&mut engine, STATE, 1);
+        let _ = tick_at(&mut engine, NOW);
+        let _ = feed_ack_from(&mut engine, LINK, G1_SEED, &ack(G1_SEED, vec![id.prefix()]));
+        if revoke {
+            revoke_at(&mut engine, G1_SEED, expiry_ms << 16, NOW);
+        }
+
+        let links = retransmissions_of(&mut engine, id, expiry_ms);
+        assert!(engine.is_k_unreachable(), "revoke={revoke}");
+        assert!(links.contains(&LINK2), "revoke={revoke} : {links:?}");
+        assert!(!links.contains(&LINK), "revoke={revoke} : {links:?}");
+
+        let out = feed_ack_from(
+            &mut engine,
+            LINK2,
+            G2_SEED,
+            &ack(G2_SEED, vec![id.prefix()]),
+        );
+        assert_eq!(secured(&out), vec![id], "revoke={revoke}");
+        assert_eq!(engine.next_deadline(), None, "revoke={revoke}");
+    }
+}
+
+#[test]
+fn an_ack_dropped_by_the_revocation_horizon_stops_the_retransmission_and_its_date() {
+    let (mut engine, _) = engine_with_expiring_g1(EngineConfig::default());
+    let id = write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+    let _ = feed_ack_from(&mut engine, LINK, G1_SEED, &ack(G1_SEED, vec![id.prefix()]));
+    revoke_at(&mut engine, G1_SEED, 1, NOW);
+
+    assert!(retransmissions_of(&mut engine, id, NOW.0).is_empty());
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn only_the_operation_that_can_still_reach_k_is_relaunched() {
+    let (mut engine, expiry_ms) = engine_with_expiring_g1(EngineConfig::default());
+    let acked = write_state(&mut engine, STATE, 1);
+    let unacked = write_state(&mut engine, OTHER_STATE, 2);
+    let _ = tick_at(&mut engine, NOW);
+    let _ = feed_ack_from(
+        &mut engine,
+        LINK,
+        G1_SEED,
+        &ack(G1_SEED, vec![acked.prefix()]),
+    );
+
+    let mut sent = BTreeSet::new();
+    for second in 1..=600_u64 {
+        let out = tick_at(&mut engine, UnixMillis(expiry_ms + 1_000 * second));
+        sent.extend(
+            sent_operations(&engine, &out, &[STATE, OTHER_STATE])
+                .into_iter()
+                .map(|(link, op, _)| (link, op)),
+        );
+    }
+    assert!(sent.contains(&(LINK2, acked)), "{sent:?}");
+    assert!(sent.iter().all(|&(_, op)| op != unacked), "{sent:?}");
+}
+
+#[test]
+fn the_retransmission_resumes_at_the_renewal_without_announcing_a_past_date() {
+    let (mut engine, expiry_ms) = engine_with_expiring_g1(EngineConfig::default());
+    let id = write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+    let _ = tick_at(&mut engine, UnixMillis(expiry_ms + 1));
+    assert_eq!(engine.next_deadline(), None);
+
+    let renewed = UnixMillis(expiry_ms + 100_000);
+    renew_g1(&mut engine, renewed);
+    assert_eq!(engine.next_deadline(), Some(renewed));
+    let resumed = tick_at(&mut engine, renewed);
+    let mut links: Vec<LinkId> = sent_operations(&engine, &resumed, &[STATE])
+        .into_iter()
+        .filter(|(_, op, _)| *op == id)
+        .map(|(link, _, _)| link)
+        .collect();
+    links.sort();
+    assert_eq!(links, vec![LINK, LINK2]);
+    assert!(engine.next_deadline().is_some_and(|at| at > renewed));
+}
+
+#[test]
+fn under_k_unreachable_a_postponed_send_leaves_with_the_next_date_of_its_operation() {
+    let expiry_ms = NOW.0 + 10_000;
+    let mut registry = registry_enrolling_seeds(&[AUTHOR_SEED, G2_SEED, G3_SEED]);
+    let g1_enrol = crate::support::enrolment_op_with_expiry(&key(G1_SEED), 1_000, expiry_ms << 16);
+    registry
+        .admit(&open(seal(&g1_enrol, &signer(ADMIN_SEED)).expect("scellée")).expect("ouverte"))
+        .expect("enrôlement expirant admis");
+    let mut config = EngineConfig::default();
+    config.custody_retransmit_budget = Some(RetransmitBudget(1));
+    let mut engine = make_engine_with_config(
+        AUTHOR_SEED,
+        policy_with_retransmit(
+            AUTHOR_SEED,
+            &[G1_SEED, G2_SEED, G3_SEED],
+            3,
+            5_000,
+            5_000,
+            7,
+        ),
+        registry,
+        config,
+    );
+    for (link, seed) in [(LINK, G1_SEED), (LINK2, G2_SEED), (LINK3, G3_SEED)] {
+        open_link_at(&mut engine, link, NodeId(key(seed).0), NOW);
+        register_peer(&mut engine, link, seed);
+    }
+    let id = write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+    let _ = feed_ack_from(&mut engine, LINK, G1_SEED, &ack(G1_SEED, vec![id.prefix()]));
+
+    let mut sent = Vec::new();
+    for second in 1..=60_u64 {
+        let at = UnixMillis(expiry_ms + 1_000 * second);
+        let out = tick_at(&mut engine, at);
+        for (link, _, _) in sent_operations(&engine, &out, &[STATE]) {
+            assert!(engine.next_deadline().is_some_and(|next| next > at));
+            sent.push((second, link));
+        }
+    }
+    assert!(engine.is_k_unreachable());
+    let links: Vec<LinkId> = sent.iter().map(|&(_, link)| link).take(4).collect();
+    assert_eq!(links, vec![LINK2, LINK3, LINK2, LINK3], "{sent:?}");
+    assert!(
+        sent.windows(2).all(|pair| pair[1].0 >= pair[0].0 + 5),
+        "{sent:?}"
+    );
 }

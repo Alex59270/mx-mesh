@@ -416,7 +416,7 @@ const ACK_DELAYS: [u64; 4] = [0, 100, 500, 1_000];
 const S2_STATE_WRITES: usize = 62;
 
 /// Attente entre l'écriture d'une opération et son premier `Secured` chez l'auteur, triée.
-fn secured_delays(trace: &[TraceEntry]) -> Vec<u64> {
+fn secured_delays(trace: &[TraceEntry]) -> (usize, Vec<u64>) {
     let mut written: BTreeMap<OpId, (usize, UnixMillis)> = BTreeMap::new();
     let mut delays: BTreeMap<OpId, u64> = BTreeMap::new();
     for entry in trace {
@@ -441,7 +441,7 @@ fn secured_delays(trace: &[TraceEntry]) -> Vec<u64> {
     }
     let mut delays: Vec<u64> = delays.into_values().collect();
     delays.sort_unstable();
-    delays
+    (written.len(), delays)
 }
 
 /// Médiane et pire d'une suite de valeurs ; la médiane d'un effectif pair est la moyenne des
@@ -502,7 +502,8 @@ fn measure_degraded_link_s2_custody_k2_vs_k0() {
                     )
                 })
                 .count();
-            let delays = secured_delays(trace);
+            let (writes, delays) = secured_delays(trace);
+            assert_eq!(writes, S2_STATE_WRITES, "{label} graine {seed}");
             let mut sums = [0_u64; 5];
             for index in 0..scenario.node_count() {
                 if let Some(snap) = run.simulation.metrics(index) {
