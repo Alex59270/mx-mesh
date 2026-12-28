@@ -13,8 +13,8 @@ terme = un sens.
 Unité du plan de travail (docs/PLAN.md) : un incrément vertical qui traverse toutes les
 couches concernées et se teste de bout en bout. Ce que l'utilisateur appelle « étape » est
 une tranche (D-034). Les numéros ne disent pas l'ordre d'exécution : Palier 1 MVP
-`1 → … → 6 → (7a ∥ 8) → 9a`, puis Palier 2 `11 → [10] → 13 → [9b / 14] → 15` ; le numéro 12 est
-inutilisé (D-052, D-133).
+`1 → … → 6a → (6b ∥ 7a ∥ 8 ∥ 9a)`, puis Palier 2 `11 → [10] → 13 → [9b / 14] → 15` ; le
+numéro 12 est inutilisé (D-052, D-133, D-243).
 _À éviter_ : étape, phase, sprint
 
 **Revue d'architecture** :
