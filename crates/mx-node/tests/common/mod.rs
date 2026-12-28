@@ -104,6 +104,7 @@ pub(crate) fn rights_text(anchor: &[PublicKey], operations: &[String]) -> String
 
 /// Un fichier neuf n'est modifiable que par son propriétaire, quel que soit l'`umask`.
 pub(crate) fn write(path: &Path, content: impl AsRef<[u8]>) {
+    #[cfg(unix)]
     let new = !path.exists();
     std::fs::write(path, content).expect("écriture");
     #[cfg(unix)]
