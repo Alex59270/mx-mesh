@@ -117,8 +117,14 @@ pub enum ConfigError {
     Connection(FieldError),
     #[error("`tak.certificate` et `tak.key` : les deux ou aucun")]
     HalfClientIdentity,
-    #[error("section [tak] : {0}")]
-    Tak(#[from] mx_adapter_cot::ConfigError),
+    /// `config` est le fichier lu, `None` avec [`Config::from_toml`] ; `fix` est le réglage ou
+    /// le fichier à corriger.
+    #[error("section [tak]{} : {error} ; corriger {fix}", of_file(.config.as_deref()))]
+    Tak {
+        config: Option<PathBuf>,
+        error: mx_adapter_cot::ConfigError,
+        fix: String,
+    },
     #[error("droits : {0}")]
     Rights(#[from] RightsError),
     #[error(
@@ -140,6 +146,11 @@ pub enum ConfigError {
     /// Ne se produit pas : la cellule est jugée avant.
     #[error("préfixe refusé : {0}")]
     Prefix(#[from] EntityPrefixError),
+}
+
+/// ` de "<fichier>"`, ou rien sans fichier.
+fn of_file(file: Option<&Path>) -> String {
+    file.map_or_else(String::new, |file| format!(" de {file:?}"))
 }
 
 /// Ce que dit un chemin écrit qui ne se résout pas, après le chemin.
@@ -317,9 +328,10 @@ impl Config {
         may_write(&rights, &area, &file.cot.cell, public_key)?;
 
         let publish = file.tak.as_ref().is_some_and(|tak| tak.publish);
+        let config = itself.map(|name| directory.join(name));
         let tak = file
             .tak
-            .map(|section| tak(section, directory))
+            .map(|section| tak(section, directory, config.as_deref()))
             .transpose()?;
         Ok(Self {
             node,
@@ -589,7 +601,31 @@ fn may_write(
     Ok(())
 }
 
-fn tak(section: TakSection, directory: &Path) -> Result<CotClientConfig, ConfigError> {
+fn tak(
+    section: TakSection,
+    directory: &Path,
+    config: Option<&Path>,
+) -> Result<CotClientConfig, ConfigError> {
+    use mx_adapter_cot::ConfigError as Cot;
+    let refused = |error: Cot| {
+        let file = |name: Option<&PathBuf>| name.map(|name| format!("{:?}", directory.join(name)));
+        let fix = match error {
+            Cot::Address => Some("`tak.address`".to_owned()),
+            Cot::ServerName => Some("`tak.server_name`".to_owned()),
+            Cot::PresentationName => Some("`tak.presentation`".to_owned()),
+            Cot::PublicationWithoutPresentation => Some("`tak.publish`".to_owned()),
+            Cot::NoAuthority | Cot::Authority => file(Some(&section.authorities)),
+            Cot::ClientCertificate => file(section.certificate.as_ref()),
+            Cot::EncryptedKey | Cot::ClientKey => file(section.key.as_ref()),
+            // Aucun réglage d'ici ne les provoque ; l'énumération peut grandir.
+            _ => None,
+        };
+        ConfigError::Tak {
+            config: config.map(Path::to_owned),
+            error,
+            fix: fix.unwrap_or_else(|| "la section [tak]".to_owned()),
+        }
+    };
     let connection = ConnectionId::new(&section.connection).map_err(ConfigError::Connection)?;
     let authorities = files::read(&directory.join(&section.authorities), TEXT_LIMIT)?;
     let identity = match (&section.certificate, &section.key) {
@@ -603,18 +639,19 @@ fn tak(section: TakSection, directory: &Path) -> Result<CotClientConfig, ConfigE
     let identity = identity
         .as_ref()
         .map(|(certificates, key)| ClientIdentity { certificates, key });
-    let mut config = CotClientConfig::new(
+    let mut client = CotClientConfig::new(
         &section.address,
         &section.server_name,
         &authorities,
         identity,
         connection,
-    )?;
+    )
+    .map_err(refused)?;
     if let Some(name) = &section.presentation {
-        config = config.with_presentation(name)?;
+        client = client.with_presentation(name).map_err(refused)?;
     } else if section.publish {
         // La publication se branche à l'assemblage : sa condition est jugée dès maintenant.
-        return Err(mx_adapter_cot::ConfigError::PublicationWithoutPresentation.into());
+        return Err(refused(Cot::PublicationWithoutPresentation));
     }
-    Ok(config)
+    Ok(client)
 }
