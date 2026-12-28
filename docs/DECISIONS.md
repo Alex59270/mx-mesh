@@ -5164,8 +5164,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - **lien sans crédit** : les réponses de parents `Routine` ne sont plus versées dans la file
     d'envoi ; la réconciliation continue, et rien de ce qui est déjà en file n'y est remis
     (D-191).
-- **Alternatives écartées** : vérifications seules (la lecture du journal resterait ouverte) ; seau unique (un pair qui inonde
-  son lien retarderait les `Flash` des autres) ; plafond en classe 0 seulement.
+- **Alternatives écartées** : vérifications seules (la lecture du journal resterait ouverte) ;
+  seau unique (un pair qui inonde son lien retarderait les `Flash` des autres) ; plafond en
+  classe 0 seulement.
 - **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) est borné par le
   seau d'octets seul. Une demande de parents, donc une alerte qui en dépend, attend la dette :
   mesuré en simulation au pire 0,18 s en rattrapage honnête à 1 200 o, et 2,8 s avec 16 messages
